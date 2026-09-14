@@ -24,23 +24,46 @@
 # Thin view over cops_site(): the site configuration is the single source of
 # truth for these deployment values.  Environment overrides still win at read
 # time inside cops_site() and in the *_base accessor below.
-.cops_cfg_site <- if (exists("cops_site")) cops_site() else list()
+#
+# Resolution must stay lazy: under shiny.autoload.r (the default) shiny
+# sources every R/*.R file alphabetically into the app environment BEFORE
+# app.R runs, so this file evaluates before site.R has defined cops_site().
+# A source-time cops_site() snapshot therefore collapses to list() inside the
+# app environment and silently drops every site.yml/env override for these
+# keys (racks_file, clusters_config, api_base, collector_command).
 .cops_cfg <- function(key, default) {
-  v <- .cops_cfg_site[[key]]
+  site <- if (exists("cops_site")) cops_site() else list()
+  v <- site[[key]]
   if (is.null(v) || length(v) == 0L || !nzchar(as.character(v)[1L])) default
   else v
 }
-COPS_CONFIG <- list(
-  collector    = as.character(.cops_cfg("collector_command",
-                                        file.path("/opt/COPS", "bin", "cops-collect"))),
-  racks_file   = as.character(.cops_cfg("racks_file",
-                                        file.path("/opt/COPS", "config", "racks.csv"))),
-  ssh_timeout  = as.numeric(.cops_cfg("ssh_timeout", 180)),
-  api_base     = as.character(.cops_cfg("api_base", "http://127.0.0.1:8000")),
-  # Global cluster config (editable from the Config page)
-  clusters_file = as.character(.cops_cfg("clusters_config",
-                                         "/etc/cops-hpc/clusters/clusters.json"))
-)
+# Environment of lazy bindings: COPS_CONFIG$key still reads like a list for
+# callers, but each value resolves cops_site() on first access — after all
+# modules are loaded — instead of at source time.  Treat it as READ-ONLY:
+# unlike the list it replaced, an assignment (COPS_CONFIG$key <- v) mutates
+# this shared environment process-wide for every Shiny session, so
+# per-session or per-test overrides must go through cops_site() env vars —
+# never assign into COPS_CONFIG itself.
+COPS_CONFIG <- new.env(parent = emptyenv())
+delayedAssign("collector",
+              as.character(.cops_cfg("collector_command",
+                                     file.path("/opt/COPS", "bin", "cops-collect"))),
+              assign.env = COPS_CONFIG)
+delayedAssign("racks_file",
+              as.character(.cops_cfg("racks_file",
+                                     file.path("/opt/COPS", "config", "racks.csv"))),
+              assign.env = COPS_CONFIG)
+delayedAssign("ssh_timeout",
+              as.numeric(.cops_cfg("ssh_timeout", 180)),
+              assign.env = COPS_CONFIG)
+delayedAssign("api_base",
+              as.character(.cops_cfg("api_base", "http://127.0.0.1:8000")),
+              assign.env = COPS_CONFIG)
+# Global cluster config (editable from the Config page)
+delayedAssign("clusters_file",
+              as.character(.cops_cfg("clusters_config",
+                                     "/etc/cops-hpc/clusters/clusters.json")),
+              assign.env = COPS_CONFIG)
 
 # Load cluster configuration from JSON. Falls back to hardcoded defaults
 # if the file is missing or unreadable.

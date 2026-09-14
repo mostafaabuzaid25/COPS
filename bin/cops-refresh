@@ -7,6 +7,12 @@
 
 set -uo pipefail
 
+# Every collection spawned by this daemon is routine background work. The
+# lease it writes carries origin=scheduled so the UI badge stays LIVE during a
+# normal cycle (per-source RUNNING chips carry that signal instead); only
+# interactive work (FETCH DATA, drawer refresh, SEL) drives SYNC.
+export COPS_COLLECTION_ORIGIN=scheduled
+
 BASE="${COPS_APP_DIR:-/opt/COPS}"
 INTERVAL="${1:-${COPS_REFRESH_INTERVAL:-120}}"
 FULL_INTERVAL="${COPS_FULL_REFRESH_INTERVAL:-600}"
@@ -55,8 +61,9 @@ run_fast_cycle() {
   fi
   collection_lock="${COPS_COLLECTION_LOCK:-/etc/cops-hpc-ops/collection/.collect.lock}"
   if [ -d "$collection_lock" ]; then
-    owner=$(cat "$collection_lock/pid" 2>/dev/null || true)
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    # Lease-validated: PID reuse or a stale heartbeat can never fake an active
+    # collector; only a verified live lease defers the fast cycle.
+    if "$BASE/bin/cops-lease-check" "$collection_lock" "${COPS_COLLECTION_LEASE_TTL:-600}"; then
       echo "$(date -Iseconds) [cops-refresh] skipped: interactive fetch active"
       flock -u 9
       return 0

@@ -114,27 +114,49 @@ cops_write_text_atomic <- function(text, path) {
 # started by the recurring daemon, the full-fetch UI, or a single-node drawer
 # refresh. The lock contains the owning PID so an abandoned directory can be
 # reclaimed without allowing two live publishers to overlap.
+# Raised when a different live collector legitimately holds the lease.  UI and
+# fetch code catch this class and report WAITING instead of a failed job.
+cops_collection_busy_error <- function(lease = NULL, reason = "ok") {
+  structure(class = c("cops_collection_busy", "error", "condition"),
+            list(message = "collection already running",
+                 lease = lease, lease_reason = reason))
+}
+
+# @param wait_sec  poll for the active lease to release before failing; the
+#   merge critical section uses this so a Slurm publish can wait out an
+#   in-progress node merge instead of erroring.
 cops_collection_lock_acquire <- function(
     lock_dir = file.path(COPS_COLLECTION_DIR, ".collect.lock"),
-    stale_hours = 6) {
+    stale_hours = 6, source = "collection", run_id = NULL, wait_sec = 0,
+    origin = cops_collection_origin()) {
+  if (is.null(run_id)) run_id <- cops_collection_run_id()
+  cops_ensure_collection_dirs()
+  dir.create(dirname(lock_dir), showWarnings = FALSE, recursive = TRUE)
+  deadline <- Sys.time() + wait_sec
   acquire <- function() {
     if (!dir.create(lock_dir, showWarnings = FALSE, recursive = FALSE)) return(FALSE)
     writeLines(as.character(Sys.getpid()), file.path(lock_dir, "pid"))
+    cops_collection_lease_write(lock_dir, run_id = run_id, source = source,
+                                origin = origin)
     TRUE
   }
-  if (acquire()) return(lock_dir)
-
-  owner_file <- file.path(lock_dir, "pid")
-  owner <- suppressWarnings(as.integer(if (cops_fs_exists(owner_file))
-    readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
-  owner_alive <- !is.na(owner) && cops_fs_exists(file.path("/proc", as.character(owner)))
-  info <- file.info(lock_dir)
-  age <- suppressWarnings(as.numeric(difftime(Sys.time(), info$mtime, units = "hours")))
-  if (owner_alive && (is.na(age) || age <= stale_hours)) stop("collection already running")
-
-  unlink(lock_dir, recursive = TRUE)
-  if (!acquire()) stop("collection already running")
-  lock_dir
+  repeat {
+    if (acquire()) return(lock_dir)
+    st <- cops_collection_lease_status(lock_dir, legacy_stale_hours = stale_hours)
+    if (st$active) {
+      if (Sys.time() >= deadline) {
+        stop(cops_collection_busy_error(st$lease, st$reason))
+      }
+      Sys.sleep(0.5)
+      next
+    }
+    # stale or stuck lease — reclaim it; never kill the (possibly still
+    # running) process, the filesystem boundary is what we own.
+    unlink(lock_dir, recursive = TRUE)
+    if (acquire()) return(lock_dir)
+    if (Sys.time() >= deadline) stop(cops_collection_busy_error(st$lease, "reclaim_race"))
+    Sys.sleep(0.5)
+  }
 }
 
 cops_collection_lock_release <- function(lock_dir) {
@@ -144,7 +166,17 @@ cops_collection_lock_release <- function(lock_dir) {
   owner_file <- file.path(lock_dir, "pid")
   owner <- suppressWarnings(as.integer(if (cops_fs_exists(owner_file))
     readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
-  if (!is.na(owner) && identical(owner, as.integer(Sys.getpid()))) {
+  mine <- !is.na(owner) && identical(owner, as.integer(Sys.getpid()))
+  run_id <- .cops_collection_leases[[lock_dir]]
+  lease <- cops_collection_lease_read(lock_dir)
+  if (!is.null(lease) && !is.null(run_id) &&
+      nzchar(cops_or_dash(lease$run_id, "")) && !identical(lease$run_id, run_id)) {
+    mine <- FALSE  # lease was reclaimed by a newer owner
+  }
+  if (mine) {
+    if (exists(lock_dir, envir = .cops_collection_leases, inherits = FALSE)) {
+      rm(list = lock_dir, envir = .cops_collection_leases)
+    }
     unlink(lock_dir, recursive = TRUE)
     return(invisible(TRUE))
   }
@@ -155,6 +187,262 @@ cops_collection_run_id <- function(now = Sys.time(), pid = Sys.getpid()) {
   stamp <- format(as.POSIXct(now, tz = "UTC"), "%Y%m%dT%H%M%S", tz = "UTC")
   entropy <- sprintf("%08x", sample.int(.Machine$integer.max, 1L))
   sprintf("%s-%d-%s", stamp, as.integer(pid), entropy)
+}
+
+# ---------------------------------------------------------------------------
+# Collection lease
+# ---------------------------------------------------------------------------
+# A lock directory alone proves nothing: PID existence is not ownership, and a
+# recycled PID must never validate a dead collector's lock.  Each lock carries
+# a lease.json naming the owning run, the process start time (from
+# /proc/<pid>/stat, immune to PID reuse), the process identity, and a
+# heartbeat the collector refreshes while it works.
+#
+# Lease states:
+#   none    no lock directory
+#   active  owner PID alive, start time matches, identity is a collector,
+#           heartbeat fresh
+#   stale   owner gone / PID reused / identity mismatch — safe to reclaim
+#   stuck   owner alive but heartbeat aged out — explicit diagnostic state,
+#           never silently keeps the UI in SYNC
+
+COPS_COLLECTION_LEASE_TTL <- suppressWarnings(as.integer(
+  Sys.getenv("COPS_COLLECTION_LEASE_TTL", "600")))
+if (is.na(COPS_COLLECTION_LEASE_TTL) || COPS_COLLECTION_LEASE_TTL < 30) {
+  COPS_COLLECTION_LEASE_TTL <- 600L
+}
+
+# run_id per lock dir for leases owned by THIS process.
+.cops_collection_leases <- new.env(parent = emptyenv())
+
+# Lease origin: which class of caller owns a collection lease.
+#   "interactive" — operator-requested work (FETCH DATA, single-node drawer
+#                   refresh, live SEL read)
+#   "scheduled"   — the supervised background daemon cycle (bin/cops-refresh
+#                   exports COPS_COLLECTION_ORIGIN=scheduled)
+# Anything unset or unrecognized normalizes to "interactive" so a foreign or
+# legacy lock can never silently masquerade as routine background work.  This
+# follows the local Sys.getenv tuning-knob convention used elsewhere in this
+# file (COPS_COLLECTION_LEASE_TTL, COPS_RAW_PARSE_WORKERS).
+cops_collection_origin <- function(
+    value = Sys.getenv("COPS_COLLECTION_ORIGIN", "interactive")) {
+  if (is.null(value) || length(value) == 0L || is.na(value[1L])) {
+    return("interactive")
+  }
+  if (identical(tolower(as.character(value)[1L]), "scheduled")) {
+    "scheduled"
+  } else {
+    "interactive"
+  }
+}
+
+# Field 22 of /proc/<pid>/stat (starttime in jiffies). comm may contain spaces
+# or parens, so fields are parsed after the last ')'.
+cops_proc_start_time <- function(pid) {
+  stat <- tryCatch(readLines(file.path("/proc", as.character(pid), "stat"),
+                             n = 1L, warn = FALSE), error = function(e) "")
+  if (length(stat) == 0L || !nzchar(stat)) return(NA_character_)
+  rest <- sub("^.*\\) ", "", stat)
+  fields <- strsplit(rest, " ", fixed = TRUE)[[1L]]
+  if (length(fields) < 20L) return(NA_character_)
+  fields[20L]
+}
+
+cops_proc_identity <- function(pid) {
+  comm <- tryCatch(readLines(file.path("/proc", as.character(pid), "comm"),
+                             n = 1L, warn = FALSE), error = function(e) "")
+  if (length(comm) && nzchar(comm[1L])) return(comm[1L])
+  tryCatch({
+    bytes <- readBin(file.path("/proc", as.character(pid), "cmdline"),
+                     "raw", n = 4096)
+    bytes <- bytes[bytes != as.raw(0)]
+    if (length(bytes)) rawToChar(bytes) else ""
+  }, error = function(e) "")
+}
+
+# Collector processes are Rscript/R running cops-collect/cops-fetch-missing,
+# or mcparallel forked children (comm "R").  A live PID that is clearly not a
+# collector (e.g. a daemon that reused the PID) fails this check.
+cops_proc_is_collector <- function(identity) {
+  identity <- tolower(cops_or_dash(identity, ""))
+  if (!nzchar(identity)) return(TRUE)  # /proc unreadable — start-time check stands
+  grepl("(^|[^a-z])(r|Rscript|Rterm)([^a-z]|$)|cops", identity, perl = TRUE)
+}
+
+cops_collection_lease_path <- function(lock_dir) file.path(lock_dir, "lease.json")
+
+cops_collection_lease_write <- function(lock_dir, run_id, phase = "init",
+                                        source = "collection",
+                                        origin = cops_collection_origin()) {
+  pid <- Sys.getpid()
+  lease <- list(
+    run_id = run_id,
+    pid = pid,
+    pid_start_time = cops_proc_start_time(pid),
+    process = cops_proc_identity(pid),
+    source = source,
+    phase = phase,
+    origin = cops_collection_origin(origin),
+    hostname = cops_or_dash(Sys.info()[["nodename"]], ""),
+    started_at = cops_timestamp(),
+    heartbeat_at = cops_timestamp()
+  )
+  cops_write_json_atomic(lease, cops_collection_lease_path(lock_dir))
+  .cops_collection_leases[[lock_dir]] <- run_id
+  invisible(lease)
+}
+
+cops_collection_lease_read <- function(lock_dir) {
+  path <- cops_collection_lease_path(lock_dir)
+  if (!cops_fs_exists(path)) return(NULL)
+  tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+}
+
+.cops_lease_heartbeat_last <- new.env(parent = emptyenv())
+COPS_LEASE_HEARTBEAT_MIN_INTERVAL <- 2
+
+# Refresh heartbeat for leases owned by this process.  Called from the
+# source-state/progress writers so long sweeps prove liveness continuously.
+# Throttled per lock dir; a phase change always writes.
+cops_collection_lease_heartbeat <- function(lock_dir = NULL, phase = NULL,
+                                            force = FALSE) {
+  dirs <- if (!is.null(lock_dir)) lock_dir else
+    ls(.cops_collection_leases, all.names = TRUE)
+  for (d in dirs) {
+    if (!cops_fs_dir_exists(d)) next
+    run_id <- .cops_collection_leases[[d]]
+    lease <- cops_collection_lease_read(d)
+    if (is.null(lease)) next
+    if (!identical(as.integer(lease$pid), as.integer(Sys.getpid()))) next
+    if (!is.null(run_id) && nzchar(cops_or_dash(lease$run_id, "")) &&
+        !identical(lease$run_id, run_id)) next
+    now <- as.numeric(Sys.time())
+    last <- .cops_lease_heartbeat_last[[d]]
+    phase_changed <- !is.null(phase) && !identical(lease$phase, phase)
+    if (!force && !phase_changed && !is.null(last) &&
+        (now - last) < COPS_LEASE_HEARTBEAT_MIN_INTERVAL) next
+    if (!is.null(phase)) lease$phase <- phase
+    lease$heartbeat_at <- cops_timestamp()
+    tryCatch({
+      cops_write_json_atomic(lease, cops_collection_lease_path(d))
+      .cops_lease_heartbeat_last[[d]] <- now
+    }, error = function(e) NULL)
+  }
+  invisible(TRUE)
+}
+
+cops_collection_lease_status <- function(
+    lock_dir = file.path(COPS_COLLECTION_DIR, ".collect.lock"),
+    ttl = COPS_COLLECTION_LEASE_TTL,
+    legacy_stale_hours = 6) {
+  res <- function(state, reason, lease = NULL) {
+    # origin is only meaningful while the lease is active; a legacy pid-only
+    # lock (no lease.json) is treated as "interactive" so it still surfaces as
+    # foreground SYNC rather than being silently ignored.
+    list(state = state, active = identical(state, "active"),
+         reason = reason, lease = lease, lock_dir = lock_dir,
+         origin = if (!isTRUE(identical(state, "active"))) NULL
+                  else cops_collection_origin(
+                    if (is.list(lease)) lease$origin else NULL))
+  }
+  if (!cops_fs_dir_exists(lock_dir)) return(res("none", "no_lock"))
+
+  lease <- cops_collection_lease_read(lock_dir)
+  owner_file <- file.path(lock_dir, "pid")
+  owner <- suppressWarnings(as.integer(
+    if (cops_fs_exists(owner_file)) readLines(owner_file, warn = FALSE, n = 1L)
+    else NA_character_))
+  pid <- suppressWarnings(as.integer(lease$pid %||% NA_character_)[1L])
+  if (is.na(pid)) pid <- owner
+  if (is.na(pid) || !cops_fs_exists(file.path("/proc", as.character(pid)))) {
+    return(res("stale", "owner_exited", lease))
+  }
+
+  if (is.null(lease)) {
+    # Legacy pid-only lock (pre-lease writers).  Still requires the lock dir
+    # itself to be fresh — an ancient dir with a recycled PID is stale.
+    info <- file.info(lock_dir)
+    age_h <- suppressWarnings(as.numeric(
+      difftime(Sys.time(), info$mtime, units = "hours")))
+    if (!is.na(age_h) && age_h > legacy_stale_hours) {
+      return(res("stale", "legacy_lock_expired"))
+    }
+    return(res("active", "legacy_pid_only"))
+  }
+
+  recorded_start <- cops_or_dash(lease$pid_start_time, "")
+  if (nzchar(recorded_start) && recorded_start != "NA") {
+    live_start <- cops_proc_start_time(pid)
+    if (!is.na(live_start) && !identical(live_start, recorded_start)) {
+      return(res("stale", "pid_reused", lease))
+    }
+  }
+  live_identity <- cops_proc_identity(pid)
+  if (!cops_proc_is_collector(live_identity)) {
+    return(res("stale", "pid_identity_mismatch", lease))
+  }
+  heartbeat <- cops_parse_timestamp(cops_or_dash(lease$heartbeat_at, ""))
+  if (is.na(heartbeat)) {
+    heartbeat <- suppressWarnings(file.info(cops_collection_lease_path(lock_dir))$mtime)
+  }
+  hb_age <- suppressWarnings(as.numeric(difftime(Sys.time(), heartbeat, units = "secs")))
+  if (is.finite(hb_age) && hb_age > ttl) {
+    return(res("stuck", "heartbeat_stale", lease))
+  }
+  res("active", "ok", lease)
+}
+
+# All lease dirs a UI/diagnostic should consult: node/full collection, the
+# Slurm-only fast cycle, and the short merge publish window.
+cops_collection_lock_dirs <- function() {
+  file.path(COPS_COLLECTION_DIR,
+            c(".collect.lock", ".collect.lock.slurm", ".collect.lock.merge"))
+}
+
+#' Aggregate lease view across every collection scope.
+#' state: "none" | "active" | "stuck" | "stale" (worst non-active wins).
+#' foreground: any ACTIVE lease whose origin is not "scheduled" — interactive
+#'   work the operator is waiting on (drives the SYNC badge).
+#' background: any ACTIVE lease whose origin is "scheduled" — routine daemon
+#'   cycles; these surface as per-source RUNNING chips, never a global SYNC.
+#' stuck: the aggregate state is "stuck".
+cops_collection_status <- function(ttl = COPS_COLLECTION_LEASE_TTL) {
+  leases <- lapply(cops_collection_lock_dirs(), cops_collection_lease_status,
+                   ttl = ttl)
+  names(leases) <- basename(cops_collection_lock_dirs())
+  states <- vapply(leases, function(x) x$state, character(1))
+  state <- if (any(states == "active")) "active"
+           else if (any(states == "stuck")) "stuck"
+           else if (any(states == "stale")) "stale" else "none"
+  origins <- vapply(leases, function(x) {
+    if (isTRUE(x$active)) cops_or_dash(x$origin, "interactive") else ""
+  }, character(1))
+  list(state = state, active = identical(state, "active"),
+       foreground = any(origins != "" & origins != "scheduled"),
+       background = any(origins == "scheduled"),
+       stuck = identical(state, "stuck"),
+       leases = leases)
+}
+
+#' Reduce the background-collection inputs to the badge state shown in the
+#' app bar.  Pure decision helper so the SYNC/LIVE/STUCK contract stays
+#' testable without a Shiny session:
+#'   "sync"  an INTERACTIVE collection/publication is in flight (the operator
+#'           is waiting on it: FETCH DATA, drawer refresh, live SEL read)
+#'   "stuck" a live lease's heartbeat aged out — explicit diagnostic state
+#'   "live"  no interactive work; routine scheduled cycles only surface as
+#'           per-source RUNNING chips, never a global SYNC
+#' The decision is purely lease-derived: a terminal fetch_status.json record
+#' (done/failed) can never hold the badge in SYNC, and the caller separately
+#' uses that record only to surface the transient done/failed detail.
+cops_snapshot_badge_state <- function(fetch_active, coll,
+                                      fetch_stuck = FALSE) {
+  if (isTRUE(fetch_active) || isTRUE(coll$foreground)) return("sync")
+  if (isTRUE(fetch_stuck) || isTRUE(coll$stuck) ||
+      identical(coll$state, "stuck")) {
+    return("stuck")
+  }
+  "live"
 }
 
 #' Attach last-known-good power evidence without presenting it as current.
@@ -259,6 +547,13 @@ cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS,
 # Source-state tracking
 # ---------------------------------------------------------------------------
 
+#' run_id of a collection lease owned by this process, or "" when none.
+cops_collection_current_run_id <- function() {
+  ids <- ls(.cops_collection_leases, all.names = TRUE)
+  if (length(ids) == 0L) return("")
+  cops_or_dash(.cops_collection_leases[[ids[1L]]], "")
+}
+
 cops_write_source_state <- function(source, state, current = 0, total = 0,
                                    nodes = 0, message = "") {
   cops_ensure_collection_dirs()
@@ -270,9 +565,11 @@ cops_write_source_state <- function(source, state, current = 0, total = 0,
     total = total,
     nodes = nodes,
     message = message,
+    run_id = cops_collection_current_run_id(),
     updated_at = cops_timestamp()
   )
   cops_write_json_atomic(status, path)
+  cops_collection_lease_heartbeat(phase = paste(source, state))
 }
 
 # Per-node loops call this hundreds of times.  Writing every call turns a fast
@@ -331,11 +628,14 @@ cops_fetch_progress_path <- function(name) {
   file.path(dir, "config", name)
 }
 
-cops_fetch_process_active <- function(lock_dir = "/run/cops-fetch-missing.lock") {
-  owner_file <- cops_fs_join(lock_dir, "pid")
-  if (!cops_fs_dir_exists(lock_dir) || !cops_fs_exists(owner_file)) return(FALSE)
-  owner <- suppressWarnings(as.integer(readLines(owner_file, n = 1, warn = FALSE)))
-  !is.na(owner) && cops_fs_exists(file.path("/proc", as.character(owner)))
+# The FETCH DATA lock is always interactive work; its path is overridable so
+# tests and the UI-verify fixture can sandbox it away from /run.
+cops_fetch_lock_dir <- function() {
+  Sys.getenv("COPS_FETCH_LOCK", "/run/cops-fetch-missing.lock")
+}
+
+cops_fetch_process_active <- function(lock_dir = cops_fetch_lock_dir()) {
+  isTRUE(cops_collection_lease_status(lock_dir)$active)
 }
 
 cops_fetch_progress_reconcile <- function(
@@ -343,7 +643,7 @@ cops_fetch_progress_reconcile <- function(
     progress_path = cops_config_file("fetch_progress_summary.json"),
     status_path = cops_config_file("fetch_status.json"),
     snapshot_path = file.path(COPS_MERGED_DIR, "all.json"),
-    lock_dir = "/run/cops-fetch-missing.lock",
+    lock_dir = cops_fetch_lock_dir(),
     stale_after = 15,
     now = Sys.time(),
     persist = TRUE) {
@@ -397,7 +697,10 @@ cops_fetch_progress_reconcile <- function(
   owner <- suppressWarnings(as.integer(if (cops_fs_exists(owner_file)) {
     readLines(owner_file, n = 1, warn = FALSE)
   } else NA_character_))
-  if (cops_fs_dir_exists(lock_dir) && (is.na(owner) || !cops_fs_exists(file.path("/proc", as.character(owner))))) {
+  # A lock dir whose lease fails validation (dead owner, reused PID, stale
+  # heartbeat) is reclaimed — never allowed to masquerade as a live fetch.
+  if (cops_fs_dir_exists(lock_dir) &&
+      !isTRUE(cops_collection_lease_status(lock_dir)$active)) {
     unlink(lock_dir, recursive = TRUE)
   }
 
@@ -614,6 +917,8 @@ cops_fetch_progress_write <- function(force = FALSE) {
   summary <- cops_fetch_progress_snapshot(now)
   json <- jsonlite::toJSON(summary, auto_unbox = TRUE, null = "null", na = "null")
   cops_write_text_atomic(json, cops_fetch_progress_path("fetch_progress_summary.json"))
+  # Per-node progress proves liveness — keep any lease this process owns fresh.
+  cops_collection_lease_heartbeat(phase = cops_or_dash(.cops_fetch_progress$phase, ""))
   invisible(TRUE)
 }
 
@@ -3791,6 +4096,12 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
 #' Merge per-source node data into one node record and write to <COPS_COLLECTION_DIR>/nodes.
 cops_merge_collection <- function() {
   cops_ensure_collection_dirs()
+  # Publish is a short critical section shared by every collection scope;
+  # a concurrent publisher is waited out, never an error for the caller.
+  merge_lock <- cops_collection_lock_acquire(
+    file.path(COPS_COLLECTION_DIR, ".collect.lock.merge"),
+    source = "merge", wait_sec = 120)
+  on.exit(cops_collection_lock_release(merge_lock), add = TRUE)
   cops_write_source_state("merge", "running", message = "merging sources")
 
   racks <- cops_read_inventory()
@@ -4024,14 +4335,27 @@ cops_merge_collection <- function() {
   # Write the full merged snapshot by splicing the already-serialized node
   # records (identical output shape to toJSON on the full list).
   ts <- cops_timestamp()
+  # Every publish gets an explicit generation identity.  It is embedded in the
+  # JSON, the RDS companion, and a tiny generation.json commit marker written
+  # last — readers version on generation_id, not fragile mtime/size pairs, so
+  # a same-second same-size rewrite is still detected.
+  generation_id <- sprintf("gen-%s", cops_collection_run_id())
+  source_states <- cops_read_source_states()
+  sources_meta <- lapply(source_states, function(s) {
+    list(status = cops_or_dash(s$state, "unknown"),
+         collected_at = cops_or_dash(s$updated_at, ""),
+         generation_id = cops_or_dash(s$run_id, ""))
+  })
   node_entries <- vapply(names(node_jsons), function(h) {
     sprintf("%s: %s", jsonlite::toJSON(h, auto_unbox = TRUE), node_jsons[[h]])
   }, character(1))
+  meta <- list(node_count = length(node_jsons), generated_at = ts,
+               generation_id = generation_id, sources = sources_meta)
   snapshot <- paste0(
     "{\n\"nodes\": {\n", paste(node_entries, collapse = ",\n"),
     "\n},\n\"generated_at\": ", jsonlite::toJSON(ts, auto_unbox = TRUE),
-    ",\n\"meta\": ", jsonlite::toJSON(list(node_count = length(node_jsons), generated_at = ts),
-                                      auto_unbox = TRUE),
+    ",\n\"generation_id\": ", jsonlite::toJSON(generation_id, auto_unbox = TRUE),
+    ",\n\"meta\": ", jsonlite::toJSON(meta, auto_unbox = TRUE),
     "\n}")
   # Serialize the parsed object to a native RDS cache before publishing the
   # JSON.  The app reads the RDS first; writing it before all.json means the
@@ -4042,16 +4366,84 @@ cops_merge_collection <- function() {
   tryCatch({
     saveRDS(list(nodes = all_nodes,
                  generated_at = ts,
-                 meta = list(node_count = length(all_nodes), generated_at = ts)),
+                 generation_id = generation_id,
+                 meta = meta),
             rds_tmp)
     file.rename(rds_tmp, rds_path)
   }, error = function(e) unlink(rds_tmp))
 
   cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
+  # Commit marker last: a generation is only "published" once JSON+RDS exist.
+  cops_write_json_atomic(
+    list(generation_id = generation_id, generated_at = ts, sources = sources_meta),
+    file.path(COPS_MERGED_DIR, "generation.json"))
 
   cops_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
   cops_update_inventory_facts(racks, all_nodes)
-  invisible(NULL)
+  invisible(list(generation_id = generation_id, nodes = length(all_nodes)))
+}
+
+#' Published generation id for a merged snapshot — a tiny commit-marker read,
+#' cheap enough to poll every second.
+cops_snapshot_generation <- function(path = file.path(COPS_MERGED_DIR, "all.json")) {
+  gen_path <- file.path(dirname(path), "generation.json")
+  if (!cops_fs_exists(gen_path)) return("")
+  g <- tryCatch(jsonlite::fromJSON(gen_path, simplifyVector = FALSE),
+                error = function(e) NULL)
+  cops_or_dash(g$generation_id, "")
+}
+
+#' Per-source freshness map from the published generation marker.
+#' Returns list(source -> list(status, collected_at, generation_id)).
+cops_snapshot_sources <- function(path = file.path(COPS_MERGED_DIR, "all.json")) {
+  gen_path <- file.path(dirname(path), "generation.json")
+  if (!cops_fs_exists(gen_path)) return(list())
+  g <- tryCatch(jsonlite::fromJSON(gen_path, simplifyVector = FALSE),
+                error = function(e) NULL)
+  if (!is.list(g$sources)) list() else g$sources
+}
+
+cops_fresh_age_label <- function(age) {
+  if (!is.finite(age)) return("?")
+  if (age < 90) return(sprintf("%ds", max(0L, round(age))))
+  if (age < 5400) return(sprintf("%dm", round(age / 60)))
+  sprintf("%.1fh", age / 3600)
+}
+
+#' Compact per-source freshness chips rendered next to the snapshot badge.
+#' Only ever reports what the generation marker says — a stale source is
+#' labelled STALE, never dressed up as current just to look green.
+cops_source_freshness_ui <- function(snap = NULL) {
+  srcs <- NULL
+  if (is.list(snap) && is.list(snap$meta) && is.list(snap$meta$sources)) {
+    srcs <- snap$meta$sources
+  }
+  if (is.null(srcs) || length(srcs) == 0L) srcs <- cops_snapshot_sources()
+  if (length(srcs) == 0L) return(NULL)
+  disp <- c(slurm = "Slurm", ssh = "Agent", ipmi = "BMC")
+  chips <- lapply(names(disp), function(key) {
+    s <- srcs[[key]]
+    if (is.null(s)) return(NULL)
+    status <- tolower(cops_or_dash(s$status, "unknown"))
+    at <- cops_parse_timestamp(cops_or_dash(s$collected_at, ""))
+    age <- if (is.na(at)) NA_real_ else as.numeric(difftime(Sys.time(), at, units = "secs"))
+    max_age <- tryCatch(cops_source_max_age(key), error = function(e) NA_real_)
+    cls <- if (status %in% c("running", "waiting")) "is-running"
+           else if (status %in% c("failed", "stuck")) "is-bad"
+           else if (identical(status, "not_configured")) "is-muted"
+           else if (is.finite(age) && is.finite(max_age) && age > max_age) "is-stale"
+           else "is-fresh"
+    label <- if (status %in% c("running", "waiting")) toupper(status)
+             else if (!is.finite(age)) status
+             else cops_fresh_age_label(age)
+    shiny::tags$span(class = paste("cops-src-fresh", cls),
+              title = sprintf("%s: %s%s", disp[[key]], status,
+                              if (is.finite(age)) sprintf(", %ds ago", round(age)) else ""),
+              paste(disp[[key]], label))
+  })
+  chips <- Filter(Negate(is.null), chips)
+  if (length(chips) == 0L) return(NULL)
+  shiny::tags$span(class = "cops-src-fresh-row", chips)
 }
 
 # Persist only durable discovery facts back into the inventory. Runtime health,
@@ -4139,11 +4531,19 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
 #' @param sources  character vector with any of c("ipmi", "ssh", "slurm");
 #'                 if NULL, all three are attempted.
 #' @param force    if TRUE, recollect even when a source is fresh.
-cops_collect_all <- function(sources = NULL, force = FALSE) {
+cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   cops_ensure_collection_dirs()
-  lock_dir <- cops_collection_lock_acquire()
-  on.exit(cops_collection_lock_release(lock_dir), add = TRUE)
   if (is.null(sources)) sources <- c("ipmi", "ssh", "slurm")
+
+  # Per-scope leases: a Slurm-only fast cycle must never be starved by a long
+  # BMC/node sweep, and vice versa.  Publication itself is serialized by a
+  # short merge lease inside cops_merge_collection().
+  slurm_only <- identical(sort(sources), "slurm")
+  lock_dir <- cops_collection_lock_acquire(
+    lock_dir = file.path(COPS_COLLECTION_DIR,
+                         if (slurm_only) ".collect.lock.slurm" else ".collect.lock"),
+    source = paste(sources, collapse = "+"), wait_sec = wait_sec)
+  on.exit(cops_collection_lock_release(lock_dir), add = TRUE)
 
   racks <- cops_read_inventory()
   clusters <- cops_load_clusters()

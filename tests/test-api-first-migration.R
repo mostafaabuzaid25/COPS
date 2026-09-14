@@ -12,7 +12,9 @@
 
 repo <- getwd()
 
-# Set the closed-port API base before api_client.R captures COPS_CONFIG.
+# Set the closed-port API base before COPS_CONFIG$api_base is first read —
+# the binding resolves lazily through cops_site() on first access, so the env
+# override wins as long as nothing read it earlier in this process.
 old_api <- Sys.getenv("COPS_API_BASE")
 Sys.setenv(COPS_API_BASE = "http://127.0.0.1:1")
 

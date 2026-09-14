@@ -624,21 +624,29 @@ server <- function(input, output, session) {
   # never blocks on them. This poll exposes "is a fetch/collection cycle
   # running" plus FETCH DATA's current/total so a thin progress bar can render
   # without freezing any UI.
-  cops_collect_lock_active <- function() {
-    lock_dir <- cops_fs_join(COPS_COLLECTION_DIR, ".collect.lock")
-    owner_file <- cops_fs_join(lock_dir, "pid")
-    if (!cops_fs_dir_exists(lock_dir) || !cops_fs_exists(owner_file)) return(FALSE)
-    owner <- suppressWarnings(as.integer(readLines(owner_file, n = 1, warn = FALSE)))
-    !is.na(owner) && cops_fs_exists(file.path("/proc", as.character(owner)))
-  }
+  # Lease-validated liveness: a lock only counts while its owner's PID, start
+  # time, identity and heartbeat all check out.  Stale/reused-PID leases can
+  # never pin the UI in SYNC; a live-but-unresponsive collector reports STUCK
+  # as an explicit diagnostic state instead of SYNC forever.
+  cops_collect_status <- function() cops_collection_status()
+  cops_collect_lock_active <- function() isTRUE(cops_collect_status()$active)
+
+  collection_stuck <- reactiveVal(FALSE)
 
   bg_fetch_status <- reactivePoll(1000, session,
     checkFunc = function() {
       if (!isTRUE(authenticated())) return("")
       path <- cops_config_file("fetch_status.json")
       info <- if (cops_fs_exists(path)) file.info(path) else NULL
-      paste(cops_fetch_process_active(), cops_collect_lock_active(),
-            if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else "none")
+      coll <- cops_collect_status()
+      lease_sig <- paste(vapply(coll$leases, function(x) {
+        paste(x$state, cops_or_dash(x$origin, ""),
+              if (!is.null(x$lease)) cops_or_dash(x$lease$heartbeat_at, "") else "")
+      }, character(1)), collapse = ",")
+      paste(cops_fetch_process_active(), coll$state, coll$foreground,
+            coll$background, lease_sig,
+            if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else "none",
+            sep = "\037")
     },
     valueFunc = function() {
       if (!isTRUE(authenticated())) return(NULL)
@@ -647,7 +655,9 @@ server <- function(input, output, session) {
         tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
       } else NULL
       fetch_active <- cops_fetch_process_active()
-      collect_active <- cops_collect_lock_active()
+      coll <- cops_collect_status()
+      fetch_stuck <- identical(
+        cops_collection_lease_status(cops_fetch_lock_dir())$state, "stuck")
       state <- cops_clean_scalar(st$state, "")
       current <- suppressWarnings(as.integer(st$current)[1])
       total <- suppressWarnings(as.integer(st$total)[1])
@@ -657,15 +667,24 @@ server <- function(input, output, session) {
       updated <- cops_flex_ts(st$updated_at)
       fresh_terminal <- !is.na(updated) &&
         as.numeric(difftime(Sys.time(), updated, units = "secs")) < 8
-      active <- fetch_active || collect_active
+      # Only INTERACTIVE collection drives SYNC; a scheduled daemon cycle
+      # (origin=scheduled) shows up as per-source RUNNING chips instead.
+      badge <- cops_snapshot_badge_state(fetch_active, coll, fetch_stuck)
+      active <- identical(badge, "sync")
+      if (identical(badge, "stuck")) {
+        return(list(active = FALSE, stuck = TRUE, state = "stuck",
+                    pct = NA_real_,
+                    detail = "Collection heartbeat stale — collector may be hung"))
+      }
       if (!active && !(state %in% c("done", "failed") && fresh_terminal)) return(NULL)
-      # A lock held by any collector means a cycle is running even when the
-      # last fetch status file still shows a terminal state.
+      # A live interactive lease means a cycle is running even when the last
+      # fetch status file still shows a terminal state.
       if (active && !state %in% c("running", "waiting")) state <- "running"
       # Percent is only meaningful while FETCH DATA is publishing counters.
       if (!fetch_active) { current <- 0L; total <- 0L }
       list(
         active = active,
+        stuck = FALSE,
         state = state,
         pct = if (total > 0L) min(100, current / total * 100) else NA_real_,
         detail = if (fetch_active) message else "Collection cycle running"
@@ -675,7 +694,9 @@ server <- function(input, output, session) {
   observe({
     st <- bg_fetch_status()
     active <- isTRUE(!is.null(st) && st$active)
+    stuck <- isTRUE(!is.null(st) && st$stuck)
     if (!identical(active, isolate(refresh_in_progress()))) refresh_in_progress(active)
+    if (!identical(stuck, isolate(collection_stuck()))) collection_stuck(stuck)
   })
 
   cache_info <- reactivePoll(
@@ -687,8 +708,10 @@ server <- function(input, output, session) {
       if (!isTRUE(authenticated())) return("")
       info <- cops_cache_info()
       if (is.null(info)) return("")
-      # mtime has 1s resolution, so a same-second rewrite is caught via size.
-      paste(info$mtime, info$size, sep = "\037")
+      # mtime has 1s resolution, so a same-second rewrite is caught via size;
+      # a same-second same-size republish is caught via the generation marker.
+      paste(info$mtime, info$size, cops_or_dash(info$generation, ""),
+            sep = "\037")
     },
     valueFunc = function() {
       if (!isTRUE(authenticated())) return()
@@ -834,6 +857,7 @@ server <- function(input, output, session) {
     req(session_data_allowed("dashboard:view"))
     time_machine_trigger()
     refreshing <- refresh_in_progress()
+    stuck <- collection_stuck()
     mtime <- cache_mtime()
     if (is.null(mtime)) return(NULL)
     issues_running <- !is.null(issues_job_pidfile()) && nzchar(issues_job_pidfile())
@@ -842,15 +866,20 @@ server <- function(input, output, session) {
                 style = "margin-left: 6px; width: 12px; height: 12px;")
     else NULL
     machine <- cops_snapshot_time_machine_state()
-    state <- if (!is.null(machine)) "TIME MACHINE" else if (isTRUE(refreshing)) "SYNC" else "LIVE"
-    span(
-      class = paste("cops-refresh-badge", if (!is.null(machine)) "is-time-machine" else if (isTRUE(refreshing)) "is-sync" else "is-live"),
+    state <- if (!is.null(machine)) "TIME MACHINE"
+             else if (isTRUE(refreshing)) "SYNC"
+             else if (isTRUE(stuck)) "STUCK" else "LIVE"
+    badge <- span(
+      class = paste("cops-refresh-badge", if (!is.null(machine)) "is-time-machine" else if (isTRUE(refreshing)) "is-sync" else if (isTRUE(stuck)) "is-stuck" else "is-live"),
       title = if (!is.null(machine)) paste("Historical COPS snapshot",
                                            cops_format_timestamp_12h(machine$captured_at, fallback = machine$captured_at))
-              else if (isTRUE(refreshing)) "Synchronizing the data snapshot" else "Live data snapshot",
+              else if (isTRUE(refreshing)) "Synchronizing the data snapshot"
+              else if (isTRUE(stuck)) "Collection heartbeat stale — the collector may be hung"
+              else "Live data snapshot",
       state,
       spinner
     )
+    tagList(badge, cops_source_freshness_ui(raw_snapshot()))
   })
 
   output$time_machine_banner <- renderUI({
@@ -7436,7 +7465,24 @@ server <- function(input, output, session) {
         st$message
       } else "collecting..."
       job_message <- detail
-      cops_job_update(job_id, "running", min(current / total, 0.95), detail)
+      if (identical(state, "waiting")) {
+        # Legitimate lease contention is queued work, never a failure.
+        cops_job_update(job_id, "queued", 0.02, detail)
+      } else {
+        cops_job_update(job_id, "running", min(current / total, 0.95), detail)
+      }
+      # A waiter that died mid-queue leaves a stale "waiting" status behind.
+      status_age <- suppressWarnings(as.numeric(
+        difftime(Sys.time(), cops_flex_ts(st$updated_at), units = "secs")))
+      if (!active && identical(state, "waiting") &&
+          (is.na(status_age) || status_age > 60)) {
+        cops_job_finish(job_id, "failed",
+          "Collection waiter exited before acquiring the collection lease")
+        showNotification("FETCH DATA failed: collection waiter exited",
+                         type = "error", duration = 5)
+        o$destroy()
+        return()
+      }
       if (!active && state %in% c("done", "failed")) {
         if (identical(state, "done")) {
           cops_job_update(job_id, "running", 0.95, "loading snapshot...")
@@ -9311,7 +9357,7 @@ server <- function(input, output, session) {
 
   jobs_selected <- reactiveVal(NULL)
 
-  cops_jobs_table_ui <- function(jobs) {
+  cops_jobs_table_ui <- function(jobs, selected = NULL) {
     if (length(jobs) == 0) {
       return(div(class = "cops-muted", "No background jobs recorded."))
     }
@@ -9327,9 +9373,11 @@ server <- function(input, output, session) {
           if (st %in% c("running", "queued", "pending", "dispatched",
                         "verifying")) "info" else "warn"
       jid <- as.character(j$id %||% j$job_id %||% "")
-      tags$tr(`data-job-id` = jid, class = "cops-job-row",
-        onclick = sprintf(
-          "Shiny.setInputValue('jobs_row','%s',{priority:'event'})", jid),
+      row_cls <- paste("cops-job-row",
+                       if (!is.null(selected) && identical(jid, selected))
+                         "cops-job-selected" else "")
+      tags$tr(`data-job-id` = jid, class = row_cls, tabindex = "0",
+        `data-cops-input` = "jobs_row", `data-cops-value` = jid,
         tags$td(fmt_started(j$started_at)),
         tags$td(fmt_started(if (nzchar(cops_or_dash(j$finished_at, "")))
           j$finished_at else j$updated_at)),
@@ -9477,7 +9525,7 @@ server <- function(input, output, session) {
         selectInput("jobs_status", NULL,
           choices = c("All states" = "", "queued", "dispatched", "running",
                       "verifying", "done", "failed", "cancelled", "timeout"))),
-      cops_jobs_table_ui(shown),
+      cops_jobs_table_ui(shown, selected = sel),
       if (sel_missing)
         div(class = "cops-banner cops-banner-warn",
           "Job is no longer available in the current history window.")

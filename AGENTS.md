@@ -97,6 +97,8 @@ Git commit/push             → never automatically
 ```bash
 Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'
 Rscript --vanilla tests/test-collection.R   # expected: collection architecture tests: OK
+Rscript --vanilla tests/test-collection-lease.R # expected: collection lease tests: OK
+Rscript --vanilla tests/test-snapshot-sync.R # expected: snapshot sync badge tests: OK
 Rscript --vanilla tests/test-retired-assets.R # expected: retired asset tests: OK
 Rscript --vanilla tests/test-clusters-ui.R  # expected: combined clusters and jobs UI tests: OK
 Rscript --vanilla tests/test-racks-workspace-ui.R # expected: rack workspace UI tests: OK
@@ -179,6 +181,43 @@ Exit codes:
   as detached background jobs (`cops_start_background()` + poll helpers in
   `R/api_client.R`); never block the Shiny event loop on agent HTTP or
   ipmitool.
+
+## Collection leases, generations and snapshot freshness
+
+- Writer coordination uses per-scope lock dirs under `COPS_COLLECTION_DIR`:
+  `.collect.lock` (node/BMC collection, FETCH DATA, single-node refresh, live
+  SEL), `.collect.lock.slurm` (Slurm/jobs cycle), `.collect.lock.merge`
+  (merge/publish).  Scopes are independent — a Slurm refresh can publish while
+  the node scope is held.
+- Each lock dir carries `lease.json` written by
+  `cops_collection_lease_write()`: `run_id`, `pid`, `pid_start_time`,
+  `process` (identity), `source`, `phase`, `origin`, `hostname`,
+  `started_at`, `heartbeat_at`.  Validity = dir + lease, live PID,
+  `/proc` start-time match (PID-reuse proof), collector identity, heartbeat
+  younger than `COPS_COLLECTION_LEASE_TTL` (default 600 s, min 30 s).
+- `origin` is `"interactive"` (operator-waited work: FETCH DATA, drawer
+  refresh, live SEL) or `"scheduled"` (the supervised `bin/cops-refresh`
+  daemon cycle, which exports `COPS_COLLECTION_ORIGIN=scheduled`).
+  `cops_collection_origin()` normalizes anything else to `"interactive"`;
+  a legacy pid-only lock is also treated as interactive.  This follows the
+  local `Sys.getenv` tuning-knob convention in `R/collect.R` — it is not a
+  `cops_site()` key.
+- Badge contract (`cops_snapshot_badge_state()`, pure helper in
+  `R/collect.R`): **SYNC** = an interactive collection/publication is in
+  flight; **STUCK** = a lease heartbeat aged out; **LIVE** = only scheduled
+  background cycles (or nothing) — these surface as per-source RUNNING chips
+  instead of globally freezing the badge.  `cops_collection_status()` adds
+  `foreground`/`background`/`stuck` alongside the diagnostic `state`/`active`.
+- `merged/generation.json` is the semantic snapshot version, written LAST by
+  `cops_merge_collection()` (nodes -> RDS -> JSON -> marker).  Readers version
+  on `generation_id`, not mtime/size; the `cache_info` poller checkFunc and
+  `cops_cache_file_id()` include it.  The RDS companion is only served when
+  its generation matches the marker; an RDS that lags `all.json` past the
+  write window falls back to the JSON parse rather than freezing the view.
+- Inspection tools: `bin/cops-lease-check <lock_dir> [ttl]` (PID-reuse-aware
+  lease validation, no R startup), `bin/cops-collect collection-status`
+  (aggregate lease view), `./bin/cops-ui-verify` (mock Playwright harness;
+  `--live` is explicit-only, strictly read-only).
 
 ## Services
 

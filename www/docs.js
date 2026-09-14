@@ -85,7 +85,7 @@
     }, { priority: "event" });
   });
 
-  function handleSelected() {
+  function handleSelected(message) {
     window.setTimeout(function () {
       var main = document.querySelector(".cops-docs-main");
       if (main) main.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -113,6 +113,7 @@
     // data-theme attribute — it reflects the theme actually on screen.
     if (window.getComputedStyle && document.body) {
       var probe = document.createElement("div");
+      probe.setAttribute("data-cops-theme-probe", "1");
       probe.style.cssText = "position:absolute;visibility:hidden;background:var(--cops-bg,#0b1017)";
       document.body.appendChild(probe);
       var bg = window.getComputedStyle(probe).backgroundColor;
@@ -121,6 +122,11 @@
       if (m) return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) < 128;
     }
     return document.documentElement.getAttribute("data-theme") !== "light";
+  }
+
+  function isThemeProbe(node) {
+    return node && node.nodeType === 1 &&
+           node.hasAttribute && node.hasAttribute("data-cops-theme-probe");
   }
 
   function copsUpdateDocImages() {
@@ -139,7 +145,22 @@
 
   function copsWatchDocImages() {
     if (!document.body) return;
-    var observer = new MutationObserver(function () { copsUpdateDocImages(); });
+    var observer = new MutationObserver(function (mutations) {
+      // Ignore mutations caused by copsIsDarkTheme's own probe node — without
+      // this the probe's append/remove re-triggers the observer forever and
+      // starves the page's main thread.
+      var relevant = false;
+      for (var i = 0; i < mutations.length && !relevant; i++) {
+        var m = mutations[i];
+        for (var j = 0; j < m.addedNodes.length; j++)
+          if (!isThemeProbe(m.addedNodes[j])) { relevant = true; break; }
+        if (!relevant) {
+          for (var k = 0; k < m.removedNodes.length; k++)
+            if (!isThemeProbe(m.removedNodes[k])) { relevant = true; break; }
+        }
+      }
+      if (relevant) copsUpdateDocImages();
+    });
     observer.observe(document.body, { childList: true, subtree: true });
     var themeObserver = new MutationObserver(function (mutations) {
       mutations.forEach(function (m) {

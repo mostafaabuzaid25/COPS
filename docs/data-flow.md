@@ -160,7 +160,7 @@ Shiny reads the published snapshot rather than executing infrastructure commands
 
 A rack render, node drawer, topology view, report, or cluster page should only consume normalized/cache data unless the user explicitly triggers a separately authorized action or live-detail request.
 
-The cache layer uses file metadata/content identity to avoid unnecessary reparsing and rerendering.
+The cache layer versions on `merged/generation.json` — the semantic snapshot version written last by `cops_merge_collection()` — rather than mtime/size alone, so a same-second, same-size republish still invalidates the view. The RDS companion is only served when its generation matches the marker; an RDS that lags `all.json` past the write window falls back to the JSON parse instead of freezing the view on stale data.
 
 ## 11. Authorization scope
 
@@ -195,7 +195,17 @@ Interactive refreshes participate in the same writer-lock protocol so multiple p
 
 ## Writer coordination
 
-Full collection, recurring refresh, single-node refresh, and live SEL publication share a PID-owned collection lock.
+Full collection, recurring refresh, single-node refresh, and live SEL publication coordinate through per-scope lock directories under `COPS_COLLECTION_DIR`:
+
+- `.collect.lock` — node/BMC collection, FETCH DATA, single-node refresh, live SEL publication
+- `.collect.lock.slurm` — the Slurm/jobs cycle
+- `.collect.lock.merge` — merge/publish
+
+Scopes are independent: the Slurm cycle can collect and publish while the node/BMC scope lease is held.
+
+Each lock carries `lease.json` (`run_id`, `pid`, `pid_start_time`, `process` identity, `source`, `phase`, `origin`, `hostname`, `started_at`, `heartbeat_at`). A lease is valid only while the recorded PID is alive with a matching `/proc` start time (PID-reuse proof), the process identity looks like a COPS collector, and the heartbeat is younger than `COPS_COLLECTION_LEASE_TTL` (default 600 s).
+
+`origin` distinguishes `"interactive"` work the operator is waiting on (FETCH DATA, drawer refresh, live SEL) from `"scheduled"` daemon cycles (`bin/cops-refresh` exports `COPS_COLLECTION_ORIGIN=scheduled`). The header badge contract follows from this: **SYNC** only while an interactive operation is in flight, **STUCK** when a lease heartbeat ages out, **LIVE** otherwise — routine scheduled cycles surface as per-source RUNNING chips rather than a global SYNC. See `cops_collection_status()` (`foreground`/`background`/`stuck`) and `cops_snapshot_badge_state()`.
 
 A current generation that fails to produce all intended records is published as `partial`; it must not leave missing workers represented by an older successful record.
 

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# cops-ui-verify — deterministic UI verification harness.
+#
+#   bin/cops-ui-verify [--keep] [--port N]
+#   bin/cops-ui-verify --live [--url URL]
+#
+# Mock mode (default): spins up a dedicated Shiny instance against fixture
+# state (mock collection dir, mock racks.csv, scratch auth DB), seeds an
+# authenticated session, then drives it with Playwright + system Chromium.
+# Nothing touches real infrastructure; the instance is bound to 127.0.0.1
+# and killed on exit.
+#
+# --live: STRICTLY READ-ONLY smoke against a running instance (default
+# http://127.0.0.1:3838, override with --url or COPS_UI_LIVE_URL).  It only
+# navigates, observes and screenshots — it never clicks FETCH DATA, power,
+# drain, reboot, SEL or any other state-changing control.  Auth comes from
+# COPS_UI_LIVE_TOKEN or COPS_TEST_USER/COPS_TEST_PASSWORD; it never runs
+# automatically — only when --live is passed explicitly.
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$APP_DIR"
+
+PORT="${COPS_UI_PORT:-43838}"
+KEEP=0
+LIVE=0
+LIVE_URL="${COPS_UI_LIVE_URL:-http://127.0.0.1:3838}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --keep) KEEP=1 ;;
+    --live) LIVE=1 ;;
+    --url) LIVE_URL="$2"; shift ;;
+    --port) PORT="$2"; shift ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+RESULTS="$APP_DIR/tests/ui/results"
+mkdir -p "$RESULTS"
+
+PW_PATH="$(for d in /root/.npm/_npx/*/node_modules "$APP_DIR"/node_modules /usr/local/lib/node_modules; do
+  [ -d "$d/playwright" ] && { echo "$d"; break; }
+done)"
+[ -n "$PW_PATH" ] || { echo "playwright module not found" >&2; exit 2; }
+export COPS_UI_BROWSER="${COPS_UI_BROWSER:-/usr/bin/chromium-browser}"
+
+if [ "$LIVE" = 1 ]; then
+  echo "[live] read-only smoke against $LIVE_URL (no state-changing clicks)"
+  NODE_PATH="$PW_PATH" node tests/ui/live.js "$LIVE_URL" "$RESULTS"
+  exit $?
+fi
+
+WORK="$(mktemp -d /tmp/cops-ui-verify.XXXXXX)"
+
+export COPS_APP_DIR="$APP_DIR"
+export COPS_TEST_MODE=1
+export COPS_SUPERUSERS=root
+export COPS_COLLECTION_DIR="$WORK/collection"
+export COPS_COLLECTION_FILE="$WORK/collection/merged/all.json"
+export COPS_CONFIG_DIR="$WORK/config"
+export COPS_CACHE_DIR="$WORK/cache"
+export COPS_LIB_DIR="$WORK/lib"
+export COPS_RACKS="$WORK/racks.csv"
+export COPS_AUTH_DB="$WORK/auth.sqlite"
+export COPS_AUTH_MODE_FILE="$WORK/auth_mode"
+export COPS_AGENT_REGISTRY="$WORK/agent-registry.sqlite"
+export COPS_FETCH_STATUS_FILE="$WORK/fetch_status.json"
+export COPS_FETCH_LOCK="/tmp/cops-fetch-missing-uiverify.lock"
+# The fixture instance must never reach the production backend: point the
+# API-first command transport at a dead port and bound any spawned collector
+# so fixture clicks cannot fan out to real nodes.
+export COPS_API_BASE="http://127.0.0.1:9"
+export COPS_EXPORTER_TIMEOUT=20
+export COPS_EXPORTER_CONNECT_TIMEOUT=5
+# Keep the fixture instance off the production token/log paths.
+export COPS_AUDIT_LOG="$WORK/audit.log"
+export COPS_API_TOKEN="ui-verify-token"
+# Scope every remaining site-resolved path into the fixture workspace: the
+# fixture app must never open production state at all, even read-only —
+# retired-assets and SEL archives, cluster/credential/security config,
+# token, log, report and lock paths all live under $WORK.
+export COPS_RETIRED_ASSETS_DIR="$WORK/retired-assets"
+export COPS_SEL_ARCHIVE_DIR="$WORK/sel-archive"
+export COPS_CLUSTERS_CONFIG="$WORK/clusters.json"
+export COPS_BMC_CREDS_FILE="$WORK/bmc_creds.json"
+export COPS_BMC_CREDS="$WORK/bmc_creds.json"
+export COPS_BMC_MAP_FILE="$WORK/bmc_map.txt"
+export COPS_LOG_DIR="$WORK/log"
+export COPS_CONSOLE_TOKEN_FILE="$WORK/console-tokens"
+export COPS_CONSOLE_LOG_DIR="$WORK/log"
+export COPS_REFRESH_LOG="$WORK/refresh.log"
+export COPS_REPORTS_DIR="$WORK/reports"
+export COPS_NOTIFY_SNAPSHOT="$WORK/notify-prev-snapshot.rds"
+export COPS_IPMI_CYCLE_FILE="$WORK/collection/cycle_min"
+export COPS_AGENT_CA_DIR="$WORK/agent-ca"
+export COPS_API_TOKEN_FILE="$WORK/api.token"
+export COPS_EXPORTER_TOKEN_FILE="$WORK/exporter.token"
+export COPS_NODE_HOSTS_FILE="$WORK/node_hosts"
+export COPS_PROXY_SECRET_FILE="$WORK/proxy.secret"
+export COPS_SECURITY_CONFIG="$WORK/security.yml"
+export COPS_SNAPSHOT_RESTORE_LOCK="$WORK/snapshot-restore.lock"
+
+echo "[seed] building fixture state"
+TOKEN="$(Rscript --vanilla tests/ui/seed.R | sed -n 's/^TOKEN=//p' | tail -1)"
+[ -n "$TOKEN" ] || { echo "seed did not emit TOKEN" >&2; exit 2; }
+
+echo "[app] starting fixture Shiny on 127.0.0.1:$PORT"
+Rscript --vanilla -e \
+  "setwd('$APP_DIR'); shiny::runApp('$APP_DIR', host='127.0.0.1', port=$PORT, launch.browser=FALSE)" \
+  >"$WORK/app.log" 2>&1 &
+APP_PID=$!
+trap '[ "$KEEP" = 1 ] || { kill $APP_PID 2>/dev/null; wait $APP_PID 2>/dev/null; }; echo "workdir: $WORK"' EXIT
+
+for i in $(seq 1 60); do
+  curl -sf "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break
+  sleep 1
+  [ "$i" = 60 ] && { echo "app did not start"; tail -20 "$WORK/app.log"; exit 2; }
+done
+
+echo "[verify] running Playwright driver"
+NODE_PATH="$PW_PATH" \
+  node tests/ui/verify.js "http://127.0.0.1:$PORT" "$TOKEN" "$RESULTS" "$WORK"
+RC=$?
+
+echo "[done] artifacts in $RESULTS (app log: $WORK/app.log)"
+exit $RC

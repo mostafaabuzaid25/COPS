@@ -35,6 +35,15 @@ if (is.na(COPS_SNAPSHOT_CACHE_MAX_ENTRIES) || COPS_SNAPSHOT_CACHE_MAX_ENTRIES < 
 }
 COPS_SNAPSHOT_CACHE_MAX_ENTRIES <- min(COPS_SNAPSHOT_CACHE_MAX_ENTRIES, 8L)
 
+# The generation commit marker (merged/generation.json) is the semantic
+# version of the snapshot; mtime/size stay as fast pre-checks so a same-second
+# same-size rewrite is still caught by a generation change.
+cops_cache_file_generation <- function(path) {
+  if (exists("cops_snapshot_generation", mode = "function")) {
+    tryCatch(cops_snapshot_generation(path), error = function(e) "")
+  } else ""
+}
+
 cops_cache_file_id <- function(path, info = NULL) {
   if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) {
     return("missing")
@@ -44,6 +53,7 @@ cops_cache_file_id <- function(path, info = NULL) {
     normalizePath(path, winslash = "/", mustWork = FALSE),
     format(as.numeric(info$mtime), scientific = FALSE, digits = 16),
     format(as.numeric(info$size), scientific = FALSE, digits = 16),
+    cops_cache_file_generation(path),
     sep = "|"
   )
 }
@@ -117,7 +127,16 @@ cops_cache_read_path <- function(path) {
       if (is.finite(rds_info$size) && rds_info$size > 0 &&
           as.numeric(difftime(rds_info$mtime, info$mtime, units = "secs")) >= -2) {
         data <- tryCatch(readRDS(rds_path), error = function(e) NULL)
-        if (is.list(data) && !is.null(data$nodes)) {
+        # Generation-consistency: when a commit marker exists, the RDS must
+        # carry exactly that generation.  A mismatch means the RDS is stale —
+        # fall through to the JSON parse instead of serving old data.
+        gen <- cops_cache_file_generation(path)
+        rds_gen <- if (is.list(data)) {
+          cops_or_dash(data$generation_id,
+                       if (is.list(data$meta)) cops_or_dash(data$meta$generation_id, "") else "")
+        } else ""
+        if (is.list(data) && !is.null(data$nodes) &&
+            (!nzchar(gen) || identical(rds_gen, gen))) {
           COPS_SNAPSHOT_CACHE[[key]] <- list(
             file_id = file_id,
             content_id = digest::digest(path, algo = "xxhash64", file = TRUE),
@@ -129,8 +148,23 @@ cops_cache_read_path <- function(path) {
                                   data = data)
           return(data)
         }
+        if (nzchar(gen) && !identical(rds_gen, gen)) {
+          # Stale RDS — parse JSON directly rather than returning nothing.
+          rds_info <- NULL
+        } else {
+          return(NULL)
+        }
+      } else {
+        # The RDS companion lags the JSON beyond the write window.  When a
+        # generation marker exists the JSON is authoritative — an RDS write
+        # that failed or was skipped must not freeze the view on stale data
+        # forever, so fall through to the JSON parse instead of retrying.
+        if (nzchar(cops_cache_file_generation(path))) {
+          rds_info <- NULL
+        } else {
+          return(NULL)
+        }
       }
-      return(NULL)
     }
 
     # Let jsonlite stream from the file instead of allocating a second 47 MB
@@ -144,7 +178,8 @@ cops_cache_read_path <- function(path) {
             else if (is.list(envelope$nodes)) list(
               nodes = envelope$nodes,
               meta = if (is.list(envelope$meta)) envelope$meta else list(),
-              generated_at = envelope$generated_at
+              generated_at = envelope$generated_at,
+              generation_id = envelope$generation_id
             )
             else NULL
     if (!is.null(data)) {
@@ -223,6 +258,7 @@ cops_cache_info <- function() {
     list(path = path,
          mtime = info$mtime,
          size = info$size,
+         generation = cops_cache_file_generation(path),
          time_machine = !is.null(state),
          time_machine_state = state)
   }, error = function(e) NULL)

@@ -3601,7 +3601,7 @@ hr { border-color: var(--cops-border); }
 }
 .cops-custom-interval-unit label {
   font-size: 11px;
-  color: var(--cops-muted);
+  color: var(--cops-text-mute);
   margin-bottom: 4px;
 }
 .cops-custom-interval-unit .form-control {
@@ -4097,23 +4097,53 @@ hr { border-color: var(--cops-border); }
   opacity: 0.9; white-space: nowrap;
 }
 
-/* Jobs page — KPI row, filters, clickable rows, details timeline */
+/* Jobs page — KPI row, filters, clickable rows, details timeline.
+   All colors come from the shared COPS theme tokens so light and dark modes
+   stay correct without a second Jobs-only theme. */
 .cops-kpi-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
-.cops-kpi { min-width: 120px; padding: 10px 14px; border: 1px solid var(--cops-border, #333);
-  border-radius: 6px; background: var(--cops-panel, #1b1f24); }
-.cops-kpi-value { font-size: 22px; font-weight: 600; color: var(--cops-text, #e6e6e6); }
+.cops-kpi { min-width: 120px; padding: 10px 14px; border: 1px solid var(--cops-border);
+  border-radius: 6px; background: var(--cops-surface); }
+.cops-kpi-value { font-size: 22px; font-weight: 600; color: var(--cops-text); }
 .cops-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
-  color: var(--cops-muted, #9aa4b2); }
+  color: var(--cops-text-mute); }
 .cops-jobs-filters { display: flex; gap: 10px; margin: 8px 0 12px; align-items: center; }
 .cops-jobs-filters .form-control { max-width: 220px; }
-.cops-jobs-table tr.cops-job-row { cursor: pointer; }
-.cops-jobs-table tr.cops-job-row:hover { background: var(--cops-hover, #232a33); }
+.cops-jobs-table tr.cops-job-row { cursor: pointer; border-left: 2px solid transparent; }
+/* Bootstrap's .table-striped paints odd rows a fixed #f9f9f9 — near-white
+   under the dark theme's light text.  Re-theme the stripe and cell borders
+   onto the shared tokens.  Specificity ladder: the stripe rules must beat
+   Bootstrap's .table-striped>tbody>tr:nth-of-type(odd) (0,2,2) yet still
+   lose to hover/selected, so hover and selection are raised alongside. */
+.cops-jobs-table.table-striped > tbody > tr:nth-of-type(odd) { background: var(--cops-bg-2); }
+.cops-jobs-table.table-striped > tbody > tr:nth-of-type(even) { background: transparent; }
+.cops-jobs-table.table > thead > tr > th,
+.cops-jobs-table.table > tbody > tr > td { border-color: var(--cops-border); }
+.cops-jobs-table.table-striped > tbody > tr.cops-job-row:hover { background: var(--cops-bg-2); }
+.cops-jobs-table tr.cops-job-row:focus-visible { outline: 2px solid var(--cops-focus); outline-offset: -2px; }
+.cops-jobs-table.table-striped > tbody > tr.cops-job-row.cops-job-selected {
+  background: color-mix(in srgb, var(--cops-accent) 10%, var(--cops-surface));
+  border-left-color: var(--cops-accent);
+}
 .cops-job-timeline { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 .cops-job-stage { padding: 3px 10px; border-radius: 10px; font-size: 11px;
-  letter-spacing: .04em; border: 1px solid var(--cops-border, #333);
-  color: var(--cops-muted, #9aa4b2); }
-.cops-job-stage.done { color: var(--cops-good, #3fb950); border-color: var(--cops-good, #3fb950); }
-.cops-job-stage.active { color: var(--cops-accent, #4d9fff); border-color: var(--cops-accent, #4d9fff); }
-.cops-job-stage.failed { color: var(--cops-bad, #f85149); border-color: var(--cops-bad, #f85149); }
+  letter-spacing: .04em; border: 1px solid var(--cops-border);
+  color: var(--cops-text-mute); }
+.cops-job-stage.done { color: var(--cops-good); border-color: var(--cops-good); }
+.cops-job-stage.active { color: var(--cops-accent); border-color: var(--cops-accent); }
+.cops-job-stage.failed { color: var(--cops-bad); border-color: var(--cops-bad); }
 .cops-job-log { max-height: 240px; overflow: auto; padding: 8px;
-  background: var(--cops-panel, #111417); border-radius: 4px; font-size: 12px; }
+  background: var(--cops-bg-2); color: var(--cops-text);
+  border: 1px solid var(--cops-border); border-radius: 4px; font-size: 12px; }
+
+/* Snapshot badge + per-source freshness chips */
+.cops-refresh-badge.is-stuck { color: var(--cops-warn); border-color: var(--cops-warn); }
+.cops-src-fresh-row { display: inline-flex; gap: 8px; margin-left: 8px;
+  font-family: var(--cops-mono); font-size: 9px; letter-spacing: .04em; }
+.cops-src-fresh { padding: 1px 6px; border-radius: 2px;
+  border: 1px solid var(--cops-border); color: var(--cops-text-mute);
+  background: var(--cops-bg-2); white-space: nowrap; }
+.cops-src-fresh.is-fresh { color: var(--cops-good); border-color: var(--cops-good); }
+.cops-src-fresh.is-running { color: var(--cops-info); border-color: var(--cops-info); }
+.cops-src-fresh.is-stale { color: var(--cops-warn); border-color: var(--cops-warn); }
+.cops-src-fresh.is-bad { color: var(--cops-bad); border-color: var(--cops-bad); }
+.cops-src-fresh.is-muted { color: var(--cops-text-mute); }

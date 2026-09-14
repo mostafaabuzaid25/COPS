@@ -1,0 +1,167 @@
+[
+  {
+    "name": "app shell renders (refresh badge)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "snapshot badge shows a known state",
+    "ok": true,
+    "extra": "LIVE"
+  },
+  {
+    "name": "Jobs KPI row renders",
+    "ok": true,
+    "extra": "4 cards"
+  },
+  {
+    "name": "Jobs KPI card is light-theme surface",
+    "ok": true,
+    "extra": "rgb(255, 255, 255)"
+  },
+  {
+    "name": "Jobs table has rows",
+    "ok": true,
+    "extra": "8 rows"
+  },
+  {
+    "name": "Jobs table shows QUEUED state",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Jobs table shows VERIFYING state",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "odd job row readable (light)",
+    "ok": true,
+    "extra": "rgb(31, 35, 40) on rgb(243, 244, 246)"
+  },
+  {
+    "name": "jobs table header readable (light)",
+    "ok": true,
+    "extra": "rgb(31, 35, 40) on rgb(246, 248, 250)"
+  },
+  {
+    "name": "Jobs row hover is light-theme aware",
+    "ok": true,
+    "extra": "rgb(243, 244, 246)"
+  },
+  {
+    "name": "job row opens details",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "job stage pill readable (light)",
+    "ok": true,
+    "extra": "rgb(26, 127, 55) on rgba(0, 0, 0, 0)"
+  },
+  {
+    "name": "job log readable (light)",
+    "ok": true,
+    "extra": "rgb(31, 35, 40) on rgb(243, 244, 246)"
+  },
+  {
+    "name": "selected job row is visually distinct (light)",
+    "ok": true,
+    "extra": "sel=color(srgb 0.903529 0.941176 0.98549) border=rgb(9, 105, 218)"
+  },
+  {
+    "name": "parent job shows children",
+    "ok": true,
+    "extra": "Children (3)"
+  },
+  {
+    "name": "no horizontal overflow (Jobs, light)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Jobs KPI card is dark-theme surface",
+    "ok": true,
+    "extra": "rgb(18, 25, 35)"
+  },
+  {
+    "name": "job stage pill readable (dark)",
+    "ok": true,
+    "extra": "rgb(47, 179, 68) on rgba(0, 0, 0, 0)"
+  },
+  {
+    "name": "job log readable (dark)",
+    "ok": true,
+    "extra": "rgb(244, 247, 251) on rgb(18, 25, 35)"
+  },
+  {
+    "name": "selected job row is visually distinct (dark)",
+    "ok": true,
+    "extra": "sel=color(srgb 0.0866667 0.139216 0.22) border=rgb(59, 130, 246)"
+  },
+  {
+    "name": "odd job row readable (dark)",
+    "ok": true,
+    "extra": "rgb(244, 247, 251) on rgb(18, 25, 35)"
+  },
+  {
+    "name": "jobs table header readable (dark)",
+    "ok": true,
+    "extra": "rgb(244, 247, 251) on rgb(11, 16, 23)"
+  },
+  {
+    "name": "no horizontal overflow (Jobs, dark)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "fixture slot comp341 starts OFF",
+    "ok": true,
+    "extra": "OFF"
+  },
+  {
+    "name": "badge SYNC for interactive lease (no reload)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "badge LIVE after interactive released, scheduled held (no reload)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "republished generation reaches the view (comp341 OFF→ON, no reload)",
+    "ok": true,
+    "extra": "ON"
+  },
+  {
+    "name": "rack slot exposes delegated node binding",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "rack node click opens the node drawer",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "node drawer exposes REFRESH NODE action button",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "action click reached the server (Refresh notification)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no horizontal overflow (Racks)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no browser console/page errors",
+    "ok": true,
+    "extra": ""
+  }
+]

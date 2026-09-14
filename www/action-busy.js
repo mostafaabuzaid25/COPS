@@ -10,6 +10,11 @@
 // is authoritative for the operation lifecycle; this handler only covers the
 // click -> server gap.  If no re-render happens (e.g. a confirm dialog was
 // cancelled) a safety timer restores the button.
+//
+// Event ordering: the listener runs in the BUBBLE phase and the disable is
+// deferred to a microtask, so Shiny's delegated input binding always observes
+// the click before the control is disabled — disabling first can swallow the
+// event on some browsers and the click never reaches the server.
 (function () {
   var SELECTOR = '[data-cops-busy="action"]';
   var RESTORE_MS = 30000;
@@ -22,9 +27,8 @@
     return s;
   }
 
-  document.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest ? e.target.closest(SELECTOR) : null;
-    if (!btn || btn.disabled || btn.dataset.copsBusy) return;
+  function markBusy(btn) {
+    if (!document.contains(btn) || btn.dataset.copsBusy) return;
     btn.dataset.copsBusy = '1';
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');
@@ -37,5 +41,13 @@
       delete btn.dataset.copsBusy;
       if (sp.parentNode) sp.parentNode.removeChild(sp);
     }, RESTORE_MS);
-  }, true);
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest(SELECTOR) : null;
+    if (!btn || btn.disabled || btn.dataset.copsBusy) return;
+    // Defer past the full event dispatch so the Shiny input binding fires first.
+    if (window.queueMicrotask) queueMicrotask(function () { markBusy(btn); });
+    else setTimeout(function () { markBusy(btn); }, 0);
+  }, false);
 })();

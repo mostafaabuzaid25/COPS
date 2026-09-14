@@ -10,6 +10,10 @@ suppressPackageStartupMessages(library(jsonlite))
 args <- commandArgs(trailingOnly = TRUE)
 base <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
 Sys.setenv(COPS_BASE = base)
+# FETCH DATA is operator-requested work: its leases must carry
+# origin=interactive even if this script were ever spawned under a scheduled
+# environment, so the badge contract (SYNC = interactive in flight) holds.
+Sys.setenv(COPS_COLLECTION_ORIGIN = "interactive")
 if (nzchar(base) && dir.exists(base)) setwd(base)
 
 # Interactive administrators do not inherit the systemd EnvironmentFile.
@@ -33,7 +37,7 @@ source(file.path(base, "R", "collect.R"))
 
 log_path <- file.path(base, "config", "fetch_status.log")
 status_path <- file.path(base, "config", "fetch_status.json")
-fetch_lock <- "/run/cops-fetch-missing.lock"
+fetch_lock <- Sys.getenv("COPS_FETCH_LOCK", "/run/cops-fetch-missing.lock")
 
 write_log <- function(...) {
   line <- paste(..., collapse = " ")
@@ -56,19 +60,68 @@ write_status <- function(state, current, total, nodes, message, phase = "") {
 
 fetch_lock_acquire <- function() {
   if (dir.create(fetch_lock, showWarnings = FALSE)) return(TRUE)
-  owner_file <- file.path(fetch_lock, "pid")
-  owner <- suppressWarnings(as.integer(if (file.exists(owner_file)) {
-    readLines(owner_file, n = 1, warn = FALSE)
-  } else NA_character_))
-  if (!is.na(owner) && file.exists(file.path("/proc", as.character(owner)))) return(FALSE)
+  # PID existence alone proves nothing — validate the lease (start time,
+  # collector identity, heartbeat).  Stale leases are reclaimed, not served.
+  st <- cops_collection_lease_status(fetch_lock)
+  if (isTRUE(st$active)) return(FALSE)
   unlink(fetch_lock, recursive = TRUE)
   dir.create(fetch_lock, showWarnings = FALSE)
 }
 
+# While this fetch waits behind an in-flight collection, adopt its result
+# instead of re-collecting when it publishes fresh data.  Generation-first:
+# a different generation_id whose marker timestamp is at or after this
+# request counts (an unparsable marker timestamp is treated as fresh — the
+# generation changed).  mtime is the fallback for pre-generation snapshots
+# only — when no generation marker exists at all.
+fetch_adopt_fresh <- function(merged_path, gen_path, gen_at_start,
+                              merged_at_start, started, request_started) {
+  gen_now <- cops_snapshot_generation(merged_path)
+  gen_marker <- if (file.exists(gen_path)) {
+    tryCatch(jsonlite::fromJSON(gen_path, simplifyVector = FALSE), error = function(e) NULL)
+  } else NULL
+  gen_time <- if (!is.null(gen_marker)) {
+    cops_parse_timestamp(cops_or_dash(gen_marker$generated_at, ""))
+  } else as.POSIXct(NA)
+  # generated_at is second-granularity while request_started is sub-second;
+  # compare at second resolution so a publish in the same second the request
+  # began still counts as fresh (it can only be the in-flight collection).
+  fresh_generation <- nzchar(gen_now) && !identical(gen_now, gen_at_start) &&
+    (is.na(gen_time) ||
+       floor(as.numeric(gen_time)) >= floor(as.numeric(request_started)))
+  fresh_mtime <- file.exists(merged_path) && {
+    m <- file.info(merged_path)$mtime
+    !is.na(m) && (is.na(merged_at_start) || m > merged_at_start) && m > started
+  }
+  fresh_generation || (!nzchar(gen_now) && fresh_mtime)
+}
+
 run_fetch <- function() {
-  if (!fetch_lock_acquire()) return(2L)
+  request_started <- Sys.time()
+  # Another fetch may legitimately hold the lease: report WAITING and queue
+  # behind it rather than failing with "collection already running".
+  wait_limit <- suppressWarnings(as.numeric(Sys.getenv("COPS_FETCH_WAIT_SECONDS", "3600")))
+  if (is.na(wait_limit) || wait_limit < 60) wait_limit <- 3600
+  if (!fetch_lock_acquire()) {
+    write_log("FETCH DATA waiting: another fetch holds the lease")
+    write_status("waiting", 0L, 5L, 0L, "Waiting for the active fetch", "prepare")
+    while (as.numeric(difftime(Sys.time(), request_started, units = "secs")) < wait_limit) {
+      Sys.sleep(2)
+      if (!cops_collection_lease_status(fetch_lock)$active) break
+      write_status("waiting", 0L, 5L, 0L, "Waiting for the active fetch", "prepare")
+    }
+    if (!fetch_lock_acquire()) {
+      write_log("FETCH DATA failed: fetch lease never released")
+      write_status("failed", 0L, 5L, 0L,
+                   "Timed out waiting for the active fetch", "prepare")
+      return(1L)
+    }
+  }
+  run_id <- cops_collection_run_id()
   writeLines(as.character(Sys.getpid()), file.path(fetch_lock, "pid"))
-  on.exit(unlink(fetch_lock, recursive = TRUE), add = TRUE)
+  cops_collection_lease_write(fetch_lock, run_id = run_id,
+                              phase = "prepare", source = "fetch")
+  on.exit(cops_collection_lock_release(fetch_lock), add = TRUE)
 
   if (file.exists(log_path)) file.remove(log_path)
   write_log("FETCH DATA started")
@@ -121,11 +174,11 @@ run_fetch <- function() {
 
   started <- Sys.time()
   # A fleet collection legitimately runs tens of minutes — wait for the
-  # in-flight run instead of failing after 60s.  If it publishes a fresh
-  # merged snapshot while we wait, adopt it rather than re-collecting.
-  wait_limit <- suppressWarnings(as.numeric(Sys.getenv("COPS_FETCH_WAIT_SECONDS", "3600")))
-  if (is.na(wait_limit) || wait_limit < 60) wait_limit <- 3600
+  # in-flight run instead of failing.  If it publishes a fresh merged snapshot
+  # generation while we wait, adopt it rather than re-collecting.
   merged_path <- file.path(COPS_MERGED_DIR, "all.json")
+  gen_path <- file.path(COPS_MERGED_DIR, "generation.json")
+  gen_at_start <- cops_snapshot_generation(merged_path)
   merged_at_start <- if (file.exists(merged_path)) file.info(merged_path)$mtime else as.POSIXct(NA)
   adopted <- FALSE
   result <- NULL
@@ -136,18 +189,18 @@ run_fetch <- function() {
     result <- tryCatch({
       cops_collect_all(sources = sources, force = force)
       NULL
-    }, error = function(e) conditionMessage(e))
+    }, cops_collection_busy = function(e) "collection already running",
+       error = function(e) conditionMessage(e))
     if (is.null(result) || !grepl("collection already running", result, fixed = TRUE)) break
     elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
     if (elapsed >= wait_limit) break
-    if (file.exists(merged_path)) {
-      m <- file.info(merged_path)$mtime
-      if (!is.na(m) && (is.na(merged_at_start) || m > merged_at_start) &&
-          m > started) {
-        adopted <- TRUE
-        result <- NULL
-        break
-      }
+    # Adoption is generation-based first (same-second rewrites count), with
+    # mtime as the fallback for pre-generation snapshots.
+    if (fetch_adopt_fresh(merged_path, gen_path, gen_at_start,
+                          merged_at_start, started, request_started)) {
+      adopted <- TRUE
+      result <- NULL
+      break
     }
     wait_message <- sprintf("Waiting for the active refresh (%d seconds)",
                             as.integer(elapsed))

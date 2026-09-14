@@ -173,6 +173,10 @@
 }
 
 .cops-racks-control-group { display: flex; align-items: center; gap: 7px; min-width: 0; }
+/* The action cluster can exceed its grid track at mid-width viewports: wrap
+   the buttons inside the group instead of letting them overflow the panel
+   into document-level horizontal scroll. */
+.cops-racks-actions { flex-wrap: wrap; }
 .cops-racks-page-controls,
 .cops-racks-search-control { display: grid; align-self: stretch; }
 .cops-racks-pagination { display: flex; align-items: center; gap: 8px; min-height: 34px; }

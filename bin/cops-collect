@@ -259,6 +259,17 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
   quit(save = "no", status = if (isTRUE(result$ok)) 0L else 1L)
 }
 
+# --- Collection lease diagnostics -------------------------------------------
+# Exit 0 when a verified live collection lease exists; prints the aggregate
+# state (none/active/stuck/stale) plus per-scope lease detail for Jobs/logs.
+if (length(args) > 0 && args[1] %in% c("collection-status", "collection-lease-ok")) {
+  st <- cops_collection_status()
+  if (args[1] == "collection-status") {
+    cat(jsonlite::toJSON(st, auto_unbox = TRUE, null = "null"), "\n", sep = "")
+  }
+  quit(save = "no", status = if (isTRUE(st$active)) 0L else 1L)
+}
+
 run_ipmi <- "--ipmi" %in% args || "--all" %in% args
 run_ssh <- "--ssh" %in% args || "--all" %in% args
 run_slurm <- "--slurm" %in% args || "--all" %in% args

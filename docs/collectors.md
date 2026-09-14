@@ -208,7 +208,9 @@ The objective is bounded fan-out without one slow device serializing the entire 
 
 ## Writer coordination and source states
 
-Full collection, recurring refresh, single-node refresh, and live SEL publication share the PID-owned `collection/.collect.lock` protocol.
+Full collection, recurring refresh, single-node refresh, and live SEL publication coordinate through per-scope lock dirs under `collection/`: `.collect.lock` (node/BMC, FETCH DATA, single-node refresh, live SEL), `.collect.lock.slurm` (Slurm/jobs cycle), and `.collect.lock.merge` (merge/publish). Each carries a PID-owned `lease.json` with `run_id`, `pid`, `pid_start_time`, process identity, `source`, `phase`, `origin`, and `heartbeat_at`; validity requires a live PID, a `/proc` start-time match, collector identity, and a heartbeat younger than `COPS_COLLECTION_LEASE_TTL` (default 600 s).
+
+The `origin` field separates `"interactive"` work (operator-waited: FETCH DATA, drawer refresh, live SEL) from `"scheduled"` daemon cycles — `bin/cops-refresh` exports `COPS_COLLECTION_ORIGIN=scheduled`, and anything else normalizes to `"interactive"`. The app-bar badge shows SYNC only for interactive work; scheduled cycles surface as per-source RUNNING chips. `bin/cops-lease-check` validates a lease without an R startup and `bin/cops-collect collection-status` prints the aggregate view.
 
 Normalized source state includes:
 
@@ -226,6 +228,7 @@ Progress state may use `done` for a successful completed pass. `partial` is not 
 
 - `collection/nodes/<hostname>.json`
 - `collection/merged/all.json`
+- `collection/merged/generation.json` — the semantic snapshot version, written last so readers version on `generation_id` instead of fragile mtime/size pairs
 
 Each source retains its own status, timestamp, and staleness semantics. Merge is the boundary where evidence is combined; collectors must not silently overwrite another source's observation.
 

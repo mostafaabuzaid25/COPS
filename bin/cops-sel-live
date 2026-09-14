@@ -70,11 +70,9 @@ fi
 # and single-node refreshes. The flock above coordinates with the recurring
 # daemon; both are required so every snapshot publisher participates.
 if ! mkdir "$COLLECTION_LOCK" 2>/dev/null; then
-  owner=$(head -n 1 "$COLLECTION_LOCK/pid" 2>/dev/null || true)
-  lock_mtime=$(stat -c %Y "$COLLECTION_LOCK" 2>/dev/null || echo 0)
-  now_epoch=$(date +%s)
-  if { [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; } ||
-     [ $((now_epoch - lock_mtime)) -lt 60 ]; then
+  # Lease-validated busy check: PID reuse or a stale heartbeat can never fake
+  # an active publisher.
+  if "$APP_DIR/bin/cops-lease-check" "$COLLECTION_LOCK" "${COPS_COLLECTION_LEASE_TTL:-600}"; then
     echo "[cops-sel-live] Collection publisher is busy; retry in a moment." >&2
     exit 75
   fi
@@ -85,6 +83,19 @@ if ! mkdir "$COLLECTION_LOCK" 2>/dev/null; then
   fi
 fi
 printf '%s\n' "$$" > "$COLLECTION_LOCK/pid"
+# Write a lease so the UI/Jobs layer can attribute SYNC to this publisher and
+# detect staleness exactly like any other collection scope.  A live SEL
+# read/clear is operator-requested, so origin is always "interactive".
+now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+start_time=$(python3 -c 'import sys
+try:
+    print(open("/proc/%d/stat" % int(sys.argv[1])).read().rsplit(") ", 1)[1].split()[19])
+except Exception:
+    print("")' "$$" 2>/dev/null || true)
+cat > "$COLLECTION_LOCK/lease.json.tmp" <<EOF
+{"run_id":"sel-live-$$-$(date +%s)","pid":$$,"pid_start_time":"$start_time","process":"cops-sel-live","source":"sel","phase":"run","origin":"interactive","hostname":"$(hostname)","started_at":"$now_iso","heartbeat_at":"$now_iso"}
+EOF
+mv "$COLLECTION_LOCK/lease.json.tmp" "$COLLECTION_LOCK/lease.json"
 
 SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
 

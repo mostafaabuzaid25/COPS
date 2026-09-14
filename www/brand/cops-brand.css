@@ -33,7 +33,7 @@
   --cops-bg-3:         var(--cops-elevated);
   --cops-bg-4:         #1f2b3a;
   --cops-border-2:     #3a4b5f;
-  --cops-text-dim:     var(--cops-muted);
+  --cops-text-dim:     var(--cops-text-mute);
   --cops-text-mute:    var(--cops-disabled);
   --cops-accent:       var(--cops-active);
   --cops-accent-dim:   #2b6fc7;
@@ -139,8 +139,8 @@ h1, h2, h3, h4, h5, h6,
 .cops-pill-good    { background: rgba(47,179,68,0.12); color: #6ee787; border-color: rgba(47,179,68,0.35); }
 .cops-pill-warn    { background: rgba(245,163,0,0.12); color: #fcd34d; border-color: rgba(245,163,0,0.35); }
 .cops-pill-bad     { background: rgba(240,62,62,0.12); color: #fca5a5; border-color: rgba(240,62,62,0.35); }
-.cops-pill-muted   { background: var(--cops-elevated); color: var(--cops-muted); border-color: var(--cops-border); }
-.cops-pill-neutral { background: transparent; color: var(--cops-muted); border-color: var(--cops-border); }
+.cops-pill-muted   { background: var(--cops-elevated); color: var(--cops-text-mute); border-color: var(--cops-border); }
+.cops-pill-neutral { background: transparent; color: var(--cops-text-mute); border-color: var(--cops-border); }
 
 /* --------------------------------------------------------------------------
    4. Rack slots — hardware type is a left border, not a full fill
@@ -173,13 +173,13 @@ h1, h2, h3, h4, h5, h6,
   background: repeating-linear-gradient(45deg, #0f151b, #0f151b 4px,
                                         #141b23 4px, #141b23 8px) !important;
   border-color: var(--cops-border) !important;
-  color: var(--cops-muted);
+  color: var(--cops-text-mute);
 }
 
 .cops-slot-nodata {
   background: repeating-linear-gradient(45deg, #18202a, #18202a 5px,
                                         #1e2734 5px, #1e2734 10px) !important;
-  color: var(--cops-muted);
+  color: var(--cops-text-mute);
 }
 
 
@@ -265,7 +265,7 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .nav-tabs > li > a {
-  color: var(--cops-muted);
+  color: var(--cops-text-mute);
   border: none;
 }
 
@@ -288,7 +288,7 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .cops-sensor-section-title {
-  color: var(--cops-muted);
+  color: var(--cops-text-mute);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -309,7 +309,7 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .cops-section-title {
-  color: var(--cops-muted);
+  color: var(--cops-text-mute);
   border-bottom: 1px solid var(--cops-border);
 }
 

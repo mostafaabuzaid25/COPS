@@ -358,6 +358,8 @@ collection/merged/all.json
 
 Shiny renders from the merged snapshot. Opening a rack, node drawer, cluster page, or report must not trigger raw infrastructure commands in the render path.
 
+`collection/merged/generation.json` is written last and is the semantic snapshot version: readers and the Shiny cache poller version on `generation_id`, so a same-second, same-size republish still propagates. The RDS companion is served only when its generation matches the marker, and an RDS lagging the JSON past the write window falls back to the JSON parse rather than freezing the view.
+
 Current failures remain current failures. Older successful evidence may be retained only as explicitly labeled historical/last-known context and must never be promoted to current health.
 
 ## Architecture rules for new work
