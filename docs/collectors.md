@@ -115,7 +115,7 @@ python3 bin/cops-bmc-redfish --creds <bmc_creds.json> --node <host> <bmc_ip> <su
 
 The helper reads the credential file itself and iterates the configured credential profiles (auth failure → next profile; transport failure → stop). Passwords never appear on argv, in output, or in logs. Its stdout is ipmitool-compatible text so the existing parsers (`cops_ipmi_power_state`, `cops_ipmi_fans`, `cops_ipmi_temperatures`, SEL elist parsing, …) are unchanged.
 
-Supported subcommands include `power status/on/off/cycle/reset` (Redfish `ResetType`), `sensors`/`sdr`/`temp`, `fru`, `sel elist`/`sel clear`, `mc info`, and `sweep`. A capability the BMC does not expose over Redfish exits non-zero with `REDFISH_UNAVAILABLE` on stderr — there is no LANplus fallback.
+Supported subcommands include `power status/on/off/cycle/reset` (Redfish `ResetType`), `sensors`/`sdr`/`temp`, `fru`, `sel elist`/`sel clear`, `mc info`, and `sweep`. Failure reporting is explicit: a BMC that cannot be reached or that rejects every credential profile exits 255 with `REDFISH_UNAVAILABLE` on stderr, while a capability the BMC does not expose over Redfish exits 4 with `UNSUPPORTED` — there is no LANplus fallback.
 
 Bulk SEL is deliberately bounded to the most recent entries.
 

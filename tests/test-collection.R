@@ -109,6 +109,12 @@ expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on pa
 expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
 expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
              "bmc_unreachable", "IPMI unreachable parser")
+expect_equal(cops_ipmi_power_state("", "UNSUPPORTED: no LogService found"),
+             "unsupported", "Redfish UNSUPPORTED maps to its own state")
+expect_equal(cops_ipmi_power_state("", "REDFISH_UNAVAILABLE: auth:401"),
+             "redfish_unavailable", "Redfish auth failure is not 'unreachable'")
+expect_equal(cops_ipmi_power_state("", "REDFISH_UNAVAILABLE: transport:timed out"),
+             "bmc_unreachable", "Redfish transport failure still means unreachable")
 last_known <- cops_ipmi_with_last_known(
   list(power = "bmc_unreachable", state = "failed", collected_at = "2026-08-31T12:10:00Z"),
   list(power = "off", state = "collected", collected_at = "2026-08-31T12:00:00Z"))

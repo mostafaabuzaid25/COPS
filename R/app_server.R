@@ -1982,12 +1982,26 @@ server <- function(input, output, session) {
     cops_audit_log("asset_retire", target = node, reason = reason,
                    result = "success", actor = actor, session_id = session_id)
     # Registry lifecycle: mark the asset retired so it leaves every active
-    # scope and stops generating alerts/jobs.  History is preserved.
-    tryCatch({
+    # scope and stops generating alerts/jobs.  History is preserved.  If the
+    # audited API path fails the registry still says "active" — which also
+    # blocks a later recommission — so the failure is surfaced, not
+    # swallowed.
+    reg_ok <- tryCatch({
       res <- cops_resolve_asset(node)
-      if (!is.null(res) && exists("cops_asset_retire"))
-        cops_api_asset_retire(res$asset_id, actor = actor)
-    }, error = function(e) NULL)
+      if (is.null(res)) TRUE else {
+        ares <- cops_api_asset_retire(res$asset_id, actor = actor)
+        isTRUE(ares$ok)
+      }
+    }, error = function(e) FALSE)
+    if (!isTRUE(reg_ok)) {
+      cops_audit_log("asset_retire", target = node,
+                     result = "registry lifecycle update failed",
+                     actor = actor, session_id = session_id)
+      showNotification(
+        paste("Inventory retired, but the registry lifecycle update failed —",
+              "recommission may need manual repair."),
+        type = "warning", duration = 10)
+    }
     layout_trigger(layout_trigger() + 1L)
     inv_table_trigger(inv_table_trigger() + 1L)
     retired_trigger(retired_trigger() + 1L)
@@ -7981,7 +7995,7 @@ server <- function(input, output, session) {
       complete <- isTRUE(page_frame$complete[i])
       bmc_state <- if (identical(bmc_check, "—")) {
         "missing"
-      } else if (grepl("fail|unreach|error|down|timeout|denied|closed",
+      } else if (grepl("fail|unreach|error|down|timeout|denied|closed|unavail|unsupported",
                        bmc_check, ignore.case = TRUE)) {
         "bad"
       } else if (grepl("ok|pass|reach|up|on|redfish", bmc_check,

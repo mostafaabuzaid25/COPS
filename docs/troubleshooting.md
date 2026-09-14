@@ -155,7 +155,10 @@ curl -k -u '<user>:<password>' https://<bmc>/redfish/v1/Systems
 
 Use this only in a controlled admin shell; avoid leaking credentials into shell history where local policy prohibits it.
 
-A Redfish failure does not imply LANplus must fail. COPS can use local LANplus fallback for required BMC evidence.
+There is no LANplus fallback on the management side. If the BMC does not
+expose a capability over Redfish, the helper reports an explicit
+`UNSUPPORTED`/`REDFISH_UNAVAILABLE` state; fixing the BMC's Redfish
+exposure (or the network path to TCP 443) is the only repair.
 
 ## Power action says BMC IP not found
 

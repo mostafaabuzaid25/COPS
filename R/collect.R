@@ -1797,6 +1797,16 @@ cops_ipmi_power_state <- function(out, err) {
   txt <- tolower(trimws(paste(out, err, collapse = " ")))
   if (grepl("power is on", txt)) return("on")
   if (grepl("power is off", txt)) return("off")
+  # Explicit helper states first — they are more precise than the generic
+  # unreachable heuristics.  UNSUPPORTED = capability gap; a transport
+  # REDFISH_UNAVAILABLE is still "bmc_unreachable" (the BMC is down); the
+  # remaining REDFISH_UNAVAILABLE causes (auth rejected, malformed Redfish,
+  # no Systems member) mean "BMC reachable, Redfish broken".
+  if (grepl("unsupported:", txt)) return("unsupported")
+  if (grepl("redfish_unavailable:", txt)) {
+    if (grepl("transport:", txt)) return("bmc_unreachable")
+    return("redfish_unavailable")
+  }
   if (grepl("insufficient resources|unable to establish|timeout|unreachable|no route|cannot connect|no response", txt)) {
     return("bmc_unreachable")
   }
