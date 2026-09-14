@@ -124,6 +124,18 @@ sc <- cops_asset_scope(cops_registry_get_asset("rogue-1", con))
 expect(isTRUE(sc$unplaced) && isTRUE(sc$alertable),
        "live agent outside inventory is unplaced but observable")
 
+# Central alert-scope exclusion set: parked (retired) assets contribute their
+# names; alertable assets protect them.  Asset a is retired here, rogue-1 is
+# live/alertable, node-b is an unobservable ghost — ghosts do NOT exclude.
+excl <- cops_alert_excluded_names()
+expect("node-a" %in% excl, "retired asset's names leave alert scope")
+expect(!("rogue-node" %in% excl), "alertable asset's names stay in scope")
+expect(!("node-b" %in% excl),
+       "unobservable ghost must not suppress a same-named snapshot node")
+excl_con <- cops_alert_excluded_names(con = con)
+expect(identical(sort(excl), sort(excl_con)),
+       "exclusion set is identical on a caller-supplied connection")
+
 # --- C. Aliases ----------------------------------------------------------------
 cops_registry_add_alias(a$asset_id, "node-a.example.edu", "test",
                         "authoritative", con, kind = "fqdn")
@@ -367,6 +379,30 @@ for (k in c("done", "failed", "timeout", "cancelled"))
 roll2 <- cops_job_parent_rollup("p-2")
 expect(!identical(roll2$status, "done"),
        "parent with failed/timeout/cancelled children is never DONE")
+
+# --- M2. JSONL journal import into the SQLite job store -----------------------
+jl <- cops_job_journal_path()
+cat(jsonlite::toJSON(list(
+    id = "j-legacy", job_id = "j-legacy", type = "agent", target = "node-a",
+    command = "LEGACY", status = "done", state = "done", progress = 1,
+    created_at = "2024-01-01T00:00:00Z", started_at = "2024-01-01T00:00:00Z",
+    updated_at = "2024-01-01T00:00:01Z", finished_at = "2024-01-01T00:00:01Z"),
+  auto_unbox = TRUE), "\n", file = jl, append = TRUE)
+jcon <- cops_job_db()
+DBI::dbExecute(jcon, "DELETE FROM job_meta WHERE key = 'jsonl_imported'")
+cops_job_store_import_jsonl(jcon)
+imp <- Filter(function(j) identical(j$id, "j-legacy"), cops_job_history(500L))
+expect(length(imp) == 1L && identical(imp[[1]]$status, "done"),
+       "legacy JSONL journal imports into the SQLite store")
+expect(!file.exists(jl) && file.exists(paste0(jl, ".imported")),
+       "imported JSONL journal is renamed, not deleted")
+# Re-import is a no-op: the flag guards it even if the file reappears.
+DBI::dbExecute(jcon, "INSERT OR REPLACE INTO jobs (id, status) VALUES ('j-legacy', 'imported-once')")
+cops_job_store_import_jsonl(jcon)
+imp2 <- Filter(function(j) identical(j$id, "j-legacy"), cops_job_history(500L))
+expect(identical(imp2[[1]]$status, "imported-once"),
+       "the jsonl_imported flag prevents a second import")
+DBI::dbDisconnect(jcon)
 
 # --- N. Fresh DB skips obsolete tables; old DBs keep them -------------------
 db2 <- tempfile(fileext = ".sqlite")

@@ -8,6 +8,7 @@ adds the Agent Mode surface:
     GET  /api/v1/agent/action-status
     GET  /api/v1/slurm/identity|identity-map  (controller profile)
     GET  /api/v1/vms                          (hypervisor profile)
+    GET  /api/v1/hardware[/<capability>]      (in-band Redfish/IPMI)
     GET  /metrics                             (OpenMetrics)
     POST /api/v1/agent/actions/update|reboot|shutdown
     POST /api/v1/vm/<name>/start|shutdown|stop|reset
@@ -32,6 +33,7 @@ from urllib.parse import urlparse
 
 from . import SCHEMA_VERSION
 from .actions import ActionValidator
+from .collectors import hardware as hw_mod
 from .collectors import identity as identity_mod
 from .collectors import slurm as slurm_mod
 from .collectors import system as system_mod
@@ -94,6 +96,9 @@ class AgentState(object):
         self.allowed_networks = _parse_allow(cfg.allow_nets)
         self._identity_cache = {"data": None, "at": 0}
         self._lock = threading.Lock()
+        # Fingerprint of this node's own enrolled cert — the "self" role
+        # pin for peer classification (lazy; only read when mTLS exists).
+        self._local_cert_fp = None
 
     def identity(self, refresh=False, max_age=60):
         """Identity payload, cached for max_age seconds (default 60).
@@ -162,9 +167,27 @@ class AgentState(object):
             cert = None
         return bool(cert)
 
+    def peer_role(self, handler):
+        """'management' / 'self' / '' for the TLS peer — an enrolled
+        agent cert from a DIFFERENT node is not an operator credential."""
+        from . import mgmt_ca
+        sock = getattr(handler, "connection", None)
+        try:
+            cert = sock.getpeercert() if sock else None
+            der = sock.getpeercert(binary_form=True) if sock else None
+        except Exception:
+            cert = der = None
+        legacy = os.environ.get(
+            "COPS_AGENT_LEGACY_PEER_CA", "") == "1"
+        return mgmt_ca.peer_role(
+            cert, der, local_cert_fp=self._local_cert_fp,
+            legacy_peer_ca=legacy)
+
     def action_authenticated(self, handler):
-        """mTLS peer cert when enrolled, else legacy action token."""
-        if self.tls_peer_ok(handler):
+        """mTLS peer cert when enrolled, else legacy action token.
+        Action endpoints accept the management identity or this node's
+        own certificate — not another node's agent cert."""
+        if self.peer_role(handler) in ("management", "self"):
             return True
         return self.token_ok(handler.headers)
 
@@ -381,6 +404,21 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/vms":
             return self._send_json(virt_mod.api_vms(cfg))
 
+        if path == "/api/v1/hardware" or \
+                path.startswith("/api/v1/hardware/"):
+            refresh = params.get("refresh") in ("1", "true", "yes")
+            if path == "/api/v1/hardware":
+                capability = None
+            else:
+                capability = path[len("/api/v1/hardware/"):]
+                if capability not in hw_mod.HARDWARE_CAPABILITIES:
+                    return self._send_json(api(
+                        False, status="not_found",
+                        message="unknown hardware capability '%s'"
+                                % capability), status=404)
+            return self._send_json(
+                self._hardware_api(cfg, capability, refresh))
+
         if path == "/api/v1/slurm/identity":
             return self._send_json(slurm_mod.api_slurm_identity())
         if path == "/api/v1/slurm/identity-map":
@@ -474,6 +512,14 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             return self._send_json(slurm_mod.api_slurm_job(m.group(1)))
         return self._send_json(api(False, status="not_found",
                                    message="unknown endpoint"), status=404)
+
+    def _hardware_api(self, cfg, capability, refresh):
+        """In-band hardware endpoint backed by a cached provider chain."""
+        col = getattr(self.state, "hw_collector", None)
+        if col is None:
+            col = hw_mod.HardwareCollector(cfg)
+            self.state.hw_collector = col
+        return col.api(capability=capability, force=refresh)
 
     def _api_agent_summary(self):
         cfg = self.state.cfg
@@ -735,6 +781,18 @@ def build_server(cfg, scheduler):
                 raise
             ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
         ctx.load_verify_locations(cfg.ca_file)
+        # The management CA is a second trust root — the COPS backend's
+        # client cert is issued by it, so management calls verify here
+        # while still being distinguishable from node certs by issuer CN.
+        from . import mgmt_ca
+        mgmt = mgmt_ca.ensure_mgmt_ca(cfg, quiet=True)
+        if mgmt:
+            try:
+                ctx.load_verify_locations(mgmt)
+            except Exception as e:
+                sys.stderr.write("cops-agent: could not load "
+                                 "management CA %s: %s\n" % (mgmt, e))
+        state._local_cert_fp = mgmt_ca.local_cert_fingerprint(cfg)
         ctx.verify_mode = (ssl.CERT_REQUIRED if cfg.tls_required
                            else ssl.CERT_OPTIONAL)
         server.socket = ctx.wrap_socket(server.socket, server_side=True)

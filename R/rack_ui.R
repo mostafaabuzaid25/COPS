@@ -392,9 +392,12 @@ cops_render_vertical_pdu <- function(pdu) {
   feed <- cops_or_dash(pdu$feed, "")
   device <- cops_or_dash(pdu$device, "")
   label <- cops_or_dash(pdu$label, sprintf("PDU %s", pdu$slot))
+  conflicts <- cops_or_dash(pdu$conflict, character(0))
   detail <- paste(Filter(nzchar, c(
     sprintf("%s / vertical bay %s", pdu$rack, pdu$slot),
     if (nzchar(device)) paste("Device:", device) else "Unassigned bay",
+    if (length(conflicts))
+      paste("CONFLICT: bay also claimed by", paste(conflicts, collapse = ", ")),
     if (nzchar(amps)) paste("Rating:", rating) else "Rated amperage not set",
     if (nzchar(voltage)) paste("Voltage:", voltage) else "",
     if (nzchar(phase)) paste("Phase:", phase) else "",
@@ -404,7 +407,8 @@ cops_render_vertical_pdu <- function(pdu) {
   tags$button(
     type = "button",
     class = paste("cops-vertical-pdu", paste0("is-", tone),
-                  if (configured) "is-configured" else "is-empty"),
+                  if (configured) "is-configured" else "is-empty",
+                  if (length(conflicts)) "is-conflict"),
     title = detail,
     `aria-label` = gsub("\n", ". ", detail, fixed = TRUE),
     `data-cops-input` = "rack_pdu_slot_click",

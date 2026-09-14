@@ -32,24 +32,33 @@ cops_asset_history_write <- function(asset_id, change_type,
   on.exit(if (own) cops_registry_close(con))
   now <- cops_registry_now()
   DBI::dbWithTransaction(con, {
-    cops_registry_exec(con,
-      "UPDATE asset_history SET valid_to = ?
-       WHERE asset_id = ? AND valid_to IS NULL", list(now, asset_id))
-    cops_registry_exec(con,
-      "INSERT INTO asset_history
-         (asset_id, valid_from, valid_to, hostname, rack, ru, height,
-          profile, bmc_ip, lifecycle_state, change_type, changed_by, job_id)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      list(asset_id, now,
-           cops_registry_str(state$hostname),
-           cops_registry_str(state$rack),
-           cops_registry_str(state$ru),
-           cops_registry_str(state$height),
-           cops_registry_str(state$profile),
-           cops_registry_str(state$bmc_ip),
-           cops_registry_str(state$lifecycle_state) %||% "active",
-           change_type, changed_by, job_id))
+    .cops_asset_history_row(con, asset_id, change_type, state,
+                           changed_by, job_id, now)
   })
+  invisible(TRUE)
+}
+
+# Inner write — callers holding their own transaction (asset merge) use
+# this directly; SQLite has no nested BEGIN support.
+.cops_asset_history_row <- function(con, asset_id, change_type, state,
+                                    changed_by, job_id, now) {
+  cops_registry_exec(con,
+    "UPDATE asset_history SET valid_to = ?
+     WHERE asset_id = ? AND valid_to IS NULL", list(now, asset_id))
+  cops_registry_exec(con,
+    "INSERT INTO asset_history
+       (asset_id, valid_from, valid_to, hostname, rack, ru, height,
+        profile, bmc_ip, lifecycle_state, change_type, changed_by, job_id)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    list(asset_id, now,
+         cops_registry_str(state$hostname),
+         cops_registry_str(state$rack),
+         cops_registry_str(state$ru),
+         cops_registry_str(state$height),
+         cops_registry_str(state$profile),
+         cops_registry_str(state$bmc_ip),
+         cops_registry_str(state$lifecycle_state) %||% "active",
+         change_type, changed_by, job_id))
   invisible(TRUE)
 }
 
@@ -162,7 +171,8 @@ cops_inventory_reconcile <- function(racks = NULL, actor = "inventory",
       a$canonical_hostname %||% a$inventory_name %||% a$os_hostname),
     rack = cops_registry_str(a$rack), ru = cops_registry_str(a$ru),
     height = cops_registry_str(a$height),
-    profile = cops_registry_str(a$profile),
+    profile = cops_registry_str(
+      a$physical_profile %||% a$profile),
     bmc_ip = cops_registry_str(a$bmc_ip),
     lifecycle_state = cops_registry_str(a$lifecycle_state) %||% "active")
 }
@@ -195,10 +205,15 @@ cops_inventory_apply_row <- function(row, actor = "inventory", job_id = "",
 
   fields <- list(asset_id = asset_id, inventory_name = host,
                  in_inventory = 1L, inventory_present = 1L)
-  for (f in c("rack", "ru", "height", "profile", "bmc_ip")) {
+  for (f in c("rack", "ru", "height", "bmc_ip")) {
     v <- cops_registry_str(row[[f]])
     if (!is.na(v)) fields[[f]] <- v
   }
+  # The file's `profile` is a PHYSICAL classification (server/switch/pdu…);
+  # it lands on physical_profile so it can never collide with the agent's
+  # runtime profile (compute/oob/…) stored in `profile`.
+  pv <- cops_registry_str(row$profile)
+  if (!is.na(pv)) fields$physical_profile <- pv
   if (created) {
     fields$status <- "inventory_only"
     fields$lifecycle_state <- "active"
@@ -229,8 +244,8 @@ cops_inventory_apply_row <- function(row, actor = "inventory", job_id = "",
     else if (!identical(cops_registry_str(prev$ru),
                         cops_registry_str(now$ru)))
       change <- "ru_moved"
-    else if (!identical(cops_registry_str(prev$profile),
-                        cops_registry_str(now$profile)))
+    else if (!identical(cops_registry_str(prev$physical_profile),
+                        cops_registry_str(now$physical_profile)))
       change <- "profile_changed"
     else if (as.integer(prev$in_inventory %||% 0L) == 0L)
       change <- "recommissioned"
@@ -388,6 +403,42 @@ cops_assets_alertable <- function(assets = NULL, con = NULL) {
                             drop = FALSE]
 }
 
+#' Snapshot-node names the asset registry has removed from alert scope.
+#' The rule engine uses this ONE contract instead of re-filtering: a name is
+#' excluded only when every registry asset claiming it is non-alertable
+#' (retired/merged) — if any alertable asset also carries the name, the live
+#' asset wins and the node keeps evaluating.  Fail-open: a registry error
+#' returns an empty set so alerting is never silently disabled by an outage.
+cops_alert_excluded_names <- function(con = NULL) {
+  tryCatch({
+    own <- is.null(con)
+    if (own) {
+      con <- cops_registry_db()
+      cops_registry_init(con)
+    }
+    on.exit(if (own) cops_registry_close(con))
+    assets <- cops_registry_list_assets(con = con)
+    if (is.null(assets) || !nrow(assets)) return(character(0))
+    assets <- cops_assets_scope(assets)
+    strv <- function(x) ifelse(is.na(x), "", tolower(as.character(x)))
+    parked <- strv(assets$lifecycle_state) %in% c("retired", "merged") |
+              strv(assets$status) %in% c("retired", "merged")
+    name_fields <- c("inventory_name", "os_hostname", "slurm_name",
+                     "canonical_hostname", "fqdn", "agent_id")
+    names_of <- function(rows) {
+      if (!nrow(rows)) return(character(0))
+      vals <- unlist(lapply(name_fields, function(f)
+        if (f %in% names(rows)) as.character(rows[[f]]) else character(0)),
+        use.names = FALSE)
+      unique(tolower(vals[!is.na(vals) & nzchar(vals)]))
+    }
+    # Only parked (retired/merged) assets suppress — unobservable ghosts do
+    # not, so a stale registry flag can never silence live telemetry.
+    setdiff(names_of(assets[parked, , drop = FALSE]),
+            names_of(assets[assets$scope_alertable, , drop = FALSE]))
+  }, error = function(e) character(0))
+}
+
 # ---------------------------------------------------------------------------
 # BMC map migration — one-time move from name-keyed map to asset relationship
 # ---------------------------------------------------------------------------
@@ -450,54 +501,63 @@ cops_asset_merge <- function(primary_id, duplicate_id, evidence = "",
   dup <- cops_registry_get_asset(duplicate_id, con)
   if (is.null(pri) || is.null(dup)) return(invisible(FALSE))
 
-  # Carry over fields the primary lacks (agent/hardware/runtime facts).
-  carry <- c("agent_id", "os_hostname", "canonical_hostname", "fqdn",
-             "machine_id_hash", "product_uuid", "serial", "agent_version",
-             "api_version", "schema_version", "installed_version",
-             "certificate_fingerprint", "certificate_serial",
-             "certificate_expiry", "last_seen", "agent_uptime_s",
-             "routes_json", "capabilities_json", "health_json", "virt_json",
-             "slurm_name", "slurm_hostname", "slurm_addr", "cluster",
-             "ssh_host", "ssh_port", "desired_version", "update_channel",
-             "update_policy", "last_update_job", "last_update_result")
-  fields <- list(asset_id = primary_id)
-  for (f in carry) {
-    pv <- cops_registry_str(pri[[f]]); dv <- cops_registry_str(dup[[f]])
-    if ((is.na(pv) || !nzchar(pv)) && !is.na(dv) && nzchar(dv))
-      fields[[f]] <- dv
-  }
-  if (cops_registry_str(pri$status) %in%
-      c("inventory_only", "slurm_only", "enrollment_pending")) {
-    ds <- cops_registry_str(dup$status)
-    if (!is.na(ds) && ds %in% c("registered", "healthy", "enrollment_pending"))
-      fields$status <- ds
-  }
-  cops_registry_upsert_asset(fields, con)
+  # A merge is all-or-nothing: field carry-over, alias/job moves, parking
+  # and history either all commit or all roll back — a half-merged pair
+  # would corrupt identity permanently.
+  DBI::dbWithTransaction(con, {
+    # Carry over fields the primary lacks (agent/hardware/runtime facts).
+    carry <- c("agent_id", "os_hostname", "canonical_hostname", "fqdn",
+               "machine_id_hash", "product_uuid", "serial", "agent_version",
+               "api_version", "schema_version", "installed_version",
+               "certificate_fingerprint", "certificate_serial",
+               "certificate_expiry", "last_seen", "agent_uptime_s",
+               "routes_json", "capabilities_json", "health_json",
+               "virt_json", "slurm_name", "slurm_hostname", "slurm_addr",
+               "cluster", "ssh_host", "ssh_port", "desired_version",
+               "update_channel", "update_policy", "last_update_job",
+               "last_update_result")
+    fields <- list(asset_id = primary_id)
+    for (f in carry) {
+      pv <- cops_registry_str(pri[[f]]); dv <- cops_registry_str(dup[[f]])
+      if ((is.na(pv) || !nzchar(pv)) && !is.na(dv) && nzchar(dv))
+        fields[[f]] <- dv
+    }
+    if (cops_registry_str(pri$status) %in%
+        c("inventory_only", "slurm_only", "enrollment_pending")) {
+      ds <- cops_registry_str(dup$status)
+      if (!is.na(ds) && ds %in% c("registered", "healthy",
+                                  "enrollment_pending"))
+        fields$status <- ds
+    }
+    cops_registry_upsert_asset(fields, con)
 
-  # Move the duplicate's aliases + update jobs to the primary.
-  cops_registry_exec(con,
-    "UPDATE aliases SET asset_id = ? WHERE asset_id = ?",
-    list(primary_id, duplicate_id))
-  tryCatch(cops_registry_exec(con,
-    "UPDATE update_jobs SET asset_id = ? WHERE asset_id = ?",
-    list(primary_id, duplicate_id)), error = function(e) NULL)
+    # Move the duplicate's aliases + update jobs to the primary.
+    cops_registry_exec(con,
+      "UPDATE aliases SET asset_id = ? WHERE asset_id = ?",
+      list(primary_id, duplicate_id))
+    tryCatch(cops_registry_exec(con,
+      "UPDATE update_jobs SET asset_id = ? WHERE asset_id = ?",
+      list(primary_id, duplicate_id)), error = function(e) NULL)
 
-  # Park the duplicate: unlinked, unalertable, still queryable.
-  cops_registry_upsert_asset(list(
-    asset_id = duplicate_id, status = "merged", lifecycle_state = "merged",
-    in_inventory = 0L, inventory_present = 0L, agent_id = NULL), con)
-  # agent_id NULL would skip the column — clear it explicitly.
-  cops_registry_exec(con,
-    "UPDATE assets SET agent_id = NULL, last_seen = NULL,
-       machine_id_hash = NULL, product_uuid = NULL, serial = NULL
-     WHERE asset_id = ?",
-    list(duplicate_id))
+    # Park the duplicate: unlinked, unalertable, still queryable.
+    cops_registry_upsert_asset(list(
+      asset_id = duplicate_id, status = "merged", lifecycle_state = "merged",
+      in_inventory = 0L, inventory_present = 0L, agent_id = NULL), con)
+    # agent_id NULL would skip the column — clear it explicitly.
+    cops_registry_exec(con,
+      "UPDATE assets SET agent_id = NULL, last_seen = NULL,
+         machine_id_hash = NULL, product_uuid = NULL, serial = NULL
+       WHERE asset_id = ?",
+      list(duplicate_id))
 
-  note <- sprintf("merged into %s (%s)", primary_id, evidence)
-  cops_asset_history_write(duplicate_id, "merged",
-    state = .cops_asset_hist_state(dup), changed_by = actor, con = con)
-  cops_asset_history_write(primary_id, "absorbed_duplicate",
-    state = .cops_asset_hist_state(cops_registry_get_asset(primary_id, con)),
-    changed_by = paste(actor, note), con = con)
+    note <- sprintf("merged into %s (%s)", primary_id, evidence)
+    hnow <- cops_registry_now()
+    .cops_asset_history_row(con, duplicate_id, "merged",
+      state = .cops_asset_hist_state(dup), changed_by = actor,
+      job_id = "", now = hnow)
+    .cops_asset_history_row(con, primary_id, "absorbed_duplicate",
+      state = .cops_asset_hist_state(cops_registry_get_asset(primary_id, con)),
+      changed_by = paste(actor, note), job_id = "", now = hnow)
+  })
   invisible(TRUE)
 }

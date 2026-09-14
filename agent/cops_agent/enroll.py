@@ -321,6 +321,15 @@ def cmd_setup(args):
         with open(ca_path, "w", encoding="utf-8") as f:
             f.write(ca)
         _service_readable(ca_path, 0o644)
+    # The management CA is a separate trust root for the operator-side
+    # mTLS identity; cops-updater loads it to classify management-role
+    # peers.  Distributed here (and via GET /api/v1/agents/mgmt-ca).
+    mgmt_ca = data.get("mgmt_ca_certificate")
+    if mgmt_ca and "BEGIN CERTIFICATE" in mgmt_ca:
+        mgmt_ca_path = os.path.join(CONFIG_DIR, "mgmt-ca.crt")
+        with open(mgmt_ca_path, "w", encoding="utf-8") as f:
+            f.write(mgmt_ca)
+        _service_readable(mgmt_ca_path, 0o644)
     agent_id = data.get("agent_id")
     if agent_id:
         state_dir = os.path.dirname(args.agent_id_file or

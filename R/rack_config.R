@@ -50,7 +50,10 @@ COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
                             COPS_INVENTORY_DERIVED)
 #' Live agent linkage carried alongside the derived columns (never written
 #' to the CSV — `cops_inventory_write` subsets to FILE_COLUMNS only).
-COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state")
+#' `agent_profile` exposes the agent's RUNTIME role so it stays visible
+#' without ever colliding with the file's physical `profile` column.
+COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state",
+                               "agent_profile")
 # Display order matches the inventory table's body-cell order exactly.
 # Reduced format: secondary fields fold into their primary cell (type under
 # the asset name, RU/height into location, all three routes stacked, BMC
@@ -69,6 +72,14 @@ COPS_PROFILE_KIND <- c(cpu = "server", compute = "server", gpu = "server",
                        network = "switch", switch = "switch",
                        pdu = "pdu", rack_pdu = "rack_pdu",
                        oob = "infrastructure", infrastructure = "infrastructure")
+
+#' Agent runtime roles that describe a physical machine kind and may
+#' therefore update the file's physical `profile` cell.  Runtime-only
+#' fabric roles (`oob`, and the device aliases that resolve onto it) are
+#' agent deployment roles, not a rack class — they surface on
+#' `agent_profile` only and can never overwrite physical placement.
+COPS_RUNTIME_PHYSICAL <- names(COPS_PROFILE_KIND)[
+  unname(COPS_PROFILE_KIND) %in% c("server", "headnode", "storage")]
 
 #' Legacy `type` column -> profile, used when a file still carries type and
 #' the profile cell is blank (one-time migration fill).
@@ -98,7 +109,15 @@ cops_inventory_agent_live <- function(a) {
     as.numeric(difftime(Sys.time(), last_seen, units = "secs")) <= 3600
 }
 
-cops_inventory_frame <- function(path) {
+#' Read an inventory CSV into a display frame.
+#'
+#' `mutate = FALSE` (the default) is a PURE READ: no registry imports, no
+#' reconciliation, no writes back to the CSV — safe for UI/validation
+#' paths.  `mutate = TRUE` runs the full maintenance pass (extras import,
+#' reconcile, agent-fact sync); the refresh cycle calls it via
+#' `cops_inventory_maintenance()` so side effects happen exactly once per
+#' collection, not on every page render.
+cops_inventory_frame <- function(path, mutate = FALSE) {
   if (!nzchar(path) || !cops_fs_exists(path)) {
     return(as.data.frame(setNames(replicate(length(COPS_INVENTORY_COLUMNS),
       character(0), simplify = FALSE), COPS_INVENTORY_COLUMNS), stringsAsFactors = FALSE))
@@ -127,25 +146,40 @@ cops_inventory_frame <- function(path) {
   extras <- setdiff(names(frame), c(COPS_INVENTORY_FILE_COLUMNS,
                                     "device", "type"))
   attr(before, "file_extras") <- extras
-  if (length(extras) && exists("cops_identity_import_inventory",
-                             mode = "function")) {
+  if (mutate && length(extras) &&
+      exists("cops_identity_import_inventory", mode = "function")) {
     tryCatch(cops_identity_import_inventory(frame), error = function(e) NULL)
   }
   # racks.csv is the desired CURRENT inventory: reconcile it into the
-  # registry (commission/placement/history/removal) on every load of the
-  # canonical file.  Helper/export CSVs loaded by path are not reconciled.
+  # registry (commission/placement/history/removal) during maintenance of
+  # the canonical file.  Helper/export CSVs loaded by path are never
+  # reconciled.
   canonical <- exists("COPS_RACKS_PATH") &&
     identical(normalizePath(path, mustWork = FALSE),
               normalizePath(COPS_RACKS_PATH, mustWork = FALSE))
-  if (canonical && exists("cops_inventory_reconcile", mode = "function")) {
+  if (mutate && canonical &&
+      exists("cops_inventory_reconcile", mode = "function")) {
     tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
   }
   frame <- cops_inventory_derive(frame)
-  tryCatch(cops_inventory_agent_sync(before, frame, path),
-           error = function(e) FALSE)
+  if (mutate) {
+    tryCatch(cops_inventory_agent_sync(before, frame, path),
+             error = function(e) FALSE)
+  }
   for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
     if (!column %in% names(frame)) frame[[column]] <- ""
   frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS), drop = FALSE]
+}
+
+#' Inventory maintenance pass — the ONLY place where loading racks.csv
+#' writes back (registry import, reconcile, agent fact sync).  Called by
+#' the collection/refresh cycle, never by read paths.
+cops_inventory_maintenance <- function(path = NULL) {
+  if (is.null(path)) {
+    path <- if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else ""
+  }
+  if (!nzchar(path)) return(invisible(FALSE))
+  invisible(cops_inventory_frame(path, mutate = TRUE))
 }
 
 #' Populate the derived/live columns of an inventory frame.  The file only
@@ -220,12 +254,16 @@ cops_inventory_derive <- function(frame) {
         frame$hostname[i] <- os_hn
         agent_set$hostname[i] <- TRUE
       }
-      # Agent is the source of truth: profile, cluster and routes silently
-      # overwrite whatever the file carried.  `compute` normalizes to `cpu`
-      # — the operator-facing role name.
+      # The agent's RUNTIME role is always exposed on `agent_profile`, but
+      # only physical machine roles may overwrite the file's `profile`
+      # cell — `oob`/fabric roles are deployment roles, not a rack class,
+      # and must never turn a row into RU-consuming "infrastructure".
+      # `compute` normalizes to `cpu` — the operator-facing role name.
       prof <- tolower(cops_registry_str(a$profile) %||% "")
+      if (!is.na(prof) && nzchar(prof)) frame$agent_profile[i] <- prof
       if (identical(prof, "compute")) prof <- "cpu"
-      if (!is.na(prof) && nzchar(prof) && prof != "generic") {
+      if (!is.na(prof) && nzchar(prof) && prof != "generic" &&
+          prof %in% COPS_RUNTIME_PHYSICAL) {
         frame$profile[i] <- prof
         if (live) agent_set$profile[i] <- TRUE
       }
@@ -373,6 +411,42 @@ cops_kind_from_profile <- function(profile, device) {
   "server"
 }
 
+#' Parse the `ru` cell for a row of the given rack kind — the single
+#' placement parser shared by the loader, validators and the UI form.
+#'
+#' RU stays CHARACTER in racks.csv.  A `pdu` (zero-U vertical) row names
+#' its bay explicitly: exactly `1.1`, `1.2`, `1.3` or `1.4`.  Every other
+#' kind takes a plain positive integer rack unit.  No bay is ever
+#' auto-assigned.
+#'
+#' Returns list(ok, ru (integer|NA), bay (""|"1.N"), error).
+cops_parse_placement <- function(ru, kind = "server") {
+  kind <- tolower(cops_or_dash(kind, ""))
+  raw <- trimws(cops_or_dash(ru, ""))
+  if (identical(kind, "pdu")) {
+    if (grepl("^1\\.[1-4]$", raw)) {
+      return(list(ok = TRUE, ru = NA_integer_, bay = raw, error = ""))
+    }
+    return(list(ok = FALSE, ru = NA_integer_, bay = "", error = sprintf(
+      "vertical PDU placement must be a bay 1.1-1.4 (got '%s')",
+      if (nzchar(raw)) raw else "<blank>")))
+  }
+  if (!nzchar(raw)) {
+    return(list(ok = FALSE, ru = NA_integer_, bay = "",
+                error = "RU is blank"))
+  }
+  if (!grepl("^[0-9]+$", raw)) {
+    return(list(ok = FALSE, ru = NA_integer_, bay = "", error = sprintf(
+      "RU must be a positive integer (got '%s')", raw)))
+  }
+  n <- suppressWarnings(as.integer(raw))
+  if (is.na(n) || n < 1L) {
+    return(list(ok = FALSE, ru = NA_integer_, bay = "", error = sprintf(
+      "RU must be a positive integer (got '%s')", raw)))
+  }
+  list(ok = TRUE, ru = n, bay = "", error = "")
+}
+
 #' Load racks.csv from the local filesystem.
 #'
 #' Returns a list with:
@@ -382,7 +456,10 @@ cops_kind_from_profile <- function(profile, device) {
 #'                 $devices (sorted by RU descending), $units (RU -> device),
 #'                 $server_count, $used_units, $free_units
 #'   device_rack - named list: device_name -> list(rack, ru, height)
-#'   issues      - character vector of problems
+#'   issues      - character vector of problems (bad rows are QUARANTINED —
+#'                 valid racks still render)
+#'   bad_rows    - data.frame of quarantined rows (line_no, rack, ru,
+#'                 device, reason)
 cops_load_local_racks <- function(path) {
   if (!nzchar(path) || !cops_fs_exists(path)) {
     return(list(configured = FALSE, path = path, racks = list(),
@@ -446,11 +523,14 @@ cops_load_local_racks <- function(path) {
                                 paste(missing_cols, collapse = ", "))))
   }
 
-  # Add height column if missing
+  # Add height column if missing.  `ru` stays CHARACTER — `1.1`-`1.4` are
+  # the four vertical zero-U PDU bays, parsed centrally by
+  # cops_parse_placement(); height remains a plain integer.
   if (!"height" %in% names(parsed)) parsed$height <- 1
-  if (!"ru" %in% names(parsed)) parsed$ru <- NA
+  if (!"ru" %in% names(parsed)) parsed$ru <- ""
+  parsed$ru <- as.character(parsed$ru)
+  parsed$ru[is.na(parsed$ru)] <- ""
   parsed$height <- suppressWarnings(as.integer(parsed$height))
-  parsed$ru <- suppressWarnings(as.integer(parsed$ru))
   parsed$height[is.na(parsed$height) | parsed$height < 1] <- 1
 
   # Add cluster and node_class columns if missing (optional)
@@ -458,9 +538,11 @@ cops_load_local_racks <- function(path) {
   if (!"node_class" %in% names(parsed)) parsed$node_class <- ""
 
   # Stable sort so rendering is correct regardless of bulk CSV line order.
-  # Top-of-rack (largest RU) first, then downward.
+  # Top-of-rack (largest RU) first, then downward.  Bay notation sorts by
+  # its integer part (the rail position marker).
   if (nrow(parsed) > 0) {
-    ord <- order(parsed$rack, -parsed$ru, na.last = TRUE)
+    ru_sort <- suppressWarnings(as.integer(sub("\\..*$", "", parsed$ru)))
+    ord <- order(parsed$rack, -ru_sort, na.last = TRUE)
     parsed <- parsed[ord, , drop = FALSE]
     row.names(parsed) <- NULL
   }
@@ -468,13 +550,22 @@ cops_load_local_racks <- function(path) {
   racks <- list()
   device_rack <- list()
   issues <- character(0)
-  occupancy <- list()  # rack -> RU -> device (for overlap detection)
+  bad_rows <- list()      # quarantined rows (line_no/rack/ru/device/reason)
+  occupancy <- list()     # rack -> RU -> device (for overlap detection)
+  bay_occupancy <- list() # rack -> bay -> device (vertical PDU bays)
   seen_servers <- character(0)
   seen_keys <- character(0)  # dedup: rack|ru|device
 
+  quarantine <- function(line_no, rack, ru, device, reason) {
+    issues <<- c(issues, sprintf("line %d: %s", line_no, reason))
+    bad_rows[[length(bad_rows) + 1L]] <<- list(
+      line_no = line_no, rack = rack, ru = ru, device = device,
+      reason = reason)
+  }
+
   for (i in seq_len(nrow(parsed))) {
     rack <- cops_rack_text(parsed$rack[i])
-    ru <- as.integer(parsed$ru[i])
+    ru_raw <- cops_rack_text(parsed$ru[i])
     device <- cops_rack_text(parsed$device[i])
     kind <- tolower(cops_rack_text(parsed$kind[i], "unknown"))
     height <- as.integer(parsed$height[i])
@@ -484,12 +575,14 @@ cops_load_local_racks <- function(path) {
     # Rows without a rack/RU are unplaced inventory (self-registered agents,
     # not-yet-racked records) — not layout errors.  They render under the
     # unracked list instead of invalidating the whole view.
-    if (!nzchar(rack) || is.na(ru) || ru < 1) next
+    if (!nzchar(rack) || !nzchar(ru_raw)) next
 
-    # Reject duplicate entries (same rack+RU+device) so bulk edits fail closed.
-    key <- paste(rack, ru, device, sep = "|")
+    # Reject duplicate entries (same rack+RU+device) — quarantined, the
+    # rest of the layout still renders.
+    key <- paste(rack, ru_raw, device, sep = "|")
     if (key %in% seen_keys) {
-      issues <- c(issues, sprintf("line %d: duplicate entry for '%s' at %s U%d", line_no, device, rack, ru))
+      quarantine(line_no, rack, ru_raw, device, sprintf(
+        "duplicate entry for '%s' at %s %s", device, rack, ru_raw))
       next
     }
     seen_keys <- c(seen_keys, key)
@@ -503,31 +596,40 @@ cops_load_local_racks <- function(path) {
       }
       next
     }
-    if (!nzchar(device)) {
-      issues <- c(issues, sprintf("line %d: empty device name at %s U%d", line_no, rack, ru))
-      next
-    }
     if (!(kind %in% RACK_KINDS)) {
-      issues <- c(issues, sprintf("line %d: unknown kind '%s' for '%s'", line_no, kind, device))
+      quarantine(line_no, rack, ru_raw, device, sprintf(
+        "unknown kind '%s' for '%s'", kind, device))
       next
     }
 
     is_server <- kind %in% c("server", "headnode", "storage")
     is_zero_u <- identical(kind, "pdu")
 
-    # TYPE=PDU means a vertical zero-U asset. TYPE=RACK_PDU is deliberately a
-    # distinct kind: it consumes its configured height in the equipment
-    # column and participates in the same overlap checks as other rack gear.
-    # A vertical PDU's legacy RU remains only an ordering hint for bay mapping.
+    # Central placement parse: integer RU for RU-consuming kinds,
+    # explicit bay 1.1-1.4 for vertical PDUs.  Invalid placement is
+    # quarantined — never a whole-layout failure.
+    place <- cops_parse_placement(ru_raw, kind)
+    if (!isTRUE(place$ok)) {
+      quarantine(line_no, rack, ru_raw, device, sprintf(
+        "'%s': %s", device, place$error))
+      next
+    }
+    ru <- place$ru
+    bay <- place$bay
+
+    # TYPE=PDU means a vertical zero-U asset bound to an explicit bay.
+    # TYPE=RACK_PDU is deliberately a distinct kind: it consumes its
+    # configured height in the equipment column and participates in the
+    # same overlap checks as other rack gear.
     occ <- occupancy[[rack]]
     overlap <- FALSE
     if (!is_zero_u && !is.null(occ)) {
       for (offset in 0:(height - 1)) {
         existing <- occ[[as.character(ru - offset)]]
         if (!is.null(existing)) {
-          issues <- c(issues, sprintf(
-            "line %d: '%s' at %s U%d (height %d) overlaps with '%s' at U%d",
-            line_no, device, rack, ru, height, existing$device, existing$ru))
+          quarantine(line_no, rack, ru_raw, device, sprintf(
+            "'%s' at %s U%d (height %d) overlaps with '%s' at U%d",
+            device, rack, ru, height, existing$device, existing$ru))
           overlap <- TRUE
           break
         }
@@ -535,17 +637,35 @@ cops_load_local_racks <- function(path) {
     }
     if (overlap) next
 
+    # Duplicate vertical-PDU bay claims are visible: the first claim wins,
+    # later rows are quarantined and the bay records the conflict.
+    bay_conflict <- ""
+    if (is_zero_u) {
+      bocc <- bay_occupancy[[rack]]
+      if (!is.null(bocc) && !is.null(bocc[[bay]])) {
+        bay_conflict <- bocc[[bay]]$device
+        quarantine(line_no, rack, ru_raw, device, sprintf(
+          "'%s' claims PDU bay %s already held by '%s' in %s",
+          device, bay, bay_conflict, rack))
+        next
+      }
+    }
+
     dev <- list(device = device, ru = ru, height = height,
-                kind = kind, is_server = is_server,
+                kind = kind, is_server = is_server, bay = bay,
                 cluster = cops_rack_text(parsed$cluster[i]),
                 node_class = tolower(cops_rack_text(parsed$node_class[i])))
 
     if (is.null(racks[[rack]])) {
       racks[[rack]] <- list(rack = rack, height = RACK_DEFAULT_HEIGHT,
-                            devices = list(), units = list())
+                            devices = list(), units = list(),
+                            bay_conflicts = character(0))
     }
     racks[[rack]]$devices <- c(racks[[rack]]$devices, list(dev))
-    if (!is_zero_u) {
+    if (is_zero_u) {
+      if (is.null(bay_occupancy[[rack]])) bay_occupancy[[rack]] <- list()
+      bay_occupancy[[rack]][[bay]] <- dev
+    } else {
       for (offset in 0:(height - 1)) {
         unit <- ru - offset
         racks[[rack]]$units[[as.character(unit)]] <- dev
@@ -558,25 +678,20 @@ cops_load_local_racks <- function(path) {
     if (!(device %in% seen_servers)) {
       seen_servers <- c(seen_servers, device)
       device_rack[[device]] <- list(
-        rack = rack, ru = ru, height = height,
+        rack = rack, ru = ru, bay = bay, height = height,
         cluster = cops_rack_text(parsed$cluster[i]),
         node_class = tolower(cops_rack_text(parsed$node_class[i])))
     }
   }
 
-  # If any format/overlap issue was found, do not expose the layout;
-  # the operator must fix the CSV before the rack view updates.
-  if (length(issues) > 0) {
-    return(list(configured = FALSE, path = path, racks = list(),
-                device_rack = list(), issues = issues))
-  }
-
-  # Sort devices by RU descending and compute counts
+  # Sort devices by RU descending (zero-U bay devices sort last) and
+  # compute counts.
   for (rack_name in names(racks)) {
     entry <- racks[[rack_name]]
     devices <- entry$devices
     if (length(devices) > 0) {
-      devices <- devices[order(-sapply(devices, function(d) d$ru))]
+      devices <- devices[order(-vapply(devices, function(d)
+        cops_safe_num(d$ru, 0), numeric(1)))]
     }
     entry$devices <- devices
     entry$server_count <- if (length(devices) > 0) sum(sapply(devices, function(d) d$is_server)) else 0L
@@ -591,8 +706,25 @@ cops_load_local_racks <- function(path) {
     racks <- racks[ord]
   }
 
+  bad_df <- if (length(bad_rows)) {
+    data.frame(
+      line_no = vapply(bad_rows, function(r) r$line_no, integer(1)),
+      rack = vapply(bad_rows, function(r) r$rack, character(1)),
+      ru = vapply(bad_rows, function(r) r$ru, character(1)),
+      device = vapply(bad_rows, function(r) r$device, character(1)),
+      reason = vapply(bad_rows, function(r) r$reason, character(1)),
+      stringsAsFactors = FALSE)
+  } else {
+    data.frame(line_no = integer(0), rack = character(0),
+               ru = character(0), device = character(0),
+               reason = character(0), stringsAsFactors = FALSE)
+  }
+
+  # Bad rows are quarantined — valid racks still render; `issues` reports
+  # every quarantined row so the operator sees exactly what was dropped.
   list(configured = length(racks) > 0, path = path,
-       racks = racks, device_rack = device_rack, issues = issues)
+       racks = racks, device_rack = device_rack, issues = issues,
+       bad_rows = bad_df)
 }
 
 #' Build rack slots (top-to-bottom) from a local rack entry.

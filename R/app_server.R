@@ -1588,6 +1588,32 @@ server <- function(input, output, session) {
     else NULL
   })
 
+  # RU control swaps to a bay selector for vertical zero-U PDUs — only
+  # the four explicit bays 1.1-1.4 are valid (never auto-assigned).
+  edit_ru_u_init <- reactiveVal("1")
+  output$edit_ru_u_ui <- renderUI({
+    prof <- tolower(trimws(cops_or_dash(input$edit_ru_profile, "")))
+    if (identical(prof, "custom"))
+      prof <- tolower(trimws(cops_or_dash(input$edit_ru_profile_custom, "")))
+    kind <- if (exists("cops_kind_from_profile", mode = "function")) {
+      cops_kind_from_profile(prof,
+        cops_or_dash(input$edit_node_name, ""))
+    } else "server"
+    cur <- cops_or_dash(input$edit_ru_u, "")
+    init <- edit_ru_u_init()
+    if (identical(kind, "pdu")) {
+      bays <- c("1.1", "1.2", "1.3", "1.4")
+      selectInput("edit_ru_u", "PDU bay (zero-U)", choices = bays,
+                  selected = if (init %in% bays) init else "1.1",
+                  width = "120px")
+    } else {
+      val <- suppressWarnings(as.integer(if (nzchar(as.character(cur)))
+                                          cur else init))
+      if (is.na(val) || val < 1) val <- 1
+      numericInput("edit_ru_u", "RU", value = val, min = 1, width = "120px")
+    }
+  })
+
   output$commission_names <- renderUI({
     base <- cops_or_dash(input$commission_base, "")
     if (!nzchar(base)) return(div(class = "cops-commission-note",
@@ -1716,7 +1742,7 @@ server <- function(input, output, session) {
                         selected = "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = rack_opts[1])
-      updateNumericInput(session, "edit_ru_u", value = 1)
+      edit_ru_u_init("1")
       updateNumericInput(session, "edit_ru_height", value = 2)
       updateSelectInput(session, "edit_ru_profile",
                         choices = COPS_PROFILE_CHOICES, selected = "gpu")
@@ -1744,7 +1770,8 @@ server <- function(input, output, session) {
                         selected = cluster_sel)
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = slot$rack)
-      updateNumericInput(session, "edit_ru_u", value = slot$ru)
+      edit_ru_u_init(as.character(
+        if (nzchar(cops_or_dash(slot$bay, ""))) slot$bay else slot$ru))
       updateNumericInput(session, "edit_ru_height", value = slot$height)
       prof_val <- if (nzchar(slot$node_class) && slot$node_class %in% unlist(COPS_PROFILE_CHOICES)) {
         slot$node_class
@@ -1773,14 +1800,43 @@ server <- function(input, output, session) {
     node <- current_node()
     new_name <- cops_or_dash(input$edit_node_name, "")
     new_rack <- cops_or_dash(input$edit_ru_rack, "")
-    new_ru <- as.integer(input$edit_ru_u)
-    new_height <- as.integer(input$edit_ru_height)
+    new_profile <- cops_or_dash(input$edit_ru_profile, "gpu")
+    if (!nzchar(new_profile)) new_profile <- "gpu"
+    # Handle custom profile
+    if (identical(new_profile, "custom")) {
+      new_profile <- tolower(trimws(cops_or_dash(input$edit_ru_profile_custom, "")))
+      if (!nzchar(new_profile)) {
+        output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
+          "Enter a custom profile name."))
+        return()
+      }
+    }
+    edit_kind <- cops_kind_from_profile(tolower(new_profile), new_name)
+    is_pdu <- identical(edit_kind, "pdu")
+    if (is_pdu) {
+      place <- cops_parse_placement(cops_or_dash(input$edit_ru_u, ""), "pdu")
+      if (!isTRUE(place$ok)) {
+        output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
+          place$error))
+        return()
+      }
+      new_ru <- place$bay
+      new_height <- 0L
+    } else {
+      new_ru <- suppressWarnings(as.integer(input$edit_ru_u))
+      new_height <- as.integer(input$edit_ru_height)
+      if (is.na(new_ru) || new_ru < 1 ||
+          is.na(new_height) || new_height < 1 ||
+          (new_ru - new_height + 1) < 1) {
+        output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
+          "Node name, rack, rack U, and height must fit the rack."))
+        return()
+      }
+    }
 
-    if (!nzchar(new_name) || !nzchar(new_rack) ||
-        is.na(new_ru) || new_ru < 1 ||
-        is.na(new_height) || new_height < 1 || (new_ru - new_height + 1) < 1) {
+    if (!nzchar(new_name) || !nzchar(new_rack)) {
       output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
-        "Node name, rack, rack U, and height must fit the rack."))
+        "Node name and rack are required."))
       return()
     }
 
@@ -1812,20 +1868,10 @@ server <- function(input, output, session) {
                      cops_inventory_match(inventory, new_name))
     existing <- if (length(matched)) inventory[matched[1], , drop = FALSE] else NULL
     if (length(matched)) inventory <- inventory[-matched, , drop = FALSE]
-    new_profile <- cops_or_dash(input$edit_ru_profile, "gpu")
-    if (!nzchar(new_profile)) new_profile <- "gpu"
-    # Handle custom profile
-    if (identical(new_profile, "custom")) {
-      new_profile <- tolower(trimws(cops_or_dash(input$edit_ru_profile_custom, "")))
-      if (!nzchar(new_profile)) {
-        output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
-          "Enter a custom profile name."))
-        return()
-      }
-    }
     new_cluster <- cops_or_dash(input$edit_ru_cluster, "unassigned")
     if (!nzchar(new_cluster)) new_cluster <- "unassigned"
-    row <- data.frame(hostname = new_name, rack = new_rack, ru = as.character(new_ru),
+    row <- data.frame(hostname = new_name, rack = new_rack,
+      ru = as.character(new_ru),
       height = as.character(new_height), cluster = new_cluster,
       ssh_host = if (!is.null(existing) && identical(new_name, old_name)) existing$ssh_host else "",
       profile = tolower(new_profile),
@@ -1841,7 +1887,8 @@ server <- function(input, output, session) {
     }
     layout_trigger(layout_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_profile, new_cluster),
+    loc <- if (is_pdu) sprintf("bay %s", new_ru) else sprintf("U%d", new_ru)
+    showNotification(sprintf("Saved %s: %s %s (%dU, %s, %s)", new_name, new_rack, loc, new_height, new_profile, new_cluster),
                      type = "message", duration = 3)
   })
 
@@ -7972,12 +8019,34 @@ server <- function(input, output, session) {
 
   # Track which inventory row is being edited
   inv_edit_idx <- reactiveVal(NULL)
+  inv_form_ru_init <- reactiveVal("")
+
+  # RU control swaps to a bay selector for vertical zero-U PDUs — the only
+  # valid values are the four explicit bays 1.1-1.4 (never auto-assigned).
+  output$inv_form_ru_ui <- renderUI({
+    prof <- tolower(trimws(cops_or_dash(input$inv_form_profile, "")))
+    kind <- if (exists("cops_kind_from_profile", mode = "function")) {
+      cops_kind_from_profile(prof,
+        cops_or_dash(input$inv_form_hostname, ""))
+    } else "server"
+    cur <- cops_or_dash(input$inv_form_ru, "")
+    init <- inv_form_ru_init()
+    val <- if (nzchar(cur)) cur else init
+    if (identical(kind, "pdu")) {
+      bays <- c("1.1", "1.2", "1.3", "1.4")
+      selectInput("inv_form_ru", "PDU bay (zero-U)", choices = bays,
+                  selected = if (val %in% bays) val else "1.1")
+    } else {
+      textInput("inv_form_ru", "RU", value = val, placeholder = "e.g. 36")
+    }
+  })
 
   # Add Entry button — opens modal with empty form
   observeEvent(input$cfg_inv_add, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     inv_edit_idx(NULL)
+    inv_form_ru_init("")
     showModal(modalDialog(
       title = "Add Inventory Entry",
       size = "m",
@@ -7993,7 +8062,7 @@ server <- function(input, output, session) {
       textInput("inv_form_hostname", "Hostname", value = "",
                 placeholder = "e.g. node01"),
       textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. RACK-01"),
-      textInput("inv_form_ru", "RU", value = "", placeholder = "e.g. 36"),
+      uiOutput("inv_form_ru_ui"),
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
       textInput("inv_form_profile", "Profile", value = "",
                 placeholder = "e.g. cpu / gpu / smp / storage / network / pdu / management"),
@@ -8170,7 +8239,7 @@ server <- function(input, output, session) {
                                session_token)) return()
     hostname  <- trimws(input$inv_form_hostname)
     rack      <- trimws(input$inv_form_rack)
-    ru        <- suppressWarnings(as.integer(trimws(input$inv_form_ru)))
+    ru_raw    <- trimws(cops_or_dash(input$inv_form_ru, ""))
     height    <- suppressWarnings(as.integer(trimws(input$inv_form_height)))
     profile   <- tolower(trimws(input$inv_form_profile %||% ""))
     if (identical(profile, "compute")) profile <- "cpu"
@@ -8185,17 +8254,24 @@ server <- function(input, output, session) {
       showNotification("Rack is required", type = "error")
       return()
     }
-    if (is.na(ru) || ru < 1) {
-      showNotification("RU must be >= 1", type = "error")
-      return()
-    }
-    if (is.na(height) || height < 1) {
-      height <- 1
-    }
     if (!nzchar(profile)) {
       showNotification("Profile is required", type = "error")
       return()
     }
+    # Central placement rule: `pdu` rows take an explicit bay (1.1-1.4);
+    # everything else takes a positive integer RU.  `ru` stays the raw
+    # character value written to the CSV.
+    kind <- cops_kind_from_profile(profile, hostname)
+    place <- cops_parse_placement(ru_raw, kind)
+    if (!isTRUE(place$ok)) {
+      showNotification(place$error, type = "error")
+      return()
+    }
+    ru <- if (nzchar(place$bay)) place$bay else as.character(place$ru)
+    if (is.na(height) || height < 1) {
+      height <- 1
+    }
+    if (identical(kind, "pdu")) height <- 0L
 
     racks_path <- cops_racks_path()
     lines <- if (cops_fs_exists(racks_path)) readLines(racks_path, warn = FALSE) else character(0)
@@ -8216,16 +8292,19 @@ server <- function(input, output, session) {
       out <- c(out, paste(trimws(fields), collapse = ","))
     }
     # Add the new/edited row in canonical file order — identity columns are
-    # derived live from the agent registry, never persisted here.
+    # derived live from the agent registry, never persisted here.  `ru` is
+    # character data (a PDU bay "1.N" or an integer string).
     out <- c(out, paste(
-      c(hostname, rack, as.integer(ru), as.integer(height),
+      c(hostname, rack, ru, as.integer(height),
         profile, bmc_ip, bmc_user, bmc_check),
       collapse = ","))
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", hostname, rack, ru, height, profile),
+    loc <- if (nzchar(place$bay)) sprintf("bay %s", place$bay)
+           else sprintf("U%d", place$ru)
+    showNotification(sprintf("Saved %s: %s %s (%dU, %s)", hostname, rack, loc, height, profile),
                      type = "message", duration = 3)
   })
 
@@ -8281,6 +8360,17 @@ server <- function(input, output, session) {
         next
       }
       while (length(fields) < n_cols) fields <- c(fields, "")
+      # Placement sanity through the central parser: blank RU is allowed
+      # (unplaced inventory); a non-blank value must parse for its kind —
+      # vertical PDUs take bays 1.1-1.4, other kinds an integer RU.
+      if (nzchar(fields[3L]) && exists("cops_parse_placement", mode = "function")) {
+        fkind <- cops_kind_from_profile(tolower(fields[5L]), fields[1L])
+        fplace <- cops_parse_placement(fields[3L], fkind)
+        if (!isTRUE(fplace$ok)) {
+          errors <- c(errors, sprintf("Line %d: %s", i, fplace$error))
+          next
+        }
+      }
       valid <- c(valid, paste(fields, collapse = ","))
     }
     if (length(errors) > 0) {
@@ -8316,6 +8406,7 @@ server <- function(input, output, session) {
           if (!cops_guard_capability(authenticated, session_user, "*", session,
                                      session_token)) return()
           inv_edit_idx(dev_name)
+          inv_form_ru_init(as.character(ru_val))
           showModal(modalDialog(
             title = sprintf("Edit %s", dev_name),
             size = "m",
@@ -8326,7 +8417,7 @@ server <- function(input, output, session) {
             ),
             textInput("inv_form_hostname", "Hostname", value = dev_name),
             textInput("inv_form_rack", "Rack", value = as.character(rack_val)),
-            textInput("inv_form_ru", "RU", value = as.character(ru_val)),
+            uiOutput("inv_form_ru_ui"),
             textInput("inv_form_height", "Height (U)", value = as.character(hgt_val)),
             textInput("inv_form_profile", "Profile", value = as.character(prof_val)),
             textInput("inv_form_bmc_ip", "BMC IP", value = as.character(bmc_ip_val)),

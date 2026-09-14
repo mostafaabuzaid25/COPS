@@ -8,22 +8,33 @@ The Rack View is the default operational view in COPS. It renders physical
 42U racks as visual columns, with every rack unit represented — including
 empty ones — so the display reads like the physical rack in the data center.
 
-Each rack also renders four zero-U vertical PDU bays: two on the left rail and
-two on the right. PDU bays are intentionally outside the 42U equipment column
-and do not consume horizontal RU capacity. Select a bay to review or, with an
-administrator role, record its PDU asset, rated current (for example 30A or
-60A), voltage, phase, electrical feed, and display label. COPS never guesses a
-missing electrical rating; an unset value is displayed as `AMP —`.
+Each rack also renders four zero-U vertical PDU bays — `1.1`, `1.2` (left
+rail) and `1.3`, `1.4` (right rail). PDU bays are intentionally outside the
+42U equipment column and do not consume horizontal RU capacity. Select a bay
+to review or, with an administrator role, record its PDU asset, rated
+current (for example 30A or 60A), voltage, phase, electrical feed, and
+display label. COPS never guesses a missing electrical rating; an unset
+value is displayed as `AMP —`.
 
-Legacy inventory rows with `TYPE=PDU` are assigned deterministically to open
-vertical bays using their old RU value as an ordering hint. Explicit bay
-metadata is stored separately in `rack_pdus.csv` beside the active `racks.csv`
-file, or at `COPS_RACK_PDUS_FILE` when that environment override is set.
+Vertical-bay inventory rows use `TYPE=PDU` with an explicit bay in the RU
+column (`1.1`–`1.4`). There is **no automatic bay assignment**: a PDU row
+without a valid bay value stays in inventory but claims no bay, and two rows
+claiming the same bay surface a visible CONFLICT marker (first claim wins)
+rather than silently reordering. Per-bay electrical metadata is stored
+separately in `rack_pdus.csv` beside the active `racks.csv` file, or at
+`COPS_RACK_PDUS_FILE` when that environment override is set.
 
-RU-mounted PDUs are modeled separately with `TYPE=RACK_PDU`. Their configured
-RU and height are rendered inside the rack, included in used/free RU capacity,
-checked for physical overlap, and included in Rack View PDF output. Use `PDU`
-only for the four vertical zero-U bays.
+RU-mounted PDUs are modeled separately with `TYPE=RACK_PDU`. Their
+configured RU (including character-suffixed RUs such as `24A`) and height
+are rendered inside the rack, included in used/free RU capacity, checked for
+physical overlap, and included in Rack View PDF output. Use `PDU` only for
+the four vertical zero-U bays.
+
+All inventory rows pass through one central placement parser
+(`cops_parse_placement` in `R/rack_pdu.R`). A malformed row — an out-of-range
+RU, an invalid bay, a bad height — is quarantined into the layout's
+`bad_rows` with a visible issue message instead of taking the whole rack
+offline.
 
 Each rack header shows observed server draw and collection coverage directly
 beside the rack name; there is no hidden power hover. The compact bar uses the

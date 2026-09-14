@@ -1,23 +1,108 @@
-# R/job_store.R — persistent background-job journal.
+# R/job_store.R — persistent background-job store (SQLite WAL).
 #
-# Session jobs (cops_session_jobs() in app_server.R) are mirrored into a
-# JSONL journal under <cache_dir>/jobs.jsonl on every add/update/finish so
-# the Jobs tab keeps a dated, cross-session history of long-running work
-# (drains, power actions, fetches, agent updates).  The last journal line
-# per job id wins on read; the file is compacted when it grows too large.
+# Session jobs (cops_session_jobs() in app_server.R) are mirrored into
+# <cache_dir>/jobs.sqlite on every add/update/finish so the Jobs tab keeps
+# a dated, cross-session history of long-running work (drains, power
+# actions, fetches, agent updates).  Last write per job id wins.
+#
+# Concurrency: the Shiny process, the refresh daemon, and the API all
+# journal jobs.  SQLite WAL + busy_timeout gives readers/writers in
+# different processes a serialized, crash-safe store — the JSONL journal
+# this replaces could interleave or lose lines under concurrent writers.
+#
+# Migration: a pre-existing jobs.jsonl is imported once on first open
+# (job_meta.jsonl_imported flag) and renamed to jobs.jsonl.imported.
 
+# ---------------------------------------------------------------------------
+# Paths / connection
+# ---------------------------------------------------------------------------
+
+#' Legacy JSONL journal location — kept as the import source.
 cops_job_journal_path <- function() {
   dir <- cops_or_dash(cops_site()$cache_dir, "")
   if (!nzchar(dir)) dir <- tempdir()
   file.path(dir, "jobs.jsonl")
 }
 
-# Bound on journal size: compact once past JOURNAL_MAX_LINES, keeping the
-# newest JOURNAL_KEEP jobs.
-COPS_JOBS_JOURNAL_MAX_LINES <- 4000L
-COPS_JOBS_JOURNAL_KEEP      <- 500L
+cops_job_store_path <- function() {
+  dir <- cops_or_dash(cops_site()$cache_dir, "")
+  if (!nzchar(dir)) dir <- tempdir()
+  file.path(dir, "jobs.sqlite")
+}
 
-#' Serialize and append one job record.  Never fails the caller — a
+cops_job_db <- function() {
+  dir.create(dirname(cops_job_store_path()), recursive = TRUE,
+             showWarnings = FALSE)
+  con <- DBI::dbConnect(RSQLite::SQLite(), cops_job_store_path())
+  ready <- FALSE
+  on.exit({
+    if (!ready) tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+  }, add = TRUE)
+  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
+  DBI::dbExecute(con, "PRAGMA journal_mode = WAL")
+  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
+  cops_job_store_init(con)
+  ready <- TRUE
+  con
+}
+
+cops_job_store_init <- function(con) {
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    job_id TEXT, parent_job_id TEXT, request_id TEXT,
+    idempotency_key TEXT, type TEXT, target TEXT, command TEXT,
+    actor TEXT, requested_by TEXT, status TEXT, state TEXT,
+    progress REAL, message TEXT, exit_code TEXT, error_code TEXT,
+    log TEXT, created_at TEXT, started_at TEXT, updated_at TEXT,
+    finished_at TEXT)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_started
+    ON jobs(started_at DESC)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_idem
+    ON jobs(idempotency_key, status)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_parent
+    ON jobs(parent_job_id)")
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS job_meta (
+    key TEXT PRIMARY KEY, value TEXT)")
+  cops_job_store_import_jsonl(con)
+  invisible(TRUE)
+}
+
+#' One-time import of the legacy JSONL journal.  Idempotent: the meta flag
+#' short-circuits re-import and INSERT OR REPLACE makes a replayed line a
+#' no-op.  The file is renamed (never deleted) so operators can inspect it.
+cops_job_store_import_jsonl <- function(con) {
+  done <- DBI::dbGetQuery(con,
+    "SELECT value FROM job_meta WHERE key = 'jsonl_imported'")
+  if (nrow(done) && identical(done$value[1], "1")) return(invisible(FALSE))
+  path <- cops_job_journal_path()
+  lines <- if (file.exists(path))
+    tryCatch(readLines(path, warn = FALSE), error = function(e) character(0))
+    else character(0)
+  recs <- lapply(lines, function(ln) {
+    if (!nzchar(trimws(ln))) return(NULL)
+    tryCatch(jsonlite::fromJSON(ln, simplifyVector = FALSE),
+             error = function(e) NULL)
+  })
+  recs <- Filter(function(r)
+    is.list(r) && nzchar(cops_or_dash(r$id, "")), recs)
+  DBI::dbWithTransaction(con, {
+    for (rec in recs) cops_job_row_write(con, rec)
+    DBI::dbExecute(con,
+      "INSERT OR REPLACE INTO job_meta (key, value)
+       VALUES ('jsonl_imported', '1')")
+  })
+  if (file.exists(path)) {
+    tryCatch(file.rename(path, paste0(path, ".imported")),
+             error = function(e) NULL)
+  }
+  invisible(TRUE)
+}
+
+# ---------------------------------------------------------------------------
+# Write / read
+# ---------------------------------------------------------------------------
+
+#' Serialize and persist one job record.  Never fails the caller — a
 #' read-only cache dir just means history is unavailable this run.
 #' Redact secrets before any job text is persisted.  Applied centrally in
 #' cops_job_journal_write so every producer is covered — UI redaction alone
@@ -48,63 +133,77 @@ cops_job_sanitize <- function(x) {
   x
 }
 
+cops_job_record <- function(job) {
+  fmt <- function(x) {
+    if (inherits(x, "POSIXt")) format(x, "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
+    else as.character(x %||% "")
+  }
+  list(
+    id = as.character(job$id %||% job$job_id %||% ""),
+    job_id = as.character(job$job_id %||% job$id %||% ""),
+    parent_job_id = as.character(job$parent_job_id %||% ""),
+    request_id = as.character(job$request_id %||% ""),
+    idempotency_key = as.character(job$idempotency_key %||% ""),
+    type = as.character(job$type %||% ""),
+    target = as.character(job$target %||% ""),
+    command = as.character(job$command %||% ""),
+    actor = as.character(job$actor %||% job$requested_by %||% ""),
+    requested_by = as.character(job$requested_by %||% job$actor %||% ""),
+    status = as.character(job$status %||% ""),
+    state = as.character(job$state %||% job$status %||% ""),
+    progress = as.numeric(job$progress %||% 0),
+    message = cops_job_sanitize(as.character(job$message %||% "")),
+    exit_code = if (is.null(job$exit_code)) "" else as.character(job$exit_code),
+    error_code = as.character(job$error_code %||% ""),
+    log = cops_job_sanitize(as.character(job$log %||% "")),
+    created_at = fmt(job$created_at %||% job$started_at %||% Sys.time()),
+    started_at = fmt(job$started_at %||% Sys.time()),
+    updated_at = fmt(job$updated_at %||% Sys.time()),
+    finished_at = fmt(job$finished_at %||% ""))
+}
+
+#' Upsert one normalized record on an open connection (transaction-safe —
+#' callers may wrap multiple writes in dbWithTransaction).
+cops_job_row_write <- function(con, rec) {
+  rec <- cops_job_record(rec)
+  if (!nzchar(rec$id)) return(invisible(FALSE))
+  DBI::dbExecute(con,
+    "INSERT OR REPLACE INTO jobs
+       (id, job_id, parent_job_id, request_id, idempotency_key, type,
+        target, command, actor, requested_by, status, state, progress,
+        message, exit_code, error_code, log, created_at, started_at,
+        updated_at, finished_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    params = unname(rec))
+  invisible(TRUE)
+}
+
 cops_job_journal_write <- function(job) {
   tryCatch({
-    path <- cops_job_journal_path()
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    fmt <- function(x) {
-      if (inherits(x, "POSIXt")) format(x, "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
-      else as.character(x %||% "")
-    }
-    rec <- list(
-      id = as.character(job$id %||% job$job_id %||% ""),
-      job_id = as.character(job$job_id %||% job$id %||% ""),
-      parent_job_id = as.character(job$parent_job_id %||% ""),
-      request_id = as.character(job$request_id %||% ""),
-      idempotency_key = as.character(job$idempotency_key %||% ""),
-      type = as.character(job$type %||% ""),
-      target = as.character(job$target %||% ""),
-      command = as.character(job$command %||% ""),
-      actor = as.character(job$actor %||% job$requested_by %||% ""),
-      requested_by = as.character(job$requested_by %||% job$actor %||% ""),
-      status = as.character(job$status %||% ""),
-      state = as.character(job$state %||% job$status %||% ""),
-      progress = as.numeric(job$progress %||% 0),
-      message = cops_job_sanitize(as.character(job$message %||% "")),
-      exit_code = if (is.null(job$exit_code)) "" else as.character(job$exit_code),
-      error_code = as.character(job$error_code %||% ""),
-      log = cops_job_sanitize(as.character(job$log %||% "")),
-      created_at = fmt(job$created_at %||% job$started_at %||% Sys.time()),
-      started_at = fmt(job$started_at %||% Sys.time()),
-      updated_at = fmt(job$updated_at %||% Sys.time()),
-      finished_at = fmt(job$finished_at %||% ""))
-    cat(jsonlite::toJSON(rec, auto_unbox = TRUE), "\n",
-        file = path, append = TRUE)
-    cops_jobs_journal_compact(path)
+    con <- cops_job_db()
+    on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+    cops_job_row_write(con, job)
+    cops_jobs_journal_compact(con)
   }, error = function(e) NULL)
   invisible(TRUE)
 }
 
-#' Read the journal and return the newest record per id as a list ordered
-#' newest-first.  Tolerates malformed lines (skipped).
+#' Read the store and return records as lists ordered newest-first.
 cops_job_history <- function(limit = 500L) {
-  path <- cops_job_journal_path()
-  if (!file.exists(path)) return(list())
-  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) character(0))
-  if (!length(lines)) return(list())
-  jobs <- new.env(parent = emptyenv())
-  for (ln in lines) {
-    if (!nzchar(trimws(ln))) next
-    rec <- tryCatch(jsonlite::fromJSON(ln, simplifyVector = FALSE),
-                    error = function(e) NULL)
-    if (is.null(rec) || is.null(rec$id) || !nzchar(rec$id)) next
-    jobs[[rec$id]] <- rec
-  }
-  out <- as.list(jobs)
-  if (!length(out)) return(list())
-  ord <- order(vapply(out, function(j) as.character(j$started_at %||% ""), ""),
-               decreasing = TRUE)
-  utils::head(out[ord], limit)
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con)) return(list())
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  df <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT * FROM jobs ORDER BY started_at DESC, updated_at DESC LIMIT ?",
+    params = list(as.integer(limit))), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(list())
+  lapply(seq_len(nrow(df)), function(i) {
+    rec <- as.list(df[i, , drop = FALSE])
+    # Normalize NA -> "" so consumers' nzchar()/%||%"" checks keep working.
+    rec <- lapply(rec, function(v) if (is.na(v)) "" else v)
+    rec$progress <- as.numeric(rec$progress)
+    rec
+  })
 }
 
 #' Job lifecycle states.  Terminal jobs release idempotency keys and busy
@@ -191,23 +290,20 @@ cops_job_busy_state <- function(idempotency_key) {
 }
 
 
-#' Compact the journal when it exceeds the line bound: keep the newest
-#' COPS_JOBS_JOURNAL_KEEP records.  Best-effort; runs rarely.
-cops_jobs_journal_compact <- function(path = cops_job_journal_path()) {
-  info <- tryCatch(file.info(path), error = function(e) NULL)
-  if (is.null(info) || is.na(info$size)) return(invisible(FALSE))
-  # Cheap size pre-check before counting lines (~250 B/line typical).
-  if (info$size < COPS_JOBS_JOURNAL_MAX_LINES * 200) return(invisible(FALSE))
-  keep <- cops_job_history(COPS_JOBS_JOURNAL_KEEP)
-  if (!length(keep)) return(invisible(FALSE))
-  tmp <- paste0(path, ".tmp")
-  tryCatch({
-    con <- file(tmp, open = "w")
-    on.exit(close(con))
-    for (rec in rev(keep))  # chronological order on disk
-      cat(jsonlite::toJSON(rec, auto_unbox = TRUE), "\n", file = con)
-    file.rename(tmp, path)
-  }, error = function(e) { tryCatch(unlink(tmp), error = function(e2) NULL) })
+#' Bound on retained history: once past MAX rows, drop the oldest TERMINAL
+#' jobs until only KEEP remain.  Active jobs are never compacted away.
+COPS_JOBS_JOURNAL_MAX_LINES <- 4000L
+COPS_JOBS_JOURNAL_KEEP      <- 500L
+
+cops_jobs_journal_compact <- function(con) {
+  if (is.null(con) || !inherits(con, "SQLiteConnection"))
+    return(invisible(FALSE))
+  terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
+  tryCatch(DBI::dbExecute(con, sprintf(
+    "DELETE FROM jobs WHERE id IN (
+       SELECT id FROM jobs WHERE lower(status) IN (%s)
+       ORDER BY started_at DESC LIMIT -1 OFFSET %d)",
+    terminal, COPS_JOBS_JOURNAL_KEEP)), error = function(e) NULL)
   invisible(TRUE)
 }
 

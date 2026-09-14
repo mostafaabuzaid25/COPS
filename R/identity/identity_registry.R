@@ -69,6 +69,7 @@ cops_registry_schema <- function() {
       slurm_hostname TEXT,
       slurm_addr TEXT,
       profile TEXT DEFAULT 'generic',
+      physical_profile TEXT,
       machine_id_hash TEXT,
       product_uuid TEXT,
       serial TEXT,
@@ -214,63 +215,44 @@ cops_registry_schema <- function() {
   )
 }
 
+# Registry schema version.  Bump and add a numbered migration step below
+# whenever the shape changes; init fails closed on any migration error so
+# a half-upgraded registry is never silently used.
+COPS_REGISTRY_SCHEMA_VERSION <- 2L
+
+# Schema statements split by phase: tables first (IF NOT EXISTS is safe on
+# any vintage), then the destructive alias rebuild, THEN indexes — on a
+# pre-hardening database the old alias-PK table can contain duplicate
+# aliases, so the partial unique index only exists after the rebuild.
+cops_registry_schema_tables <- function() {
+  grep("^CREATE TABLE", cops_registry_schema(), value = TRUE)
+}
+
+cops_registry_schema_indexes <- function() {
+  grep("^CREATE .*INDEX", cops_registry_schema(), value = TRUE)
+}
+
 cops_registry_init <- function(con = NULL) {
   own <- is.null(con)
   if (own) con <- cops_registry_db()
   on.exit(if (own) cops_registry_close(con))
-  # Pre-hardening databases can make individual statements fail (e.g. the
-  # partial active-alias index on the old alias-PK table) — never abort the
-  # whole migration; the alias rebuild below recreates its own indexes.
-  for (stmt in cops_registry_schema())
-    tryCatch(DBI::dbExecute(con, stmt), error = function(e) NULL)
-  # Additive column migrations: CREATE TABLE IF NOT EXISTS does not upgrade
-  # databases created by an older schema, so add any missing asset columns.
-  cols <- tryCatch(DBI::dbGetQuery(con, "PRAGMA table_info(assets)")$name,
-                   error = function(e) character(0))
-  for (col in setdiff(ASSET_COLUMNS, c(cols, "asset_id"))) {
-    type <- switch(col,
-      ssh_port = "INTEGER",
-      "TEXT")
-    tryCatch(
-      DBI::dbExecute(con, sprintf("ALTER TABLE assets ADD COLUMN %s %s",
-                                  col, type)),
-      error = function(e) NULL)
-  }
-  # Same additive pattern for enrollment_tokens (bulk-install tokens).
-  tcols <- tryCatch(DBI::dbGetQuery(
-    con, "PRAGMA table_info(enrollment_tokens)")$name,
-    error = function(e) character(0))
-  for (tc in c("max_uses INTEGER DEFAULT 1", "use_count INTEGER DEFAULT 0")) {
-    cname <- strsplit(tc, " ")[[1L]][1L]
-    if (!(cname %in% tcols)) {
-      tryCatch(
-        DBI::dbExecute(con, sprintf(
-          "ALTER TABLE enrollment_tokens ADD COLUMN %s", tc)),
-        error = function(e) NULL)
-    }
-  }
-  # Same additive pattern for aliases (kinded route model).
-  acols <- tryCatch(DBI::dbGetQuery(
-    con, "PRAGMA table_info(aliases)")$name, error = function(e) character(0))
-  for (ac in c("kind TEXT", "interface TEXT", "verified INTEGER DEFAULT 0",
-               "active INTEGER DEFAULT 1", "first_seen TEXT",
-               "last_seen TEXT")) {
-    cname <- strsplit(ac, " ")[[1L]][1L]
-    if (!(cname %in% acols)) {
-      tryCatch(
-        DBI::dbExecute(con, sprintf("ALTER TABLE aliases ADD COLUMN %s", ac)),
-        error = function(e) NULL)
-    }
-  }
-  # Schema rebuild: pre-hardening databases have `alias TEXT PRIMARY KEY`,
-  # which let a new claim silently steal an alias.  Rebuild into the id-keyed
-  # schema (data preserved), where a partial unique index guarantees at most
-  # one ACTIVE owner per alias while history rows remain queryable.
+  cur <- tryCatch(
+    DBI::dbGetQuery(con, "PRAGMA user_version")[[1L]],
+    error = function(e) 0L)
+
+  # 1) Tables (idempotent CREATE TABLE IF NOT EXISTS — raises on error).
+  for (stmt in cops_registry_schema_tables()) DBI::dbExecute(con, stmt)
+
+  # 2) Schema rebuild: pre-hardening databases have `alias TEXT PRIMARY
+  # KEY`, which let a new claim silently steal an alias.  Rebuild into the
+  # id-keyed schema (data preserved), where a partial unique index
+  # guarantees at most one ACTIVE owner per alias while history rows
+  # remain queryable.  Transactional — a failure rolls the rebuild back.
   a_sql <- tryCatch(DBI::dbGetQuery(con,
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='aliases'")$sql,
     error = function(e) "")
   if (length(a_sql) && grepl("alias\\s+TEXT\\s+PRIMARY\\s+KEY", a_sql)) {
-    tryCatch(DBI::dbWithTransaction(con, {
+    DBI::dbWithTransaction(con, {
       DBI::dbExecute(con, "CREATE TABLE aliases_mig (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         alias TEXT NOT NULL,
@@ -288,21 +270,56 @@ cops_registry_init <- function(con = NULL) {
                created_at FROM aliases")
       DBI::dbExecute(con, "DROP TABLE aliases")
       DBI::dbExecute(con, "ALTER TABLE aliases_mig RENAME TO aliases")
-      DBI::dbExecute(con, "CREATE UNIQUE INDEX IF NOT EXISTS idx_aliases_active
-        ON aliases(alias) WHERE active = 1")
-      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_aliases_asset
-        ON aliases(asset_id)")
-      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_aliases_kind
-        ON aliases(kind, active)")
-    }), error = function(e) NULL)
+    })
+  }
+
+  # 3) Indexes — only after the alias table has its final shape.
+  for (stmt in cops_registry_schema_indexes()) DBI::dbExecute(con, stmt)
+
+  # 4) Additive column migrations: CREATE TABLE IF NOT EXISTS does not
+  # upgrade databases created by an older schema, so add missing columns.
+  # Errors propagate — a column we cannot add is a broken registry.
+  cols <- tryCatch(DBI::dbGetQuery(con, "PRAGMA table_info(assets)")$name,
+                   error = function(e) character(0))
+  for (col in setdiff(ASSET_COLUMNS, c(cols, "asset_id"))) {
+    type <- switch(col,
+      ssh_port = "INTEGER",
+      "TEXT")
+    DBI::dbExecute(con, sprintf("ALTER TABLE assets ADD COLUMN %s %s",
+                                col, type))
+  }
+  # Same additive pattern for enrollment_tokens (bulk-install tokens).
+  tcols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(enrollment_tokens)")$name,
+    error = function(e) character(0))
+  for (tc in c("max_uses INTEGER DEFAULT 1", "use_count INTEGER DEFAULT 0")) {
+    cname <- strsplit(tc, " ")[[1L]][1L]
+    if (!(cname %in% tcols)) {
+      DBI::dbExecute(con, sprintf(
+        "ALTER TABLE enrollment_tokens ADD COLUMN %s", tc))
+    }
+  }
+  # Same additive pattern for aliases (kinded route model).
+  acols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(aliases)")$name, error = function(e) character(0))
+  for (ac in c("kind TEXT", "interface TEXT", "verified INTEGER DEFAULT 0",
+               "active INTEGER DEFAULT 1", "first_seen TEXT",
+               "last_seen TEXT")) {
+    cname <- strsplit(ac, " ")[[1L]][1L]
+    if (!(cname %in% acols)) {
+      DBI::dbExecute(con, sprintf("ALTER TABLE aliases ADD COLUMN %s", ac))
+    }
   }
   # Backfill alias kind/first_seen for rows created before the kinded model.
-  tryCatch(DBI::dbExecute(con,
-    "UPDATE aliases SET first_seen = created_at WHERE first_seen IS NULL"),
-    error = function(e) NULL)
-  tryCatch(DBI::dbExecute(con,
-    "UPDATE aliases SET last_seen = created_at WHERE last_seen IS NULL"),
-    error = function(e) NULL)
+  DBI::dbExecute(con,
+    "UPDATE aliases SET first_seen = created_at WHERE first_seen IS NULL")
+  DBI::dbExecute(con,
+    "UPDATE aliases SET last_seen = created_at WHERE last_seen IS NULL")
+
+  if (cur < COPS_REGISTRY_SCHEMA_VERSION) {
+    DBI::dbExecute(con, sprintf("PRAGMA user_version = %d",
+                                COPS_REGISTRY_SCHEMA_VERSION))
+  }
   invisible(TRUE)
 }
 
@@ -357,7 +374,8 @@ cops_registry_sha256 <- function(text) {
 ASSET_COLUMNS <- c(
   "asset_id", "agent_id", "inventory_name", "os_hostname", "fqdn",
   "ssh_host", "ssh_port", "cluster", "slurm_name", "slurm_hostname",
-  "slurm_addr", "profile", "machine_id_hash", "product_uuid", "serial",
+  "slurm_addr", "profile", "physical_profile", "machine_id_hash",
+  "product_uuid", "serial",
   "agent_version", "api_version", "schema_version", "build_sha",
   "certificate_serial", "certificate_expiry", "certificate_fingerprint",
   "status", "last_seen", "last_identity_refresh", "last_snapshot",
@@ -579,10 +597,12 @@ cops_registry_alias_lookup <- function(alias, con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
+  # Inactive rows are history only — they must never resolve a name to an
+  # asset (auto-correlation by a dead hostname would rebind it silently).
   df <- cops_registry_query(
     con, "SELECT asset_id, source, confidence, active, last_seen
-          FROM aliases WHERE alias = ?
-          ORDER BY active DESC, last_seen DESC", list(alias))
+          FROM aliases WHERE alias = ? AND active = 1
+          ORDER BY last_seen DESC", list(alias))
   if (nrow(df) == 0L) return(NULL)
   as.list(df[1L, ])
 }

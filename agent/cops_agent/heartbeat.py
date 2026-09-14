@@ -146,7 +146,11 @@ def _http_client(cfg, url):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
         ctx.load_verify_locations(cfg.ca_file)
-        ctx.check_hostname = False  # identity by cert fingerprint, not CN
+        # The edge cert SANs cover every local interface IP plus the
+        # management names (hostname, copsmgmt, site mgmt name), so the
+        # configured server address verifies by name — a MITM presenting
+        # a CA-signed cert for a DIFFERENT name is rejected.
+        ctx.check_hostname = True
         return urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ctx)), headers
     if cfg.enrollment_token:

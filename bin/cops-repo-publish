@@ -174,6 +174,38 @@ def _index_page(anchors):
             "  </head>\n  <body>\n%s  </body>\n</html>\n" % body)
 
 
+def write_manifest(repo_dir):
+    """SHA256SUMS over every published artifact (wheels + files/).
+
+    The PEP 503 anchors already carry #sha256= fragments that pip verifies
+    at install time; this manifest gives operators (and the installer,
+    when it fetches support files) an offline-verifiable checksum list:
+
+        sha256sum --check SHA256SUMS
+
+    Written atomically so a mid-publish fetch never sees a partial list.
+    """
+    roots = [os.path.join(repo_dir, "pypi", "packages"),
+             os.path.join(repo_dir, "files")]
+    lines = []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for fn in sorted(os.listdir(root)):
+            path = os.path.join(root, fn)
+            if not os.path.isfile(path) or fn.endswith(".tmp"):
+                continue
+            rel = os.path.relpath(path, repo_dir)
+            lines.append("%s  %s" % (_sha256(path), rel))
+    out = os.path.join(repo_dir, "SHA256SUMS")
+    tmp = out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, out)
+    return out
+
+
 def write_index(repo_dir):
     """Regenerate pypi/simple/* from the wheels in pypi/packages/."""
     pkg_dir = os.path.join(repo_dir, "pypi", "packages")
@@ -249,9 +281,11 @@ def main(argv):
                 os.replace(tmp, dst)
 
     projects = write_index(repo)
+    manifest = write_manifest(repo)
     print(json.dumps({"ok": True, "data": {
         "repo": repo, "added": added, "projects": projects,
-        "packages": sorted(os.listdir(pkg_dir))}},
+        "packages": sorted(os.listdir(pkg_dir)),
+        "manifest": os.path.basename(manifest)}},
         separators=(",", ":")))
     return 0
 

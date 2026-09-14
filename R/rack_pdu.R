@@ -99,7 +99,7 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
     rack = rack_name, slot = index, side = if (index <= 2L) "left" else "right",
     position = if (index %% 2L == 1L) 1L else 2L,
     device = "", amps = "", voltage = "", phase = "", feed = "", label = "",
-    source = "empty"
+    source = "empty", conflict = character(0)
   ))
 
   rows <- config[tolower(config$rack) == tolower(rack_name), , drop = FALSE]
@@ -114,21 +114,32 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
     }
   }
 
+  # Inventory `pdu` rows bind ONLY through their explicit bay value
+  # (`ru` = "1.1"-"1.4") — no automatic assignment to the first empty
+  # slot.  A second claim on the same slot is a visible conflict, not a
+  # silent drop.
   devices <- Filter(function(device) identical(tolower(cops_or_dash(device$kind, "")), "pdu"),
                     pdu_devices %||% list())
   if (length(devices)) {
-    order_index <- order(vapply(devices, function(device) cops_safe_num(device$ru, 999), 0))
-    devices <- devices[order_index]
     configured_devices <- tolower(vapply(slots, function(slot) cops_or_dash(slot$device, ""), ""))
     for (device in devices) {
       name <- cops_or_dash(device$device, "")
       if (!nzchar(name) || tolower(name) %in% configured_devices) next
-      empty <- which(!nzchar(vapply(slots, function(slot) cops_or_dash(slot$device, ""), "")))[1]
-      if (!length(empty) || is.na(empty)) next
-      slots[[empty]]$device <- name
-      slots[[empty]]$amps <- cops_rack_pdu_infer_amps(name, device$cluster, device$node_class)
-      slots[[empty]]$source <- "inventory"
-      configured_devices[empty] <- tolower(name)
+      bay <- trimws(cops_or_dash(device$bay, ""))
+      index <- if (grepl("^1\\.[1-4]$", bay)) {
+        as.integer(substr(bay, 3L, 3L))
+      } else NA_integer_
+      # No explicit bay -> the row stays in inventory but takes no slot.
+      if (is.na(index)) next
+      if (nzchar(slots[[index]]$device)) {
+        slots[[index]]$conflict <- unique(c(
+          cops_or_dash(slots[[index]]$conflict, character(0)), name))
+        next
+      }
+      slots[[index]]$device <- name
+      slots[[index]]$amps <- cops_rack_pdu_infer_amps(name, device$cluster, device$node_class)
+      slots[[index]]$source <- "inventory"
+      configured_devices[index] <- tolower(name)
     }
   }
   slots

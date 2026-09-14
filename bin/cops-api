@@ -19,20 +19,43 @@ Endpoints (all responses are the COPS envelope {ok, data, error}):
 
 Security:
     * Binds to loopback by default (COPS_API_ADDRESS, default 127.0.0.1).
-    * If COPS_API_TOKEN or COPS_API_TOKEN_FILE (default
-      /etc/cops-hpc-ops/api.token) provides a token, every request must carry
-      X-COPS-Token with the same value.  Unauthenticated callers get a
-      normalized authorization error.
+    * COPS_API_TOKEN or COPS_API_TOKEN_FILE (default
+      /etc/cops-hpc-ops/api.token) is REQUIRED — the management API fails
+      closed and refuses to start without it.  Set
+      COPS_API_ALLOW_INSECURE_DEV=1 to run a tokenless development
+      instance; that flag is the only bypass.
+    * Every management request must carry X-COPS-Token with the same
+      value.  Unauthenticated callers get a normalized authorization
+      error.
+    * The agent edge's read-only /api/v1/commands surface requires
+      X-COPS-Read-Token (COPS_API_READ_TOKEN / COPS_API_READ_TOKEN_FILE,
+      default /etc/cops-hpc-ops/api-read.token).  With no read token
+      configured the edge command surface is closed entirely.
     * Node names are validated before dispatch (defence in depth; the
       collector validates again against trusted inventory).
     * Privileged dispatches are audited to COPS_AUDIT_LOG with the
       X-COPS-Actor header value.
+    * Request bodies larger than the cap are rejected with 413 and the
+      connection is closed — a truncated body is never parsed.
+    * Enrolled-agent heartbeats are cryptographically bound to the TLS
+      peer certificate: the peer fingerprint must match the asset's
+      enrolled certificate_fingerprint.  Certificate-less heartbeats are
+      only accepted for enrollment stubs presenting a valid repo key /
+      enrollment token (Bearer), or under the deprecated
+      COPS_AGENT_INSECURE_HEARTBEAT=1 migration flag.
 
 Environment:
     COPS_API_ADDRESS        listen address (default 127.0.0.1)
     COPS_API_PORT           listen port (default 8000)
-    COPS_API_TOKEN          shared service token (optional)
+    COPS_API_TOKEN          shared service token (REQUIRED)
     COPS_API_TOKEN_FILE     token file (default /etc/cops-hpc-ops/api.token)
+    COPS_API_READ_TOKEN     edge read token for /api/v1/commands
+    COPS_API_READ_TOKEN_FILE  read-token file (default
+                            /etc/cops-hpc-ops/api-read.token)
+    COPS_API_ALLOW_INSECURE_DEV  "1" runs without a management token
+                            (development only)
+    COPS_AGENT_INSECURE_HEARTBEAT  "1" accepts certificate-less
+                            heartbeats (deprecated migration flag)
     COPS_API_CMD_TIMEOUT    per-dispatch timeout seconds (default 180)
     COPS_BASE               repo root (default /opt/COPS)
     COPS_COLLECTION_FILE    merged snapshot (default
@@ -41,10 +64,10 @@ Environment:
     COPS_AGENT_EDGE         optional "host:port" — starts a SECOND listener
                             restricted to the agent-facing routes only
                             (POST enroll/heartbeat, GET agents/ca,
-                            GET pypi/*, GET health).  Management routes
-                            stay unreachable on it, so it is safe to bind
-                            on a cluster-facing interface for enrolled
-                            nodes.
+                            GET agents/mgmt-ca, GET pypi/*, GET health).
+                            Management routes stay unreachable on it, so
+                            it is safe to bind on a cluster-facing
+                            interface for enrolled nodes.
 """
 
 import json
@@ -209,6 +232,44 @@ def _load_token():
 TOKEN = _load_token()
 
 
+def _load_read_token():
+    """Token that unlocks the agent-edge's read-only command surface
+    (remote UI instances that cannot reach the loopback API).  Separate
+    from the management token so an edge credential never widens the
+    management surface."""
+    token = os.environ.get("COPS_API_READ_TOKEN", "")
+    if token:
+        return token.strip()
+    path = os.environ.get("COPS_API_READ_TOKEN_FILE",
+                          "/etc/cops-hpc-ops/api-read.token")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
+READ_TOKEN = _load_read_token()
+
+# Explicit development/migration escape hatches — both default OFF.
+INSECURE_DEV = os.environ.get("COPS_API_ALLOW_INSECURE_DEV", "") == "1"
+INSECURE_HEARTBEAT = os.environ.get(
+    "COPS_AGENT_INSECURE_HEARTBEAT", "") == "1"
+
+MGMT_CA_FILE = os.environ.get(
+    "COPS_MGMT_CA_FILE", "/etc/cops-hpc-ops/mgmt-ca/ca.crt")
+
+
+class BodyTooLarge(Exception):
+    """Raised when a request body exceeds the read cap — the handler must
+    answer 413 and close the connection (an unread remainder must not be
+    parsed as the next request)."""
+
+
+# Sentinel returned by _read_body_or_413() after it already answered 413.
+_BODY_SENT = object()
+
+
 def envelope(ok, data=None, status="", message="", detail=None):
     err = None
     if not ok:
@@ -353,7 +414,103 @@ def _reg_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _edge_heartbeat(payload):
+def _enrollment_cred_ok(cred):
+    """True when the Bearer credential is a live repo key or an unspent
+    enrollment token — the only secrets allowed to substitute for a
+    peer certificate on a first (stub-creating) heartbeat."""
+    if not cred:
+        return False
+    if _repo_key_ok(cred):
+        return True
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % REGISTRY_DB, uri=True,
+                              timeout=2)
+        try:
+            row = con.execute(
+                "SELECT expires_at, use_count, max_uses"
+                " FROM enrollment_tokens WHERE token_hash=?",
+                (hashlib.sha256(cred.encode()).hexdigest(),)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return False
+    if not row:
+        return False
+    exp, uses, maxu = row[0], row[1], row[2]
+    if exp:
+        try:
+            if datetime.now(timezone.utc) > datetime.strptime(
+                    exp, "%Y-%m-%dT%H:%M:%SZ").replace(
+                        tzinfo=timezone.utc):
+                return False
+        except ValueError:
+            return False
+    uses = 0 if uses is None else int(uses)
+    maxu = 1 if maxu is None else int(maxu)
+    return not (maxu > 0 and uses >= maxu)
+
+
+def _heartbeat_peer_check(agent_id, peer_fp, bearer_ok):
+    """Bind a heartbeat to its TLS peer certificate.
+
+    Returns None when the beat may proceed, else (envelope, code).
+
+      * peer cert present + enrolled asset -> fingerprints must match.
+      * peer cert present + payload certificate_fingerprint that
+        disagrees -> reject (reported identity must equal the channel's).
+      * no peer cert -> allowed only for enrollment stubs carrying a
+        valid enrollment credential, or under the deprecated
+        COPS_AGENT_INSECURE_HEARTBEAT=1 migration flag.  An enrolled
+        asset (certificate_fingerprint on record) heartbeating without
+        its cert is rejected — that is exactly the spoofable path this
+        check exists to close.
+    """
+    if peer_fp:
+        try:
+            con = sqlite3.connect("file:%s?mode=ro" % REGISTRY_DB, uri=True,
+                                  timeout=2)
+            try:
+                row = con.execute(
+                    "SELECT certificate_fingerprint FROM assets"
+                    " WHERE agent_id = ?", (agent_id,)).fetchone()
+            finally:
+                con.close()
+        except Exception:
+            row = None
+        bound = row[0] if row else None
+        if bound and bound != peer_fp:
+            return envelope(
+                False, status="certificate_mismatch",
+                message="peer certificate does not match enrolled "
+                        "agent identity"), 403
+        return None
+    if INSECURE_HEARTBEAT:
+        return None
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % REGISTRY_DB, uri=True,
+                              timeout=2)
+        try:
+            row = con.execute(
+                "SELECT certificate_fingerprint FROM assets"
+                " WHERE agent_id = ?", (agent_id,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        row = None
+    bound = row[0] if row else None
+    if bound:
+        return envelope(
+            False, status="certificate_required",
+            message="enrolled agents must heartbeat over mTLS"), 403
+    if bearer_ok:
+        return None
+    return envelope(
+        False, status="authorization",
+        message="mTLS client certificate or enrollment credential "
+                "required"), 401
+
+
+def _edge_heartbeat(payload, peer_fp=""):
     """Hot-path agent heartbeat applied directly to the registry sqlite.
 
     A heartbeat arrives every heartbeat_sec from every enrolled node; running
@@ -389,6 +546,15 @@ def _edge_heartbeat(payload):
         version = payload.get("version")
         hostname = str(payload.get("hostname") or "").strip() or None
         fqdn = str(payload.get("fqdn") or "").strip() or None
+
+        # The reported certificate_fingerprint must equal the TLS peer's —
+        # an agent may not claim a different identity's certificate.
+        reported_fp = str(payload.get("certificate_fingerprint") or "")
+        if peer_fp and reported_fp and reported_fp != peer_fp:
+            return envelope(
+                False, status="certificate_mismatch",
+                message="reported certificate_fingerprint does not match "
+                        "the TLS peer"), 403
 
         if row is None:
             asset_id = "node-" + hashlib.sha256(
@@ -434,7 +600,10 @@ def _edge_heartbeat(payload):
             "api_version": payload.get("api_version"),
             "schema_version": payload.get("schema_version"),
             "installed_version": version,
-            "certificate_fingerprint": payload.get("certificate_fingerprint"),
+            # The TLS peer fingerprint is authoritative: an enrolled cert
+            # binds the row even when the payload omits the field.
+            "certificate_fingerprint": (
+                peer_fp or payload.get("certificate_fingerprint")),
             "capabilities_json": (
                 json.dumps(payload["capabilities"])
                 if payload.get("capabilities") is not None else None),
@@ -505,13 +674,23 @@ def _edge_heartbeat(payload):
         "desired_state": desired, "heartbeat_sec": hb_sec}), 200
 
 
-def agent_heartbeat(payload):
-    """Heartbeat entry point: fast native path, Rscript fallback on error."""
+def agent_heartbeat(payload, peer_fp="", bearer_ok=False):
+    """Heartbeat entry point: peer-cert binding check, then the fast
+    native path with an Rscript fallback on error."""
+    agent_id = str(payload.get("agent_id") or "").strip()
+    err = _heartbeat_peer_check(agent_id, peer_fp, bearer_ok)
+    if err is not None:
+        return err
     try:
-        return _edge_heartbeat(payload)
+        return _edge_heartbeat(payload, peer_fp=peer_fp)
     except Exception as e:
         sys.stderr.write("edge heartbeat fast path failed (%s); "
                          "falling back to collector\n" % e)
+        # The R intake re-validates the binding — the fingerprint travels
+        # inside the payload so the fallback cannot skip it.
+        if peer_fp:
+            payload = dict(payload)
+            payload["_peer_cert_fingerprint"] = peer_fp
         return dispatch_payload("agent-heartbeat", payload,
                                 actor="agent-heartbeat")
 
@@ -539,8 +718,12 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _authorized(self):
+        # Fail closed: no configured token means no authenticated request.
+        # COPS_API_ALLOW_INSECURE_DEV=1 is the only tokenless bypass and is
+        # checked again at startup (main() refuses to run tokenless
+        # otherwise).
         if not TOKEN:
-            return True
+            return bool(INSECURE_DEV)
         return self.headers.get("X-COPS-Token", "") == TOKEN
 
     def _actor(self):
@@ -558,6 +741,16 @@ class Handler(BaseHTTPRequestHandler):
     def _unauthorized(self):
         self._send(envelope(False, status="authorization",
                             message="missing or invalid API token"), 401)
+
+    def _handle_heartbeat(self, req):
+        """Cryptographically bind the heartbeat to the TLS peer, then run
+        the hot-path (or Rscript fallback) intake."""
+        authz = self.headers.get("Authorization", "")
+        bearer = authz[7:].strip() \
+            if authz.lower().startswith("bearer ") else ""
+        return agent_heartbeat(
+            req, peer_fp=self._peer_cert_fingerprint(),
+            bearer_ok=_enrollment_cred_ok(bearer))
 
     def _send_file(self, path, content_type):
         """Serve a static file for agent-facing unauthenticated endpoints."""
@@ -619,12 +812,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _read_body(self, cap=1 << 20):
-        """Read and parse a JSON request body.  Returns {} for an empty body
-        and None when the body is malformed JSON."""
+        """Read and parse a JSON request body.  Returns {} for an empty
+        body, None for malformed JSON, and raises BodyTooLarge when the
+        declared Content-Length exceeds the cap — the caller answers 413
+        and the connection closes so the unread remainder cannot be
+        misparsed as a following request."""
         try:
             length = int(self.headers.get("Content-Length", "0") or "0")
         except ValueError:
             length = 0
+        if length > cap:
+            self.close_connection = True
+            raise BodyTooLarge()
         raw = self.rfile.read(min(length, cap)) if length > 0 else b""
         if not raw:
             return {}
@@ -632,6 +831,28 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(raw.decode("utf-8"))
         except json.JSONDecodeError:
             return None
+
+    def _read_body_or_413(self):
+        """_read_body wrapper: answers 413 on overflow and returns a
+        sentinel so call sites stay one line."""
+        try:
+            return self._read_body()
+        except BodyTooLarge:
+            self._send(envelope(False, status="payload_too_large",
+                                message="request body exceeds limit"),
+                       413)
+            return _BODY_SENT
+
+    def _peer_cert_fingerprint(self):
+        """sha256 fingerprint of the TLS peer certificate ('' when the
+        connection is plaintext or the client presented no cert)."""
+        try:
+            der = self.request.getpeercert(binary_form=True)
+        except Exception:
+            der = None
+        if not der:
+            return ""
+        return "sha256:" + hashlib.sha256(der).hexdigest()
 
     # -- routing -----------------------------------------------------------
 
@@ -643,6 +864,8 @@ class Handler(BaseHTTPRequestHandler):
         # key travels in the index URL's userinfo.
         if path == "/api/v1/agents/ca":
             return self._send_file(AGENT_CA_FILE, "application/x-pem-file")
+        if path == "/api/v1/agents/mgmt-ca":
+            return self._send_file(MGMT_CA_FILE, "application/x-pem-file")
         if path == "/cops-agent.sh":
             return self._send_install_script()
         m = re.match(
@@ -728,7 +951,9 @@ class Handler(BaseHTTPRequestHandler):
         # so they intentionally bypass the X-COPS-Token service check.  The
         # service layer still validates the payload credential.
         if path == "/api/v1/agents/enroll":
-            req = self._read_body()
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
             if req is None:
                 return self._send(envelope(
                     False, status="malformed_response",
@@ -743,12 +968,14 @@ class Handler(BaseHTTPRequestHandler):
                                          actor="agent-enroll")
             return self._send(obj, code)
         if path == "/api/v1/agents/heartbeat":
-            req = self._read_body()
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
             if req is None:
                 return self._send(envelope(
                     False, status="malformed_response",
                     message="request body is not JSON"), 400)
-            obj, code = agent_heartbeat(req)
+            obj, code = self._handle_heartbeat(req)
             return self._send(obj, code)
         if not self._authorized():
             return self._unauthorized()
@@ -760,7 +987,10 @@ class Handler(BaseHTTPRequestHandler):
                   reason="api:/api/v1/identity/refresh")
             return self._send(obj, code)
         if path == "/api/v1/agents/enroll-token":
-            req = self._read_body() or {}
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
             obj, code = dispatch_payload("agent-enroll-token", req,
                                          actor=self._actor())
             audit(self._actor(), "agent_enroll_token", "*",
@@ -768,7 +998,10 @@ class Handler(BaseHTTPRequestHandler):
                   reason="api:/api/v1/agents/enroll-token")
             return self._send(obj, code)
         if path == "/api/v1/releases":
-            req = self._read_body() or {}
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
             obj, code = dispatch_payload("release-register", req,
                                          actor=self._actor())
             audit(self._actor(), "release_register",
@@ -777,7 +1010,10 @@ class Handler(BaseHTTPRequestHandler):
                   reason="api:/api/v1/releases")
             return self._send(obj, code)
         if path == "/api/v1/releases/publish":
-            req = self._read_body() or {}
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
             obj, code = dispatch_payload("release-publish", req,
                                          actor=self._actor())
             audit(self._actor(), "release_publish",
@@ -787,7 +1023,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(obj, code)
         m = re.match(r"^/api/v1/agents/([A-Za-z0-9._:-]{1,96})/update$", path)
         if m:
-            req = self._read_body() or {}
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
             req["asset_id"] = m.group(1)
             obj, code = dispatch_payload("agent-update", req,
                                          actor=self._actor())
@@ -797,7 +1036,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(obj, code)
         m = re.match(r"^/api/v1/agents/([A-Za-z0-9._:-]{1,96})/profile$", path)
         if m:
-            req = self._read_body() or {}
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
             req["asset_id"] = m.group(1)
             obj, code = dispatch_payload("agent-set-profile", req,
                                          actor=self._actor())
@@ -809,7 +1051,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(envelope(False, status="not_found",
                                        message="unknown endpoint",
                                        detail=path), 404)
-        req = self._read_body()
+        req = self._read_body_or_413()
+        if req is _BODY_SENT:
+            return
         if req is None:
             return self._send(envelope(False, status="malformed_response",
                                        message="request body is not JSON"),
@@ -863,7 +1107,9 @@ class AgentEdgeHandler(Handler):
         return self._send_file(AGENT_CA_FILE, "application/x-pem-file")
 
     def _edge_repo_key(self):
-        """Presented repo key: HTTP Basic password, Bearer token, or ?key=."""
+        """Presented repo key: HTTP Basic password or Bearer token.
+        Credentials are never taken from the query string — ?key= URLs get
+        logged by proxies and copied into runbooks."""
         authz = self.headers.get("Authorization", "")
         if authz.lower().startswith("bearer "):
             return authz[7:].strip()
@@ -873,10 +1119,6 @@ class AgentEdgeHandler(Handler):
                 return dec.split(":", 1)[1] if ":" in dec else dec
             except Exception:
                 return ""
-        q = urlparse(self.path).query
-        for part in q.split("&"):
-            if part.startswith("key="):
-                return part[4:].strip()
         return ""
 
     def _edge_get_pypi(self, path):
@@ -910,6 +1152,11 @@ class AgentEdgeHandler(Handler):
             return self._send_install_script()
         if path == "/api/v1/agents/ca" or path == "/ca.crt":
             return self._edge_get_ca()
+        if path == "/api/v1/agents/mgmt-ca":
+            # The management CA is a public trust anchor (like the agent
+            # CA) — nodes fetch it over the CA-verified edge channel so
+            # cops-updater can verify management-role certificates.
+            return self._send_file(MGMT_CA_FILE, "application/x-pem-file")
         if path.startswith("/api/v1/pypi/") or path.startswith("/pypi/"):
             return self._edge_get_pypi(path)
         if path == "/api/v1/health":
@@ -925,8 +1172,18 @@ class AgentEdgeHandler(Handler):
         # Read-only command dispatch for remote UI instances (OnDemand apps
         # running on other hosts) that cannot reach the loopback API.  Only
         # fleet/identity READ commands are allowed; everything else 404s.
+        # The surface requires X-COPS-Read-Token — it is closed entirely
+        # when no read token is configured.
         if path == "/api/v1/commands":
-            req = self._read_body()
+            if not READ_TOKEN or \
+                    self.headers.get("X-COPS-Read-Token", "") != READ_TOKEN:
+                return self._send(envelope(
+                    False, status="not_found",
+                    message="agent-edge: route not served",
+                    detail=path), 404)
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
             if req is None:
                 return self._send(envelope(
                     False, status="malformed_response",
@@ -949,7 +1206,9 @@ class AgentEdgeHandler(Handler):
             return self._send(envelope(False, status="not_found",
                                        message="agent-edge: route not served",
                                        detail=path), 404)
-        req = self._read_body()
+        req = self._read_body_or_413()
+        if req is _BODY_SENT:
+            return
         if req is None:
             return self._send(envelope(
                 False, status="malformed_response",
@@ -961,7 +1220,7 @@ class AgentEdgeHandler(Handler):
             obj, code = dispatch_payload("agent-enroll", req,
                                          actor="agent-enroll")
         else:
-            obj, code = agent_heartbeat(req)
+            obj, code = self._handle_heartbeat(req)
         return self._send(obj, code)
 
     def do_DELETE(self):
@@ -1036,6 +1295,15 @@ def _edge_ssl_context():
     import ssl
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(EDGE_CERT, EDGE_KEY)
+    # Request (do not require) the agent's client certificate so the
+    # heartbeat handler can bind the beat to the enrolled identity.
+    # CERT_OPTIONAL lets pre-enrollment TLS handshakes (install/enroll,
+    # which carry token credentials instead of a cert) complete.
+    try:
+        ctx.load_verify_locations(AGENT_CA_FILE)
+        ctx.verify_mode = ssl.CERT_OPTIONAL
+    except Exception:
+        pass
     return ctx
 
 
@@ -1061,7 +1329,28 @@ class EdgeServer(ThreadedHTTPServer):
 
 
 def main():
-    servers = [ThreadedHTTPServer((ADDRESS, PORT), Handler)]
+    servers = []
+    if not TOKEN and not INSECURE_DEV:
+        if not AGENT_EDGE:
+            sys.stderr.write(
+                "cops-api: refusing to start — no management token "
+                "(COPS_API_TOKEN or /etc/cops-hpc-ops/api.token) and "
+                "COPS_API_ALLOW_INSECURE_DEV is not set.  A tokenless "
+                "management API would accept commands anonymously.\n")
+            sys.exit(2)
+        # Edge-only mode: the agent-facing listener still has its own
+        # credential model (repo keys, enrollment tokens, mTLS peer
+        # checks); the management listener is simply never started.
+        sys.stderr.write(
+            "cops-api: no management token — running agent-edge ONLY; "
+            "the management API stays down (fail closed).\n")
+    else:
+        if not TOKEN:
+            sys.stderr.write(
+                "cops-api: WARNING — management API running WITHOUT a "
+                "token (COPS_API_ALLOW_INSECURE_DEV=1, development "
+                "mode)\n")
+        servers.append(ThreadedHTTPServer((ADDRESS, PORT), Handler))
     if AGENT_EDGE:
         edge_host, _, edge_port = AGENT_EDGE.rpartition(":")
         edge_srv = EdgeServer(
@@ -1074,9 +1363,13 @@ def main():
         servers.append(edge_srv)
         print("cops-api agent-edge listening on %s "
               "(enroll/heartbeat/ca/pypi only)" % AGENT_EDGE, flush=True)
-    print("cops-api listening on %s:%d (token %s)" %
-          (ADDRESS, PORT, "required" if TOKEN else "not configured"),
-          flush=True)
+    if not servers:
+        sys.stderr.write("cops-api: nothing to serve\n")
+        sys.exit(2)
+    if TOKEN or INSECURE_DEV:
+        print("cops-api listening on %s:%d (token %s)" %
+              (ADDRESS, PORT, "required" if TOKEN else "not configured"),
+              flush=True)
     import threading
     for srv in servers[1:]:
         threading.Thread(target=srv.serve_forever, daemon=True).start()

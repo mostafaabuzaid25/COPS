@@ -249,14 +249,89 @@ cops_agent_sign_csr <- function(csr_pem, days = 730L) {
                               collapse = "\n"))
 }
 
+# ---------------------------------------------------------------------------
+# Management CA — a SEPARATE trust root from the agent CA.
+#
+# Agent certificates prove *node identity*; the management certificate proves
+# *operator authority*.  Keeping them under different issuers is what lets
+# cops-updater distinguish "an enrolled node" from "the COPS management
+# backend" — before this split, any enrolled agent cert could drive
+# host.reboot on any other node.
+# ---------------------------------------------------------------------------
+
+cops_mgmt_ca_paths <- function() {
+  base <- Sys.getenv("COPS_MGMT_CA_DIR",
+                     if (exists("cops_site")) cops_site()$mgmt_ca_dir
+                     else "/etc/cops-hpc-ops/mgmt-ca")
+  list(ca_key = file.path(base, "ca.key"), ca_crt = file.path(base, "ca.crt"))
+}
+
+#' Ensure the COPS management CA exists (self-signed, RSA-3072).
+cops_mgmt_ca_ensure <- function(days = 3650L) {
+  p <- cops_mgmt_ca_paths()
+  if (file.exists(p$ca_key) && file.exists(p$ca_crt)) return(p)
+  dir.create(dirname(p$ca_key), recursive = TRUE, showWarnings = FALSE,
+             mode = "0700")
+  res <- exec_local_bash(sprintf(
+    paste0("openssl req -x509 -newkey rsa:3072 -nodes -days %d ",
+           "-keyout %s -out %s -subj '/CN=COPS Management CA/O=COPS' ",
+           "&& chmod 600 %s"),
+    as.integer(days), shQuote(p$ca_key), shQuote(p$ca_crt),
+    shQuote(p$ca_key)))
+  if (res$status != 0L) return(NULL)
+  p
+}
+
+#' Public PEM of the management CA — distributed to nodes via the
+#' enrollment reply and GET /api/v1/agents/mgmt-ca so cops-updater can
+#' verify management-role certificates.
+cops_mgmt_ca_pem <- function() {
+  p <- cops_mgmt_ca_paths()
+  if (!file.exists(p$ca_crt)) return(NULL)
+  paste(readLines(p$ca_crt, warn = FALSE), collapse = "\n")
+}
+
+#' Sign a CSR under the management CA.
+cops_mgmt_sign_csr <- function(csr_pem, days = 730L) {
+  ca <- cops_mgmt_ca_ensure()
+  if (is.null(ca)) return(NULL)
+  dir <- tempfile("cops-mgmt-sign-")
+  dir.create(dir, mode = "0700")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csr <- file.path(dir, "mgmt.csr")
+  crt <- file.path(dir, "mgmt.crt")
+  ext <- file.path(dir, "mgmt.ext")
+  writeLines(csr_pem, csr)
+  writeLines(c("[v3_req]", "extendedKeyUsage=clientAuth"), ext)
+  res <- exec_local_bash(sprintf(
+    paste0("openssl x509 -req -in %s -CA %s -CAkey %s -CAcreateserial ",
+           "-out %s -days %d -sha256 -extfile %s -extensions v3_req && ",
+           "openssl x509 -in %s -noout -serial -enddate"),
+    shQuote(csr), shQuote(ca$ca_crt), shQuote(ca$ca_key),
+    shQuote(crt), as.integer(days), shQuote(ext), shQuote(crt)))
+  if (res$status != 0L || !file.exists(crt)) return(NULL)
+  cert <- paste(readLines(crt, warn = FALSE), collapse = "\n")
+  info <- unlist(strsplit(res$stdout %||% "", "\n", fixed = TRUE))
+  serial <- sub("^serial=", "", grep("^serial=", info, value = TRUE)[1L] %||% "")
+  enddate <- sub("^notAfter=", "",
+                 grep("^notAfter=", info, value = TRUE)[1L] %||% "")
+  expiry <- tryCatch({
+    format(as.POSIXct(strptime(enddate, "%b %d %H:%M:%S %Y", tz = "UTC")),
+           "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  }, error = function(e) enddate)
+  list(certificate = cert, serial = serial, expiry = expiry)
+}
+
 #' COPS management client identity for mTLS agent actions.
 #'
 #' Enrolled agents authenticate management POSTs (update/reboot/shutdown/VM)
 #' by TLS peer certificate — there is no agent-side token.  This lazily
-#' issues a client cert (CN=cops-mgmt) signed by the agent CA and returns
-#' list(cert=, key=) file paths, or NULL when no CA exists (nothing enrolled).
+#' issues a client cert (CN=cops-mgmt) signed by the MANAGEMENT CA (separate
+#' from the agent CA) and returns list(cert=, key=) file paths, or NULL
+#' when the CA cannot be created.  cops-updater classifies the peer by
+#' issuer CN, so a management cert must never chain to the agent CA.
 cops_agent_mgmt_identity <- function(days = 730L) {
-  ca <- cops_agent_ca_ensure()
+  ca <- cops_mgmt_ca_ensure()
   if (is.null(ca)) return(NULL)
   base <- dirname(ca$ca_crt)
   key <- file.path(base, "cops-mgmt.key")
@@ -274,8 +349,8 @@ cops_agent_mgmt_identity <- function(days = 730L) {
            "-keyout %s -out %s -subj '/CN=cops-mgmt/O=COPS' && chmod 600 %s"),
     shQuote(key), shQuote(csr), shQuote(key)))
   if (res$status != 0L || !file.exists(key)) return(NULL)
-  signed <- cops_agent_sign_csr(paste(readLines(csr, warn = FALSE),
-                                      collapse = "\n"), days = days)
+  signed <- cops_mgmt_sign_csr(paste(readLines(csr, warn = FALSE),
+                                     collapse = "\n"), days = days)
   if (is.null(signed)) return(NULL)
   writeLines(signed$certificate, crt)
   Sys.chmod(crt, mode = "0644")
@@ -409,6 +484,9 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     profile = profile,
     certificate = signed$certificate,
     ca_certificate = signed$ca_certificate,
+    # The management CA is distributed alongside the agent CA so
+    # cops-updater can verify management-role certificates by issuer.
+    mgmt_ca_certificate = cops_mgmt_ca_pem(),
     certificate_serial = signed$serial,
     certificate_expiry = signed$expiry))
 }
@@ -418,6 +496,12 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
 # ---------------------------------------------------------------------------
 
 #' Intake an agent heartbeat.  Returns the desired-state reply.
+#'
+#' Cryptographic binding: when the transport supplies
+#' ``payload[["_peer_cert_fingerprint"]]`` (stamped by the cops-api edge
+#' from the TLS peer cert), the beat is only applied when it matches the
+#' enrolled certificate_fingerprint on record.  A first-cert sighting
+#' binds the fingerprint to the asset (TOFU).
 cops_agent_heartbeat <- function(payload) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
@@ -426,7 +510,32 @@ cops_agent_heartbeat <- function(payload) {
     return(list(ok = FALSE, error = list(status = "invalid_request",
                 message = "agent_id required")))
   }
+  peer_fp <- cops_registry_str(payload[["_peer_cert_fingerprint"]])
   rows <- cops_registry_find_asset("agent_id", agent_id, con)
+  prev0 <- if (length(rows)) rows[[1]] else NULL
+  if (!is.na(peer_fp)) {
+    bound <- cops_registry_str(prev0$certificate_fingerprint %||% NULL)
+    reported <- cops_registry_str(payload$certificate_fingerprint)
+    if (!is.na(bound) && !identical(bound, peer_fp)) {
+      return(list(ok = FALSE, error = list(
+        status = "certificate_mismatch",
+        message = "peer certificate does not match enrolled agent identity")))
+    }
+    if (!is.na(reported) && !identical(reported, peer_fp)) {
+      return(list(ok = FALSE, error = list(
+        status = "certificate_mismatch",
+        message = "reported certificate_fingerprint does not match the TLS peer")))
+    }
+    if (is.na(bound) && !is.null(prev0)) {
+      # First-cert binding (TOFU): adopt the peer fingerprint as the
+      # enrolled identity proof.
+      cops_registry_upsert_asset(
+        list(asset_id = prev0$asset_id, certificate_fingerprint = peer_fp),
+        con)
+    }
+  }
+  rows <- if (is.null(prev0)) rows else cops_registry_find_asset(
+    "agent_id", agent_id, con)
   now <- cops_registry_now()
   prev <- if (length(rows)) rows[[1]] else NULL
   if (!is.null(prev)) {

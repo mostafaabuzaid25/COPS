@@ -53,3 +53,15 @@ Thumbs.db
 # Python cache
 __pycache__/
 *.pyc
+
+# Release / build artifacts
+*.whl
+*.egg-info/
+dist/
+build/
+SHA256SUMS
+
+# Job journal + local state (lives in COPS_CACHE_DIR; dev runs may put it
+# under the repo)
+*.jsonl
+*.jsonl.imported

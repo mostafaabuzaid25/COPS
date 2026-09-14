@@ -464,29 +464,50 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     }
     row$rack <- rack
 
+    # --- PROFILE (pre-pass) — needed early: `pdu` rows validate RU as a
+    # bay (1.1-1.4), not as a rack unit.  The authoritative normalize +
+    # issue pass below reuses this value.
+    profile <- cops_inventory_profile_normalize(row$profile)
+
     # --- RU / HEIGHT ---
-    rack_height <- as.integer(cops_or_dash(rack_heights[[rack]], COPS_DEFAULT_RACK_HEIGHT))
-    if (is.na(rack_height) || rack_height < 1) rack_height <- COPS_DEFAULT_RACK_HEIGHT
-    ru_val <- cops_inventory_ru_validate(row$ru, row$height, rack_height, ru_is_top)
-    if (!is.null(ru_val$error)) {
-      issues <- cops_issue(issues, "error", row$line_no, hostname, "ru",
-                          sprintf("line %d: %s", row$line_no, ru_val$error))
-      ru_issues <- ru_issues + 1L
+    if (identical(profile, "pdu")) {
+      place <- if (exists("cops_parse_placement", mode = "function"))
+        cops_parse_placement(row$ru, "pdu") else
+        list(ok = nzchar(trimws(cops_or_dash(row$ru, ""))), bay = "",
+             error = "missing RU")
+      if (!isTRUE(place$ok)) {
+        issues <- cops_issue(issues, "error", row$line_no, hostname, "ru",
+                            sprintf("line %d: %s", row$line_no, place$error))
+        ru_issues <- ru_issues + 1L
+      }
+      row$ru_low <- NA_integer_
+      row$ru_high <- NA_integer_
+      row$ru <- if (isTRUE(place$ok)) place$bay else
+        trimws(cops_or_dash(row$ru, ""))
+      row$height <- "0"
+    } else {
+      rack_height <- as.integer(cops_or_dash(rack_heights[[rack]], COPS_DEFAULT_RACK_HEIGHT))
+      if (is.na(rack_height) || rack_height < 1) rack_height <- COPS_DEFAULT_RACK_HEIGHT
+      ru_val <- cops_inventory_ru_validate(row$ru, row$height, rack_height, ru_is_top)
+      if (!is.null(ru_val$error)) {
+        issues <- cops_issue(issues, "error", row$line_no, hostname, "ru",
+                            sprintf("line %d: %s", row$line_no, ru_val$error))
+        ru_issues <- ru_issues + 1L
+      }
+      if (!is.null(ru_val$warning)) {
+        issues <- cops_issue(issues, "warning", row$line_no, hostname, "ru", ru_val$warning)
+      }
+      row$ru_low <- ru_val$ru_low
+      row$ru_high <- ru_val$ru_high
+      row$ru <- as.character(row$ru_low)
+      row$height <- as.character(ru_val$ru_high - ru_val$ru_low + 1L)
     }
-    if (!is.null(ru_val$warning)) {
-      issues <- cops_issue(issues, "warning", row$line_no, hostname, "ru", ru_val$warning)
-    }
-    row$ru_low <- ru_val$ru_low
-    row$ru_high <- ru_val$ru_high
-    row$ru <- as.character(row$ru_low)
-    row$height <- as.character(ru_val$ru_high - ru_val$ru_low + 1L)
 
     # Cluster and routes are agent-populated — no longer file fields.
     row$cluster <- ""
 
-    # --- PROFILE --- the single classification field (agent and device
-    # roles share the namespace).
-    profile <- cops_inventory_profile_normalize(row$profile)
+    # --- PROFILE --- the single classification field (normalized in the
+    # RU pre-pass above; `profile` already holds the normalized value).
     if (!nzchar(profile)) {
       issues <- cops_issue(issues, "error", row$line_no, hostname, "profile",
                           "missing PROFILE")

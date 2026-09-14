@@ -1,0 +1,23 @@
+[Unit]
+Description=COPS HPC Operations Backend API (/api/v1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Environment=COPS_API_ADDRESS=127.0.0.1
+Environment=COPS_API_PORT=8000
+EnvironmentFile=-/etc/cops/cops.env
+# Loopback-only: the Shiny service on this host is the only management
+# client.  Authentication is fail-closed: COPS_API_TOKEN or the token file
+# (default /etc/cops-hpc-ops/api.token) MUST exist or cops-api refuses to
+# start.  The agent edge additionally requires the read token for its
+# read-only command surface (COPS_API_READ_TOKEN{,_FILE}) and verifies
+# enrolled-agent mTLS on heartbeats.
+ExecStart=/opt/COPS/bin/cops-api
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

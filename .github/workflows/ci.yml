@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  push:
+    branches: [Development, main, master]
+  pull_request:
+
+jobs:
+  r-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.5.3'
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-renv@v2
+
+      - name: R parse checks
+        run: |
+          set -e
+          Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'
+          for f in R/network.R R/network_tree.R R/network_ui.R \
+                   R/notification_config.R R/notification_rules.R \
+                   R/notification_delivery.R R/notification_engine.R \
+                   R/zzz_brand_email.R R/topology.R R/job_store.R \
+                   R/rack_pdu.R R/rack_config.R R/inventory_validator.R \
+                   R/identity/identity_registry.R R/asset_lifecycle.R \
+                   R/rule_engine.R R/incident_engine.R; do
+            Rscript --vanilla -e "res <- parse('$f'); cat('$f parses OK\n')"
+          done
+
+      - name: R test suite
+        run: |
+          set -e
+          for t in test-collection.R test-retired-assets.R \
+                   test-clusters-ui.R test-racks-workspace-ui.R \
+                   test-rack-pdu.R test-snapshot-history.R \
+                   test-node-drawer-ui.R test-optimistic-merge.R \
+                   test-rule-engine.R test-service-rules.R \
+                   test-network-tree.R test-notifications.R \
+                   test-notification-delivery.R test-notification-engine.R \
+                   test-notification-ui.R test-docs.R test-docs-ui.R \
+                   test-public-docs.R test-agent-identity.R \
+                   test-inventory-sync.R test-agent-host-actions.R \
+                   test-agent-ui.R test-site-config.R \
+                   test-asset-lifecycle.R test-snapshot-sync.R \
+                   test-sel-live.R test-sel-oob.R test-network-flow.R; do
+            echo "=== $t ==="
+            Rscript --vanilla "tests/$t"
+          done
+
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - name: Compile agent package
+        run: |
+          python3 -m py_compile agent/cops_agent/*.py \
+            agent/cops_agent/collectors/*.py
+      - name: Python test suite
+        run: |
+          set -e
+          python3 tests/test_agent.py
+          python3 tests/test_hardware.py
+          python3 tests/test_cops_api.py
+
+  js-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Syntax-check browser assets
+        run: |
+          set -e
+          for f in www/*.js; do
+            echo "-- $f"
+            node --check "$f"
+          done

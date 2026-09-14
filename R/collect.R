@@ -4594,6 +4594,14 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
     source = paste(sources, collapse = "+"), wait_sec = wait_sec)
   on.exit(cops_collection_lock_release(lock_dir), add = TRUE)
 
+  # Inventory maintenance (registry import / reconcile / agent fact sync)
+  # is a WRITE path and must never be a read side-effect — it runs once
+  # here per node collection cycle, not inside cops_inventory_frame().
+  if (!slurm_only &&
+      exists("cops_inventory_maintenance", mode = "function")) {
+    tryCatch(cops_inventory_maintenance(), error = function(e) NULL)
+  }
+
   racks <- cops_read_inventory()
   clusters <- cops_load_clusters()
   if (is.null(clusters$clusters) || length(clusters$clusters) == 0) {

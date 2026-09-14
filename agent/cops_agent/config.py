@@ -46,36 +46,37 @@ PROFILE_COLLECTORS = {
     "compute": ("system", "cpu", "memory", "storage", "network", "gpu",
                 "services", "processes", "users", "utilization",
                 "inventory", "ipmi", "identity", "policy", "slurm_local",
-                "telemetry"),
+                "telemetry", "hardware"),
     "login": ("system", "cpu", "memory", "storage", "network", "gpu",
               "services", "processes", "users", "utilization",
               "inventory", "identity", "policy", "telemetry",
-              "user_activity"),
+              "user_activity", "hardware"),
     "controller": ("system", "cpu", "memory", "storage", "network",
                    "services", "processes", "utilization", "inventory",
-                   "identity", "telemetry", "slurm_controller"),
+                   "identity", "telemetry", "slurm_controller",
+                   "hardware"),
     "vm-guest": ("system", "cpu", "memory", "storage", "network",
                  "services", "processes", "users", "utilization",
                  "inventory", "identity", "telemetry", "virt_guest"),
     "hypervisor": ("system", "cpu", "memory", "storage", "network",
                    "services", "processes", "utilization", "inventory",
-                   "identity", "telemetry", "virt_host"),
+                   "identity", "telemetry", "virt_host", "hardware"),
     # generic = exporter-parity floor: everything the old exporter exposed
     # except scheduler/VM/user-activity specializations.  Unconfigured agents
     # therefore keep serving the same endpoint surface they always did.
     "generic": ("system", "cpu", "memory", "storage", "network", "gpu",
                 "services", "processes", "users", "utilization",
                 "inventory", "identity", "policy", "telemetry", "ipmi",
-                "slurm_local"),
+                "slurm_local", "hardware"),
     # oob = out-of-band/management fabric nodes: host health + SEL only,
     # no workload, user, or scheduler surface.
     "oob": ("system", "network", "inventory", "identity", "telemetry",
-            "ipmi"),
+            "ipmi", "hardware"),
     # dtn = data transfer nodes (Globus/GridFTP movers): network/storage-
     # heavy surface, no scheduler, no interactive user-activity tracking.
     "dtn": ("system", "cpu", "memory", "storage", "network", "services",
             "processes", "users", "utilization", "inventory", "identity",
-            "policy", "telemetry"),
+            "policy", "telemetry", "hardware"),
 }
 # Role aliases resolve onto the same collector sets.
 PROFILE_COLLECTORS.update({r: PROFILE_COLLECTORS[p]
@@ -103,8 +104,13 @@ ENDPOINT_COLLECTOR = {
     "/api/v1/slurm/identity-map": "slurm_controller",
     "/api/v1/agent/user-activity": "user_activity",
     "/api/v1/vms": "virt_host",
+    "/api/v1/hardware": "hardware",
     "/slurm": "slurm_controller",
 }
+for _hw_sub in ("health", "inventory", "sensors", "thermal", "power",
+                "firmware", "sel", "fru", "management"):
+    ENDPOINT_COLLECTOR["/api/v1/hardware/" + _hw_sub] = "hardware"
+del _hw_sub
 
 DEFAULT_CONFIG_PATH = "/etc/cops-agent/agent.yml"
 DEFAULT_STATE_DIR = "/var/lib/cops-agent"
@@ -361,6 +367,8 @@ class AgentConfig(object):
             caps.append("user.activity.read")
         if self.collector_enabled("ipmi"):
             caps += ["sel.read", "sel.clear"]
+        if self.collector_enabled("hardware"):
+            caps += ["hardware.read", "hardware.sel"]
         if self.collector_enabled("virt_host"):
             caps += ["vm.read", "vm.control"]
         if self.collector_enabled("virt_guest"):

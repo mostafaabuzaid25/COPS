@@ -170,6 +170,39 @@ Incomplete generations are `partial`; missing workers get current failure eviden
 - Power mutation requires the current safety/interlock checks in code; do not weaken them for transport convenience.
 - Head/login node protected-host rules are detection/guardrail features, not permission to terminate workloads automatically.
 
+### Hardening pass (2026-09-14)
+
+- `bin/cops-api` fails closed without a management token; edge read
+  commands need `X-COPS-Read-Token`; `?key=` credentials are gone;
+  oversized bodies get 413 with the connection closed.
+- Agent trust is split: enrollment CA signs node certs; a dedicated
+  management CA (`/etc/cops-hpc-ops/mgmt-ca/`) signs `CN=cops-mgmt`.
+  Updater privileged ops require a management-peer cert — an agent cert
+  alone is not enough.  Heartbeats are bound to the enrolled cert
+  fingerprint.
+- The agent exposes `/api/v1/hardware/*` (in-band Redfish first, local
+  `ipmitool -i open` fallback; never LANPLUS) with per-capability
+  provenance — see `agent/cops_agent/collectors/hardware.py`.
+- Identity: `assets.profile` (agent runtime role) and
+  `assets.physical_profile` (inventory class) are separate columns;
+  `cops_inventory_frame()` is a pure read — reconciliation/agent-sync
+  moved to `cops_inventory_maintenance()` on the refresh path.  Only
+  active aliases correlate; BMC IP alone never merges;
+  `cops_asset_merge()` is transactional.
+- Placement: `cops_parse_placement()` (R/rack_pdu.R) is the single parser.
+  `pdu` rows take an explicit bay `1.1`–`1.4`; `rack_pdu` rows take RU
+  (character suffixes allowed).  Invalid rows are quarantined to
+  `bad_rows` with a visible issue — they no longer kill the rack layout.
+  There is no automatic bay assignment; duplicate bay claims render
+  CONFLICT.
+- Jobs: `cops_job_*` now persists to `jobs.sqlite` (WAL) instead of
+  `jobs.jsonl`; the legacy file is imported once and renamed
+  `.imported`.
+- Alert scope: rules/incidents exclude nodes whose registry asset is
+  parked (retired/merged) via `cops_alert_excluded_names()` — one
+  contract, fail-open.  Metric health reports stale-source skips
+  explicitly.
+
 ## Important files
 
 | Path | Purpose |

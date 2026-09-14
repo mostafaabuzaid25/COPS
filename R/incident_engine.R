@@ -82,7 +82,9 @@ cops_rule_preview_current <- function(rule, data, con = NULL, now = Sys.time()) 
       identical(cops_or_dash(rule$service_expectation, "selected_scope"), "observed")) {
     observed_hosts <- cops_service_catalog_coverage(rule, data, con)$hosts
   }
+  excluded <- cops_rule_scope_exclusions(nodes)
   rows <- lapply(names(nodes), function(hostname) {
+    if (hostname %in% excluded) return(NULL)
     node <- nodes[[hostname]]
     if (!cops_rule_node_in_scope(node, rule, nodes)) return(NULL)
     if (!is.null(observed_hosts) && !(hostname %in% observed_hosts)) return(NULL)
@@ -186,7 +188,9 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
     observed_hosts <- cops_service_catalog_coverage(rule, data, con)$hosts
   }
 
+  excluded <- cops_rule_scope_exclusions(nodes)
   for (hostname in names(nodes)) {
+    if (hostname %in% excluded) next
     node <- nodes[[hostname]]
     if (!cops_rule_node_in_scope(node, rule, nodes)) next
     if (!is.null(observed_hosts) && !(hostname %in% observed_hosts)) next

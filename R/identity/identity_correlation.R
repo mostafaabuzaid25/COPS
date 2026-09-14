@@ -73,11 +73,15 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     phys_id <- find1("serial", serial)
     if (!is.null(phys_id)) evidence <- "serial"
   }
+
+  agent_holder <- if (!is.na(agent_id)) find1("agent_id", agent_id) else NULL
+
   # Verified BMC relationship: the agent reports a BMC address already
-  # bound to an asset (racks.csv or the bmc-map migration).  BMC alone is
-  # not proof — it only selects the expected asset; blank/generic reports
-  # are ignored.
-  if (is.null(phys_id)) {
+  # bound to an asset (racks.csv or the bmc-map migration).  A BMC IP is a
+  # hint, not proof — it may only SELECT an asset when no stronger
+  # physical evidence and no existing agent binding exists, and it can
+  # never trigger an asset merge (DHCP'd BMC addresses recycle).
+  if (is.null(phys_id) && is.null(agent_holder)) {
     bmc_ip <- cops_registry_str(
       identity$bmc$ip %||% identity$bmc$address %||% identity$bmc_ip)
     if (!is.na(bmc_ip) && grepl("^[0-9.]+$", bmc_ip)) {
@@ -85,8 +89,6 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
       if (!is.null(phys_id)) evidence <- "bmc"
     }
   }
-
-  agent_holder <- if (!is.na(agent_id)) find1("agent_id", agent_id) else NULL
 
   asset_id <- phys_id %||% agent_holder
   if (!is.null(asset_id) && is.null(phys_id)) evidence <- "agent_id"
@@ -115,11 +117,14 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
   }
 
   # The agent may have heartbeated before correlation and parked its
-  # agent_id on a stub asset.  When strong evidence now selects a different
-  # asset (e.g. the commissioned inventory row), merge the stub in so there
-  # is exactly ONE asset per physical machine.
+  # agent_id on a stub asset.  When strong PHYSICAL evidence now selects a
+  # different asset (e.g. the commissioned inventory row), merge the stub
+  # in so there is exactly ONE asset per physical machine.  BMC-address
+  # matches are excluded: a BMC IP alone must never merge assets.
+  strong_phys <- evidence %in% c("machine_id_hash", "product_uuid",
+                                 "serial")
   if (!is.null(phys_id) && !is.null(agent_holder) &&
-      !identical(phys_id, agent_holder) &&
+      !identical(phys_id, agent_holder) && strong_phys &&
       exists("cops_asset_merge", mode = "function")) {
     cops_asset_merge(phys_id, agent_holder, evidence = evidence, con = con)
   }

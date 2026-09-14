@@ -66,7 +66,7 @@ cops_registry_upsert_asset(list(
   last_seen = cops_registry_now()), con)
 cops_registry_close(con)
 
-frame <- cops_inventory_frame(csv)
+frame <- cops_inventory_frame(csv, mutate = TRUE)
 expect(!is.null(frame) && nrow(frame) == 5L, "inventory frame loads")
 expect(!("type" %in% names(frame)), "no type column on the frame")
 expect_equal(frame$profile[frame$hostname == "comp340"], "gpu",
@@ -120,7 +120,7 @@ expect_equal(names(on_disk)[1], "hostname", "header order preserved")
 # Idempotent: a second load sees no diff and must not rewrite.
 mtime1 <- file.info(csv)$mtime
 Sys.sleep(0.05)
-frame2 <- cops_inventory_frame(csv)
+frame2 <- cops_inventory_frame(csv, mutate = TRUE)
 expect(identical(file.info(csv)$mtime, mtime1),
        "second load does not rewrite an already-synced file")
 
@@ -129,7 +129,7 @@ writeLines(c(
   "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
   "comp340,RACK-01,24,1,cpu,10.0.1.40,root,lanplus"
 ), csv)
-frame3 <- cops_inventory_frame(csv)
+frame3 <- cops_inventory_frame(csv, mutate = TRUE)
 on_disk3 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
 expect_equal(on_disk3$profile[1], "gpu",
              "stale configured profile overwritten by agent on migration")
@@ -146,7 +146,7 @@ cops_registry_upsert_asset(list(
   last_seen = cops_registry_now()), con)
 cops_registry_close(con)
 
-frame4 <- cops_inventory_frame(csv)
+frame4 <- cops_inventory_frame(csv, mutate = TRUE)
 on_disk4 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
 new_row <- on_disk4[on_disk4$hostname == "comp555", , drop = FALSE]
 expect(nrow(new_row) == 0L,
@@ -172,7 +172,7 @@ expect(isTRUE(as.integer(a555$in_inventory) == 1L) &&
        "explicit commissioning places the same durable asset")
 mtime2 <- file.info(csv)$mtime
 Sys.sleep(0.05)
-frame5 <- cops_inventory_frame(csv)
+frame5 <- cops_inventory_frame(csv, mutate = TRUE)
 expect(identical(file.info(csv)$mtime, mtime2),
        "commissioned row is stable on reload")
 expect_equal(sum(read.csv(csv, stringsAsFactors = FALSE)$hostname ==

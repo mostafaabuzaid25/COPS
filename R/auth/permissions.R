@@ -94,11 +94,12 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
 )
 
 #' Return the permissions granted to a role.
+#'
+#' Fail closed: an unrecognized role grants NOTHING (no implicit viewer
+#' floor).  Callers that intend a default must pass it explicitly.
 cops_role_permissions <- function(role) {
   role <- tolower(as.character(role)[1L])
-  perms <- COPS_ROLE_PERMISSIONS[[role]]
-  if (is.null(perms)) perms <- COPS_ROLE_PERMISSIONS$viewer
-  perms
+  COPS_ROLE_PERMISSIONS[[role]] %||% character(0)
 }
 
 #' Check whether an actor has a permission.
@@ -118,9 +119,14 @@ cops_is_permitted <- function(actor, perm, roles = NULL) {
   }
 
   # Prefer the live capability system when it is loaded.  A wildcard ("*")
-  # means the user is a superuser and may do anything.
+  # means the user is a superuser and may do anything.  A backend ERROR
+  # denies — fail closed rather than dropping to a weaker check.
+  caps <- NULL
+  caps_err <- FALSE
   if (exists("cops_user_capabilities", mode = "function")) {
-    caps <- tryCatch(cops_user_capabilities(actor), error = function(e) NULL)
+    caps <- tryCatch(cops_user_capabilities(actor),
+                     error = function(e) { caps_err <<- TRUE; NULL })
+    if (caps_err) return(FALSE)
     if (length(caps) == 1L && caps == "*") return(TRUE)
     if (!is.null(caps) && length(caps) > 0L) {
       any_caps <- COPS_PERMISSION_CAPABILITY_ANY[[perm]]
@@ -132,11 +138,14 @@ cops_is_permitted <- function(actor, perm, roles = NULL) {
     }
   }
 
-  # Fall back to role-based lookup.
+  # Fall back to role-based lookup.  A roles backend error also denies;
+  # only an empty role set (not a backend failure) means "no roles".
   if (is.null(roles) && exists("cops_user_roles", mode = "function")) {
-    roles <- tryCatch(cops_user_roles(actor), error = function(e) NULL)
+    roles <- tryCatch(cops_user_roles(actor),
+                      error = function(e) { caps_err <<- TRUE; NULL })
+    if (caps_err) return(FALSE)
   }
-  if (is.null(roles) || length(roles) == 0L) roles <- "viewer"
+  if (is.null(roles) || length(roles) == 0L) return(FALSE)
   granted <- unique(unlist(lapply(roles, cops_role_permissions)))
   isTRUE(perm %in% granted)
 }

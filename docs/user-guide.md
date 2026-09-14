@@ -319,6 +319,12 @@ been updated. Jobs wait for the real state to be confirmed (power state, Slurm
 state, or the refreshed snapshot) before completing. Power actions pause briefly
 before the first confirmation poll so the chassis has time to shut off or reboot.
 
+Jobs are journaled to a durable SQLite store (`jobs.sqlite` under the COPS
+cache directory, WAL mode) so history survives browser and service restarts
+and stays consistent when the UI, the refresh daemon, and the API write
+concurrently. Legacy `jobs.jsonl` journals are imported automatically on
+first open.
+
 For a visual overview of the job lifecycle, see
 [Job lifecycle diagram](cops-job-lifecycle.html).
 

@@ -108,6 +108,28 @@ no data-view grant receive an empty operational snapshot.
 - Transport security is handled by the upstream reverse proxy; COPS validates
   only the shared proxy secret.
 
+### Target Agent and management API trust
+
+- Node agents and management operations use **separate CAs**: the
+  enrollment CA signs node identities; a dedicated management CA
+  (`/etc/cops-hpc-ops/mgmt-ca/`) signs `CN=cops-mgmt` client certs. An
+  enrolled agent cert can serve telemetry and heartbeat but cannot perform
+  privileged updater operations — those require a management-peer
+  certificate, classified by issuer CN and fingerprint pin.
+- `bin/cops-api` fails closed: without `COPS_API_TOKEN{,_FILE}` it refuses
+  to start (the only bypass is the explicit `COPS_API_ALLOW_INSECURE_DEV=1`
+  development flag). Agent-edge read commands require
+  `X-COPS-Read-Token`; credentials are never accepted in URL query
+  parameters. Request bodies beyond the cap are rejected 413 and the
+  connection closes rather than parsing a truncated payload.
+- Enrolled-agent heartbeats are bound to the claimed `agent_id` by TLS
+  peer-certificate fingerprint; certificate-less beats require a valid
+  repo key / enrollment token.
+- The agent hardware API (`/api/v1/hardware/*`) uses in-band Redfish then
+  local open-IPMI. Network IPMI is never used by the agent hardware path.
+- Permission backends fail closed: an unreachable/errored permission store
+  denies the request rather than falling back to a default role.
+
 ## Safe command construction
 
 Node names, SSH targets, BMC addresses, action values, and session identifiers

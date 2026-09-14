@@ -60,6 +60,8 @@ Modular Python package (`agent/cops_agent/`):
 | `collectors/slurm.py` | Slurm telemetry + authoritative `NodeName`/`NodeHostName`/`NodeAddr` identity map (controller profile) |
 | `collectors/user_activity.py` | login-profile sessions/CPU/RAM/auth events (privacy-bounded) |
 | `collectors/virt.py` | VM guest + hypervisor (libvirt provider) discovery |
+| `collectors/hardware.py` | hardware capability API — in-band Redfish first, local open-IPMI fallback, per-capability provenance |
+| `mgmt_ca.py` | management-CA trust: peer-role classification + mgmt-CA fetch/persist |
 | `scheduler.py` | local collection cache — FAST/MEDIUM/SLOW/SLURM cadences |
 | `actions.py` | action request validation: auth, target binding, expiry, replay |
 | `enroll.py` | `cops-agent setup` — profile + one-time-token enrollment, CSR |
@@ -72,7 +74,16 @@ HTTPS+mTLS on `:3837` — the node's own enrolled certificate, peer certs
 required for privileged endpoints.  Replaces `cops-privd`: the COPS
 backend drives operations directly over the enrolled channel, and the
 agent reaches the same API on loopback for `/api/self-update`.  Typed
-ops, never a shell string:
+ops, never a shell string.
+
+Privileged operations require a **management-peer** certificate — a cert
+issued by the management CA (`/etc/cops-hpc-ops/mgmt-ca/` on the
+management host, distributed to nodes at `/etc/cops-agent/mgmt-ca.crt`).
+An ordinary agent cert signed by the enrollment CA can heartbeat and
+serve telemetry but is rejected for updater operations.  The updater
+verifies the peer against a verify bundle containing BOTH CAs, then
+classifies the caller by issuer CN and a configured fingerprint pin; a
+peer that fails classification gets 403, not a fallback.
 
 | Endpoint | Fixed operation |
 |---|---|
@@ -100,17 +111,41 @@ One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 | `hypervisor` | + `virt_host` provider, `vm.read`/`vm.control` capabilities |
 | `generic` | exporter-parity floor (unconfigured nodes keep working) |
 
+### Hardware API
+
+`collectors/hardware.py` exposes per-capability hardware evidence under
+`/api/v1/hardware/<capability>` (`health`, `inventory`, `sensors`,
+`thermal`, `power`, `firmware`, `sel`, `fru`, `management`).
+
+Provider order is **in-band Redfish first** (the BMC's host interface —
+local/`169.254.x` candidates or a configured URL), then **local in-band
+IPMI** (`ipmitool -i open`) as fallback.  The new hardware path never
+uses network IPMI — no LANPLUS, no BMC credentials leave the management
+host's collection path.  Every capability result carries `provider`,
+`transport`, and provenance detail; a capability the host cannot serve
+returns an explicit `ok = FALSE` result rather than disappearing, so the
+management side can distinguish "unsupported" from "missing".  Results
+are cached with a TTL and gated per profile by the `hardware` collector
+capability.
+
 ### Identity (management side)
 
 `R/identity/` — the Identity Resolver replaces scattered naming logic:
 
-- `identity_registry.R` — SQLite registry: `asset_id`, aliases,
-  provenance, `compat_fallbacks` telemetry.
+- `identity_registry.R` — SQLite registry: `asset_id`, kinded aliases
+  (a partial unique index gives each active alias exactly one owner),
+  provenance, versioned fail-closed migrations.  `assets.profile` is the
+  agent runtime role; `assets.physical_profile` is the inventory
+  classification — the two never overwrite each other.
 - `identity_resolver.R` — `cops_resolve_asset()`, plus field resolvers
-  (`slurm_name`, `ssh_host`, `cluster`).
+  (`slurm_name`, `ssh_host`, `cluster`).  Only **active** aliases
+  resolve.
 - `identity_correlation.R` — strong-evidence correlation only
   (agent_id, machine_id_hash, IP/hostname/FQDN match, inventory row).
-  Name similarity is never evidence.
+  Name similarity is never evidence.  A BMC IP may select an
+  already-authoritatively-bound asset but can never trigger a merge by
+  itself; `cops_asset_merge()` is transactional and history-preserving
+  (the loser is `merged`, its aliases deactivated, history kept).
 - Temporal asset history (`asset_history` table) records every
   current-state change — commission, rack/RU moves, hostname changes,
   removal, retirement, recommission — so Time Machine can reconstruct
@@ -161,9 +196,15 @@ only** on 3835 — plain http connections reset, and every R-side call site
 Management POSTs (update / reboot / shutdown / VM) authenticate by TLS
 peer certificate — there is no agent-side action token on enrolled nodes.
 `cops_agent_mgmt_identity()` lazily issues a `CN=cops-mgmt` client cert
-signed by the agent CA (`/etc/cops-hpc-ops/agent-ca/`), and the curl
-helpers send `--cacert/--cert/--key` through `cops_agent_tls()`.  The
-shared `X-COPS-Token` remains only as the migration-era fallback for
+signed by the dedicated **management CA**
+(`/etc/cops-hpc-ops/mgmt-ca/`, `COPS_MGMT_CA_DIR`) — trust is separated
+from the enrollment CA so a stolen agent cert cannot perform privileged
+operations.  Nodes obtain the management CA in the enrollment reply
+(`mgmt_ca_certificate`) and can re-fetch it from
+`GET /api/v1/agents/mgmt-ca`; it lives at `/etc/cops-agent/mgmt-ca.crt`
+and is included in the agent/updater verify bundles.  The curl helpers
+send `--cacert/--cert/--key` through `cops_agent_tls()`.  The shared
+`X-COPS-Token` remains only as the migration-era fallback for
 unenrolled exporters.
 
 ### Heartbeat
@@ -173,6 +214,14 @@ profile, versions, capabilities, cert fingerprint, health) — never bulk
 telemetry.  The reply carries `desired_state` (e.g. a pending
 `desired_version`), so an offline agent picks up its queued update through
 the *same* API update flow when it reconnects.
+
+The heartbeat is cryptographically bound to the claimed identity: the
+edge compares the TLS peer certificate fingerprint against the asset's
+enrolled `certificate_fingerprint` and rejects a mismatch with 403, so a
+cert from one node cannot report as another.  Certificate-less beats are
+accepted only for enrollment stubs presenting a valid repo key /
+enrollment token, or under the deprecated
+`COPS_AGENT_INSECURE_HEARTBEAT=1` migration flag.
 
 Cadence: the agent default is `heartbeat_sec: 300` (config/env
 `COPS_AGENT_HEARTBEAT_SEC`).  Each reply also carries the server-advised

@@ -952,6 +952,59 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
   if (nzchar(name)) name else NULL
 }
 
+#' Query the Target Agent in-band hardware API.
+#'
+#' `GET /api/v1/hardware[/<capability>]` — the agent resolves Redfish
+#' in-band first with local `ipmitool -I open` fallback; this function
+#' never invokes a transport itself.  Per-capability `source`/`provenance`
+#' fields are preserved so callers can see which provider produced data.
+#'
+#' @param host     node hostname or IP to query.
+#' @param capability NULL for all, or one of health|inventory|sensors|
+#'        thermal|power|firmware|sel|fru|management.
+#' @param refresh  bypass the agent-side TTL cache when TRUE.
+#' @return list(ok, data, error) — `data` is the capability map (or the
+#'         single-capability entry when `capability` is given).
+cops_agent_hardware <- function(host, capability = NULL, port = NULL,
+                                refresh = FALSE, timeout = 30L) {
+  host <- sub("^[^@]+@", "", cops_or_dash(host, ""))
+  if (!nzchar(host)) {
+    return(list(ok = FALSE, error = list(status = "invalid_request",
+                                         message = "no host configured")))
+  }
+  if (is.null(port)) port <- cops_agent_port()
+  allowed <- c("health", "inventory", "sensors", "thermal", "power",
+               "firmware", "sel", "fru", "management")
+  path <- "/api/v1/hardware"
+  if (!is.null(capability) && nzchar(capability)) {
+    capability <- tolower(as.character(capability))
+    if (!capability %in% allowed) {
+      return(list(ok = FALSE, error = list(
+        status = "invalid_request",
+        message = sprintf("unknown hardware capability '%s'", capability))))
+    }
+    path <- paste0(path, "/", capability)
+  }
+  if (isTRUE(refresh)) path <- paste0(path, "?refresh=1")
+  url <- cops_agent_url_for_host(host, path, port)
+  tls <- cops_agent_tls()
+  res <- cops_curl_get_json(url, timeout = timeout,
+                            ca = tls$ca, cert = tls$cert, key = tls$key)
+  if (!isTRUE(res$ok)) {
+    return(list(ok = FALSE, error = list(
+      status = "backend_failure",
+      message = cops_or_dash(res$error$message %||% res$output,
+                             "hardware endpoint unreachable"))))
+  }
+  body <- res$output
+  if (!isTRUE(body$ok)) {
+    return(list(ok = FALSE, error = body$error %||%
+                  list(status = "backend_failure",
+                       message = "hardware endpoint returned error")))
+  }
+  list(ok = TRUE, data = body$data, error = NULL)
+}
+
 #' Fetch `scontrol show job <jobid>` details from a cluster head exporter.
 cops_exporter_slurm_job_detail <- function(cluster, jobid) {
   ep <- cops_cluster_exporter(cluster)

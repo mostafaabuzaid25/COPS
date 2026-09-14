@@ -322,6 +322,21 @@ cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
   FALSE
 }
 
+#' Snapshot hostnames the central asset-scope contract removes from rule
+#' evaluation (every registry asset claiming the name is retired/merged).
+#' Resolved once per evaluation — never per node — and fail-open so a
+#' registry outage can never silently disable alerting.
+cops_rule_scope_exclusions <- function(nodes) {
+  excluded <- if (exists("cops_alert_excluded_names", mode = "function"))
+    cops_alert_excluded_names() else character(0)
+  if (!length(excluded) || !length(nodes)) return(character(0))
+  hit <- vapply(names(nodes), function(nm) {
+    tolower(nm) %in% excluded ||
+      tolower(cops_or_dash(nodes[[nm]]$node, "")) %in% excluded
+  }, logical(1))
+  names(nodes)[hit]
+}
+
 #' Describe whether a rule can be evaluated against the current snapshot.
 #' This is the contract between collection and notifications: an enabled rule
 #' may never fail silently because a metric path or scope matches zero nodes.
@@ -335,31 +350,41 @@ cops_rule_metric_health <- function(rule, data, reg = NULL) {
       metric_count = 0L, detail = paste0("Metric is not registered: ", cops_or_dash(rule$metric, ""))))
   }
 
-  scoped <- names(nodes)[vapply(nodes, function(node) {
+  excluded <- cops_rule_scope_exclusions(nodes)
+  scoped <- setdiff(names(nodes)[vapply(nodes, function(node) {
     isTRUE(cops_rule_node_in_scope(node, rule, nodes))
-  }, logical(1))]
+  }, logical(1))], excluded)
   if (length(scoped) == 0) {
     return(list(status = "NO_SCOPE", valid = FALSE, scope_count = 0L,
       metric_count = 0L, detail = "The selected scope matches zero nodes."))
   }
 
-  collected <- vapply(scoped, function(hostname) {
-    value <- cops_rule_extract_metric(nodes[[hostname]], rule$metric, nodes, meta, reg)
+  # Explicit stale-source accounting: a value sourced from a stale/failed
+  # collection is reported by its source state, not lumped into "missing".
+  res <- lapply(scoped, function(hostname)
+    cops_rule_extract_metric(nodes[[hostname]], rule$metric, nodes, meta, reg))
+  collected <- vapply(res, function(value) {
     !is.null(value) && length(value$value) == 1L && !is.na(value$value) &&
       identical(cops_or_dash(value$status, "ok"), "ok")
   }, logical(1))
+  stale_n <- sum(vapply(res, function(value)
+    cops_or_dash(value$status, "") %in% c("stale", "stuck", "expired",
+                                          "stale_waiter"), logical(1)))
   metric_count <- sum(collected)
+  stale_detail <- if (stale_n > 0)
+    paste0(" ", stale_n, " skipped: source stale.") else ""
   if (metric_count == 0L) {
     return(list(status = "NO_DATA", valid = FALSE, scope_count = length(scoped),
       metric_count = 0L,
       detail = paste0("Metric ", rule$metric, " is not collected on any of the ",
-                      length(scoped), " scoped nodes.")))
+                      length(scoped), " scoped nodes.", stale_detail)))
   }
   status <- if (metric_count == length(scoped)) "OK" else "PARTIAL"
   detail <- if (identical(status, "OK")) {
-    paste0("Metric collected on all ", metric_count, " scoped nodes.")
+    paste0("Metric collected on all ", metric_count, " scoped nodes.", stale_detail)
   } else {
-    paste0("Metric collected on ", metric_count, " of ", length(scoped), " scoped nodes.")
+    paste0("Metric collected on ", metric_count, " of ", length(scoped),
+           " scoped nodes.", stale_detail)
   }
   list(status = status, valid = TRUE, scope_count = length(scoped),
        metric_count = metric_count, detail = detail)
@@ -433,7 +458,9 @@ cops_rule_eval <- function(rule, data, con = NULL) {
      WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
     params = list(rule$rule_id, as.integer(isTRUE(rule$test_mode))))$n[1] > 0
 
+  excluded <- cops_rule_scope_exclusions(nodes)
   for (hostname in names(nodes)) {
+    if (hostname %in% excluded) next
     node <- nodes[[hostname]]
     if (!cops_rule_node_in_scope(node, rule, nodes)) next
 
@@ -657,7 +684,9 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
   recovered_nodes <- list()
   evaluated_nodes <- 0L
 
+  excluded <- cops_rule_scope_exclusions(nodes)
   for (hostname in names(nodes)) {
+    if (hostname %in% excluded) next
     node <- nodes[[hostname]]
     if (!cops_rule_node_in_scope(node, rule, nodes)) next
 
