@@ -638,6 +638,55 @@ cops_fetch_process_active <- function(lock_dir = cops_fetch_lock_dir()) {
   isTRUE(cops_collection_lease_status(lock_dir)$active)
 }
 
+#' Classify fetch_status.json for the UI waiter that owns `request_id`.
+#'
+#' The status file is shared across runs: a record only applies to the waiter
+#' when its request_id matches the id the spawned collector was given.  A
+#' foreign or stale record (a previous run's "done", a manual CLI fetch) must
+#' never finish this job — that was the premature-DONE race where the waiter's
+#' first poll ran before the spawned collector had acquired its lease.  A
+#' missing/foreign record while no fetch lease is held means the collector
+#' either is still booting or died before reporting.
+#'
+#' Returns list(kind, progress, detail) with kind in:
+#'   starting | running | waiting | done | failed | stale_waiter | exited
+cops_fetch_status_classify <- function(st, request_id, active,
+                                       status_age = NA_real_, elapsed = 0,
+                                       stale_after = 60) {
+  ours <- nzchar(request_id) && is.list(st) &&
+    identical(cops_clean_scalar(st$request_id, ""), request_id)
+  if (!ours) {
+    if (!isTRUE(active) && elapsed > stale_after) {
+      return(list(kind = "exited", progress = 0,
+                  detail = "Collection process exited before reporting"))
+    }
+    return(list(kind = "starting", progress = 0.02,
+                detail = "Starting collection"))
+  }
+  state <- cops_clean_scalar(st$state, "running")
+  detail <- cops_or_dash(st$message, "")
+  if (!nzchar(detail)) detail <- "collecting..."
+  if (identical(state, "waiting")) {
+    # A waiter that died mid-queue leaves a stale "waiting" status behind.
+    if (!isTRUE(active) && (is.na(status_age) || status_age > stale_after)) {
+      return(list(kind = "stale_waiter", progress = 0,
+                  detail = "Collection waiter exited before acquiring the collection lease"))
+    }
+    return(list(kind = "waiting", progress = 0.02, detail = detail))
+  }
+  if (state %in% c("done", "failed") && !isTRUE(active)) {
+    return(list(kind = state, progress = 1, detail = detail))
+  }
+  current <- suppressWarnings(as.integer(st$current)[1])
+  total <- suppressWarnings(as.integer(st$total)[1])
+  if (any(is.na(c(current, total))) || total <= 0L) {
+    current <- 0L
+    total <- 5L
+  }
+  list(kind = "running", progress = min(current / total, 0.95),
+       detail = detail)
+}
+
 cops_fetch_progress_reconcile <- function(
     progress,
     progress_path = cops_config_file("fetch_progress_summary.json"),

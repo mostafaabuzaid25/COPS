@@ -182,6 +182,7 @@ pick <- function(nm) {
 fetch_env <- new.env(parent = globalenv())
 fetch_env$fetch_lock <- file.path(tmp, "fetch-sandbox.lock")
 fetch_env$status_path <- file.path(tmp, "fetch_status_sandbox.json")
+fetch_env$request_id <- "req-sandbox"
 eval(pick("fetch_lock_acquire"), fetch_env)
 eval(pick("write_status"), fetch_env)
 held <- cops_collection_lock_acquire(fetch_env$fetch_lock, source = "fetch")
@@ -194,6 +195,8 @@ if (!eval(quote(fetch_lock_acquire()), fetch_env)) {
 st <- jsonlite::fromJSON(fetch_env$status_path, simplifyVector = FALSE)
 expect_equal(st$state, "waiting",
              "fetch contention writes waiting, not failed")
+expect_equal(st$request_id, "req-sandbox",
+             "status records carry the request binding")
 cops_collection_lock_release(held)
 expect(eval(quote(fetch_lock_acquire()), fetch_env),
        "fetch lock acquires once the active lease releases")
@@ -249,5 +252,53 @@ marker$generated_at <- format(request_started - 3600,
 cops_write_json_atomic(marker, gen_path)
 expect(!adopts(),
        "a generation stamped before the request is not adopted")
+
+# --- A stale fetch_status.json can never finish a UI job -----------------------
+# Regression for the observed live race: the waiter's first poll ran while the
+# spawned collector was still booting (no lease yet), read the PREVIOUS run's
+# state="done", and finished the job in ~1s with the stale message while the
+# real collection was still running.  Status records are now bound to the
+# request_id the spawned collector carries; anything else is foreign.
+cls <- function(st, req = "req-1", active = FALSE, age = NA_real_, el = 1) {
+  cops_fetch_status_classify(st, req, active, status_age = age, elapsed = el)
+}
+stale_done <- list(state = "done", source = "cops-fetch-missing",
+                   request_id = "old-run", current = 5L, total = 5L,
+                   nodes = 533L, message = "Updated 533 nodes in 1.1 minutes",
+                   phase = "complete", updated_at = cops_timestamp())
+# Boot window: a foreign "done" is starting state, never terminal.
+expect_equal(cls(stale_done)$kind, "starting",
+             "stale done status during spawn window must not finish the job")
+expect_equal(cls(stale_done, active = TRUE)$kind, "starting",
+             "foreign status while another fetch runs is not ours")
+# Past the boot grace with no lease and no record of ours: honest failure.
+expect_equal(cls(stale_done, el = 120)$kind, "exited",
+             "spawn that never reported fails as exited, not adopted done")
+# An unmarked record (pre-request_id status file) is equally foreign.
+unmarked <- stale_done; unmarked$request_id <- NULL
+expect_equal(cls(unmarked)$kind, "starting",
+             "status without request_id cannot finish a bound job")
+# Our own run's records drive the real transitions.
+ours_wait <- list(state = "waiting", request_id = "req-1", total = 5L,
+                  current = 0L, message = "Waiting for the active fetch",
+                  updated_at = cops_timestamp())
+expect_equal(cls(ours_wait, active = TRUE)$kind, "waiting",
+             "our waiting record reports contention as waiting")
+expect_equal(cls(ours_wait, active = FALSE, age = 120)$kind, "stale_waiter",
+             "our stale waiting record with no live lease fails")
+ours_run <- list(state = "running", request_id = "req-1", total = 5L,
+                 current = 2L, message = "collecting",
+                 updated_at = cops_timestamp())
+r <- cls(ours_run, active = TRUE)
+expect_equal(r$kind, "running", "our running record reports progress")
+expect_equal(r$progress, 0.4, "progress follows current/total")
+ours_done <- stale_done; ours_done$request_id <- "req-1"
+expect_equal(cls(ours_done, active = TRUE)$kind, "running",
+             "done while the lease is still held is still finishing")
+expect_equal(cls(ours_done, active = FALSE)$kind, "done",
+             "our done record after lease release finishes the job")
+ours_fail <- ours_done; ours_fail$state <- "failed"
+expect_equal(cls(ours_fail, active = FALSE)$kind, "failed",
+             "our failed record finishes the job failed")
 
 cat("snapshot sync badge tests: OK\n")

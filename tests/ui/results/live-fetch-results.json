@@ -1,0 +1,57 @@
+[
+  {
+    "name": "app shell + badge present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "FETCH DATA button reachable",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "job reached DONE",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "job showed QUEUED/RUNNING/VERIFYING progression",
+    "ok": true,
+    "extra": "saw: {\"sawQueued\":false,\"sawRunning\":true,\"sawVerify\":false}"
+  },
+  {
+    "name": "badge SYNC during interactive collection",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "badge LIVE after DONE without reload",
+    "ok": true,
+    "extra": "badge at DONE: SYNC | final: LIVE"
+  },
+  {
+    "name": "fetch job never reported FAILED-for-contention",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "DONE reflects the real run (not a stale status adopt)",
+    "ok": true,
+    "extra": "job row duration 141s"
+  },
+  {
+    "name": "job details stage timeline records progression",
+    "ok": true,
+    "extra": "QUEUED → DISPATCHED → RUNNING → VERIFYING → DONE"
+  },
+  {
+    "name": "comp340 drawer opens after fetch",
+    "ok": false,
+    "extra": "slot not found (rack layout)"
+  },
+  {
+    "name": "no browser console/page errors",
+    "ok": true,
+    "extra": ""
+  }
+]

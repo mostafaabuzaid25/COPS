@@ -1,0 +1,13 @@
+05:21:33.383  goto http://127.0.0.1:3838
+05:22:06.696  initial badge: LIVE
+05:22:06.696  nav → Config → Infrastructure → Collection
+05:22:07.784  click FETCH DATA
+05:22:09.303  job status: DISPATCHED  | 2026-09-14 05:22:08Z 2026-09-14 05:22:08Z mxa1026 FETCH all FETCH DATA DISPATCHED Starting collection
+05:22:10.310  badge → SYNC
+05:22:10.815  job status: RUNNING  | 2026-09-14 05:22:08Z 2026-09-14 05:22:10Z mxa1026 FETCH all FETCH DATA RUNNING Preparing 430 inventory nodes
+05:24:30.023  job status: DONE  | 2026-09-14 05:22:08Z 2026-09-14 05:24:29Z mxa1026 FETCH all FETCH DATA DONE Updated 533 nodes in 2.3 minutes
+05:24:31.040  final badge: LIVE
+05:24:31.040  freshness chips: Slurm 2m|Agent 53s|BMC 53s
+05:24:31.181  open FETCH DATA job details
+05:24:32.488  stage timeline: QUEUED → DISPATCHED → RUNNING → VERIFYING → DONE
+05:24:32.616  open comp340 drawer (read-only)

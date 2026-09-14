@@ -1,0 +1,17 @@
+[
+  {
+    "name": "node click delivered for compt340",
+    "ok": true,
+    "extra": "input"
+  },
+  {
+    "name": "compt340 drawer opens",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no browser console/page errors",
+    "ok": true,
+    "extra": ""
+  }
+]

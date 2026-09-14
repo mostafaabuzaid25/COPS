@@ -7433,11 +7433,14 @@ server <- function(input, output, session) {
   initiate_running <- reactiveVal(FALSE)
 
   # Queue FETCH DATA and poll in the background. Do not block the session.
-  cops_wait_for_fetch <- function(timeout = 3600) {
+  # `request_id` binds this job to the spawned collector's status records —
+  # a stale fetch_status.json from a previous run can never finish this job.
+  cops_wait_for_fetch <- function(timeout = 3600, request_id = "") {
     status_path <- cops_config_file("fetch_status.json")
     start <- Sys.time()
     job_id <- cops_job_add("fetch", "all", "FETCH DATA",
       actor = cops_or_dash(session_user(), ""),
+      request_id = request_id,
       idempotency_key = cops_job_idem_key("collection.fetch", "all"))
     job_message <- ""
 
@@ -7454,38 +7457,31 @@ server <- function(input, output, session) {
         tryCatch(jsonlite::fromJSON(status_path, simplifyVector = FALSE),
                  error = function(e) NULL)
       } else NULL
-      state <- if (!is.null(st)) cops_clean_scalar(st$state, "running") else "running"
-      current <- suppressWarnings(as.integer(st$current)[1])
-      total <- suppressWarnings(as.integer(st$total)[1])
-      if (any(is.na(c(current, total))) || total <= 0L) {
-        current <- 0L
-        total <- 5L
-      }
-      detail <- if (!is.null(st) && nzchar(cops_or_dash(st$message, ""))) {
-        st$message
-      } else "collecting..."
-      job_message <- detail
-      if (identical(state, "waiting")) {
-        # Legitimate lease contention is queued work, never a failure.
-        cops_job_update(job_id, "queued", 0.02, detail)
-      } else {
-        cops_job_update(job_id, "running", min(current / total, 0.95), detail)
-      }
-      # A waiter that died mid-queue leaves a stale "waiting" status behind.
       status_age <- suppressWarnings(as.numeric(
         difftime(Sys.time(), cops_flex_ts(st$updated_at), units = "secs")))
-      if (!active && identical(state, "waiting") &&
-          (is.na(status_age) || status_age > 60)) {
-        cops_job_finish(job_id, "failed",
-          "Collection waiter exited before acquiring the collection lease")
-        showNotification("FETCH DATA failed: collection waiter exited",
+      cls <- cops_fetch_status_classify(st, request_id, active,
+                                        status_age = status_age,
+                                        elapsed = elapsed)
+      job_message <- cls$detail
+      if (cls$kind %in% c("starting", "running")) {
+        # Boot window before the collector's first record shows "dispatched";
+        # once our run_id is reporting, real progress follows.
+        cops_job_update(job_id,
+                        if (identical(cls$kind, "starting")) "dispatched" else "running",
+                        cls$progress, cls$detail)
+      } else if (identical(cls$kind, "waiting")) {
+        # Legitimate lease contention is queued work, never a failure.
+        cops_job_update(job_id, "queued", cls$progress, cls$detail)
+      } else if (cls$kind %in% c("stale_waiter", "exited")) {
+        cops_job_finish(job_id, "failed", cls$detail)
+        showNotification(paste("FETCH DATA failed:", cls$detail),
                          type = "error", duration = 5)
         o$destroy()
         return()
-      }
-      if (!active && state %in% c("done", "failed")) {
-        if (identical(state, "done")) {
-          cops_job_update(job_id, "running", 0.95, "loading snapshot...")
+      } else if (cls$kind %in% c("done", "failed")) {
+        if (identical(cls$kind, "done")) {
+          cops_job_update(job_id, "verifying", 0.97,
+                          "Verifying published snapshot")
           info <- isolate(cops_cache_info())
           data <- isolate(cops_cache_read())
           if (!is.null(data)) {
@@ -7493,13 +7489,13 @@ server <- function(input, output, session) {
             snapshot_hash(cops_cache_content_id())
             cache_mtime(info$mtime)
           }
-          job_message <- cops_or_dash(st$message, "FETCH DATA complete")
+          job_message <- cops_or_dash(cls$detail, "FETCH DATA complete")
           cops_job_finish(job_id, "done", job_message)
         } else {
-          job_message <- cops_or_dash(st$message, "FETCH DATA failed")
+          job_message <- cops_or_dash(cls$detail, "FETCH DATA failed")
           cops_job_finish(job_id, "failed", job_message)
         }
-        showNotification(job_message, type = if (identical(state, "done")) "message" else "error", duration = 5)
+        showNotification(job_message, type = if (identical(cls$kind, "done")) "message" else "error", duration = 5)
         o$destroy()
         return()
       }
@@ -7563,16 +7559,20 @@ server <- function(input, output, session) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
+    # Bind the job to this spawn: the collector stamps request_id on every
+    # status record, so a stale status file can never complete our job.
+    request_id <- cops_collection_run_id()
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
-    started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
+    started <- cops_start_background(sprintf("Rscript %s --all -vv --request-id %s",
+                                    shQuote(script), shQuote(request_id)),
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
     if (!started) {
       showNotification("FETCH DATA could not start", type = "error", duration = 5)
       return()
     }
-    cops_wait_for_fetch()
+    cops_wait_for_fetch(request_id = request_id)
   }, ignoreInit = TRUE)
 
   # --- Enroll a node -------------------------------------------------------
@@ -8075,16 +8075,18 @@ server <- function(input, output, session) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
+    request_id <- cops_collection_run_id()
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
-    started <- cops_start_background(sprintf("Rscript %s", shQuote(script)),
+    started <- cops_start_background(sprintf("Rscript %s --request-id %s",
+                                    shQuote(script), shQuote(request_id)),
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
     if (!started) {
       showNotification("Fetch Missing Data could not start", type = "error", duration = 5)
       return()
     }
-    cops_wait_for_fetch()
+    cops_wait_for_fetch(request_id = request_id)
   })
 
 

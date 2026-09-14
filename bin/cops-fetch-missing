@@ -39,6 +39,14 @@ log_path <- file.path(base, "config", "fetch_status.log")
 status_path <- file.path(base, "config", "fetch_status.json")
 fetch_lock <- Sys.getenv("COPS_FETCH_LOCK", "/run/cops-fetch-missing.lock")
 
+# The UI spawns us with --request-id <id>; it is stamped on every status
+# record so the waiter's job can never be finished by a previous run's stale
+# "done"/"failed" status file.  Manual CLI runs carry an empty id — their
+# records are foreign to any UI waiter by construction.
+request_id <- ""
+ri <- match("--request-id", args)
+if (!is.na(ri) && length(args) > ri) request_id <- args[[ri + 1L]]
+
 write_log <- function(...) {
   line <- paste(..., collapse = " ")
   cat(sprintf("[%s] %s\n", format(Sys.time(), "%H:%M:%S"), line),
@@ -52,6 +60,7 @@ write_status <- function(state, current, total, nodes, message, phase = "") {
     nodes = nodes,
     state = state,
     source = "cops-fetch-missing",
+    request_id = request_id,
     phase = phase,
     message = message,
     updated_at = cops_timestamp()
