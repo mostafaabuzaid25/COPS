@@ -15,11 +15,13 @@
 # Remote target helpers
 # ---------------------------------------------------------------------------
 
-#' Return a reachable SSH target for a node record.
+#' Return the agent-route name for a node record.  Telemetry goes to the
+#' node's Target Agent, so the canonical hostname (which the registry maps
+#' to verified agent aliases) is the authority — ssh_host is console
+#' routing only and is deliberately not used here.
 cops_telemetry_target <- function(node) {
   if (is.null(node)) return(NULL)
-  target <- cops_or_empty(node$ssh_host, "")
-  if (!nzchar(target)) target <- cops_or_empty(node$hostname, "")
+  target <- cops_or_empty(node$hostname, "")
   if (!nzchar(target)) target <- cops_or_empty(node$node, "")
   if (!nzchar(target)) return(NULL)
   target
@@ -64,12 +66,15 @@ COPS_TELEMETRY_CPU_SCRIPT <- paste(
   sep = "\n"
 )
 
-#' Fetch live CPU telemetry from a node via the native exporter HTTP API.
+#' Fetch live CPU telemetry from a node via the verified-HTTPS Target Agent
+#' API.
 #'
-#' The exporter on the node runs the same probe script locally and returns the
+#' The agent on the node runs the same probe script locally and returns the
 #' ___COPS_*___ marker text, so cops_telemetry_parse() consumes it unchanged.
-#' There is no SSH transport on this path; an unreachable exporter returns
-#' NULL and the UI shows telemetry as unavailable.
+#' Fail closed: the request only happens when the node resolves to an
+#' enrolled agent identity (https), the CA bundle exists, and the management
+#' client identity exists.  Anything else returns NULL and the UI shows
+#' telemetry as unavailable — no plaintext HTTP, no SSH.
 #'
 #' @param node_or_target  A node list or a target hostname string.  The `user`
 #'                        argument is retained for caller compatibility and is
@@ -82,10 +87,26 @@ cops_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15
   }
   if (is.null(target) || !nzchar(target)) return(NULL)
   target <- sub("^[^@]+@", "", target)
+  # Route/trust gate: only an enrolled agent identity may be queried, and
+  # only with full CA + management client verification.
+  asset <- NULL
+  if (exists("cops_registry_alias_lookup")) {
+    hit <- tryCatch(cops_registry_alias_lookup(tolower(target)),
+                    error = function(e) NULL)
+    if (!is.null(hit) && exists("cops_registry_get_asset")) {
+      asset <- tryCatch(cops_registry_get_asset(hit$asset_id),
+                        error = function(e) NULL)
+    }
+  }
+  if (is.null(asset) || !identical(cops_agent_scheme(asset), "https")) {
+    return(NULL)
+  }
+  tls <- cops_agent_tls(asset)
+  if (is.null(tls$ca) || is.null(tls$cert) || is.null(tls$key)) return(NULL)
   url <- cops_agent_url_for_host(target, "/telemetry", cops_agent_port())
-  ca <- cops_agent_ca()
   handle <- curl::new_handle(timeout = timeout, connecttimeout = 5,
-                             cainfo = if (!is.null(ca)) ca else NULL)
+                             cainfo = tls$ca,
+                             sslcert = tls$cert, sslkey = tls$key)
   resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
                    error = function(e) NULL)
   if (is.null(resp) || resp$status_code != 200L) return(NULL)

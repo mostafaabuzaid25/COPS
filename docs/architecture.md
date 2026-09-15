@@ -98,7 +98,7 @@ Management-side SSH collection is fully removed — the workers and the `COPS_US
 ### Linux nodes
 
 `<COPS_MGMT>` calls the COPS Target Agent (`cops-agent`, the evolution of
-`cops-exporter`) over HTTP/mTLS on port 3835.  The agent locally reads or
+`cops-exporter`) over verified HTTPS/mTLS on port 3835.  The agent locally reads or
 executes bounded operations such as:
 
 - `/proc/stat`, `/proc/loadavg`, `/proc/meminfo`, `/proc/uptime`

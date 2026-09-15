@@ -131,8 +131,9 @@ run_cycle() {
       # Refresh the Target Agent identity registry from authoritative
       # sources (Slurm identity map, registered agent identities).
       "$BASE/bin/cops-collect" identity-refresh >/dev/null 2>&1 || true
-      # Idempotent BMC-map -> asset relationship migration; no-op once all
-      # resolvable entries are bound.
+      # BMC-map reconciliation: binds bmc_map.txt entries to registry asset
+      # metadata.  Pure sqlite work — never contacts a BMC.  Idempotent;
+      # a no-op once all resolvable entries are bound.
       "$BASE/bin/cops-collect" bmc-map-migrate >/dev/null 2>&1 || true
       # Advance the automatic agent-update rollout by one ring step.  No-op
       # unless a release is registered and pending rings remain; policy

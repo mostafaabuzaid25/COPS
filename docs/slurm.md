@@ -82,9 +82,8 @@ Each cluster can define:
 - optional `exporter_host` / `exporter_port`
 - naming transforms between inventory and Slurm node names
 - UI color/metadata
-- legacy SSH fields used only by explicit fallback/bootstrap paths
 
-When `exporter_host` is absent, COPS falls back to the configured head/login host and `COPS_EXPORTER_PORT` (default `3835`).
+When `exporter_host` is absent, COPS falls back to the configured head/login host and `COPS_AGENT_PORT` (default `3835`; `COPS_EXPORTER_PORT` remains a deprecated fallback).  Enrolled head agents are contacted over verified HTTPS.
 
 ## Drain / resume
 

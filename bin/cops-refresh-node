@@ -41,7 +41,7 @@ raw_file <- file.path(raw_dir, paste0(host, ".json"))
 started_file <- file.path(raw_dir, paste0(host, ".started"))
 
 racks <- cops_read_inventory()
-# Exporter collection does not need a BMC — include managed nodes without one.
+# Agent collection does not need a BMC — include managed nodes without one.
 servers <- cops_inventory_servers(racks, require_bmc = FALSE)
 idx <- which(servers$hostname == host)
 if (length(idx) == 0L) {
@@ -49,73 +49,98 @@ if (length(idx) == 0L) {
 }
 i <- idx[1L]
 
-ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
 node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
 
-# Single-node refresh goes over the native agent/exporter API — the agent
-# runs the local ipmitool/OS probes and returns the raw node JSON.  No SSH.
-# Enrolled agents are HTTPS-only (CA-verified, mgmt client cert when the
-# agent requires mTLS); plain HTTP is only tried for unenrolled exporters.
-port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+# Single-node refresh goes over the verified-HTTPS Target Agent API only —
+# the agent runs the local ipmitool/OS probes and returns the raw node JSON.
+# No SSH, no plaintext HTTP, no scheme fallback: missing trust material or
+# an unenrolled identity fails closed with an explicit error code.
+port <- suppressWarnings(as.integer(Sys.getenv("COPS_AGENT_PORT",
+                                               Sys.getenv("COPS_EXPORTER_PORT", "3835"))))
 if (is.na(port) || port < 1L) port <- 3835L
-timeout_secs <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_TIMEOUT", "240")))
+timeout_secs <- suppressWarnings(as.integer(Sys.getenv("COPS_AGENT_TIMEOUT",
+                                                       Sys.getenv("COPS_EXPORTER_TIMEOUT", "240"))))
 if (is.na(timeout_secs) || timeout_secs < 30L) timeout_secs <- 240L
-connect_secs <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_CONNECT_TIMEOUT", "15")))
+connect_secs <- suppressWarnings(as.integer(Sys.getenv("COPS_AGENT_CONNECT_TIMEOUT",
+                                                       Sys.getenv("COPS_EXPORTER_CONNECT_TIMEOUT", "15"))))
 if (is.na(connect_secs) || connect_secs < 3L) connect_secs <- 15L
 
+# Route authority: registry aliases + the canonical inventory hostname.
+# ssh_host is console routing only and never feeds telemetry targets; no
+# transformed or guessed names.
 reg_names <- tryCatch(cops_registry_canonical_names(host),
                       error = function(e) character(0))
-target_cands <- unique(Filter(nzchar, c(reg_names, ssh_target,
-                                        cops_legacy_name(host), host)))
+target_cands <- unique(Filter(nzchar, c(reg_names, host)))
 if (!length(target_cands)) target_cands <- host
 
-enrolled <- tryCatch({
-  a <- cops_registry_alias_lookup(tolower(host))
-  if (is.null(a) && length(reg_names)) {
-    for (nm in reg_names) {
-      a <- cops_registry_alias_lookup(tolower(nm))
-      if (!is.null(a)) break
-    }
-  }
-  if (is.null(a)) FALSE else {
-    asset <- cops_registry_get_asset(a$asset_id)
-    !is.null(asset) &&
-      !identical(cops_registry_str(asset$status), "enrollment_pending")
-  }
-}, error = function(e) FALSE)
+name_states <- tryCatch(cops_registry_name_states(), error = function(e) character(0))
+cand_states <- tolower(name_states[tolower(target_cands)])
+cand_states <- cand_states[!is.na(cand_states)]
+enrolled_statuses <- setdiff(unique(tolower(name_states)),
+                             c("enrollment_pending", "inventory_only",
+                               "slurm_only", "retired"))
+route_state <- if (any(cand_states %in% enrolled_statuses)) {
+  "enrolled"
+} else if ("enrollment_pending" %in% cand_states) {
+  "pending"
+} else {
+  "unknown"
+}
 
 ca <- file.path(cops_site()$agent_ca_dir, "ca.crt")
 mgmt_cert <- file.path(cops_site()$agent_ca_dir, "cops-mgmt.crt")
 mgmt_key <- file.path(cops_site()$agent_ca_dir, "cops-mgmt.key")
-schemes <- if (!file.exists(ca)) "http" else if (enrolled) "https" else c("https", "http")
+if (!file.exists(ca)) {
+  stop("agent_ca_unavailable: no Agent CA at ", ca,
+       " — collection fails closed (no plaintext fallback)")
+}
+if (!file.exists(mgmt_cert) || !file.exists(mgmt_key)) {
+  stop("management_identity_unavailable: mgmt client cert/key missing under ",
+       cops_site()$agent_ca_dir)
+}
+if (identical(route_state, "pending")) {
+  stop("enrollment_pending: ", host, " has no enrolled agent identity yet")
+}
+if (!identical(route_state, "enrolled")) {
+  stop("identity_unresolved: no enrolled agent identity for ", host)
+}
+
+classify_agent_error <- function(rc_text) {
+  err <- tolower(paste(rc_text, collapse = " "))
+  if (grepl("could not resolve", err)) return("identity_unresolved")
+  if (grepl("does not match|subjectaltname|no alternative certificate|certificate name", err))
+    return("certificate_name_mismatch")
+  if (grepl("certificate|ssl|tls", err)) return("tls_verification_failed")
+  if (grepl("timed out|timeout", err)) return("connection_timeout")
+  if (grepl("connection refused|failed to connect|no route to host|unreachable", err))
+    return("agent_unreachable")
+  "agent_unreachable"
+}
 
 tmp_file <- paste0(raw_file, ".tmp")
 ok <- FALSE
 last_err <- "no route candidates"
+last_code <- "agent_unreachable"
 for (cand in target_cands) {
-  for (scheme in schemes) {
-    url <- sprintf("%s://%s:%d/?host=%s&ssh_target=%s&profile=%s",
-                   scheme, cand, port, host, cand, node_profile)
-    args <- c("-sS", "-f",
-              "--connect-timeout", shQuote(connect_secs),
-              "--max-time", shQuote(timeout_secs),
-              "-o", shQuote(tmp_file))
-    if (scheme == "https") {
-      args <- c(args, "--cacert", shQuote(ca))
-      if (file.exists(mgmt_cert) && file.exists(mgmt_key))
-        args <- c(args, "--cert", shQuote(mgmt_cert), "--key", shQuote(mgmt_key))
-    }
-    args <- c(args, shQuote(url))
-    rc <- system2("curl", args, wait = TRUE, stdout = TRUE, stderr = TRUE)
-    if (file.exists(tmp_file) && file.info(tmp_file)$size > 0) { ok <- TRUE; break }
-    last_err <- paste(utils::tail(rc, 1), collapse = " ")
-  }
-  if (ok) break
+  url <- sprintf("https://%s:%d/?host=%s&profile=%s",
+                 cand, port, host, node_profile)
+  args <- c("-sS", "-f",
+            "--connect-timeout", shQuote(connect_secs),
+            "--max-time", shQuote(timeout_secs),
+            "--cacert", shQuote(ca),
+            "--cert", shQuote(mgmt_cert), "--key", shQuote(mgmt_key),
+            "-o", shQuote(tmp_file), shQuote(url))
+  rc <- system2("curl", args, wait = TRUE, stdout = TRUE, stderr = TRUE)
+  if (file.exists(tmp_file) && file.info(tmp_file)$size > 0) { ok <- TRUE; break }
+  last_err <- paste(utils::tail(rc, 1), collapse = " ")
+  last_code <- classify_agent_error(rc)
+  # A TLS failure on one alias is a trust failure — trying the next alias
+  # is fine, but there is no non-TLS retry on this path at all.
 }
 if (!ok) {
-  stop(sprintf("agent %s:%d unreachable for %s over %s (%s) — node marked unreachable",
-               paste(target_cands, collapse = ","), port, host,
-               paste(schemes, collapse = "/"), last_err))
+  stop(sprintf("%s: agent %s:%d unreachable for %s (%s) — node marked unreachable",
+               last_code, paste(target_cands, collapse = ","), port, host,
+               last_err))
 }
 if (!file.rename(tmp_file, raw_file)) {
   stop(sprintf("cannot publish raw record for %s", host))

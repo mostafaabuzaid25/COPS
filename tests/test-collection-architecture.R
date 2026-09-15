@@ -101,6 +101,44 @@ if (length(doc_bounds) >= 2L) http_code <- http_code[-seq(doc_bounds[1L], doc_bo
 expect(!any(grepl("ipmitool|redfish|lanplus|pdsh|paramiko|subprocess.*ssh",
                   http_code, ignore.case = TRUE)),
        "agent collector opens no SSH/BMC/network-IPMI connection")
+# Fail-closed transport contract: verified HTTPS only, no scheme fallback.
+expect(!any(grepl('"[h]ttp"|http://', http_code)),
+       "collector never constructs an http:// agent URL")
+expect(!any(grepl("ssh_target", http_code, fixed = TRUE)),
+       "no ssh_target parameter survives in agent requests")
+expect(any(grepl("agent_ca_unavailable", http_code, fixed = TRUE)) &&
+         any(grepl("management_identity_unavailable", http_code, fixed = TRUE)),
+       "missing trust material fails closed with explicit codes")
+
+rn <- read_src("bin/cops-refresh-node")
+expect(!grepl("http://", rn, fixed = TRUE) &&
+         !grepl('"http"', rn, fixed = TRUE),
+       "single-node refresh never builds an http:// agent URL")
+expect(!grepl("ssh_target|cops_legacy_name|ssh_head", rn),
+       "single-node refresh uses registry/canonical routes only")
+
+# Managed-node agent traffic is verified-HTTPS only everywhere: the SEL
+# helpers, the drawer telemetry gate, and host-action dispatch all fail
+# closed rather than fall back to plaintext.
+for (p in c("bin/cops-sel-discover", "bin/cops-sel-fanout")) {
+  src <- read_src(p)
+  expect(!any(grepl("http://", src, fixed = TRUE)),
+         sprintf("%s constructs no plaintext http:// agent URL", p))
+}
+has <- read_src("R/services/host_action_service.R")
+expect(!any(grepl("http://", has, fixed = TRUE)),
+       "host-action dispatch never builds an http:// agent URL")
+expect(any(grepl("identity_unresolved", has, fixed = TRUE)),
+       "host-action dispatch fails closed on missing agent identity")
+
+tel <- paste(grep("^\\s*#",
+                  readLines(file.path(repo, "R/telemetry.R"), warn = FALSE),
+                  value = TRUE, invert = TRUE), collapse = "\n")
+expect(!any(grepl("http://|ssh_host|ssh_connect", tel)),
+       "drawer telemetry has no plaintext URL or ssh routing")
+expect(any(grepl("cops_agent_scheme", tel, fixed = TRUE)) &&
+         any(grepl("cops_agent_tls", tel, fixed = TRUE)),
+       "drawer telemetry gates on enrolled https identity + TLS material")
 
 # ---------------------------------------------------------------------------
 # 4-5. Dispatch + offline honesty + provenance (functional, mocked collectors)

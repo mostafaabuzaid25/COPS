@@ -17,8 +17,8 @@ A managed CPU/GPU/login node is missing current OS/hardware telemetry or Fetch D
 From `<COPS_MGMT>`:
 
 ```bash
-curl -sS --connect-timeout 5 http://<node>:3835/api/v1/health
-curl -sS --connect-timeout 5 http://<node>:3835/api/v1/system
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/health
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/system
 ```
 
 If the canonical hostname fails, test the aliases present in inventory (`ssh_host`, legacy/fabric name, hostname). The current HTTP collector tries those aliases in priority order.
@@ -42,27 +42,27 @@ journalctl -u cops-exporter --since '-30 min'
 
 Normal collection does not automatically install/restart the exporter and does not silently fall back to SSH.
 
-## Legacy SSH collector troubleshooting
+## Agent unreachable / TLS failures
 
-Use this section **only** when the operator explicitly enabled:
+Managed-node telemetry is verified-HTTPS-only and fails closed — there is
+no HTTP or SSH fallback to troubleshoot.  Check the node's failed record
+`error_code`: `agent_ca_unavailable` (missing CA bundle on the management
+host), `management_identity_unavailable` (missing mgmt client cert/key),
+`tls_verification_failed`, `certificate_name_mismatch` (SAN/hostname),
+`enrollment_pending`, `identity_unresolved`, `connection_timeout`, or
+`agent_unreachable`.  Fix trust/enrollment — never the transport.
 
-```text
-COPS_USE_HTTP_COLLECTOR=0
-```
-
-Then SSH key, firewall, sshd, banner, and host-key problems can matter to telemetry. Test with:
-
-```bash
-ssh -o BatchMode=yes -o ConnectTimeout=10 <node> 'printf OK\n'
-```
-
-Do not apply legacy SSH troubleshooting to a normal HTTP-exporter failure.
+SSH problems only matter for the explicit operator Console/Terminal, which
+is not part of collection.
 
 ## Historical `ssh_status` looks failed
 
-The normalized schema still contains SSH-era names. A field/path named `ssh` or `ssh_status` can represent compatibility OS telemetry obtained through HTTP.
+The normalized schema still contains SSH-era names. A field/path named
+`ssh` or `ssh_status` is the agent-payload OS telemetry domain, not a
+transport.
 
-When investigating transport, inspect exporter collection logs/state and `COPS_USE_HTTP_COLLECTOR`; do not infer transport from the field name.
+When investigating transport, inspect agent collection logs/state; do not
+infer transport from the field name.
 
 ## Slurm cluster unavailable
 
@@ -75,9 +75,9 @@ Check the live cluster file selected by `COPS_CLUSTERS_CONFIG` and confirm the c
 From `<COPS_MGMT>`:
 
 ```bash
-curl -sS http://<head>:3835/api/v1/health
-curl -sS http://<head>:3835/slurm
-curl -sS http://<head>:3835/api/v1/slurm/health
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<head>:3835/api/v1/health
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<head>:3835/slurm
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<head>:3835/api/v1/slurm/health
 ```
 
 If the exporter is reachable but `/slurm` fails, test the Slurm CLI locally on the head through the approved admin path:
@@ -174,7 +174,7 @@ scontrol show node <node> | grep -i Gres
 Then query the node exporter:
 
 ```bash
-curl -sS http://<node>:3835/api/v1/gpu
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/gpu
 ```
 
 If GPUs are expected but the endpoint reports command failure, check locally on the node:
@@ -194,7 +194,7 @@ Watched services use exporter HTTP, not one SSH connection per rule.
 Check:
 
 ```bash
-curl -sS 'http://<node>:3835/api/v1/services?names=slurmd.service'
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/services?names=slurmd.service'
 ```
 
 If the node exporter is stale/unreachable, dependent service state should become unknown/suppressed rather than manufacturing a service failure storm.
@@ -204,7 +204,7 @@ If the node exporter is stale/unreachable, dependent service state should become
 Current in-band SEL path uses exporter HTTP:
 
 ```bash
-curl -sS http://<node>:3835/api/v1/sel
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/sel
 ```
 
 SEL clear is token-gated. If live in-band SEL is unavailable the node is honestly unavailable — there is no out-of-band SEL transport.
@@ -214,7 +214,7 @@ SEL clear is token-gated. If live in-band SEL is unavailable the node is honestl
 Check the node exporter and then local tools on the affected node:
 
 ```bash
-curl -sS http://<node>:3835/api/v1/network
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/network
 ip -j address
 ip -j route
 ip -j -d link show

@@ -300,8 +300,9 @@ panel streams:
 
 1. **Prepare** — inventory, directories, lock, and target planning.
 2. **Fleet scan** — bounded HTTP workers collect node evidence from the
-   Target Agent API (telemetry + in-band hardware). The legacy SSH path is
-   used when `COPS_USE_HTTP_COLLECTOR=0`.
+   Target Agent API (telemetry + in-band hardware) over verified HTTPS.
+   There is no SSH or plaintext-HTTP fallback — unreachable agents are
+   reported unavailable.
 3. **Scheduler** — configured Slurm head exporters are queried over HTTP.
 4. **Snapshot** — records are normalized, merged, and published atomically.
 5. **Complete** — reports/notifications are updated and the result is finalized.

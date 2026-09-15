@@ -13,6 +13,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Target Agent transport hardened — verified HTTPS, fail closed
+
+- **Plaintext HTTP fallback deleted.**  `bin/cops-collect-http` and
+  `bin/cops-refresh-node` no longer try `http://` for unknown/pending
+  nodes or when the Agent CA is missing.  Exactly one managed-node
+  telemetry transport remains: CA-verified HTTPS with the `cops-mgmt`
+  client identity.
+- **Fail closed on missing trust material** — before any network request:
+  `agent_ca_unavailable` (no CA bundle) or `management_identity_unavailable`
+  (no mgmt client cert/key).  Route state gates requests: enrolled assets
+  only; `enrollment_pending` and `identity_unresolved` are explicit
+  failures with zero network I/O.  Wire failures classify as
+  `tls_verification_failed`, `certificate_name_mismatch`,
+  `connection_timeout`, `agent_unreachable` — never a downgrade.
+- **Route authority is the identity registry**: verified agent aliases +
+  canonical hostname.  `ssh_host` is console routing only; the
+  SSH-era `ssh_target` request parameter is removed from the collector
+  and the agent's request parsing (the payload's answered-route field is
+  the agent's own hostname).
+- **`COPS_AGENT_PORT`/`COPS_AGENT_TIMEOUT`/`COPS_AGENT_CONNECT_TIMEOUT`
+  are canonical**; `COPS_EXPORTER_*` spellings remain deprecated
+  fallbacks for one release.
+- **`.missing` records carry `source=agent` + machine-readable
+  `error_code`**, and the R side writes per-code failed domain records so
+  unavailability is explicit in the merged model.
+- New: `tests/test-agent-transport.R` drives the real collector
+  subprocess against a fake `curl` shim to prove no `http://` is ever
+  attempted and every failure class maps correctly.
+
 ### Management-side SSH/IPMI collection retired (runtime enforcement)
 
 - **The runtime now matches the documented architecture.**  All

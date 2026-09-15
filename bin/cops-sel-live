@@ -34,7 +34,7 @@ elif [ "$#" -gt 0 ]; then
   exit 64
 fi
 
-EXPORTER_PORT="${COPS_EXPORTER_PORT:-3835}"
+AGENT_PORT="${COPS_AGENT_PORT:-${COPS_EXPORTER_PORT:-3835}}"
 
 for command in python3 flock; do
   if ! command -v "$command" >/dev/null 2>&1; then
@@ -104,8 +104,9 @@ mv "$COLLECTION_LOCK/lease.json.tmp" "$COLLECTION_LOCK/lease.json"
 
 SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
 
-# In-band transport helpers.  Both talk to the per-node agent HTTP API;
-# COPS_SEL_DISCOVER/COPS_SEL_FANOUT exist so tests can substitute fixtures.
+# In-band transport helpers.  Both talk to the per-node verified-HTTPS
+# agent API; COPS_SEL_DISCOVER/COPS_SEL_FANOUT exist so tests can
+# substitute fixtures.
 SEL_DISCOVER="${COPS_SEL_DISCOVER:-$APP_DIR/bin/cops-sel-discover}"
 SEL_FANOUT="${COPS_SEL_FANOUT:-$APP_DIR/bin/cops-sel-fanout}"
 
@@ -152,7 +153,7 @@ while IFS=$'\t' read -r cluster head; do
   key=$(printf '%03d_%s' "$cluster_index" "$cluster" | tr -c 'A-Za-z0-9_.-' '_')
   (
     echo "[cops-sel-live] $cluster: discovering nodes from $head..."
-    if ! "$SEL_DISCOVER" "$head" "$EXPORTER_PORT" \
+    if ! "$SEL_DISCOVER" "$head" "$AGENT_PORT" \
       "$SEL_TMP/${key}.raw-targets" \
       2>"$SEL_TMP/${key}.discovery.err"; then
       echo "[cops-sel-live] $cluster: node discovery failed" >&2
@@ -173,15 +174,15 @@ while IFS=$'\t' read -r cluster head; do
     fi
     echo "[cops-sel-live] $cluster: $target_count nodes; ${ACTION} fan-out started"
 
-    # HTTP fan-out over the node agents. Failures are preserved per-node
+    # HTTPS fan-out over the node agents. Failures are preserved per-node
     # (explicit failure marker + error line) instead of aborting the cluster.
     set +e
     "$SEL_FANOUT" "$SEL_TMP/${key}.targets" \
       "$SEL_TMP/${key}.txt" "$SEL_TMP/${key}.err" \
-      "$SEL_TMP/${key}.fanout_rc" "$ACTION" "$EXPORTER_PORT"
+      "$SEL_TMP/${key}.fanout_rc" "$ACTION" "$AGENT_PORT"
     set -e
     fanout_rc=$(cat "$SEL_TMP/${key}.fanout_rc" 2>/dev/null || echo 1)
-    echo "[cops-sel-live] $cluster: fan-out completed (http rc=$fanout_rc)"
+    echo "[cops-sel-live] $cluster: fan-out completed (rc=$fanout_rc)"
   ) &
   PIDS="$PIDS $!"
 done < "$SEL_TMP/heads.tsv"

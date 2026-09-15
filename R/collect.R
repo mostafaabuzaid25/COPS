@@ -1289,36 +1289,39 @@ cops_collect_nodes <- function(racks = NULL) {
   tsv <- tempfile("cops-collect-input-", fileext = ".tsv")
   con <- file(tsv, "w")
   targets <- character(total)
-  # Enrolled agents serve HTTPS-only — the collector skips the wasted plain
-  # HTTP attempt for them (a dead node would otherwise burn a full timeout
-  # twice per alias).  One registry query for the whole sweep.
-  enrolled_names <- character(0)
-  if (exists("cops_registry_enrolled_names")) {
-    enrolled_names <- tryCatch(cops_registry_enrolled_names(),
-                               error = function(e) character(0))
+  # Route authority is the identity registry: verified agent aliases plus
+  # the canonical inventory hostname.  ssh_host is console routing only and
+  # never feeds telemetry targets; no transformed/guessed names.  Route
+  # state ("enrolled"/"pending"/"unknown") travels in the TSV so the
+  # collector fails closed on non-enrolled nodes without any network I/O —
+  # the agent API is verified-HTTPS-only.
+  name_states <- character(0)
+  if (exists("cops_registry_name_states")) {
+    name_states <- tryCatch(cops_registry_name_states(),
+                            error = function(e) character(0))
   }
+  enrolled_statuses <- setdiff(unique(tolower(name_states)),
+                               c("enrollment_pending", "inventory_only",
+                                 "slurm_only", "retired"))
   for (i in seq_len(total)) {
     host <- cops_clean_scalar(servers$hostname[i])
     targets[i] <- host
-    # Agent API targets: all resolvable host aliases, tried in priority
-    # order.  Registry routes (verified agent endpoints) lead, then the
-    # inventory agent alias and hostname — this lets the collector fall
-    # back when only one alias is routable.
     reg_names <- character(0)
     if (exists("cops_registry_canonical_names")) {
       reg_names <- tryCatch(cops_registry_canonical_names(host),
                             error = function(e) character(0))
     }
-    target_cands <- list(
-      reg_names,
-      if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else "",
-      host)
-    target_cands <- Filter(nzchar, lapply(target_cands, as.character))
-    target_cands <- unique(unlist(target_cands, use.names = FALSE))
+    target_cands <- unique(Filter(nzchar,
+                                  as.character(c(reg_names, host))))
     agent_targets <- paste(target_cands, collapse = ",")
-    scheme <- if (any(tolower(target_cands) %in% enrolled_names)) "https" else "any"
+    cand_states <- tolower(name_states[tolower(target_cands)])
+    cand_states <- cand_states[!is.na(cand_states)]
+    route_state <- if (any(cand_states %in% enrolled_statuses)) "enrolled"
+      else if ("enrollment_pending" %in% cand_states) "pending"
+      else "unknown"
     node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
-    writeLines(paste(c(host, agent_targets, node_profile, scheme), collapse = "\t"), con)
+    writeLines(paste(c(host, agent_targets, node_profile, route_state),
+                     collapse = "\t"), con)
   }
   close(con)
 
@@ -1401,20 +1404,31 @@ cops_collect_nodes <- function(racks = NULL) {
     missing_files <- list.files(raw_dir, pattern = "\\.missing$", full.names = TRUE)
     missing_new <- setdiff(missing_files, missing_known)
     if (length(missing_new) > 0) {
+      # The collector's .missing records carry a machine-readable error_code
+      # (agent_unreachable, tls_verification_failed, enrollment_pending, …).
+      # Each code becomes the failed-domain record reason so a node's
+      # unavailability is explicit in the merged model — not just progress text.
+      by_code <- list()
       for (f in missing_new) {
         rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
                         error = function(e) NULL)
         if (!is.null(rec) && !is.null(rec$state)) {
           node <- sub("\\.missing$", "", basename(f))
+          code <- cops_or_dash(rec$error_code,
+                               cops_or_dash(rec$reason, "agent_unreachable"))
           cops_fetch_progress_update(
             node = node, state = "failed",
             message = sprintf("%s: %s",
-              cops_or_dash(rec$reason, "exporter unreachable"),
+              code,
               cops_or_dash(paste(unlist(rec$errors)[1:2], collapse = "; "), "")))
           processed_hosts <- unique(c(processed_hosts, node))
+          by_code[[code]] <- unique(c(by_code[[code]], node))
         }
         file.remove(f)
         missing_known <- c(missing_known, f)
+      }
+      for (code in names(by_code)) {
+        cops_write_missing_node_records(by_code[[code]], reason = code)
       }
     }
 
@@ -1455,20 +1469,29 @@ cops_collect_nodes <- function(racks = NULL) {
 
   missing_files <- list.files(raw_dir, pattern = "\\.missing$", full.names = TRUE)
   missing_new <- setdiff(missing_files, missing_known)
-  for (f in missing_new) {
-    rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
-                    error = function(e) NULL)
-    if (!is.null(rec) && !is.null(rec$state)) {
-      node <- sub("\\.missing$", "", basename(f))
-      cops_fetch_progress_update(
-        node = node, state = "failed",
-        message = sprintf("%s: %s",
-          cops_or_dash(rec$reason, "exporter unreachable"),
-          cops_or_dash(paste(unlist(rec$errors)[1:2], collapse = "; "), "")))
-      processed_hosts <- unique(c(processed_hosts, node))
+  {
+    by_code <- list()
+    for (f in missing_new) {
+      rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
+                      error = function(e) NULL)
+      if (!is.null(rec) && !is.null(rec$state)) {
+        node <- sub("\\.missing$", "", basename(f))
+        code <- cops_or_dash(rec$error_code,
+                             cops_or_dash(rec$reason, "agent_unreachable"))
+        cops_fetch_progress_update(
+          node = node, state = "failed",
+          message = sprintf("%s: %s",
+            code,
+            cops_or_dash(paste(unlist(rec$errors)[1:2], collapse = "; "), "")))
+        processed_hosts <- unique(c(processed_hosts, node))
+        by_code[[code]] <- unique(c(by_code[[code]], node))
+      }
+      file.remove(f)
+      missing_known <- c(missing_known, f)
     }
-    file.remove(f)
-    missing_known <- c(missing_known, f)
+    for (code in names(by_code)) {
+      cops_write_missing_node_records(by_code[[code]], reason = code)
+    }
   }
 
   if (length(started_new) > 0 || length(json_new) > 0 || length(missing_new) > 0) cops_fetch_progress_write(force = TRUE)

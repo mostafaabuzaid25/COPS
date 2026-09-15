@@ -37,11 +37,11 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 
 ## Important compatibility note: source name is not transport
 
-The normalized collection schema predates the HTTP exporter migration. Some files and fields still use names such as `ssh`, `ssh_status`, `collection/ssh/`, or `state/ssh.json` for **operating-system telemetry provenance**.
+The normalized collection schema predates the agent migration. Some files and fields still use names such as `ssh`, `ssh_status`, `collection/ssh/`, or `state/ssh.json` for **operating-system telemetry provenance**.
 
-In the default runtime this does **not** imply an SSH connection was used. The HTTP exporter can populate the compatibility payload that the existing R parsers merge into the historical `ssh` source shape. Treat transport and normalized source identity as separate concepts.
+In the default runtime this does **not** imply an SSH connection was used. The Target Agent populates the compatibility payload that the existing R parsers merge into the historical `ssh` source shape. Treat transport and normalized source identity as separate concepts.
 
-Actual legacy SSH is only entered when the operator explicitly disables the HTTP path with `COPS_USE_HTTP_COLLECTOR=0`. The `COPS_LEGACY_SSH_FALLBACK` missed-node retry is retired.
+There is no legacy SSH collection mode: `COPS_USE_HTTP_COLLECTOR` and `COPS_LEGACY_SSH_FALLBACK` are deleted and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. The transport is verified HTTPS only — missing trust material fails closed.
 
 ## Node exporter API
 
@@ -51,12 +51,12 @@ Actual legacy SSH is only entered when the operator explicitly disables the HTTP
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /?host=<name>&ssh_target=<target>` | Full raw node record compatible with the existing collection parser |
+| `GET /?host=<name>` | Full raw node record compatible with the existing collection parser |
 | `GET /slurm` | Framed Slurm batch |
 | `GET /health` | Simple health check |
 | `GET /telemetry` | Lightweight live telemetry compatibility endpoint |
 
-The word `ssh_target` in the compatibility query is historical naming. `bin/cops-collect-http` uses the field as a list of node aliases to try over **HTTP**; the normal collector does not SSH to that target.
+Agent requests carry identity concepts only (`host`); the SSH-era `ssh_target` parameter is removed from both request generation and server parsing.
 
 ### Structured endpoints
 
@@ -193,7 +193,7 @@ These commands are implementation details of the exporter. The Shiny frontend sh
 
 ## GPU nodes
 
-GPU nodes use the same HTTP exporter model as CPU nodes.
+GPU nodes use the same verified-HTTPS Target Agent model as CPU nodes.
 
 `GET /api/v1/gpu` checks for `nvidia-smi` locally. When available it runs a bounded query similar to:
 
@@ -210,7 +210,7 @@ COPS does not normally SSH to a Slurm head to collect scheduler state.
 `<COPS_MGMT>` requests:
 
 ```text
-GET http://<head-or-exporter-host>:<port>/slurm
+GET https://<head-or-exporter-host>:<port>/slurm   # verified HTTPS on enrolled agents
 ```
 
 The head-node exporter executes the scheduler commands **locally**:
@@ -315,7 +315,7 @@ failed target — there is no out-of-band second transport.
 
 ### Not normal runtime telemetry
 
-The normal node and Slurm collectors use HTTP exporters. A missed exporter is recorded as missing/unreachable rather than silently falling back to SSH.
+The normal node and Slurm collectors use verified-HTTPS Target Agents. A missed agent is recorded as missing/unreachable — there is no transport fallback.
 
 Legacy remote collection is removed. `cops_collect_ssh()`, `bin/cops-collect-one-node`, the GNU Parallel/pdsh helpers, and the static `COPS_SSH_PROBE` remote path are deleted; `cops-collect --ipmi/--ssh` exit with a retirement error.
 

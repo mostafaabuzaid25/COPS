@@ -249,13 +249,14 @@ def collect_ssh():
     }
 
 
-def collect_node(host, ssh_target, node_profile="cpu"):
+def collect_node(host, node_profile="cpu"):
     if not host:
         rc, host, _ = run(["hostname", "-s"], timeout=5)
         host = (host or "unknown").strip()
-    if not ssh_target:
-        rc, target, _ = run(["hostname"], timeout=5)
-        ssh_target = (target or host).strip()
+    # The payload records the node's own canonical name as its answered
+    # route — management no longer passes an ssh_target alias.
+    rc, target, _ = run(["hostname"], timeout=5)
+    answered_route = (target or host).strip()
     if not node_profile:
         node_profile = "cpu"
 
@@ -272,7 +273,7 @@ def collect_node(host, ssh_target, node_profile="cpu"):
     else:
         ssh["skipped"] = False
         ssh["ssh_status"] = "not_attempted" if ssh["status"] != 0 else "collected"
-    ssh["target"] = ssh_target
+    ssh["target"] = answered_route
 
     return {
         "hostname": host,

@@ -67,4 +67,18 @@ combined <- paste(sel_route_src, svc_src, collect_src, sep = "\n")
 expect(grepl("/api/v1/sel", combined, fixed = TRUE),
        "SEL read/clear routes through the agent /api/v1/sel endpoints")
 
+# The SEL helpers are managed-node telemetry — verified HTTPS only.
+# No plaintext http:// URL construction may survive in either helper.
+for (helper in c("bin/cops-sel-discover", "bin/cops-sel-fanout")) {
+  src <- scan_code(file.path(repo, helper))
+  expect(!any(grepl("http://", src, fixed = TRUE)),
+         sprintf("%s constructs no plaintext http:// URL", helper))
+  expect(any(grepl("https://", src, fixed = TRUE)),
+         sprintf("%s uses verified HTTPS", helper))
+  expect(any(grepl("cafile=AGENT_CA", src, fixed = TRUE)),
+         sprintf("%s verifies against the Agent CA", helper))
+  expect(any(grepl("load_cert_chain", src, fixed = TRUE)),
+         sprintf("%s presents the management client identity", helper))
+}
+
 cat("SEL OOB retirement tests: OK\n")

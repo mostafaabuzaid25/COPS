@@ -108,9 +108,11 @@ cops_monitoring_integration_instructions <- function() {
     "install, update, or configure the agent.",
     "",
     "Validation command from the COPS management host:",
-    "  curl -s --max-time 15 http://<node>:3835/api/v1/agent/health",
+    "  curl -s --max-time 15 --cacert /etc/cops-hpc-ops/agent-ca/ca.crt \\",
+    "    --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key \\",
+    "    https://<node>:3835/api/v1/agent/health",
     "",
-    "The 'Test Connection' button on this page verifies HTTP connectivity only;",
+    "The 'Test Connection' button on this page verifies HTTPS connectivity only;",
     "it never installs or modifies the target node."
   )
 }

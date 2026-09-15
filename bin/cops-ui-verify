@@ -71,8 +71,8 @@ export COPS_FETCH_LOCK="/tmp/cops-fetch-missing-uiverify.lock"
 # API-first command transport at a dead port and bound any spawned collector
 # so fixture clicks cannot fan out to real nodes.
 export COPS_API_BASE="http://127.0.0.1:9"
-export COPS_EXPORTER_TIMEOUT=20
-export COPS_EXPORTER_CONNECT_TIMEOUT=5
+export COPS_AGENT_TIMEOUT=20
+export COPS_AGENT_CONNECT_TIMEOUT=5
 # Keep the fixture instance off the production token/log paths.
 export COPS_AUDIT_LOG="$WORK/audit.log"
 export COPS_API_TOKEN="ui-verify-token"

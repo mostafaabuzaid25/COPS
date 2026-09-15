@@ -20,25 +20,25 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 |---|---|---|---|---|
 | Hardware (in-band) | `<COPS_MGMT>` → agent `GET /api/v1/hardware/*` | agent on each node (`ipmitool -I open`, OS-native) | RETIRED — no BMC-network transport remains | `collection/ipmi/<host>.json`, `state/ipmi.json` |
 | Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
-| Slurm | `<COPS_MGMT>` → HTTP → head-node `cops-agent` | locally on Slurm head | SSH head collection, explicit opt-in only | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
+| Slurm | `<COPS_MGMT>` → agent API → head-node `cops-agent` (HTTPS when enrolled) | locally on Slurm head | SSH head collection deleted | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
 
 ## Node collection
 
-`cops_collect_nodes()` uses `bin/cops-collect-http`. For each inventory node it builds a priority list of resolvable aliases (agent-registry names, `ssh_host`, legacy name, hostname, plus the agent's heartbeat-reported IP routes) and tries the node agent over HTTPS first.
+`cops_collect_nodes()` uses `bin/cops-collect-http`. For each inventory node it builds a target list from the identity registry — verified agent aliases plus the canonical hostname — and stamps a route state (`enrolled`/`pending`/`unknown`) per row.  `ssh_host` is console routing only and never feeds agent targets; no transformed or guessed names.
 
-Enrolled agents serve TLS only. For nodes whose registry asset completed enrollment the collector attempts **HTTPS only** — plain HTTP is never tried (an enrolled agent resets it anyway, and a dead node would burn a full timeout twice per alias). Unknown or `enrollment_pending` nodes get HTTPS first, then a plain-HTTP fallback for legacy exporters. HTTPS attempts verify against the enrollment CA and present the `cops-mgmt` client certificate so agents running `tls: require` are covered.
-
-The historical variable name `ssh_target` is retained in parts of the compatibility payload and TSV format, but under the HTTP path it is simply an alias/target name for HTTP(S). It does **not** mean an SSH session is opened.
+The transport is **verified HTTPS only**: the Agent CA validates the server certificate and the `cops-mgmt` client certificate authenticates management.  Missing trust material fails closed before any request — `agent_ca_unavailable` (no CA bundle) or `management_identity_unavailable` (no client cert/key).  `pending` assets fail with `enrollment_pending` and unresolved names with `identity_unresolved`, both without network I/O.  Wire failures classify as `tls_verification_failed`, `certificate_name_mismatch`, `connection_timeout`, or `agent_unreachable` — never a transport downgrade.
 
 A typical request is:
 
 ```text
-GET https://<node>:3835/?host=<canonical-name>&ssh_target=<alias>
+GET https://<node>:3835/?host=<canonical-name>
 ```
 
-Each attempt is bounded by `COPS_EXPORTER_CONNECT_TIMEOUT` (default 15s connect) and `COPS_EXPORTER_TIMEOUT` (default 240s total) so unreachable nodes fail fast instead of stalling a worker slot.
+Agent requests carry identity concepts only — no `ssh_target` parameter; the payload's answered-route field is filled by the agent's own hostname.
 
-The exporter returns the compatibility raw node record. The existing R parsers then normalize it without requiring a remote shell.
+Each attempt is bounded by `COPS_AGENT_CONNECT_TIMEOUT` (default 15s connect) and `COPS_AGENT_TIMEOUT` (default 240s total) so unreachable nodes fail fast instead of stalling a worker slot.  (`COPS_EXPORTER_*` spellings remain as deprecated fallbacks for one release.)
+
+The agent returns the compatibility raw node record. The existing R parsers then normalize it without requiring a remote shell.
 
 ### Structured exporter endpoints
 
@@ -73,22 +73,24 @@ new: COPS -> HTTP API -> exporter -> local command
 
 ## HTTP collection failure behavior
 
-If no configured alias answers the exporter request, `bin/cops-collect-http` writes an honest `.missing` record. The normal runtime does not silently SSH into that node and does not automatically install or restart the exporter.
+If no verified route answers, `bin/cops-collect-http` writes an honest `.missing` record carrying `source=agent` and a machine-readable `error_code`. The normal runtime does not silently SSH into that node and does not automatically install or restart the agent.
 
-The in-band SSH probe collector (`cops_collect_ssh`) has been removed from the codebase — the `--ssh` source flag is kept as a compatibility alias that routes to the HTTP node collector. `COPS_USE_HTTP_COLLECTOR=0` remains an explicit operator opt-in that selects the standalone legacy workers (`bin/cops-collect-one-node`) for transition periods; nothing invokes them by default. `COPS_LEGACY_SSH_FALLBACK` is retired — missed nodes are reported as failed evidence, never retried over SSH.
+The SSH/pdsh collector is deleted entirely: `cops-collect --ssh`/`--ipmi`/`--ipmi-only`/`--ssh-only` exit with a `retired:` error, `bin/cops-collect-one-node`/`bin/cops-collect-parallel` are removed, and the `COPS_USE_HTTP_COLLECTOR`/`COPS_LEGACY_SSH_FALLBACK`/`COPS_SSH_PROBE` switches no longer exist.
 
 Missing workers are published as current failure evidence and cause a `partial` generation when appropriate. A prior successful node result is not allowed to remain looking current.
 
-## Compatibility source naming
+## Compatibility source naming (payload-domain debt)
 
-The collection schema predates the HTTP exporter. Existing normalized records still use names such as:
+The collection schema predates the agent architecture. Existing normalized records and state files still use names such as:
 
-- `ssh`
-- `ssh_status`
-- `collection/ssh/`
-- `state/ssh.json`
+- `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json` — the **agent OS domain** (`agent.os`)
+- `ipmi`, `collection/ipmi/`, `state/ipmi.json` — the **agent hardware domain** (`agent.hardware`)
 
-On the default HTTP path those names identify the historical **OS telemetry source shape**, not the transport. Documentation and UI code should not infer “SSH was used” from the source name alone.
+These are payload-domain names, not transports. New code and UI provenance
+use the semantic `agent.*` concepts; on-disk file names remain as
+compatibility debt (a filesystem rename would be a risky schema migration
+with no functional benefit). Documentation and UI code must not infer "SSH"
+or "IPMI" was the collection transport from a domain name.
 
 ## Hardware collector (in-band)
 
@@ -133,7 +135,7 @@ drain/job safety checks, agent liveness, confirmation binding, and audit.
 
 ## GPU telemetry
 
-GPU nodes use the same HTTP exporter as CPU nodes.
+GPU nodes use the same verified-HTTPS Target Agent as CPU nodes.
 
 `GET /api/v1/gpu` executes a local bounded `nvidia-smi --query-gpu=...` query when available and returns structured metrics including model, UUID, PCI bus, driver, temperature, utilization, memory, power, fan, and P-state.
 
@@ -151,10 +153,10 @@ The node agent runs read-only `systemctl` inspection locally. One rule does not 
 
 ## Slurm collector
 
-For each configured cluster, `<COPS_MGMT>` fetches scheduler data over HTTP from the head-node exporter:
+For each configured cluster, `<COPS_MGMT>` fetches scheduler data over verified HTTPS from the head-node agent:
 
 ```text
-GET http://<exporter-host>:<port>/slurm
+GET https://<exporter-host>:<port>/slurm   # verified HTTPS on enrolled agents
 ```
 
 The exporter locally executes:

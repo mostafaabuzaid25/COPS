@@ -12,7 +12,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the transp
 |---|---|
 | Frontend | Nginx terminates HTTPS/WebSockets and receives the constrained reverse tunnel; no collectors or infrastructure commands |
 | Management | R/Shiny, orchestration, merge/cache, agent API client, reports, notifications, audit, consoles |
-| Managed Linux nodes | Native `cops-exporter` reachable from the management host over HTTP |
+| Managed Linux nodes | Enrolled `cops-agent` reachable from the management host over verified HTTPS (:3835) |
 | Slurm head/login hosts | Native `cops-exporter` with local Slurm CLI available |
 | Hardware | Collected in-band on each node by its Target Agent — no BMC network access required |
 
@@ -130,8 +130,8 @@ sudo systemctl enable --now cops-exporter.service
 From `<COPS_MGMT>` verify:
 
 ```bash
-curl -sS http://<node>:3835/api/v1/health
-curl -sS http://<node>:3835/api/v1/system
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/health
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/system
 ```
 
 ### Action token
@@ -179,8 +179,8 @@ For drain/resume actions, configure the exporter token and ensure the exporter e
 Verify from `<COPS_MGMT>`:
 
 ```bash
-curl -sS http://<head>:3835/slurm
-curl -sS http://<head>:3835/api/v1/slurm/health
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<head>:3835/slurm
+curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<head>:3835/api/v1/slurm/health
 ```
 
 No passwordless SSH to the head is required for normal Slurm collection/actions.
@@ -191,13 +191,10 @@ If interactive SSH terminals are enabled, configure SSH key access according to 
 
 If the site intentionally needs the legacy collector during exporter rollout, configure it explicitly. Never rely on an undocumented silent fallback.
 
-Relevant migration controls include:
-
-```text
-COPS_USE_HTTP_COLLECTOR=0
-```
-
-These settings are transitional/legacy controls, not recommended steady-state architecture.
+There are no collection-transport migration controls: managed-node telemetry
+is the verified-HTTPS Target Agent API only.  `COPS_USE_HTTP_COLLECTOR` and
+`COPS_LEGACY_SSH_FALLBACK` are deleted, and `cops-collect --ssh`/`--ipmi`
+exit with a retirement error.
 
 ## COPS services
 

@@ -44,8 +44,8 @@ Unreachable/missing/stale evidence must remain explicit. No API layer may manufa
 | `bin/cops-agent` | Per-node Target Agent: telemetry, identity, lifecycle actions |
 | `bin/cops-updater` | Root HTTPS+mTLS broker (:3837) — fixed privileged ops + pip updates |
 | `bin/cops-exporter` | Compatibility wrapper → `cops-agent` (transitional) |
-| `bin/cops-collect-http` | Fleet HTTP snapshot collection |
-| `bin/cops-sel-discover` / `bin/cops-sel-fanout` | Live SEL over exporter HTTP |
+| `bin/cops-collect-http` | Fleet agent snapshot collection (verified HTTPS only) |
+| `bin/cops-sel-discover` / `bin/cops-sel-fanout` | Live SEL over verified-HTTPS agent |
 | `R/identity/` | Agent/Asset Registry + Identity Resolver (SQLite) |
 | `R/agent_store.R` | Enrollment tokens, CA, heartbeats, update jobs |
 | Shiny | UI/client of normalized backend objects and snapshot |
@@ -57,18 +57,18 @@ Unreachable/missing/stale evidence must remain explicit. No API layer may manufa
 
 ## Node exporter / Target Agent
 
-The exporter normally listens on `COPS_EXPORTER_PORT` (default `3835`). GET access can be restricted by `COPS_EXPORTER_ALLOW`; POST actions additionally require `COPS_EXPORTER_TOKEN` or `COPS_EXPORTER_TOKEN_FILE`. Missing action token fails closed.
+The agent normally listens on `COPS_AGENT_PORT` (default `3835`; `COPS_EXPORTER_PORT` is a deprecated fallback). GET access can be restricted by `COPS_EXPORTER_ALLOW`; POST actions additionally require `COPS_EXPORTER_TOKEN` or `COPS_EXPORTER_TOKEN_FILE`. Missing action token fails closed. Enrolled agents serve verified HTTPS; the management side presents its client identity and never falls back to plaintext.
 
 ### Compatibility endpoints
 
-These endpoints retain older payload shapes but use HTTP transport:
+These endpoints retain older payload shapes; transport is verified HTTPS for enrolled agents:
 
-- `GET /?host=&ssh_target=&type=` — full raw node compatibility record
+- `GET /?host=` — full raw node compatibility record
 - `GET /slurm` — framed Slurm batch
 - `GET /health`
 - `GET /telemetry`
 
-The `ssh_target` parameter name is historical. `bin/cops-collect-http` uses it as an HTTP target alias; it does not imply SSH.
+Agent requests carry identity concepts only (`host`); the SSH-era `ssh_target` parameter is removed from both request generation and server parsing.
 
 ### Structured endpoints
 
@@ -112,16 +112,16 @@ Management-side endpoints (`bin/cops-api`):
 
 | Feature | Previous transport | Current default |
 |---|---|---|
-| Fleet node telemetry | SSH/pdsh probe | HTTP exporter compatibility snapshot |
-| Live CPU/NIC telemetry | SSH/R `ssh` package | exporter HTTP `/telemetry` / structured APIs |
-| GPU telemetry | remote SSH probe + `nvidia-smi` | HTTP exporter; local `nvidia-smi` |
+| Fleet node telemetry | SSH/pdsh probe | verified-HTTPS Target Agent compatibility snapshot |
+| Live CPU/NIC telemetry | SSH/R `ssh` package | agent HTTPS `/telemetry` / structured APIs |
+| GPU telemetry | remote SSH probe + `nvidia-smi` | HTTPS agent; local `nvidia-smi` |
 | Systemd service watch | pdsh + `systemctl` | `GET /api/v1/services?names=...` |
-| Single-node refresh | legacy SSH worker | HTTP exporter |
+| Single-node refresh | legacy SSH worker | verified-HTTPS agent |
 | Slurm collection | SSH to head + Slurm CLI | HTTP `GET /slurm`; local Slurm CLI on head |
 | Slurm drain/resume | SSH to head + `scontrol` | token-gated exporter POST |
 | Slurm cluster-name discovery | SSH + `scontrol show config` | exporter `/api/v1/slurm/cluster_name` |
-| Live in-band SEL | SSH/pdsh | exporter GET/POST SEL endpoints |
-| Exporter miss | silent SSH/install fallback | explicit failed/missing evidence; optional legacy fallback only |
+| Live in-band SEL | SSH/pdsh | verified-HTTPS agent GET/POST SEL endpoints |
+| Agent miss | silent SSH/install fallback | explicit failed/missing evidence; fail closed, no transport fallback |
 
 ## Hardware rides the agent boundary — BMC transports are retired
 
@@ -177,17 +177,15 @@ SSH remains allowed for clearly separate workflows:
 - reverse tunnel from `<COPS_MGMT>` to `<COPS_FND>`;
 - administrator-only exporter bootstrap/deployment;
 - custom rules that explicitly execute remote scripts;
-- explicit legacy collector fallback during transition.
-
 These uses must not be conflated with normal telemetry collection.
 
 ## Legacy collector controls
 
-Legacy node collection remains reachable only by explicit operator configuration, including:
-
-- `COPS_USE_HTTP_COLLECTOR=0` (`COPS_LEGACY_SSH_FALLBACK` is retired)
-
-A default HTTP failure must be published as failure evidence rather than silently changing transports.
+The legacy collector controls are deleted: `COPS_USE_HTTP_COLLECTOR`,
+`COPS_LEGACY_SSH_FALLBACK`, and `COPS_SSH_PROBE` no longer exist and
+`cops-collect --ssh`/`--ipmi`/`--ipmi-only`/`--ssh-only` exit with a
+retirement error.  A failed agent request is published as failure
+evidence — the runtime never changes transports.
 
 ## SNMP / non-server infrastructure
 
@@ -202,7 +200,7 @@ The SNMP provider should normalize data into the same evidence model without emb
 ## Remaining migration / cleanup stages
 
 1. Introduce a versioned normalized `node/exporter` source name and eventually retire misleading SSH-era schema labels.
-2. Remove legacy SSH collector code once exporter coverage and rollback requirements allow it.
+2. ~~Remove legacy SSH collector code~~ — done: the workers, env switches, and dispatcher flags are deleted.
 3. Continue promoting structured `/api/v1` endpoints over compatibility text payloads where the migration has clear value.
 4. Add exporter reachability/version/compatibility visibility without automatic runtime installation.
 5. A dedicated out-of-band hardware provider (e.g. `CopsOobProvider`) may

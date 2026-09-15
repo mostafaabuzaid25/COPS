@@ -688,10 +688,31 @@ cops_registry_aliases_for <- function(asset_id, con = NULL) {
   df
 }
 
+#' Every known name/alias mapped to its asset status — the route-state
+#' authority for the agent collector.  A name may be used as an agent API
+#' target only when its asset holds an enrolled (non-pending, non-inventory,
+#' non-slurm-only) identity; pending assets report enrollment_pending and
+#' names with no asset at all report identity_unresolved.
+cops_registry_name_states <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT a.alias AS name, s.status AS status FROM aliases a
+       JOIN assets s ON s.asset_id = a.asset_id
+      UNION
+     SELECT s.inventory_name AS name, s.status FROM assets s")
+  if (is.null(df) || !nrow(df)) return(setNames(character(0), character(0)))
+  stats <- tolower(as.character(df$status))
+  names(stats) <- tolower(as.character(df$name))
+  stats[!is.na(names(stats))]
+}
+
 #' Every name (inventory name + aliases) belonging to an enrolled asset —
 #' i.e. one that completed enrollment and serves HTTPS-only on the agent
-#' port.  Used by the node collector to decide whether plain HTTP is even
-#' worth attempting for a target.
+#' port.  Retained for callers that need the simple enrolled-name set; the
+#' collector itself uses cops_registry_name_states() for the full
+#' enrolled/pending/unknown decision.
 cops_registry_enrolled_names <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }

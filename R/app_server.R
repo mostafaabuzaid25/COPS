@@ -2449,6 +2449,8 @@ server <- function(input, output, session) {
     # deployment-controlled path into executable R source.
     expr <- paste0(
       'args <- commandArgs(TRUE); setwd(args[1]); ',
+      'source("R/site.R"); source("R/utils.R"); source("R/api_client.R"); ',
+      'source("R/identity/identity_registry.R"); source("R/agent_store.R"); ',
       'source("R/ssh.R"); source("R/collect.R"); source("R/telemetry.R"); ',
       'raw <- cops_telemetry_fetch_cpu(args[2], user = if (length(args) > 2) args[3] else "root", timeout = 15); ',
       'if (is.null(raw)) raw <- ""; cat(raw, "\\n", sep = "")'

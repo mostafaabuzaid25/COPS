@@ -176,8 +176,11 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
     "identity-refresh" = tryCatch(
       list(ok = TRUE, data = cops_identity_refresh(actor = actor)),
       error = function(e) cops_error("backend_failure", conditionMessage(e))),
-    # One-time (idempotent) migration: resolve bmc_map.txt entries to stable
-    # assets so runtime BMC resolution needs no name transforms.
+    # Idempotent metadata reconciliation: resolve bmc_map.txt entries to
+    # stable assets so runtime BMC resolution needs no name transforms.
+    # Registry/sqlite only — never contacts a BMC.  Also invoked by
+    # cops-refresh after node cycles; safe to run directly for a one-time
+    # administrative migration.
     "bmc-map-migrate" = tryCatch(
       list(ok = TRUE, data = list(
         migrated = cops_bmc_map_migrate(actor = actor))),

@@ -4,7 +4,7 @@
 
 The **Network Topology** workspace is a read-only view built primarily from current node-exporter network evidence plus inventory and BMC context.
 
-The normal data source is HTTP exporter telemetry—not an SSH probe.
+The normal data source is verified-HTTPS Target Agent telemetry—not an SSH probe.
 
 ## Data flow
 
@@ -18,7 +18,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 2. **BMC context** — BMC address/controller evidence where relevant.
 3. **Inventory/configuration** — rack, cluster, node type, configured aliases and physical metadata.
 
-Historical normalized fields may still carry names such as `ssh` because the data schema predates the HTTP exporter migration. That does not mean topology collection opened an SSH session.
+Historical normalized fields may still carry names such as `ssh` because the data schema predates the agent migration. That does not mean topology collection opened an SSH session.
 
 ## Node-local network evidence
 

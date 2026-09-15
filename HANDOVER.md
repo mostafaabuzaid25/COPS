@@ -57,6 +57,16 @@ the Slurm fast cycle plus the agent API node sweep (`--nodes`); there is no
 unreachable agents publish explicit failed/offline records with preserved
 last-known facts, never a hidden transport.
 
+The agent transport itself is fail-closed verified HTTPS: `bin/cops-collect-http`
+and `bin/cops-refresh-node` require the Agent CA and the `cops-mgmt` client
+identity up front (`agent_ca_unavailable` / `management_identity_unavailable`),
+gate per-node route state (`enrolled` only may be contacted; `pending` →
+`enrollment_pending`, unknown → `identity_unresolved`), classify wire
+failures (`tls_verification_failed`, `certificate_name_mismatch`,
+`connection_timeout`, `agent_unreachable`), and never emit `http://` or an
+`ssh_target` parameter.  Canonical env names are `COPS_AGENT_PORT/TIMEOUT/
+CONNECT_TIMEOUT` (`COPS_EXPORTER_*` deprecated fallback).
+
 Do not enable these by default.
 
 ### Slurm

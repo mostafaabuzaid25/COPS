@@ -75,10 +75,11 @@ Default behavior:
 Important controls:
 
 ```text
-COPS_USE_HTTP_COLLECTOR=0
+(none — the legacy SSH/pdsh collector and its env switches are deleted)
 ```
 
-This is a legacy migration control (`COPS_LEGACY_SSH_FALLBACK` is retired).
+`COPS_USE_HTTP_COLLECTOR` and `COPS_LEGACY_SSH_FALLBACK` are both gone;
+`cops-collect --ssh`/`--ipmi` refuse with a retirement error.
 
 ### Historical `ssh` schema
 
@@ -106,7 +107,7 @@ management-side BMC transport.
 
 ## Slurm provider boundary
 
-Slurm collection uses the head-node exporter over HTTP.
+Slurm collection uses the head-node Target Agent over verified HTTPS.
 
 Exporter-local command set includes:
 

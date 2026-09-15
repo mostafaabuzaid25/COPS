@@ -122,16 +122,10 @@ Protected head/login nodes may use exporter policy settings such as protected-ho
 
 ## Legacy transport controls
 
-The following control is a transitional compatibility setting:
-
-```text
-COPS_USE_HTTP_COLLECTOR=0
-```
-
-- `COPS_USE_HTTP_COLLECTOR=0` explicitly disables the normal HTTP node collector.
-- `COPS_LEGACY_SSH_FALLBACK` is RETIRED — missed nodes are reported as failed evidence; there is no SSH retry.
-
-Do not enable them by default and do not treat them as a silent recovery mechanism.
+Managed-node collection has no transport switches: the Target Agent API is
+verified-HTTPS-only and fails closed (missing CA -> `agent_ca_unavailable`,
+missing mgmt identity -> `management_identity_unavailable`).  The legacy
+`COPS_USE_HTTP_COLLECTOR` / `COPS_LEGACY_SSH_FALLBACK` switches are deleted.
 
 ## Rack inventory
 
@@ -210,7 +204,7 @@ Protect authentication/session/audit databases as runtime state and never publis
 
 The notification configuration controls routing, sender identity, incident policy, retry/flood limits, reports, and custom-rule settings.
 
-Watched Service Availability uses HTTP exporter service endpoints on the normal path. Legacy pdsh/systemctl is relevant only when legacy collection has been explicitly selected.
+Watched Service Availability uses verified-HTTPS agent service endpoints on the normal path. There is no legacy pdsh/systemctl collection mode.
 
 Custom remote-command rules are different: their purpose is explicitly to execute configured Bash/Python on scoped hosts, so they may intentionally use remote execution. Do not confuse custom-rule transport with the monitoring collector.
 

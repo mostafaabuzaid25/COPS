@@ -4,7 +4,7 @@
 
 ## Overview
 
-GPU telemetry uses the same native HTTP exporter architecture as ordinary CPU-node telemetry. COPS requests GPU data from `cops-exporter`; the exporter then runs `nvidia-smi` **locally on the GPU node**.
+GPU telemetry uses the same verified-HTTPS Target Agent architecture as ordinary CPU-node telemetry. COPS requests GPU data from the node's Target Agent; the agent then runs `nvidia-smi` **locally on the GPU node**.
 
 Normal GPU monitoring does not require COPS to open an SSH session to the node.
 
@@ -36,7 +36,7 @@ If `nvidia-smi` is absent, the structured endpoint returns an empty GPU list wit
 
 The historical compatibility payload/parser still contains SSH-era naming in places, but that does not mean the default transport is SSH.
 
-Legacy SSH collection remains available only through the explicit opt-in `COPS_USE_HTTP_COLLECTOR=0` (`COPS_LEGACY_SSH_FALLBACK` is retired).
+There is no SSH collection mode at all: `COPS_USE_HTTP_COLLECTOR`/`COPS_LEGACY_SSH_FALLBACK` are deleted and `cops-collect --ssh` refuses with a retirement error.
 
 ## Per-GPU metrics
 

@@ -14,7 +14,7 @@ These domains are independent. A scheduler outage does not erase OS/BMC evidence
 
 ## 1. Load inventory
 
-`cops_read_inventory()` reads the rack/inventory CSV. `cops_inventory_servers(..., require_bmc = FALSE)` keeps managed Linux nodes eligible for HTTP exporter collection even when a BMC address is missing or malformed.
+`cops_read_inventory()` reads the rack/inventory CSV. `cops_inventory_servers(..., require_bmc = FALSE)` keeps managed Linux nodes eligible for Target Agent collection even when a BMC address is missing or malformed.
 
 This is important: lack of BMC configuration no longer drops a node before OS collection is attempted.
 
@@ -27,15 +27,15 @@ For each managed node, `cops_collect_nodes()` builds an ordered alias set from a
 3. fabric/legacy hostname form (`cops_legacy_name`)
 4. canonical hostname
 
-The historical field name `ssh_target` remains in the collector TSV and compatibility query, but on the default path these aliases are tried over **HTTP**, not SSH.
+Agent route authority is the identity registry — verified aliases plus the canonical hostname, never `ssh_host` (console routing) or transformed names.
 
-`bin/cops-collect-http` requests the native exporter, normally on port `3835`:
+`bin/cops-collect-http` requests the Target Agent over verified HTTPS only (CA validation + management client identity), normally on port `3835`:
 
 ```text
-GET http://<alias>:3835/?host=<hostname>&ssh_target=<alias>
+GET https://<alias>:3835/?host=<hostname>
 ```
 
-The first successful alias wins.
+There is no plaintext-HTTP fallback: missing CA (`agent_ca_unavailable`), missing mgmt identity (`management_identity_unavailable`), pending (`enrollment_pending`) or unresolved (`identity_unresolved`) routes all fail closed without a network request. The first successful alias wins.
 
 ## 3. Node-local telemetry
 
@@ -69,7 +69,7 @@ not:
 exporter unreachable -> silently SSH and pretend normal collection succeeded
 ```
 
-`COPS_USE_HTTP_COLLECTOR=0` explicitly selects the legacy collector instead of HTTP. The `COPS_LEGACY_SSH_FALLBACK` missed-node SSH retry is retired — unreachable nodes are reported as failed evidence.
+There is no alternate collector: `COPS_USE_HTTP_COLLECTOR` and `COPS_LEGACY_SSH_FALLBACK` are deleted, and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. Unreachable agents are reported as failed evidence.
 
 ## 5. Hardware collection (in-band)
 
@@ -97,7 +97,7 @@ last-known and cannot satisfy a live safety interlock.
 
 ## 6. GPU telemetry
 
-GPU nodes use the same HTTP exporter architecture as CPU nodes. The exporter locally executes a bounded `nvidia-smi --query-gpu=...` request and returns structured or compatibility telemetry.
+GPU nodes use the same verified-HTTPS Target Agent architecture as CPU nodes. The agent locally executes a bounded `nvidia-smi --query-gpu=...` request and returns structured or compatibility telemetry.
 
 Slurm GRES remains the authority for whether GPUs are expected. A CPU node with no usable NVIDIA driver is not automatically a GPU fault.
 
@@ -108,7 +108,7 @@ Slurm is independent of node/BMC collection.
 For each configured cluster, `<COPS_MGMT>` requests:
 
 ```text
-GET http://<exporter-host>:<port>/slurm
+GET https://<exporter-host>:<port>/slurm   # verified HTTPS on enrolled agents
 ```
 
 The exporter on the Slurm head executes locally:
@@ -193,7 +193,7 @@ Historical CLI/source labels may still say `ipmi`, `ssh`, and `slurm` because th
 
 The background service keeps scheduler data on a faster cadence than the heavier full-fleet cycle. The exact interval is configuration/deployment policy, but the conceptual split is:
 
-- **fast cycle:** Slurm/jobs via head-node HTTP exporter
+- **fast cycle:** Slurm/jobs via head-node Target Agent
 - **node cycle:** Target Agent API sweep (OS + in-band hardware) + merge; Slurm runs on the fast cycle
 
 Interactive refreshes participate in the same writer-lock protocol so multiple publishers do not overwrite each other.

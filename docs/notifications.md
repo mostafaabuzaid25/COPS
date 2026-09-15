@@ -124,8 +124,8 @@ including first/last seen, last active, current discovery status, and
 historical units that are no longer active. Unreferenced historical units are
 retained for 180 days. An unchanged full inventory generation is
 identity-deduplicated, so the one-minute notification worker does not rewrite
-the full catalog. The legacy `pdsh` + `systemctl` path is still used when
-`COPS_USE_HTTP_COLLECTOR=0`.
+the full catalog. The legacy `pdsh`/`systemctl` collector path is deleted — service discovery is
+agent-API only.
 
 Enabled Service Availability rules produce a union of watched services and
 scoped hosts. One bounded fanout queries structured `systemctl show` properties
