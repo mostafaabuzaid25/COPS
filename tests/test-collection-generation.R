@@ -59,13 +59,12 @@ expect_equal(ssh$collected_at, stamp, "failure evidence belongs to the current g
 expect(!file.exists(file.path(COPS_IPMI_DIR, "escape.json")), "invalid inventory names cannot escape staging")
 
 collector <- paste(readLines(file.path(repo, "R", "collect.R"), warn = FALSE), collapse = "\n")
-driver <- paste(readLines(file.path(repo, "bin", "cops-collect-parallel"), warn = FALSE), collapse = "\n")
-worker <- paste(readLines(file.path(repo, "bin", "cops-collect-one-node"), warn = FALSE), collapse = "\n")
+agent_collector <- paste(readLines(file.path(repo, "bin", "cops-collect-http"), warn = FALSE), collapse = "\n")
 refresh_node <- paste(readLines(file.path(repo, "bin", "cops-refresh-node"), warn = FALSE), collapse = "\n")
 sel_live <- paste(readLines(file.path(repo, "bin", "cops-sel-live"), warn = FALSE), collapse = "\n")
 expect(grepl('raw", run_id', collector, fixed = TRUE), "fleet raw results are run scoped")
-expect(grepl("COPS_COLLECTION_RUN_ID", driver, fixed = TRUE), "parallel driver forwards generation id")
-expect(grepl("COPS_COLLECTION_RUN_ID", worker, fixed = TRUE), "worker requires generation id")
+expect(grepl(".missing", agent_collector, fixed = TRUE),
+       "agent collector writes honest missing records for unreachable agents")
 expect(grepl("cops_collection_lock_acquire", refresh_node, fixed = TRUE), "node refresh shares writer lock")
 expect(grepl("COLLECTION_LOCK", sel_live, fixed = TRUE), "SEL publisher shares writer lock")
 expect(grepl("--kill-after=15s", collector, fixed = TRUE), "fleet subprocess tree has a hard timeout")

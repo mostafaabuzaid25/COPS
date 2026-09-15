@@ -45,13 +45,17 @@ Exporter target aliases are tried over HTTP in priority order from available inv
 
 Exporter misses become explicit missing/failed current evidence. There is no silent SSH fallback.
 
-### Explicit legacy controls
+### Retired legacy controls
 
-Legacy SSH/IPMI collection remains only for transition/rollback:
-
-```text
-COPS_USE_HTTP_COLLECTOR=0
-```
+Management-side SSH/IPMI collection is fully removed — the workers
+(`bin/cops-collect-one-node`, `bin/cops-collect-parallel`, `COPS_SSH_PROBE`)
+are deleted, `COPS_USE_HTTP_COLLECTOR` is gone, and `cops-collect
+--ipmi/--ssh` exit with a retirement error.  `bin/cops-refresh` schedules
+the Slurm fast cycle plus the agent API node sweep (`--nodes`); there is no
+"full IPMI/SSH cycle".  Node freshness derives from the agent-stamped
+`collected_at` on each record plus `state/agent.json` sweep bookkeeping —
+unreachable agents publish explicit failed/offline records with preserved
+last-known facts, never a hidden transport.
 
 Do not enable these by default.
 
@@ -270,12 +274,9 @@ e00f539d; live verification of the new behavior needs approved restarts.
   `install.sh --migrate` once manually.  Update All is gated off by
   default (`COPS_AGENT_UPDATE_ALL=1`) until single-node update is
   proven reproducible.
-- **No SSH collection fallback**: `COPS_LEGACY_SSH_FALLBACK` is retired —
-  nodes the HTTP exporter misses are published as failed evidence, never
-  retried over SSH.  `COPS_USE_HTTP_COLLECTOR=0` remains the explicit
-  operator opt-in for the standalone legacy workers only.  The dead
-  `cops_transport_ssh()` call site in `cops_call()` is gone — no API base
-  now fails loudly instead of falling through to a removed function.
+- **No SSH collection fallback**: all management-side SSH/pdsh/IPMI
+  collection paths are deleted — nodes the agent API misses are published
+  as failed evidence, never retried over another transport.
 - **Exact-version updater**: `cops-updater` itself rejects
   `desired_version=latest`/empty — management resolves `latest` to a
   concrete wheel before dispatch, so no floating version ever enters a

@@ -1,16 +1,23 @@
 #!/usr/bin/env Rscript
-# cops-collect — independent IPMI / SSH / Slurm / SEL collector dispatcher
+# cops-collect — node/scheduler/SEL collector dispatcher
 #
 # Usage:
-#   cops-collect --ipmi --ssh --slurm
-#   cops-collect --all
-#   cops-collect --slurm-only      (if cluster just added)
+#   cops-collect --nodes            Target Agent API sweep (OS + hardware)
+#   cops-collect --slurm            scheduler data only
+#   cops-collect --all              --nodes --slurm
+#   cops-collect --slurm-only       (if cluster just added)
 #   cops-collect sel <node> [--no-cache]
 #   cops-collect sel-clear <node>
 #   cops-collect sel-export <node> [--no-cache]
 #
-# Data lands in <collection_dir>/{ipmi,ssh,slurm}/
-# and is merged into <collection_dir>/nodes/ and merged/all.json.
+# Managed-node telemetry arrives ONLY through the Target Agent HTTP(S) API —
+# the agent runs OS-native probes and local in-band `ipmitool -I open` on its
+# own host.  There is no management-side SSH/pdsh fan-out and no network
+# IPMI/Redfish path; the retired --ipmi/--ssh flags are refused, not run.
+#
+# Data lands in <collection_dir>/{ipmi,ssh,slurm}/ — "ipmi" and "ssh" are the
+# agent-payload hardware/OS record DOMAINS, not transports — and is merged
+# into <collection_dir>/nodes/ and merged/all.json.
 
 args <- commandArgs(trailingOnly = TRUE)
 
@@ -363,20 +370,29 @@ if (length(args) > 0 && args[1] %in% c("collection-status", "collection-lease-ok
   quit(save = "no", status = if (isTRUE(st$active)) 0L else 1L)
 }
 
-run_ipmi <- "--ipmi" %in% args || "--all" %in% args
-run_ssh <- "--ssh" %in% args || "--all" %in% args
+# Retired transports: management-side IPMI/SSH node collection is gone for
+# real — the Target Agent API is the only managed-node telemetry channel.
+# Fail clearly so stale callers/cron entries surface instead of silently
+# running nothing (or worse, an old transport).
+retired <- intersect(c("--ipmi", "--ssh", "--ipmi-only", "--ssh-only"), args)
+if (length(retired)) {
+  stop(sprintf(paste0(
+    "retired: %s — managed-node hardware/OS collection is provided by the ",
+    "Target Agent API (use --nodes); there is no SSH/IPMI fallback"),
+    paste(retired, collapse = " ")))
+}
+
+run_nodes <- "--nodes" %in% args || "--agents" %in% args || "--all" %in% args
 run_slurm <- "--slurm" %in% args || "--all" %in% args
 
 if ("--slurm-only" %in% args) run_slurm <- TRUE
-if ("--ipmi-only" %in% args) run_ipmi <- TRUE
-if ("--ssh-only" %in% args) run_ssh <- TRUE
+if ("--nodes-only" %in% args) run_nodes <- TRUE
 
 sources <- character(0)
-if (run_ipmi) sources <- c(sources, "ipmi")
-if (run_ssh)  sources <- c(sources, "ssh")
+if (run_nodes) sources <- c(sources, "nodes")
 if (run_slurm) sources <- c(sources, "slurm")
 
-if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
+if (length(sources) == 0) sources <- c("nodes", "slurm")
 
 force <- "--force" %in% args
 

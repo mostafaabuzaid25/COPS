@@ -49,12 +49,7 @@ if (length(idx) == 0L) {
 }
 i <- idx[1L]
 
-bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host)
 ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-cluster <- cops_node_cluster(host, cops_slurm_node_clusters(), racks = servers)
-ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, cops_load_clusters()) else ""
-if (is.null(ssh_head)) ssh_head <- ""
 node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
 
 # Single-node refresh goes over the native agent/exporter API — the agent

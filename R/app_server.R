@@ -2434,9 +2434,10 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
   # --- live telemetry for the open node --------------------------------------
-  # Telemetry SSH is offloaded to a background Rscript child via processx.
-  # The blocking ssh::ssh_connect / ssh_exec_internal calls run in the child,
-  # so a hung/unreachable node cannot freeze the Shiny HTTP event loop.
+  # Telemetry is offloaded to a background Rscript child via processx that
+  # fetches the node's agent /telemetry endpoint — the blocking HTTP call
+  # runs in the child so a hung/unreachable agent cannot freeze the Shiny
+  # event loop.  No SSH transport.
 
   telem_timer <- reactiveTimer(1000, session)
 
@@ -2959,7 +2960,7 @@ server <- function(input, output, session) {
         Profile     = node_profile,
         BMC         = bmc_st$label,
         `BMC IP`    = if (nzchar(bmc_ip)) bmc_ip else "—",
-        SSH         = ssh_st$label,
+        Agent       = ssh_st$label,
         `Last Updated` = last,
         Slurm       = cops_or_dash(n$slurm$state),
         Health      = cops_or_dash(n$health$state),
@@ -3027,7 +3028,7 @@ server <- function(input, output, session) {
     dt <- DT::formatStyle(dt, "BMC",
       color = DT::styleEqual(c("\u2713 OK", "\u2717 Failed"), c("#10b981", "#ef4444")),
       fontWeight = "bold")
-    dt <- DT::formatStyle(dt, "SSH",
+    dt <- DT::formatStyle(dt, "Agent",
       color = DT::styleEqual(c("\u2713 OK", "\u2717 Failed"), c("#10b981", "#ef4444")),
       fontWeight = "bold")
     dt <- DT::formatStyle(dt, "Cluster",

@@ -33,7 +33,7 @@
 <title>Power</title>
 <path fill="#161b22" stroke="#8b949e" d="M487.5,-385C487.5,-385 446.5,-385 446.5,-385 440.5,-385 434.5,-379 434.5,-373 434.5,-373 434.5,-361 434.5,-361 434.5,-355 440.5,-349 446.5,-349 446.5,-349 487.5,-349 487.5,-349 493.5,-349 499.5,-355 499.5,-361 499.5,-361 499.5,-373 499.5,-373 499.5,-379 493.5,-385 487.5,-385"/>
 <text text-anchor="middle" x="467" y="-370.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">power</text>
-<text text-anchor="middle" x="467" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">from BMC</text>
+<text text-anchor="middle" x="467" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">from Agent (in-band)</text>
 </g>
 <!-- N&#45;&gt;Power -->
 <g id="edge2" class="edge">
@@ -46,7 +46,7 @@
 <title>SshStatus</title>
 <path fill="#161b22" stroke="#8b949e" d="M578,-385C578,-385 534,-385 534,-385 528,-385 522,-379 522,-373 522,-373 522,-361 522,-361 522,-355 528,-349 534,-349 534,-349 578,-349 578,-349 584,-349 590,-355 590,-361 590,-361 590,-373 590,-373 590,-379 584,-385 578,-385"/>
 <text text-anchor="middle" x="556" y="-370.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">ssh_status</text>
-<text text-anchor="middle" x="556" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">from SSH</text>
+<text text-anchor="middle" x="556" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">from Agent</text>
 </g>
 <!-- N&#45;&gt;SshStatus -->
 <g id="edge3" class="edge">

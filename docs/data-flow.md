@@ -194,7 +194,7 @@ Historical CLI/source labels may still say `ipmi`, `ssh`, and `slurm` because th
 The background service keeps scheduler data on a faster cadence than the heavier full-fleet cycle. The exact interval is configuration/deployment policy, but the conceptual split is:
 
 - **fast cycle:** Slurm/jobs via head-node HTTP exporter
-- **full cycle:** node HTTP exporters + independent BMC evidence + Slurm/merge
+- **node cycle:** Target Agent API sweep (OS + in-band hardware) + merge; Slurm runs on the fast cycle
 
 Interactive refreshes participate in the same writer-lock protocol so multiple publishers do not overwrite each other.
 

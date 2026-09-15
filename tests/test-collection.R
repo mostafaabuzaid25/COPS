@@ -184,19 +184,19 @@ expect(!file.exists(file.path(repo, "bin", "cops-bmc-redfish")),
        "the Redfish helper is deleted")
 expect(!file.exists(file.path(repo, "bin", "cops-sel-oob")),
        "the OOB SEL fan-out is deleted")
-expect_equal(cops_classify_ssh_error(255, "Permission denied (publickey)"),
+expect_equal(cops_classify_agent_error(255, "Permission denied (publickey)"),
              "authentication_failed", "SSH auth classification must precede generic 255")
-expect_equal(cops_classify_ssh_error(255, "Host key verification failed"),
+expect_equal(cops_classify_agent_error(255, "Host key verification failed"),
              "host_key_error", "SSH host-key classification")
-expect_equal(cops_classify_ssh_error(255, "Connection timed out"), "timeout",
+expect_equal(cops_classify_agent_error(255, "Connection timed out"), "timeout",
              "SSH timeout classification")
-expect_equal(cops_classify_ssh_error(255, "Connection refused"), "connection_refused",
+expect_equal(cops_classify_agent_error(255, "Connection refused"), "connection_refused",
              "SSH connection refused classification")
-expect_equal(cops_classify_ssh_error(255, "No route to host"), "network_unreachable",
+expect_equal(cops_classify_agent_error(255, "No route to host"), "network_unreachable",
              "SSH network unreachable classification")
-expect_equal(cops_classify_ssh_error(255, "Could not resolve hostname"), "dns_failure",
+expect_equal(cops_classify_agent_error(255, "Could not resolve hostname"), "dns_failure",
              "SSH DNS failure classification")
-expect_equal(cops_classify_ssh_error(1, "some other ssh error"), "service_error",
+expect_equal(cops_classify_agent_error(1, "some other ssh error"), "service_error",
              "SSH generic service error classification")
 expect(!is.na(cops_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp parser")
 # Naming transforms are retired: names pass through verbatim.
@@ -310,25 +310,26 @@ expect_equal(records$node_bmc$power, "bmc_unreachable", "agent data must not ove
 expect_equal(records$node_bmc$state, "collected", "BMC-unreachable + agent-reachable node is collected")
 expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power without agent stays not_attempted")
 
-# Retired transport: the "ssh" source must dispatch to the HTTP node
-# collector, never to an SSH fan-out.  Stubs are restored afterwards — the
-# merge assertions below need the real cops_merge_collection.
+# Transport contract: the "nodes" source dispatches to the Target Agent API
+# collector only — never an SSH/IPMI fan-out.  Legacy source names normalize
+# to "nodes" for stale internal callers; the CLI refuses them outright.
+# Stubs are restored afterwards — the merge assertions below need the real
+# cops_merge_collection.
 called <- character(0)
 .real_nodes <- cops_collect_nodes
-.real_ipmi <- cops_collect_ipmi
 .real_merge <- cops_merge_collection
 cops_collect_nodes <- function(racks = NULL) {
   called <<- c(called, "nodes")
   invisible(list(state = "done", processed = character(0), missing = character(0)))
 }
-cops_collect_ipmi <- function(racks = NULL) called <<- c(called, "ipmi")
 cops_merge_collection <- function() called <<- c(called, "merge")
-cops_collect_all(sources = "ssh", force = TRUE)
+cops_collect_all(sources = "nodes", force = TRUE)
+cops_collect_all(sources = "ssh", force = TRUE)   # legacy name -> nodes
+cops_collect_all(sources = "ipmi", force = TRUE)  # legacy name -> nodes
 cops_collect_nodes <- .real_nodes
-cops_collect_ipmi <- .real_ipmi
 cops_merge_collection <- .real_merge
-expect_equal(called, c("nodes", "merge"),
-             "ssh-only collection must use the HTTP node collector")
+expect_equal(called, c("nodes", "merge", "nodes", "merge", "nodes", "merge"),
+             "node collection uses only the agent API collector")
 expect(!any(grepl("ssh ", commands)), "no SSH fan-out may run for node telemetry")
 
 # Verify merge preserves independent source states and emits the frontend shape.
@@ -340,7 +341,7 @@ expect_equal(merged$nodes$node_off$ssh$status, "not_attempted_powered_off", "mer
 expect_equal(merged$nodes$node_bmc$bmc$power_state, "bmc_unreachable", "merged BMC failure")
 expect_equal(merged$nodes$node_bmc$health$state, "HEALTHY", "BMC unreachable but SSH reachable is healthy")
 expect_equal(merged$nodes$node_bmc$ssh$status, "reachable", "BMC unreachable does not override SSH reachable")
-expect_equal(merged$nodes$node_on$health$state, "SSH UNAVAILABLE", "power-on plus SSH failure")
+expect_equal(merged$nodes$node_on$health$state, "AGENT UNAVAILABLE", "power-on plus agent failure")
 expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View power label")
 
 # --- Single-pass SSH probe -------------------------------------------------
@@ -381,31 +382,12 @@ detail_hw <- cops_parse_node_detail("sys_vendor=Dell Inc.\nproduct_name=PowerEdg
 expect_equal(detail_hw$kernel, "4.18.0-553.el8_10.x86_64", "kernel parsed from detail section")
 expect_equal(detail_hw$manufacturer, "Dell Inc.", "manufacturer parsed from detail section")
 
-# --- pdsh per-target grouping ------------------------------------------------
-# Remote stdout, remote stderr, and pdsh's own transport errors are all
-# prefixed differently; every form must group under the right target so one
-# node's failure text never contaminates another node's telemetry.
-grouped <- cops_group_pdsh_lines(paste(
-  "node1: __COPS_HOST__",
-  "node1: node1",
-  "node2: Permission denied (publickey).",
-  "pdsh@test-mgmt: node2: ssh exited with exit code 255",
-  "pdsh@test-mgmt: node3: connect: No route to host",
-  sep = "\n"))
-expect_equal(grouped$node1, c("__COPS_HOST__", "node1"), "pdsh stdout grouped per target")
-expect_equal(grouped$node2, c("Permission denied (publickey).", "ssh exited with exit code 255"),
-             "pdsh error lines grouped under the failing target")
-expect_equal(grouped$node3, "connect: No route to host", "pdsh transport error grouped")
-expect_equal(cops_classify_ssh_error(255L, paste(grouped$node2, collapse = "\n")),
-             "authentication_failed", "grouped error text classifies correctly")
-
-# One bad host among many: only the failed host lacks the marker; the batch
-# result still contains the good host's full telemetry.
-mixed <- cops_group_pdsh_lines("good1: __COPS_HOST__\ngood1: compt900\nbad1: Connection timed out")
-expect(grepl("__COPS_HOST__", paste(mixed$good1, collapse = "\n"), fixed = TRUE),
-       "good host keeps markers when another host fails")
-expect(!grepl("__COPS_HOST__", paste(mixed$bad1, collapse = "\n"), fixed = TRUE),
-       "failed host has no markers and keeps its error text")
+# Agent probe error classification (the agent runs the probe locally and
+# reports a status; management never opens a remote shell).
+expect_equal(cops_classify_agent_error(255L, "Permission denied (publickey)"),
+             "authentication_failed", "agent-reported auth failure classifies")
+expect_equal(cops_classify_agent_error(255L, "connect: No route to host"),
+             "network_unreachable", "agent-reported network failure classifies")
 
 # --- Slurm effective display state -------------------------------------------
 # The rack/node UI shows ONE effective state; precedence is DOWN/FAIL over
@@ -430,19 +412,14 @@ expect_equal(cops_slurm_lookup("FAILING"), "FAILING", "FAILING is distinct from 
 expect(nzchar(cops_slurm_color("DOWN+DRAIN")), "effective state colour resolves")
 
 # --- Collector fan-out tuning ----------------------------------------------
-# IPMI and SSH must be independently tunable, and unset/invalid values must
-# fall back to safe defaults rather than 1 or NA.
-expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = 40))), 40L, "ipmi workers honoured")
-expect_equal(cops_worker_count("ssh", list(ssh = list(max_workers = 64))), 64L, "ssh workers honoured")
-expect_equal(cops_worker_count("ipmi", list()), 24L, "ipmi worker default")
-expect_equal(cops_worker_count("ssh", list()), 32L, "ssh worker default")
-expect_equal(cops_worker_count("ssh", list(ipmi = list(max_workers = 10))), 32L,
-             "legacy low ipmi setting must not throttle SSH")
-expect_equal(cops_worker_count("ssh", list(ipmi = list(max_workers = 64))), 64L,
-             "raised ipmi setting is inherited by SSH")
-expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = "bogus"))), 24L,
+# One knob: the agent API fan-out (cfg$ipmi$max_workers, UI "Parallel
+# workers").  Unset/invalid values fall back to a safe default.
+expect_equal(cops_worker_count(list(ipmi = list(max_workers = 40))), 40L,
+             "configured agent workers honoured")
+expect_equal(cops_worker_count(list()), 24L, "agent worker default")
+expect_equal(cops_worker_count(list(ipmi = list(max_workers = "bogus"))), 24L,
              "invalid worker value falls back to default")
-expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = 9999))), 128L,
+expect_equal(cops_worker_count(list(ipmi = list(max_workers = 9999))), 128L,
              "worker count is capped")
 
 # Only scheduler-backed groups belong in the Slurm fan-out. Bare-metal
@@ -458,21 +435,25 @@ expect_equal(length(slurm_groups), 2L, "scheduler fan-out excludes bare-metal gr
 expect_equal(vapply(slurm_groups, function(x) x$name, character(1)), c("alpha", "legacy"),
              "scheduler fan-out preserves configured scheduler groups")
 
-worker_lines <- readLines(file.path(repo, "bin", "cops-collect-one-node"),
-                          warn = FALSE)
-worker_source <- paste(worker_lines, collapse = "\n")
-expect(grepl('"oob_not_configured"', worker_source, fixed = TRUE),
-       "node worker reports explicit oob_not_configured — no BMC transport exists")
-# Doc comments/docstrings may name retired transports; executable lines may
-# not.  Drop comments, then drop the module docstring block.
-worker_code <- grep("^\\s*#", worker_lines, value = TRUE, invert = TRUE)
-doc_bounds <- grep('^\\s*"""', worker_code)
+# The managed-node collector is bin/cops-collect-http — a pure Agent API
+# fan-out.  The legacy SSH/pdsh workers are deleted, and the collector must
+# never open an SSH, BMC, or network-IPMI connection itself.
+expect(!file.exists(file.path(repo, "bin", "cops-collect-one-node")),
+       "legacy SSH worker is deleted")
+expect(!file.exists(file.path(repo, "bin", "cops-collect-parallel")),
+       "legacy pdsh fan-out driver is deleted")
+collector_lines <- readLines(file.path(repo, "bin", "cops-collect-http"),
+                             warn = FALSE)
+collector_code <- grep("^\\s*#", collector_lines, value = TRUE, invert = TRUE)
+doc_bounds <- grep('^\\s*"""', collector_code)
 if (length(doc_bounds) >= 2L) {
-  worker_code <- worker_code[-seq(doc_bounds[1L], doc_bounds[2L])]
+  collector_code <- collector_code[-seq(doc_bounds[1L], doc_bounds[2L])]
 }
-expect(!any(grepl("ipmitool|redfish|lanplus|urllib|requests\\.",
-                  worker_code, ignore.case = TRUE)),
-       "node worker never opens a BMC/network hardware connection")
+expect(!any(grepl("ipmitool|redfish|lanplus|pdsh|\bssh\b|paramiko",
+                  collector_code, ignore.case = TRUE)),
+       "agent API collector never opens SSH/BMC/network-IPMI connections")
+expect(any(grepl("did not answer", collector_lines)),
+       "unreachable agents get an honest missing record, not a fallback")
 old_parse_workers <- Sys.getenv("COPS_RAW_PARSE_WORKERS", unset = NA_character_)
 Sys.setenv(COPS_RAW_PARSE_WORKERS = "4")
 expect_equal(length(cops_process_raw_node_batch(character(0))), 0L,

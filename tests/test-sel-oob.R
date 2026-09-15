@@ -46,10 +46,12 @@ expect(!grepl("cops-sel-oob|cops-bmc-redfish|COPS_BMC_REDFISH|COPS_BMC_CREDS|lan
               sel_live_src, ignore.case = TRUE),
        "cops-sel-live has no OOB lane or credential surface")
 
-worker_src <- scan_code(file.path(repo, "bin", "cops-collect-one-node"))
-expect(!grepl("ipmitool|redfish|lanplus|urllib|requests\\.",
-              worker_src, ignore.case = TRUE),
-       "legacy node worker opens no BMC/network hardware connection")
+collector_src <- scan_code(file.path(repo, "bin", "cops-collect-http"))
+expect(!grepl("ipmitool|redfish|lanplus|pdsh|paramiko|urllib|requests\\.",
+              collector_src, ignore.case = TRUE),
+       "node collector opens no SSH/BMC/network hardware connection")
+expect(!file.exists(file.path(repo, "bin", "cops-collect-one-node")),
+       "legacy SSH worker is deleted")
 
 # The agent SEL surface is the only transport: the in-band collector runs
 # `ipmitool -I open` locally — never a remote host flag.

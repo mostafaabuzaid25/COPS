@@ -91,7 +91,7 @@ COPS keeps independent source state and provenance even though the default trans
 
 Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json`, and `ipmi`. Under the default runtime these names identify the **source schema**, not the transport: "ipmi" records are produced by the node agent's local in-band collector, and "ssh" records are the OS telemetry shape — neither implies a management-side SSH or BMC-network connection.
 
-Actual SSH collection is legacy and requires explicit operator opt-in (`COPS_USE_HTTP_COLLECTOR=0`). The `COPS_LEGACY_SSH_FALLBACK` missed-node retry is retired — unreachable nodes are reported as failed evidence.
+Management-side SSH collection is fully removed — the workers and the `COPS_USE_HTTP_COLLECTOR` opt-in are deleted, and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. Unreachable agents are reported as failed evidence; there is no fallback transport.
 
 ## Command execution boundary
 
@@ -166,7 +166,7 @@ SNMP must not be mixed into the node agent merely because it is another monitori
 - `<COPS_FND>` is browser access only and never a collection jump host.
 - Normal node and Slurm monitoring is agent-API based.
 - Interactive SSH is a separate, explicit operator workflow.
-- Legacy SSH/pdsh collection is opt-in only and must never be a silent fallback.
+- Legacy SSH/pdsh collection is deleted; it cannot be a fallback, silent or otherwise.
 - No management-side BMC credential file is used at runtime; any legacy credential files that remain on disk are inert configuration, never read by a collection path.
 - Agent POST actions require a configured token (and mTLS where enrolled) and fail closed without one.
 - Process telemetry excludes argv/environment secrets.

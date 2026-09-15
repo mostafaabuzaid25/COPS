@@ -236,10 +236,10 @@ expect(grepl("No Target Agent registered", dr_none, fixed = TRUE),
 expect(!grepl("AGENT OK", dr_none, fixed = TRUE),
        "unregistered nodes must not show an agent health pill")
 
-# Maintenance tab: resolved SSH route + OS actions for registered nodes
-expect(grepl("SSH target", dr, fixed = TRUE) &&
+# Maintenance tab: resolved agent address + OS actions for registered nodes
+expect(grepl("Agent address", dr, fixed = TRUE) &&
        grepl("admin-node.example.edu:22", dr, fixed = TRUE),
-       "console tab must display the resolved SSH route")
+       "console tab must display the resolved node route")
 expect(grepl("Operating System", dr, fixed = TRUE),
        "console tab must show an Operating System section")
 # Fixture is IDLE → interlock must LOCK the buttons, not bypass silently

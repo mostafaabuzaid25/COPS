@@ -195,10 +195,14 @@ Exit codes:
 ## Collection leases, generations and snapshot freshness
 
 - Writer coordination uses per-scope lock dirs under `COPS_COLLECTION_DIR`:
-  `.collect.lock` (node/BMC collection, FETCH DATA, single-node refresh, live
+  `.collect.lock` (agent node sweep, FETCH DATA, single-node refresh, live
   SEL), `.collect.lock.slurm` (Slurm/jobs cycle), `.collect.lock.merge`
   (merge/publish).  Scopes are independent — a Slurm refresh can publish while
   the node scope is held.
+- `bin/cops-refresh` runs two cadences: the fast Slurm cycle plus the slower
+  agent node sweep (`cops-collect --nodes`, gated by `state/agent.json`
+  freshness).  There is no "full IPMI/SSH cycle" — managed-node telemetry is
+  the agent API fan-out only.
 - Each lock dir carries `lease.json` written by
   `cops_collection_lease_write()`: `run_id`, `pid`, `pid_start_time`,
   `process` (identity), `source`, `phase`, `origin`, `hostname`,
@@ -333,7 +337,7 @@ journalctl -u cops-hpc-ops-websockify -f
 | Existing feature | Current transport | New transport | Required change | Status |
 | --- | --- | --- | --- | --- |
 | Node telemetry | `cops-collect-http` (agent HTTPS) | same | none; HTTPS is default | Migrated |
-| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | **removed** — `--ssh` routes to the node collector; `COPS_USE_HTTP_COLLECTOR=0` still selects the standalone legacy workers (`COPS_LEGACY_SSH_FALLBACK` retired) | Removed |
+| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | Target Agent API | **deleted** — `bin/cops-collect-one-node`/`cops-collect-parallel`/`COPS_SSH_PROBE` removed; `--ssh`/`--ipmi` refuse with a retirement error; `cops-collect --nodes` is the agent sweep | Removed |
 | Slurm data | exporter `GET /slurm` | same | none | Migrated |
 | Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
 | Hardware power/SEL | management-side OOB (retired) | agent `/api/v1/hardware/*` + `/api/v1/sel` | in-band only: `ipmitool -I open` on each node; no Redfish/LANplus/network IPMI | Migrated |

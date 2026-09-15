@@ -3,10 +3,11 @@
 # =============================================================================
 #
 # COPS runs on the management node (<COPS_MGMT>), which is the single application, collection, cache,
-# IPMI, node-management, and orchestration host.  The IPMI collector runs
-# local ipmitool to BMCs; the SSH collector fans out local pdsh/ssh to
-# compute nodes; the Slurm collector SSHes to configured head nodes
-# (configured head nodes).  All collectors write under
+# and orchestration host.  Managed-node OS + hardware telemetry arrives over
+# the Target Agent HTTP(S) API — each agent runs OS-native probes and local
+# in-band `ipmitool -I open` on its own host; there is no management-side
+# SSH/pdsh or network-IPMI transport.  The Slurm collector queries the
+# exporter/agent on configured head nodes only.  All collectors write under
 # <COPS_COLLECTION_DIR>/ and the merge engine produces
 # <COPS_COLLECTION_FILE>.  A background script
 # (bin/cops-refresh) runs frequently: collect, merge, and write the snapshot.

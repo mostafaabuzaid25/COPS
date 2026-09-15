@@ -10,7 +10,7 @@ COPS has three logical collection domains with independent state and provenance:
 
 No management-side BMC transport exists: hardware data is *requested* through the agent API and *produced* on the node.
 
-Legacy SSH/pdsh collectors remain in the repository only as explicit rollout compatibility paths. They are not the normal runtime transport.
+Legacy SSH/pdsh collectors are fully removed. The Target Agent API is the only managed-node collection transport; `cops-collect --ipmi/--ssh` are refused, and `bin/cops-collect-one-node`/`bin/cops-collect-parallel` are deleted.
 
 See [Data Acquisition and Command Execution](data-acquisition.md) for the exact commands and execution locations.
 
@@ -147,7 +147,7 @@ Normal watched-service monitoring uses:
 GET /api/v1/services?names=<unit1>,<unit2>,...
 ```
 
-The node exporter runs read-only `systemctl` inspection locally. One rule does not create one SSH session. The legacy pdsh/systemctl implementation is only relevant when the operator has explicitly selected the legacy collector mode.
+The node agent runs read-only `systemctl` inspection locally. One rule does not create one SSH session — there is no legacy pdsh/systemctl collector mode anymore.
 
 ## Slurm collector
 
@@ -199,7 +199,7 @@ Parallelism depends on the provider:
 - node HTTP collection uses the bounded worker pool in `bin/cops-collect-http`;
 - hardware requests ride the same agent fan-out (the agent does the local work);
 - Slurm collection is per cluster and can run multiple cluster fetches concurrently;
-- legacy SSH/pdsh parallelism exists only for explicitly selected fallback modes.
+- there is no legacy SSH/pdsh fallback mode; unreachable agents are recorded offline.
 
 The objective is bounded fan-out without one slow device serializing the entire fleet.
 

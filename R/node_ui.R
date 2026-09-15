@@ -31,16 +31,16 @@ cops_metric_span <- function(m, unit = NULL, digits = 1, na_text = "no data") {
     "unsupported"           = "not supported",
     "not_collected"         = "not collected",
     "powered_off"           = "powered off",
-    "bmc_unreachable"       = "BMC unreachable",
-    "ssh_unreachable"       = "SSH unreachable",
+    "bmc_unreachable"       = "hardware unavailable",
+    "ssh_unreachable"       = "agent unreachable",
     "unreachable"           = "unreachable",
-    "authentication_failed" = "SSH auth failed",
-    "host_key_error"        = "SSH host key error",
+    "authentication_failed" = "agent auth failed",
+    "host_key_error"        = "agent TLS error",
     "timeout"               = "timed out",
-    "connection_refused"    = "SSH refused",
+    "connection_refused"    = "agent refused",
     "network_unreachable"   = "network unreachable",
     "dns_failure"           = "DNS failure",
-    "service_error"         = "SSH service error",
+    "service_error"         = "agent error",
     "driver_error"          = "driver error",
     status)
   detail <- if (!is.null(m$detail)) m$detail else NULL
@@ -386,7 +386,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
                    note = cops_or_dash(bmc$power_state), kind = cops_ds_state_kind(tolower(cops_or_dash(node$power, "")))),
         if (isTRUE(slurm_applicable)) cops_ds_kpi("Slurm", toupper(cops_or_dash(cops_slurm_lookup(slurm$state), "\u2014")),
                    kind = cops_ds_state_kind(tolower(cops_or_dash(cops_slurm_lookup(slurm$state), "")))) else NULL,
-        cops_ds_kpi("SSH", cops_short_status(node$ssh$status, 22),
+        cops_ds_kpi("Agent", cops_short_status(node$ssh$status, 22),
                    kind = cops_ds_state_kind(tolower(cops_or_dash(node$ssh$status, "")))),
         cops_ds_kpi("BMC", toupper(cops_or_dash(bmc$status, "UNKNOWN")),
                    kind = cops_ds_state_kind(tolower(cops_or_dash(bmc$status, "")))),
@@ -1024,7 +1024,7 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   if (status == "ssh_unreachable" || status == "timeout") {
     return(div(class = "cops-sel-empty",
       div(class = "cops-sel-empty-title", "Node unreachable"),
-      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Cannot reach node via SSH"))))
+      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Cannot reach the node agent"))))
   }
 
   events <- if (is.null(data$events)) list() else data$events
@@ -1255,10 +1255,10 @@ cops_tab_console <- function(node, agent_detail = NULL) {
         if (!is.null(agent_detail) &&
             nzchar(cops_or_dash(agent_detail$asset$ssh_host, ""))) {
           a <- agent_detail$asset
-          cops_kv("SSH target", tagList(
+          cops_kv("Agent address", tagList(
             span(class = "cops-ds-value-mono",
                  sprintf("%s:%s", a$ssh_host,
-                         cops_or_dash(a$ssh_port, "22"))),
+                         cops_or_dash(a$ssh_port, "3835"))),
             cops_agent_prov_badge("agent+cops-validation", "verified")))
         } else NULL,
         cops_control_actions(
@@ -1558,7 +1558,7 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
         if (isTRUE(slurm_applicable))
           cops_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)) else NULL,
         cops_ds_pill_state(tolower(cops_or_dash(node$ssh$status, "")),
-                          text = paste("SSH", cops_short_status(node$ssh$status, 18))),
+                          text = paste("AGENT", cops_short_status(node$ssh$status, 18))),
         cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
                           text = paste("BMC", cops_short_status(node$bmc$status, 18))),
         if (!is.null(agent) && exists("cops_agent_pill", mode = "function"))
@@ -1614,7 +1614,7 @@ cops_tab_retirement <- function(record) {
   )
 }
 
-#' Read-only systemd inventory from the most recent full SSH discovery.
+#' Read-only systemd inventory from the most recent agent sweep.
 cops_tab_services <- function(node) {
   discovery <- node[["services"]] %||% list(status = "UNKNOWN", services = list())
   services <- discovery[["services"]] %||% list()
@@ -1626,7 +1626,7 @@ cops_tab_services <- function(node) {
     return(tagList(
       div(class = "cops-banner cops-banner-info",
         strong("Read-only service inventory. "),
-        "Service discovery is collected during the full SSH inventory cycle; rule monitoring uses a separate lightweight watched-service cache."),
+        "Service discovery is collected during the agent node sweep; rule monitoring uses a separate lightweight watched-service cache."),
       div(class = "cops-empty", paste0("No discovered services are available (", source_state, ")."))))
   }
   normalized <- lapply(services, function(service) {
@@ -1652,7 +1652,7 @@ cops_tab_services <- function(node) {
   tagList(
     div(class = "cops-banner cops-banner-info",
       strong("Read-only service inventory. "),
-      paste0(length(normalized), " units discovered; last full SSH check ", cops_or_dash(checked, "unknown"), ".")),
+      paste0(length(normalized), " units discovered; last agent sweep ", cops_or_dash(checked, "unknown"), ".")),
     div(class = "cops-table-wrap",
       tags$table(class = "table table-condensed cops-ds-table cops-node-services-table",
         tags$thead(tags$tr(tags$th("Service"), tags$th("State"), tags$th("ActiveState"),

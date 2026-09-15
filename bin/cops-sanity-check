@@ -279,7 +279,7 @@ check_directories <- function() {
 
 check_commands <- function() {
   cat("\n--- Required commands ---\n")
-  cmds <- c("R", "Rscript", "ssh", "ipmitool", "pdsh", "tmux", "ss", "python3", "git", "systemctl")
+  cmds <- c("R", "Rscript", "ssh", "curl", "tmux", "ss", "python3", "git", "systemctl")
   for (c in cmds) {
     rc <- run_status("command", c("-v", c))
     if (rc == 0L) pass("command available: ", c) else warn("command missing or not in PATH: ", c)
@@ -396,25 +396,26 @@ check_connectivity <- function() {
   all_json <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/cops-hpc-ops/collection/merged/all.json"
   state_dir <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) file.path(as.character(site$collection_dir[1]), "state") else "/etc/cops-hpc-ops/collection/state"
 
-  # SSH
-  ssh_state <- file.path(state_dir, "ssh.json")
+  # Agent sweep (the "ssh"/"ipmi" state files are its payload-domain records)
+  ssh_state <- file.path(state_dir, "agent.json")
+  if (!file_exists(ssh_state)) ssh_state <- file.path(state_dir, "ssh.json")
   if (file_exists(ssh_state)) {
     s <- jsonlite::fromJSON(ssh_state, simplifyDataFrame = FALSE)
     cur <- as.integer(s$current %||% 0)
     tot <- as.integer(s$total %||% 0)
     state <- as.character(s$state %||% "unknown")
     if (identical(state, "running")) {
-      warn(sprintf("SSH collection in progress: %d/%d processed", cur, tot))
+      warn(sprintf("Agent collection in progress: %d/%d processed", cur, tot))
     } else if (tot > 0L) {
-      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("SSH collector complete: %d/%d processed", cur, tot)) else if (cur > 0L) warn(sprintf("SSH collector %s: %d/%d processed", state, cur, tot)) else fail(sprintf("SSH collector %s: %d/%d processed", state, cur, tot))
+      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("Agent collector complete: %d/%d processed", cur, tot)) else if (cur > 0L) warn(sprintf("Agent collector %s: %d/%d processed", state, cur, tot)) else fail(sprintf("Agent collector %s: %d/%d processed", state, cur, tot))
     } else {
-      skip("SSH state has zero targets")
+      skip("Agent sweep state has zero targets")
     }
   } else {
-    skip("no SSH state file")
+    skip("no agent state file")
   }
 
-  # IPMI
+  # In-band hardware domain (written by the same agent sweep)
   ipmi_state <- file.path(state_dir, "ipmi.json")
   if (file_exists(ipmi_state)) {
     s <- jsonlite::fromJSON(ipmi_state, simplifyDataFrame = FALSE)
@@ -422,11 +423,11 @@ check_connectivity <- function() {
     tot <- as.integer(s$total %||% 0)
     state <- as.character(s$state %||% "unknown")
     if (identical(state, "running")) {
-      warn(sprintf("BMC collection in progress: %d/%d processed", cur, tot))
+      warn(sprintf("Hardware domain collection in progress: %d/%d processed", cur, tot))
     } else if (tot > 0L) {
-      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("BMC collector complete: %d/%d processed", cur, tot)) else if (cur > 0L) warn(sprintf("BMC collector %s: %d/%d processed", state, cur, tot)) else fail(sprintf("BMC collector %s: %d/%d processed", state, cur, tot))
+      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("Hardware domain complete: %d/%d processed", cur, tot)) else if (cur > 0L) warn(sprintf("Hardware domain %s: %d/%d processed", state, cur, tot)) else fail(sprintf("Hardware domain %s: %d/%d processed", state, cur, tot))
     } else {
-      skip("IPMI state has zero targets")
+      skip("Hardware domain state has zero targets")
     }
   } else {
     skip("no IPMI state file")

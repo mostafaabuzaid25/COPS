@@ -30,7 +30,7 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 | SEL read / verified clear | Agent `GET /api/v1/sel`, `POST /api/v1/sel/clear` | Agent runs local in-band IPMI | Current default |
 | BMC / iDRAC out-of-band | none | — | RETIRED — no OOB provider configured |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
-| Legacy node telemetry | SSH/pdsh | Remote shell on node | Explicit opt-in only |
+| Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
 | Switch | None yet | — | SNMP provider not implemented |
 | PDU | None yet | — | SNMP provider not implemented |
 | UPS / other SNMP infrastructure | None yet | — | SNMP provider not implemented |
@@ -317,7 +317,7 @@ failed target — there is no out-of-band second transport.
 
 The normal node and Slurm collectors use HTTP exporters. A missed exporter is recorded as missing/unreachable rather than silently falling back to SSH.
 
-Legacy remote collection remains in the repository for rollout compatibility and requires explicit operator opt-in. It includes `cops_collect_ssh()`, `bin/cops-collect-one-node`, GNU Parallel/pdsh helpers, and the static `COPS_SSH_PROBE` remote path.
+Legacy remote collection is removed. `cops_collect_ssh()`, `bin/cops-collect-one-node`, the GNU Parallel/pdsh helpers, and the static `COPS_SSH_PROBE` remote path are deleted; `cops-collect --ipmi/--ssh` exit with a retirement error.
 
 ### Intentional SSH uses
 

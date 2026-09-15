@@ -13,6 +13,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Management-side SSH/IPMI collection retired (runtime enforcement)
+
+- **The runtime now matches the documented architecture.**  All
+  management-side managed-node SSH/pdsh/IPMI collection paths are deleted:
+  `bin/cops-collect-one-node`, `bin/cops-collect-parallel`, `COPS_SSH_PROBE`,
+  `COPS_NODE_DEPS_PROBE`, `COPS_USE_HTTP_COLLECTOR`, `COPS_NODE_COLLECTOR`,
+  and `cops_ipmi_for_node`/`cops_collect_ipmi`/`cops_group_pdsh_lines` are
+  gone.  `cops_classify_ssh_error` is renamed `cops_classify_agent_error`
+  (it classifies agent-reported probe status, not a transport).
+- `cops-collect --ipmi/--ssh/--ipmi-only/--ssh-only` exit nonzero with a
+  `retired:` message; `--all`/`--nodes` select the Target Agent API sweep
+  (`bin/cops-collect-http`, CA-verified HTTPS for enrolled agents) and
+  `--slurm` stays the independent scheduler source.  `cops-fetch-missing`
+  got the same flag contract.
+- `bin/cops-refresh` has no "full IPMI/SSH cycle" — it runs the fast Slurm
+  cycle plus the agent node sweep on `NODE_INTERVAL` (the `cycle_min`
+  setting, `COPS_NODE_REFRESH_INTERVAL`), gated by `state/agent.json`
+  freshness so a restart with stale data collects immediately instead of
+  waiting out a blind interval.
+- Per-node freshness derives from agent-stamped `collected_at`; the
+  `state/{ipmi,ssh}.json` files remain as payload-domain bookkeeping
+  written by the same sweep.  Unreachable agents publish explicit
+  failed/offline records with preserved last-known facts — never a hidden
+  transport fallback.  UI wording switched from SSH to Agent
+  (`AGENT UNAVAILABLE`, "Agent unreachable", source chips Agent/Slurm).
+- New regression suite `tests/test-collection-architecture.R` proves the
+  retired transports cannot be invoked, `--all` cannot re-enable them,
+  offline agents report honestly, console SSH stays operator-only, and
+  Slurm/PDU/network monitoring are untouched.
+
 ### One-command agent install (`bst-*` bootstrap tokens) + Jobs journal
 
 - Agent Management enrollment redesigned to a single **Install COPS Agent**

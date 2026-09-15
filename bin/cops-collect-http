@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""cops-collect-http: fetch raw COPS node records from native HTTP exporters.
+"""cops-collect-http: fetch raw COPS node records from Target Agents.
+
+Managed-node telemetry arrives ONLY through the agent HTTP(S) API — the
+agent runs OS-native probes and local in-band `ipmitool -I open` itself.
+There is no SSH/pdsh fallback: an unreachable agent is recorded offline.
 
 Usage:
     cops-collect-http <tsv> <raw_dir> <workers> [port]
 
 The TSV has one node per line with columns:
-    hostname  bmc_ip  ssh_target  ssh_head  node_type  scheme
+    hostname  agent_targets  node_type  scheme
 
-`scheme` is "https" for enrolled agents (they serve TLS only — plain HTTP
-is never attempted) or "any"/empty for unknown or pending nodes, where
-HTTPS is tried first and legacy HTTP remains the fallback.
+`agent_targets` is a comma-separated list of resolvable aliases for the
+node's Target Agent API.  `scheme` is "https" for enrolled agents (they
+serve TLS only — plain HTTP is never attempted) or "any"/empty for
+unknown or pending nodes, where HTTPS is tried first and legacy HTTP
+remains the fallback.
 
-For each reachable ssh_target, a GET request is made to:
-    https://<ssh_target>:<port>/?host=<hostname>&ssh_target=<ssh_target>
+For each reachable agent target, a GET request is made to:
+    https://<agent_target>:<port>/?host=<hostname>
     (or http:// for legacy unenrolled exporters)
 
 The returned raw JSON is written to <raw_dir>/<hostname>.json.
@@ -47,9 +53,9 @@ def run_local(cmd, timeout=30, input_text=None):
         return 255, "", str(e)
 
 
-def fetch_one(host, ssh_targets, node_type, raw_dir, port, timeout,
+def fetch_one(host, agent_targets, node_type, raw_dir, port, timeout,
               connect_timeout, scheme_pref):
-    """Try each alias in ssh_targets until one succeeds. Returns the first
+    """Try each agent API alias until one succeeds. Returns the first
     success or the most informative last failure."""
     started = os.path.join(raw_dir, host + ".started")
     try:
@@ -81,11 +87,11 @@ def fetch_one(host, ssh_targets, node_type, raw_dir, port, timeout,
         schemes = ["https"]
     else:
         schemes = ["https", "http"]
-    for ssh_target in ssh_targets:
+    for agent_target in agent_targets:
         for scheme in schemes:
             tmp = out + ".tmp"
             url = "%s://%s:%s/?host=%s&ssh_target=%s" % (
-                scheme, ssh_target, port, host, ssh_target)
+                scheme, agent_target, port, host, agent_target)
             cmd = [
                 "curl", "-s", "-S", "-f",
                 "--connect-timeout", str(connect_timeout),
@@ -103,11 +109,11 @@ def fetch_one(host, ssh_targets, node_type, raw_dir, port, timeout,
                     os.rename(tmp, out)
                     return host, "ok", ""
                 err = p.stderr.decode("utf-8", errors="replace").strip()[:200]
-                err_log.append("%s: %s" % (ssh_target, err))
+                err_log.append("%s: %s" % (agent_target, err))
             except subprocess.TimeoutExpired:
-                err_log.append("%s: curl timed out" % ssh_target)
+                err_log.append("%s: curl timed out" % agent_target)
             except Exception as e:
-                err_log.append("%s: %s" % (ssh_target, e))
+                err_log.append("%s: %s" % (agent_target, e))
             # Clean up any partial temp file before trying the next alias.
             try:
                 os.unlink(tmp)
@@ -156,13 +162,13 @@ def main():
                 continue
             parts = line.split("\t")
             host = parts[0] if len(parts) > 0 else ""
-            ssh_targets = [t for t in (parts[2] if len(parts) > 2 else host).split(",") if t]
-            if not ssh_targets:
-                ssh_targets = [host]
-            node_type = parts[4] if len(parts) > 4 else "cpu"
-            scheme = (parts[5] if len(parts) > 5 else "").strip().lower()
+            agent_targets = [t for t in (parts[1] if len(parts) > 1 else host).split(",") if t]
+            if not agent_targets:
+                agent_targets = [host]
+            node_type = parts[2] if len(parts) > 2 else "cpu"
+            scheme = (parts[3] if len(parts) > 3 else "").strip().lower()
             if host:
-                rows.append((host, ssh_targets, node_type, scheme))
+                rows.append((host, agent_targets, node_type, scheme))
 
     if not rows:
         sys.exit(0)
@@ -171,9 +177,9 @@ def main():
     results = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(fetch_one, host, ssh_targets, node_type, raw_dir,
+            pool.submit(fetch_one, host, agent_targets, node_type, raw_dir,
                         port, timeout, connect_timeout, scheme): host
-            for host, ssh_targets, node_type, scheme in rows
+            for host, agent_targets, node_type, scheme in rows
         }
         for future in as_completed(futures):
             host, status, detail = future.result()

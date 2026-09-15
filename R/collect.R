@@ -1,19 +1,24 @@
-# R/collect.R — three independent collectors: node (agent), SSH legacy, Slurm
+# R/collect.R — two sources: managed nodes (Target Agent API) and Slurm
 #
 # COPS runs on the COPS management node.  ALL node telemetry — OS data AND
 # in-band hardware (power, SDR/sensors, FRU, SEL, MC) — is fetched over the
 # per-node Target Agent HTTP(S) API.  The agent runs `ipmitool -I open` and
 # OS-native collectors locally on its own host; there is no management-side
-# BMC transport of any kind (no network IPMI, no LANplus, no out-of-band
-# client).  Slurm runs via the head-node agent/exporter API.
+# BMC transport of any kind (no network IPMI, no LANplus, no Redfish, no
+# out-of-band client) and no SSH/pdsh fan-out.  A node whose agent is
+# unreachable is recorded offline/stale — never retried over another
+# transport.  Slurm is collected from the configured head nodes only.
 #
 # Collection order and rules:
-#   1. Node collection fetches each agent snapshot, which carries both the
-#      OS record and the in-band hardware record.
-#   2. An explicit IPMI power == "off" is the only SSH exclusion; on,
-#      unknown, and unreachable nodes are attempted so a failed probe does
-#      not hide a running operating system.
-#   3. Powered-off nodes get ssh = "not_attempted_powered_off".
+#   1. The node sweep fetches each agent snapshot over the Agent API; the
+#      payload carries both the OS record ("ssh" domain) and the in-band
+#      hardware record ("ipmi" domain).  Those names are on-disk record
+#      DOMAINS, not transports.
+#   2. When the agent reports power == "off" the OS record is marked
+#      "not_attempted_powered_off" — the agent is unreachable because the
+#      node is off, which is honest unavailability, not a failed collect.
+#   3. An unreachable agent yields explicit failed/offline records plus
+#      preserved last-known facts — never a hidden transport fallback.
 #   4. Slurm is collected independently when clusters are configured.
 #   5. Each source has its own status, timestamp, max-age timeout, and storage.
 #   6. A failure in one source never destroys data from another.
@@ -23,7 +28,7 @@ library(jsonlite)
 # collect.R is intentionally used by several standalone entry points
 # (full fetch, single-node refresh, and a telemetry child process), not only by
 # app_sources.R.  Load the service discovery parser at this ownership boundary
-# so raw SSH result processing cannot depend on a caller-specific source order.
+# so raw agent-result processing cannot depend on a caller-specific source order.
 if (!exists("cops_parse_service_discovery", mode = "function")) {
   .cops_service_parser_roots <- unique(c(
     Sys.getenv("COPS_BASE", ""),
@@ -82,11 +87,12 @@ COPS_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
                     "not_attempted_powered_off", "not_attempted_power_unknown")
 
 cops_source_max_age <- function(source) {
-  # IPMI/SSH run on the 15-minute full sweep. Their freshness window must be
-  # longer than that cadence or healthy live records appear STALE between runs.
-  # Slurm runs on the fast cycle (~2 min) but a 3-cluster collection takes ~30s,
-  # so the window must be at least 2x that to avoid gaps between cycles.
-  defaults <- c(ipmi = 1200, ssh = 1200, slurm = 300)
+  # The agent sweep runs on the slower node cadence; its freshness window must
+  # exceed that interval or healthy live records appear STALE between runs.
+  # "ipmi"/"ssh" are the agent-payload hardware/OS domains — same sweep, same
+  # window.  Slurm runs on the fast cycle (~2 min) but a 3-cluster collection
+  # takes ~30s, so the window must be at least 2x that to avoid gaps.
+  defaults <- c(agent = 1200, ipmi = 1200, ssh = 1200, slurm = 300)
   fallback <- if (source %in% names(defaults)) defaults[[source]] else COPS_MAX_AGE_SECONDS
   value <- suppressWarnings(as.numeric(Sys.getenv(paste0("COPS_", toupper(source), "_MAX_AGE_SECONDS"),
                                                    as.character(fallback))))
@@ -986,13 +992,12 @@ cops_fetch_progress_write <- function(force = FALSE) {
 }
 
 # ---------------------------------------------------------------------------
-# Single-node collector (raw result processor + GNU Parallel orchestration)
+# Raw result processor — agent payload -> per-domain records
 # ---------------------------------------------------------------------------
 
-#' Fill an SSH record from parsed probe sections.
-#'
-#' Used by both the raw-file processor and the legacy direct SSH collector so
-#' the two paths do not duplicate the same set of parser calls.
+#' Fill the OS ("ssh" domain) record from parsed probe sections in an agent
+#' payload.  "ssh" is the on-disk domain name; the probe ran locally on the
+#' node inside the Target Agent — no SSH transport is involved.
 cops_fill_ssh_record <- function(rec, sections, reported, status) {
   rec$reachable <- TRUE
   rec$ssh_status <- "reachable"
@@ -1162,7 +1167,7 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     ssh_rec$state <- "failed"
   } else {
     ssh_rec$reachable <- FALSE
-    ssh_rec$ssh_status <- cops_classify_ssh_error(ssh_status, ssh_stderr)
+    ssh_rec$ssh_status <- cops_classify_agent_error(ssh_status, ssh_stderr)
     if (nzchar(ssh_stderr)) ssh_rec$ssh_error <- ssh_stderr
     ssh_rec$state <- "failed"
   }
@@ -1175,28 +1180,28 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
 
   if (identical(power, "off") || identical(ssh_rec$ssh_status, "not_attempted_powered_off")) {
     final_state <- "completed"
-    final_message <- "BMC powered off"
+    final_message <- "Node powered off"
   } else if (identical(ssh_rec$ssh_status, "reachable")) {
     final_state <- "completed"
     final_message <- "Hardware data received"
   } else if (identical(ssh_rec$ssh_status, "timeout")) {
     final_state <- "timeout"
-    final_message <- "SSH timeout"
+    final_message <- "Agent request timed out"
   } else if (identical(ssh_rec$ssh_status, "unreachable")) {
     final_state <- "unreachable"
-    final_message <- "Node unreachable"
+    final_message <- "Agent unreachable"
   } else if (identical(ssh_rec$ssh_status, "not_attempted_power_unknown")) {
     final_state <- "unreachable"
-    final_message <- "BMC power unknown, SSH not attempted"
+    final_message <- "Power state unknown, agent unreachable"
   } else if (identical(ssh_rec$ssh_status, "authentication_failed")) {
     final_state <- "failed"
-    final_message <- "SSH authentication failed"
+    final_message <- "Agent authentication failed"
   } else if (identical(ssh_rec$ssh_status, "host_key_error")) {
     final_state <- "failed"
-    final_message <- "SSH host key error"
+    final_message <- "Agent TLS/identity error"
   } else if (identical(ssh_rec$ssh_status, "connection_refused")) {
     final_state <- "failed"
-    final_message <- "SSH connection refused"
+    final_message <- "Agent connection refused"
   } else if (identical(ssh_rec$ssh_status, "network_unreachable")) {
     final_state <- "unreachable"
     final_message <- "Network unreachable"
@@ -1205,15 +1210,15 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     final_message <- "DNS resolution failed"
   } else if (identical(ssh_rec$ssh_status, "service_error")) {
     final_state <- "failed"
-    final_message <- "SSH service error"
+    final_message <- "Agent service error"
   } else if (nzchar(final_message)) {
     final_state <- "failed"
   } else {
-    final_message <- "SSH failed"
+    final_message <- "Agent collection failed"
   }
 
-  # Do not let a BMC failure override a successful or partially successful SSH
-  # probe.  The final_state has already been derived from the actual SSH result.
+  # final_state is derived from the agent fetch result itself — a missing or
+  # failed in-band hardware section never overrides a successful OS probe.
 
   list(host = host, state = final_state, message = final_message)
 }
@@ -1269,6 +1274,8 @@ cops_collect_nodes <- function(racks = NULL) {
   servers <- cops_inventory_servers(racks, require_bmc = FALSE)
   total <- nrow(servers)
   if (total == 0) {
+    cops_write_source_state("agent", "done", total = 0, nodes = 0,
+                           message = "no servers in inventory")
     cops_write_source_state("ipmi", "done", total = 0, nodes = 0,
                            message = "no servers in inventory")
     cops_write_source_state("ssh", "done", total = 0, nodes = 0,
@@ -1277,9 +1284,7 @@ cops_collect_nodes <- function(racks = NULL) {
   }
 
   cfg <- cops_load_clusters()
-  workers <- cops_worker_count("ipmi", cfg)
-  node_clusters <- cops_slurm_node_clusters()
-  clusters_cfg <- cfg
+  workers <- cops_worker_count(cfg)
 
   tsv <- tempfile("cops-collect-input-", fileext = ".tsv")
   con <- file(tsv, "w")
@@ -1295,12 +1300,10 @@ cops_collect_nodes <- function(racks = NULL) {
   for (i in seq_len(total)) {
     host <- cops_clean_scalar(servers$hostname[i])
     targets[i] <- host
-    bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host)
-    # Agent/Exporter HTTP targets: all resolvable host aliases, tried in
-    # priority order.  Registry routes (verified agent/ssh endpoints) lead,
-    # then the inventory ssh alias and hostname — this lets the HTTP
-    # collector fall back when only one alias is routable.
+    # Agent API targets: all resolvable host aliases, tried in priority
+    # order.  Registry routes (verified agent endpoints) lead, then the
+    # inventory agent alias and hostname — this lets the collector fall
+    # back when only one alias is routable.
     reg_names <- character(0)
     if (exists("cops_registry_canonical_names")) {
       reg_names <- tryCatch(cops_registry_canonical_names(host),
@@ -1312,25 +1315,16 @@ cops_collect_nodes <- function(racks = NULL) {
       host)
     target_cands <- Filter(nzchar, lapply(target_cands, as.character))
     target_cands <- unique(unlist(target_cands, use.names = FALSE))
-    ssh_target <- paste(target_cands, collapse = ",")
+    agent_targets <- paste(target_cands, collapse = ",")
     scheme <- if (any(tolower(target_cands) %in% enrolled_names)) "https" else "any"
-    cluster <- cops_node_cluster(host, node_clusters, racks = servers)
-    ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
-    if (is.null(ssh_head)) ssh_head <- ""
     node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
-    writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_profile, scheme), collapse = "\t"), con)
+    writeLines(paste(c(host, agent_targets, node_profile, scheme), collapse = "\t"), con)
   }
   close(con)
 
   cops_fetch_progress_set_phase(
-    sprintf("Collecting BMC and operating-system data (%d workers)", workers),
+    sprintf("Collecting node data via Target Agent API (%d workers)", workers),
     source = "nodes", phase_key = "nodes")
-
-  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
-  probe_b64_file <- tempfile("cops-ssh-probe-b64-")
-  writeLines(probe_b64, probe_b64_file)
-  Sys.chmod(probe_b64_file, mode = "600")
-  on.exit(unlink(probe_b64_file), add = TRUE)
 
   timeout_config <- suppressWarnings(as.integer(Sys.getenv("COPS_NODE_COLLECTION_TIMEOUT", "")))
   timeout_secs <- if (is.na(timeout_config) || timeout_config < 60L) {
@@ -1340,43 +1334,17 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   timeout_bin <- if (cops_fs_exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
 
-  # The native HTTP exporter is the default collector. Set
-  # COPS_USE_HTTP_COLLECTOR=0 to use the legacy SSH/IPMI path.
-  use_http <- !identical(Sys.getenv("COPS_USE_HTTP_COLLECTOR"), "0")
-
-  joblog <- tempfile("cops-parallel-joblog-")
-  parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
-  dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
-  worker <- file.path(cops_site()$app_dir, "bin", "cops-collect-one-node")
-  driver <- file.path(cops_site()$app_dir, "bin", "cops-collect-parallel")
-
-  legacy_cmd <- function(input_tsv) {
-    paste(
-      shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
-      shQuote(driver),
-      shQuote(as.character(workers)),
-      shQuote(input_tsv),
-      shQuote(joblog),
-      shQuote(parallel_tmp),
-      shQuote(worker),
-      shQuote(COPS_COLLECTION_DIR),
-      shQuote(probe_b64_file),
-      shQuote(run_id),
-      collapse = " ")
-  }
-
-  if (use_http) {
-    http_collector <- file.path(cops_site()$app_dir, "bin", "cops-collect-http")
-    cmd <- paste(
-      shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
-      shQuote(http_collector),
-      shQuote(tsv),
-      shQuote(raw_dir),
-      shQuote(as.character(workers)),
-      collapse = " ")
-  } else {
-    cmd <- legacy_cmd(tsv)
-  }
+  # The Target Agent HTTP(S) API is the only managed-node collection
+  # transport.  The legacy SSH/pdsh worker path is retired — unreachable
+  # agents are recorded as offline, never retried over another transport.
+  http_collector <- file.path(cops_site()$app_dir, "bin", "cops-collect-http")
+  cmd <- paste(
+    shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
+    shQuote(http_collector),
+    shQuote(tsv),
+    shQuote(raw_dir),
+    shQuote(as.character(workers)),
+    collapse = " ")
 
   t0 <- Sys.time()
   job <- parallel::mcparallel(exec_local_bash(cmd))
@@ -1510,25 +1478,24 @@ cops_collect_nodes <- function(racks = NULL) {
   process_failed <- is.null(result) || !is.list(result) || length(result) == 0L ||
     inherits(result[[1L]], "try-error") || !is.list(result[[1L]]) ||
     is.null(result[[1L]]$status) || result[[1L]]$status != 0L
-  if (process_failed && !timed_out && !use_http) {
+  if (process_failed && !timed_out) {
     detail <- if (is.list(result) && length(result) && is.list(result[[1L]])) {
       cops_or_dash(result[[1L]]$stderr)
     } else {
       "collector process did not return a valid result"
     }
-    warning("cops_collect_nodes: parallel command failed: ", detail)
+    warning("cops_collect_nodes: agent sweep failed: ", detail)
   }
 
   missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
 
-  # The HTTP exporter/agent API is the only runtime collection transport.
-  # Nodes it did not answer are reported as failed/missing evidence —
-  # there is no SSH fallback at all (the COPS_LEGACY_SSH_FALLBACK opt-in
-  # is retired; SSH collection must not come back when an API exists).
-  if (use_http && length(missing_hosts) > 0L) {
+  # The Target Agent API is the only managed-node collection transport.
+  # Agents that did not answer are reported as failed/missing evidence —
+  # there is no SSH or out-of-band fallback.
+  if (length(missing_hosts) > 0L) {
     cops_fetch_progress_update(
       node = "*", state = "running",
-      message = sprintf("%d nodes unreachable via exporter (marked failed)",
+      message = sprintf("%d agent(s) unreachable (marked offline)",
                         length(missing_hosts)))
   }
 
@@ -1549,10 +1516,15 @@ cops_collect_nodes <- function(racks = NULL) {
 
   final_state <- if (timed_out || length(missing_hosts) > 0L) "partial" else "done"
   final_message <- if (identical(final_state, "done")) {
-    "single-node collection complete"
+    "agent sweep complete"
   } else {
-    sprintf("incomplete generation: %d/%d workers produced records", length(processed_hosts), total)
+    sprintf("incomplete generation: %d/%d agents produced records", length(processed_hosts), total)
   }
+  # state/agent.json is the sweep marker — cops-refresh cadence and
+  # cops_source_needs_refresh("agent") key off it.  The ipmi/ssh domain
+  # states stay because one agent fetch refreshes both payload domains.
+  cops_write_source_state("agent", final_state, current = length(processed_hosts),
+                         total = total, nodes = length(processed_hosts), message = final_message)
   cops_write_source_state("ipmi", final_state, current = length(processed_hosts),
                          total = total, nodes = length(processed_hosts), message = final_message)
   cops_write_source_state("ssh", final_state, current = length(processed_hosts),
@@ -1727,41 +1699,15 @@ cops_ipmi_power_state <- function(out, err = "") {
   "unknown"
 }
 
-#' Refresh the "ipmi" source — in-band hardware via the node agents.
+#' Resolve the parallel fan-out for the agent sweep.
 #'
-#' In-band hardware telemetry (power, SDR/sensors, FRU, SEL, MC) is
-#' collected on each node by its Target Agent (`ipmitool -I open` plus
-#' OS-native sources) and arrives inside the same agent snapshot as the
-#' OS telemetry — there is no management-side BMC sweep to run.  Nodes
-#' whose agent is unreachable get explicit failed/agent_offline records;
-#' there is no out-of-band fallback by design.
-cops_collect_ipmi <- function(racks = NULL) {
-  cops_write_source_state("ipmi", "running", current = 0, total = 0,
-                         message = "in-band hardware collection via node agents")
-  cops_collect_nodes(racks)
-}
-
-#' Resolve the parallel fan-out for a collector.
-#'
-#' Node collection fans out over HTTP(S) to the node agents.  Existing
-#' `ipmi.max_workers` config keeps working as the node-worker knob; the SSH
-#' fan-out falls back to it only when no dedicated value is set.
-cops_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
-  kind <- match.arg(kind)
+#' Node collection fans out over HTTP(S) to the node agents.  The configured
+#' `ipmi.max_workers` key keeps working — it is now purely the agent fan-out
+#' knob (the UI labels it "Parallel workers").
+cops_worker_count <- function(cfg = NULL) {
   if (is.null(cfg)) cfg <- cops_load_clusters()
-  defaults <- list(ipmi = 24L, ssh = 32L)
-  raw <- if (identical(kind, "ssh")) {
-    if (!is.null(cfg$ssh$max_workers)) cfg$ssh$max_workers else NULL
-  } else {
-    if (!is.null(cfg$ipmi$max_workers)) cfg$ipmi$max_workers else NULL
-  }
-  # SSH inherits the IPMI setting only if it was raised above the old default.
-  if (is.null(raw) && identical(kind, "ssh") && !is.null(cfg$ipmi$max_workers)) {
-    inherited <- suppressWarnings(as.integer(cfg$ipmi$max_workers))
-    if (!is.na(inherited) && inherited > defaults$ssh) raw <- inherited
-  }
-  value <- suppressWarnings(as.integer(raw)[1])
-  if (length(value) == 0 || is.na(value) || value < 1L) value <- defaults[[kind]]
+  value <- suppressWarnings(as.integer(cfg$ipmi$max_workers)[1])
+  if (length(value) == 0 || is.na(value) || value < 1L) value <- 24L
   max(1L, min(128L, value))
 }
 
@@ -1861,18 +1807,12 @@ cops_ipmi_fans <- function(txt) {
 }
 
 # ---------------------------------------------------------------------------
-# SSH node collector
+# Agent record classification
 # ---------------------------------------------------------------------------
 
-#' Read existing IPMI result to decide whether to attempt SSH.
-cops_ipmi_for_node <- function(hostname) {
-  ipmi_file <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
-  if (!cops_fs_exists(ipmi_file)) return(NULL)
-  tryCatch(jsonlite::fromJSON(ipmi_file, simplifyVector = FALSE),
-           error = function(e) NULL)
-}
-
-cops_classify_ssh_error <- function(status, err) {
+#' Classify a nonzero agent probe status (the agent ran the probe locally;
+#' the error vocabulary is its own report, not a management-side transport).
+cops_classify_agent_error <- function(status, err) {
   err <- tolower(err)
   if (grepl("permission denied|authentication failed|no supported authentication|auth", err)) return("authentication_failed")
   if (grepl("host key verification failed|remote host identification has changed|host key", err)) return("host_key_error")
@@ -1890,76 +1830,6 @@ cops_classify_ssh_error <- function(status, err) {
   if (grepl("unreachable", err)) return("unreachable")
   "service_error"
 }
-
-# Collection is observational. It never installs packages on managed nodes;
-# every probe below checks command availability and reports missing telemetry.
-COPS_NODE_DEPS_PROBE <- ":"
-
-# Remote node probe. Emitted once per node inside a single SSH session so that
-# reachability and every telemetry section are collected in one round trip.
-# Kept as a static constant: never interpolate untrusted input into it.
-COPS_SSH_PROBE <- paste(
-  COPS_NODE_DEPS_PROBE,
-  'printf "__COPS_HOST__\\n"; hostname 2>/dev/null',
-  'printf "__COPS_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
-  'printf "__COPS_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
-  'printf "__COPS_FS__\\n"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20',
-  'printf "__COPS_GPU__\\n"; command -v nvidia-smi >/dev/null 2>&1 && { nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null; }',
-  'printf "__COPS_INVENTORY__\\n";',
-  'printf "___LSCPU___\\n"; command -v lscpu >/dev/null 2>&1 && lscpu 2>/dev/null;',
-  'printf "___DMIDECODE_CPU___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 4 2>/dev/null;',
-  'printf "___DMIDECODE_CACHE___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 7 2>/dev/null;',
-  'printf "___DMIDECODE_MEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 17 2>/dev/null;',
-  'printf "___DMIDECODE_SYSTEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 0 -t 1 -t 2 -t 3 2>/dev/null;',
-  'printf "___LSPCI___\\n"; command -v lspci >/dev/null 2>&1 && lspci -mm -nn 2>/dev/null;',
-  'printf "___LSBLK___\\n"; if command -v lsblk >/dev/null 2>&1; then lsblk -J -O 2>/dev/null || lsblk -J 2>/dev/null || lsblk -o NAME,SIZE,TYPE,ROTA,MODEL,STATE 2>/dev/null; fi;',
-  'printf "___NET_ADDR___\\n"; if [ -d /sys/class/net ]; then (for i in /sys/class/net/*/address; do [ -f "$i" ] && { n=$(basename $(dirname $i)); [ "$n" != "lo" ] && printf "%s=%s\\n" "$n" "$(cat $i)"; }; done) 2>/dev/null; fi;',
-  'printf "___NET_LINK___\\n"; command -v ip >/dev/null 2>&1 && ip -brief link 2>/dev/null | grep -v "^lo[[:space:]]" || true;',
-  'printf "___NET_IP___\\n"; command -v ip >/dev/null 2>&1 && { ip -j address 2>/dev/null || ip -brief address 2>/dev/null; } || true;',
-  'printf "___NET_ROUTE___\\n"; command -v ip >/dev/null 2>&1 && { ip -j route 2>/dev/null || ip route 2>/dev/null; } || true;',
-  'printf "___NET_LINK_JSON___\\n"; command -v ip >/dev/null 2>&1 && { ip -j -d link show 2>/dev/null; } || true;',
-  'printf "___NET_NEIGH___\\n"; command -v ip >/dev/null 2>&1 && { ip -j neigh 2>/dev/null; } || true;',
-  'printf "___NET_BRIDGE___\\n"; command -v bridge >/dev/null 2>&1 && { bridge -j link 2>/dev/null; printf -- "---\\n"; bridge -j vlan 2>/dev/null; } || true;',
-  'printf "___NET_BONDING___\\n"; if [ -d /proc/net/bonding ]; then for f in /proc/net/bonding/*; do printf -- "=== %s ===\\n" "$(basename "$f")"; cat "$f" 2>/dev/null; done; fi;',
-  'printf "___NET_NMCLI___\\n"; if command -v nmcli >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 10 nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,GENERAL.MTU,802-3-ETHERNET.SPEED device show 2>/dev/null ) || nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,GENERAL.MTU,802-3-ETHERNET.SPEED device show 2>/dev/null; fi || true;',
-  'printf "___NET_RESOLV___\\n"; cat /etc/resolv.conf 2>/dev/null || true;',
-  'printf "___NET_HOSTNAME_FQDN___\\n"; hostname -f 2>/dev/null || true;',
-  'printf "___NET_LLDP___\\n"; if command -v lldpcli >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 10 lldpcli show neighbors -f json 2>/dev/null ) || lldpcli show neighbors -f json 2>/dev/null; fi || true;',
-  'printf "___NET_ETHTOOL___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf -- "=== %s ===\\n" "$i"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool -i "$i" 2>/dev/null ) || ethtool -i "$i" 2>/dev/null; printf -- "---\\n"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool "$i" 2>/dev/null ) || ethtool "$i" 2>/dev/null; done; fi;',
-  'printf "___NET_ETHTOOL_STATS___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool -S "$i" 2>/dev/null | head -n 50 ) || ethtool -S "$i" 2>/dev/null | head -n 50; done; fi;',
-  'printf "___SENSORS___\\n"; if command -v sensors >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 15 sensors 2>/dev/null ) || sensors 2>/dev/null; fi;',
-  'printf "___MDSTAT___\\n"; cat /proc/mdstat 2>/dev/null;',
-  'printf "__COPS_SERVICES__\\n"; if command -v systemctl >/dev/null 2>&1; then printf "___UNITS___\\n"; systemctl list-units --type=service --all --no-pager --no-legend --plain 2>/dev/null; printf "___UNIT_FILES___\\n"; systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null; else printf "__NO_SYSTEMD__\\n"; fi;',
-  'printf "__COPS_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
-  'printf "kernel="; uname -r 2>/dev/null',
-  'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
-  'printf "NETWORK\\n"; command -v ip >/dev/null 2>&1 && ip -brief address 2>/dev/null',
-  sep = "\n"
-)
-
-#' Group pdsh "target: line" output per target.
-#'
-#' pdsh prefixes every remote stdout/stderr line with "target: " and reports
-#' its own transport failures as "pdsh@<local>: target: ssh exited with ...".
-#' Both forms are folded into the target's group so a failed node keeps its
-#' error text (Permission denied, exit codes, ...) for classification, and a
-#' node's telemetry never mixes with another node's.
-cops_group_pdsh_lines <- function(stdout) {
-  by_target <- list()
-  for (line in strsplit(stdout, "\n", fixed = TRUE)[[1]]) {
-    if (!nzchar(line)) next
-    m <- regmatches(line, regexec("^pdsh@[^:]+: ([^:]+): (.*)$", line))[[1]]
-    if (length(m) == 3) {
-      by_target[[m[2]]] <- c(by_target[[m[2]]], m[3])
-      next
-    }
-    m <- regmatches(line, regexec("^([^:]+): (.*)$", line))[[1]]
-    if (length(m) != 3) next
-    by_target[[m[2]]] <- c(by_target[[m[2]]], m[3])
-  }
-  by_target
-}
-
 
 cops_parse_probe_sections <- function(txt) {
   names <- c("host", "os", "hw", "fs", "gpu", "inventory", "services", "detail")
@@ -3107,8 +2977,8 @@ cops_slurm_exporter_batch <- function(host, port = NULL, timeout = 300L) {
 }
 
 #' Collect Slurm data from a single cluster. Designed to run in its own
-#' parallel::mcparallel process so each cluster gets an independent SSH
-#' session and a parent-enforced transport deadline.
+#' worker process so each cluster gets an independent exporter-HTTP
+#' request and a parent-enforced transport deadline.
 cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
   name <- cops_validate_slurm_cluster_name(cl$name)
   if (is.null(name)) {
@@ -3312,9 +3182,9 @@ cops_collect_slurm <- function(clusters = NULL, keyfile = NULL,
   }
 
   total <- length(clusters$clusters)
-  # Run each cluster in a separate process so SSH sessions are created after
-  # the fork and never shared.  Use min(3, total) cores since each cluster is
-  # one SSH session and we do not want to oversubscribe the network path.
+  # Run each cluster in a separate worker so connections are created after
+  # the fork and never shared.  Cap at min(3, total) so we do not
+  # oversubscribe the head-node agents.
   cops_write_source_state("slurm", "running", current = 0, total = total,
                          message = sprintf("collecting %d clusters in parallel", total))
   cores <- min(total, 3L)
@@ -3373,31 +3243,6 @@ cops_slurm_clusters_from_cache <- function() {
       login_node = cops_clean_scalar(rec$login_node))
   }
   list(clusters = found)
-}
-
-#' Build a node -> cluster_name map from cached Slurm scontrol output.
-#' Each slurm.json file belongs to one cluster; its scontrol block lists
-#' all node names in that cluster.  Used for the in-band SSH fallback:
-#' if direct the COPS management node -> node SSH fails, try the COPS management node -> head_node -> node.
-cops_slurm_node_clusters <- function() {
-  files <- list.files(COPS_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
-                      full.names = TRUE)
-  mapping <- list()
-  for (f in files) {
-    rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
-    if (is.null(rec) || !nzchar(cops_clean_scalar(rec$cluster))) next
-    cluster <- cops_clean_scalar(rec$cluster)
-    sctl <- if (!is.null(rec$scontrol)) rec$scontrol$stdout else ""
-    if (!nzchar(sctl)) next
-    # scontrol show nodes uses "NodeName=..." at the start of each block.
-    nodes <- regmatches(sctl, gregexpr("(?m)^NodeName=([^[:space:]]+)", sctl, perl = TRUE))[[1]]
-    nodes <- gsub("^NodeName=", "", nodes)
-    for (n in nodes) {
-      n <- cops_clean_scalar(n)
-      if (nzchar(n)) mapping[[n]] <- cluster
-    }
-  }
-  mapping
 }
 
 #' Resolve a Slurm node name to the cluster that owns it.
@@ -3797,7 +3642,8 @@ cops_merge_collection <- function() {
       )
     )
 
-    # IPMI layer (authoritative for power state).
+    # Hardware domain ("ipmi" record — agent in-band data, authoritative
+    # for power state).
     if (!is.null(ipmi) && !is.null(ipmi$state)) {
       merged$sources$ipmi <- list(
         state = cops_record_state(ipmi, cops_source_max_age("ipmi")),
@@ -3831,7 +3677,7 @@ cops_merge_collection <- function() {
       if (!is.null(ipmi$psu)) merged$psu <- ipmi$psu
     }
 
-    # SSH layer.
+    # OS domain ("ssh" record — produced by the node's agent).
     if (!is.null(ssh) && !is.null(ssh$state)) {
       merged$sources$ssh <- list(
         state = cops_record_state(ssh, cops_source_max_age("ssh")),
@@ -3851,7 +3697,7 @@ cops_merge_collection <- function() {
       }
       if (!is.null(ssh$gpu) && isTRUE(ssh$gpu$present)) merged$gpu <- ssh$gpu
       if (!is.null(ssh$inventory) && length(ssh$inventory) > 0) {
-        inv <- c(ssh$inventory, list(source = "ssh"))
+        inv <- c(ssh$inventory, list(source = "agent"))
         merged$inventory <- inv
       }
       if (!is.null(ssh$inventory$network) && length(ssh$inventory$network) > 0) {
@@ -3938,10 +3784,15 @@ cops_merge_collection <- function() {
       collected_at = slurm$collected_at,
       source_state = merged$sources$slurm$state)
     merged$jobs <- if (!is.null(slurm$jobs)) slurm$jobs else list()
+    # Health contract under the agent architecture: power state and OS
+    # telemetry both come from the node's agent.  A powered-on node whose
+    # agent is unreachable is AGENT UNAVAILABLE — never a cue for a hidden
+    # SSH/IPMI retry; a powered-off node reports OFF from the last-known
+    # power state, and every source ages into STALE on its own clock.
     merged$health <- list(state = if (ssh_current && identical(merged$ssh_status, "reachable")) "HEALTHY"
       else if (ipmi_current && identical(merged$power, "off")) "OFF"
-      else if (ipmi_current && identical(merged$power, "bmc_unreachable")) "BMC UNAVAILABLE"
-      else if (ipmi_current && identical(merged$power, "on")) "SSH UNAVAILABLE"
+      else if (ipmi_current && identical(merged$power, "bmc_unreachable")) "HARDWARE UNAVAILABLE"
+      else if (ipmi_current && identical(merged$power, "on")) "AGENT UNAVAILABLE"
       else if (any(vapply(merged$sources, function(x) identical(x$state, "stale"), logical(1)))) "STALE"
       else "UNKNOWN")
     power_mode_status <- if (!ipmi_current) merged$sources$ipmi$state
@@ -3949,7 +3800,7 @@ cops_merge_collection <- function() {
       else if (merged$power %in% c("on", "off")) "ok" else "not_collected"
     merged$modes <- list(
       power_state = list(value = NULL, status = power_mode_status,
-                         label = merged$power, source = "ipmi",
+                         label = merged$power, source = "agent",
                          collected_at = merged$sources$ipmi$collected_at),
       health = list(value = NULL, status = if (merged$health$state == "UNKNOWN") "not_collected" else "ok",
                     label = merged$health$state, source = "merged"),
@@ -4077,7 +3928,9 @@ cops_source_freshness_ui <- function(snap = NULL) {
   }
   if (is.null(srcs) || length(srcs) == 0L) srcs <- cops_snapshot_sources()
   if (length(srcs) == 0L) return(NULL)
-  disp <- c(slurm = "Slurm", ssh = "Agent", ipmi = "BMC")
+  # One agent sweep refreshes both payload domains (OS + in-band hardware), so
+  # a single Agent chip reports it; Slurm remains the independent fast source.
+  disp <- c(agent = "Agent", slurm = "Slurm")
   chips <- lapply(names(disp), function(key) {
     s <- srcs[[key]]
     if (is.null(s)) return(NULL)
@@ -4105,7 +3958,7 @@ cops_source_freshness_ui <- function(snap = NULL) {
 
 # Persist only durable discovery facts back into the inventory. Runtime health,
 # power and telemetry remain in the collection cache. This makes a fast
-# IPMI/Slurm pass immediately useful to later runs and to inventory exports.
+# Agent/Slurm pass immediately useful to later runs and to inventory exports.
 # Synchronize only non-secret identity/routing facts; passwords and profile ids
 # remain exclusively in /etc/cops-hpc/bmc_creds.json.
 cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
@@ -4179,21 +4032,30 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
 # High-level dispatcher
 # ---------------------------------------------------------------------------
 
-#' Dispatch the three independent collectors and then merge.
+#' Dispatch the independent collectors and then merge.
 #'
-#' IPMI remains authoritative before per-node SSH. Slurm is independent and is
-#' launched concurrently with node collection when both are due, then all
+#' The node sweep is a fan-out over the Target Agent HTTP(S) API; Slurm is an
+#' independent scheduler source launched concurrently when both are due.  All
 #' sources are joined before the single merged snapshot is published.
 #'
-#' @param sources  character vector with any of c("ipmi", "ssh", "slurm");
-#'                 if NULL, all three are attempted.
+#' @param sources  character vector with any of c("nodes", "slurm") — legacy
+#'                 "ipmi"/"ssh"/"agent" spellings normalize to "nodes";
+#'                 if NULL, both are attempted.
 #' @param force    if TRUE, recollect even when a source is fresh.
 cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   cops_ensure_collection_dirs()
-  if (is.null(sources)) sources <- c("ipmi", "ssh", "slurm")
+  # Source vocabulary: "nodes" is the managed-node sweep — a fan-out over the
+  # Target Agent HTTP(S) API (each agent produces OS telemetry AND in-band
+  # hardware data locally; `ipmitool -I open` on the node itself).  "slurm"
+  # is the independent scheduler source.  There is no management-side
+  # SSH/pdsh or network-IPMI transport — "ipmi"/"ssh" remain only as
+  # agent-payload record domains on disk and are normalized here in case a
+  # stale internal caller still passes them.
+  if (is.null(sources)) sources <- c("nodes", "slurm")
+  sources <- unique(ifelse(sources %in% c("ipmi", "ssh", "agent"), "nodes", sources))
 
   # Per-scope leases: a Slurm-only fast cycle must never be starved by a long
-  # BMC/node sweep, and vice versa.  Publication itself is serialized by a
+  # node sweep, and vice versa.  Publication itself is serialized by a
   # short merge lease inside cops_merge_collection().
   slurm_only <- identical(sort(sources), "slurm")
   lock_dir <- cops_collection_lock_acquire(
@@ -4216,28 +4078,19 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
     clusters <- cops_slurm_clusters_from_cache()
   }
 
-  # The "ssh" source is node OS telemetry over the agent HTTP(S) API — it no
-  # longer implies an IPMI pass: agent records carry their own power data and
-  # a dedicated BMC sweep is only needed when "ipmi" is explicitly requested.
-  ipmi_requested <- "ipmi" %in% sources
-  ssh_requested <- "ssh" %in% sources
+  nodes_requested <- "nodes" %in% sources
   slurm_requested <- "slurm" %in% sources
-  ipmi_needed <- ipmi_requested &&
-    (force || cops_source_needs_refresh("ipmi", cops_source_max_age("ipmi")))
-  ssh_needed <- ssh_requested &&
-    (force || cops_source_needs_refresh("ssh", cops_source_max_age("ssh")))
+  # The agent sweep refreshes the hardware ("ipmi") and OS ("ssh") domains in
+  # a single fetch; both domain state files are written together, so either
+  # one marks sweep freshness.
+  nodes_needed <- nodes_requested &&
+    (force || cops_source_needs_refresh("agent", cops_source_max_age("ssh")))
   slurm_needed <- slurm_requested &&
     (force || cops_source_needs_refresh("slurm", cops_source_max_age("slurm")))
-
-  # IPMI is the authority for power state; requesting SSH implicitly requires
-  # a fresh IPMI discovery pass even when the caller says "ssh-only".
-  use_node_collector <- identical(Sys.getenv("COPS_NODE_COLLECTOR", "1"), "1")
-  combined_nodes <- use_node_collector && "ipmi" %in% sources && "ssh" %in% sources &&
-    (ipmi_needed || ssh_needed)
-  node_work_needed <- combined_nodes || ipmi_needed || ssh_needed
+  node_work_needed <- nodes_needed
 
   # Scheduler queries use different hosts and files from node telemetry. Run
-  # them alongside the long BMC/SSH fan-out and reap them before merge. This
+  # them alongside the agent API fan-out and reap them before merge. This
   # removes the scheduler tail (about 20-30 seconds on the live deployment)
   # without allowing concurrent writers to the merged snapshot.
   slurm_job <- NULL
@@ -4254,17 +4107,7 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   }
 
   node_result <- NULL
-  if (combined_nodes) {
-    node_result <- cops_collect_nodes(racks)
-  } else {
-    if (ipmi_needed) cops_collect_ipmi(racks)
-
-    # Node OS telemetry is the agent/exporter HTTP fetch — the "ssh" source
-    # name is kept only for CLI/state compatibility.  The legacy in-band SSH
-    # probe path was retired; COPS_USE_HTTP_COLLECTOR=0 inside
-    # cops_collect_nodes remains the operator opt-in for the old workers.
-    if (ssh_needed) node_result <- cops_collect_nodes(racks)
-  }
+  if (node_work_needed) node_result <- cops_collect_nodes(racks)
 
   if (!is.null(slurm_job)) {
     cops_fetch_progress_set_phase("Finalizing scheduler data", source = "slurm", phase_key = "scheduler")

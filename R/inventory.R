@@ -72,8 +72,9 @@ cops_merge_item <- function(primary, secondary, fields) {
 
 #' Build a normalized inventory model from any available sources.
 #'
-#' Merges SSH-collected inventory with BMC FRU/SDR and existing hardware/OS
-#' data.  Only real (live/BMC/SSH) items are returned in the component lists;
+#' Merges agent-collected inventory with FRU/SDR hardware and existing
+#' hardware/OS data.  Only real (live agent/in-band) items are returned in
+#' the component lists;
 #' model-derived capacity estimates are kept under `capacity` so the UI can
 #' render them separately and never present a model default as live telemetry.
 cops_normalize_inventory <- function(node) {

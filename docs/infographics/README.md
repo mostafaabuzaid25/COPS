@@ -31,7 +31,7 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 | `collection-fanout.svg` | Parallel node/BMC/Slurm provider fan-out with independent failure domains |
 | `hardware-collector-path.svg` | Agent `GET /api/v1/hardware/*` → local OS-native + in-band IPMI on each node; no management-side BMC transport |
 | `slurm-collector-path.svg` | HTTP to the head-node exporter; Slurm CLI executes locally on the scheduler host |
-| `ssh-collector-path.svg` | **Legacy/explicit opt-in only** — not the normal telemetry path |
+| `ssh-collector-path.svg` | **Historical** — the SSH/pdsh collector path is deleted, not opt-in |
 | `gpu-monitoring.svg` | HTTP exporter request with local `nvidia-smi`; Slurm GRES determines GPU expectation |
 | `network-topology-data-flow.svg` | Exporter/OS network evidence + BMC/inventory enrichment → normalized topology model |
 | `network-topology-flow.svg` | Lazy domain → subnet → group/node → detail navigation |

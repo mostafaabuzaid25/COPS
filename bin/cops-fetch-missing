@@ -2,7 +2,7 @@
 # cops-fetch-missing — streamed one-button COPS data collection.
 #
 # A full run enters the collection dispatcher once. The dispatcher uses the
-# combined per-node BMC/SSH worker, runs Slurm concurrently, and publishes one
+# concurrent per-node agent fetch, runs Slurm alongside, and publishes one
 # merged snapshot. Per-node failures remain visible without blocking the fleet.
 
 suppressPackageStartupMessages(library(jsonlite))
@@ -135,14 +135,25 @@ run_fetch <- function() {
   if (file.exists(log_path)) file.remove(log_path)
   write_log("FETCH DATA started")
 
+  # Managed-node collection is the Target Agent API sweep ("nodes") plus
+  # the independent scheduler source.  The retired --ipmi/--ssh transports
+  # fail clearly instead of silently running nothing.
+  retired <- intersect(c("--ipmi", "--ssh", "--ipmi-only", "--ssh-only"), args)
+  if (length(retired)) {
+    write_log(sprintf(paste0(
+      "retired: %s — managed-node collection is provided by the Target ",
+      "Agent API (--nodes); there is no SSH/IPMI fallback"),
+      paste(retired, collapse = " ")))
+    write_status("failed", 0L, 5L, 0L, "Retired collection transport requested", "prepare")
+    return(2L)
+  }
   sources <- character(0)
-  if ("--ipmi" %in% args || "--all" %in% args) sources <- c(sources, "ipmi")
-  if ("--ssh" %in% args || "--all" %in% args) sources <- c(sources, "ssh")
+  if ("--nodes" %in% args || "--agents" %in% args || "--all" %in% args)
+    sources <- c(sources, "nodes")
   if ("--slurm" %in% args || "--all" %in% args) sources <- c(sources, "slurm")
-  if ("--ipmi-only" %in% args) sources <- "ipmi"
-  if ("--ssh-only" %in% args) sources <- "ssh"
   if ("--slurm-only" %in% args) sources <- "slurm"
-  if (length(sources) == 0L) sources <- c("ipmi", "ssh", "slurm")
+  if ("--nodes-only" %in% args) sources <- "nodes"
+  if (length(sources) == 0L) sources <- c("nodes", "slurm")
   sources <- unique(sources)
   force <- !"--no-force" %in% args
 
@@ -179,7 +190,7 @@ run_fetch <- function() {
   write_log("Sources:", paste(sources, collapse = ", "))
   write_log("Inventory servers:", server_count)
   write_log("Configured groups:", cluster_count)
-  write_log("Mode: one dispatcher, combined BMC/SSH, concurrent scheduler")
+  write_log("Mode: one dispatcher, agent API sweep, concurrent scheduler")
 
   started <- Sys.time()
   # A fleet collection legitimately runs tens of minutes — wait for the

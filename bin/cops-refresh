@@ -1,9 +1,22 @@
 #!/bin/bash
 # cops-refresh — single ordered refresh loop for the management node.
-# Slurm/jobs refresh frequently; the slower IPMI-gated SSH sweep runs on its
-# own cadence. Both paths use the same atomic merge and collection lock.
-# All collectors run locally on COPS_MGMT: ipmitool to BMCs, pdsh/ssh to
-# compute nodes, and SSH to configured Slurm head nodes.
+#
+# Architecture: COPS is API-first.  Managed-node OS and hardware telemetry is
+# produced ON each node by its Target Agent (OS-native sources + local
+# in-band `ipmitool -I open`) and fetched through the Agent HTTP(S) API.
+# There is no management-side SSH/pdsh fan-out and no network IPMI/Redfish
+# sweep — a node whose agent is unreachable is reported offline/stale, never
+# collected through another transport.
+#
+# This daemon therefore schedules only the work that still belongs on the
+# management plane:
+#   * fast cycle   — Slurm/scheduler collection (its own cadence + lock scope)
+#   * node cycle   — Agent API telemetry sweep (slower cadence; the same
+#                    cops-collect-http fan-out FETCH DATA uses)
+#   * housekeeping — identity registry refresh, bmc-map migration,
+#                    agent-update rollout tick, report pre-render
+# All state transitions still flow through the shared atomic merge and the
+# per-scope collection leases.
 
 set -uo pipefail
 
@@ -15,12 +28,12 @@ export COPS_COLLECTION_ORIGIN=scheduled
 
 BASE="${COPS_APP_DIR:-/opt/COPS}"
 INTERVAL="${1:-${COPS_REFRESH_INTERVAL:-120}}"
-FULL_INTERVAL="${COPS_FULL_REFRESH_INTERVAL:-600}"
-CYCLE_MIN_FILE="${COPS_IPMI_CYCLE_FILE:-/etc/cops-hpc-ops/collection/cycle_min}"
+NODE_INTERVAL="${COPS_NODE_REFRESH_INTERVAL:-${COPS_FULL_REFRESH_INTERVAL:-600}}"
+CYCLE_MIN_FILE="${COPS_NODE_CYCLE_FILE:-${COPS_IPMI_CYCLE_FILE:-/etc/cops-hpc-ops/collection/cycle_min}}"
 if [ -f "$CYCLE_MIN_FILE" ]; then
   cycle_min=$(cat "$CYCLE_MIN_FILE" | tr -d '[:space:]')
   if [[ "$cycle_min" =~ ^[0-9]+$ ]] && [ "$cycle_min" -ge 1 ]; then
-    FULL_INTERVAL=$((cycle_min * 60))
+    NODE_INTERVAL=$((cycle_min * 60))
   fi
 fi
 LOCK_FILE="${COPS_REFRESH_LOCK:-/run/cops-hpc-ops-refresh.lock}"
@@ -44,14 +57,41 @@ start_report_prewarm() {
   echo "$(date -Iseconds) [cops-refresh] report pre-render started in background"
 }
 
-# Start eligible for a full cycle immediately: the run_full_cycle guard
-# already defers when state/ipmi.json is fresher than FULL_INTERVAL, so a
+# Start eligible for a node cycle immediately: the run_node_cycle guard
+# already defers when state/agent.json is fresher than NODE_INTERVAL, so a
 # restart after a fresh sweep costs nothing — while a restart with STALE
-# data must not sit out a blind 15-minute window (and restarts more
-# frequent than the interval would otherwise starve ipmi/ssh forever).
-LAST_FULL=0
+# agent data must not sit out a blind interval window (and restarts more
+# frequent than the interval would otherwise starve node telemetry forever).
+LAST_NODES=0
 
-run_fast_cycle() {
+run_node_cycle() {
+  now=$(date +%s)
+  if [ $((now - LAST_NODES)) -lt "$NODE_INTERVAL" ]; then
+    return 0
+  fi
+  agent_state="${COPS_AGENT_STATE:-${COPS_IPMI_STATE:-/etc/cops-hpc-ops/collection/state/agent.json}}"
+  # An interactive fetch may have refreshed agent data since this daemon's
+  # last scheduled sweep. Avoid an immediate second pass that needlessly
+  # loads the agents.
+  if [ -f "$agent_state" ]; then
+    agent_updated=$(stat -c %Y "$agent_state" 2>/dev/null || echo 0)
+    if [ $((now - agent_updated)) -lt "$NODE_INTERVAL" ]; then
+      LAST_NODES=$now
+      echo "$(date -Iseconds) [cops-refresh] node cycle skipped: agent data refreshed recently"
+      return 0
+    fi
+  fi
+  echo "$(date -Iseconds) [cops-refresh] agent node cycle starting"
+  if "$BASE/bin/cops-collect" --nodes --force; then
+    LAST_NODES=$now
+    echo "$(date -Iseconds) [cops-refresh] node cycle complete"
+    return 0
+  fi
+  echo "$(date -Iseconds) [cops-refresh] node cycle failed" >&2
+  return 1
+}
+
+run_cycle() {
   notify_after_cycle=0
   # Give user-triggered and single-node drawer refreshes a fair chance to take
   # the shared lock between cycles. Without this check, a slow Slurm pass can
@@ -67,7 +107,7 @@ run_fast_cycle() {
   collection_lock="${COPS_COLLECTION_LOCK:-/etc/cops-hpc-ops/collection/.collect.lock}"
   if [ -d "$collection_lock" ]; then
     # Lease-validated: PID reuse or a stale heartbeat can never fake an active
-    # collector; only a verified live lease defers the fast cycle.
+    # collector; only a verified live lease defers the cycle.
     if "$BASE/bin/cops-lease-check" "$collection_lock" "${COPS_COLLECTION_LEASE_TTL:-600}"; then
       echo "$(date -Iseconds) [cops-refresh] skipped: interactive fetch active"
       flock -u 9
@@ -75,33 +115,17 @@ run_fast_cycle() {
     fi
     rm -r "$collection_lock"
   fi
-  echo "$(date -Iseconds) [cops-refresh] fast Slurm/jobs cycle starting"
+  echo "$(date -Iseconds) [cops-refresh] Slurm/jobs cycle starting"
   if "$BASE/bin/cops-collect" --slurm --force; then
-    echo "$(date -Iseconds) [cops-refresh] fast cycle complete"
+    echo "$(date -Iseconds) [cops-refresh] Slurm cycle complete"
     notify_after_cycle=1
   else
     rc=$?
-    echo "$(date -Iseconds) [cops-refresh] fast cycle failed (status $rc)" >&2
+    echo "$(date -Iseconds) [cops-refresh] Slurm cycle failed (status $rc)" >&2
   fi
-  now=$(date +%s)
-  if [ $((now - LAST_FULL)) -ge "$FULL_INTERVAL" ]; then
-    ipmi_state="${COPS_IPMI_STATE:-/etc/cops-hpc-ops/collection/state/ipmi.json}"
-    # An interactive fetch may have refreshed BMC/SSH data since this daemon's
-    # last scheduled sweep. Avoid an immediate second pass that needlessly
-    # loads controllers and can trigger temporary session/rate limits.
-    if [ -f "$ipmi_state" ]; then
-      ipmi_updated=$(stat -c %Y "$ipmi_state" 2>/dev/null || echo 0)
-      if [ $((now - ipmi_updated)) -lt "$FULL_INTERVAL" ]; then
-        LAST_FULL=$now
-        echo "$(date -Iseconds) [cops-refresh] full cycle skipped: IPMI data refreshed recently"
-        flock -u 9
-        return 0
-      fi
-    fi
-    echo "$(date -Iseconds) [cops-refresh] full IPMI/SSH cycle starting"
-    if "$BASE/bin/cops-collect" --ipmi --ssh --force; then
-      LAST_FULL=$now
-      echo "$(date -Iseconds) [cops-refresh] full cycle complete"
+  if run_node_cycle; then
+    now=$(date +%s)
+    if [ "$LAST_NODES" -eq "$now" ] 2>/dev/null; then
       notify_after_cycle=1
       start_report_prewarm
       # Refresh the Target Agent identity registry from authoritative
@@ -153,10 +177,10 @@ if [ "${1:-}" = "--slurm" ]; then
   exit "$rc"
 fi
 
-echo "$(date -Iseconds) [cops-refresh] starting; interval=${INTERVAL}s"
+echo "$(date -Iseconds) [cops-refresh] starting; interval=${INTERVAL}s node_interval=${NODE_INTERVAL}s"
 while true; do
   cycle_started=$(date +%s)
-  run_fast_cycle
+  run_cycle
   elapsed=$(( $(date +%s) - cycle_started ))
   delay=$(( INTERVAL - elapsed ))
   if [ "$delay" -lt 1 ]; then delay=$INTERVAL; fi

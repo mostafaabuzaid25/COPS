@@ -34,7 +34,7 @@ COPS_SLURM_DEFAULTS <- c(
 COPS_HEALTH_DEFAULTS <- c(
   HEALTHY = "#2FB344", WARNING = "#F5A300", CRITICAL = "#F03E3E",
   OFF = "#121923",
-  "SSH UNAVAILABLE" = "#9C36B5", "BMC UNAVAILABLE" = "#4DABF7",
+  "AGENT UNAVAILABLE" = "#9C36B5", "HARDWARE UNAVAILABLE" = "#4DABF7",
   "GPU DRIVER ERROR" = "#F06595", "HARDWARE ALERT" = "#B91C1C",
   UNKNOWN = "#6F7D90"
 )
@@ -195,12 +195,12 @@ COPS_SLURM_SEMANTIC <- list(
 
 COPS_HEALTH_SEMANTIC <- list(
   green  = c("HEALTHY"),
-  blue   = c("BMC UNAVAILABLE"),
+  blue   = c("HARDWARE UNAVAILABLE"),
   cyan   = character(0),
   yellow = c("WARNING"),
   orange = character(0),
   red    = c("CRITICAL", "HARDWARE ALERT"),
-  purple = c("SSH UNAVAILABLE", "GPU DRIVER ERROR"),
+  purple = c("AGENT UNAVAILABLE", "GPU DRIVER ERROR"),
   gray   = c("UNKNOWN", "OFF")
 )
 

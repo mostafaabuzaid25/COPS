@@ -11,7 +11,7 @@ The current runtime architecture is **API-first**:
 - Slurm collection/actions use the exporter on the configured head/login host; Slurm CLI executes locally there.
 - Hardware telemetry is collected **in-band on each node** by its Target Agent (OS-native sources + local `ipmitool -I open`). There is no management-side BMC transport — no Redfish, no LANplus, no network IPMI; an offline host reports an explicit unavailable state.
 - Interactive SSH remains an explicit console workflow, not the default monitoring transport.
-- Legacy SSH/pdsh collection remains only as an explicit transition/fallback mode.
+- Legacy SSH/pdsh collection is removed entirely — `cops-collect --ssh`/`--ipmi` refuse with a retirement error; there is no opt-in.
 
 For the exact execution model and command matrix, start with [`docs/data-acquisition.md`](docs/data-acquisition.md).
 
@@ -136,9 +136,7 @@ no out-of-band fallback.
 
 ### Compatibility naming
 
-Some existing normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, or `state/ssh.json`. Under the default HTTP collector those names identify the OS telemetry compatibility source, not the actual transport.
-
-Actual legacy SSH collection requires explicit operator configuration (`COPS_USE_HTTP_COLLECTOR=0`); the `COPS_LEGACY_SSH_FALLBACK` missed-node retry is retired.
+Some existing normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, or `state/ssh.json`. Those names identify the agent-payload OS telemetry domain, not a transport — the agent collector (`bin/cops-collect-http`) is the only managed-node fetch path, and the legacy SSH/pdsh workers (`bin/cops-collect-one-node`, `bin/cops-collect-parallel`, `COPS_USE_HTTP_COLLECTOR`, `COPS_LEGACY_SSH_FALLBACK`) are deleted.
 
 ## GPU monitoring
 
