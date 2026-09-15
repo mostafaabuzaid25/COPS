@@ -449,6 +449,11 @@ async function waitBadge(page, re, timeout) {
   check('manual install.sh bootstrap shown', /install\.sh/.test(agentsText));
   check('install command uses :3836 edge', /:3836\/install\.sh/.test(agentsText));
   check('verified TLS in bootstrap', /--cacert/.test(agentsText));
+  // Fixture edge runs hardened (no COPS_AGENT_EDGE_ALLOW_HTTP): no
+  // plaintext http:// bootstrap may be advertised.
+  check('no http:// bootstrap on hardened edge', !/http:\/\/[^\s]*:3836/.test(agentsText));
+  check('fresh node requires trusted CA', /trusted CA|out-of-band/i.test(agentsText));
+  check('verified-TLS migration one-liner', /--cacert[^\n]*install\.sh[^\n]*--migrate/.test(agentsText));
   check('repo key labeled package-only',
         /package (download|index) access only|not enrollment authority/i.test(agentsText));
   check('enrollment token labeled enroll-only',

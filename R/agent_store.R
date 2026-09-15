@@ -56,39 +56,56 @@ cops_agent_edge_display <- function() {
 }
 
 #' Canonical agent bootstrap command lines — the ONLY supported install
-#' path.  TLS verification is never disabled (no -k/--insecure anywhere):
-#' nodes that already trust the agent CA use --cacert; fresh nodes fetch
-#' the CA over the edge's plaintext public bootstrap (or a copied file)
-#' and verify its SHA-256 fingerprint against Agent Management before it
-#' is trusted.  repo-* unlocks the package index only; enr-* authorizes
-#' enrollment only — the two credentials are never interchangeable.
+#' path.  COPS never trusts an unverified TLS peer: nodes that already
+#' trust the agent CA use --cacert; fresh nodes need the CA supplied
+#' out-of-band (--ca) or — only when the edge's plaintext public
+#' bootstrap is explicitly enabled (COPS_AGENT_EDGE_ALLOW_HTTP=1) — a
+#' fingerprint-pinned fetch verified against the SHA-256 shown here.
+#' repo-* unlocks the package index only; enr-* authorizes enrollment
+#' only — the two credentials are never interchangeable.
 cops_agent_bootstrap_lines <- function(repo_key = "<REPO-KEY>",
                                        enr_token = "<ENR-TOKEN>",
                                        role = "<ROLE>") {
   edge <- cops_agent_edge_display()
-  edge_http <- sub("^https://", "http://", edge)
+  allow_http <- identical(as.character(tryCatch(
+    cops_site()$agent_edge_allow_http, error = function(e) "")), "1") ||
+    identical(Sys.getenv("COPS_AGENT_EDGE_ALLOW_HTTP", ""), "1")
   fp <- tryCatch(cops_agent_ca_fingerprint(), error = function(e) "")
   fp <- if (nzchar(fp)) fp else "<CA-SHA256-FROM-AGENT-MANAGEMENT>"
-  paste0(
+  out <- paste0(
 "# Manual install + enroll — run on the target node as root.\n",
 "# repo-* = package index only; enr-* = enrollment only.\n\n",
-"# Node already trusts the COPS agent CA (installed/enrolled/migrated):\n",
-sprintf(paste0("curl --cacert /etc/cops-agent/ca.crt -fsSL %s/install.sh ",
-               "| sudo bash -s -- '%s' '%s' %s\n\n"),
-        edge, repo_key, enr_token, role),
-"# Fresh node — fetch the CA, verify its SHA-256 fingerprint, then bootstrap:\n",
-sprintf("curl -fsSL %s/api/v1/agents/ca -o /tmp/cops-agent-ca.crt\n",
-        edge_http),
-"openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256\n",
-sprintf("#   ^ must equal: %s\n", fp),
+"# FRESH NODE — a trusted CA is required first.  Copy the agent CA onto\n",
+"# the node (scp/known media) or use the fingerprint path below, then:\n",
 sprintf(paste0("curl --cacert /tmp/cops-agent-ca.crt -fsSL %s/install.sh ",
-               "| sudo bash -s -- --ca /tmp/cops-agent-ca.crt '%s' '%s' %s\n\n"),
+               "| sudo bash -s -- --ca /tmp/cops-agent-ca.crt ",
+               "'%s' '%s' %s\n\n"),
         edge, repo_key, enr_token, role),
 "# Manual migration — RPM/privd node to pip agent (identity + CA already\n",
 "# staged on the node; needs neither key nor token):\n",
 sprintf(paste0("curl --cacert /etc/cops-agent/ca.crt -fsSL %s/install.sh ",
-               "| sudo bash -s -- --migrate\n"),
+               "| sudo bash -s -- --migrate\n\n"),
         edge))
+  if (allow_http) {
+    edge_http <- sub("^https://", "http://", edge)
+    out <- paste0(out, sprintf(paste0(
+"# Fingerprint-pinned bootstrap (edge plaintext public bootstrap is ON):\n",
+"# CA bytes are fetched unauthenticated but trusted ONLY after the\n",
+"# SHA-256 fingerprint matches — no credentials are sent before then.\n",
+"curl -fsSL %s/api/v1/agents/ca -o /tmp/cops-agent-ca.crt\n",
+"openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256\n",
+"#   ^ must equal: %s\n",
+"curl --cacert /tmp/cops-agent-ca.crt -fsSL %s/install.sh ",
+"| sudo bash -s -- --ca /tmp/cops-agent-ca.crt '%s' '%s' %s\n"),
+      edge_http, fp, edge, repo_key, enr_token, role))
+  } else {
+    out <- paste0(out,
+"# This edge has plaintext public bootstrap DISABLED\n",
+"# (COPS_AGENT_EDGE_ALLOW_HTTP=0) — a fresh node must receive\n",
+"# cops-agent-ca.crt through a trusted out-of-band path; there is no\n",
+"# unauthenticated download command.\n")
+  }
+  out
 }
 
 #' The agent CA certificate as a PEM string ("" when the CA does not exist).

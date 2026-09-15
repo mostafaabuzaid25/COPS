@@ -28,18 +28,21 @@
 #   --ca FILE    operator-supplied trusted agent CA (installed to
 #                /etc/cops-agent/ca.crt, then used to verify the edge)
 #   --ca-fp FP   SHA-256 fingerprint of the agent CA (shown in Agent
-#                Management): the CA is fetched over the bootstrap
-#                channel, its fingerprint verified, and only then
-#                trusted — TLS verification is NEVER disabled.
+#                Management) — fingerprint-pinned bootstrap, NOT
+#                trust-on-first-use: the CA bytes may be retrieved over
+#                an unauthenticated channel, but are trusted only after
+#                an exact fingerprint match; a mismatch deletes the
+#                download and aborts; no credentials are sent before the
+#                fingerprint succeeds.
 #   --version V  install exactly version V of cops-agent + cops-updater
 #                (pip == pin; the run FAILS if that version is not what
 #                ends up installed)
 #
 # Env overrides: COPS_SERVER (default = fetch host), COPS_REPO_KEY,
 # COPS_ENROLL_TOKEN, COPS_AGENT_PROFILE, COPS_CA_PEM / --ca <file> /
-# --ca-fp <sha256> for CA trust.  There is intentionally no -k/--insecure
-# path: when the node has no trusted CA yet, pass --ca-fp with the
-# fingerprint from Agent Management.
+# --ca-fp <sha256> for CA trust.  COPS never trusts an unverified TLS
+# peer — operator-facing commands carry no -k/--insecure; when the node
+# has no trusted CA yet, supply --ca or --ca-fp.
 
 set -u
 # __DEFAULT_SERVER__ is rewritten to the fetching host when served as
@@ -192,10 +195,12 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     elif [ ! -s "$CA_FILE" ]; then
         if [ -n "$CA_FP" ]; then
             _CA_DL="$CA_FILE.dl"
-            # The download itself is unauthenticated bootstrap material —
-# the fingerprint is the trust root.  TLS verification of the
-            # CA fetch is impossible by definition (no anchor yet); the
-            # sha256 check below is what makes it safe to trust.
+            # Fingerprint-pinned bootstrap (not TOFU): the CA bytes are
+            # retrieved over an unauthenticated channel — no trust anchor
+            # exists yet — and trusted ONLY after the sha256 below matches
+            # the independently supplied fingerprint.  This fetch carries
+            # no credentials; the repo key/enrollment token are never sent
+            # before the fingerprint succeeds.
             curl -fsSL --insecure "$SERVER/api/v1/agents/ca" -o "$_CA_DL" \
                 || { log "CA fetch FAILED"; exit 1; }
             _GOT_FP="$(openssl x509 -in "$_CA_DL" -noout -fingerprint -sha256 \
@@ -310,8 +315,8 @@ if [ "$UPGRADE" = 1 ]; then
     # anchor) otherwise rejects the first post-upgrade management request
     # with unknown-ca.  The fetch rides the agent-CA-verified channel —
     # the CA cert is public material, no repo key is sent.
-    if [ -f "$CA_FILE" ] && [ "${SERVER#https://}" != "$SERVER" ]; then
-        curl -sf --cacert "$CA_FILE" --max-time 15 \
+    if [ -f /etc/cops-agent/ca.crt ] && [ "${SERVER#https://}" != "$SERVER" ]; then
+        curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 \
             "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
             && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
             && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \

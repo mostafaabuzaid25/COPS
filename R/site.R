@@ -89,6 +89,9 @@ COPS_SITE_DEFAULTS <- list(
   # Edge listener (agent enrollment/pip index) advertised to nodes; the private
   # cluster domain appended to host entries/SANs.
   mgmt_edge = "",
+  # "1" re-opens plaintext public bootstrap (CA + install.sh) on the agent
+  # edge — same flag bin/cops-api reads; default off (hardened edge).
+  agent_edge_allow_http = "",
   mgmt_priv_domain = "",
   config_dir = "",
   node_hosts_file = "",
@@ -146,6 +149,7 @@ cops_site_env <- function() {
     clusters_config = Sys.getenv("COPS_CLUSTERS_CONFIG", ""),
     bmc_creds_file = Sys.getenv("COPS_BMC_CREDS_FILE", ""),
     racks_file = Sys.getenv("COPS_RACKS_FILE", Sys.getenv("COPS_RACKS", "")),
+    agent_edge_allow_http = Sys.getenv("COPS_AGENT_EDGE_ALLOW_HTTP", ""),
     bmc_map_file = Sys.getenv("COPS_BMC_MAP_FILE", ""),
     auth_db = Sys.getenv("COPS_AUTH_DB", ""),
     auth_runtime_db = Sys.getenv("COPS_AUTH_RUNTIME_DB", ""),

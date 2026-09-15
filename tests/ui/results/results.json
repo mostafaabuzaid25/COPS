@@ -160,6 +160,21 @@
     "extra": ""
   },
   {
+    "name": "no http:// bootstrap on hardened edge",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "fresh node requires trusted CA",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "verified-TLS migration one-liner",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "repo key labeled package-only",
     "ok": true,
     "extra": ""

@@ -42,6 +42,27 @@ expect_match(snippet, "install\\.sh", "bootstrap uses install.sh")
 expect_match(snippet, "--cacert", "bootstrap uses verified --cacert TLS")
 expect_match(snippet, ":3836", "bootstrap uses the canonical agent edge")
 
+# Hardened edge default (COPS_AGENT_EDGE_ALLOW_HTTP unset/0): no
+# plaintext http:// bootstrap may be advertised — the default edge 403s it.
+Sys.unsetenv("COPS_AGENT_EDGE_ALLOW_HTTP")
+expect_no_match(snippet, "http://.*:3836",
+                "hardened edge must not advertise plaintext bootstrap")
+expect_match(snippet, "trusted CA|out-of-band",
+             "fresh-node path must state a trusted CA is required")
+
+# With the migration switch explicitly on, the fingerprint-pinned public
+# bootstrap may be shown — clearly labeled, fingerprint mandatory.
+Sys.setenv(COPS_AGENT_EDGE_ALLOW_HTTP = "1")
+snip_http <- cops_agent_bootstrap_lines(
+  repo_key = "repo-test", enr_token = "enr-test", role = "cpu")
+expect_match(snip_http, "http://.*:3836/api/v1/agents/ca",
+             "ALLOW_HTTP=1 edge may advertise the public CA fetch")
+expect_match(snip_http, "ingerprint",
+             "public bootstrap must be labeled fingerprint-pinned")
+expect_no_match(snip_http, "-k|--insecure",
+                "public bootstrap still carries no insecure flag")
+Sys.unsetenv("COPS_AGENT_EDGE_ALLOW_HTTP")
+
 # The service-layer generators produce the same canonical commands.
 svc_src <- src("R/services/agent_service.R")
 expect_no_match(svc_src, ":8001", "service must not generate :8001 URLs")
@@ -109,10 +130,23 @@ for (flag in c("--server", "--key", "--enroll-token", "--ca", "--ca-fp",
 # allowed is the "no --insecure path" statement itself).
 expect_no_match(header, "fsSLk|curl -k|use --insecure|--insecure to",
                 "install.sh header must not document an insecure fetch")
-# The only --insecure in the file is the fingerprint-verified CA fetch.
-ins <- gregexpr("--insecure", sh_src)[[1]]
-expect(length(ins) == 3L || length(ins) == 2L,
-       "install.sh --insecure occurrences must be the fingerprint-verified fetch + comments only")
+# The only --insecure in the file is the fingerprint-verified CA fetch —
+# and that fetch must carry NO credentials (key/token are never sent
+# before the fingerprint succeeds).
+ins_lines <- grep("--insecure", strsplit(sh_src, "\n")[[1]],
+                  value = TRUE)
+fetch_lines <- grep("curl", ins_lines, value = TRUE)
+expect(length(fetch_lines) == 1L,
+       "exactly one --insecure curl fetch may exist (the CA bootstrap)")
+expect_no_match(fetch_lines, "KEY|TOKEN|key|token|cacert.*mgmt",
+                "the unauthenticated CA fetch must carry no credentials")
+expect_match(fetch_lines, "/api/v1/agents/ca",
+             "the unauthenticated fetch is only the public CA endpoint")
+# The fingerprint check must precede any use of the downloaded CA.
+fp_pos <- regexpr("_GOT_FP.*!=.*_WANT_FP|fingerprint", sh_src)
+pip_pos <- regexpr("PIP_INDEX_URL", sh_src)
+expect(fp_pos > 0 && pip_pos > fp_pos,
+       "fingerprint verification must precede credential use")
 
 # ---------------------------------------------------------------------------
 # 5. No hostname-pattern profile inference anywhere

@@ -417,11 +417,14 @@ carries `ca_cert` + `ca_fingerprint` for pinning.
 # the package index; the enr-* token authorizes enrollment):
 curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' '<enr-token>' <role>
 
-# fresh node without a CA yet: fetch the CA, verify its SHA-256
-# fingerprint against Agent Management, then install:
-curl -fsSL http://hpcmgmt1:3836/api/v1/agents/ca -o /tmp/cops-agent-ca.crt
-openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256
+# fresh node without a CA yet: obtain cops-agent-ca.crt through a
+# trusted path (copy it from the management host), then install:
 curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --ca /tmp/cops-agent-ca.crt '<repo-key>' '<enr-token>' <role>
+# (when the edge runs COPS_AGENT_EDGE_ALLOW_HTTP=1, the CA may instead be
+#  fetched over plaintext and fingerprint-pinned:
+#    curl -fsSL http://hpcmgmt1:3836/api/v1/agents/ca -o /tmp/cops-agent-ca.crt
+#    openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256
+#  — the printed fingerprint must match Agent Management's value)
 
 # or split: install first, enroll when ready
 curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
