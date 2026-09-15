@@ -283,10 +283,7 @@ cops_registry_init <- function(con = NULL) {
     })
   }
 
-  # 3) Indexes — only after the alias table has its final shape.
-  for (stmt in cops_registry_schema_indexes()) DBI::dbExecute(con, stmt)
-
-  # 4) Additive column migrations: CREATE TABLE IF NOT EXISTS does not
+  # 3) Additive column migrations: CREATE TABLE IF NOT EXISTS does not
   # upgrade databases created by an older schema, so add missing columns.
   # Errors propagate — a column we cannot add is a broken registry.
   cols <- tryCatch(DBI::dbGetQuery(con, "PRAGMA table_info(assets)")$name,
@@ -353,6 +350,12 @@ cops_registry_init <- function(con = NULL) {
     DBI::dbExecute(con,
       "UPDATE releases SET state = 'AVAILABLE' WHERE state IS NULL")
   }
+
+  # 4) Indexes — LAST.  They must come after the alias rebuild AND the
+  # additive column migrations: on a pre-v4 database update_jobs has no
+  # parent_id yet, so creating idx_update_jobs_parent earlier aborts init
+  # with "no such column" (the live crash this ordering fixes).
+  for (stmt in cops_registry_schema_indexes()) DBI::dbExecute(con, stmt)
 
   if (cur < COPS_REGISTRY_SCHEMA_VERSION) {
     DBI::dbExecute(con, sprintf("PRAGMA user_version = %d",

@@ -337,4 +337,32 @@ cops_agent_update_job_state(job_id, "VERIFYING")
 jobs <- cops_agent_update_jobs("node-hb1")
 expect_equal(jobs$state[1L], "VERIFYING", "job state advances")
 
+# Regression: on a pre-v4 database update_jobs exists WITHOUT
+# parent_id/request_id.  cops_registry_init() must add the columns BEFORE
+# creating idx_update_jobs_parent — creating the index first aborts init
+# with "no such column: parent_id" (the live Kive/Shiny crash).
+mig_db <- file.path(tmp, "pre-v4-registry.sqlite")
+con_mig <- DBI::dbConnect(RSQLite::SQLite(), mig_db)
+DBI::dbExecute(con_mig, "CREATE TABLE update_jobs (
+  job_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, requested_by TEXT,
+  desired_version TEXT, channel TEXT, state TEXT DEFAULT 'QUEUED',
+  detail TEXT, created_at TEXT, dispatched_at TEXT, finished_at TEXT)")
+DBI::dbExecute(con_mig, "INSERT INTO update_jobs
+  (job_id, asset_id, state, created_at)
+  VALUES ('job-legacy-1', 'asset-x', 'FAILED', '2026-01-01')")
+DBI::dbExecute(con_mig, "PRAGMA user_version = 3")
+cops_registry_init(con_mig)   # must not raise
+mcols <- DBI::dbListFields(con_mig, "update_jobs")
+expect(all(c("request_id", "parent_id", "attempt", "error_code",
+             "preflight_json") %in% mcols),
+       "pre-v4 update_jobs gains v4 columns during init")
+expect_equal(DBI::dbGetQuery(con_mig, "PRAGMA user_version")[[1L]],
+             COPS_REGISTRY_SCHEMA_VERSION,
+             "pre-v4 registry stamped at current schema version")
+legacy_row <- DBI::dbGetQuery(con_mig,
+  "SELECT request_id, parent_id, attempt FROM update_jobs")
+expect_equal(legacy_row$parent_id, "job-legacy-1",
+             "legacy row backfills parent_id = job_id")
+DBI::dbDisconnect(con_mig)
+
 cat("agent identity tests: OK\n")
