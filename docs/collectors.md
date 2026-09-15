@@ -4,9 +4,11 @@
 
 COPS has three logical collection domains with independent state and provenance:
 
-1. **BMC** — Redfish HTTPS only (no LANplus transport).
-2. **Node OS / hardware telemetry** — native HTTP exporter on each managed node.
-3. **Slurm** — native HTTP exporter on each configured Slurm head/login host.
+1. **Hardware ("ipmi")** — local in-band IPMI + OS-native sources, collected by the Target Agent on each node.
+2. **Node OS telemetry** — the same Target Agent HTTP API on each managed node.
+3. **Slurm** — Target Agent HTTP API on each configured Slurm head/login host.
+
+No management-side BMC transport exists: hardware data is *requested* through the agent API and *produced* on the node.
 
 Legacy SSH/pdsh collectors remain in the repository only as explicit rollout compatibility paths. They are not the normal runtime transport.
 
@@ -16,9 +18,9 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 
 | Collector | Default path | Execution location | Legacy path | State / output |
 |---|---|---|---|---|
-| BMC / Redfish | `<COPS_MGMT>` → Redfish HTTPS (`bin/cops-bmc-redfish`) | `<COPS_MGMT>` → BMC | no normal SSH requirement | `collection/ipmi/<host>.json`, `state/ipmi.json` |
+| Hardware (in-band) | `<COPS_MGMT>` → agent `GET /api/v1/hardware/*` | agent on each node (`ipmitool -I open`, OS-native) | RETIRED — no BMC-network transport remains | `collection/ipmi/<host>.json`, `state/ipmi.json` |
 | Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
-| Slurm | `<COPS_MGMT>` → HTTP → head-node `cops-exporter` | locally on Slurm head | SSH head collection, explicit opt-in only | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
+| Slurm | `<COPS_MGMT>` → HTTP → head-node `cops-agent` | locally on Slurm head | SSH head collection, explicit opt-in only | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
 
 ## Node collection
 
@@ -88,46 +90,46 @@ The collection schema predates the HTTP exporter. Existing normalized records st
 
 On the default HTTP path those names identify the historical **OS telemetry source shape**, not the transport. Documentation and UI code should not infer “SSH was used” from the source name alone.
 
-## BMC / Redfish collector
+## Hardware collector (in-band)
 
-COPS reaches BMC networks directly from `<COPS_MGMT>`.
-
-### Preferred read path
-
-Where supported, Redfish is queried for resources such as:
+`<COPS_MGMT>` never reaches a BMC network. The `ipmi` source refreshes by
+requesting the Target Agent hardware capability API on each node:
 
 ```text
-/redfish/v1/Systems
-/redfish/v1/Systems/<system>
-<chassis>/Thermal
-<manager resource>
+GET  /api/v1/hardware
+GET  /api/v1/hardware/<capability>   # health, inventory, sensors,
+                                     # thermal, power, firmware, fru,
+                                     # management
+GET  /api/v1/sel
+POST /api/v1/sel/clear
+POST /api/v1/hardware/power          # on | off | cycle | reset (allowlisted)
 ```
 
-This can provide power state, thermal/fan evidence, product identity, serial number, manufacturer, and controller firmware.
+On the node, `HardwareCollector` resolves two providers:
 
-### Redfish helper (`bin/cops-bmc-redfish`)
+- `OsNativeProvider` — `/proc`, `/sys`, DMI, `lscpu`, `lsblk`, `lspci`,
+  `dmidecode`, `hwmon`, `nvidia-smi`, `ethtool`, machine-id — preferred
+  wherever Linux exposes the fact.
+- `IpmiInbandProvider` — local `ipmitool -I open` against `/dev/ipmi*` —
+  SEL, FRU, SDR/sensors, chassis power.
 
-All management-side BMC traffic runs through `bin/cops-bmc-redfish`, a session-less Redfish client invoked as:
-
-```bash
-python3 bin/cops-bmc-redfish --creds <bmc_creds.json> --node <host> <bmc_ip> <subcmd>...
-```
-
-The helper reads the credential file itself and iterates the configured credential profiles (auth failure → next profile; transport failure → stop). Passwords never appear on argv, in output, or in logs. Its stdout is ipmitool-compatible text so the existing parsers (`cops_ipmi_power_state`, `cops_ipmi_fans`, `cops_ipmi_temperatures`, SEL elist parsing, …) are unchanged.
-
-Supported subcommands include `power status/on/off/cycle/reset` (Redfish `ResetType`), `sensors`/`sdr`/`temp`, `fru`, `sel elist`/`sel clear`, `mc info`, and `sweep`. Failure reporting is explicit: a BMC that cannot be reached or that rejects every credential profile exits 255 with `REDFISH_UNAVAILABLE` on stderr, while a capability the BMC does not expose over Redfish exits 4 with `UNSUPPORTED` — there is no LANplus fallback.
-
-Bulk SEL is deliberately bounded to the most recent entries.
+Capabilities the host cannot serve return an explicit availability state
+(`tool_missing`, `device_missing`, `permission_denied`, `timeout`,
+`command_failed`, `not_supported`, `agent_offline`,
+`hardware_unavailable`, `oob_not_configured`) — never a fabricated
+network-BMC error and never a silent retry through another transport.
 
 ### Power actions
 
-BMC power mutation runs through the same Redfish helper on `<COPS_MGMT>` — `power on|off|cycle|reset|status` map to Redfish `ResetType` actions:
+Chassis power mutation POSTs `/api/v1/hardware/power` on the node agent,
+which executes `ipmitool -I open chassis power <action>` locally.
 
-```bash
-python3 bin/cops-bmc-redfish --creds <creds> --node <host> <bmc_ip> power on
-```
+Consequence: **power-on from a fully powered-off host is unavailable** —
+the agent is offline too, and no out-of-band provider is configured. The
+UI disables the action and explains why.
 
-Power mutation remains protected by authorization, LIVE evidence, Slurm drain/job safety checks, confirmation binding, and audit.
+Power mutation remains protected by authorization, LIVE evidence, Slurm
+drain/job safety checks, agent liveness, confirmation binding, and audit.
 
 ## GPU telemetry
 
@@ -181,19 +183,21 @@ After an action COPS re-reads the exporter state and performs a fast Slurm refre
 
 ## SEL
 
-Two SEL paths exist:
+One SEL path exists — the node agent:
 
-- bulk OOB BMC collection: `cops-sel-oob` → `cops-bmc-redfish sel elist` from `<COPS_MGMT>` (bounded);
-- live in-band exporter access: `GET /api/v1/sel`, with token-gated `POST /api/v1/sel/clear` for verified clear.
+- `GET /api/v1/sel` for bounded recent-window reads;
+- `POST /api/v1/sel/clear` (token-gated, verified by re-read) for clears.
 
-This live path replaced the normal runtime SSH/pdsh SEL fan-out.
+`bin/cops-sel-live` fans the operation out over the node agents and
+publishes verified results. An unreachable agent is a failed target —
+there is no out-of-band second transport.
 
 ## Parallelism
 
 Parallelism depends on the provider:
 
 - node HTTP collection uses the bounded worker pool in `bin/cops-collect-http`;
-- BMC Redfish collection uses bounded local concurrency;
+- hardware requests ride the same agent fan-out (the agent does the local work);
 - Slurm collection is per cluster and can run multiple cluster fetches concurrently;
 - legacy SSH/pdsh parallelism exists only for explicitly selected fallback modes.
 
@@ -235,6 +239,6 @@ The current Development branch does not yet contain a production SNMP provider f
 - [Architecture](architecture.md)
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)
 - [Slurm](slurm.md)
 - [GPU Monitoring](gpu.md)

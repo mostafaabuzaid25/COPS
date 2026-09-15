@@ -8,7 +8,7 @@
 <tspan x="20" dy="18">   +--&gt; Node HTTP exporters --------------------+</tspan>
 <tspan x="20" dy="18">   |      local OS/hardware/GPU commands        |</tspan>
 <tspan x="20" dy="18">   |                                            |</tspan>
-<tspan x="20" dy="18">   +--&gt; BMC Redfish --------------------------+--&gt; Merge --&gt; all.json --&gt; Shiny</tspan>
+<tspan x="20" dy="18">   +--&gt; Node hardware (in-band) --------------+--&gt; Merge --&gt; all.json --&gt; Shiny</tspan>
 <tspan x="20" dy="18">   |                                            |</tspan>
 <tspan x="20" dy="18">   +--&gt; Slurm head HTTP exporters --------------+</tspan>
 <tspan x="20" dy="18">          local Slurm CLI</tspan>

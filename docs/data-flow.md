@@ -71,24 +71,29 @@ exporter unreachable -> silently SSH and pretend normal collection succeeded
 
 `COPS_LEGACY_SSH_FALLBACK=1` can explicitly retry missed nodes through the old SSH/IPMI worker during a controlled rollout. `COPS_USE_HTTP_COLLECTOR=0` explicitly selects the legacy collector instead of HTTP.
 
-## 5. BMC collection
+## 5. Hardware collection (in-band)
 
-BMC evidence is independent of node exporter success.
+Hardware evidence is produced locally on each node by its Target Agent —
+`<COPS_MGMT>` requests `GET /api/v1/hardware/<capability>`; the agent
+answers from OS-native sources (`/proc`, `/sys`, DMI, hwmon) and local
+in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no
+management-side BMC transport: no Redfish, no LANplus, no `ipmitool -H`.
 
-COPS queries Redfish resources for system, chassis, thermal/fan, and manager information through `bin/cops-bmc-redfish` on `<COPS_MGMT>`. When required evidence is unavailable over Redfish, the result is an explicit `REDFISH_UNAVAILABLE`/`UNSUPPORTED` state — there is no LANplus fallback.
+Typical capability requests:
 
-Typical BMC reads (Redfish helper subcommands) are:
-
-```bash
-cops-bmc-redfish ... power status
-cops-bmc-redfish ... sensors
-cops-bmc-redfish ... temp
-cops-bmc-redfish ... fru
-cops-bmc-redfish ... sel elist
-cops-bmc-redfish ... mc info
+```text
+GET /api/v1/hardware/power      # chassis power state (ipmi_inband)
+GET /api/v1/hardware/sensors    # SDR sensor sweep
+GET /api/v1/hardware/thermal    # hwmon + IPMI thermal evidence
+GET /api/v1/hardware/fru        # FRU product/serial identity
+GET /api/v1/sel                 # bounded recent SEL window
 ```
 
-A BMC timeout remains a current BMC failure. Any prior power value retained for operator context must be labeled as last-known and cannot satisfy a live safety interlock.
+A capability the host cannot serve is an explicit availability state
+(`tool_missing`, `device_missing`, `not_supported`, `agent_offline`,
+`oob_not_configured`, ...) — it remains a current source failure. Any
+prior power value retained for operator context must be labeled as
+last-known and cannot satisfy a live safety interlock.
 
 ## 6. GPU telemetry
 
@@ -216,4 +221,4 @@ A current generation that fails to produce all intended records is published as 
 - [Architecture](architecture.md)
 - [API-First Migration](api-migration.md)
 - [Slurm](slurm.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)

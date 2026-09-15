@@ -1,120 +1,146 @@
-# BMC / Redfish Collection
+# Hardware / In-Band IPMI Collection
 
 > [← Back to README](../README.md)
 
 ## Overview
 
-BMC collection is out-of-band and independent of node OS telemetry.
+Hardware collection is **in-band**: every fact COPS reports about a host's
+hardware is produced *on that host* by its Target Agent, from OS-native
+sources and local in-band IPMI.
 
-All management-side BMC traffic uses **Redfish HTTPS** through
-`bin/cops-bmc-redfish`, a session-less Redfish client executed on
-`<COPS_MGMT>`. There is no network IPMI/LANplus transport: a capability the
-BMC does not expose over Redfish reports an explicit
-`REDFISH_UNAVAILABLE`/`UNSUPPORTED` state.
+There is **no out-of-band path**:
 
-Normal BMC collection does not require SSH to the compute node.
+- no Redfish
+- no LANplus / network IPMI (`ipmitool -H`, `-I lan`, `-I lanplus`)
+- no management-side BMC client or credential profile
+- no OOB SEL fan-out
+- no SOL/KVM/iDRAC console transport
+
+A host that is powered off has no reachable agent, so its hardware is
+honestly unavailable — that is the expected behavior, not a gap to work
+around.
 
 See [Data Acquisition and Command Execution](data-acquisition.md) for the complete execution matrix.
 
-## The Redfish helper
+![Hardware / In-band Path](infographics/hardware-collector-path.svg)
 
-`bin/cops-bmc-redfish` is invoked as:
+## The agent hardware API
 
-```bash
-python3 bin/cops-bmc-redfish --creds <bmc_creds.json> --node <host> <bmc_ip> <subcmd>...
+`<COPS_MGMT>` requests capabilities, never commands:
+
+```text
+GET  /api/v1/hardware                  # capability inventory
+GET  /api/v1/hardware/<capability>     # health, inventory, sensors,
+                                       # thermal, power, firmware, fru,
+                                       # management
+GET  /api/v1/sel                       # system event log window
+POST /api/v1/sel/clear                 # token-gated, verified by re-read
+POST /api/v1/hardware/power            # token/mTLS-gated action
 ```
 
-It reads the credential file itself, honors the configured credential
-profiles (remembered per-node profile first; auth failure tries the next
-profile, transport failure stops immediately), and emits
-ipmitool-compatible text on stdout so the existing R parsers are unchanged.
+Each response carries a provenance label naming the provider that produced
+it — `os_native`, `hwmon`, or `ipmi_inband`.
 
-Subcommands cover the surface the old `ipmitool` reads did:
+## Providers
+
+`HardwareCollector` resolves providers in order:
+
+1. `OsNativeProvider` — `/proc`, `/sys`, DMI, `lscpu`, `lsblk`, `lspci`,
+   `dmidecode`, `hwmon`, `nvidia-smi`, `ethtool`, `uptime`, machine-id.
+   Preferred wherever Linux exposes the fact reliably.
+2. `IpmiInbandProvider` — local `ipmitool -I open` against `/dev/ipmi*`.
+   Owns SEL, FRU, SDR/sensors, and chassis power where a local IPMI device
+   exists.
+
+Example command surface (all node-local):
 
 ```bash
-power status|on|off|cycle|reset     # PowerState / ResetType
-sensors | sdr | temp                # chassis Thermal/Power resources
-fru                                 # system identity
-sel elist | sel clear               # LogServices SEL entries
-mc info                             # manager / firmware info
-sweep                               # bounded connectivity probe
+ipmitool -I open mc info
+ipmitool -I open chassis power status
+ipmitool -I open sdr elist
+ipmitool -I open sdr type Temperature
+ipmitool -I open fru print
+ipmitool -I open sel elist last 50
 ```
 
-Redfish can provide:
+A future dedicated out-of-band provider (e.g. `CopsOobProvider`) can plug
+into the same interface without changing the UI or the capability API.
 
-- current power state and power actions
-- temperatures and fans
-- product/model/serial information
-- manufacturer
-- management-controller firmware
-- SEL entries and SEL clear
+## Normalized availability states
 
-Redfish availability varies by BMC generation/vendor. Missing Redfish
-resources produce an explicit unavailable/unsupported state — COPS never
-invents values and never falls back to network IPMI.
+When local IPMI cannot serve a capability the agent returns an explicit
+state instead of a value:
 
-## Credential handling
+| State | Meaning |
+|---|---|
+| `tool_missing` | no `ipmitool` binary |
+| `device_missing` | no `/dev/ipmi*` device / OpenIPMI interface |
+| `permission_denied` | the agent cannot open the device |
+| `timeout` | local command timed out |
+| `command_failed` | `ipmitool` exited non-zero |
+| `not_supported` / `unsupported` | capability absent on this host |
+| `agent_offline` | the agent itself is unreachable |
+| `hardware_unavailable` | no provider could serve the request |
+| `oob_not_configured` | no out-of-band provider exists (expected) |
 
-BMC credentials live in the configured root-only credential file outside
-git. The helper reads them directly; passwords never appear on argv, in
-output, or in logs.
-
-Credential material must not appear in:
-
-- source code
-- browser responses
-- collection JSON
-- command argv
-- logs/audit text
-- rack/inventory CSVs
+These states are first-class UI vocabulary — they are never rewritten into
+a fake `bmc_unreachable` network error.
 
 ## Power actions
 
-The power executor runs through `cops-bmc-redfish` on `<COPS_MGMT>`;
-`power on|off|cycle|reset` map to the Redfish `ResetType` action and
-`power status` to `PowerState`.
+`POST /api/v1/hardware/power` accepts only `on`, `off`, `cycle`, `reset`
+and executes `ipmitool -I open chassis power <action>` locally.
 
-Power mutation remains protected by the higher-level safety boundary:
-exact authorization, LIVE/fresh scheduler evidence, drain/job checks where
-required, confirmation binding, and audit.
+- `on` is effectively a verified no-op when the agent is reachable — a
+  truly powered-off host has no agent to receive the call.
+- Powering **on** a fully powered-off host is **unavailable**: the agent
+  is offline and no out-of-band provider exists. The UI disables the
+  action and says why.
+- The management-side safety interlock is unchanged: exact authorization,
+  fresh drained scheduler evidence, zero active jobs, agent liveness,
+  confirmation binding, and audit.
 
 ## SEL
 
-### Bulk OOB SEL
-
-`bin/cops-sel-oob` drives bounded recent-window SEL collection and
-clear-with-verify operations through the Redfish helper. The result is a
-recent window, not a lifetime SEL count.
-
-### Live in-band SEL
-
-For live node-side SEL, the normal runtime uses the node exporter:
+SEL is available only while the OS/agent is alive and local IPMI works.
 
 ```text
-GET /api/v1/sel
-POST /api/v1/sel/clear
+GET  /api/v1/sel          # bounded recent window
+POST /api/v1/sel/clear    # token-gated; re-read and verified
 ```
 
-Clear is token-gated and verified. This replaced the normal runtime
-SSH/pdsh in-band SEL fan-out.
+`bin/cops-sel-live` fans the operation out over the node agents and
+publishes verified results into the snapshot. An unreachable agent is a
+failed target — there is no second transport to retry through.
 
-## SOL
+The UI distinguishes `SEL available`, `unsupported`, `agent_offline`, and
+`local IPMI unavailable`.
 
-Serial-over-LAN remains a BMC console workflow inside the controlled
-console feature, using the root-only credential source.
+## BMC metadata
 
-## Legacy in-band IPMI
+`bmc_ip` remains stored inventory metadata — useful for operator
+reference, asset documentation, and a future dedicated OOB provider.
+It never triggers a network connection, an identity merge, or an action.
+BMC IP alone can never establish physical identity.
 
-The Target Agent's node-local hardware path may use local in-band IPMI
-(`-I open`) where configured — that is node-local transport, not a
-network protocol. Older pdsh/SSH in-band IPMI paths may remain for
-explicit fallback or compatibility; they cannot serve powered-off systems.
+Legacy BMC credential files that may still exist on disk are inert:
+nothing in the runtime reads them.
+
+## Consoles
+
+- **SSH terminal** — unchanged; interactive SSH is a separate operator
+  workflow.
+- **SOL** — unavailable. Serial-over-LAN required `ipmitool -I lanplus`
+  (network IPMI), which is retired.
+- **KVM / iDRAC** — unavailable. Both proxied a management-host→BMC
+  connection. Operators may open the BMC's own web UI directly from their
+  workstation.
 
 ## Failure semantics
 
-- Redfish timeout, authentication failure, or missing capability remains a
-  current BMC failure (`REDFISH_UNAVAILABLE`/`UNSUPPORTED`).
-- Exporter/OS success does not rewrite the BMC power observation.
+- A local IPMI failure describes the *local* device/tool — never a remote
+  BMC.
+- Agent/OS success does not rewrite the hardware observation.
 - Last-known power may be retained as explicitly historical context only.
 - Last-known state cannot satisfy a current safety interlock.
 

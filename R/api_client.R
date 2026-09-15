@@ -8,10 +8,12 @@
 #     receives already-normalized objects.
 #   * Shiny NEVER runs scontrol / pdsh / ipmitool itself, and is never the
 #     privileged execution engine (rule 56.10).
-#   * COPS runs on the COPS management node, which has direct BMC subnet access and can
-#     reach compute nodes and Slurm head nodes.  IPMI runs via local
-#     ipmitool; node telemetry via local pdsh/ssh; Slurm via SSH to
-#     configured head nodes (configured head nodes).
+#   * COPS runs on the COPS management node.  ALL node hardware access is
+#     through the per-node Target Agent API (OS-native collectors plus local
+#     `ipmitool -I open` on the node itself).  There is no management-side
+#     BMC transport — no network IPMI, no LANplus, no out-of-band client —
+#     and SOL/network power control of a powered-off host is honestly
+#     unavailable until a future dedicated OOB provider exists.
 #
 # Security notes:
 #   * Commands are built as argument VECTORS for system2(), never as shell
@@ -73,9 +75,13 @@ cops_load_clusters <- function() {
   defaults <- list(
     clusters = list(),
     ipmi = list(
-      execution = "local",
+      # In-band hardware collection via node agents.  `interface` is the
+      # local IPMI interface the AGENT uses; there is no network-BMC
+      # interface value.  creds_file is retained only as a deprecated
+      # pointer for legacy config compatibility — nothing reads it.
+      execution = "agent",
       creds_file = if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else "/etc/cops-hpc/bmc_creds.json",
-      interface = "redfish",
+      interface = "inband",
       timeout_s = 10,
       max_workers = 24,
       collection_cycle_min = 10
@@ -135,7 +141,7 @@ cops_load_integrations <- function() {
   defaults <- list(
     monitoring = list(enabled = TRUE, api_url = "", timeout = 5),
     slurm = list(enabled = TRUE, api_url = "", timeout = 30),
-    bmc = list(enabled = TRUE, provider = "ipmi", api_url = "", timeout = 10),
+    bmc = list(enabled = TRUE, provider = "agent_inband", api_url = "", timeout = 10),
     console = list(enabled = TRUE, protocol = "ssh", idle_timeout_minutes = 15),
     inventory = list(enabled = TRUE, api_url = "", timeout = 30),
     network = list(enabled = TRUE, api_url = "", timeout = 30),
@@ -341,29 +347,26 @@ cops_validate_jobid <- function(jobid) {
   jobid
 }
 
-# --- BMC power control (single-node) -----------------------------------------
+# --- Node power control (single-node) ----------------------------------------
 #
-# Runs cops-bmc-redfish against a single BMC locally on the COPS management
-# node (Redfish HTTPS only — there is no LANplus transport in normal COPS
-# operations).  The management node has direct BMC subnet access, so no
-# jumphost or SSH-to-self is needed.  Only whitelisted chassis power
-# subcommands are accepted, and the node name is validated before the helper
-# runs.  This is intentionally narrow: it is not a generic shell.
+# Power actions POST to the Target Agent's `/api/v1/hardware/power`, which
+# executes `ipmitool -I open chassis power <action>` locally on the node.
+# `stat` is a read-only GET of the same capability.  Only whitelisted
+# actions are accepted and the node name is validated before any request.
+# A powered-off host has no reachable agent, so power-ON is honestly
+# unavailable — there is no out-of-band transport to fall back to.
 
 COPS_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
                         "reset" = "Hard reset", "stat" = "Refresh state")
 
 # --- node naming -------------------------------------------------------------
 #
-# Three name forms coexist in this environment and confusing them silently
-# breaks features, so all conversion goes through these helpers:
-#
-#   Slurm name   nodet01    snapshot keys, scontrol, sinfo, pdsh targets
-#   legacy name  node01     rack CSV, bmc_map.txt on the COPS management node
-#
-# The only difference is a 't' inserted before the trailing digits.  Earlier
-# code appended 't' to prefixes that already ended in one, producing names
-# like `gputt063`, so the transform is now guarded in both directions.
+# Multiple name forms coexist in this environment (inventory hostname,
+# Slurm NodeName, OS hostname, FQDN).  They are FACTS from their sources —
+# names are NEVER transformed or guessed (no 't' insertion, no prefix
+# rules).  Resolution goes through the Agent Registry's verified
+# alias/canonical-name map only; a miss returns NULL so callers report
+# honestly instead of guessing an identity.
 
 #' Resolve any name form to the key actually present in the snapshot.
 #' Resolution order: direct hit -> Agent Registry aliases (authoritative,
@@ -955,8 +958,8 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
 
 #' Query the Target Agent in-band hardware API.
 #'
-#' `GET /api/v1/hardware[/<capability>]` — the agent resolves Redfish
-#' in-band first with local `ipmitool -I open` fallback; this function
+#' `GET /api/v1/hardware[/<capability>]` — the agent serves OS-native
+#' collectors plus local `ipmitool -I open` on its own host; this function
 #' never invokes a transport itself.  Per-capability `source`/`provenance`
 #' fields are preserved so callers can see which provider produced data.
 #'
@@ -1168,9 +1171,12 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
     if (is.null(key)) return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
 
-  # Map power commands to chassis power subcommands (helper translates to
-  # Redfish ComputerSystem.Reset; `status` reads PowerState).
-  ipmi_cmd <- switch(cmd,
+  # Map power commands to agent chassis-power actions.  `stat` is a
+  # read-only GET; mutations POST to /api/v1/hardware/power, which the
+  # Target Agent executes via local in-band IPMI (`ipmitool -I open`).
+  # There is no management-side BMC transport — power ON from a fully
+  # powered-off host is unavailable by design (agent is offline too).
+  agent_action <- switch(cmd,
     "on"     = "on",
     "off"    = "off",
     "reset"  = "reset",
@@ -1178,45 +1184,69 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
     "cycle"  = "cycle",
     cmd)
 
-  # Resolve the BMC IP from the canonical map.  The password is looked up by
-  # the same shell-side credential reader used by the collector; it is never
-  # interpolated into a temp script and never held in an R string.
-  bmc_ip <- cops_resolve_bmc_ip(key)
-  if (!nzchar(bmc_ip)) {
-    return(list(ok = FALSE, output = "BMC IP not found"))
+  tls <- cops_agent_tls()
+  timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
+  if (identical(agent_action, "status")) {
+    url <- cops_agent_url_for_host(key, "/api/v1/hardware/power")
+    res <- cops_curl_get_json(url, token = cops_exporter_token(),
+                              timeout = timeout_s,
+                              ca = tls$ca, cert = tls$cert, key = tls$key)
+    if (!isTRUE(res$ok)) {
+      state <- if (grepl("timed out|timeout", cops_or_dash(res$output, ""),
+                         ignore.case = TRUE)) "timeout" else "agent_offline"
+      return(list(ok = FALSE,
+                  command = paste("agent power", cmd, key),
+                  output = cops_or_dash(res$output, "agent unreachable"),
+                  state = state, exit_code = -1L))
+    }
+    out <- res$output
+    # Envelope-unwrapped entry: {ok, source, data:{state,raw}, provenance}.
+    payload <- if (is.list(out) && is.list(out$data)) out$data else list()
+    raw_state <- cops_or_dash(payload$state,
+                              cops_or_dash(out$state, ""))
+    power <- cops_ipmi_power_state(cops_or_dash(payload$raw, ""), raw_state)
+    return(list(ok = TRUE,
+                command = paste("agent power", cmd, key),
+                output = if (is.list(out)) jsonlite::toJSON(out, auto_unbox = TRUE) else as.character(out),
+                state = power, exit_code = 0L))
   }
 
-  creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
-  if (!file.exists(creds_file)) {
-    return(list(ok = FALSE, output = "BMC credential file unavailable"))
+  url <- cops_agent_url_for_host(key, "/api/v1/hardware/power")
+  body <- jsonlite::toJSON(list(action = agent_action), auto_unbox = TRUE)
+  res <- cops_curl_post_json(url, cops_exporter_token(), as.character(body),
+                             raw = TRUE, timeout = timeout_s,
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  output <- if (is.list(res$output)) {
+    cops_or_dash(res$output$detail,
+                 cops_or_dash(res$output$message,
+                              jsonlite::toJSON(res$output, auto_unbox = TRUE)))
+  } else {
+    cops_or_dash(res$output, "")
   }
-
-  # Reuse the collector's BMC command builder: the helper tries configured
-  # profiles in order over Redfish HTTPS; the password never transits argv
-  # or the R session.
-  subcmd <- paste("chassis power", ipmi_cmd)
-  res <- executor(cops_ipmi_cmd(bmc_ip, creds_file, subcmd, key),
-                  timeout = if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout)
-  output <- if (is.character(res$stdout) && length(res$stdout) > 0) res$stdout[1] else ""
-  if (is.character(res$stderr) && nzchar(res$stderr)) {
-    output <- paste(output, res$stderr, sep = if (nzchar(output)) "\n" else "")
+  if (!isTRUE(res$ok)) {
+    state <- if (grepl("timed out|timeout", output, ignore.case = TRUE)) "timeout"
+             else if (grepl("not.supported|unsupported", output, ignore.case = TRUE)) "not_supported"
+             else "agent_offline"
+    return(list(ok = FALSE,
+                command = paste("agent power", cmd, key),
+                output = if (nzchar(output)) output else "agent unreachable",
+                state = state, exit_code = -1L))
   }
-  ok <- res$status == 0L && !grepl("error|fail|invalid|unable", output, ignore.case = TRUE)
-  list(ok = ok,
-       command = paste("redfish power", cmd, key),
+  list(ok = TRUE,
+       command = paste("agent power", cmd, key),
        output = output,
-       state = if (ok) cops_ipmi_power_state(output,
-                                             if (is.character(res$stderr) && length(res$stderr) > 0) res$stderr[1] else "") else "unknown",
-       exit_code = res$status)
+       state = "commanded",
+       exit_code = 0L)
 }
 
-# --- SOL console (Serial-over-LAN) -----------------------------------------
+# --- SOL console (Serial-over-LAN) — RETIRED ---------------------------------
 #
-# Spawns a per-node tmux session on the COPS management node running ipmitool sol activate
-# directly (local execution — no SSH-to-self).  The BMC credential is loaded
-# from the configured root-only file and passed to ipmitool through
-# IPMI_PASSWORD and -E, never via -P.  This keeps the secret out of the local
-# process list, command line, browser, logs, and source code.
+# SOL required `ipmitool -I lanplus -H <bmc>` from the management host —
+# network IPMI, which this architecture prohibits.  There is no in-band
+# SOL path: the serial console payload lives behind the BMC and cannot be
+# reached through the OS.  The entry points below remain so stale callers
+# and session cleanup still work, but every start attempt reports an
+# honest unsupported state until a future dedicated OOB provider exists.
 
 #' Build the fixed remote wrapper for an encoded command.
 #'
@@ -1266,8 +1296,8 @@ cops_ssh_term_start <- function(node) {
 
   # Resolve the SSH target from the merged cache.  ssh_host is the actual
   # Slurm/scheduling host name (and for head/infrastructure nodes it is
-  # usually the same as the host name).  Do not use cops_slurm_name(), which
-  # blindly appends a 't' and breaks names like gpunode01 -> gpunodett01.
+  # usually the same as the host name).  Names are facts — no 't'-insert
+  # or any other naming-convention transform is ever applied.
   data <- cops_cache_read()
   if (is.null(data) || is.null(data$nodes)) {
     return(list(ok = FALSE, error = "Node cache not available"))
@@ -1373,8 +1403,9 @@ cops_ssh_term_send <- function(node, key, literal = FALSE) {
 #' same node reattaches to the existing session.  Only an explicit "Stop SOL"
 #' tears down the tmux session and deactivates SOL on the BMC.
 cops_sol_session_name <- function(node) {
-  node <- cops_canonical_node_name(node)
-  if (is.null(node) || !nzchar(node)) node <- "0"
+  node <- tryCatch(cops_validate_node(node), error = function(e) NULL)
+  node <- cops_or_dash(as.character(node), "")
+  if (!nzchar(node)) node <- "0"
   node <- gsub("[^A-Za-z0-9_.:-]", "", node)
   if (!nzchar(node)) node <- "0"
   paste0("cops-sol-", node)
@@ -1414,98 +1445,34 @@ cops_asset_name_candidates <- function(node) {
   unique(cands[!is.na(cands) & nzchar(cands)])
 }
 
+#' SOL is RETIRED.
+#'
+#' Serial-over-LAN required `ipmitool -I lanplus -H <bmc>` from the
+#' management host — network IPMI, which this architecture prohibits.
+#' There is no in-band SOL (the serial console is a BMC-side payload that
+#' cannot be reached through the OS), and no substitute transport is
+#' silently wired in.  A future dedicated OOB provider may reintroduce a
+#' console capability through the agent API; until then every SOL entry
+#' point reports an honest unsupported state.
+COPS_SOL_UNAVAILABLE <- paste(
+  "SOL console unavailable: requires network IPMI (lanplus), which is",
+  "retired. No out-of-band console provider is configured.")
+
 cops_sol_remote_command <- function(node, op = "activate") {
-  cfg <- cops_load_clusters()
-  bmc_keys <- cops_asset_name_candidates(node)
-  bmc_key <- bmc_keys[1L]
-  bmc_key_list <- paste(bmc_keys, collapse = " ")
-  creds_file <- if (!is.null(cfg$ipmi$creds_file) && nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else if (exists("cops_site")) cops_site()$bmc_creds_file else "/etc/cops-hpc/bmc_creds.json"
-  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("cops_site")) cops_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
-
-  # The bash script. Python reads the root-only credential file locally on
-  # the COPS management node; the password is then exported for ipmitool -E.
-  # For "activate", prepend a deactivate+sleep to make it idempotent.
-  prefix <- if (op == "activate") {
-    "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol deactivate 2>/dev/null; sleep 1; "
-  } else {
-    ""
-  }
-
-  profile_py <- paste0(
-    "import json,base64; c=json.load(open('", creds_file, "')); ",
-    "ks='", bmc_key_list, "'.split(); ",
-    "nc=c.get('node_credentials') or {}; ",
-    "want=next((nc[k] for k in ks if k in nc), None); ",
-    "p=next((x for x in (c.get('profiles') or []) if x.get('id')==want),{}); ",
-    "u=str(p.get('username',c.get('username','root'))); pw=str(p.get('password',c.get('password',''))); ",
-    "print(base64.b64encode(u.encode()).decode()+'|'+base64.b64encode(pw.encode()).decode())"
-  )
-  paste0(
-    "PROFILE=$(python3 -c ", shQuote(profile_py), "); ",
-    "USER=$(printf '%%s' \"${PROFILE%%%%|*}\" | base64 -d); ",
-    "IPMI_PASSWORD=$(printf '%%s' \"${PROFILE#*|}\" | base64 -d); export IPMI_PASSWORD; ",
-    "[ -z \"$USER\" ] && USER=root; ",
-    "BMC=''; for k in %s; do BMC=$(grep \"^$k:\" %s | cut -d: -f2); [ -n \"$BMC\" ] && break; done; ",
-    "[ -z \"$BMC\" ] && { echo \"BMC not found for %s\" >&2; exit 1; }; ",
-    prefix,
-    "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol %s"
-  ) -> script
-  sprintf(script, bmc_key_list, bmc_map, bmc_key, op)
+  # Retained signature for stale call sites — never returns a command.
+  # Must NEVER emit ipmitool/-H/lanplus again.
+  ""
 }
 
-#' Start (or reattach to) a SOL tmux session for `node`.
+#' Start a SOL session — always reports unavailable (lanplus retired).
 #'
-#' Proxmox-style detachable sandbox:
-#'   - The tmux session is keyed on the NODE name, not the Shiny token.
-#'   - If a session already exists for this node, it is reused as-is.
-#'   - Closing the Shiny drawer does NOT kill the session.
-#'   - Only `cops_sol_stop()` tears it down and deactivates SOL on the BMC.
-#'
-#' The `token` argument is accepted for backward compatibility but no longer
-#' determines the session name.
+#' The tmux session keying is preserved so a hypothetical future provider
+#' could reattach to the same session naming, but no session is created.
 cops_sol_start <- function(node, token = NULL) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
-  session <- cops_sol_session_name(node)
-
-  # If a tmux session already exists for this node, reuse it (detachable).
-  has <- system2("tmux", c("has-session", "-t", session),
-                 stdout = FALSE, stderr = FALSE, wait = TRUE)
-  if (identical(as.integer(has), 0L)) {
-    return(list(ok = TRUE, session = session, node = node,
-                output = "SOL session already running (reattached)"))
-  }
-
-  # Build the idempotent activate command (deactivate first, then activate).
-  # ipmitool runs locally on the COPS management node — no SSH hop.
-  local_cmd <- cops_sol_remote_command(node, "activate")
-  # Write the script to a temp file and execute it with `bash <tmpfile>`.
-  # This is critical: if we piped the script to `bash` via stdin, ipmitool
-  # sol activate would inherit bash's stdin (the pipe, at EOF) and exit
-  # immediately.  By using a temp file, bash's stdin is the tmux PTY, so
-  # ipmitool gets interactive terminal input and stays connected.
-  script <- file.path(tempdir(), sprintf("cops-sol-%s.sh", session))
-  writeLines(c("#!/bin/bash", local_cmd), script)
-  Sys.chmod(script, mode = "0700")
-
-  res <- system2("tmux", c("new", "-d", "-s", session, "bash", script),
-                 stdout = TRUE, stderr = TRUE, wait = TRUE)
-  status <- attr(res, "status")
-  if (!is.null(status) && !identical(as.integer(status), 0L)) {
-    return(list(ok = FALSE, error = paste(res, collapse = " "),
-                exit_code = status, session = session))
-  }
-  # Give ipmitool a moment to negotiate the SOL session.  If it exits
-  # immediately (bad BMC, credentials, or network) the tmux session will be
-  # gone; failing fast here avoids opening a dead pop-up window.
-  Sys.sleep(1)
-  has <- system2("tmux", c("has-session", "-t", session),
-                 stdout = FALSE, stderr = FALSE, wait = TRUE)
-  if (!identical(as.integer(has), 0L)) {
-    return(list(ok = FALSE, error = "SOL session exited immediately (BMC/credential/network error)",
-                session = session))
-  }
-  list(ok = TRUE, session = session, node = node, output = "SOL session started")
+  list(ok = FALSE, error = COPS_SOL_UNAVAILABLE,
+       session = cops_sol_session_name(node), state = "not_supported")
 }
 
 #' Stop the SOL tmux session and run a one-shot `sol deactivate` locally.
@@ -2219,9 +2186,9 @@ cops_sel_async_parse <- function(check) {
 # ---------------------------------------------------------------------------
 # Generic background HTTP jobs
 #
-# The Shiny action state machines (power, Slurm maintenance, host actions,
-# lanplus sweep) must never block the event loop on a slow BMC/agent/
-# controller round-trip.  These helpers run curl detached via
+# The Shiny action state machines (power, Slurm maintenance, host actions)
+# must never block the event loop on a slow agent/controller round-trip.
+# These helpers run curl detached via
 # cops_start_background(); the caller polls with cops_sel_async_check() and
 # decodes the finished job with cops_http_async_parse()/cops_api_async_result().
 # ---------------------------------------------------------------------------

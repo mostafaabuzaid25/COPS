@@ -13,6 +13,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Hardware acquisition: management-side BMC transports retired
+
+- All management-side BMC transports are removed: no Redfish, no LANplus,
+  no network IPMI (`ipmitool -H`), no out-of-band fallback. Hardware
+  evidence is produced **on each node** by its Target Agent.
+- `agent/cops_agent/collectors/hardware.py` now resolves
+  `OsNativeProvider` (`/proc`, `/sys`, DMI, hwmon) then
+  `IpmiInbandProvider` (`ipmitool -I open` → `/dev/ipmi*`), with
+  per-capability provenance and explicit availability states
+  (`tool_missing`, `device_missing`, `permission_denied`, `not_supported`,
+  `agent_offline`, `hardware_unavailable`, `oob_not_configured`).
+- New agent action `POST /api/v1/hardware/power` (allowlisted
+  on/off/cycle/reset) runs `ipmitool -I open chassis power <action>`
+  locally; `cops_ipmi_power()` posts to it. Power-ON of a fully
+  powered-off host is honestly unavailable — no OOB provider exists.
+- Removed: `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, the Redfish sweep
+  UI, BMC credential-profile reads, and SOL/KVM/iDRAC console transports
+  (SOL/KVM/iDRAC now report explicit unavailability).
+- SEL is agent-backed end to end: `GET /api/v1/sel`, token-gated
+  `POST /api/v1/sel/clear` (verified by re-read), and the in-band-only
+  `bin/cops-sel-live` fleet fan-out.
+- Identity registry schema v3 adds `migration_state`; new read-only
+  `migration-report` (R module + service + API route + edge whitelist +
+  Agent Management column) classifies rollout state per asset.
+- Docs and SVGs rewritten for the in-band architecture;
+  `redfish-collector-path.svg` replaced by `hardware-collector-path.svg`.
+
 ### Security and correctness
 
 - `cops_ipmi_cmd()` now tokenises and quotes each subcommand word before

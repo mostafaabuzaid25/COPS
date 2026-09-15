@@ -11,10 +11,10 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the transp
 | Layer | Required behavior |
 |---|---|
 | Frontend | Nginx terminates HTTPS/WebSockets and receives the constrained reverse tunnel; no collectors or infrastructure commands |
-| Management | R/Shiny, orchestration, merge/cache, BMC Redfish, reports, notifications, audit, consoles |
+| Management | R/Shiny, orchestration, merge/cache, agent API client, reports, notifications, audit, consoles |
 | Managed Linux nodes | Native `cops-exporter` reachable from the management host over HTTP |
 | Slurm head/login hosts | Native `cops-exporter` with local Slurm CLI available |
-| BMC network | Redfish HTTPS reachable directly from the management host |
+| Hardware | Collected in-band on each node by its Target Agent — no BMC network access required |
 
 Normal node/Slurm telemetry does **not** require passwordless SSH to every managed host. SSH is required only for workflows that intentionally use it: interactive terminals, administrator bootstrap/exporter installation, reverse tunnel setup, custom remote rules, and explicit legacy fallback.
 
@@ -25,7 +25,7 @@ Typical requirements include:
 - enterprise Linux 8/9 family or another tested Linux distribution;
 - R 4.3.3 or newer and packages restored from `renv.lock`;
 - `curl`;
-- Python 3 (stdlib only) for `bin/cops-bmc-redfish` BMC access; `ipmitool` only where vendor SOL console workflows are enabled;
+- Python 3 (stdlib only) for `bin/cops-api`, `bin/cops-collect-http`, and related helpers; `ipmitool` is needed only on managed nodes for in-band hardware collection (`-I open`);
 - OpenSSH client + `tmux` for explicit console/bootstrap/tunnel workflows;
 - GNU Parallel/pdsh only for retained legacy/administrative paths;
 - report toolchain where reports are enabled;
@@ -80,13 +80,12 @@ Use the narrowest owner/group permissions possible. BMC and exporter tokens must
 Create the root-only credential profile file outside git:
 
 ```bash
-sudo install -m 0600 /dev/null /etc/cops-hpc/bmc_creds.json
-sudoedit /etc/cops-hpc/bmc_creds.json
 ```
 
-`bin/cops-bmc-redfish` reads BMC passwords from this file internally — they never appear on argv, in output, or in logs.
-
-Verify BMC reachability from the management host rather than from the frontend.
+BMC credential files are no longer required by any runtime path — the
+management-side BMC transports (Redfish/network IPMI) are retired and
+hardware access is in-band on each node. Any legacy `bmc_creds.json` left
+on disk is inert and can be retired on the operator's schedule.
 
 ## Deploy the native node exporter
 
@@ -237,7 +236,7 @@ Then verify representative targets:
 - CPU exporter health/system/CPU/memory/storage/network;
 - GPU exporter `/api/v1/gpu`;
 - Slurm exporter `/slurm` and structured Slurm health;
-- Redfish BMC reads;
+- node agent hardware reads (`/api/v1/hardware/*`, in-band);
 - one authorized and one denied action;
 - snapshot merge/publication;
 - notification/report workflows;

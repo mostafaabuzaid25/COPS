@@ -17,8 +17,8 @@
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- HTTP --&gt; Slurm head exporter -----&gt; local sinfo/scontrol/squeue/sacct</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTPS ----------------------------&gt; BMC Redfish</tspan>
+<tspan x="20" dy="18">   +-- HTTP ----------------------------&gt; node agent /api/v1/hardware/*</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- local Redfish HTTPS --------&gt; BMC</tspan>
+<tspan x="20" dy="18">   +-- local in-band IPMI + OS-native ---&gt; node hardware</tspan>
 </text>
 </svg>

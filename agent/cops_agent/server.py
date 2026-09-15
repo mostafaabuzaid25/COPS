@@ -8,9 +8,10 @@ adds the Agent Mode surface:
     GET  /api/v1/agent/action-status
     GET  /api/v1/slurm/identity|identity-map  (controller profile)
     GET  /api/v1/vms                          (hypervisor profile)
-    GET  /api/v1/hardware[/<capability>]      (in-band Redfish/IPMI)
+    GET  /api/v1/hardware[/<capability>]      (OS-native + in-band IPMI)
     GET  /metrics                             (OpenMetrics)
     POST /api/v1/agent/actions/update|reboot|shutdown
+    POST /api/v1/hardware/power               (in-band chassis power)
     POST /api/v1/vm/<name>/start|shutdown|stop|reset
 
 Profile gating: endpoints tagged to a collector return 404 when the active
@@ -562,7 +563,8 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         m = re.match(r"^/api/v1/slurm/nodes/([A-Za-z0-9._\-]{1,256})/"
                      r"(drain|resume)$", path)
         is_sel_clear = path == "/api/v1/sel/clear"
-        if not m and not is_sel_clear:
+        is_power = path == "/api/v1/hardware/power"
+        if not m and not is_sel_clear and not is_power:
             return self._send_json(api(False, status="not_found",
                                        message="unknown endpoint"), status=404)
         if not self.state.action_authenticated(self):
@@ -577,6 +579,22 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 return self._send_json(api(
                     False, status="backend_failure", message=str(e)),
                     status=500)
+        if is_power:
+            body = self._read_body()
+            action = ""
+            if isinstance(body, dict):
+                action = str(body.get("action", ""))[:16]
+            try:
+                ok, data, detail = hw_mod.ipmi_chassis_power(action)
+            except Exception as e:
+                return self._send_json(api(
+                    False, status="backend_failure", message=str(e)),
+                    status=500)
+            fail_state = (data or {}).get("state") or "command_failed"
+            return self._send_json(api(
+                ok, data,
+                status="" if ok else fail_state,
+                message="" if ok else (detail or "power action failed")))
         node, action = m.group(1), m.group(2)
         reason = ""
         body = self._read_body()

@@ -510,6 +510,10 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
   colv <- function(nm) {
     if (nm %in% names(agents)) agents[[nm]] else rep("", nrow(agents))
   }
+  # One read-only registry pass classifies every asset's migration posture
+  # (interrupted-rollout detection).  Empty map when unavailable.
+  migration_map <- if (exists("cops_migration_class_map", mode = "function"))
+    tryCatch(cops_migration_class_map(), error = function(e) list()) else list()
   out <- data.frame(
     Node = node_names,
     Role = vapply(seq_len(nrow(agents)), function(i) {
@@ -540,6 +544,13 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
     Policy = cops_or_dash_vec(colv("update_policy")),
     `Last Seen` = vapply(seq_len(nrow(agents)), function(i)
       cops_agent_seen_age(agents$last_seen[i]), character(1)),
+    Migration = vapply(seq_len(nrow(agents)), function(i) {
+      cls <- migration_map[[agents$asset_id[i]]]
+      if (is.null(cls)) return('<span class="cops-muted">—</span>')
+      lab <- gsub("_", " ", tolower(cls$class))
+      as.character(span(title = cls$recommendation,
+        cops_ds_pill(lab, cops_migration_class_kind(cls$class))))
+    }, character(1)),
     Cluster = cops_or_dash_vec(agents$cluster),
     `Slurm Name` = cops_or_dash_vec(agents$slurm_name),
     `SSH Host` = cops_or_dash_vec(agents$ssh_host),

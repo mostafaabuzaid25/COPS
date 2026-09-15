@@ -17,9 +17,9 @@
 <tspan x="20" dy="18">   |                        |</tspan>
 <tspan x="20" dy="18">   |                        +-- local sinfo/scontrol/squeue/sacct</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- HTTPS ---------&gt; BMC / iDRAC / Redfish</tspan>
+<tspan x="20" dy="18">   +-- HTTPS ---------&gt; node agent /api/v1/hardware/*</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- local Redfish HTTPS on &lt;COPS_MGMT&gt; ---&gt; BMC</tspan>
+<tspan x="20" dy="18">   +-- OS-native + ipmitool -I open ---&gt; node hardware</tspan>
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- SSH -----------&gt; managed node only for an explicit interactive console,</tspan>
 <tspan x="20" dy="18">                        administrator bootstrap, custom-rule execution, or</tspan>

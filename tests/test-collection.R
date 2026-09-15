@@ -107,14 +107,29 @@ expect_equal(jsonlite::fromJSON(file.path(stale_root, "config", "fetch_status.js
 
 expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
 expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
+# Normalized in-band availability states (agent-side `ipmitool -I open`).
+expect_equal(cops_ipmi_power_state("", "tool_missing"), "tool_missing",
+             "in-band tool-missing state passes through")
+expect_equal(cops_ipmi_power_state("", "device_missing"), "device_missing",
+             "in-band device-missing state passes through")
+expect_equal(cops_ipmi_power_state("", "permission_denied"), "permission_denied",
+             "in-band permission state passes through")
+expect_equal(cops_ipmi_power_state("", "unsupported"), "unsupported",
+             "in-band unsupported state passes through")
+expect_equal(cops_ipmi_power_state("", "agent_offline"), "agent_offline",
+             "agent-offline is its own honest state")
+expect_equal(cops_ipmi_power_state("", "oob_not_configured"), "oob_not_configured",
+             "no out-of-band provider is an explicit state, not a failure")
+# Historical stored states remain valid labels — a record written before the
+# transport retirement keeps its value (validators accept the vocabulary).
+expect(all(c("bmc_unreachable", "redfish_unavailable") %in% COPS_POWER_STATES),
+       "historical network-BMC states stay valid for stored records")
+# Legacy network-IPMI error text is re-normalized into the in-band
+# vocabulary — it can no longer be produced at runtime.
 expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
-             "bmc_unreachable", "IPMI unreachable parser")
-expect_equal(cops_ipmi_power_state("", "UNSUPPORTED: no LogService found"),
-             "unsupported", "Redfish UNSUPPORTED maps to its own state")
-expect_equal(cops_ipmi_power_state("", "REDFISH_UNAVAILABLE: auth:401"),
-             "redfish_unavailable", "Redfish auth failure is not 'unreachable'")
+             "command_failed", "legacy unreachable text maps to an in-band failure state")
 expect_equal(cops_ipmi_power_state("", "REDFISH_UNAVAILABLE: transport:timed out"),
-             "bmc_unreachable", "Redfish transport failure still means unreachable")
+             "timeout", "retired transport text maps to an in-band failure state")
 last_known <- cops_ipmi_with_last_known(
   list(power = "bmc_unreachable", state = "failed", collected_at = "2026-08-31T12:10:00Z"),
   list(power = "off", state = "collected", collected_at = "2026-08-31T12:00:00Z"))
@@ -153,27 +168,17 @@ expect_equal(gpu_parsed$gpus[[1]]$memory_used_mb, 53037, "GPU memory parser")
 expect_equal(gpu_parsed$gpus[[1]]$power_limit_w, 700, "GPU power limit parser")
 expect_equal(gpu_parsed$gpus[[1]]$clock_gr_mhz, 1980, "GPU clock parser")
 expect_equal(gpu_parsed$gpus[[1]]$pstate, "P0", "GPU pstate parser")
-profile_reader <- cops_bmc_profile_reader("/protected/bmc.json")
-expect(grepl("node_credentials", profile_reader, fixed = TRUE),
-       "BMC profile reader must prioritize remembered per-node credentials")
-expect(grepl("profiles", profile_reader, fixed = TRUE),
-       "BMC profile reader must support ordered credential profiles")
-profile_cmd <- cops_ipmi_cmd("10.0.0.1", "/protected/bmc.json", "chassis power status", "node1")
-expect(grepl("cops-bmc-redfish", profile_cmd, fixed = TRUE),
-       "BMC commands must route through the Redfish helper")
-expect(grepl("--creds", profile_cmd, fixed = TRUE),
-       "the Redfish helper must receive the credential file path")
-expect(grepl("'chassis' 'power' 'status'", profile_cmd, fixed = TRUE),
-       "the subcommand must be passed as quoted tokens")
-expect(!grepl("lanplus", profile_cmd, fixed = TRUE),
-       "no LANplus transport may remain in BMC commands")
-# The helper owns credential-profile iteration: auth failures try the next
-# profile, transport failures stop immediately (bin/cops-bmc-redfish).
-helper_src <- paste(readLines("bin/cops-bmc-redfish"), collapse = "\n")
-expect(grepl('startswith("auth:")', helper_src, fixed = TRUE),
-       "helper must retry the next profile on auth failure")
-expect(grepl("network is unreachable", helper_src, fixed = TRUE),
-       "helper must classify transport failures")
+# Retired transports: no management-side BMC client remains.  Hardware data
+# arrives through the Target Agent API (in-band ipmitool on the node), so the
+# old OOB command builder and credential-profile reader must not exist.
+expect(!exists("cops_ipmi_cmd", mode = "function"),
+       "management-side BMC command builder is retired")
+expect(!exists("cops_bmc_profile_reader", mode = "function"),
+       "management-side BMC credential profiles are retired")
+expect(!file.exists(file.path(repo, "bin", "cops-bmc-redfish")),
+       "the Redfish helper is deleted")
+expect(!file.exists(file.path(repo, "bin", "cops-sel-oob")),
+       "the OOB SEL fan-out is deleted")
 expect_equal(cops_classify_ssh_error(255, "Permission denied (publickey)"),
              "authentication_failed", "SSH auth classification must precede generic 255")
 expect_equal(cops_classify_ssh_error(255, "Host key verification failed"),
@@ -217,7 +222,7 @@ expect_equal(cops_kind_from_profile("cpu", "cable-management-kh10-u39"),
 helper_path <- file.path(tmp, "inventory-helper.csv")
 helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
   profile = "cpu",
-  bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "lanplus",
+  bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "ipmi_inband",
   stringsAsFactors = FALSE)
 expect(cops_inventory_write(helper, helper_path), "canonical inventory atomic write")
 helper_read <- cops_inventory_frame(helper_path)
@@ -234,13 +239,13 @@ expect(!nzchar(helper_read$ssh_host[1]) || is.na(helper_read$ssh_host[1]),
 # Only BMC facts persist — identity/routing is agent-populated and derived.
 cache_facts <- list(comp1 = list(
   cluster = "test-live", ssh_host = "compt1",
-  bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "lanplus"))
+  bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "ipmi_inband"))
 expect(cops_update_inventory_facts(helper_read, cache_facts, helper_path),
        "inventory facts update must succeed")
 helper_updated <- cops_inventory_frame(helper_path)
 expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
 expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
-expect_equal(helper_updated$bmc_check[1], "lanplus", "inventory BMC check synced from cache")
+expect_equal(helper_updated$bmc_check[1], "ipmi_inband", "inventory BMC check synced from cache")
 expect(is.na(helper_updated$ssh_host[1]) || !nzchar(helper_updated$ssh_host[1]),
        "ssh_host is a live registry route, not a persisted file fact")
 expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
@@ -448,10 +453,21 @@ expect_equal(length(slurm_groups), 2L, "scheduler fan-out excludes bare-metal gr
 expect_equal(vapply(slurm_groups, function(x) x$name, character(1)), c("alpha", "legacy"),
              "scheduler fan-out preserves configured scheduler groups")
 
-worker_source <- paste(readLines(file.path(repo, "bin", "cops-collect-one-node"), warn = FALSE),
-                       collapse = "\n")
-expect(grepl('bmc_ip in {"0.0.0.0", "::", "-"}', worker_source, fixed = TRUE),
-       "node worker skips invalid BMC placeholders without a network timeout")
+worker_lines <- readLines(file.path(repo, "bin", "cops-collect-one-node"),
+                          warn = FALSE)
+worker_source <- paste(worker_lines, collapse = "\n")
+expect(grepl('"oob_not_configured"', worker_source, fixed = TRUE),
+       "node worker reports explicit oob_not_configured — no BMC transport exists")
+# Doc comments/docstrings may name retired transports; executable lines may
+# not.  Drop comments, then drop the module docstring block.
+worker_code <- grep("^\\s*#", worker_lines, value = TRUE, invert = TRUE)
+doc_bounds <- grep('^\\s*"""', worker_code)
+if (length(doc_bounds) >= 2L) {
+  worker_code <- worker_code[-seq(doc_bounds[1L], doc_bounds[2L])]
+}
+expect(!any(grepl("ipmitool|redfish|lanplus|urllib|requests\\.",
+                  worker_code, ignore.case = TRUE)),
+       "node worker never opens a BMC/network hardware connection")
 old_parse_workers <- Sys.getenv("COPS_RAW_PARSE_WORKERS", unset = NA_character_)
 Sys.setenv(COPS_RAW_PARSE_WORKERS = "4")
 expect_equal(length(cops_process_raw_node_batch(character(0))), 0L,

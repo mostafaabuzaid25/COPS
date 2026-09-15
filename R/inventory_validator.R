@@ -34,8 +34,18 @@ COPS_INVENTORY_PROFILES <- c(
   "vm-guest", "hypervisor", "generic", "auto"
 )
 
-COPS_BMC_STATES <- c("lanplus", "open", "redfish", "redfish_unavailable",
-                     "unsupported", "unknown", "bmc_unreachable", "-")
+# BMC CHECK is a provenance/availability label, not a transport choice.
+# Active values describe in-band/OS-native agent collection; retired
+# transports (lanplus/redfish) remain listed so historical inventory rows
+# still validate, but nothing in the runtime produces them anymore.
+COPS_BMC_STATES <- c("ipmi_inband", "os_native", "open", "unsupported",
+                     "not_supported", "device_missing", "tool_missing",
+                     "permission_denied", "agent_offline",
+                     "hardware_unavailable", "oob_not_configured",
+                     "command_failed", "timeout", "unknown",
+                     # retired transports — historical rows only
+                     "lanplus", "redfish", "redfish_unavailable",
+                     "bmc_unreachable", "-")
 COPS_DEFAULT_RACK_HEIGHT <- 42L
 
 COPS_BMC_IPV4_RE <- paste0(
@@ -551,15 +561,15 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     } else if (!(bmc_check %in% COPS_BMC_STATES)) {
       issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_check",
                           sprintf("unknown BMC CHECK value '%s'", row$bmc_check))
-    } else if (bmc_check %in% c("lanplus", "redfish", "redfish_unavailable",
-                                "bmc_unreachable")) {
+    } else if (bmc_check %in% c("lanplus", "redfish", "redfish_unavailable")) {
+      # Retired transports: a live check value can no longer be produced —
+      # flag so operators normalize the row to an in-band/OS-native label.
+      issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_check",
+                          sprintf("BMC CHECK '%s' is a retired transport label; use ipmi_inband/os_native or an availability state", bmc_check))
+    } else if (bmc_check %in% c("ipmi_inband", "os_native", "bmc_unreachable")) {
       if (!nzchar(bmc_ip)) {
-        issues <- cops_issue(issues, "error", row$line_no, hostname, "bmc_ip",
-                            sprintf("BMC CHECK '%s' requires BMC IP", bmc_check))
-      }
-      if (!nzchar(bmc_user)) {
-        issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_user",
-                            sprintf("BMC CHECK '%s' normally requires BMC USER", bmc_check))
+        issues <- cops_issue(issues, "info", row$line_no, hostname, "bmc_ip",
+                            sprintf("BMC CHECK '%s' — BMC IP is optional metadata under in-band collection", bmc_check))
       }
     }
 

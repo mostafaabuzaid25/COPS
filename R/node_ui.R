@@ -1207,29 +1207,17 @@ cops_tab_console <- function(node, agent_detail = NULL) {
         "Head/infrastructure node — Slurm drain/resume not applicable") else NULL
     ),
 
-    # --- Graphical Console (noVNC iDRAC KVM) -------------------------------
-    cops_section("Graphical Console",
+    # --- Power control (in-band via Target Agent) --------------------------
+    cops_section("Power Control",
       p(class = "cops-muted",
-        "iDRAC KVM via noVNC. Requires admin role. A VNC password prompt will appear."),
+        "Chassis power runs on the node through its Target Agent (local in-band IPMI). No out-of-band provider is configured — a powered-off host cannot be powered on remotely."),
       div(class = "cops-control-grid",
-        cops_control_actions(
-          if (nzchar(bmc_ip)) {
-            tagList(
-              cops_action_button("open_kvm", "Open KVM",
-                           class = "btn btn-sm btn-info"),
-              cops_action_button("open_idrac", "Open iDRAC",
-                           class = "btn btn-sm btn-info")
-            )
-          } else span(class = "cops-muted", "BMC IP not known")
-        ),
         cops_kv("Power State", cops_pill(pw$text, pw$kind)),
         cops_kv("Safety interlock", if (allowed)
           cops_pill("DRAINED · POWER CONTROL ENABLED", "good")
           else cops_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
         cops_kv("", uiOutput("power_action_output"))
-      ),
-      p(class = "cops-muted",
-        "Power ON / OFF / Reset buttons are inside the SOL console window. Approval is required before any command is executed.")
+      )
     ),
 
     # --- Operating System (via Target Agent) -------------------------------
@@ -1241,7 +1229,7 @@ cops_tab_console <- function(node, agent_detail = NULL) {
       cops_section("Operating System",
         p(class = "cops-muted",
           "Graceful OS lifecycle through cops-updater on the Target Agent. ",
-          "Physical power/reset remains Out-of-Band (BMC) below."),
+          "Chassis power/reset runs in-band on the agent (local IPMI) above."),
         div(class = "cops-control-grid",
           cops_kv("Agent", cops_pill(agent_state,
                                      cops_agent_state_kind(agent_state))),
@@ -1259,10 +1247,10 @@ cops_tab_console <- function(node, agent_detail = NULL) {
             uiOutput("agent_action_output"))))
     } else NULL,
 
-    # --- Serial / Shell ----------------------------------------------------
-    cops_section("Serial / Shell",
+    # --- Shell -------------------------------------------------------------
+    cops_section("Shell",
       p(class = "cops-muted",
-        "SOL serial console and SSH terminal. Requires admin role."),
+        "SSH terminal. Requires admin role. The SOL serial console is unavailable — it required network IPMI (lanplus), which is retired."),
       div(class = "cops-control-grid",
         if (!is.null(agent_detail) &&
             nzchar(cops_or_dash(agent_detail$asset$ssh_host, ""))) {
@@ -1274,8 +1262,6 @@ cops_tab_console <- function(node, agent_detail = NULL) {
             cops_agent_prov_badge("agent+cops-validation", "verified")))
         } else NULL,
         cops_control_actions(
-          cops_action_button("sol_open_window", "Open SOL",
-                       class = "btn btn-sm btn-info"),
           cops_action_button("sol_open_ssh", "Open SSH Terminal",
                        class = "btn btn-sm btn-info")
         ),
@@ -1316,7 +1302,7 @@ cops_tab_power <- function(node) {
   }
 
   tagList(
-    cops_section("IPMI Power State",
+    cops_section("Power State (in-band)",
       cops_kv("Power state", pw$text),
       cops_kv("Last collected", cops_or_dash(node$bmc$collected_at, "unknown"))
     ),
@@ -1333,7 +1319,7 @@ cops_tab_power <- function(node) {
         tagList(
           p(class = "cops-error",
             icon("exclamation-triangle"),
-            " Power ON / OFF are disabled. The node must be in a Slurm DRAIN state before IPMI power control is permitted."),
+            " Power ON / OFF are disabled. The node must be Slurm-drained and its Target Agent reachable — in-band power runs on the node itself; no out-of-band provider exists."),
           uiOutput("power_action_output")
         )
       }
@@ -1410,7 +1396,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
         column(4, textInput("commission_bmc_user", "BMC User", value = "",
                             placeholder = "e.g. root")),
         column(4, textInput("commission_bmc_check", "BMC Check", value = "",
-                            placeholder = "e.g. lanplus"))
+                            placeholder = "e.g. ipmi_inband"))
       ),
       uiOutput("commission_result")
     )
@@ -1521,6 +1507,17 @@ cops_power_label <- function(node) {
          "off"  = list(text = "POWER OFF", kind = "bad"),
          "rebooting" = list(text = "REBOOTING", kind = "warn"),
          "bmc_unreachable" = list(text = "BMC UNREACHABLE", kind = "warn"),
+         # In-band availability vocabulary — distinct from power readings.
+         "agent_offline" = list(text = "AGENT OFFLINE", kind = "warn"),
+         "hardware_unavailable" = list(text = "HARDWARE UNAVAILABLE", kind = "warn"),
+         "oob_not_configured" = list(text = "NO OUT-OF-BAND PROVIDER", kind = "warn"),
+         "tool_missing" = list(text = "LOCAL IPMI TOOL MISSING", kind = "warn"),
+         "device_missing" = list(text = "LOCAL IPMI DEVICE MISSING", kind = "warn"),
+         "permission_denied" = list(text = "LOCAL IPMI PERMISSION DENIED", kind = "warn"),
+         "not_supported" = list(text = "LOCAL IPMI NOT SUPPORTED", kind = "warn"),
+         "unsupported" = list(text = "HARDWARE UNSUPPORTED", kind = "warn"),
+         "timeout" = list(text = "LOCAL IPMI TIMEOUT", kind = "warn"),
+         "command_failed" = list(text = "LOCAL IPMI FAILED", kind = "warn"),
          list(text = "POWER STATE UNAVAILABLE", kind = "warn"))
 }
 

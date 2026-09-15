@@ -131,6 +131,7 @@ EDGE_READ_COMMANDS = {
     "agent-list",
     "agent-get",
     "agent-resolve",
+    "migration-report",
 }
 CMD_TIMEOUT = int(os.environ.get("COPS_API_CMD_TIMEOUT", "180"))
 COLLECTION_FILE = os.environ.get(
@@ -288,6 +289,7 @@ COMMANDS = {
     "agent-update-all": {"action": True, "payload": True,
                          "perm": "agent.update"},
     "agent-resolve": {"action": False, "perm": "agent.read"},
+    "migration-report": {"action": False, "perm": "agent.read"},
     "identity-refresh": {"action": True, "perm": "identity.manage"},
     "release-register": {"action": True, "payload": True,
                          "perm": "agent.update"},

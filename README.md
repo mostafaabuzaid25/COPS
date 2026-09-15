@@ -2,14 +2,14 @@
 
 **Cluster Operations Platform & Services**
 
-COPS is an HPC and GPU data-center operations platform built around a cache-driven R/Shiny frontend, native node exporters, independent BMC/Redfish/IPMI collection, Slurm integration, guarded maintenance actions, notifications, reports, and topology views.
+COPS is an HPC and GPU data-center operations platform built around a cache-driven R/Shiny frontend, native node exporters, independent in-band hardware collection, Slurm integration, guarded maintenance actions, notifications, reports, and topology views.
 
 The current runtime architecture is **API-first**:
 
 - CPU/GPU/login-node telemetry is requested over HTTP from `cops-exporter`.
 - Linux inspection commands execute locally on the managed node.
 - Slurm collection/actions use the exporter on the configured head/login host; Slurm CLI executes locally there.
-- BMC telemetry uses Redfish HTTPS from the COPS management host. There is no LANplus/IPMI fallback — capabilities a BMC does not expose over Redfish report an explicit unsupported/unavailable state.
+- Hardware telemetry is collected **in-band on each node** by its Target Agent (OS-native sources + local `ipmitool -I open`). There is no management-side BMC transport — no Redfish, no LANplus, no network IPMI; an offline host reports an explicit unavailable state.
 - Interactive SSH remains an explicit console workflow, not the default monitoring transport.
 - Legacy SSH/pdsh collection remains only as an explicit transition/fallback mode.
 
@@ -36,11 +36,11 @@ Browser
 <COPS_FND>  (HTTPS access only)
    |
    v
-<COPS_MGMT> (Shiny + orchestration + merge/cache + BMC Redfish)
+<COPS_MGMT> (Shiny + orchestration + merge/cache + agent API client)
    |
-   +-- HTTP --> node cops-exporter ------> local Linux commands
-   +-- HTTP --> Slurm head exporter -----> local Slurm CLI
-   +-- HTTPS ----------------------------> BMC Redfish
+   +-- HTTP --> node agent -------------> local Linux commands
+   +-- HTTP --> Slurm head agent --------> local Slurm CLI
+   +-- HTTP --> node agent hw API -------> OS-native + in-band IPMI
 ```
 
 The frontend host is not a compute jump host and does not run collectors.
@@ -67,15 +67,15 @@ For Slurm:
 COPS -> HTTP API -> head exporter -> local sinfo/scontrol/squeue/sacct
 ```
 
-For BMC:
+For hardware:
 
 ```text
-COPS -> Redfish HTTPS -> BMC
+COPS -> agent HTTP API -> on-node OS-native + ipmitool -I open
 ```
 
 ## Data collection
 
-COPS keeps independent evidence domains for BMC, OS/node telemetry, and Slurm.
+COPS keeps independent evidence domains for hardware (in-band), OS/node telemetry, and Slurm.
 
 ### Node telemetry
 
@@ -119,11 +119,20 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 not `State=RESUME`.
 
-### BMC
+### Hardware (in-band)
 
-BMC telemetry uses Redfish HTTPS exclusively. `bin/cops-bmc-redfish` covers the resource surface the old `ipmitool` commands did — chassis power state/actions, sensors, FRU, SEL (`elist`), and MC info — and emits ipmitool-compatible text so downstream parsers are unchanged.
+Hardware telemetry is produced on each node by its Target Agent:
+`GET /api/v1/hardware/<capability>` answers from OS-native sources
+(`/proc`, `/sys`, DMI, hwmon) and local in-band IPMI
+(`ipmitool -I open` → `/dev/ipmi*`) — chassis power state, sensors,
+FRU, SEL, and controller info — with per-capability provenance.
 
-A BMC capability that Redfish cannot supply reports an explicit `REDFISH_UNAVAILABLE`/`UNSUPPORTED` state. There is no LANplus/IPMI fallback. Power mutation also runs through the same Redfish helper.
+A capability the host cannot serve reports an explicit availability
+state (`tool_missing`, `device_missing`, `not_supported`,
+`agent_offline`, `oob_not_configured`, ...). Power mutation posts to the
+agent's allowlisted `POST /api/v1/hardware/power`; a powered-off host
+has no reachable agent, so power-ON is honestly unavailable — there is
+no out-of-band fallback.
 
 ### Compatibility naming
 
@@ -139,17 +148,17 @@ Slurm GRES is used to determine whether GPUs are expected on scheduler-managed n
 
 ## Network topology
 
-Network topology currently derives primarily from node-side OS evidence, inventory, BMC addresses, and normalized interface/route data.
+Network topology currently derives primarily from node-side OS evidence, inventory, bmc_ip metadata, and normalized interface/route data.
 
 The Development branch does **not yet** have a production SNMP provider for switches, PDUs, UPSs, or environmental devices.
 
 The intended provider model is:
 
 ```text
-NodeProvider  -> HTTP exporter
-SlurmProvider -> head-node HTTP exporter
-BmcProvider   -> Redfish
-SnmpProvider  -> switches / PDUs / UPSs / environmental devices
+NodeProvider     -> node agent HTTP(S)
+SlurmProvider    -> head-node agent HTTP
+HardwareProvider -> agent /api/v1/hardware/* (in-band per node)
+SnmpProvider     -> switches / PDUs / UPSs / environmental devices
 ```
 
 Do not document switch/PDU SNMP polling as implemented until the provider exists in code and tests.
@@ -174,10 +183,9 @@ COPS separates monitoring from privileged operations.
 Examples of explicit action workflows include:
 
 - Slurm drain/resume
-- BMC power on/off/reset/cycle/status
+- Chassis power on/off/reset/cycle/status (in-band via node agent)
 - SEL refresh/clear
 - SSH terminal
-- SOL
 - vendor console workflows
 
 Interactive SSH remains valid for an operator console. That is intentionally separate from normal monitoring collection.
@@ -193,7 +201,7 @@ Key invariants include:
 - the browser-facing frontend is not a collection jump host;
 - Shiny does not execute raw infrastructure commands from render paths;
 - exporter POST actions require authentication/token controls and fail closed when unconfigured;
-- BMC passwords are kept in root-only credential files and read inside `bin/cops-bmc-redfish` — they never appear on argv, in output, or in logs;
+- no BMC credentials exist on the management host — all hardware access is in-band on each node; legacy credential files are inert;
 - process telemetry excludes argv/environment secrets;
 - legacy SSH collection cannot become a silent fallback;
 - Time Machine/historical evidence cannot authorize live actions.
@@ -204,10 +212,10 @@ Typical management-host requirements include:
 
 - R and packages pinned by `renv.lock`
 - `curl`
-- Python 3 with `ssl`/`urllib` (for the `cops-bmc-redfish` BMC helper)
+- Python 3 with `ssl`/`urllib` (for the API edge and collectors)
 - OpenSSH client and `tmux` for explicit console/bootstrap workflows
 - GNU Parallel/pdsh only for retained legacy/administrative paths
-- direct access to intended BMC subnets
+- `ipmitool` on managed nodes (in-band hardware collection only)
 - connectivity to native node exporters
 - local sendmail-compatible interface when email is enabled
 - Pandoc/Quarto/report dependencies when reports are enabled
@@ -224,7 +232,7 @@ Managed Linux nodes require the native `cops-exporter` to be deployed manually/a
 | [Data Flow](docs/data-flow.md) | End-to-end publication path |
 | [API-First Migration](docs/api-migration.md) | Current migration state and remaining cleanup |
 | [Slurm](docs/slurm.md) | Scheduler collection/actions |
-| [BMC / Redfish / IPMI](docs/ipmi.md) | Out-of-band telemetry and power |
+| [Hardware / in-band IPMI](docs/ipmi.md) | In-band hardware telemetry and power |
 | [GPU Monitoring](docs/gpu.md) | GPU exporter path |
 | [Network Topology](docs/network-topology.md) | Current network evidence/model |
 | [Notifications](docs/notifications.md) | Notification engine |
@@ -253,7 +261,7 @@ COPS is beta/development software for controlled HPC operations environments. Pa
 Current deliberate limitations include:
 
 - rack placement remains operator-maintained;
-- BMC/Redfish coverage varies by vendor/firmware;
+- hardware visibility ends at the OS boundary (powered-off host = honestly unavailable, no OOB provider);
 - SNMP collection for switches/PDUs/UPSs is not implemented yet;
 - reports are based on published COPS evidence and should not be treated as an automatic retirement decision;
 - local mail acceptance is not proof of inbox delivery.

@@ -42,7 +42,7 @@ Give the service write access only to files it is expected to manage.
 | Shiny/tunnel | `COPS_SHINY_HOST`, `COPS_SHINY_PORT`, `COPS_TUNNEL_*` |
 | Inventory | `COPS_RACKS_FILE`, `COPS_RACK_PDUS_FILE`, `COPS_BMC_MAP_FILE` |
 | Cluster/scheduler | `COPS_CLUSTERS_CONFIG`, `COPS_AGENT_PORT` (`COPS_EXPORTER_PORT` legacy alias), agent host/port fields |
-| BMC | `COPS_BMC_CREDS_FILE`, IPMI/Redfish settings |
+| Hardware | `COPS_BMC_MAP_FILE` (metadata only — `bmc_ip` labels, no transport) |
 | Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, cache/history paths |
 | Target Agent | `COPS_AGENT_PORT` (or legacy `COPS_EXPORTER_PORT`), `COPS_EXPORTER_TOKEN_FILE`, allow/token settings |
 | Authentication/audit | `COPS_AUTH_DB`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
@@ -86,8 +86,7 @@ A typical configuration may still contain sections such as:
 {
   "ipmi": {
     "execution": "local",
-    "creds_file": "/etc/cops-hpc/bmc_creds.json",
-    "interface": "redfish",
+    "interface": "ipmi_inband",
     "timeout_s": 10,
     "max_workers": 24
   },
@@ -99,7 +98,8 @@ A typical configuration may still contain sections such as:
 
 Interpretation:
 
-- `ipmi.max_workers` controls bounded BMC/Redfish concurrency.
+- `ipmi.max_workers` controls bounded hardware-source concurrency in the
+  collector pool (the work itself is local on each node via its agent).
 - historical `ssh.max_workers` is still consumed by compatibility/legacy paths and may also influence older node-collector concurrency code; it does not mean HTTP exporter collection establishes SSH sessions.
 - future configuration should prefer neutral names such as `node.max_workers` when a versioned schema migration is introduced.
 
@@ -163,11 +163,15 @@ for telemetry.
 
 Do not place credentials in this CSV.
 
-## BMC map and credentials
+## BMC map (metadata)
 
-The BMC map provides node→BMC address fallback when the rack CSV lacks a usable address.
+The BMC map provides node→`bmc_ip` metadata fallback when the rack CSV
+lacks a usable address. `bmc_ip` is an inventory label for operator
+reference — no runtime path opens a BMC connection (all management-side
+BMC transports are retired; hardware access is in-band on each node).
 
-The BMC credentials file is a separate root-protected JSON file. `bin/cops-bmc-redfish` reads it internally; passwords never appear on argv, in output, or in logs.
+A legacy `bmc_creds.json` may still exist on disk from the retired OOB
+transport; nothing reads it at runtime.
 
 ## PDU inventory
 

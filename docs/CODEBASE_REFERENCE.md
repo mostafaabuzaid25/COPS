@@ -87,14 +87,23 @@ The parser/merged model still uses `ssh`/`ssh_status` names for OS telemetry in 
 
 Do not “fix” this by casually renaming fields: use a versioned schema migration with tests if the compatibility source is renamed.
 
-## BMC provider boundary
+## Hardware provider boundary (in-band)
 
-BMC collection is separate from node OS collection.
+Hardware collection rides the node agent boundary — there is no
+management-side BMC transport.
 
-- Redfish HTTPS is the only BMC transport: `bin/cops-bmc-redfish` on `<COPS_MGMT>` handles telemetry, SEL, and power/SOL-adjacent actions, emitting ipmitool-compatible text for the existing parsers.
-- Password handling: root-only credential file, read inside the helper — passwords never transit argv, output, or logs.
-- Current power mutation: `cops_ipmi_power()` → `cops_ipmi_cmd()` → `cops-bmc-redfish` (Redfish `ResetType`).
-- A capability the BMC does not expose over Redfish reports `REDFISH_UNAVAILABLE`/`UNSUPPORTED`; no LANplus path remains.
+- `cops_ipmi_power()` → Target Agent `POST /api/v1/hardware/power`;
+  the agent executes `ipmitool -I open chassis power <action>` locally.
+- `GET /api/v1/hardware/<capability>` returns OS-native (`/proc`, `/sys`,
+  DMI, hwmon) and in-band IPMI (SEL, FRU, SDR) evidence with provenance.
+- A capability the host cannot serve reports an explicit availability
+  state (`tool_missing`, `device_missing`, `not_supported`,
+  `agent_offline`, `oob_not_configured`, ...) — never a fabricated
+  network error, never a retry through another transport.
+- RETIRED and removed: Redfish, LANplus, `ipmitool -H`,
+  `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, BMC credential profiles.
+- Power-on of a fully powered-off host is unavailable — the agent is
+  offline too; the UI disables the action and explains why.
 
 ## Slurm provider boundary
 
@@ -127,9 +136,10 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 
 ## SEL paths
 
-- bulk/OOB: BMC Redfish (`bin/cops-sel-oob` → `cops-bmc-redfish`), bounded recent SEL;
-- live in-band: exporter HTTP GET;
-- clear: exporter token-gated POST with verification.
+- read: agent `GET /api/v1/sel` (bounded recent window, in-band IPMI on the node);
+- clear: agent token-gated `POST /api/v1/sel/clear`, verified by re-read;
+- fleet fan-out: `bin/cops-sel-live` — unreachable agent = failed target;
+- RETIRED: the OOB Redfish bulk lane (`bin/cops-sel-oob`) is removed.
 
 ## Interactive consoles
 
@@ -186,4 +196,4 @@ Rscript --vanilla tests/test-docs.R
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
 - [Slurm](slurm.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)

@@ -170,6 +170,8 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       if (is.null(res)) cops_error("not_found", "unresolvable name") else
         list(ok = TRUE, data = res)
     },
+    # Read-only interrupted-rollout analysis — never mutates the registry.
+    "migration-report" = cops_svc_migration_report(actor),
     # System maintenance op — also invoked by cops-refresh after each full
     # cycle where no user actor exists.  Authorization for the HTTP surface
     # is the API service token; Shiny in-process calls use the svc wrapper.

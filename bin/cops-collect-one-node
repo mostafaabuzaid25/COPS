@@ -1,36 +1,32 @@
 #!/usr/bin/env python3
 """
-cops-collect-one-node: single-node COPS collector.
-Runs one inventory node end-to-end (IPMI power, IPMI details, SSH probe).
+cops-collect-one-node: single-node COPS collector (LEGACY opt-in worker).
+Runs one inventory node end-to-end (SSH probe only).
 Called by GNU Parallel from R. Writes a single raw JSON file to
 <collection_dir>/raw/<run_id>/<host>.json for the parent R process to parse and
 split into collection/ipmi/<host>.json and collection/ssh/<host>.json.
+
+This worker has NO out-of-band transport: no network IPMI, no LANplus,
+no management-side BMC client.  Hardware telemetry for the normal path
+comes from the Target Agent's local in-band collection; this legacy
+worker reports `oob_not_configured` for the ipmi record.
 """
 
 import base64
 import json
 import os
 import re
-import requests
 import subprocess
 import sys
 import tempfile
-import warnings
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-warnings.filterwarnings("ignore", category=requests.packages.urllib3.exceptions.InsecureRequestWarning)
-
-COPS_BMC_CREDS = os.environ.get("COPS_BMC_CREDS_FILE",
-                                os.environ.get("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json"))
 COPS_COLLECTION_DIR = os.environ.get("COPS_COLLECTION_DIR",
                                      os.environ.get("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"))
 COPS_SSH_PROBE_B64 = os.environ.get("COPS_SSH_PROBE_B64",
                                     os.environ.get("COPS_SSH_PROBE_B64", ""))
 COPS_COLLECTION_RUN_ID = os.environ.get("COPS_COLLECTION_RUN_ID", "")
 
-IPMI_TIMEOUT = 35
-REDFISH_TIMEOUT = int(os.environ.get("COPS_REDFISH_TIMEOUT", "10"))
 SSH_TIMEOUT = 240
 
 
@@ -42,7 +38,7 @@ def b64(s):
     return base64.b64encode(s.encode("utf-8", errors="replace")).decode("ascii")
 
 
-def run(cmd, env=None, timeout=IPMI_TIMEOUT, stdin=None):
+def run(cmd, env=None, timeout=SSH_TIMEOUT, stdin=None):
     """Run a command and return (rc, stdout, stderr)."""
     try:
         p = subprocess.Popen(
@@ -61,196 +57,6 @@ def run(cmd, env=None, timeout=IPMI_TIMEOUT, stdin=None):
         p.kill()
         p.wait()
         return 124, "", "timeout"
-
-
-def get_profiles(creds_file, node):
-    """Return list of {id, user, pass} using the same logic as the R profile reader."""
-    if not os.path.exists(creds_file):
-        return []
-    try:
-        with open(creds_file, "r", encoding="utf-8") as handle:
-            config = json.load(handle)
-    except (OSError, ValueError, TypeError):
-        return []
-
-    configured = config.get("profiles") or [{
-        "id": "default",
-        "username": config.get("username", "root"),
-        "password": config.get("password", ""),
-    }]
-    preferred = (config.get("node_credentials") or {}).get(node, "")
-    ordered = sorted(configured, key=lambda profile: 0 if preferred and profile.get("id") == preferred else 1)
-    return [{
-        "id": str(profile.get("id", "default")),
-        "user": str(profile.get("username", "root")),
-        "pass": str(profile.get("password", "")),
-    } for profile in ordered]
-
-
-def collect_redfish(bmc_ip, profiles):
-    """Redfish-only OOB acquisition.  Returns a matching profile, power
-    state, and the raw-style details dict, or None on failure.
-
-    There is no network-IPMI transport in this collector: when Redfish
-    cannot serve the node the caller records an explicit
-    `redfish_unavailable` state rather than falling back to LANplus."""
-    if not bmc_ip or bmc_ip in {"0.0.0.0", "::", "-"}:
-        return None, None, 255, "", "no usable BMC IP", None
-    if not profiles:
-        return None, None, 255, "", "no BMC credential profiles", None
-
-    base = "https://%s" % bmc_ip
-    last_err = ""
-    for prof in profiles:
-        try:
-            with requests.Session() as s:
-                s.auth = (prof["user"], prof["pass"])
-                s.verify = False
-                # ServiceRoot -> Systems -> first ComputerSystem
-                r = s.get(base + "/redfish/v1/Systems", timeout=REDFISH_TIMEOUT)
-                if r.status_code == 401:
-                    continue
-                if r.status_code != 200:
-                    last_err = "redfish systems status %d" % r.status_code
-                    continue
-                members = r.json().get("Members", [])
-                if not members:
-                    last_err = "redfish no systems"
-                    continue
-                sys_url = members[0].get("@odata.id")
-                r = s.get(base + sys_url, timeout=REDFISH_TIMEOUT)
-                if r.status_code != 200:
-                    last_err = "redfish system status %d" % r.status_code
-                    continue
-                sys = r.json()
-                power = (sys.get("PowerState") or "").lower()
-                if power not in ("on", "off"):
-                    last_err = "redfish power state '%s'" % sys.get("PowerState")
-                    continue
-
-                p_out = "Redfish PowerState: %s" % sys.get("PowerState")
-                details = {}
-
-                # Thermal / fan data for SDR-style consumption
-                chassis = (sys.get("Links", {}).get("Chassis") or [{}])[0].get("@odata.id")
-                thermal = None
-                if chassis:
-                    r = s.get(base + chassis + "/Thermal", timeout=REDFISH_TIMEOUT)
-                    if r.status_code == 200:
-                        thermal = r.json()
-
-                sdr_lines = []
-                sensor_lines = []
-                if thermal:
-                    for t in thermal.get("Temperatures", []):
-                        if t.get("ReadingCelsius") is not None:
-                            health = (t.get("Status", {}).get("Health") or "").lower()
-                            sdr_lines.append("%s | %.1f degrees C | %s" % (
-                                t.get("Name", "Temp"), t["ReadingCelsius"], health or "ok"))
-                            sensor_lines.append(sdr_lines[-1])
-                    for f in thermal.get("Fans", []):
-                        if f.get("Reading") is not None:
-                            health = (f.get("Status", {}).get("Health") or "").lower()
-                            sdr_lines.append("%s | %s %s | %s" % (
-                                f.get("FanName") or f.get("Name", "Fan"),
-                                f["Reading"], f.get("ReadingUnits", "RPM"), health or "ok"))
-                details["sdr"] = {"status": 0, "stdout": "\n".join(sdr_lines), "stderr": ""}
-                details["sensors"] = {"status": 0, "stdout": "\n".join(sensor_lines), "stderr": ""}
-                details["fru"] = {
-                    "status": 0,
-                    "stdout": "Product Name : %s\nProduct Serial : %s" % (
-                        sys.get("Model", ""), sys.get("SerialNumber", "")),
-                    "stderr": ""
-                }
-                details["sel"] = {"status": -1, "stdout": "", "stderr": ""}
-                # SEL via LogServices: Systems first, then Managers.  Lines
-                # are emitted in `sel elist` format (id | date | time |
-                # sensor | description | state) so the R parser is
-                # unchanged.
-                sel_lines = []
-                for scope_url in [
-                        (sys.get("LogServices") or {}).get("@odata.id"),
-                        ((sys.get("Links", {}).get("ManagedBy") or [{}])[0]
-                         .get("@odata.id") or "")]:
-                    if not scope_url or sel_lines:
-                        continue
-                    coll_url = scope_url
-                    if "LogServices" not in coll_url:
-                        coll_url = coll_url.rstrip("/") + "/LogServices"
-                    try:
-                        r = s.get(base + coll_url, timeout=REDFISH_TIMEOUT)
-                        if r.status_code != 200:
-                            continue
-                        for svc_m in (r.json().get("Members") or []):
-                            svc = s.get(base + svc_m.get("@odata.id"),
-                                        timeout=REDFISH_TIMEOUT)
-                            if svc.status_code != 200:
-                                continue
-                            ent = (svc.json().get("Entries") or {}) \
-                                .get("@odata.id")
-                            if not ent:
-                                continue
-                            r = s.get(base + ent, timeout=REDFISH_TIMEOUT)
-                            if r.status_code != 200:
-                                continue
-                            rows = r.json().get("Members") or []
-                            for e in rows[-50:]:
-                                created = str(e.get("Created") or "")
-                                m = re.match(
-                                    r"(\d{4})-(\d{2})-(\d{2})T?"
-                                    r"(\d{2}):(\d{2}):(\d{2})", created)
-                                date_s = ("%s/%s/%s" % (m.group(2),
-                                          m.group(3), m.group(1))
-                                          if m else "")
-                                time_s = ("%s:%s:%s" % (m.group(4),
-                                          m.group(5), m.group(6))
-                                          if m else "")
-                                sev = str(e.get("Severity") or "OK")
-                                state = ("Asserted" if sev.lower() in
-                                         ("critical", "warning")
-                                         else "Deasserted")
-                                sel_lines.append(
-                                    "%s | %s | %s | %s | %s | %s" % (
-                                        e.get("Id", ""), date_s, time_s,
-                                        str(e.get("EntryType") or
-                                            "Event"),
-                                        str(e.get("Message") or
-                                            e.get("Id") or ""),
-                                        state))
-                            if sel_lines:
-                                break
-                    except Exception:
-                        continue
-                if sel_lines:
-                    details["sel"] = {"status": 0,
-                                      "stdout": "\n".join(sel_lines),
-                                      "stderr": ""}
-
-                mc_info = "Manufacturer Name : %s" % sys.get("Manufacturer", "")
-                manager_url = (sys.get("Links", {}).get("ManagedBy") or [{}])[0].get("@odata.id")
-                if manager_url:
-                    try:
-                        r = s.get(base + manager_url, timeout=REDFISH_TIMEOUT)
-                        if r.status_code == 200:
-                            mgr = r.json()
-                            if mgr.get("FirmwareVersion"):
-                                mc_info += "\nFW Revision : %s" % mgr["FirmwareVersion"]
-                    except Exception:
-                        pass
-                details["mc_info"] = {"status": 0, "stdout": mc_info, "stderr": ""}
-
-                # Mark the record as Redfish-derived so the UI can distinguish it.
-                prof = dict(prof, id="redfish")
-                return prof, power, 0, p_out, "", details
-        except requests.exceptions.Timeout:
-            last_err = "redfish timeout"
-            break
-        except requests.exceptions.ConnectionError:
-            last_err = "redfish connection error"
-            break
-        except Exception as e:
-            last_err = "redfish error: %s" % str(e)
-    return None, None, 255, "", last_err, None
 
 
 def run_ssh_probe(target, head="", original=""):
@@ -346,9 +152,12 @@ def main():
         "collected_at": now_iso(),
         "profile": node_profile,
         "ipmi": {
+            # bmc_ip is inventory metadata only — this worker never opens
+            # a BMC connection.  `oob_not_configured` is the explicit
+            # state: no out-of-band provider exists in this architecture.
             "bmc_ip": bmc_ip,
             "credential_profile": "",
-            "power": "unknown",
+            "power": "oob_not_configured",
             "power_status": 255,
             "power_stdout_b64": "",
             "power_stderr_b64": "",
@@ -364,54 +173,18 @@ def main():
         },
     }
 
-    profiles = get_profiles(COPS_BMC_CREDS, host)
+    # There is no power gate anymore — powered-off detection used to come
+    # from the OOB sweep.  The probe is always attempted; an offline host
+    # simply fails SSH and is recorded unreachable.
+    ssh_result = run_ssh_probe(ssh_target, ssh_head if ssh_head else "", host)
 
-    # OOB BMC access is Redfish HTTPS ONLY — there is no LANplus fallback.
-    # When Redfish cannot serve the node the record carries an explicit
-    # `redfish_unavailable` state instead of silently downgrading to
-    # network IPMI.
-    prof, power, p_rc, p_out, p_err, details = collect_redfish(bmc_ip, profiles)
-    if prof is None or power not in ("on", "off"):
-        power = "redfish_unavailable"
-        p_err = p_err or "REDFISH_UNAVAILABLE"
-        rec["ipmi"]["power"] = power
-        rec["ipmi"]["power_status"] = p_rc
-        rec["ipmi"]["power_stdout_b64"] = b64(p_out)
-        rec["ipmi"]["power_stderr_b64"] = b64(p_err)
-    else:
-        rec["ipmi"]["power"] = power
-        rec["ipmi"]["power_status"] = p_rc
-        rec["ipmi"]["power_stdout_b64"] = b64(p_out)
-        rec["ipmi"]["power_stderr_b64"] = b64(p_err)
-        rec["ipmi"]["credential_profile"] = prof["id"]
-
-    ssh_result = None
-    # Redfish already gathered the BMC detail set inside collect_redfish;
-    # only the OS telemetry session remains as a parallel lane.
-    if power == "on":
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            ssh_future = pool.submit(run_ssh_probe, ssh_target, ssh_head if ssh_head else "", host)
-            ssh_result = ssh_future.result()
-    else:
-        if power != "off":
-            ssh_result = run_ssh_probe(ssh_target, ssh_head if ssh_head else "", host)
-
-    if details is not None:
-        for key, val in details.items():
-            rec["ipmi"]["%s_status" % key] = val["status"]
-            rec["ipmi"]["%s_stdout_b64" % key] = b64(val["stdout"])
-            rec["ipmi"]["%s_stderr_b64" % key] = b64(val["stderr"])
-
-    if ssh_result is not None:
-        ssh_rc, ssh_out, ssh_err, fallback, used_target = ssh_result
-        rec["ssh"]["skipped"] = False
-        rec["ssh"]["status"] = ssh_rc
-        rec["ssh"]["target"] = used_target
-        rec["ssh"]["stdout_b64"] = b64(ssh_out)
-        rec["ssh"]["stderr_b64"] = b64(ssh_err)
-        rec["ssh"]["fallback"] = fallback
-    else:
-        rec["ssh"]["ssh_status"] = "not_attempted_powered_off"
+    ssh_rc, ssh_out, ssh_err, fallback, used_target = ssh_result
+    rec["ssh"]["skipped"] = False
+    rec["ssh"]["status"] = ssh_rc
+    rec["ssh"]["target"] = used_target
+    rec["ssh"]["stdout_b64"] = b64(ssh_out)
+    rec["ssh"]["stderr_b64"] = b64(ssh_err)
+    rec["ssh"]["fallback"] = fallback
 
     out_path = os.path.join(raw_dir, "%s.json" % host)
     fd, tmp = tempfile.mkstemp(dir=raw_dir, prefix=".%s." % host, suffix=".tmp")

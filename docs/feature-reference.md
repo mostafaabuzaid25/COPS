@@ -131,7 +131,9 @@ repository files.
   settings.
 - Report lifecycle analysis uses current snapshot evidence; validate decisions
   with longitudinal utilization, warranty, support, energy, and workload data.
-- Redfish coverage varies by site and vendor; IPMI remains the baseline OOB
-  path.
+- Hardware visibility ends at the OS boundary: a powered-off host's agent
+  is unreachable, so its hardware reports `agent_offline` /
+  `oob_not_configured`. No out-of-band provider is configured; restoring
+  powered-off visibility would require a dedicated OOB provider.
 - Rack placement is operator-maintained rather than auto-discovered.
 - Local `sendmail` acceptance does not prove final remote delivery.

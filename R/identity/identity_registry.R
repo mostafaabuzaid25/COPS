@@ -89,6 +89,7 @@ cops_registry_schema <- function() {
       height TEXT,
       bmc_ip TEXT,
       lifecycle_state TEXT DEFAULT 'active',
+      migration_state TEXT,
       in_inventory INTEGER DEFAULT 0,
       inventory_present INTEGER DEFAULT 0,
       canonical_hostname TEXT,
@@ -212,7 +213,7 @@ cops_registry_schema <- function() {
 # Registry schema version.  Bump and add a numbered migration step below
 # whenever the shape changes; init fails closed on any migration error so
 # a half-upgraded registry is never silently used.
-COPS_REGISTRY_SCHEMA_VERSION <- 2L
+COPS_REGISTRY_SCHEMA_VERSION <- 3L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -380,8 +381,8 @@ ASSET_COLUMNS <- c(
   "status", "last_seen", "last_identity_refresh", "last_snapshot",
   "update_channel", "update_policy", "desired_version",
   "installed_version", "last_update_job", "last_update_result",
-  "rack", "ru", "height", "bmc_ip", "lifecycle_state", "in_inventory",
-  "inventory_present", "canonical_hostname",
+  "rack", "ru", "height", "bmc_ip", "lifecycle_state", "migration_state",
+  "in_inventory", "inventory_present", "canonical_hostname",
   "agent_uptime_s",
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "created_at", "updated_at")

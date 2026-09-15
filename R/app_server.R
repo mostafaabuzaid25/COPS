@@ -3860,11 +3860,12 @@ server <- function(input, output, session) {
 
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
   #
-  # Both buttons run a LIVE SEL collection (not cache). Eligible BMCs use
-  # direct, verified Redfish HTTPS; the Slurm/pdsh route covers remaining
-  # compute nodes. Clear archives evidence, clears, re-reads, and only then
-  # publishes the updated snapshot. Jobs remain asynchronous so the UI stays
-  # responsive while collection runs.
+  # Both buttons run a LIVE SEL collection (not cache) through each node's
+  # Target Agent — local `ipmitool -I open` on the node itself.  Clear
+  # archives evidence, clears, re-reads, and only then publishes the
+  # updated snapshot.  Nodes whose agent is offline are reported honestly
+  # as unavailable; there is no out-of-band path.  Jobs remain
+  # asynchronous so the UI stays responsive while collection runs.
 
   issues_refresh_trigger <- reactiveVal(0)
   issues_job_pidfile <- reactiveVal(NULL)
@@ -3943,7 +3944,7 @@ server <- function(input, output, session) {
   }
 
   observeEvent(input$issues_refresh_btn, {
-    start_issues_job("", "Collecting SEL over Redfish with in-band coverage...", "refresh")
+    start_issues_job("", "Collecting SEL via node agents (in-band IPMI)...", "refresh")
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
@@ -3956,7 +3957,7 @@ server <- function(input, output, session) {
     showModal(modalDialog(
       title = "Clear all reachable SEL logs?",
       div(class = "cops-hardware-clear-confirm",
-        tags$p("COPS will archive current evidence, clear configured BMCs over Redfish HTTPS, cover remaining compute nodes in-band, verify each result, and publish a fresh snapshot."),
+        tags$p("COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI), verify each result, and publish a fresh snapshot."),
         tags$p(tags$strong("Nodes that cannot be cleared or verified will be reported as failures and their prior evidence will be preserved."))
       ),
       easyClose = TRUE,
@@ -3972,7 +3973,7 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     removeModal()
-    if (isTRUE(start_issues_job("--clear", "Archiving, clearing over Redfish, verifying, and refreshing SEL...", "clear"))) {
+    if (isTRUE(start_issues_job("--clear", "Archiving, clearing via node agents, verifying, and refreshing SEL...", "clear"))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
     }
@@ -5108,7 +5109,7 @@ server <- function(input, output, session) {
             icon("exclamation-triangle"), " ", sol_error())
       } else {
         p(class = "cops-sol-help",
-          "Click \u201cOpen Console\u201d to start a SOL session in a detached terminal window.")
+          "SOL serial console is unavailable — it required network IPMI (lanplus), which is retired. No out-of-band console provider is configured.")
       }
     } else {
       div(class = "cops-sol-status",
@@ -5653,16 +5654,6 @@ server <- function(input, output, session) {
         if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
       }
     }
-    # Default BMC user from configured credentials
-    cfg <- cops_load_clusters()
-    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else COPS_BMC_CREDS
-    bmc_user_default <- if (cops_fs_exists(creds_file)) {
-      tryCatch({
-        c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
-        if (!is.null(c$username) && nzchar(c$username)) c$username else "root"
-      }, error = function(e) "root")
-    } else "root"
-
     # Canonical frame: hostname,rack,ru,height,profile + live-derived
     # cluster/routes — `type` is gone, profile is the single classification.
     inv <- cops_inventory_frame(racks_path)
@@ -5681,13 +5672,15 @@ server <- function(input, output, session) {
       ipmi_ip <- trimws(inv$bmc_ip[i])
       bmc_user <- trimws(inv$bmc_user[i])
       bmc_check <- trimws(inv$bmc_check[i])
-      # Determine base name for hosts lookup
-      base_name <- device
-      if (grepl("t[0-9]", device)) {
-        base_name <- sub("t(?=[0-9])", "", device, perl = TRUE)
+      # Resolve the snapshot record by real names/aliases only — no
+      # naming-convention transform may guess a node identity.
+      host_rec <- node_hosts[[device]]
+      if (is.null(host_rec) && exists("cops_asset_name_candidates")) {
+        for (key in tryCatch(cops_asset_name_candidates(device),
+                             error = function(e) device)) {
+          if (!is.null(node_hosts[[key]])) { host_rec <- node_hosts[[key]]; break }
+        }
       }
-      host_rec <- node_hosts[[base_name]]
-      if (is.null(host_rec)) host_rec <- node_hosts[[device]]
       if (!is.null(host_rec)) {
         if (!nzchar(ssh_host))
           ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else ""
@@ -5758,16 +5751,12 @@ server <- function(input, output, session) {
                 ),
                 uiOutput("cfg_cluster_form")
               ),
-              cops_config_panel("BMC reachability",
-                subtitle = "Sweep every inventoried BMC over Redfish HTTPS — power state, SEL entry count, and inlet temps — grouped ON/OFF/FAILED.",
-                icon_name = "satellite-dish",
+              cops_config_panel("In-band hardware coverage",
+                subtitle = "Hardware telemetry (power, sensors, SEL, FRU) is collected on each node by its Target Agent via local in-band IPMI and OS-native sources. There is no management-side BMC transport.",
+                icon_name = "microchip",
                 div(class = "cops-muted",
-                  "Runs detached in the background and reports here when complete; the rest of the UI stays responsive."),
-                div(class = "cops-config-panel-footer",
-                  cops_action_button("cfg_test_lanplus_all", "Test all BMCs (Redfish)",
-                               icon = icon("plug"), class = "btn btn-sm btn-default")
-                ),
-                uiOutput("cfg_test_lanplus_result")
+                  "Nodes whose agent is offline report hardware as unavailable — no out-of-band provider is configured. Use FETCH DATA for a full fleet sweep."),
+                uiOutput("cfg_inband_summary")
               )
             ))
           )
@@ -5842,21 +5831,21 @@ server <- function(input, output, session) {
     req(session_capability_cached("*"))
     config_reload()
     cfg <- cops_load_clusters()
-    cops_config_panel("Out-of-band IPMI",
-      subtitle = paste0("ipmitool runs locally on ", cops_site()$mgmt,
-                        " with direct access to the BMC subnets."),
+    cops_config_panel("In-band hardware collection",
+      subtitle = paste0("Each node's Target Agent collects hardware locally on ",
+                        "its own host — OS-native sources plus `ipmitool -I open`. ",
+                        "No management-side BMC transport exists."),
       icon_name = "microchip",
       actions = tagList(
-        actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
+        actionButton("cfg_edit_ipmi", "Edit Collection Settings",
                      icon = icon("cog"), class = "btn btn-sm btn-default")
       ),
       div(class = "cops-config-kv-grid",
-        cops_ds_kv("Execution", "Local management host"),
-        cops_ds_kv("Interface", cfg$ipmi$interface),
+        cops_ds_kv("Execution", "Per-node Target Agent (in-band)"),
+        cops_ds_kv("Interface", "local / in-band (ipmitool -I open)"),
         cops_ds_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
         cops_ds_kv("Parallel workers", cfg$ipmi$max_workers),
-        cops_ds_kv("Credentials", cfg$ipmi$creds_file, wide = TRUE),
-        cops_ds_kv("BMC map", cfg$bmc_map_file, wide = TRUE)
+        cops_ds_kv("BMC map (metadata)", cfg$bmc_map_file, wide = TRUE)
       ),
       uiOutput("cfg_ipmi_form")
     )
@@ -7779,15 +7768,6 @@ server <- function(input, output, session) {
         if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
       }
     }
-    cfg <- cops_load_clusters()
-    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else COPS_BMC_CREDS
-    bmc_user <- if (cops_fs_exists(creds_file)) {
-      tryCatch({
-        c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
-        if (!is.null(c$username) && nzchar(c$username)) c$username else "root"
-      }, error = function(e) "root")
-    } else "root"
-
     # Read through the deriving frame so cluster/routes/profile come live
     # from the agent registry, not the on-disk file.
     parsed <- cops_inventory_frame(racks_path)
@@ -7809,11 +7789,15 @@ server <- function(input, output, session) {
       cluster <- trimws(parsed$cluster[i])
       ssh_host <- trimws(parsed$ssh_host[i])
 
-      # Resolve routes and IPMI IP from fetch
-      base_name <- hostname
-      if (grepl("t[0-9]", hostname)) base_name <- sub("t(?=[0-9])", "", hostname, perl = TRUE)
-      host_rec <- node_hosts[[base_name]]
-      if (is.null(host_rec)) host_rec <- node_hosts[[hostname]]
+      # Resolve routes and BMC metadata from the snapshot record by real
+      # names/aliases only — no naming-convention transform.
+      host_rec <- node_hosts[[hostname]]
+      if (is.null(host_rec) && exists("cops_asset_name_candidates")) {
+        for (key in tryCatch(cops_asset_name_candidates(hostname),
+                             error = function(e) hostname)) {
+          if (!is.null(node_hosts[[key]])) { host_rec <- node_hosts[[key]]; break }
+        }
+      }
       if (!is.null(host_rec)) {
         if (!nzchar(ssh_host)) ssh_host <- as.character(host_rec$ssh_host)[1]
         if (!nzchar(parsed$bmc_ip[i]))   parsed$bmc_ip[i]   <- as.character(host_rec$ipmi_ip)[1]
@@ -7829,13 +7813,12 @@ server <- function(input, output, session) {
           if (!is.null(bmc_map[[tolower(key)]])) { parsed$bmc_ip[i] <- bmc_map[[tolower(key)]]; break }
         }
       }
-      if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- bmc_user
-
-      # Complete = physical placement + role (profile) + BMC facts.
+      # Complete = physical placement + role (profile).  BMC fields are
+      # optional metadata for operator reference/future OOB providers —
+      # COPS never opens a BMC session, so they do not gate completeness.
       # Cluster/routes are agent-populated and do not gate record health.
       complete <- isTRUE(nzchar(rack) && !is.na(ru) &&
-                  nzchar(parsed$profile[i]) && nzchar(parsed$bmc_ip[i]) &&
-                  nzchar(parsed$bmc_user[i]) && nzchar(parsed$bmc_check[i]))
+                  nzchar(parsed$profile[i]))
 
       rows[[length(rows) + 1]] <- data.frame(
         hostname = hostname,
@@ -7995,10 +7978,10 @@ server <- function(input, output, session) {
       complete <- isTRUE(page_frame$complete[i])
       bmc_state <- if (identical(bmc_check, "—")) {
         "missing"
-      } else if (grepl("fail|unreach|error|down|timeout|denied|closed|unavail|unsupported",
+      } else if (grepl("fail|unreach|error|down|timeout|denied|closed|unavail|unsupported|offline|missing|not_supported|not_configured|command_failed",
                        bmc_check, ignore.case = TRUE)) {
         "bad"
-      } else if (grepl("ok|pass|reach|up|on|redfish", bmc_check,
+      } else if (grepl("ok|pass|reach|up|on|inband|os_native", bmc_check,
                        ignore.case = TRUE)) {
         "good"
       } else {
@@ -8146,7 +8129,7 @@ server <- function(input, output, session) {
                 placeholder = "e.g. cpu / gpu / smp / storage / network / pdu / management"),
       textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
-      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. redfish / OK / FAIL")
+      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. ipmi_inband / os_native / unavailable")
     ))
   })
 
@@ -8186,7 +8169,7 @@ server <- function(input, output, session) {
       div(class = "cops-inventory-headers",
         "HOSTNAME | RACK | RU | HEIGHT | PROFILE | BMC IP | BMC USER | BMC Check"),
       div(class = "cops-inventory-example",
-        "node01,RACK-01,24,1,cpu,10.0.0.1,root,redfish"),
+        "node01,RACK-01,24,1,cpu,10.0.0.1,root,ipmi_inband"),
       br(),
       div(class = "cops-muted",
           "Fields are comma-separated. HOSTNAME, RACK and RU are required. ",
@@ -8195,7 +8178,7 @@ server <- function(input, output, session) {
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 20, width = "100%",
-        placeholder = "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,redfish")
+        placeholder = "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,ipmi_inband")
     ))
   })
 
@@ -8713,323 +8696,71 @@ server <- function(input, output, session) {
 
 
 
-  # --- Config: test all BMCs (Redfish) ---------------------------------------------
-
-  observeEvent(input$cfg_test_lanplus_all, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    # Load all inventory nodes with BMC IPs from node_hosts.json
-    hosts_path <- cops_site()$node_hosts_file
-    if (!cops_fs_exists(hosts_path)) {
-      showNotification("No node_hosts.json found. Run inventory first.", type = "error")
-      return()
-    }
-    tryCatch({
-      node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
-    }, error = function(e) {
-      showNotification("Cannot read node_hosts.json", type = "error")
-      return()
-    })
-    # Filter to nodes with BMC IPs
-    test_nodes <- list()
-    for (nm in names(node_hosts)) {
-      rec <- node_hosts[[nm]]
-      if (!is.null(rec$ipmi_ip) && nzchar(rec$ipmi_ip)) {
-        test_nodes[[nm]] <- rec
+  # --- Config: in-band hardware coverage summary -----------------------------
+  #
+  # The retired management-side BMC sweep (Redfish/LANplus) is gone — there
+  # is no out-of-band transport to test.  This panel summarizes what the
+  # last collection actually produced per node from agent in-band records.
+  output$cfg_inband_summary <- renderUI({
+    req(session_capability_cached("*"))
+    config_reload()
+    snap <- isolate(raw_snapshot())
+    nodes <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
+    total <- length(nodes)
+    inband <- 0L
+    os_only <- 0L
+    offline <- 0L
+    for (nm in names(nodes)) {
+      ipmi_rec <- nodes[[nm]]$ipmi
+      power <- if (is.list(ipmi_rec)) cops_or_dash(ipmi_rec$power, "") else ""
+      state <- if (is.list(ipmi_rec)) cops_or_dash(ipmi_rec$state, "") else ""
+      if (power %in% c("on", "off")) {
+        inband <- inband + 1L
+      } else if (power %in% c("agent_offline", "hardware_unavailable") ||
+                 identical(state, "missing")) {
+        offline <- offline + 1L
+      } else {
+        os_only <- os_only + 1L
       }
     }
-    if (length(test_nodes) == 0) {
-      showNotification("No nodes with BMC IPs found in inventory", type = "error")
-      return()
-    }
-    n_total <- length(test_nodes)
-    showNotification(sprintf("Testing Redfish for %d nodes (parallel)...", n_total),
-                     type = "message", duration = 5)
-
-    creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
-    if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
-
-    # Build a data frame of nodes with BMC IPs and run the collector's
-    # parallel Redfish sweep.  Credentials are read by the cops-bmc-redfish helper;
-    # the worker shell; the Shiny process never sees a password.
-    servers <- data.frame(
-      hostname = names(test_nodes),
-      bmc_ip = vapply(test_nodes, function(x) x$ipmi_ip, ""),
-      stringsAsFactors = FALSE
+    div(class = "cops-config-kv-grid",
+      cops_ds_kv("Nodes in snapshot", sprintf("%d", total)),
+      cops_ds_kv("In-band hardware OK", sprintf("%d", inband)),
+      cops_ds_kv("Agent online, no local IPMI", sprintf("%d", os_only)),
+      cops_ds_kv("Agent offline (hardware unavailable)", sprintf("%d", offline))
     )
-
-    cmd <- tryCatch(cops_bmc_test_cmd(servers, creds_file, workers = 100L),
-                    error = function(e) NULL)
-    if (is.null(cmd)) {
-      showNotification("Could not build BMC sweep command", type = "error")
-      return()
-    }
-    # The fanout runs detached — the sweep can take minutes and must not
-    # block the Shiny event loop for other sessions.
-    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-    job_base <- file.path(tempdir(), paste0("cops-bmc-sweep-", stamp))
-    job <- list(out = paste0(job_base, ".out"), err = paste0(job_base, ".err"),
-                pidfile = paste0(job_base, ".pid"),
-                start = Sys.time(), timeout = 300L)
-    if (!cops_start_background(cmd, job$out, job$err, job$pidfile)) {
-      showNotification("Failed to launch BMC sweep", type = "error")
-      return()
-    }
-    job_id <- cops_job_add("redfish", "all", "REDFISH SWEEP",
-      idempotency_key = cops_job_idem_key("bmc.sweep", "all"),
-                 actor = cops_or_dash(session_user(), ""))
-    output$cfg_test_lanplus_result <- renderUI({
-      div(class = "cops-banner cops-banner-info",
-        icon("circle-notch", class = "fa-spin"),
-        sprintf(" Redfish sweep running: %d BMCs…", n_total))
-    })
-
-    bmc_poll <- function() {
-      chk <- cops_sel_async_check(job)
-      if (isTRUE(chk$running)) {
-        cops_later(bmc_poll, 2)
-        return()
-      }
-      if (isTRUE(chk$timeout) || length(chk$out) == 0L) {
-        err_detail <- cops_first_meaningful(chk$err)
-        msg <- cops_or_dash(err_detail, "BMC sweep produced no output")
-        cops_job_finish(job_id, "failed", msg)
-        bmc_render_results(sprintf("Error: %s", msg))
-        return()
-      }
-      cops_job_finish(job_id, "done",
-                      sprintf("%d BMCs tested", n_total))
-      bmc_render_results(paste(chk$out, collapse = "\n"))
-    }
-    cops_later(bmc_poll, 2)
   })
 
-  bmc_render_results <- function(result) {
-    # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
-    # OK detail contains "Chassis Power is on" or "Chassis Power is off"
-    results <- list()
-    on_names <- character(0)
-    off_names <- character(0)
-    fail_names <- character(0)
-    other_names <- character(0)
-    result_lines <- strsplit(result, "\n")[[1]]
-    for (rl in result_lines) {
-      rl <- trimws(rl)
-      if (!nzchar(rl)) next
-      parts <- strsplit(rl, "\\|")[[1]]
-      if (length(parts) < 3) next
-      nm <- parts[1]
-      ip <- parts[2]
-      status <- parts[3]
-      detail <- if (length(parts) >= 4) paste(parts[-(1:3)], collapse = "|") else ""
-      results[[nm]] <- list(ip = ip, status = status, detail = detail)
-      if (status == "OK") {
-        if (grepl("power is on", detail, ignore.case = TRUE)) {
-          on_names <- c(on_names, nm)
-        } else if (grepl("power is off", detail, ignore.case = TRUE)) {
-          off_names <- c(off_names, nm)
-        } else {
-          other_names <- c(other_names, nm)
-        }
-      } else {
-        fail_names <- c(fail_names, nm)
-      }
-    }
 
-    # Group into node ranges for compact display
-    parse_node <- function(nm) {
-      m <- regmatches(nm, regexec("^([a-zA-Z-]+)([0-9]+.*)$", nm))
-      if (length(m[[1]]) >= 3) list(prefix = m[[1]][2], num = m[[1]][3]) else NULL
-    }
-    group_results <- function(names_vec, results_list, power_state) {
-      if (length(names_vec) == 0) return(list())
-      groups <- list()
-      parsed <- lapply(names_vec, function(n) {
-        list(name = n, ip = results_list[[n]]$ip,
-             detail = results_list[[n]]$detail,
-             parsed = parse_node(n))
-      })
-      prefixes <- sapply(parsed, function(p) p$parsed$prefix %||% "other")
-      for (pf in unique(prefixes)) {
-        pf_rows <- parsed[prefixes == pf]
-        pf_names <- sapply(pf_rows, function(p) p$name)
-        pf_parsed <- lapply(pf_rows, function(p) p$parsed)
-        nums <- sapply(pf_parsed, function(p) as.numeric(p$num) %||% NA)
-        groups[[length(groups) + 1]] <- list(
-          range = sprintf("%s (%d node%s)", pf, length(pf_names),
-                          if (length(pf_names) > 1) "s" else ""),
-          count = length(pf_names),
-          power = power_state,
-          detail = paste(head(pf_names, 10), collapse = ", "),
-          names = pf_names
-        )
-      }
-      groups
-    }
-
-    on_groups <- group_results(on_names, results, "ON")
-    off_groups <- group_results(off_names, results, "OFF")
-    fail_groups <- group_results(fail_names, results, "FAILED")
-    other_groups <- group_results(other_names, results, "UNKNOWN")
-
-    build_group_rows <- function(groups) {
-      lapply(groups, function(g) {
-        cls <- switch(g$power,
-          ON = "cops-ok", OFF = "cops-warn", FAILED = "cops-error",
-          UNKNOWN = "cops-muted", "cops-muted")
-        tags$tr(
-          tags$td(tags$strong(g$range)),
-          tags$td(class = "cops-muted", sprintf("%d", g$count)),
-          tags$td(class = cls, g$power),
-          tags$td(class = "cops-muted", tags$code(substr(g$detail, 1, 80)))
-        )
-      })
-    }
-
-    on_rows <- build_group_rows(on_groups)
-    off_rows <- build_group_rows(off_groups)
-    fail_rows <- build_group_rows(fail_groups)
-    other_rows <- build_group_rows(other_groups)
-
-    output$cfg_test_lanplus_result <- renderUI({
-      tagList(
-        div(class = "cops-banner",
-          strong(sprintf("Tested %d nodes: %d ON, %d OFF, %d FAILED, %d UNKNOWN",
-                         length(results), length(on_names), length(off_names),
-                         length(fail_names), length(other_names)))
-        ),
-        br(),
-        if (length(on_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("ON — %d node%s in %d group%s",
-                        length(on_names), if (length(on_names) > 1) "s" else "",
-                        length(on_groups), if (length(on_groups) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(on_rows)
-            ),
-            br()
-          )
-        },
-        if (length(off_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("OFF — %d node%s in %d group%s",
-                        length(off_names), if (length(off_names) > 1) "s" else "",
-                        length(off_groups), if (length(off_groups) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(off_rows)
-            ),
-            br()
-          )
-        },
-        if (length(fail_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("FAILED — %d node%s in %d group%s",
-                        length(fail_names), if (length(fail_names) > 1) "s" else "",
-                        length(fail_groups), if (length(fail_groups) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(fail_rows)
-            )
-          )
-        },
-        if (length(other_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("UNKNOWN — %d node%s responded but reported an unrecognized power state",
-                        length(other_names), if (length(other_names) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(other_rows)
-            )
-          )
-        }
-      )
-    })
-    showNotification(sprintf("Test complete: %d ON, %d OFF, %d FAILED, %d UNKNOWN",
-                             length(on_names), length(off_names),
-                             length(fail_names), length(other_names)),
-                     type = if (length(fail_names) == 0) "message" else "warning", duration = 5)
-  }
-
-  # --- Config: edit IPMI settings -------------------------------------------
-
-  # Number of credential-profile rows currently shown in the Edit IPMI modal.
-  # "+ Add profile" appends rows with insertUI so typed values are preserved.
-  cfg_ipmi_rows <- reactiveVal(5L)
-
-  cops_ipmi_profile_row <- function(i, profile = list()) {
-    fluidRow(
-      column(6, textInput(paste0("cfg_ipmi_user_", i),
-                          sprintf("Profile %d username", i),
-                          value = if (is.null(profile$username)) "" else profile$username)),
-      column(6, passwordInput(paste0("cfg_ipmi_pass_", i), "Password",
-                              placeholder = if (!is.null(profile$password) && nzchar(profile$password))
-                                "Saved — leave blank to keep" else "Password"))
-    )
-  }
-
+  # --- Config: edit in-band collection settings ------------------------------
+  #
+  # The BMC credential-profile editor is retired: hardware access is
+  # in-band on each node (agent `ipmitool -I open` + OS-native sources),
+  # so there are no management-side BMC credentials, no transport
+  # interface to choose, and nothing to "test" against a remote BMC.
+  # Only agent-fan-out tuning remains configurable here.
   observeEvent(input$cfg_edit_ipmi, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     cfg <- cops_load_clusters()
     ipmi <- cfg$ipmi
-    creds_file <- if (is.null(ipmi$creds_file) || !nzchar(ipmi$creds_file))
-      COPS_BMC_CREDS else ipmi$creds_file
-    saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
-                      error = function(e) list())
-    profiles <- saved$profiles
-    if (is.null(profiles) || !length(profiles)) {
-      profiles <- list(list(id = "profile_1",
-                            username = if (is.null(saved$username)) "root" else saved$username,
-                            password = if (is.null(saved$password)) "" else saved$password))
-    }
-    n_rows <- max(5L, length(profiles))
-    cfg_ipmi_rows(n_rows)
-    profile_rows <- lapply(seq_len(n_rows), function(i) {
-      profile <- if (i <= length(profiles)) profiles[[i]] else list()
-      cops_ipmi_profile_row(i, profile)
-    })
     showModal(modalDialog(
-      title = "Edit IPMI Settings",
+      title = "Edit Collection Settings",
       size = "m",
       easyClose = TRUE,
       tagList(
         div(class = "cops-muted",
-            paste0("BMC access runs locally on ", cops_site()$mgmt,
-                   " via Redfish HTTPS (cops-bmc-redfish). There is no LANplus transport.")),
-        textInput("cfg_ipmi_interface", "Interface",
-                  value = ipmi$interface, width = "120px"),
-        div(class = "cops-section-title", "BMC credential profiles (tried in order)"),
-        div(id = "cfg_ipmi_profiles", profile_rows),
-        actionButton("cfg_ipmi_add_profile", "+ Add profile",
-                     class = "btn btn-sm btn-secondary"),
-        div(class = "cops-muted",
-            "Usernames are case-sensitive. Leave a saved password blank to keep it; leave an unused row blank. ",
-            "Credentials are stored only in the protected file (", creds_file,
-            "). A successful profile is remembered per node for faster future fetches."),
+            paste0("Hardware data is collected on each node by its Target ",
+                   "Agent (local in-band IPMI + OS-native sources). These ",
+                   "settings tune the agent fan-out and refresh cadence only — ",
+                   "no BMC credentials are used or stored.")),
         numericInput("cfg_ipmi_timeout", "Timeout (seconds)",
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
                      value = ipmi$max_workers, min = 1, max = 100, width = "120px"),
         numericInput("cfg_ipmi_cycle_min", "Collection cycle (minutes)",
                      value = if (!is.null(ipmi$collection_cycle_min)) ipmi$collection_cycle_min else 10,
-                     min = 1, width = "120px"),
-        actionButton("cfg_ipmi_test", "Test Connection",
-                     class = "btn btn-info"),
-        uiOutput("cfg_ipmi_test_result")
+                     min = 1, width = "120px")
       ),
       footer = tagList(
         modalButton("Cancel"),
@@ -9038,101 +8769,15 @@ server <- function(input, output, session) {
     ))
   })
 
-  observeEvent(input$cfg_ipmi_add_profile, {
-    i <- cfg_ipmi_rows() + 1L
-    cfg_ipmi_rows(i)
-    # insertUI (not re-render) so values already typed in other rows survive.
-    insertUI(selector = "#cfg_ipmi_profiles", where = "beforeEnd",
-             ui = cops_ipmi_profile_row(i))
-  })
-
   observeEvent(input$cfg_ipmi_save, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     cfg <- cops_load_clusters()
-    cfg$ipmi$execution <- "local"
-    iface <- trimws(input$cfg_ipmi_interface)
-    if (!identical(tolower(iface), "redfish")) {
-      iface <- "redfish"
-      showNotification("BMC transport is Redfish HTTPS — LANplus is not available.",
-                       type = "warning")
-    }
-    cfg$ipmi$interface <- iface
+    cfg$ipmi$execution <- "agent"
+    cfg$ipmi$interface <- "inband"
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
     cfg$ipmi$collection_cycle_min <- as.integer(input$cfg_ipmi_cycle_min)
-    creds_file <- cfg$ipmi$creds_file
-    if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
-    saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
-                      error = function(e) list())
-    old_profiles <- saved$profiles
-    if (is.null(old_profiles) || !length(old_profiles)) {
-      old_profiles <- list(list(id = "profile_1",
-                                username = if (is.null(saved$username)) "root" else saved$username,
-                                password = if (is.null(saved$password)) "" else saved$password))
-    }
-    profiles <- list()
-    credentials_changed <- FALSE
-    for (i in seq_len(cfg_ipmi_rows())) {
-      id <- paste0("profile_", i)
-      raw_user <- input[[paste0("cfg_ipmi_user_", i)]]
-      username <- trimws(if (is.null(raw_user)) "" else raw_user)
-      supplied_password <- input[[paste0("cfg_ipmi_pass_", i)]]
-      if (is.null(supplied_password)) supplied_password <- ""
-      old <- if (i <= length(old_profiles)) old_profiles[[i]] else list()
-      old_password <- if (is.null(old$password)) "" else old$password
-      password <- if (nzchar(supplied_password)) supplied_password else old_password
-      if (nzchar(username) && nzchar(password)) {
-        profiles[[length(profiles) + 1L]] <- list(id = id, username = username, password = password)
-      }
-      old_username <- if (is.null(old$username)) "" else old$username
-      if (!identical(username, old_username) || nzchar(supplied_password)) credentials_changed <- TRUE
-    }
-    if (!length(profiles)) {
-      showNotification("Add at least one BMC username and password.", type = "error", duration = 8)
-      return()
-    }
-    if (credentials_changed) {
-      # Write the credential file locally on the COPS management node.
-      valid_ids <- vapply(profiles, function(x) x$id, "")
-      node_credentials <- saved$node_credentials
-      if (is.null(node_credentials)) node_credentials <- list()
-      node_credentials <- node_credentials[vapply(node_credentials,
-        function(x) length(x) == 1 && x %in% valid_ids, logical(1))]
-      credential_data <- list(
-        username = profiles[[1]]$username,
-        password = profiles[[1]]$password,
-        profiles = profiles,
-        node_credentials = node_credentials)
-      creds_json <- jsonlite::toJSON(credential_data, auto_unbox = TRUE, pretty = TRUE)
-      inventory <- cops_inventory_servers(cops_read_inventory())
-      test_bmc <- if (!is.null(inventory) && nrow(inventory) > 0)
-        cops_clean_scalar(inventory$bmc_ip[1]) else ""
-      if (!nzchar(test_bmc)) {
-        showNotification("No configured BMC is available to validate the credential.",
-                         type = "error", duration = 8)
-        return()
-      }
-      # Write to a temp file, validate against a real BMC locally, then install.
-      tmp <- tempfile()
-      writeLines(creds_json, tmp)
-      Sys.chmod(tmp, mode = "0600")
-      on.exit(unlink(tmp), add = TRUE)
-      tested <- exec_local_bash(cops_ipmi_cmd(test_bmc, tmp, "chassis power status"))
-      if (tested$status != 0) {
-        showNotification("Credential validation failed; the working credential was preserved.",
-                         type = "error", duration = 8)
-        return()
-      }
-      # Install the validated credential file atomically.
-      creds_dir <- dirname(creds_file)
-      if (!cops_fs_dir_exists(creds_dir)) dir.create(creds_dir, recursive = TRUE, mode = "0700")
-      cops_write_json_atomic(jsonlite::fromJSON(creds_json, simplifyVector = FALSE),
-                            creds_file)
-      Sys.chmod(creds_file, mode = "0600")
-      cops_audit_log("ipmi_config", result = "credentials_updated",
-                    actor = "user", session_id = session_id)
-    }
     cops_save_clusters(cfg)
     cycle_file <- cops_site()$ipmi_cycle_file
     cycle_dir <- dirname(cycle_file)
@@ -9143,47 +8788,9 @@ server <- function(input, output, session) {
     Sys.chmod(cycle_file, mode = "0644")
     removeModal()
     config_reload(config_reload() + 1)
-    showNotification("IPMI settings saved", type = "message", duration = 3)
+    showNotification("Collection settings saved", type = "message", duration = 3)
   })
 
-  # --- IPMI test connection from the settings modal -------------------------
-  ipmi_test_result <- reactiveVal(NULL)
-
-  output$cfg_ipmi_test_result <- renderUI({
-    req(session_capability_cached("*"))
-    res <- ipmi_test_result()
-    if (is.null(res)) return(NULL)
-    if (isTRUE(res$ok)) {
-      span(class = "cops-ok-label", style = "color:#2E7D4F;font-weight:bold;", "OK")
-    } else {
-      span(class = "cops-fail-label", style = "color:#B23434;font-weight:bold;", "Failed")
-    }
-  })
-
-  observeEvent(input$cfg_ipmi_test, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    inventory <- cops_inventory_servers(cops_read_inventory())
-    bmc_ip <- if (!is.null(inventory) && nrow(inventory) > 0)
-      cops_clean_scalar(inventory$bmc_ip[1]) else ""
-    if (!nzchar(bmc_ip)) {
-      ipmi_test_result(list(ok = FALSE, text = "No configured BMC"))
-      return()
-    }
-    # Run ipmitool locally on the COPS management node.
-    tijob <- cops_job_add("bmc", bmc_ip, "IPMI TEST",
-      actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("bmc.test", bmc_ip))
-    res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, COPS_BMC_CREDS,
-                                        "chassis power status"))
-    power <- cops_ipmi_power_state(res$stdout, res$stderr)
-    cops_job_update(tijob,
-      status = if (power %in% c("on", "off")) "done" else "failed",
-      progress = 1,
-      message = sprintf("power=%s rc=%s", power,
-                        cops_or_dash(res$exit_code, "?")))
-    ipmi_test_result(list(ok = power %in% c("on", "off"), text = power))
-  })
 
   # --- Network Topology tab -------------------------------------------------
 

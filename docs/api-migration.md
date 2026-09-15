@@ -123,16 +123,29 @@ Management-side endpoints (`bin/cops-api`):
 | Live in-band SEL | SSH/pdsh | exporter GET/POST SEL endpoints |
 | Exporter miss | silent SSH/install fallback | explicit failed/missing evidence; optional legacy fallback only |
 
-## BMC is a separate provider boundary
+## Hardware rides the agent boundary — BMC transports are retired
 
-BMC telemetry is not routed through the compute-node HTTP transport.
+Hardware telemetry now uses the *same* Target Agent boundary as node OS
+telemetry — the agent produces it on the node from OS-native sources and
+local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`).
 
-- Redfish HTTPS is used where supported for BMC telemetry.
-- BMC traffic runs over Redfish HTTPS from `<COPS_MGMT>` via `bin/cops-bmc-redfish`. There is no LANplus fallback — missing Redfish capability reports an explicit unsupported/unavailable state.
-- BMC power mutation uses the same Redfish helper.
-- SOL is a BMC/IPMI console workflow.
+- `GET /api/v1/hardware/<capability>` serves health/inventory/sensors/
+  thermal/power/firmware/fru/management with per-capability provenance
+  (`os_native`, `hwmon`, `ipmi_inband`).
+- `POST /api/v1/hardware/power` (allowlisted actions) and
+  `GET/POST /api/v1/sel` run local in-band IPMI on the node.
+- RETIRED and removed: Redfish, LANplus, network IPMI (`ipmitool -H`),
+  the `bin/cops-bmc-redfish` helper, the `bin/cops-sel-oob` fan-out,
+  management-side BMC credential profiles, and SOL/KVM/iDRAC console
+  transports.
+- A powered-off host has no reachable agent — hardware is honestly
+  unavailable (`agent_offline`/`oob_not_configured`), never retried
+  through a second transport. A future dedicated OOB provider may plug
+  into the same provider interface.
 
-This is intentional: the BMC has a different trust/network boundary from the node OS.
+This is intentional: in-band-only removes the management host's BMC
+network trust boundary entirely — there are no BMC credentials on
+`<COPS_MGMT>` for runtime paths to misuse.
 
 ## Current Slurm action commands
 
@@ -193,7 +206,9 @@ The SNMP provider should normalize data into the same evidence model without emb
 2. Remove legacy SSH collector code once exporter coverage and rollback requirements allow it.
 3. Continue promoting structured `/api/v1` endpoints over compatibility text payloads where the migration has clear value.
 4. Add exporter reachability/version/compatibility visibility without automatic runtime installation.
-5. Evaluate Redfish action support separately from Redfish telemetry; do not change power action transport without vendor/live tests.
+5. A dedicated out-of-band hardware provider (e.g. `CopsOobProvider`) may
+   later restore powered-off visibility behind the existing provider
+   interface — until then offline means honestly unavailable.
 6. Implement the dedicated SNMP provider for switches, PDUs, UPSs, and related infrastructure.
 7. Keep the browser out of direct infrastructure command execution.
 
@@ -204,4 +219,4 @@ The SNMP provider should normalize data into the same evidence model without emb
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
 - [Slurm](slurm.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)

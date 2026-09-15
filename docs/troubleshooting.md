@@ -119,57 +119,55 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 If logs show `State=RESUME`, the running exporter/code is stale.
 
-## BMC/IPMI authentication failure
+## Hardware shows `agent_offline` / `hardware_unavailable`
 
 ### Symptom
 
-BMC collection/power reports authentication failure, unknown power, or inability to establish an IPMI session.
+A node's hardware capabilities (power state, sensors, SEL, FRU) report an
+availability state rather than data.
 
-### Verify from management host
+### Meaning
 
-```bash
-python3 bin/cops-bmc-redfish --creds /etc/cops-hpc/bmc_creds.json --node <node> <bmc-ip> power status
-```
+Hardware is collected **in-band** on each node by its Target Agent — there
+is no management-side BMC transport (no Redfish, no LANplus, no network
+IPMI). If the agent is unreachable, hardware is honestly unavailable:
 
-Common causes:
+- `agent_offline` — the agent did not answer (host down, agent stopped,
+  network/TLS problem). For a powered-off host this is expected: the
+  agent is off too, and no out-of-band provider exists to take over.
+- `tool_missing` — `ipmitool` is not installed on the node.
+- `device_missing` — no `/dev/ipmi*` interface (e.g. VM, container, or a
+  platform without a BMC exposed to the OS).
+- `permission_denied` — the agent cannot open the in-band device.
+- `not_supported`/`unsupported` — the platform doesn't serve the
+  capability through any local provider.
+- `oob_not_configured` — the request needed out-of-band reachability and
+  no such provider exists.
 
-- wrong credential profile or node/profile affinity;
-- locked BMC user;
-- Redfish disabled or not exposed by the BMC firmware;
-- network/TCP 443 blockage to the BMC;
-- BMC firmware/controller issue.
-
-A `REDFISH_UNAVAILABLE` result means the helper could not complete the
-request — check the stderr detail for whether the failure was transport
-(unreachable/refused/timeout) or authentication (all profiles rejected).
-There is no LANplus fallback; if the BMC does not offer Redfish, the
-capability is reported as unsupported.
-
-## Redfish unavailable
-
-Redfish support varies by vendor/generation. Check:
+### Verify on the node (admin shell)
 
 ```bash
-curl -k -u '<user>:<password>' https://<bmc>/redfish/v1/Systems
+sudo ipmitool -I open chassis power status
+sudo ipmitool -I open sel elist | tail
+ls /dev/ipmi*
 ```
 
-Use this only in a controlled admin shell; avoid leaking credentials into shell history where local policy prohibits it.
+Only `agent_offline` is recoverable from `<COPS_MGMT>` (fix the host/agent/
+network). The `device_missing`/`tool_missing`/`permission_denied` states
+are fixed on the node itself — install `ipmitool`, load `ipmi_devintf`,
+or correct device permissions.
 
-There is no LANplus fallback on the management side. If the BMC does not
-expose a capability over Redfish, the helper reports an explicit
-`UNSUPPORTED`/`REDFISH_UNAVAILABLE` state; fixing the BMC's Redfish
-exposure (or the network path to TCP 443) is the only repair.
+## Power action disabled / unavailable
 
-## Power action says BMC IP not found
+Chassis power runs `POST /api/v1/hardware/power` on the node agent, which
+executes `ipmitool -I open chassis power <action>` locally. Check:
 
-Check, in order:
-
-1. current rack inventory `bmc_ip`;
-2. canonical BMC map selected by `COPS_BMC_MAP_FILE` / cluster config;
-3. inventory/Slurm name mapping;
-4. whether the node is in trusted inventory.
-
-Power actions resolve the BMC independently of node-exporter reachability.
+1. whether the node's agent is heartbeating (Agent Management table);
+2. the action's recorded availability reason (`agent_offline`,
+   `oob_not_configured`, ...);
+3. Slurm drain/job safety evidence and confirmation binding;
+4. whether the host is powered off — power-ON from a fully off host is
+   unavailable by design (no OOB provider).
 
 ## GPU missing / `nvidia_smi_failed`
 
@@ -292,5 +290,5 @@ Rscript --vanilla tests/test-docs.R
 - [Configuration](configuration.md)
 - [Collectors](collectors.md)
 - [Slurm](slurm.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)
 - [GPU Monitoring](gpu.md)

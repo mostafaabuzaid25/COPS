@@ -45,6 +45,30 @@ exec_local_bash <- function(...) {
 }
 eval(power_expression[[1L]], envir = environment())
 
+# The executor runs the chassis-power action through the node Target Agent
+# (POST /api/v1/hardware/power) — never a management-side BMC transport.
+# The HTTP/TLS/token surface is faked so the test stays fully offline.
+agent_calls <- 0L
+cops_agent_tls <- function() list(ca = NULL, cert = NULL, key = NULL)
+cops_agent_url_for_host <- function(host, path) {
+  paste0("https://agent-fixture.invalid", path)
+}
+cops_exporter_token <- function() "fixture-token"
+cops_curl_get_json <- function(url, ...) {
+  agent_calls <<- agent_calls + 1L
+  list(ok = TRUE, output = list(
+    source = "ipmi_inband",
+    data = list(state = "off",
+                raw = "Chassis Power is off"),
+    provenance = "ipmi_inband"))
+}
+cops_curl_post_json <- function(url, token, body, ...) {
+  agent_calls <<- agent_calls + 1L
+  list(ok = TRUE, output = list(
+    detail = "chassis power action accepted",
+    data = list(action = "off", state = "off")))
+}
+
 # cops_ipmi_power() also calls the pure output parser cops_ipmi_power_state()
 # (defined in collect.R).  Evaluate the real parser the same way so the test
 # keeps exercising production parsing without sourcing collect.R wholesale.
@@ -77,21 +101,10 @@ cops_is_authorized <- function(actor, capability) {
   identical(actor, "alice") && identical(capability, "bmc:power")
 }
 cops_auth_mode <- function() "NORMAL"
-cops_resolve_bmc_ip <- function(node) "192.0.2.10"
-cops_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, node) {
-  paste("OFFLINE_FIXTURE", bmc_ip, creds_file, subcmd, node)
-}
-
 time_machine_active <- FALSE
 live_snapshot <- NULL
 cops_cache_time_machine_active <- function() isTRUE(time_machine_active)
 cops_cache_read_live <- function() live_snapshot
-
-executor_calls <- 0L
-fake_executor <- function(command, timeout) {
-  executor_calls <<- executor_calls + 1L
-  list(stdout = "Chassis Power Control: Down/Off", stderr = "", status = 0L)
-}
 
 now <- as.numeric(Sys.time())
 iso_time <- function(epoch) {
@@ -100,10 +113,16 @@ iso_time <- function(epoch) {
 }
 
 valid_node <- function(observed = now, jobs = 0, state = "DRAINED",
-                       safe = TRUE, status = "ok", source_state = "collected") {
+                       safe = TRUE, status = "ok", source_state = "collected",
+                       agent_reachable = TRUE) {
   list(
     hostname = "node01",
     jobs = list(),
+    # The agent liveness gate: without a reachable agent there is no
+    # in-band transport left, so power is honestly unavailable.
+    ssh = if (agent_reachable)
+      list(reachable = TRUE, status = "reachable") else
+      list(reachable = FALSE, status = "unreachable"),
     slurm = list(
       source_state = source_state,
       status = status,
@@ -129,8 +148,7 @@ set_live_node <- function(node) {
 call_power <- function(expected_evidence_id = NULL) {
   cops_ipmi_power(
     "node01", "off", actor = "alice",
-    expected_evidence_id = expected_evidence_id,
-    executor = fake_executor
+    expected_evidence_id = expected_evidence_id
   )
 }
 
@@ -138,8 +156,8 @@ expect_denied_without_execution <- function(result, reason, label) {
   expect(!isTRUE(result$ok), paste(label, "must be denied"))
   expect_equal(result$interlock_reason, reason,
                paste(label, "must expose the fail-closed reason"))
-  expect_equal(executor_calls, 0L,
-               paste(label, "must not reach the injected executor"))
+  expect_equal(agent_calls, 0L,
+               paste(label, "must not reach the agent HTTP layer"))
 }
 
 # Historical Time Machine state cannot authorize a live power mutation.
@@ -171,6 +189,12 @@ active$jobs <- list(list(job_id = "123"))
 set_live_node(active)
 expect_denied_without_execution(call_power(), "jobs_not_zero", "active jobs")
 
+# An unreachable agent fails closed before any power POST — the drain
+# evidence may be perfect and there is still no in-band transport.
+set_live_node(valid_node(agent_reachable = FALSE))
+expect_denied_without_execution(call_power(), "agent_offline",
+                                "agent offline with drained evidence")
+
 # A confirmation is bound to the exact live evidence observed when staged.
 set_live_node(valid_node())
 current_evidence <- cops_power_live_decision("node01", now = now, max_age = 120)$evidence_id
@@ -179,13 +203,13 @@ expect_denied_without_execution(call_power("pwr_not_the_current_evidence"),
                                 "evidence_changed", "executor evidence mismatch")
 
 # Only a fresh, explicitly drained, zero-job compute node can reach the
-# injected executor, and it is invoked exactly once.
+# agent HTTP layer, and it is invoked exactly once.
 valid_result <- call_power(current_evidence)
 expect(isTRUE(valid_result$ok), "valid fresh drained zero-job state is allowed")
-expect_equal(executor_calls, 1L, "valid state invokes the injected executor exactly once")
+expect_equal(agent_calls, 1L, "valid state posts to the agent power endpoint once")
 
 # Confirmation tokens bind command, actor, target, evidence, and lifetime.
-executor_calls <- 0L
+agent_calls <- 0L
 set_live_node(valid_node())
 confirmation <- cops_power_confirmation_create("node01", "off", actor = "alice", now = now)
 expect(isTRUE(confirmation$allowed), "valid state can create a confirmation")
@@ -196,7 +220,7 @@ confirmed <- cops_power_confirmation_validate(
   confirmation, current_node = "node01", actor = "alice", now = now + 10,
   max_age = 60)
 expect(isTRUE(confirmed$allowed), "matching confirmation remains valid within its lifetime")
-expect_equal(executor_calls, 0L, "validation alone never invokes the power executor")
+expect_equal(agent_calls, 0L, "validation alone never invokes the agent HTTP layer")
 
 wrong_actor <- cops_power_confirmation_validate(
   confirmation, current_node = "node01", actor = "mallory", now = now + 10)
@@ -228,8 +252,8 @@ changed_evidence <- cops_power_confirmation_validate(
   confirmation, current_node = "node01", actor = "alice", now = now + 10)
 expect_equal(changed_evidence$reason, "evidence_changed",
              "confirmation is bound to the exact maintenance evidence")
-expect_equal(executor_calls, 0L,
-             "confirmation mismatch checks never invoke the executor")
+expect_equal(agent_calls, 0L,
+             "confirmation mismatch checks never invoke the agent HTTP layer")
 
 # The Shiny route is the one-shot replay boundary.  It must consume the
 # pending confirmation before calling do_power(), so a duplicate event sees

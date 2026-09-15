@@ -47,9 +47,16 @@ cops_console_token_unlock <- function() {
 #' Start a COPS console session for a node.
 #'
 #' Supported types:
-#'   "kvm"  - remote iDRAC VNC via noVNC
-#'   "sol"  - SOL over LAN in an xterm/websockify/noVNC window
-#'   "ssh"  - SSH terminal in an xterm/websockify/noVNC window
+#'   "ssh"  - SSH terminal in an xterm/websockify/noVNC window (interactive)
+#'
+#' Retired types (report an honest unavailable error):
+#'   "kvm"  - proxied iDRAC VNC through the management host to the BMC
+#'   "idrac"- server-side Chromium to the BMC web UI
+#'   "sol"  - SOL over LAN (ipmitool lanplus — network IPMI)
+#' All three require a management-host -> BMC connection, which this
+#' architecture prohibits: there is no out-of-band provider.  They remain
+#' routed so a future dedicated OOB provider can re-enable them without
+#' changing the session/token machinery.
 #'
 #' Returns a list with session_id, viewer_url, node, console_type, target,
 #' and expires_at.
@@ -145,14 +152,11 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
 }
 
 cops_console_start_kvm <- function(node, session_id) {
-  data <- cops_cache_read_live()
-  n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
-  bmc_ip <- if (!is.null(n)) cops_or_dash(n$bmc_ip, "") else ""
-  if (!nzchar(bmc_ip)) {
-    stop("BMC IP not known for node ", node)
-  }
-  list(token = paste0(session_id, ": ", bmc_ip, ":5901"),
-       target = paste0(bmc_ip, ":5901"))
+  # Retired: the session token proxied websockify on the management host to
+  # <bmc_ip>:5901 — a management-host -> BMC connection with no place in the
+  # in-band architecture.  Report honest unavailability.
+  stop(paste("KVM console unavailable: requires a management-host connection",
+             "to the BMC (no out-of-band provider is configured)."))
 }
 
 cops_console_start_sol <- function(node, session_id) {
@@ -200,15 +204,11 @@ cops_console_start_ssh <- function(node, session_id) {
 }
 
 cops_console_start_idrac <- function(node, session_id) {
-  data <- cops_cache_read_live()
-  n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
-  bmc_ip <- if (!is.null(n)) cops_or_dash(n$bmc_ip, "") else ""
-  if (!nzchar(bmc_ip)) {
-    stop("BMC IP not known for node ", node)
-  }
-  res <- cops_console_start_x_session_idrac(session_id, bmc_ip)
-  res$target <- paste0("idrac:", bmc_ip)
-  res
+  # Retired: server-side Chromium browsed from the management host to the
+  # BMC web UI — a management-host -> BMC connection.  Operators may open
+  # the BMC's own web UI directly from their workstation instead.
+  stop(paste("iDRAC console unavailable: requires a management-host connection",
+             "to the BMC (no out-of-band provider is configured)."))
 }
 
 #' Allocate a virtual display + VNC port, start Xvfb/x11vnc/xterm.

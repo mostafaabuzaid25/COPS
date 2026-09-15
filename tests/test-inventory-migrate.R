@@ -33,7 +33,7 @@ inventory <- data.frame(
   height = c("2", "2"), cluster = c("alpha", "alpha"),
   ssh_host = c("nodet01", "nodet02"), profile = c("gpu", "cpu"),
   bmc_ip = c("192.0.2.10", "192.0.2.11"), bmc_user = c("admin", "admin"),
-  bmc_check = c("lanplus", "lanplus"), stringsAsFactors = FALSE
+  bmc_check = c("ipmi_inband", "ipmi_inband"), stringsAsFactors = FALSE
 )
 expect(cops_inventory_write(inventory, inventory_path), "test inventory write")
 

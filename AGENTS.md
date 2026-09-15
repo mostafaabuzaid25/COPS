@@ -106,7 +106,8 @@ Rscript --vanilla tests/test-rack-pdu.R       # expected: rack vertical PDU test
 Rscript --vanilla tests/test-snapshot-history.R # expected: snapshot history and Time Machine tests: OK
 Rscript --vanilla tests/test-node-drawer-ui.R # expected: node drawer workspace UI tests: OK
 Rscript --vanilla tests/test-optimistic-merge.R # expected: optimistic merge tests: OK
-Rscript --vanilla tests/test-sel-oob.R      # expected: SEL Redfish collector tests: OK
+Rscript --vanilla tests/test-sel-oob.R      # expected: SEL OOB retirement tests: OK
+Rscript --vanilla tests/test-migration-report.R # expected: migration report tests: OK
 Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
 Rscript --vanilla tests/test-service-rules.R # expected: service rule tests: OK
@@ -324,7 +325,7 @@ journalctl -u cops-hpc-ops-websockify -f
 | Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | **removed** — `--ssh` routes to the node collector; `COPS_USE_HTTP_COLLECTOR=0`/`COPS_LEGACY_SSH_FALLBACK=1` still select the standalone legacy workers | Removed |
 | Slurm data | exporter `GET /slurm` | same | none | Migrated |
 | Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
-| IPMI power/SEL | local `ipmitool` via `cops_ipmi_*` | `R/services/bmc_service.R` | new service wrapper; no remote SSH | Migrated |
+| Hardware power/SEL | management-side OOB (retired) | agent `/api/v1/hardware/*` + `/api/v1/sel` | in-band only: `ipmitool -I open` on each node; no Redfish/LANplus/network IPMI | Migrated |
 | Console/Terminal | direct SSH/tmux | `R/services/console_service.R` | requires `console.open` permission | Migrated |
 | Agent installation | `bin/cops-exporter-install` pushed binary/service | `install.sh` pip bootstrap / `cops-agent-deploy` | deleted; keyed pip index + `cops-agent setup` enrollment | Migrated |
 | Legacy SSH transport | `cops_transport_ssh()` | disabled by default | set `COPS_USE_TRANSPORT_SSH=1` to enable | Gated |

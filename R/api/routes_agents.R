@@ -4,6 +4,11 @@ cops_route_agents_list <- function(params, actor) {
   cops_svc_agent_list(actor)
 }
 
+#' Read-only interrupted-rollout migration analysis (never writes).
+cops_route_migration_report <- function(params, actor) {
+  cops_svc_migration_report(actor)
+}
+
 cops_route_agents_get <- function(params, actor) {
   asset_id <- as.character(params$asset_id %||% params$id)[1L]
   if (!nzchar(asset_id)) {

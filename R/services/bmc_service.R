@@ -1,7 +1,9 @@
-# R/services/bmc_service.R — BMC/IPMI administrative API service layer.
+# R/services/bmc_service.R — node hardware administrative API service layer.
 #
-# IPMI commands run locally on the COPS management node (which has direct BMC
-# subnet access) behind this service.  The frontend never executes ipmitool.
+# All hardware access goes through the Target Agent API (in-band
+# `ipmitool -I open` on the node itself).  The management host holds no
+# BMC transport; "bmc.*" names below are permission/route labels kept for
+# API compatibility — the capabilities they gate are agent-served.
 
 cops_svc_bmc_power <- function(node, cmd, actor) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$bmc.control)) {

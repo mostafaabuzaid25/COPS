@@ -5,8 +5,8 @@
 COPS — Cluster Operations Platform & Services uses a three-layer architecture:
 
 1. **Frontend / Access** — `<COPS_FND>` terminates browser HTTPS and the reverse tunnel. It does not collect infrastructure data and is not a compute jump host.
-2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, BMC Redfish actions, audit, reporting, notifications, and console helpers.
-3. **Managed Infrastructure** — compute/GPU/login nodes, Slurm head nodes, and BMCs. Normal OS and Slurm telemetry is exposed through the native HTTP exporter; BMC telemetry uses Redfish HTTPS only.
+2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, audit, reporting, notifications, and console helpers. Hardware data is *requested* through the Target Agent API; it is never collected by a management-side BMC client.
+3. **Managed Infrastructure** — compute/GPU/login nodes and Slurm head nodes running the COPS Target Agent. OS and Slurm telemetry are exposed through the agent HTTP API; hardware telemetry uses **OS-native sources plus local in-band IPMI on each node** (`ipmitool -I open` against `/dev/ipmi*`).
 
 The central architectural rule is:
 
@@ -31,10 +31,10 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 | Layer | Host / target | Role |
 |---|---|---|
 | Frontend / Access | `<COPS_FND>` | Browser-facing HTTPS, reverse-tunnel termination, WebSocket proxying. No collectors and no infrastructure command execution. |
-| Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, direct BMC-network access (Redfish), merge/cache, reporting, notifications, audit, console helpers. |
-| Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally. |
+| Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, agent API fan-out, merge/cache, reporting, notifications, audit, console helpers. **No BMC-network transport exists on this host.** |
+| Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally, plus local in-band IPMI where available. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
-| BMCs | iDRAC/BMC management controllers | Redfish HTTPS from `<COPS_MGMT>` via `bin/cops-bmc-redfish`; no LANplus transport. |
+| BMCs | iDRAC/BMC management controllers | **Metadata only.** `bmc_ip` remains documented inventory metadata for operator reference and a future dedicated out-of-band provider; nothing on `<COPS_MGMT>` opens a BMC connection. |
 | Network/facility devices | switches, PDUs, UPSs | No production SNMP provider yet. Future `SnmpProvider` boundary. |
 
 ## Deployment and remote access
@@ -43,19 +43,53 @@ The Shiny application runs as `cops-hpc-ops-shiny` on `<COPS_MGMT>`, bound to `1
 
 The frontend is intentionally outside the collection path. Compromise or outage of the browser-facing proxy must not turn it into a privileged compute/BMC jump host.
 
+## Hardware acquisition model
+
+```
+ONLINE HOST
+
+    COPS (<COPS_MGMT>)
+       |
+       v  HTTPS/mTLS
+    Target Agent API  (GET /api/v1/hardware/<capability>)
+       |
+       +-- OS-native collectors  (/proc, /sys, DMI, lscpu, lsblk, hwmon, nvidia-smi, ...)
+       |
+       +-- LOCAL / IN-BAND IPMI  (ipmitool -I open → /dev/ipmi*)
+                  |
+                  +-- SEL, FRU, sensors, chassis power
+
+OFFLINE HOST
+
+    no Target Agent
+       -> hardware honestly unavailable
+       -> no current out-of-band provider configured
+
+FUTURE
+
+    a dedicated COPS OOB appliance/card/provider may add capabilities
+    behind the same provider interface without rewriting the UI
+```
+
+Retired transports — **removed, not fallback**: Redfish, LANplus, network
+IPMI (`ipmitool -H`), management-side BMC credential profiles, the OOB SEL
+fan-out, and SOL/KVM/iDRAC console transports that required a
+management-host→BMC connection. Historical records may still carry their
+labels; no runtime path can produce them.
+
 ## Runtime data-source separation
 
-COPS keeps independent source state and provenance even though the default transport has changed from SSH to HTTP exporter.
+COPS keeps independent source state and provenance even though the default transport has changed from SSH to HTTP agent API.
 
 | Logical source | Default transport | Execution location | Primary persisted evidence |
 |---|---|---|---|
-| BMC | Redfish HTTPS | `<COPS_MGMT>` → BMC | `collection/ipmi/<host>.json` |
-| OS / node telemetry | HTTP exporter | Managed node | compatibility node record, historically represented through the `ssh` source schema |
-| Slurm | HTTP exporter | Slurm head | `collection/slurm/<cluster>/slurm.json` |
+| Hardware ("ipmi") | Target Agent HTTP(S) | agent on each node (in-band) | `collection/ipmi/<host>.json` |
+| OS / node telemetry | Target Agent HTTP(S) | managed node | compatibility node record, historically represented through the `ssh` source schema |
+| Slurm | Target Agent HTTP(S) | Slurm head | `collection/slurm/<cluster>/slurm.json` |
 
 ### Compatibility naming
 
-Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, and `state/ssh.json`. Under the default runtime these names identify the **OS telemetry source schema**, not the transport. HTTP exporter collection can populate that compatibility shape without making an SSH connection.
+Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json`, and `ipmi`. Under the default runtime these names identify the **source schema**, not the transport: "ipmi" records are produced by the node agent's local in-band collector, and "ssh" records are the OS telemetry shape — neither implies a management-side SSH or BMC-network connection.
 
 Actual SSH collection is legacy and requires explicit operator opt-in (`COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1`).
 
@@ -68,18 +102,20 @@ Actual SSH collection is legacy and requires explicit operator opt-in (`COPS_USE
 executes bounded operations such as:
 
 - `/proc/stat`, `/proc/loadavg`, `/proc/meminfo`, `/proc/uptime`
-- `/sys/class/net`, `/sys/class/dmi/id/*`
+- `/sys/class/net`, `/sys/class/dmi/id/*`, `/sys/class/hwmon`
 - `hostname`, `nproc`, `df`, `systemctl`, sanitized `ps`
 - optional `ip`, `bridge`, `nmcli`, `lldpcli`, `ethtool`, `lscpu`, `dmidecode`, `lspci`, `lsblk`, `sensors`
 - `nvidia-smi` on GPU-capable nodes
+- `ipmitool -I open` for SEL, FRU, SDR/sensors, and chassis power where a
+  local IPMI device exists
 
 Shiny never parses those raw commands directly.
 
 ### Slurm
 
-`<COPS_MGMT>` requests `GET /slurm` or structured `/api/v1/slurm/...` endpoints from the head-node exporter. The exporter locally runs `sinfo`, `scontrol`, `squeue`, and `sacct`.
+`<COPS_MGMT>` requests `GET /slurm` or structured `/api/v1/slurm/...` endpoints from the head-node agent. The agent locally runs `sinfo`, `scontrol`, `squeue`, and `sacct`.
 
-Drain/resume uses token-gated HTTP POST actions. The exporter executes:
+Drain/resume uses token-gated HTTP POST actions. The agent executes:
 
 ```bash
 scontrol update NodeName=<node> State=DRAIN Reason=<validated-reason>
@@ -88,9 +124,17 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 No runtime SSH to the head is required for normal scheduler collection or maintenance.
 
-### BMC
+### Chassis power and SEL
 
-BMC telemetry and power mutation use Redfish HTTPS exclusively, executed by `bin/cops-bmc-redfish` on `<COPS_MGMT>`. The helper reads the credential file itself (passwords never transit argv or the environment of a child process) and emits ipmitool-compatible text for the downstream parsers. A capability the BMC does not expose over Redfish returns an explicit `REDFISH_UNAVAILABLE`/`UNSUPPORTED` state — there is no LANplus/IPMI fallback.
+Power status reads `GET /api/v1/hardware/power`; mutations POST
+`/api/v1/hardware/power` with an allowlisted action (`on`, `off`, `cycle`,
+`reset`). The agent executes `ipmitool -I open chassis power <action>`
+locally. SEL reads `GET /api/v1/sel`; clears POST `/api/v1/sel/clear` and
+are re-read for verification.
+
+**Consequence:** powering on a fully powered-off host is unavailable —
+the agent is offline too, and no out-of-band provider exists. The UI
+disables the action and explains why rather than failing silently.
 
 ## Data publication
 
@@ -105,9 +149,9 @@ Shiny renders from the merged snapshot. Opening a rack, node drawer, cluster pag
 
 ## Service monitoring
 
-Watched systemd services use exporter HTTP (`GET /api/v1/services?names=...`) on the normal path. The exporter runs read-only systemd inspection locally. A rule does not create its own SSH session.
+Watched systemd services use the agent API (`GET /api/v1/services?names=...`) on the normal path. The agent runs read-only systemd inspection locally. A rule does not create its own SSH session.
 
-Node/exporter unreachability and stale telemetry suppress dependent service checks rather than manufacturing a storm of service failures.
+Node/agent unreachability and stale telemetry suppress dependent service checks rather than manufacturing a storm of service failures.
 
 ## SNMP boundary
 
@@ -115,20 +159,20 @@ The current Development branch does not yet implement production SNMP polling fo
 
 ![NodeProvider  -> HTTP exporter](infographics/architecture-nodeprovider-http-exporter-2.svg)
 
-SNMP must not be mixed into the node exporter merely because it is another monitoring protocol.
+SNMP must not be mixed into the node agent merely because it is another monitoring protocol.
 
 ## Security invariants
 
 - `<COPS_FND>` is browser access only and never a collection jump host.
-- Normal node and Slurm monitoring is HTTP exporter based.
+- Normal node and Slurm monitoring is agent-API based.
 - Interactive SSH is a separate, explicit operator workflow.
 - Legacy SSH/pdsh collection is opt-in only and must never be a silent fallback.
-- BMC credentials remain outside git in root-only files.
-- BMC credentials are read inside `bin/cops-bmc-redfish`; they never appear on argv, in output, or in logs.
-- Exporter POST actions require a configured token and fail closed without one.
+- No management-side BMC credential file is used at runtime; any legacy credential files that remain on disk are inert configuration, never read by a collection path.
+- Agent POST actions require a configured token (and mTLS where enrolled) and fail closed without one.
 - Process telemetry excludes argv/environment secrets.
 - Historical Time Machine state is display-only and cannot authorize live mutation.
 - Current failures remain failures; last-known values are contextual history only.
+- Agent-inaccessible hardware reports an explicit availability state (`agent_offline`, `hardware_unavailable`, `device_missing`, `permission_denied`, `tool_missing`, `not_supported`, `timeout`, `command_failed`, `oob_not_configured`) — never a fabricated network-BMC error.
 
 ## Related documentation
 
@@ -136,6 +180,6 @@ SNMP must not be mixed into the node exporter merely because it is another monit
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)
 - [Slurm](slurm.md)
 - [Security](security.md)

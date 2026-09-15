@@ -1,32 +1,37 @@
 """In-band hardware acquisition for the COPS Target Agent.
 
 COPS asks the agent for CAPABILITIES and DATA; this module is the ONLY
-place provider details (Redfish JSON shapes, ipmitool invocations) live.
+place provider details (OS-native sources, ipmitool invocations) live.
 
 Provider order per capability:
 
-    1. RedfishInbandProvider  — the local Redfish host interface
-       (OS-accessible Redfish service, e.g. the iDRAC/iLO/XClarity USB
-       NIC).  HTTPS on a link-local address by default.
-    2. IpmiInbandProvider     — local in-band IPMI via
+    1. OsNativeProvider     — /proc, /sys, hwmon for facts the OS already
+       knows (system inventory, temperatures, sensor readings).
+    2. IpmiInbandProvider   — local in-band IPMI via
        ``ipmitool -I open`` (OpenIPMI device interface).
 
-There is NO network IPMI in this path: ``-I lanplus``, ``-H <bmc-ip>``
-and any other remote-BMC invocation are absent by design.  The existing
-management-side BMC provider (Redfish HTTPS / LANplus on <COPS_MGMT>)
-is the OOB path and is deliberately separate.
+There is NO network BMC transport anywhere in this path — no
+``-I lanplus``, no ``-H <bmc-ip>``, no out-of-band client of any kind.
+A future dedicated COPS OOB provider (``CopsOobProvider``) can extend the
+provider list without changing consumers; nothing of the sort exists
+today.
+
+Provider availability is reported with normalized states:
+
+    AVAILABLE, NOT_SUPPORTED, DEVICE_MISSING, PERMISSION_DENIED,
+    TOOL_MISSING, TIMEOUT, COMMAND_FAILED
+
+so the management layer can distinguish "ipmitool not installed" from
+"no /dev/ipmi device" from "permission denied" without parsing stderr.
 
 Every capability result carries provenance — ``provider``, ``transport``
 and ``detail`` — so consumers can tell exactly which local mechanism
 produced the data.
 """
 
-import json
+import glob
 import os
-import re
-import ssl
-import urllib.parse
-import urllib.request
+import stat
 
 from ..util import api, have, now_iso, run, to_num
 
@@ -36,17 +41,57 @@ HARDWARE_CAPABILITIES = (
     "health", "inventory", "sensors", "thermal", "power",
     "firmware", "sel", "fru", "management")
 
-# Link-local candidates for the Redfish Host Interface.  Vendors differ:
-#   Dell iDRAC USB NIC ......... 169.254.0.17 (host sees .18)
-#   HPE iLO host interface ..... 169.254.3.1
-#   Lenovo XClarity host iface . 169.254.95.118
-# An explicit COPS_REDFISH_INBAND_URL always wins over probing.
-REDFISH_INBAND_CANDIDATES = (
-    "169.254.0.17", "169.254.0.1", "169.254.3.1", "169.254.95.118")
+# Normalized provider availability states (also used for per-capability
+# failures).  These are the ONLY transport-availability states the agent
+# reports — there is no out-of-band fallback they could escalate to.
+STATE_AVAILABLE = "available"
+STATE_NOT_SUPPORTED = "not_supported"
+STATE_DEVICE_MISSING = "device_missing"
+STATE_PERMISSION_DENIED = "permission_denied"
+STATE_TOOL_MISSING = "tool_missing"
+STATE_TIMEOUT = "timeout"
+STATE_COMMAND_FAILED = "command_failed"
+
+_IPMITOOL_TIMEOUT_RC = 124
 
 
-def _is_link_local(host):
-    return host.startswith("169.254.") or host.startswith("fe80:")
+def _classify_ipmi_failure(rc, err):
+    """Map an ipmitool -I open failure to a normalized state."""
+    text = (err or "").lower()
+    if rc == _IPMITOOL_TIMEOUT_RC or "timed out" in text or \
+            "timeout" in text:
+        return STATE_TIMEOUT
+    if "permission denied" in text or "could not open" in text and \
+            "permission" in text:
+        return STATE_PERMISSION_DENIED
+    if "no such device" in text or "could not open device" in text or \
+            "no device" in text or "cannot open" in text:
+        return STATE_DEVICE_MISSING
+    if "not supported" in text or "not implemented" in text:
+        return STATE_NOT_SUPPORTED
+    return STATE_COMMAND_FAILED
+
+
+def _ipmi_device_state():
+    """Classify the local OpenIPMI device nodes before invoking ipmitool.
+
+    Returns (state, detail).  ``state`` is STATE_AVAILABLE when at least
+    one usable /dev/ipmi* node exists.
+    """
+    devices = []
+    for path in glob.glob("/dev/ipmi*"):
+        try:
+            if stat.S_ISCHR(os.stat(path).st_mode):
+                devices.append(path)
+        except OSError:
+            continue
+    if not devices:
+        return STATE_DEVICE_MISSING, "no /dev/ipmi* device nodes"
+    for dev in devices:
+        if os.access(dev, os.R_OK | os.W_OK):
+            return STATE_AVAILABLE, "usable device %s" % dev
+    return STATE_PERMISSION_DENIED, \
+        "no readable/writable /dev/ipmi* device"
 
 
 class HardwareProvider(object):
@@ -55,12 +100,142 @@ class HardwareProvider(object):
     transport = "local"
 
     def detect(self):
-        """-> (available: bool, detail: str)."""
+        """-> (state: str, detail: str)."""
         raise NotImplementedError
 
     def collect(self, capability):
         """-> (ok: bool, data: dict|None, detail: str)."""
         raise NotImplementedError
+
+
+class OsNativeProvider(HardwareProvider):
+    """OS-native sources: /proc, /sys, hwmon.
+
+    Preferred for facts the running OS knows best — system inventory and
+    Linux-exposed temperatures.  Always "available" while the agent runs;
+    individual capabilities may still be unsupported on hosts without
+    hwmon or DMI data.
+    """
+    name = "os_native"
+    transport = "procfs/sysfs"
+
+    _CMDS = ("inventory", "sensors", "thermal")
+
+    def detect(self):
+        return STATE_AVAILABLE, "os-native sources mounted"
+
+    def collect(self, capability):
+        if capability == "inventory":
+            return self._cap_inventory()
+        if capability == "sensors":
+            return self._cap_hwmon(all_sensors=True)
+        if capability == "thermal":
+            return self._cap_hwmon(all_sensors=False)
+        return False, None, "capability not supported by provider"
+
+    # -- /sys/class/dmi/id + /proc ------------------------------------------
+    @staticmethod
+    def _dmi(field):
+        try:
+            with open("/sys/class/dmi/id/%s" % field) as fh:
+                return fh.read().strip() or None
+        except OSError:
+            return None
+
+    def _cap_inventory(self):
+        out = {
+            "manufacturer": self._dmi("sys_vendor"),
+            "model": self._dmi("product_name"),
+            "serial": self._dmi("product_serial"),
+            "product_uuid": self._dmi("product_uuid"),
+            "bios_version": self._dmi("bios_version"),
+            "bios_date": self._dmi("bios_date"),
+            "board_vendor": self._dmi("board_vendor"),
+            "board_name": self._dmi("board_name"),
+            "board_serial": self._dmi("board_serial"),
+            "chassis_type": self._dmi("chassis_type"),
+        }
+        try:
+            with open("/proc/cpuinfo") as fh:
+                models = [ln.split(":", 1)[1].strip() for ln in fh
+                          if ln.startswith("model name")]
+            out["cpu_count"] = len(models) or None
+            out["cpu_model"] = models[0] if models else None
+        except OSError:
+            pass
+        try:
+            with open("/proc/meminfo") as fh:
+                for ln in fh:
+                    if ln.startswith("MemTotal:"):
+                        out["memory_gib"] = round(
+                            to_num(ln.split()[1]) / 1048576.0, 2)
+                        break
+        except OSError:
+            pass
+        if not any(v is not None for k, v in out.items()
+                   if k not in ("cpu_count", "cpu_model", "memory_gib")) \
+                and out.get("cpu_count") is None:
+            return False, None, "no DMI or /proc inventory data"
+        return True, out, "dmi/procfs"
+
+    # -- hwmon ----------------------------------------------------------------
+    def _hwmon_readings(self):
+        """Yield (chip, label, kind, value) for hwmon inputs."""
+        for chip_dir in glob.glob("/sys/class/hwmon/hwmon*"):
+            chip = chip_dir.rsplit("/", 1)[-1]
+            try:
+                with open(os.path.join(chip_dir, "name")) as fh:
+                    chip = fh.read().strip() or chip
+            except OSError:
+                pass
+            for path in glob.glob(os.path.join(chip_dir, "*_input")):
+                base = os.path.basename(path)[:-len("_input")]
+                kind = base.rstrip("0123456789")
+                try:
+                    with open(path) as fh:
+                        raw = fh.read().strip()
+                except OSError:
+                    continue
+                label = base
+                try:
+                    with open(os.path.join(
+                            chip_dir, "%s_label" % base)) as fh:
+                        label = fh.read().strip() or label
+                except OSError:
+                    pass
+                val = to_num(raw)
+                if val is None:
+                    continue
+                if kind == "temp":
+                    val = val / 1000.0
+                elif kind == "fan":
+                    pass  # rpm
+                elif kind in ("in", "power", "curr"):
+                    val = val / 1000.0 if kind != "power" else \
+                        val / 1000000.0
+                yield chip, label, kind, val
+
+    def _cap_hwmon(self, all_sensors):
+        temps = []
+        sensors = []
+        for chip, label, kind, val in self._hwmon_readings():
+            entry = {"name": "%s/%s" % (chip, label), "chip": chip,
+                     "kind": kind, "reading": val}
+            if all_sensors:
+                entry["units"] = {"temp": "degrees C", "fan": "rpm",
+                                  "in": "V", "power": "W",
+                                  "curr": "A"}.get(kind, kind)
+                sensors.append(entry)
+            elif kind == "temp":
+                temps.append({"name": entry["name"],
+                              "celsius": val})
+        if all_sensors:
+            if not sensors:
+                return False, None, "no hwmon sensors exposed"
+            return True, {"sensors": sensors}, "hwmon"
+        if not temps:
+            return False, None, "no hwmon temperature inputs"
+        return True, {"temperatures": temps}, "hwmon"
 
 
 class IpmiInbandProvider(HardwareProvider):
@@ -83,18 +258,19 @@ class IpmiInbandProvider(HardwareProvider):
     }
 
     def _ipmi(self, argv, timeout):
-        rc, out, err = run(["ipmitool", "-I", "open"] + argv,
-                           timeout=timeout)
-        return rc, out, err
+        return run(["ipmitool", "-I", "open"] + argv, timeout=timeout)
 
     def detect(self):
         if not have("ipmitool"):
-            return False, "ipmitool not installed"
+            return STATE_TOOL_MISSING, "ipmitool not installed"
+        state, detail = _ipmi_device_state()
+        if state != STATE_AVAILABLE:
+            return state, detail
         rc, out, err = self._ipmi(["mc", "info"], 15)
         if rc != 0:
-            return False, (err.strip() or
-                           "in-band IPMI device not available")
-        return True, "ipmitool -I open mc info ok"
+            return _classify_ipmi_failure(rc, err), \
+                (err.strip() or "in-band IPMI device not available")
+        return STATE_AVAILABLE, "ipmitool -I open mc info ok"
 
     def collect(self, capability):
         spec = self._CMDS.get(capability)
@@ -126,311 +302,38 @@ class IpmiInbandProvider(HardwareProvider):
     _parse_fru = None  # raw passthrough
 
 
-class RedfishInbandProvider(HardwareProvider):
-    """Local Redfish service reachable from the OS (host interface).
+# Chassis power actions the agent will execute in-band.  "on" is listed
+# for completeness — while the agent is alive the host is already powered,
+# so it is a verified no-op, never a path to power up an off host (the
+# agent cannot be reached then; no OOB provider exists).
+POWER_ACTIONS = ("on", "off", "cycle", "reset")
 
-    Discovery order: COPS_REDFISH_INBAND_URL, then the vendor link-local
-    candidates probed over https then http.  TLS verification is disabled
-    ONLY for link-local targets (self-signed vendor certs on a physical
-    USB channel) and is reported in provenance as
-    ``tls: link_local_unverified``; any non-link-local target verifies
-    against the system trust store.
+
+def ipmi_chassis_power(action):
+    """Execute ``ipmitool -I open chassis power <action>`` locally.
+
+    Returns (ok, data, detail).  ``action`` is validated against
+    POWER_ACTIONS before any command runs; this helper is the only place
+    power actions are executed so callers cannot inject arbitrary argv.
     """
-    name = "redfish_inband"
-
-    def __init__(self, environ=None):
-        env = os.environ if environ is None else environ
-        self._base = None          # e.g. https://169.254.0.17
-        self._tls_verify = True
-        self._paths = {}           # service-root link cache
-        self._detail = ""
-        self._explicit = env.get("COPS_REDFISH_INBAND_URL", "").strip()
-        self._user = env.get("COPS_REDFISH_INBAND_USER", "").strip()
-        self._password = env.get("COPS_REDFISH_INBAND_PASS", "").strip()
-
-    # -- transport ---------------------------------------------------------
-
-    def _ctx(self, host):
-        if not _is_link_local(host):
-            return ssl.create_default_context()
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-
-    def _get(self, url, timeout=8):
-        req = urllib.request.Request(url)
-        if self._user:
-            import base64
-            cred = base64.b64encode(
-                ("%s:%s" % (self._user, self._password)).encode()).decode()
-            req.add_header("Authorization", "Basic " + cred)
-        req.add_header("Accept", "application/json")
-        host = urllib.parse.urlparse(url).hostname or ""
-        kwargs = {"timeout": timeout}
-        if url.startswith("https://"):
-            kwargs["context"] = self._ctx(host)
-        with urllib.request.urlopen(req, **kwargs) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    def _try_base(self, base):
-        try:
-            data = self._get(base.rstrip("/") + "/redfish/v1", timeout=3)
-        except Exception:
-            return None
-        if isinstance(data, dict) and data.get("Systems"):
-            return data
-        return None
-
-    def _discover(self):
-        if self._explicit:
-            for cand in (self._explicit,):
-                base = cand if "://" in cand else "https://" + cand
-                data = self._try_base(base)
-                if data is not None:
-                    return base, data
-            return None, None
-        for host in REDFISH_INBAND_CANDIDATES:
-            for scheme in ("https", "http"):
-                base = "%s://%s" % (scheme, host)
-                data = self._try_base(base)
-                if data is not None:
-                    return base, data
-        return None, None
-
-    def detect(self):
-        base, root = self._discover()
-        if base is None:
-            return False, "no local Redfish service-root response"
-        self._base = base
-        self._paths = dict(root)
-        host = urllib.parse.urlparse(base).hostname or ""
-        self._tls_verify = not _is_link_local(host)
-        self.transport = "%s redfish" % urllib.parse.urlparse(base).scheme
-        self._detail = "%s via %s" % (
-            root.get("Name") or root.get("Id") or "redfish", base)
-        return True, self._detail
-
-    # -- link helpers -------------------------------------------------------
-
-    def _link(self, *keys):
-        """Walk service-root keys to a member link ('@odata.id')."""
-        cur = self._paths
-        for k in keys:
-            cur = (cur or {}).get(k)
-            if cur is None:
-                return None
-            if isinstance(cur, dict) and "@odata.id" in cur:
-                cur = cur["@odata.id"]
-        return cur if isinstance(cur, str) else None
-
-    def _follow(self, link):
-        """GET a service-document link, relative to the base URL."""
-        if not link:
-            return None
-        if not link.startswith("http"):
-            link = self._base + link
-        try:
-            return self._get(link)
-        except Exception:
-            return None
-
-    def _member(self, *keys):
-        return self._follow(self._link(*keys))
-
-    def _first_member(self, *keys):
-        """Fetch the first member document of a service-root collection."""
-        coll = self._member(*keys)
-        for m in (coll or {}).get("Members") or []:
-            doc = self._follow(m.get("@odata.id"))
-            if doc is not None:
-                return doc
-        return None
-
-    def _submember(self, doc, key):
-        """Fetch doc['key']['@odata.id'] — a sub-collection/document link."""
-        if not isinstance(doc, dict):
-            return None
-        link = (doc.get(key) or {}).get("@odata.id")
-        return self._follow(link)
-
-    # -- capabilities -------------------------------------------------------
-
-    def collect(self, capability):
-        fn = getattr(self, "_cap_%s" % capability, None)
-        if fn is None:
-            return False, None, "capability not supported by provider"
-        try:
-            ok, data, detail = fn()
-        except Exception as e:
-            return False, None, "redfish error: %s" % e
-        return ok, data, detail
-
-    def _cap_health(self):
-        sysd = self._first_member("Systems")
-        mgr = self._first_member("Managers")
-        out = {}
-        if sysd:
-            st = sysd.get("Status") or {}
-            out["system"] = {"health": st.get("Health"),
-                             "state": st.get("State"),
-                             "power_state": sysd.get("PowerState")}
-        if mgr:
-            st = mgr.get("Status") or {}
-            out["bmc"] = {"health": st.get("Health"),
-                          "state": st.get("State"),
-                          "manager_type": mgr.get("ManagerType"),
-                          "firmware": mgr.get("FirmwareVersion")}
-        if not out:
-            return False, None, "no Systems/Managers members"
-        return True, out, self._detail
-
-    def _cap_inventory(self):
-        sysd = self._first_member("Systems")
-        if not sysd:
-            return False, None, "no Systems member"
-        procs = []
-        coll = self._submember(sysd, "Processors")
-        for m in (coll or {}).get("Members") or []:
-            p = self._follow(m.get("@odata.id"))
-            if p:
-                procs.append({"model": p.get("Model"),
-                              "cores": p.get("TotalCores"),
-                              "health": (p.get("Status") or {})
-                              .get("Health")})
-        mem = self._submember(sysd, "Memory")
-        out = {
-            "manufacturer": sysd.get("Manufacturer"),
-            "model": sysd.get("Model"),
-            "serial": sysd.get("SerialNumber"),
-            "bios_version": sysd.get("BiosVersion"),
-            "cpu_count": (sysd.get("ProcessorSummary") or {})
-            .get("Count"),
-            "cpu_model": (sysd.get("ProcessorSummary") or {})
-            .get("Model"),
-            "memory_gib": (sysd.get("MemorySummary") or {})
-            .get("TotalSystemMemoryGiB"),
-            "processors": procs,
-            "dimms": len((mem or {}).get("Members") or []),
-        }
-        return True, out, self._detail
-
-    def _cap_sensors(self):
-        ch = self._first_member("Chassis")
-        if ch is None:
-            return False, None, "no Chassis member"
-        coll = self._submember(ch, "Sensors")
-        readings = []
-        for m in (coll or {}).get("Members") or []:
-            s = self._follow(m.get("@odata.id"))
-            if not s:
-                continue
-            readings.append({
-                "name": s.get("Name") or s.get("Id"),
-                "reading": s.get("Reading"),
-                "units": s.get("ReadingUnits"),
-                "health": (s.get("Status") or {}).get("Health")})
-        return True, {"sensors": readings}, self._detail
-
-    def _cap_thermal(self):
-        ch = self._first_member("Chassis")
-        if ch is None:
-            return False, None, "no Chassis member"
-        t = self._submember(ch, "Thermal")
-        if t is None:
-            # Modern schema: temperatures live under Sensors.
-            return self._cap_sensors()
-        return True, {
-            "temperatures": [
-                {"name": x.get("Name"), "celsius": x.get("ReadingCelsius"),
-                 "health": (x.get("Status") or {}).get("Health")}
-                for x in t.get("Temperatures") or []],
-            "fans": [
-                {"name": x.get("Name"),
-                 "reading": x.get("Reading"),
-                 "units": x.get("ReadingUnits"),
-                 "health": (x.get("Status") or {}).get("Health")}
-                for x in t.get("Fans") or []]}, self._detail
-
-    def _cap_power(self):
-        sysd = self._first_member("Systems")
-        ch = self._first_member("Chassis")
-        out = {}
-        if sysd:
-            out["power_state"] = sysd.get("PowerState")
-        if ch:
-            p = self._submember(ch, "Power")
-            if p:
-                ctrl = (p.get("PowerControl") or [{}])[0]
-                out["consumed_watts"] = ctrl.get("PowerConsumedWatts")
-                out["capacity_watts"] = ctrl.get("PowerCapacityWatts")
-                out["supplies"] = [
-                    {"name": s.get("Name"),
-                     "health": (s.get("Status") or {}).get("Health"),
-                     "state": (s.get("Status") or {}).get("State"),
-                     "watts": s.get("PowerOutputWatts")}
-                    for s in p.get("PowerSupplies") or []]
-        if not out:
-            return False, None, "no Systems/Chassis members"
-        return True, out, self._detail
-
-    def _cap_firmware(self):
-        coll = self._member("UpdateService", "FirmwareInventory")
-        if coll is None:
-            return False, None, "no FirmwareInventory"
-        items = []
-        for m in coll.get("Members") or []:
-            fw = self._follow(m.get("@odata.id"))
-            if not fw:
-                continue
-            items.append({"name": fw.get("Name") or fw.get("Id"),
-                          "version": fw.get("Version"),
-                          "updateable": fw.get("Updateable")})
-        return True, {"firmware": items}, self._detail
-
-    def _cap_sel(self):
-        for scope in ("Systems", "Managers"):
-            parent = self._first_member(scope)
-            if not parent:
-                continue
-            coll = self._submember(parent, "LogServices")
-            for m in (coll or {}).get("Members") or []:
-                svc = self._follow(m.get("@odata.id"))
-                if not svc:
-                    continue
-                entries = self._submember(svc, "Entries")
-                if not entries:
-                    continue
-                rows = [
-                    {"id": e.get("Id"), "created": e.get("Created"),
-                     "severity": e.get("Severity"),
-                     "message": e.get("Message")}
-                    for e in entries.get("Members") or []]
-                return True, {"sel": rows}, self._detail
-        return False, None, "no SEL LogService entries"
-
-    def _cap_fru(self):
-        ch = self._first_member("Chassis")
-        if ch is None:
-            return False, None, "no Chassis member"
-        return True, {
-            "manufacturer": ch.get("Manufacturer"),
-            "model": ch.get("Model"),
-            "serial": ch.get("SerialNumber"),
-            "part_number": ch.get("PartNumber"),
-            "chassis_type": ch.get("ChassisType")}, self._detail
-
-    def _cap_management(self):
-        mgr = self._first_member("Managers")
-        if not mgr:
-            return False, None, "no Managers member"
-        net = mgr.get("EthernetInterfaces") or {}
-        return True, {
-            "bmc": {"type": mgr.get("ManagerType"),
-                    "firmware": mgr.get("FirmwareVersion"),
-                    "model": mgr.get("Model"),
-                    "health": (mgr.get("Status") or {}).get("Health"),
-                    "interfaces_link": net.get("@odata.id")}}, self._detail
+    action = (action or "").strip().lower()
+    if action not in POWER_ACTIONS:
+        return False, {"state": STATE_NOT_SUPPORTED}, \
+            "power action '%s' not supported" % (action or "?")
+    if not have("ipmitool"):
+        return False, {"state": STATE_TOOL_MISSING}, \
+            "ipmitool not installed"
+    state, detail = _ipmi_device_state()
+    if state != STATE_AVAILABLE:
+        return False, {"state": state}, detail
+    rc, out, err = run(["ipmitool", "-I", "open",
+                        "chassis", "power", action], timeout=20)
+    if rc != 0:
+        state = _classify_ipmi_failure(rc, err)
+        return False, {"state": state, "rc": rc}, \
+            (err.strip() or out.strip() or "ipmitool rc=%d" % rc)
+    return True, {"state": "ok", "action": action, "raw": out}, \
+        "chassis power %s" % action
 
 
 class HardwareCollector(object):
@@ -440,10 +343,10 @@ class HardwareCollector(object):
         self.cfg = cfg
         env = os.environ if environ is None else environ
         self._providers = providers if providers is not None else [
-            RedfishInbandProvider(environ=env),
+            OsNativeProvider(),
             IpmiInbandProvider(),
         ]
-        self._detected = {}      # provider name -> (ok, detail)
+        self._detected = {}      # provider name -> (state, detail)
         self._cache = {"at": 0.0, "result": None}
         self.ttl = float(env.get("COPS_HARDWARE_TTL", "30") or 30)
 
@@ -452,14 +355,15 @@ class HardwareCollector(object):
             try:
                 self._detected[provider.name] = provider.detect()
             except Exception as e:
-                self._detected[provider.name] = (False, "detect: %s" % e)
+                self._detected[provider.name] = \
+                    (STATE_COMMAND_FAILED, "detect: %s" % e)
         return self._detected[provider.name]
 
     def collect(self, capabilities=None, force=False):
         """Collect each capability through the provider chain.
 
         Returns {capabilities: {cap: {...}}, generated_at,
-        providers: [{name, transport, detected, detail}]}.
+        providers: [{name, transport, state, detail}]}.
         """
         import time
         caps = list(capabilities or HARDWARE_CAPABILITIES)
@@ -471,13 +375,15 @@ class HardwareCollector(object):
         result_caps = {}
         providers_meta = []
         for prov in self._providers:
-            ok, detail = self._detect(prov)
+            state, detail = self._detect(prov)
+            detected = state == STATE_AVAILABLE
             providers_meta.append({
                 "name": prov.name,
                 "transport": prov.transport,
-                "detected": ok,
+                "state": state,
+                "detected": detected,
                 "detail": detail})
-            if not ok:
+            if not detected:
                 continue
             for cap in caps:
                 if cap in result_caps and result_caps[cap]["ok"]:
@@ -505,6 +411,7 @@ class HardwareCollector(object):
         for cap in caps:
             result_caps.setdefault(cap, {
                 "ok": False, "source": None, "data": None,
+                "state": STATE_NOT_SUPPORTED,
                 "error": "no in-band provider available"})
 
         out = {"generated_at": now_iso(),

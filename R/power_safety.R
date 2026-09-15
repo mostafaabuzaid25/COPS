@@ -119,6 +119,20 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
       hostname, evidence_id))
   }
 
+  # In-band-only architecture: the chassis power command executes on the
+  # node through its Target Agent (`ipmitool -I open`).  If the agent is
+  # not reachable there is NO transport left — no BMC network fallback —
+  # so power control is honestly unavailable rather than a silent failure.
+  ssh <- if (is.list(node$ssh)) node$ssh else list()
+  agent_up <- isTRUE(ssh$reachable) ||
+    tolower(cops_or_dash(ssh$status, "")) %in% c("reachable", "collected", "partial")
+  if (!agent_up) {
+    return(cops_power_denied(
+      "agent_offline",
+      "Power is unavailable: the Target Agent is offline, so no in-band path exists. No out-of-band provider is configured.",
+      hostname, evidence_id))
+  }
+
   list(allowed = TRUE, reason = "maintenance_verified",
        message = "Fresh Slurm evidence confirms DRAINED with zero active jobs.",
        node = hostname, evidence_id = evidence_id, observed_at = collected_at,

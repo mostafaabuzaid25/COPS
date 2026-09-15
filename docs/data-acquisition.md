@@ -8,7 +8,7 @@ The key rule is:
 
 > **API-first does not mean commands disappeared. It means remote collection is requested through an API and the commands execute locally on the system that owns the data.**
 
-For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the native `cops-exporter` over HTTP; the exporter reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. BMC data is different: COPS talks directly to the management controller using Redfish HTTPS from the COPS management host (`bin/cops-bmc-redfish`). There is no network IPMI/LANplus transport — capabilities a BMC does not expose over Redfish report an explicit unsupported/unavailable state.
+For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the Target Agent (`cops-agent`, the evolution of `cops-exporter`) over HTTP(S); the agent reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. **Hardware data follows exactly the same model**: the agent answers `GET /api/v1/hardware/*` from OS-native sources and local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no management-side BMC transport at all — no Redfish, no network IPMI/LANplus, no out-of-band fallback. A powered-off host has no reachable agent, so its hardware is honestly unavailable.
 
 ## Runtime model
 
@@ -25,10 +25,10 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 | Login / utility node | HTTP to `cops-agent` | Locally on that node | Current default |
 | Slurm head / controller | HTTP to head-node `cops-agent` | Slurm CLI executes locally on the head | Current default |
 | Agent update / reboot / shutdown | cops-updater API :3837 (mTLS) | Fixed ops locally on that node | Current default |
-| BMC / iDRAC telemetry | Redfish HTTPS (`cops-bmc-redfish`) | `<COPS_MGMT>` → BMC | Current |
-| BMC power action | COPS service → Redfish `ResetType` | `cops-bmc-redfish power ...` runs on `<COPS_MGMT>` | Current |
-| Live in-band SEL | HTTP exporter | Local exporter invokes bounded in-band IPMI | Current |
-| OOB SEL | Redfish HTTPS (`cops-sel-oob` → `cops-bmc-redfish`) | `<COPS_MGMT>` → BMC | Current |
+| Hardware telemetry ("ipmi") | Target Agent `GET /api/v1/hardware/*` | Agent on each node: OS-native + local `ipmitool -I open` | Current default |
+| Chassis power action | COPS service → agent `POST /api/v1/hardware/power` | Agent runs `ipmitool -I open chassis power <action>` locally | Current default |
+| SEL read / verified clear | Agent `GET /api/v1/sel`, `POST /api/v1/sel/clear` | Agent runs local in-band IPMI | Current default |
+| BMC / iDRAC out-of-band | none | — | RETIRED — no OOB provider configured |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Legacy node telemetry | SSH/pdsh | Remote shell on node | Explicit opt-in only |
 | Switch | None yet | — | SNMP provider not implemented |
@@ -256,60 +256,60 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 COPS re-reads the exporter state after an action and refreshes the Slurm snapshot so the confirmed scheduler state is visible globally.
 
-## BMC / Redfish / IPMI
+## Hardware / in-band IPMI
 
-BMC management is deliberately separate from node OS telemetry.
+Hardware management is **in-band**: facts are produced on each host by its
+Target Agent — never by a management-side client reaching a BMC.
 
-### Redfish collection
+### Agent hardware API
 
-Where supported, COPS can query BMC HTTPS resources such as:
+`<COPS_MGMT>` requests capabilities, not commands:
 
 ```text
-/redfish/v1/Systems
-/redfish/v1/Systems/<system>
-<chassis>/Thermal
-<manager resource>
+GET  /api/v1/hardware
+GET  /api/v1/hardware/<capability>   # health, inventory, sensors,
+                                     # thermal, power, firmware, fru,
+                                     # management
+GET  /api/v1/sel
+POST /api/v1/sel/clear               # token-gated, verified by re-read
+POST /api/v1/hardware/power          # on | off | cycle | reset
 ```
 
-These provide power state, thermal/fan data, model/serial information, manufacturer, and management-controller firmware when the firmware exposes them.
+On the node, `OsNativeProvider` answers from `/proc`, `/sys`, DMI,
+`lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`, `nvidia-smi`, `ethtool`,
+machine-id — and `IpmiInbandProvider` answers SEL/FRU/SDR/chassis power
+through local `ipmitool -I open` against `/dev/ipmi*`. Responses carry a
+provenance label (`os_native`, `hwmon`, `ipmi_inband`).
 
-### OOB commands via `bin/cops-bmc-redfish`
-
-All management-side BMC traffic runs through `bin/cops-bmc-redfish` on `<COPS_MGMT>`, which has direct access to BMC networks. A typical invocation is:
-
-```bash
-python3 bin/cops-bmc-redfish --creds /etc/cops-hpc/bmc_creds.json --node <host> <bmc-ip> <subcommand>...
-```
-
-Passwords come from the root-only credential file and are read inside the helper — they never transit argv, output, or logs. The helper emits ipmitool-compatible text so downstream parsers are unchanged.
-
-Subcommands include:
-
-```bash
-... power status|on|off|cycle|reset     # Redfish ResetType / PowerState
-... sensors / sdr / temp                 # chassis Thermal/Power resources
-... fru                                  # system identity (ipmitool-style)
-... sel elist | sel clear                # LogServices SEL entries
-... mc info                              # manager/firmware info
-... sweep                                # bounded connectivity probe
-```
-
-Credential-profile ordering is honored (remembered per-node profile first); auth failure tries the next profile, transport failure stops immediately and reports `REDFISH_UNAVAILABLE`. A capability the BMC does not expose over Redfish reports an explicit `UNSUPPORTED`/`REDFISH_UNAVAILABLE` state — there is no LANplus/IPMI fallback.
+Capabilities the host cannot serve return an explicit availability state
+(`tool_missing`, `device_missing`, `permission_denied`, `timeout`,
+`command_failed`, `not_supported`, `agent_offline`,
+`hardware_unavailable`, `oob_not_configured`) — never a fabricated
+network error and never a retry through another transport.
 
 ### Power actions
 
-The BMC power executor uses the same Redfish helper from `<COPS_MGMT>`; `power on|off|cycle|reset|status` map to the Redfish `ResetType`/`PowerState` resources.
+`POST /api/v1/hardware/power` accepts only `on`, `off`, `cycle`, `reset`
+and runs `ipmitool -I open chassis power <action>` locally.
 
-Authorization, live-evidence checks, Slurm drain/job safety checks, confirmation nonce/evidence binding, and audit remain above this transport layer.
+**Power-on from a fully powered-off host is unavailable**: the agent is
+offline too and no out-of-band provider exists. The UI disables the
+action and explains why instead of failing silently.
+
+Authorization, live-evidence checks, Slurm drain/job safety checks,
+agent liveness, confirmation nonce/evidence binding, and audit remain
+above this transport layer.
 
 ## SEL
 
-There are two supported SEL paths:
+One SEL path exists — the node agent:
 
-- **Bulk/OOB BMC evidence:** bounded `sel elist` via `cops-sel-oob` → `cops-bmc-redfish` (Redfish HTTPS) from `<COPS_MGMT>`.
-- **Live in-band SEL:** exporter `GET /api/v1/sel`; clear uses token-gated `POST /api/v1/sel/clear` and verifies the clear result.
+- `GET /api/v1/sel` for bounded recent-window reads;
+- `POST /api/v1/sel/clear` (token-gated, verified by re-read) for clears.
 
-This is intentionally not the same thing as using SSH to run IPMI tooling on every node.
+`bin/cops-sel-live` fans the operation out over the node agents and
+publishes verified results into the snapshot. An unreachable agent is a
+failed target — there is no out-of-band second transport.
 
 ## SSH: what remains and what does not
 
@@ -360,7 +360,9 @@ Current failures remain current failures. Older successful evidence may be retai
 
 1. Prefer **provider/API boundaries** over adding new command execution to Shiny.
 2. Execute Linux and Slurm inspection **locally on the managed system's exporter**.
-3. Keep BMC OOB traffic on the management host/BMC network boundary.
+3. Keep all hardware access in-band on the node agent — no management-side
+   BMC transport may be reintroduced without an explicit, dedicated
+   out-of-band provider.
 4. Do not silently turn an HTTP failure into SSH success; fallback must be explicit and observable.
 5. Keep commands fixed or allowlisted, validate targets, bound execution time, and sanitize output.
 6. Never place credentials in argv, browser responses, collection JSON, or logs.
@@ -375,6 +377,6 @@ Current failures remain current failures. Older successful evidence may be retai
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
-- [BMC / Redfish / IPMI](ipmi.md)
+- [Hardware / in-band IPMI](ipmi.md)
 - [Slurm](slurm.md)
 - [GPU Monitoring](gpu.md)

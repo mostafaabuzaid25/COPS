@@ -85,13 +85,18 @@ no data-view grant receive an empty operational snapshot.
 
 ## Infrastructure credentials
 
-### BMC
+### BMC (retired transport — metadata only)
 
-- Credentials live in a root-protected file outside the checkout.
-- Passwords are read inside `bin/cops-bmc-redfish` from the credential
-  file — they never appear on argv, in output, or in logs.
+- No runtime path uses BMC credentials: all management-side BMC transports
+  (Redfish, network IPMI/LANplus) are removed. Hardware access is in-band
+  on each node through its Target Agent.
+- Legacy credential files that may still exist on disk are inert — nothing
+  reads them at runtime. They are not deleted by this change; operators
+  may retire them on their own schedule.
+- `bmc_ip` remains inventory metadata for operator reference and a future
+  dedicated out-of-band provider; it never opens a connection.
 - Browser responses, snapshots, reports, inventory, and logs must not expose
-  credentials.
+  credentials — the invariant stands regardless of transport.
 
 ### SSH
 
@@ -154,8 +159,11 @@ no data-view grant receive an empty operational snapshot.
   from the default flow (`COPS_AGENT_UPDATE_SSH_FALLBACK=1` re-enables
   it as an explicit operator recovery action; jobs otherwise settle
   FAILED/UNCONFIRMED with the dispatch diagnostic).
-- The agent hardware API (`/api/v1/hardware/*`) uses in-band Redfish then
-  local open-IPMI. Network IPMI is never used by the agent hardware path.
+- The agent hardware API (`/api/v1/hardware/*`) uses OS-native sources
+  plus local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`) only.
+  No network transport exists in the agent hardware path — no Redfish,
+  no LANplus, no `ipmitool -H`. An unreachable agent means honestly
+  unavailable hardware, never a retry through another transport.
 - Permission backends fail closed: an unreachable/errored permission store
   denies the request rather than falling back to a default role.
 - Vertical PDU bays are never inferred: a `pdu` inventory row with a blank
@@ -189,13 +197,16 @@ Machine state, missing/malformed/stale Slurm evidence, configured control-plane
 targets, nonzero or contradictory jobs, or any state short of explicit
 completed DRAINED. Confirmation is actor/target/command/nonce/lifetime-bound
 and records a hash of the live maintenance evidence. The executor rereads the
-live snapshot and requires that same evidence hash immediately before invoking
-IPMI; the Shiny handler consumes the staged action before execution to reject a
-replay. Drain/resume requires an operator or admin and validated node/reason
-values. SEL clear archives evidence before the destructive clear workflow.
-Fleet SEL operations use Redfish HTTPS (`cops-sel-oob` →
-`bin/cops-bmc-redfish`) for configured BMCs; credentials are read inside
-the helper and never appear in process arguments or logs.
+live snapshot and requires that same evidence hash immediately before
+posting to the agent's in-band power endpoint; the Shiny handler consumes
+the staged action before execution to reject a replay. The interlock also
+requires a reachable Target Agent — with no out-of-band provider, an
+offline agent means power control is honestly unavailable. Drain/resume
+requires an operator or admin and validated node/reason values. SEL clear
+archives evidence before the destructive clear workflow.
+Fleet SEL operations (`bin/cops-sel-live`) fan out over the node agents'
+`GET/POST /api/v1/sel` endpoints — in-band only. An unreachable agent is
+a failed target, never retried through another transport.
 A clear is successful only after a live post-clear read contains no actionable
 records; failures preserve the previous evidence and are reported as stale.
 

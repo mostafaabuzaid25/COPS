@@ -195,8 +195,9 @@ or stale evidence rather than a confirmed hardware failure. Open the node
 drawer and review provenance before acting.
 
 **Refresh SEL** performs a live read rather than redisplaying the cache.
-Configured CPU, GPU, SMP, head-node, and storage BMCs are queried directly over
-Redfish HTTPS; nodes without an eligible BMC use the in-band agent path.
+Each target's Target Agent answers `GET /api/v1/sel` from local in-band
+IPMI; unreachable agents are failed targets — there is no out-of-band
+second transport.
 
 **Clear All SEL** is an administrator action. COPS first archives the current
 evidence, clears reachable logs, re-reads every attempted controller, and only
@@ -299,7 +300,7 @@ panel streams:
 
 1. **Prepare** — inventory, directories, lock, and target planning.
 2. **Fleet scan** — bounded HTTP workers collect node evidence from the
-   native exporters (IPMI/Redfish and telemetry). The legacy SSH/IPMI path is
+   Target Agent API (telemetry + in-band hardware). The legacy SSH path is
    used when `COPS_USE_HTTP_COLLECTOR=0`.
 3. **Scheduler** — configured Slurm head exporters are queried over HTTP.
 4. **Snapshot** — records are normalized, merged, and published atomically.

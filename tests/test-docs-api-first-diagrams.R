@@ -15,8 +15,8 @@ expect("data-acquisition" %in% ids,
        "Documentation Center must expose the Data Acquisition & Command Execution guide")
 
 collector <- docs[[which(ids == "collectors")[[1L]]]]
-expect(grepl("HTTP node exporters", collector$summary, fixed = TRUE),
-       "Collectors catalog summary must describe the API-first exporter path")
+expect(grepl("Target Agent HTTP(S) collection", collector$summary, fixed = TRUE),
+       "Collectors catalog summary must describe the API-first Target Agent path")
 
 # There is exactly one catalog implementation: no source-order override file
 # may shadow cops_docs_catalog().
@@ -33,7 +33,7 @@ expect(length(mmd) == 0L, "Mermaid .mmd files are not allowed in docs/infographi
 required <- file.path("docs", "infographics", c(
   "architecture-overview.svg", "architecture-stack.svg", "data-flow.svg",
   "collection-pipeline.svg", "collection-fanout.svg",
-  "redfish-collector-path.svg", "slurm-collector-path.svg",
+  "hardware-collector-path.svg", "slurm-collector-path.svg",
   "ssh-collector-path.svg", "gpu-monitoring.svg",
   "network-topology-data-flow.svg", "network-topology-flow.svg",
   "runtime-architecture.svg", "security-model.svg",

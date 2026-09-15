@@ -32,7 +32,7 @@ process holds no CA signing keys, no BMC secrets, no root SSH keys, and no
 | `config/racks.csv` + live `/etc/cops-hpc-ops/racks.csv` (edit-RU writes) | root | group `cops` writable — inventory editing stays a narrowly-scoped UI write (explicit exception) |
 | Registry `/var/lib/cops/*.sqlite` | root | stays `cops-api`-owned — Shiny must not open it for writes. Asset lifecycle (`asset-retire`, `asset-recommission`) now flows through `cops-api` payload commands (implemented) |
 | Agent/mgmt CA **private keys** | root | never on cops-ui — signing stays in `cops-api` |
-| BMC creds `/etc/cops-hpc/bmc_creds.json` | root | never on cops-ui — power/SEL/BMC actions dispatch through `cops-api` → `cops-collect` → `bin/cops-bmc-redfish`; the creds file stays `cops-api`-owned |
+| Legacy BMC creds `/etc/cops-hpc/bmc_creds.json` | root | inert — all management-side BMC transports are retired; hardware/power/SEL run in-band on each node through its agent. Nothing reads the file at runtime |
 | Console SSH keys (`ssh`, `tmux`, `Xvfb`, `x11vnc` from the Shiny process) | root's keys | **blocker**: needs a `cops-ui` keypair authorized on every node OR console moved behind a small root helper |
 | Job/worker spawns (`cops_start_background`, update manual worker) | root ssh | manual SSH update worker is an operator recovery action — route through `cops-api`/refresh, not Shiny |
 
@@ -55,10 +55,10 @@ process holds no CA signing keys, no BMC secrets, no root SSH keys, and no
    `identity.manage`, payload-credentialed). Remaining audit: any other
    `dbConnect`/write caller reachable from `app_server.R` must route to
    `cops-api`; reads may share the DB read-only via group membership.
-3. ~~BMC credential file~~ — **done repo-side**: BMC commands no longer
-   run `ipmitool` from Shiny-spawned jobs. `cops-bmc-redfish` is invoked
-   by `cops-collect` under `cops-api`, so `bmc_creds.json` stays
-   `cops-api`-owned; `cops-ui` never reads it.
+3. ~~BMC credential file~~ — **done repo-side, then retired**: BMC
+   transports are removed entirely; `ipmitool` runs only on managed nodes
+   via their own agent (`-I open`). No creds file is read by any runtime
+   path; `cops-ui` never reads it.
 4. **Ownership pass.** `chgrp -R cops /var/lib/cops /var/log/cops
    /etc/cops-hpc-ops` + mode review — an `/etc` change requiring approval.
 

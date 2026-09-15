@@ -19,12 +19,15 @@ Browser
 <COPS_FND>                 browser access only
   |
   v
-<COPS_MGMT>                Shiny + orchestration + merge/cache + BMC Redfish
+<COPS_MGMT>                Shiny + orchestration + merge/cache + agent API client
   |
-  +-- HTTP --> node exporter ------> local Linux commands / /proc / /sys
-  +-- HTTP --> Slurm exporter -----> local Slurm CLI
-  +-- HTTPS -----------------------> BMC Redfish
+  +-- HTTP --> node agent ---------> local Linux commands / /proc / /sys
+  +-- HTTP --> Slurm agent --------> local Slurm CLI
+  +-- HTTP --> node agent hw API --> OS-native + local in-band IPMI
 ```
+
+(No management-side BMC transport exists — no Redfish, no LANplus,
+no network IPMI.  Hardware is produced on each node by its agent.)
 
 ### The central rule
 
@@ -74,18 +77,31 @@ Drain/resume is token-gated HTTP POST. Current resume implementation is:
 scontrol update NodeName=<node> State=UNDRAIN
 ```
 
-### BMC
+### Hardware (in-band)
 
-BMC telemetry is independent of node OS collection.
+Hardware evidence is produced **on each node** by its Target Agent —
+there is no management-side BMC transport at all.
 
-- Redfish HTTPS is the only BMC transport — `bin/cops-bmc-redfish` runs on `<COPS_MGMT>` and emits ipmitool-compatible text.
-- There is no LANplus/IPMI network fallback; capabilities a BMC does not expose over Redfish report `REDFISH_UNAVAILABLE`/`UNSUPPORTED`.
-- BMC power mutation also runs through the same Redfish helper.
-- SOL remains a BMC workflow (vendor console/IPMI SOL where configured).
+- `GET /api/v1/hardware/<capability>` serves health/inventory/sensors/
+  thermal/power/firmware/fru/management from `OsNativeProvider`
+  (`/proc`, `/sys`, DMI, hwmon) and `IpmiInbandProvider`
+  (`ipmitool -I open` → `/dev/ipmi*`).
+- `POST /api/v1/hardware/power` (allowlisted on/off/cycle/reset) runs
+  `ipmitool -I open chassis power <action>` locally; the management-side
+  power path posts to this endpoint.
+- RETIRED and removed: Redfish, LANplus, `ipmitool -H`,
+  `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, BMC credential profiles,
+  the Redfish sweep UI, and SOL/KVM/iDRAC console transports.
+- A powered-off host has no reachable agent → `agent_offline` /
+  `oob_not_configured`; the UI disables power-ON and explains why.
+- Unservable capabilities return explicit availability states
+  (`tool_missing`, `device_missing`, `permission_denied`,
+  `not_supported`, `hardware_unavailable`, ...) — never fabricated
+  network errors, never retried through another transport.
 
-Typical BMC reads include power status, SDR, temperature SDR, FRU 0, bounded SEL, and MC info.
-
-Credentials remain in the root-only credential file and are read inside `bin/cops-bmc-redfish` — they never appear on argv, in output, or in logs.
+`bmc_ip` remains inventory metadata (operator reference, future OOB
+provider); it never opens a connection.  Legacy `bmc_creds.json` files
+are inert — nothing reads them at runtime.
 
 ## Node exporter command model
 
@@ -121,9 +137,10 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
 
 ## SEL
 
-- bulk/OOB: BMC Redfish `sel elist` via `bin/cops-bmc-redfish` (bounded);
-- live in-band: exporter `GET /api/v1/sel`;
-- clear: token-gated exporter `POST /api/v1/sel/clear` with verification.
+- read: agent `GET /api/v1/sel` (bounded recent window, in-band IPMI);
+- clear: token-gated agent `POST /api/v1/sel/clear`, verified by re-read;
+- fleet fan-out: `bin/cops-sel-live` — unreachable agent = failed target;
+- RETIRED: the OOB Redfish bulk lane (`bin/cops-sel-oob`) is removed.
 
 ## Interactive SSH
 
@@ -138,10 +155,10 @@ There is **no production SNMP provider yet** for switches, PDUs, UPSs, or enviro
 Planned provider architecture:
 
 ```text
-NodeProvider  -> HTTP exporter
-SlurmProvider -> head exporter
-BmcProvider   -> Redfish
-SnmpProvider  -> switches / PDUs / UPSs / environment
+NodeProvider     -> node agent HTTP(S)
+SlurmProvider    -> head-node agent HTTP
+HardwareProvider -> agent /api/v1/hardware/* (in-band on each node)
+SnmpProvider     -> switches / PDUs / UPSs / environment
 ```
 
 Do not describe SNMP polling as implemented until code/tests exist.
@@ -179,9 +196,10 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   Updater privileged ops require a management-peer cert — an agent cert
   alone is not enough.  Heartbeats are bound to the enrolled cert
   fingerprint.
-- The agent exposes `/api/v1/hardware/*` (in-band Redfish first, local
-  `ipmitool -i open` fallback; never LANPLUS) with per-capability
-  provenance — see `agent/cops_agent/collectors/hardware.py`.
+- The agent exposes `/api/v1/hardware/*` (OS-native first, local
+  `ipmitool -I open` second; no network transport at all — no Redfish,
+  no LANplus, no `ipmitool -H`) with per-capability provenance — see
+  `agent/cops_agent/collectors/hardware.py`.
 - Identity: `assets.profile` (agent runtime role) and
   `assets.physical_profile` (inventory class) are separate columns;
   `cops_inventory_frame()` is a pure read — reconciliation/agent-sync
@@ -223,10 +241,10 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   and the job honestly FAILED.  Direct keyed-index `pip install
   --upgrade` + service restart completed the deploy; heartbeat confirms
   dev15 and `mgmt-ca.crt` self-healed on first boot.
-- `/api/v1/hardware/*` live on compt340: `redfish_inband` absent (no
-  in-band Redfish on this Dell), `ipmi_inband` serves health/sensors/
-  thermal/power/fru/sel/management with provenance; `inventory` +
-  `firmware` correctly report ok=false (no provider).  No LANPLUS.
+- `/api/v1/hardware/*` live on compt340: `ipmi_inband` serves
+  health/sensors/thermal/power/fru/sel/management with provenance;
+  `inventory`/`firmware` report ok=false where no provider applies
+  (os_native now serves inventory).  No network transport.
 - `/etc/cops-hpc-ops/racks.csv` reclassified (backup
   `racks.csv.bak-20260914`): 59 `network`, 12 `infrastructure`,
   6 `rack_pdu`, 26 `pdu` at bay `1.1` — zero `oob` rows remain.

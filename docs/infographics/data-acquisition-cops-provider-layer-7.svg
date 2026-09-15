@@ -7,7 +7,7 @@
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- NodeProvider  -&gt; HTTP exporter</tspan>
 <tspan x="20" dy="18">   +-- SlurmProvider -&gt; HTTP exporter on scheduler host</tspan>
-<tspan x="20" dy="18">   +-- BmcProvider   -&gt; Redfish</tspan>
+<tspan x="20" dy="18">   +-- HardwareProvider -&gt; node agent /api/v1/hardware/* (in-band)</tspan>
 <tspan x="20" dy="18">   +-- SnmpProvider  -&gt; switches / PDUs / UPSs / environmental devices</tspan>
 </text>
 </svg>

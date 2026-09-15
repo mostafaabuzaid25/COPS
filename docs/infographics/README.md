@@ -26,10 +26,10 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 |---|---|
 | `architecture-overview.svg` | Browser → frontend → management → HTTP exporters / BMC boundaries; SSH shown only as an explicit limited-use path |
 | `architecture-stack.svg` | Access, operations, and managed-infrastructure responsibilities |
-| `data-flow.svg` | Node HTTP provider + BMC provider + Slurm HTTP provider → normalized merge → consumers |
+| `data-flow.svg` | Node agent provider (telemetry + in-band hardware) + Slurm agent provider → normalized merge → consumers |
 | `collection-pipeline.svg` | Exporter-first target discovery, fan-out, normalization, publication, and consumption |
 | `collection-fanout.svg` | Parallel node/BMC/Slurm provider fan-out with independent failure domains |
-| `redfish-collector-path.svg` | Redfish telemetry and power actions via `cops-bmc-redfish` on `<COPS_MGMT>`; no LANplus transport |
+| `hardware-collector-path.svg` | Agent `GET /api/v1/hardware/*` → local OS-native + in-band IPMI on each node; no management-side BMC transport |
 | `slurm-collector-path.svg` | HTTP to the head-node exporter; Slurm CLI executes locally on the scheduler host |
 | `ssh-collector-path.svg` | **Legacy/explicit opt-in only** — not the normal telemetry path |
 | `gpu-monitoring.svg` | HTTP exporter request with local `nvidia-smi`; Slurm GRES determines GPU expectation |

@@ -14,6 +14,23 @@ cops_svc_agent_list <- function(actor = "") {
   list(ok = TRUE, data = list(agents = fleet))
 }
 
+#' Read-only interrupted-rollout migration report.
+#'
+#' Classifies every registry asset, flags duplicate/suspect identities, and
+#' recommends operator actions.  NEVER mutates the registry.
+cops_svc_migration_report <- function(actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {
+    return(cops_error("forbidden", "Permission denied: agent.read"))
+  }
+  if (!exists("cops_migration_report", mode = "function")) {
+    return(cops_error("backend_failure", "migration report module unavailable"))
+  }
+  rep <- tryCatch(cops_migration_report(), error = function(e) NULL)
+  if (is.null(rep)) return(cops_error("backend_failure", "registry unavailable"))
+  summary <- tryCatch(cops_migration_summary(), error = function(e) NULL)
+  list(ok = TRUE, data = list(report = rep, summary = summary))
+}
+
 #' One agent's full detail incl. provenance, aliases, conflicts, jobs.
 cops_svc_agent_get <- function(asset_id, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {

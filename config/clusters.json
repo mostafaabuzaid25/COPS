@@ -29,9 +29,9 @@
     }
   ],
   "ipmi": {
-    "execution": "local",
+    "execution": "agent",
     "creds_file": "",
-    "interface": "redfish",
+    "interface": "inband",
     "timeout_s": 10,
     "max_workers": 64
   },

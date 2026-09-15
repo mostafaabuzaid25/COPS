@@ -60,7 +60,7 @@ Modular Python package (`agent/cops_agent/`):
 | `collectors/slurm.py` | Slurm telemetry + authoritative `NodeName`/`NodeHostName`/`NodeAddr` identity map (controller profile) |
 | `collectors/user_activity.py` | login-profile sessions/CPU/RAM/auth events (privacy-bounded) |
 | `collectors/virt.py` | VM guest + hypervisor (libvirt provider) discovery |
-| `collectors/hardware.py` | hardware capability API — in-band Redfish first, local open-IPMI fallback, per-capability provenance |
+| `collectors/hardware.py` | hardware capability API — OS-native sources first, local in-band IPMI (`ipmitool -I open`), per-capability provenance |
 | `mgmt_ca.py` | management-CA trust: peer-role classification + mgmt-CA fetch/persist |
 | `scheduler.py` | local collection cache — FAST/MEDIUM/SLOW/SLURM cadences |
 | `actions.py` | action request validation: auth, target binding, expiry, replay |
@@ -95,7 +95,7 @@ peer that fails classification gets 403, not a fallback.
 | `GET /api/job-status?request_id=` | persistent job record |
 | `GET /api/health` `/api/version` | liveness + installed versions |
 
-Physical reset stays BMC-side; VM reset stays hypervisor-side.
+Physical reset runs on the node through local in-band IPMI (allowlisted agent action); VM reset stays hypervisor-side.
 
 ### Profiles
 
@@ -117,16 +117,23 @@ One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 `/api/v1/hardware/<capability>` (`health`, `inventory`, `sensors`,
 `thermal`, `power`, `firmware`, `sel`, `fru`, `management`).
 
-Provider order is **in-band Redfish first** (the BMC's host interface —
-local/`169.254.x` candidates or a configured URL), then **local in-band
-IPMI** (`ipmitool -i open`) as fallback.  The new hardware path never
-uses network IPMI — no LANPLUS, no BMC credentials leave the management
-host's collection path.  Every capability result carries `provider`,
+Provider order is **OS-native first** (`OsNativeProvider`: `/proc`,
+`/sys`, DMI, `lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`,
+`nvidia-smi`, `ethtool`, machine-id), then **local in-band IPMI**
+(`IpmiInbandProvider`: `ipmitool -I open` against `/dev/ipmi*`) for SEL,
+FRU, SDR/sensors, and chassis power.  The hardware path has **no network
+transport at all** — no Redfish, no LANplus, no `ipmitool -H`, no
+management-side BMC credentials.  Chassis power actions
+(`POST /api/v1/hardware/power`, allowlisted `on`/`off`/`cycle`/`reset`)
+execute `ipmitool -I open chassis power <action>` locally; a powered-off
+host is unreachable and honestly reports `agent_offline` /
+`oob_not_configured`.  Every capability result carries `provider`,
 `transport`, and provenance detail; a capability the host cannot serve
 returns an explicit `ok = FALSE` result rather than disappearing, so the
 management side can distinguish "unsupported" from "missing".  Results
 are cached with a TTL and gated per profile by the `hardware` collector
-capability.
+capability.  A future dedicated out-of-band provider may plug into the
+same `HardwareProvider` interface.
 
 ### Identity (management side)
 

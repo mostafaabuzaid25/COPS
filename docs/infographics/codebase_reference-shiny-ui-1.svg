@@ -12,6 +12,6 @@
 <tspan x="20" dy="18">  |</tspan>
 <tspan x="20" dy="18">  +--&gt; HTTP node exporter       -&gt; local Linux commands</tspan>
 <tspan x="20" dy="18">  +--&gt; HTTP Slurm exporter      -&gt; local Slurm CLI</tspan>
-<tspan x="20" dy="18">  +--&gt; Redfish HTTPS -&gt; BMC</tspan>
+<tspan x="20" dy="18">  +--&gt; agent hardware API -&gt; local in-band IPMI</tspan>
 </text>
 </svg>

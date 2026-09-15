@@ -32,8 +32,10 @@ runtime documented in `docs/data-acquisition.md`:
 
 - node telemetry: HTTP → node `cops-exporter`; Linux commands run locally;
 - Slurm: HTTP → head-node exporter; Slurm CLI runs locally on the head;
-- BMC telemetry: Redfish HTTPS via `bin/cops-bmc-redfish` on `<COPS_MGMT>` — no LANplus transport;
-- BMC power mutation: Redfish `ResetType` via the same helper on `<COPS_MGMT>`;
+- hardware telemetry: agent `GET /api/v1/hardware/*` → OS-native + local
+  in-band IPMI (`ipmitool -I open`) on each node;
+- chassis power mutation: agent `POST /api/v1/hardware/power` — allowlisted,
+  runs locally on the node; no management-side BMC transport exists;
 - SSH: interactive/bootstrap/custom-rule/explicit-legacy use only;
 - switches/PDUs/UPSs: SNMP provider is future work, not a current collector.
 
