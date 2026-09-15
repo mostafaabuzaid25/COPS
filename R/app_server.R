@@ -4294,6 +4294,20 @@ server <- function(input, output, session) {
                                               "production"),
                                  actor = actor)
     if (isTRUE(res$ok)) {
+      # already_current returns ok with NO job_id — there is nothing to
+      # dispatch.  Render a completed card instead of a fake DISPATCHED
+      # tracker polling a NULL id forever.
+      if (isTRUE(res$data$already_current) ||
+          !nzchar(cops_or_dash(res$data$job_id, ""))) {
+        agent_update_job(list(
+          id = NULL, node = node, state = "SUCCESS",
+          detail = cops_or_dash(res$data$message, "already current"),
+          channel = cops_or_dash(res$data$channel, ""),
+          desired_version = cops_or_dash(res$data$desired_version, ""),
+          created_at = format(Sys.time(), tz = "UTC",
+                              "%Y-%m-%dT%H:%M:%SZ"),
+          done = TRUE))
+      } else {
       # Inline tracked job — the drawer card renders live stages; no modal.
       agent_update_job(list(id = res$data$job_id, node = node,
                             state = "DISPATCHED", detail = "",
@@ -4303,6 +4317,7 @@ server <- function(input, output, session) {
                             created_at = format(Sys.time(), tz = "UTC",
                                                 "%Y-%m-%dT%H:%M:%SZ"),
                             done = FALSE))
+      }
     } else {
       showNotification(cops_or_dash(res$error$message,
                                     "update request failed"),

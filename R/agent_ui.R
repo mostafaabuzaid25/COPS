@@ -1033,6 +1033,14 @@ cops_agent_server <- function(id, actor) {
         return(cops_ds_alert(res$error$message %||%
                                "update request failed", "bad"))
       }
+      if (isTRUE(res$data$already_current) ||
+          !nzchar(cops_or_dash(res$data$job_id, ""))) {
+        return(cops_ds_alert(sprintf(
+          "%s is already current (%s) — nothing dispatched.",
+          cops_or_dash(st$name, "agent"),
+          cops_or_dash(res$data$desired_version, res$data$installed_version)),
+          "good"))
+      }
       cops_ds_card(title = sprintf("Update %s", cops_or_dash(st$name, "agent")),
                    compact = TRUE,
         cops_ds_dl(
@@ -1073,6 +1081,14 @@ cops_agent_server <- function(id, actor) {
         return(cops_ds_alert(sprintf(
           "Profile '%s' install dispatched to %s — the agent will reconfigure and restart.",
           cops_or_dash(st$profile, ""), cops_or_dash(st$name, "agent")), "good"))
+      }
+      if (isTRUE(res$data$already_current) ||
+          !nzchar(cops_or_dash(res$data$job_id, ""))) {
+        return(cops_ds_alert(sprintf(
+          "%s is already current (%s) — nothing dispatched.",
+          cops_or_dash(st$name, "agent"),
+          cops_or_dash(res$data$desired_version, res$data$installed_version)),
+          "good"))
       }
       cops_ds_alert(sprintf("Update dispatched to %s (job %s).",
                             cops_or_dash(st$name, "agent"),
