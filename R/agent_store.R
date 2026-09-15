@@ -607,8 +607,16 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
         "SELECT desired_version FROM update_jobs WHERE job_id = ?",
         list(luj))
       vnorm <- function(x) gsub("-0\\.", ".", cops_registry_str(x %||% ""))
-      if (nrow(uj) && identical(vnorm(agent_version),
-                               vnorm(uj$desired_version[1L]))) {
+      dv <- if (nrow(uj)) cops_registry_str(uj$desired_version[1L]) else ""
+      # 'latest' resolves to the newest published wheel — the failed
+      # job's intent, not a literal string.
+      if (!nzchar(dv) || identical(dv, "latest")) {
+        dv <- tryCatch(if (exists("cops_agent_latest_published_version"))
+          cops_agent_latest_published_version() else "",
+          error = function(e) "")
+        dv <- vnorm(dv)
+      }
+      if (nrow(uj) && nzchar(dv) && identical(vnorm(agent_version), dv)) {
         cops_registry_upsert_asset(list(
           asset_id = asset_id, last_update_job = "",
           last_update_result = ""), con)

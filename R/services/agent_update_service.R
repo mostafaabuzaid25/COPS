@@ -856,8 +856,14 @@ cops_agent_update_jobs_reconcile <- function(max_assets = 32L,
       "u.desired_version AS dv FROM assets a JOIN update_jobs u ",
       "ON u.job_id = a.last_update_job WHERE a.last_update_result ",
       "IN ('FAILED','UNCONFIRMED','ROLLED_BACK')"))
+    # Older jobs recorded the literal 'latest' — resolve it to the
+    # newest published wheel before comparing, or the flag never clears.
+    pub <- cops_agent_latest_published_version()
     if (is.data.frame(stale)) for (i in seq_len(nrow(stale))) {
-      if (cops_agent_version_eq(stale$iv[i], stale$dv[i])) {
+      dv <- stale$dv[i]
+      if (!nzchar(cops_registry_str(dv)) ||
+          identical(cops_registry_str(dv), "latest")) dv <- pub
+      if (cops_agent_version_eq(stale$iv[i], dv)) {
         cops_registry_upsert_asset(list(
           asset_id = stale$aid[i], last_update_job = "",
           last_update_result = ""), con)
