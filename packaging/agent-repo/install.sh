@@ -222,11 +222,14 @@ if [ -n "$BST" ]; then
     command -v python3 >/dev/null 2>&1 \
         || { log "python3 required for bootstrap claim"; exit 1; }
     log "redeeming bootstrap token"
-    _CLAIM="$(curl -fsS --cacert /etc/cops-agent/ca.crt --max-time 15 \
+    # No -f: a refused claim still returns a JSON body carrying the real
+    # reason (bootstrap_expired / invalid_bootstrap_token / already_completed).
+    _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
         -X POST -H "Authorization: Bearer $BST" \
         -H "Content-Type: application/json" -d '{}' \
         "$SERVER/api/v1/bootstrap/claim" 2>/dev/null)" \
         || { log "bootstrap claim FAILED — edge unreachable"; exit 1; }
+    [ -n "$_CLAIM" ] || { log "bootstrap claim FAILED — empty response"; exit 1; }
     eval "$(printf '%s' "$_CLAIM" | python3 -c '
 import json, sys
 try:
