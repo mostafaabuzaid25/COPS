@@ -120,7 +120,7 @@ sh_src <- src("packaging/agent-repo/install.sh")
 header <- paste(grep("^#", strsplit(sh_src, "\n")[[1]], value = TRUE),
                 collapse = "\n")
 for (flag in c("--server", "--key", "--enroll-token", "--ca", "--ca-fp",
-               "--version", "--upgrade", "--migrate")) {
+               "--version", "--upgrade", "--migrate", "--bootstrap")) {
   expect_match(header, gsub("-", "\\-", flag, fixed = TRUE),
                paste("install.sh header must document", flag))
   expect_match(sh_src, gsub("-", "\\-", flag, fixed = TRUE),
@@ -201,6 +201,36 @@ expect_match(snip2, "edge-canonical\\.example\\.test",
              "bootstrap must use the configured management edge")
 expect_no_match(snip2, "0\\.0\\.0\\.0",
                 "bootstrap must never render 0.0.0.0")
+Sys.unsetenv("COPS_MGMT_EDGE")
+
+# ---------------------------------------------------------------------------
+# 7. One-command install (bst-*) — the generated command's trust contract
+# ---------------------------------------------------------------------------
+Sys.setenv(COPS_MGMT_EDGE = "https://edge-one.example.test:3836")
+one <- cops_agent_install_command("bst-0123456789abcdef0123456789abcdef")
+expect_match(one, "edge-one\\.example\\.test:3836",
+             "one-command uses the configured edge")
+expect_match(one, "bst-0123456789abcdef0123456789abcdef",
+             "one-command carries the bootstrap token")
+expect_match(one, "install\\.sh", "one-command runs install.sh")
+expect_match(one, "--bootstrap", "install.sh gets --bootstrap")
+expect_match(one, "--ca ca\\.crt", "the verified CA is persisted via --ca")
+expect_no_match(one, "-k\\b", "no curl -k anywhere")
+expect_no_match(one, "0\\.0\\.0\\.0|:8001|--migrate",
+                "no wildcard bind, retired port, or migration in the one-command")
+# The public CA fetch may be unauthenticated ONLY because the fingerprint
+# check runs before install.sh is fetched or the token is transmitted.
+ca_get <- regexpr("--insecure \"[^\"]*/api/v1/agents/ca\"", one)
+fp_chk <- regexpr("fingerprint mismatch", one)
+sh_get <- regexpr("install\\.sh\" -o install\\.sh", one)
+expect(ca_get > 0 && fp_chk > ca_get && sh_get > fp_chk,
+       paste("command order must be: unauthenticated public CA fetch ->",
+             "fingerprint verify -> verified install.sh fetch"))
+# --insecure may appear ONLY on that public-CA fetch — nowhere else.
+ins_n <- lengths(regmatches(one, gregexpr("--insecure", one, fixed = TRUE)))
+expect(identical(ins_n, 1L),
+       "--insecure allowed exactly once (public CA fetch only)")
+expect_match(one, "sudo bash -c", "one-command runs as root via sudo")
 Sys.unsetenv("COPS_MGMT_EDGE")
 
 cat("bootstrap integrity tests: OK\n")

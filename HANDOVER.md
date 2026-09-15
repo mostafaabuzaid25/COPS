@@ -308,6 +308,20 @@ e00f539d; live verification of the new behavior needs approved restarts.
 - **TLS-only edge**: `COPS_AGENT_EDGE_ALLOW_HTTP=0` default — plaintext
   serves CA cert + install.sh only; tokens/keys/heartbeats/packages
   need HTTPS.
+- **One-command install (`bst-*`)**: Agent Management → Enrollment renders
+  a single **Install COPS Agent** card — role dropdown + Generate Install
+  Command + one command + Copy.  `bst-<hex>` tokens are hashed at rest
+  (registry v5 `bootstrap_tokens`), single-use, ~15 min TTL, bound to one
+  `agent.install` job (optional role/asset binding); they authorize only
+  `POST /api/v1/bootstrap/claim` + `/progress` — never the index, never
+  enroll.  Claim mints scoped repo+enrollment material server-side (never
+  shown to the operator).  The generated command fetches the public CA
+  unauthenticated, fingerprint-checks it, then runs
+  `install.sh --bootstrap` over verified TLS; install.sh reports stages to
+  the Jobs journal (`WAITING_FOR_NODE → … → COMPLETED`).  Jobs **Retry**
+  mints a new token in the same lineage; replay of a consumed token is a
+  no-op.  Repo-key/enr-token admin + migration live under **Advanced**
+  only.
 - **Live-verified on a scratch instance** (`/tmp/cops-api-live`, real
   TLS+mTLS edge on :18001, mgmt API :18000): actor matrix (forged
   actor→403, bad/expired/tampered/mis-bound assertion→401, session→200),

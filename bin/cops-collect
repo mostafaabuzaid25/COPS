@@ -81,6 +81,21 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
   actor <- Sys.getenv("COPS_ACTOR", "")
   result <- switch(cmd,
     "agent-heartbeat" = cops_svc_agent_heartbeat(read_payload(args[2])),
+    # Bootstrap-token surface: the ONLY operations a bst-* can drive.
+    # Claim redeems it for job-scoped install credentials; progress
+    # journals the node-side install stages.  Both are agent-facing —
+    # the token itself is the credential (never an X-COPS-Token).
+    "agent-bootstrap-claim" = {
+      p <- read_payload(args[2])
+      cops_agent_bootstrap_claim(p$token %||% "")
+    },
+    "agent-bootstrap-progress" = {
+      p <- read_payload(args[2])
+      cops_agent_bootstrap_progress(
+        p$token %||% "", p$job_id %||% "", p$stage %||% "",
+        message = p$message %||% "", error_code = p$error_code %||% "",
+        hostname = p$hostname %||% "")
+    },
     "agent-enroll" = {
       p <- read_payload(args[2])
       cops_agent_enroll(p$token %||% "", p$csr %||% "",

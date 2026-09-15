@@ -13,6 +13,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### One-command agent install (`bst-*` bootstrap tokens) + Jobs journal
+
+- Agent Management enrollment redesigned to a single **Install COPS Agent**
+  card: role dropdown (`auto` resolves from authoritative inventory facts),
+  one **Generate Install Command** button, one rendered command, one Copy
+  button.  Repo-key/enrollment-token administration and the legacy migration
+  one-liner moved under a collapsed **Advanced** section — never in the
+  primary view.
+- New credential type: `bst-<hex>` bootstrap tokens — cryptographically
+  random, hashed (SHA-256) at rest in registry schema v5
+  (`bootstrap_tokens`), single-use, ~15-minute TTL, bound to one
+  `agent.install` job and optionally to a role and `asset_id`.  A `bst-*`
+  authorizes ONLY its own bootstrap session (`/api/v1/bootstrap/claim` +
+  `/api/v1/bootstrap/progress`) — never the package index, never enrollment,
+  never any other API.  Claim returns scoped minted material (repo key +
+  one-time `enr-*` + CA) that never appears in the operator's shell.
+- The generated one-liner preserves the trust model: unauthenticated fetch
+  of the PUBLIC agent CA only, SHA-256 fingerprint check before any
+  credential or code executes, then `install.sh --bootstrap` over
+  CA-verified TLS.  `--insecure` appears exactly once — on the public CA
+  fetch; `-k`/`--insecure` are never used for trusted traffic.
+- `install.sh --bootstrap` orchestrates the whole fresh-node path —
+  CA persistence, exact pinned `cops-agent`/`cops-updater` install,
+  enrollment, systemd units, enable+start, running-version verification,
+  first heartbeat — posting each stage to its bootstrap job.  Consumed-token
+  replay is a clean already-completed no-op; no duplicate identity/job/asset.
+- Jobs integration: **Generate** journals a durable `agent.install` job in
+  `WAITING_FOR_NODE`; installer stage posts walk it through
+  `BOOTSTRAP_STARTED → TRUST_VERIFIED → PREFLIGHT_COMPLETE →
+  PACKAGES_INSTALLING → PACKAGES_INSTALLED → ENROLLING → CERTIFICATE_ISSUED
+  → SERVICES_CONFIGURED → SERVICES_STARTED → HEARTBEAT_WAITING → VERIFYING →
+  COMPLETED` (or `FAILED` with stage + error_code).  One install = one job;
+  stage history lives in the job log, rendered as a timeline in Jobs detail.
+  **Retry** on a terminal install job invalidates the old token and mints a
+  fresh one in the same lineage (new attempt counter).
+- `bootstrap_tokens` never store or log the raw secret: jobs journal
+  sanitization now redacts `bst-*`, the Jobs table/audit/details carry only
+  the hash, and installer output never echoes it.
+
 ### Agent update reproducibility + fleet SSH retirement
 
 - `bin/cops-agent-deploy` deleted — no fleet SSH installer exists and none

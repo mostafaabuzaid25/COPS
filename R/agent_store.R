@@ -18,7 +18,8 @@ cops_agent_enroll_token_create <- function(profile = "compute",
                                            created_by = "",
                                            ttl_sec = 86400L,
                                            note = "",
-                                           max_uses = 1L) {
+                                           max_uses = 1L,
+                                           bootstrap_job = "") {
   max_uses <- suppressWarnings(as.integer(max_uses))
   if (is.na(max_uses) || max_uses < 0L) max_uses <- 0L  # 0 = unlimited until expiry
   # CSPRNG: 192 bits of sodium randomness — never runif()/time/PID, whose
@@ -30,14 +31,15 @@ cops_agent_enroll_token_create <- function(profile = "compute",
   cops_registry_exec(con,
     "INSERT INTO enrollment_tokens
        (token_hash, profile, created_by, created_at, expires_at, note,
-        max_uses, use_count)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+        max_uses, use_count, bootstrap_job)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
     list(cops_registry_sha256(raw), profile, created_by,
          format(as.POSIXct(now, origin = "1970-01-01", tz = "UTC"),
                 "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
          format(as.POSIXct(now + ttl_sec, origin = "1970-01-01", tz = "UTC"),
                 "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
-         note, max_uses))
+         note, max_uses,
+         if (nzchar(bootstrap_job %||% "")) bootstrap_job else NA_character_))
   list(token = raw, profile = profile, expires_in = ttl_sec,
        max_uses = max_uses,
        ca_cert = cops_agent_ca_pem(),
@@ -320,7 +322,7 @@ cops_agent_sign_csr <- function(csr_pem, days = 730L) {
   # (openssl x509 -req also emits "subject=..." lines on stdout).
   info <- unlist(strsplit(res$stdout %||% "", "\n", fixed = TRUE))
   serial <- sub("^serial=", "", grep("^serial=", info, value = TRUE)[1L] %||% "")
-  enddate <- sub("^notAfter=",
+  enddate <- sub("^notAfter=", "",
                  grep("^notAfter=", info, value = TRUE)[1L] %||% "")
   # sha256 fingerprint of the issued cert, normalized to the registry's
   # "sha256:<hex>" form (openssl prints colon-separated uppercase) — the
@@ -577,6 +579,15 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   cops_registry_exec(con,
     "UPDATE enrollment_tokens SET asset_id = ? WHERE token_hash = ?",
     list(asset_id, cops_registry_sha256(token)))
+  # Bootstrap-minted enr-*: enrollment success consumes the bootstrap
+  # session and binds job -> agent_id -> asset_id.  One bst-* can never
+  # produce a second identity.
+  bs_job <- cops_registry_str(row$bootstrap_job)
+  if (!is.na(bs_job) && nzchar(bs_job)) {
+    tryCatch(cops_agent_bootstrap_bind(bs_job, agent_id, asset_id,
+                                     hostname = hostname),
+             error = function(e) NULL)
+  }
   list(ok = TRUE, data = list(
     agent_id = agent_id, asset_id = asset_id,
     profile = profile,
@@ -1272,4 +1283,375 @@ cops_agent_update_active_job <- function(asset_id, desired_version = NULL,
   }
   if (!nrow(open)) return(NULL)
   as.list(open[1L, , drop = FALSE])
+}
+
+# ---------------------------------------------------------------------------
+# Bootstrap sessions — the ONE-command fresh-node install.
+#
+# A bst-* token is a single-purpose, single-use capability minted per
+# generated install command.  It is cryptographically random, stored
+# SHA-256-hashed, TTL-bound (default 15 min), scoped to exactly one
+# install job, and consumed the moment enrollment succeeds.  It is NOT a
+# repo key and NOT an enrollment token: the only things it authorizes are
+# (a) one credential claim for its own job — which mints short-lived,
+# job-scoped repo-* + enr-* credentials server-side — and (b) progress
+# posts against that same job.  The operator sees the bst-* only inside
+# the generated command; the underlying credentials never leave the
+# node<->edge channel.
+# ---------------------------------------------------------------------------
+
+#' Install-job stage list (ordered) — the Jobs detail timeline for
+#' type=agent.install renders these with done/active/pending marks.
+COPS_AGENT_INSTALL_STAGES <- c(
+  "WAITING_FOR_NODE", "BOOTSTRAP_STARTED", "TRUST_VERIFIED",
+  "PREFLIGHT_COMPLETE", "PACKAGES_INSTALLING", "PACKAGES_INSTALLED",
+  "ENROLLING", "CERTIFICATE_ISSUED", "SERVICES_CONFIGURED",
+  "SERVICES_STARTED", "HEARTBEAT_WAITING", "VERIFYING", "COMPLETED")
+
+cops_agent_install_stage_progress <- function(stage) {
+  i <- match(toupper(stage %||% ""), COPS_AGENT_INSTALL_STAGES)
+  if (is.na(i)) return(NA_real_)
+  # WAITING_FOR_NODE ~3%, each later stage advances evenly to 100%.
+  round(((i - 1) / (length(COPS_AGENT_INSTALL_STAGES) - 1)) * 100) / 100 +
+    if (i == 1L) 0.03 else 0
+}
+
+#' Mint a bootstrap token bound to one install job.  Raw token returned
+#' once; only the SHA-256 lands in the registry.
+cops_agent_bootstrap_create <- function(job_id, role = "", asset_id = "",
+                                        hostname = "", version = "",
+                                        created_by = "", ttl_sec = 900L) {
+  raw <- paste0("bst-", sodium::bin2hex(sodium::random(24)))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  now <- as.numeric(Sys.time())
+  ttl_sec <- suppressWarnings(as.numeric(ttl_sec))
+  if (is.na(ttl_sec) || ttl_sec < 60) ttl_sec <- 900
+  exp <- format(as.POSIXct(now + ttl_sec, origin = "1970-01-01",
+                           tz = "UTC"), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cops_registry_exec(con,
+    "INSERT INTO bootstrap_tokens
+       (token_hash, job_id, asset_id, hostname, role, agent_version,
+        created_by, created_at, expires_at, consumed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+    list(cops_registry_sha256(raw), job_id,
+         if (nzchar(asset_id %||% "")) asset_id else NA_character_,
+         if (nzchar(hostname %||% "")) hostname else NA_character_,
+         role, version, created_by,
+         format(as.POSIXct(now, origin = "1970-01-01", tz = "UTC"),
+                "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+         exp))
+  list(token = raw, expires_at = exp, expires_in = as.integer(ttl_sec))
+}
+
+#' Load the bootstrap row for a raw token ("" fields normalized).
+cops_agent_bootstrap_row <- function(token, con = NULL) {
+  token <- trimws(as.character(token %||% ""))
+  if (!grepl("^bst-[0-9a-f]{20,}$", token)) return(NULL)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT * FROM bootstrap_tokens WHERE token_hash = ?",
+    list(cops_registry_sha256(token)))
+  if (!nrow(df)) return(NULL)
+  as.list(df[1L, ])
+}
+
+cops_agent_bootstrap_expired <- function(row) {
+  exp <- cops_registry_str(row$expires_at)
+  if (is.na(exp) || !nzchar(exp)) return(FALSE)
+  e <- as.POSIXct(exp, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  !is.na(e) && Sys.time() > e
+}
+
+#' Move an install job to a stage.  Writes through the shared Jobs
+#' journal so the Jobs tab shows the stage/progress without any agent
+#' having existed yet.  `status` stays in the jobs vocabulary
+#' (queued/running/done/failed); `state` carries the install stage.
+cops_agent_install_job_stage <- function(job_id, stage, message = "",
+                                         error_code = "", hostname = "",
+                                         extra_log = "") {
+  stage <- toupper(stage %||% "")
+  if (!(stage %in% c(COPS_AGENT_INSTALL_STAGES, "FAILED"))) return(FALSE)
+  jobs <- cops_job_history(500L)
+  hit <- Filter(function(j)
+    identical(as.character(j$job_id %||% j$id), as.character(job_id)),
+    jobs)
+  if (!length(hit)) return(FALSE)
+  job <- hit[[1L]]
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  status <- switch(stage,
+    FAILED = "failed", COMPLETED = "done",
+    WAITING_FOR_NODE = "queued", "running")
+  prog <- cops_agent_install_stage_progress(stage)
+  if (is.na(prog)) prog <- as.numeric(job$progress %||% 0)
+  log_line <- paste(now, stage, if (nzchar(message)) paste0("— ", message),
+                    if (nzchar(extra_log)) extra_log)
+  job$status <- status
+  job$state <- stage
+  job$progress <- prog
+  if (nzchar(message)) job$message <- message
+  if (nzchar(error_code)) job$error_code <- error_code
+  if (nzchar(hostname) && !nzchar(cops_or_dash(job$target, "")))
+    job$target <- hostname
+  if (nzchar(hostname) &&
+      !identical(cops_or_dash(job$target, ""), hostname))
+    job$target <- hostname
+  job$log <- paste(c(cops_or_dash(job$log, ""), log_line), collapse = "\n")
+  job$updated_at <- now
+  if (status %in% c("done", "failed")) job$finished_at <- now
+  isTRUE(cops_job_journal_write(job)$ok)
+}
+
+#' Redeem a bootstrap token for install credentials (edge claim call).
+#' Mints a short-lived repo key + a single-use enr-* scoped to this job.
+#' Re-claim while still unconsumed returns fresh creds (operator re-ran
+#' the command mid-install); after consumption the claim reports
+#' already_completed with the bound agent_id.
+cops_agent_bootstrap_claim <- function(token) {
+  row <- cops_agent_bootstrap_row(token)
+  if (is.null(row)) {
+    return(list(ok = FALSE, error = list(
+      status = "invalid_bootstrap_token",
+      message = "unknown bootstrap token")))
+  }
+  if (isTRUE(as.integer(row$consumed %||% 0) == 1L)) {
+    return(list(ok = FALSE, error = list(
+      status = "already_completed",
+      message = "this bootstrap already completed"),
+      data = list(agent_id = cops_registry_str(row$agent_id))))
+  }
+  if (cops_agent_bootstrap_expired(row)) {
+    # The installer can never bind this token — journal the expiry on the
+    # job here or it would hang in WAITING_FOR_NODE forever.
+    cops_agent_install_job_stage(
+      cops_registry_str(row$job_id), "FAILED",
+      "bootstrap token expired — generate a new command",
+      error_code = "TOKEN_EXPIRED")
+    return(list(ok = FALSE, error = list(
+      status = "bootstrap_expired",
+      message = "bootstrap token expired — generate a new command")))
+  }
+  job_id <- cops_registry_str(row$job_id)
+  # Short-lived creds bounded by the bootstrap's own remaining window —
+  # the minted material cannot outlive the session that justified it.
+  exp <- as.POSIXct(cops_registry_str(row$expires_at),
+                    format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  ttl <- if (is.na(exp)) 600L else
+    max(60L, as.integer(difftime(exp, Sys.time(), units = "secs")))
+  role <- cops_registry_str(row$role)
+  rk <- cops_repo_key_create(
+    note = paste0("bootstrap:", job_id), created_by = "agent-bootstrap",
+    ttl_sec = ttl)
+  et <- cops_agent_enroll_token_create(
+    profile = if (nzchar(role) && !identical(role, "auto")) role else "auto",
+    created_by = "agent-bootstrap", ttl_sec = ttl,
+    note = paste0("bootstrap:", job_id), max_uses = 1L,
+    bootstrap_job = job_id)
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cops_registry_exec(con,
+    "UPDATE bootstrap_tokens SET claimed_at = ?, enr_token_hash = ?,
+        repo_key_hash = ? WHERE token_hash = ?",
+    list(now, cops_registry_sha256(et$token),
+         cops_registry_sha256(rk$key), cops_registry_sha256(token)))
+  cops_agent_install_job_stage(
+    job_id, "BOOTSTRAP_STARTED",
+    "Bootstrap token claimed on node; scoped credentials issued")
+  list(ok = TRUE, data = list(
+    job_id = job_id, repo_key = rk$key, enroll_token = et$token,
+    version = cops_registry_str(row$agent_version),
+    role = role,
+    edge = cops_agent_edge_display(),
+    ca_fingerprint = cops_agent_ca_fingerprint(),
+    expires_at = cops_registry_str(row$expires_at)))
+}
+
+#' Node-side stage report.  The bst token authorizes ONLY its own job —
+#' a token naming a different job_id in the URL is rejected.  Progress is
+#' accepted until the job reaches a terminal state or the token expires;
+#' consumption blocks new claims, not the job's own completion report.
+cops_agent_bootstrap_progress <- function(token, job_id, stage,
+                                          message = "", error_code = "",
+                                          hostname = "") {
+  row <- cops_agent_bootstrap_row(token)
+  if (is.null(row)) {
+    return(list(ok = FALSE, error = list(
+      status = "invalid_bootstrap_token",
+      message = "unknown bootstrap token")))
+  }
+  if (!identical(cops_registry_str(row$job_id),
+                 as.character(job_id %||% ""))) {
+    return(list(ok = FALSE, error = list(
+      status = "wrong_job",
+      message = "bootstrap token is not scoped to this job")))
+  }
+  if (cops_agent_bootstrap_expired(row)) {
+    return(list(ok = FALSE, error = list(
+      status = "bootstrap_expired", message = "token expired")))
+  }
+  stage <- toupper(as.character(stage %||% ""))
+  if (!(stage %in% c(COPS_AGENT_INSTALL_STAGES, "FAILED"))) {
+    return(list(ok = FALSE, error = list(
+      status = "unknown_stage", message = "unrecognized install stage")))
+  }
+  ok <- cops_agent_install_job_stage(
+    row$job_id, stage, message = message, error_code = error_code,
+    hostname = hostname)
+  if (!ok) {
+    return(list(ok = FALSE, error = list(
+      status = "job_not_found", message = "install job missing")))
+  }
+  list(ok = TRUE, data = list(job_id = row$job_id, stage = stage))
+}
+
+#' Consume the bootstrap session on successful enrollment.  Called from
+#' cops_agent_enroll() when the spent enr-* carries bootstrap_job — binds
+#' job -> agent_id -> asset_id and marks the token unusable for further
+#' claims.
+cops_agent_bootstrap_bind <- function(job_id, agent_id, asset_id,
+                                      hostname = "") {
+  job_id <- cops_registry_str(job_id)
+  if (is.na(job_id) || !nzchar(job_id)) return(invisible(FALSE))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  n <- cops_registry_exec(con,
+    "UPDATE bootstrap_tokens SET consumed = 1, used_at = ?,
+        agent_id = ?, asset_id = ? WHERE job_id = ? AND consumed = 0",
+    list(cops_registry_now(), agent_id, asset_id, job_id))
+  if (isTRUE(n > 0)) {
+    cops_agent_install_job_stage(
+      job_id, "CERTIFICATE_ISSUED",
+      sprintf("Enrolled as %s (asset %s)", agent_id, asset_id),
+      hostname = hostname)
+  }
+  invisible(isTRUE(n > 0))
+}
+
+#' Render the ONE copy/paste install command.  Order inside the command
+#' is the trust contract: public CA bytes are fetched unauthenticated
+#' (no trust anchor exists on a fresh node), trusted ONLY after the
+#' independently supplied SHA-256 fingerprint matches, and only then is
+#' install.sh fetched over CA-verified HTTPS and the bootstrap token
+#' transmitted.  -k is never used; --insecure appears exactly once, on
+#' the public-CA fetch, and no credential or downloaded code executes
+#' before the fingerprint check.
+cops_agent_install_command <- function(token, edge = NULL,
+                                       fingerprint = NULL) {
+  edge <- edge %||% cops_agent_edge_display()
+  fp <- fingerprint %||% cops_agent_ca_fingerprint()
+  fp <- tolower(gsub(":", "", cops_or_dash(fp, ""), fixed = TRUE))
+  if (!nzchar(fp)) fp <- "<CA-SHA256>"
+  sprintf(paste0(
+    "sudo bash -c 'set -e; ",
+    "d=$(mktemp -d /tmp/cops-bs.XXXXXX); cd \"$d\"; ",
+    "curl -fsS --insecure \"%s/api/v1/agents/ca\" -o ca.crt; ",
+    "GOT=$(openssl x509 -in ca.crt -noout -fingerprint -sha256 ",
+    "| cut -d= -f2 | tr -d : | tr A-F a-f); ",
+    "[ \"$GOT\" = \"%s\" ] || { echo ",
+    "\"agent CA fingerprint mismatch — aborting\" >&2; exit 1; }; ",
+    "curl --cacert ca.crt -fsSL \"%s/install.sh\" -o install.sh; ",
+    "bash install.sh --ca ca.crt --bootstrap \"%s\"'"),
+    edge, fp, edge, token)
+}
+
+#' Begin a one-command install: journal the job (WAITING_FOR_NODE) and
+#' mint its bootstrap token.  Returns the generated command (raw token
+#' inside — shown once, never journaled).
+cops_agent_install_begin <- function(role = "auto", hostname = "",
+                                     asset_id = "", actor = "") {
+  version <- cops_agent_latest_release()
+  job_id <- paste0("inst-", sodium::bin2hex(sodium::random(6)))
+  bst <- cops_agent_bootstrap_create(
+    job_id, role = role, asset_id = asset_id, hostname = hostname,
+    version = version, created_by = actor)
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  wr <- cops_job_journal_write(list(
+    id = job_id, job_id = job_id, request_id = job_id,
+    idempotency_key = cops_job_idem_key("agent.install", job_id),
+    type = "agent.install",
+    target = if (nzchar(hostname)) hostname else "(fresh node)",
+    command = "install.sh --bootstrap",
+    actor = actor, requested_by = actor,
+    status = "queued", state = "WAITING_FOR_NODE",
+    progress = cops_agent_install_stage_progress("WAITING_FOR_NODE"),
+    message = sprintf("Waiting for node — bootstrap token expires %s",
+                      bst$expires_at),
+    created_at = now, started_at = now, updated_at = now,
+    log = paste(now, "WAITING_FOR_NODE — generated install command")))
+  if (!isTRUE(wr$ok)) {
+    return(list(ok = FALSE, error = list(
+      status = "journal_failure",
+      message = wr$error %||% "job journal write failed")))
+  }
+  list(ok = TRUE, data = list(
+    job_id = job_id, request_id = job_id,
+    command = cops_agent_install_command(bst$token),
+    token_expires_at = bst$expires_at,
+    expires_in = bst$expires_in,
+    version = version, role = role,
+    edge = cops_agent_edge_display()))
+}
+
+#' Retry a terminal install job: SAME job lineage, NEW bootstrap token.
+#' A consumed/expired token is never reused.
+cops_agent_install_retry <- function(job_id, actor = "") {
+  jobs <- cops_job_history(500L)
+  hit <- Filter(function(j)
+    identical(as.character(j$job_id %||% j$id), as.character(job_id)) &&
+      identical(as.character(j$type), "agent.install"), jobs)
+  if (!length(hit)) {
+    return(list(ok = FALSE, error = list(
+      status = "job_not_found", message = "install job not found")))
+  }
+  job <- hit[[1L]]
+  if (!(tolower(cops_or_dash(job$status, "")) %in%
+        c("failed", "timeout", "cancelled"))) {
+    return(list(ok = FALSE, error = list(
+      status = "not_terminal",
+      message = "only failed/expired install jobs can be retried")))
+  }
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  old <- cops_registry_query(con,
+    "SELECT * FROM bootstrap_tokens WHERE job_id = ? ORDER BY created_at
+     DESC", list(job_id))
+  role <- if (nrow(old)) cops_registry_str(old$role[1L]) else "auto"
+  hostname <- if (nrow(old)) cops_registry_str(old$hostname[1L]) else ""
+  asset_id <- if (nrow(old)) cops_registry_str(old$asset_id[1L]) else ""
+  version <- cops_agent_latest_release()
+  # A retry retires every previous token for the job — a job can never
+  # have two live bootstrap credentials racing the same install.
+  cops_registry_exec(con,
+    "UPDATE bootstrap_tokens SET consumed = 1, used_at = COALESCE(used_at, ?)
+     WHERE job_id = ? AND consumed = 0",
+    list(cops_registry_now(), job_id))
+  bst <- cops_agent_bootstrap_create(
+    job_id, role = role, asset_id = asset_id, hostname = hostname,
+    version = version, created_by = actor)
+  attempt <- sum(old$job_id == job_id) + 1L
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  job$request_id <- paste0(job_id, "-r", attempt)
+  job$status <- "queued"; job$state <- "WAITING_FOR_NODE"
+  job$progress <- cops_agent_install_stage_progress("WAITING_FOR_NODE")
+  job$message <- sprintf(
+    "Retry %d — waiting for node; token expires %s", attempt,
+    bst$expires_at)
+  job$error_code <- ""; job$exit_code <- ""; job$finished_at <- ""
+  job$updated_at <- now
+  job$log <- paste(c(cops_or_dash(job$log, ""),
+    paste(now, sprintf("WAITING_FOR_NODE — retry %d, new bootstrap token",
+                       attempt))), collapse = "\n")
+  wr <- cops_job_journal_write(job)
+  if (!isTRUE(wr$ok)) {
+    return(list(ok = FALSE, error = list(
+      status = "journal_failure",
+      message = wr$error %||% "job journal write failed")))
+  }
+  list(ok = TRUE, data = list(
+    job_id = job_id, request_id = job$request_id, attempt = attempt,
+    command = cops_agent_install_command(bst$token),
+    token_expires_at = bst$expires_at, version = version, role = role))
 }

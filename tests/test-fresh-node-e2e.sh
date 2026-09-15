@@ -79,10 +79,23 @@ cd "$REPO"
 
 # --------------------------------------------------------- fake edge ---
 cat > "$T/fake_edge.py" <<PYEOF
-import http.server, json, os, socketserver, ssl, subprocess, sys, tempfile
+import http.server, json, os, re, socketserver, ssl, subprocess, sys, tempfile
 
 D = os.environ["E2E_T"]
 PKI = os.path.join(D, "pki")
+BS_FILE = os.path.join(D, "bootstrap_state.json")
+BS_TOKEN = "bst-E2ETOKEN"
+BS_JOB = "inst-e2e1"
+VER = os.environ.get("E2E_VER", "")
+
+def bs_state():
+    try:
+        return json.load(open(BS_FILE))
+    except Exception:
+        return {"claimed": False, "consumed": False, "stages": []}
+
+def bs_save(s):
+    open(BS_FILE, "w").write(json.dumps(s))
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -111,6 +124,43 @@ class H(http.server.BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         n = int(self.headers.get("Content-Length") or "0")
         body = self.rfile.read(n)
+        if p == "/api/v1/bootstrap/claim":
+            tok = (self.headers.get("Authorization") or "") \
+                .replace("Bearer ", "")
+            st = bs_state()
+            if tok != BS_TOKEN:
+                self._j({"ok": False, "error": {
+                    "status": "invalid_bootstrap_token",
+                    "message": "unknown bootstrap token"}}); return
+            if st.get("consumed"):
+                self._j({"ok": False, "error": {
+                    "status": "already_completed",
+                    "message": "this bootstrap already completed"},
+                    "data": {"agent_id": "agent-e2e-1"}}); return
+            if st.get("expired"):
+                self._j({"ok": False, "error": {
+                    "status": "bootstrap_expired",
+                    "message": "expired"}}); return
+            st["claimed"] = True; bs_save(st)
+            self._j({"ok": True, "data": {
+                "job_id": BS_JOB, "repo_key": "repo-E2EKEY",
+                "enroll_token": "enr-E2ETOK", "version": VER,
+                "role": "cpu"}}); return
+        m = re.match(r"^/api/v1/bootstrap/([\w.:-]+)/progress$", p)
+        if m:
+            tok = (self.headers.get("Authorization") or "") \
+                .replace("Bearer ", "")
+            st = bs_state()
+            if tok != BS_TOKEN or m.group(1) != BS_JOB:
+                self._j({"ok": False, "error": {
+                    "status": "wrong_job", "message": "not this job"}})
+                return
+            try:
+                stage = json.loads(body.decode()).get("stage", "?")
+            except Exception:
+                stage = "?"
+            st["stages"].append(stage); bs_save(st)
+            self._j({"ok": True, "data": {"stage": stage}}); return
         if p == "/api/v1/agents/heartbeat":
             self._j({"ok": True, "data": {}}); return
         if p != "/api/v1/agents/enroll":
@@ -159,6 +209,8 @@ class H(http.server.BaseHTTPRequestHandler):
             self._j({"ok": False, "error": {"message": "sign failed"}}, 500)
             return
         cert = open(op).read()
+        if tok == "enr-E2ETOK":
+            st = bs_state(); st["consumed"] = True; bs_save(st)
         self._j({"ok": True, "data": {
             "certificate": cert,
             "ca_certificate": open(os.path.join(PKI, "agent-ca.crt")).read(),
@@ -320,7 +372,8 @@ printf '127.0.0.1 localhost edge.test edge-node edge-node.test\n' > "$T/hosts"
 cat > "$T/inner.sh" <<INNEOF
 #!/bin/sh
 E2E_T="$T"
-export E2E_T
+E2E_VER="$VER"
+export E2E_T E2E_VER
 /usr/bin/python3 "$T/fake_edge.py" >>"$T/logs/edge.log" 2>&1 &
 EDGE=\$!
 # wait for the edge to answer
@@ -497,6 +550,58 @@ if [ "$rc" -eq 0 ] && [ -s "$T/systemd/cops-agent.service" ] \
     ok "deferred enroll: units+services up, no cert, still exit 0"
 else bad "deferred enroll failed (rc=$rc)"; fi
 stop_svcs
+
+# --- Scenario 11: --bootstrap one-command install, end to end ----------
+# The generated-command path: claim redeems bst-* for job creds, stages
+# are journaled on the install job, enrollment consumes the token, and a
+# replayed run reports already_completed without minting anything.
+reset_node
+rm -f "$T/bootstrap_state.json"
+run_sandbox <<S11
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --bootstrap bst-E2ETOKEN >"$T/bs.log" 2>&1
+echo \$? > "$T/bs.rc"
+# replay on the now-enrolled node -> already_completed -> exit 0
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --bootstrap bst-E2ETOKEN >"$T/bs2.log" 2>&1
+echo \$? > "$T/bs2.rc"
+S11
+rc=$(SRC bs)
+if [ "$rc" -eq 0 ] && grep -q "redeeming bootstrap token" "$T/bs.log"; then
+    ok "--bootstrap install completes (rc=0)"
+else bad "--bootstrap install failed (rc=$rc)"; fi
+
+WANT_STAGES="TRUST_VERIFIED PREFLIGHT_COMPLETE PACKAGES_INSTALLING PACKAGES_INSTALLED ENROLLING CERTIFICATE_ISSUED SERVICES_CONFIGURED SERVICES_STARTED HEARTBEAT_WAITING VERIFYING COMPLETED"
+GOT_STAGES=$(/usr/bin/python3 -c \
+    'import json; print(" ".join(json.load(open("'"$T"'/bootstrap_state.json"))["stages"]))' \
+    2>/dev/null)
+if [ "$GOT_STAGES" = "$WANT_STAGES" ]; then
+    ok "install stages journaled in order"
+else bad "stage journal mismatch: $GOT_STAGES"; fi
+
+if /usr/bin/python3 -c 'import json,sys; s=json.load(open("'"$T"'/bootstrap_state.json")); sys.exit(0 if s.get("consumed") else 1)' \
+        2>/dev/null; then
+    ok "enrollment consumed the bootstrap session"
+else bad "bootstrap token not consumed after enroll"; fi
+
+rc=$(SRC bs2)
+if [ "$rc" -eq 0 ] && grep -q "already completed" "$T/bs2.log"; then
+    ok "replayed --bootstrap is a clean no-op"
+else bad "replayed bootstrap rc=$rc"; fi
+stop_svcs
+
+# --- Scenario 12: invalid bst token -> claim refused -------------------
+reset_node
+rm -f "$T/bootstrap_state.json"
+run_sandbox <<S12
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --bootstrap bst-WRONGTOKEN >"$T/bsbad.log" 2>&1
+echo \$? > "$T/bsbad.rc"
+S12
+rc=$(SRC bsbad)
+if [ "$rc" -ne 0 ] && grep -q "claim refused" "$T/bsbad.log"; then
+    ok "invalid bst token refused at claim"
+else bad "invalid bst should fail (rc=$rc)"; fi
 
 echo "== fresh-node E2E: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]

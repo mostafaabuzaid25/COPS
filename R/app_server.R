@@ -9165,10 +9165,27 @@ server <- function(input, output, session) {
       if (is.na(e)) e <- Sys.time()
       if (is.na(s)) "—" else sprintf("%.0fs", as.numeric(difftime(e, s, units = "secs")))
     }, error = function(e) "—")
-    stages <- c("queued", "dispatched", "running", "verifying",
-                if (st %in% c("done", "failed")) st else "done")
-    reached <- which(stages == st)
-    if (!length(reached)) reached <- length(stages)
+    # agent.install jobs carry their own stage vocabulary in `state` —
+    # the timeline shows the install pipeline, not the generic job
+    # lifecycle.
+    is_install <- identical(as.character(job$type %||% ""), "agent.install")
+    if (is_install && exists("COPS_AGENT_INSTALL_STAGES")) {
+      cur <- toupper(cops_or_dash(job$state, ""))
+      stages <- COPS_AGENT_INSTALL_STAGES
+      if (st %in% c("failed", "timeout", "cancelled"))
+        stages <- c(stages, "FAILED")
+      reached <- which(stages == cur)
+      if (!length(reached))
+        reached <- which(stages == "WAITING_FOR_NODE")
+      if (!length(reached)) reached <- 1L
+      # A done install lights every stage, including COMPLETED itself.
+      if (st == "done") reached <- length(stages) + 1L
+    } else {
+      stages <- c("queued", "dispatched", "running", "verifying",
+                  if (st %in% c("done", "failed")) st else "done")
+      reached <- which(stages == st)
+      if (!length(reached)) reached <- length(stages)
+    }
     timeline <- tags$div(class = "cops-job-timeline",
       lapply(seq_along(stages), function(i) {
         cls <- if (i < reached) "done" else if (i == reached)
@@ -9205,6 +9222,16 @@ server <- function(input, output, session) {
                   if (nzchar(cops_or_dash(job$exit_code, "")))
                     paste0("exit ", job$exit_code),
                   cops_or_dash(job$message, "")), collapse = " ")),
+      # Failed install: a retry mints a NEW bootstrap token on the same
+      # job (consumed tokens are never reused) and renders the fresh
+      # one-command for the operator.
+      if (is_install && st %in% c("failed", "timeout", "cancelled"))
+        tagList(
+          shiny::actionButton("job_install_retry",
+            "Retry — generate new install command",
+            icon = shiny::icon("rotate-right"),
+            class = "btn btn-sm btn-warning"),
+          shiny::uiOutput("jobs_install_retry_out")),
       if (length(kids)) tagList(
         h5(sprintf("Children (%d)", length(kids))),
         cops_jobs_table_ui(kids)),
@@ -9218,7 +9245,41 @@ server <- function(input, output, session) {
 
   observeEvent(input$jobs_row, {
     jobs_selected(input$jobs_row)
+    jobs_retry_state(NULL)
   }, ignoreInit = TRUE)
+
+  # Install retry: same job, fresh bootstrap token, new command.
+  jobs_retry_state <- reactiveVal(NULL)
+  observeEvent(input$job_install_retry, {
+    req(jobs_selected())
+    res <- tryCatch(
+      cops_agent_install_retry(jobs_selected(),
+                               actor = cops_or_dash(session_user(), "")),
+      error = function(e) list(ok = FALSE, error = list(
+        message = conditionMessage(e))))
+    jobs_retry_state(res)
+  }, ignoreInit = TRUE)
+  output$jobs_install_retry_out <- renderUI({
+    res <- jobs_retry_state()
+    if (is.null(res)) return(NULL)
+    if (!isTRUE(res$ok)) {
+      return(cops_ds_alert(res$error$message %||% "retry failed", "bad"))
+    }
+    d <- res$data
+    tagList(
+      div(class = "cops-ds-code-block", style = "margin-top:8px",
+        shiny::tags$pre(class = "cops-agent-bootstrap", d$command)),
+      shiny::tags$button(
+        class = "btn btn-default btn-xs",
+        onclick = sprintf(
+          "navigator.clipboard&&navigator.clipboard.writeText(%s)",
+          jsonlite::toJSON(d$command, auto_unbox = TRUE)),
+        shiny::icon("copy"), " Copy command"),
+      shiny::p(class = "cops-muted",
+        sprintf("Attempt %d — token expires %s.  Same job; the previous ",
+                d$attempt, cops_or_dash(d$token_expires_at)),
+        "bootstrap token is dead.  Run the new command on the node."))
+  })
 
   output$jobs_view <- renderUI({
     req(authenticated())

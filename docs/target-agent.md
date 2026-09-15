@@ -404,34 +404,48 @@ once that name is in DNS/hosts — it is in the edge cert's SAN).  The
 listener is dual-stack: TLS ClientHello connections get the CA-signed
 server cert; plain http still answers for legacy callers.
 
-**Repo keys replace tokens.**  Mint one in Config > Infrastructure > Agents
-→ Enrollment
-(or `cops-collect repo-key-create`); the same `repo-<hex>` string both
-unlocks the pip index (HTTP Basic userinfo in the index URL) and enrolls
-agents — without a valid key the index returns 401.  Unlimited use,
-optional `ttl_sec`, revocable via `repo-key-revoke`.  The mint response
-carries `ca_cert` + `ca_fingerprint` for pinning.
+**Bootstrap tokens are the primary credential.**  Config > Infrastructure >
+Agents → Enrollment renders **Install COPS Agent**: pick a role (or `auto`),
+click **Generate Install Command**, and paste the one produced command on the
+target node.  The command carries a single-use, short-lived `bst-<hex>`
+bootstrap token (stored hashed server-side, bound to one `agent.install` job,
+optionally role/asset-scoped) — never a reusable `repo-*`/`enr-*` secret.  The
+generated one-liner fetches the public agent CA unauthenticated, verifies its
+SHA-256 fingerprint **before any credential crosses the wire**, then runs
+`/install.sh --bootstrap '<bst>'` over CA-verified TLS.
+
+`install.sh --bootstrap` claims the token at
+`POST /api/v1/bootstrap/claim` — the edge returns scoped minted material
+(repo key + one-time enrollment token + CA) valid for that job only — then
+reports each stage to `POST /api/v1/bootstrap/progress` so the Jobs journal
+walks `WAITING_FOR_NODE → BOOTSTRAP_STARTED → TRUST_VERIFIED →
+PREFLIGHT_COMPLETE → PACKAGES_INSTALLING → PACKAGES_INSTALLED → ENROLLING →
+CERTIFICATE_ISSUED → SERVICES_CONFIGURED → SERVICES_STARTED →
+HEARTBEAT_WAITING → VERIFYING → COMPLETED` (or `FAILED`).  Enrollment consumes
+the token and binds the job to the issued `agent_id`/`asset_id`; a replayed
+token gets a clear already-completed result — no duplicate identity, job, or
+asset.  **Retry** on a failed/completed install job invalidates the old token
+and mints a fresh one in the same lineage.
+
+`bst-*` authorizes only its own bootstrap job — it cannot read the package
+index, enroll, or call any other API, and the repo/enrollment secrets it
+unlocks are never printed to the operator's shell.  `repo-*`/`enr-*`
+credential administration survives under **Advanced** for exceptional cases
+(`cops-collect repo-key-create` / `agent-enroll-token`); the same
+`repo-<hex>` string unlocks the pip index (HTTP Basic userinfo in the index
+URL) — unlimited use, optional `ttl_sec`, revocable via `repo-key-revoke`.
+The mint response carries `ca_cert` + `ca_fingerprint` for pinning.
 
 ```bash
-# FRESH NODE (primary path — zero prior COPS state): the agent CA must
-# reach the node through a trusted path first (copy it from the
-# management host), then install + enroll over verified TLS — exact
-# version pinning is supported and recommended:
-curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh \
-  | bash -s -- --ca /tmp/cops-agent-ca.crt --version 1.1.0.dev16 \
-      '<repo-key>' '<enr-token>' <role>
-# (when the edge runs COPS_AGENT_EDGE_ALLOW_HTTP=1, the CA may instead be
-#  fetched over plaintext and fingerprint-pinned:
-#    curl -fsSL http://hpcmgmt1:3836/api/v1/agents/ca -o /tmp/cops-agent-ca.crt
-#    openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256
-#  — the printed fingerprint must match Agent Management's value)
+# FRESH NODE — what the UI generates (one command, fingerprint-pinned):
+sudo bash -c 'set -e; d=$(mktemp -d /tmp/cops-bs.XXXXXX); cd "$d"
+  curl -fsS --insecure "https://hpcmgmt1:3836/api/v1/agents/ca" -o ca.crt
+  openssl x509 -in ca.crt -noout -fingerprint -sha256   # must match UI value
+  curl -fsS --cacert ca.crt "https://hpcmgmt1:3836/install.sh" -o install.sh
+  bash install.sh --ca ca.crt --bootstrap "bst-<hex>"'
 
-# or split: install first, enroll when ready
-curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --ca /tmp/cops-agent-ca.crt '<repo-key>'
-cops-agent setup <role> --enrollment-token '<enr-token>'
-
-# MIGRATION — legacy RPM-era nodes only (identity + CA already staged;
-# needs neither key nor token):
+# MIGRATION — legacy RPM-era nodes only (Advanced → Legacy Migration;
+# identity + CA already staged; needs neither key nor token):
 curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --migrate
 ```
 

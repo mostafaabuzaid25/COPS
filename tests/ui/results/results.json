@@ -140,52 +140,117 @@
     "extra": ""
   },
   {
-    "name": "no -k/--insecure in bootstrap",
+    "name": "no -k in bootstrap",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "manual install.sh bootstrap shown",
+    "name": "Install COPS Agent card present",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "install command uses :3836 edge",
+    "name": "Generate Install Command button present",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "verified TLS in bootstrap",
+    "name": "role dropdown present",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "no http:// bootstrap on hardened edge",
+    "name": "Advanced section exists but collapsed",
+    "ok": true,
+    "extra": "{\"present\":true,\"open\":false}"
+  },
+  {
+    "name": "primary view hides repo-key minting",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "fresh node requires trusted CA",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "verified-TLS migration one-liner",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "repo key labeled package-only",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "enrollment token labeled enroll-only",
+    "name": "primary view hides migration command",
     "ok": true,
     "extra": ""
   },
   {
     "name": "no RPM-era bootstrap wording",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "generate button clickable",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "exactly ONE install command rendered",
+    "ok": true,
+    "extra": "1 pre blocks"
+  },
+  {
+    "name": "command carries bst- bootstrap token",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "command fetches install.sh over :3836",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "command persists verified CA (--ca)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "command pins CA fingerprint",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "--insecure only on the public CA fetch",
+    "ok": true,
+    "extra": "count=1"
+  },
+  {
+    "name": "fingerprint check precedes credential use",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "job metadata shown",
+    "ok": true,
+    "extra": "sudo bash -c 'set -e; d=$(mktemp -d /tmp/cops-bs.XXXXXX); cd \"$d\"; curl -fsS --insecure \"https://cops-mgmt:3836/api/v1/a"
+  },
+  {
+    "name": "install job appears in Jobs",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "install job shows waiting state",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "mock installer stage update lands",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "job stage visibly advances in Jobs",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "mock completion lands",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "install job completes in Jobs",
     "ok": true,
     "extra": ""
   },

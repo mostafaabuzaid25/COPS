@@ -177,7 +177,8 @@ cops_registry_schema <- function() {
       asset_id TEXT,
       note TEXT,
       max_uses INTEGER DEFAULT 1,
-      use_count INTEGER DEFAULT 0
+      use_count INTEGER DEFAULT 0,
+      bootstrap_job TEXT
     )",
     "CREATE TABLE IF NOT EXISTS repo_keys (
       key_hash TEXT PRIMARY KEY,
@@ -213,7 +214,29 @@ cops_registry_schema <- function() {
       state TEXT DEFAULT 'AVAILABLE',
       registered_by TEXT,
       registered_at TEXT
-    )"
+    )",
+    # One-command install sessions: a bst-* token authorizes exactly one
+    # bootstrap job — claim (short-lived repo+enr creds), progress posts,
+    # then consumed at enrollment.  Hash-only storage; the raw token is
+    # shown once in the generated command and never persisted.
+    "CREATE TABLE IF NOT EXISTS bootstrap_tokens (
+      token_hash TEXT PRIMARY KEY,
+      job_id TEXT NOT NULL,
+      asset_id TEXT,
+      hostname TEXT,
+      role TEXT,
+      agent_version TEXT,
+      created_by TEXT,
+      created_at TEXT,
+      expires_at TEXT,
+      claimed_at TEXT,
+      used_at TEXT,
+      consumed INTEGER DEFAULT 0,
+      enr_token_hash TEXT,
+      repo_key_hash TEXT,
+      agent_id TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_bootstrap_job ON bootstrap_tokens(job_id)"
   )
 }
 
@@ -223,7 +246,10 @@ cops_registry_schema <- function() {
 #   3 -> 4: update_jobs gains request_id/parent_id/attempt/error_code/
 #           preflight_json (update attempt lineage + structured failure);
 #           releases gains state (AVAILABLE gate for deployability).
-COPS_REGISTRY_SCHEMA_VERSION <- 4L
+#   4 -> 5: bootstrap_tokens (one-command install sessions) +
+#           enrollment_tokens.bootstrap_job (binds the minted enr-* back
+#           to its bootstrap job so enrollment consumes the session).
+COPS_REGISTRY_SCHEMA_VERSION <- 5L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -295,11 +321,14 @@ cops_registry_init <- function(con = NULL) {
     DBI::dbExecute(con, sprintf("ALTER TABLE assets ADD COLUMN %s %s",
                                 col, type))
   }
-  # Same additive pattern for enrollment_tokens (bulk-install tokens).
+  # Same additive pattern for enrollment_tokens (bulk-install tokens;
+  # bootstrap_job links a bootstrap-minted enr-* back to its install job
+  # so a successful enroll consumes the bootstrap session — schema v5).
   tcols <- tryCatch(DBI::dbGetQuery(
     con, "PRAGMA table_info(enrollment_tokens)")$name,
     error = function(e) character(0))
-  for (tc in c("max_uses INTEGER DEFAULT 1", "use_count INTEGER DEFAULT 0")) {
+  for (tc in c("max_uses INTEGER DEFAULT 1", "use_count INTEGER DEFAULT 0",
+               "bootstrap_job TEXT")) {
     cname <- strsplit(tc, " ")[[1L]][1L]
     if (!(cname %in% tcols)) {
       DBI::dbExecute(con, sprintf(

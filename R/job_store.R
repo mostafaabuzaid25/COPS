@@ -118,6 +118,8 @@ cops_job_sanitize <- function(x) {
             x, perl = TRUE)
   # COPS token/key material shapes
   x <- gsub("\\brepo-[0-9a-f]{8,}\\b", "repo-[REDACTED]", x, perl = TRUE)
+  x <- gsub("\\benr-[0-9a-f]{8,}\\b", "enr-[REDACTED]", x, perl = TRUE)
+  x <- gsub("\\bbst-[0-9a-f]{8,}\\b", "bst-[REDACTED]", x, perl = TRUE)
   x <- gsub("(?i)X-COPS-Token\\s*[=:]\\s*\\S+", "X-COPS-Token: [REDACTED]",
             x, perl = TRUE)
   # PEM / private key blocks

@@ -11,6 +11,13 @@
 # or:
 #   bash install.sh --key <REPO-KEY> --enroll-token <ENR-TOKEN> [ROLE]
 #
+# ONE-COMMAND mode (what Agent Management generates):
+#   bash install.sh --ca <file> --bootstrap <bst-*>
+# The bst-* token is redeemed over the CA-verified channel for short-
+# lived, job-scoped install credentials — the operator never handles a
+# repo-* or enr-*.  install.sh then reports each stage back to its Jobs
+# journal entry via POST /api/v1/bootstrap/<job>/progress.
+#
 # MIGRATION is the legacy RPM->pip transition only; it is never part of
 # the fresh-node flow.
 #
@@ -64,6 +71,7 @@ ENROLL_TOKEN="${COPS_ENROLL_TOKEN:-}"
 CA_PEM="${COPS_CA_PEM:-}"
 CA_FP=""
 CA_FILE=/etc/cops-agent/ca.crt
+BST="${COPS_BOOTSTRAP_TOKEN:-}"
 UPGRADE=0
 MIGRATE=0
 PIN_VER=""
@@ -87,6 +95,7 @@ while [ $# -gt 0 ]; do
         --enroll-token) ENROLL_TOKEN="$2"; shift 2 ;;
         --ca)      CA_FILE="$2"; shift 2 ;;
         --ca-fp)   CA_FP="$2"; shift 2 ;;    # verify fetched CA by SHA-256
+        --bootstrap) BST="$2"; shift 2 ;;    # one-command install session
         --version) PIN_VER="$2"; shift 2 ;;  # exact package version to install
         --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
         --migrate) MIGRATE=1; UPGRADE=1; shift ;;  # RPM -> pip transition
@@ -136,68 +145,6 @@ log() { echo "[cops-install] $*"; }
 # (curl|bash, sudo, minimal env) carries it on PATH, and `cops-agent`
 # calls below must resolve regardless.
 export PATH="/usr/local/bin:$PATH"
-
-# Upgrade/migrate reuse the staged repo key when none was passed — the
-# node is already enrolled, the key only unlocks the package index.
-if [ -z "$KEY" ] && [ "$UPGRADE" = 1 ] && [ -s /etc/cops-agent/repo.key ]; then
-    KEY="$(tr -d '[:space:]' < /etc/cops-agent/repo.key)"
-fi
-
-if [ -z "$KEY" ]; then
-    log "no repo key — mint one in Agent Management, then:"
-    log "  bash install.sh <repo-key> <enr-token> [role]   (two separate credentials)"
-    exit 2
-fi
-ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
-
-# Auto-detect platform before installing: a VM guest never wants the
-# bare-metal collector surface.  Explicit role always wins; 'auto' lets
-# the management server resolve the profile from inventory.  Skipped on
-# --upgrade/--migrate: the enrolled profile is authoritative and must
-# not change.
-if [ -z "$ROLE" ] && [ "$UPGRADE" != 1 ]; then
-    VIRT="$(systemd-detect-virt 2>/dev/null || true)"
-    if [ -z "$VIRT" ] || [ "$VIRT" = "none" ]; then
-        VIRT="$(dmidecode -s system-product-name 2>/dev/null | head -1)"
-        case "$VIRT" in
-            *VMware*|*Virtual*|*KVM*|*QEMU*|*Hyper-V*|*Xen*) VIRT=vm ;;
-            *) VIRT=none ;;
-        esac
-    fi
-    if [ "$VIRT" != "none" ]; then
-        ROLE=vm-guest
-        log "virtual machine detected ($VIRT) — role=vm-guest"
-    elif command -v nvidia-smi >/dev/null 2>&1 \
-            || ls /dev/nvidia* >/dev/null 2>&1 \
-            || lspci 2>/dev/null | grep -qi 'nvidia\|3d controller'; then
-        ROLE=gpu
-        log "NVIDIA hardware detected — role=gpu"
-    else
-        ROLE=auto
-        log "bare-metal detected — role=auto (server resolves from inventory)"
-    fi
-fi
-
-# Already enrolled + running? nothing to do — unless this is an explicit
-# in-place upgrade/migration, which proceeds to refresh the packages.
-# --version makes the check version-aware: "already installed" is only a
-# success when the INSTALLED build equals the requested one; a different
-# request on an enrolled node is an in-place upgrade, never a silent skip.
-if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
-        && [ -s /var/lib/cops-agent/agent_id ]; then
-    if [ -z "$PIN_VER" ]; then
-        log "already installed and active — skipping"
-        exit 0
-    fi
-    _HAVE="$(python3 -m pip show cops-agent 2>/dev/null \
-        | sed -n 's/^Version: //p')"
-    if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
-        log "already at cops-agent $PIN_VER — skipping"
-        exit 0
-    fi
-    UPGRADE=1
-    log "installed ${_HAVE:-none} != requested $PIN_VER — upgrading in place"
-fi
 
 mkdir -p /etc/cops-agent
 
@@ -251,6 +198,140 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     CA_ARG="--ca-cert /etc/cops-agent/ca.crt"
 fi
 
+# --bootstrap: redeem the one-time bst-* over the CA-verified channel for
+# job-scoped install credentials, then report each stage back to the Jobs
+# journal.  The token never travels before trust is established — this
+# block is deliberately AFTER the CA checks above.
+BST_JOB=""
+bst_stage() {  # $1=STAGE $2=message $3=error_code — best-effort journal
+    [ -n "$BST" ] && [ -n "$BST_JOB" ] || return 0
+    _m=$(printf '%s' "${2:-}" | tr '"\n' "' ")
+    _h=$(hostname 2>/dev/null | tr -d '" ')
+    curl -fsS --cacert /etc/cops-agent/ca.crt --max-time 10 \
+        -X POST -H "Authorization: Bearer $BST" \
+        -H "Content-Type: application/json" \
+        -d "{\"stage\":\"$1\",\"message\":\"$_m\",\"error_code\":\"${3:-}\",\"hostname\":\"$_h\"}" \
+        "$SERVER/api/v1/bootstrap/$BST_JOB/progress" >/dev/null 2>&1 || :
+}
+bst_die() {  # $1=error_code $2=message — journal FAILED, then exit
+    log "$2"
+    [ -n "$BST_JOB" ] && bst_stage FAILED "$2" "$1"
+    exit 1
+}
+if [ -n "$BST" ]; then
+    command -v python3 >/dev/null 2>&1 \
+        || { log "python3 required for bootstrap claim"; exit 1; }
+    log "redeeming bootstrap token"
+    _CLAIM="$(curl -fsS --cacert /etc/cops-agent/ca.crt --max-time 15 \
+        -X POST -H "Authorization: Bearer $BST" \
+        -H "Content-Type: application/json" -d '{}' \
+        "$SERVER/api/v1/bootstrap/claim" 2>/dev/null)" \
+        || { log "bootstrap claim FAILED — edge unreachable"; exit 1; }
+    eval "$(printf '%s' "$_CLAIM" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("BSERR=bad_response"); sys.exit()
+if not d.get("ok"):
+    e = d.get("error") or {}
+    st = (e.get("status") or "claim_failed").replace(";", ",")
+    ms = (e.get("message") or "").replace(";", ",")
+    print("BSERR=%s" % st); print("BSMSG=%s" % ms); sys.exit()
+x = d.get("data") or {}
+for k, v in (("BST_JOB", x.get("job_id")), ("BS_KEY", x.get("repo_key")),
+             ("BS_ENR", x.get("enroll_token")), ("BS_VER", x.get("version")),
+             ("BS_ROLE", x.get("role"))):
+    v = str(v or "")
+    if not all(c.isalnum() or c in "._-" for c in v):
+        v = ""
+    print("%s=%s" % (k, v))')"
+    case "${BSERR:-}" in
+        already_completed)
+            log "bootstrap already completed on a previous run"
+            exit 0 ;;
+        "") ;;
+        *) log "bootstrap claim refused: $BSERR ${BSMSG:-}"; exit 1 ;;
+    esac
+    [ -n "${BS_KEY:-}" ] && KEY="$BS_KEY"
+    [ -n "${BS_ENR:-}" ] && ENROLL_TOKEN="$BS_ENR"
+    [ -n "${BS_VER:-}" ] && [ -z "$PIN_VER" ] && PIN_VER="$BS_VER"
+    [ -n "${BS_ROLE:-}" ] && [ -z "$ROLE" ] && ROLE="$BS_ROLE"
+    [ -n "$BST_JOB" ] || { log "claim returned no job id"; exit 1; }
+    bst_stage TRUST_VERIFIED "agent CA verified; bootstrap claimed"
+fi
+
+# Upgrade/migrate reuse the staged repo key when none was passed — the
+# node is already enrolled, the key only unlocks the package index.
+if [ -z "$KEY" ] && [ "$UPGRADE" = 1 ] && [ -s /etc/cops-agent/repo.key ]; then
+    KEY="$(tr -d '[:space:]' < /etc/cops-agent/repo.key)"
+fi
+
+if [ -z "$KEY" ]; then
+    log "no repo key — mint one in Agent Management, then:"
+    log "  bash install.sh <repo-key> <enr-token> [role]   (two separate credentials)"
+    exit 2
+fi
+ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
+
+# Auto-detect platform before installing: a VM guest never wants the
+# bare-metal collector surface.  Explicit role always wins; 'auto' lets
+# the management server resolve the profile from inventory.  Skipped on
+# --upgrade/--migrate: the enrolled profile is authoritative and must
+# not change.
+if [ -z "$ROLE" ] && [ "$UPGRADE" != 1 ]; then
+    VIRT="$(systemd-detect-virt 2>/dev/null || true)"
+    if [ -z "$VIRT" ] || [ "$VIRT" = "none" ]; then
+        VIRT="$(dmidecode -s system-product-name 2>/dev/null | head -1)"
+        case "$VIRT" in
+            *VMware*|*Virtual*|*KVM*|*QEMU*|*Hyper-V*|*Xen*) VIRT=vm ;;
+            *) VIRT=none ;;
+        esac
+    fi
+    if [ "$VIRT" != "none" ]; then
+        ROLE=vm-guest
+        log "virtual machine detected ($VIRT) — role=vm-guest"
+    elif command -v nvidia-smi >/dev/null 2>&1 \
+            || ls /dev/nvidia* >/dev/null 2>&1 \
+            || lspci 2>/dev/null | grep -qi 'nvidia\|3d controller'; then
+        ROLE=gpu
+        log "NVIDIA hardware detected — role=gpu"
+    else
+        ROLE=auto
+        log "bare-metal detected — role=auto (server resolves from inventory)"
+    fi
+fi
+
+# Already enrolled + running? nothing to do — unless this is an explicit
+# in-place upgrade/migration, which proceeds to refresh the packages.
+# --version makes the check version-aware: "already installed" is only a
+# success when the INSTALLED build equals the requested one; a different
+# request on an enrolled node is an in-place upgrade, never a silent skip.
+if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
+        && [ -s /var/lib/cops-agent/agent_id ]; then
+    if [ -n "$BST" ]; then
+        # Bootstrap token on an already-enrolled node: the command was
+        # re-run after enrollment — verify + report COMPLETED rather than
+        # minting a second identity.
+        bst_stage VERIFYING "already enrolled — verifying"
+        bst_stage COMPLETED "already enrolled; nothing to do"
+        log "already enrolled — bootstrap reported complete"
+        exit 0
+    fi
+    if [ -z "$PIN_VER" ]; then
+        log "already installed and active — skipping"
+        exit 0
+    fi
+    _HAVE="$(python3 -m pip show cops-agent 2>/dev/null \
+        | sed -n 's/^Version: //p')"
+    if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
+        log "already at cops-agent $PIN_VER — skipping"
+        exit 0
+    fi
+    UPGRADE=1
+    log "installed ${_HAVE:-none} != requested $PIN_VER — upgrading in place"
+fi
+
 # CA trust is established before any credential is persisted — a failed
 # bootstrap leaves no repo key behind on a clean node.
 printf '%s\n' "$KEY" > /etc/cops-agent/repo.key
@@ -283,10 +364,11 @@ fi
 if ! python3 -m pip --version >/dev/null 2>&1; then
     python3 -m ensurepip --upgrade >/dev/null 2>&1 || \
         dnf install -y python3-pip >/dev/null 2>&1 || \
-        { log "no usable pip (install python3-pip)"; exit 1; }
+        bst_die PREFLIGHT "no usable pip (install python3-pip)"
 fi
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
-    || { log "python3 >= 3.6 required"; exit 1; }
+    || bst_die PREFLIGHT "python3 >= 3.6 required"
+bst_stage PREFLIGHT_COMPLETE "python/pip prerequisites OK"
 
 # 2. Package install — the keyed private index only; there is no RPM
 #    fallback anywhere in this path.
@@ -301,9 +383,10 @@ if [ -n "$PIN_VER" ]; then
 else
     AGENT_SPEC="cops-agent"; UPDATER_SPEC="cops-updater"
 fi
+bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 python3 -m pip install --upgrade "$AGENT_SPEC" "$UPDATER_SPEC" \
-    || { log "pip install FAILED (bad repo key?)"; exit 1; }
+    || bst_die PACKAGE_INSTALL "pip install failed (repo access denied or version unavailable)"
 
 # Exact-version assert: pip show must equal the request.  A mismatch means
 # the index never served the build (or pip resolved a different one) — the
@@ -314,10 +397,11 @@ if [ -n "$PIN_VER" ]; then
     GOT_U="$(python3 -m pip show cops-updater 2>/dev/null | sed -n 's/^Version: //p')"
     GOT_A="$(_norm_ver "$GOT_A")"; GOT_U="$(_norm_ver "$GOT_U")"
     if [ "$GOT_A" != "$WANT_VER" ] || [ "$GOT_U" != "$WANT_VER" ]; then
-        log "installed cops-agent=$GOT_A cops-updater=$GOT_U != requested $WANT_VER"
-        exit 1
+        bst_die VERSION_MISMATCH \
+            "installed cops-agent=$GOT_A cops-updater=$GOT_U != requested $WANT_VER"
     fi
 fi
+bst_stage PACKAGES_INSTALLED "packages installed${PIN_VER:+ ==$PIN_VER}"
 
 # Record the index URL — cops-updater's staged update script and the
 # heartbeat edge-fallback both read it (survives a stale agent.yml).
@@ -351,15 +435,16 @@ if [ "$UPGRADE" = 1 ]; then
     fi
     systemctl daemon-reload
     systemctl enable cops-updater cops-agent >/dev/null 2>&1 || :
+    bst_stage SERVICES_STARTED "restarting services on new build"
     systemctl restart cops-updater cops-agent \
-        || { log "restart FAILED"; exit 1; }
+        || bst_die SERVICE_START "service restart failed"
     # A successful installer exit with the services down or the wrong
     # version active is a false positive — the update workflow credits
     # verified end-state only, so fail loudly here.
     systemctl is-active --quiet cops-agent \
-        || { log "cops-agent not active after restart"; exit 1; }
+        || bst_die SERVICE_START "cops-agent not active after restart"
     systemctl is-active --quiet cops-updater \
-        || { log "cops-updater not active after restart"; exit 1; }
+        || bst_die SERVICE_START "cops-updater not active after restart"
 elif [ -n "$ROLE" ]; then
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled
@@ -371,13 +456,19 @@ elif [ -n "$ROLE" ]; then
         log "  cops-agent setup $ROLE --enrollment-token <enr-*>"
     else
         log "enrolling (role=$ROLE)"
+        bst_stage ENROLLING "CSR submitted; awaiting certificate"
     fi
     cops-agent setup "$ROLE" --non-interactive \
-        --server "$SERVER" $CA_ARG $ENR_ARG || { log "setup FAILED"; exit 1; }
+        --server "$SERVER" $CA_ARG $ENR_ARG \
+        || bst_die ENROLLMENT "enrollment/setup refused or failed"
+    [ -n "$ENROLL_TOKEN" ] \
+        && bst_stage CERTIFICATE_ISSUED "agent certificate issued"
     chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null
     systemctl disable --now cops-exporter 2>/dev/null
+    bst_stage SERVICES_CONFIGURED "systemd units installed"
     systemctl enable --now cops-updater cops-agent \
-        || { log "start FAILED"; exit 1; }
+        || bst_die SERVICE_START "service enable/start failed"
+    bst_stage SERVICES_STARTED "cops-agent + cops-updater active"
 else
     log "installed; enroll with:  cops-agent setup <role>"
     log "roles: compute cpu gpu storage management cluster-head cluster-login"
@@ -408,6 +499,8 @@ _probe_ver() {  # $1=port $2=path -> running version or ""
     return 0
 }
 if [ "$UPGRADE" = 1 ] || [ -n "$ROLE" ]; then
+    bst_stage HEARTBEAT_WAITING "first heartbeat due"
+    bst_stage VERIFYING "running-version probes"
     WANT_A="$(_norm_ver "$(python3 -m pip show cops-agent 2>/dev/null \
         | sed -n 's/^Version: //p')")"
     WANT_U="$(_norm_ver "$(python3 -m pip show cops-updater 2>/dev/null \
@@ -420,10 +513,10 @@ if [ "$UPGRADE" = 1 ] || [ -n "$ROLE" ]; then
         sleep 5; i=$((i+1))
     done
     RUN_A="$(_norm_ver "$RUN_A")"; RUN_U="$(_norm_ver "$RUN_U")"
-    [ "$RUN_A" = "$WANT_A" ] || { log \
-        "running cops-agent ${RUN_A:-unreachable} != installed $WANT_A"; exit 1; }
-    [ "$RUN_U" = "$WANT_U" ] || { log \
-        "running cops-updater ${RUN_U:-unreachable} != installed $WANT_U"; exit 1; }
+    [ "$RUN_A" = "$WANT_A" ] || bst_die VERIFY_MISMATCH \
+        "running cops-agent ${RUN_A:-unreachable} != installed $WANT_A"
+    [ "$RUN_U" = "$WANT_U" ] || bst_die VERIFY_MISMATCH \
+        "running cops-updater ${RUN_U:-unreachable} != installed $WANT_U"
     log "running versions verified: agent=$RUN_A updater=$RUN_U"
 fi
 
@@ -431,4 +524,5 @@ fi
 sleep 1
 VER="$(python3 -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
 STATE="$(systemctl is-active cops-agent 2>/dev/null)"
+bst_stage COMPLETED "cops-agent $VER agent=$STATE"
 log "done: cops-agent $VER  agent=$STATE"

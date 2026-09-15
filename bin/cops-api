@@ -300,6 +300,13 @@ COMMANDS = {
                         "agent_facing": True},
     "agent-enroll": {"action": False, "payload": True,
                      "agent_facing": True},
+    # Bootstrap-token surface: a bst-* authorizes exactly two things —
+    # one scoped credential claim and progress posts on its own job.
+    # It is neither repo key nor enrollment token nor management token.
+    "agent-bootstrap-claim": {"action": False, "payload": True,
+                              "agent_facing": True},
+    "agent-bootstrap-progress": {"action": False, "payload": True,
+                                 "agent_facing": True},
     # Privilege-separated auth/lifecycle surface: the UI must not write
     # the authorization DB or the asset registry directly, so these
     # mutations run only through the API.  auth-admin ops require the
@@ -2078,6 +2085,36 @@ class AgentEdgeHandler(Handler):
             obj, code = dispatch(command, [str(a) for a in args],
                                  actor="service:edge-read",
                                  reason=str(req.get("reason", ""))[:256])
+            return self._send(obj, code)
+        # Bootstrap-token surface — the bst-* in the Authorization header
+        # is the ONLY credential these routes accept.  Claim redeems it
+        # for job-scoped install credentials; progress journals the
+        # node-side stages onto the install job.  A bst token grants
+        # nothing else on the edge.
+        if path == "/api/v1/bootstrap/claim":
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
+            authz = self.headers.get("Authorization", "")
+            if authz.lower().startswith("bearer "):
+                req["token"] = authz[7:].strip()
+            obj, code = dispatch_payload("agent-bootstrap-claim", req,
+                                         actor="agent-bootstrap")
+            return self._send(obj, code)
+        m = re.match(r"^/api/v1/bootstrap/([A-Za-z0-9._:-]{1,96})/"
+                     r"progress$", path)
+        if m:
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
+            authz = self.headers.get("Authorization", "")
+            if authz.lower().startswith("bearer "):
+                req["token"] = authz[7:].strip()
+            req["job_id"] = m.group(1)
+            obj, code = dispatch_payload("agent-bootstrap-progress", req,
+                                         actor="agent-bootstrap")
             return self._send(obj, code)
         if path not in ("/api/v1/agents/enroll", "/api/v1/agents/heartbeat"):
             return self._send(envelope(False, status="not_found",

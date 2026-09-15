@@ -388,50 +388,61 @@ cops_agent_ui <- function(id) {
           "Enrollment",
           shiny::br(),
           cops_config_panel(
-            "Fresh node installation",
-            subtitle = "Primary path — run on the target node as root; there is no fleet deploy tool. Packages come from the key-gated pip index. The MIGRATION block below it is for legacy RPM-era nodes only.",
-            icon_name = "terminal",
-            div(class = "cops-ds-code-block", shiny::tags$pre(
-              cops_agent_install_snippet())),
-            shiny::tags$button(
-              class = "btn btn-default btn-xs",
-              onclick = sprintf(
-                "navigator.clipboard&&navigator.clipboard.writeText(%s)",
-                jsonlite::toJSON(cops_agent_install_snippet(),
-                                 auto_unbox = TRUE)),
-              shiny::icon("copy"), " Copy commands"),
-            shiny::p(class = "cops-muted",
-              "Two separate credentials: a repo key (repo-*, minted below) ",
-              "unlocks the package index — it is NOT enrollment authority; ",
-              "an enrollment token (enr-*) authorizes the node to enroll. ",
-              "The bootstrapper pip-installs cops-agent + cops-updater from ",
-              "the key-gated index, writes the systemd units, and enrolls ",
-              "when both credentials and a role are given. The agent serves ",
-              "mTLS-only on port 3835, the updater on 3837. Privileged ",
-              "operations run only through cops-updater's fixed operation ",
-              "table — never a shell. --migrate removes ",
-              "cops-target-agent/cops-privd and preserves the node's ",
-              "existing identity and enrollment — it needs neither key nor ",
-              "token (the staged ones are reused).")),
-          cops_config_panel(
-            "Repository key",
-            subtitle = "A repo key unlocks the pip package index only — without it pip cannot install the agent. It is not enrollment authority; enrollment needs a separate enr-* token. Mint once, reuse fleet-wide, revoke anytime.",
-            icon_name = "key",
+            "Install COPS Agent",
+            subtitle = "Install the Target Agent on a new node with one command — paste it on the node, then watch progress in Jobs.",
+            icon_name = "rocket",
             shiny::fluidRow(
-              shiny::column(3, shiny::textInput(
-                ns("rk_note"), "Note", placeholder = "e.g. prod fleet")),
-              shiny::column(3, shiny::br(), shiny::actionButton(
-                ns("gen_repokey"), "Generate Repo Key",
-                icon = shiny::icon("key"),
+              shiny::column(3, shiny::selectInput(
+                ns("install_role"), "Role",
+                choices = stats::setNames(
+                  COPS_AGENT_PROFILES,
+                  vapply(COPS_AGENT_PROFILES, cops_agent_profile_label,
+                         character(1))),
+                selected = "auto")),
+              shiny::column(4, shiny::textInput(
+                ns("install_host"), "Expected hostname (optional)",
+                placeholder = "e.g. compt340")),
+              shiny::column(3, shiny::br(), cops_action_button(
+                ns("gen_install"), "Generate Install Command",
+                icon = shiny::icon("bolt"),
                 class = "btn btn-sm btn-success"))),
-            shiny::uiOutput(ns("repokey_out")),
-            shiny::br(),
-            DT::dataTableOutput(ns("repokey_table"))),
+            shiny::uiOutput(ns("install_out"))),
           cops_config_panel(
             "Pending enrollment",
             subtitle = "Assets that heartbeated or were imported but have not completed enrollment.",
             icon_name = "hourglass-half",
-            DT::dataTableOutput(ns("pending_table")))),
+            DT::dataTableOutput(ns("pending_table"))),
+          shiny::tags$details(
+            class = "cops-advanced",
+            shiny::tags$summary(
+              "Advanced — credential administration & legacy migration"),
+            cops_config_panel(
+              "Repository keys",
+              subtitle = "A repo key unlocks the pip package index only — it is not enrollment authority. The one-command install above mints short-lived credentials automatically; manual keys are for advanced flows only.",
+              icon_name = "key",
+              shiny::fluidRow(
+                shiny::column(3, shiny::textInput(
+                  ns("rk_note"), "Note", placeholder = "e.g. prod fleet")),
+                shiny::column(3, shiny::br(), shiny::actionButton(
+                  ns("gen_repokey"), "Generate Repo Key",
+                  icon = shiny::icon("key"),
+                  class = "btn btn-sm btn-success"))),
+              shiny::uiOutput(ns("repokey_out")),
+              shiny::br(),
+              DT::dataTableOutput(ns("repokey_table"))),
+            cops_config_panel(
+              "Manual bootstrap & legacy migration",
+              subtitle = "Two-credential manual install (repo key + enrollment token) and the RPM-era --migrate path — kept for advanced/disaster-recovery use. Fresh nodes should use the install command above.",
+              icon_name = "terminal",
+              div(class = "cops-ds-code-block", shiny::tags$pre(
+                cops_agent_install_snippet())),
+              shiny::tags$button(
+                class = "btn btn-default btn-xs",
+                onclick = sprintf(
+                  "navigator.clipboard&&navigator.clipboard.writeText(%s)",
+                  jsonlite::toJSON(cops_agent_install_snippet(),
+                                   auto_unbox = TRUE)),
+                shiny::icon("copy"), " Copy commands")))),
         shiny::tabPanel(
           "Updates",
           shiny::br(),
@@ -849,6 +860,45 @@ cops_agent_server <- function(id, actor) {
     })
 
     # --- Enrollment --------------------------------------------------------
+    install_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$gen_install, {
+      res <- tryCatch(
+        cops_agent_install_begin(role = input$install_role %||% "auto",
+                                 hostname = trimws(input$install_host %||% ""),
+                                 actor = who()),
+        error = function(e) list(ok = FALSE, error = list(
+          message = conditionMessage(e))))
+      install_state(res)
+    })
+    output$install_out <- shiny::renderUI({
+      res <- install_state()
+      if (is.null(res)) return(NULL)
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||%
+                               "could not generate install command", "bad"))
+      }
+      d <- res$data
+      tagList(
+        div(class = "cops-ds-code-block",
+          shiny::tags$pre(class = "cops-agent-bootstrap", d$command)),
+        shiny::tags$button(
+          class = "btn btn-default btn-xs",
+          onclick = sprintf(
+            "navigator.clipboard&&navigator.clipboard.writeText(%s)",
+            jsonlite::toJSON(d$command, auto_unbox = TRUE)),
+          shiny::icon("copy"), " Copy command"),
+        shiny::p(class = "cops-muted", style = "margin-top:8px",
+          sprintf("Job %s — token expires %s.  Role: %s%s.  ",
+                  d$job_id, cops_or_dash(d$token_expires_at),
+                  cops_agent_profile_label(d$role),
+                  if (nzchar(cops_or_dash(d$version, "")))
+                    sprintf(".  Version: %s", d$version) else ""),
+          "Progress appears in Jobs as the node reports each stage. ",
+          "The public CA fetch is unauthenticated but fingerprint-pinned ",
+          "before any credential or code runs — nothing else crosses ",
+          "the wire unverified."))
+    })
+
     repokeys <- shiny::reactiveVal(data.frame())
     repokey_state <- shiny::reactiveVal(NULL)
     refresh_repokeys <- function() {

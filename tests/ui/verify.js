@@ -439,28 +439,118 @@ async function waitBadge(page, re, timeout) {
   await page.waitForTimeout(1500);
   const agentsText = await evalSafe(page, () =>
     document.body.innerText || '', '', 15000);
-  check('Agent Management renders', /Agent Management|Manual install/i.test(agentsText));
+  check('Agent Management renders', /Agent Management/i.test(agentsText));
   check('no cops-agent-deploy anywhere', !/cops-agent-deploy/i.test(agentsText));
   check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText) &&
         !/fleet deploy(?! tool)/i.test(agentsText));
   check('no 0.0.0.0 user-facing URL', !/0\.0\.0\.0/.test(agentsText));
   check('no :8001 legacy bootstrap', !/:8001|cops-agent\.sh/.test(agentsText));
-  check('no -k/--insecure in bootstrap', !/-fsSLk|curl -k|--insecure/.test(agentsText));
-  check('manual install.sh bootstrap shown', /install\.sh/.test(agentsText));
-  check('install command uses :3836 edge', /:3836\/install\.sh/.test(agentsText));
-  check('verified TLS in bootstrap', /--cacert/.test(agentsText));
-  // Fixture edge runs hardened (no COPS_AGENT_EDGE_ALLOW_HTTP): no
-  // plaintext http:// bootstrap may be advertised.
-  check('no http:// bootstrap on hardened edge', !/http:\/\/[^\s]*:3836/.test(agentsText));
-  check('fresh node requires trusted CA', /trusted CA|out-of-band/i.test(agentsText));
-  check('verified-TLS migration one-liner', /--cacert[^\n]*install\.sh[^\n]*--migrate/.test(agentsText));
-  check('repo key labeled package-only',
-        /package (download|index) access only|not enrollment authority/i.test(agentsText));
-  check('enrollment token labeled enroll-only',
-        /enr-\*|enrollment token/i.test(agentsText));
+  check('no -k in bootstrap', !/-fsSLk|curl -k\b/.test(agentsText));
+  check('Install COPS Agent card present', /Install COPS Agent/i.test(agentsText));
+  check('Generate Install Command button present',
+        /Generate Install Command/i.test(agentsText));
+  check('role dropdown present', /Role/i.test(agentsText));
+  // Credential administration is collapsed under Advanced — not in the
+  // primary install view (closed <details> hides its text from innerText).
+  const adv = await evalSafe(page, () => {
+    const d = document.querySelector('details.cops-advanced');
+    return d ? { present: true, open: d.open } : { present: false };
+  }, { present: false }, 10000);
+  check('Advanced section exists but collapsed',
+        adv.present && adv.open === false, JSON.stringify(adv));
+  check('primary view hides repo-key minting',
+        !/Generate Repo Key/i.test(agentsText));
+  check('primary view hides migration command',
+        !/--migrate/.test(agentsText));
   check('no RPM-era bootstrap wording', !/cops-agent-\d.*\.rpm|yum install.*cops-agent/i.test(agentsText));
 
+  // --- Generate the one-command install --------------------------------
+  step('Agents → Generate Install Command');
+  const genBtn = await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('button')).find(x =>
+      /Generate Install Command/i.test(x.innerText || ''));
+    if (b) { b.click(); return true; } return false;
+  });
+  check('generate button clickable', genBtn === true);
+  await page.waitForTimeout(2500);
+  const genOut = await evalSafe(page, () => {
+    const pre = document.querySelector('#agent_mgmt-install_out pre, [id*="install_out"] pre');
+    const all = document.querySelectorAll('[id*="install_out"] pre');
+    return { n: all.length,
+             cmd: pre ? (pre.innerText || '') : '',
+             text: (document.querySelector('[id*="install_out"]') || {}).innerText || '' };
+  }, { n: 0, cmd: '', text: '' }, 15000);
+  check('exactly ONE install command rendered', genOut.n === 1,
+        genOut.n + ' pre blocks');
+  check('command carries bst- bootstrap token', /--bootstrap "bst-[0-9a-f]{20,}"/.test(genOut.cmd));
+  check('command fetches install.sh over :3836', /:3836\/install\.sh/.test(genOut.cmd));
+  check('command persists verified CA (--ca)', /--ca ca\.crt/.test(genOut.cmd));
+  check('command pins CA fingerprint', /fingerprint|cut -d= -f2/.test(genOut.cmd));
+  const insCnt = (genOut.cmd.match(/--insecure/g) || []).length;
+  check('--insecure only on the public CA fetch',
+        insCnt === 1 && /--insecure "[^"]*\/api\/v1\/agents\/ca"/.test(genOut.cmd),
+        'count=' + insCnt);
+  check('fingerprint check precedes credential use',
+        genOut.cmd.indexOf('/api/v1/agents/ca') < genOut.cmd.indexOf('--bootstrap') &&
+        genOut.cmd.indexOf('fingerprint') < genOut.cmd.indexOf('--bootstrap'));
+  check('job metadata shown', /Job inst-[0-9a-f]+/.test(genOut.text),
+        genOut.text.slice(0, 120));
+  const jobIdM = genOut.text.match(/Job (inst-[0-9a-f]+)/);
+  const genJobId = jobIdM ? jobIdM[1] : '';
+
+  // --- Jobs journal: the install job must appear -----------------------
+  if (genJobId) {
+    step('Jobs → install job appears (WAITING_FOR_NODE)');
+    await page.click('a[data-value="Jobs"]', { timeout: 15000 }).catch(() => null);
+    await page.waitForTimeout(2500);
+    // Trigger a re-read: the view re-renders when the search input changes.
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = 'agent.install'; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(2000);
+    const jobsTxt = await evalSafe(page, () => document.body.innerText || '', '', 15000);
+    check('install job appears in Jobs', jobsTxt.includes(genJobId) ||
+          /AGENT\.INSTALL/i.test(jobsTxt));
+    check('install job shows waiting state', /WAITING|QUEUED/i.test(jobsTxt));
+
+    // Mock-installer progression: write exactly what the edge's
+    // /progress handler would journal (same jobs.sqlite the view reads).
+    const jobsDb = (process.env.COPS_CACHE_DIR || '') + '/jobs.sqlite';
+    const bump = (state, status, prog, msg) => {
+      try {
+        require('child_process').execFileSync('Rscript', ['--vanilla', '-e',
+          `con <- DBI::dbConnect(RSQLite::SQLite(), '${jobsDb}'); ` +
+          `DBI::dbExecute(con, "UPDATE jobs SET state='${state}', status='${status}', progress=${prog}, message='${msg}', updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE job_id='${genJobId}'"); ` +
+          `DBI::dbDisconnect(con)`], { timeout: 30000 });
+        return true;
+      } catch (e) { return false; }
+    };
+    check('mock installer stage update lands', bump('PACKAGES_INSTALLED', 'running', 0.55, 'packages installed'));
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = 'agent.install '; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(2000);
+    const jobsTxt2 = await evalSafe(page, () => document.body.innerText || '', '', 15000);
+    check('job stage visibly advances in Jobs', /packages installed/i.test(jobsTxt2));
+
+    check('mock completion lands', bump('COMPLETED', 'done', 1, 'cops-agent 1.1.0.dev16'));
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = 'agent.install  '; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(2000);
+    const jobsTxt3 = await evalSafe(page, () => document.body.innerText || '', '', 15000);
+    check('install job completes in Jobs', /DONE|dev16/i.test(jobsTxt3));
+  }
+
   // Cluster "Add Group" modal: no SSH username, no naming-convention fields.
+  // (The install-job flow above navigated to Jobs — return to Config first.)
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('.cops-config-root, .cops-config-infrastructure',
+                             { timeout: 30000 }).catch(() => null);
+  await page.waitForTimeout(1500);
   await page.click('.cops-config-root a[data-value="Collection"]', { timeout: 10000 })
     .catch(() => page.click('a[data-value="Collection"]').catch(() => null));
   await page.waitForTimeout(1500);
