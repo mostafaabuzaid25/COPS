@@ -281,11 +281,49 @@ cops_config_file <- function(name) {
   file.path(cops_site()$config_dir, name)
 }
 
-#' The management edge listener URL advertised to agents (enrollment, repo).
+#' TRUE when an edge spec names a wildcard bind address rather than a
+#' client-reachable destination (COPS_AGENT_EDGE is a LISTENER bind spec —
+#' 0.0.0.0/:: are valid to bind but must never be advertised to agents).
+cops_edge_is_wildcard <- function(edge) {
+  host <- sub(":.*$", "", sub("^[a-z]+://", "", trimws(edge %||% "")))
+  host <- gsub("^\\[|\\]$", "", host)
+  !nzchar(host) || host %in% c("0.0.0.0", "::", "*")
+}
+
+#' Port part of an edge spec ("" when absent).
+cops_edge_port <- function(edge) {
+  edge <- trimws(edge %||% "")
+  if (!grepl(":", edge)) return("")
+  sub("^.*:", "", sub("/+$", "", edge))
+}
+
+#' The management edge URL advertised to agents (enrollment, repo,
+#' install.sh).  Must be a client-usable https://host:port — never a bind
+#' wildcard.  Precedence:
+#'   1. COPS_MGMT_EDGE           — explicit advertised URL, verbatim
+#'   2. COPS_AGENT_EDGE          — only when it binds a specific name
+#'   3. COPS_MGMT/site mgmt name + edge port — the canonical TLS identity
+#'      (bin/cops-api issues the edge cert for this name, so the derived
+#'      URL is the one --cacert verification actually matches)
+#'   4. site.yml mgmt_edge       — configured fallback (may be a literal IP)
 cops_mgmt_edge <- function() {
-  edge <- Sys.getenv("COPS_MGMT_EDGE", Sys.getenv("COPS_AGENT_EDGE", ""))
-  if (nzchar(edge)) return(edge)
-  as.character(cops_site()$mgmt_edge %||% "")
+  edge <- Sys.getenv("COPS_MGMT_EDGE", "")
+  if (nzchar(edge)) return(sub("/+$", "", edge))
+  bind <- Sys.getenv("COPS_AGENT_EDGE", "")
+  if (nzchar(bind) && !cops_edge_is_wildcard(bind)) {
+    if (!grepl("^[a-z]+://", bind)) bind <- paste0("https://", bind)
+    return(sub("/+$", "", bind))
+  }
+  port <- cops_edge_port(bind)
+  site_edge <- as.character(cops_site()$mgmt_edge %||% "")
+  if (!nzchar(port)) port <- cops_edge_port(site_edge)
+  if (!nzchar(port)) port <- "3836"
+  mgmt <- as.character(cops_site()$mgmt %||% "")
+  if (nzchar(mgmt) && !cops_edge_is_wildcard(mgmt))
+    return(sprintf("https://%s:%s", mgmt, port))
+  if (nzchar(site_edge) && !cops_edge_is_wildcard(site_edge))
+    return(sub("/+$", "", site_edge))
+  ""
 }
 
 # Eagerly resolve once so COPS_SITE exists for direct readers/tests; this is

@@ -171,7 +171,10 @@ Exit codes:
   register the env var there and read `cops_site()$key` or an accessor.
 - Accessors: `cops_agent_port()` (agent/edge port; `COPS_AGENT_PORT` >
   `COPS_EXPORTER_PORT` alias > site.yml `agent_port`), `cops_config_file()`
-  (paths under `config_dir`), `cops_mgmt_edge()` (agent edge URL),
+  (paths under `config_dir`), `cops_mgmt_edge()` (agent edge URL advertised
+  to clients — `COPS_MGMT_EDGE` > non-wildcard `COPS_AGENT_EDGE` >
+  `COPS_MGMT`/site `mgmt` name + edge port > site.yml `mgmt_edge`; a
+  wildcard bind spec like `0.0.0.0:3836` is never advertised),
   `cops_registry_path()` in `R/identity/identity_registry.R`
   (`COPS_AGENT_REGISTRY` > `site$lib_dir/agent-registry.sqlite`).
 - `bin/cops-api` reads the same `config/site.yml` with a minimal flat parser
