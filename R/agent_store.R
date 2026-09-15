@@ -75,6 +75,29 @@ cops_agent_latest_release <- function() {
   cops_or_dash(avail$version[1L], "")
 }
 
+#' Deployable install version: the newest wheel actually present in the
+#' package index that the release gate accepts.  A registered AVAILABLE
+#' release whose wheel was never published is NOT installable and must
+#' never pin a generated command — the registry records intent, the index
+#' records fact.  "" when nothing deployable exists.
+cops_agent_install_version <- function() {
+  pkg_dir <- file.path(
+    Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
+    "pypi", "packages")
+  whl <- basename(Sys.glob(file.path(pkg_dir, "cops_agent-*.whl")))
+  vers <- sub("^cops_agent-([^-]+)-.*$", "\\1", whl)
+  vers <- vers[grepl("^[0-9]", vers)]
+  if (!length(vers)) return("")
+  vers <- vers[order(numeric_version(sub("\\.dev(\\d+)$", ".0.\\1", vers)),
+                     decreasing = TRUE)]
+  for (v in vers) {
+    gate <- tryCatch(cops_agent_release_available(v),
+                     error = function(e) NULL)
+    if (isTRUE(gate$ok)) return(v)
+  }
+  ""
+}
+
 cops_agent_bootstrap_lines <- function(repo_key = "<REPO-KEY>",
                                        enr_token = "<ENR-TOKEN>",
                                        role = "<ROLE>") {
@@ -84,7 +107,7 @@ cops_agent_bootstrap_lines <- function(repo_key = "<REPO-KEY>",
     identical(Sys.getenv("COPS_AGENT_EDGE_ALLOW_HTTP", ""), "1")
   fp <- tryCatch(cops_agent_ca_fingerprint(), error = function(e) "")
   fp <- if (nzchar(fp)) fp else "<CA-SHA256-FROM-AGENT-MANAGEMENT>"
-  pin <- cops_agent_latest_release()
+  pin <- cops_agent_install_version()
   pin_flag <- if (nzchar(pin)) sprintf("--version %s ", pin) else ""
   pin_note <- if (nzchar(pin))
     sprintf("# (pinned to the newest AVAILABLE release: %s)\n", pin) else ""
@@ -1562,7 +1585,7 @@ cops_agent_install_command <- function(token, edge = NULL,
 #' inside — shown once, never journaled).
 cops_agent_install_begin <- function(role = "auto", hostname = "",
                                      asset_id = "", actor = "") {
-  version <- cops_agent_latest_release()
+  version <- cops_agent_install_version()
   job_id <- paste0("inst-", sodium::bin2hex(sodium::random(6)))
   bst <- cops_agent_bootstrap_create(
     job_id, role = role, asset_id = asset_id, hostname = hostname,
@@ -1621,7 +1644,7 @@ cops_agent_install_retry <- function(job_id, actor = "") {
   role <- if (nrow(old)) cops_registry_str(old$role[1L]) else "auto"
   hostname <- if (nrow(old)) cops_registry_str(old$hostname[1L]) else ""
   asset_id <- if (nrow(old)) cops_registry_str(old$asset_id[1L]) else ""
-  version <- cops_agent_latest_release()
+  version <- cops_agent_install_version()
   # A retry retires every previous token for the job — a job can never
   # have two live bootstrap credentials racing the same install.
   cops_registry_exec(con,
