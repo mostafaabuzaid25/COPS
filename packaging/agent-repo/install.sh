@@ -100,6 +100,11 @@ esac
 
 log() { echo "[cops-install] $*"; }
 
+# pip console scripts land in /usr/local/bin — not every invoking shell
+# (curl|bash, sudo, minimal env) carries it on PATH, and `cops-agent`
+# calls below must resolve regardless.
+export PATH="/usr/local/bin:$PATH"
+
 # Upgrade/migrate reuse the staged repo key when none was passed — the
 # node is already enrolled, the key only unlocks the package index.
 if [ -z "$KEY" ] && [ "$UPGRADE" = 1 ] && [ -s /etc/cops-agent/repo.key ]; then
