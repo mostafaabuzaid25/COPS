@@ -375,6 +375,170 @@ class EnrollmentTlsTests(unittest.TestCase):
         self.assertEqual(res["data"]["agent_id"], "agent-t")
 
 
+class FreshNodeTests(unittest.TestCase):
+    """cmd_setup on a completely empty filesystem — the clean-slate
+    contract.  Every path a fresh node would touch is redirected into a
+    tempdir; nothing may assume /etc/cops-agent, /var/lib/cops-agent,
+    unit files, or enrollment material pre-exist."""
+
+    def setUp(self):
+        import types
+        self.dir = tempfile.mkdtemp(prefix="fresh-node-")
+        self.etc = os.path.join(self.dir, "etc", "cops-agent")
+        self.lib = os.path.join(self.dir, "var", "lib", "cops-agent")
+        self.unit_dir = os.path.join(self.dir, "systemd")
+        self.saved_cfg_dir = enroll.CONFIG_DIR
+        enroll.CONFIG_DIR = self.etc
+        # Units are written via cops_agent.units.ensure_units — redirect
+        # its target dir; ensure_units is looked up per call so patching
+        # the module attribute is enough.
+        from cops_agent import units
+        self._orig_ensure = units.ensure_units
+
+        def fake_ensure(bindir=None, unit_dir=None):
+            # render + write only — deliberately skips the real
+            # `systemctl daemon-reload` so the test never touches the
+            # host's systemd.
+            written = []
+            os.makedirs(self.unit_dir, exist_ok=True)
+            for name, text in units.render_units(
+                    bindir or self.dir).items():
+                p = os.path.join(self.unit_dir, name)
+                with open(p, "w") as f:
+                    f.write(text)
+                written.append(p)
+            return written
+
+        units.ensure_units = fake_ensure
+        self._units_mod = units
+
+    def tearDown(self):
+        enroll.CONFIG_DIR = self.saved_cfg_dir
+        self._units_mod.ensure_units = self._orig_ensure
+
+    def _args(self, **kw):
+        import types
+        d = dict(role="cpu", profile=None, key=None,
+                 server="https://mgmt.example:3836",
+                 ca_cert=None, enrollment_token=None,
+                 non_interactive=True,
+                 config=os.path.join(self.dir, "agent.yml"),
+                 agent_id_file=os.path.join(self.lib, "agent_id"),
+                 version=None)
+        d.update(kw)
+        return types.SimpleNamespace(**d)
+
+    def _stage_ca(self):
+        ca = os.path.join(self.dir, "ca.pem")
+        with open(ca, "w") as f:
+            f.write("-----BEGIN CERTIFICATE-----\nMIIB\n"
+                    "-----END CERTIFICATE-----\n")
+        return ca
+
+    def test_deferred_enroll_writes_units(self):
+        """No token -> local config only, BUT the systemd units must still
+        land on disk: install.sh enables the services on this path."""
+        rc = enroll.cmd_setup(self._args(enrollment_token=None,
+                                         server=""))
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.unit_dir, "cops-agent.service")),
+            "deferred-enrollment node must still get unit files")
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.unit_dir, "cops-updater.service")))
+
+    def test_fresh_enroll_full_layout(self):
+        """Empty FS + enr token -> complete identity material persists."""
+        ca = self._stage_ca()
+        seen = {}
+        orig_post = enroll._post_enroll
+
+        def fake_post(server, token, payload, ca_file=None):
+            seen["token"] = token
+            seen["payload"] = payload
+            seen["ca_file"] = ca_file
+            return {"ok": True, "data": {
+                "certificate": "-----BEGIN CERTIFICATE-----\nCRT\n"
+                               "-----END CERTIFICATE-----\n",
+                "ca_certificate": "-----BEGIN CERTIFICATE-----\nCA\n"
+                                  "-----END CERTIFICATE-----\n",
+                "mgmt_ca_certificate": "-----BEGIN CERTIFICATE-----\nMGMT\n"
+                                       "-----END CERTIFICATE-----\n",
+                "agent_id": "agent-fresh-1",
+                "certificate_serial": "s-1",
+                "profile": "cpu"}}
+
+        enroll._post_enroll = fake_post
+        try:
+            rc = enroll.cmd_setup(self._args(
+                enrollment_token="enr-test", ca_cert=ca,
+                key="repo-test"))
+        finally:
+            enroll._post_enroll = orig_post
+        self.assertEqual(rc, 0)
+        # Enroll used the enr-* token, never the repo key.
+        self.assertEqual(seen["token"], "enr-test")
+        # Payload reports the actually-installed build, not "".
+        from cops_agent import agent_version
+        self.assertEqual(seen["payload"]["agent_version"], agent_version())
+        # Full persisted layout on the fresh node.
+        for rel in ("agent.key", "agent.crt", "ca.crt", "mgmt-ca.crt",
+                    "repo.key", "pip-repo.conf"):
+            self.assertTrue(
+                os.path.isfile(os.path.join(self.etc, rel)),
+                "fresh enroll must persist %s" % rel)
+        self.assertEqual(open(os.path.join(
+            self.lib, "agent_id")).read().strip(), "agent-fresh-1")
+        # Enrollment must verify the edge against the supplied CA.
+        self.assertEqual(seen["ca_file"],
+                         os.path.join(self.etc, "ca.crt"))
+
+    def test_second_run_reuses_identity_no_reenroll(self):
+        """Idempotent: a node holding key+cert+CA+agent_id must NOT post
+        another enrollment — the single-use token would be consumed and
+        the node's identity would be minted twice."""
+        ca = self._stage_ca()
+        for rel, text in (
+                ("agent.key", "K"), ("agent.crt",
+                 "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----"),
+                ("ca.crt", "-----BEGIN CERTIFICATE-----\nY\n"
+                 "-----END CERTIFICATE-----")):
+            os.makedirs(self.etc, exist_ok=True)
+            with open(os.path.join(self.etc, rel), "w") as f:
+                f.write(text + "\n")
+        os.makedirs(self.lib, exist_ok=True)
+        with open(os.path.join(self.lib, "agent_id"), "w") as f:
+            f.write("agent-existing\n")
+        orig_post = enroll._post_enroll
+
+        def boom(*a, **k):
+            raise AssertionError("re-enrollment attempted")
+
+        enroll._post_enroll = boom
+        try:
+            rc = enroll.cmd_setup(self._args(
+                enrollment_token="enr-consumed", ca_cert=ca))
+        finally:
+            enroll._post_enroll = orig_post
+        self.assertEqual(rc, 0)
+
+    def test_enroll_refusal_propagates(self):
+        orig_post = enroll._post_enroll
+        enroll._post_enroll = lambda *a, **k: {
+            "ok": False, "error": {"message": "token consumed"}}
+        try:
+            rc = enroll.cmd_setup(self._args(enrollment_token="enr-bad"))
+        finally:
+            enroll._post_enroll = orig_post
+        self.assertEqual(rc, 78)
+
+    def test_missing_ca_cert_file_fails(self):
+        rc = enroll.cmd_setup(self._args(
+            enrollment_token="enr-x",
+            ca_cert=os.path.join(self.dir, "nonexistent.pem")))
+        self.assertEqual(rc, 65)
+
+
 class IdentityTests(unittest.TestCase):
     def test_machine_id_is_hashed(self):
         data = ident.collect_identity(make_cfg("generic"))

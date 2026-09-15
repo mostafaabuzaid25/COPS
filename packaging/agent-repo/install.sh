@@ -1,11 +1,18 @@
 #!/bin/sh
 # cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
-# Served unauthenticated from the agent edge:
-#   curl --cacert /etc/cops-agent/ca.crt -fsSL https://<mgmt>:3836/install.sh \
-#       | bash -s -- <REPO-KEY> <ENR-TOKEN> [ROLE]
+# FRESH NODE is the primary path — a node with zero prior COPS state
+# needs a trusted agent CA first (out-of-band copy, or --ca-fp when the
+# edge permits public bootstrap):
+#   curl --cacert /tmp/cops-agent-ca.crt -fsSL \
+#       https://<mgmt>:3836/install.sh |
+#       bash -s -- --ca /tmp/cops-agent-ca.crt \
+#                  [--version X.Y.Z] <REPO-KEY> <ENR-TOKEN> [ROLE]
 # or:
-#   bash install.sh <REPO-KEY> <ENR-TOKEN> [ROLE]
+#   bash install.sh --key <REPO-KEY> --enroll-token <ENR-TOKEN> [ROLE]
+#
+# MIGRATION is the legacy RPM->pip transition only; it is never part of
+# the fresh-node flow.
 #
 # Two SEPARATE credentials — never interchangeable:
 #   repo-*  (minted in Agent Management) unlocks the private pip index —
@@ -92,6 +99,10 @@ done
 KEY="$(printf '%s' "$KEY" | tr -d '[:space:]')"
 SERVER="${SERVER%/}"
 
+# RPM-style inputs (1.1.0-0.devN) normalize to the PEP440 pip form
+# (1.1.0.devN) before comparison — used by every version check below.
+_norm_ver() { printf '%s' "$1" | sed 's/-0\.dev/.dev/; s/-/_/g'; }
+
 # Canonical fabric name: when the server URL is a raw IP, pin the
 # management name (COPS_MGMT on the server; rewritten by the edge when
 # served) to it in /etc/hosts and switch SERVER to that name.  Nodes
@@ -169,15 +180,26 @@ fi
 
 # Already enrolled + running? nothing to do — unless this is an explicit
 # in-place upgrade/migration, which proceeds to refresh the packages.
+# --version makes the check version-aware: "already installed" is only a
+# success when the INSTALLED build equals the requested one; a different
+# request on an enrolled node is an in-place upgrade, never a silent skip.
 if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
         && [ -s /var/lib/cops-agent/agent_id ]; then
-    log "already installed and active — skipping"
-    exit 0
+    if [ -z "$PIN_VER" ]; then
+        log "already installed and active — skipping"
+        exit 0
+    fi
+    _HAVE="$(python3 -m pip show cops-agent 2>/dev/null \
+        | sed -n 's/^Version: //p')"
+    if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
+        log "already at cops-agent $PIN_VER — skipping"
+        exit 0
+    fi
+    UPGRADE=1
+    log "installed ${_HAVE:-none} != requested $PIN_VER — upgrading in place"
 fi
 
 mkdir -p /etc/cops-agent
-printf '%s\n' "$KEY" > /etc/cops-agent/repo.key
-chmod 600 /etc/cops-agent/repo.key
 
 # 0. TLS trust when the server is https (self-signed COPS CA).  Explicit
 #    trust only — there is NO trust-on-first-use / --insecure path:
@@ -228,6 +250,11 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     fi
     CA_ARG="--ca-cert /etc/cops-agent/ca.crt"
 fi
+
+# CA trust is established before any credential is persisted — a failed
+# bootstrap leaves no repo key behind on a clean node.
+printf '%s\n' "$KEY" > /etc/cops-agent/repo.key
+chmod 600 /etc/cops-agent/repo.key
 
 # 0b. --migrate: retire the RPM install while preserving identity.
 #    Enrollment material lives in /etc/cops-agent + /var/lib/cops-agent —
@@ -281,9 +308,6 @@ python3 -m pip install --upgrade "$AGENT_SPEC" "$UPDATER_SPEC" \
 # Exact-version assert: pip show must equal the request.  A mismatch means
 # the index never served the build (or pip resolved a different one) — the
 # run fails loudly instead of reporting success with the old code in place.
-# RPM-style inputs (1.1.0-0.devN) normalize to the PEP440 pip form
-# (1.1.0.devN) before comparison.
-_norm_ver() { printf '%s' "$1" | sed 's/-0\.dev/.dev/; s/-/_/g'; }
 if [ -n "$PIN_VER" ]; then
     WANT_VER="$(_norm_ver "$PIN_VER")"
     GOT_A="$(python3 -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
@@ -357,6 +381,50 @@ elif [ -n "$ROLE" ]; then
 else
     log "installed; enroll with:  cops-agent setup <role>"
     log "roles: compute cpu gpu storage management cluster-head cluster-login"
+fi
+
+# 3b. Running-version verification — the decisive check.  pip on disk can
+#     report the new build while a long-running service still executes the
+#     old one (the dev15/dev16 split-brain class); success is credited only
+#     when each service's OWN API reports the installed version.
+_probe_ver() {  # $1=port $2=path -> running version or ""
+    _p_scheme=http; _p_hosts="127.0.0.1"
+    _p_cert=""
+    # TLS only when the node is actually enrolled (agent.crt exists) —
+    # --ca alone yields plaintext-serving services on the deferred path.
+    if [ -s /etc/cops-agent/ca.crt ] && [ -s /etc/cops-agent/agent.crt ]; then
+        _p_scheme=https
+        _p_cert="--cacert /etc/cops-agent/ca.crt"
+        # The enrolled cert carries local IPs + hostname + FQDN as SANs —
+        # try each so the probe verifies without --insecure anywhere.
+        _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) $(hostname 2>/dev/null)"
+    fi
+    for _h in $_p_hosts; do
+        [ -z "$_h" ] && continue
+        curl -fsS $_p_cert --max-time 5 "$_p_scheme://$_h:$1$2" 2>/dev/null \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["version"])' \
+            2>/dev/null && return 0
+    done
+    return 0
+}
+if [ "$UPGRADE" = 1 ] || [ -n "$ROLE" ]; then
+    WANT_A="$(_norm_ver "$(python3 -m pip show cops-agent 2>/dev/null \
+        | sed -n 's/^Version: //p')")"
+    WANT_U="$(_norm_ver "$(python3 -m pip show cops-updater 2>/dev/null \
+        | sed -n 's/^Version: //p')")"
+    RUN_A=""; RUN_U=""; i=0
+    while [ $i -lt 12 ]; do
+        [ -z "$RUN_A" ] && RUN_A="$(_probe_ver 3835 /api/v1/agent/version)"
+        [ -z "$RUN_U" ] && RUN_U="$(_probe_ver 3837 /api/version)"
+        [ -n "$RUN_A" ] && [ -n "$RUN_U" ] && break
+        sleep 5; i=$((i+1))
+    done
+    RUN_A="$(_norm_ver "$RUN_A")"; RUN_U="$(_norm_ver "$RUN_U")"
+    [ "$RUN_A" = "$WANT_A" ] || { log \
+        "running cops-agent ${RUN_A:-unreachable} != installed $WANT_A"; exit 1; }
+    [ "$RUN_U" = "$WANT_U" ] || { log \
+        "running cops-updater ${RUN_U:-unreachable} != installed $WANT_U"; exit 1; }
+    log "running versions verified: agent=$RUN_A updater=$RUN_U"
 fi
 
 # 4. Report.

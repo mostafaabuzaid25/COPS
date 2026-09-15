@@ -1,0 +1,502 @@
+#!/bin/bash
+# Fresh-node end-to-end validation — runs the REAL install.sh, the REAL
+# cops-agent/cops-updater Python code, real TLS, and real systemd-style
+# service launches inside a user+mount+net namespace, so /etc/cops-agent,
+# /var/lib/*, /etc/systemd/system and /usr/local/bin are all sandboxed to
+# a tempdir and ports 3835/3836/3837 never touch the host network.
+#
+# Proves the clean-slate lifecycle:
+#   CA trust -> pip install (stubbed index) -> enroll (real CSR signed by
+#   a real test CA on a real TLS edge) -> units written -> services
+#   LAUNCHED FOR REAL -> running-version verified through each service's
+#   own API.
+#
+# Requires: unshare (user+net ns), bwrap, openssl, python3.  Skips with
+# exit 77 when the sandbox is unavailable.
+
+set -u
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d /tmp/cops-fresh-e2e.XXXXXX)
+E2E_KEEP=${E2E_KEEP:-}
+cleanup() {
+    # services were setsid'd inside the sandbox — kill by process group;
+    # without a pid namespace they outlive each inner run otherwise.
+    for p in "$T"/svc/*.pid; do
+        [ -f "$p" ] && kill -- "-$(cat "$p")" 2>/dev/null
+    done
+    [ -n "$E2E_KEEP" ] || rm -rf "$T"
+}
+trap cleanup EXIT
+
+for c in unshare bwrap openssl; do
+    command -v "$c" >/dev/null 2>&1 || { echo "SKIP: no $c"; exit 77; }
+done
+unshare -rmn sh -c 'true' 2>/dev/null || { echo "SKIP: no userns"; exit 77; }
+
+VER=1.1.0.dev16
+VER2=1.1.0.dev17
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS+1)); echo "  PASS  $1"; }
+bad()  { FAIL=$((FAIL+1)); echo "  FAIL  $1"; }
+# Kill sandbox-launched services (by pgid) and reset stub state between
+# scenarios — each run_sandbox is a fresh mount+net namespace but the
+# service processes and the $T/svc bookkeeping persist on the host.
+stop_svcs() {
+    for p in "$T"/svc/*.pid; do
+        [ -f "$p" ] && kill -- "-$(cat "$p")" 2>/dev/null
+    done
+    rm -f "$T"/svc/*.pid "$T"/svc/*.active "$T"/svc/*.enabled 2>/dev/null
+    sleep 0.3
+}
+reset_node() {  # back to a truly clean slate
+    stop_svcs
+    rm -rf "$T/etc-cops" "$T/var-cops" "$T/var-updater" "$T/systemd"/* \
+           "$T/lbin"/* "$T/pylib"/*
+    mkdir -p "$T/etc-cops" "$T/var-cops" "$T/var-updater"
+}
+
+mkdir -p "$T"/{pki,stubs,lbin,pylib,systemd,etc-cops,var-cops,var-updater,logs,svc,edge}
+
+# ---------------------------------------------------------------- PKI ---
+cd "$T/pki"
+openssl genrsa -out agent-ca.key 2048 2>/dev/null
+openssl req -x509 -new -key agent-ca.key -subj "/CN=COPS Agent CA" \
+    -out agent-ca.crt -days 1 2>/dev/null
+openssl genrsa -out mgmt-ca.key 2048 2>/dev/null
+openssl req -x509 -new -key mgmt-ca.key -subj "/CN=COPS Management CA" \
+    -out mgmt-ca.crt -days 1 2>/dev/null
+# edge server cert — CN=edge.test, SAN DNS:edge.test + IP:127.0.0.1,
+# signed by the agent CA (nodes verify it against ca.crt).
+openssl req -new -newkey rsa:2048 -nodes -keyout edge.key -out edge.csr \
+    -subj "/CN=edge.test" 2>/dev/null
+printf 'subjectAltName=DNS:edge.test,IP:127.0.0.1\n' > edge.ext
+openssl x509 -req -in edge.csr -CA agent-ca.crt -CAkey agent-ca.key \
+    -CAcreateserial -out edge.crt -days 1 -extfile edge.ext 2>/dev/null
+# a WRONG CA for negative tests
+openssl req -x509 -new -newkey rsa:2048 -nodes -keyout wrong.key \
+    -subj "/CN=Wrong CA" -out wrong-ca.crt -days 1 2>/dev/null
+cd "$REPO"
+
+# --------------------------------------------------------- fake edge ---
+cat > "$T/fake_edge.py" <<PYEOF
+import http.server, json, os, socketserver, ssl, subprocess, sys, tempfile
+
+D = os.environ["E2E_T"]
+PKI = os.path.join(D, "pki")
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _j(self, payload, status=200):
+        b = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        p = self.path.split("?")[0]
+        if p == "/api/v1/agents/ca":
+            pem = open(os.path.join(PKI, "agent-ca.crt"), "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-pem-file")
+            self.send_header("Content-Length", str(len(pem)))
+            self.end_headers(); self.wfile.write(pem); return
+        if p == "/api/v1/agents/mgmt-ca":
+            pem = open(os.path.join(PKI, "mgmt-ca.crt"), "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-pem-file")
+            self.send_header("Content-Length", str(len(pem)))
+            self.end_headers(); self.wfile.write(pem); return
+        self._j({"ok": False, "error": {"message": "nf"}}, 404)
+    def do_POST(self):
+        p = self.path.split("?")[0]
+        n = int(self.headers.get("Content-Length") or "0")
+        body = self.rfile.read(n)
+        if p == "/api/v1/agents/heartbeat":
+            self._j({"ok": True, "data": {}}); return
+        if p != "/api/v1/agents/enroll":
+            self._j({"ok": False, "error": {"message": "nf"}}, 404); return
+        tok = (self.headers.get("Authorization") or "").replace("Bearer ", "")
+        if not tok.startswith("enr-") or "BAD" in tok:
+            self._j({"ok": False, "error": {"message": "enrollment refused"}},
+                    200); return
+        try:
+            payload = json.loads(body.decode())
+        except ValueError:
+            self._j({"ok": False, "error": {"message": "bad json"}}, 400)
+            return
+        csr = payload.get("csr", "")
+        # Sign the CSR with the agent CA — preserving requested SANs
+        # (openssl 1.1.1 has no -copy_extensions: extract + re-apply).
+        cd = tempfile.mkdtemp(dir=D)
+        cp = os.path.join(cd, "in.csr"); op = os.path.join(cd, "out.crt")
+        ext = os.path.join(cd, "e.ext")
+        open(cp, "w").write(csr)
+        txt = subprocess.Popen(["openssl", "req", "-in", cp, "-noout",
+                                "-text"], stdout=subprocess.PIPE).communicate()[0]
+        txt = txt.decode("utf-8", "replace")
+        san = ""
+        lines = txt.splitlines()
+        for i, ln in enumerate(lines):
+            if "Subject Alternative Name" in ln and i + 1 < len(lines):
+                san = lines[i + 1].strip()
+        # openssl 1.1.1 prints "IP Address:x" in CSR text but -extfile
+        # wants "IP:x" — normalize before re-applying.
+        san = san.replace("IP Address:", "IP:")
+        if san:
+            open(ext, "w").write("subjectAltName=" + san + "\n")
+            cmd = ["openssl", "x509", "-req", "-in", cp, "-CA",
+                   os.path.join(PKI, "agent-ca.crt"), "-CAkey",
+                   os.path.join(PKI, "agent-ca.key"), "-CAcreateserial",
+                   "-out", op, "-days", "1", "-extfile", ext]
+        else:
+            cmd = ["openssl", "x509", "-req", "-in", cp, "-CA",
+                   os.path.join(PKI, "agent-ca.crt"), "-CAkey",
+                   os.path.join(PKI, "agent-ca.key"), "-CAcreateserial",
+                   "-out", op, "-days", "1"]
+        r = subprocess.call(cmd, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+        if r != 0:
+            self._j({"ok": False, "error": {"message": "sign failed"}}, 500)
+            return
+        cert = open(op).read()
+        self._j({"ok": True, "data": {
+            "certificate": cert,
+            "ca_certificate": open(os.path.join(PKI, "agent-ca.crt")).read(),
+            "mgmt_ca_certificate":
+                open(os.path.join(PKI, "mgmt-ca.crt")).read(),
+            "agent_id": "agent-e2e-1",
+            "certificate_serial": "s-e2e",
+            "profile": payload.get("profile") or "generic"}})
+
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+srv = S(("127.0.0.1", 3836), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(os.path.join(PKI, "edge.crt"),
+                    os.path.join(PKI, "edge.key"))
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+sys.stderr.write("fake edge on :3836\n")
+srv.serve_forever()
+PYEOF
+
+# ------------------------------------------------------------- stubs ---
+# python3: intercept only `-m pip ...`; everything else delegates to the
+# real interpreter.  pip install "installs" dist-info into $PYLIB (which
+# is on PYTHONPATH, so importlib.metadata reports it truthfully) and
+# writes real console scripts into /usr/local/bin (sandbox-bound).
+cat > "$T/stubs/python3" <<PYEOF
+#!/bin/sh
+PYLIB="$T/pylib"; LBIN="$T/lbin"
+AVAIL="$VER $VER2"
+if [ "\$1" = "-m" ] && [ "\$2" = "pip" ]; then
+    shift 2
+    case "\$1" in
+        --version|"") exit 0 ;;
+        show)
+            PKG="\$2"
+            D=\$(ls -d "\$PYLIB"/\$(echo "\$PKG" | tr '-' '_')-*.dist-info 2>/dev/null | head -1)
+            [ -n "\$D" ] || exit 1
+            V=\$(basename "\$D" | sed 's/\\.dist-info\$//; s/^[^-]*-//')
+            printf 'Name: %s\nVersion: %s\n' "\$PKG" "\$V"; exit 0 ;;
+        install)
+            shift
+            for spec in "\$@"; do
+                case "\$spec" in
+                    --*) continue ;;
+                    *==*)
+                        P=\${spec%%==*}; V=\${spec##*==}
+                        case " \$AVAIL " in *" \$V "*) ;; *)
+                            echo "ERROR: No matching distribution for \$spec" >&2
+                            exit 1 ;; esac
+                        ;;
+                    cops-*) P="\$spec"; V="$VER" ;;
+                    *) continue ;;
+                esac
+                # Replace any previous dist-info — real pip removes the
+                # old version's metadata, and version evidence must be
+                # unambiguous for probes.
+                rm -rf "\$PYLIB"/\$(echo "\$P" | tr '-' '_')-*.dist-info
+                D="\$PYLIB/\$(echo "\$P" | tr '-' '_')-\$V.dist-info"
+                mkdir -p "\$D"
+                printf 'Name: %s\nVersion: %s\n' "\$P" "\$V" > "\$D/METADATA"
+                B=\$(echo "\$P" | tr '-' '_')
+                cat > "\$LBIN/\$P" <<SCPEOF
+#!/bin/sh
+exec env PYTHONPATH="\$PYLIB:$REPO/agent" /usr/bin/python3 \\
+    -c 'import sys; from \$B.cli import main; sys.exit(main())' "\\\$@"
+SCPEOF
+                chmod 755 "\$LBIN/\$P"
+            done
+            exit 0 ;;
+        *) exit 0 ;;
+    esac
+fi
+exec /usr/bin/python3 "\$@"
+PYEOF
+chmod 755 "$T/stubs/python3"
+
+# systemctl: tracks enabled/active state in $T/svc; `enable --now` and
+# `restart` LAUNCH the real services (cops-agent serve, cops-updater
+# serve) so install.sh's running-version probes hit live processes.
+cat > "$T/stubs/systemctl" <<SYSEOF
+#!/bin/sh
+SVC="$T/svc"; LBIN="$T/lbin"; LOGS="$T/logs"
+mkdir -p "\$SVC"
+launch() {
+    unit="\$1"
+    case "\$unit" in
+        cops-agent)   B="\$LBIN/cops-agent" ;;
+        cops-updater) B="\$LBIN/cops-updater" ;;
+        *) return 0 ;;
+    esac
+    [ -x "\$B" ] || return 0
+    pidfile="\$SVC/\$unit.pid"
+    if [ -f "\$pidfile" ] && kill -0 "\$(cat "\$pidfile")" 2>/dev/null; then
+        kill "\$(cat "\$pidfile")" 2>/dev/null; sleep 0.3
+    fi
+    COPS_AGENT_CONFIG=/etc/cops-agent/agent.yml \\
+    COPS_AGENT_STATE_DIR=/var/lib/cops-agent \\
+        setsid "\$B" serve >>"\$LOGS/\$unit.log" 2>&1 &
+    echo \$! > "\$pidfile"
+    touch "\$SVC/\$unit.active"
+}
+stop() {
+    unit="\$1"; pidfile="\$SVC/\$unit.pid"
+    [ -f "\$pidfile" ] && kill "\$(cat "\$pidfile")" 2>/dev/null
+    rm -f "\$pidfile" "\$SVC/\$unit.active"
+}
+NOW=0; ACT=""; UNITS=""
+for a in "\$@"; do
+    case "\$a" in
+        --now) NOW=1 ;;
+        --quiet) ;;
+        -*) ;;
+        is-active|enable|disable|restart|start|stop|daemon-reload)
+            [ -z "\$ACT" ] && ACT="\$a" || UNITS="\$UNITS \$a" ;;
+        *) UNITS="\$UNITS \$a" ;;
+    esac
+done
+case "\$ACT" in
+    is-active)
+        u=\$(echo "\$UNITS" | awk '{print \$1}')
+        [ -f "\$SVC/\$u.active" ] && [ -f "\$SVC/\$u.pid" ] \\
+            && kill -0 "\$(cat "\$SVC/\$u.pid")" 2>/dev/null \\
+            && { echo active; exit 0; }
+        echo inactive; exit 3 ;;
+    enable)
+        for u in \$UNITS; do
+            touch "\$SVC/\$u.enabled"
+            [ "\$NOW" = 1 ] && launch "\$u"
+        done; exit 0 ;;
+    start)   for u in \$UNITS; do launch "\$u"; done; exit 0 ;;
+    restart) for u in \$UNITS; do launch "\$u"; done; exit 0 ;;
+    stop)    for u in \$UNITS; do stop "\$u"; done; exit 0 ;;
+    disable)
+        for u in \$UNITS; do
+            rm -f "\$SVC/\$u.enabled"; [ "\$NOW" = 1 ] && stop "\$u"
+        done; exit 0 ;;
+    daemon-reload) exit 0 ;;
+esac
+exit 0
+SYSEOF
+chmod 755 "$T/stubs/systemctl"
+
+cat > "$T/stubs/hostname" <<'HNEOF'
+#!/bin/sh
+case "$1" in
+    -I) echo "127.0.0.1" ;;
+    -f) echo "edge-node.test" ;;
+    *)  echo "edge-node" ;;
+esac
+HNEOF
+chmod 755 "$T/stubs/hostname"
+
+# hosts: the edge name resolves inside the sandbox
+printf '127.0.0.1 localhost edge.test edge-node edge-node.test\n' > "$T/hosts"
+
+# -------------------------------------------------------- inner run ---
+# Runs inside the namespace: real edge server, then install.sh.
+cat > "$T/inner.sh" <<INNEOF
+#!/bin/sh
+E2E_T="$T"
+export E2E_T
+/usr/bin/python3 "$T/fake_edge.py" >>"$T/logs/edge.log" 2>&1 &
+EDGE=\$!
+# wait for the edge to answer
+i=0
+while [ \$i -lt 40 ]; do
+    /usr/bin/python3 -c "import socket; s=socket.create_connection(('127.0.0.1',3836),1); s.close()" \
+        2>/dev/null && break
+    sleep 0.25; i=\$((i+1))
+done
+exec /bin/sh "$T/scenario.sh"
+INNEOF
+
+run_sandbox() {  # $1 = scenario script written to $T/scenario.sh
+    cat > "$T/scenario.sh"
+    unshare -rmn sh -c '
+        ip link set lo up 2>/dev/null || true
+        exec bwrap --dev-bind / / \
+            --dir /etc/cops-agent \
+            --bind "'"$T"'/etc-cops" /etc/cops-agent \
+            --dir /var/lib/cops-agent \
+            --bind "'"$T"'/var-cops" /var/lib/cops-agent \
+            --dir /var/lib/cops-updater \
+            --bind "'"$T"'/var-updater" /var/lib/cops-updater \
+            --bind "'"$T"'/systemd" /etc/systemd/system \
+            --bind "'"$T"'/lbin" /usr/local/bin \
+            --bind "'"$T"'/hosts" /etc/hosts \
+            --setenv PATH "'"$T"'/stubs:'"$T"'/lbin:/usr/bin:/bin" \
+            /bin/sh "'"$T"'/inner.sh"
+    '
+    return $?
+}
+
+INSTALL="$REPO/packaging/agent-repo/install.sh"
+CA_OP="$T/pki/agent-ca.crt"   # operator-supplied trusted CA
+SRC() { cat "$T/$1.rc" 2>/dev/null || echo 99; }
+
+echo "== fresh-node E2E (sandboxed) =="
+
+# --- Scenarios 1-3 in ONE sandbox (services stay up between phases) ---
+#   fresh install+enroll (dev16) -> idempotent re-run (dev16) ->
+#   --version in-place upgrade (dev17)
+run_sandbox <<S1
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/s1.log" 2>&1
+echo \$? > "$T/s1.rc"
+# re-run while services are still up -> must no-op at the same version
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/rerun.log" 2>&1
+echo \$? > "$T/rerun.rc"
+# different --version on the enrolled node -> in-place upgrade
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version $VER2 repo-TESTKEY >"$T/upg.log" 2>&1
+echo \$? > "$T/upg.rc"
+S1
+rc=$(SRC s1)
+if [ "$rc" -eq 0 ]; then ok "fresh install+enroll exits 0"
+else bad "fresh install+enroll rc=$rc"; fi
+grep -q "running versions verified" "$T/s1.log" \
+    && ok "running versions verified via service APIs" \
+    || bad "running-version verification absent"
+
+E="$T/etc-cops"; L="$T/var-cops"
+for f in ca.crt repo.key agent.key agent.crt mgmt-ca.crt pip-repo.conf \
+         agent.yml; do
+    [ -s "$E/$f" ] && ok "persisted /etc/cops-agent/$f" \
+                   || bad "missing /etc/cops-agent/$f"
+done
+[ "$(stat -c %a "$E/repo.key" 2>/dev/null)" = 600 ] \
+    && ok "repo.key mode 0600" || bad "repo.key not 0600"
+[ "$(cat "$L/agent_id" 2>/dev/null)" = "agent-e2e-1" ] \
+    && ok "agent_id persisted" || bad "agent_id missing"
+[ -s "$T/systemd/cops-agent.service" ] \
+    && [ -s "$T/systemd/cops-updater.service" ] \
+    && ok "both systemd units written" || bad "units missing"
+[ -f "$T/svc/cops-agent.active" ] && [ -f "$T/svc/cops-updater.active" ] \
+    && ok "both services launched" || bad "services not running"
+
+rc=$(SRC rerun)
+if [ "$rc" -eq 0 ] && grep -q "already at cops-agent $VER" "$T/rerun.log"; then
+    ok "re-run at same version is a no-op"
+else bad "re-run did not detect installed==requested (rc=$rc)"; fi
+
+rc=$(SRC upg)
+if [ "$rc" -eq 0 ] && grep -q "upgrading in place" "$T/upg.log" \
+        && grep -q "agent=$VER2" "$T/upg.log"; then
+    ok "--version upgrade path taken on enrolled node"
+else bad "--version upgrade rc=$rc"; fi
+stop_svcs
+
+# --- Scenario 4: fresh node, WRONG CA -> must fail ---------------------
+reset_node
+run_sandbox <<S4
+sh "$INSTALL" --server https://edge.test:3836 --ca "$T/pki/wrong-ca.crt" \\
+    --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/wrong.log" 2>&1
+echo \$? > "$T/wrong.rc"
+S4
+rc=$(SRC wrong)
+if [ "$rc" -ne 0 ] && [ ! -s "$E/agent.crt" ]; then
+    ok "wrong CA fails, no cert persisted"
+else bad "wrong CA should fail (rc=$rc)"; fi
+
+# --- Scenario 5: no CA at all -> fail with instructions ---------------
+reset_node
+run_sandbox <<S5
+sh "$INSTALL" --server https://edge.test:3836 \\
+    --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/noca.log" 2>&1
+echo \$? > "$T/noca.rc"
+S5
+rc=$(SRC noca)
+if [ "$rc" -ne 0 ] && grep -q "no trusted agent CA" "$T/noca.log"; then
+    ok "missing CA refuses with instructions"
+else bad "missing CA should refuse (rc=$rc)"; fi
+
+# --- Scenario 6: --ca-fp wrong fingerprint -> abort --------------------
+run_sandbox <<S6
+sh "$INSTALL" --server https://edge.test:3836 --ca-fp deadbeef \\
+    --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/badfp.log" 2>&1
+echo \$? > "$T/badfp.rc"
+S6
+rc=$(SRC badfp)
+if [ "$rc" -ne 0 ] && grep -q "fingerprint mismatch" "$T/badfp.log"; then
+    ok "wrong fingerprint aborts before credentials"
+else bad "bad fingerprint should abort (rc=$rc)"; fi
+
+# --- Scenario 7: --ca-fp correct -> fingerprint-pinned bootstrap -------
+reset_node
+FP=$(openssl x509 -in "$T/pki/agent-ca.crt" -noout -fingerprint -sha256 \
+     | sed 's/.*=//; s/://g')
+run_sandbox <<S7
+sh "$INSTALL" --server https://edge.test:3836 --ca-fp "$FP" \\
+    --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/fp.log" 2>&1
+echo \$? > "$T/fp.rc"
+S7
+rc=$(SRC fp)
+if [ "$rc" -eq 0 ] && grep -q "verified by fingerprint" "$T/fp.log" \
+        && [ -s "$E/agent.crt" ]; then
+    ok "fingerprint-pinned bootstrap succeeds end-to-end"
+else bad "fingerprint bootstrap failed (rc=$rc)"; fi
+
+# --- Scenario 8: bad enr token -> enrollment refused ------------------
+reset_node
+run_sandbox <<S8
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version $VER repo-TESTKEY enr-BADTOKEN cpu >"$T/badenr.log" 2>&1
+echo \$? > "$T/badenr.rc"
+S8
+rc=$(SRC badenr)
+if [ "$rc" -ne 0 ]; then ok "refused enrollment fails the install"
+else bad "bad enr token should fail"; fi
+
+# --- Scenario 9: unavailable --version -> fail -------------------------
+run_sandbox <<S9
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version 9.9.9 repo-TESTKEY enr-TESTTOK cpu >"$T/badver.log" 2>&1
+echo \$? > "$T/badver.rc"
+S9
+rc=$(SRC badver)
+if [ "$rc" -ne 0 ] && grep -q "No matching distribution\|pip install FAILED" \
+        "$T/badver.log"; then
+    ok "unavailable version fails loudly"
+else bad "unavailable version should fail (rc=$rc)"; fi
+
+# --- Scenario 10: deferred enrollment (key only, no enr token) ---------
+reset_node
+run_sandbox <<S10
+sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version $VER repo-TESTKEY cpu >"$T/defer.log" 2>&1
+echo \$? > "$T/defer.rc"
+S10
+rc=$(SRC defer)
+if [ "$rc" -eq 0 ] && [ -s "$T/systemd/cops-agent.service" ] \
+        && [ -f "$T/svc/cops-agent.active" ] \
+        && [ ! -s "$E/agent.crt" ]; then
+    ok "deferred enroll: units+services up, no cert, still exit 0"
+else bad "deferred enroll failed (rc=$rc)"; fi
+stop_svcs
+
+echo "== fresh-node E2E: $PASS passed, $FAIL failed =="
+[ $FAIL -eq 0 ]

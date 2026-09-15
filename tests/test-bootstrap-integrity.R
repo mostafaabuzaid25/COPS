@@ -149,6 +149,43 @@ expect(fp_pos > 0 && pip_pos > fp_pos,
        "fingerprint verification must precede credential use")
 
 # ---------------------------------------------------------------------------
+# 4b. Fresh-node correctness — no migration-era assumptions
+# ---------------------------------------------------------------------------
+sh_lines <- strsplit(sh_src, "\n")[[1]]
+# --version must make the "already installed" early-exit version-aware:
+# a different request on an enrolled node is an upgrade, never a silent
+# exit-0 (the dev15/dev16 false-success class).
+skip_pos <- grep("already installed and active", sh_lines)[1L]
+pin_pos <- grep("!= requested.*upgrading in place", sh_lines)[1L]
+expect(!is.na(skip_pos) && !is.na(pin_pos) && pin_pos > skip_pos,
+       "--version on an installed node must compare before skipping")
+# CA trust is established BEFORE the repo key is persisted — a failed
+# bootstrap leaves no credential material on a clean node.
+ca_block <- grep("no trusted agent CA on this node", sh_lines)[1L]
+key_write <- grep("cops-agent/repo\\.key", sh_lines)
+key_write <- key_write[grepl("printf", sh_lines[key_write])][1L]
+expect(!is.na(ca_block) && !is.na(key_write) && key_write > ca_block,
+       "repo.key must be persisted only after CA trust is established")
+# Installed version must be proven through the RUNNING services' own
+# APIs, not merely pip show — both agent (:3835) and updater (:3837).
+expect_match(sh_src, "_probe_ver 3835 /api/v1/agent/version",
+             "agent running version must be probed via its own API")
+expect_match(sh_src, "_probe_ver 3837 /api/version",
+             "updater running version must be probed via its own API")
+expect_match(sh_src, "running cops-agent.*!= installed",
+             "running/installed mismatch must fail the install")
+# The snippet separates FRESH NODE (primary) from MIGRATION (legacy) and
+# never shows --migrate inside the fresh-node command.
+fresh_pos <- regexpr("FRESH NODE", snippet)
+mig_pos <- regexpr("MIGRATION", snippet)
+expect(fresh_pos > 0 && mig_pos > fresh_pos,
+       "snippet must lead with FRESH NODE, migration secondary")
+fresh_cmd <- regmatches(snippet, regexpr(
+  "curl --cacert /tmp[^\n]*", snippet))
+expect_no_match(fresh_cmd, "--migrate",
+                "fresh-node command must not carry --migrate")
+
+# ---------------------------------------------------------------------------
 # 5. No hostname-pattern profile inference anywhere
 # ---------------------------------------------------------------------------
 inv_body <- paste(deparse(cops_agent_inventory_profile), collapse = "\n")

@@ -63,6 +63,16 @@ cops_agent_edge_display <- function() {
 #' fingerprint-pinned fetch verified against the SHA-256 shown here.
 #' repo-* unlocks the package index only; enr-* authorizes enrollment
 #' only — the two credentials are never interchangeable.
+#' Newest AVAILABLE agent release version ("" when none registered) —
+#' used to offer an exact --version pin in the fresh-node snippet.
+cops_agent_latest_release <- function() {
+  rels <- tryCatch(cops_agent_releases(), error = function(e) NULL)
+  if (is.null(rels) || !NROW(rels)) return("")
+  avail <- rels[rels$state == "AVAILABLE", , drop = FALSE]
+  if (!NROW(avail)) return("")
+  cops_or_dash(avail$version[1L], "")
+}
+
 cops_agent_bootstrap_lines <- function(repo_key = "<REPO-KEY>",
                                        enr_token = "<ENR-TOKEN>",
                                        role = "<ROLE>") {
@@ -72,17 +82,24 @@ cops_agent_bootstrap_lines <- function(repo_key = "<REPO-KEY>",
     identical(Sys.getenv("COPS_AGENT_EDGE_ALLOW_HTTP", ""), "1")
   fp <- tryCatch(cops_agent_ca_fingerprint(), error = function(e) "")
   fp <- if (nzchar(fp)) fp else "<CA-SHA256-FROM-AGENT-MANAGEMENT>"
+  pin <- cops_agent_latest_release()
+  pin_flag <- if (nzchar(pin)) sprintf("--version %s ", pin) else ""
+  pin_note <- if (nzchar(pin))
+    sprintf("# (pinned to the newest AVAILABLE release: %s)\n", pin) else ""
   out <- paste0(
-"# Manual install + enroll — run on the target node as root.\n",
-"# repo-* = package index only; enr-* = enrollment only.\n\n",
-"# FRESH NODE — a trusted CA is required first.  Copy the agent CA onto\n",
-"# the node (scp/known media) or use the fingerprint path below, then:\n",
+"# === FRESH NODE — primary installation path ===\n",
+"# Run on the target node as root.  repo-* = package index only;\n",
+"# enr-* = enrollment only.\n\n",
+"# A trusted CA is required first.  Copy the agent CA onto the node\n",
+"# (scp/known media) or use the fingerprint path below, then:\n",
+pin_note,
 sprintf(paste0("curl --cacert /tmp/cops-agent-ca.crt -fsSL %s/install.sh ",
-               "| sudo bash -s -- --ca /tmp/cops-agent-ca.crt ",
+               "| sudo bash -s -- --ca /tmp/cops-agent-ca.crt %s",
                "'%s' '%s' %s\n\n"),
-        edge, repo_key, enr_token, role),
-"# Manual migration — RPM/privd node to pip agent (identity + CA already\n",
-"# staged on the node; needs neither key nor token):\n",
+        edge, pin_flag, repo_key, enr_token, role),
+"# === MIGRATION — legacy RPM-era nodes only ===\n",
+"# (identity + CA already staged on the node; needs neither key nor\n",
+"# token.  Never part of a fresh-node install.)\n",
 sprintf(paste0("curl --cacert /etc/cops-agent/ca.crt -fsSL %s/install.sh ",
                "| sudo bash -s -- --migrate\n\n"),
         edge))

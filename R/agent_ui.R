@@ -388,8 +388,8 @@ cops_agent_ui <- function(id) {
           "Enrollment",
           shiny::br(),
           cops_config_panel(
-            "Manual installation",
-            subtitle = "Run on the target node as root — installation and migration are manual operator work; there is no fleet deploy tool. Packages come from the key-gated pip index.",
+            "Fresh node installation",
+            subtitle = "Primary path — run on the target node as root; there is no fleet deploy tool. Packages come from the key-gated pip index. The MIGRATION block below it is for legacy RPM-era nodes only.",
             icon_name = "terminal",
             div(class = "cops-ds-code-block", shiny::tags$pre(
               cops_agent_install_snippet())),

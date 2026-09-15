@@ -42,6 +42,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bootstrap retired; hostname-regex profile guessing removed
   (`cops_agent_inventory_profile` consults explicit facts only; the
   inventory Profile column shows recorded facts or `unassigned`).
+- Fresh-node clean-slate hardening: `cops-agent setup` now writes the
+  systemd units before any early return (deferred-enrollment installs no
+  longer leave a unit-less node), reuses a complete existing identity
+  instead of re-enrolling (single-use enr-* tokens stay intact on
+  idempotent re-runs), persists a `--key`-supplied repo key, and reports
+  the installed build as `agent_version` at enrollment.  `install.sh`
+  makes the "already installed" early-exit version-aware (`--version`
+  mismatch on an enrolled node becomes an in-place upgrade, never a
+  silent exit 0), persists `repo.key` only after CA trust succeeds, and
+  verifies install success through the RUNNING services' own version
+  APIs (`:3835/api/v1/agent/version`, `:3837/api/version`) — the
+  dev15-on-disk/dev16-running split-brain class now fails loudly.
+  Agent Management labels the FRESH NODE path primary and MIGRATION
+  legacy-transition; the generated snippet can pin `--version` to the
+  newest AVAILABLE release.  New `tests/test-fresh-node-e2e.sh` runs the
+  real installer + real agent code + real TLS edge inside a
+  user/mount/net namespace — clean-slate install, idempotent re-run,
+  upgrade, wrong-CA/missing-CA/bad-fingerprint/bad-token/bad-version
+  refusal, and deferred enrollment all verified end-to-end.
 - Frontend legacy scrub: SSH username and node naming convention
   ("text before/after number") removed from cluster config UI, runtime
   config, and writers; `RULE.md` added at repo root and referenced from

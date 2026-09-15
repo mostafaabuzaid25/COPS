@@ -413,13 +413,13 @@ optional `ttl_sec`, revocable via `repo-key-revoke`.  The mint response
 carries `ca_cert` + `ca_fingerprint` for pinning.
 
 ```bash
-# on the node — index + packages + enroll in one line (repo key unlocks
-# the package index; the enr-* token authorizes enrollment):
-curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' '<enr-token>' <role>
-
-# fresh node without a CA yet: obtain cops-agent-ca.crt through a
-# trusted path (copy it from the management host), then install:
-curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --ca /tmp/cops-agent-ca.crt '<repo-key>' '<enr-token>' <role>
+# FRESH NODE (primary path — zero prior COPS state): the agent CA must
+# reach the node through a trusted path first (copy it from the
+# management host), then install + enroll over verified TLS — exact
+# version pinning is supported and recommended:
+curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh \
+  | bash -s -- --ca /tmp/cops-agent-ca.crt --version 1.1.0.dev16 \
+      '<repo-key>' '<enr-token>' <role>
 # (when the edge runs COPS_AGENT_EDGE_ALLOW_HTTP=1, the CA may instead be
 #  fetched over plaintext and fingerprint-pinned:
 #    curl -fsSL http://hpcmgmt1:3836/api/v1/agents/ca -o /tmp/cops-agent-ca.crt
@@ -427,11 +427,11 @@ curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh | ba
 #  — the printed fingerprint must match Agent Management's value)
 
 # or split: install first, enroll when ready
-curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
+curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --ca /tmp/cops-agent-ca.crt '<repo-key>'
 cops-agent setup <role> --enrollment-token '<enr-token>'
 
-# RPM-fleet migration (per-node, manual — reuses the node's staged
-# credentials; no key/token needed):
+# MIGRATION — legacy RPM-era nodes only (identity + CA already staged;
+# needs neither key nor token):
 curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --migrate
 ```
 
@@ -442,6 +442,15 @@ whole RPM/dnf/tarball split.  `--migrate` on an RPM-era node removes
 `cops-target-agent` + `cops-privd` (preserving `/etc/cops-agent` and the
 agent_id), installs the wheels, and switches to the `cops-updater`
 service.
+
+Install success is credited only when the RUNNING services prove it:
+after `systemctl enable --now`, install.sh polls each service's own API
+(`https://<node>:3835/api/v1/agent/version`, `:3837/api/version`) and
+requires the running version to equal the installed build — a pip success
+with stale in-memory code fails loudly.  Re-running install.sh on an
+enrolled node is idempotent: an existing key+cert+CA+agent_id identity is
+reused, `--version` on an installed node compares before skipping (a
+different request becomes an in-place upgrade).
 
 Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
 `cluster-head`, `cluster-login` (+ legacy `login`, `controller`,

@@ -148,10 +148,15 @@ The exporter fails closed for action endpoints when no token is configured.
 ### Operator installation
 
 Node bootstrap is manual operator work: run `install.sh` on each node
-(fetched over the keyed edge — see Agent Management for the exact
-command). `--migrate` performs the RPM→pip transition on legacy nodes.
-There is no fleet deployment tool — COPS manages an agent after it is
-installed/enrolled; it never installs one by itself.
+(fetched over verified TLS — the exact command is generated in Agent
+Management). A fresh node first needs the agent CA staged by a trusted
+out-of-band path (`--ca <file>`), then `install.sh --ca ... --version X
+'<repo-key>' '<enr-token>' <role>` installs the exact pinned build,
+enrolls via the `enr-*` token, writes the systemd units, and proves
+success through the running services' own version APIs. `--migrate`
+performs the RPM→pip transition on legacy nodes only — it is never part
+of a fresh install. There is no fleet deployment tool — COPS manages an
+agent after it is installed/enrolled; it never installs one by itself.
 
 Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote agents automatically.
 

@@ -144,7 +144,8 @@ Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registr
 Rscript --vanilla tests/test-inventory-sync.R    # agent-discovery -> racks.csv sync
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
-python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist
+python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist + fresh-node setup tests
+bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
 

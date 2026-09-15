@@ -42,8 +42,12 @@ PROFILE_MENU = [
     ("8", "generic", "Generic Linux"),
 ]
 
-REPO_KEY_FILE = os.path.join(CONFIG_DIR, "repo.key")
-ENROLL_TOKEN_FILE = os.path.join(CONFIG_DIR, "enrollment.token")
+def _repo_key_file():
+    return os.path.join(CONFIG_DIR, "repo.key")
+
+
+def _enroll_token_file():
+    return os.path.join(CONFIG_DIR, "enrollment.token")
 
 
 def _load_repo_key(args):
@@ -57,7 +61,7 @@ def _load_repo_key(args):
         if v:
             return v.strip()
     try:
-        with open(REPO_KEY_FILE, "r", encoding="utf-8") as f:
+        with open(_repo_key_file(), "r", encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
         return ""
@@ -66,15 +70,16 @@ def _load_repo_key(args):
 def _load_enroll_token(args):
     """Enrollment credential ONLY: --enrollment-token flag >
     COPS_AGENT_ENROLLMENT_TOKEN > an enrollment.token file install.sh or
-    an operator stages next to agent.yml.  Never falls back to the repo
-    key — package access and enrollment are separate authority classes."""
+    an operator stages that file next to agent.yml.  Never falls back to
+    the repo key — package access and enrollment are separate authority
+    classes."""
     for v in (getattr(args, "enrollment_token", None),
               os.environ.get("COPS_AGENT_ENROLLMENT_TOKEN"),
               None):  # sentinel: file read below
         if v:
             return v.strip()
     try:
-        with open(ENROLL_TOKEN_FILE, "r", encoding="utf-8") as f:
+        with open(_enroll_token_file(), "r", encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
         return ""
@@ -218,7 +223,7 @@ def _interactive_profile():
         for num, key, _ in PROFILE_MENU:
             if choice in (num, key):
                 return key
-        print("Invalid selection — choose 1-6.")
+        print("Invalid selection — choose 1-%d." % len(PROFILE_MENU))
 
 
 def cmd_setup(args):
@@ -257,6 +262,28 @@ def cmd_setup(args):
     os.makedirs(CONFIG_DIR, exist_ok=True)
     _write_agent_yml(config_path, profile, server)
     print("wrote %s (profile=%s)" % (config_path, profile))
+    # Units exist regardless of enrollment state — install.sh enables the
+    # services even on the deferred-enrollment path, so they must be on
+    # disk before any early return below.
+    try:
+        from .units import ensure_units
+        written = ensure_units()
+        if written:
+            print("units written: %s" % ", ".join(written))
+    except Exception as e:
+        sys.stderr.write("warning: could not write unit files: %s\n" % e)
+
+    # Persist a repo key passed via --key/COPS_REPO_KEY so the staged
+    # update script's flat-file fallback works on standalone setups too
+    # (install.sh already stages it; keep the two paths symmetric).
+    if repo_key:
+        try:
+            with open(_repo_key_file(), "w", encoding="utf-8") as f:
+                f.write(repo_key + "\n")
+            _service_readable(_repo_key_file(), 0o600)
+        except OSError as e:
+            sys.stderr.write("warning: could not persist repo key: %s\n"
+                             % e)
 
     if not token or not server:
         print("no enrollment token/server — local profile configured only.")
@@ -267,6 +294,23 @@ def cmd_setup(args):
     csr_path = os.path.join(CONFIG_DIR, "agent.csr")
     cert_path = os.path.join(CONFIG_DIR, "agent.crt")
     ca_path = os.path.join(CONFIG_DIR, "ca.crt")
+    agent_id_path = args.agent_id_file or "/var/lib/cops-agent/agent_id"
+
+    # Idempotent re-run: a node that already holds a complete enrolled
+    # identity (key + cert + CA + agent_id) reuses it — re-enrolling would
+    # mint a new identity and would FAIL anyway once the single-use enr-*
+    # token is consumed.  Re-running install.sh on a fully enrolled node
+    # must be a no-op, not a re-enrollment.
+    try:
+        with open(cert_path, "r", encoding="utf-8") as f:
+            _cert_ok = "BEGIN CERTIFICATE" in f.read()
+    except OSError:
+        _cert_ok = False
+    if (_cert_ok and os.path.isfile(key_path) and os.path.isfile(ca_path)
+            and os.path.isfile(agent_id_path)):
+        print("existing enrollment found — reusing identity")
+        _write_pip_repo(server, key=repo_key)
+        return 0
     # --ca-cert pins the CA used to verify the enrollment endpoint, closing
     # the CERT_NONE bootstrap gap.  It is installed as ca.crt so heartbeats
     # and mTLS reuse the same trust anchor.
@@ -295,12 +339,15 @@ def cmd_setup(args):
     _service_readable(key_path, 0o640)
     csr = open(csr_path).read()
 
+    from . import agent_version
     payload = {
         "csr": csr,
         "profile": profile,
         "hostname": cn,
         "fqdn": socket.getfqdn(),
-        "agent_version": args.version or "",
+        # The build actually installed — the registry uses this as version
+        # evidence, so report it even when the caller passes no --version.
+        "agent_version": args.version or agent_version(),
     }
     try:
         reply = _post_enroll(server, token, payload,
@@ -344,24 +391,15 @@ def cmd_setup(args):
         _service_readable(mgmt_ca_path, 0o644)
     agent_id = data.get("agent_id")
     if agent_id:
-        state_dir = os.path.dirname(args.agent_id_file or
-                                    "/var/lib/cops-agent/agent_id")
+        state_dir = os.path.dirname(agent_id_path)
         os.makedirs(state_dir, exist_ok=True)
-        with open(args.agent_id_file or "/var/lib/cops-agent/agent_id",
-                  "w", encoding="utf-8") as f:
+        with open(agent_id_path, "w", encoding="utf-8") as f:
             f.write(str(agent_id) + "\n")
     try:
         os.unlink(csr_path)
     except OSError:
         pass
     _write_pip_repo(server, key=repo_key)
-    try:
-        from .units import ensure_units
-        written = ensure_units()
-        if written:
-            print("units written: %s" % ", ".join(written))
-    except Exception as e:
-        sys.stderr.write("warning: could not write unit files: %s\n" % e)
     # The server may resolve an "auto"/generic role to the inventory-known
     # profile (compute/gpu/storage/cluster-head/...).  Adopt it so the
     # local endpoint surface matches what management recorded.
