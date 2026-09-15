@@ -2,6 +2,11 @@
 
 Useful commands and runtime details discovered while working on this repo.
 
+**Permanent engineering rules live in [`RULE.md`](RULE.md) — read it
+first.**  It covers live-infrastructure limits (no automatic SSH),
+agent install/update invariants, identity rules, hardware transport
+retirement, frontend legacy cleanup, and verification requirements.
+
 ## Session start
 
 At the start of every session, refresh memory before acting: read
@@ -302,11 +307,13 @@ journalctl -u cops-hpc-ops-websockify -f
   and console.  Direct SSH/pdsh/SCP/rpms are no longer automatic fallbacks.
 - `bin/cops-exporter-install`/`bin/cops-exporter-standalone` (SSH/SCP
   bootstrap) are deleted — node bootstrap is `install.sh` over the keyed
-  pip index (`cops-agent-deploy` drives bulk/parallel runs, `--migrate`
+  pip index, run manually by the operator on each node (`--migrate`
   for the RPM-fleet transition); enrollment is repo-key based under
-  Config > Infrastructure > Agents.
-- `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`.  Without it
-  the legacy SSH transport is disabled and returns an error.
+  Config > Infrastructure > Agents.  `bin/cops-agent-deploy` (fleet SSH
+  rollout) is retired — install/migrate is manual operator work only.
+- `cops_transport_ssh()`/`COPS_USE_TRANSPORT_SSH` are deleted — the
+  legacy SSH collection transport is gone entirely (API-first; SSH stays
+  for the interactive console and manual operator bootstrap only).
 - New backend integration endpoints are configured in `config/integrations.yml`
   and loaded by `cops_load_integrations()` in `R/api_client.R`.
 - New `R/monitoring_integration.R` module provides the "Monitoring Integration"
@@ -322,13 +329,14 @@ journalctl -u cops-hpc-ops-websockify -f
 | Existing feature | Current transport | New transport | Required change | Status |
 | --- | --- | --- | --- | --- |
 | Node telemetry | `cops-collect-http` (agent HTTPS) | same | none; HTTPS is default | Migrated |
-| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | **removed** — `--ssh` routes to the node collector; `COPS_USE_HTTP_COLLECTOR=0`/`COPS_LEGACY_SSH_FALLBACK=1` still select the standalone legacy workers | Removed |
+| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | **removed** — `--ssh` routes to the node collector; `COPS_USE_HTTP_COLLECTOR=0` still selects the standalone legacy workers (`COPS_LEGACY_SSH_FALLBACK` retired) | Removed |
 | Slurm data | exporter `GET /slurm` | same | none | Migrated |
 | Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
 | Hardware power/SEL | management-side OOB (retired) | agent `/api/v1/hardware/*` + `/api/v1/sel` | in-band only: `ipmitool -I open` on each node; no Redfish/LANplus/network IPMI | Migrated |
 | Console/Terminal | direct SSH/tmux | `R/services/console_service.R` | requires `console.open` permission | Migrated |
-| Agent installation | `bin/cops-exporter-install` pushed binary/service | `install.sh` pip bootstrap / `cops-agent-deploy` | deleted; keyed pip index + `cops-agent setup` enrollment | Migrated |
-| Legacy SSH transport | `cops_transport_ssh()` | disabled by default | set `COPS_USE_TRANSPORT_SSH=1` to enable | Gated |
+| Agent installation | `bin/cops-exporter-install` pushed binary/service | `install.sh` pip bootstrap (manual, per-node) | deleted; keyed pip index + `cops-agent setup` enrollment | Migrated |
+| Legacy SSH transport | `cops_transport_ssh()` | deleted | none — API-first only | Removed |
+| Agent update fallback | `agent-update-manual` / `COPS_AGENT_UPDATE_SSH_FALLBACK` | none | classified `error_code` + operator `install.sh --migrate` | Removed |
 
 ### New source files (load order in `R/app_sources.R`)
 
@@ -426,7 +434,7 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops-agent` + `cops-updater` from the private index, and enrolls when
   a role is given.  `--migrate` performs the per-node RPM→pip transition
   (removes `cops-target-agent`/`cops-privd`, preserves enrollment).
-  `bin/cops-agent-deploy --migrate` drives a parallel fleet migration.
+  Migration is manual operator work: `install.sh --migrate` per node.
 - Heartbeat cadence: agent default `heartbeat_sec: 300`; each heartbeat
   reply carries the server-advised interval (`site.yml
   agent_heartbeat_sec` / `COPS_AGENT_HEARTBEAT_SEC`) which the agent
@@ -460,8 +468,9 @@ journalctl -u cops-hpc-ops-websockify -f
   used to self-truncate (open wb before rb read) — now path-compared.
 - pip index: `bin/cops-repo-publish` builds both wheels into
   `/var/lib/cops/agent-repo/pypi/packages/` + regenerates the PEP 503
-  index.  `bin/cops-agent-deploy` drives bulk installs over ssh/xargs
-  with one shared repo key (`--migrate` for the RPM-fleet transition).
+  index.  Nodes are installed individually by the operator via
+  `install.sh` (`--migrate` for the RPM-fleet transition) — there is no
+  fleet SSH deploy tool.
   `cops-agent setup` writes `/etc/cops-agent/pip-repo.conf` (0600 —
   holds the keyed index URL); enrollment TLS verifies by default
   (`--ca-cert` / system trust / `--insecure` opt-out — no silent

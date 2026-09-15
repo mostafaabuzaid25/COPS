@@ -115,6 +115,56 @@
     "extra": ""
   },
   {
+    "name": "Agent Management renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no cops-agent-deploy anywhere",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no Fleet install/migrate UI",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no 0.0.0.0 user-facing URL",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "manual install.sh bootstrap shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no RPM-era bootstrap wording",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "cluster modal opened",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no SSH username field",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no node naming convention field",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no text-before/after-number fields",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "fixture slot comp341 starts OFF",
     "ok": true,
     "extra": "OFF"

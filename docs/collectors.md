@@ -75,7 +75,7 @@ new: COPS -> HTTP API -> exporter -> local command
 
 If no configured alias answers the exporter request, `bin/cops-collect-http` writes an honest `.missing` record. The normal runtime does not silently SSH into that node and does not automatically install or restart the exporter.
 
-The in-band SSH probe collector (`cops_collect_ssh`) has been removed from the codebase — the `--ssh` source flag is kept as a compatibility alias that routes to the HTTP node collector. `COPS_USE_HTTP_COLLECTOR=0` / `COPS_LEGACY_SSH_FALLBACK=1` remain explicit operator opt-ins that select the standalone legacy workers (`bin/cops-collect-one-node`) for transition periods; nothing invokes them by default.
+The in-band SSH probe collector (`cops_collect_ssh`) has been removed from the codebase — the `--ssh` source flag is kept as a compatibility alias that routes to the HTTP node collector. `COPS_USE_HTTP_COLLECTOR=0` remains an explicit operator opt-in that selects the standalone legacy workers (`bin/cops-collect-one-node`) for transition periods; nothing invokes them by default. `COPS_LEGACY_SSH_FALLBACK` is retired — missed nodes are reported as failed evidence, never retried over SSH.
 
 Missing workers are published as current failure evidence and cause a `partial` generation when appropriate. A prior successful node result is not allowed to remain looking current.
 

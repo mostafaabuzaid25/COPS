@@ -185,8 +185,7 @@ These uses must not be conflated with normal telemetry collection.
 
 Legacy node collection remains reachable only by explicit operator configuration, including:
 
-- `COPS_USE_HTTP_COLLECTOR=0`
-- `COPS_LEGACY_SSH_FALLBACK=1`
+- `COPS_USE_HTTP_COLLECTOR=0` (`COPS_LEGACY_SSH_FALLBACK` is retired)
 
 A default HTTP failure must be published as failure evidence rather than silently changing transports.
 

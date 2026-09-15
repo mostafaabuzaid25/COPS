@@ -423,6 +423,51 @@ async function waitBadge(page, re, timeout) {
   }
   check('no horizontal overflow (Jobs, dark)', await noHorizontalOverflow(page));
 
+  // ---------- CONFIG → AGENTS: legacy install surfaces gone ------------------
+  step('nav → Config → Agents');
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('.cops-config-root, .cops-config-infrastructure',
+                             { timeout: 30000 }).catch(() => null);
+  await page.waitForTimeout(1500);
+  // Open the Agents pill inside the Infrastructure workspace.
+  await page.click('.cops-config-root a[data-value="Agents"]', { timeout: 10000 })
+    .catch(() => page.click('a[data-value="Agents"]').catch(() => null));
+  await page.waitForTimeout(2500);
+  // The manual bootstrap lives under the Enrollment sub-tab.
+  await page.click('a[data-value="Enrollment"]', { timeout: 10000 })
+    .catch(() => null);
+  await page.waitForTimeout(1500);
+  const agentsText = await evalSafe(page, () =>
+    document.body.innerText || '', '', 15000);
+  check('Agent Management renders', /Agent Management|Manual install/i.test(agentsText));
+  check('no cops-agent-deploy anywhere', !/cops-agent-deploy/i.test(agentsText));
+  check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText));
+  check('no 0.0.0.0 user-facing URL', !/0\.0\.0\.0/.test(agentsText));
+  check('manual install.sh bootstrap shown', /install\.sh/.test(agentsText));
+  check('no RPM-era bootstrap wording', !/cops-agent-\d.*\.rpm|yum install.*cops-agent/i.test(agentsText));
+
+  // Cluster "Add Group" modal: no SSH username, no naming-convention fields.
+  await page.click('.cops-config-root a[data-value="Collection"]', { timeout: 10000 })
+    .catch(() => page.click('a[data-value="Collection"]').catch(() => null));
+  await page.waitForTimeout(1500);
+  await page.click('#cfg_add_cluster', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('.modal-dialog', { timeout: 15000 }).catch(() => null);
+  const modalText = await evalSafe(page, () => {
+    const m = document.querySelector('.modal-dialog');
+    return m ? (m.innerText || '') : '';
+  }, '', 15000);
+  check('cluster modal opened', modalText.length > 0);
+  check('no SSH username field', !/SSH username/i.test(modalText));
+  check('no node naming convention field', !/naming convention/i.test(modalText));
+  check('no text-before/after-number fields',
+        !/Text (before|after) number/i.test(modalText));
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.click('.modal-dialog button.close, .modal-dialog .btn-default',
+                   { timeout: 5000 }).catch(() => null);
+  step('screenshot agents tab');
+  await page.screenshot({ path: path.join(OUT, 'config-agents.png') })
+    .catch(e => check('screenshot agents tab', false, e.message));
+
   // ---------- RACKS: SYNC -> LIVE without reload -----------------------------
   step('nav → Racks');
   await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);

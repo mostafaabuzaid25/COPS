@@ -50,12 +50,6 @@ Use this section **only** when the operator explicitly enabled:
 COPS_USE_HTTP_COLLECTOR=0
 ```
 
-or:
-
-```text
-COPS_LEGACY_SSH_FALLBACK=1
-```
-
 Then SSH key, firewall, sshd, banner, and host-key problems can matter to telemetry. Test with:
 
 ```bash
@@ -68,7 +62,7 @@ Do not apply legacy SSH troubleshooting to a normal HTTP-exporter failure.
 
 The normalized schema still contains SSH-era names. A field/path named `ssh` or `ssh_status` can represent compatibility OS telemetry obtained through HTTP.
 
-When investigating transport, inspect exporter collection logs/state and `COPS_USE_HTTP_COLLECTOR` / `COPS_LEGACY_SSH_FALLBACK`; do not infer transport from the field name.
+When investigating transport, inspect exporter collection logs/state and `COPS_USE_HTTP_COLLECTOR`; do not infer transport from the field name.
 
 ## Slurm cluster unavailable
 
@@ -213,7 +207,7 @@ Current in-band SEL path uses exporter HTTP:
 curl -sS http://<node>:3835/api/v1/sel
 ```
 
-SEL clear is token-gated. If live in-band SEL is unavailable, OOB BMC collection can still provide bounded SEL evidence through the Redfish helper (`cops-sel-oob`) where the BMC exposes it.
+SEL clear is token-gated. If live in-band SEL is unavailable the node is honestly unavailable — there is no out-of-band SEL transport.
 
 ## Network topology missing interfaces
 

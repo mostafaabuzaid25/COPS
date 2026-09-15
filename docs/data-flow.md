@@ -69,7 +69,7 @@ not:
 exporter unreachable -> silently SSH and pretend normal collection succeeded
 ```
 
-`COPS_LEGACY_SSH_FALLBACK=1` can explicitly retry missed nodes through the old SSH/IPMI worker during a controlled rollout. `COPS_USE_HTTP_COLLECTOR=0` explicitly selects the legacy collector instead of HTTP.
+`COPS_USE_HTTP_COLLECTOR=0` explicitly selects the legacy collector instead of HTTP. The `COPS_LEGACY_SSH_FALLBACK` missed-node SSH retry is retired — unreachable nodes are reported as failed evidence.
 
 ## 5. Hardware collection (in-band)
 

@@ -257,9 +257,10 @@ cops_agent_capabilities <- function(asset) {
 #' fields (job_id, desired_version, channel, created_at, dispatched_at,
 #' finished_at) for a header line and timestamps footer.
 cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
-  states <- c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
+  states <- c("QUEUED", "PREFLIGHT", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
               "INSTALLING", "RESTARTING", "VERIFYING", "HEALTHY")
-  labels <- c("Request queued", "Dispatched to agent", "Request accepted",
+  labels <- c("Request queued", "Preflight checks", "Dispatched to agent",
+              "Request accepted",
               "Package download (pip)", "Package installed",
               "Agent restarted", "mTLS reconnected / version verified",
               "Health verified")
@@ -324,6 +325,35 @@ cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
 # Agent Management — Shiny UI
 # ---------------------------------------------------------------------------
 
+#' Client-usable management edge for user-facing commands.
+#' 0.0.0.0/:: are bind addresses, never client destinations — fall back to
+#' an explicit placeholder rather than render an unusable URL.
+cops_agent_edge_display <- function() {
+  edge <- tryCatch(cops_mgmt_edge(), error = function(e) "")
+  edge <- trimws(cops_or_dash(edge, ""))
+  if (!nzchar(edge) || grepl("(^|//)(0\\.0\\.0\\.0|\\[?::\\]?):", edge))
+    return("https://<COPS-MGMT>:3836")
+  sub("/+$", "", edge)
+}
+
+#' Manual install/migrate commands shown in Agent Management.
+#' Credentials stay separated: repo-* unlocks the package index only;
+#' enr-* authorizes enrollment.  Placeholders, never real secrets.
+cops_agent_install_snippet <- function() {
+  edge <- cops_agent_edge_display()
+  paste0(
+"# Manual install + enroll — run on the target node as root\n",
+"#   role: cpu gpu storage management cluster-head cluster-login oob dtn vm-guest …\n",
+sprintf("curl -fsSLk %s/install.sh | sudo bash -s -- '<REPO-KEY>' '<ENR-TOKEN>' <role>\n\n",
+        edge),
+"# Packages only, enroll later:\n",
+sprintf("curl -fsSLk %s/install.sh | sudo bash -s -- '<REPO-KEY>'\n", edge),
+"sudo cops-agent setup <role> --enrollment-token '<ENR-TOKEN>'\n\n",
+"# Manual migration — legacy RPM/privd node to pip agent (identity preserved,\n",
+"# reuses the node's staged credentials; no key/token needed):\n",
+sprintf("curl -fsSLk %s/install.sh | sudo bash -s -- --migrate\n", edge))
+}
+
 #' Shiny UI for the Agent Management page.
 cops_agent_ui <- function(id) {
   ns <- shiny::NS(id)
@@ -381,40 +411,33 @@ cops_agent_ui <- function(id) {
           shiny::br(),
           cops_config_panel(
             "Manual installation",
-            subtitle = "Run on the target node as root. Packages come from the key-gated pip index — no RPM involved.",
+            subtitle = "Run on the target node as root — installation and migration are manual operator work; there is no fleet deploy tool. Packages come from the key-gated pip index.",
             icon_name = "terminal",
             div(class = "cops-ds-code-block", shiny::tags$pre(
-              paste0(
-"# Install + enroll in one step — mint a repo key below first\n",
-"#   role: cpu gpu storage management cluster-head cluster-login oob dtn vm-guest …\n",
-sprintf("curl -fsSLk %s/install.sh | bash -s -- '<repo-key>' <role>\n\n",
-        cops_or_dash(tryCatch(cops_mgmt_edge(), error = function(e) ""),
-                     "https://<cops>:3836")),
-"# Or two steps — packages first, enroll when ready:\n",
-sprintf("curl -fsSLk %s/install.sh | bash -s -- '<repo-key>'\n",
-        cops_or_dash(tryCatch(cops_mgmt_edge(), error = function(e) ""),
-                     "https://<cops>:3836")),
-"cops-agent setup <role>\n\n",
-"# Migrate a node off the legacy RPM/privd install (identity preserved):\n",
-sprintf("curl -fsSLk %s/install.sh | bash -s -- --migrate\n\n",
-        cops_or_dash(tryCatch(cops_mgmt_edge(), error = function(e) ""),
-                     "https://<cops>:3836")),
-"# Fleet install/migrate from the management host (one key covers all):\n",
-"bin/cops-agent-deploy node1 node2 node3        # fresh install\n",
-"bin/cops-agent-deploy --migrate node1 node2    # RPM -> pip\n"))),
+              cops_agent_install_snippet())),
+            shiny::tags$button(
+              class = "btn btn-default btn-xs",
+              onclick = sprintf(
+                "navigator.clipboard&&navigator.clipboard.writeText(%s)",
+                jsonlite::toJSON(cops_agent_install_snippet(),
+                                 auto_unbox = TRUE)),
+              shiny::icon("copy"), " Copy commands"),
             shiny::p(class = "cops-muted",
+              "Two separate credentials: a repo key (repo-*, minted below) ",
+              "unlocks the package index — it is NOT enrollment authority; ",
+              "an enrollment token (enr-*) authorizes the node to enroll. ",
               "The bootstrapper pip-installs cops-agent + cops-updater from ",
-              "the key-gated index, writes the systemd units, and (when a ",
-              "role is given) enrolls invisibly via cops-agent setup — ",
-              "certificates and identity stay under the hood. The agent ",
-              "serves mTLS-only on port 3835, the updater on 3837, and the ",
-              "agent heartbeats to COPS. Privileged operations run only ",
-              "through cops-updater's fixed operation table — never a ",
-              "shell. ", "--migrate removes cops-target-agent/cops-privd ",
-              "and preserves the node's existing identity and enrollment.")),
+              "the key-gated index, writes the systemd units, and enrolls ",
+              "when both credentials and a role are given. The agent serves ",
+              "mTLS-only on port 3835, the updater on 3837. Privileged ",
+              "operations run only through cops-updater's fixed operation ",
+              "table — never a shell. --migrate removes ",
+              "cops-target-agent/cops-privd and preserves the node's ",
+              "existing identity and enrollment — it needs neither key nor ",
+              "token (the staged ones are reused).")),
           cops_config_panel(
             "Repository key",
-            subtitle = "One shared key unlocks the pip package index and enrolls nodes — without it pip cannot install the agent. Mint once, reuse fleet-wide, revoke anytime.",
+            subtitle = "A repo key unlocks the pip package index only — without it pip cannot install the agent. It is not enrollment authority; enrollment needs a separate enr-* token. Mint once, reuse fleet-wide, revoke anytime.",
             icon_name = "key",
             shiny::fluidRow(
               shiny::column(3, shiny::textInput(
@@ -444,6 +467,7 @@ sprintf("curl -fsSLk %s/install.sh | bash -s -- --migrate\n\n",
                 ns("upd_all_go"), "Update All Agents",
                 icon = shiny::icon("rocket"),
                 class = "btn btn-sm btn-warning"))),
+            shiny::uiOutput(ns("upd_all_gate")),
             shiny::uiOutput(ns("upd_all_out"))),
           cops_config_panel(
             "Request an agent update",
@@ -463,6 +487,12 @@ sprintf("curl -fsSLk %s/install.sh | bash -s -- --migrate\n\n",
             shiny::uiOutput(ns("upd_out")),
             shiny::br(),
             shiny::h5("Recent update jobs"),
+            shiny::fluidRow(
+              shiny::column(2, shiny::actionButton(
+                ns("job_retry"), "Retry selected job",
+                icon = shiny::icon("redo"),
+                class = "btn btn-sm btn-warning"))),
+            shiny::uiOutput(ns("job_retry_out")),
             DT::dataTableOutput(ns("jobs_table")))),
         shiny::tabPanel(
           "Policies",
@@ -931,6 +961,14 @@ cops_agent_server <- function(id, actor) {
       upd_all_state(res)
       refresh_all()
     })
+    output$upd_all_gate <- shiny::renderUI({
+      if (isTRUE(tryCatch(cops_agent_update_all_enabled(),
+                          error = function(e) FALSE))) return(NULL)
+      cops_ds_alert(paste0(
+        "Fleet Update-All is gated off until single-node update is ",
+        "proven reproducible — use the per-asset Update button below."),
+        "warn")
+    })
     output$upd_all_out <- shiny::renderUI({
       res <- upd_all_state()
       if (is.null(res)) return(NULL)
@@ -1028,26 +1066,70 @@ cops_agent_server <- function(id, actor) {
       refresh_all()
     }, ignoreInit = TRUE)
 
-    output$jobs_table <- DT::renderDataTable({
+    # Retry — resolves the asset fresh, re-runs preflight, mints a NEW
+    # request_id on a NEW attempt linked to the same parent chain.
+    job_retry_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$job_retry, {
+      sel <- input$jobs_table_rows_selected
+      jobs <- upd_jobs_df()
+      if (is.null(sel) || !length(sel) || !nrow(jobs)) {
+        job_retry_state(list(ok = FALSE,
+                             msg = "select a failed job row first"))
+        return()
+      }
+      jid <- as.character(jobs$job_id[sel[1L]])
+      res <- cops_svc_agent_update_retry(jid, actor = who())
+      job_retry_state(list(ok = isTRUE(res$ok), res = res, job_id = jid))
+      refresh_all()
+    })
+    output$job_retry_out <- shiny::renderUI({
+      st <- job_retry_state()
+      if (is.null(st)) return(NULL)
+      if (!isTRUE(st$ok)) {
+        msg <- cops_or_dash(st$res$error$message %||% st$msg,
+                            "retry failed")
+        return(cops_ds_alert(msg, "bad"))
+      }
+      cops_ds_alert(sprintf(
+        "Retry dispatched — attempt %d, job %s (previous: %s).",
+        as.integer(st$res$data$attempt %||% 2L),
+        cops_or_dash(st$res$data$job_id),
+        cops_or_dash(st$job_id)), "good")
+    })
+    upd_jobs_df <- shiny::reactive({
       tryCatch({
         con <- cops_registry_db(); cops_registry_init(con)
         on.exit(cops_registry_close(con))
-        jobs <- cops_registry_query(con,
+        cops_registry_query(con,
           "SELECT job_id, asset_id, state, desired_version, channel,
-                  detail, created_at, dispatched_at, finished_at
+                  detail, error_code, request_id, parent_id, attempt,
+                  preflight_json, created_at, dispatched_at, finished_at
            FROM update_jobs ORDER BY created_at DESC LIMIT 50")
-        if (!nrow(jobs)) return(data.frame())
-        data.frame(Job = cops_or_dash_vec(jobs$job_id),
-                   Asset = cops_or_dash_vec(jobs$asset_id),
-                   State = cops_or_dash_vec(jobs$state),
-                   Version = cops_or_dash_vec(jobs$desired_version),
-                   Channel = cops_or_dash_vec(jobs$channel),
-                   Created = cops_or_dash_vec(jobs$created_at),
-                   Finished = cops_or_dash_vec(jobs$finished_at),
-                   Detail = cops_or_dash_vec(jobs$detail),
-                   check.names = FALSE, stringsAsFactors = FALSE)
       }, error = function(e) data.frame())
-    }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)
+    })
+    output$jobs_table <- DT::renderDataTable({
+      jobs <- upd_jobs_df()
+      if (!is.data.frame(jobs) || !nrow(jobs)) return(data.frame())
+      # Concise message + classified error — raw transport text never
+      # becomes the primary cell.
+      msg <- vapply(seq_len(nrow(jobs)), function(i) {
+        det <- cops_or_dash(jobs$detail[i], "")
+        code <- cops_or_dash(jobs$error_code[i], "")
+        if (nzchar(code)) sprintf("[%s] %s", code, det) else det
+      }, character(1))
+      data.frame(Job = cops_or_dash_vec(jobs$job_id),
+                 Attempt = ifelse(is.na(jobs$attempt), 1L, jobs$attempt),
+                 Asset = cops_or_dash_vec(jobs$asset_id),
+                 State = cops_or_dash_vec(jobs$state),
+                 Version = cops_or_dash_vec(jobs$desired_version),
+                 Channel = cops_or_dash_vec(jobs$channel),
+                 Created = cops_or_dash_vec(jobs$created_at),
+                 Finished = cops_or_dash_vec(jobs$finished_at),
+                 Result = msg,
+                 check.names = FALSE, stringsAsFactors = FALSE)
+    }, options = list(pageLength = 15, dom = "tip",
+                      autoWidth = TRUE, scrollX = FALSE),
+        rownames = FALSE, selection = "single")
 
     # --- Policies ----------------------------------------------------------
     pol_state <- shiny::reactiveVal(NULL)

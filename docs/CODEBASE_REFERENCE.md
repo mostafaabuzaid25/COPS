@@ -76,10 +76,9 @@ Important controls:
 
 ```text
 COPS_USE_HTTP_COLLECTOR=0
-COPS_LEGACY_SSH_FALLBACK=1
 ```
 
-These are legacy migration controls.
+This is a legacy migration control (`COPS_LEGACY_SSH_FALLBACK` is retired).
 
 ### Historical `ssh` schema
 

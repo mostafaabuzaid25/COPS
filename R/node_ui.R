@@ -1747,12 +1747,9 @@ cops_tab_hardware_group <- function(node) {
     div(class = "cops-ds-section",
       h4(cl$public_name %||% cl$name),
       p(strong("Group type: "), "Hardware (non-Slurm)"),
-      p(strong("SSH username: "), cops_or_dash(cl$ssh_username, "—")),
-      p(strong("Node naming: "),
-        sprintf("%s[number]%s", cl$naming$before %||% "", cl$naming$after %||% "")),
       div(class = "cops-color-swatch",
           style = sprintf("display:inline-block; width:40px; height:24px; background:%s; border:1px solid #555; border-radius:3px;", color)),
-      p(class = "cops-muted", paste0("This group is polled directly via SSH from ", cops_site()$mgmt, "."))
+      p(class = "cops-muted", "Nodes in this group are managed through enrolled Target Agents.")
     )
   )
 }

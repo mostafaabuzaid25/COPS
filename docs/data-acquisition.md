@@ -41,7 +41,7 @@ The normalized collection schema predates the HTTP exporter migration. Some file
 
 In the default runtime this does **not** imply an SSH connection was used. The HTTP exporter can populate the compatibility payload that the existing R parsers merge into the historical `ssh` source shape. Treat transport and normalized source identity as separate concepts.
 
-Actual legacy SSH is only entered when the operator explicitly disables the HTTP path or enables the rollout fallback, for example with `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1`.
+Actual legacy SSH is only entered when the operator explicitly disables the HTTP path with `COPS_USE_HTTP_COLLECTOR=0`. The `COPS_LEGACY_SSH_FALLBACK` missed-node retry is retired.
 
 ## Node exporter API
 
@@ -324,7 +324,7 @@ Legacy remote collection remains in the repository for rollout compatibility and
 SSH remains legitimate for:
 
 - an explicitly opened interactive operator terminal;
-- controlled administrator bootstrap/deployment such as exporter installation;
+- manual operator bootstrap/migration of a node via `install.sh`;
 - the reverse tunnel from `<COPS_MGMT>` to `<COPS_FND>`;
 - custom remote-command rules where the rule feature explicitly requires remote execution;
 - explicitly enabled legacy collection fallback.

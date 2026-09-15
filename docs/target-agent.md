@@ -276,68 +276,85 @@ job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
 
 ### Agent updates
 
-`POST /api/v1/agents/<asset_id>/update` creates a registry job
-(`QUEUED → DISPATCHED → … → VERIFYING → SUCCESS|FAILED|UNCONFIRMED`).
-The request is validated (mTLS peer, target, expiry, replay) and handed
-to `cops-updater` for the fixed `agent.update`.  The dispatch payload
-carries a **short-TTL repo key** minted per job plus the canonical edge
-URL; the updater writes them into a root-only job environment file the
-staged script sources, so the pip download is always credentialed even
-when the node's on-disk `repo.key`/`pip-repo.conf` is missing or stale —
-and the key never appears in the UI or job detail.  The updater never
-runs
-pip in a request thread — it stages the update as a **transient systemd
-unit** (`cops-update-<request_id>`) that survives the service restart it
-performs: resolve the keyed `PIP_INDEX_URL` → `pip install --upgrade
-cops-agent[==<ver>]` → import check → restart `cops-agent` → liveness
-loop (retry the restart once if the agent is still coming up) → write
-the terminal job record.  `updater.update` follows the same shape and
-restarts `cops-updater` itself last.  A second update while one is in
-flight is refused.  On the management side success requires agent
-reconnect + expected version + health — a zero pip exit code alone is
-never success; a vanished agent is `UNCONFIRMED`.
+`POST /api/v1/agents/<asset_id>/update` creates a registry job ATTEMPT
+(`QUEUED → PREFLIGHT → DISPATCHED → ACCEPTED → DOWNLOADING → INSTALLING →
+RESTARTING → VERIFYING → SUCCESS | FAILED | UNCONFIRMED`).  The flow is
+deterministic and reproducible:
 
-The dispatch tries every registered route in order (fqdn → ssh_host →
-os_hostname → inventory_name), so a name the agent certificate does not
-cover no longer sinks the action.  Reconciliation is
-**heartbeat-driven, not a fixed timeout**: a post-dispatch beat carrying
-the desired version settles `SUCCESS` even when the updater and the
-agent API are unreachable; a beat showing the process restarted
-(`agent_uptime_s` < job age) but still on the old version proves the
-update ran its course without taking and triggers fallback; an agent
-that goes fully dark mid-transaction waits to the offline threshold
-before `UNCONFIRMED`.  When the API path cannot deliver the update —
-dispatch failure, a failed updater job, or a stalled update — the job
-settles `FAILED`/`UNCONFIRMED` **with the dispatch diagnostic; no SSH runs
-silently**.  Automatic SSH fallback is removed from the default update
-flow (`Update All` included): it survives only as an explicit operator
-recovery action — `bin/cops-collect agent-update-manual` on demand, or the
-`COPS_AGENT_UPDATE_SSH_FALLBACK=1` compat gate which re-enables automatic
-per-job retry.  The manual worker SSHes to the node and re-runs
-the edge installer in `--migrate` mode, which installs the pip packages,
-removes the legacy RPM/privd when present, and preserves enrollment.  The worker
-downloads `install.sh` to a file before running it (a `curl | bash`
-pipe would mask an unroutable edge as a successful no-op), tries
-both the configured edge URL and `https://<mgmt-name>:<edge-port>` —
-segments that cannot route the edge bind IP often still resolve the
-management name to a reachable address — passes `--version` so pip pins
-the **exact** requested build (RPM-style `1.1.0-0.devN` normalizes to
-PEP440 `1.1.0.devN`), refreshes the management CA from the edge before
-restarting (the trust-migration hop for pre-mgmt-ca updaters), and asserts
-the migrated end-state (RPM absent + `cops-updater` active + `pip show`
-== request), retrying the installer
-once when a run comes up half-applied.  The job is marked `SUCCESS`
-only when the agent API verifies **the desired version** + health
-("latest" resolves to the newest published wheel — a healthy answer
-from the still-running old build is not success), or — for nodes
-whose agent API is unreachable by definition — when a post-install
-heartbeat lands with the desired version; SSH/install errors land in
-the job detail, never a silent "ok".  Jobs
-are reconciled against updater records every refresh cycle
+1. **Exact version** — `latest` resolves to the newest published wheel
+   before the job exists; vague versions never reach the updater.
+2. **Release gate** — the exact wheel must exist in the package index,
+   and a registered release must be `AVAILABLE` (states:
+   `BUILDING → VALIDATING → AVAILABLE | FAILED | RETIRED`).
+3. **Already-current** — a fresh heartbeat already carrying the desired
+   version reports already-current instead of minting a no-op attempt.
+4. **PREFLIGHT** — the updater API is probed over the asset's *verified
+   route endpoints* before anything is dispatched: TLS chain, SAN/hostname,
+   management-client-cert acceptance, updater API version.  Failures
+   settle `FAILED` with a stable `error_code` — pip never starts on a
+   broken trust path.
+5. **DISPATCH** — the request goes to the ONE preflight-verified
+   endpoint.  The payload carries a **short-TTL repo key** minted per job
+   plus the canonical edge URL; the updater writes them into a root-only
+   job environment file the staged script sources, so the pip download is
+   always credentialed even when the node's on-disk
+   `repo.key`/`pip-repo.conf` is missing or stale — and the key never
+   appears in the UI or job detail.
+6. **Execute** — the updater never runs pip in a request thread: it
+   stages the update as a **transient systemd unit**
+   (`cops-update-<request_id>`) that survives the service restart it
+   performs: resolve the keyed `PIP_INDEX_URL` → `pip install --upgrade
+   cops-agent[==<ver>]` → import check → restart `cops-agent` → liveness
+   loop → write the terminal job record.
+7. **VERIFY** — `SUCCESS` requires updater health + agent health + the
+   running version == desired version + a **fresh post-dispatch
+   heartbeat** carrying that version.  A stale pre-update beat never
+   counts; a disappeared agent is `UNCONFIRMED`; an updater "success"
+   whose agent still runs the old build is `VERSION_VERIFY_FAILED`.
+
+**Route endpoints** separate *connect address* from *TLS server name*
+(`cops_agent_route_endpoints`): enrolled identity names (os_hostname,
+fqdn) come first, then each name pinned to the agent's self-reported IPs
+via curl `--resolve` semantics (hostname verification stays ON), then
+bare IP routes, then display aliases last — a `compt340` inventory alias
+can no longer produce a curl(51) against a `comp340` cert.  TLS
+verification is never disabled to make a route work.
+
+**Attempts and request_id**: every attempt mints a fresh `request_id`
+(the updater's replay protection consumes it once); a retry creates a
+NEW job row linked to the same `parent_id` chain with `attempt`+1 —
+`POST agents.update_retry` or the Jobs-page Retry button.  Replay
+protection is never weakened: a consumed request_id classifies
+`UPDATE_REPLAY` and the retry simply uses a new one.
+
+**Error codes** (stored on the job, surfaced in Jobs as `[CODE] msg`):
+`UPDATE_REPLAY`, `UPDATE_TARGET_MISMATCH`, `TLS_NAME_MISMATCH`,
+`TLS_UNKNOWN_CA`, `TRUST_MIGRATION_REQUIRED` (node needs one manual
+`install.sh --migrate`), `TLS_HANDSHAKE_FAILED`, `UPDATER_UNREACHABLE`,
+`UPDATER_API_ERROR`, `UPDATER_API_INCOMPATIBLE`,
+`PACKAGE_RELEASE_UNAVAILABLE`, `PACKAGE_DOWNLOAD_FAILED`,
+`PACKAGE_INSTALL_FAILED`, `SERVICE_RESTART_FAILED`,
+`VERSION_VERIFY_FAILED`, `HEALTH_VERIFY_FAILED`,
+`HEARTBEAT_VERIFY_FAILED`, `AGENT_UNAVAILABLE`, `UPDATER_JOB_FAILED`,
+`INVALID_VERSION`.
+
+**No SSH anywhere**: automatic SSH update/migration fallback is fully
+removed — there is no `agent-update-manual` worker, no
+`COPS_AGENT_UPDATE_SSH_FALLBACK` gate, and no fleet deploy tool.  A node
+whose trust path is broken gets `TRUST_MIGRATION_REQUIRED` and the
+operator repairs it once with `install.sh --migrate`; every later update
+then flows through the authenticated updater API.
+
+Fleet **Update-All** is gated off by default until single-node update is
+proven reproducible (`COPS_AGENT_UPDATE_ALL=1` re-enables).
+
+Jobs are reconciled against updater records every refresh cycle
 (`rollout-tick` → `cops_agent_update_jobs_reconcile`), oldest-open-job
 first — beyond the 32-asset sweep cap the queue drains FIFO so no asset
-starves — so a DISPATCHED
-job can no longer sit forever when nobody is watching the Updates tab.
+starves — so a DISPATCHED job can no longer sit forever when nobody is
+watching the Updates tab.  Updater job records live in
+`/var/lib/cops-updater/jobs` (never `/run`), so they survive the service
+restart a successful `agent.update` performs.
 
 `POST /api/v1/agents/<asset_id>/profile` (command `agent-set-profile`)
 dispatches the fixed `agent.set_profile` op — the agent validates the
@@ -395,15 +412,17 @@ optional `ttl_sec`, revocable via `repo-key-revoke`.  The mint response
 carries `ca_cert` + `ca_fingerprint` for pinning.
 
 ```bash
-# on the node — index + packages + enroll in one line:
-curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' <role>
+# on the node — index + packages + enroll in one line (repo key unlocks
+# the package index; the enr-* token authorizes enrollment):
+curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' '<enr-token>' <role>
 
 # or split: install first, enroll when ready
 curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
-cops-agent setup <role>
+cops-agent setup <role> --enrollment-token '<enr-token>'
 
-# RPM-fleet migration (per-node, manual):
-curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' --migrate
+# RPM-fleet migration (per-node, manual — reuses the node's staged
+# credentials; no key/token needed):
+curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- --migrate
 ```
 
 install.sh is platform-neutral — the only requirements are python3
@@ -465,22 +484,13 @@ registry and read the fleet through the edge listener's read-only
 command whitelist (`agent-list`, `agent-get`, `agent-resolve`);
 `COPS_AGENT_API=<url>` forces the mode.
 
-`bin/cops-agent-deploy` automates it management-side — one repo key for
-the whole list, parallel ssh/xargs (`--migrate` flips each host's
-install.sh to the RPM→pip migration path):
-
-```bash
-bin/cops-agent-deploy -P 10 -p compute comp341 comp342 ...
-bin/cops-agent-deploy -n host...          # mint token only (print for manual use)
-```
-
-xargs trial pattern:
-
-```bash
-TOK=$(bin/cops-collect agent-enroll-token /tmp/tok.json | grep -o 'enr-[a-z0-9-]*' | head -1)
-printf '%s\n' comp346 comp347 | xargs -P 10 -I{} \
-  ssh -o BatchMode=yes {} "curl -fsSLk https://hpcmgmt1:8001/cops-agent.sh | bash -s -- $TOK"
-```
+Installation is manual operator work — run `install.sh` on each node
+(fetched over the keyed edge; Agent Management shows the exact command
+with a fresh repo key).  `--migrate` performs the per-node RPM→pip
+transition.  There is deliberately **no fleet deployment tool**: the
+retired `bin/cops-agent-deploy` (parallel ssh/xargs) is gone and must
+not be replaced — once enrolled, future upgrades flow through the
+authenticated updater API, not SSH.
 
 ### Node images that purge local accounts
 
@@ -507,7 +517,6 @@ agent/cops_agent/          agent package (py3.6, EL8-compatible)
 bin/cops-agent             agent launcher
 bin/cops-updater           update controller + privileged ops launcher
 bin/cops-exporter          compatibility wrapper (transitional)
-bin/cops-agent-deploy      standardized rollout driver (token mint + stage + install)
 bin/cops-repo-publish      wheel builder + PEP 503 index publisher
 packaging/pypi/            per-dist pyproject metadata (wheel source)
 packaging/agent-repo/      install.sh — canonical node bootstrap (repo/files/)

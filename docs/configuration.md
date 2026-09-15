@@ -122,15 +122,14 @@ Protected head/login nodes may use exporter policy settings such as protected-ho
 
 ## Legacy transport controls
 
-The following controls are transitional compatibility settings:
+The following control is a transitional compatibility setting:
 
 ```text
 COPS_USE_HTTP_COLLECTOR=0
-COPS_LEGACY_SSH_FALLBACK=1
 ```
 
 - `COPS_USE_HTTP_COLLECTOR=0` explicitly disables the normal HTTP node collector.
-- `COPS_LEGACY_SSH_FALLBACK=1` allows missed HTTP nodes to be retried using the legacy SSH/IPMI worker.
+- `COPS_LEGACY_SSH_FALLBACK` is RETIRED — missed nodes are reported as failed evidence; there is no SSH retry.
 
 Do not enable them by default and do not treat them as a silent recovery mechanism.
 

@@ -209,8 +209,10 @@ def stage_update(request_id, package, desired_version, server, repo_key=""):
         return {"accepted": False, "error": "unknown package %r" % package}
     if not server or "://" not in str(server):
         return {"accepted": False, "error": "no server configured"}
-    ver = str(desired_version or "latest")
-    if not re.match(r"^[A-Za-z0-9.\-+_]{1,64}$", ver):
+    ver = str(desired_version or "")
+    # Exact version only — "latest" is resolved by the management side
+    # before dispatch; the updater never interprets a floating version.
+    if not re.match(r"^[A-Za-z0-9.\-+_]{1,64}$", ver) or ver == "latest":
         return {"accepted": False, "error": "invalid desired_version"}
     if repo_key:
         if not re.match(r"^repo-[A-Za-z0-9\-]{4,80}$", repo_key):

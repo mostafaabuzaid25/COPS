@@ -25,7 +25,6 @@ COPS_SITE_DEFAULTS <- list(
   shiny_port = 3838L,
   websockify_port = 6080L,
   tunnel_port = 3837L,
-  ssh_user = "root",
   admin_email = "admin@example.edu",
   institutional_domain = "example.edu",
   from_name = "COPS Cluster Operations",
@@ -70,7 +69,7 @@ COPS_SITE_DEFAULTS <- list(
   # SSH installer when updater-API dispatch fails.  Default OFF — a failed
   # API dispatch settles FAILED/UNCONFIRMED with a diagnostic, never a
   # silent SSH.
-  agent_update_ssh_fallback = "0",
+  agent_update_all = "0",
   # Fleet heartbeat cadence advised to agents in the heartbeat reply, and the
   # last_seen ages (seconds) at which an asset is labelled Stale / Offline.
   # Stale must exceed the largest expected interval plus jitter.
@@ -138,7 +137,6 @@ cops_site_env <- function() {
     shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "0")),
     websockify_port = as.integer(Sys.getenv("COPS_WEBSOCKIFY_PORT", "0")),
     tunnel_port = as.integer(Sys.getenv("COPS_TUNNEL_PORT", "0")),
-    ssh_user = Sys.getenv("COPS_SSH_USER", ""),
     admin_email = Sys.getenv("COPS_ADMIN_EMAIL", ""),
     institutional_domain = Sys.getenv("COPS_INSTITUTIONAL_DOMAIN", ""),
     from_name = Sys.getenv("COPS_FROM_NAME", ""),
@@ -184,7 +182,7 @@ cops_site_env <- function() {
     exporter_token_file = Sys.getenv("COPS_EXPORTER_TOKEN_FILE", ""),
     collector_command = Sys.getenv("COPS_COLLECTOR", ""),
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
-    agent_update_ssh_fallback = Sys.getenv("COPS_AGENT_UPDATE_SSH_FALLBACK", ""),
+    agent_update_all = Sys.getenv("COPS_AGENT_UPDATE_ALL", ""),
     actor_key_file = Sys.getenv("COPS_ACTOR_KEY_FILE", ""),
     service_principals_file = Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", ""),
     service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),

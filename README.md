@@ -138,7 +138,7 @@ no out-of-band fallback.
 
 Some existing normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, or `state/ssh.json`. Under the default HTTP collector those names identify the OS telemetry compatibility source, not the actual transport.
 
-Actual legacy SSH collection requires explicit operator configuration such as `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1`.
+Actual legacy SSH collection requires explicit operator configuration (`COPS_USE_HTTP_COLLECTOR=0`); the `COPS_LEGACY_SSH_FALLBACK` missed-node retry is retired.
 
 ## GPU monitoring
 

@@ -892,27 +892,35 @@ cops_agent_status_label <- function(a) {
 # Update jobs
 # ---------------------------------------------------------------------------
 
+#' Create an update-job ATTEMPT.  request_id is always freshly minted per
+#' attempt — it is the nonce the updater's replay protection consumes, so
+#' a retry must never reuse the failed attempt's value.  `parent_id`
+#' chains a retry back to the first attempt of the same logical update;
+#' `attempt` is the 1-based position in that chain.
 cops_agent_update_job_create <- function(asset_id, requested_by,
                                          desired_version = "latest",
-                                         channel = "production") {
+                                         channel = "production",
+                                         parent_id = NULL, attempt = 1L) {
   job_id <- sprintf("upd-%s-%04d",
                     format(Sys.time(), "%Y%m%d-%H%M%S"),
                     sample.int(9999L, 1L))
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
+  parent <- cops_or_dash(parent_id, job_id)
   cops_registry_exec(con,
     "INSERT INTO update_jobs
        (job_id, asset_id, requested_by, desired_version, channel, state,
-        created_at)
-     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?)",
+        request_id, parent_id, attempt, created_at)
+     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?)",
     list(job_id, asset_id, requested_by, desired_version, channel,
-         cops_registry_now()))
+         job_id, parent, as.integer(attempt), cops_registry_now()))
   cops_registry_upsert_asset(list(
     asset_id = asset_id, desired_version = desired_version,
     update_channel = channel, last_update_job = job_id,
     last_update_result = "QUEUED"), con)
   cops_agent_update_journal(job_id, "QUEUED",
-                            "update job created", con)
+                            sprintf("update job created (attempt %d)",
+                                    as.integer(attempt)), con)
   job_id
 }
 
@@ -935,21 +943,21 @@ cops_agent_latest_published <- function() {
 }
 
 cops_agent_update_job_state <- function(job_id, state, detail = "",
-                                        con = NULL) {
+                                        con = NULL, error_code = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
   now <- cops_registry_now()
   terminal <- state %in% c("SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK")
   cops_registry_exec(con,
-    sprintf("UPDATE update_jobs SET state = ?, detail = ?%s
+    sprintf("UPDATE update_jobs SET state = ?, detail = ?, error_code = ?%s
              WHERE job_id = ?",
             if (terminal) ", finished_at = ?" else
               if (state == "DISPATCHED") ", dispatched_at = ?" else ""),
     if (terminal || state == "DISPATCHED") {
-      list(state, detail, now, job_id)
+      list(state, detail, error_code %||% NA, now, job_id)
     } else {
-      list(state, detail, job_id)
+      list(state, detail, error_code %||% NA, job_id)
     })
   df <- cops_registry_query(con,
     "SELECT asset_id FROM update_jobs WHERE job_id = ?", list(job_id))
@@ -963,7 +971,8 @@ cops_agent_update_job_state <- function(job_id, state, detail = "",
     }
     cops_registry_upsert_asset(upd, con)
   }
-  cops_agent_update_journal(job_id, state, detail, con)
+  cops_agent_update_journal(job_id, state, detail, con,
+                            error_code = error_code)
   invisible(TRUE)
 }
 
@@ -971,7 +980,7 @@ cops_agent_update_job_state <- function(job_id, state, detail = "",
 #' updates appear in the dated job history alongside drains/fetches.
 #' Never fails the caller — the registry row remains authoritative.
 cops_agent_update_journal <- function(job_id, state, detail = "",
-                                      con = NULL) {
+                                      con = NULL, error_code = NULL) {
   if (!exists("cops_job_journal_write")) return(invisible(FALSE))
   tryCatch({
     own <- is.null(con)
@@ -1003,7 +1012,12 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
       actor = cops_or_dash(job$requested_by[1], ""),
       status = status,
       progress = prog,
-      message = cops_or_dash(detail, tolower(state)),
+      message = if (nzchar(cops_or_dash(error_code, ""))) {
+        sprintf("[%s] %s", error_code,
+                cops_or_dash(detail, tolower(state)))
+      } else {
+        cops_or_dash(detail, tolower(state))
+      },
       started_at = job$created_at[1],
       finished_at = if (status != "running") Sys.time() else NULL))
   }, error = function(e) NULL)
@@ -1024,20 +1038,120 @@ cops_agent_update_jobs <- function(asset_id = NULL, con = NULL) {
   }
 }
 
+#' Record the preflight matrix snapshot on a job attempt (evidence for the
+#' Job details panel — never fails the caller).
+cops_agent_update_job_preflight <- function(job_id, preflight, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  tryCatch(cops_registry_exec(con,
+    "UPDATE update_jobs SET preflight_json = ? WHERE job_id = ?",
+    list(as.character(jsonlite::toJSON(preflight, auto_unbox = TRUE)),
+         job_id)), error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' All attempts of one logical update (same parent chain), oldest first.
+cops_agent_update_attempts <- function(job_id, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  row <- cops_registry_query(con,
+    "SELECT parent_id FROM update_jobs WHERE job_id = ?", list(job_id))
+  if (!nrow(row)) return(data.frame())
+  parent <- cops_or_dash(row$parent_id[1L], job_id)
+  cops_registry_query(con,
+    paste0("SELECT * FROM update_jobs WHERE parent_id = ? OR job_id = ? ",
+           "ORDER BY attempt ASC, created_at ASC"),
+    list(parent, parent))
+}
+
+#' Create the NEXT attempt for a terminal-failed job: same asset +
+#' desired version + channel, fresh request_id, parent chain preserved.
+#' Returns the new job_id (NULL when the source job is not terminal or
+#' not found).
+cops_agent_update_job_retry <- function(job_id, requested_by, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT * FROM update_jobs WHERE job_id = ?", list(job_id))
+  if (!nrow(df)) return(NULL)
+  job <- as.list(df[1L, , drop = FALSE])
+  if (!(as.character(job$state %||% "") %in% AGENT_UPDATE_TERMINAL) ||
+      identical(as.character(job$state), "SUCCESS")) {
+    return(NULL)
+  }
+  parent <- cops_or_dash(job$parent_id, job_id)
+  prior <- cops_registry_query(con,
+    paste0("SELECT COALESCE(MAX(attempt),0) AS m FROM update_jobs ",
+           "WHERE parent_id = ? OR job_id = ?"), list(parent, parent))
+  cops_agent_update_job_create(
+    as.character(job$asset_id), requested_by,
+    desired_version = cops_or_dash(job$desired_version, "latest"),
+    channel = cops_or_dash(job$channel, "production"),
+    parent_id = parent, attempt = as.integer(prior$m[1L]) + 1L)
+}
+
 #' Register a published release (release hook entry point — registration
-#' only, never a fleet-wide package push).
+#' only, never a fleet-wide package push).  `state` is the deployability
+#' gate: BUILDING -> VALIDATING -> AVAILABLE | FAILED | RETIRED.
 cops_agent_release_register <- function(version, channel = "production",
-                                        notes = "", registered_by = "") {
+                                        notes = "", registered_by = "",
+                                        state = "AVAILABLE") {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
   cops_registry_exec(con,
-    "INSERT INTO releases (version, channel, notes, registered_by,
+    "INSERT INTO releases (version, channel, notes, state, registered_by,
                            registered_at)
-     VALUES (?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(version) DO UPDATE SET channel = excluded.channel,
-       notes = excluded.notes, registered_at = excluded.registered_at",
-    list(version, channel, notes, registered_by, cops_registry_now()))
+       notes = excluded.notes, state = excluded.state,
+       registered_at = excluded.registered_at",
+    list(version, channel, notes, state, registered_by,
+         cops_registry_now()))
   invisible(version)
+}
+
+#' Release/deploy gate for an exact version.  A version is deployable
+#' only when the exact wheel exists in the package index AND no
+#' registered release row blocks it (BUILDING/VALIDATING/FAILED/RETIRED).
+#' Unregistered versions (dev wheels) are gated purely by artifact
+#' presence.  Returns list(ok, version, reason, error_code).
+cops_agent_release_available <- function(version) {
+  want <- cops_registry_str(version %||% "")
+  if (is.na(want) || !nzchar(want) || identical(want, "latest")) {
+    return(list(ok = FALSE, version = want, error_code = "INVALID_VERSION",
+                reason = "an exact version is required"))
+  }
+  pkg_dir <- file.path(
+    Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
+    "pypi", "packages")
+  whl <- basename(Sys.glob(file.path(
+    pkg_dir, sprintf("cops_agent-%s-*.whl", want))))
+  if (!length(whl)) {
+    return(list(ok = FALSE, version = want,
+                error_code = "PACKAGE_RELEASE_UNAVAILABLE",
+                reason = sprintf("no cops_agent %s wheel in the package index",
+                                 want)))
+  }
+  rel <- tryCatch({
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con))
+    cops_registry_query(con,
+      "SELECT state FROM releases WHERE version = ?", list(want))
+  }, error = function(e) data.frame())
+  if (is.data.frame(rel) && nrow(rel)) {
+    st <- cops_or_dash(rel$state[1L], "AVAILABLE")
+    if (!identical(st, "AVAILABLE")) {
+      return(list(ok = FALSE, version = want,
+                  error_code = "PACKAGE_RELEASE_UNAVAILABLE",
+                  reason = sprintf("release %s is %s — only AVAILABLE releases deploy",
+                                   want, st)))
+    }
+  }
+  list(ok = TRUE, version = want, error_code = NA_character_,
+       reason = "", wheel = whl[1L])
 }
 
 cops_agent_releases <- function(con = NULL) {

@@ -313,16 +313,6 @@ cops_save_clusters <- function(cfg) {
   TRUE
 }
 
-#' Set up passwordless SSH from the COPS management node to a head node.
-#'
-#' Generates an SSH key pair locally (if none exists), then uses
-#' sshpass to copy the public key to the remote host. After this,
-#' all SSH-based Slurm collection works without passwords.
-#'
-#' @param host Head node hostname
-#' @param username SSH username (e.g. root)
-#' @param password SSH password (used only for the initial key copy)
-
 JSON_BEGIN <- "---COPS-JSON-BEGIN---"
 JSON_END   <- "---COPS-JSON-END---"
 
@@ -560,7 +550,7 @@ cops_slurm_confirm_state <- function(node) {
 
 #' Lightweight POST helper using the system curl binary.
 cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
-                                cert = NULL, key = NULL) {
+                                cert = NULL, key = NULL, resolve = NULL) {
   bin <- Sys.which("curl")
   if (!nzchar(bin)) {
     return(list(ok = FALSE, output = "curl command not found"))
@@ -578,8 +568,9 @@ cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
   cert_args <- if (!is.null(cert) && !is.null(key) &&
                    file.exists(cert) && file.exists(key))
     c("--cert", shQuote(cert), "--key", shQuote(key)) else character(0)
+  resolve_args <- cops_curl_resolve_args(resolve)
   args <- c("-s", "-S", "-m", "30", "--connect-timeout", "10",
-            ca_args, cert_args,
+            ca_args, cert_args, resolve_args,
             "-X", "POST",
             "-H", shQuote("Content-Type: application/json"),
             "-H", shQuote(paste0("@", hdr_file)),
@@ -612,6 +603,91 @@ cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
 # call sites exist below the registry layer; optional registry/CA deps are
 # resolved through exists()/tryCatch so this file stays self-contained.
 # ---------------------------------------------------------------------------
+
+#' curl --resolve args for a connect-address != TLS-name endpoint.
+#' `resolve` is NULL or list(host=, port=, addr=): connect to `addr` while
+#' the URL (and therefore TLS SNI/hostname verification) keeps `host`.
+#' This preserves certificate hostname validation — it is the safe
+#' equivalent of "--resolve host:port:addr", never "-k".
+cops_curl_resolve_args <- function(resolve) {
+  if (is.null(resolve)) return(character(0))
+  host <- cops_or_dash(resolve$host, "")
+  addr <- cops_or_dash(resolve$addr, "")
+  port <- suppressWarnings(as.integer(resolve$port %||% 0L))
+  if (!nzchar(host) || !nzchar(addr) || !is.finite(port) || port <= 0L ||
+      identical(host, addr)) {
+    return(character(0))
+  }
+  c("--resolve", shQuote(sprintf("%s:%d:%s", host, port, addr)))
+}
+
+#' Structured agent endpoints — the TLS server name (what the certificate
+#' must cover) is tracked separately from the connect address (where TCP
+#' goes).  Agent certs carry os_hostname + FQDN + IP SANs, so the
+#' preference order is: registered cert names first (name == address),
+#' then each name pinned to every registered IP route via --resolve (a
+#' stale DNS record or an inventory alias that is not on the cert cannot
+#' produce a curl(51) failure this way), then bare IPs last.
+#'
+#' Each entry: list(connect_address, tls_server_name, port, source,
+#' verified, url, resolve).  `verified` marks routes whose name came from
+#' the enrolled identity (os_hostname/fqdn/self-reported addresses)
+#' rather than display aliases (inventory_name/ssh_host).
+cops_agent_route_endpoints <- function(asset, port = NULL) {
+  if (is.null(asset)) return(list())
+  if (is.null(port)) port <- cops_agent_port()
+  port <- as.integer(port)
+  scheme <- cops_agent_scheme(asset)
+  routes <- tryCatch(jsonlite::fromJSON(
+    as.character(asset$routes_json %||% "{}")), error = function(e) list())
+  ips <- unique(vapply(unlist(routes$agent %||% character(0)),
+                       function(x) cops_or_dash(as.character(x), ""),
+                       character(1), USE.NAMES = FALSE))
+  ips <- ips[nzchar(ips)]
+  # Cert-covered identity names (verified) — OS hostname is what the
+  # enrollment cert is issued for; FQDN is also a cert SAN.
+  names_v <- unique(c(cops_registry_str(asset$os_hostname),
+                      cops_registry_str(asset$fqdn)))
+  names_v <- names_v[!is.na(names_v) & nzchar(names_v)]
+  # Display/alias names — usable as connect hints only, never trusted as
+  # the TLS name unless they coincide with a verified name.
+  aliases <- unique(c(cops_registry_str(asset$inventory_name),
+                      cops_registry_str(asset$slurm_name),
+                      cops_registry_str(asset$ssh_host)))
+  aliases <- aliases[!is.na(aliases) & nzchar(aliases)]
+  aliases <- setdiff(aliases, names_v)
+  mk <- function(tls_name, addr, source, verified) {
+    tls_name <- sub(":.*$", "", cops_or_dash(tls_name, ""))
+    addr <- sub(":.*$", "", cops_or_dash(addr, ""))
+    if (!nzchar(tls_name) || !nzchar(addr)) return(NULL)
+    list(connect_address = addr, tls_server_name = tls_name,
+         port = port, source = source, verified = isTRUE(verified),
+         url = sprintf("%s://%s:%d", scheme, tls_name, port),
+         resolve = if (identical(tls_name, addr)) NULL
+                   else list(host = tls_name, port = port, addr = addr))
+  }
+  eps <- list()
+  # 1) verified names via DNS
+  for (n in names_v) eps <- c(eps, list(mk(n, n, "identity", TRUE)))
+  # 2) verified names pinned to self-reported IPs (DNS-independent)
+  for (n in names_v) for (ip in ips) {
+    eps <- c(eps, list(mk(n, ip, "identity+route", TRUE)))
+  }
+  # 3) bare self-reported IPs (cert IP SANs)
+  for (ip in ips) eps <- c(eps, list(mk(ip, ip, "route", TRUE)))
+  # 4) aliases via DNS — last resort; flagged unverified so a SAN
+  #    mismatch here classifies as TLS_NAME_MISMATCH, not success.
+  for (a in aliases) eps <- c(eps, list(mk(a, a, "alias", FALSE)))
+  Filter(Negate(is.null), eps)
+}
+
+#' All candidate URLs for an asset endpoint, most-preferred first —
+#' endpoint-aware variant returning the full endpoint records.
+cops_agent_endpoint_candidates <- function(asset, path, port = NULL) {
+  eps <- cops_agent_route_endpoints(asset, port = port)
+  for (i in seq_along(eps)) eps[[i]]$url <- paste0(eps[[i]]$url, path)
+  eps
+}
 
 cops_agent_route <- function(asset) {
   cands <- cops_agent_route_candidates(asset)
@@ -719,7 +795,7 @@ cops_agent_tls <- function(asset = NULL) {
 #' reliable.  Headers with secrets are passed via a temp header file (-H @file)
 #' so the token never appears in a process list.
 cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
-                               cert = NULL, key = NULL) {
+                               cert = NULL, key = NULL, resolve = NULL) {
   bin <- Sys.which("curl")
   if (!nzchar(bin)) {
     return(list(ok = FALSE, output = "curl command not found"))
@@ -737,8 +813,9 @@ cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
   cert_args <- if (!is.null(cert) && !is.null(key) &&
                    file.exists(cert) && file.exists(key))
     c("--cert", shQuote(cert), "--key", shQuote(key)) else character(0)
+  resolve_args <- cops_curl_resolve_args(resolve)
   args <- c("-s", "-S", "-m", as.character(timeout), "--connect-timeout", "10",
-            ca_args, cert_args, hdr_args, url)
+            ca_args, cert_args, hdr_args, resolve_args, url)
   out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
   if (!is.null(attr(out, "status"))) {
     return(list(ok = FALSE, output = paste(out, collapse = " ")))
@@ -1623,32 +1700,10 @@ cops_extract_json <- function(lines) {
 #' The rack layout is NOT passed to the backend: it is loaded locally by
 #' rack_config.R and merged into the snapshot in app.R.  This keeps the rack
 #' file on the COPS management node without writing anything to the Slurm head nodes.
-#' Return TRUE only when the legacy SSH transport has been explicitly enabled.
-#'
-#' Normal COPS operation uses the HTTP API.  SSH transport is reserved for
-#' troubleshooting and is enabled only by COPS_USE_TRANSPORT_SSH=1.
-cops_ssh_transport_allowed <- function() {
-  identical(Sys.getenv("COPS_USE_TRANSPORT_SSH"), "1")
-}
-
-cops_transport_ssh <- function(args) {
-  # SSH transport is an explicit operator opt-in.  Normal COPS operation goes
-  # through the HTTP API (cops_transport_http).  This prevents an unavailable
-  # API from silently switching to SSH.
-  if (!cops_ssh_transport_allowed()) {
-    return(list(lines = c("SSH transport is disabled; set COPS_USE_TRANSPORT_SSH=1 to enable."),
-                status = 127L))
-  }
-  # The collector runs locally on the COPS management node and dispatches to
-  # configured head nodes for Slurm, and to BMCs/compute nodes directly.
-  collector <- COPS_CONFIG$collector
-  collector_args <- vapply(args, shQuote, character(1), USE.NAMES = FALSE)
-  out <- suppressWarnings(system2(collector, args = collector_args,
-                                  stdout = TRUE, stderr = TRUE,
-                                  timeout = COPS_CONFIG$ssh_timeout))
-  status <- attr(out, "status")
-  list(lines = out, status = if (is.null(status)) 0L else status)
-}
+# The legacy SSH collection transport (cops_transport_ssh /
+# COPS_USE_TRANSPORT_SSH) is RETIRED and removed — COPS is API-first;
+# SSH remains only for the interactive console and manual operator
+# bootstrap, never data collection.
 
 #' Shared service token for the COPS backend API.
 #'
@@ -1815,8 +1870,8 @@ cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
 
 #' Normalized error object, shaped like the collector's own error envelope so
 #' callers handle transport and backend failures identically (rule 46).
-cops_error <- function(status, message, detail = NULL) {
-  list(ok = FALSE, data = NULL,
+cops_error <- function(status, message, detail = NULL, data = NULL) {
+  list(ok = FALSE, data = data,
        error = list(status = status, message = message, detail = detail))
 }
 
@@ -1846,7 +1901,7 @@ cops_call <- function(command, args = character(0), reason = "", actor = "", tim
     if (nzchar(cops_or_dash(base, "")) || nzchar(COPS_CONFIG$api_base))
       cops_transport_http(argv, actor = actor, reason = reason,
                           timeout = timeout, base = base, payload = payload)
-    else cops_transport_ssh(argv),
+    else stop("no COPS API base configured (api_base) — the SSH transport is retired"),
     error = function(e) list(lines = character(0), status = -1L,
                              message = conditionMessage(e))
   )

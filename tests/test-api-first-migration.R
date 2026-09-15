@@ -55,17 +55,15 @@ expect_no_match <- function(text, pattern, message) {
     stop(message, call. = FALSE)
 }
 
-# --- legacy SSH transport gating --------------------------------------------
+# --- legacy SSH collection transport is RETIRED ------------------------------
 
-old_transport <- Sys.getenv("COPS_USE_TRANSPORT_SSH")
-Sys.unsetenv("COPS_USE_TRANSPORT_SSH")
-res <- cops_transport_ssh("health")
-expect_equal(res$status, 127L, "legacy SSH transport is disabled by default")
-expect_match(res$lines, "disabled", "SSH transport error mentions disabled state")
-Sys.setenv(COPS_USE_TRANSPORT_SSH = "1")
-res <- cops_transport_ssh("__dummy__")
-expect(!res$status == 127L, "explicit opt-in enables SSH transport attempts")
-if (nzchar(old_transport)) Sys.setenv(COPS_USE_TRANSPORT_SSH = old_transport) else Sys.unsetenv("COPS_USE_TRANSPORT_SSH")
+# cops_transport_ssh / COPS_USE_TRANSPORT_SSH are removed entirely —
+# collection is API-first; SSH stays for the interactive console and
+# manual operator bootstrap only.
+expect(!exists("cops_transport_ssh"),
+       "legacy SSH collection transport is removed")
+expect(!exists("cops_ssh_transport_allowed"),
+       "COPS_USE_TRANSPORT_SSH gate is removed")
 
 # --- HTTP transport does not silently fall back to SSH ------------------------
 
@@ -77,7 +75,7 @@ expect(res$status %in% c(-1L, 124L, 7L) ||
 
 # --- SSH/SCP exporter installer is fully retired ------------------------------
 
-# The pip install.sh + cops-agent-deploy pipeline replaced it; the script
+# The pip install.sh manual bootstrap replaced it; the script
 # itself must not come back.
 expect(!file.exists("bin/cops-exporter-install"),
        "cops-exporter-install (SSH/SCP push installer) is deleted")

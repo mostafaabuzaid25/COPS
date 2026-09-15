@@ -7178,8 +7178,6 @@ server <- function(input, output, session) {
           textInput("cfg_cluster_head", "Head node hostname",
                     placeholder = paste0("e.g. ", cops_site()$slurm_head_example), width = "240px")
         ),
-        textInput("cfg_cluster_ssh_user", "SSH username",
-                  placeholder = "e.g. root (set up passwordless SSH manually)", width = "240px"),
         div(class = "form-group",
           tags$label(`for` = "cfg_cluster_color", "Cluster color"),
           tags$input(id = "cfg_cluster_color", type = "color", value = "#2F6E8F",
@@ -7187,15 +7185,6 @@ server <- function(input, output, session) {
                      oninput = "$('#cfg_cluster_color_hex').val(this.value.toUpperCase()).trigger('change');"),
           textInput("cfg_cluster_color_hex", NULL, value = "#2F6E8F", width = "120px"),
           div(class = "cops-muted", "Custom color used by rack badges and group indicators.")
-        ),
-        div(class = "form-group",
-          tags$label("Node naming convention"),
-          div(class = "cops-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
-          textInput("cfg_cluster_naming_before", "Text before number",
-                    value = "", width = "100px",
-                    placeholder = "e.g. comp"),
-          textInput("cfg_cluster_naming_after", "Text after number",
-                    value = "", width = "100px")
         ),
         conditionalPanel(
           condition = "input.cfg_cluster_kind == 'slurm'",
@@ -7205,7 +7194,7 @@ server <- function(input, output, session) {
         conditionalPanel(
           condition = "input.cfg_cluster_kind != 'slurm'",
           div(class = "cops-muted",
-              paste0("Nodes in this hardware group must be reachable from ", cops_site()$mgmt, " via SSH using the naming convention above. "))
+              "Nodes in this hardware group are managed through enrolled Target Agents — node identity comes from the agent, never a naming convention.")
         )
       ),
       footer = tagList(
@@ -7236,7 +7225,6 @@ server <- function(input, output, session) {
     public <- trimws(input$cfg_cluster_public)
     kind <- tolower(input$cfg_cluster_kind %||% "slurm")
     head <- tolower(trimws(input$cfg_cluster_head %||% ""))
-    ssh_user <- trimws(input$cfg_cluster_ssh_user)
     cluster_color <- toupper(trimws(cops_or_dash(input$cfg_cluster_color_hex, "#2F6E8F")))
     if (!grepl("^#[0-9A-F]{6}$", cluster_color)) cluster_color <- "#2F6E8F"
     if (!nzchar(public)) {
@@ -7277,13 +7265,8 @@ server <- function(input, output, session) {
       public_name = public,
       kind = kind,
       head_node = if (kind == "slurm") head else "",
-      ssh_username = ssh_user,
       slurm_partitions = list(),
-      color = cluster_color,
-      naming = list(
-        before = as.character(trimws(input$cfg_cluster_naming_before)),
-        after = as.character(trimws(input$cfg_cluster_naming_after))
-      )
+      color = cluster_color
     )))
     cops_save_clusters(cfg)
     removeModal()
@@ -7339,9 +7322,6 @@ server <- function(input, output, session) {
                 textInput("cfg_edit_head", "Head node hostname",
                           value = cl_local$head_node %||% "", width = "200px")
               ),
-              textInput("cfg_edit_ssh_user", "SSH username",
-                        value = if (!is.null(cl_local$ssh_username)) cl_local$ssh_username else "",
-                        width = "200px"),
               div(class = "form-group",
                 tags$label(`for` = "cfg_edit_color", "Cluster color"),
                 div(class = "cops-color-picker",
@@ -7354,16 +7334,6 @@ server <- function(input, output, session) {
                     width = "120px"),
                   span(class = "cops-muted", "Applied immediately after Save.")
                 )
-              ),
-              div(class = "form-group",
-                tags$label("Node naming convention"),
-                div(class = "cops-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
-                textInput("cfg_edit_naming_before", "Text before number",
-                          value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$before)) cl_local$naming$before else "",
-                          width = "100px"),
-                textInput("cfg_edit_naming_after", "Text after number",
-                          value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$after)) cl_local$naming$after else "",
-                          width = "100px")
               ),
             ),
             footer = tagList(
@@ -7401,7 +7371,6 @@ server <- function(input, output, session) {
     new_public <- trimws(input$cfg_edit_public)
     new_kind <- tolower(input$cfg_edit_kind %||% "slurm")
     new_head <- tolower(trimws(input$cfg_edit_head %||% ""))
-    new_ssh_user <- trimws(input$cfg_edit_ssh_user)
     new_color <- toupper(trimws(cops_or_dash(input$cfg_edit_color_hex, "#2F6E8F")))
     if (!grepl("^#[0-9A-F]{6}$", new_color)) {
       showNotification("Choose a valid group color", type = "error")
@@ -7425,12 +7394,7 @@ server <- function(input, output, session) {
         } else {
           cfg$clusters[[i]]$head_node <- ""
         }
-        cfg$clusters[[i]]$ssh_username <- new_ssh_user
         cfg$clusters[[i]]$color <- new_color
-        cfg$clusters[[i]]$naming <- list(
-          before = as.character(trimws(input$cfg_edit_naming_before)),
-          after = as.character(trimws(input$cfg_edit_naming_after))
-        )
         if (new_kind == "none") {
           # For hardware groups the internal key follows the public name
           cfg$clusters[[i]]$name <- new_public

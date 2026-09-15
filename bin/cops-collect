@@ -111,37 +111,13 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
                             channel = p$channel %||% "production",
                             actor = actor)
     },
-    # Detached worker behind cops_agent_update_manual_start(): runs the
-    # manual SSH update for an asset whose API dispatch failed, then writes
-    # the terminal job state so the UI/reconcile sees the real outcome.
-    "agent-update-manual" = {
+    # Retry a terminal-failed update job — creates a NEW attempt with a
+    # fresh request_id linked to the same parent chain, then dispatches
+    # it.  There is deliberately no SSH/manual-install subcommand: node
+    # bootstrap and migration are manual operator work via install.sh.
+    "agent-update-retry" = {
       p <- read_payload(args[2])
-      jid <- p$job_id %||% ""
-      asset <- cops_registry_get_asset(p$asset_id %||% "")
-      if (is.null(asset) || !nzchar(jid)) {
-        cops_error("invalid_request", "asset_id + job_id required")
-      } else {
-        res <- tryCatch(
-          cops_agent_update_manual(asset, jid,
-                                   p$desired_version %||% "latest"),
-          error = function(e) list(ok = FALSE,
-                                   message = conditionMessage(e)))
-        # Reconcile can settle the job while the worker runs — never
-        # overwrite a terminal state (e.g. an API-verified SUCCESS).
-        cur_state <- tryCatch({
-          con <- cops_registry_db(); cops_registry_init(con)
-          on.exit(cops_registry_close(con))
-          cur <- cops_registry_query(con,
-            "SELECT state FROM update_jobs WHERE job_id = ?", list(jid))
-          if (nrow(cur)) as.character(cur$state[1L]) else ""
-        }, error = function(e) "")
-        if (!cur_state %in% AGENT_UPDATE_TERMINAL) {
-          cops_agent_update_job_state(
-            jid, if (isTRUE(res$ok)) "SUCCESS" else "FAILED",
-            cops_or_dash(res$message, ""))
-        }
-        list(ok = isTRUE(res$ok), data = res)
-      }
+      cops_svc_agent_update_retry(p$job_id %||% "", actor = actor)
     },
     "agent-set-profile" = {
       p <- read_payload(args[2])

@@ -155,10 +155,12 @@ no data-view grant receive an empty operational snapshot.
   request (RPM-style `1.1.0-0.devN` normalizes to PEP440 `1.1.0.devN`),
   refresh the management CA before restart, and fail loudly when the
   services or the version are wrong — a successful exit with the old
-  build running is FAILURE. Automatic SSH update fallback is removed
-  from the default flow (`COPS_AGENT_UPDATE_SSH_FALLBACK=1` re-enables
-  it as an explicit operator recovery action; jobs otherwise settle
-  FAILED/UNCONFIRMED with the dispatch diagnostic).
+  build running is FAILURE. Automatic SSH update fallback is fully
+  removed — there is no SSH recovery path in the update flow; jobs
+  settle FAILED/UNCONFIRMED with a classified `error_code`, and a node
+  whose trust path is broken gets `TRUST_MIGRATION_REQUIRED` (operator
+  repairs it once via `install.sh --migrate`, then every later update
+  flows through the authenticated updater API).
 - The agent hardware API (`/api/v1/hardware/*`) uses OS-native sources
   plus local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`) only.
   No network transport exists in the agent hardware path — no Redfish,

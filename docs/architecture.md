@@ -91,7 +91,7 @@ COPS keeps independent source state and provenance even though the default trans
 
 Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json`, and `ipmi`. Under the default runtime these names identify the **source schema**, not the transport: "ipmi" records are produced by the node agent's local in-band collector, and "ssh" records are the OS telemetry shape — neither implies a management-side SSH or BMC-network connection.
 
-Actual SSH collection is legacy and requires explicit operator opt-in (`COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1`).
+Actual SSH collection is legacy and requires explicit operator opt-in (`COPS_USE_HTTP_COLLECTOR=0`). The `COPS_LEGACY_SSH_FALLBACK` missed-node retry is retired — unreachable nodes are reported as failed evidence.
 
 ## Command execution boundary
 

@@ -145,9 +145,13 @@ sudo install -m 0600 /dev/null /etc/cops-hpc-ops/exporter.token
 
 The exporter fails closed for action endpoints when no token is configured.
 
-### Administrator-assisted deployment
+### Operator installation
 
-`bin/cops-agent-deploy` uses SSH to run `install.sh` on inventory nodes as an explicit administrator bootstrap mechanism. That is deployment tooling, not the runtime monitoring architecture.
+Node bootstrap is manual operator work: run `install.sh` on each node
+(fetched over the keyed edge — see Agent Management for the exact
+command). `--migrate` performs the RPM→pip transition on legacy nodes.
+There is no fleet deployment tool — COPS manages an agent after it is
+installed/enrolled; it never installs one by itself.
 
 Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote agents automatically.
 
@@ -186,7 +190,6 @@ Relevant migration controls include:
 
 ```text
 COPS_USE_HTTP_COLLECTOR=0
-COPS_LEGACY_SSH_FALLBACK=1
 ```
 
 These settings are transitional/legacy controls, not recommended steady-state architecture.

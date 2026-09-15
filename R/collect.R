@@ -1521,67 +1521,15 @@ cops_collect_nodes <- function(racks = NULL) {
 
   missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
 
-  # The HTTP exporter is the runtime collection transport.  Nodes the exporter
-  # did not answer are reported as failed/missing evidence — there is no
-  # silent SSH fallback.  COPS_LEGACY_SSH_FALLBACK=1 is an explicit operator
-  # opt-in kept for the exporter rollout transition; it runs the legacy
-  # SSH/IPMI worker for only the missed hosts.
-  ssh_fallback <- identical(Sys.getenv("COPS_LEGACY_SSH_FALLBACK"), "1")
-  if (use_http && length(missing_hosts) > 0L && !ssh_fallback) {
+  # The HTTP exporter/agent API is the only runtime collection transport.
+  # Nodes it did not answer are reported as failed/missing evidence —
+  # there is no SSH fallback at all (the COPS_LEGACY_SSH_FALLBACK opt-in
+  # is retired; SSH collection must not come back when an API exists).
+  if (use_http && length(missing_hosts) > 0L) {
     cops_fetch_progress_update(
       node = "*", state = "running",
       message = sprintf("%d nodes unreachable via exporter (marked failed)",
                         length(missing_hosts)))
-  }
-  if (use_http && length(missing_hosts) > 0L && ssh_fallback) {
-    cops_fetch_progress_update(
-      node = "*", state = "running",
-      message = sprintf("COPS_LEGACY_SSH_FALLBACK=1: retrying %d nodes over SSH/IPMI",
-                        length(missing_hosts)))
-
-    fallback_tsv <- tempfile("cops-fallback-input-", fileext = ".tsv")
-    con <- file(fallback_tsv, "w")
-    for (i in seq_len(total)) {
-      if (!(targets[i] %in% missing_hosts)) next
-      host <- cops_clean_scalar(servers$hostname[i])
-      bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-      if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host)
-      ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-      if (!nzchar(ssh_target)) ssh_target <- host
-      cluster <- cops_node_cluster(host, node_clusters, racks = servers)
-      ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
-      if (is.null(ssh_head)) ssh_head <- ""
-      node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
-      writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_profile), collapse = "\t"), con)
-    }
-    close(con)
-
-    fb_cmd <- legacy_cmd(fallback_tsv)
-    fb_res <- exec_local_bash(fb_cmd, timeout = timeout_secs)
-    if (fb_res$status != 0L && !timed_out) {
-      warning("cops_collect_nodes: legacy fallback command failed: ", cops_or_dash(fb_res$stderr))
-    }
-
-    json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
-    json_new <- setdiff(json_files, json_known)
-    if (length(json_new) > 0) {
-      results <- cops_process_raw_node_batch(json_new, inventory_users)
-      for (i in seq_along(json_new)) {
-        f <- json_new[[i]]
-        res <- results[[i]]
-        cops_fetch_progress_update(node = res$host, state = res$state,
-                                  message = res$message)
-        processed_hosts <- unique(c(processed_hosts, cops_clean_scalar(res$host)))
-        file.remove(f)
-        json_known <- c(json_known, f)
-      }
-      if (length(json_new) > 0) cops_fetch_progress_write(force = TRUE)
-    }
-
-    missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
-    if (length(missing_hosts) == 0L) {
-      process_failed <- FALSE
-    }
   }
 
   if (length(missing_hosts)) {
@@ -3418,7 +3366,7 @@ cops_slurm_clusters_from_cache <- function() {
     found[[length(found) + 1L]] <- list(
       name = cops_clean_scalar(rec$cluster),
       public_name = cops_clean_scalar(rec$display_name, cops_clean_scalar(rec$cluster)),
-      login_node = cops_clean_scalar(rec$login_node), ssh_user = "root")
+      login_node = cops_clean_scalar(rec$login_node))
   }
   list(clusters = found)
 }

@@ -13,6 +13,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent update reproducibility + fleet SSH retirement
+
+- `bin/cops-agent-deploy` deleted — no fleet SSH installer exists and none
+  may be added. Manual keyed `install.sh` (curl) is the only live
+  bootstrap; Agent Management shows install/migrate/setup one-liners with
+  the separated `repo-*` (package index) vs `enr-*` (enrollment)
+  credential model and never renders a `0.0.0.0` URL.
+- Update pipeline made deterministic: exact-version resolution before
+  dispatch (updater itself rejects `latest`), AVAILABLE-release gate,
+  updater/TLS/trust preflight (`TLS_NAME_MISMATCH`,
+  `TRUST_MIGRATION_REQUIRED`, `UPDATER_UNREACHABLE`, …), verified
+  route/TLS-server-name selection (`--resolve` semantics, verification
+  always on), unique `request_id` per dispatch with parent/attempt
+  lineage, retry mints a new attempt + request_id, bounded VERIFYING with
+  fresh-post-update-heartbeat as final evidence, classified `error_code`
+  on every terminal job.
+- `agent-update-manual`, `COPS_AGENT_UPDATE_SSH_FALLBACK`,
+  `COPS_LEGACY_SSH_FALLBACK`, and the dead `cops_transport_ssh()` call
+  site removed — no SSH update/repair/collection fallback remains;
+  `COPS_USE_HTTP_COLLECTOR=0` stays an explicit opt-in only.
+- Frontend legacy scrub: SSH username and node naming convention
+  ("text before/after number") removed from cluster config UI, runtime
+  config, and writers; `RULE.md` added at repo root and referenced from
+  `AGENTS.md`. Fleet Update-All gated behind `COPS_AGENT_UPDATE_ALL=1`
+  until single-node update is proven reproducible.
+
 ### Hardware acquisition: management-side BMC transports retired
 
 - All management-side BMC transports are removed: no Redfish, no LANplus,

@@ -195,15 +195,22 @@ cops_registry_schema <- function() {
       channel TEXT,
       state TEXT DEFAULT 'QUEUED',
       detail TEXT,
+      request_id TEXT,
+      parent_id TEXT,
+      attempt INTEGER DEFAULT 1,
+      error_code TEXT,
+      preflight_json TEXT,
       created_at TEXT,
       dispatched_at TEXT,
       finished_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_update_jobs_asset ON update_jobs(asset_id)",
+    "CREATE INDEX IF NOT EXISTS idx_update_jobs_parent ON update_jobs(parent_id)",
     "CREATE TABLE IF NOT EXISTS releases (
       version TEXT PRIMARY KEY,
       channel TEXT,
       notes TEXT,
+      state TEXT DEFAULT 'AVAILABLE',
       registered_by TEXT,
       registered_at TEXT
     )"
@@ -213,7 +220,10 @@ cops_registry_schema <- function() {
 # Registry schema version.  Bump and add a numbered migration step below
 # whenever the shape changes; init fails closed on any migration error so
 # a half-upgraded registry is never silently used.
-COPS_REGISTRY_SCHEMA_VERSION <- 3L
+#   3 -> 4: update_jobs gains request_id/parent_id/attempt/error_code/
+#           preflight_json (update attempt lineage + structured failure);
+#           releases gains state (AVAILABLE gate for deployability).
+COPS_REGISTRY_SCHEMA_VERSION <- 4L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -315,6 +325,34 @@ cops_registry_init <- function(con = NULL) {
     "UPDATE aliases SET first_seen = created_at WHERE first_seen IS NULL")
   DBI::dbExecute(con,
     "UPDATE aliases SET last_seen = created_at WHERE last_seen IS NULL")
+
+  # Same additive pattern for update_jobs (attempt lineage + structured
+  # errors, schema v4) and releases (AVAILABLE deployability gate).
+  ucols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(update_jobs)")$name, error = function(e) character(0))
+  for (uc in c("request_id TEXT", "parent_id TEXT",
+               "attempt INTEGER DEFAULT 1", "error_code TEXT",
+               "preflight_json TEXT")) {
+    cname <- strsplit(uc, " ")[[1L]][1L]
+    if (!(cname %in% ucols)) {
+      DBI::dbExecute(con, sprintf("ALTER TABLE update_jobs ADD COLUMN %s", uc))
+    }
+  }
+  # A request_id was implicit in job_id on pre-v4 rows — keep it explicit.
+  DBI::dbExecute(con,
+    "UPDATE update_jobs SET request_id = job_id WHERE request_id IS NULL")
+  DBI::dbExecute(con,
+    "UPDATE update_jobs SET parent_id = job_id WHERE parent_id IS NULL")
+  DBI::dbExecute(con,
+    "UPDATE update_jobs SET attempt = 1 WHERE attempt IS NULL")
+  rcols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(releases)")$name, error = function(e) character(0))
+  if (!("state" %in% rcols)) {
+    DBI::dbExecute(con,
+      "ALTER TABLE releases ADD COLUMN state TEXT DEFAULT 'AVAILABLE'")
+    DBI::dbExecute(con,
+      "UPDATE releases SET state = 'AVAILABLE' WHERE state IS NULL")
+  }
 
   if (cur < COPS_REGISTRY_SCHEMA_VERSION) {
     DBI::dbExecute(con, sprintf("PRAGMA user_version = %d",

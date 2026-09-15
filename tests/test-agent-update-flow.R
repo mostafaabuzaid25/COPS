@@ -1,20 +1,36 @@
 #!/usr/bin/env Rscript
 
-# Agent update flow tests — multi-candidate dispatch routing, the manual
-# SSH fallback path, and job reconciliation.  All transports are mocked:
-# no HTTP, SSH, dnf, or privd call ever leaves the process.
+# Agent update flow tests — the reproducible update pipeline:
+#   exact-version + release gate -> PREFLIGHT (endpoint/TLS/trust) ->
+#   dispatch (verified endpoint only) -> reconcile (updater job record +
+#   fresh-heartbeat evidence).  Every transport is mocked; no HTTP, SSH,
+#   pip, or systemctl call ever leaves the process.
+#
+# Covers the ten required failure/success classes:
+#   SUCCESS / REPLAY / LEGACY-NAME / SAN FAILURE / UNKNOWN CA /
+#   INSTALL-OK-VERIFY-MISSING / PIP FAILURE / RESTART DELAY /
+#   WRONG VERSION / STALE HEARTBEAT
 
 repo <- getwd()
 tmp <- tempfile("cops-agent-update-test-")
 dir.create(tmp, recursive = TRUE)
+
+# Fake package index — release gating needs exact wheel files.
+repo_dir <- file.path(tmp, "agent-repo", "pypi", "packages")
+dir.create(repo_dir, recursive = TRUE)
+for (v in c("1.1.0.dev15", "1.1.0.dev16")) {
+  file.create(file.path(
+    repo_dir, sprintf("cops_agent-%s-py3-none-any.whl", v)))
+}
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
+           COPS_AGENT_REPO_DIR = file.path(tmp, "agent-repo"),
            COPS_BASE = repo)
+Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "auth.R"))
 source(file.path(repo, "R", "api_client.R"))
-source(file.path(repo, "R", "ssh.R"))
 source(file.path(repo, "R", "auth", "permissions.R"))
 source(file.path(repo, "R", "auth_permissions.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
@@ -30,287 +46,445 @@ expect_equal <- function(actual, expected, message) {
                                          ", expected ", deparse(expected),
                                          call. = FALSE)
 }
-
-# Seed an asset whose first route candidate is a name the agent cert does
-# not cover — the dispatch must fall through to a SAN'd name.
-cops_registry_upsert_asset(list(
-  asset_id = "node-upd1", inventory_name = "upd-short",
-  os_hostname = "upd-node", fqdn = "upd-node.priv.example.edu",
-  ssh_host = "upd-ssh", agent_id = "agent-upd1",
-  certificate_serial = "0A1B", status = "healthy"))
-asset <- cops_registry_get_asset("node-upd1")
-
-# --- Route candidates ---------------------------------------------------------
-cands <- cops_agent_route_candidates(asset)
-expect_equal(cands[1], "upd-node.priv.example.edu",
-             "fqdn leads the route candidates")
-expect("upd-ssh" %in% cands && "upd-node" %in% cands &&
-         "upd-short" %in% cands,
-       "all registered names are candidates")
-expect_equal(length(cands), length(unique(cands)),
-             "candidates are deduplicated")
-
-urls <- cops_agent_url_candidates(asset, "/api/update-agent",
-                                  port = cops_updater_port())
-expect(all(grepl("^https://", urls)),
-       "enrolled (cert) asset gets https candidate URLs")
-expect(grepl(":3837/api/update-agent$", urls[1]),
-       "candidate URL carries updater port + path")
-# Update dispatch targets only the updater :3837 candidates — an RPM-era
-# node without cops-updater must NOT be handed to the retired privd/dnf
-# path; dispatch failure routes it to the install.sh --migrate fallback.
-expect(!any(grepl(":3835/api/v1/agent/actions", urls)),
-       "no privd-era :3835 action endpoint survives in update dispatch")
-
-# --- Multi-candidate dispatch --------------------------------------------------
-env <- new.env()
-env$tried <- character(0)
-env$fail_first <- TRUE
-cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
-                                cert = NULL, key = NULL) {
-  env$tried <- c(env$tried, url)
-  if (env$fail_first && length(env$tried) == 1L) {
-    # Transport failure on the first candidate (e.g. curl status 51).
-    return(list(ok = FALSE, output = "curl: (51) SSL certificate verify failed"))
-  }
-  list(ok = TRUE,
-       output = list(ok = TRUE,
-                     data = list(accepted = TRUE, request_id = "rid-9")))
-}
-d <- cops_agent_dispatch_update(asset, "upd-job-1", "latest", "production")
-expect(isTRUE(d$ok), "dispatch falls through to a working candidate")
-expect(length(env$tried) >= 2, "dispatch retried after transport failure")
-expect_equal(d$request_id, "rid-9", "agent request_id is returned")
-
-env$fail_first <- FALSE
-env$fail_all <- TRUE
-cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
-                                cert = NULL, key = NULL) {
-  env$tried <- c(env$tried, url)
-  if (isTRUE(env$fail_all)) {
-    return(list(ok = FALSE, output = "curl: (7) connection refused"))
-  }
-  list(ok = TRUE, output = list(ok = TRUE,
-                                data = list(accepted = TRUE)))
-}
-env$tried <- character(0)
-d <- cops_agent_dispatch_update(asset, "upd-job-2", "latest", "production")
-expect(!isTRUE(d$ok), "all-dead candidates fail the dispatch")
-expect_equal(length(env$tried), length(urls),
-             "every candidate was attempted before failing")
-expect(grepl("curl", d$message), "the real transport error is reported")
-
-# --- svc update: dispatch failure -> FAILED by default, manual only ------
-# under the explicit COPS_AGENT_UPDATE_SSH_FALLBACK=1 gate.
-env$manual_started <- FALSE
-cops_agent_update_manual_start <- function(asset, job_id, desired_version) {
-  env$manual_started <- list(asset_id = asset$asset_id, job_id = job_id,
-                             desired_version = desired_version)
-  TRUE
-}
 cops_is_permitted <- function(actor, perm, roles = NULL) TRUE
 
-# Default (flag unset): a failed API dispatch settles FAILED with the
-# diagnostic — the SSH installer must never run silently.  cops_site()
-# caches into .GlobalEnv$COPS_SITE at source time, so each flag flip must
-# drop the cache to be seen.
-Sys.unsetenv("COPS_AGENT_UPDATE_SSH_FALLBACK")
-if (exists("COPS_SITE", envir = .GlobalEnv))
-  rm("COPS_SITE", envir = .GlobalEnv)
-env$manual_started <- NULL
-r <- cops_svc_agent_update("node-upd1", actor = "tester")
-expect(!isTRUE(r$ok), "dispatch failure with fallback off is an error")
-expect(is.null(env$manual_started),
-       "no SSH installer runs when the fallback gate is off")
-expect(grepl("SSH fallback disabled", r$error$message, fixed = TRUE),
-       "the failure says SSH fallback is disabled and why")
-con <- cops_registry_db(); cops_registry_init(con)
-job <- cops_registry_query(con,
-  "SELECT state, detail FROM update_jobs WHERE asset_id = 'node-upd1'
-   ORDER BY created_at DESC LIMIT 1", list())
-expect_equal(job$state[1], "FAILED",
-             "the update job settles FAILED, not stuck or fake-success")
-cops_registry_close(con)
+# --- Mock transport -------------------------------------------------------
+# gets/posts map a URL SUBSTRING to a canned response (first match wins).
+# Recorded calls let assertions prove which endpoint was used.
+mock <- new.env()
+mock_reset <- function() {
+  mock$gets <- list(); mock$posts <- list()
+  mock$get_calls <- character(0); mock$post_calls <- character(0)
+  mock$resolves <- list()
+}
+mock_reset()
 
-# Explicit operator gate: COPS_AGENT_UPDATE_SSH_FALLBACK=1 re-enables the
-# manual installer path for this dispatch.
-Sys.setenv(COPS_AGENT_UPDATE_SSH_FALLBACK = "1")
-if (exists("COPS_SITE", envir = .GlobalEnv))
-  rm("COPS_SITE", envir = .GlobalEnv)
-r <- cops_svc_agent_update("node-upd1", actor = "tester")
-expect(isTRUE(r$ok), "update returns ok while manual fallback runs")
-expect_equal(r$data$path, "manual", "fallback path is reported")
-expect(isTRUE(env$manual_started$asset_id == "node-upd1"),
-       "manual fallback was launched for the asset")
-con <- cops_registry_db(); cops_registry_init(con)
-job <- cops_registry_query(con,
-  "SELECT state, detail FROM update_jobs WHERE job_id = ?",
-  list(r$data$job_id))
-cops_registry_close(con)
-expect_equal(job$state[1], "DISPATCHED",
-             "manual fallback job stays open until the worker finishes")
-expect(grepl("manual", job$detail[1]), "job detail names the manual path")
-
-# Identical in-flight update -> idempotent return of the existing job, not
-# a duplicate and not a failure.
-cops_agent_update_manual_start <- function(...) FALSE
-r2 <- cops_svc_agent_update("node-upd1", actor = "tester")
-expect(isTRUE(r2$ok) && isTRUE(r2$duplicate),
-       "duplicate active request returns the existing job")
-expect_equal(r2$data$job_id, r$data$job_id,
-             "idempotent return carries the in-flight job id")
-
-# A DIFFERENT desired version is a new operation — dispatch failure with no
-# manual launch = failure.
-r3 <- cops_svc_agent_update("node-upd1", desired_version = "9.9.9",
-                            actor = "tester")
-expect(!isTRUE(r3$ok), "no dispatch + no manual launch = failure")
-expect(grepl("connection refused", r3$error$message),
-       "failure carries the api dispatch error")
-
-# --- Manual worker -------------------------------------------------------------
-cops_agent_latest_published_version <- function() "1.1.0"
-menv <- new.env()
-menv$hosts <- character(0)
-cops_agent_ssh_run <- function(host, remote) {
-  menv$hosts <- c(menv$hosts, host)
-  if (length(menv$hosts) == 1L) {
-    return(structure("ssh: connect to host x port 22: refused",
-                     status = 255L))
+match_rule <- function(rules, url) {
+  for (r in rules) if (grepl(r$pat, url, fixed = TRUE)) return(r$res)
+  NULL
+}
+cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
+                               cert = NULL, key = NULL, resolve = NULL) {
+  mock$get_calls <- c(mock$get_calls, url)
+  mock$resolves[[length(mock$resolves) + 1L]] <- resolve
+  res <- match_rule(mock$gets, url)
+  if (is.null(res)) {
+    return(list(ok = FALSE, output = "curl: (7) connection refused"))
   }
-  "[cops-install] done: cops-agent 1.1.0 agent=active"
+  res
 }
-cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
-                                 port = NULL) {
-  if (grepl("version", path)) {
-    return(list(ok = TRUE, output = list(version = "1.1.0")))
+cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
+                                cert = NULL, key = NULL, resolve = NULL) {
+  mock$post_calls <- c(mock$post_calls, url)
+  mock$resolves[[length(mock$resolves) + 1L]] <- resolve
+  res <- match_rule(mock$posts, url)
+  if (is.null(res)) {
+    return(list(ok = FALSE, output = "curl: (7) connection refused"))
   }
-  list(ok = TRUE, output = list(status = "ok"))
+  res
 }
-m <- cops_agent_update_manual(asset, "upd-job-3",
-                              desired_version = "1.1.0", verify_wait_s = 5L)
-expect(isTRUE(m$ok), "manual update succeeds after a failed first host")
-expect(grepl("1.1.0", m$message), "manual success reports the version")
-expect(length(menv$hosts) >= 2, "manual update tried the next host")
+rule <- function(pat, res) list(pat = pat, res = res)
+api_ok <- function(data) list(ok = TRUE, output = data)
+api_err <- function(msg) list(ok = FALSE,
+                              output = list(error = list(message = msg)))
+curl_err <- function(txt) list(ok = FALSE, output = txt)
 
-# Healthy answer carrying the OLD version is not success — the agent
-# answering mid-migrate still reports the pre-update build; the verify
-# loop must keep waiting rather than crediting the job.
-cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
-                                 port = NULL) {
-  if (grepl("version", path)) {
-    return(list(ok = TRUE, output = list(version = "1.0.9")))
-  }
-  list(ok = TRUE, output = list(status = "ok"))
+iso <- function(secs_ago = 0) {
+  format(Sys.time() - secs_ago, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 }
-m <- cops_agent_update_manual(asset, "upd-job-3b",
-                              desired_version = "1.1.0", verify_wait_s = 1L)
-expect(!isTRUE(m$ok), "stale version answer is not a successful update")
 
-# All hosts dead -> real error, never silent success.
-cops_agent_ssh_run <- function(host, remote) {
-  structure("ssh: connect timed out", status = 255L)
-}
-m <- cops_agent_update_manual(asset, "upd-job-4", verify_wait_s = 5L)
-expect(!isTRUE(m$ok), "all-dead hosts fail the manual update")
-expect(grepl("timed out|refused", m$message),
-       "manual failure carries the ssh error")
+# --- Fixtures ---------------------------------------------------------------
+# Enrolled dev15 asset: display alias "compt340" vs cert'd "comp340" — the
+# legacy-name class (no string transform is allowed).
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", inventory_name = "compt340",
+  os_hostname = "comp340", fqdn = "comp340.priv.example.edu",
+  agent_id = "agent-good", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev15", status = "healthy",
+  last_seen = iso(), routes_json = '{"agent":["10.0.0.40"]}'))
+# Alias-only asset: nothing the cert could cover is registered.
+cops_registry_upsert_asset(list(
+  asset_id = "node-alias", inventory_name = "ghost-node",
+  agent_id = "agent-alias", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev15", status = "healthy",
+  last_seen = iso()))
+# Enrolled asset whose updater distrusts the management CA.
+cops_registry_upsert_asset(list(
+  asset_id = "node-noca", os_hostname = "noca1",
+  agent_id = "agent-noca", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev14", status = "healthy",
+  last_seen = iso()))
 
-# Install ok but agent never verifies -> failure, not success.
-cops_agent_ssh_run <- function(host, remote) "[cops-install] done"
-cops_agent_get_first <- function(...) list(ok = FALSE, output = "timeout")
-m <- cops_agent_update_manual(asset, "upd-job-5", verify_wait_s = 1L)
-expect(!isTRUE(m$ok), "unverified install is not success")
-expect(grepl("did not answer verify", m$message),
-       "unverified install says why it failed")
+# ===========================================================================
+# 1. Endpoint model — tls_server_name is separate from connect_address
+# ===========================================================================
+asset <- cops_registry_get_asset("node-good")
+eps <- cops_agent_route_endpoints(asset, port = 3837L)
+expect(length(eps) >= 4L, "identity + route + alias endpoints built")
+expect_equal(eps[[1]]$tls_server_name, "comp340",
+             "OS hostname is the first TLS server name (cert identity)")
+expect_equal(eps[[1]]$connect_address, "comp340",
+             "first endpoint connects by name")
+ip_ep <- Filter(function(e) identical(e$connect_address, "10.0.0.40") &&
+                identical(e$tls_server_name, "comp340"), eps)
+expect(length(ip_ep) == 1L, "name pinned to registered IP route exists")
+expect_equal(ip_ep[[1]]$resolve$addr, "10.0.0.40",
+             "--resolve pins TLS name to the connect IP")
+alias_eps <- Filter(function(e) identical(e$source, "alias"), eps)
+expect(length(alias_eps) >= 1L &&
+       all(vapply(alias_eps, function(e) identical(
+         e$tls_server_name, "compt340"), logical(1))),
+       "display alias is a last-resort endpoint only")
+expect_equal(eps[[length(eps)]]$source, "alias",
+             "alias sorts strictly after verified endpoints")
 
-# --- Reconcile -----------------------------------------------------------------
-con <- cops_registry_db(); cops_registry_init(con)
-done <- cops_agent_update_jobs_reconcile()
-cops_registry_close(con)
-expect(is.numeric(done) || is.integer(done),
-       "reconcile returns the swept asset count")
+ra <- cops_curl_resolve_args(list(host = "comp340", port = 3837L,
+                                  addr = "10.0.0.40"))
+expect(length(ra) == 2L && grepl("--resolve", ra[1], fixed = TRUE) &&
+       grepl("comp340:3837:10.0.0.40", ra[2], fixed = TRUE),
+       "--resolve arg preserves TLS name + connects to IP")
+expect(length(cops_curl_resolve_args(NULL)) == 0L &&
+       length(cops_curl_resolve_args(list(host = "a", port = 1L,
+                                        addr = "a"))) == 0L,
+       "no --resolve when name == address")
 
-# Heartbeat-verified success: updater and the agent API are both dark, but a
-# post-dispatch beat already carries the desired version -> SUCCESS.
+# ===========================================================================
+# 2. Release gate — exact artifact + AVAILABLE state only
+# ===========================================================================
+g <- cops_agent_release_available("1.1.0.dev16")
+expect(isTRUE(g$ok), "published wheel is deployable")
+g <- cops_agent_release_available("9.9.9")
+expect(!isTRUE(g$ok) && identical(g$error_code, "PACKAGE_RELEASE_UNAVAILABLE"),
+       "missing wheel blocks deployment")
+g <- cops_agent_release_available("latest")
+expect(!isTRUE(g$ok) && identical(g$error_code, "INVALID_VERSION"),
+       "literal 'latest' is not a deployable version")
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_exec(con,
-  "INSERT INTO update_jobs (job_id, asset_id, requested_by,
-    desired_version, channel, state, detail, created_at, dispatched_at)
-   VALUES ('upd-hb-ok','node-upd1','t','1.1.0-0.dev9','production',
-           'DISPATCHED','rid', datetime('now','-400 seconds'),
-           datetime('now','-400 seconds'))", list())
-cops_registry_upsert_asset(list(
-  asset_id = "node-upd1", installed_version = "1.1.0-0.dev9",
-  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
-  con)
-cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
-                                 port = NULL) {
-  list(ok = FALSE, output = "curl: (7) connection refused")
-}
-cops_agent_update_jobs_refresh(
-  cops_registry_get_asset("node-upd1", con), con = con)
+  "INSERT INTO releases (version, channel, state, registered_at)
+   VALUES ('1.1.0.dev16','production','RETIRED', datetime('now'))", list())
+g <- cops_agent_release_available("1.1.0.dev16")
+expect(!isTRUE(g$ok), "RETIRED release blocks deployment even with a wheel")
+cops_registry_exec(con,
+  "UPDATE releases SET state='AVAILABLE' WHERE version='1.1.0.dev16'", list())
+cops_registry_close(con)
+rv <- cops_agent_update_resolve_version("latest")
+expect(isTRUE(rv$ok) && identical(rv$version, "1.1.0.dev16"),
+       "'latest' resolves to the newest published wheel")
+
+# ===========================================================================
+# 3. SUCCESS — dev15 -> dev16 end to end
+# ===========================================================================
+mock_reset()
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-1")))))
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+expect(isTRUE(r$ok), "update dispatches on a healthy asset")
+expect_equal(r$data$desired_version, "1.1.0.dev16",
+             "exact desired version recorded on the job")
+job1 <- r$data$job_id
+expect(any(grepl("comp340", mock$get_calls)) &&
+       !any(grepl("compt340", mock$get_calls)),
+       "preflight used the cert'd OS hostname, never the display alias")
+expect(any(grepl("/api/update-agent", mock$post_calls)),
+       "dispatch POSTed to the updater update endpoint")
+con <- cops_registry_db(); cops_registry_init(con)
 j <- cops_registry_query(con,
-  "SELECT state, detail FROM update_jobs WHERE job_id='upd-hb-ok'", list())
+  "SELECT state, request_id, parent_id, attempt FROM update_jobs
+   WHERE job_id = ?", list(job1))
+expect_equal(j$state[1], "DISPATCHED", "job reaches DISPATCHED")
+expect_equal(j$request_id[1], job1, "request_id minted per attempt")
+expect_equal(j$parent_id[1], job1, "first attempt is its own parent")
+expect_equal(as.integer(j$attempt[1]), 1L, "attempt counter starts at 1")
+pf <- cops_registry_query(con,
+  "SELECT preflight_json FROM update_jobs WHERE job_id = ?", list(job1))
+expect(nzchar(cops_or_dash(pf$preflight_json[1], "")),
+       "preflight matrix is persisted on the job")
+
+# Reconcile: updater reports success + agent API verifies + FRESH
+# heartbeat carrying dev16 -> SUCCESS.
+mock$gets <- list(
+  rule("request_id=__preflight__", api_err("unknown request_id")),
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "success", detail = "done")))),
+  rule("/api/v1/agent/version", api_ok(list(version = "1.1.0.dev16"))),
+  rule("/api/v1/agent/health", api_ok(list(status = "ok"))))
+cops_registry_exec(con,
+  sprintf("UPDATE update_jobs SET dispatched_at='%s' WHERE job_id='%s'",
+          iso(120), job1), list())
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev16",
+  last_seen = iso()), con)
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state, detail, error_code FROM update_jobs WHERE job_id = ?",
+  list(job1))
 expect_equal(j$state[1], "SUCCESS",
-             "post-dispatch heartbeat with desired version settles SUCCESS")
-expect(grepl("heartbeat verified", j$detail[1]),
-       "success detail names the heartbeat evidence")
-
-# Wait-for-heartbeat: still beating the OLD version but the process
-# restarted after dispatch (uptime < job age) -> update ran its course
-# without taking -> manual fallback, not a silent timeout.
-cops_registry_exec(con,
-  "INSERT INTO update_jobs (job_id, asset_id, requested_by,
-    desired_version, channel, state, detail, created_at, dispatched_at)
-   VALUES ('upd-hb-old','node-upd1','t','1.1.0-0.dev9','production',
-           'DISPATCHED','rid', datetime('now','-400 seconds'),
-           datetime('now','-400 seconds'))", list())
-cops_registry_upsert_asset(list(
-  asset_id = "node-upd1", installed_version = "1.1.0-0.dev8",
-  agent_uptime_s = "120",
-  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
-  con)
-env$manual_started <- NULL
-cops_agent_update_manual_start <- function(asset, job_id, desired_version) {
-  env$manual_started <- job_id; TRUE
-}
-cops_agent_update_jobs_refresh(
-  cops_registry_get_asset("node-upd1", con), con = con)
-j <- cops_registry_query(con,
-  "SELECT state, channel FROM update_jobs WHERE job_id='upd-hb-old'",
-  list())
-expect_equal(env$manual_started, "upd-hb-old",
-             "restarted agent still on old version triggers manual fallback")
-expect_equal(j$channel[1], "manual",
-             "job channel flipped to manual")
-
-# Agent fully dark since dispatch (mid remove+install or dead): stays open
-# until the beat gap exceeds the offline threshold — never an early FAILED.
-cops_registry_exec(con,
-  "INSERT INTO update_jobs (job_id, asset_id, requested_by,
-    desired_version, channel, state, detail, created_at, dispatched_at)
-   VALUES ('upd-hb-dark','node-upd1','t','1.1.0-0.dev9','production',
-           'DISPATCHED','rid', datetime('now','-400 seconds'),
-           datetime('now','-400 seconds'))", list())
-cops_registry_upsert_asset(list(
-  asset_id = "node-upd1",
-  last_seen = format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
-  con)
-env$manual_started <- NULL
-cops_agent_update_jobs_refresh(
-  cops_registry_get_asset("node-upd1", con), con = con)
-j <- cops_registry_query(con,
-  "SELECT state FROM update_jobs WHERE job_id='upd-hb-dark'", list())
-expect_equal(j$state[1], "DISPATCHED",
-             "dark agent inside the offline window keeps the job open")
-expect(is.null(env$manual_started),
-       "no manual fallback while the agent may still be mid-transaction")
+             "fresh heartbeat + version + health settles SUCCESS")
 cops_registry_close(con)
 
-# --- Packaging invariants ------------------------------------------------------
-# The pip era: unit templates live in agent/cops_agent/units.py (single
-# source, written by `cops-agent setup`/`cops-agent units`).
+# ===========================================================================
+# 4. REPLAY — consumed request_id -> new attempt gets a NEW request_id
+# ===========================================================================
+mock_reset()
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev15",
+  last_seen = iso()))
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent", api_err("duplicate request_id (replay)")))
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+expect(!isTRUE(r$ok), "replay-refused dispatch fails the attempt")
+expect_equal(r$data$error_code, "UPDATE_REPLAY",
+             "replay classified as UPDATE_REPLAY")
+con <- cops_registry_db(); cops_registry_init(con)
+j <- cops_registry_query(con,
+  "SELECT job_id, state, error_code FROM update_jobs
+   WHERE asset_id='node-good' AND state='FAILED'
+   ORDER BY created_at DESC LIMIT 1", list())
+replay_job <- j$job_id[1]
+cops_registry_close(con)
+
+# Retry: mock accepts this time — attempt 2 must mint a NEW request_id.
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-2")))))
+r2 <- cops_svc_agent_update_retry(replay_job, actor = "tester")
+expect(isTRUE(r2$ok), "retry of a terminal failure dispatches again")
+expect(r2$data$job_id != replay_job, "retry is a NEW job/attempt")
+expect_equal(as.integer(r2$data$attempt), 2L, "attempt counter advanced")
+expect_equal(r2$data$parent_id, replay_job,
+             "retry links back to the first attempt")
+con <- cops_registry_db(); cops_registry_init(con)
+j2 <- cops_registry_query(con,
+  "SELECT request_id FROM update_jobs WHERE job_id = ?",
+  list(r2$data$job_id))
+expect(j2$request_id[1] != replay_job,
+       "retry minted a fresh request_id (replay protection intact)")
+atts <- cops_agent_update_attempts(replay_job, con = con)
+expect(nrow(atts) >= 2L, "attempt chain is queryable")
+cops_registry_close(con)
+
+# ===========================================================================
+# 5. SAN FAILURE — no cert-valid route -> PREFLIGHT TLS_NAME_MISMATCH
+# ===========================================================================
+mock_reset()
+mock$gets <- list(
+  rule("", curl_err(paste0("curl: (51) SSL: no alternative certificate ",
+                           "subject name matches target host name"))))
+r <- cops_svc_agent_update("node-alias", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+expect(!isTRUE(r$ok), "alias-only asset cannot pass preflight")
+expect_equal(r$data$error_code, "TLS_NAME_MISMATCH",
+             "SAN failure classified TLS_NAME_MISMATCH")
+expect(length(mock$post_calls) == 0L,
+       "preflight failure never reaches package dispatch")
+con <- cops_registry_db(); cops_registry_init(con)
+j <- cops_registry_query(con,
+  "SELECT state, error_code FROM update_jobs
+   WHERE asset_id='node-alias' ORDER BY created_at DESC LIMIT 1", list())
+expect_equal(j$state[1], "FAILED", "preflight failure settles FAILED")
+cops_registry_close(con)
+
+# ===========================================================================
+# 6. UNKNOWN MANAGEMENT CA -> TRUST_MIGRATION_REQUIRED, never SSH
+# ===========================================================================
+mock_reset()
+mock$gets <- list(
+  rule("", curl_err("curl: (56) OpenSSL SSL_read: tlsv1 alert unknown ca")))
+r <- cops_svc_agent_update("node-noca", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+expect(!isTRUE(r$ok), "CA-distrusting node fails preflight")
+expect_equal(r$data$error_code, "TRUST_MIGRATION_REQUIRED",
+             "unknown-CA classified TRUST_MIGRATION_REQUIRED")
+expect(length(mock$post_calls) == 0L,
+       "trust failure never reaches dispatch")
+
+# ===========================================================================
+# 7. INSTALL OK / VERIFY MISSING -> UNCONFIRMED, never DONE
+# ===========================================================================
+mock_reset()
+con <- cops_registry_db(); cops_registry_init(con)
+cops_registry_exec(con,
+  sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+    " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+    "('upd-vfy','node-good','t','1.1.0.dev16','production','DISPATCHED',",
+    " '%s','%s')"), iso(700), iso(700)), list())
+mock$gets <- list(
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "success", detail = "done")))),
+  rule("/api/v1/agent/version", curl_err("curl: (28) timed out")),
+  rule("/api/v1/agent/health", curl_err("curl: (28) timed out")))
+# installed_version stays dev15 and last_seen predates dispatch -> the
+# fresh-heartbeat evidence never arrives.
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev15",
+  last_seen = iso(3600)), con)
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state, error_code FROM update_jobs WHERE job_id='upd-vfy'", list())
+expect_equal(j$state[1], "UNCONFIRMED",
+             "install-ok + dark agent settles UNCONFIRMED, not DONE")
+expect_equal(j$error_code[1], "AGENT_UNAVAILABLE",
+             "missing verify classified AGENT_UNAVAILABLE")
+
+# ===========================================================================
+# 8. PIP FAILURE -> PACKAGE_INSTALL_FAILED with the diagnostic preserved
+# ===========================================================================
+cops_registry_exec(con,
+  sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+    " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+    "('upd-pip','node-good','t','1.1.0.dev16','production','DISPATCHED',",
+    " '%s','%s')"), iso(60), iso(60)), list())
+mock$gets <- list(
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "failed",
+                              detail = "pip install failed: ERROR: No matching distribution")))))
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state, error_code, detail FROM update_jobs
+   WHERE job_id='upd-pip'", list())
+expect_equal(j$state[1], "FAILED", "pip failure settles FAILED")
+expect_equal(j$error_code[1], "PACKAGE_INSTALL_FAILED",
+             "pip failure classified PACKAGE_INSTALL_FAILED")
+expect(grepl("No matching distribution", j$detail[1], fixed = TRUE),
+       "exact pip diagnostic preserved in detail")
+
+# ===========================================================================
+# 9. WRONG VERSION — updater success but running != desired
+# ===========================================================================
+cops_registry_exec(con,
+  sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+    " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+    "('upd-wver','node-good','t','1.1.0.dev16','production','DISPATCHED',",
+    " '%s','%s')"), iso(30), iso(30)), list())
+mock$gets <- list(
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "success", detail = "done")))),
+  rule("/api/v1/agent/version", api_ok(list(version = "1.1.0.dev15"))),
+  rule("/api/v1/agent/health", api_ok(list(status = "ok"))))
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state, error_code FROM update_jobs WHERE job_id='upd-wver'",
+  list())
+expect_equal(j$state[1], "FAILED",
+             "reported success with wrong running version is FAILED")
+expect_equal(j$error_code[1], "VERSION_VERIFY_FAILED",
+             "version mismatch classified VERSION_VERIFY_FAILED")
+
+# ===========================================================================
+# 10. STALE HEARTBEAT — pre-update beat carrying the version is NOT proof
+# ===========================================================================
+cops_registry_exec(con,
+  sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+    " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+    "('upd-stale','node-good','t','1.1.0.dev16','production','DISPATCHED',",
+    " '%s','%s')"), iso(950), iso(950)), list())
+# installed_version claims dev16 but the beat is OLDER than dispatch.
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev16",
+  last_seen = iso(1200)), con)
+mock$gets <- list(
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "success", detail = "done")))),
+  rule("/api/v1/agent/version", api_ok(list(version = "1.1.0.dev16"))),
+  rule("/api/v1/agent/health", api_ok(list(status = "ok"))))
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state, error_code FROM update_jobs WHERE job_id='upd-stale'",
+  list())
+expect(j$state[1] != "SUCCESS",
+       "stale pre-update heartbeat is never SUCCESS")
+expect_equal(j$error_code[1], "HEARTBEAT_VERIFY_FAILED",
+             "missing fresh heartbeat classified HEARTBEAT_VERIFY_FAILED")
+
+# ===========================================================================
+# 11. RESTART DELAY — temporary darkness is expected, then SUCCESS
+# ===========================================================================
+cops_registry_exec(con,
+  sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+    " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+    "('upd-rst','node-good','t','1.1.0.dev16','production','DISPATCHED',",
+    " '%s','%s')"), iso(20), iso(20)), list())
+mock$gets <- list(
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "running",
+                              detail = "restarting cops-agent")))))
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev15",
+  last_seen = iso(3600)), con)
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state FROM update_jobs WHERE job_id='upd-rst'", list())
+expect_equal(j$state[1], "RESTARTING",
+             "mid-restart maps to RESTARTING, never a premature failure")
+# Agent comes back beating dev16 -> SUCCESS on the next pass.
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev16",
+  last_seen = iso()), con)
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state FROM update_jobs WHERE job_id='upd-rst'", list())
+expect_equal(j$state[1], "SUCCESS",
+             "post-restart fresh heartbeat completes the update")
+cops_registry_close(con)
+
+# ===========================================================================
+# 12. Fleet Update-All is gated OFF by default
+# ===========================================================================
+r <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
+expect(!isTRUE(r$ok) && grepl("gated off|disabled",
+                              r$error$message %||% ""),
+       "Update-All is disabled until single-node update is proven")
+Sys.setenv(COPS_AGENT_UPDATE_ALL = "1")
+if (exists("COPS_SITE", envir = .GlobalEnv))
+  rm("COPS_SITE", envir = .GlobalEnv)
+expect(isTRUE(cops_agent_update_all_enabled()),
+       "COPS_AGENT_UPDATE_ALL=1 re-enables the fleet gate")
+Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
+
+# ===========================================================================
+# 13. Already-current — fresh evidence of the desired version is a no-op
+# ===========================================================================
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", installed_version = "1.1.0.dev16",
+  last_seen = iso()))
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+expect(isTRUE(r$ok) && isTRUE(r$already_current),
+       "fresh same-version evidence reports already-current")
+
+# ===========================================================================
+# Retirement invariants — the fleet SSH lane must not come back
+# ===========================================================================
+expect(!file.exists(file.path(repo, "bin", "cops-agent-deploy")),
+       "cops-agent-deploy is retired (no fleet SSH installer)")
+svc_src <- paste(readLines(file.path(
+  repo, "R", "services", "agent_update_service.R"), warn = FALSE),
+  collapse = "\n")
+expect(!grepl("cops_agent_update_manual|ssh_run|SSH_FALLBACK", svc_src),
+       "no automatic SSH update/migrate fallback remains in the service")
+
+# --- Packaging invariants ---------------------------------------------------
 units_py <- paste(readLines(file.path(
   repo, "agent", "cops_agent", "units.py"), warn = FALSE),
   collapse = "\n")
@@ -330,6 +504,8 @@ expect(grepl("--upgrade", install_sh, fixed = TRUE),
        "install.sh must support the --upgrade in-place update mode")
 expect(grepl("--migrate", install_sh, fixed = TRUE),
        "install.sh must support the --migrate RPM->pip transition")
+expect(grepl("/usr/local/bin", install_sh, fixed = TRUE),
+       "install.sh must put /usr/local/bin on PATH for console scripts")
 expect(grepl('AGENT_SPEC="cops-agent==$PIN_VER"', install_sh,
              fixed = TRUE) &&
        grepl('UPDATER_SPEC="cops-updater==$PIN_VER"', install_sh,
@@ -345,8 +521,6 @@ expect(grepl("enrollment preserved", install_sh, fixed = TRUE),
 expect(!grepl("cops-target-agent\\s*$|dnf install -y cops-target-agent",
               install_sh),
        "install.sh must not install the retired RPM")
-
-# No active RPM packaging path may remain in the tree.
 expect(!file.exists(file.path(repo, "packaging", "rpm",
                               "cops-target-agent.spec")),
        "the RPM spec must be deleted")

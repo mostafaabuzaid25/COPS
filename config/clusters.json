@@ -4,7 +4,6 @@
       "name": "cluster1",
       "public_name": "CLUSTER1",
       "head_node": "cluster1-head-01",
-      "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
       "color": "#A6C8FF"
@@ -13,7 +12,6 @@
       "name": "cluster2",
       "public_name": "CLUSTER2",
       "head_node": "cluster2-head-01",
-      "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
       "color": "#FFD19A"
@@ -22,7 +20,6 @@
       "name": "cluster3",
       "public_name": "CLUSTER3",
       "head_node": "cluster3-head-01",
-      "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
       "color": "#D7A9E3"
@@ -83,9 +80,17 @@
       "unknown": "#6F7D90"
     },
     "cluster_palette": [
-      "#A6C8FF", "#FFD19A", "#D7A9E3",
-      "#9AA9BC", "#A5F3FC", "#FBCFE8", "#BBF7D0",
-      "#FDE68A", "#C7D2FE", "#FECACA", "#BAE6FD"
+      "#A6C8FF",
+      "#FFD19A",
+      "#D7A9E3",
+      "#9AA9BC",
+      "#A5F3FC",
+      "#FBCFE8",
+      "#BBF7D0",
+      "#FDE68A",
+      "#C7D2FE",
+      "#FECACA",
+      "#BAE6FD"
     ],
     "hardware_graph": {
       "CPU": "#0072B2",

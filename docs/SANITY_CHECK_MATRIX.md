@@ -7,7 +7,7 @@ This matrix records the expected architectural boundaries after the API-first mi
 | Subsystem | Expected | Current model | Status | Evidence |
 |---|---|---|---|---|
 | Node telemetry | HTTP exporter is the default fleet transport | `cops_collect_nodes()` invokes `bin/cops-collect-http`; missed exporters become explicit missing/failed evidence | PASS | `R/collect.R`, `bin/cops-collect-http` |
-| Legacy SSH collection | Never a silent normal fallback | Only explicit `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1` enters legacy SSH/IPMI worker path | PASS | `R/collect.R` |
+| Legacy SSH collection | Never a silent normal fallback | Only explicit `COPS_USE_HTTP_COLLECTOR=0` enters legacy SSH/IPMI worker path (`COPS_LEGACY_SSH_FALLBACK` retired) | PASS | `R/collect.R` |
 | Hardware telemetry | In-band via node Target Agent only — no management-side BMC transport | `GET /api/v1/hardware/*` on each node agent; agent answers from OS-native sources + local `ipmitool -I open`; unservable capabilities report explicit availability states | PASS | `R/collect.R`, `R/api_client.R`, `agent/cops_agent/collectors/hardware.py` |
 | Chassis power | Agent `POST /api/v1/hardware/power` (allowlisted) | Agent runs `ipmitool -I open chassis power <action>` locally; offline agent = honestly unavailable (no OOB fallback) | PASS | `R/api_client.R`, `agent/cops_agent/server.py`, `R/services/bmc_service.R` |
 | Slurm collection | HTTP to head-node exporter, local CLI on head | `GET /slurm`; exporter locally runs `sinfo`/`scontrol`/`squeue`/`sacct` | PASS | `bin/cops-exporter`, `R/collect.R` |

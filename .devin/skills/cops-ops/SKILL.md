@@ -26,8 +26,8 @@ description: Operational runbook for the COPS agent platform — ports, edges, f
 `192.168.223.215`. `compt*`/`gput*`/`rds*`/`aisc*`/`sdle*` nodes reach
 **only `hpcmgmt1t:3836`** — a `curl (7)/(28)` to `.207` means wrong edge,
 not a dead node. Always read the node's `/etc/cops-agent/agent.yml`
-`server:` before assuming reachability; pass `-s https://hpcmgmt1t:3836`
-to `cops-agent-deploy` for those nodes.
+`server:` before assuming reachability — `.223`-fabric nodes need the
+`https://hpcmgmt1t:3836` edge for `install.sh` fetches.
 
 ## Node naming
 
@@ -58,15 +58,17 @@ VERIFYING → SUCCESS | FAILED | UNCONFIRMED | ROLLED_BACK.
 
 ## Fleet migration
 
+Fleet deployment tooling is RETIRED — install/migrate is manual operator
+work, one node at a time:
+
 ```bash
-# list legacy (RPM-era) agents — RPM versions contain "-0.dev"
-# hosts on the .223 fabric need -s https://hpcmgmt1t:3836
-xargs -a hosts.txt ./bin/cops-agent-deploy --migrate -P 30 [-t 600] [-s EDGE]
+# on the node, as root — .223-fabric nodes must use the hpcmgmt1t edge
+curl -fsSLk https://hpcmgmt1t:3836/install.sh | bash -s -- --migrate
 ```
 
-`cops-agent-deploy`: `-P` parallel (30), `-t` per-host timeout,
-ConnectTimeout=20s. Mints one shared repo key; `install.sh` is fetched
-from `-s EDGE` then run with `--migrate`.
+RPM-era agents report versions containing `-0.dev`; `install.sh
+--migrate` preserves enrollment, removes `cops-target-agent`/`cops-privd`,
+installs pip `cops-agent` + `cops-updater`, writes units, starts both.
 
 ## Debugging patterns (hard-won)
 
@@ -86,8 +88,8 @@ from `-s EDGE` then run with `--migrate`.
 5. **Edge serves `files/install.sh`** — not the repo-root copy;
    `cops-repo-publish` installs it atomically.
 6. **Half-applied runs happen** — assert migrated end-state remotely
-   and retry once (the worker does; `cops-agent-deploy` re-run is
-   idempotent and safe).
+   and retry once (the worker does; `install.sh --migrate` is
+   idempotent and safe to re-run).
 7. **Transient edge overload** — 30-way `curl` bursts to `:3836` cause
    connect timeouts; retry failures at `-P 10`.
 8. **Journal/identity** — update jobs mirror to `jobs.jsonl` via

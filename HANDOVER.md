@@ -51,7 +51,6 @@ Legacy SSH/IPMI collection remains only for transition/rollback:
 
 ```text
 COPS_USE_HTTP_COLLECTOR=0
-COPS_LEGACY_SSH_FALLBACK=1
 ```
 
 Do not enable these by default.
@@ -262,10 +261,25 @@ e00f539d; live verification of the new behavior needs approved restarts.
   placed/missing/conflict report.  The 26 live `ru=1.1` values are
   **inferred, not verified** — blanking them in production needs
   approval; operators then pick `1.1`–`1.4` explicitly.
-- **No silent SSH updates**: API dispatch failure settles jobs
-  FAILED/UNCONFIRMED with diagnostics.  `COPS_AGENT_UPDATE_SSH_FALLBACK=1`
-  (default 0) re-enables the manual path; `agent-update-manual` remains
-  the operator recovery action.  Update All follows the same policy.
+- **No SSH updates at all**: the SSH update/migration lane is fully
+  retired — no `agent-update-manual` worker, no
+  `COPS_AGENT_UPDATE_SSH_FALLBACK` gate, no `bin/cops-agent-deploy`
+  fleet installer.  API dispatch failure settles jobs
+  FAILED/UNCONFIRMED with a classified `error_code`; broken trust paths
+  get `TRUST_MIGRATION_REQUIRED` and the operator runs
+  `install.sh --migrate` once manually.  Update All is gated off by
+  default (`COPS_AGENT_UPDATE_ALL=1`) until single-node update is
+  proven reproducible.
+- **No SSH collection fallback**: `COPS_LEGACY_SSH_FALLBACK` is retired —
+  nodes the HTTP exporter misses are published as failed evidence, never
+  retried over SSH.  `COPS_USE_HTTP_COLLECTOR=0` remains the explicit
+  operator opt-in for the standalone legacy workers only.  The dead
+  `cops_transport_ssh()` call site in `cops_call()` is gone — no API base
+  now fails loudly instead of falling through to a removed function.
+- **Exact-version updater**: `cops-updater` itself rejects
+  `desired_version=latest`/empty — management resolves `latest` to a
+  concrete wheel before dispatch, so no floating version ever enters a
+  job record or updater payload.
 - **Exact-version installs**: `install.sh --version X` pins
   `cops-agent==X`/`cops-updater==X`, refreshes `mgmt-ca.crt` pre-restart
   (fixes the dev14→dev15 trust gap), asserts the installed version
