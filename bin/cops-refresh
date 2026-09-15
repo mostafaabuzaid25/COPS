@@ -44,7 +44,12 @@ start_report_prewarm() {
   echo "$(date -Iseconds) [cops-refresh] report pre-render started in background"
 }
 
-LAST_FULL=$(date +%s)
+# Start eligible for a full cycle immediately: the run_full_cycle guard
+# already defers when state/ipmi.json is fresher than FULL_INTERVAL, so a
+# restart after a fresh sweep costs nothing — while a restart with STALE
+# data must not sit out a blind 15-minute window (and restarts more
+# frequent than the interval would otherwise starve ipmi/ssh forever).
+LAST_FULL=0
 
 run_fast_cycle() {
   notify_after_cycle=0
