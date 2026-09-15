@@ -47,6 +47,11 @@ expect_equal(cops_parse_ipmi_server_power("Pwr Consumption | 4312 Watts | ok"), 
              "Dell Pwr Consumption sensor remains supported")
 expect(is.na(cops_parse_ipmi_server_power("PWR_GPU0 | 400 Watts | ok")),
        "component power is not mistaken for chassis power")
+expect(is.na(cops_parse_ipmi_server_power("Pwr Consumption | 0 Watts | ok")),
+       "a literal 0 W sensor reading is bogus on a powered node — DCMI must win")
+expect_equal(cops_parse_dcmi_power(
+  "Instantaneous power reading: 0 Watts\nAverage power reading over sample period: 179 Watts"),
+  179, "DCMI instantaneous 0 falls back to the sample-period average")
 
 # Progress snapshots are compact, deduplicated, and include the timing fields
 # consumed by the in-place browser renderer.

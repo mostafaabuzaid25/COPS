@@ -2926,7 +2926,11 @@ cops_parse_ipmi_server_power <- function(sdr_raw) {
   )
   for (pattern in patterns) {
     value <- suppressWarnings(as.numeric(cops_first_match(pattern, sdr_raw, "")))
-    if (length(value) == 1L && is.finite(value) && value >= 0) return(value)
+    # > 0, not >= 0: a powered-on node cannot draw 0 Watts — several BMCs
+    # report a literal 0 when the power sensor is unreadable, and that
+    # bogus zero must fall through to the DCMI reading rather than
+    # surface as fact.
+    if (length(value) == 1L && is.finite(value) && value > 0) return(value)
   }
   NA_real_
 }
