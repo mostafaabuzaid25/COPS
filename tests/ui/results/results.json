@@ -135,7 +135,37 @@
     "extra": ""
   },
   {
+    "name": "no :8001 legacy bootstrap",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no -k/--insecure in bootstrap",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "manual install.sh bootstrap shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "install command uses :3836 edge",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "verified TLS in bootstrap",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "repo key labeled package-only",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "enrollment token labeled enroll-only",
     "ok": true,
     "extra": ""
   },

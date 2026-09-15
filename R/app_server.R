@@ -2943,15 +2943,12 @@ server <- function(input, output, session) {
     rows <- lapply(data$nodes, function(n) {
       loc <- n$location
       if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
-      node_profile <- cops_or_dash(n$profile %||% n$type)
-      if (!nzchar(node_profile)) {
-        nm <- tolower(cops_or_dash(n$node))
-        if (grepl("gput|dgxt|cgput|aisct|aisciit|cradle", nm)) node_profile <- "GPU"
-        else if (grepl("smpt", nm)) node_profile <- "SMP"
-        else if (grepl("dtn|hpc|transfer", nm)) node_profile <- "Storage/DTN"
-        else if (grepl("comp|aisc[0-9]|aiscii", nm)) node_profile <- "CPU"
-        else node_profile <- "Other"
-      }
+      # Profile is a recorded fact (agent-reported runtime role, else the
+      # operator-assigned racks.csv profile) — never inferred from the
+      # hostname (RULE.md).
+      node_profile <- cops_or_dash(n$agent_profile %||% n$profile %||% n$type)
+      if (!nzchar(node_profile) || node_profile == "—")
+        node_profile <- "unassigned"
       bmc_ip <- cops_inventory_bmc_ip(cops_or_dash(n$node), n)
       bmc_st <- cops_inventory_status(n$bmc)
       ssh_st <- cops_inventory_status(n$ssh)

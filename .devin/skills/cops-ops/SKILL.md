@@ -63,7 +63,7 @@ work, one node at a time:
 
 ```bash
 # on the node, as root — .223-fabric nodes must use the hpcmgmt1t edge
-curl -fsSLk https://hpcmgmt1t:3836/install.sh | bash -s -- --migrate
+curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1t:3836/install.sh | bash -s -- --migrate
 ```
 
 RPM-era agents report versions containing `-0.dev`; `install.sh

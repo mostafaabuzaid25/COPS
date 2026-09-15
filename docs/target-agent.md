@@ -186,9 +186,10 @@ cops-agent setup compute --server https://<mgmt>:3836 \
 COPS CA signs it via `POST /api/v1/agents/enroll`, and the agent presents
 the cert for mTLS.  Enrollment TLS **verifies by default**: `--ca-cert`
 pins the enrollment CA (fetch it from `GET /api/v1/agents/ca` — a public
-trust anchor), the system trust store is used otherwise, and `--insecure`
-is the explicit, logged opt-out — there is no silent `CERT_NONE`
-bootstrap.  `setup` also writes `/etc/cops-agent/pip-repo.conf` with
+trust anchor — fetch it from `GET /api/v1/agents/ca` and verify its
+SHA-256 fingerprint against Agent Management), the system trust store is
+used otherwise, and there is **no** `--insecure`/`CERT_NONE` opt-out —
+TLS verification is never disabled.  `setup` also writes `/etc/cops-agent/pip-repo.conf` with
 `index_url=<keyed pypi index>` so the fixed `agent.update` op can resolve
 packages from the management host.
 
@@ -414,15 +415,21 @@ carries `ca_cert` + `ca_fingerprint` for pinning.
 ```bash
 # on the node — index + packages + enroll in one line (repo key unlocks
 # the package index; the enr-* token authorizes enrollment):
-curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' '<enr-token>' <role>
+curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' '<enr-token>' <role>
+
+# fresh node without a CA yet: fetch the CA, verify its SHA-256
+# fingerprint against Agent Management, then install:
+curl -fsSL http://hpcmgmt1:3836/api/v1/agents/ca -o /tmp/cops-agent-ca.crt
+openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256
+curl --cacert /tmp/cops-agent-ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --ca /tmp/cops-agent-ca.crt '<repo-key>' '<enr-token>' <role>
 
 # or split: install first, enroll when ready
-curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
+curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
 cops-agent setup <role> --enrollment-token '<enr-token>'
 
 # RPM-fleet migration (per-node, manual — reuses the node's staged
 # credentials; no key/token needed):
-curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- --migrate
+curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --migrate
 ```
 
 install.sh is platform-neutral — the only requirements are python3

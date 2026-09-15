@@ -118,7 +118,7 @@ def _gen_key_and_csr(key_path, csr_path, cn, sans=()):
     return p.returncode == 0
 
 
-def _post_enroll(server, token, payload, ca_file=None, insecure=False):
+def _post_enroll(server, token, payload, ca_file=None):
     url = server.rstrip("/") + "/api/v1/agents/enroll"
     headers = {"Content-Type": "application/json",
                "Authorization": "Bearer " + token}
@@ -126,17 +126,10 @@ def _post_enroll(server, token, payload, ca_file=None, insecure=False):
     if url.startswith("https://"):
         if ca_file and os.path.isfile(ca_file):
             ctx = ssl.create_default_context(cafile=ca_file)
-        elif insecure:
-            sys.stderr.write(
-                "warning: --insecure disables enrollment TLS verification "
-                "(token-authenticated only)\n")
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         else:
-            # Default: verify against the system trust store.  Private COPS
-            # CA endpoints need --ca-cert (fetch /api/v1/agents/ca first) —
-            # there is no silent CERT_NONE bootstrap.
+            # Verify against the system trust store.  Private COPS CA
+            # endpoints need --ca-cert (fetch /api/v1/agents/ca and verify
+            # its SHA-256 fingerprint) — there is no insecure opt-out.
             ctx = ssl.create_default_context()
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                  headers=headers, method="POST")
@@ -312,16 +305,15 @@ def cmd_setup(args):
     try:
         reply = _post_enroll(server, token, payload,
                              ca_file=ca_path if os.path.isfile(ca_path)
-                             else None,
-                             insecure=getattr(args, "insecure", False))
+                             else None)
     except Exception as e:
         sys.stderr.write("error: enrollment request failed: %s\n" % e)
         if isinstance(e, ssl.SSLError) or "CERTIFICATE_VERIFY_FAILED" \
                 in str(e):
             sys.stderr.write(
-                "hint: fetch the CA with 'curl -o ca.crt "
-                "%s/api/v1/agents/ca' and pass --ca-cert ca.crt, or use "
-                "--insecure to opt out of verification\n" % server)
+                "hint: fetch the CA from %s/api/v1/agents/ca, verify its "
+                "SHA-256 fingerprint against Agent Management, then pass "
+                "--ca-cert ca.crt\n" % server)
         return 69
     if not reply.get("ok"):
         err = reply.get("error") or {}

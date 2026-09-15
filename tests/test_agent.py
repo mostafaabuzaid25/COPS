@@ -296,9 +296,9 @@ class UpdaterOpsTests(unittest.TestCase):
 
 
 class EnrollmentTlsTests(unittest.TestCase):
-    """Enroll POST TLS policy: verify by default, --insecure opts out,
-    --ca-cert pins the private CA.  Exercises a real TLS listener so
-    verification behaviour is proven, not assumed."""
+    """Enroll POST TLS policy: verification is always on — --ca-cert pins
+    the private CA, no --insecure opt-out exists.  Exercises a real TLS
+    listener so verification behaviour is proven, not assumed."""
 
     @classmethod
     def setUpClass(cls):
@@ -359,9 +359,15 @@ class EnrollmentTlsTests(unittest.TestCase):
             self._post()
         self.assertIn("CERTIFICATE_VERIFY_FAILED", str(cm.exception))
 
-    def test_insecure_opt_in_proceeds(self):
-        res = self._post(insecure=True)
-        self.assertTrue(res.get("ok"))
+    def test_no_insecure_opt_out(self):
+        # --insecure is retired: neither _post_enroll nor the setup CLI
+        # accepts a verification-off flag anymore.
+        import inspect
+        self.assertNotIn("insecure",
+                         inspect.signature(enroll._post_enroll).parameters)
+        from cops_agent import cli
+        self.assertNotIn("--insecure",
+                         inspect.getsource(cli))
 
     def test_ca_cert_pins_and_passes(self):
         res = self._post(ca_file=self.ca)

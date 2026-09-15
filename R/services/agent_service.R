@@ -71,17 +71,13 @@ cops_svc_agent_enroll_token <- function(profile = "compute", actor = "",
                                         created_by = actor, note = note,
                                         max_uses = max_uses,
                                         ttl_sec = ttl_sec)
-  server <- tryCatch(
-    if (exists("COPS_INTEGRATIONS")) COPS_INTEGRATIONS$agent$server %||% "" else "",
-    error = function(e) "")
   list(ok = TRUE, data = list(
     token = tok$token, profile = tok$profile,
     expires_in = tok$expires_in, max_uses = tok$max_uses,
     ca_cert = tok$ca_cert, ca_fingerprint = tok$ca_fingerprint,
-    bootstrap = sprintf(
-      paste0("curl -fsSLk https://<cops>:8001/cops-agent.sh ",
-             "-o cops-agent.sh\nbash cops-agent.sh <repo-key> '%s'"),
-      tok$token)))
+    bootstrap = cops_agent_bootstrap_lines(
+      repo_key = "<REPO-KEY>", enr_token = tok$token,
+      role = tok$profile)))
 }
 
 #' Renew an enrollment token — same string keeps working for `ttl_sec`
@@ -113,9 +109,7 @@ cops_svc_repo_key_create <- function(note = "", ttl_sec = 0L, actor = "") {
   list(ok = TRUE, data = list(
     key = k$key, note = k$note, expires_at = k$expires_at,
     ca_cert = cops_agent_ca_pem(), ca_fingerprint = cops_agent_ca_fingerprint(),
-    bootstrap = sprintf(
-      paste0("curl -fsSLk https://<cops>:3836/install.sh ",
-             "| bash -s -- '%s' <enrollment-token> <role>"), k$key)))
+    bootstrap = cops_agent_bootstrap_lines(repo_key = k$key)))
 }
 
 cops_svc_repo_key_list <- function(actor = "") {

@@ -325,33 +325,11 @@ cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
 # Agent Management — Shiny UI
 # ---------------------------------------------------------------------------
 
-#' Client-usable management edge for user-facing commands.
-#' 0.0.0.0/:: are bind addresses, never client destinations — fall back to
-#' an explicit placeholder rather than render an unusable URL.
-cops_agent_edge_display <- function() {
-  edge <- tryCatch(cops_mgmt_edge(), error = function(e) "")
-  edge <- trimws(cops_or_dash(edge, ""))
-  if (!nzchar(edge) || grepl("(^|//)(0\\.0\\.0\\.0|\\[?::\\]?):", edge))
-    return("https://<COPS-MGMT>:3836")
-  sub("/+$", "", edge)
-}
-
-#' Manual install/migrate commands shown in Agent Management.
-#' Credentials stay separated: repo-* unlocks the package index only;
-#' enr-* authorizes enrollment.  Placeholders, never real secrets.
+#' Manual install/migrate commands shown in Agent Management — the
+#' canonical verified-TLS bootstrap from agent_store.R.  Placeholders
+#' only, never real secrets.
 cops_agent_install_snippet <- function() {
-  edge <- cops_agent_edge_display()
-  paste0(
-"# Manual install + enroll — run on the target node as root\n",
-"#   role: cpu gpu storage management cluster-head cluster-login oob dtn vm-guest …\n",
-sprintf("curl -fsSLk %s/install.sh | sudo bash -s -- '<REPO-KEY>' '<ENR-TOKEN>' <role>\n\n",
-        edge),
-"# Packages only, enroll later:\n",
-sprintf("curl -fsSLk %s/install.sh | sudo bash -s -- '<REPO-KEY>'\n", edge),
-"sudo cops-agent setup <role> --enrollment-token '<ENR-TOKEN>'\n\n",
-"# Manual migration — legacy RPM/privd node to pip agent (identity preserved,\n",
-"# reuses the node's staged credentials; no key/token needed):\n",
-sprintf("curl -fsSLk %s/install.sh | sudo bash -s -- --migrate\n", edge))
+  cops_agent_bootstrap_lines()
 }
 
 #' Shiny UI for the Agent Management page.
@@ -899,8 +877,8 @@ cops_agent_server <- function(id, actor) {
             cops_ds_kv("CA fingerprint",
                        cops_or_dash(d$ca_fingerprint))),
           shiny::p(class = "cops-muted",
-            "Install on the target node — the same key unlocks the repo ",
-            "and enrolls the agent:"),
+            "Repository key — package download access only. Enrollment ",
+            "requires a separate enrollment token (enr-*)."),
           shiny::tags$pre(class = "cops-agent-bootstrap", d$bootstrap)))
     })
     output$repokey_table <- DT::renderDataTable({

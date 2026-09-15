@@ -423,18 +423,22 @@ journalctl -u cops-hpc-ops-websockify -f
   (`https://cops:<key>@host:3836/pypi/simple`, how pip sends userinfo),
   Bearer, or `?key=`; checked by `bin/cops-api` against sqlite directly.
   Nodes pin the enrollment CA via `PIP_CERT`.
-- Repo keys (`repo-<hex>`) replace per-node tokens: mint in Agent
-  Management → Enrollment or `cops-collect repo-key-create '{"note":..}'`;
-  unlimited use, optional `ttl_sec`, revocable (`repo-key-revoke`).
-  The same key enrolls (`cops_agent_enroll` falls back to
-  `cops_repo_key_valid`).  Legacy `enr-` tokens still work.
-- Install flow: `curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s
-  -- <repo-key> <role>` — writes `/etc/cops-agent/repo.key` +
-  `pip-repo.conf` (keyed index URL), bootstraps pip when absent, installs
-  `cops-agent` + `cops-updater` from the private index, and enrolls when
-  a role is given.  `--migrate` performs the per-node RPM→pip transition
-  (removes `cops-target-agent`/`cops-privd`, preserves enrollment).
-  Migration is manual operator work: `install.sh --migrate` per node.
+- Credentials are separated: repo keys (`repo-<hex>`) unlock the pip
+  package index ONLY (mint in Agent Management → Enrollment or
+  `cops-collect repo-key-create`; unlimited use, optional `ttl_sec`,
+  revocable).  Enrollment needs a separate `enr-*` token — a repo key is
+  never accepted as enrollment authority.
+- Install flow: `curl --cacert /etc/cops-agent/ca.crt -fsSL
+  https://hpcmgmt1:3836/install.sh | bash -s -- <repo-key> <enr-token>
+  <role>` — writes `/etc/cops-agent/repo.key` + `pip-repo.conf` (keyed
+  index URL), bootstraps pip when absent, installs `cops-agent` +
+  `cops-updater` from the private index, and enrolls when a role AND an
+  enr-* token are given.  Nodes without a CA yet fetch it and verify the
+  SHA-256 fingerprint (`--ca-fp`, shown in Agent Management) — no
+  `-k`/`--insecure` anywhere.  `--migrate` performs the per-node
+  RPM→pip transition (removes `cops-target-agent`/`cops-privd`,
+  preserves enrollment).  Migration is manual operator work:
+  `install.sh --migrate` per node.
 - Heartbeat cadence: agent default `heartbeat_sec: 300`; each heartbeat
   reply carries the server-advised interval (`site.yml
   agent_heartbeat_sec` / `COPS_AGENT_HEARTBEAT_SEC`) which the agent
@@ -472,9 +476,9 @@ journalctl -u cops-hpc-ops-websockify -f
   `install.sh` (`--migrate` for the RPM-fleet transition) — there is no
   fleet SSH deploy tool.
   `cops-agent setup` writes `/etc/cops-agent/pip-repo.conf` (0600 —
-  holds the keyed index URL); enrollment TLS verifies by default
-  (`--ca-cert` / system trust / `--insecure` opt-out — no silent
-  CERT_NONE).
+  holds the keyed index URL); enrollment TLS always verifies
+  (`--ca-cert` pins the agent CA / system trust otherwise — there is
+  no `--insecure` opt-out).
 - Heartbeat desired-state is bounded: deterministic `desired-<version>`
   updater request id, skip while queued/running, 300s failure backoff;
   terminal job failure clears `desired_version` so the push stops.

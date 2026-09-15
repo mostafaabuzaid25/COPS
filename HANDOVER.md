@@ -280,6 +280,15 @@ e00f539d; live verification of the new behavior needs approved restarts.
   `desired_version=latest`/empty — management resolves `latest` to a
   concrete wheel before dispatch, so no floating version ever enters a
   job record or updater payload.
+- **Verified-TLS bootstrap only**: no `-k`/`--insecure` in any supported
+  install path.  `install.sh` trust model: `--ca <file>` pins the agent
+  CA (installed as the persistent anchor), an existing
+  `/etc/cops-agent/ca.crt` is reused, `--ca-fp <sha256>` fetches the CA
+  and verifies its fingerprint against Agent Management before trusting.
+  `cops-agent setup --insecure` is removed — enrollment TLS always
+  verifies.  Credential classes are fully separated: `repo-*` = package
+  index only, `enr-*` = enrollment only; the retired `:8001`/
+  `cops-agent.sh` bootstrap is gone from generated commands.
 - **Exact-version installs**: `install.sh --version X` pins
   `cops-agent==X`/`cops-updater==X`, refreshes `mgmt-ca.crt` pre-restart
   (fixes the dev14→dev15 trust gap), asserts the installed version

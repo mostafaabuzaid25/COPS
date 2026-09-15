@@ -183,18 +183,18 @@ def main(argv=None):
                         "vm-guest, hypervisor, or 'auto' to let the "
                         "management server resolve it from inventory")
     p.add_argument("--profile", choices=PROFILES)
-    p.add_argument("--key", help="repo key (enrollment credential); also "
-                                 "read from /etc/cops-agent/repo.key or "
+    p.add_argument("--key", help="repo key (package-index access only — "
+                                 "NOT enrollment authority); also read "
+                                 "from /etc/cops-agent/repo.key or "
                                  "COPS_REPO_KEY")
     p.add_argument("--server")
     p.add_argument("--ca-cert",
                    help="CA certificate to verify the enrollment server "
                         "with (installed as ca.crt; fetch it from "
-                        "GET /api/v1/agents/ca).  Required for private-CA "
-                        "servers unless --insecure is given")
-    p.add_argument("--insecure", action="store_true",
-                   help="disable enrollment TLS verification (explicit "
-                        "opt-in; logs a warning)")
+                        "GET /api/v1/agents/ca and verify its SHA-256 "
+                        "fingerprint against Agent Management).  Required "
+                        "for private-CA servers — there is no insecure "
+                        "opt-out.")
     p.add_argument("--enrollment-token")
     p.add_argument("--non-interactive", action="store_true")
     p.add_argument("--config", help="agent.yml path")

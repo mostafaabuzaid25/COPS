@@ -441,9 +441,18 @@ async function waitBadge(page, re, timeout) {
     document.body.innerText || '', '', 15000);
   check('Agent Management renders', /Agent Management|Manual install/i.test(agentsText));
   check('no cops-agent-deploy anywhere', !/cops-agent-deploy/i.test(agentsText));
-  check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText));
+  check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText) &&
+        !/fleet deploy(?! tool)/i.test(agentsText));
   check('no 0.0.0.0 user-facing URL', !/0\.0\.0\.0/.test(agentsText));
+  check('no :8001 legacy bootstrap', !/:8001|cops-agent\.sh/.test(agentsText));
+  check('no -k/--insecure in bootstrap', !/-fsSLk|curl -k|--insecure/.test(agentsText));
   check('manual install.sh bootstrap shown', /install\.sh/.test(agentsText));
+  check('install command uses :3836 edge', /:3836\/install\.sh/.test(agentsText));
+  check('verified TLS in bootstrap', /--cacert/.test(agentsText));
+  check('repo key labeled package-only',
+        /package (download|index) access only|not enrollment authority/i.test(agentsText));
+  check('enrollment token labeled enroll-only',
+        /enr-\*|enrollment token/i.test(agentsText));
   check('no RPM-era bootstrap wording', !/cops-agent-\d.*\.rpm|yum install.*cops-agent/i.test(agentsText));
 
   // Cluster "Add Group" modal: no SSH username, no naming-convention fields.

@@ -44,6 +44,53 @@ cops_agent_enroll_token_create <- function(profile = "compute",
        ca_fingerprint = cops_agent_ca_fingerprint())
 }
 
+#' Client-usable management edge for user-facing commands.
+#' 0.0.0.0/:: are bind addresses, never client destinations — fall back to
+#' an explicit placeholder rather than render an unusable URL.
+cops_agent_edge_display <- function() {
+  edge <- tryCatch(cops_mgmt_edge(), error = function(e) "")
+  edge <- trimws(cops_or_dash(edge, ""))
+  if (!nzchar(edge) || grepl("(^|//)(0\\.0\\.0\\.0|\\[?::\\]?):", edge))
+    return("https://<COPS-MGMT>:3836")
+  sub("/+$", "", edge)
+}
+
+#' Canonical agent bootstrap command lines — the ONLY supported install
+#' path.  TLS verification is never disabled (no -k/--insecure anywhere):
+#' nodes that already trust the agent CA use --cacert; fresh nodes fetch
+#' the CA over the edge's plaintext public bootstrap (or a copied file)
+#' and verify its SHA-256 fingerprint against Agent Management before it
+#' is trusted.  repo-* unlocks the package index only; enr-* authorizes
+#' enrollment only — the two credentials are never interchangeable.
+cops_agent_bootstrap_lines <- function(repo_key = "<REPO-KEY>",
+                                       enr_token = "<ENR-TOKEN>",
+                                       role = "<ROLE>") {
+  edge <- cops_agent_edge_display()
+  edge_http <- sub("^https://", "http://", edge)
+  fp <- tryCatch(cops_agent_ca_fingerprint(), error = function(e) "")
+  fp <- if (nzchar(fp)) fp else "<CA-SHA256-FROM-AGENT-MANAGEMENT>"
+  paste0(
+"# Manual install + enroll — run on the target node as root.\n",
+"# repo-* = package index only; enr-* = enrollment only.\n\n",
+"# Node already trusts the COPS agent CA (installed/enrolled/migrated):\n",
+sprintf(paste0("curl --cacert /etc/cops-agent/ca.crt -fsSL %s/install.sh ",
+               "| sudo bash -s -- '%s' '%s' %s\n\n"),
+        edge, repo_key, enr_token, role),
+"# Fresh node — fetch the CA, verify its SHA-256 fingerprint, then bootstrap:\n",
+sprintf("curl -fsSL %s/api/v1/agents/ca -o /tmp/cops-agent-ca.crt\n",
+        edge_http),
+"openssl x509 -in /tmp/cops-agent-ca.crt -noout -fingerprint -sha256\n",
+sprintf("#   ^ must equal: %s\n", fp),
+sprintf(paste0("curl --cacert /tmp/cops-agent-ca.crt -fsSL %s/install.sh ",
+               "| sudo bash -s -- --ca /tmp/cops-agent-ca.crt '%s' '%s' %s\n\n"),
+        edge, repo_key, enr_token, role),
+"# Manual migration — RPM/privd node to pip agent (identity + CA already\n",
+"# staged on the node; needs neither key nor token):\n",
+sprintf(paste0("curl --cacert /etc/cops-agent/ca.crt -fsSL %s/install.sh ",
+               "| sudo bash -s -- --migrate\n"),
+        edge))
+}
+
 #' The agent CA certificate as a PEM string ("" when the CA does not exist).
 cops_agent_ca_pem <- function() {
   p <- cops_agent_ca_paths()
@@ -113,8 +160,9 @@ cops_agent_enroll_token_consume <- function(token) {
 }
 
 # ---------------------------------------------------------------------------
-# Repository keys — long-lived shared credentials minted in Agent Management.
-# One key unlocks the RPM repo AND enrolls nodes (no per-node token).
+# Repository keys — long-lived shared credentials minted in Agent
+# Management.  A repo key unlocks the pip package index ONLY — it carries
+# no enrollment or certificate authority (enrollment needs enr-*).
 # ---------------------------------------------------------------------------
 
 #' Mint a repo key.  Raw key returned once; only the hash is stored.
@@ -366,10 +414,13 @@ cops_agent_mgmt_identity <- function(days = 730L) {
 }
 
 #' Inventory-driven profile detection.  Given candidate names for an
-#' enrolling host, consult the live inventory (node_hosts.json) and
-#' cluster config (clusters.json head_node) plus name conventions.
-#' Returns a profile string or NULL when nothing matches — the caller
-#' keeps the reported/default profile.
+#' enrolling host, consult EXPLICIT facts only: the cluster config's
+#' head_node (operator-configured scheduler fact) and the racks.csv
+#' `profile` column (operator-assigned physical profile).  Returns a
+#' profile string or NULL — the caller keeps the reported/generic
+#' profile.  There is deliberately NO hostname-pattern inference:
+#' gpu*/login/head/stor*/dtn/oob/mgmt prefixes are naming conventions,
+#' not facts (RULE.md — identity comes from real sources only).
 cops_agent_inventory_profile <- function(names) {
   names <- unique(tolower(sub("\\..*$", "", cops_registry_str(names))))
   names <- names[!is.na(names) & nzchar(names)]
@@ -385,19 +436,21 @@ cops_agent_inventory_profile <- function(names) {
                           function(c) as.character(c$head_node %||% ""),
                           character(1)))
   if (any(names %in% heads)) return("cluster-head")
-  inv <- read_json("node_hosts.json")
-  inv_names <- tolower(names(inv) %||% character(0))
-  for (nm in names) {
-    if (grepl("^(gpu|cgpu|dgx|h100|a100|l40)", nm)) return("gpu")
-    if (grepl("^smp[0-9]*$", nm)) return("smp")
-    if (grepl("login|frontend|ondemand", nm)) return("cluster-login")
-    if (grepl("head|master", nm)) return("cluster-head")
-    if (grepl("stor|nas|nfs|lustre|beegfs", nm)) return("storage")
-    if (grepl("dtn|transfer|globus|gridftp", nm)) return("dtn")
-    if (grepl("oob|idrac|ilo|ipmi", nm)) return("oob")
-    if (grepl("mgmt|admin|ops", nm)) return("management")
+  # Operator-assigned physical profile from the rack inventory file.
+  rack_path <- file.path(cfg_dir, "racks.csv")
+  if (file.exists(rack_path)) {
+    inv <- tryCatch(read.csv(rack_path, stringsAsFactors = FALSE,
+                             comment.char = "#"),
+                    error = function(e) NULL)
+    if (is.data.frame(inv) && all(c("hostname", "profile") %in% names(inv))) {
+      m <- match(names, tolower(cops_registry_str(inv$hostname)))
+      hit <- which(!is.na(m))
+      if (length(hit)) {
+        prof <- tolower(trimws(cops_registry_str(inv$profile[m[hit[1L]]])))
+        if (nzchar(prof) && !identical(prof, "unknown")) return(prof)
+      }
+    }
   }
-  if (any(names %in% inv_names)) return("cpu")
   NULL
 }
 
@@ -445,8 +498,8 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   profile <- if (nzchar(profile)) profile else
     cops_registry_str(row$profile) %||% "generic"
   # Inventory-driven type detection: an "auto"/generic profile upgrades
-  # to the inventory-known role (cluster head node, gpu/storage names,
-  # management hosts) — explicit roles always win.
+  # to the explicit inventory role (cluster head_node, racks.csv profile)
+  # — explicit roles always win.
   if (profile %in% c("auto", "generic")) {
     inv_name <- NULL
     if (!is.null(asset_id)) {

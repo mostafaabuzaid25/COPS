@@ -102,7 +102,7 @@ cops_monitoring_integration_instructions <- function() {
     "",
     "Enroll a node: mint a repo key in Config > Agents, then bootstrap:",
     "",
-    "  curl -fsSLk https://<cops>:3836/install.sh | bash -s -- <repo-key> <role>",
+    "  curl --cacert /etc/cops-agent/ca.crt -fsSL https://<cops>:3836/install.sh | bash -s -- <repo-key> <enr-token> <role>",
     "",
     "After enrollment everything is API managed (mTLS) — COPS never SSHes to",
     "install, update, or configure the agent.",

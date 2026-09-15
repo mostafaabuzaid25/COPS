@@ -176,8 +176,8 @@ expect_match(app_server_text, "cops_svc_console_start",
 expect_no_match(app_server_text, "cops_monitoring_integration_ui",
                 "app_server.R no longer mounts the legacy exporter page")
 # Target Agent architecture: the app no longer SSH-installs an exporter —
-# enrollment is repo-key based: one shared key unlocks the keyed pip index
-# and enrolls nodes via install.sh.
+# bootstrap is install.sh over the keyed pip index; credentials are
+# separated (repo-* unlocks packages only, enr-* authorizes enrollment).
 expect_no_match(app_server_text, "cops-exporter-install --install",
                 "app_server.R no longer invokes the SSH exporter installer")
 expect_no_match(app_server_text, "cfg_install_exporter",

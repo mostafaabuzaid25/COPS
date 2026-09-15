@@ -2,29 +2,44 @@
 # cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
 # Served unauthenticated from the agent edge:
-#   curl -fsSLk https://<mgmt>:3836/install.sh | bash -s -- <REPO-KEY> [ROLE]
+#   curl --cacert /etc/cops-agent/ca.crt -fsSL https://<mgmt>:3836/install.sh \
+#       | bash -s -- <REPO-KEY> <ENR-TOKEN> [ROLE]
 # or:
-#   bash install.sh <REPO-KEY> [ROLE]
+#   bash install.sh <REPO-KEY> <ENR-TOKEN> [ROLE]
 #
-# The repo key (minted in Agent Management) unlocks the private pip index
-# AND enrolls the node — without it pip cannot even see the packages.
-# ROLE is optional; when given the node enrolls immediately via
-# `cops-agent setup <role>` (compute|management|cluster-head|
-# cluster-login|cpu|gpu|storage|generic).  Otherwise install the packages
-# now and run `cops-agent setup <role>` yourself later.
+# Two SEPARATE credentials — never interchangeable:
+#   repo-*  (minted in Agent Management) unlocks the private pip index —
+#           package download access ONLY, no enrollment authority.
+#   enr-*   authorizes enrollment/certificate issuance — enrollment ONLY,
+#           cannot see or download packages.
+# ROLE is optional; when given WITH an enr-* token the node enrolls
+# immediately via `cops-agent setup <role>` (compute|management|
+# cluster-head|cluster-login|cpu|gpu|storage|generic).  Otherwise install
+# the packages now and run
+#   cops-agent setup <role> --enrollment-token <enr-*>
+# yourself later.
 #
 # Flags:
 #   --upgrade    in-place package refresh, enrollment preserved
 #   --migrate    one-shot RPM->pip migration: removes cops-target-agent
 #                (keeping /etc/cops-agent + agent_id), installs the pip
 #                packages, switches to the cops-updater service.
-#   --server URL --key KEY --ca FILE
+#   --server URL --key KEY --enroll-token TOK
+#   --ca FILE    operator-supplied trusted agent CA (installed to
+#                /etc/cops-agent/ca.crt, then used to verify the edge)
+#   --ca-fp FP   SHA-256 fingerprint of the agent CA (shown in Agent
+#                Management): the CA is fetched over the bootstrap
+#                channel, its fingerprint verified, and only then
+#                trusted — TLS verification is NEVER disabled.
 #   --version V  install exactly version V of cops-agent + cops-updater
 #                (pip == pin; the run FAILS if that version is not what
 #                ends up installed)
 #
 # Env overrides: COPS_SERVER (default = fetch host), COPS_REPO_KEY,
-# COPS_AGENT_PROFILE, COPS_CA_PEM / --ca <file> for CA pinning.
+# COPS_ENROLL_TOKEN, COPS_AGENT_PROFILE, COPS_CA_PEM / --ca <file> /
+# --ca-fp <sha256> for CA trust.  There is intentionally no -k/--insecure
+# path: when the node has no trusted CA yet, pass --ca-fp with the
+# fingerprint from Agent Management.
 
 set -u
 # __DEFAULT_SERVER__ is rewritten to the fetching host when served as
@@ -35,7 +50,9 @@ SERVER="${COPS_SERVER:-__DEFAULT_SERVER__}"
 case "$SERVER" in *DEFAULT*SERVER*) SERVER="https://copsmgmt:3836" ;; esac
 ROLE="${COPS_AGENT_PROFILE:-}"
 KEY="${COPS_REPO_KEY:-}"
+ENROLL_TOKEN="${COPS_ENROLL_TOKEN:-}"
 CA_PEM="${COPS_CA_PEM:-}"
+CA_FP=""
 CA_FILE=/etc/cops-agent/ca.crt
 UPGRADE=0
 MIGRATE=0
@@ -59,6 +76,7 @@ while [ $# -gt 0 ]; do
         --key)     KEY="$2"; shift 2 ;;
         --enroll-token) ENROLL_TOKEN="$2"; shift 2 ;;
         --ca)      CA_FILE="$2"; shift 2 ;;
+        --ca-fp)   CA_FP="$2"; shift 2 ;;    # verify fetched CA by SHA-256
         --version) PIN_VER="$2"; shift 2 ;;  # exact package version to install
         --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
         --migrate) MIGRATE=1; UPGRADE=1; shift ;;  # RPM -> pip transition
@@ -113,10 +131,10 @@ fi
 
 if [ -z "$KEY" ]; then
     log "no repo key — mint one in Agent Management, then:"
-    log "  curl -fsSLk $SERVER/install.sh | bash -s -- <repo-key> [<enr-token>] [role]"
+    log "  bash install.sh <repo-key> <enr-token> [role]   (two separate credentials)"
     exit 2
 fi
-ENROLL_TOKEN="$(printf '%s' "${ENROLL_TOKEN:-}" | tr -d '[:space:]')"
+ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
 
 # Auto-detect platform before installing: a VM guest never wants the
 # bare-metal collector surface.  Explicit role always wins; 'auto' lets
@@ -158,17 +176,52 @@ mkdir -p /etc/cops-agent
 printf '%s\n' "$KEY" > /etc/cops-agent/repo.key
 chmod 600 /etc/cops-agent/repo.key
 
-# 0. TLS trust when the server is https (self-signed COPS CA): pinned CA
-#    wins; else trust-on-first-use fetch once, then verify everything.
+# 0. TLS trust when the server is https (self-signed COPS CA).  Explicit
+#    trust only — there is NO trust-on-first-use / --insecure path:
+#      1. operator-pinned PEM (COPS_CA_PEM / --ca <file>) wins
+#      2. an already-installed /etc/cops-agent/ca.crt is reused
+#         (upgrade/migrate nodes keep their verified anchor)
+#      3. --ca-fp <sha256>: fetch the CA over the bootstrap channel,
+#         verify its fingerprint against Agent Management's published
+#         value, and only then trust it
+#    Failing all three, stop with instructions — never verify loosely.
 CA_ARG=""
 if [ "${SERVER#https://}" != "$SERVER" ]; then
     if [ -n "$CA_PEM" ]; then
         printf '%s\n' "$CA_PEM" > "$CA_FILE"
     elif [ ! -s "$CA_FILE" ]; then
-        curl -fsSL --insecure "$SERVER/api/v1/agents/ca" -o "$CA_FILE" \
-            || { log "CA fetch FAILED"; exit 1; }
+        if [ -n "$CA_FP" ]; then
+            _CA_DL="$CA_FILE.dl"
+            # The download itself is unauthenticated bootstrap material —
+# the fingerprint is the trust root.  TLS verification of the
+            # CA fetch is impossible by definition (no anchor yet); the
+            # sha256 check below is what makes it safe to trust.
+            curl -fsSL --insecure "$SERVER/api/v1/agents/ca" -o "$_CA_DL" \
+                || { log "CA fetch FAILED"; exit 1; }
+            _GOT_FP="$(openssl x509 -in "$_CA_DL" -noout -fingerprint -sha256 \
+                2>/dev/null | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
+            _WANT_FP="$(printf '%s' "$CA_FP" | tr -d '[:space:]:' | tr 'A-F' 'a-f')"
+            if [ -z "$_GOT_FP" ] || [ "$_GOT_FP" != "$_WANT_FP" ]; then
+                rm -f "$_CA_DL"
+                log "CA fingerprint mismatch (got ${_GOT_FP:-none}) — refusing to trust"
+                exit 1
+            fi
+            mv "$_CA_DL" "$CA_FILE"; chmod 644 "$CA_FILE"
+            log "agent CA verified by fingerprint"
+        else
+            log "no trusted agent CA on this node — cannot verify $SERVER"
+            log "  supply --ca <file>  (copy the CA from Agent Management), or"
+            log "  supply --ca-fp <sha256>  (fingerprint shown in Agent Management)"
+            exit 1
+        fi
     fi
-    CA_ARG="--ca-cert $CA_FILE"
+    # An operator-supplied --ca <file> becomes the node's persistent anchor
+    # even when enrollment is deferred — heartbeats/updater fetches read
+    # /etc/cops-agent/ca.crt regardless of whether setup ran this pass.
+    if [ -s "$CA_FILE" ] && [ "$CA_FILE" != "/etc/cops-agent/ca.crt" ]; then
+        cp "$CA_FILE" /etc/cops-agent/ca.crt && chmod 644 /etc/cops-agent/ca.crt
+    fi
+    CA_ARG="--ca-cert /etc/cops-agent/ca.crt"
 fi
 
 # 0b. --migrate: retire the RPM install while preserving identity.

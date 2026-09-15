@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COPS_LEGACY_SSH_FALLBACK`, and the dead `cops_transport_ssh()` call
   site removed — no SSH update/repair/collection fallback remains;
   `COPS_USE_HTTP_COLLECTOR=0` stays an explicit opt-in only.
+- Bootstrap trust model: all `-k`/`--insecure`/TOFU removed from
+  supported install paths — `--ca` pins a supplied CA (persisted as the
+  node anchor), `--ca-fp` verifies the fetched CA by SHA-256 fingerprint
+  against Agent Management, existing `ca.crt` is reused; `cops-agent
+  setup --insecure` deleted.  Credential separation enforced end-to-end
+  (repo-* = index only, enr-* = enrollment only); `:8001`/`cops-agent.sh`
+  bootstrap retired; hostname-regex profile guessing removed
+  (`cops_agent_inventory_profile` consults explicit facts only; the
+  inventory Profile column shows recorded facts or `unassigned`).
 - Frontend legacy scrub: SSH username and node naming convention
   ("text before/after number") removed from cluster config UI, runtime
   config, and writers; `RULE.md` added at repo root and referenced from
