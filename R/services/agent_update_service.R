@@ -275,6 +275,19 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
   fresh <- is.finite(ls_ts) &&
     (as.numeric(Sys.time()) - ls_ts) < offline_s
   if (!is.na(iv) && cops_agent_version_eq(iv, version) && fresh) {
+    # The agent verifiably runs the target — a stale terminal-failed
+    # update flag no longer describes this identity.  Clear it here so
+    # the operator's own click reconciles the badge immediately.
+    lur <- cops_registry_str(asset$last_update_result %||% "")
+    if (lur %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) {
+      tryCatch({
+        con <- cops_registry_db(); cops_registry_init(con)
+        cops_registry_upsert_asset(list(
+          asset_id = asset_id, last_update_job = "",
+          last_update_result = ""), con)
+        cops_registry_close(con)
+      }, error = function(e) NULL)
+    }
     return(list(ok = TRUE, already_current = TRUE, data = list(
       asset_id = asset_id, desired_version = version,
       installed_version = iv, state = "SUCCESS",
@@ -834,6 +847,23 @@ cops_agent_update_jobs_reconcile <- function(max_assets = 32L,
            "WHERE state NOT IN (%s) GROUP BY asset_id ORDER BY first_open"),
     paste(sprintf("'%s'", AGENT_UPDATE_TERMINAL), collapse = ","))),
     error = function(e) NULL)
+  # Stale flags: a terminal-failed last update whose target the agent
+  # now verifiably runs is moot (achieved via reinstall/re-enrollment).
+  # Clear the live flag — the job row stays as history.
+  tryCatch({
+    stale <- cops_registry_query(con, paste0(
+      "SELECT a.asset_id AS aid, a.installed_version AS iv, ",
+      "u.desired_version AS dv FROM assets a JOIN update_jobs u ",
+      "ON u.job_id = a.last_update_job WHERE a.last_update_result ",
+      "IN ('FAILED','UNCONFIRMED','ROLLED_BACK')"))
+    if (is.data.frame(stale)) for (i in seq_len(nrow(stale))) {
+      if (cops_agent_version_eq(stale$iv[i], stale$dv[i])) {
+        cops_registry_upsert_asset(list(
+          asset_id = stale$aid[i], last_update_job = "",
+          last_update_result = ""), con)
+      }
+    }
+  }, error = function(e) NULL)
   if (is.null(open) || !nrow(open)) return(invisible(0L))
   started <- Sys.time()
   done <- 0L
