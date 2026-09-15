@@ -595,6 +595,25 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     if (is.na(cops_registry_str(seeded$update_policy)))
       fill$update_policy <- "manual"
     if (length(fill) > 1L) cops_registry_upsert_asset(fill, con)
+    # A terminal-failed update is moot once the enrolled build IS the
+    # failed job's target — the flag tracks the current identity's update
+    # plane and this identity just proved the outcome.  Job rows remain
+    # as history; only the live asset flag clears.
+    lur <- cops_registry_str(seeded$last_update_result %||% "")
+    luj <- cops_registry_str(seeded$last_update_job %||% "")
+    if (lur %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK") &&
+        nzchar(luj)) {
+      uj <- cops_registry_query(con,
+        "SELECT desired_version FROM update_jobs WHERE job_id = ?",
+        list(luj))
+      vnorm <- function(x) gsub("-0\\.", ".", cops_registry_str(x %||% ""))
+      if (nrow(uj) && identical(vnorm(agent_version),
+                               vnorm(uj$desired_version[1L]))) {
+        cops_registry_upsert_asset(list(
+          asset_id = asset_id, last_update_job = "",
+          last_update_result = ""), con)
+      }
+    }
   }
   for (al in c(hostname, fqdn, agent_id)) {
     cops_registry_add_alias(asset_id, al, "enrollment", "authoritative", con)
