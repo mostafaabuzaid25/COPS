@@ -1,29 +1,32 @@
 #!/bin/sh
 # cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
-# ONE-COMMAND mode (what Agent Management generates).  The edge embeds
-# the short-lived single-use bst-* token, the agent CA fingerprint, the
-# agent CA itself (base64 — public bootstrap material, fingerprint-
-# verified before trust), and the edge TLS SPKI pin when the script is
-# served via /cops-agent.sh/<bst-*>:
-#   curl -fsSL --cacert <(echo '<agent-ca-b64>' | base64 -d) \
-#       --pinnedpubkey 'sha256//<edge-spki>' \
-#       https://<MGMT_HOST>:3836/cops-agent.sh/<bst-*> | sudo bash
-#   # no-DNS: curl --resolve <MGMT_HOST>:3836:<MGMT_IP> ... same URL
-#   # direct-IP: https://<MGMT_IP>:3836/... only when the edge cert's
-#   #            SAN covers that IP — never -k/--insecure.
+# ONE-COMMAND mode (what Agent Management shows):
+#   curl -fsSL http://<MGMT_HOST>:3836/cops-agent.sh | sudo bash
+#   # no-DNS:  curl -fsSL http://<MGMT_IP>:3836/cops-agent.sh | sudo bash
 #
-# Why --cacert in the outer command: the edge TLS context serves the
-# agent CA alongside the leaf (OpenSSL completes the chain from its
-# verify store), and libcurl builds where --pinnedpubkey overrides only
-# depth-0 errors reject that self-signed chain certificate with
-# error 60.  Handing curl the public CA lets the chain verify on every
-# curl vintage; the pin still authenticates the leaf key.
+# The operator command carries NO credential — no bst-*, repo-*, enr-*,
+# CA fingerprint, version, or profile selector.  The initial HTTP GET
+# and the single bootstrap-begin POST ride the approved private
+# management network (edge listener binding + mgmt CIDR policy) — the
+# only plaintext surface, an intentional documented tradeoff, never
+# cryptographically authenticated.  The begin reply hands the script a
+# job-scoped session token + the agent CA (fingerprint-verified before
+# trust); every call after that — claim, package index, CSR/enrollment,
+# progress, heartbeats — runs over the CA-verified HTTPS channel, and
+# the enrolled agent speaks HTTPS/mTLS only.  There is no -k/--insecure
+# anywhere and /etc/hosts is never modified.
 #
 # The script internally handles: management-interface selection (real
-# prefix math — never /etc/hosts or route edits), CA trust, bootstrap
-# claim, deterministic profile detection, package install, enrollment,
-# certificates, systemd, updater, first heartbeat, and Jobs progress.
+# prefix math — never /etc/hosts or route edits), bootstrap begin,
+# CA trust, claim, deterministic profile detection, package install,
+# enrollment, certificates, systemd, updater, first heartbeat, and
+# Jobs progress.
+#
+# COMPAT mode (deprecated generated-command shape): a script served via
+# /cops-agent.sh/<bst-*> carries a pre-embedded bootstrap token and
+# redeems it through the same claim path — kept working for installs
+# already in flight.
 #
 # MANUAL mode (pre-staged CA on the node):
 #   curl --cacert /tmp/cops-agent-ca.crt -fsSL \
@@ -296,6 +299,103 @@ CURL_NET="$RESOLVE_ARG $CURL_BIND"
 export PATH="/usr/local/bin:$PATH"
 
 mkdir -p /etc/cops-agent
+
+# ---------------------------------------------------------------------
+# AUTO-BOOTSTRAP — the primary install path.  A fresh node that fetched
+# this script with NO operator credential (no bst-*, --key,
+# --enroll-token, --upgrade, --migrate, --version) opens its install
+# session here: POST /api/v1/bootstrap/begin is the single plaintext
+# call of the whole install.  It carries NO credential — the edge gates
+# it by management-network policy (listener binding + mgmt CIDRs), and
+# its trust depends on the approved private management network until
+# certificate enrollment completes (documented tradeoff).  The reply
+# hands back a job-scoped session token, the agent CA (fingerprint-
+# verified below before trust), and the canonical HTTPS edge — every
+# call after this block runs over the CA-verified channel, and the
+# enrolled agent speaks HTTPS/mTLS only.
+# ---------------------------------------------------------------------
+if [ -z "$BST" ] && [ -z "$KEY" ] && [ -z "$ENROLL_TOKEN" ] \
+        && [ "$UPGRADE" != 1 ]; then
+    # Already enrolled + running — nothing to install, and no reason to
+    # mint a session for a node that does not need one.
+    if systemctl is-active --quiet cops-agent 2>/dev/null \
+            && [ -s /var/lib/cops-agent/agent_id ] && [ -z "$PIN_VER" ]; then
+        log "already enrolled and active — nothing to do"
+        exit 0
+    fi
+    command -v python3 >/dev/null 2>&1 \
+        || { log "python3 required for bootstrap"; exit 1; }
+    _HN="$(hostname -s 2>/dev/null || hostname 2>/dev/null)"
+    _HN="$(printf '%s' "$_HN" | tr -cd 'A-Za-z0-9._-')"
+    _NET_BEGIN="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"error\":\"${NET_ERR:-}\"}"
+    log "opening bootstrap session on $SERVER"
+    _BEGIN="$(curl -fsS --max-time 15 $CURL_NET \
+        -X POST -H "Content-Type: application/json" \
+        -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
+        "$SERVER/api/v1/bootstrap/begin")" \
+        || { log "bootstrap begin FAILED — node must be on the approved management network"; exit 1; }
+    eval "$(printf '%s' "$_BEGIN" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("BSERR=bad_response"); sys.exit()
+if not d.get("ok"):
+    e = d.get("error") or {}
+    st = (e.get("status") or "begin_failed").replace(";", ",")
+    ms = (e.get("message") or "").replace(";", ",")
+    print("BSERR=%s" % st); print("BSMSG=%s" % ms); sys.exit()
+x = d.get("data") or {}
+m = x.get("mgmt") or {}
+def _s(v, extra=""):
+    v = str(v or "")
+    return v if all(c.isalnum() or c in "._-:/" + extra for c in v) else ""
+print("BST=%s" % _s(x.get("token")))
+print("BST_JOB=%s" % _s(x.get("job_id")))
+print("BS_CA_B64=%s" % _s(x.get("ca_b64"), "+/="))
+print("BS_CA_FP=%s" % _s(x.get("ca_fingerprint"), ":"))
+print("BS_EDGE=%s" % _s(x.get("edge")))
+print("BS_MGMT_NAME=%s" % _s(m.get("name")))
+print("BS_MGMT_IP=%s" % _s(m.get("ip")))
+print("BS_MGMT_DOMAIN=%s" % _s(m.get("domain")))')"
+    case "${BSERR:-}" in
+        "") ;;
+        *) log "bootstrap begin refused: $BSERR ${BSMSG:-}"; exit 1 ;;
+    esac
+    [ -n "${BST:-}" ] && [ -n "${BST_JOB:-}" ] \
+        || { log "bootstrap begin returned no session"; exit 1; }
+    # The begin reply supplies the agent CA for scripts that were not
+    # edge-served (static repo copies); the embedded placeholder wins.
+    [ -z "$EMBED_CA_B64" ] && EMBED_CA_B64="${BS_CA_B64:-}"
+    [ -z "$CA_FP" ] && CA_FP="${BS_CA_FP:-}"
+    [ -n "${BS_MGMT_NAME:-}" ] && MGMT_NAME="$BS_MGMT_NAME"
+    [ -n "${BS_MGMT_IP:-}" ] && MGMT_IP="$BS_MGMT_IP"
+    [ -n "${BS_MGMT_DOMAIN:-}" ] && MGMT_DOMAIN="$BS_MGMT_DOMAIN"
+    MGMT_FQDN="$MGMT_NAME"; [ -n "$MGMT_DOMAIN" ] && \
+        MGMT_FQDN="$MGMT_NAME.$MGMT_DOMAIN"
+    # Switch to the verified channel for everything after this point.
+    # Prefer the advertised HTTPS edge; else the canonical mgmt name
+    # (covered by the edge cert SAN by construction); else the fetch
+    # host itself.  A name that does not resolve rides --resolve —
+    # /etc/hosts is never modified.
+    _HBASE="${BS_EDGE:-}"
+    if [ -z "$_HBASE" ] && [ -n "$MGMT_NAME" ]; then
+        _HBASE="https://$MGMT_NAME:$_PORT"
+    fi
+    [ -z "$_HBASE" ] && _HBASE="https://$_HOSTPORT"
+    SERVER="${_HBASE%/}"
+    _HHOST="${SERVER#*://}"; _HHOST="${_HHOST%%:*}"
+    if ! echo "$_HHOST" | grep -qE '^[0-9.]+$' \
+            && ! getent hosts "$_HHOST" >/dev/null 2>&1 \
+            && [ -n "$MGMT_IP" ]; then
+        _HPORT="${SERVER##*:}"; _HPORT="${_HPORT%%/*}"
+        RESOLVE_ARG="--resolve $_HHOST:$_HPORT:$MGMT_IP"
+        export COPS_MGMT_RESOLVE_IP="$MGMT_IP"
+        log "no DNS for $_HHOST — using per-request --resolve (no /etc/hosts edits)"
+    fi
+    CURL_NET="$RESOLVE_ARG $CURL_BIND"
+    log "session $BST_JOB opened — switching to HTTPS"
+fi
 
 # 0. TLS trust when the server is https (self-signed COPS CA).  Explicit
 #    trust only — there is NO trust-on-first-use / --insecure path:

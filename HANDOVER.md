@@ -359,15 +359,23 @@ e00f539d; live verification of the new behavior needs approved restarts.
   `desired_version=latest`/empty — management resolves `latest` to a
   concrete wheel before dispatch, so no floating version ever enters a
   job record or updater payload.
-- **Verified-TLS bootstrap only**: no `-k`/`--insecure` in any supported
-  install path.  `install.sh` trust model: `--ca <file>` pins the agent
-  CA (installed as the persistent anchor), an existing
-  `/etc/cops-agent/ca.crt` is reused, `--ca-fp <sha256>` fetches the CA
-  and verifies its fingerprint against Agent Management before trusting.
-  `cops-agent setup --insecure` is removed — enrollment TLS always
-  verifies.  Credential classes are fully separated: `repo-*` = package
-  index only, `enr-*` = enrollment only; the retired `:8001`/
-  `cops-agent.sh` bootstrap is gone from generated commands.
+- **HTTP bootstrap lane → HTTPS/mTLS only**: the fresh install is
+  `curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash` — tokenless,
+  no credential in the URL.  Plaintext edge traffic is method/path
+  allowlisted (`GET /cops-agent.sh`, `/install.sh`, public CA fetches,
+  `POST /api/v1/bootstrap/begin`), CIDR-gated (`COPS_MGMT_CIDRS`),
+  rate-limited on begin, and everything else fails closed 404;
+  `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables it.  The installer calls begin
+  itself — the server mints the job-scoped bootstrap token into the
+  response body, the script establishes CA trust (begin returns
+  `ca_b64` + `ca_fingerprint`), switches to HTTPS, and claims over the
+  verified channel; plaintext claim/enroll is refused.  The agent
+  private key is generated on the node and never transmitted.  After
+  enrollment every byte is mTLS — no HTTP telemetry/action/updater
+  fallback, no `-k`/`--insecure`, no `/etc/hosts` writes (`--resolve`
+  hints instead).  Credential classes stay separated (`repo-*` = index,
+  `enr-*` = enrollment) under Advanced; deprecated
+  `/cops-agent.sh/<bst-*>` remains only for already-issued URLs.
 - **Exact-version installs**: `install.sh --version X` pins
   `cops-agent==X`/`cops-updater==X`, refreshes `mgmt-ca.crt` pre-restart
   (fixes the dev14→dev15 trust gap), asserts the installed version
@@ -384,31 +392,32 @@ e00f539d; live verification of the new behavior needs approved restarts.
   asset → compare payload `agent_id`.  Cross-asset cert/agent claims
   and unbound-mTLS heartbeats from enrolled assets are rejected; the
   issued fingerprint is recorded at enrollment.
-- **TLS-only edge**: `COPS_AGENT_EDGE_ALLOW_HTTP=0` default — plaintext
-  serves CA cert + install.sh only; tokens/keys/heartbeats/packages
-  need HTTPS.
-- **One-command install (`bst-*`)**: Agent Management → Enrollment renders
-  a single **Install COPS Agent** card — role dropdown + management-
-  connection mode + Generate Install Command + one command + Copy.
-  `bst-<hex>` tokens are hashed at rest (registry v5 `bootstrap_tokens`),
-  single-use, ~15 min TTL, bound to one `agent.install` job (optional
-  role/asset binding); they authorize only `POST /api/v1/bootstrap/claim`
-  + `/progress` — never the index, never enroll.  Claim mints scoped
+- **Edge transport split**: TLS ClientHello → full HTTPS routing;
+  plaintext → the bootstrap allowlist only (installer fetch, CA fetch,
+  `begin`).  Tokens/keys/heartbeats/packages/telemetry/actions always
+  need HTTPS/mTLS.
+- **Tokenless one-command install**: Agent Management → Enrollment
+  renders a single **Install COPS Agent** card with two static lines —
+  `curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash` and the
+  management-IP variant — plus Copy.  No Generate step, no role picker,
+  no credential in the URL.  The node opens the session itself:
+  `POST /api/v1/bootstrap/begin` (CIDR-gated, rate-limited) creates or
+  binds the `agent.install` job and mints a short-lived job-scoped
+  `bst-<hex>` (hashed at rest in registry `bootstrap_tokens`,
+  single-use, ~30 min TTL) into the **response body**.  The token
+  authorizes only `POST /api/v1/bootstrap/claim` + `/progress` — never
+  the index, never enroll — and the claim runs only after the script
+  has established CA trust and switched to HTTPS.  Claim mints scoped
   repo+enrollment material server-side (never shown to the operator).
-  The generated command fetches `/cops-agent.sh/<bst>` with
-  `curl --pinnedpubkey 'sha256//<edge-spki>'` — first-contact TLS is
-  verified by the pin, no `-k`/`--insecure` anywhere, no `/etc/hosts`
-  writes.  Three modes: **hostname**, **no-DNS** (`curl --resolve`
-  host:port:ip keeps the hostname URL for SNI; the hint is exported for
-  the script's own fetches and the Python enroll POST; wheels are fetched
-  individually + `pip install --no-index`), and **direct-IP** (offered
-  only when the edge cert has the management IP in its SANs — otherwise
-  refused with a pointer to `--resolve`).  install.sh reports stages to
-  the Jobs journal (`WAITING_FOR_NODE → BOOTSTRAP_STARTED →
-  NETWORK_SELECT → TRUST_VERIFIED → … → PROFILE_DETECT → ENROLLING → … →
-  COMPLETED`).  Jobs **Retry** mints a new token in the same lineage;
-  replay of a consumed token is a no-op.  Repo-key/enr-token admin +
-  migration live under **Advanced** only.
+  install.sh reports stages to the Jobs journal (`WAITING_FOR_NODE →
+  BOOTSTRAP_STARTED → TRUST_VERIFIED → NETWORK_VALIDATING →
+  NETWORK_SELECTED → PROFILE_DETECTING → PROFILE_DETECTED →
+  PREFLIGHT_COMPLETE → PACKAGES_INSTALLING → PACKAGES_INSTALLED →
+  ENROLLING → CERTIFICATE_ISSUED → SERVICES_CONFIGURED →
+  SERVICES_STARTED → HEARTBEAT_WAITING → VERIFYING → COMPLETED`).  Jobs
+  **Retry** re-arms the same lineage for a fresh begin; replay of a
+  consumed token is a no-op; a repeated begin binds to the open job.
+  Repo-key/enr-token admin + migration live under **Advanced** only.
 - **Live-verified on a scratch instance** (`/tmp/cops-api-live`, real
   TLS+mTLS edge on :18001, mgmt API :18000): actor matrix (forged
   actor→403, bad/expired/tampered/mis-bound assertion→401, session→200),
@@ -493,6 +502,45 @@ browser), sanity 58 PASS/0 FAIL.
   `test_netselect.py` 11, `test_install_modes.R` 21,
   `test_mgmt_routes.R` 16; UI verify **81/81** (install modes, PDU
   drawer, SYNC→LIVE, Jobs theming).
+
+### Simplification pass (2026-09-15, tokenless HTTP bootstrap)
+
+- **Fresh install** = `curl -fsSL http://<mgmt>:3836/cops-agent.sh |
+  sudo bash` (+ management-IP variant for no-DNS).  No token/pin/fp in
+  the URL, no Generate step, no role picker — auto profile detection is
+  unconditional.  The operator never sees `repo-*`/`enr-*`/`bst-*`.
+- **Plaintext edge lane**: `GET /cops-agent.sh`, `/install.sh`, public
+  CA fetches, `POST /api/v1/bootstrap/begin` — method+path allowlist,
+  `COPS_MGMT_CIDRS` source gating, per-source begin throttle, everything
+  else 404s; `COPS_AGENT_EDGE_ALLOW_HTTP=0` closes it.  Initial fetch
+  trusts the private management network only (documented tradeoff).
+- **Begin flow** (`cops_agent_bootstrap_begin`, `bin/cops-api`
+  `agent-bootstrap-begin`): validates source, binds/creates the
+  `agent.install` job (repeated begin re-binds the open job — one
+  lineage), retires prior tokens, mints a 30-min job-scoped `bst-*`
+  into the response body with `ca_b64`/`ca_fingerprint`/`edge`/mgmt
+  endpoints.  install.sh then switches to HTTPS, claims over TLS
+  (plaintext claim/enroll refused), enrolls the node-generated key via
+  CSR, starts agent+updater, auto-detects profile, heartbeats.
+- **Update jobs**: `HEARTBEAT_WAITING`/`COMPLETED` emitted (`SUCCESS`
+  stays a legacy terminal equivalent); codes `PIP_FAILED`,
+  `PACKAGE_NOT_FOUND`, `VERSION_MISMATCH`, `HEARTBEAT_TIMEOUT`,
+  `UPDATER_UNREACHABLE`.  Updater-API only — no SSH/pdsh, no `-y`, exact
+  `==version`, running+heartbeat verification, no re-enrollment.
+- **Infra pipeline completed**: merged `infrastructure` records now
+  carry `metrics`/`tables`/`diagnostics`; `infra_history` +
+  `infra_latest` snapshot tables (`cops_snapshot_infra_*` readers);
+  reports flatten to `infra_dt` (never `nodes_dt`); notification diff
+  emits `SNMP_UNREACHABLE`/`SNMP_DEVICE_EVENT` (threshold/alarm events
+  propagate, unconfigured assets never page).  KH06 is configured in
+  `config/snmp_assets.csv` (`snmp_credential_ref=liebert_ro` — secret
+  stays in the creds store only).  Shiny refresh dispatches through the
+  API/job only — the detached local `cops-snmp-poll` fallback is gone.
+- Fixed latent `cops_report_lifecycle` crash on single-node snapshots
+  (`sapply`→`cbind` for the evidence matrix).
+- Tests: `test-snmp-pipeline.R` 16, `test_infra_drawer.R` 19,
+  `test_install_modes.R` 28, fresh-node E2E **36/36** (incl. HTTP
+  begin→claim→enroll + plaintext refusal), UI verify **85/85**.
 
 ## Important files
 

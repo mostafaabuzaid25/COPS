@@ -175,6 +175,25 @@ cops_notify_diff_infra <- function(curr, prev, con) {
         recommendation = paste0("Check management network and the ",
                                 cls, " SNMP agent/credential."))))
     }
+    # Device-normalized events (threshold/alarm records the profile
+    # emitted) enter the same event pipeline — dedupe keys on
+    # asset+kind+metric so a still-open alarm doesn't re-mail every poll.
+    dev_events <- if (is.list(a$events)) a$events else list()
+    for (ev in dev_events) {
+      if (!is.list(ev)) next
+      ev_kind <- cops_or_dash(ev$kind, "event")
+      ev_metric <- cops_or_dash(ev$metric, "")
+      sev <- toupper(cops_or_dash(ev$severity, "warning"))
+      if (!sev %in% c("CRITICAL", "WARNING", "HIGH")) sev <- "WARNING"
+      events <- c(events, list(cops_notify_event(
+        event_type = "SNMP_DEVICE_EVENT", category = "SNMP",
+        severity = sev, status = "OPEN", source = "snmp",
+        component = paste(ev_kind, ev_metric, sep = ":"),
+        summary = paste0(nm, " (", cls, "): ",
+                         cops_or_dash(ev$message, ev_metric)),
+        details = cops_or_dash(ev$message, ""),
+        hostname = nm, current_value = ev_metric)))
+    }
   }
   events
 }

@@ -399,83 +399,87 @@ Basic).  Nodes pin the enrollment CA via `PIP_CERT`.
 
 ### Standardized install
 
-The agent edge lives at **`https://hpcmgmt1:3836`** (a.k.a. `copsmgmt`
-once that name is in DNS/hosts — it is in the edge cert's SAN).  The
-listener is dual-stack: TLS ClientHello connections get the CA-signed
-server cert; plain http still answers for legacy callers.
+The agent edge lives at **`http://hpcmgmt1:3836`** for first contact and
+**`https://hpcmgmt1:3836`** for everything after enrollment (a.k.a.
+`copsmgmt` once that name is in DNS — it is in the edge cert's SAN).  The
+listener is dual-stack and sniffs each connection: a TLS ClientHello gets
+the CA-signed server cert and full routing; a plaintext connection gets
+the bootstrap lane only.
 
-**Bootstrap tokens are the primary credential.**  Config > Infrastructure >
-Agents → Enrollment renders **Install COPS Agent**: pick a role (or `auto`),
-pick a **Management connection** mode, click **Generate Install Command**,
-and paste the one produced command on the target node.  The command fetches
-`https://<mgmt>:3836/cops-agent.sh/<bst-<hex>>` — a single-use, short-lived
-bootstrap token embedded in the URL path (stored hashed server-side, bound
-to one `agent.install` job, optionally role/asset-scoped) — never a reusable
-`repo-*`/`enr-*` secret.  The edge substitutes the token, management name/IP,
-network policy, agent-CA fingerprint, the agent CA itself (base64), and the
-edge **SPKI pin** into the served script.  The generated curl carries both
-`--pinnedpubkey` (authenticates the leaf key) and `--cacert` holding the
-public agent CA inline — required because the edge's TLS context serves the
-CA alongside the leaf and libcurl builds that only let a pin override
-depth-0 errors reject the self-signed chain certificate (curl error 60);
-the CA is public bootstrap material, also served unauthenticated at
-`/api/v1/agents/ca` by design.  No `-k`/`--insecure` anywhere, and no
-credential crosses the wire before the peer is pinned.  The embedded CA is
-still fingerprint-verified inside the script before it is trusted.
-
-Three management-connection modes:
-
-| Mode | Generated command shape | When |
-|---|---|---|
-| **Hostname** | `curl -fsSL --cacert <(echo '<ca-b64>' \| base64 -d) --pinnedpubkey 'sha256//…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | DNS resolves the management name |
-| **No DNS (`--resolve`)** | `curl --resolve <mgmt>:3836:<ip> -fsSL --cacert <(…) --pinnedpubkey '…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | No DNS on the node — hostname stays in the URL for SNI/cert verification while curl routes to the management IP |
-| **Direct IP** | `curl -fsSL --cacert <(…) --pinnedpubkey '…' https://<ip>:3836/cops-agent.sh/<bst> \| sudo bash` | Only offered when the edge certificate carries the management IP in its SANs; otherwise the UI refuses and points at `--resolve` |
-
-`/etc/hosts` is never modified — no-DNS mode carries the mapping as a curl
-resolve hint and exports it for the installer's own fetches and the Python
-enrollment POST.  In no-DNS mode the wheels are fetched individually over
-the same verified channel and installed with `pip install --no-index`
-(the package index needs DNS).
-
-`install.sh` claims the token at
-`POST /api/v1/bootstrap/claim` — the edge returns scoped minted material
-(repo key + one-time enrollment token + CA) valid for that job only — then
-reports each stage to `POST /api/v1/bootstrap/progress` so the Jobs journal
-walks `WAITING_FOR_NODE → BOOTSTRAP_STARTED → NETWORK_SELECT →
-TRUST_VERIFIED → PREFLIGHT_COMPLETE → PACKAGES_INSTALLING →
-PACKAGES_INSTALLED → PROFILE_DETECT → ENROLLING → CERTIFICATE_ISSUED →
-SERVICES_CONFIGURED → SERVICES_STARTED → HEARTBEAT_WAITING → VERIFYING →
-COMPLETED` (or `FAILED`).  Enrollment consumes the token and binds the job
-to the issued `agent_id`/`asset_id`; a replayed token gets a clear
-already-completed result — no duplicate identity, job, or asset.  **Retry**
-on a failed/completed install job invalidates the old token and mints a
-fresh one in the same lineage.
-
-`bst-*` authorizes only its own bootstrap job — it cannot read the package
-index, enroll, or call any other API, and the repo/enrollment secrets it
-unlocks are never printed to the operator's shell.  `repo-*`/`enr-*`
-credential administration survives under **Advanced** for exceptional cases
-(`cops-collect repo-key-create` / `agent-enroll-token`); the same
-`repo-<hex>` string unlocks the pip index (HTTP Basic userinfo in the index
-URL) — unlimited use, optional `ttl_sec`, revocable via `repo-key-revoke`.
-The mint response carries `ca_cert` + `ca_fingerprint` for pinning.
+**Fresh install is one tokenless HTTP command.**  Config > Infrastructure >
+Agents → Enrollment renders **Install COPS Agent** with two static lines —
+no Generate step, no role picker, no credentials in the URL:
 
 ```bash
-# FRESH NODE — what the UI generates (hostname mode):
-curl -fsSL --cacert <(echo '<agent-ca-b64>' | base64 -d) \
-  --pinnedpubkey 'sha256//<edge-spki>' \
-  https://cops-mgmt:3836/cops-agent.sh/bst-<hex> | sudo bash
+# FRESH NODE — normal (hostname):
+curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash
 
-# NO DNS — same URL, routed by resolve hint:
-curl --resolve cops-mgmt:3836:10.0.0.5 -fsSL \
-  --cacert <(echo '<agent-ca-b64>' | base64 -d) \
-  --pinnedpubkey 'sha256//<edge-spki>' \
-  https://cops-mgmt:3836/cops-agent.sh/bst-<hex> | sudo bash
+# NO DNS — same script, fetched by management IP:
+curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash
 
 # MIGRATION — legacy RPM-era nodes only (Advanced → Legacy Migration;
 # identity + CA already staged; needs neither key nor token):
 curl --cacert /etc/cops-agent/ca.crt -fsSL https://cops-mgmt:3836/install.sh | bash -s -- --migrate
 ```
+
+The curl URL carries **no credential** — nothing leaks into shell history,
+URL logs, proxy logs, or browser history.  The operator never copies a
+repo key, enrollment token, CA fingerprint, package version, or profile.
+
+**HTTP is the bootstrap lane only.**  Plaintext requests on the edge are
+method- and path-allowlisted: `GET /cops-agent.sh`, `GET /install.sh`,
+`GET /api/v1/agents/ca` (+ aliases) for CA trust establishment, and
+`POST /api/v1/bootstrap/begin`.  Every other plaintext route — telemetry,
+agent API, updater API, jobs, inventory, SNMP, credentials, management
+API — fails closed with a route-shaped 404.  The lane is additionally
+gated by `COPS_MGMT_CIDRS` (approved management prefixes) and a per-source
+rate limit on `begin`; `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables plaintext
+entirely.  The initial installer fetch depends on the security of the
+approved private management network — it is **not** cryptographically
+authenticated; certificate enrollment is what establishes trust, and the
+agent fails closed on certificate validation afterwards.
+
+**Node-initiated enrollment.**  `install.sh` automatically
+`POST /api/v1/bootstrap/begin` with hostname + candidate management
+networks; the edge validates source CIDR, creates or binds the
+`agent.install` job, and returns a short-lived job-scoped bootstrap token
+in the response body (never in the URL).  The script fetches the agent CA,
+switches `SERVER` to `https://`, then claims the token at
+`POST /api/v1/bootstrap/claim` **over the CA-verified channel** — the edge
+returns scoped minted material (repo key + one-time enrollment token)
+valid for that job only.  The claim and every later call are TLS-only;
+plaintext claim/enroll is refused.  `/etc/hosts` is never modified —
+no-DNS installs carry the management name as a per-request curl
+`--resolve` hint.
+
+Each stage reports to `POST /api/v1/bootstrap/progress` so the Jobs
+journal walks `WAITING_FOR_NODE → BOOTSTRAP_STARTED → TRUST_VERIFIED →
+NETWORK_VALIDATING → NETWORK_SELECTED → PROFILE_DETECTING →
+PROFILE_DETECTED → PREFLIGHT_COMPLETE → PACKAGES_INSTALLING →
+PACKAGES_INSTALLED → ENROLLING → CERTIFICATE_ISSUED →
+SERVICES_CONFIGURED → SERVICES_STARTED → HEARTBEAT_WAITING → VERIFYING →
+COMPLETED` (or `FAILED`).  The agent **private key is generated on the
+node** and never leaves it — management sees only the CSR and public
+identity facts, and returns the signed certificate + CA chain.
+Enrollment consumes the token and binds the job to the issued
+`agent_id`/`asset_id`; a replayed begin binds back to the open job — no
+duplicate identity, job, or asset.  **Retry** on a failed install job
+re-arms the same lineage for a fresh begin (the returned command is the
+same static line — the token lives only in the begin response).
+
+**After enrollment: HTTPS/mTLS only.**  Telemetry, heartbeats, actions,
+the updater API, and every subsequent call require the issued client
+certificate — HTTP is never an agent transport, and there is no
+HTTPS→HTTP fallback anywhere.
+
+**Deprecated compatibility.**  `GET /cops-agent.sh/<bst-hex>` still works
+for already-issued URLs (the token moves to the claim call), and
+`repo-*`/`enr-*` credential administration survives under **Advanced**
+for exceptional cases (`cops-collect repo-key-create` /
+`agent-enroll-token`); the same `repo-<hex>` string unlocks the pip index
+(HTTP Basic userinfo in the index URL) — unlimited use, optional
+`ttl_sec`, revocable via `repo-key-revoke`.  Neither appears in the
+primary UI.
 
 install.sh is platform-neutral — the only requirements are python3
 (>=3.6), pip (bootstrapped via `python3 -m ensurepip` when absent), and

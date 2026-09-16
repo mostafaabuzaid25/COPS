@@ -4469,7 +4469,7 @@ server <- function(input, output, session) {
       if (isTRUE(res$data$already_current) ||
           !nzchar(cops_or_dash(res$data$job_id, ""))) {
         agent_update_job(list(
-          id = NULL, node = node, state = "SUCCESS",
+          id = NULL, node = node, state = "COMPLETED",
           detail = cops_or_dash(res$data$message, "already current"),
           channel = cops_or_dash(res$data$channel, ""),
           desired_version = cops_or_dash(res$data$desired_version, ""),
@@ -4523,7 +4523,7 @@ server <- function(input, output, session) {
         finished_at = if (!is.na(d$finished_at %||% NA))
           d$finished_at else "",
         done = toupper(cops_or_dash(d$state, "")) %in%
-          c("SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK"))))
+          c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK"))))
     }
   })
 
@@ -9713,9 +9713,9 @@ server <- function(input, output, session) {
           jsonlite::toJSON(d$command, auto_unbox = TRUE)),
         shiny::icon("copy"), " Copy command"),
       shiny::p(class = "cops-muted",
-        sprintf("Attempt %d — token expires %s.  Same job; the previous ",
-                d$attempt, cops_or_dash(d$token_expires_at)),
-        "bootstrap token is dead.  Run the new command on the node."))
+        sprintf("Attempt %d — same job re-armed.  ", d$attempt),
+        "Run the install command on the node; its bootstrap session ",
+        "binds back to this job by hostname."))
   })
 
   output$jobs_view <- renderUI({

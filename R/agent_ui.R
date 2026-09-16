@@ -258,15 +258,17 @@ cops_agent_capabilities <- function(asset) {
 #' finished_at) for a header line and timestamps footer.
 cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
   states <- c("QUEUED", "PREFLIGHT", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
-              "INSTALLING", "RESTARTING", "VERIFYING", "HEALTHY")
+              "INSTALLING", "RESTARTING", "VERIFYING", "HEARTBEAT_WAITING",
+              "HEALTHY")
   labels <- c("Request queued", "Preflight checks", "Dispatched to agent",
               "Request accepted",
               "Package download (pip)", "Package installed",
               "Agent restarted", "mTLS reconnected / version verified",
-              "Health verified")
+              "Post-update heartbeat", "Health verified")
   st <- toupper(cops_or_dash(job_state, ""))
-  # SUCCESS is terminal-complete: light every stage.
-  cur <- if (st %in% c("SUCCESS", "HEALTHY")) length(states) else
+  # Terminal-complete lights every stage (COMPLETED is canonical;
+  # SUCCESS is the pre-rename equivalent).
+  cur <- if (st %in% c("COMPLETED", "SUCCESS", "HEALTHY")) length(states) else
     match(st, states)
   failed <- st %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")
   items <- lapply(seq_along(states), function(i) {
@@ -389,31 +391,8 @@ cops_agent_ui <- function(id) {
           shiny::br(),
           cops_config_panel(
             "Install COPS Agent",
-            subtitle = "Install the Target Agent on a new node with one command — paste it on the node, then watch progress in Jobs.",
+            subtitle = "Install the Target Agent on a new node — paste the command on the node, then watch progress in Jobs. No credential rides the command; the node opens its own bootstrap session.",
             icon_name = "rocket",
-            div(class = "cops-agent-install-hint",
-              "Auto-detected profile: Enabled — the agent identifies its role from real machine facts (hardware, virtualization, storage, Slurm), never hostname patterns."),
-            shiny::fluidRow(
-              shiny::column(3, shiny::selectInput(
-                ns("install_role"), "Role",
-                choices = stats::setNames(
-                  COPS_AGENT_PROFILES,
-                  vapply(COPS_AGENT_PROFILES, cops_agent_profile_label,
-                         character(1))),
-                selected = "auto")),
-              shiny::column(4, shiny::textInput(
-                ns("install_host"), "Expected hostname (optional)",
-                placeholder = "e.g. compt340")),
-              shiny::column(4, shiny::radioButtons(
-                ns("install_mode"), "Management connection",
-                choices = c("Hostname" = "hostname",
-                            "No DNS (--resolve)" = "resolve",
-                            "Direct IP" = "direct-ip"),
-                selected = "hostname", inline = TRUE)),
-              shiny::column(3, shiny::br(), cops_action_button(
-                ns("gen_install"), "Generate Install Command",
-                icon = shiny::icon("bolt"),
-                class = "btn btn-sm btn-success"))),
             shiny::uiOutput(ns("install_out"))),
           cops_config_panel(
             "Pending enrollment",
@@ -868,69 +847,54 @@ cops_agent_server <- function(id, actor) {
     })
 
     # --- Enrollment --------------------------------------------------------
-    install_state <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$gen_install, {
-      res <- tryCatch(
-        cops_agent_install_begin(role = input$install_role %||% "auto",
-                                 hostname = trimws(input$install_host %||% ""),
-                                 mode = input$install_mode %||% "hostname",
-                                 actor = who()),
-        error = function(e) list(ok = FALSE, error = list(
-          message = conditionMessage(e))))
-      install_state(res)
-    })
+    # The install commands are static — no token is minted for display,
+    # no profile selector exists.  The node creates its own bootstrap
+    # session via POST /api/v1/bootstrap/begin after the script starts;
+    # the Job appears when the node calls in.
     output$install_out <- shiny::renderUI({
-      res <- install_state()
-      if (is.null(res)) return(NULL)
-      if (!isTRUE(res$ok)) {
-        return(cops_ds_alert(res$error$message %||%
-                               "could not generate install command", "bad"))
+      cmds <- tryCatch(cops_agent_install_commands(),
+                       error = function(e) NULL)
+      if (is.null(cmds)) {
+        return(cops_ds_alert("install commands unavailable", "warn"))
       }
-      d <- res$data
-      mode_label <- switch(d$mode %||% "hostname",
-        "resolve" = "No DNS (curl --resolve)",
-        "direct-ip" = "Direct management IP",
-        "Management hostname")
-      if (!isTRUE(d$command_ok)) {
-        # Direct-IP TLS unavailable — never degrade verification.
-        return(tagList(
-          cops_ds_alert(d$command_error %||% "command unavailable", "warn"),
-          shiny::p(class = "cops-muted",
-            sprintf("Job %s — token expires %s.",
-                    d$job_id, cops_or_dash(d$token_expires_at)))))
-      }
+      copy_btn <- function(cmd) shiny::tags$button(
+        class = "btn btn-default btn-xs",
+        onclick = sprintf(
+          "navigator.clipboard&&navigator.clipboard.writeText(%s)",
+          jsonlite::toJSON(cmd, auto_unbox = TRUE)),
+        shiny::icon("copy"), " Copy")
       tagList(
-        div(class = "cops-agent-mode-meta",
-          span(class = "cops-agent-mode", mode_label),
-          if (nzchar(cops_or_dash(d$mgmt_ip, "")))
-            span(class = "cops-muted",
-                 sprintf(" · management IP %s", d$mgmt_ip))),
+        div(class = "cops-agent-install-hint",
+          "Agent profile: Auto detect — the agent identifies its role from real machine facts (hardware, virtualization, storage, Slurm), never hostname patterns."),
+        shiny::tags$p(class = "cops-muted",
+          shiny::tags$strong("Normal:")),
         div(class = "cops-ds-code-block",
-          shiny::tags$pre(class = "cops-agent-bootstrap", d$command)),
-        shiny::tags$button(
-          class = "btn btn-default btn-xs",
-          onclick = sprintf(
-            "navigator.clipboard&&navigator.clipboard.writeText(%s)",
-            jsonlite::toJSON(d$command, auto_unbox = TRUE)),
-          shiny::icon("copy"), " Copy command"),
+          shiny::tags$pre(class = "cops-agent-bootstrap",
+                          cmds$hostname)),
+        copy_btn(cmds$hostname),
+        shiny::tags$p(class = "cops-muted", style = "margin-top:10px",
+          shiny::tags$strong("No DNS / direct IP:")),
+        if (nzchar(cmds$direct_ip)) tagList(
+          div(class = "cops-ds-code-block",
+            shiny::tags$pre(class = "cops-agent-bootstrap",
+                            cmds$direct_ip)),
+          copy_btn(cmds$direct_ip)) else
+          cops_ds_alert(
+            "No management IP configured — set site mgmt_ip for the no-DNS command.", "warn"),
         shiny::tags$details(class = "cops-advanced", shiny::tags$summary(
-          "Connection details"),
+          "How the first bootstrap is secured"),
           shiny::tags$ul(class = "cops-agent-adv",
-            shiny::tags$li(sprintf("Edge: %s", cops_or_dash(d$edge))),
-            shiny::tags$li(sprintf("Management IP: %s",
-                                   cops_or_dash(d$mgmt_ip, "—"))),
-            shiny::tags$li(sprintf("Version: %s",
-                                   cops_or_dash(d$version, "latest"))),
-            shiny::tags$li(sprintf("Token expires: %s",
-                                   cops_or_dash(d$token_expires_at))),
-            shiny::tags$li("Bootstrap token: short-lived, single-use, embedded in the script — no repo/enrollment credential is ever shown"))),
+            shiny::tags$li("Install mode: first-time HTTP bootstrap → HTTPS/mTLS — HTTP is the installer fetch + bootstrap-begin only, never an agent transport"),
+            shiny::tags$li(sprintf("Management network: %s",
+              cops_or_dash(tryCatch(cops_site()$mgmt_cidrs,
+                                    error = function(e) ""), "edge listener binding"))),
+            shiny::tags$li(sprintf("HTTPS edge: %s", cops_or_dash(cmds$edge_https))),
+            shiny::tags$li(sprintf("Version: %s", cops_or_dash(cmds$version, "latest"))),
+            shiny::tags$li("The command carries no credential — the node opens its own session and is fingerprint/CA-verified before any install credential is issued"))),
         shiny::p(class = "cops-muted", style = "margin-top:8px",
-          sprintf("Job %s — role: %s.  ",
-                  d$job_id, cops_agent_profile_label(d$role)),
           "Progress appears in Jobs as the node reports each stage ",
           "(network selection, profile detection, enrollment, verify). ",
-          "The edge peer is verified by its SPKI pin — no -k/--insecure ",
-          "anywhere, and /etc/hosts is never touched."))
+          "/etc/hosts is never touched."))
     })
 
     repokeys <- shiny::reactiveVal(data.frame())

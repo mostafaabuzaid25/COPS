@@ -2359,28 +2359,19 @@ cops_refresh_node_async_check <- cops_sel_async_check
 #' resolves server-side inside the collector — never an argument here.
 cops_infra_poll_async_start <- function(asset_id, timeout = 180,
                                         actor = "") {
+  # One execution authority: the UI may only request a poll through the
+  # API allowlist (snmp-poll -> cops-collect snmp-poll -> the SNMP
+  # service).  Shiny never spawns bin/cops-snmp-poll itself — when the
+  # backend cannot accept the request the caller gets an explicit
+  # failure, not a silent local collector.
   asset_id <- trimws(cops_or_dash(asset_id, ""))
   if (!nzchar(asset_id) ||
       !grepl("^[A-Za-z0-9._-]{1,64}$", asset_id)) return(NULL)
   api_job <- cops_api_async_start("snmp-poll", asset_id, "snmp", NULL,
                                   timeout, actor)
-  if (!is.null(api_job)) {
-    api_job$node <- asset_id
-    return(api_job)
-  }
-  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-  base <- file.path(tempdir(), sprintf("cops-snmp-%s-%s", asset_id, stamp))
-  out <- paste0(base, ".out")
-  err <- paste0(base, ".err")
-  pidfile <- paste0(base, ".pid")
-  base_dir <- if (exists("cops_site")) cops_site()$app_dir
-              else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
-  script <- file.path(base_dir, "bin", "cops-snmp-poll")
-  cmd <- sprintf("%s --asset %s --cadence all --write --json",
-                 shQuote(script), shQuote(asset_id))
-  if (!cops_start_background(cmd, out, err, pidfile)) return(NULL)
-  list(node = asset_id, out = out, err = err, pidfile = pidfile,
-       start = Sys.time(), timeout = timeout)
+  if (is.null(api_job)) return(NULL)
+  api_job$node <- asset_id
+  api_job
 }
 
 #' Decode a finished OOB background job (oob-sel / oob-sel-clear /

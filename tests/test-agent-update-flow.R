@@ -26,6 +26,10 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_AGENT_REPO_DIR = file.path(tmp, "agent-repo"),
            COPS_BASE = repo)
 Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
+# Hermetic site config — the repo's own config/site.yml enables
+# agent_update_all; the fleet-gate assertions need it off.
+writeLines('agent_update_all: "0"', file.path(tmp, "site.yml"))
+Sys.setenv(COPS_SITE_CONFIG = file.path(tmp, "site.yml"))
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
@@ -227,8 +231,8 @@ cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
 j <- cops_registry_query(con,
   "SELECT state, detail, error_code FROM update_jobs WHERE job_id = ?",
   list(job1))
-expect_equal(j$state[1], "SUCCESS",
-             "fresh heartbeat + version + health settles SUCCESS")
+expect_equal(j$state[1], "COMPLETED",
+             "fresh heartbeat + version + health settles COMPLETED")
 cops_registry_close(con)
 
 # ===========================================================================
@@ -343,7 +347,7 @@ expect_equal(j$error_code[1], "AGENT_UNAVAILABLE",
              "missing verify classified AGENT_UNAVAILABLE")
 
 # ===========================================================================
-# 8. PIP FAILURE -> PACKAGE_INSTALL_FAILED with the diagnostic preserved
+# 8. PIP FAILURE -> PIP_FAILED with the diagnostic preserved
 # ===========================================================================
 cops_registry_exec(con,
   sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
@@ -360,8 +364,8 @@ j <- cops_registry_query(con,
   "SELECT state, error_code, detail FROM update_jobs
    WHERE job_id='upd-pip'", list())
 expect_equal(j$state[1], "FAILED", "pip failure settles FAILED")
-expect_equal(j$error_code[1], "PACKAGE_INSTALL_FAILED",
-             "pip failure classified PACKAGE_INSTALL_FAILED")
+expect_equal(j$error_code[1], "PIP_FAILED",
+             "pip failure classified PIP_FAILED")
 expect(grepl("No matching distribution", j$detail[1], fixed = TRUE),
        "exact pip diagnostic preserved in detail")
 
@@ -385,8 +389,8 @@ j <- cops_registry_query(con,
   list())
 expect_equal(j$state[1], "FAILED",
              "reported success with wrong running version is FAILED")
-expect_equal(j$error_code[1], "VERSION_VERIFY_FAILED",
-             "version mismatch classified VERSION_VERIFY_FAILED")
+expect_equal(j$error_code[1], "VERSION_MISMATCH",
+             "version mismatch classified VERSION_MISMATCH")
 
 # ===========================================================================
 # 10. STALE HEARTBEAT — pre-update beat carrying the version is NOT proof
@@ -410,10 +414,10 @@ cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
 j <- cops_registry_query(con,
   "SELECT state, error_code FROM update_jobs WHERE job_id='upd-stale'",
   list())
-expect(j$state[1] != "SUCCESS",
-       "stale pre-update heartbeat is never SUCCESS")
-expect_equal(j$error_code[1], "HEARTBEAT_VERIFY_FAILED",
-             "missing fresh heartbeat classified HEARTBEAT_VERIFY_FAILED")
+expect(j$state[1] != "COMPLETED",
+       "stale pre-update heartbeat is never COMPLETED")
+expect_equal(j$error_code[1], "HEARTBEAT_TIMEOUT",
+             "missing fresh heartbeat classified HEARTBEAT_TIMEOUT")
 
 # ===========================================================================
 # 11. RESTART DELAY — temporary darkness is expected, then SUCCESS
@@ -444,7 +448,7 @@ cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
                                con = con)
 j <- cops_registry_query(con,
   "SELECT state FROM update_jobs WHERE job_id='upd-rst'", list())
-expect_equal(j$state[1], "SUCCESS",
+expect_equal(j$state[1], "COMPLETED",
              "post-restart fresh heartbeat completes the update")
 cops_registry_close(con)
 

@@ -1172,7 +1172,8 @@ cops_agent_update_job_state <- function(job_id, state, detail = "",
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
   now <- cops_registry_now()
-  terminal <- state %in% c("SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK")
+  terminal <- state %in% c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED",
+                           "ROLLED_BACK")
   cops_registry_exec(con,
     sprintf("UPDATE update_jobs SET state = ?, detail = ?, error_code = ?%s
              WHERE job_id = ?",
@@ -1222,8 +1223,9 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
     prog <- switch(as.character(state),
       QUEUED = 0.05, DISPATCHED = 0.15, ACCEPTED = 0.25,
       DOWNLOADING = 0.45, INSTALLING = 0.65, RESTARTING = 0.8,
-      VERIFYING = 0.9, SUCCESS = 1, 0.5)
-    status <- if (state == "SUCCESS") "done"
+      VERIFYING = 0.9, HEARTBEAT_WAITING = 0.95,
+      COMPLETED = 1, SUCCESS = 1, 0.5)
+    status <- if (state %in% c("COMPLETED", "SUCCESS")) "done"
       else if (state %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) "failed"
       else if (state == "QUEUED") "queued"
       else "running"
@@ -1311,7 +1313,7 @@ cops_agent_update_job_retry <- function(job_id, requested_by, con = NULL) {
   if (!nrow(df)) return(NULL)
   job <- as.list(df[1L, , drop = FALSE])
   if (!(as.character(job$state %||% "") %in% AGENT_UPDATE_TERMINAL) ||
-      identical(as.character(job$state), "SUCCESS")) {
+      as.character(job$state) %in% c("COMPLETED", "SUCCESS")) {
     return(NULL)
   }
   parent <- cops_or_dash(job$parent_id, job_id)
@@ -1397,7 +1399,7 @@ cops_agent_releases <- function(con = NULL) {
 #' Active (non-terminal) update job for an asset + desired version — the
 #' server-side operation lock behind agent.update idempotency.
 if (!exists("AGENT_UPDATE_TERMINAL"))
-  AGENT_UPDATE_TERMINAL <- c("SUCCESS", "FAILED", "UNCONFIRMED",
+  AGENT_UPDATE_TERMINAL <- c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED",
                              "ROLLED_BACK", "CANCELLED")
 cops_agent_update_active_job <- function(asset_id, desired_version = NULL,
                                          con = NULL) {
@@ -1423,15 +1425,16 @@ cops_agent_update_active_job <- function(asset_id, desired_version = NULL,
 # Bootstrap sessions — the ONE-command fresh-node install.
 #
 # A bst-* token is a single-purpose, single-use capability minted per
-# generated install command.  It is cryptographically random, stored
-# SHA-256-hashed, TTL-bound (default 15 min), scoped to exactly one
-# install job, and consumed the moment enrollment succeeds.  It is NOT a
-# repo key and NOT an enrollment token: the only things it authorizes are
-# (a) one credential claim for its own job — which mints short-lived,
-# job-scoped repo-* + enr-* credentials server-side — and (b) progress
-# posts against that same job.  The operator sees the bst-* only inside
-# the generated command; the underlying credentials never leave the
-# node<->edge channel.
+# bootstrap session.  It is cryptographically random, stored
+# SHA-256-hashed, TTL-bound, scoped to exactly one install job, and
+# consumed the moment enrollment succeeds.  It is NOT a repo key and NOT
+# an enrollment token: the only things it authorizes are (a) one
+# credential claim for its own job — which mints short-lived, job-scoped
+# repo-* + enr-* credentials server-side — and (b) progress posts against
+# that same job.  The token lives only inside the POST
+# /api/v1/bootstrap/begin response body — it never appears in the
+# operator-facing install command; the underlying credentials never leave
+# the node<->edge channel.
 # ---------------------------------------------------------------------------
 
 #' Install-job stage list (ordered) — the Jobs detail timeline for
@@ -1715,32 +1718,12 @@ cops_agent_bootstrap_bind <- function(job_id, agent_id, asset_id,
   invisible(isTRUE(n > 0))
 }
 
-#' SPKI pin for the agent edge certificate — the bootstrap trust anchor.
-#' A fresh node verifies the edge TLS peer with curl --pinnedpubkey
-#' (hostname/SAN checks still apply; the pin substitutes for CA trust
-#' until the agent CA is fingerprint-verified inside the script).
-cops_agent_edge_spki_pin <- function() {
-  ca <- tryCatch(cops_agent_ca_paths(), error = function(e) NULL)
-  if (is.null(ca)) return("")
-  edge_crt <- file.path(dirname(ca$ca_crt), "edge.crt")
-  if (!file.exists(edge_crt)) return("")
-  res <- exec_local_bash(sprintf(paste0(
-    "openssl x509 -in %s -noout -pubkey 2>/dev/null | ",
-    "openssl pkey -pubin -outform DER 2>/dev/null | ",
-    "openssl dgst -sha256 -binary | openssl base64"),
-    shQuote(edge_crt)))
-  pin <- trimws(cops_or_dash(res$stdout, ""))
-  if (nzchar(pin)) paste0("sha256//", pin) else ""
-}
-
-#' Agent CA as single-line base64 PEM — embedded into generated install
-#' commands as --cacert material.  The edge TLS context serves the CA
-#' alongside the leaf (Python ssl completes the chain from the verify
-#' store) and libcurl builds where --pinnedpubkey overrides only
-#' depth-0 errors reject the self-signed chain cert (curl error 60).
-#' Supplying the CA — public bootstrap material, also served
-#' unauthenticated at /api/v1/agents/ca — lets the chain verify on any
-#' curl; the SPKI pin still authenticates the leaf key.
+#' Agent CA as single-line base64 PEM — returned by POST
+#' /api/v1/bootstrap/begin (and substituted into the served install
+#' script as __COPS_CA_B64__) so the installer can establish trust for
+#' the HTTPS transition.  Public bootstrap material — also served
+#' unauthenticated at /api/v1/agents/ca — trusted only after the
+#' published fingerprint matches.
 cops_agent_ca_b64 <- function() {
   ca <- tryCatch(cops_agent_ca_paths(), error = function(e) NULL)
   if (is.null(ca) || !file.exists(ca$ca_crt)) return("")
@@ -1792,95 +1775,87 @@ cops_mgmt_ip <- function() {
   ip
 }
 
-#' Render the ONE copy/paste install command for the requested mode.
-#' The bst-* rides in the URL path — the edge embeds it into the served
-#' script, so no credential ever leaves as an argument a user could
-#' mistype.  All modes keep full TLS verification: --pinnedpubkey
-#' authenticates the edge peer and --cacert carries the (public,
-#' fingerprint-verified) agent CA so the served leaf+CA chain verifies
-#' on every libcurl vintage; no -k/--insecure appears anywhere.
-#' Modes:  hostname  — https://<mgmt-host>:<port>/cops-agent.sh/<bst>
-#'         resolve   — curl --resolve <host>:<port>:<ip> (no /etc/hosts)
-#'         direct-ip — https://<ip>:<port>/... ONLY when the edge cert's
-#'                     SAN covers that IP; otherwise unavailable.
-cops_agent_install_command <- function(token, mode = "hostname",
-                                     edge = NULL, fingerprint = NULL) {
-  edge <- edge %||% cops_agent_edge_display()
-  url <- sub("/+$", "", edge)
-  hp <- sub("^https?://", "", url)
+#' The simple operator install commands — the ONLY surface Agent
+#' Management renders for fresh installs.  Plain HTTP on the approved
+#' management network: the first fetch carries no credential; the served
+#' installer opens its enrollment session with
+#' POST /api/v1/bootstrap/begin, receives the agent CA + a job-scoped
+#' session token, then switches to the CA-verified HTTPS channel for the
+#' claim, packages, enrollment, heartbeats and every later call.  After
+#' enrollment the agent is HTTPS/mTLS only — HTTP is never a transport.
+#' No bst-*/repo-*/enr-*/CA-fingerprint ever appears in a rendered
+#' command — credentials are minted inside the session, never pasted.
+cops_agent_install_commands <- function() {
+  edge <- cops_agent_edge_display()
+  hp <- sub("^https?://", "", sub("/+$", "", edge))
   host <- sub(":.*$", "", hp)
   port <- sub("^[^:]*:?", "", hp)
-  if (!nzchar(port)) port <- "443"
-  pin <- cops_agent_edge_spki_pin()
-  pin_arg <- if (nzchar(pin)) sprintf(" --pinnedpubkey '%s'", pin) else ""
-  ca_b64 <- cops_agent_ca_b64()
-  ca_arg <- if (nzchar(ca_b64)) sprintf(
-    " --cacert <(echo '%s' | base64 -d)", ca_b64) else ""
+  if (!nzchar(port)) port <- "3836"
   ip <- cops_mgmt_ip()
-  mode <- match.arg(as.character(mode),
-                    c("hostname", "resolve", "direct-ip"))
-  if (identical(mode, "direct-ip")) {
-    sans <- cops_agent_edge_cert_sans()
-    if (!nzchar(ip) || !(ip %in% sans$ips)) {
-      return(list(ok = FALSE, mode = mode,
-        message = paste0(
-          "Direct-IP TLS unavailable — the edge certificate has no SAN ",
-          "for ", if (nzchar(ip)) ip else "the management IP",
-          ". Use the No-DNS (--resolve) command instead."),
-        ip = ip))
-    }
-    return(list(ok = TRUE, mode = mode, command = sprintf(
-      "curl -fsSL%s%s https://%s:%s/cops-agent.sh/%s | sudo bash",
-      pin_arg, ca_arg, ip, port, token), ip = ip))
-  }
-  if (identical(mode, "resolve")) {
-    if (!nzchar(ip)) {
-      return(list(ok = FALSE, mode = mode,
-        message = paste0("No management IP is configured — cannot build ",
-                         "the --resolve command. Set site mgmt_ip or ",
-                         "COPS_MGMT_IP."), ip = ip))
-    }
-    return(list(ok = TRUE, mode = mode, command = sprintf(
-      paste0("curl --resolve %s:%s:%s \\\n     -fsSL%s%s ",
-             "%s/cops-agent.sh/%s | sudo bash"),
-      host, port, ip, pin_arg, ca_arg, url, token), ip = ip))
-  }
-  list(ok = TRUE, mode = mode, command = sprintf(
-    "curl -fsSL%s%s %s/cops-agent.sh/%s | sudo bash",
-    pin_arg, ca_arg, url, token), ip = ip)
+  list(
+    hostname = sprintf(
+      "curl -fsSL http://%s:%s/cops-agent.sh | sudo bash", host, port),
+    # No-DNS installs fetch the SAME installer by IP — the first GET is
+    # HTTP so no TLS hostname verification is involved; the installer
+    # learns the canonical mgmt name/IP from the served placeholders and
+    # the bootstrap-begin response, then runs HTTPS from there.
+    direct_ip = if (nzchar(ip)) sprintf(
+      "curl -fsSL http://%s:%s/cops-agent.sh | sudo bash", ip, port)
+      else "",
+    edge_https = edge, mgmt_ip = ip,
+    version = cops_agent_install_version())
 }
 
-#' Begin a one-command install: journal the job (WAITING_FOR_NODE) and
-#' mint its bootstrap token.  Returns the generated command (raw token
-#' inside — shown once, never journaled).
+#' Render the copy/paste install command for the requested mode.
+#' `token` is a deprecated compatibility argument — the simple commands
+#' carry no credential; the bootstrap session is created by the
+#' installer/API protocol after the script starts (bootstrap-begin).
+#' Modes:  hostname  — http://<mgmt-host>:<port>/cops-agent.sh
+#'         resolve/direct-ip — http://<mgmt-ip>:<port>/cops-agent.sh
+#'         (the HTTP first fetch needs no SAN/hostname check; the
+#'         installer derives the verified HTTPS endpoint itself).
+cops_agent_install_command <- function(token = NULL, mode = "hostname",
+                                     edge = NULL, fingerprint = NULL) {
+  cmds <- cops_agent_install_commands()
+  mode <- match.arg(as.character(mode),
+                    c("hostname", "resolve", "direct-ip"))
+  cmd <- if (identical(mode, "hostname")) cmds$hostname else cmds$direct_ip
+  if (!nzchar(cmd)) {
+    return(list(ok = FALSE, mode = mode,
+      message = paste0("No management IP is configured — cannot build ",
+                       "the no-DNS command. Set site mgmt_ip or ",
+                       "COPS_MGMT_IP."), ip = cmds$mgmt_ip))
+  }
+  list(ok = TRUE, mode = mode, command = cmd, ip = cmds$mgmt_ip)
+}
+
+#' Pre-register an expected install: journal a WAITING_FOR_NODE job so the
+#' operator sees the pending install before the node runs the command.
+#' The bootstrap session itself is created node-side at begin time.
 cops_agent_install_begin <- function(role = "auto", hostname = "",
                                      asset_id = "", actor = "",
                                      mode = "hostname") {
   version <- cops_agent_install_version()
   job_id <- paste0("inst-", sodium::bin2hex(sodium::random(6)))
-  bst <- cops_agent_bootstrap_create(
-    job_id, role = role, asset_id = asset_id, hostname = hostname,
-    version = version, created_by = actor)
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   wr <- cops_job_journal_write(list(
     id = job_id, job_id = job_id, request_id = job_id,
     idempotency_key = cops_job_idem_key("agent.install", job_id),
     type = "agent.install",
     target = if (nzchar(hostname)) hostname else "(fresh node)",
-    command = "install.sh --bootstrap",
+    command = "install.sh (http bootstrap)",
     actor = actor, requested_by = actor,
     status = "queued", state = "WAITING_FOR_NODE",
     progress = cops_agent_install_stage_progress("WAITING_FOR_NODE"),
-    message = sprintf("Waiting for node — bootstrap token expires %s",
-                      bst$expires_at),
+    message = "Waiting for node — run the install command on the node",
     created_at = now, started_at = now, updated_at = now,
-    log = paste(now, "WAITING_FOR_NODE — generated install command")))
+    log = paste(now, "WAITING_FOR_NODE — install command registered")))
   if (!isTRUE(wr$ok)) {
     return(list(ok = FALSE, error = list(
       status = "journal_failure",
       message = wr$error %||% "job journal write failed")))
   }
-  cmd <- cops_agent_install_command(bst$token, mode = mode)
+  cmd <- cops_agent_install_command(mode = mode)
   data <- list(
     job_id = job_id, request_id = job_id,
     mode = mode,
@@ -1888,11 +1863,133 @@ cops_agent_install_begin <- function(role = "auto", hostname = "",
     command_error = if (!isTRUE(cmd$ok)) cmd$message else "",
     command_ok = isTRUE(cmd$ok),
     mgmt_ip = cmd$ip %||% "",
-    token_expires_at = bst$expires_at,
-    expires_in = bst$expires_in,
     version = version, role = role,
     edge = cops_agent_edge_display())
   list(ok = TRUE, data = data)
+}
+
+#' Open a node-initiated install session (edge POST
+#' /api/v1/bootstrap/begin).  The edge has already applied the
+#' management-network + rate gates — this function is the session
+#' factory: it binds (or creates) the install job and mints the
+#' short-lived bootstrap token that rides in the RESPONSE BODY — never
+#' in a URL, shell history, or proxy log.
+#'
+#' Job binding: a WAITING_FOR_NODE install job pre-registered for this
+#' hostname is reused (same job lineage); other open install jobs for
+#' the same hostname are superseded so a re-run never leaves zombies.
+cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
+                                       role = "auto", network = NULL) {
+  hostname <- trimws(cops_or_dash(hostname, ""))
+  if (nzchar(hostname) &&
+      !grepl("^[A-Za-z0-9._-]{1,64}$", hostname)) {
+    return(list(ok = FALSE, error = list(
+      status = "invalid_hostname", message = "bad hostname")))
+  }
+  profiles <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
+    c("auto", "cpu", "gpu", "smp", "storage", "dtn", "login",
+      "cluster-head", "cluster-login", "management", "controller",
+      "vm-guest", "hypervisor", "oob", "generic")
+  if (!(role %in% profiles)) role <- "auto"
+  version <- cops_agent_install_version()
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+
+  # Bind or create the install job.  Any open (non-terminal) install job
+  # for this hostname is eligible — a re-run mid-install supersedes the
+  # earlier session on the same job lineage rather than forking a zombie.
+  job_id <- ""
+  if (nzchar(hostname)) {
+    jobs <- cops_job_history(500L)
+    open <- Filter(function(j)
+      identical(cops_or_dash(j$type, ""), "agent.install") &&
+        !(tolower(cops_or_dash(j$status, "")) %in%
+          c("done", "failed", "timeout", "cancelled")),
+      jobs)
+    same_host <- Filter(function(j)
+      identical(tolower(cops_or_dash(j$target, "")),
+                tolower(hostname)), open)
+    if (length(same_host)) {
+      # Reuse the oldest waiting job for this node — keeps one lineage.
+      ord <- order(vapply(same_host, function(j)
+        cops_or_dash(j$created_at, ""), character(1)))
+      job_id <- cops_or_dash(same_host[[ord[1L]]]$job_id %||%
+                             same_host[[ord[1L]]]$id, "")
+      # Supersede any other waiting jobs for the same hostname.
+      for (j in same_host[-ord[1L]]) {
+        jid <- cops_or_dash(j$job_id %||% j$id, "")
+        if (nzchar(jid))
+          cops_agent_install_job_stage(jid, "FAILED",
+            "superseded by a new bootstrap session",
+            error_code = "SUPERSEDED")
+      }
+    }
+  }
+  if (!nzchar(job_id)) {
+    job_id <- paste0("inst-", sodium::bin2hex(sodium::random(6)))
+    wr <- cops_job_journal_write(list(
+      id = job_id, job_id = job_id, request_id = job_id,
+      idempotency_key = cops_job_idem_key("agent.install", job_id),
+      type = "agent.install",
+      target = if (nzchar(hostname)) hostname else "(fresh node)",
+      command = "install.sh (http bootstrap)",
+      actor = "agent-bootstrap", requested_by = "agent-bootstrap",
+      status = "queued", state = "WAITING_FOR_NODE",
+      progress = cops_agent_install_stage_progress("WAITING_FOR_NODE"),
+      message = "Bootstrap session opened by node",
+      created_at = now, started_at = now, updated_at = now,
+      log = paste(now, "WAITING_FOR_NODE — node-initiated session")))
+    if (!isTRUE(wr$ok)) {
+      return(list(ok = FALSE, error = list(
+        status = "journal_failure",
+        message = wr$error %||% "job journal write failed")))
+    }
+  }
+  # One live session per job: retire any earlier tokens before minting.
+  con <- cops_registry_db(); cops_registry_init(con)
+  cops_registry_exec(con,
+    "UPDATE bootstrap_tokens SET consumed = 1, used_at = COALESCE(used_at, ?)
+     WHERE job_id = ? AND consumed = 0",
+    list(cops_registry_now(), job_id))
+  cops_registry_close(con)
+  bst <- cops_agent_bootstrap_create(
+    job_id, role = role, hostname = hostname,
+    version = version, created_by = "agent-bootstrap", ttl_sec = 1800L)
+  cops_agent_install_job_stage(
+    job_id, "BOOTSTRAP_STARTED",
+    sprintf("bootstrap session opened from %s",
+            if (nzchar(source_ip)) source_ip else "node"),
+    hostname = hostname)
+  # Network facts ride the journal too — the Job shows which interface
+  # the node selected (or why selection failed).
+  if (is.list(network) && length(network)) {
+    if (isTRUE(network$ok)) {
+      cops_agent_install_job_stage(
+        job_id, "NETWORK_SELECTED", sprintf(
+          "%s src=%s net=%s -> %s",
+          cops_or_dash(network$interface, "?"),
+          cops_or_dash(network$source_ip, "?"),
+          cops_or_dash(network$network_cidr, "?"),
+          cops_or_dash(network$mgmt_ip, "?")))
+    } else {
+      cops_agent_install_job_stage(
+        job_id, "NETWORK_VALIDATING", sprintf(
+          "management selection reported %s for %s",
+          cops_or_dash(network$error, "unknown"),
+          cops_or_dash(network$mgmt_ip, "?")))
+    }
+  }
+  site <- tryCatch(cops_site(), error = function(e) NULL)
+  list(ok = TRUE, data = list(
+    job_id = job_id, token = bst$token,
+    expires_at = bst$expires_at, expires_in = bst$expires_in,
+    version = version, role = role,
+    edge = cops_agent_edge_display(),
+    ca_b64 = cops_agent_ca_b64(),
+    ca_fingerprint = cops_agent_ca_fingerprint(),
+    mgmt = list(
+      name = cops_or_dash(site$mgmt, ""),
+      domain = cops_or_dash(site$mgmt_priv_domain, ""),
+      ip = cops_mgmt_ip())))
 }
 
 #' Retry a terminal install job: SAME job lineage, NEW bootstrap token.
@@ -1928,21 +2025,17 @@ cops_agent_install_retry <- function(job_id, actor = "") {
     "UPDATE bootstrap_tokens SET consumed = 1, used_at = COALESCE(used_at, ?)
      WHERE job_id = ? AND consumed = 0",
     list(cops_registry_now(), job_id))
-  bst <- cops_agent_bootstrap_create(
-    job_id, role = role, asset_id = asset_id, hostname = hostname,
-    version = version, created_by = actor)
   attempt <- sum(old$job_id == job_id) + 1L
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   job$request_id <- paste0(job_id, "-r", attempt)
   job$status <- "queued"; job$state <- "WAITING_FOR_NODE"
   job$progress <- cops_agent_install_stage_progress("WAITING_FOR_NODE")
   job$message <- sprintf(
-    "Retry %d — waiting for node; token expires %s", attempt,
-    bst$expires_at)
+    "Retry %d — waiting for node; re-run the install command", attempt)
   job$error_code <- ""; job$exit_code <- ""; job$finished_at <- ""
   job$updated_at <- now
   job$log <- paste(c(cops_or_dash(job$log, ""),
-    paste(now, sprintf("WAITING_FOR_NODE — retry %d, new bootstrap token",
+    paste(now, sprintf("WAITING_FOR_NODE — retry %d, re-armed",
                        attempt))), collapse = "\n")
   wr <- cops_job_journal_write(job)
   if (!isTRUE(wr$ok)) {
@@ -1950,8 +2043,11 @@ cops_agent_install_retry <- function(job_id, actor = "") {
       status = "journal_failure",
       message = wr$error %||% "job journal write failed")))
   }
+  # No token rides the command anymore — the node's own bootstrap-begin
+  # call re-opens the session and binds to this re-armed job by hostname.
+  cmd <- cops_agent_install_command()
   list(ok = TRUE, data = list(
     job_id = job_id, request_id = job$request_id, attempt = attempt,
-    command = cops_agent_install_command(bst$token),
-    token_expires_at = bst$expires_at, version = version, role = role))
+    command = if (isTRUE(cmd$ok)) cmd$command else "",
+    version = version, role = role))
 }

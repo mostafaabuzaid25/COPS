@@ -99,6 +99,16 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
     # Claim redeems it for job-scoped install credentials; progress
     # journals the node-side install stages.  Both are agent-facing —
     # the token itself is the credential (never an X-COPS-Token).
+    # Node-initiated install session — the simple `curl http://<mgmt>/
+    # cops-agent.sh | sudo bash` path calls this first; the edge already
+    # applied the management-network + rate gates.  The reply carries the
+    # session token in the body — never in a URL.
+    "agent-bootstrap-begin" = {
+      p <- read_payload(args[2])
+      cops_agent_bootstrap_begin(
+        hostname = p$hostname %||% "", source_ip = p$source_ip %||% "",
+        role = p$role %||% "auto", network = p$network)
+    },
     "agent-bootstrap-claim" = {
       p <- read_payload(args[2])
       cops_agent_bootstrap_claim(p$token %||% "", network = p$network)

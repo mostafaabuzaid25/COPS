@@ -13,6 +13,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Simplified agent bootstrap — tokenless HTTP install + node-initiated enrollment
+
+- **Primary install command** is now the static, credential-free line
+  `curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash` (or the
+  management IP when DNS is absent).  No `bst-*`/`repo-*`/`enr-*` token,
+  CA fingerprint, or SPKI pin appears in the URL — nothing leaks into
+  shell history, URL logs, proxy logs, or browser history.  The Agent
+  Management card renders the two lines with Copy buttons; the Generate
+  step, role picker, and connection-mode selector are gone (auto profile
+  detection is unconditional).
+- **Plaintext bootstrap lane**: the edge sniffs each connection — TLS
+  ClientHello → full HTTPS routing; plaintext → a method/path allowlist
+  (`GET /cops-agent.sh`, `/install.sh`, the public CA fetches, and
+  `POST /api/v1/bootstrap/begin`).  Everything else fails closed 404.
+  `COPS_MGMT_CIDRS` gates source prefixes, `begin` is per-source
+  rate-limited, and `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables the lane.
+  The initial fetch rides the approved private management network by
+  design; it is not cryptographically authenticated.
+- **Node-initiated enrollment**: `install.sh` POSTs
+  `/api/v1/bootstrap/begin` (hostname + candidate networks), the edge
+  binds/creates the `agent.install` job and mints the short-lived
+  job-scoped bootstrap token into the response body; the script
+  establishes CA trust, switches to HTTPS, and claims the token over the
+  verified channel — plaintext claim/enroll is refused.  The agent
+  private key is generated on the node and never transmitted; the CSR
+  exchange returns the signed certificate + CA chain.  After enrollment:
+  HTTPS/mTLS only, no HTTP telemetry/action/updater fallback, no
+  SSH/pdsh path, no `/etc/hosts` writes (`--resolve` hints instead).
+- **Deprecated compatibility**: `GET /cops-agent.sh/<bst-hex>` still
+  serves already-issued URLs; `repo-*`/`enr-*` minting survives under
+  the collapsed Advanced section only.
+- **Update Jobs vocabulary**: updates emit `HEARTBEAT_WAITING` while
+  awaiting post-restart evidence and `COMPLETED` on verified success
+  (`SUCCESS` remains accepted as a legacy terminal equivalent);
+  classified failure codes include `PIP_FAILED`, `PACKAGE_NOT_FOUND`,
+  `VERSION_MISMATCH`, `HEARTBEAT_TIMEOUT`, `UPDATER_UNREACHABLE`.
+  Rollout stays updater-API-only: exact `pip install --upgrade
+  "cops-agent==<desired>"`, no `-y`, staged restart, running-version +
+  fresh-heartbeat verification, never a re-run of bootstrap/enrollment.
+- **Supersedes** the pinned-HTTPS generated-command model below: the
+  `--cacert`/`--pinnedpubkey`/`bst-*` command shape was replaced before
+  release by the tokenless HTTP bootstrap; the embedded-CA substitution
+  (`__COPS_CA_B64__`) remains in the served script as the trust anchor
+  for the begin→HTTPS transition.
+
 ### Agent bootstrap TLS — CA carried in command + embedded in script
 
 - **Root cause**: the edge SSL context loads the agent CA via

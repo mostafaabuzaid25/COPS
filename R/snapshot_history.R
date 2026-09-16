@@ -154,11 +154,13 @@ cops_snapshot_init <- function(con = NULL) {
   if (own) con <- cops_snapshot_db()
   on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
   # Fast path: the last schema table marks a fully-initialized store — the
-  # CREATE sweep below is one-time init, not per-request upkeep.
+  # CREATE sweep below is one-time init, not per-request upkeep.  The
+  # sentinel is the newest table so existing databases re-run the
+  # (all IF NOT EXISTS) sweep when the schema grows.
   tables <- tryCatch(DBI::dbGetQuery(con,
     "SELECT name FROM sqlite_master WHERE type='table'")$name,
     error = function(e) character(0))
-  if ("node_latest" %in% tables) return(invisible(TRUE))
+  if ("infra_latest" %in% tables) return(invisible(TRUE))
   statements <- c(
     "CREATE TABLE IF NOT EXISTS snapshot_records (
        snapshot_id TEXT PRIMARY KEY,
@@ -208,6 +210,40 @@ cops_snapshot_init <- function(con = NULL) {
     "CREATE INDEX IF NOT EXISTS idx_node_history_node_time ON node_history(node, observed_epoch DESC)",
     "CREATE TABLE IF NOT EXISTS node_latest (
        node TEXT PRIMARY KEY,
+       metric_hash TEXT NOT NULL,
+       observed_epoch INTEGER NOT NULL,
+       history_id INTEGER
+     )",
+    # Infrastructure (SNMP) devices get their own trend tables — never the
+    # server node_history columns.  Metrics map from the normalized profile
+    # names (power.output_watts, electrical.current_amps, …) so every SNMP
+    # profile lands in the same generic shape.
+    "CREATE TABLE IF NOT EXISTS infra_history (
+       history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+       snapshot_id TEXT NOT NULL,
+       asset TEXT NOT NULL,
+       device_class TEXT,
+       observed_at TEXT NOT NULL,
+       observed_epoch INTEGER NOT NULL,
+       quality TEXT,
+       health_status TEXT,
+       power_w REAL,
+       input_w REAL,
+       current_a REAL,
+       voltage_v REAL,
+       apparent_va REAL,
+       power_factor REAL,
+       temp_c REAL,
+       humidity_pct REAL,
+       capacity_pct REAL,
+       energy_kwh REAL,
+       collector TEXT,
+       metric_hash TEXT NOT NULL,
+       FOREIGN KEY(snapshot_id) REFERENCES snapshot_records(snapshot_id) ON DELETE CASCADE
+     )",
+    "CREATE INDEX IF NOT EXISTS idx_infra_history_asset_time ON infra_history(asset, observed_epoch DESC)",
+    "CREATE TABLE IF NOT EXISTS infra_latest (
+       asset TEXT PRIMARY KEY,
        metric_hash TEXT NOT NULL,
        observed_epoch INTEGER NOT NULL,
        history_id INTEGER
@@ -355,6 +391,63 @@ cops_snapshot_node_row <- function(node, key, snapshot_id, observed_at, observed
   )
 }
 
+# One merged `infrastructure` record -> one infra_history row.  `metrics` is
+# the normalized map from cops_snmp_snapshot(); each entry may be a scalar or
+# a {value, quality, unit, …} envelope — cops_snapshot_number() reads both.
+cops_snapshot_infra_row <- function(infra, key, snapshot_id, observed_at,
+                                    observed_epoch) {
+  metrics <- if (is.list(infra$metrics)) infra$metrics else list()
+  mnum <- function(name) {
+    rec <- metrics[[name]]
+    if (is.null(rec)) return(NA_real_)
+    cops_snapshot_number(if (is.list(rec)) rec$value else rec)
+  }
+  mtext <- function(name, default = NA_character_) {
+    rec <- metrics[[name]]
+    if (is.null(rec)) return(default)
+    cops_snapshot_scalar(if (is.list(rec)) rec$value else rec, default)
+  }
+  values <- list(
+    quality = cops_snapshot_scalar(infra$quality, "unavailable"),
+    health_status = mtext("health.status", "UNKNOWN"),
+    power_w = mnum("power.output_watts"),
+    input_w = mnum("power.input_watts"),
+    current_a = mnum("electrical.current_amps"),
+    voltage_v = mnum("electrical.voltage_volts"),
+    apparent_va = mnum("electrical.apparent_power_va"),
+    power_factor = mnum("electrical.power_factor"),
+    temp_c = mnum("temperature.celsius"),
+    humidity_pct = mnum("humidity.percent"),
+    capacity_pct = mnum("power.capacity_used_pct"),
+    energy_kwh = mnum("energy.kwh")
+  )
+  signature <- paste(vapply(values, function(value) {
+    if (!length(value) || is.na(value[[1L]])) "NA" else as.character(value[[1L]])
+  }, character(1)), collapse = "|")
+  data.frame(
+    snapshot_id = snapshot_id,
+    asset = cops_snapshot_scalar(infra$asset_id, key),
+    device_class = cops_snapshot_scalar(infra$device_class, "other_snmp"),
+    observed_at = observed_at,
+    observed_epoch = as.integer(observed_epoch),
+    quality = values$quality,
+    health_status = values$health_status,
+    power_w = values$power_w,
+    input_w = values$input_w,
+    current_a = values$current_a,
+    voltage_v = values$voltage_v,
+    apparent_va = values$apparent_va,
+    power_factor = values$power_factor,
+    temp_c = values$temp_c,
+    humidity_pct = values$humidity_pct,
+    capacity_pct = values$capacity_pct,
+    energy_kwh = values$energy_kwh,
+    collector = cops_snapshot_scalar(infra$collector, "cops-snmp"),
+    metric_hash = digest::digest(signature, algo = "xxhash64", serialize = FALSE),
+    stringsAsFactors = FALSE
+  )
+}
+
 cops_snapshot_prune <- function(con = NULL, now_epoch = as.integer(Sys.time())) {
   own <- is.null(con)
   if (own) con <- cops_snapshot_db()
@@ -374,6 +467,10 @@ cops_snapshot_prune <- function(con = NULL, now_epoch = as.integer(Sys.time())) 
   DBI::dbExecute(con, paste(
     "DELETE FROM node_latest WHERE node NOT IN",
     "(SELECT node FROM node_history GROUP BY node)"
+  ))
+  DBI::dbExecute(con, paste(
+    "DELETE FROM infra_latest WHERE asset NOT IN",
+    "(SELECT asset FROM infra_history GROUP BY asset)"
   ))
   invisible(TRUE)
 }
@@ -472,6 +569,44 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
         )])))
       }
     }
+    # Infrastructure devices trend in their own table with the same
+    # change/heartbeat rule — never in node_history.
+    if (is.list(data$infrastructure) && length(data$infrastructure)) {
+      infra_latest <- DBI::dbGetQuery(con,
+        "SELECT asset, metric_hash, observed_epoch FROM infra_latest")
+      infra_latest_map <- if (nrow(infra_latest))
+        split(infra_latest, infra_latest$asset) else list()
+      heartbeat <- cops_snapshot_env_int("COPS_SNAPSHOT_HEARTBEAT", 300L,
+                                         minimum = 30L, settings_key = "heartbeat_s")
+      rows <- lapply(names(data$infrastructure), function(key) {
+        row <- cops_snapshot_infra_row(data$infrastructure[[key]], key,
+                                       snapshot_id, observed_at, epoch)
+        prior <- infra_latest_map[[row$asset[1L]]]
+        changed <- is.null(prior) ||
+          !identical(prior$metric_hash[1L], row$metric_hash[1L]) ||
+          (epoch - as.integer(prior$observed_epoch[1L])) >= heartbeat
+        if (changed) row else NULL
+      })
+      rows <- Filter(Negate(is.null), rows)
+      if (length(rows)) {
+        frame <- do.call(rbind, rows)
+        DBI::dbAppendTable(con, "infra_history", frame)
+        inserted <- inserted + nrow(frame)
+        ids <- DBI::dbGetQuery(con, paste(
+          "SELECT history_id,asset,metric_hash,observed_epoch FROM infra_history",
+          "WHERE snapshot_id=? AND observed_epoch=? ORDER BY history_id DESC"
+        ), params = list(snapshot_id, epoch))
+        ids <- ids[!duplicated(ids$asset), , drop = FALSE]
+        sql <- paste(
+          "INSERT INTO infra_latest(asset,metric_hash,observed_epoch,history_id) VALUES(?,?,?,?)",
+          "ON CONFLICT(asset) DO UPDATE SET metric_hash=excluded.metric_hash,",
+          "observed_epoch=excluded.observed_epoch,history_id=excluded.history_id"
+        )
+        for (i in seq_len(nrow(ids))) DBI::dbExecute(con, sql, params = unname(as.list(ids[i, c(
+          "asset", "metric_hash", "observed_epoch", "history_id"
+        )])))
+      }
+    }
     inserted_rows <- inserted
   })
   cops_snapshot_prune(con, now_epoch = max(epoch, as.integer(Sys.time())))
@@ -514,6 +649,34 @@ cops_snapshot_node_history <- function(node, since_epoch, limit = 2500L, con = N
     "SELECT * FROM node_history WHERE lower(node)=lower(?) AND observed_epoch>=?",
     "ORDER BY observed_epoch ASC LIMIT ?"
   ), params = list(as.character(node), as.integer(since_epoch), as.integer(limit)))
+}
+
+#' Infrastructure (SNMP) metric history — the same change/heartbeat trend
+#' record as node_history, keyed by asset_id.  Empty frame when the store
+#' has no rows for the asset yet.
+cops_snapshot_infra_history <- function(asset_id, since_epoch = 0L,
+                                        limit = 2500L, con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  DBI::dbGetQuery(con, paste(
+    "SELECT * FROM infra_history WHERE lower(asset)=lower(?) AND observed_epoch>=?",
+    "ORDER BY observed_epoch ASC LIMIT ?"
+  ), params = list(as.character(asset_id), as.integer(since_epoch),
+                   as.integer(limit)))
+}
+
+#' Latest normalized infra row per asset — one row per device.
+cops_snapshot_infra_latest <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  DBI::dbGetQuery(con, paste(
+    "SELECT h.* FROM infra_history h JOIN infra_latest l",
+    "ON h.history_id = l.history_id ORDER BY h.asset ASC"
+  ))
 }
 
 cops_snapshot_storage_stats <- function(con = NULL) {

@@ -3925,6 +3925,13 @@ cops_merge_collection <- function() {
           infrastructure[[aid]]$snmp_profile <- cops_or_dash(
             snap$profile, infrastructure[[aid]]$snmp_profile)
           infrastructure[[aid]]$events <- snap$events %||% list()
+          # Metrics/tables/diagnostics ride the merged record so history,
+          # alerts, and reports read the same normalized datapoints the
+          # drawer renders — not just a quality flag.
+          infrastructure[[aid]]$metrics <- snap$metrics %||% list()
+          infrastructure[[aid]]$tables <- snap$tables %||% list()
+          infrastructure[[aid]]$diagnostics <- snap$diagnostics %||%
+            list()
         }
         for (k in keys[tolower(keys) %in% tolower(c(a$hostname, aid))])
           infra_rows[[k]] <- NULL

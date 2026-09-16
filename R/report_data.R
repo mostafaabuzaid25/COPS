@@ -304,6 +304,44 @@ cops_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
   rows <- lapply(names(nodes), function(hostname) cops_flatten_node(hostname, nodes[[hostname]]))
   nodes_dt <- if (length(rows)) rbindlist(rows, fill = TRUE, use.names = TRUE) else data.table(hostname = character())
 
+  # Infrastructure (SNMP) devices — PDU/switch/UPS metrics ride the merged
+  # snapshot's `infrastructure` section and flatten to their own table;
+  # they never join nodes_dt/server aggregates.
+  infra <- if (is.list(data$infrastructure)) data$infrastructure else list()
+  infra_num <- function(rec, name) {
+    m <- rec$metrics[[name]]
+    if (is.null(m)) return(NA_real_)
+    cops_rd_num(if (is.list(m)) m$value else m)
+  }
+  infra_rows <- lapply(names(infra), function(aid) {
+    r <- infra[[aid]]
+    if (!is.list(r)) return(NULL)
+    data.frame(
+      asset_id = cops_rd_text(r$asset_id, aid),
+      hostname = cops_rd_text(r$hostname, aid),
+      device_class = cops_rd_text(r$device_class, "other_snmp"),
+      rack = cops_rd_text(r$rack),
+      quality = cops_rd_text(r$quality, "unavailable"),
+      snmp_configured = isTRUE(r$snmp_configured),
+      snmp_profile = cops_rd_text(r$snmp_profile),
+      power_w = infra_num(r, "power.output_watts"),
+      input_w = infra_num(r, "power.input_watts"),
+      current_a = infra_num(r, "electrical.current_amps"),
+      voltage_v = infra_num(r, "electrical.voltage_volts"),
+      temp_c = infra_num(r, "temperature.celsius"),
+      humidity_pct = infra_num(r, "humidity.percent"),
+      capacity_pct = infra_num(r, "power.capacity_used_pct"),
+      energy_kwh = infra_num(r, "energy.kwh"),
+      collector = cops_rd_text(r$collector, "cops-snmp"),
+      collected_at = cops_rd_text(r$collected_at),
+      stringsAsFactors = FALSE
+    )
+  })
+  infra_rows <- Filter(Negate(is.null), infra_rows)
+  infra_dt <- if (length(infra_rows))
+    rbindlist(infra_rows, fill = TRUE, use.names = TRUE) else
+    data.table(asset_id = character())
+
   recs <- if (exists("cops_recommendations_build", mode = "function")) {
     tryCatch(cops_recommendations_build(data), error = function(e) list())
   } else list()
@@ -380,6 +418,7 @@ cops_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
     nodes_dt = nodes_dt,
     rack_dt = rack_dt,
     cluster_dt = cluster_dt,
+    infra_dt = infra_dt,
     recs_dt = recs_dt,
     coverage = coverage,
     analytics = analytics,

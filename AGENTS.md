@@ -442,31 +442,29 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops-collect repo-key-create`; unlimited use, optional `ttl_sec`,
   revocable).  Enrollment needs a separate `enr-*` token — a repo key is
   never accepted as enrollment authority.
-- Install flow: Agent Management → Enrollment generates ONE command —
-  `curl -fsSL --cacert <(echo '<agent-ca-b64>' | base64 -d)
-  --pinnedpubkey 'sha256//<edge-spki>'
-  https://<mgmt>:3836/cops-agent.sh/<bst-token> | sudo bash`.  The
-  `bst-*` token in the URL path is single-use/short-lived and the served
-  script carries the SPKI pin + agent-CA fingerprint + agent CA (base64)
-  + mgmt name/IP + network policy substituted by the edge — first
-  contact is verified, no `-k`/`--insecure`, no `/etc/hosts` writes.
-  The `--cacert` is required, not optional: the edge's `SSLContext`
-  serves the agent CA in its chain (`load_verify_locations` feeds both
-  client-cert verification and OpenSSL chain auto-completion — stdlib
-  cannot split them), and libcurl builds where `--pinnedpubkey`
-  overrides only depth-0 errors abort on the depth-1 self-signed-chain
-  error before the pin is checked (curl error 60).  The CA is public
-  bootstrap material; the pin remains the trust anchor, and the script
-  fingerprint-verifies the embedded CA before trusting it.  Modes:
-  hostname;
-  no-DNS (`curl --resolve <mgmt>:3836:<ip>` — hostname kept for SNI,
-  wheels fetched individually + `pip install --no-index`); direct-IP
-  (only when the edge cert has the IP SAN — refused otherwise).  The
-  script claims the token, installs `cops-agent` + `cops-updater`,
-  reports Jobs stages (`NETWORK_SELECT`, `PROFILE_DETECT`, …), and
-  enrolls.  `--migrate` performs the per-node RPM→pip transition
-  (removes `cops-target-agent`/`cops-privd`, preserves enrollment).
-  Migration is manual operator work: `install.sh --migrate` per node.
+- Install flow: Agent Management → Enrollment renders two static
+  tokenless lines — `curl -fsSL http://<mgmt>:3836/cops-agent.sh |
+  sudo bash` (hostname) and `curl -fsSL http://<mgmt-ip>:3836/
+  cops-agent.sh | sudo bash` (no DNS).  No credential in the URL, no
+  Generate step, no role picker.  The edge sniffs each connection: TLS
+  → full HTTPS routing; plaintext → a method/path allowlist
+  (`GET /cops-agent.sh`, `/install.sh`, public CA fetches,
+  `POST /api/v1/bootstrap/begin`), CIDR-gated by `COPS_MGMT_CIDRS`,
+  begin rate-limited per source, everything else 404 —
+  `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables plaintext.  install.sh calls
+  `begin` itself: the server binds/creates the `agent.install` job and
+  mints a short-lived job-scoped `bst-*` into the response body with
+  `ca_b64`/`ca_fingerprint`; the script switches to HTTPS and claims
+  the token over the verified channel (plaintext claim/enroll refused),
+  generates the node keypair locally (never transmitted), installs
+  `cops-agent` + `cops-updater`, auto-detects the profile, reports Jobs
+  stages, enrolls, heartbeats.  After enrollment: HTTPS/mTLS only — no
+  HTTP telemetry/action/updater fallback, no SSH/pdsh, no `-k`, no
+  `/etc/hosts` writes (`--resolve` hints instead).  `--migrate`
+  performs the per-node RPM→pip transition (removes
+  `cops-target-agent`/`cops-privd`, preserves enrollment).  Deprecated
+  `GET /cops-agent.sh/<bst-*>` remains only for already-issued URLs;
+  `repo-*`/`enr-*` minting lives under Advanced.
 - Heartbeat cadence: agent default `heartbeat_sec: 300`; each heartbeat
   reply carries the server-advised interval (`site.yml
   agent_heartbeat_sec` / `COPS_AGENT_HEARTBEAT_SEC`) which the agent

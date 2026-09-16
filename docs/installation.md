@@ -158,23 +158,29 @@ The exporter fails closed for action endpoints when no token is configured.
 ### Operator installation
 
 Node bootstrap is manual operator work: Agent Management → Enrollment
-generates one command per node — `curl --cacert <(echo '<ca-b64>' |
-base64 -d) --pinnedpubkey … https://<mgmt>:3836/cops-agent.sh/<bst-token>
-| sudo bash` — carrying a single-use `bst-*` bootstrap token in the URL
-path, the edge SPKI pin for first-contact authentication, and the public
-agent CA inline so the edge's served leaf+CA chain verifies on libcurl
-builds where a bare pin only overrides depth-0 errors (no
-`-k`/`--insecure`, no `/etc/hosts` writes).  Three
-management-connection modes exist: hostname, no-DNS
-(`curl --resolve` keeps the hostname for SNI while routing to the
-management IP), and direct-IP (offered only when the edge cert carries
-the management IP in its SANs).  The script claims the token, installs
-the pinned wheels, reports stages to the Jobs journal, auto-detects the
-node profile from machine facts, enrolls, and proves success through the
-running services' own version APIs. `--migrate` performs the RPM→pip
-transition on legacy nodes only — it is never part of a fresh install.
-There is no fleet deployment tool — COPS manages an agent after it is
-installed/enrolled; it never installs one by itself.
+shows two static tokenless lines —
+
+```bash
+curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash      # normal
+curl -fsSL http://<mgmt-ip>:3836/cops-agent.sh | sudo bash   # no DNS
+```
+
+— with no token, fingerprint, pin, or credential in the URL (nothing
+leaks into shell history or proxy logs; no `-k`/`--insecure`; no
+`/etc/hosts` writes).  The script fetched over the allowlisted plaintext
+bootstrap lane calls `POST /api/v1/bootstrap/begin` itself: the edge
+validates the source against `COPS_MGMT_CIDRS`, mints a short-lived
+job-scoped bootstrap token into the response body, and the installer
+establishes CA trust, switches to HTTPS, claims the token over the
+verified channel, installs the pinned wheels, generates the node keypair
+locally, exchanges the CSR for a signed certificate, reports stages to
+the Jobs journal, auto-detects the node profile from machine facts, and
+proves success through the running services' own version APIs.  After
+enrollment all traffic is HTTPS/mTLS — HTTP is never an agent transport.
+`--migrate` performs the RPM→pip transition on legacy nodes only — it is
+never part of a fresh install.  There is no fleet deployment tool —
+COPS manages an agent after it is installed/enrolled; it never installs
+one by itself.
 
 Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote agents automatically.
 

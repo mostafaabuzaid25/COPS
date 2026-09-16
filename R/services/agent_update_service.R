@@ -18,8 +18,13 @@
 
 AGENT_UPDATE_STATES <- c("QUEUED", "PREFLIGHT", "DISPATCHED", "ACCEPTED",
                          "DOWNLOADING", "INSTALLING", "RESTARTING",
-                         "VERIFYING", "SUCCESS", "FAILED", "UNCONFIRMED",
+                         "VERIFYING", "HEARTBEAT_WAITING", "COMPLETED",
+                         "SUCCESS", "FAILED", "UNCONFIRMED",
                          "ROLLED_BACK")
+# COMPLETED is the canonical terminal-success name (rollout lifecycle);
+# SUCCESS rows are the identical terminal state from before the rename
+# and are accepted everywhere COMPLETED is.
+AGENT_UPDATE_SUCCESS <- c("COMPLETED", "SUCCESS")
 
 #' Stable error codes — every stage failure maps to exactly one code so
 #' Jobs can show a concise classified message instead of raw curl text.
@@ -291,7 +296,7 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
     }
     return(list(ok = TRUE, already_current = TRUE, data = list(
       asset_id = asset_id, desired_version = version,
-      installed_version = iv, state = "SUCCESS",
+      installed_version = iv, state = "COMPLETED",
       message = sprintf("already current (version=%s)", iv))))
   }
   # Idempotency: an identical update already in flight returns that job
@@ -357,7 +362,7 @@ cops_svc_agent_update_retry <- function(job_id, actor = "") {
   if (!nrow(df)) return(cops_error("not_found", "unknown job"))
   job <- as.list(df[1L, , drop = FALSE])
   if (!(as.character(job$state %||% "") %in% AGENT_UPDATE_TERMINAL) ||
-      identical(as.character(job$state), "SUCCESS")) {
+      as.character(job$state) %in% AGENT_UPDATE_SUCCESS) {
     return(cops_error("invalid_state",
                       "only terminal failed jobs can be retried"))
   }
@@ -682,12 +687,16 @@ cops_agent_verify_update <- function(asset_id, job_id,
         (is.null(expected_version) ||
          cops_agent_version_eq(fv, expected_version))
       if (healthy && version_ok && beat_ok) {
-        cops_agent_update_job_state(job_id, "SUCCESS",
+        cops_agent_update_job_state(job_id, "COMPLETED",
           sprintf("version=%s health=ok heartbeat=fresh", v))
         cops_registry_upsert_asset(list(
           asset_id = asset_id,
           installed_version = cops_registry_str(v)))
-        return("SUCCESS")
+        return("COMPLETED")
+      }
+      if (healthy && version_ok) {
+        cops_agent_update_job_state(job_id, "HEARTBEAT_WAITING",
+          "version/health verified; waiting for post-update heartbeat")
       }
     }
     Sys.sleep(poll_s)
@@ -696,8 +705,8 @@ cops_agent_verify_update <- function(asset_id, job_id,
     else if (!nzchar(last_version) ||
              (!is.null(expected_version) &&
               !identical(last_version, as.character(expected_version))))
-      "VERSION_VERIFY_FAILED"
-    else "HEARTBEAT_VERIFY_FAILED"
+      "VERSION_MISMATCH"
+    else "HEARTBEAT_TIMEOUT"
   cops_agent_update_job_state(job_id, "UNCONFIRMED",
     sprintf("agent did not verify within %ds (last version=%s)",
             max_wait_s, cops_or_dash(last_version, "?")),
@@ -756,7 +765,7 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
     version_match <- !is.na(want) && nzchar(want) &&
       !is.na(iv) && cops_agent_version_eq(iv, want)
     if (beat_after_dispatch && version_match) {
-      cops_agent_update_job_state(job$job_id, "SUCCESS",
+      cops_agent_update_job_state(job$job_id, "COMPLETED",
         sprintf("heartbeat verified version=%s", iv), con = con)
       next
     }
@@ -776,7 +785,7 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         # API-visible exact-version proof still needs the fresh heartbeat
         # (top of loop) — an old-but-healthy agent is never success.
         if (beat_after_dispatch && version_match) {
-          cops_agent_update_job_state(job$job_id, "SUCCESS",
+          cops_agent_update_job_state(job$job_id, "COMPLETED",
             sprintf("version=%s health=ok heartbeat=fresh", v), con = con)
           cops_registry_upsert_asset(list(
             asset_id = asset$asset_id,
@@ -798,7 +807,7 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
           cops_agent_update_job_state(job$job_id, "FAILED",
             sprintf(paste0("agent still reports version=%s after update ",
                            "attempt; no updater job record"), iv),
-            con = con, error_code = "VERSION_VERIFY_FAILED")
+            con = con, error_code = "VERSION_MISMATCH")
         }
       } else if (is.finite(age) && age > 900) {
         offline <- as.numeric(cops_site()$agent_offline_sec %||% 7200)
@@ -833,7 +842,7 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       detail <- substr(as.character(
         pj$detail %||% "update failed"), 1, 500)
       ucode <- if (grepl("pip|download|resolve|index", tolower(detail)))
-        "PACKAGE_INSTALL_FAILED" else "UPDATER_JOB_FAILED"
+        "PIP_FAILED" else "UPDATER_JOB_FAILED"
       cops_agent_update_job_state(job$job_id, "FAILED", detail,
                                   con = con, error_code = ucode)
     } else if (st == "success") {
@@ -852,9 +861,9 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
           cops_agent_update_job_state(job$job_id, "FAILED",
             sprintf("updater reported success but agent runs version=%s (wanted %s)",
                     cops_or_dash(v, "?"), cops_or_dash(want, "?")),
-            con = con, error_code = "VERSION_VERIFY_FAILED")
+            con = con, error_code = "VERSION_MISMATCH")
         } else if (healthy && beat_after_dispatch) {
-          cops_agent_update_job_state(job$job_id, "SUCCESS",
+          cops_agent_update_job_state(job$job_id, "COMPLETED",
             sprintf("version=%s health=ok heartbeat=fresh", v),
             con = con)
           cops_registry_upsert_asset(list(
@@ -864,9 +873,9 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         } else if (is.finite(age) && age > 900) {
           cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
             "version/health ok but no fresh heartbeat after update",
-            con = con, error_code = "HEARTBEAT_VERIFY_FAILED")
+            con = con, error_code = "HEARTBEAT_TIMEOUT")
         } else {
-          cops_agent_update_job_state(job$job_id, "VERIFYING",
+          cops_agent_update_job_state(job$job_id, "HEARTBEAT_WAITING",
             "waiting for post-update heartbeat", con = con)
         }
       } else if (is.finite(age) && age > 600) {
@@ -1022,7 +1031,7 @@ cops_agent_rollout_plan <- function(version, channel = "production") {
 
 # --- Automatic rollout advance ------------------------------------------------
 
-AGENT_UPDATE_TERMINAL <- c("SUCCESS", "FAILED", "UNCONFIRMED",
+AGENT_UPDATE_TERMINAL <- c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED",
                            "ROLLED_BACK")
 
 #' Latest update job for an asset+version, or NULL.

@@ -130,10 +130,11 @@ for (flag in c("--server", "--key", "--enroll-token", "--ca", "--ca-fp",
 # allowed is the "no --insecure path" statement itself).
 expect_no_match(header, "fsSLk|curl -k|use --insecure|--insecure to",
                 "install.sh header must not document an insecure fetch")
-# There is NO insecure fetch at all now: the first contact verifies the
-# edge peer via --pinnedpubkey (SPKI), and the fetched agent CA is then
-# fingerprint-checked.  Every --insecure mention must be a comment
-# documenting that absence — never an executable curl.
+# There is NO insecure fetch at all: the served script carries the agent
+# CA (fingerprint-verified before trust), and the fallback CA fetch rides
+# the edge peer's --pinnedpubkey (SPKI) or the allowlisted plaintext lane
+# with the same fingerprint check afterwards.  Every --insecure mention
+# must be a comment documenting that absence — never an executable curl.
 sh_lines <- strsplit(sh_src, "\n")[[1]]
 ins_lines <- grep("--insecure", sh_lines, value = TRUE)
 non_comment_ins <- ins_lines[!grepl("^\\s*#", ins_lines)]
@@ -210,34 +211,25 @@ expect_no_match(snip2, "0\\.0\\.0\\.0",
 Sys.unsetenv("COPS_MGMT_EDGE")
 
 # ---------------------------------------------------------------------------
-# 7. One-command install (bst-*) — the generated command's trust contract
+# 7. One-command install — the credential-free HTTP bootstrap contract.
+#    The operator command is `curl -fsSL http://<edge>/cops-agent.sh` —
+#    no bst-*/repo-*/enr-*/CA material; the installer opens its own
+#    bootstrap-begin session and switches to HTTPS/mTLS after enroll.
 # ---------------------------------------------------------------------------
 Sys.setenv(COPS_MGMT_EDGE = "https://edge-one.example.test:3836")
-# Deterministic pin (the test env has no edge cert on disk).
-cops_agent_edge_spki_pin <- function() "sha256//TESTPIN0123456789="
-cops_agent_ca_b64 <- function() "VEVTVENBUEVNCg=="
-one <- cops_agent_install_command("bst-0123456789abcdef0123456789abcdef")
+one <- cops_agent_install_command()
 expect(isTRUE(one$ok), "one-command renders")
 one_cmd <- one$command
 expect_match(one_cmd, "edge-one\\.example\\.test:3836",
              "one-command uses the configured edge")
-expect_match(one_cmd, "/cops-agent\\.sh/bst-0123456789abcdef0123456789abcdef",
-             "one-command carries the bootstrap token in the URL path")
-expect_match(one_cmd, "--pinnedpubkey 'sha256//TESTPIN0123456789='",
-             "first contact is SPKI-pinned (verified TLS, not insecure)")
-expect_match(one_cmd, "--cacert",
-             "one-command carries the agent CA (served leaf+CA chain verifies on old curl)")
-expect_match(one_cmd, "VEVTVENBUEVNCg==",
-             "one-command embeds the agent CA bytes")
-expect_match(one_cmd, "base64 -d",
-             "one-command decodes the embedded CA inline")
-expect_match(one_cmd, "\\| sudo bash", "one-command pipes to sudo bash")
+expect_match(one_cmd, "^curl -fsSL http://edge-one\\.example\\.test:3836/cops-agent\\.sh \\| sudo bash$",
+             "one-command is the plain HTTP bootstrap line")
+expect_no_match(one_cmd, "bst-|repo-|enr-|sha256//|--cacert|--pinnedpubkey|--ca-fp",
+                "no credential or TLS material anywhere in the command")
 expect_no_match(one_cmd, "-k\\b|--insecure",
                 "no curl -k/--insecure anywhere in the one-command")
 expect_no_match(one_cmd, "0\\.0\\.0\\.0|:8001|--migrate",
                 "no wildcard bind, retired port, or migration in the one-command")
-expect_no_match(one_cmd, "repo-|enr-",
-                "no durable credential in the generated command")
 expect_no_match(one_cmd, "/etc/hosts",
                 "the one-command never touches /etc/hosts")
 Sys.unsetenv("COPS_MGMT_EDGE")

@@ -27,7 +27,8 @@ description: Operational runbook for the COPS agent platform — ports, edges, f
 **only `hpcmgmt1t:3836`** — a `curl (7)/(28)` to `.207` means wrong edge,
 not a dead node. Always read the node's `/etc/cops-agent/agent.yml`
 `server:` before assuming reachability — `.223`-fabric nodes need the
-`https://hpcmgmt1t:3836` edge for `install.sh` fetches.
+`hpcmgmt1t:3836` edge for `cops-agent.sh` fetches (plain `http://` for the
+fresh-install line; `https://` only once a CA is already staged).
 
 ## Node naming
 
@@ -48,13 +49,23 @@ index → import check → agent restart → liveness loop → persist job in
 `/var/lib/cops-updater/jobs` → mgmt reconcile via `/api/job-status` +
 heartbeat evidence → SUCCESS.
 
-Fallback (API unreachable / RPM node): SSH `install.sh --migrate`
-worker — preserves `/etc/cops-agent` + `agent_id` + certs, removes
-`cops-target-agent` RPM + `cops-privd`, installs pip `cops-agent` +
-`cops-updater`, writes units, starts both.
+There is NO SSH/pdsh update fallback — an unreachable updater fails the
+job with `UPDATER_UNREACHABLE`.  RPM-era nodes are migrated once by the
+operator (`install.sh --migrate` run on the node) — preserves
+`/etc/cops-agent` + `agent_id` + certs, removes `cops-target-agent` RPM +
+`cops-privd`, installs pip `cops-agent` + `cops-updater`, writes units,
+starts both.
+
+Fresh install is the tokenless HTTP line
+`curl -fsSL http://<edge>:3836/cops-agent.sh | sudo bash` — the script
+opens the session itself (`POST /api/v1/bootstrap/begin`, CIDR-gated +
+rate-limited), switches to HTTPS, claims the job-scoped token over TLS,
+and enrolls the node-generated key.  After enrollment everything is
+mTLS; HTTP is never an agent transport.
 
 Lifecycle: QUEUED DISPATCHED ACCEPTED DOWNLOADING INSTALLING RESTARTING
-VERIFYING → SUCCESS | FAILED | UNCONFIRMED | ROLLED_BACK.
+VERIFYING HEARTBEAT_WAITING → COMPLETED | FAILED | UNCONFIRMED |
+ROLLED_BACK (legacy `SUCCESS` rows read as COMPLETED).
 
 ## Fleet migration
 

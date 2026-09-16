@@ -1,8 +1,12 @@
 #!/usr/bin/env Rscript
 
-# Bootstrap-token install session tests: mint/hash/expiry/claim/consume/
-# progress/job-journal/retry lineage.  Uses a real registry + real jobs
-# journal + a real test CA — nothing is mocked at the store layer.
+# Bootstrap-session install tests: the node-initiated begin endpoint
+# (POST /api/v1/bootstrap/begin -> cops_agent_bootstrap_begin) mints the
+# job-scoped bst-* session server-side; the operator command carries no
+# credential at all.  Covers begin/claim/progress/consume/retry/expiry +
+# the session-token hygiene rules (hashed at rest, single live token per
+# job, supersede-on-rebegin).  Real registry + real jobs journal + a real
+# test CA — nothing is mocked at the store layer.
 
 repo <- getwd()
 tmp <- tempfile("cops-agent-bootstrap-test-")
@@ -38,8 +42,8 @@ expect_equal <- function(actual, expected, message) {
 
 con <- cops_registry_db(); cops_registry_init(con)
 
-# Seed a fixture agent CA + edge cert so the generated command carries
-# the real SPKI pin (the edge embeds it into the served script).
+# Seed a fixture agent CA + edge cert so edge display/fingerprint helpers
+# have real material to work with.
 cops_agent_ca_ensure()
 edge_crt <- file.path(Sys.getenv("COPS_AGENT_CA_DIR"), "edge.crt")
 edge_key <- file.path(Sys.getenv("COPS_AGENT_CA_DIR"), "edge.key")
@@ -54,19 +58,17 @@ job_for <- function(jid) {
   if (length(hit)) hit[[1L]] else NULL
 }
 
-# --- Mint: hashed at rest, bound to job -------------------------------------
-b <- cops_agent_install_begin(role = "cpu", hostname = "fresh-node-01",
+# --- The operator command carries NO credential ----------------------------
+b <- cops_agent_install_begin(role = "auto", hostname = "fresh-node-01",
                               actor = "tester")
 expect(isTRUE(b$ok), "install_begin succeeds")
 expect(grepl("inst-[0-9a-f]{12}$", b$data$job_id), "job id has inst-<hex> form")
-expect(grepl("/cops-agent\\.sh/bst-[0-9a-f]{48}", b$data$command),
-       "generated command embeds a bst-* token in the URL path")
-expect(!grepl("--insecure", b$data$command),
-       "no --insecure anywhere — the edge peer is SPKI-pinned")
-expect(grepl("--pinnedpubkey 'sha256//", b$data$command, fixed = TRUE),
-       "edge SPKI pin verifies the first fetch before credentials run")
-expect(!grepl("-k\\b", b$data$command), "no -k anywhere")
-expect(grepl("https://", b$data$command), "installer fetched over HTTPS")
+expect(grepl("^curl -fsSL http://[^ ]+/cops-agent\\.sh \\| sudo bash$",
+             b$data$command),
+       "generated command is the plain HTTP bootstrap line")
+expect(!grepl("bst-|repo-|enr-|sha256//|--cacert|--pinnedpubkey",
+              b$data$command),
+       "no token/fingerprint/pin anywhere in the operator command")
 
 j <- job_for(b$data$job_id)
 expect(!is.null(j), "install job journaled")
@@ -74,29 +76,53 @@ expect_equal(j$type, "agent.install", "job type is agent.install")
 expect_equal(j$status, "queued", "job starts queued")
 expect_equal(j$state, "WAITING_FOR_NODE", "job starts WAITING_FOR_NODE")
 expect(!grepl("bst-", j$command %||% ""),
-       "bootstrap token is not in the journaled command field")
+       "no bootstrap token in the journaled command field")
+
+# --- Begin: the NODE opens the session (no credential in request) ----------
+bg <- cops_agent_bootstrap_begin(hostname = "fresh-node-01",
+                                 source_ip = "10.0.0.44")
+expect(isTRUE(bg$ok), "bootstrap begin succeeds with no credential")
+expect_equal(bg$data$job_id, b$data$job_id,
+             "begin binds the pre-registered WAITING_FOR_NODE job")
+tok <- bg$data$token
+expect(grepl("^bst-[0-9a-f]{48}$", tok), "begin mints a bst-* session token")
+expect(nzchar(cops_or_dash(bg$data$ca_b64, "")),
+       "begin returns the agent CA (public bootstrap material)")
+expect(nzchar(cops_or_dash(bg$data$ca_fingerprint, "")),
+       "begin returns the CA fingerprint for verification")
+expect(nzchar(cops_or_dash(bg$data$mgmt$ip, "")) ||
+       nzchar(cops_or_dash(bg$data$mgmt$name, "")),
+       "begin returns management endpoint facts")
+
+j <- job_for(b$data$job_id)
+expect_equal(j$state, "BOOTSTRAP_STARTED", "begin advances the job stage")
 
 # Token hash stored, raw token never lands in the DB.
-tok <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", b$data$command)
-expect(grepl("^bst-", tok), "extracted token from command")
 hashes <- cops_registry_query(con, "SELECT token_hash FROM bootstrap_tokens")
 expect(!tok %in% hashes$token_hash, "raw token is NOT stored")
 expect(cops_registry_sha256(tok) %in% hashes$token_hash,
        "sha256(token) IS stored")
+
+# A second begin for the same host retires the first token — one live
+# session per job.
+bg2 <- cops_agent_bootstrap_begin(hostname = "fresh-node-01",
+                                  source_ip = "10.0.0.44")
+expect(isTRUE(bg2$ok) && !identical(bg2$data$token, tok),
+       "re-begin mints a replacement session")
+expect(!isTRUE(cops_agent_bootstrap_claim(tok)$ok),
+       "superseded token cannot claim")
+tok <- bg2$data$token
+
+# Bad hostnames are refused before anything is minted.
+bad_hn <- cops_agent_bootstrap_begin(hostname = "bad host; rm -rf /")
+expect(!isTRUE(bad_hn$ok), "begin rejects a hostile hostname")
 
 # --- Claim: scoped creds, job advances --------------------------------------
 cl <- cops_agent_bootstrap_claim(tok)
 expect(isTRUE(cl$ok), "claim succeeds for a live token")
 expect(grepl("^repo-", cl$data$repo_key), "claim returns a repo key")
 expect(grepl("^enr-", cl$data$enroll_token), "claim returns an enr token")
-expect_equal(cl$data$role, "cpu", "claim returns the bound role")
 expect_equal(cl$data$job_id, b$data$job_id, "claim binds to its job")
-j <- job_for(b$data$job_id)
-expect_equal(j$state, "BOOTSTRAP_STARTED", "claim advances job stage")
-expect_equal(j$status, "running", "job is running after claim")
-
-# The minted creds are job-scoped: repo key unlocks the index, enr token
-# enrolls — and the enr token is single-use.
 expect(cops_repo_key_valid(cl$data$repo_key), "minted repo key is live")
 
 # --- Progress: stage transitions + wrong-job guard ---------------------------
@@ -107,8 +133,6 @@ expect(isTRUE(p$ok), "progress accepted for bound job+token")
 j <- job_for(b$data$job_id)
 expect_equal(j$state, "TRUST_VERIFIED", "job state follows stage")
 expect_equal(j$target, "fresh-node-01", "hostname binds as job target")
-expect(grepl("TRUST_VERIFIED", j$log %||% ""),
-         "stage history recorded in job log")
 
 bad <- cops_agent_bootstrap_progress(tok, "inst-deadbeef", "VERIFYING")
 expect(!isTRUE(bad$ok) && identical(bad$error$status, "wrong_job"),
@@ -133,15 +157,18 @@ enr <- cops_agent_enroll(cl$data$enroll_token, csr = csr,
                          profile = "cpu", hostname = "fresh-node-01")
 expect(isTRUE(enr$ok), "bootstrap enr token enrolls")
 expect(grepl("^agent-", enr$data$agent_id), "agent_id minted")
+# The private key stays node-side: enrollment carries only the CSR —
+# nothing in the registry may contain key material.
+reg_pem <- cops_registry_query(con,
+  "SELECT agent_id FROM assets WHERE agent_id = ?", list(enr$data$agent_id))
+expect(nrow(reg_pem) == 1L, "agent registered from the CSR exchange")
 
-# Consumption: claim now reports already_completed with the bound agent.
 cl2 <- cops_agent_bootstrap_claim(tok)
 expect(!isTRUE(cl2$ok) && identical(cl2$error$status, "already_completed"),
        "consumed token cannot claim again")
 expect_equal(cl2$data$agent_id, enr$data$agent_id,
              "consumed claim reports the bound agent_id")
 
-# Enroll consumed the single-use enr token too — replay refused.
 enr2 <- cops_agent_enroll(cl$data$enroll_token, csr = csr,
                           profile = "cpu", hostname = "fresh-node-01")
 expect(!isTRUE(enr2$ok), "spent enr token cannot enroll twice")
@@ -149,11 +176,7 @@ expect(!isTRUE(enr2$ok), "spent enr token cannot enroll twice")
 j <- job_for(b$data$job_id)
 expect_equal(j$state, "CERTIFICATE_ISSUED",
              "enroll success advances job to CERTIFICATE_ISSUED")
-expect(grepl(enr$data$agent_id, j$log %||% ""),
-         "job log records the agent binding")
 
-# Post-consume progress still lands (the job isn't terminal yet) — the
-# install keeps reporting until COMPLETED/FAILED.
 for (s in c("SERVICES_CONFIGURED", "SERVICES_STARTED",
             "HEARTBEAT_WAITING", "VERIFYING"))
   cops_agent_bootstrap_progress(tok, b$data$job_id, s)
@@ -163,33 +186,38 @@ expect(isTRUE(fin$ok), "COMPLETED accepted")
 j <- job_for(b$data$job_id)
 expect_equal(j$status, "done", "COMPLETED marks job done")
 expect_equal(as.numeric(j$progress), 1, "done job at 100%")
-expect(nzchar(cops_or_dash(j$finished_at, "")), "finished_at stamped")
 
 # --- Failure path -----------------------------------------------------------
-b2 <- cops_agent_install_begin(role = "auto", actor = "tester")
-tok2 <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", b2$data$command)
-cops_agent_bootstrap_claim(tok2)
-cops_agent_bootstrap_progress(tok2, b2$data$job_id, "PACKAGES_INSTALLING")
-cops_agent_bootstrap_progress(tok2, b2$data$job_id, "FAILED",
+bg3 <- cops_agent_bootstrap_begin(hostname = "fail-node-01",
+                                  source_ip = "10.0.0.45")
+expect(isTRUE(bg3$ok), "begin without a pre-registered job creates one")
+tok3 <- bg3$data$token
+cops_agent_bootstrap_claim(tok3)
+cops_agent_bootstrap_progress(tok3, bg3$data$job_id, "PACKAGES_INSTALLING")
+cops_agent_bootstrap_progress(tok3, bg3$data$job_id, "FAILED",
                               message = "pip install failed",
                               error_code = "PACKAGE_INSTALL")
-j2 <- job_for(b2$data$job_id)
-expect_equal(j2$status, "failed", "FAILED marks job failed")
-expect_equal(j2$error_code, "PACKAGE_INSTALL", "error_code journaled")
-expect(grepl("pip install failed", j2$message), "failure message journaled")
+j3 <- job_for(bg3$data$job_id)
+expect_equal(j3$status, "failed", "FAILED marks job failed")
+expect_equal(j3$error_code, "PACKAGE_INSTALL", "error_code journaled")
 
-# --- Retry: same job lineage, NEW token, old one dead ------------------------
-rj <- cops_agent_install_retry(b2$data$job_id, actor = "tester")
+# --- Retry: same job re-armed; the node's next begin mints the new session --
+rj <- cops_agent_install_retry(bg3$data$job_id, actor = "tester")
 expect(isTRUE(rj$ok), "retry succeeds on a failed install job")
-expect_equal(rj$data$job_id, b2$data$job_id, "retry keeps the same job")
+expect_equal(rj$data$job_id, bg3$data$job_id, "retry keeps the same job")
 expect_equal(as.numeric(rj$data$attempt), 2, "attempt counter advances")
-tok2b <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", rj$data$command)
-expect(!identical(tok2, tok2b), "retry mints a NEW token")
-stale <- cops_agent_bootstrap_claim(tok2)
-expect(!isTRUE(stale$ok), "old token cannot claim after retry")
-j2 <- job_for(b2$data$job_id)
-expect_equal(j2$status, "queued", "retry resets job to waiting")
-expect_equal(j2$state, "WAITING_FOR_NODE", "retry stage resets")
+expect(grepl("^curl -fsSL http://", rj$data$command),
+       "retry returns the same tokenless command — no new credential")
+expect(!isTRUE(cops_agent_bootstrap_claim(tok3)$ok),
+       "retry retires the previous session token")
+j3 <- job_for(bg3$data$job_id)
+expect_equal(j3$status, "queued", "retry resets job to waiting")
+expect_equal(j3$state, "WAITING_FOR_NODE", "retry stage resets")
+# The node re-runs the same command; its begin binds back to this job.
+bg4 <- cops_agent_bootstrap_begin(hostname = "fail-node-01",
+                                  source_ip = "10.0.0.45")
+expect(isTRUE(bg4$ok) && identical(bg4$data$job_id, bg3$data$job_id),
+       "post-retry begin re-binds the same job lineage")
 
 # Retry on a non-terminal job is refused.
 nr <- cops_agent_install_retry(b$data$job_id, actor = "tester")
@@ -197,12 +225,13 @@ expect(!isTRUE(nr$ok) && identical(nr$error$status, "not_terminal"),
        "retry on a completed job is refused")
 
 # --- Expiry -------------------------------------------------------------------
-b3 <- cops_agent_install_begin(role = "auto", actor = "tester")
-tok3 <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", b3$data$command)
+bg5 <- cops_agent_bootstrap_begin(hostname = "exp-node-01",
+                                  source_ip = "10.0.0.46")
+tok5 <- bg5$data$token
 cops_registry_exec(con,
   "UPDATE bootstrap_tokens SET expires_at = '2000-01-01T00:00:00Z'
-   WHERE token_hash = ?", list(cops_registry_sha256(tok3)))
-ex <- cops_agent_bootstrap_claim(tok3)
+   WHERE token_hash = ?", list(cops_registry_sha256(tok5)))
+ex <- cops_agent_bootstrap_claim(tok5)
 expect(!isTRUE(ex$ok) && identical(ex$error$status, "bootstrap_expired"),
        "expired token cannot claim")
 

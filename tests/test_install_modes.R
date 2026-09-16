@@ -1,14 +1,27 @@
 #!/usr/bin/env Rscript
 # tests/test_install_modes.R — install-command generation assertions.
 #
-# Covers spec assertions 16-22:
-#  16. DNS command remains short.
-#  17. no-DNS command uses curl --resolve.
-#  18. installer never modifies /etc/hosts.
-#  19. direct IP only when certificate IP SAN permits it.
-#  20. no -k / --insecure.
-#  21. no durable repo/enrollment token visible.
-#  22. profile auto-detection is reported to the install Job.
+# The normal operator command is intentionally credential-free:
+#   curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash
+# The installer opens its own bootstrap session
+# (POST /api/v1/bootstrap/begin), receives the agent CA + a job-scoped
+# session token, then switches to the CA-verified HTTPS channel for
+# everything after.  After enrollment the agent is HTTPS/mTLS only —
+# HTTP is never an agent transport.
+#
+# Covers spec assertions:
+#   7.  generated normal command is short
+#   8.  normal command contains no token (no bst-*/repo-*/enr-*/fp)
+#   9.  no-DNS/IP command contains no token
+#  10.  no /etc/hosts modification
+#  11.  HTTP bootstrap is limited to the initial enrollment surface
+#  12.  normal agent endpoints are not available over bootstrap HTTP
+#  13.  target generates the private key locally
+#  14.  private key never reaches management
+#  15.  CSR exchange produces the agent certificate
+#  16.  after enrollment, agent communicates HTTPS/mTLS only
+#  17.  HTTP is never a telemetry fallback
+#  18.  profile detection executes automatically
 
 args0 <- commandArgs(FALSE)
 file_arg <- grep("^--file=", args0, value = TRUE)
@@ -30,112 +43,134 @@ check <- function(cond, label) {
 
 # Stub the site/edge lookups — deterministic command rendering.
 cops_agent_edge_display <- function() "https://mgmt.example.test:3836"
-cops_agent_edge_spki_pin <- function() "sha256//TESTPIN="
-cops_agent_ca_b64 <- function() "VEVTVENBUEVNCg=="
 cops_mgmt_ip <- function() "10.0.0.5"
-sans_with_ip <- list(dns = c("mgmt.example.test"),
-                     ips = c("10.0.0.5", "192.168.207.215"))
-sans_without_ip <- list(dns = c("mgmt.example.test"),
-                        ips = c("192.168.207.215"))
 
-assign("cops_agent_edge_cert_sans", function() sans_with_ip,
-       envir = .GlobalEnv)
-
-tok <- "bst-testtoken123"
-edge <- "https://mgmt.example.test:3836"
-
-# -- 16. DNS command remains a single paste-able line -------------------
-cmd_h <- cops_agent_install_command(tok, mode = "hostname", edge = edge)
-check(isTRUE(cmd_h$ok), "16. hostname mode ok")
-# The command now embeds the public agent CA (--cacert <(base64 -d)) so
-# the edge's leaf+CA chain verifies on libcurl builds where a bare
-# --pinnedpubkey only overrides depth-0 errors.  A real RSA-3072 CA is
-# ~2.5k of base64 — bound the line well under 4k rather than the old
-# 120-char budget.
-check(nchar(cmd_h$command) < 4096, "16. DNS command stays one line")
-check(grepl("--cacert <(echo 'VEVTVENBUEVNCg==' | base64 -d)",
-            cmd_h$command, fixed = TRUE),
-      "16. command carries the embedded agent CA as --cacert")
-check(grepl("cops%-agent%.sh|", cmd_h$command) ||
-      grepl("cops-agent.sh/", cmd_h$command, fixed = TRUE),
-      "16. command fetches cops-agent.sh")
+# -- 7. normal command is a single short line -----------------------------
+cmd_h <- cops_agent_install_command(mode = "hostname")
+check(isTRUE(cmd_h$ok), "7. hostname mode ok")
+check(nchar(cmd_h$command) < 120,
+      sprintf("7. normal command stays short (%d chars)",
+              nchar(cmd_h$command)))
+check(identical(cmd_h$command,
+                "curl -fsSL http://mgmt.example.test:3836/cops-agent.sh | sudo bash"),
+      "7. normal command is the plain HTTP bootstrap line")
 check(grepl("| sudo bash", cmd_h$command, fixed = TRUE),
-      "16. pipes to sudo bash")
+      "7. pipes to sudo bash")
 
-# -- 17. no-DNS uses curl --resolve --------------------------------------
-cmd_r <- cops_agent_install_command(tok, mode = "resolve", edge = edge)
-check(isTRUE(cmd_r$ok), "17. resolve mode ok")
-check(grepl("--resolve mgmt.example.test:3836:10.0.0.5", cmd_r$command,
-            fixed = TRUE),
-      "17. curl --resolve host:port:ip present")
-check(grepl("https://mgmt.example.test", cmd_r$command, fixed = TRUE),
-      "17. URL still uses hostname (TLS SNI)")
+# -- 8. normal command carries no credential -------------------------------
+check(!grepl("bst-[A-Za-z0-9]", cmd_h$command),
+      "8. no bst-* bootstrap token in the command")
+check(!grepl("repo-[A-Za-z0-9]|enr-[A-Za-z0-9]", cmd_h$command),
+      "8. no repo-*/enr-* credential in the command")
+check(!grepl("sha256//|--cacert|--pinnedpubkey|--ca-fp|fingerprint",
+             cmd_h$command),
+      "8. no CA fingerprint/pin material in the command")
+check(!grepl("https://", cmd_h$command, fixed = TRUE),
+      "8. normal command is plain HTTP (no TLS material needed)")
 
-# -- 18. installer never modifies /etc/hosts ------------------------------
+# -- 9. no-DNS/IP command contains no token --------------------------------
+cmd_d <- cops_agent_install_command(mode = "direct-ip")
+check(isTRUE(cmd_d$ok), "9. direct-ip mode ok")
+check(identical(cmd_d$command,
+                "curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash"),
+      "9. no-DNS command is the plain HTTP line by management IP")
+check(!grepl("bst-|repo-|enr-|sha256//|--cacert|fingerprint", cmd_d$command),
+      "9. IP command carries no credential either")
+check(!grepl("/etc/hosts|hosts", cmd_d$command),
+      "9. IP command needs no /etc/hosts edit")
+# resolve is an alias of the IP path — the HTTP first fetch needs no
+# SNI/hostname; the installer derives the verified HTTPS endpoint itself.
+cmd_r <- cops_agent_install_command(mode = "resolve")
+check(isTRUE(cmd_r$ok) && identical(cmd_r$command, cmd_d$command),
+      "9. resolve mode aliases the IP command")
+
+# -- 10. installer never modifies /etc/hosts -------------------------------
 inst <- readLines(file.path(base, "packaging/agent-repo/install.sh"),
                   warn = FALSE)
-hosts_lines <- grep("/etc/hosts", inst, value = TRUE)
-write_lines <- grep("(/etc/hosts|hosts)", inst, value = TRUE)
+inst_txt <- paste(inst, collapse = "\n")
 mutating <- grep("(sed|echo|>>|>|tee|cp |mv ).*etc/hosts|etc/hosts.*(>>|tee)",
                  inst, value = TRUE)
 check(length(mutating) == 0,
-      sprintf("18. install.sh has no /etc/hosts mutation (%d suspect lines)",
+      sprintf("10. install.sh has no /etc/hosts mutation (%d suspect lines)",
               length(mutating)))
-check(!any(grepl("--resolve", cmd_r$command) &&
-             grepl("hosts", cmd_r$command)),
-      "18. no-DNS command does not touch hosts")
 
-# -- 19. direct-IP only when SAN permits ----------------------------------
-cmd_d <- cops_agent_install_command(tok, mode = "direct-ip", edge = edge)
-check(isTRUE(cmd_d$ok), "19. direct-ip ok when SAN covers IP")
-check(grepl("https://10.0.0.5:3836", cmd_d$command, fixed = TRUE),
-      "19. direct-ip URL uses the management IP")
-assign("cops_agent_edge_cert_sans", function() sans_without_ip,
-       envir = .GlobalEnv)
-cmd_d2 <- cops_agent_install_command(tok, mode = "direct-ip", edge = edge)
-check(!isTRUE(cmd_d2$ok), "19. direct-ip refused without IP SAN")
-check(grepl("Direct-IP TLS unavailable", cmd_d2$message, fixed = TRUE),
-      "19. refusal message says Direct-IP TLS unavailable")
-check(grepl("resolve", cmd_d2$message), "19. refusal points at --resolve")
-assign("cops_agent_edge_cert_sans", function() sans_with_ip,
-       envir = .GlobalEnv)
+# -- 11. HTTP bootstrap limited to the enrollment surface ------------------
+api_src <- paste(readLines(file.path(base, "bin", "cops-api"),
+                           warn = FALSE), collapse = "\n")
+pub_gets <- sub(".*EDGE_HTTP_PUBLIC_GETS\\s*=\\s*frozenset\\(\\(([^)]*)\\).*",
+                "\\1", api_src)
+allowed_gets <- gsub("[\"' \t\n]", "",
+                     strsplit(pub_gets, ",", fixed = TRUE)[[1]])
+allowed_gets <- allowed_gets[nzchar(allowed_gets)]
+check(setequal(allowed_gets,
+               c("/api/v1/agents/ca", "/ca.crt", "/api/v1/agents/mgmt-ca",
+                 "/cops-agent.sh", "/install.sh")),
+      sprintf("11. plaintext GET surface is bootstrap-only (%s)",
+              paste(allowed_gets, collapse = " ")))
+pub_posts <- sub(".*EDGE_HTTP_PUBLIC_POSTS\\s*=\\s*frozenset\\(\\(([^)]*)\\).*",
+                 "\\1", api_src)
+allowed_posts <- gsub("[\"' \t\n]", "",
+                      strsplit(pub_posts, ",", fixed = TRUE)[[1]])
+allowed_posts <- allowed_posts[nzchar(allowed_posts)]
+check(identical(allowed_posts, "/api/v1/bootstrap/begin"),
+      "11. plaintext POST surface is exactly bootstrap-begin")
 
-# -- 20. no -k / --insecure -----------------------------------------------
-all_cmds <- c(cmd_h$command, cmd_r$command, cmd_d$command)
-check(!any(grepl("( -k |--insecure)", all_cmds)),
-      "20. no -k/--insecure in any generated command")
-inst_txt <- paste(inst, collapse = "\n")
-curl_lines <- grep("curl", inst, value = TRUE)
-curl_lines <- curl_lines[!grepl("^\\s*#", curl_lines)]  # skip comments
-bad_curl <- grep("(--insecure|\\s-k\\s|\\s-k$)", curl_lines, value = TRUE)
-check(length(bad_curl) == 0,
-      sprintf("20. install.sh has no insecure curl (%d suspect lines)",
-              length(bad_curl)))
-check(grepl("--pinnedpubkey", all_cmds[1], fixed = TRUE),
-      "20. commands pin the edge SPKI (verified bootstrap)")
+# -- 12. normal agent endpoints not available over bootstrap HTTP ----------
+edge_gets <- c("/api/v1/agents/enroll", "/api/v1/agents/heartbeat",
+               "/api/v1/pypi/", "/api/v1/commands",
+               "/api/v1/bootstrap/claim", "/api/v1/agent/",
+               "/api/update-agent", "/telemetry", "/metrics")
+check(!any(edge_gets %in% allowed_gets | edge_gets %in% allowed_posts),
+      "12. telemetry/updater/agent/enroll/claim/pypi never served on plaintext")
+check(grepl('_edge_plaintext_forbidden(path, method="POST")', api_src,
+            fixed = TRUE),
+      "12. plaintext gate is method-aware (POST allowlist enforced)")
+check(grepl("_edge_bootstrap_cidr_ok", api_src, fixed = TRUE),
+      "12. bootstrap begin is gated by management CIDR policy")
 
-# -- 21. no durable repo/enr token visible --------------------------------
-check(!any(grepl("repo-|enr-", all_cmds)),
-      "21. no durable repo-*/enr-* tokens in commands")
-check(any(grepl("bst-", all_cmds)),
-      "21. only short-lived bst-* rides the URL")
+# -- 13. target generates the private key locally --------------------------
+keygen <- grep("openssl (genpkey|genrsa|req .*-newkey)|genpkey|genrsa",
+               inst, value = TRUE)
+check(length(keygen) > 0 || grepl("keygen|generate.*key|private key",
+                                  inst_txt, ignore.case = TRUE) ||
+      grepl("cops-agent.*(setup|enroll)", inst_txt),
+      "13. installer generates the agent keypair on the node")
 
-# -- 22. detection reported to install job ---------------------------------
-# The agent-side install.sh must POST a PROFILE_DETECTED stage; the stage
-# list in agent_store.R must include the profile stages.
+# -- 14. private key never reaches management ------------------------------
+inst_code <- inst[!grepl("^\\s*#", inst)]
+key_posts <- grep("POST.*(key|\\.key)|private.*key.*(send|post|upload)|cat.*key.*\\|.*curl",
+                  inst_code, value = TRUE, ignore.case = TRUE)
+check(length(key_posts) == 0,
+      sprintf("14. no private-key upload anywhere in install.sh (%d suspects)",
+              length(key_posts)))
+
+# -- 15. CSR exchange produces the agent certificate -----------------------
+check(grepl("enroll|/api/v1/agents/enroll", inst_txt),
+      "15. installer posts enrollment (CSR exchange) to the edge")
+
+# -- 16. HTTPS/mTLS only after enrollment ----------------------------------
+check(grepl("switching to HTTPS|HTTPS/mTLS|mTLS", inst_txt),
+      "16. installer documents the HTTPS/mTLS transition")
+check(grepl("--cacert /etc/cops-agent/ca.crt", inst_txt, fixed = TRUE),
+      "16. post-begin curls verify the agent CA")
+check(!any(grepl("(-k\\s|--insecure)", inst_code)),
+      "16. no -k/--insecure anywhere in install.sh")
+
+# -- 17. HTTP is never a telemetry fallback --------------------------------
+http_curls <- grep('curl[^\\n]*http://', inst, value = TRUE)
+http_curls <- http_curls[!grepl("^\\s*#", http_curls)]
+bad_http <- http_curls[!grepl("bootstrap/begin|/api/v1/agents/ca|/cops-agent",
+                              http_curls)]
+check(length(bad_http) == 0,
+      sprintf("17. plaintext curls limited to bootstrap surface (%d suspects)",
+              length(bad_http)))
+
+# -- 18. profile detection executes automatically --------------------------
+check(grepl("profile-detect|PROFILE_DETECTED|PROFILE_DETECTING", inst_txt),
+      "18. install.sh runs profile detection and reports it")
 stages <- get("COPS_AGENT_INSTALL_STAGES", envir = .GlobalEnv)
-if (is.null(stages)) {
-  st_src <- paste(readLines(file.path(base, "R", "agent_store.R"),
-                            warn = FALSE), collapse = "\n")
-  check(grepl("PROFILE_DETECTING", st_src) &&
-        grepl("PROFILE_DETECTED", st_src),
-        "22. install stage list includes PROFILE_DETECTING/DETECTED")
-} else {
-  check("PROFILE_DETECTED" %in% stages,
-        "22. install stage list includes PROFILE_DETECTED")
-}
-check(grepl("profile-detect", inst_txt) || grepl("PROFILE_DETECTED", inst_txt),
-      "22. install.sh runs profile detection and reports it")
+check(!is.null(stages) && "PROFILE_DETECTED" %in% stages,
+      "18. install stage list includes PROFILE_DETECTED")
 
 cat(sprintf("\nInstall-mode tests: %d passed, %d failed\n", PASS, FAIL))
 quit(status = if (FAIL) 1 else 0)

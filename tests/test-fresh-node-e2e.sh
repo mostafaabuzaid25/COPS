@@ -79,7 +79,7 @@ cd "$REPO"
 
 # --------------------------------------------------------- fake edge ---
 cat > "$T/fake_edge.py" <<PYEOF
-import http.server, json, os, re, socketserver, ssl, subprocess, sys, tempfile
+import http.server, json, os, re, socket, socketserver, ssl, subprocess, sys, tempfile
 
 D = os.environ["E2E_T"]
 PKI = os.path.join(D, "pki")
@@ -118,8 +118,18 @@ def ca_b64():
     return base64.b64encode(
         open(os.path.join(PKI, "agent-ca.crt"), "rb").read()).decode()
 
+# The production edge sniff TLS-vs-plaintext per connection and answers
+# ONLY the bootstrap surface on plaintext.  Mirror that here: public
+# bootstrap GETs + POST /api/v1/bootstrap/begin pass; every other
+# plaintext route is a route-shaped 404 so a test can prove the
+# installer really switched to HTTPS before credentials moved.
+PUBLIC_GETS = ("/api/v1/agents/ca", "/ca.crt", "/api/v1/agents/mgmt-ca",
+               "/cops-agent.sh", "/install.sh")
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def _tls(self):
+        return isinstance(self.request, ssl.SSLSocket)
     def _j(self, payload, status=200):
         b = json.dumps(payload).encode()
         self.send_response(status)
@@ -128,6 +138,11 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         p = self.path.split("?")[0]
+        if not self._tls() and not (
+                p in PUBLIC_GETS or
+                re.match(r"^/cops-agent\.sh/bst-[A-Za-z0-9]{8,64}$", p)):
+            self._j({"ok": False, "error": {"message":
+                "agent-edge: route not served"}}, 404); return
         if p == "/cops-agent.sh" or p.startswith("/cops-agent.sh/"):
             # Same substitution contract as the real edge — embeds the
             # bst token (path), CA fingerprint, CA PEM (base64), SPKI pin.
@@ -136,8 +151,14 @@ class H(http.server.BaseHTTPRequestHandler):
             if m:
                 token = m.group(1)
             body = open(INSTALL_SRC, "r", encoding="utf-8").read()
+            # Same contract as the real edge: __DEFAULT_SERVER__ is the
+            # scheme+host the client actually fetched from (http when the
+            # bootstrap GET rode plaintext).
+            scheme = "https" if self._tls() else "http"
             body = body.replace("__DEFAULT_SERVER__",
-                                "https://edge.test:3836")
+                                "%s://%s" % (scheme,
+                                    self.headers.get("Host",
+                                                     "edge.test:3836")))
             body = body.replace("__COPS_MGMT__", "edge.test")
             body = body.replace("__COPS_MGMT_DOMAIN__", "")
             body = body.replace("__COPS_MGMT_IP__", "127.0.0.1")
@@ -169,6 +190,23 @@ class H(http.server.BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         n = int(self.headers.get("Content-Length") or "0")
         body = self.rfile.read(n)
+        # Plaintext POSTs: bootstrap-begin only — claim/enroll/progress/
+        # heartbeats must arrive over the CA-verified channel.
+        if not self._tls() and p != "/api/v1/bootstrap/begin":
+            self._j({"ok": False, "error": {"message":
+                "agent-edge: route not served"}}, 404); return
+        if p == "/api/v1/bootstrap/begin":
+            # The ONE unauthenticated POST: the management network is the
+            # trust boundary; the reply hands back the session token +
+            # agent CA + canonical HTTPS edge.
+            st = bs_state(); st["begun"] = True; bs_save(st)
+            self._j({"ok": True, "data": {
+                "job_id": BS_JOB, "token": BS_TOKEN,
+                "expires_in": 1800, "version": VER, "role": "auto",
+                "edge": "https://edge.test:3836",
+                "ca_b64": ca_b64(), "ca_fingerprint": ca_fp(),
+                "mgmt": {"name": "edge.test", "domain": "",
+                         "ip": "127.0.0.1"}}}); return
         if p == "/api/v1/bootstrap/claim":
             tok = (self.headers.get("Authorization") or "") \
                 .replace("Bearer ", "")
@@ -186,7 +224,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 self._j({"ok": False, "error": {
                     "status": "bootstrap_expired",
                     "message": "expired"}}); return
-            st["claimed"] = True; bs_save(st)
+            st["claimed"] = True
+            st["claim_tls"] = isinstance(self.request, ssl.SSLSocket)
+            bs_save(st)
             self._j({"ok": True, "data": {
                 "job_id": BS_JOB, "repo_key": "repo-E2EKEY",
                 "enroll_token": "enr-E2ETOK", "version": VER,
@@ -268,7 +308,6 @@ class H(http.server.BaseHTTPRequestHandler):
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
-srv = S(("127.0.0.1", 3836), H)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(os.path.join(PKI, "edge.crt"),
                     os.path.join(PKI, "edge.key"))
@@ -277,8 +316,23 @@ ctx.load_cert_chain(os.path.join(PKI, "edge.crt"),
 # OpenSSL chain completion, so clients see a leaf+self-signed-CA chain.
 ctx.load_verify_locations(os.path.join(PKI, "agent-ca.crt"))
 ctx.verify_mode = ssl.CERT_OPTIONAL
-srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-sys.stderr.write("fake edge on :3836\n")
+
+class DualStack(S):
+    """One port, both protocols — a TLS ClientHello (0x16) gets the TLS
+    wrap; anything else stays plaintext.  Same per-connection sniff the
+    production EdgeServer performs."""
+    def get_request(self):
+        conn, addr = self.socket.accept()
+        try:
+            first = conn.recv(1, socket.MSG_PEEK)
+        except OSError:
+            first = b""
+        if first[:1] == b"\x16":
+            conn = ctx.wrap_socket(conn, server_side=True)
+        return conn, addr
+
+srv = DualStack(("127.0.0.1", 3836), H)
+sys.stderr.write("fake edge on :3836 (TLS+plaintext bootstrap)\n")
 srv.serve_forever()
 PYEOF
 
@@ -722,6 +776,51 @@ if [ "$rc" -eq 0 ] && [ -s "$T/served.sh" ] \
         && ! grep -q "__COPS_" "$T/served.sh"; then
     ok "served script is fully substituted over the pinned channel"
 else bad "served script fetch/substitution failed (rc=$rc)"; fi
+
+# --- Scenario 15: THE NEW PRIMARY PATH — plain HTTP bootstrap -----------
+#   curl -fsSL http://edge.test:3836/cops-agent.sh | bash
+# The exact operator command: no token, no CA, no pin.  The installer
+# must (a) fetch over plaintext, (b) POST bootstrap-begin over plaintext,
+# (c) switch to the CA-verified HTTPS edge for claim+enroll, and (d)
+# never get a credential across plaintext — the mock 404s any non-begin
+# plaintext POST and any non-public plaintext GET.
+reset_node
+rm -f "$T/bootstrap_state.json"
+run_sandbox <<S15
+bash -c "curl -fsSL http://edge.test:3836/cops-agent.sh | bash" \
+    >"$T/http_boot.log" 2>&1
+echo \$? > "$T/http_boot.rc"
+# Plaintext claim must be refused — the bootstrap surface is begin-only.
+code=\$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer bst-E2ETOKEN" \
+    http://edge.test:3836/api/v1/bootstrap/claim)
+echo "\$code" > "$T/plain_claim.code"
+# Plaintext telemetry/agent surface must be refused too.
+code2=\$(curl -s -o /dev/null -w '%{http_code}' \
+    http://edge.test:3836/api/v1/agents/enroll)
+echo "\$code2" > "$T/plain_enroll.code"
+S15
+rc=$(SRC http_boot)
+if [ "$rc" -eq 0 ] && [ -s "$E/agent.crt" ]; then
+    ok "HTTP one-command bootstrap installs + enrolls end-to-end"
+else bad "HTTP bootstrap failed (rc=$rc)"; fi
+if grep -q "bootstrap session" "$T/http_boot.log" \
+        && grep -q "switching to HTTPS" "$T/http_boot.log"; then
+    ok "installer auto-began then switched to HTTPS"
+else bad "auto-begin/HTTPS transition missing from log"; fi
+if /usr/bin/python3 -c 'import json,sys; s=json.load(open("'"$T"'/bootstrap_state.json")); sys.exit(0 if s.get("claim_tls") else 1)' \
+        2>/dev/null; then
+    ok "credential claim ran over TLS — never plaintext"
+else bad "claim did not arrive over TLS"; fi
+if [ "$(cat "$T/plain_claim.code")" = "404" ] \
+        && [ "$(cat "$T/plain_enroll.code")" = "404" ]; then
+    ok "plaintext edge refuses claim/enroll (bootstrap surface only)"
+else bad "plaintext surface leaked a non-bootstrap route"; fi
+if /usr/bin/python3 -c 'import json,sys; s=json.load(open("'"$T"'/bootstrap_state.json")); sys.exit(0 if s.get("consumed") else 1)' \
+        2>/dev/null; then
+    ok "HTTP bootstrap enrollment consumed the session"
+else bad "HTTP bootstrap session not consumed"; fi
+stop_svcs
 
 echo "== fresh-node E2E: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]

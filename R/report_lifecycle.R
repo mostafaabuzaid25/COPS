@@ -166,10 +166,10 @@ cops_report_lifecycle <- function(data, nodes_dt = NULL) {
 
   evidence_fields <- c("manufacturer", "model", "serial", "bios_date", "cpu_model", "cpu_cores",
                        "memory_total_mb", "os_version", "power_w", "allocation_pct")
-  evidence_matrix <- sapply(evidence_fields, function(column) {
+  evidence_matrix <- do.call(cbind, lapply(evidence_fields, function(column) {
     value <- d[[column]]
     if (inherits(value, "Date") || is.numeric(value)) is.finite(as.numeric(value)) else !is.na(value) & nzchar(trimws(as.character(value)))
-  })
+  }))
   d[, evidence_completeness := round(rowMeans(evidence_matrix), 2)]
   d[, retirement_confidence := fifelse(evidence_completeness >= 0.80, "Moderate",
                                        fifelse(evidence_completeness >= 0.60, "Limited", "Low"))]

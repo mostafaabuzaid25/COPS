@@ -447,9 +447,12 @@ async function waitBadge(page, re, timeout) {
   check('no :8001 legacy bootstrap', !/:8001/.test(agentsText));
   check('no -k in bootstrap', !/-fsSLk|curl -k\b/.test(agentsText));
   check('Install COPS Agent card present', /Install COPS Agent/i.test(agentsText));
-  check('Generate Install Command button present',
-        /Generate Install Command/i.test(agentsText));
-  check('role dropdown present', /Role/i.test(agentsText));
+  // The install command is STATIC — no generate step, no role picker, no
+  // credential anywhere in the operator surface.
+  check('no Generate Install Command button',
+        !/Generate Install Command/i.test(agentsText));
+  check('profile is auto-detect (no install role picker)',
+        /Auto detect/i.test(agentsText));
   // Credential administration is collapsed under Advanced — not in the
   // primary install view (closed <details> hides its text from innerText).
   const adv = await evalSafe(page, () => {
@@ -464,128 +467,82 @@ async function waitBadge(page, re, timeout) {
         !/--migrate/.test(agentsText));
   check('no RPM-era bootstrap wording', !/cops-agent-\d.*\.rpm|yum install.*cops-agent/i.test(agentsText));
 
-  // --- Generate the one-command install --------------------------------
-  step('Agents → Generate Install Command');
-  const genBtn = await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('button')).find(x =>
-      /Generate Install Command/i.test(x.innerText || ''));
-    if (b) { b.click(); return true; } return false;
-  });
-  check('generate button clickable', genBtn === true);
-  await page.waitForTimeout(2500);
+  // --- The simple HTTP bootstrap commands (rendered statically) --------
+  step('Agents → NORMAL INSTALL command');
   const genOut = await evalSafe(page, () => {
-    const pre = document.querySelector('#agent_mgmt-install_out pre, [id*="install_out"] pre');
-    const all = document.querySelectorAll('[id*="install_out"] pre');
-    return { n: all.length,
-             cmd: pre ? (pre.innerText || '') : '',
+    const all = Array.from(document.querySelectorAll('[id*="install_out"] pre'))
+      .map(p => p.innerText || '');
+    return { n: all.length, cmds: all,
              text: (document.querySelector('[id*="install_out"]') || {}).innerText || '' };
-  }, { n: 0, cmd: '', text: '' }, 15000);
-  check('exactly ONE install command rendered', genOut.n === 1,
-        genOut.n + ' pre blocks');
-  check('command carries bst- bootstrap token in URL path',
-        /cops-agent\.sh\/bst-[0-9a-f]{20,}/.test(genOut.cmd), genOut.cmd.slice(0, 140));
-  check('command fetches cops-agent.sh over :3836', /:3836\/cops-agent\.sh\//.test(genOut.cmd));
-  check('command pins edge SPKI (--pinnedpubkey)', /--pinnedpubkey/.test(genOut.cmd));
-  check('command carries agent CA (--cacert embedded)',
-        /--cacert <\(echo '[A-Za-z0-9+/=]+' \| base64 -d\)/.test(genOut.cmd));
-  const insCnt = (genOut.cmd.match(/--insecure|-fsSLk| -k /g) || []).length;
-  check('no -k/--insecure anywhere in generated command',
-        insCnt === 0, 'count=' + insCnt);
-  check('command never touches /etc/hosts', !/etc\/hosts/.test(genOut.cmd));
-  check('no durable repo/enr token in command', !/repo-[0-9a-f]|enr-[0-9a-f]/.test(genOut.cmd));
-  check('command stays short (one line)', genOut.cmd.split('\n').length <= 2);
-  check('job metadata shown', /Job inst-[0-9a-f]+/.test(genOut.text),
-        genOut.text.slice(0, 120));
-  const jobIdM = genOut.text.match(/Job (inst-[0-9a-f]+)/);
-  const genJobId = jobIdM ? jobIdM[1] : '';
+  }, { n: 0, cmds: [], text: '' }, 15000);
+  const hostCmd = genOut.cmds[0] || '';
+  const ipCmd = genOut.cmds[1] || '';
+  check('hostname + IP install commands rendered', genOut.n === 2,
+        genOut.n + ' pre blocks: ' + genOut.cmds.join(' ## ').slice(0, 160));
+  check('normal command is the plain HTTP line',
+        /^curl -fsSL http:\/\/\S+:3836\/cops-agent\.sh \| sudo bash$/.test(hostCmd.trim()),
+        hostCmd.slice(0, 140));
+  check('no-DNS command is the plain HTTP line by mgmt IP',
+        /^curl -fsSL http:\/\/10\.0\.0\.5:3836\/cops-agent\.sh \| sudo bash$/.test(ipCmd.trim()),
+        ipCmd.slice(0, 140));
+  check('no bst- token in rendered commands',
+        !/bst-[0-9a-f]/i.test(genOut.text));
+  check('no repo/enr token in rendered commands',
+        !/repo-[0-9a-f]|enr-[0-9a-f]/.test(genOut.text));
+  check('no CA fingerprint/pin in rendered commands',
+        !/sha256\/\/|--pinnedpubkey|--ca-fp|--cacert/i.test(genOut.text));
+  check('no -k/--insecure anywhere', !/-k\b|--insecure/.test(genOut.text));
+  check('commands never touch /etc/hosts',
+        !genOut.cmds.some(c => /etc\/hosts/.test(c)));
+  check('commands stay short (one line each)',
+        genOut.cmds.every(c => c.trim().split('\n').length === 1 &&
+                               c.trim().length < 120),
+        genOut.cmds.map(c => c.length).join(','));
+  // Copy buttons exist for each rendered command.
+  const copyInfo = await evalSafe(page, () => {
+    const btns = Array.from(document.querySelectorAll('[id*="install_out"] button'))
+      .filter(b => /copy/i.test(b.innerText || '') &&
+                   /clipboard/.test(b.getAttribute('onclick') || ''));
+    return btns.length;
+  }, 0, 10000);
+  check('copy buttons wired to clipboard', copyInfo >= 2,
+        'count=' + copyInfo);
+  // Copy handler smoke-test: the onclick payload is the command itself.
+  const copyPayload = await evalSafe(page, () => {
+    const b = document.querySelector('[id*="install_out"] button');
+    return b ? (b.getAttribute('onclick') || '') : '';
+  }, '', 10000);
+  check('copy button carries the real command',
+        /cops-agent\.sh/.test(copyPayload) && !/bst-/.test(copyPayload));
 
-  // --- Install modes: No DNS (--resolve) and Direct IP -----------------
-  step('Agents → install mode: No DNS (--resolve)');
-  const modeInfo = await evalSafe(page, () => {
-    const radios = Array.from(document.querySelectorAll(
-      '[id*="install_mode"] input[type="radio"]'));
-    const labels = radios.map(r => (r.closest('label') ||
-      document.querySelector('label[for="' + r.id + '"]') || {}).innerText || '');
-    return { n: radios.length, labels };
-  }, { n: 0, labels: [] }, 10000);
-  check('three management-connection modes offered', modeInfo.n === 3,
-        modeInfo.labels.join(' | '));
-
-  // switch to resolve mode and regenerate
+  // --- Jobs journal: node-side begin registers the install job --------
+  // No Generate step means no UI-minted job — the row appears when the
+  // node calls POST /api/v1/bootstrap/begin.  Simulate that server-side
+  // write directly (same jobs.sqlite the view reads).
+  step('Jobs → install job appears after node begin');
+  const genJobId = 'inst-uiverify01';
+  const jobsDb = (process.env.COPS_CACHE_DIR || '') + '/jobs.sqlite';
+  try {
+    require('child_process').execFileSync('Rscript', ['--vanilla', '-e',
+      `con <- DBI::dbConnect(RSQLite::SQLite(), '${jobsDb}'); ` +
+      `DBI::dbExecute(con, "INSERT OR REPLACE INTO jobs (id, job_id, request_id, type, target, command, actor, requested_by, status, state, progress, message, created_at, started_at, updated_at) VALUES ('${genJobId}', '${genJobId}', '${genJobId}', 'agent.install', 'verify-node-01', 'install.sh (http bootstrap)', 'agent-bootstrap', 'agent-bootstrap', 'queued', 'WAITING_FOR_NODE', 0.03, 'Waiting for node — run the install command on the node', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'))"); ` +
+      `DBI::dbDisconnect(con)`], { timeout: 30000 });
+  } catch (e) { /* surfaced by the assertions below */ }
+  await page.click('a[data-value="Jobs"]', { timeout: 15000 }).catch(() => null);
+  await page.waitForTimeout(2500);
+  // Trigger a re-read: the view re-renders when the search input changes.
   await page.evaluate(() => {
-    const r = Array.from(document.querySelectorAll(
-      '[id*="install_mode"] input[type="radio"]'))
-      .find(x => x.value === 'resolve');
-    if (r) { r.click(); r.dispatchEvent(new Event('change', { bubbles: true })); }
-  });
-  await page.waitForTimeout(600);
-  await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('button')).find(x =>
-      /Generate Install Command/i.test(x.innerText || ''));
-    if (b) b.click();
-  });
+    const i = document.querySelector('#jobs_search');
+    if (i) { i.value = 'agent.install'; i.dispatchEvent(new Event('input', { bubbles: true })); }
+  }).catch(() => null);
   await page.waitForTimeout(2000);
-  const resOut = await evalSafe(page, () => {
-    const pre = document.querySelector('[id*="install_out"] pre');
-    return { cmd: pre ? pre.innerText : '' };
-  }, { cmd: '' }, 15000);
-  check('no-DNS command uses curl --resolve',
-        /--resolve [^\s:]+:3836:\d+\.\d+\.\d+\.\d+/.test(resOut.cmd) ||
-        /--resolve /.test(resOut.cmd),
-        resOut.cmd.slice(0, 160));
-  check('no-DNS command keeps hostname URL for SNI',
-        !resOut.cmd || /https:\/\/[A-Za-z]/.test(resOut.cmd));
-  check('no-DNS command still has no -k/--insecure',
-        !/-k\b|--insecure/.test(resOut.cmd));
-
-  // direct-IP: fixture has no edge cert -> SAN list empty -> unavailable
-  step('Agents → install mode: Direct IP');
-  await page.evaluate(() => {
-    const r = Array.from(document.querySelectorAll(
-      '[id*="install_mode"] input[type="radio"]'))
-      .find(x => x.value === 'direct-ip');
-    if (r) { r.click(); r.dispatchEvent(new Event('change', { bubbles: true })); }
-  });
-  await page.waitForTimeout(600);
-  await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('button')).find(x =>
-      /Generate Install Command/i.test(x.innerText || ''));
-    if (b) b.click();
-  });
-  await page.waitForTimeout(2000);
-  const dipOut = await evalSafe(page, () => {
-    const el = document.querySelector('[id*="install_out"]');
-    const pre = document.querySelector('[id*="install_out"] pre');
-    return { text: el ? el.innerText : '', cmd: pre ? pre.innerText : '' };
-  }, { text: '', cmd: '' }, 15000);
-  check('direct-IP either SAN-gated or shows unavailable message',
-        /Direct-IP TLS unavailable/i.test(dipOut.text) ||
-        /https:\/\/\d+\.\d+\.\d+\.\d+/.test(dipOut.cmd),
-        dipOut.text.slice(0, 140));
-  if (/Direct-IP TLS unavailable/i.test(dipOut.text)) {
-    check('direct-IP refusal points at --resolve',
-          /resolve/i.test(dipOut.text));
-  }
-
-  // --- Jobs journal: the install job must appear -----------------------
-  if (genJobId) {
-    step('Jobs → install job appears (WAITING_FOR_NODE)');
-    await page.click('a[data-value="Jobs"]', { timeout: 15000 }).catch(() => null);
-    await page.waitForTimeout(2500);
-    // Trigger a re-read: the view re-renders when the search input changes.
-    await page.evaluate(() => {
-      const i = document.querySelector('#jobs_search');
-      if (i) { i.value = 'agent.install'; i.dispatchEvent(new Event('input', { bubbles: true })); }
-    }).catch(() => null);
-    await page.waitForTimeout(2000);
-    const jobsTxt = await evalSafe(page, () => document.body.innerText || '', '', 15000);
-    check('install job appears in Jobs', jobsTxt.includes(genJobId) ||
-          /AGENT\.INSTALL/i.test(jobsTxt));
-    check('install job shows waiting state', /WAITING|QUEUED/i.test(jobsTxt));
-
+  const jobsTxt = await evalSafe(page, () => document.body.innerText || '', '', 15000);
+  check('install job appears in Jobs', jobsTxt.includes(genJobId) ||
+        /AGENT\.INSTALL/i.test(jobsTxt));
+  check('install job shows waiting state', /WAITING|QUEUED/i.test(jobsTxt));
+  {
     // Mock-installer progression: write exactly what the edge's
     // /progress handler would journal (same jobs.sqlite the view reads).
-    const jobsDb = (process.env.COPS_CACHE_DIR || '') + '/jobs.sqlite';
     const bump = (state, status, prog, msg) => {
       try {
         require('child_process').execFileSync('Rscript', ['--vanilla', '-e',

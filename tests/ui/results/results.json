@@ -150,12 +150,12 @@
     "extra": ""
   },
   {
-    "name": "Generate Install Command button present",
+    "name": "no Generate Install Command button",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "role dropdown present",
+    "name": "profile is auto-detect (no install role picker)",
     "ok": true,
     "extra": ""
   },
@@ -180,87 +180,57 @@
     "extra": ""
   },
   {
-    "name": "generate button clickable",
+    "name": "hostname + IP install commands rendered",
+    "ok": true,
+    "extra": "2 pre blocks: curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash ## curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash"
+  },
+  {
+    "name": "normal command is the plain HTTP line",
+    "ok": true,
+    "extra": "curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash"
+  },
+  {
+    "name": "no-DNS command is the plain HTTP line by mgmt IP",
+    "ok": true,
+    "extra": "curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash"
+  },
+  {
+    "name": "no bst- token in rendered commands",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "exactly ONE install command rendered",
-    "ok": true,
-    "extra": "1 pre blocks"
-  },
-  {
-    "name": "command carries bst- bootstrap token in URL path",
-    "ok": true,
-    "extra": "curl -fsSL --pinnedpubkey 'sha256//hoK55k5WDKsVfp17TDkVShyN9DPO8V/ejfTqmbvIvUg=' --cacert <(echo 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSU"
-  },
-  {
-    "name": "command fetches cops-agent.sh over :3836",
+    "name": "no repo/enr token in rendered commands",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "command pins edge SPKI (--pinnedpubkey)",
+    "name": "no CA fingerprint/pin in rendered commands",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "command carries agent CA (--cacert embedded)",
+    "name": "no -k/--insecure anywhere",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "no -k/--insecure anywhere in generated command",
-    "ok": true,
-    "extra": "count=0"
-  },
-  {
-    "name": "command never touches /etc/hosts",
+    "name": "commands never touch /etc/hosts",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "no durable repo/enr token in command",
+    "name": "commands stay short (one line each)",
     "ok": true,
-    "extra": ""
+    "extra": "58,57"
   },
   {
-    "name": "command stays short (one line)",
+    "name": "copy buttons wired to clipboard",
     "ok": true,
-    "extra": ""
+    "extra": "count=2"
   },
   {
-    "name": "job metadata shown",
-    "ok": true,
-    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//hoK55k5WDKsVfp17TDkVShyN9DPO8V/ejfTqmbvI"
-  },
-  {
-    "name": "three management-connection modes offered",
-    "ok": true,
-    "extra": "HOSTNAME | NO DNS (--RESOLVE) | DIRECT IP"
-  },
-  {
-    "name": "no-DNS command uses curl --resolve",
-    "ok": true,
-    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//hoK55k5WDKsVfp17TDkVShyN9DPO8V/ejfTqmbvIvUg=' --cacert <(echo 'LS0tLS1CRUdJTiBDRVJUS"
-  },
-  {
-    "name": "no-DNS command keeps hostname URL for SNI",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "no-DNS command still has no -k/--insecure",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "direct-IP either SAN-gated or shows unavailable message",
-    "ok": true,
-    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-d9baef2c3f9b"
-  },
-  {
-    "name": "direct-IP refusal points at --resolve",
+    "name": "copy button carries the real command",
     "ok": true,
     "extra": ""
   },

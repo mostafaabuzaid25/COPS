@@ -153,30 +153,38 @@ stale_nodes <- list("hpcc-pdu-KH06" = list(hostname = "hpcc-pdu-KH06",
 check(!is.null(cops_infra_resolve_asset("hpcc-pdu-KH06")),
       "7. infra classification independent of node snapshot content")
 
-# -- 8. Async poll boundary -----------------------------------------------------
+# -- 8. Async poll boundary — API/Job only, NO Shiny-side executor -------------
+# One execution authority: UI -> API job -> snmp service -> cops-snmp-poll.
+# When the API cannot accept the request the function must return NULL
+# (the observer shows an explicit failure) — never spawn a collector.
 source(file.path(base, "R", "api_client.R"))
 check(is.null(cops_infra_poll_async_start("bad;rm -rf")),
-      "8. invalid asset_id rejected before any spawn")
+      "8. invalid asset_id rejected before any dispatch")
 check(is.null(cops_infra_poll_async_start("")),
       "8. empty asset_id rejected")
-# Intercept the launcher to verify the fallback command shape.
-captured <- NULL
 .orig_api <- cops_api_async_start
 .orig_bg  <- cops_start_background
-cops_api_async_start <- function(...) NULL   # force direct-spawn path
+spawned <- NULL
+cops_api_async_start <- function(...) NULL   # API unavailable
 cops_start_background <- function(command, out, err, pidfile) {
-  captured <<- command; TRUE
+  spawned <<- command; TRUE                    # must NEVER be reached
 }
+job <- cops_infra_poll_async_start("hpcc-pdu-KH09")
+check(is.null(job), "8. API-down returns NULL — no local fallback")
+check(is.null(spawned),
+      "8. Shiny never spawns cops-snmp-poll directly")
+# When the API accepts, dispatch is the snmp-poll command — never a
+# direct local poller invocation from the UI process.
+dispatched <- NULL
+cops_api_async_start <- function(cmd, ...) { dispatched <<- cmd; NULL }
 job <- cops_infra_poll_async_start("hpcc-pdu-KH09")
 cops_api_async_start <- .orig_api
 cops_start_background <- .orig_bg
-check(!is.null(job) && grepl("cops-snmp-poll", captured) &&
-      grepl("--asset 'hpcc-pdu-KH09'", captured, fixed = TRUE) &&
-      grepl("--cadence all", captured, fixed = TRUE) &&
-      grepl("--write", captured, fixed = TRUE),
-      "8. refresh spawns cops-snmp-poll --asset <id> --cadence all --write")
-check(!grepl("community", captured, ignore.case = TRUE),
-      "8. no credential material on the poll command")
+check(identical(dispatched, "snmp-poll"),
+      "8. refresh dispatches the snmp-poll API command")
+fn_src <- paste(deparse(cops_infra_poll_async_start), collapse = "\n")
+check(!grepl("cops-snmp-poll|cops_start_background", fn_src),
+      "8. cops_infra_poll_async_start contains no local poller spawn")
 
 cat(sprintf("\nInfra drawer tests: %d passed, %d failed\n", PASS, FAIL))
 quit(status = if (FAIL) 1 else 0)

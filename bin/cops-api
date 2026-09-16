@@ -146,15 +146,22 @@ AGENT_CA_KEY = os.environ.get(
 EDGE_CERT = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.crt")
 EDGE_KEY = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.key")
 EDGE_TLS = os.environ.get("COPS_AGENT_EDGE_TLS", "1") != "0"
-# When TLS is configured, plaintext requests are refused by default.
-# COPS_AGENT_EDGE_ALLOW_HTTP=1 is the explicit migration switch: it re-opens
-# plaintext ONLY for public bootstrap material (CA certs + install script) —
-# never repo keys, enrollment credentials, heartbeats, packages, or tokens.
-EDGE_ALLOW_HTTP = os.environ.get("COPS_AGENT_EDGE_ALLOW_HTTP", "") == "1"
+# Plaintext bootstrap surface — the designed fresh-install path is
+#   curl http://<mgmt>:3836/cops-agent.sh | sudo bash
+# so on a TLS-active listener plaintext answers ONLY this surface:
+# public bootstrap GETs (CA certs + installer) plus the single
+# enrollment-session POST /api/v1/bootstrap/begin.  Everything else
+# (telemetry, enroll, claim, progress, packages, agent API) is HTTPS —
+# plaintext gets a route-shaped 404, never a credential byte.
+# COPS_AGENT_EDGE_ALLOW_HTTP=0 is the explicit kill switch closing the
+# plaintext surface entirely; =1 and unset behave identically (the
+# bootstrap surface is the designed path).
+EDGE_ALLOW_HTTP = os.environ.get("COPS_AGENT_EDGE_ALLOW_HTTP", "") != "0"
 EDGE_TLS_ACTIVE = False  # set in main() when the listener binds TLS
 EDGE_HTTP_PUBLIC_GETS = frozenset((
     "/api/v1/agents/ca", "/ca.crt", "/api/v1/agents/mgmt-ca",
     "/cops-agent.sh", "/install.sh"))
+EDGE_HTTP_PUBLIC_POSTS = frozenset(("/api/v1/bootstrap/begin",))
 REGISTRY_DB = os.environ.get(
     "COPS_AGENT_REGISTRY", "/var/lib/cops/agent-registry.sqlite")
 AUTH_DB = os.environ.get(
@@ -318,6 +325,10 @@ COMMANDS = {
     # Bootstrap-token surface: a bst-* authorizes exactly two things —
     # one scoped credential claim and progress posts on its own job.
     # It is neither repo key nor enrollment token nor management token.
+    # agent-bootstrap-begin needs no credential at all — it opens the
+    # session; the edge gates it by management-network policy instead.
+    "agent-bootstrap-begin": {"action": False, "payload": True,
+                              "agent_facing": True},
     "agent-bootstrap-claim": {"action": False, "payload": True,
                               "agent_facing": True},
     "agent-bootstrap-progress": {"action": False, "payload": True,
@@ -1587,11 +1598,13 @@ class Handler(BaseHTTPRequestHandler):
     def _send_install_script(self):
         """GET /cops-agent.sh[/bst-*] — the one-liner agent installer.
 
-        Served unauthenticated; `__DEFAULT_SERVER__` is rewritten to the
-        host the client fetched from so the script enrolls back to the
-        same endpoint by default.  A ``bst-*`` path suffix embeds the
-        bootstrap token directly so the generated command is just
-        ``curl ... | sudo bash`` — the token is a short-lived, single-use
+        Served unauthenticated over the plaintext bootstrap lane;
+        `__DEFAULT_SERVER__` is rewritten to the host the client fetched
+        from so the script enrolls back to the same endpoint by default.
+        The primary operator command carries no token — the installer
+        opens a session via POST /api/v1/bootstrap/begin itself.  A
+        ``bst-*`` path suffix is deprecated compatibility for
+        already-issued commands; the token is a short-lived, single-use
         capability, never a durable credential."""
         token = ""
         m = re.match(r"^/cops-agent\.sh/(bst-[A-Za-z0-9]{8,64})$",
@@ -2084,36 +2097,79 @@ class AgentEdgeHandler(Handler):
         """True when this request arrived over the TLS-wrapped channel."""
         return isinstance(getattr(self, "request", None), ssl.SSLSocket)
 
-    def _edge_plaintext_forbidden(self, path):
+    def _edge_bootstrap_cidr_ok(self):
+        """Approved-management-network check for plaintext bootstrap.
+
+        The edge listener binds the management interface (COPS_AGENT_EDGE);
+        when COPS_MGMT_CIDRS / site mgmt_cidrs is configured the client's
+        source address must additionally land inside one of those prefixes.
+        Unconfigured CIDRs mean the interface binding is the whole policy.
+        """
+        cidrs = os.environ.get(
+            "COPS_MGMT_CIDRS", _site_conf("mgmt_cidrs")).strip()
+        if not cidrs:
+            return True
+        try:
+            import ipaddress
+            addr = ipaddress.ip_address(self.client_address[0])
+        except Exception:
+            return False
+        for c in [x.strip() for x in cidrs.split(",") if x.strip()]:
+            try:
+                if addr in ipaddress.ip_network(c, strict=False):
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    # Per-source-IP begin throttle — begin mints a job + token, so an
+    # unauthenticated endpoint gets a bounded in-memory window even on the
+    # approved management network.
+    _begin_window = {}
+
+    def _edge_begin_rate_ok(self, cap=8, window_s=600):
+        now = time.time()
+        ip = self.client_address[0]
+        hist = [t for t in self._begin_window.get(ip, [])
+                if now - t < window_s]
+        if len(hist) >= cap:
+            self._begin_window[ip] = hist
+            return False
+        hist.append(now)
+        self._begin_window[ip] = hist
+        return True
+
+    def _edge_plaintext_forbidden(self, path, method="GET"):
         """Plaintext request policy on a TLS-configured edge.
 
         Returns None when the request may proceed, else (envelope, code):
-          * TLS active on the listener but this conn is plaintext and
-            COPS_AGENT_EDGE_ALLOW_HTTP is unset -> 403 for everything.
-          * migration switch on -> plaintext serves PUBLIC bootstrap
-            material only (CA + installer); every other route stays hidden
-            (404) so no credential or package byte crosses plaintext.
-        When the listener has no TLS configured (legacy/dev), plaintext is
-        unrestricted."""
+          * this conn is TLS, or the listener has no TLS -> unrestricted.
+          * plaintext -> the bootstrap surface only: public bootstrap GETs
+            (CA + installer) and POST /api/v1/bootstrap/begin.  Every
+            other route 404s so no credential or package byte crosses
+            plaintext.  COPS_AGENT_EDGE_ALLOW_HTTP=0 refuses plaintext
+            entirely."""
         if self._edge_tls_active() or not EDGE_TLS_ACTIVE:
             return None
-        if EDGE_ALLOW_HTTP and (path in EDGE_HTTP_PUBLIC_GETS or
-            re.match(r"^/cops-agent\.sh/bst-[A-Za-z0-9]{8,64}$", path)):
+        if not EDGE_ALLOW_HTTP:
+            return (envelope(
+                False, status="tls_required",
+                message="plaintext edge access disabled "
+                        "(COPS_AGENT_EDGE_ALLOW_HTTP=0)"), 403)
+        allowed = path in EDGE_HTTP_PUBLIC_GETS or \
+            re.match(r"^/cops-agent\.sh/bst-[A-Za-z0-9]{8,64}$", path)
+        if method == "POST":
+            allowed = path in EDGE_HTTP_PUBLIC_POSTS
+        if allowed:
             return None
-        if EDGE_ALLOW_HTTP:
-            return (envelope(False, status="not_found",
-                             message="agent-edge: route not served",
-                             detail=path), 404)
-        return (envelope(
-            False, status="tls_required",
-            message="plaintext edge access disabled; use HTTPS "
-                    "(COPS_AGENT_EDGE_ALLOW_HTTP=1 re-opens public "
-                    "bootstrap material only)"), 403)
+        return (envelope(False, status="not_found",
+                         message="agent-edge: route not served",
+                         detail=path), 404)
 
     def do_GET(self):
         self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/") or "/"
-        denied = self._edge_plaintext_forbidden(path)
+        denied = self._edge_plaintext_forbidden(path, method="GET")
         if denied is not None:
             return self._send(*denied)
         if path in ("/cops-agent.sh", "/install.sh") or \
@@ -2139,11 +2195,43 @@ class AgentEdgeHandler(Handler):
     def do_POST(self):
         self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/")
-        # No public POST exists on the edge — plaintext never carries a
-        # heartbeat, enrollment credential, or token.
-        denied = self._edge_plaintext_forbidden(path)
+        denied = self._edge_plaintext_forbidden(path, method="POST")
         if denied is not None:
             return self._send(*denied)
+        # POST /api/v1/bootstrap/begin — the ONE plaintext POST on the
+        # edge.  A fresh node that fetched /cops-agent.sh over HTTP opens
+        # its enrollment session here: no credential in the URL or body,
+        # the approved management network (listener binding + optional
+        # CIDR allowlist) is the bootstrap trust boundary.  The reply
+        # carries a job-scoped bst-* session token + the agent CA — every
+        # call after it (claim, progress, enroll, packages, heartbeats)
+        # runs over the CA-verified HTTPS channel.
+        if path == "/api/v1/bootstrap/begin":
+            if not self._edge_bootstrap_cidr_ok():
+                audit("agent-bootstrap", "bootstrap_begin",
+                      self.client_address[0], "denied",
+                      reason="source outside management CIDR policy")
+                return self._send(envelope(
+                    False, status="forbidden",
+                    message="bootstrap begin not allowed from this "
+                            "network"), 403)
+            if not self._edge_begin_rate_ok():
+                return self._send(envelope(
+                    False, status="rate_limited",
+                    message="too many bootstrap sessions from this "
+                            "source"), 429)
+            req = self._read_body_or_413()
+            if req is _BODY_SENT:
+                return
+            req = req or {}
+            req["source_ip"] = self.client_address[0]
+            obj, code = dispatch_payload("agent-bootstrap-begin", req,
+                                         actor="agent-bootstrap")
+            audit("agent-bootstrap", "bootstrap_begin",
+                  self.client_address[0],
+                  "success" if obj.get("ok") else "failed",
+                  reason=str(req.get("hostname", ""))[:64])
+            return self._send(obj, code)
         # Read-only command dispatch for remote UI instances (OnDemand apps
         # running on other hosts) that cannot reach the loopback API.  Only
         # fleet/identity READ commands are allowed; everything else 404s.

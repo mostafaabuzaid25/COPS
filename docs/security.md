@@ -155,25 +155,38 @@ no data-view grant receive an empty operational snapshot.
   fingerprint is empty AND only with a live enrollment credential;
   enrolled agents must heartbeat over mTLS — certificate-less beats are
   rejected (`certificate_required`).
-- The agent edge is **TLS-only** once TLS is configured: heartbeats,
-  enrollment, repo-key traffic, packages, and the read-token API travel
-  HTTPS only. `COPS_AGENT_EDGE_ALLOW_HTTP=1` is the explicit migration
-  switch and re-opens plaintext for public bootstrap material only
-  (agent CA cert, management CA cert, install script) — every other
-  route stays hidden.
-- Agent bootstrap commands are SPKI-pinned end to end:
-  `GET /cops-agent.sh/<bst-*>` embeds a single-use bootstrap token, the
-  edge's `sha256//` SPKI pin, the agent-CA SHA-256 fingerprint, and the
-  agent CA itself (base64) into the served script.  The generated curl
-  authenticates the leaf via `--pinnedpubkey` and supplies the public CA
-  as `--cacert` material — required because the edge context serves the
-  CA in its chain and older libcurl fails the depth-1 self-signed-chain
-  error before a pin-only override can run — and the script verifies the
-  embedded CA against the substituted fingerprint before trusting it.
-  No `-k`/`--insecure` exists in any generated path;
-  direct-IP mode is refused unless the edge cert's SANs contain the
-  management IP; `/etc/hosts` is never modified (no-DNS mode rides
-  `curl --resolve` hints).
+- The agent edge serves a tightly-allowlisted **plaintext bootstrap lane**
+  alongside TLS on the same listener (TLS ClientHello → full HTTPS
+  routing; plaintext → bootstrap surface only).  Plaintext permits
+  `GET /cops-agent.sh`, `GET /install.sh`, the unauthenticated CA fetches
+  (`/api/v1/agents/ca`, `/ca.crt`, `/api/v1/agents/mgmt-ca`), and
+  `POST /api/v1/bootstrap/begin` — the node-initiated enrollment opener,
+  gated by `COPS_MGMT_CIDRS` source-prefix policy and a per-source rate
+  limit.  Every other plaintext route fails closed with a route-shaped
+  404; `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables the lane entirely.
+  Heartbeats, enrollment claim, repo-key traffic, packages, telemetry,
+  actions, and the read-token API are TLS/mTLS only — HTTP is never an
+  agent transport and there is no HTTPS→HTTP fallback.  The initial
+  installer fetch depends on the approved private management network —
+  it is intentionally not cryptographically authenticated; trust is
+  established by certificate enrollment, and the agent fails closed on
+  certificate validation afterwards.
+- Agent bootstrap commands carry **no credential**: the primary install
+  line is `curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash` (or
+  the management IP when DNS is absent) — no `bst-*`/`repo-*`/`enr-*`
+  token, CA fingerprint, or pin appears in the URL, so nothing leaks into
+  shell history, URL/proxy logs, or browser history.  The installer
+  opens enrollment itself via `POST /api/v1/bootstrap/begin`; the
+  server mints the short-lived job-scoped bootstrap token into the
+  response body, the script establishes CA trust and switches to HTTPS,
+  and the claim runs only over the verified channel — plaintext
+  claim/enroll is refused.  The agent private key is generated on the
+  node and never transmitted; management signs the CSR and returns the
+  certificate + CA chain.  No `-k`/`--insecure` exists in any generated
+  path; `/etc/hosts` is never modified (no-DNS mode rides per-request
+  `curl --resolve` hints).  The deprecated
+  `GET /cops-agent.sh/<bst-hex>` compatibility path remains for
+  already-issued URLs only.
 - SNMP credentials are reference-resolved: `snmp_assets.csv` carries only
   a `snmp_credential_ref`; community/SNMPv3 material lives solely in
   `site$snmp_creds_file` (root-owned `0600`) and reaches Net-SNMP through
