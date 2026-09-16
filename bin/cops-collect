@@ -88,7 +88,11 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
                               simplifyVector = FALSE),
              error = function(e) list())
   }
+  # Same actor contract as the API-style subcommands below: COPS_ACTOR from
+  # the API dispatch env, else the invoking OS account — direct CLI runs are
+  # still authorized through the permission map (e.g. agent-update-all).
   actor <- Sys.getenv("COPS_ACTOR", "")
+  if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
   result <- switch(cmd,
     "agent-heartbeat" = cops_svc_agent_heartbeat(read_payload(args[2])),
     # Bootstrap-token surface: the ONLY operations a bst-* can drive.

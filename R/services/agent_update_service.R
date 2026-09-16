@@ -247,7 +247,8 @@ cops_agent_update_preflight <- function(asset, desired_version) {
 #' retry-linked next attempt when parent_id is given).
 cops_svc_agent_update <- function(asset_id, desired_version = "latest",
                                   channel = "production", actor = "",
-                                  parent_id = NULL, attempt = 1L) {
+                                  parent_id = NULL, attempt = 1L,
+                                  group_id = NULL) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
   }
@@ -306,7 +307,8 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
   }
   job_id <- cops_agent_update_job_create(asset_id, actor, version, channel,
                                          parent_id = parent_id,
-                                         attempt = attempt)
+                                         attempt = attempt,
+                                         group_id = group_id)
   # PREFLIGHT — verify route/TLS/trust before anything is dispatched.
   cops_agent_update_job_state(job_id, "PREFLIGHT")
   pf <- cops_agent_update_preflight(asset, version)
@@ -403,28 +405,77 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
   if (!is.data.frame(fleet) || !nrow(fleet)) {
     return(cops_error("not_found", "no enrolled agents"))
   }
+  # Jobs-tab parent row: every per-asset update job carries this id in
+  # parent_job_id so the fleet dispatch renders as one expandable group.
+  group_id <- sprintf("upd-all-%s", format(Sys.time(), "%Y%m%d-%H%M%S"))
+  if (exists("cops_job_journal_write", mode = "function")) {
+    tryCatch(cops_job_journal_write(list(
+      id = group_id, job_id = group_id, type = "agent",
+      target = "fleet", command = sprintf("AGENT UPDATE ALL -> %s",
+                                          gate$version),
+      actor = actor, requested_by = actor, status = "running",
+      progress = 0,
+      message = "dispatching per-asset update jobs")),
+      error = function(e) NULL)
+  }
   dispatched <- character(0)
   failed <- list()
+  skipped <- 0L
+  already <- 0L
+  inflight <- 0L
   for (i in seq_len(nrow(fleet))) {
     a <- as.list(fleet[i, , drop = FALSE])
     aid <- as.character(a$asset_id %||% "")
     agid <- cops_registry_str(a$agent_id)
-    if (is.na(agid) || !nzchar(agid)) next
+    if (is.na(agid) || !nzchar(agid)) { skipped <- skipped + 1L; next }
     if (as.character(a$status) %in%
-        c("enrollment_pending", "inventory_only", "slurm_only")) next
-    if (identical(as.character(a$update_policy %||% ""), "pinned")) next
-    res <- cops_svc_agent_update(aid, gate$version, channel, actor = actor)
+        c("enrollment_pending", "inventory_only", "slurm_only")) {
+      skipped <- skipped + 1L
+      next
+    }
+    if (identical(as.character(a$update_policy %||% ""), "pinned")) {
+      skipped <- skipped + 1L
+      next
+    }
+    res <- cops_svc_agent_update(aid, gate$version, channel, actor = actor,
+                                 group_id = group_id)
     if (isTRUE(res$ok)) {
-      dispatched <- c(dispatched, res$data$job_id)
+      if (isTRUE(res$already_current)) already <- already + 1L
+      else if (isTRUE(res$duplicate)) inflight <- inflight + 1L
+      else if (nzchar(cops_or_dash(res$data$job_id, ""))) {
+        dispatched <- c(dispatched, res$data$job_id)
+      }
     } else {
       failed[[aid]] <- sprintf("%s: %s",
         cops_or_dash(res$data$error_code %||% res$error$code, "FAILED"),
         cops_or_dash(res$error$message %||% res$data$message, "failed"))
     }
   }
+  nfail <- length(failed)
+  if (exists("cops_job_journal_write", mode = "function")) {
+    tryCatch(cops_job_journal_write(list(
+      id = group_id, job_id = group_id, type = "agent",
+      target = "fleet", command = sprintf("AGENT UPDATE ALL -> %s",
+                                          gate$version),
+      actor = actor, requested_by = actor,
+      status = if (nfail && !length(dispatched) && !already) "failed"
+               else "done",
+      progress = 1,
+      message = sprintf(paste0(
+        "dispatched %d update job%s%s%s%s%s"),
+        length(dispatched), if (length(dispatched) == 1) "" else "s",
+        if (already) sprintf(", %d already current", already) else "",
+        if (inflight) sprintf(", %d already in flight", inflight) else "",
+        if (skipped) sprintf(", %d skipped", skipped) else "",
+        if (nfail) sprintf(", %d failed to dispatch", nfail) else ""))),
+      error = function(e) NULL)
+  }
   list(ok = TRUE, data = list(
     desired_version = gate$version, channel = channel,
+    group_id = group_id,
     dispatched = length(dispatched), job_ids = dispatched,
+    already_current = already, in_flight = inflight,
+    skipped = skipped,
     failed = failed))
 }
 

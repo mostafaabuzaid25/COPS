@@ -1048,7 +1048,8 @@ cops_agent_status_label <- function(a) {
 cops_agent_update_job_create <- function(asset_id, requested_by,
                                          desired_version = "latest",
                                          channel = "production",
-                                         parent_id = NULL, attempt = 1L) {
+                                         parent_id = NULL, attempt = 1L,
+                                         group_id = NULL) {
   job_id <- sprintf("upd-%s-%04d",
                     format(Sys.time(), "%Y%m%d-%H%M%S"),
                     sample.int(9999L, 1L))
@@ -1058,10 +1059,11 @@ cops_agent_update_job_create <- function(asset_id, requested_by,
   cops_registry_exec(con,
     "INSERT INTO update_jobs
        (job_id, asset_id, requested_by, desired_version, channel, state,
-        request_id, parent_id, attempt, created_at)
-     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?)",
+        request_id, parent_id, group_id, attempt, created_at)
+     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?)",
     list(job_id, asset_id, requested_by, desired_version, channel,
-         job_id, parent, as.integer(attempt), cops_registry_now()))
+         job_id, parent, group_id %||% NA,
+         as.integer(attempt), cops_registry_now()))
   cops_registry_upsert_asset(list(
     asset_id = asset_id, desired_version = desired_version,
     update_channel = channel, last_update_job = job_id,
@@ -1136,6 +1138,7 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
     on.exit(if (own) cops_registry_close(con))
     job <- cops_registry_query(con,
       paste0("SELECT j.asset_id, j.requested_by, j.desired_version, ",
+             "j.request_id, j.parent_id, j.group_id, j.attempt, ",
              "j.created_at, a.inventory_name, a.os_hostname ",
              "FROM update_jobs j LEFT JOIN assets a ON a.asset_id = j.asset_id ",
              "WHERE j.job_id = ?"), list(job_id))
@@ -1148,10 +1151,16 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
       VERIFYING = 0.9, SUCCESS = 1, 0.5)
     status <- if (state == "SUCCESS") "done"
       else if (state %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) "failed"
+      else if (state == "QUEUED") "queued"
       else "running"
     ver <- cops_registry_str(job$desired_version[1] %||% "")
+    gid <- cops_registry_str(job$group_id[1] %||% "")
     cops_job_journal_write(list(
       id = as.character(job_id),
+      job_id = as.character(job_id),
+      request_id = cops_or_dash(
+        cops_registry_str(job$request_id[1] %||% ""), as.character(job_id)),
+      parent_job_id = if (!is.na(gid) && nzchar(gid)) gid else "",
       type = "agent",
       target = target,
       command = sprintf("AGENT UPDATE%s",
@@ -1167,7 +1176,8 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
         cops_or_dash(detail, tolower(state))
       },
       started_at = job$created_at[1],
-      finished_at = if (status != "running") Sys.time() else NULL))
+      finished_at = if (status %in% c("done", "failed")) Sys.time()
+                    else NULL))
   }, error = function(e) NULL)
   invisible(TRUE)
 }

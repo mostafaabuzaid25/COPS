@@ -198,6 +198,7 @@ cops_registry_schema <- function() {
       detail TEXT,
       request_id TEXT,
       parent_id TEXT,
+      group_id TEXT,
       attempt INTEGER DEFAULT 1,
       error_code TEXT,
       preflight_json TEXT,
@@ -249,7 +250,10 @@ cops_registry_schema <- function() {
 #   4 -> 5: bootstrap_tokens (one-command install sessions) +
 #           enrollment_tokens.bootstrap_job (binds the minted enr-* back
 #           to its bootstrap job so enrollment consumes the session).
-COPS_REGISTRY_SCHEMA_VERSION <- 5L
+#   5 -> 6: update_jobs gains group_id — the fleet Update-All Jobs-tab
+#           parent id, so every per-asset update in one dispatch renders
+#           as children of that row.
+COPS_REGISTRY_SCHEMA_VERSION <- 6L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -356,7 +360,7 @@ cops_registry_init <- function(con = NULL) {
   # errors, schema v4) and releases (AVAILABLE deployability gate).
   ucols <- tryCatch(DBI::dbGetQuery(
     con, "PRAGMA table_info(update_jobs)")$name, error = function(e) character(0))
-  for (uc in c("request_id TEXT", "parent_id TEXT",
+  for (uc in c("request_id TEXT", "parent_id TEXT", "group_id TEXT",
                "attempt INTEGER DEFAULT 1", "error_code TEXT",
                "preflight_json TEXT")) {
     cname <- strsplit(uc, " ")[[1L]][1L]
