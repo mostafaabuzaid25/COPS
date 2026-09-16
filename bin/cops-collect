@@ -338,6 +338,36 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
 }
 
 # --- API-style subcommands ---------------------------------------------------
+# --- Infrastructure SNMP poll (PDU/switch/UPS — read-only, credential-ref
+# resolved server-side; never carries secret material) --------------------
+if (length(args) > 0 && identical(args[1], "snmp-poll")) {
+  asset_id <- if (length(args) > 1) args[2] else ""
+  if (!grepl("^[A-Za-z0-9._-]{1,64}$", cops_or_dash(asset_id, "")))
+    stop("Usage: cops-collect snmp-poll <asset_id>")
+  source(file.path(base, "R", "snmp_profiles.R"))
+  source(file.path(base, "R", "snmp_normalize.R"))
+  source(file.path(base, "R", "services", "snmp_service.R"))
+  assets <- cops_snmp_load_assets()
+  hit <- assets[tolower(assets$asset_id) == tolower(asset_id) |
+                tolower(assets$hostname) == tolower(asset_id), ,
+                drop = FALSE]
+  if (!nrow(hit)) {
+    result <- list(ok = FALSE, error = "snmp_asset_not_configured",
+                   asset_id = asset_id)
+  } else {
+    asset <- as.list(hit[1L, , drop = FALSE])
+    result <- cops_snmp_poll_asset(asset, cadence = "all")
+    result$snapshot_path <- tryCatch(
+      cops_snmp_write_snapshot(result$snapshot %||% result),
+      error = function(e) NULL)
+    result <- cops_redact_secrets(result)
+  }
+  out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE,
+                          null = "null")
+  cat(JSON_BEGIN, "\n", out, "\n", JSON_END, "\n", sep = "")
+  quit(save = "no", status = if (isTRUE(result$ok)) 0L else 1L)
+}
+
 if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "exporter-status",
                                         "power-on", "power-off", "power-cycle", "power-reset", "power-stat",
                                         "oob-power-on", "oob-power-off", "oob-power-cycle",

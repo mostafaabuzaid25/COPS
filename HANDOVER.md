@@ -227,8 +227,22 @@ snmp_assets.csv (asset, class, profile, snmp_credential_ref)
 - `bin/cops-snmp-discover` is a read-only walk for profile authoring;
   `COPS_SNMP_MOCK_DIR` gives deterministic tests
   (`tests/test_snmp_collector.R`, 16 assertions).
-- A rack PDU bound to an SNMP asset opens the operational drawer on
-  click; unbound placements still get the bay editor / `PDU BAY REQUIRED`.
+- **Physical device class decides the drawer** — not `data$nodes`
+  presence. `cops_infra_resolve_asset()` (exact relationships across
+  snmp_assets.csv / racks.csv profile / rack_pdus.csv / identity
+  registry) runs before node resolution in `node_click` and
+  `rack_pdu_slot_click`; a stale merged node row can never pull a PDU
+  into the server drawer (production regression: `hpcc-pdu-KH06`).
+  Unconfigured physical PDUs still open the PDU drawer with
+  `SNMP_ASSET_NOT_CONFIGURED`; configured-but-unpolled shows
+  `awaiting_first_poll` + `REFRESH PDU` (async `snmp-poll` job).
+- Unbound placements still get the bay editor / `PDU BAY REQUIRED`.
+- Scheduled SNMP runs detached inside `bin/cops-refresh`
+  (`cops-snmp-poll --schedule --write` under its own flock); due classes
+  come from `snmp_poll_{fast,normal,slow}_sec` vs `.last-*` stamps.
+- The merge publishes infra assets under `infrastructure` (never
+  `nodes`); `cops_notify_diff_infra()` raises SNMP_UNREACHABLE /
+  recovery events with `source_type=snmp` preserved.
 
 ## Frontend/cache invariant
 

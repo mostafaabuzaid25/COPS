@@ -280,6 +280,11 @@ COMMANDS = {
                 "perm": "collection.run"},
     "refresh-node": {"action": True, "timeout": 420, "raw": True,
                      "perm": "collection.run"},
+    # Infrastructure SNMP poll (PDU/switch/UPS) — read-only GETs through
+    # the CopsSnmpCollector; credential refs resolve server-side and the
+    # secret never crosses this boundary.
+    "snmp-poll": {"action": False, "timeout": 120,
+                  "perm": "collection.run"},
     # Target Agent platform — payload arrives via temp file, not argv.
     "agent-list": {"action": False, "perm": "agent.read"},
     "agent-get": {"action": False, "perm": "agent.read"},

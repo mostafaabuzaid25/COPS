@@ -81,6 +81,17 @@ COPS_PROFILE_KIND <- c(cpu = "server", compute = "server", gpu = "server",
 COPS_RUNTIME_PHYSICAL <- names(COPS_PROFILE_KIND)[
   unname(COPS_PROFILE_KIND) %in% c("server", "headnode", "storage")]
 
+#' Physical inventory profile -> SNMP device class.  A PDU is a PDU even
+#' when no SNMP row exists yet — classification follows the physical
+#' profile, never the presence (or absence) of a node-snapshot entry.
+COPS_INFRA_CLASS_MAP <- c(
+  pdu = "pdu", rack_pdu = "pdu", network = "switch", switch = "switch",
+  router = "router", fabric = "fabric", ups = "ups",
+  environmental = "environmental", env = "environmental",
+  cooling = "cooling", rack_sensor = "rack_sensor",
+  infrastructure = "other_snmp", oob = "other_snmp",
+  other_snmp = "other_snmp")
+
 #' Legacy `type` column -> profile, used when a file still carries type and
 #' the profile cell is blank (one-time migration fill).
 COPS_TYPE_PROFILE <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",

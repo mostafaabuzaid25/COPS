@@ -47,7 +47,12 @@ rack_rows <- c(
   # One verified vertical PDU (explicit bay) + one unverified (blank ru ->
   # PDU_BAY_REQUIRED notice) so the rack view exercises both placements.
   "pdu-kh03-a,KH03,1.1,0,pdu,,,",
-  "pdu-kh03-b,KH03,,0,pdu,,,"
+  "pdu-kh03-b,KH03,,0,pdu,,,",
+  # Production regression: hpcc-pdu-KH06 has a racks row (profile=pdu) AND
+  # a stale merged node entry, but no SNMP asset -> not-configured drawer.
+  # hpcc-pdu-KH07 has an SNMP asset row but no snapshot -> first-poll state.
+  "hpcc-pdu-KH06,KH06,1.1,1,pdu,10.0.239.27,,unknown",
+  "hpcc-pdu-KH07,KH07,1.1,1,pdu,10.0.239.28,,unknown"
 )
 for (rk in 4:12) {
   for (d in 1:3) {
@@ -70,8 +75,17 @@ writeLines(c(
   paste0("asset_id,hostname,management_ip,device_class,vendor,model,serial,",
          "firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,",
          "rack,bay"),
-  "pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,SN12345,1.0.4,vertiv_liebert,2c,liebert_ro,1,KH03,1.1"
+  "pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,SN12345,1.0.4,vertiv_liebert,2c,liebert_ro,1,KH03,1.1",
+  # Configured but never polled — the drawer must show awaiting_first_poll
+  # and REFRESH PDU, never server fields.
+  "hpcc-pdu-KH07,hpcc-pdu-KH07,10.0.239.28,pdu,Vertiv,MPX,,,vertiv_liebert,2c,liebert_ro,1,KH07,1"
 ), file.path(dirname(Sys.getenv("COPS_RACKS")), "snmp_assets.csv"))
+# Bay bindings for the production-shaped PDUs.
+writeLines(c(
+  '"rack","slot","device","amps","voltage","phase","feed","label"',
+  '"KH06","1","hpcc-pdu-KH06","60","240","3","","hpcc-pdu-KH06"',
+  '"KH07","1","hpcc-pdu-KH07","60","240","3","","hpcc-pdu-KH07"'),
+  file.path(dirname(Sys.getenv("COPS_RACKS")), "rack_pdus.csv"))
 dir.create(file.path(coll, "snmp"), recursive = TRUE, showWarnings = FALSE)
 mk_metric <- function(metric, value, unit, oid, quality = "good") list(
   asset_id = "pdu-kh03-a", source_type = "snmp", collector = "cops-snmp",
@@ -142,6 +156,13 @@ node <- function(h, power = "on") list(
     slurm = list(state = "collected", collected_at = now)))
 gen <- "gen-ui-fixture-0001"
 nodes <- list(comp340 = node("comp340"), comp341 = node("comp341", "off"))
+# Stale legacy agent rows for the PDUs — the exact production condition
+# that made hpcc-pdu-KH06 open the server drawer.  The infra resolver must
+# still win.
+nodes[["hpcc-pdu-KH06"]] <- modifyList(node("hpcc-pdu-KH06", "off"),
+                                     list(profile = "PDU"))
+nodes[["hpcc-pdu-KH07"]] <- modifyList(node("hpcc-pdu-KH07", "off"),
+                                     list(profile = "PDU"))
 snapshot <- list(nodes = nodes, generated_at = now, generation_id = gen,
                  meta = list(node_count = length(nodes), generated_at = now,
                              generation_id = gen,

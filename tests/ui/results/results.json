@@ -192,7 +192,7 @@
   {
     "name": "command carries bst- bootstrap token in URL path",
     "ok": true,
-    "extra": "curl -fsSL --pinnedpubkey 'sha256//ZLYo04QtlpAzqktiSIQxbeZ4OsKBYwPN7vN6H5+u6vU=' https://cops-mgmt:3836/cops-agent.sh/bst-d5ea2738fea43a488c"
+    "extra": "curl -fsSL --pinnedpubkey 'sha256//kgeYaYI38XLsWkG6CRpGJfjo9Yv4cv14LP/6j7tNkIo=' https://cops-mgmt:3836/cops-agent.sh/bst-648d2d329f97d8f025"
   },
   {
     "name": "command fetches cops-agent.sh over :3836",
@@ -227,7 +227,7 @@
   {
     "name": "job metadata shown",
     "ok": true,
-    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//ZLYo04QtlpAzqktiSIQxbeZ4OsKBYwPN7vN6H5+u"
+    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//kgeYaYI38XLsWkG6CRpGJfjo9Yv4cv14LP/6j7tN"
   },
   {
     "name": "three management-connection modes offered",
@@ -237,7 +237,7 @@
   {
     "name": "no-DNS command uses curl --resolve",
     "ok": true,
-    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//ZLYo04QtlpAzqktiSIQxbeZ4OsKBYwPN7vN6H5+u6vU=' https://cops-mgmt:3836/cops-agent.sh/b"
+    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//kgeYaYI38XLsWkG6CRpGJfjo9Yv4cv14LP/6j7tNkIo=' https://cops-mgmt:3836/cops-agent.sh/b"
   },
   {
     "name": "no-DNS command keeps hostname URL for SNI",
@@ -252,7 +252,7 @@
   {
     "name": "direct-IP either SAN-gated or shows unavailable message",
     "ok": true,
-    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-e0feb2b34438"
+    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-7a77f38d20d0"
   },
   {
     "name": "direct-IP refusal points at --resolve",
@@ -322,7 +322,7 @@
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
     "ok": true,
-    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
+    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH06|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH07|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
   },
   {
     "name": "PDU drawer opens (not bay editor)",
@@ -356,6 +356,51 @@
   },
   {
     "name": "PDU drawer shows bay identity 1.1",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: stale-node PDU opens PDU drawer (not server drawer)",
+    "ok": true,
+    "extra": "OVERVIEW|PHASES & BANKS|OUTLETS|ENVIRONMENT|EVENTS|SOURCE"
+  },
+  {
+    "name": "REGRESSION: no server drawer fields on PDU",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: unconfigured PDU shows SNMP not configured",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: no REFRESH button when SNMP not configured",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: no-snapshot PDU opens PDU drawer",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: awaiting first poll state shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: REFRESH PDU button present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: credential ref visible, secret absent",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "REGRESSION: no server fields on no-snapshot PDU",
     "ok": true,
     "extra": ""
   },

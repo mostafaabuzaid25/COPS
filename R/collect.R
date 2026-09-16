@@ -3638,9 +3638,31 @@ cops_merge_collection <- function() {
 
   all_nodes <- list()
   node_jsons <- list()
+  infra_rows <- list()
   for (i in seq_len(nrow(racks))) {
     hostname <- cops_clean_scalar(racks$hostname[i])
     if (!nzchar(hostname)) next
+
+    # Physical device class decides the provider: pdu/rack_pdu/network/
+    # ups/environmental/… rows are infrastructure, not servers — they can
+    # never land in the Agent payload domain even when a stale legacy
+    # agent record exists.  They are collected into `infrastructure` and
+    # resolved through cops_infra_resolve_asset()/SNMP instead.
+    infra_class <- unname(COPS_INFRA_CLASS_MAP[
+      tolower(cops_clean_scalar(
+        if ("profile" %in% names(racks)) racks$profile[i] else ""))])
+    if (length(infra_class) && nzchar(cops_or_dash(infra_class, ""))) {
+      infra_rows[[hostname]] <- list(
+        asset_id = hostname, hostname = hostname,
+        device_class = infra_class,
+        physical_profile = tolower(cops_clean_scalar(
+          if ("profile" %in% names(racks)) racks$profile[i] else "")),
+        rack = if ("rack" %in% names(racks)) cops_clean_scalar(racks$rack[i]) else "",
+        ru = if ("ru" %in% names(racks)) cops_clean_scalar(racks$ru[i]) else "",
+        management_ip = if ("bmc_ip" %in% names(racks))
+          cops_clean_scalar(racks$bmc_ip[i]) else "")
+      next
+    }
 
     ipmi <- cops_read_ipmi(hostname)
     ssh <- cops_read_ssh(hostname)
@@ -3863,6 +3885,62 @@ cops_merge_collection <- function() {
     cops_write_text_atomic(node_json, node_file)
   }
 
+  # Infrastructure section: SNMP-collected devices (PDUs/switches/UPS…).
+  # These live OUTSIDE `nodes` — an infra asset is never a server payload.
+  # Each entry merges inventory facts with the latest SNMP snapshot so
+  # history/alerts/reports see the same normalized record the drawer does.
+  infrastructure <- list()
+  if (exists("cops_snmp_load_assets", mode = "function")) {
+    snmp_assets <- tryCatch(cops_snmp_load_assets(), error = function(e) NULL)
+    if (!is.null(snmp_assets) && nrow(snmp_assets)) {
+      for (i in seq_len(nrow(snmp_assets))) {
+        a <- as.list(snmp_assets[i, , drop = FALSE])
+        aid <- cops_or_dash(a$asset_id, a$hostname)
+        if (!nzchar(aid)) next
+        snap <- tryCatch(cops_snmp_read_snapshot(aid),
+                         error = function(e) NULL)
+        keys <- names(infra_rows)
+        base_key <- keys[tolower(keys) %in%
+                         tolower(c(a$hostname, aid))]
+        base <- if (length(base_key)) infra_rows[[base_key[1L]]] else list()
+        infrastructure[[aid]] <- modifyList(list(
+          asset_id = aid, hostname = cops_or_dash(a$hostname, aid),
+          device_class = cops_or_dash(a$device_class, "other_snmp"),
+          physical_profile = "", rack = "", ru = "",
+          management_ip = cops_or_dash(a$management_ip, ""),
+          snmp_configured = TRUE,
+          snmp_profile = cops_or_dash(a$snmp_profile, "generic"),
+          source = "snmp", collector = "cops-snmp",
+          quality = "unavailable", collected_at = "",
+          events = list()), base)
+        # The SNMP asset's own management_ip is the polled endpoint —
+        # it wins over any inventory-carried address.
+        if (nzchar(cops_or_dash(a$management_ip, "")))
+          infrastructure[[aid]]$management_ip <- a$management_ip
+        if (!is.null(snap)) {
+          infrastructure[[aid]]$quality <- cops_or_dash(snap$quality,
+                                                      "unavailable")
+          infrastructure[[aid]]$collected_at <- cops_or_dash(
+            snap$collected_at, "")
+          infrastructure[[aid]]$snmp_profile <- cops_or_dash(
+            snap$profile, infrastructure[[aid]]$snmp_profile)
+          infrastructure[[aid]]$events <- snap$events %||% list()
+        }
+        for (k in keys[tolower(keys) %in% tolower(c(a$hostname, aid))])
+          infra_rows[[k]] <- NULL
+      }
+    }
+    # Infra inventory rows with no SNMP asset are still infrastructure —
+    # quality=unavailable with snmp_configured=FALSE is the honest record.
+    for (h in names(infra_rows)) {
+      r <- infra_rows[[h]]
+      infrastructure[[h]] <- modifyList(list(
+        snmp_configured = FALSE, snmp_profile = "", source = "snmp",
+        collector = "cops-snmp", quality = "unavailable",
+        collected_at = "", events = list()), r)
+    }
+  }
+
   # Write the full merged snapshot by splicing the already-serialized node
   # records (identical output shape to toJSON on the full list).
   ts <- cops_timestamp()
@@ -3880,10 +3958,18 @@ cops_merge_collection <- function() {
   node_entries <- vapply(names(node_jsons), function(h) {
     sprintf("%s: %s", jsonlite::toJSON(h, auto_unbox = TRUE), node_jsons[[h]])
   }, character(1))
+  infra_entries <- vapply(names(infrastructure), function(a) {
+    sprintf("%s: %s", jsonlite::toJSON(a, auto_unbox = TRUE),
+            jsonlite::toJSON(infrastructure[[a]], auto_unbox = TRUE,
+                             null = "null"))
+  }, character(1))
   meta <- list(node_count = length(node_jsons), generated_at = ts,
-               generation_id = generation_id, sources = sources_meta)
+               generation_id = generation_id, sources = sources_meta,
+               infrastructure_count = length(infrastructure))
   snapshot <- paste0(
     "{\n\"nodes\": {\n", paste(node_entries, collapse = ",\n"),
+    "\n},\n\"infrastructure\": {\n",
+    paste(infra_entries, collapse = ",\n"),
     "\n},\n\"generated_at\": ", jsonlite::toJSON(ts, auto_unbox = TRUE),
     ",\n\"generation_id\": ", jsonlite::toJSON(generation_id, auto_unbox = TRUE),
     ",\n\"meta\": ", jsonlite::toJSON(meta, auto_unbox = TRUE),
@@ -3896,6 +3982,7 @@ cops_merge_collection <- function() {
   rds_tmp <- paste0(rds_path, ".tmp")
   tryCatch({
     saveRDS(list(nodes = all_nodes,
+                 infrastructure = infrastructure,
                  generated_at = ts,
                  generation_id = generation_id,
                  meta = meta),

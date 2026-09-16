@@ -21,6 +21,7 @@ Sys.setenv(COPS_BASE = base)
 source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "utils.R"))
 source(file.path(base, "R", "ssh.R"))   # exec_local_bash — local exec helper
+source(file.path(base, "R", "rack_config.R"))  # COPS_INFRA_CLASS_MAP
 source(file.path(base, "R", "snmp_profiles.R"))
 source(file.path(base, "R", "snmp_normalize.R"))
 source(file.path(base, "R", "services", "snmp_service.R"))
@@ -33,14 +34,61 @@ opt <- function(flag, default = "") {
   default
 }
 cadence <- tolower(opt("--cadence", "fast"))
-if (!(cadence %in% c("fast", "normal", "slow", "all"))) {
-  cat("usage: cops-snmp-poll [--cadence fast|normal|slow|all]",
-      "[--asset id] [--write] [--json]\n", file = stderr())
-  quit(status = 2)
-}
 want_asset <- opt("--asset", "")
 do_write <- "--write" %in% args
 as_json <- "--json" %in% args
+scheduled <- "--schedule" %in% args
+
+# --schedule: run each cadence class only when its site-configured
+# interval (snmp_poll_fast_sec / _normal_sec / _slow_sec) has elapsed
+# since the last completed run.  Last-run stamps persist under the
+# collection dir so a daemon restart never causes a poll storm.
+if (scheduled) {
+  coll_dir <- Sys.getenv("COPS_COLLECTION_DIR",
+    tryCatch(cops_site()$collection_dir, error = function(e) ""))
+  stamp_dir <- file.path(coll_dir, "snmp")
+  if (!dir.exists(stamp_dir))
+    dir.create(stamp_dir, recursive = TRUE, showWarnings = FALSE)
+  due <- character(0)
+  for (cd in c("fast", "normal", "slow")) {
+    ivl <- suppressWarnings(as.numeric(tryCatch(
+      cops_site()[[sprintf("snmp_poll_%s_sec", cd)]],
+      error = function(e) NA)))
+    if (!is.finite(ivl) || ivl < 5) ivl <- switch(
+      cd, fast = 60, normal = 300, slow = 1800)
+    stamp <- file.path(stamp_dir, sprintf(".last-%s", cd))
+    age <- if (file.exists(stamp))
+      as.numeric(difftime(Sys.time(), file.info(stamp)$mtime,
+                          units = "secs")) else Inf
+    if (age >= ivl) due <- c(due, cd)
+  }
+  if (!length(due)) quit(status = 0)
+  # One pass per due class, slowest last so tables walk after fast polls.
+  for (cd in due[order(match(due, c("fast", "normal", "slow")))]) {
+    stamp <- file.path(stamp_dir, sprintf(".last-%s", cd))
+    assets <- cops_snmp_load_assets()
+    profiles <- cops_snmp_load_profiles()
+    for (i in seq_len(nrow(assets))) {
+      asset <- as.list(assets[i, , drop = FALSE])
+      res <- cops_snmp_poll_asset(asset, cadence = cd,
+                                  profiles = profiles)
+      snap <- if (isTRUE(res$ok)) res else
+        res$snapshot %||% cops_snmp_failure_snapshot(
+          asset, res$profile %||% "generic", res$error,
+          cred_state = cops_or_dash(res$credential, "missing"))
+      tryCatch(cops_snmp_write_snapshot(snap), error = function(e) NULL)
+    }
+    writeLines(format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+               stamp)
+  }
+  quit(status = 0)
+}
+
+if (!(cadence %in% c("fast", "normal", "slow", "all"))) {
+  cat("usage: cops-snmp-poll [--cadence fast|normal|slow|all]",
+      "[--asset id] [--write] [--json] [--schedule]\n", file = stderr())
+  quit(status = 2)
+}
 
 assets <- cops_snmp_load_assets()
 if (nzchar(want_asset)) {

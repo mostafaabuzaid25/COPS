@@ -57,6 +57,24 @@ start_report_prewarm() {
   echo "$(date -Iseconds) [cops-refresh] report pre-render started in background"
 }
 
+# Infrastructure SNMP cycle: the poller decides which cadence classes are
+# due from the persisted per-cadence stamps + site intervals
+# (snmp_poll_fast_sec / _normal_sec / _slow_sec).  Runs detached under its
+# own flock so a slow or unreachable device can never block the Slurm/node
+# cycle, and overlapping ticks collapse instead of stacking pollers.
+SNMP_LOCK="${COPS_SNMP_LOCK:-/run/cops-snmp-poll.lock}"
+SNMP_LOG="${COPS_SNMP_POLL_LOG:-/var/log/cops-hpc-ops/snmp-poll.log}"
+
+run_snmp_cycle() {
+  if [ ! -x "$BASE/bin/cops-snmp-poll" ]; then
+    return 0
+  fi
+  (
+    flock -n 200 || exit 0
+    "$BASE/bin/cops-snmp-poll" --schedule --write >>"$SNMP_LOG" 2>&1
+  ) 200>"$SNMP_LOCK" &
+}
+
 # Start eligible for a node cycle immediately: the run_node_cycle guard
 # already defers when state/agent.json is fresher than NODE_INTERVAL, so a
 # restart after a fresh sweep costs nothing — while a restart with STALE
@@ -141,6 +159,9 @@ run_cycle() {
       "$BASE/bin/cops-collect" rollout-tick >/dev/null 2>&1 || true
     fi
   fi
+  # Infrastructure SNMP is a separate device domain — it does not share
+  # the node collection lock and never blocks this cycle.
+  run_snmp_cycle
   # flock(1) keeps the lock on descriptor 9 until explicitly released. The
   # daemon itself keeps that descriptor open for its lifetime, so omitting
   # this unlock permanently starves interactive SEL/fetch operations.

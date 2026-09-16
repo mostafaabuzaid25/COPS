@@ -20,6 +20,8 @@ cops_notify_process_snapshot <- function(current, previous = NULL, con = NULL,
   committed <- FALSE
   on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE, after = FALSE)
   events <- c(cops_notify_diff_nodes(current$nodes, previous$nodes, con),
+              cops_notify_diff_infra(current$infrastructure,
+                                     previous$infrastructure, con),
               cops_notify_diff_collection(current, previous, con))
   # Persist event identity and its outbox messages in the same transaction.
   # No sendmail call runs while holding SQLite's writer lock.
@@ -138,6 +140,42 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
     }
   }
 
+  events
+}
+
+#' Infrastructure (SNMP) quality transitions — a PDU/switch/UPS moving to
+#' unreachable/unavailable is an event; recovery closes it.  Entries carry
+#' source_type=snmp so the notification record keeps its provenance.
+cops_notify_diff_infra <- function(curr, prev, con) {
+  if (is.null(curr) || !length(curr)) return(list())
+  prev <- if (is.null(prev)) list() else prev
+  events <- list()
+  for (a in curr) {
+    nm <- cops_or_dash(a$asset_id %||% a$hostname, "")
+    if (!nzchar(nm)) next
+    if (!isTRUE(a$snmp_configured)) next   # not-configured is not an outage
+    p <- prev[[nm]]
+    q_now <- tolower(cops_or_dash(a$quality, "unavailable"))
+    q_prev <- if (is.null(p)) "" else tolower(cops_or_dash(p$quality, ""))
+    if (identical(q_now, q_prev)) next
+    cls <- toupper(cops_or_dash(a$device_class, "device"))
+    if (q_now %in% c("good")) {
+      rec <- cops_notify_event_recovery(
+        cops_notify_event_fingerprint("SNMP", "SNMP_UNREACHABLE", nm),
+        paste0(nm, " SNMP reachable"), con)
+      if (!is.null(rec)) events <- c(events, list(rec))
+    } else if (q_now %in% c("unavailable", "unreachable") &&
+               q_prev %in% c("good", "stale")) {
+      events <- c(events, list(cops_notify_event(
+        event_type = "SNMP_UNREACHABLE", category = "SNMP",
+        severity = "HIGH", status = "OPEN", source = "snmp",
+        summary = paste0(nm, " (", cls, ") is SNMP unreachable"),
+        details = q_now, hostname = nm, current_value = q_now,
+        previous_value = q_prev,
+        recommendation = paste0("Check management network and the ",
+                                cls, " SNMP agent/credential."))))
+    }
+  }
   events
 }
 

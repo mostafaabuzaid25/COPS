@@ -364,6 +364,28 @@ fabricated zero. `bin/cops-snmp-discover` is a read-only OID walk for
 profile authoring. `tests/test_snmp_collector.R` exercises the whole path
 through `COPS_SNMP_MOCK_DIR`.
 
+Drawer/provider routing is decided by **physical device class**, not by
+telemetry presence: `cops_infra_resolve_asset()` (`R/services/snmp_service.R`)
+resolves a name across `snmp_assets.csv`, `racks.csv` profiles
+(`COPS_INFRA_CLASS_MAP` in `R/rack_config.R`), `rack_pdus.csv` bay
+bindings, and the identity registry using exact relationships only — no
+hostname transformations. The `node_click` observer and the rack PDU slot
+observer resolve infrastructure first; a PDU/switch/UPS opens
+`cops_pdu_drawer()` even when a stale `data$nodes` row or BMC metadata
+exists for the same name. An unconfigured physical PDU renders the same
+drawer with `SNMP_ASSET_NOT_CONFIGURED`; a configured-but-unpolled asset
+shows `awaiting_first_poll` + `REFRESH PDU`.
+
+Scheduled polling runs inside `bin/cops-refresh` as a detached
+`cops-snmp-poll --schedule --write` pass under its own flock — due
+cadence classes are derived from `snmp_poll_fast_sec`/`_normal_sec`/
+`_slow_sec` (60/300/1800 s defaults) against persisted `.last-*` stamps,
+so the Slurm/node cycle never blocks on a slow device. The merge
+(`R/collect.R`) publishes infrastructure rows in a separate
+`infrastructure` section of the merged snapshot — never inside `nodes` —
+with `source_type=snmp`/`collector=cops-snmp` preserved for history,
+alerts (`cops_notify_diff_infra`), and reports.
+
 ![COPS provider layer](infographics/data-acquisition-cops-provider-layer-7.svg)
 
 ## Data publication

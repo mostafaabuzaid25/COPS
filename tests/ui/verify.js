@@ -719,6 +719,76 @@ async function waitBadge(page, re, timeout) {
                    { timeout: 4000 }).catch(() => null);
   await page.waitForTimeout(800);
 
+  // ---------- PDU ROUTING REGRESSION (production failure) ------------------
+  // hpcc-pdu-KH06 has BOTH a racks.csv row (profile=pdu) AND a stale merged
+  // data$nodes entry — the exact production condition that opened the
+  // generic server drawer.  Physical class must win: infra resolve runs
+  // before node resolve, so node_click on the PDU name opens the PDU drawer.
+  step('REGRESSION: node_click on stale-node PDU opens PDU drawer');
+  await page.evaluate(() =>
+    Shiny.setInputValue('node_click', 'hpcc-pdu-KH06', { priority: 'event' }));
+  await page.waitForSelector('.modal-dialog .cops-pdu-head, .modal-dialog',
+                             { timeout: 15000 }).catch(() => null);
+  await page.waitForTimeout(1500);
+  const reg06 = await evalSafe(page, () => {
+    const m = document.querySelector('.modal-dialog');
+    return { text: m ? (m.innerText || '') : '',
+             isPdu: !!(m && m.querySelector('.cops-pdu-head')),
+             isNode: !!(m && m.querySelector('.cops-node-hero')),
+             tabs: m ? Array.from(m.querySelectorAll('.nav-tabs a, .nav a'))
+               .map(a => (a.innerText || '').trim()).join('|') : '' };
+  }, { text: '', isPdu: false, isNode: false, tabs: '' }, 15000);
+  check('REGRESSION: stale-node PDU opens PDU drawer (not server drawer)',
+        reg06.isPdu && !reg06.isNode, reg06.tabs || reg06.text.slice(0, 120));
+  check('REGRESSION: no server drawer fields on PDU',
+        !/SOURCE:\s*AGENT|AGENT UPD FAIL|CPU usage|Memory usage|Kernel/i
+          .test(reg06.text), '');
+  check('REGRESSION: unconfigured PDU shows SNMP not configured',
+        /Not configured|SNMP_ASSET_NOT_CONFIGURED/i.test(reg06.text),
+        '');
+  check('REGRESSION: no REFRESH button when SNMP not configured',
+        !/REFRESH/i.test(reg06.text), '');
+  await page.screenshot({ path: path.join(OUT, 'pdu-not-configured.png') })
+    .catch(e => check('screenshot pdu not-configured', false, e.message));
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.click('.modal-dialog .close, .modal-dialog button[data-dismiss]',
+                   { timeout: 4000 }).catch(() => null);
+  await page.waitForTimeout(800);
+
+  // hpcc-pdu-KH07: SNMP asset exists + credential ref, but no snapshot —
+  // the drawer must show awaiting_first_poll and REFRESH PDU.
+  step('REGRESSION: configured no-snapshot PDU shows awaiting first poll');
+  await page.evaluate(() =>
+    Shiny.setInputValue('node_click', 'hpcc-pdu-KH07', { priority: 'event' }));
+  await page.waitForSelector('.modal-dialog .cops-pdu-head, .modal-dialog',
+                             { timeout: 15000 }).catch(() => null);
+  await page.waitForTimeout(1500);
+  const reg07 = await evalSafe(page, () => {
+    const m = document.querySelector('.modal-dialog');
+    // textContent — the credential ref lives on the hidden Source tab.
+    return { text: m ? (m.textContent || '') : '',
+             isPdu: !!(m && m.querySelector('.cops-pdu-head')),
+             isNode: !!(m && m.querySelector('.cops-node-hero')),
+             hasRefresh: !!(m && m.querySelector('#pdu_refresh')) };
+  }, { text: '', isPdu: false, isNode: false, hasRefresh: false }, 15000);
+  check('REGRESSION: no-snapshot PDU opens PDU drawer',
+        reg07.isPdu && !reg07.isNode, '');
+  check('REGRESSION: awaiting first poll state shown',
+        /awaiting first poll|No SNMP telemetry/i.test(reg07.text), '');
+  check('REGRESSION: REFRESH PDU button present', reg07.hasRefresh);
+  check('REGRESSION: credential ref visible, secret absent',
+        /liebert_ro/.test(reg07.text) &&
+        !/community\s*[:=]|\bLiebert\b|TEST_COMMUNITY/i.test(reg07.text
+          .replace(/liebert_ro/g, '')), '');
+  check('REGRESSION: no server fields on no-snapshot PDU',
+        !/SOURCE:\s*AGENT|CPU usage|Memory usage|Kernel/i.test(reg07.text), '');
+  await page.screenshot({ path: path.join(OUT, 'pdu-awaiting-poll.png') })
+    .catch(e => check('screenshot pdu awaiting-poll', false, e.message));
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.click('.modal-dialog .close, .modal-dialog button[data-dismiss]',
+                   { timeout: 4000 }).catch(() => null);
+  await page.waitForTimeout(800);
+
   if (WORK) {
     // The reported production sequence, driven against fixture state:
     // interactive lease -> SYNC; publish new generation + release interactive

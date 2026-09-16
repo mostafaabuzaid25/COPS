@@ -2352,6 +2352,37 @@ cops_refresh_node_async_start <- function(node, timeout = 360, actor = "") {
 
 cops_refresh_node_async_check <- cops_sel_async_check
 
+#' Start an async SNMP poll for ONE infrastructure asset (PDU/switch/UPS…).
+#' Goes through the API command surface (`snmp-poll` allowlisted command)
+#' when configured; the direct fallback spawns bin/cops-snmp-poll under
+#' cops_start_background so the Shiny loop never blocks.  The community
+#' resolves server-side inside the collector — never an argument here.
+cops_infra_poll_async_start <- function(asset_id, timeout = 180,
+                                        actor = "") {
+  asset_id <- trimws(cops_or_dash(asset_id, ""))
+  if (!nzchar(asset_id) ||
+      !grepl("^[A-Za-z0-9._-]{1,64}$", asset_id)) return(NULL)
+  api_job <- cops_api_async_start("snmp-poll", asset_id, "snmp", NULL,
+                                  timeout, actor)
+  if (!is.null(api_job)) {
+    api_job$node <- asset_id
+    return(api_job)
+  }
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  base <- file.path(tempdir(), sprintf("cops-snmp-%s-%s", asset_id, stamp))
+  out <- paste0(base, ".out")
+  err <- paste0(base, ".err")
+  pidfile <- paste0(base, ".pid")
+  base_dir <- if (exists("cops_site")) cops_site()$app_dir
+              else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
+  script <- file.path(base_dir, "bin", "cops-snmp-poll")
+  cmd <- sprintf("%s --asset %s --cadence all --write --json",
+                 shQuote(script), shQuote(asset_id))
+  if (!cops_start_background(cmd, out, err, pidfile)) return(NULL)
+  list(node = asset_id, out = out, err = err, pidfile = pidfile,
+       start = Sys.time(), timeout = timeout)
+}
+
 #' Decode a finished OOB background job (oob-sel / oob-sel-clear /
 #' oob-power-stat).  Same envelope contract as cops_sel_async_parse; also
 #' hoists `data$state`/`data$raw` to the top level so the power confirm

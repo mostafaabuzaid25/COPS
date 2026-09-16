@@ -67,6 +67,135 @@ cops_snmp_asset_ok <- function(asset) {
   cls %in% COPS_SNMP_CLASSES
 }
 
+
+#' Resolve an infrastructure asset for the drawer/dispatch by EXACT name
+#' match only — never hostname transformations or fuzzy guessing.
+#' Combines, in order:
+#'   1. snmp_assets.csv            (asset_id / hostname — the SNMP config)
+#'   2. racks.csv physical profile (hostname — the physical truth)
+#'   3. rack_pdus.csv bay bindings (device — the bay binding)
+#'   4. identity registry          (asset physical_profile)
+#' Returns a normalized asset list, or NULL when nothing recognizes the
+#' name as infrastructure.  `snmp_configured` is TRUE only when an
+#' snmp_assets.csv row exists — configuration state is reported
+#' separately from classification.
+cops_infra_resolve_asset <- function(name) {
+  want <- tolower(trimws(cops_or_dash(name, "")))
+  if (!nzchar(want)) return(NULL)
+
+  snmp_row <- NULL
+  assets <- tryCatch(cops_snmp_load_assets(), error = function(e) NULL)
+  if (!is.null(assets) && nrow(assets)) {
+    hit <- assets[tolower(assets$asset_id) == want |
+                  tolower(assets$hostname) == want, , drop = FALSE]
+    if (nrow(hit)) snmp_row <- as.list(hit[1L, , drop = FALSE])
+  }
+
+  rack_row <- NULL
+  racks_path <- tryCatch(cops_site()$racks_file, error = function(e) "")
+  if (!nzchar(cops_or_dash(racks_path, "")) &&
+      exists("COPS_CONFIG", inherits = TRUE)) {
+    racks_path <- cops_or_dash(COPS_CONFIG$racks_file, "")
+  }
+  if (!nzchar(cops_or_dash(racks_path, "")))
+    racks_path <- tryCatch(cops_config_file("racks.csv"),
+                           error = function(e) "")
+  if (nzchar(cops_or_dash(racks_path, "")) && file.exists(racks_path)) {
+    inv <- tryCatch(
+      if (exists("cops_read_inventory", mode = "function"))
+        cops_read_inventory(racks_path)
+      else read.csv(racks_path, stringsAsFactors = FALSE,
+                    colClasses = "character", check.names = FALSE,
+                    strip.white = TRUE),
+      error = function(e) NULL)
+    if (!is.null(inv) && nrow(inv) && "hostname" %in% names(inv)) {
+      inv[is.na(inv)] <- ""
+      hit <- inv[tolower(trimws(inv$hostname)) == want, , drop = FALSE]
+      if (nrow(hit)) rack_row <- as.list(hit[1L, , drop = FALSE])
+    }
+  }
+  phys_class <- if (!is.null(rack_row))
+    COPS_INFRA_CLASS_MAP[tolower(cops_or_dash(rack_row$profile, ""))]
+  else NA_character_
+  if (!is.null(rack_row) && (is.na(phys_class) || !nzchar(phys_class)))
+    rack_row <- NULL   # a rack row exists but its class is not infra
+
+  bay_row <- NULL
+  if (exists("cops_load_rack_pdu_config", mode = "function")) {
+    bays <- tryCatch(cops_load_rack_pdu_config(), error = function(e) NULL)
+    if (!is.null(bays) && nrow(bays)) {
+      hit <- bays[tolower(bays$device) == want, , drop = FALSE]
+      if (nrow(hit)) bay_row <- as.list(hit[1L, , drop = FALSE])
+    }
+  }
+
+  reg_row <- NULL
+  if (is.null(snmp_row) && is.null(rack_row) && is.null(bay_row) &&
+      exists("cops_registry_db", mode = "function")) {
+    reg_row <- tryCatch({
+      con <- cops_registry_db()
+      on.exit(cops_registry_close(con))
+      cops_registry_init(con)
+      tbl <- cops_registry_list_assets(con = con)
+      if (!is.null(tbl) && nrow(tbl)) {
+        tbl[is.na(tbl)] <- ""
+        m <- tolower(trimws(tbl$inventory_name)) == want |
+             tolower(trimws(tbl$asset_id)) == want
+        if ("os_hostname" %in% names(tbl))
+          m <- m | tolower(trimws(tbl$os_hostname)) == want
+        hit <- tbl[m, , drop = FALSE]
+        phys <- vapply(seq_len(nrow(hit)), function(i) {
+          p <- tolower(cops_or_dash(
+            if ("physical_profile" %in% names(hit))
+              hit$physical_profile[i] else "", ""))
+          if (!nzchar(p)) p <- tolower(cops_or_dash(hit$profile[i], ""))
+          p
+        }, character(1))
+        hit <- hit[phys %in% names(COPS_INFRA_CLASS_MAP), , drop = FALSE]
+        if (nrow(hit)) as.list(hit[1L, , drop = FALSE]) else NULL
+      } else NULL
+    }, error = function(e) NULL)
+  }
+
+  if (is.null(snmp_row) && is.null(rack_row) && is.null(bay_row) &&
+      is.null(reg_row)) return(NULL)
+
+  asset <- snmp_row %||% list()
+  asset$asset_id <- cops_or_dash(asset$asset_id,
+    cops_or_dash(rack_row$hostname, cops_or_dash(bay_row$device,
+      cops_or_dash(reg_row$asset_id, name))))
+  asset$hostname <- cops_or_dash(asset$hostname,
+    cops_or_dash(rack_row$hostname, cops_or_dash(bay_row$device,
+      cops_or_dash(reg_row$inventory_name, name))))
+  asset$physical_profile <- tolower(cops_or_dash(rack_row$profile,
+    cops_or_dash(reg_row$physical_profile, "")))
+  asset$device_class <- tolower(cops_or_dash(asset$device_class,
+    unname(cops_or_dash(phys_class,
+      if (!is.null(bay_row)) "pdu" else
+        COPS_INFRA_CLASS_MAP[asset$physical_profile] %||% "pdu"))))
+  asset$management_ip <- cops_or_dash(asset$management_ip,
+    cops_or_dash(rack_row$bmc_ip, ""))
+  asset$rack <- cops_or_dash(asset$rack,
+    cops_or_dash(rack_row$rack, cops_or_dash(bay_row$rack, "")))
+  # Bay = explicit rack_pdus slot binding first; a racks.csv `ru` like
+  # "1.1" is itself the vertical bay coordinate for zero-U PDUs.
+  ru_bay <- cops_or_dash(rack_row$ru, "")
+  asset$bay <- cops_or_dash(asset$bay,
+    cops_or_dash(bay_row$slot,
+      if (grepl("^[0-9]+\\.[0-9]+$", ru_bay)) ru_bay else ""))
+  asset$snmp_profile <- cops_or_dash(asset$snmp_profile, "")
+  asset$snmp_version <- cops_or_dash(asset$snmp_version, "")
+  asset$snmp_credential_ref <- cops_or_dash(asset$snmp_credential_ref, "")
+  asset$enabled <- cops_or_dash(asset$enabled, "")
+  asset$snmp_configured <- !is.null(snmp_row)
+  asset$resolution_source <- paste(c(
+    if (!is.null(snmp_row)) "snmp_assets",
+    if (!is.null(rack_row)) "racks",
+    if (!is.null(bay_row)) "rack_pdus",
+    if (!is.null(reg_row)) "registry"), collapse = "+")
+  asset
+}
+
 #' Load the SNMP asset inventory — config/snmp_assets.csv next to
 #' racks.csv unless COPS_SNMP_ASSETS_FILE overrides.  Columns:
 #' asset_id,hostname,management_ip,device_class,vendor,model,serial,
@@ -237,8 +366,19 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   out <- cops_snmp_scrub(res$stdout, cred)
   err <- cops_snmp_scrub(res$stderr, cred)
   if (!isTRUE(res$ok) || (!nzchar(out) && nzchar(err))) {
-    return(list(ok = FALSE, error = trimws(cops_or_dash(err, "poll_failed")),
-                latency_ms = latency, credential = "configured"))
+    # exec_local_bash merges stderr into stdout (2>&1) — the real Net-SNMP
+    # reason ("Timeout: No Response", "Unknown user name", …) may be in
+    # `out`.  Surface it (scrubbed) so failures are diagnosable; truncate
+    # to keep Jobs/log lines bounded.
+    detail <- trimws(cops_or_dash(err, ""))
+    if (!nzchar(detail)) {
+      tail_lines <- tail(strsplit(out, "\n", fixed = TRUE)[[1L]], 3L)
+      detail <- trimws(paste(tail_lines, collapse = " | "))
+    }
+    if (!nzchar(detail)) detail <- "poll_failed"
+    if (nchar(detail) > 200) detail <- substr(detail, 1, 200)
+    return(list(ok = FALSE, error = detail, latency_ms = latency,
+                credential = "configured"))
   }
   values <- list()
   for (line in strsplit(out, "\n", fixed = TRUE)[[1L]]) {

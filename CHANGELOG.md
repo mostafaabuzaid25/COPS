@@ -13,6 +13,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PDU routing fix — physical class decides the drawer/provider
+
+- **Root cause**: `node_click` resolved `data$nodes` first and only tried
+  the SNMP asset lookup when no node matched — so a PDU with a stale
+  merged-node row (e.g. `hpcc-pdu-KH06`) opened the generic server
+  drawer showing `SOURCE: AGENT`, `AGENT UPD FAIL`, CPU/memory/kernel.
+- **Physical-class dispatch**: `cops_infra_resolve_asset()`
+  (`R/services/snmp_service.R`) classifies a name as infrastructure from
+  `snmp_assets.csv`, `racks.csv` profiles (`COPS_INFRA_CLASS_MAP` in
+  `R/rack_config.R`), `rack_pdus.csv` bay bindings, and the identity
+  registry — exact relationships only, never hostname guessing.  Both
+  the `node_click` and `rack_pdu_slot_click` observers resolve
+  infrastructure before node resolution, so physical class always wins
+  over merged-node presence.
+- **Classification vs configuration**: a physical PDU with no SNMP asset
+  row still opens the PDU drawer with `SNMP_ASSET_NOT_CONFIGURED`; a
+  configured-but-unpolled asset shows `awaiting_first_poll` plus
+  `REFRESH PDU`.  Per-class labels (`REFRESH SWITCH`/`UPS`/…) follow the
+  resolved device class.
+- **Refresh action**: `REFRESH PDU` runs
+  `cops-snmp-poll --asset <id> --cadence all --write` as a background
+  job via `cops_infra_poll_async_start()` (API allowlist `snmp-poll` or
+  direct detached spawn) — never a blocking call inside the Shiny
+  observer; Jobs journal + busy state track the lifecycle.
+- **Scheduled polling**: `bin/cops-refresh` now runs a detached
+  `cops-snmp-poll --schedule --write` pass under `/run/cops-snmp-poll.lock`
+  on every cycle; the poller decides due cadences from
+  `snmp_poll_fast_sec`/`_normal_sec`/`_slow_sec` against persisted
+  `.last-{fast,normal,slow}` stamps, so restarts never cause a poll
+  storm and the node/Slurm cycle never blocks on a slow device.
+- **Common pipeline**: the merge publishes infrastructure assets in a
+  dedicated `infrastructure` snapshot section — never inside `nodes` —
+  preserving `source_type=snmp`/`collector=cops-snmp`;
+  `cops_notify_diff_infra()` turns quality transitions
+  (unavailable/recovery) into normalized SNMP-category notifications.
+- **Regression coverage**: `tests/test_infra_drawer.R` (17 assertions —
+  resolver precedence, all three drawer states, server-field absence,
+  refresh command shape); `tests/ui/seed.R` gains the exact production
+  fixture (`hpcc-pdu-KH06` racks row + stale `data$nodes` entry, and
+  `hpcc-pdu-KH07` configured-no-snapshot); `tests/ui/verify.js` asserts
+  the PDU drawer opens for both with zero server fields and zero JS
+  errors.
+
 ### SNMP credential model hardening + profile matching fix
 
 - **Profile matching** (`R/snmp_profiles.R`): added explicit

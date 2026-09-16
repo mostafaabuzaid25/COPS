@@ -145,6 +145,7 @@ Rscript --vanilla tests/test-inventory-sync.R    # agent-discovery -> racks.csv 
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
 Rscript --vanilla tests/test_snmp_collector.R     # SNMP collector: creds/profiles/normalize/drawer (mock)
+Rscript --vanilla tests/test_infra_drawer.R       # infra resolver + PDU drawer routing/states
 Rscript --vanilla tests/test_install_modes.R      # 3-mode install command generation
 Rscript --vanilla tests/test_mgmt_routes.R        # management route policy + CIDR enforcement
 python3 tests/test_agent_profile.py              # deterministic profile auto-detection
@@ -518,6 +519,24 @@ journalctl -u cops-hpc-ops-websockify -f
   Overview/Phases & Banks/Outlets/Environment/Events/Source with SNMP
   provenance; Source separates credential `configured` from
   poll-derived reachability and shows the ref, never the secret.
+  **Drawer/provider routing is decided by physical device class, never
+  by `data$nodes` presence**: `cops_infra_resolve_asset()` resolves a
+  name across snmp_assets.csv, racks.csv `profile`
+  (`COPS_INFRA_CLASS_MAP` in `R/rack_config.R`), rack_pdus.csv bay
+  bindings, and the identity registry — exact relationships only.
+  `node_click` and `rack_pdu_slot_click` resolve infrastructure FIRST,
+  so a stale merged-node row can never pull a PDU into the server
+  drawer.  A physical PDU without an SNMP asset row still opens the PDU
+  drawer (`SNMP_ASSET_NOT_CONFIGURED`); configured-but-unpolled shows
+  `awaiting_first_poll` + `REFRESH PDU` → `cops_infra_poll_async_start()`
+  → `cops-snmp-poll --asset <id> --cadence all --write` (background job,
+  never blocks Shiny).  Scheduled polling: `bin/cops-refresh` spawns
+  detached `cops-snmp-poll --schedule --write` under
+  `/run/cops-snmp-poll.lock`; due classes come from
+  `snmp_poll_fast|normal|slow_sec` vs persisted `.last-*` stamps.  The
+  merge publishes infra assets under a separate `infrastructure`
+  section (never `nodes`); `cops_notify_diff_infra()` emits
+  SNMP_UNREACHABLE/recovery events with `source_type=snmp`.
 - pip index: `bin/cops-repo-publish` builds both wheels into
   `/var/lib/cops/agent-repo/pypi/packages/` + regenerates the PEP 503
   index.  Nodes are installed individually by the operator via

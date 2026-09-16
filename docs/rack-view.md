@@ -132,12 +132,26 @@ are identical.
 
 ## PDU drawer versus configured inventory
 
-Rack PDU bays and ratings remain inventory/configuration evidence. A PDU
-row bound to an SNMP asset (`snmp_assets.csv`) opens the dedicated PDU
-drawer — Overview, Phases & Banks, Outlets, Environment, Events, and
-Source tabs — rendered from the collector's normalized snapshot with
-explicit SNMP/profile provenance and `collected_at` freshness. Unbound or
-unverified placements render `PDU BAY REQUIRED` and open the bay editor.
+Rack PDU bays and ratings remain inventory/configuration evidence.
+**Physical device class decides the drawer/provider**: any name that
+`cops_infra_resolve_asset()` classifies as infrastructure (racks.csv
+`profile=pdu`/`network`/`ups`/…, an `snmp_assets.csv` row, a
+`rack_pdus.csv` bay binding, or an identity-registry physical profile)
+opens the dedicated infrastructure drawer — Overview, Phases & Banks,
+Outlets, Environment, Events, and Source tabs — rendered from the
+collector's normalized snapshot with explicit SNMP/profile provenance
+and `collected_at` freshness. This holds even when a stale merged
+`data$nodes` row exists with the same hostname: the resolver runs before
+node resolution, so a PDU can never fall into the generic server drawer.
+
+Classification is separate from SNMP configuration. A physical PDU with
+no `snmp_assets.csv` row still opens the PDU drawer with
+`SNMP_ASSET_NOT_CONFIGURED`; a configured asset that has never been
+polled shows `awaiting_first_poll` and a `REFRESH PDU` action that runs
+`cops-snmp-poll --asset <id> --cadence all --write` as a background job
+through the API allowlist (never a blocking shell call from Shiny).
+Unbound or unverified placements render `PDU BAY REQUIRED` and open the
+bay editor.
 
 Live drawer metrics always carry `source_type = "snmp"` provenance;
 configured nameplate/rating metadata stays visually separate from polled

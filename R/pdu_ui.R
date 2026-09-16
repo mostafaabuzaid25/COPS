@@ -73,11 +73,26 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
     if (identical(quality, "stale")) "Stale" else "Unavailable"
   cred_state <- cops_or_dash(diag$credential, "missing")
   cred_ref <- cops_or_dash(asset$snmp_credential_ref, "")
-  # Reachability is a POLL FACT, never inferred from credential presence:
-  # good -> reachable, stale -> stale data, otherwise unreachable/never
-  # polled.  A configured credential alone must not render "Connected".
-  reach <- if (!length(snap)) "no poll yet" else
+  # Classification vs configuration vs polling are three separate facts:
+  #   snmp_configured  — an snmp_assets.csv row exists for this device.
+  #     cops_infra_resolve_asset() always sets the flag explicitly; when the
+  #     field is absent the asset came straight from snmp_assets.csv (via
+  #     cops_pdu_find_asset) and is configured by definition.  Only an
+  #     explicit FALSE means "recognized infrastructure without an SNMP
+  #     endpoint".
+  #   credential       — the referenced credential resolved server-side
+  #   reachability     — derived ONLY from an actual poll result, never
+  #                      inferred from either of the above
+  snmp_cfg <- if (is.null(asset$snmp_configured)) TRUE
+    else isTRUE(asset$snmp_configured)
+  if (!nzchar(cred_ref)) cred_state <- "missing"
+  reach <- if (!snmp_cfg) "not configured" else
+    if (!length(snap)) "awaiting first poll" else
     switch(quality, good = "reachable", stale = "stale", "unreachable")
+  dev_class <- toupper(cops_or_dash(asset$device_class, "pdu"))
+  refresh_label <- sprintf("REFRESH %s",
+    if (dev_class %in% c("PDU", "SWITCH", "UPS", "ROUTER", "FABRIC"))
+      dev_class else "DEVICE")
 
   metric <- function(nm) cops_pdu_metric(metrics, nm)
   card <- function(label, nm) {
@@ -100,15 +115,21 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
               cops_or_dash(asset$vendor, ""), cops_or_dash(asset$model, "")),
             collapse = "  ·  ")),
     div(class = "cops-drawer-pills",
-      badge("HEALTH", health,
+      badge("HEALTH", if (!snmp_cfg) "Not configured" else
+            if (!length(snap)) "Awaiting first poll" else health,
+            if (!length(snap)) "neutral" else
             switch(quality, good = "good", stale = "warn", "bad")),
-      badge("SNMP", reach,
-            switch(quality, good = "good", stale = "warn",
-                   if (length(snap)) "bad" else "neutral")),
+      badge("SNMP REACHABILITY", reach,
+            if (!snmp_cfg || !length(snap)) "neutral" else
+            switch(quality, good = "good", stale = "warn", "bad")),
       badge("LAST POLL", cops_pdu_poll_age(snap), "info"),
       badge("DATA QUALITY", quality,
             switch(quality, good = "good", stale = "warn", "bad")),
-      badge("SOURCE", sprintf("SNMP / %s", profile), "neutral")),
+      badge("SOURCE", sprintf("SNMP / %s", profile), "neutral"),
+      if (snmp_cfg)
+        cops_action_button("pdu_refresh", refresh_label,
+                           icon = shiny::icon("sync"),
+                           class = "btn btn-sm btn-primary")),
     div(class = "cops-pdu-idline",
       paste(c(sprintf("Serial %s", cops_or_dash(asset$serial, "—")),
               sprintf("Firmware %s", cops_or_dash(asset$firmware, "—")),
@@ -116,6 +137,12 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
             collapse = "   ")))
 
   overview <- tagList(
+    if (!snmp_cfg) div(class = "cops-banner cops-banner-warn",
+      "Infrastructure asset recognized — no SNMP management endpoint is ",
+      "configured. Telemetry requires an snmp_assets.csv row; see the ",
+      "Source tab for diagnostics."),
+    if (snmp_cfg && !length(snap)) div(class = "cops-banner cops-banner-info",
+      "No SNMP telemetry has been collected yet."),
     div(class = "cops-section-title", "Electrical"),
     div(class = "cops-pdu-metric-grid",
       card("Total Active Power", "power.output_watts"),
@@ -173,18 +200,35 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
   source_tab <- tagList(
     div(class = "cops-section-title", "Source & Diagnostics"),
     cops_kv("Provider", "SNMP"),
+    cops_kv("Device class", dev_class),
+    cops_kv("SNMP asset", if (snmp_cfg) "Configured" else "Not configured"),
     cops_kv("SNMP version", cops_or_dash(diag$version %||%
-             asset$snmp_version, "2c")),
+             asset$snmp_version, "—")),
     cops_kv("Profile", profile),
     cops_kv("Management IP", cops_or_dash(asset$management_ip, "—")),
     cops_kv("Poll latency", if (!is.null(diag$latency_ms))
             sprintf("%s ms", diag$latency_ms) else "—"),
-    cops_kv("Last successful poll", cops_or_dash(diag$last_poll, "—")),
+    cops_kv("Last successful poll", cops_or_dash(diag$last_poll, "Never")),
     cops_kv("Last failed poll", cops_or_dash(diag$last_failed_poll, "—")),
+    cops_kv("Snapshot", if (!length(snap)) "Missing" else
+            sprintf("Present (%s)", quality)),
     cops_kv("Error", cops_or_dash(diag$error, "none")),
     cops_kv("Credential", cred_state),
     cops_kv("Credential ref", if (nzchar(cred_ref)) cred_ref else "—"),
     cops_kv("SNMP reachability", reach),
+    if (!snmp_cfg) div(class = "cops-banner cops-banner-warn",
+      strong("SNMP_ASSET_NOT_CONFIGURED"),
+      " — infrastructure asset recognized; no SNMP management endpoint ",
+      "is configured. Add an snmp_assets.csv row (snmp_profile, ",
+      "snmp_version, snmp_credential_ref) to enable polling."),
+    if (snmp_cfg && !length(snap)) div(class = "cops-banner cops-banner-info",
+      strong("awaiting_first_poll"),
+      " — no SNMP telemetry has been collected yet. The scheduled ",
+      "collector will poll on its next cadence tick, or use ",
+      refresh_label, " to poll now."),
+    if (snmp_cfg && !nzchar(cred_ref)) div(class = "cops-banner cops-banner-warn",
+      strong("SNMP credential reference missing"),
+      " — the asset row has no snmp_credential_ref."),
     div(class = "cops-pdu-note",
       "Credential material is resolved server-side by reference and is never displayed."),
     div(class = "cops-section-title", "Metric → OID map"),

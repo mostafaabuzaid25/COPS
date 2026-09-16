@@ -1265,15 +1265,17 @@ server <- function(input, output, session) {
     can_admin <- session_capability_cached("*")
     device <- cops_or_dash(pdu$device, "")
 
-    # A bay bound to an SNMP infrastructure asset opens the operational
-    # PDU drawer first — bay configuration stays reachable via Edit bay.
-    snmp_asset <- if (nzchar(device) &&
-                      exists("cops_pdu_find_asset", mode = "function"))
-      tryCatch(cops_pdu_find_asset(device), error = function(e) NULL)
+    # A bound device resolves through the infrastructure resolver —
+    # physical class decides the drawer even when SNMP is not yet
+    # configured (the drawer then carries the not-configured diagnostic).
+    infra_asset <- if (nzchar(device) &&
+                       exists("cops_infra_resolve_asset", mode = "function"))
+      tryCatch(cops_infra_resolve_asset(device), error = function(e) NULL)
       else NULL
-    if (!is.null(snmp_asset)) {
+    if (!is.null(infra_asset)) {
       snap <- tryCatch(cops_snmp_read_snapshot(
-        cops_or_dash(snmp_asset$asset_id, "")), error = function(e) NULL)
+        cops_or_dash(infra_asset$asset_id, "")), error = function(e) NULL)
+      pdu_drawer_asset(infra_asset)
       showModal(modalDialog(
         title = NULL, size = "xl", easyClose = TRUE,
         footer = tagList(
@@ -1281,7 +1283,7 @@ server <- function(input, output, session) {
           if (can_admin) actionButton(
             "rack_pdu_edit", "Edit bay", icon = icon("edit"),
             class = "btn btn-sm btn-default")),
-        cops_pdu_drawer(snmp_asset, snap)))
+        cops_pdu_drawer(infra_asset, snap)))
       return()
     }
 
@@ -2103,6 +2105,10 @@ server <- function(input, output, session) {
   sel_job <- reactiveVal(NULL)
   sel_clear_job <- reactiveVal(NULL)
   node_refresh_job <- reactiveVal(NULL)
+  # The infrastructure asset currently open in the PDU/infra drawer —
+  # the REFRESH <CLASS> button polls exactly this asset, never a node.
+  pdu_drawer_asset <- reactiveVal(NULL)
+  pdu_refresh_job <- reactiveVal(NULL)
 
   # Track the active node drawer tab so it survives data refreshes.
   # Without this, every cache poll re-renders the tabsetPanel and resets
@@ -2658,25 +2664,28 @@ server <- function(input, output, session) {
     ))
     # Use view_data() so the local rack layout is merged in.
     data <- view_data()
+    # PHYSICAL DEVICE CLASS decides the drawer/provider — a PDU or switch
+    # keeps its infrastructure drawer even when a stale node-snapshot row
+    # with the same name exists in data$nodes.  Node resolution runs only
+    # after infrastructure classification fails.
+    infra_asset <- if (exists("cops_infra_resolve_asset", mode = "function"))
+      tryCatch(cops_infra_resolve_asset(node_name), error = function(e) NULL)
+      else NULL
+    if (!is.null(infra_asset)) {
+      snap <- tryCatch(cops_snmp_read_snapshot(
+        cops_or_dash(infra_asset$asset_id, "")), error = function(e) NULL)
+      pdu_drawer_asset(infra_asset)
+      showModal(modalDialog(
+        title = NULL, size = "xl", easyClose = TRUE,
+        footer = modalButton("Close"),
+        cops_pdu_drawer(infra_asset, snap)))
+      return()
+    }
+    pdu_drawer_asset(NULL)   # server/unknown path — no REFRESH target
     # Rack clicks carry the rack-CSV (legacy) name; snapshot keys are Slurm
     # names.  Resolve before deciding the node is missing.
     resolved_name <- if (is.null(data)) NULL else cops_resolve_node(node_name, data$nodes)
     if (is.null(resolved_name)) {
-      # Infrastructure asset?  PDUs/switches/UPSes never appear in the
-      # node snapshot — they get the dedicated SNMP drawer instead of
-      # the generic "not in snapshot" panel.
-      snmp_asset <- if (exists("cops_pdu_find_asset", mode = "function"))
-        tryCatch(cops_pdu_find_asset(node_name), error = function(e) NULL)
-        else NULL
-      if (!is.null(snmp_asset)) {
-        snap <- tryCatch(cops_snmp_read_snapshot(
-          cops_or_dash(snmp_asset$asset_id, "")), error = function(e) NULL)
-        showModal(modalDialog(
-          title = NULL, size = "xl", easyClose = TRUE,
-          footer = modalButton("Close"),
-          cops_pdu_drawer(snmp_asset, snap)))
-        return()
-      }
       # Node not in snapshot — check if it's in the rack layout.
       slot <- find_node_rack_slot(data, node_name)
       if (!is.null(slot)) {
@@ -2854,6 +2863,61 @@ server <- function(input, output, session) {
       nd <- if (!is.null(data) && !is.null(data$nodes[[job$node]])) data$nodes[[job$node]] else NULL
       if (!is.null(nd)) node_data(nd)
       showNotification(sprintf("%s refreshed", job$node), type = "message", duration = 3)
+    }
+    unlink(c(job$out, job$err, job$pidfile))
+  })
+
+  # --- Infrastructure drawer refresh (PDU/switch/UPS over SNMP) ----------
+  # The REFRESH <CLASS> button polls exactly the asset open in the drawer
+  # through the API command surface — never a direct shell from the
+  # observer, never the node/agent path.
+  observeEvent(input$pdu_refresh, {
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
+    asset <- pdu_drawer_asset()
+    if (is.null(asset) || !is.null(pdu_refresh_job())) return()
+    asset_id <- cops_or_dash(asset$asset_id, "")
+    if (!nzchar(asset_id)) return()
+    job <- cops_infra_poll_async_start(asset_id, timeout = 180,
+                                       actor = cops_or_dash(session_user(), ""))
+    if (is.null(job)) {
+      showNotification("Could not start SNMP poll", type = "error", duration = 5)
+      return()
+    }
+    job$journal_id <- cops_job_add("collection", asset_id,
+      sprintf("REFRESH %s", toupper(cops_or_dash(asset$device_class, "device"))),
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("snmp.poll", asset_id))
+    pdu_refresh_job(job)
+    cops_set_busy(asset_id, "snmp", TRUE)
+    showNotification(sprintf("SNMP poll started for %s", asset_id),
+                     type = "message", duration = 3)
+  })
+
+  observe({
+    invalidateLater(1000, session)
+    job <- pdu_refresh_job()
+    if (is.null(job)) return()
+    check <- cops_sel_async_check(job)
+    if (isTRUE(check$running)) return()
+    pdu_refresh_job(NULL)
+    cops_set_busy(job$node, "snmp", FALSE)
+    parsed <- if (isTRUE(check$done)) cops_sel_async_parse(check) else NULL
+    ok <- isTRUE(check$done) &&
+      (is.null(parsed) || isTRUE(parsed$ok %||% parsed$data$ok %||% TRUE))
+    if (!is.null(job$journal_id))
+      cops_job_update(job$journal_id,
+        status = if (ok) "done" else
+          if (isTRUE(check$timeout)) "timeout" else "failed",
+        progress = 1,
+        message = if (ok) "SNMP poll complete"
+          else "SNMP poll did not complete")
+    if (isTRUE(check$timeout)) {
+      showNotification(sprintf("SNMP poll timed out for %s", job$node),
+                       type = "error", duration = 5)
+    } else if (ok) {
+      showNotification(sprintf("%s polled — reopen the drawer for fresh data",
+                               job$node), type = "message", duration = 4)
     }
     unlink(c(job$out, job$err, job$pidfile))
   })
