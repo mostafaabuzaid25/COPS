@@ -87,6 +87,7 @@ BS_FILE = os.path.join(D, "bootstrap_state.json")
 BS_TOKEN = "bst-E2ETOKEN"
 BS_JOB = "inst-e2e1"
 VER = os.environ.get("E2E_VER", "")
+INSTALL_SRC = os.environ["E2E_REPO"] + "/packaging/agent-repo/install.sh"
 
 def bs_state():
     try:
@@ -96,6 +97,26 @@ def bs_state():
 
 def bs_save(s):
     open(BS_FILE, "w").write(json.dumps(s))
+
+def edge_pin():
+    spki = subprocess.check_output(
+        ["openssl", "x509", "-in", os.path.join(PKI, "edge.crt"),
+         "-noout", "-pubkey"])
+    der = subprocess.check_output(
+        ["openssl", "pkey", "-pubin", "-outform", "DER"], input=spki)
+    import base64, hashlib
+    return "sha256//" + base64.b64encode(hashlib.sha256(der).digest()).decode()
+
+def ca_fp():
+    out = subprocess.check_output(
+        ["openssl", "x509", "-in", os.path.join(PKI, "agent-ca.crt"),
+         "-noout", "-fingerprint", "-sha256"], universal_newlines=True)
+    return out.split("=", 1)[-1].strip().replace(":", "").lower()
+
+def ca_b64():
+    import base64
+    return base64.b64encode(
+        open(os.path.join(PKI, "agent-ca.crt"), "rb").read()).decode()
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -107,6 +128,30 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         p = self.path.split("?")[0]
+        if p == "/cops-agent.sh" or p.startswith("/cops-agent.sh/"):
+            # Same substitution contract as the real edge — embeds the
+            # bst token (path), CA fingerprint, CA PEM (base64), SPKI pin.
+            token = ""
+            m = re.match(r"^/cops-agent\.sh/(bst-[A-Za-z0-9]{8,64})$", p)
+            if m:
+                token = m.group(1)
+            body = open(INSTALL_SRC, "r", encoding="utf-8").read()
+            body = body.replace("__DEFAULT_SERVER__",
+                                "https://edge.test:3836")
+            body = body.replace("__COPS_MGMT__", "edge.test")
+            body = body.replace("__COPS_MGMT_DOMAIN__", "")
+            body = body.replace("__COPS_MGMT_IP__", "127.0.0.1")
+            body = body.replace("__COPS_BOOTSTRAP__", token)
+            body = body.replace("__COPS_MGMT_INTERFACES__", "")
+            body = body.replace("__COPS_MGMT_CIDRS__", "")
+            body = body.replace("__COPS_CA_FP__", ca_fp())
+            body = body.replace("__COPS_CA_B64__", ca_b64())
+            body = body.replace("__COPS_EDGE_PIN__", edge_pin())
+            data = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/x-sh")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers(); self.wfile.write(data); return
         if p == "/api/v1/agents/ca":
             pem = open(os.path.join(PKI, "agent-ca.crt"), "rb").read()
             self.send_response(200)
@@ -227,6 +272,11 @@ srv = S(("127.0.0.1", 3836), H)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(os.path.join(PKI, "edge.crt"),
                     os.path.join(PKI, "edge.key"))
+# Serve the CA alongside the leaf exactly like the production edge —
+# load_verify_locations feeds CERT_OPTIONAL client-cert verification AND
+# OpenSSL chain completion, so clients see a leaf+self-signed-CA chain.
+ctx.load_verify_locations(os.path.join(PKI, "agent-ca.crt"))
+ctx.verify_mode = ssl.CERT_OPTIONAL
 srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
 sys.stderr.write("fake edge on :3836\n")
 srv.serve_forever()
@@ -373,7 +423,8 @@ cat > "$T/inner.sh" <<INNEOF
 #!/bin/sh
 E2E_T="$T"
 E2E_VER="$VER"
-export E2E_T E2E_VER
+E2E_REPO="$REPO"
+export E2E_T E2E_VER E2E_REPO
 /usr/bin/python3 "$T/fake_edge.py" >>"$T/logs/edge.log" 2>&1 &
 EDGE=\$!
 # wait for the edge to answer
@@ -487,9 +538,37 @@ if [ "$rc" -ne 0 ] && grep -q "no trusted agent CA" "$T/noca.log"; then
     ok "missing CA refuses with instructions"
 else bad "missing CA should refuse (rc=$rc)"; fi
 
+# Edge-rendered installer — the same substitutions the real edge
+# performs when serving /cops-agent.sh (embedded CA, fingerprint, pin).
+# S6/S7 run this rendered copy: it carries the CA PEM inline, so the
+# --ca-fp path never needs the (pin-only, old-curl-unsafe) CA fetch.
+CA_FP_HEX=$(openssl x509 -in "$T/pki/agent-ca.crt" -noout \
+    -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+CA_B64=$(openssl base64 -A -in "$T/pki/agent-ca.crt")
+EDGE_PIN=$(openssl x509 -in "$T/pki/edge.crt" -noout -pubkey \
+    | openssl pkey -pubin -outform DER 2>/dev/null \
+    | openssl dgst -sha256 -binary | openssl base64)
+sed -e "s|__DEFAULT_SERVER__|https://edge.test:3836|g" \
+    -e "s|__COPS_MGMT_DOMAIN__||g" \
+    -e "s|__COPS_MGMT_IP__|127.0.0.1|g" \
+    -e "s|__COPS_MGMT_INTERFACES__||g" \
+    -e "s|__COPS_MGMT_CIDRS__||g" \
+    -e "s|__COPS_MGMT__|edge.test|g" \
+    -e "s|__COPS_BOOTSTRAP__||g" \
+    -e "s|__COPS_CA_FP__|$CA_FP_HEX|g" \
+    -e "s|__COPS_CA_B64__|$CA_B64|g" \
+    -e "s|__COPS_EDGE_PIN__|sha256//$EDGE_PIN|g" \
+    "$INSTALL" > "$T/install-rendered.sh"
+if grep -q "__COPS_" "$T/install-rendered.sh"; then
+    bad "rendered script still has __COPS_ placeholders"
+else
+    ok "edge-rendered script has all placeholders substituted"
+fi
+
 # --- Scenario 6: --ca-fp wrong fingerprint -> abort --------------------
 run_sandbox <<S6
-sh "$INSTALL" --server https://edge.test:3836 --ca-fp deadbeef \\
+sh "$T/install-rendered.sh" --server https://edge.test:3836 \
+    --ca-fp deadbeef \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/badfp.log" 2>&1
 echo \$? > "$T/badfp.rc"
 S6
@@ -503,7 +582,8 @@ reset_node
 FP=$(openssl x509 -in "$T/pki/agent-ca.crt" -noout -fingerprint -sha256 \
      | sed 's/.*=//; s/://g')
 run_sandbox <<S7
-sh "$INSTALL" --server https://edge.test:3836 --ca-fp "$FP" \\
+sh "$T/install-rendered.sh" --server https://edge.test:3836 \
+    --ca-fp "$FP" \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/fp.log" 2>&1
 echo \$? > "$T/fp.rc"
 S7
@@ -602,6 +682,46 @@ rc=$(SRC bsbad)
 if [ "$rc" -ne 0 ] && grep -q "claim refused" "$T/bsbad.log"; then
     ok "invalid bst token refused at claim"
 else bad "invalid bst should fail (rc=$rc)"; fi
+
+# --- Scenario 13: the generated one-command, end to end ----------------
+# Exact production shape: --cacert carries the (public) agent CA so the
+# served leaf+CA chain verifies on ANY libcurl — regression coverage for
+# the "self-signed certificate in certificate chain" bootstrap failure —
+# while --pinnedpubkey authenticates the leaf.  The fetched script holds
+# the embedded bst token + CA, so the whole install runs untouched.
+reset_node
+rm -f "$T/bootstrap_state.json"
+run_sandbox <<S13
+bash -c "curl -fsSL --cacert <(echo '$CA_B64' | base64 -d) \
+    --pinnedpubkey 'sha256//$EDGE_PIN' \
+    https://edge.test:3836/cops-agent.sh/bst-E2ETOKEN | bash" \
+    >"$T/onecmd.log" 2>&1
+echo \$? > "$T/onecmd.rc"
+S13
+rc=$(SRC onecmd)
+if [ "$rc" -eq 0 ] && grep -q "redeeming bootstrap token" "$T/onecmd.log" \
+        && [ -s "$E/agent.crt" ]; then
+    ok "generated one-command (pin + embedded CA) installs end-to-end"
+else bad "one-command install failed (rc=$rc)"; fi
+if /usr/bin/python3 -c 'import json,sys; s=json.load(open("'"$T"'/bootstrap_state.json")); sys.exit(0 if s.get("consumed") else 1)' \
+        2>/dev/null; then
+    ok "one-command enrollment consumed the bootstrap session"
+else bad "one-command bootstrap not consumed"; fi
+stop_svcs
+
+# The fetched script must be fully substituted — no literal __COPS_*.
+reset_node
+run_sandbox <<S14
+bash -c "curl -fsSL --cacert <(echo '$CA_B64' | base64 -d) \
+    --pinnedpubkey 'sha256//$EDGE_PIN' \
+    https://edge.test:3836/cops-agent.sh" >"$T/served.sh" 2>"$T/served.err"
+echo \$? > "$T/served.rc"
+S14
+rc=$(SRC served)
+if [ "$rc" -eq 0 ] && [ -s "$T/served.sh" ] \
+        && ! grep -q "__COPS_" "$T/served.sh"; then
+    ok "served script is fully substituted over the pinned channel"
+else bad "served script fetch/substitution failed (rc=$rc)"; fi
 
 echo "== fresh-node E2E: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]

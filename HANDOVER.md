@@ -473,11 +473,18 @@ browser), sanity 58 PASS/0 FAIL.
   public/storage/default-route fallback).  Enrolled routes are filtered
   by the same CIDR policy.
 - **Simplified installer**: `GET /cops-agent.sh/<bst>` embeds token +
-  mgmt name/IP + network policy + agent-CA fingerprint + edge SPKI pin
-  into the served script.  UI generates ONE command per mode — hostname
+  mgmt name/IP + network policy + agent-CA fingerprint + agent CA
+  (base64, fingerprint-verified before trust) + edge SPKI pin into the
+  served script.  UI generates ONE command per mode — hostname
   / `curl --resolve` no-DNS (hostname kept for SNI, wheels fetched +
   `pip --no-index`) / direct-IP (requires IP SAN, refused otherwise).
-  Zero `-k`/`--insecure`, zero `/etc/hosts` writes.  New stages:
+  The generated curl carries `--cacert <(echo '<ca-b64>' | base64 -d)`
+  alongside `--pinnedpubkey`: the edge's TLS context serves the CA in
+  its chain (OpenSSL completes it from the verify store — stdlib cannot
+  suppress that while keeping `CERT_OPTIONAL`), and libcurl builds where
+  a pin overrides only depth-0 errors otherwise fail with error 60
+  "self-signed certificate in certificate chain".  Zero
+  `-k`/`--insecure`, zero `/etc/hosts` writes.  New stages:
   `NETWORK_SELECT`, `PROFILE_DETECT`.  Agent Management shows detected
   profile + install-mode metadata; Jobs renders stage progression.
 - **Node drawer provenance**: server records carry a `Source: Agent`

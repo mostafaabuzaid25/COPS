@@ -13,6 +13,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent bootstrap TLS — CA carried in command + embedded in script
+
+- **Root cause**: the edge SSL context loads the agent CA via
+  `load_verify_locations()` for optional client-cert verification;
+  OpenSSL auto-completes the served chain from that store, so the edge
+  presents leaf **+ self-signed CA**.  libcurl only lets
+  `--pinnedpubkey` override depth-0 verification errors, so on
+  RHEL-vintage curl the depth-1 `self-signed certificate in certificate
+  chain` error aborts before the pin is checked — every generated
+  install command failed with curl error 60.
+- **Generated command** (`cops_agent_install_command()`): all three
+  modes now carry `--cacert <(echo '<agent-ca-b64>' | base64 -d)`
+  alongside `--pinnedpubkey`.  The CA is public bootstrap material
+  (already served unauthenticated at `/api/v1/agents/ca`); the pin still
+  authenticates the leaf key, so a substituted CA cannot forge trust.
+  No `-k`/`--insecure`; hostname/SAN checks unchanged.
+- **install.sh**: the edge now embeds the agent CA (`__COPS_CA_B64__`)
+  into the served script.  The embedded PEM is fingerprint-verified
+  against `__COPS_CA_FP__` before trust, replacing the old pin-only
+  https CA fetch that hit the same depth-1 chain failure.  Operator
+  `--ca`/`COPS_CA_PEM` and an installed `/etc/cops-agent/ca.crt` still
+  win; the `--ca-fp` fetch remains as fallback with a plaintext-lane
+  retry for when the public GETs are open.
+- **e2e**: the sandbox edge now serves the production-faithful leaf+CA
+  chain (`CERT_OPTIONAL` + `load_verify_locations`), renders the script
+  placeholders like the real edge, and runs the exact generated-command
+  shape (pin + embedded `--cacert`) end-to-end — the previously-red
+  `--ca-fp` scenarios pass via the embedded anchor.
+
 ### PDU routing fix — physical class decides the drawer/provider
 
 - **Root cause**: `node_click` resolved `data$nodes` first and only tried

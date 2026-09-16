@@ -412,18 +412,24 @@ and paste the one produced command on the target node.  The command fetches
 bootstrap token embedded in the URL path (stored hashed server-side, bound
 to one `agent.install` job, optionally role/asset-scoped) — never a reusable
 `repo-*`/`enr-*` secret.  The edge substitutes the token, management name/IP,
-network policy, agent-CA fingerprint, and edge **SPKI pin** into the served
-script, so the very first fetch is verified by `curl --pinnedpubkey` —
-no `-k`/`--insecure` anywhere, and no credential crosses the wire before
-the peer is pinned.
+network policy, agent-CA fingerprint, the agent CA itself (base64), and the
+edge **SPKI pin** into the served script.  The generated curl carries both
+`--pinnedpubkey` (authenticates the leaf key) and `--cacert` holding the
+public agent CA inline — required because the edge's TLS context serves the
+CA alongside the leaf and libcurl builds that only let a pin override
+depth-0 errors reject the self-signed chain certificate (curl error 60);
+the CA is public bootstrap material, also served unauthenticated at
+`/api/v1/agents/ca` by design.  No `-k`/`--insecure` anywhere, and no
+credential crosses the wire before the peer is pinned.  The embedded CA is
+still fingerprint-verified inside the script before it is trusted.
 
 Three management-connection modes:
 
 | Mode | Generated command shape | When |
 |---|---|---|
-| **Hostname** | `curl --pinnedpubkey 'sha256//…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | DNS resolves the management name |
-| **No DNS (`--resolve`)** | `curl --resolve <mgmt>:3836:<ip> --pinnedpubkey '…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | No DNS on the node — hostname stays in the URL for SNI/cert verification while curl routes to the management IP |
-| **Direct IP** | `curl --pinnedpubkey '…' https://<ip>:3836/cops-agent.sh/<bst> \| sudo bash` | Only offered when the edge certificate carries the management IP in its SANs; otherwise the UI refuses and points at `--resolve` |
+| **Hostname** | `curl -fsSL --cacert <(echo '<ca-b64>' \| base64 -d) --pinnedpubkey 'sha256//…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | DNS resolves the management name |
+| **No DNS (`--resolve`)** | `curl --resolve <mgmt>:3836:<ip> -fsSL --cacert <(…) --pinnedpubkey '…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | No DNS on the node — hostname stays in the URL for SNI/cert verification while curl routes to the management IP |
+| **Direct IP** | `curl -fsSL --cacert <(…) --pinnedpubkey '…' https://<ip>:3836/cops-agent.sh/<bst> \| sudo bash` | Only offered when the edge certificate carries the management IP in its SANs; otherwise the UI refuses and points at `--resolve` |
 
 `/etc/hosts` is never modified — no-DNS mode carries the mapping as a curl
 resolve hint and exports it for the installer's own fetches and the Python
@@ -456,11 +462,13 @@ The mint response carries `ca_cert` + `ca_fingerprint` for pinning.
 
 ```bash
 # FRESH NODE — what the UI generates (hostname mode):
-curl -fsSL --pinnedpubkey 'sha256//<edge-spki>' \
+curl -fsSL --cacert <(echo '<agent-ca-b64>' | base64 -d) \
+  --pinnedpubkey 'sha256//<edge-spki>' \
   https://cops-mgmt:3836/cops-agent.sh/bst-<hex> | sudo bash
 
 # NO DNS — same URL, routed by resolve hint:
 curl --resolve cops-mgmt:3836:10.0.0.5 -fsSL \
+  --cacert <(echo '<agent-ca-b64>' | base64 -d) \
   --pinnedpubkey 'sha256//<edge-spki>' \
   https://cops-mgmt:3836/cops-agent.sh/bst-<hex> | sudo bash
 

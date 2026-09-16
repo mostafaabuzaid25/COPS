@@ -486,6 +486,8 @@ async function waitBadge(page, re, timeout) {
         /cops-agent\.sh\/bst-[0-9a-f]{20,}/.test(genOut.cmd), genOut.cmd.slice(0, 140));
   check('command fetches cops-agent.sh over :3836', /:3836\/cops-agent\.sh\//.test(genOut.cmd));
   check('command pins edge SPKI (--pinnedpubkey)', /--pinnedpubkey/.test(genOut.cmd));
+  check('command carries agent CA (--cacert embedded)',
+        /--cacert <\(echo '[A-Za-z0-9+/=]+' \| base64 -d\)/.test(genOut.cmd));
   const insCnt = (genOut.cmd.match(/--insecure|-fsSLk| -k /g) || []).length;
   check('no -k/--insecure anywhere in generated command',
         insCnt === 0, 'count=' + insCnt);

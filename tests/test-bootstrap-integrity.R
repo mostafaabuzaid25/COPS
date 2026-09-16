@@ -21,9 +21,9 @@ for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_match <- function(x, pat, msg)
-  if (!grepl(pat, x)) stop(msg, call. = FALSE)
+  if (!any(grepl(pat, x))) stop(msg, call. = FALSE)
 expect_no_match <- function(x, pat, msg)
-  if (grepl(pat, x)) stop(msg, call. = FALSE)
+  if (any(grepl(pat, x))) stop(msg, call. = FALSE)
 
 src <- function(path) paste(readLines(path, warn = FALSE), collapse = "\n")
 
@@ -215,6 +215,7 @@ Sys.unsetenv("COPS_MGMT_EDGE")
 Sys.setenv(COPS_MGMT_EDGE = "https://edge-one.example.test:3836")
 # Deterministic pin (the test env has no edge cert on disk).
 cops_agent_edge_spki_pin <- function() "sha256//TESTPIN0123456789="
+cops_agent_ca_b64 <- function() "VEVTVENBUEVNCg=="
 one <- cops_agent_install_command("bst-0123456789abcdef0123456789abcdef")
 expect(isTRUE(one$ok), "one-command renders")
 one_cmd <- one$command
@@ -224,6 +225,12 @@ expect_match(one_cmd, "/cops-agent\\.sh/bst-0123456789abcdef0123456789abcdef",
              "one-command carries the bootstrap token in the URL path")
 expect_match(one_cmd, "--pinnedpubkey 'sha256//TESTPIN0123456789='",
              "first contact is SPKI-pinned (verified TLS, not insecure)")
+expect_match(one_cmd, "--cacert",
+             "one-command carries the agent CA (served leaf+CA chain verifies on old curl)")
+expect_match(one_cmd, "VEVTVENBUEVNCg==",
+             "one-command embeds the agent CA bytes")
+expect_match(one_cmd, "base64 -d",
+             "one-command decodes the embedded CA inline")
 expect_match(one_cmd, "\\| sudo bash", "one-command pipes to sudo bash")
 expect_no_match(one_cmd, "-k\\b|--insecure",
                 "no curl -k/--insecure anywhere in the one-command")

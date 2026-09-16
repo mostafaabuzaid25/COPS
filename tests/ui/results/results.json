@@ -192,7 +192,7 @@
   {
     "name": "command carries bst- bootstrap token in URL path",
     "ok": true,
-    "extra": "curl -fsSL --pinnedpubkey 'sha256//kgeYaYI38XLsWkG6CRpGJfjo9Yv4cv14LP/6j7tNkIo=' https://cops-mgmt:3836/cops-agent.sh/bst-648d2d329f97d8f025"
+    "extra": "curl -fsSL --pinnedpubkey 'sha256//hoK55k5WDKsVfp17TDkVShyN9DPO8V/ejfTqmbvIvUg=' --cacert <(echo 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSU"
   },
   {
     "name": "command fetches cops-agent.sh over :3836",
@@ -201,6 +201,11 @@
   },
   {
     "name": "command pins edge SPKI (--pinnedpubkey)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "command carries agent CA (--cacert embedded)",
     "ok": true,
     "extra": ""
   },
@@ -227,7 +232,7 @@
   {
     "name": "job metadata shown",
     "ok": true,
-    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//kgeYaYI38XLsWkG6CRpGJfjo9Yv4cv14LP/6j7tN"
+    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//hoK55k5WDKsVfp17TDkVShyN9DPO8V/ejfTqmbvI"
   },
   {
     "name": "three management-connection modes offered",
@@ -237,7 +242,7 @@
   {
     "name": "no-DNS command uses curl --resolve",
     "ok": true,
-    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//kgeYaYI38XLsWkG6CRpGJfjo9Yv4cv14LP/6j7tNkIo=' https://cops-mgmt:3836/cops-agent.sh/b"
+    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//hoK55k5WDKsVfp17TDkVShyN9DPO8V/ejfTqmbvIvUg=' --cacert <(echo 'LS0tLS1CRUdJTiBDRVJUS"
   },
   {
     "name": "no-DNS command keeps hostname URL for SNI",
@@ -252,7 +257,7 @@
   {
     "name": "direct-IP either SAN-gated or shows unavailable message",
     "ok": true,
-    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-7a77f38d20d0"
+    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-d9baef2c3f9b"
   },
   {
     "name": "direct-IP refusal points at --resolve",

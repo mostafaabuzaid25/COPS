@@ -162,11 +162,15 @@ no data-view grant receive an empty operational snapshot.
   (agent CA cert, management CA cert, install script) — every other
   route stays hidden.
 - Agent bootstrap commands are SPKI-pinned end to end:
-  `GET /cops-agent.sh/<bst-*>` embeds a single-use bootstrap token plus
-  the edge's `sha256//` SPKI pin into the served script, so the first
-  fetch verifies the peer via `curl --pinnedpubkey` and the script then
-  verifies the fetched agent CA against the substituted SHA-256
-  fingerprint.  No `-k`/`--insecure` exists in any generated path;
+  `GET /cops-agent.sh/<bst-*>` embeds a single-use bootstrap token, the
+  edge's `sha256//` SPKI pin, the agent-CA SHA-256 fingerprint, and the
+  agent CA itself (base64) into the served script.  The generated curl
+  authenticates the leaf via `--pinnedpubkey` and supplies the public CA
+  as `--cacert` material — required because the edge context serves the
+  CA in its chain and older libcurl fails the depth-1 self-signed-chain
+  error before a pin-only override can run — and the script verifies the
+  embedded CA against the substituted fingerprint before trusting it.
+  No `-k`/`--insecure` exists in any generated path;
   direct-IP mode is refused unless the edge cert's SANs contain the
   management IP; `/etc/hosts` is never modified (no-DNS mode rides
   `curl --resolve` hints).

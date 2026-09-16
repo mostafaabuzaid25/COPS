@@ -31,6 +31,7 @@ check <- function(cond, label) {
 # Stub the site/edge lookups — deterministic command rendering.
 cops_agent_edge_display <- function() "https://mgmt.example.test:3836"
 cops_agent_edge_spki_pin <- function() "sha256//TESTPIN="
+cops_agent_ca_b64 <- function() "VEVTVENBUEVNCg=="
 cops_mgmt_ip <- function() "10.0.0.5"
 sans_with_ip <- list(dns = c("mgmt.example.test"),
                      ips = c("10.0.0.5", "192.168.207.215"))
@@ -43,10 +44,18 @@ assign("cops_agent_edge_cert_sans", function() sans_with_ip,
 tok <- "bst-testtoken123"
 edge <- "https://mgmt.example.test:3836"
 
-# -- 16. DNS command remains short ---------------------------------------
+# -- 16. DNS command remains a single paste-able line -------------------
 cmd_h <- cops_agent_install_command(tok, mode = "hostname", edge = edge)
 check(isTRUE(cmd_h$ok), "16. hostname mode ok")
-check(nchar(cmd_h$command) < 120, "16. DNS command stays short")
+# The command now embeds the public agent CA (--cacert <(base64 -d)) so
+# the edge's leaf+CA chain verifies on libcurl builds where a bare
+# --pinnedpubkey only overrides depth-0 errors.  A real RSA-3072 CA is
+# ~2.5k of base64 — bound the line well under 4k rather than the old
+# 120-char budget.
+check(nchar(cmd_h$command) < 4096, "16. DNS command stays one line")
+check(grepl("--cacert <(echo 'VEVTVENBUEVNCg==' | base64 -d)",
+            cmd_h$command, fixed = TRUE),
+      "16. command carries the embedded agent CA as --cacert")
 check(grepl("cops%-agent%.sh|", cmd_h$command) ||
       grepl("cops-agent.sh/", cmd_h$command, fixed = TRUE),
       "16. command fetches cops-agent.sh")

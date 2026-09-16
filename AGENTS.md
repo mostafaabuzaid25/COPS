@@ -443,12 +443,22 @@ journalctl -u cops-hpc-ops-websockify -f
   revocable).  Enrollment needs a separate `enr-*` token — a repo key is
   never accepted as enrollment authority.
 - Install flow: Agent Management → Enrollment generates ONE command —
-  `curl --pinnedpubkey 'sha256//<edge-spki>'
+  `curl -fsSL --cacert <(echo '<agent-ca-b64>' | base64 -d)
+  --pinnedpubkey 'sha256//<edge-spki>'
   https://<mgmt>:3836/cops-agent.sh/<bst-token> | sudo bash`.  The
   `bst-*` token in the URL path is single-use/short-lived and the served
-  script carries the SPKI pin + agent-CA fingerprint + mgmt name/IP +
-  network policy substituted by the edge — first contact is verified,
-  no `-k`/`--insecure`, no `/etc/hosts` writes.  Modes: hostname;
+  script carries the SPKI pin + agent-CA fingerprint + agent CA (base64)
+  + mgmt name/IP + network policy substituted by the edge — first
+  contact is verified, no `-k`/`--insecure`, no `/etc/hosts` writes.
+  The `--cacert` is required, not optional: the edge's `SSLContext`
+  serves the agent CA in its chain (`load_verify_locations` feeds both
+  client-cert verification and OpenSSL chain auto-completion — stdlib
+  cannot split them), and libcurl builds where `--pinnedpubkey`
+  overrides only depth-0 errors abort on the depth-1 self-signed-chain
+  error before the pin is checked (curl error 60).  The CA is public
+  bootstrap material; the pin remains the trust anchor, and the script
+  fingerprint-verifies the embedded CA before trusting it.  Modes:
+  hostname;
   no-DNS (`curl --resolve <mgmt>:3836:<ip>` — hostname kept for SNI,
   wheels fetched individually + `pip install --no-index`); direct-IP
   (only when the edge cert has the IP SAN — refused otherwise).  The

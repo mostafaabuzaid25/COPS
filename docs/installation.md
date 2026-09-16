@@ -158,11 +158,14 @@ The exporter fails closed for action endpoints when no token is configured.
 ### Operator installation
 
 Node bootstrap is manual operator work: Agent Management → Enrollment
-generates one command per node — `curl --pinnedpubkey …
-https://<mgmt>:3836/cops-agent.sh/<bst-token> | sudo bash` — carrying a
-single-use `bst-*` bootstrap token in the URL path and the edge SPKI pin
-for first-contact verification (no `-k`/`--insecure`, no `/etc/hosts`
-writes).  Three management-connection modes exist: hostname, no-DNS
+generates one command per node — `curl --cacert <(echo '<ca-b64>' |
+base64 -d) --pinnedpubkey … https://<mgmt>:3836/cops-agent.sh/<bst-token>
+| sudo bash` — carrying a single-use `bst-*` bootstrap token in the URL
+path, the edge SPKI pin for first-contact authentication, and the public
+agent CA inline so the edge's served leaf+CA chain verifies on libcurl
+builds where a bare pin only overrides depth-0 errors (no
+`-k`/`--insecure`, no `/etc/hosts` writes).  Three
+management-connection modes exist: hostname, no-DNS
 (`curl --resolve` keeps the hostname for SNI while routing to the
 management IP), and direct-IP (offered only when the edge cert carries
 the management IP in its SANs).  The script claims the token, installs

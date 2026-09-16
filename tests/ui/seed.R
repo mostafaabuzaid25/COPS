@@ -215,15 +215,18 @@ for (i in 1:3) {
 }
 
 # --- Fixture edge CA + cert ---------------------------------------------------
-# The install command renders --pinnedpubkey from the edge cert's SPKI and
-# gates direct-IP mode on its IP SANs.  The fixture cert carries DNS SANs
-# only, so direct-IP deterministically shows the TLS-unavailable message.
+# The install command renders --pinnedpubkey from the edge cert's SPKI,
+# --cacert carrying the CA PEM (base64) so the served leaf+CA chain
+# verifies on any curl, and gates direct-IP mode on its IP SANs.  The
+# fixture cert carries DNS SANs only, so direct-IP deterministically
+# shows the TLS-unavailable message.
 ca_dir <- Sys.getenv("COPS_AGENT_CA_DIR")
 dir.create(ca_dir, recursive = TRUE, showWarnings = FALSE)
 system2("openssl", c("req", "-x509", "-newkey", "rsa:2048", "-nodes",
   "-days", "3650", "-keyout", shQuote(file.path(ca_dir, "ca.key")),
   "-out", shQuote(file.path(ca_dir, "ca.crt")),
-  "-subj", "/CN=COPS Agent CA/O=COPS"), stdout = FALSE, stderr = FALSE)
+  "-subj", shQuote("/CN=COPS Agent CA/O=COPS")),
+  stdout = FALSE, stderr = FALSE)
 system2("openssl", c("req", "-x509", "-newkey", "rsa:2048", "-nodes",
   "-days", "365", "-keyout", shQuote(file.path(ca_dir, "edge.key")),
   "-out", shQuote(file.path(ca_dir, "edge.crt")),

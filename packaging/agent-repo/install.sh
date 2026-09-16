@@ -2,14 +2,23 @@
 # cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
 # ONE-COMMAND mode (what Agent Management generates).  The edge embeds
-# the short-lived single-use bst-* token, the agent CA fingerprint, and
-# the edge TLS SPKI pin when the script is served via
-# /cops-agent.sh/<bst-*>:
-#   curl -fsSL --pinnedpubkey 'sha256//<edge-spki>' \
+# the short-lived single-use bst-* token, the agent CA fingerprint, the
+# agent CA itself (base64 — public bootstrap material, fingerprint-
+# verified before trust), and the edge TLS SPKI pin when the script is
+# served via /cops-agent.sh/<bst-*>:
+#   curl -fsSL --cacert <(echo '<agent-ca-b64>' | base64 -d) \
+#       --pinnedpubkey 'sha256//<edge-spki>' \
 #       https://<MGMT_HOST>:3836/cops-agent.sh/<bst-*> | sudo bash
 #   # no-DNS: curl --resolve <MGMT_HOST>:3836:<MGMT_IP> ... same URL
 #   # direct-IP: https://<MGMT_IP>:3836/... only when the edge cert's
 #   #            SAN covers that IP — never -k/--insecure.
+#
+# Why --cacert in the outer command: the edge TLS context serves the
+# agent CA alongside the leaf (OpenSSL completes the chain from its
+# verify store), and libcurl builds where --pinnedpubkey overrides only
+# depth-0 errors reject that self-signed chain certificate with
+# error 60.  Handing curl the public CA lets the chain verify on every
+# curl vintage; the pin still authenticates the leaf key.
 #
 # The script internally handles: management-interface selection (real
 # prefix math — never /etc/hosts or route edits), CA trust, bootstrap
@@ -144,6 +153,16 @@ MGMT_FQDN="$MGMT_NAME"; [ -n "$MGMT_DOMAIN" ] && MGMT_FQDN="$MGMT_NAME.$MGMT_DOM
 case "$BST" in *COPS*) BST="" ;; esac
 [ -z "$CA_FP" ] && CA_FP="__COPS_CA_FP__"
 case "$CA_FP" in *COPS*) CA_FP="" ;; esac
+# Embedded agent CA (base64 PEM) — substituted by the edge when the
+# script is served via /cops-agent.sh.  The edge TLS context serves the
+# CA alongside the leaf, and older libcurl honors chain errors at
+# depth>0 even when --pinnedpubkey is set — so a pin-only curl CANNOT
+# fetch this CA over https.  Embedding the (public, fingerprint-
+# verified) anchor removes the circular fetch entirely.  An explicit
+# operator anchor (COPS_CA_PEM/--ca) or an already-installed ca.crt
+# always wins over the embedded copy.
+EMBED_CA_B64=__COPS_CA_B64__
+case "$EMBED_CA_B64" in *COPS*) EMBED_CA_B64="" ;; esac
 # Operator network policy — BOTH constraints apply when both are set.
 MGMT_IFACES="${COPS_MGMT_INTERFACES:-__COPS_MGMT_INTERFACES__}"
 case "$MGMT_IFACES" in *COPS*) MGMT_IFACES="" ;; esac
@@ -283,13 +302,36 @@ mkdir -p /etc/cops-agent
 #      1. operator-pinned PEM (COPS_CA_PEM / --ca <file>) wins
 #      2. an already-installed /etc/cops-agent/ca.crt is reused
 #         (upgrade/migrate nodes keep their verified anchor)
-#      3. --ca-fp <sha256>: fetch the CA over the bootstrap channel,
+#      3. the edge-embedded CA (served scripts only) — fingerprint-
+#         verified against the published value before trust
+#      4. --ca-fp <sha256>: fetch the CA over the bootstrap channel,
 #         verify its fingerprint against Agent Management's published
 #         value, and only then trust it
-#    Failing all three, stop with instructions — never verify loosely.
+#    Failing all of them, stop with instructions — never verify loosely.
 CA_ARG=""
 if [ "${SERVER#https://}" != "$SERVER" ]; then
+    # The edge-embedded CA is the default anchor when the operator did
+    # not supply one explicitly and the node has none installed yet.
+    if [ -z "$CA_PEM" ] && [ ! -s "$CA_FILE" ] && [ -n "$EMBED_CA_B64" ]; then
+        CA_PEM="$(printf '%s' "$EMBED_CA_B64" | base64 -d 2>/dev/null)"
+    fi
     if [ -n "$CA_PEM" ]; then
+        # Any PEM-source anchor is fingerprint-verified when a
+        # fingerprint was published (embedded __COPS_CA_FP__ or --ca-fp):
+        # the bytes may cross an unauthenticated channel but are trusted
+        # only on an exact match.  Operator PEM with no --ca-fp is
+        # explicit trust and skips the check.
+        if [ -n "$CA_FP" ]; then
+            _GOT_FP="$(printf '%s\n' "$CA_PEM" | openssl x509 -noout \
+                -fingerprint -sha256 2>/dev/null \
+                | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
+            _WANT_FP="$(printf '%s' "$CA_FP" | tr -d '[:space:]:' | tr 'A-F' 'a-f')"
+            if [ -z "$_GOT_FP" ] || [ "$_GOT_FP" != "$_WANT_FP" ]; then
+                log "CA fingerprint mismatch (got ${_GOT_FP:-none}) — refusing to trust"
+                exit 1
+            fi
+            log "agent CA verified by fingerprint"
+        fi
         printf '%s\n' "$CA_PEM" > "$CA_FILE"
     elif [ ! -s "$CA_FILE" ]; then
         if [ -n "$CA_FP" ]; then
@@ -300,12 +342,18 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
             # then the downloaded CA is trusted ONLY after its SHA-256
             # fingerprint matches the embedded value.  No credential is
             # ever sent before both checks succeed; there is no -k or
-            # --insecure anywhere in this installer.
+            # --insecure anywhere in this installer.  Pin-only https can
+            # fail on older libcurl when the edge serves the CA in its
+            # chain, so the public CA fetch retries over the plaintext
+            # bootstrap lane when it is open — the fingerprint check
+            # below is what actually authenticates the bytes.
             EDGE_PIN="__COPS_EDGE_PIN__"
             case "$EDGE_PIN" in *COPS*|"") EDGE_PIN="" ;; esac
             _PIN_ARG=""
             [ -n "$EDGE_PIN" ] && _PIN_ARG="--pinnedpubkey $EDGE_PIN"
             curl -fsSL $_PIN_ARG $CURL_NET "$SERVER/api/v1/agents/ca" \
+                -o "$_CA_DL" 2>/dev/null || \
+            curl -fsSL $CURL_NET "http://${SERVER#*://}/api/v1/agents/ca" \
                 -o "$_CA_DL" || { log "CA fetch FAILED"; exit 1; }
             _GOT_FP="$(openssl x509 -in "$_CA_DL" -noout -fingerprint -sha256 \
                 2>/dev/null | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"

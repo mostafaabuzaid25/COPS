@@ -1647,6 +1647,23 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             fp = ""
         body = body.replace("__COPS_CA_FP__", fp)
+        # Agent CA PEM (base64) — embedded so the node needs no second
+        # TLS fetch to establish trust.  The edge context serves the CA
+        # alongside the leaf (OpenSSL auto-completes the chain from the
+        # verify store) and libcurl builds that only override depth-0
+        # errors for --pinnedpubkey refuse that self-signed chain cert;
+        # fetching the CA with a pin-only curl hits the very check the
+        # pin exists to bootstrap around.  The CA is public bootstrap
+        # material (it is served unauthenticated at /api/v1/agents/ca by
+        # design), and the script still fingerprint-verifies it before
+        # trusting it.
+        ca_b64 = ""
+        try:
+            with open(AGENT_CA_FILE, "rb") as cf:
+                ca_b64 = base64.b64encode(cf.read()).decode()
+        except Exception:
+            ca_b64 = ""
+        body = body.replace("__COPS_CA_B64__", ca_b64)
         # Edge SPKI pin — lets a fresh node verify THIS TLS peer without
         # trusting the CA yet:  curl --pinnedpubkey sha256//<pin> ...
         # Hostname/SAN checks still apply; the pin replaces CA trust only.

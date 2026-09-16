@@ -1733,6 +1733,23 @@ cops_agent_edge_spki_pin <- function() {
   if (nzchar(pin)) paste0("sha256//", pin) else ""
 }
 
+#' Agent CA as single-line base64 PEM — embedded into generated install
+#' commands as --cacert material.  The edge TLS context serves the CA
+#' alongside the leaf (Python ssl completes the chain from the verify
+#' store) and libcurl builds where --pinnedpubkey overrides only
+#' depth-0 errors reject the self-signed chain cert (curl error 60).
+#' Supplying the CA — public bootstrap material, also served
+#' unauthenticated at /api/v1/agents/ca — lets the chain verify on any
+#' curl; the SPKI pin still authenticates the leaf key.
+cops_agent_ca_b64 <- function() {
+  ca <- tryCatch(cops_agent_ca_paths(), error = function(e) NULL)
+  if (is.null(ca) || !file.exists(ca$ca_crt)) return("")
+  res <- exec_local_bash(sprintf(
+    "openssl base64 -A -in %s 2>/dev/null", shQuote(ca$ca_crt)))
+  b64 <- gsub("[^A-Za-z0-9+/=]", "", cops_or_dash(res$stdout, ""))
+  if (nzchar(b64)) b64 else ""
+}
+
 #' Subject Alternative Names on the edge certificate — parsed once per
 #' call (the cert is small and this runs only when a command renders).
 #' Returns list(dns=..., ips=...).
@@ -1779,8 +1796,9 @@ cops_mgmt_ip <- function() {
 #' The bst-* rides in the URL path — the edge embeds it into the served
 #' script, so no credential ever leaves as an argument a user could
 #' mistype.  All modes keep full TLS verification: --pinnedpubkey
-#' authenticates the edge peer until the script verifies the agent CA
-#' by fingerprint; no -k/--insecure appears anywhere.
+#' authenticates the edge peer and --cacert carries the (public,
+#' fingerprint-verified) agent CA so the served leaf+CA chain verifies
+#' on every libcurl vintage; no -k/--insecure appears anywhere.
 #' Modes:  hostname  — https://<mgmt-host>:<port>/cops-agent.sh/<bst>
 #'         resolve   — curl --resolve <host>:<port>:<ip> (no /etc/hosts)
 #'         direct-ip — https://<ip>:<port>/... ONLY when the edge cert's
@@ -1795,6 +1813,9 @@ cops_agent_install_command <- function(token, mode = "hostname",
   if (!nzchar(port)) port <- "443"
   pin <- cops_agent_edge_spki_pin()
   pin_arg <- if (nzchar(pin)) sprintf(" --pinnedpubkey '%s'", pin) else ""
+  ca_b64 <- cops_agent_ca_b64()
+  ca_arg <- if (nzchar(ca_b64)) sprintf(
+    " --cacert <(echo '%s' | base64 -d)", ca_b64) else ""
   ip <- cops_mgmt_ip()
   mode <- match.arg(as.character(mode),
                     c("hostname", "resolve", "direct-ip"))
@@ -1809,8 +1830,8 @@ cops_agent_install_command <- function(token, mode = "hostname",
         ip = ip))
     }
     return(list(ok = TRUE, mode = mode, command = sprintf(
-      "curl -fsSL%s https://%s:%s/cops-agent.sh/%s | sudo bash",
-      pin_arg, ip, port, token), ip = ip))
+      "curl -fsSL%s%s https://%s:%s/cops-agent.sh/%s | sudo bash",
+      pin_arg, ca_arg, ip, port, token), ip = ip))
   }
   if (identical(mode, "resolve")) {
     if (!nzchar(ip)) {
@@ -1820,13 +1841,13 @@ cops_agent_install_command <- function(token, mode = "hostname",
                          "COPS_MGMT_IP."), ip = ip))
     }
     return(list(ok = TRUE, mode = mode, command = sprintf(
-      paste0("curl --resolve %s:%s:%s \\\n     -fsSL%s ",
+      paste0("curl --resolve %s:%s:%s \\\n     -fsSL%s%s ",
              "%s/cops-agent.sh/%s | sudo bash"),
-      host, port, ip, pin_arg, url, token), ip = ip))
+      host, port, ip, pin_arg, ca_arg, url, token), ip = ip))
   }
   list(ok = TRUE, mode = mode, command = sprintf(
-    "curl -fsSL%s %s/cops-agent.sh/%s | sudo bash",
-    pin_arg, url, token), ip = ip)
+    "curl -fsSL%s%s %s/cops-agent.sh/%s | sudo bash",
+    pin_arg, ca_arg, url, token), ip = ip)
 }
 
 #' Begin a one-command install: journal the job (WAITING_FOR_NODE) and
