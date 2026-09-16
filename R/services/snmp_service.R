@@ -140,6 +140,30 @@ cops_snmp_cred_conf <- function(cred, version = "2c") {
   } else NULL
 }
 
+#' Secret values carried by a credential — used to scrub freeform text
+#' (Net-SNMP stderr/stdout) before it enters results, diagnostics, events,
+#' or logs.  Key-based redaction cannot help once a secret is embedded in
+#' a tool's error string, so the literal values are stripped at the exec
+#' boundary where they are still known.
+cops_snmp_secret_values <- function(cred) {
+  c <- if (is.list(cred) && !is.null(cred$cred)) cred$cred else cred
+  if (!is.list(c)) return(character(0))
+  vals <- vapply(COPS_SECRET_KEYS, function(k)
+    cops_or_dash(c[[k]], ""), character(1))
+  unique(vals[nzchar(vals)])
+}
+
+#' Replace every known secret value in `text` with "[REDACTED]".  Called
+#' on Net-SNMP stdout/stderr inside cops_snmp_exec so a config-parse error
+#' echoing `defCommunity <secret>` can never reach logs/Jobs/API/UI.
+cops_snmp_scrub <- function(text, cred) {
+  text <- cops_or_dash(text, "")
+  for (v in cops_snmp_secret_values(cred)) {
+    text <- gsub(v, "[REDACTED]", text, fixed = TRUE)
+  }
+  text
+}
+
 #' Execute a Net-SNMP read through the provider boundary.
 #' `op` is one of get/getnext/bulkwalk; `oids` are profile-supplied.
 #' Returns list(ok, values{named by oid}, latency_ms, error) — the
@@ -210,8 +234,8 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   res <- exec_local_bash(sprintf("%s %s %s", env_prefix, bin,
                                  paste(shQuote(args), collapse = " ")))
   latency <- round((proc.time()[3] - t0) * 1000)
-  out <- cops_or_dash(res$stdout, "")
-  err <- cops_or_dash(res$stderr, "")
+  out <- cops_snmp_scrub(res$stdout, cred)
+  err <- cops_snmp_scrub(res$stderr, cred)
   if (!isTRUE(res$ok) || (!nzchar(out) && nzchar(err))) {
     return(list(ok = FALSE, error = trimws(cops_or_dash(err, "poll_failed")),
                 latency_ms = latency, credential = "configured"))

@@ -184,3 +184,28 @@ cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
   ready <- TRUE
   con
 }
+
+#' Secret-key names redacted by cops_redact_secrets() — any map entry whose
+#' name matches (case-insensitive) is replaced with "[REDACTED]" before the
+#' object reaches logs, Jobs, alerts, API responses, or UI diagnostics.
+COPS_SECRET_KEYS <- c(
+  "community", "auth_key", "auth_passphrase", "priv_key",
+  "priv_passphrase", "password", "secret")
+
+#' Recursively redact secret-bearing fields in a list/map-like structure.
+#' Non-list values pass through untouched; nested lists recurse.  Use this
+#' on any object before it crosses a disclosure boundary — logging, job
+#' records, alert payloads, API JSON, or exception text shown to operators.
+cops_redact_secrets <- function(x) {
+  if (!is.list(x)) return(x)
+  nms <- names(x)
+  for (i in seq_along(x)) {
+    key <- if (!is.null(nms) && length(nms) >= i) tolower(nms[i]) else ""
+    if (nzchar(key) && key %in% COPS_SECRET_KEYS) {
+      x[[i]] <- "[REDACTED]"
+    } else if (is.list(x[[i]])) {
+      x[[i]] <- cops_redact_secrets(x[[i]])
+    }
+  }
+  x
+}

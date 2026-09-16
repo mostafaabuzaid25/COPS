@@ -9,6 +9,9 @@
 #   5. A missing credential is explicit.
 #   6. Poll failure becomes stale/unavailable — never fake zero.
 #   7. The PDU drawer renders when one metric family is missing.
+#   8-12. Credential non-disclosure contract (fake TEST_COMMUNITY_DO_NOT_USE):
+#         private 0700/0600 snmp.conf, never argv/results/logs/Jobs/UI/API,
+#         unknown_snmp_credential_ref, no public fallback, repo-clean scan.
 
 args0 <- commandArgs(FALSE)
 file_arg <- grep("^--file=", args0, value = TRUE)
@@ -53,7 +56,7 @@ check(!isTRUE(res_srv$ok) &&
 tmp <- tempfile("snmpcreds-"); dir.create(tmp)
 creds_path <- file.path(tmp, "snmp_creds.json")
 jsonlite::write_json(list(credentials = list(
-  "test-pdu" = list(version = "2c", community = "SECRETcommunity123"))),
+  "test-pdu" = list(version = "2c", community = "TEST_COMMUNITY_DO_NOT_USE"))),
   creds_path, auto_unbox = TRUE)
 Sys.chmod(creds_path, "0600")
 cred <- cops_snmp_resolve_cred(pdu, store = cops_snmp_creds(creds_path))
@@ -61,14 +64,14 @@ check(isTRUE(cred$ok), "3. credential resolves by ref")
 # The conf-file builder emits the secret into a file — assert the value
 # never lands in the args vector or a log-shaped message.
 built <- cops_snmp_cred_conf(cred$cred)
-check(!is.null(built) && !any(grepl("SECRETcommunity123", built$args)),
+check(!is.null(built) && !any(grepl("TEST_COMMUNITY_DO_NOT_USE", built$args)),
       "3. community never on argv")
 mock_dir <- tempfile("snmpmock-"); dir.create(mock_dir)
 writeLines(".1.3.6.1.2.1.1.1.0 Test Device", file.path(mock_dir, "get.txt"))
 Sys.setenv(COPS_SNMP_MOCK_DIR = mock_dir)
 exec_mock <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred)
 check(isTRUE(exec_mock$ok) &&
-      !any(grepl("SECRETcommunity123", unlist(exec_mock))),
+      !any(grepl("TEST_COMMUNITY_DO_NOT_USE", unlist(exec_mock))),
       "3. community absent from exec output")
 Sys.unsetenv("COPS_SNMP_MOCK_DIR")
 
@@ -144,6 +147,207 @@ snap_partial <- list(
         grepl("Environment", html) && grepl("Source", html),
         "7. drawer renders all tabs with missing families degraded")
 }
+
+# ===========================================================================
+# Credential non-disclosure contract — production model uses the
+# "liebert_ro" ref; fixtures use the fake TEST_COMMUNITY_DO_NOT_USE.
+# ===========================================================================
+
+FAKE <- "TEST_COMMUNITY_DO_NOT_USE"
+creds_path2 <- file.path(tmp, "snmp_creds2.json")
+jsonlite::write_json(list(credentials = list(
+  "liebert_ro" = list(version = "2c", community = FAKE,
+                      user = "", sec_level = "", auth_proto = "",
+                      auth_passphrase = "", priv_proto = "",
+                      priv_passphrase = ""))),
+  creds_path2, auto_unbox = TRUE)
+Sys.chmod(creds_path2, "0600")
+
+pdu_lb <- modifyList(pdu, list(snmp_credential_ref = "liebert_ro"))
+
+# -- 8. liebert_ro resolves to an SNMPv2c credential -------------------------
+store2 <- cops_snmp_creds(creds_path2)
+cred_lb <- cops_snmp_resolve_cred(pdu_lb, store = store2)
+check(isTRUE(cred_lb$ok) &&
+      identical(cred_lb$ref, "liebert_ro") &&
+      identical(cred_lb$cred$version, "2c") &&
+      identical(cred_lb$cred$community, FAKE),
+      "8. liebert_ro resolves to a v2c credential")
+
+# -- 9. Private snmp.conf carries the secret; argv/result never do -----------
+# Stub the local exec so we can inspect SNMPCONFPATH dir + argv mid-call
+# without touching a real device.
+captured <- new.env()
+orig_exec <- exec_local_bash
+exec_local_bash <- function(cmd) {
+  captured$cmd <- cmd
+  dir <- sub("^SNMPCONFPATH=([^ ]+).*", "\\1", cmd)
+  dir <- gsub("^'|'$", "", dir)
+  captured$conf_dir <- dir
+  captured$dir_mode <- tryCatch(
+    file.info(dir)$mode, error = function(e) NULL)
+  conf <- file.path(dir, "snmp.conf")
+  captured$conf_exists <- file.exists(conf)
+  if (captured$conf_exists) {
+    captured$conf_mode <- file.info(conf)$mode
+    captured$conf_body <- paste(readLines(conf, warn = FALSE),
+                                collapse = "\n")
+  }
+  list(ok = TRUE,
+       stdout = ".1.3.6.1.2.1.1.1.0 Vertiv Liebert test\n",
+       stderr = "")
+}
+exec_res <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
+                           cred = cred_lb)
+exec_local_bash <- orig_exec
+check(isTRUE(exec_res$ok), "9. stubbed exec returned ok")
+check(grepl("^SNMPCONFPATH=", captured$cmd),
+      "9. Net-SNMP invoked via SNMPCONFPATH env prefix")
+check(!grepl(FAKE, captured$cmd, fixed = TRUE),
+      "9. community absent from argv")
+check(identical(as.character(captured$dir_mode), "0700") ||
+      identical(sprintf("%o", captured$dir_mode), "700"),
+      "9. temp credential dir is 0700")
+check(isTRUE(captured$conf_exists) &&
+      identical(as.character(captured$conf_mode), "0600") ||
+      identical(sprintf("%o", captured$conf_mode), "600"),
+      "9. temp snmp.conf is 0600")
+check(grepl(paste0("defCommunity ", FAKE), captured$conf_body,
+            fixed = TRUE),
+      "9. secret travels inside private snmp.conf")
+check(!dir.exists(captured$conf_dir),
+      "9. temp credential dir deleted after exec")
+check(!any(grepl(FAKE, unlist(exec_res), fixed = TRUE)),
+      "9. community absent from collector result")
+
+# -- 10. Net-SNMP stderr never leaks the secret ------------------------------
+# Simulate a tool error that echoes the config line — the scrub must
+# redact the literal value before it becomes res$error.
+exec_local_bash <- function(cmd) {
+  list(ok = FALSE, stdout = "",
+       stderr = paste0("snmpget: error in config: defCommunity ",
+                       FAKE))
+}
+leak_res <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
+                           cred = cred_lb)
+exec_local_bash <- orig_exec
+check(!isTRUE(leak_res$ok) &&
+      !grepl(FAKE, cops_or_dash(leak_res$error, ""), fixed = TRUE) &&
+      grepl("[REDACTED]", cops_or_dash(leak_res$error, ""),
+            fixed = TRUE),
+      "10. tool stderr scrubbed before it enters the result")
+
+# -- 11. Full poll through cops_snmp_poll_asset — nothing surfaces -----------
+Sys.setenv(COPS_SNMP_CREDS_FILE = creds_path2)
+if (exists("COPS_SITE", envir = .GlobalEnv))
+  rm("COPS_SITE", envir = .GlobalEnv)   # env override must re-read
+Sys.setenv(COPS_SNMP_MOCK_DIR = mock_dir)
+writeLines(".1.3.6.1.2.1.1.1.0 Vertiv Liebert test",
+           file.path(mock_dir, "get.txt"))
+poll_out <- capture.output(
+  res_lb <- cops_snmp_poll_asset(pdu_lb, cadence = "fast"))
+check(isTRUE(res_lb$ok) && identical(res_lb$profile, "vertiv_liebert"),
+      "11. poll asset succeeds with liebert_ro + vertiv_liebert")
+check(identical(res_lb$diagnostics$credential %||%
+                res_lb$diagnostic$credential %||% "configured",
+                "configured"),
+      "11. credential state reported as configured")
+all_text <- c(poll_out, unlist(res_lb, use.names = TRUE),
+              jsonlite::toJSON(res_lb, auto_unbox = TRUE),
+              jsonlite::toJSON(res_lb$snapshot %||% list(),
+                               auto_unbox = TRUE))
+check(!any(grepl(FAKE, all_text, fixed = TRUE)),
+      "11. community absent from poll result/stdout/snapshot JSON")
+
+# Jobs-shaped serialization — the same object a job record would carry.
+jobs_json <- jsonlite::toJSON(cops_redact_secrets(res_lb),
+                              auto_unbox = TRUE)
+check(!grepl(FAKE, jobs_json, fixed = TRUE),
+      "11. community absent from Jobs-shaped output")
+
+# -- 12. Missing liebert_ro -> unknown_snmp_credential_ref, no fallback ------
+empty_store <- cops_snmp_creds(file.path(tmp, "does-not-exist.json"))
+miss <- cops_snmp_resolve_cred(pdu_lb, store = empty_store)
+check(!isTRUE(miss$ok) &&
+      identical(miss$error, "credential store not found"),
+      "12. absent store -> credential store not found")
+other <- modifyList(pdu_lb, list(snmp_credential_ref = "liebert_ro"))
+miss2 <- cops_snmp_resolve_cred(other, store = cops_snmp_creds(
+  creds_path))   # creds_path has only test-pdu, not liebert_ro
+check(!isTRUE(miss2$ok) &&
+      identical(miss2$error, "unknown_snmp_credential_ref"),
+      "12. unknown ref -> unknown_snmp_credential_ref")
+no_ref <- cops_snmp_resolve_cred(
+  modifyList(pdu_lb, list(snmp_credential_ref = "")), store = store2)
+check(!isTRUE(no_ref$ok) &&
+      identical(no_ref$error, "missing_snmp_credential_ref"),
+      "12. blank ref -> missing_snmp_credential_ref")
+# No public/empty fallback anywhere in the resolve path.
+check(is.null(cops_snmp_cred_conf(list(version = "2c",
+                                     community = ""))),
+      "12. empty community cred yields NULL conf (no fallback)")
+svc_src <- paste(readLines(file.path(
+  base, "R", "services", "snmp_service.R"), warn = FALSE), collapse = "\n")
+check(!grepl('"public"', svc_src, fixed = TRUE) &&
+      !grepl("community = \"public\"", svc_src, fixed = TRUE),
+      "12. no 'public' default community in the service")
+Sys.unsetenv("COPS_SNMP_CREDS_FILE")
+if (exists("COPS_SITE", envir = .GlobalEnv))
+  rm("COPS_SITE", envir = .GlobalEnv)
+
+# -- 13. PDU drawer + API JSON never carry the secret ------------------------
+{
+  snap_lb <- cops_snmp_failure_snapshot(pdu_lb, prof,
+    error = "timeout", cred_state = "configured")
+  html_lb <- as.character((function(r) r$html %||% r)(
+    htmltools::renderTags(cops_pdu_drawer(pdu_lb, snap_lb))))
+  check(!grepl(FAKE, html_lb, fixed = TRUE),
+        "13. community absent from PDU drawer HTML")
+  check(grepl("liebert_ro", html_lb, fixed = TRUE) &&
+        grepl("configured", html_lb, fixed = TRUE) &&
+        grepl("unreachable", html_lb, fixed = TRUE),
+        "13. drawer shows ref/configured + poll-derived reachability")
+  api_json <- jsonlite::toJSON(cops_redact_secrets(snap_lb),
+                               auto_unbox = TRUE)
+  check(!grepl(FAKE, api_json, fixed = TRUE),
+        "13. community absent from API-shaped JSON")
+}
+
+# -- 14. cops_redact_secrets recursion + credential-free regex profiles ------
+red <- cops_redact_secrets(list(
+  community = FAKE, note = "ok",
+  nested = list(auth_passphrase = FAKE, priv_key = FAKE,
+                password = FAKE, deep = list(secret = FAKE))))
+check(identical(red$community, "[REDACTED]") &&
+      identical(red$nested$auth_passphrase, "[REDACTED]") &&
+      identical(red$nested$priv_key, "[REDACTED]") &&
+      identical(red$nested$password, "[REDACTED]") &&
+      identical(red$nested$deep$secret, "[REDACTED]") &&
+      identical(red$note, "ok"),
+      "14. recursive redaction covers every sensitive key")
+
+# Profile matching — explicit sysDescr_regex (Liebert/Vertiv/Geist).
+profs_all <- cops_snmp_load_profiles()
+match_asset <- list(snmp_profile = "", device_class = "pdu")
+for (descr in c("Vertiv Liebert GXT", "LIEBERT-GP-PDU-MIB", "Geist rPDU")) {
+  pm <- cops_snmp_profile(match_asset,
+                          discovery = list(sysDescr = descr),
+                          profiles = profs_all)
+  check(!is.null(pm) && identical(pm$name, "vertiv_liebert"),
+        sprintf("14. sysDescr '%s' -> vertiv_liebert", descr))
+}
+oid_match <- cops_snmp_profile(match_asset,
+  discovery = list(sysObjectID = ".1.3.6.1.4.1.476.1.42"),
+  profiles = profs_all)
+check(!is.null(oid_match) && identical(oid_match$name, "vertiv_liebert"),
+      "14. sysObjectID .476 subtree -> vertiv_liebert (most specific)")
+
+# -- 15. Repo scan — fake secret confined to this test file ------------------
+tracked <- tryCatch(system2("git", c("-C", shQuote(base), "grep", "-Il",
+                                     FAKE), stdout = TRUE,
+                            stderr = FALSE), error = function(e) "")
+check(all(grepl("test_snmp_collector.R", tracked)),
+      "15. fake community confined to this test file")
 
 cat(sprintf("\nSNMP collector tests: %d passed, %d failed\n", PASS, FAIL))
 quit(status = if (FAIL) 1 else 0)

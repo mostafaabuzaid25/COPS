@@ -504,12 +504,20 @@ journalctl -u cops-hpc-ops-websockify -f
   `bin/cops-snmp-discover`; profiles in `config/snmp_profiles/*.yml`;
   assets in `snmp_assets.csv` (beside racks.csv /
   `COPS_SNMP_ASSETS_FILE`); secrets only in `site$snmp_creds_file`
-  (`COPS_SNMP_CREDS_FILE`) keyed by `snmp_credential_ref` → temp `0600`
-  snmp.conf.  Infra classes only (pdu/switch/ups/…; servers refused),
-  read-only, honest unavailable snapshots.  `COPS_SNMP_MOCK_DIR` for
-  deterministic tests.  Bound PDUs open the dedicated drawer
-  (`R/pdu_ui.R`) — Overview/Phases & Banks/Outlets/Environment/Events/
-  Source with SNMP provenance.
+  (`COPS_SNMP_CREDS_FILE`, template `config/snmp_creds.example.json`;
+  Vertiv ref `liebert_ro`) keyed by `snmp_credential_ref` → private
+  `0700` dir + `0600` snmp.conf.  Infra classes only
+  (pdu/switch/ups/…; servers refused), read-only, honest unavailable
+  snapshots.  `COPS_SNMP_MOCK_DIR` for deterministic tests.  Net-SNMP
+  stdout/stderr is secret-scrubbed at the exec boundary;
+  `cops_redact_secrets()` (R/utils.R) rewrites
+  community/auth_*/priv_*/password/secret keys to `[REDACTED]` at
+  log/Job/API boundaries.  Profile matching: `sysDescr` literal,
+  `sysDescr_regex` PCRE, `sysObjectID` globs most-specific-first.
+  Bound PDUs open the dedicated drawer (`R/pdu_ui.R`) —
+  Overview/Phases & Banks/Outlets/Environment/Events/Source with SNMP
+  provenance; Source separates credential `configured` from
+  poll-derived reachability and shows the ref, never the secret.
 - pip index: `bin/cops-repo-publish` builds both wheels into
   `/var/lib/cops/agent-repo/pypi/packages/` + regenerates the PEP 503
   index.  Nodes are installed individually by the operator via

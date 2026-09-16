@@ -264,7 +264,7 @@ Then verify representative targets:
 
 ## SNMP
 
-Infrastructure devices (switches, PDUs, UPSs, environmental) are polled by `bin/cops-snmp-poll`. To enable it: declare each device in `snmp_assets.csv` (see `config/snmp_assets.example.csv`) with a device class, vendor profile, and `snmp_credential_ref`; place the referenced community/SNMPv3 material in `site$snmp_creds_file` (`COPS_SNMP_CREDS_FILE`, default `/etc/cops-hpc-ops/snmp_creds.json`, root-only 0600); and permit the management host's read-only SNMP access on the devices. Credentials never enter rack CSVs, argv, logs, or the browser.
+Infrastructure devices (switches, PDUs, UPSs, environmental) are polled by `bin/cops-snmp-poll`. To enable it: declare each device in `snmp_assets.csv` (see `config/snmp_assets.example.csv`) with a device class, vendor profile, and `snmp_credential_ref`; place the referenced community/SNMPv3 material in `site$snmp_creds_file` (`COPS_SNMP_CREDS_FILE`, default `/etc/cops-hpc-ops/snmp_creds.json`, root-only `0600` — template in `config/snmp_creds.example.json`); and permit the management host's read-only SNMP access on the devices. Credentials never enter rack CSVs, argv, logs, or the browser. `./bin/cops-sanity-check` reports `<ref> configured` and profile/tool readiness without printing secret material.
 
 ## Related documentation
 

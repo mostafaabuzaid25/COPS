@@ -503,6 +503,78 @@ check_connectivity <- function() {
   }
 }
 
+check_snmp <- function() {
+  cat("\n--- SNMP infrastructure collector ---\n")
+
+  source("R/utils.R")
+  source("R/snmp_profiles.R")
+  source("R/services/snmp_service.R")
+
+  creds_file <- as.character(site$snmp_creds_file %||%
+    Sys.getenv("COPS_SNMP_CREDS_FILE", "/etc/cops-hpc-ops/snmp_creds.json"))
+
+  # Which credential refs does the asset inventory actually require?
+  assets <- cops_snmp_load_assets()
+  refs <- sort(unique(trimws(assets$snmp_credential_ref[
+    nzchar(trimws(assets$snmp_credential_ref))])))
+  configured <- nrow(assets) > 0L
+
+  if (!file_exists(creds_file)) {
+    (if (configured) fail else warn)(
+      "SNMP credentials file not found: ", creds_file)
+  } else {
+    perms <- stat_perms(creds_file)
+    mode <- sub(" .*", "", perms)
+    if (nzchar(mode) && grepl("^[0-7]+$", mode)) {
+      grp_other <- as.integer(substr(mode, nchar(mode) - 1L, nchar(mode)))
+      if (grp_other == 0L) {
+        pass("SNMP credentials file owner-only (", perms, ")")
+      } else {
+        fail("SNMP credentials file readable by group/other (",
+             perms, ") — must be 0600/0400")
+      }
+    } else {
+      warn("SNMP credentials file permissions unreadable: ", creds_file)
+    }
+
+    store <- cops_snmp_creds(creds_file)
+    if (isTRUE(store$ok)) {
+      pass("SNMP credentials JSON parses")
+      for (ref in refs) {
+        if (ref %in% names(store$credentials)) {
+          pass(ref, " configured")
+        } else {
+          fail("unknown_snmp_credential_ref: ", ref,
+               " (required by snmp_assets.csv)")
+        }
+      }
+      if (!length(refs)) skip("no SNMP credential refs in asset inventory")
+    } else {
+      fail("SNMP credentials unreadable: ",
+           cops_or_dash(store$error, "parse error"))
+    }
+  }
+
+  # Profiles referenced by the inventory must load — vertiv_liebert is the
+  # production PDU profile and is always expected to be present.
+  profiles <- tryCatch(cops_snmp_load_profiles(), error = function(e) NULL)
+  if (is.null(profiles)) {
+    fail("SNMP profiles failed to load")
+  } else {
+    wanted <- sort(unique(c("vertiv_liebert",
+      assets$snmp_profile[nzchar(assets$snmp_profile)])))
+    for (pn in wanted) {
+      if (pn %in% names(profiles)) pass(pn, " profile loaded")
+      else fail("SNMP profile missing: ", pn)
+    }
+  }
+
+  for (tool in c("snmpget", "snmpgetnext", "snmpbulkwalk")) {
+    if (nzchar(Sys.which(tool))) pass(tool, " available")
+    else warn(tool, " not found in PATH — SNMP collection unavailable")
+  }
+}
+
 check_documentation <- function() {
   cat("\n--- Documentation ---\n")
   docs <- c("README.md", "CHANGELOG.md", "AGENTS.md", "HANDOVER.md",
@@ -547,6 +619,7 @@ check_r_sources()
 check_services()
 check_ports()
 check_connectivity()
+check_snmp()
 check_documentation()
 check_health()
 

@@ -7,7 +7,7 @@ device_class: pdu
 vendor: Vertiv
 match:
   sysObjectID: ".1.3.6.1.4.1.476.*|.1.3.6.1.4.1.21239.*"
-  sysDescr: "liebert|vertiv|geist"
+  sysDescr_regex: "(liebert|vertiv|geist)"
 oids:
   system.description:   {oid: ".1.3.6.1.2.1.1.1.0",   unit: "",        cadence: slow,   type: inventory}
   system.uptime:        {oid: ".1.3.6.1.2.1.1.3.0",   unit: seconds,   scale: 0.01,     cadence: normal}

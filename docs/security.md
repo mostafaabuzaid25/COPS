@@ -172,9 +172,15 @@ no data-view grant receive an empty operational snapshot.
   `curl --resolve` hints).
 - SNMP credentials are reference-resolved: `snmp_assets.csv` carries only
   a `snmp_credential_ref`; community/SNMPv3 material lives solely in
-  `site$snmp_creds_file` and reaches Net-SNMP through a private `0600`
-  temp `snmp.conf` — never argv, logs, Jobs, browser state, or URLs.
-  The collector exposes reads only; there is no SNMP SET path.
+  `site$snmp_creds_file` (root-owned `0600`) and reaches Net-SNMP through
+  a private `0700`/`0600` temp `snmp.conf` — never argv, logs, Jobs,
+  browser state, or URLs. Net-SNMP stdout/stderr is scrubbed for known
+  secret values before it enters results, and `cops_redact_secrets()`
+  recursively rewrites `community`/`auth_*`/`priv_*`/`password`/`secret`
+  fields to `[REDACTED]` at log/Job/API/diagnostic boundaries. The PDU
+  drawer shows `Credential: configured` and `Credential ref: <ref>` only —
+  reachability is a separate poll-derived state, never inferred from the
+  credential. The collector exposes reads only; there is no SNMP SET path.
 - Agent updates are exact-version and verified: the installer and the
   updater's staged unit pin `==version`, assert `pip show` equals the
   request (RPM-style `1.1.0-0.devN` normalizes to PEP440 `1.1.0.devN`),

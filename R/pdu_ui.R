@@ -72,6 +72,12 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
   health <- if (identical(quality, "good")) "Healthy" else
     if (identical(quality, "stale")) "Stale" else "Unavailable"
   cred_state <- cops_or_dash(diag$credential, "missing")
+  cred_ref <- cops_or_dash(asset$snmp_credential_ref, "")
+  # Reachability is a POLL FACT, never inferred from credential presence:
+  # good -> reachable, stale -> stale data, otherwise unreachable/never
+  # polled.  A configured credential alone must not render "Connected".
+  reach <- if (!length(snap)) "no poll yet" else
+    switch(quality, good = "reachable", stale = "stale", "unreachable")
 
   metric <- function(nm) cops_pdu_metric(metrics, nm)
   card <- function(label, nm) {
@@ -96,9 +102,9 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
     div(class = "cops-drawer-pills",
       badge("HEALTH", health,
             switch(quality, good = "good", stale = "warn", "bad")),
-      badge("SNMP", if (identical(cred_state, "configured"))
-              "Connected" else "No credential",
-            if (identical(cred_state, "configured")) "good" else "bad"),
+      badge("SNMP", reach,
+            switch(quality, good = "good", stale = "warn",
+                   if (length(snap)) "bad" else "neutral")),
       badge("LAST POLL", cops_pdu_poll_age(snap), "info"),
       badge("DATA QUALITY", quality,
             switch(quality, good = "good", stale = "warn", "bad")),
@@ -177,6 +183,8 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
     cops_kv("Last failed poll", cops_or_dash(diag$last_failed_poll, "—")),
     cops_kv("Error", cops_or_dash(diag$error, "none")),
     cops_kv("Credential", cred_state),
+    cops_kv("Credential ref", if (nzchar(cred_ref)) cred_ref else "—"),
+    cops_kv("SNMP reachability", reach),
     div(class = "cops-pdu-note",
       "Credential material is resolved server-side by reference and is never displayed."),
     div(class = "cops-section-title", "Metric → OID map"),

@@ -13,6 +13,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### SNMP credential model hardening + profile matching fix
+
+- **Profile matching** (`R/snmp_profiles.R`): added explicit
+  `sysDescr_regex` (case-insensitive PCRE) alongside literal `sysDescr`;
+  `sysObjectID` globs now resolve most-specific-first so a broad
+  catch-all arm can no longer shadow a vendor subtree regardless of
+  file-order. `vertiv_liebert`, `environmental`, `nvidia_mellanox`, and
+  `ups_generic` alternations are now regexes — Liebert/Vertiv/Geist
+  descriptions correctly select `vertiv_liebert`.
+- **Credential non-disclosure**: `cops_snmp_scrub()` strips known secret
+  values from Net-SNMP stdout/stderr at the exec boundary so a config
+  parse error can never echo `defCommunity <secret>` into results;
+  `cops_redact_secrets()` (`R/utils.R`) recursively rewrites
+  `community`/`auth_*`/`priv_*`/`password`/`secret` fields to
+  `[REDACTED]` and is applied at the `--json` boundary of
+  `bin/cops-snmp-poll` / `bin/cops-snmp-discover`.
+- **PDU drawer state separation**: the SNMP badge now reports
+  poll-derived reachability (`reachable`/`stale`/`unreachable`/`no poll
+  yet`) instead of implying "Connected" from a configured credential;
+  the Source tab shows `Credential` (configured/missing), `Credential
+  ref` (e.g. `liebert_ro`), and `SNMP reachability` — never secret
+  material.
+- **Config model**: `config/snmp_creds.example.json` is the placeholder
+  template for the runtime store (`<SNMP-COMMUNITY>` only, with the
+  forward-compatible SNMPv3 keys); `config/snmp_assets.example.csv`
+  references `liebert_ro`. `./bin/cops-sanity-check` gained an "SNMP
+  infrastructure collector" section: credential file exists/parses/
+  owner-only mode, every inventory-required ref resolves, referenced
+  profiles load, `snmpget`/`snmpgetnext`/`snmpbulkwalk` present — output
+  is `<ref> configured` statuses only, never secret values.
+- **Tests**: `tests/test_snmp_collector.R` extended to 44 assertions
+  covering the full contract — `liebert_ro` resolves v2c, private
+  `0700`/`0600` `snmp.conf` carries the secret and is deleted after the
+  poll, the community is absent from argv/results/stdout/Jobs-shaped
+  JSON/drawer HTML/API JSON, tool stderr is scrubbed, missing refs give
+  `unknown_snmp_credential_ref`, no `public`/empty fallback exists, and
+  the fake test community is confined to the test file.
+
 ### SNMP infrastructure collector + simplified install + auto-profile + PDU drawer
 
 - **SNMP collector** (new): `R/services/snmp_service.R`,

@@ -76,9 +76,9 @@ for (i in seq_len(nrow(assets))) {
 }
 ok_n <- sum(vapply(results, function(r) isTRUE(r$ok), logical(1)))
 if (as_json) {
-  cat(jsonlite::toJSON(list(
+  cat(jsonlite::toJSON(cops_redact_secrets(list(
     ok = ok_n > 0L, polled = nrow(assets), ok_count = ok_n,
-    cadence = cadence, results = results), auto_unbox = TRUE), "\n")
+    cadence = cadence, results = results)), auto_unbox = TRUE), "\n")
 } else {
   for (r in results) {
     cat(sprintf("%-24s %s\n",

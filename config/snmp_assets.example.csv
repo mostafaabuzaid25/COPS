@@ -23,7 +23,7 @@
 #                        bound PDU opens the operational drawer in Racks
 #
 asset_id,hostname,management_ip,device_class,vendor,model,serial,firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,rack,bay
-pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,,,vertiv_liebert,2c,pdu-ro,1,KH03,1.1
+pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,,,vertiv_liebert,2c,liebert_ro,1,KH03,1.1
 sw-kh03-tor,sw-kh03-tor,10.0.0.12,switch,Cisco,Nexus,,,cisco,3,sw-ro-v3,1,KH03,
 ups-main-a,ups-main-a,10.0.0.13,ups,APC,Smart-UPS,,,ups_generic,2c,ups-ro,1,,
 env-kh03,env-kh03,10.0.0.14,environmental,,,,,environmental,2c,env-ro,1,KH03,

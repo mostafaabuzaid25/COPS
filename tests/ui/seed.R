@@ -70,7 +70,7 @@ writeLines(c(
   paste0("asset_id,hostname,management_ip,device_class,vendor,model,serial,",
          "firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,",
          "rack,bay"),
-  "pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,SN12345,1.0.4,vertiv_liebert,2c,pdu-fixture,1,KH03,1.1"
+  "pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,SN12345,1.0.4,vertiv_liebert,2c,liebert_ro,1,KH03,1.1"
 ), file.path(dirname(Sys.getenv("COPS_RACKS")), "snmp_assets.csv"))
 dir.create(file.path(coll, "snmp"), recursive = TRUE, showWarnings = FALSE)
 mk_metric <- function(metric, value, unit, oid, quality = "good") list(

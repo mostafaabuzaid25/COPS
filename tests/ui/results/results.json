@@ -192,7 +192,7 @@
   {
     "name": "command carries bst- bootstrap token in URL path",
     "ok": true,
-    "extra": "curl -fsSL --pinnedpubkey 'sha256//GZMTpVHMM/SLQ3moFXoXIwLczKAzYcAJ7hoMQrQjXa4=' https://cops-mgmt:3836/cops-agent.sh/bst-e154a0fa81a98b899f"
+    "extra": "curl -fsSL --pinnedpubkey 'sha256//ZLYo04QtlpAzqktiSIQxbeZ4OsKBYwPN7vN6H5+u6vU=' https://cops-mgmt:3836/cops-agent.sh/bst-d5ea2738fea43a488c"
   },
   {
     "name": "command fetches cops-agent.sh over :3836",
@@ -227,7 +227,7 @@
   {
     "name": "job metadata shown",
     "ok": true,
-    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//GZMTpVHMM/SLQ3moFXoXIwLczKAzYcAJ7hoMQrQj"
+    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//ZLYo04QtlpAzqktiSIQxbeZ4OsKBYwPN7vN6H5+u"
   },
   {
     "name": "three management-connection modes offered",
@@ -237,7 +237,7 @@
   {
     "name": "no-DNS command uses curl --resolve",
     "ok": true,
-    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//GZMTpVHMM/SLQ3moFXoXIwLczKAzYcAJ7hoMQrQjXa4=' https://cops-mgmt:3836/cops-agent.sh/b"
+    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//ZLYo04QtlpAzqktiSIQxbeZ4OsKBYwPN7vN6H5+u6vU=' https://cops-mgmt:3836/cops-agent.sh/b"
   },
   {
     "name": "no-DNS command keeps hostname URL for SNI",
@@ -252,7 +252,7 @@
   {
     "name": "direct-IP either SAN-gated or shows unavailable message",
     "ok": true,
-    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-a163ee8a594f"
+    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-e0feb2b34438"
   },
   {
     "name": "direct-IP refusal points at --resolve",

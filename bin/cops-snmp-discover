@@ -47,7 +47,7 @@ if (!nrow(row)) {
 asset <- as.list(row[1L, , drop = FALSE])
 res <- cops_snmp_discover(asset, subtree = subtree)
 if (as_json) {
-  cat(jsonlite::toJSON(res, auto_unbox = TRUE), "\n")
+  cat(jsonlite::toJSON(cops_redact_secrets(res), auto_unbox = TRUE), "\n")
 } else if (isTRUE(res$ok)) {
   for (oid in names(res$values)) cat(oid, "=", res$values[[oid]], "\n")
 } else {

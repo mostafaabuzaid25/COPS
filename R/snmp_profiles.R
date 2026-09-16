@@ -37,8 +37,13 @@ cops_snmp_load_profiles <- function(dir = cops_snmp_profiles_dir()) {
 
 #' Resolve the profile for an infrastructure asset record.
 #' `snmp_profile` on the asset wins; otherwise the first profile whose
-#' `match` hints agree with discovery facts (sysObjectID/sysDescr) is
-#' used; `generic` is the final fallback.
+#' `match` hints agree with discovery facts is used; `generic` is the
+#' final fallback.
+#'
+#' Match semantics are deliberately unambiguous:
+#'   match.sysObjectID    — glob: `*` wildcard, `|` alternation, anchored
+#'   match.sysDescr       — literal case-insensitive substring
+#'   match.sysDescr_regex — regular expression (PCRE, case-insensitive)
 cops_snmp_profile <- function(asset, discovery = NULL,
                               profiles = NULL) {
   if (is.null(profiles)) profiles <- cops_snmp_load_profiles()
@@ -49,17 +54,38 @@ cops_snmp_profile <- function(asset, discovery = NULL,
   }
   if (!is.null(discovery)) {
     sys_oid <- cops_or_dash(discovery$sysObjectID, "")
-    sys_descr <- tolower(cops_or_dash(discovery$sysDescr, ""))
+    sys_descr_raw <- cops_or_dash(discovery$sysDescr, "")
+    sys_descr <- tolower(sys_descr_raw)
+    # sysObjectID is authoritative — the MOST SPECIFIC matching arm wins
+    # (longest literal prefix), so a broad catch-all glob can never shadow
+    # a vendor-specific subtree regardless of filename sort order.
+    best <- NULL; best_score <- -1
+    if (nzchar(sys_oid)) {
+      for (p in profiles) {
+        mo <- cops_or_dash((p$match %||% list())$sysObjectID, "")
+        if (!nzchar(mo)) next
+        for (arm in strsplit(mo, "|", fixed = TRUE)[[1L]]) {
+          arm <- trimws(arm)
+          pat <- paste0("^", gsub(".", "\\.", arm, fixed = TRUE))
+          pat <- gsub("\\*", ".*", pat)
+          if (grepl(pat, sys_oid)) {
+            score <- nchar(gsub("*", "", arm, fixed = TRUE))
+            if (score > best_score) { best <- p; best_score <- score }
+          }
+        }
+      }
+      if (!is.null(best)) return(best)
+    }
+    # sysDescr literal first, then regex — first match in file order.
     for (p in profiles) {
       m <- p$match %||% list()
-      mo <- cops_or_dash(m$sysObjectID, "")
-      if (nzchar(mo) && nzchar(sys_oid)) {
-        pat <- paste0("^", gsub(".", "\\.", mo, fixed = TRUE))
-        pat <- gsub("\\*", ".*", pat)
-        if (grepl(pat, sys_oid)) return(p)
-      }
       md <- tolower(cops_or_dash(m$sysDescr, ""))
       if (nzchar(md) && grepl(md, sys_descr, fixed = TRUE)) return(p)
+      mr <- cops_or_dash(m$sysDescr_regex, "")
+      if (nzchar(mr) && nzchar(sys_descr_raw) &&
+          isTRUE(tryCatch(
+            grepl(mr, sys_descr_raw, ignore.case = TRUE, perl = TRUE),
+            error = function(e) FALSE))) return(p)
     }
   }
   if ("generic" %in% names(profiles)) return(profiles[["generic"]])

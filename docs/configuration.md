@@ -182,11 +182,43 @@ Live PDU telemetry comes from the SNMP collector, configured separately:
 - `site$snmp_creds_file` (`COPS_SNMP_CREDS_FILE`, default
   `/etc/cops-hpc-ops/snmp_creds.json`) is the ONLY place community/SNMPv3
   material lives — keyed by `snmp_credential_ref`, resolved server-side
-  into a private temp `snmp.conf`. Keep secrets out of rack CSVs.
+  into a private temp `snmp.conf` (dir `0700`, file `0600`, deleted after
+  the poll). Keep secrets out of rack CSVs. The runtime file must be
+  root-owned `0600` and never committed; `config/snmp_creds.example.json`
+  is the placeholder template:
+
+  ```json
+  {
+    "credentials": {
+      "liebert_ro": {
+        "version": "2c",
+        "community": "<SNMP-COMMUNITY>",
+        "user": "", "sec_level": "", "auth_proto": "",
+        "auth_passphrase": "", "priv_proto": "", "priv_passphrase": ""
+      }
+    }
+  }
+  ```
+
+  The SNMPv3 keys keep the schema forward-compatible — the same
+  `snmp_credential_ref` architecture carries v3 material later. A
+  Vertiv/Liebert asset row then references only the ID:
+
+  ```text
+  asset_id,hostname,management_ip,device_class,...,snmp_profile,snmp_version,snmp_credential_ref,enabled
+  pdu-kh09,pdu-kh09,<PDU-IP>,pdu,...,vertiv_liebert,2c,liebert_ro,true
+  ```
 - Poll cadence classes: `snmp_poll_fast_sec` (60), `snmp_poll_normal_sec`
   (300), `snmp_poll_slow_sec` (1800).
 - Vendor profiles are YAML in `config/snmp_profiles/` (OID maps, scales,
   indexed tables); `bin/cops-snmp-discover` aids profile authoring.
+  Profile autodiscovery matches `sysObjectID` globs most-specific-first
+  and `sysDescr`/`sysDescr_regex` for literal vs regex description
+  matching — an explicit `snmp_profile` on the asset always wins.
+- `./bin/cops-sanity-check` validates the credential file (exists,
+  owner-only mode, parses), resolves every ref the inventory requires,
+  loads the profiles, and checks Net-SNMP tools — printing only
+  `<ref> configured` statuses, never secret material.
 
 ## Collection state and compatibility names
 
