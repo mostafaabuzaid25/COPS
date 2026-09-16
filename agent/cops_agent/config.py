@@ -203,15 +203,47 @@ class AgentConfig(object):
                     return cfg[k]
             return default
 
-        # Profile — env > file > generic.  "auto" resolves heuristically once,
-        # at startup, from local evidence (best-effort; explicit wins).
+        # Profile — explicit configured profile ALWAYS wins over
+        # detection.  "auto" (or unset) runs the deterministic rules
+        # engine once at startup and stores its evidence.
         profile = pick(["COPS_AGENT_PROFILE"], ["profile"], "auto")
         if profile not in PROFILES and profile != "auto":
             profile = "generic"
-        self.profile = profile
+        self.configured_profile = "" if profile == "auto" else profile
         self.profile_detected = profile == "auto"
+        self.detected_profile = ""
+        self.detection_evidence = {}
+        self.detection_confidence = ""
+        self.operational_role = ""
         if self.profile_detected:
-            self.profile = detect_profile()
+            from .profile_detect import detect_hardware_profile
+            rep = detect_hardware_profile(
+                environ=env, sys_root=str(env.get("COPS_SYS_ROOT", "/")),
+                marker=str(env.get("COPS_AGENT_PROFILE_MARKER",
+                                   "/etc/cops-agent/profile")))
+            self.detected_profile = rep["detected_profile"]
+            self.detection_evidence = rep.get("evidence") or {}
+            self.detection_confidence = rep.get("confidence") or ""
+            self.operational_role = rep.get("operational_role") or ""
+            self.profile = rep["detected_profile"]
+        else:
+            self.profile = self.configured_profile
+
+        # Management-network policy — agent communication is restricted
+        # to an allowed interface AND allowed destination CIDR; both
+        # constraints apply when both are configured, and there is no
+        # fallback to another fabric or the default route.
+        self.mgmt_interfaces = parse_policy_list(
+            pick(["COPS_MGMT_INTERFACES"], ["mgmt_interfaces"], ""))
+        self.mgmt_cidrs = parse_policy_list(
+            pick(["COPS_MGMT_CIDRS"], ["mgmt_cidrs"], ""))
+        try:
+            self.storage_min_tb = float(
+                pick(["COPS_STORAGE_PROFILE_MIN_TB"],
+                     ["storage_profile_min_tb"], 15) or 15)
+        except (TypeError, ValueError):
+            self.storage_min_tb = 15.0
+        self.network_facts = {}
 
         # Listen address — exporter env names remain accepted for compat.
         self.port = int(pick(["COPS_AGENT_PORT", "COPS_EXPORTER_PORT"],
@@ -344,6 +376,27 @@ class AgentConfig(object):
                                         ["exporter_compat"], "1")).lower() not in ("0", "false", "no")
 
     # -- derived helpers ---------------------------------------------------
+    def mgmt_route_facts(self):
+        """Mutable route facts for heartbeat/enrollment — interface,
+        source IP and CIDR selected under the mgmt policy.  Cached; call
+        ``refresh_mgmt_route_facts`` after network changes."""
+        return self.network_facts
+
+    def refresh_mgmt_route_facts(self):
+        from .netselect import route_facts, resolve_host
+        host = ""
+        if self.server:
+            host = self.server.split("://")[-1].split("/")[0]
+            host = host.rsplit(":", 1)[0] if ":" in host else host
+            host = host.strip("[]")
+        ips = resolve_host(host) if host else []
+        mgmt_ip = ips[0] if ips else (host if _is_ip(host) else "")
+        self.network_facts = route_facts(
+            mgmt_ip, mgmt_hostname=host,
+            allowed_ifaces=self.mgmt_interfaces,
+            allowed_cidrs=self.mgmt_cidrs)
+        return self.network_facts
+
     def collectors(self):
         return set(PROFILE_COLLECTORS.get(self.profile, ()))
 
@@ -385,31 +438,25 @@ class AgentConfig(object):
                 os.path.isfile(self.ca_file))
 
 
-def detect_profile():
-    """Best-effort local profile detection for ``profile: auto``.
-
-    Explicit configuration always wins; auto is only a bootstrap convenience.
-    """
-    from .util import have, run  # local import to avoid cycles
+def _is_ip(value):
+    import ipaddress
     try:
-        rc, out, _ = run(["systemd-detect-virt", "-q"], timeout=5)
-        if rc == 0:
-            return "vm-guest"
-    except Exception:
-        pass
-    if have("sacctmgr") and (os.path.isfile("/etc/slurm/slurm.conf") or
-                             have("scontrol")):
-        rc, out, _ = run(["systemctl", "is-enabled", "slurmctld"], timeout=5)
-        if rc == 0 and out.strip() == "enabled":
-            return "controller"
-        rc, out, _ = run(["pgrep", "-x", "slurmctld"], timeout=5)
-        if rc == 0:
-            return "controller"
-    if have("virsh") and (os.path.isdir("/etc/libvirt") or have("libvirtd")):
-        return "hypervisor"
-    if have("slurmd") or os.path.isfile("/etc/slurm/slurm.conf"):
-        return "compute"
-    return "generic"
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def detect_profile():
+    """Delegate to the deterministic rules engine (facts, not hostnames)."""
+    from .profile_detect import detect_profile as _detect
+    return _detect()
+
+
+def parse_policy_list(value):
+    """'a,b,c' or ['a','b'] -> normalized list (policy inputs)."""
+    from .netselect import parse_policy_list as _parse
+    return _parse(value)
 
 
 def hostname():

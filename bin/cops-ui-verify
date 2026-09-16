@@ -94,6 +94,9 @@ export COPS_REPORTS_DIR="$WORK/reports"
 export COPS_NOTIFY_SNAPSHOT="$WORK/notify-prev-snapshot.rds"
 export COPS_IPMI_CYCLE_FILE="$WORK/collection/cycle_min"
 export COPS_AGENT_CA_DIR="$WORK/agent-ca"
+# Deterministic management IP for the No-DNS install-mode check — the
+# fixture site.yml is the repo's real one, so pin the mgmt IP explicitly.
+export COPS_MGMT_IP="10.0.0.5"
 export COPS_API_TOKEN_FILE="$WORK/api.token"
 export COPS_EXPORTER_TOKEN_FILE="$WORK/exporter.token"
 export COPS_NODE_HOSTS_FILE="$WORK/node_hosts"

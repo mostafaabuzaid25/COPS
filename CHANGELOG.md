@@ -13,6 +13,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### SNMP infrastructure collector + simplified install + auto-profile + PDU drawer
+
+- **SNMP collector** (new): `R/services/snmp_service.R`,
+  `R/snmp_profiles.R`, `R/snmp_normalize.R`, vendor profiles in
+  `config/snmp_profiles/*.yml` (generic, vertiv_liebert, cisco,
+  nvidia_mellanox, ups_generic, environmental), and `bin/cops-snmp-poll`
+  / `bin/cops-snmp-discover`.  Assets come from `snmp_assets.csv` with
+  `snmp_credential_ref` resolved server-side from `site$snmp_creds_file`
+  into a private `0600` `snmp.conf` — secrets never reach argv, logs,
+  Jobs, browser state, or URLs.  Read-only (no SNMP SET); infra classes
+  only (server profiles refused); failures publish honest
+  `unavailable`/`stale` snapshots, never fabricated zeros.  Poll cadence
+  classes: `snmp_poll_fast_sec`/`snmp_poll_normal_sec`/`snmp_poll_slow_sec`.
+- **Dedicated PDU drawer** (`R/pdu_ui.R`): a rack PDU bound to an SNMP
+  asset opens an operational drawer — Overview, Phases & Banks, Outlets,
+  Environment, Events, Source — with explicit `SNMP / <profile>`
+  provenance, normalized/scaled table values, health badges, and bay
+  identity.  Unverified placements keep `PDU BAY REQUIRED`; bay editing
+  remains via Edit Bay.  Node drawers now carry a `Source: Agent` pill.
+- **Deterministic agent auto-profile**
+  (`agent/cops_agent/profile_detect.py`): facts → rules → candidates +
+  evidence → fixed precedence `generic < cpu < gpu < storage <
+  management < cluster-login < cluster-head < hypervisor < vm-guest`.
+  Hostnames are never a signal; an explicit configured profile always
+  wins.  Detection + network facts ride enrollment and heartbeats into
+  new registry columns (`detected_profile`, `detection_json`,
+  `network_json`), surfaced in Agent Management and Jobs.
+  `cops-agent profile-detect` prints the evaluation.
+- **Management-network policy** (`agent/cops_agent/netselect.py`,
+  `cops_agent_route_endpoints()`): `COPS_MGMT_INTERFACES` /
+  `COPS_MGMT_CIDRS` / `COPS_MGMT_IP` (site keys `mgmt_interfaces` /
+  `mgmt_cidrs` / `mgmt_ip`) restrict agent uplink selection and
+  management-side routes to approved interfaces/CIDRs using real
+  prefix-length math.  Fabric interfaces (e.g. InfiniBand) are rejected
+  by default; enrolled routes are filtered by the same policy; no
+  allowed route fails closed as `no_allowed_management_network` — no
+  fallback to public/storage/default-route interfaces, no `/etc/hosts`
+  or route mutation.
+- **Simplified installer**: `GET /cops-agent.sh/<bst-token>` serves the
+  bootstrap script with token, management name/IP, network policy,
+  agent-CA fingerprint, and edge SPKI pin substituted.  Agent Management
+  generates ONE command per management-connection mode — hostname
+  (`curl --pinnedpubkey … | sudo bash`), no-DNS (`curl --resolve`
+  preserves hostname SNI; wheels fetched individually + `pip install
+  --no-index`), and direct-IP (refused unless the edge cert carries the
+  management IP SAN).  Zero `-k`/`--insecure` in every path.  New job
+  stages `NETWORK_SELECT` and `PROFILE_DETECT`; install jobs journal
+  network facts and profile evidence.
+- Tests: `tests/test_snmp_collector.R`, `tests/test_agent_profile.py`,
+  `tests/test_netselect.py`, `tests/test_install_modes.R`,
+  `tests/test_mgmt_routes.R`; Playwright coverage for install-mode
+  switching, the PDU drawer, and SYNC→LIVE without reload.
+
 ### OOB control plane reintroduced — LANplus, explicit actions only
 
 - **`CopsOobProvider` (`R/services/oob_service.R`)** is the single

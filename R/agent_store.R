@@ -520,7 +520,10 @@ cops_agent_inventory_profile <- function(names) {
 #' asset-binding, or certificate authority.  Migration fails closed: a
 #' credential presented on the wrong channel is simply invalid.
 cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
-                              fqdn = "", agent_version = "") {
+                              fqdn = "", agent_version = "",
+                              detected_profile = "", detection_evidence = NULL,
+                              detection_confidence = "", operational_role = "",
+                              network_facts = NULL) {
   row <- cops_agent_enroll_token_consume(token)
   if (is.null(row)) {
     return(list(ok = FALSE, error = list(status = "authorization",
@@ -556,10 +559,14 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   if (is.null(asset_id)) asset_id <- cops_asset_new_id(agent_id)
   profile <- if (nzchar(profile)) profile else
     cops_registry_str(row$profile) %||% "generic"
-  # Inventory-driven type detection: an "auto"/generic profile upgrades
-  # to the explicit inventory role (cluster head_node, racks.csv profile)
-  # — explicit roles always win.
-  if (profile %in% c("auto", "generic")) {
+  # Profile resolution precedence: explicit configured profile >
+  # node-detected profile (real machine facts) > inventory role >
+  # generic.  Detection evidence lands on the asset record either way.
+  det <- tolower(cops_or_dash(as.character(detected_profile), ""))
+  if (profile %in% c("auto", "generic") &&
+      nzchar(det) && !identical(det, "generic")) {
+    profile <- det
+  } else if (profile %in% c("auto", "generic")) {
     inv_name <- NULL
     if (!is.null(asset_id)) {
       row_a <- tryCatch(cops_registry_get_asset(asset_id, con),
@@ -570,7 +577,7 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
       c(cops_registry_str(hostname), cops_registry_str(fqdn), inv_name))
     if (!is.null(inv_p) && nzchar(inv_p)) profile <- inv_p
   }
-  cops_registry_upsert_asset(list(
+  upsert <- list(
     asset_id = asset_id, agent_id = agent_id,
     os_hostname = cops_registry_str(hostname),
     fqdn = cops_registry_str(fqdn),
@@ -582,7 +589,39 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     # post-enroll heartbeat's TLS peer resolves through this value, so no
     # credential-free TOFU window exists between enrollment and binding.
     certificate_fingerprint = signed$fingerprint,
-    status = "registered"), con)
+    status = "registered")
+  # Detection + route facts — provenance for the effective profile and
+  # the verified management route COPS may use for this agent.
+  if (nzchar(det)) {
+    upsert$detected_profile <- det
+    upsert$physical_profile <- det
+    upsert$detection_json <- jsonlite::toJSON(list(
+      detected_profile = det,
+      confidence = cops_or_dash(detection_confidence, ""),
+      evidence = detection_evidence %||% list(),
+      operational_role = cops_or_dash(operational_role, "")),
+      auto_unbox = TRUE)
+  }
+  if (is.list(network_facts) && length(network_facts)) {
+    upsert$network_json <- jsonlite::toJSON(network_facts,
+                                          auto_unbox = TRUE)
+    # The enrolled management route becomes the preferred verified route
+    # for management -> agent traffic.
+    src_ip <- cops_or_dash(network_facts$selected_source_ip, "")
+    mgmt_ip <- cops_or_dash(network_facts$management_ip, "")
+    route_ips <- unique(c(mgmt_ip, src_ip))
+    route_ips <- route_ips[nzchar(route_ips)]
+    if (length(route_ips)) {
+      upsert$routes_json <- jsonlite::toJSON(
+        list(agent = route_ips,
+             mgmt = list(interface = cops_or_dash(
+                           network_facts$selected_interface, ""),
+                         cidr = cops_or_dash(
+                           network_facts$network_cidr, ""))),
+        auto_unbox = TRUE)
+    }
+  }
+  cops_registry_upsert_asset(upsert, con)
   # Seed update-plane defaults when unset (re-enrollment must not clobber
   # a policy/channel the operator already configured).
   seeded <- cops_registry_get_asset(asset_id, con)
@@ -771,6 +810,28 @@ cops_agent_heartbeat <- function(payload) {
     health_json = payload$health %||% NULL,
     agent_uptime_s = cops_registry_str(payload$agent_uptime_s),
     virt_json = payload$virtualization %||% NULL,
+    # Detection + route facts refresh on every beat — the effective
+    # profile stays operator-authoritative while detected_profile keeps
+    # tracking what the machine actually is.
+    detected_profile = {
+      d <- cops_registry_str(payload$detected_profile)
+      if (!is.na(d) && nzchar(d)) d else NULL
+    },
+    physical_profile = {
+      d <- cops_registry_str(payload$detected_profile)
+      if (!is.na(d) && nzchar(d)) d else NULL
+    },
+    detection_json = if (!is.null(payload$detection_evidence))
+      jsonlite::toJSON(list(
+        detected_profile = cops_or_dash(payload$detected_profile, ""),
+        confidence = cops_or_dash(payload$detection_confidence, ""),
+        evidence = payload$detection_evidence %||% list(),
+        operational_role = cops_or_dash(payload$operational_role, "")),
+        auto_unbox = TRUE) else NULL,
+    network_json = if (is.list(payload$network_facts) &&
+                       length(payload$network_facts))
+      jsonlite::toJSON(payload$network_facts, auto_unbox = TRUE)
+      else NULL,
     status = if (is_retired) "retired" else status,
     lifecycle_state = if (is_retired) "retired" else NULL,
     last_seen = now), con)
@@ -867,9 +928,22 @@ cops_agent_heartbeat <- function(payload) {
   routes <- tryCatch(jsonlite::fromJSON(
     as.character(asset_routes$routes_json %||% "{}")),
     error = function(e) list())
-  if (length(addrs_all) &&
-      !identical(sort(unlist(routes$agent %||% character(0))),
-                 sort(addrs_all))) {
+  # The verified management route — interface + CIDR the agent selected
+  # under the COPS_MGMT policy.  It is the preferred route class; other
+  # self-reported IPs stay as TLS-covered fallbacks only.
+  nf <- payload$network_facts
+  if (is.list(nf) && nzchar(cops_or_dash(nf$selected_source_ip, ""))) {
+    routes$mgmt <- list(
+      interface = cops_or_dash(nf$selected_interface, ""),
+      source_ip = cops_or_dash(nf$selected_source_ip, ""),
+      cidr = cops_or_dash(nf$network_cidr, ""),
+      mgmt_ip = cops_or_dash(nf$management_ip, ""))
+    if (!(nf$selected_source_ip %in% addrs_all))
+      addrs_all <- c(nf$selected_source_ip, addrs_all)
+  }
+  if ((length(addrs_all) &&
+       !identical(sort(unlist(routes$agent %||% character(0))),
+                  sort(addrs_all))) || is.list(nf)) {
     routes$agent <- as.list(addrs_all)
     cops_registry_upsert_asset(list(
       asset_id = asset_id,
@@ -1364,6 +1438,8 @@ cops_agent_update_active_job <- function(asset_id, desired_version = NULL,
 #' type=agent.install renders these with done/active/pending marks.
 COPS_AGENT_INSTALL_STAGES <- c(
   "WAITING_FOR_NODE", "BOOTSTRAP_STARTED", "TRUST_VERIFIED",
+  "NETWORK_VALIDATING", "NETWORK_SELECTED",
+  "PROFILE_DETECTING", "PROFILE_DETECTED",
   "PREFLIGHT_COMPLETE", "PACKAGES_INSTALLING", "PACKAGES_INSTALLED",
   "ENROLLING", "CERTIFICATE_ISSUED", "SERVICES_CONFIGURED",
   "SERVICES_STARTED", "HEARTBEAT_WAITING", "VERIFYING", "COMPLETED")
@@ -1469,7 +1545,7 @@ cops_agent_install_job_stage <- function(job_id, stage, message = "",
 #' Re-claim while still unconsumed returns fresh creds (operator re-ran
 #' the command mid-install); after consumption the claim reports
 #' already_completed with the bound agent_id.
-cops_agent_bootstrap_claim <- function(token) {
+cops_agent_bootstrap_claim <- function(token, network = NULL) {
   row <- cops_agent_bootstrap_row(token)
   if (is.null(row)) {
     return(list(ok = FALSE, error = list(
@@ -1520,13 +1596,62 @@ cops_agent_bootstrap_claim <- function(token) {
   cops_agent_install_job_stage(
     job_id, "BOOTSTRAP_STARTED",
     "Bootstrap token claimed on node; scoped credentials issued")
+  # Journal the node's management-network selection — an honest record
+  # of which interface/source the install rides on (or why selection
+  # failed).  Route facts are mutable metadata, never identity.
+  if (is.list(network) && length(network)) {
+    if (isTRUE(network$ok)) {
+      cops_agent_install_job_stage(
+        job_id, "NETWORK_SELECTED", sprintf(
+          "%s src=%s net=%s -> %s",
+          cops_or_dash(network$interface, "?"),
+          cops_or_dash(network$source_ip, "?"),
+          cops_or_dash(network$network_cidr, "?"),
+          cops_or_dash(network$mgmt_ip, "?")))
+    } else {
+      cops_agent_install_job_stage(
+        job_id, "NETWORK_VALIDATING", sprintf(
+          "management selection reported %s for %s",
+          cops_or_dash(network$error, "unknown"),
+          cops_or_dash(network$mgmt_ip, "?")))
+    }
+  }
+  # Wheel paths for the pinned version — no-DNS installs fetch these by
+  # curl --resolve + pip --no-index (both packages are stdlib-only).
+  wheels <- cops_agent_install_wheels(cops_registry_str(row$agent_version))
   list(ok = TRUE, data = list(
     job_id = job_id, repo_key = rk$key, enroll_token = et$token,
     version = cops_registry_str(row$agent_version),
     role = role,
+    wheels = wheels,
     edge = cops_agent_edge_display(),
     ca_fingerprint = cops_agent_ca_fingerprint(),
     expires_at = cops_registry_str(row$expires_at)))
+}
+
+#' Wheel paths (repo-relative) for the pinned install version — used by
+#' the no-DNS install path which fetches wheels directly via
+#' curl --resolve instead of the pip index.
+cops_agent_install_wheels <- function(version) {
+  if (!nzchar(cops_or_dash(version, ""))) return(list())
+  pkg_dir <- file.path(
+    Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
+    "pypi", "packages")
+  out <- list()
+  for (pkg in c("cops_agent", "cops_updater")) {
+    pat <- file.path(pkg_dir, sprintf("%s-%s-*.whl", pkg, version))
+    hit <- basename(Sys.glob(pat))
+    if (length(hit)) {
+      out[[pkg]] <- file.path("packages", hit[1L])
+      next
+    }
+    # Normalized form: 1.1.0.dev16 vs 1.1.0-0.dev16 wheel naming
+    alt <- sub("\\.dev(\\d+)$", "-0.dev\\1", version)
+    hit <- basename(Sys.glob(
+      file.path(pkg_dir, sprintf("%s-%s-*.whl", pkg, alt))))
+    if (length(hit)) out[[pkg]] <- file.path("packages", hit[1L])
+  }
+  out
 }
 
 #' Node-side stage report.  The bst token authorizes ONLY its own job —
@@ -1590,38 +1715,126 @@ cops_agent_bootstrap_bind <- function(job_id, agent_id, asset_id,
   invisible(isTRUE(n > 0))
 }
 
-#' Render the ONE copy/paste install command.  Order inside the command
-#' is the trust contract: public CA bytes are fetched unauthenticated
-#' (no trust anchor exists on a fresh node), trusted ONLY after the
-#' independently supplied SHA-256 fingerprint matches, and only then is
-#' install.sh fetched over CA-verified HTTPS and the bootstrap token
-#' transmitted.  -k is never used; --insecure appears exactly once, on
-#' the public-CA fetch, and no credential or downloaded code executes
-#' before the fingerprint check.
-cops_agent_install_command <- function(token, edge = NULL,
-                                       fingerprint = NULL) {
+#' SPKI pin for the agent edge certificate — the bootstrap trust anchor.
+#' A fresh node verifies the edge TLS peer with curl --pinnedpubkey
+#' (hostname/SAN checks still apply; the pin substitutes for CA trust
+#' until the agent CA is fingerprint-verified inside the script).
+cops_agent_edge_spki_pin <- function() {
+  ca <- tryCatch(cops_agent_ca_paths(), error = function(e) NULL)
+  if (is.null(ca)) return("")
+  edge_crt <- file.path(dirname(ca$ca_crt), "edge.crt")
+  if (!file.exists(edge_crt)) return("")
+  res <- exec_local_bash(sprintf(paste0(
+    "openssl x509 -in %s -noout -pubkey 2>/dev/null | ",
+    "openssl pkey -pubin -outform DER 2>/dev/null | ",
+    "openssl dgst -sha256 -binary | openssl base64"),
+    shQuote(edge_crt)))
+  pin <- trimws(cops_or_dash(res$stdout, ""))
+  if (nzchar(pin)) paste0("sha256//", pin) else ""
+}
+
+#' Subject Alternative Names on the edge certificate — parsed once per
+#' call (the cert is small and this runs only when a command renders).
+#' Returns list(dns=..., ips=...).
+cops_agent_edge_cert_sans <- function() {
+  ca <- tryCatch(cops_agent_ca_paths(), error = function(e) NULL)
+  out <- list(dns = character(0), ips = character(0))
+  if (is.null(ca)) return(out)
+  edge_crt <- file.path(dirname(ca$ca_crt), "edge.crt")
+  if (!file.exists(edge_crt)) return(out)
+  res <- exec_local_bash(sprintf(
+    "openssl x509 -in %s -noout -ext subjectAltName 2>/dev/null",
+    shQuote(edge_crt)))
+  txt <- paste(res$stdout %||% "", collapse = " ")
+  out$dns <- regmatches(txt, gregexpr("DNS:[^, ]+", txt))[[1]]
+  out$dns <- sub("^DNS:", "", out$dns)
+  out$ips <- regmatches(txt, gregexpr("IP Address:[^, ]+", txt))[[1]]
+  out$ips <- sub("^IP Address:", "", out$ips)
+  out
+}
+
+#' The management IP operators connect through.  Precedence: a literal
+#' IP in the configured mgmt edge URL, then site mgmt_ip, then local
+#' resolution of the mgmt name (the management host resolves itself).
+cops_mgmt_ip <- function() {
+  edge <- cops_agent_edge_display()
+  host <- sub(":.*$", "", sub("^https?://", "", sub("/+$", "", edge)))
+  host <- trimws(sub("^\\[|\\]$", "", host))
+  if (grepl("^\\d+\\.\\d+\\.\\d+\\.\\d+$", host)) return(host)
+  ip <- trimws(cops_or_dash(
+    tryCatch(cops_site()$mgmt_ip, error = function(e) ""), ""))
+  if (!nzchar(ip))
+    ip <- trimws(cops_or_dash(Sys.getenv("COPS_MGMT_IP", ""), ""))
+  if (!nzchar(ip) && nzchar(host) && !grepl("[<>]", host)) {
+    res <- exec_local_bash(sprintf(
+      "getent ahostsv4 %s 2>/dev/null | awk '{print $1; exit}'",
+      shQuote(host)))
+    cand <- trimws(cops_or_dash(res$stdout, ""))
+    if (grepl("^\\d+\\.\\d+\\.\\d+\\.\\d+$", cand)) ip <- cand
+  }
+  ip
+}
+
+#' Render the ONE copy/paste install command for the requested mode.
+#' The bst-* rides in the URL path — the edge embeds it into the served
+#' script, so no credential ever leaves as an argument a user could
+#' mistype.  All modes keep full TLS verification: --pinnedpubkey
+#' authenticates the edge peer until the script verifies the agent CA
+#' by fingerprint; no -k/--insecure appears anywhere.
+#' Modes:  hostname  — https://<mgmt-host>:<port>/cops-agent.sh/<bst>
+#'         resolve   — curl --resolve <host>:<port>:<ip> (no /etc/hosts)
+#'         direct-ip — https://<ip>:<port>/... ONLY when the edge cert's
+#'                     SAN covers that IP; otherwise unavailable.
+cops_agent_install_command <- function(token, mode = "hostname",
+                                     edge = NULL, fingerprint = NULL) {
   edge <- edge %||% cops_agent_edge_display()
-  fp <- fingerprint %||% cops_agent_ca_fingerprint()
-  fp <- tolower(gsub(":", "", cops_or_dash(fp, ""), fixed = TRUE))
-  if (!nzchar(fp)) fp <- "<CA-SHA256>"
-  sprintf(paste0(
-    "sudo bash -c 'set -e; ",
-    "d=$(mktemp -d /tmp/cops-bs.XXXXXX); cd \"$d\"; ",
-    "curl -fsS --insecure \"%s/api/v1/agents/ca\" -o ca.crt; ",
-    "GOT=$(openssl x509 -in ca.crt -noout -fingerprint -sha256 ",
-    "| cut -d= -f2 | tr -d : | tr A-F a-f); ",
-    "[ \"$GOT\" = \"%s\" ] || { echo ",
-    "\"agent CA fingerprint mismatch — aborting\" >&2; exit 1; }; ",
-    "curl --cacert ca.crt -fsSL \"%s/install.sh\" -o install.sh; ",
-    "bash install.sh --ca ca.crt --bootstrap \"%s\"'"),
-    edge, fp, edge, token)
+  url <- sub("/+$", "", edge)
+  hp <- sub("^https?://", "", url)
+  host <- sub(":.*$", "", hp)
+  port <- sub("^[^:]*:?", "", hp)
+  if (!nzchar(port)) port <- "443"
+  pin <- cops_agent_edge_spki_pin()
+  pin_arg <- if (nzchar(pin)) sprintf(" --pinnedpubkey '%s'", pin) else ""
+  ip <- cops_mgmt_ip()
+  mode <- match.arg(as.character(mode),
+                    c("hostname", "resolve", "direct-ip"))
+  if (identical(mode, "direct-ip")) {
+    sans <- cops_agent_edge_cert_sans()
+    if (!nzchar(ip) || !(ip %in% sans$ips)) {
+      return(list(ok = FALSE, mode = mode,
+        message = paste0(
+          "Direct-IP TLS unavailable — the edge certificate has no SAN ",
+          "for ", if (nzchar(ip)) ip else "the management IP",
+          ". Use the No-DNS (--resolve) command instead."),
+        ip = ip))
+    }
+    return(list(ok = TRUE, mode = mode, command = sprintf(
+      "curl -fsSL%s https://%s:%s/cops-agent.sh/%s | sudo bash",
+      pin_arg, ip, port, token), ip = ip))
+  }
+  if (identical(mode, "resolve")) {
+    if (!nzchar(ip)) {
+      return(list(ok = FALSE, mode = mode,
+        message = paste0("No management IP is configured — cannot build ",
+                         "the --resolve command. Set site mgmt_ip or ",
+                         "COPS_MGMT_IP."), ip = ip))
+    }
+    return(list(ok = TRUE, mode = mode, command = sprintf(
+      paste0("curl --resolve %s:%s:%s \\\n     -fsSL%s ",
+             "%s/cops-agent.sh/%s | sudo bash"),
+      host, port, ip, pin_arg, url, token), ip = ip))
+  }
+  list(ok = TRUE, mode = mode, command = sprintf(
+    "curl -fsSL%s %s/cops-agent.sh/%s | sudo bash",
+    pin_arg, url, token), ip = ip)
 }
 
 #' Begin a one-command install: journal the job (WAITING_FOR_NODE) and
 #' mint its bootstrap token.  Returns the generated command (raw token
 #' inside — shown once, never journaled).
 cops_agent_install_begin <- function(role = "auto", hostname = "",
-                                     asset_id = "", actor = "") {
+                                     asset_id = "", actor = "",
+                                     mode = "hostname") {
   version <- cops_agent_install_version()
   job_id <- paste0("inst-", sodium::bin2hex(sodium::random(6)))
   bst <- cops_agent_bootstrap_create(
@@ -1646,13 +1859,19 @@ cops_agent_install_begin <- function(role = "auto", hostname = "",
       status = "journal_failure",
       message = wr$error %||% "job journal write failed")))
   }
-  list(ok = TRUE, data = list(
+  cmd <- cops_agent_install_command(bst$token, mode = mode)
+  data <- list(
     job_id = job_id, request_id = job_id,
-    command = cops_agent_install_command(bst$token),
+    mode = mode,
+    command = if (isTRUE(cmd$ok)) cmd$command else "",
+    command_error = if (!isTRUE(cmd$ok)) cmd$message else "",
+    command_ok = isTRUE(cmd$ok),
+    mgmt_ip = cmd$ip %||% "",
     token_expires_at = bst$expires_at,
     expires_in = bst$expires_in,
     version = version, role = role,
-    edge = cops_agent_edge_display()))
+    edge = cops_agent_edge_display())
+  list(ok = TRUE, data = data)
 }
 
 #' Retry a terminal install job: SAME job lineage, NEW bootstrap token.

@@ -31,16 +31,25 @@ EXCLUDE_DIR_PARTS = ("tests", "docs", "node_modules", "__pycache__",
 EXCLUDE_FILES = ("CHANGELOG", "HANDOVER", "MIGRATION", "HISTORY")
 
 # Patterns that must never appear in active code (case-insensitive).
+# A third tuple element names extra context markers that legitimize a
+# match: the LANplus/network-IPMI family is allowed ONLY inside the
+# sanctioned explicit-action OOB control plane (R/services/oob_service.R
+# and call sites visibly scoped by an `oob`/`out-of-band` marker within
+# ±2 lines).  LANplus as a *collection* transport stays forbidden.
+OOB_CONTEXT_MARKERS = ("oob", "out-of-band", "out of band")
+OOB_PROVIDER_FILE = "oob_service.R"
 FORBIDDEN = (
-    ("RedfishInbandProvider", r"redfishinbandprovider"),
-    ("Redfish provider/helper", r"\bredfish\b"),
-    ("cops-bmc-redfish helper", r"cops-bmc-redfish"),
-    ("COPS_BMC_REDFISH env", r"cops_bmc_redfish"),
-    ("LANplus transport", r"lanplus"),
-    ("network IPMI -H flag", r"ipmitool[^\n]*\s-H\s"),
-    ("network IPMI -I lan*", r"-i\s+lan\b|-i\s+lanplus\b"),
-    ("OOB SEL fan-out", r"cops-sel-oob"),
-    ("Redfish helper fn", r"cops_bmc_redfish|cops_ipmi_cmd|cops_bmc_profile_reader"),
+    ("RedfishInbandProvider", r"redfishinbandprovider", ()),
+    ("Redfish provider/helper", r"\bredfish\b", ()),
+    ("cops-bmc-redfish helper", r"cops-bmc-redfish", ()),
+    ("COPS_BMC_REDFISH env", r"cops_bmc_redfish", ()),
+    ("LANplus transport", r"lanplus", OOB_CONTEXT_MARKERS),
+    ("network IPMI -H flag", r"ipmitool[^\n]*\s-H\s", OOB_CONTEXT_MARKERS),
+    ("network IPMI -I lan*", r"-i\s+lan\b|-i\s+lanplus\b",
+     OOB_CONTEXT_MARKERS),
+    ("OOB SEL fan-out", r"cops-sel-oob", ()),
+    ("Redfish helper fn",
+     r"cops_bmc_redfish|cops_ipmi_cmd|cops_bmc_profile_reader", ()),
 )
 
 # Name transforms: inserting/removing a 't' before trailing digits, or
@@ -103,6 +112,18 @@ def _context_allows(raw_lines, line_no, window=2):
     return any(_line_allows(l) for l in raw_lines[lo:hi])
 
 
+def _oob_context_allows(rel, raw_lines, line_no, window=2):
+    """The LANplus family is legitimate only inside the explicit-action
+    OOB control plane: the provider file itself, or a line/context scoped
+    by an oob/out-of-band marker."""
+    if rel.endswith(OOB_PROVIDER_FILE):
+        return True
+    lo = max(0, line_no - 1 - window)
+    hi = min(len(raw_lines), line_no + window)
+    return any(m in l.lower() for l in raw_lines[lo:hi]
+               for m in OOB_CONTEXT_MARKERS)
+
+
 def _iter_files():
     for d in SCAN_DIRS:
         root = os.path.join(REPO, d)
@@ -132,12 +153,15 @@ def main():
         code = _strip_strings_and_comments(raw, ext)
         raw_lines = raw.splitlines()
         code_lines = code.splitlines()
-        for name, pat in FORBIDDEN:
+        for name, pat, extra_markers in FORBIDDEN:
             for m in re.finditer(pat, code, re.IGNORECASE):
                 line_no = code[:m.start()].count("\n") + 1
                 line_txt = code_lines[line_no - 1]
                 if (_line_allows(line_txt)
-                        or _context_allows(raw_lines, line_no)):
+                        or _context_allows(raw_lines, line_no)
+                        or (extra_markers
+                            and _oob_context_allows(rel, raw_lines,
+                                                    line_no))):
                     continue
                 failures.append("%s:%d: %s -> %s"
                                 % (rel, line_no, name, line_txt.strip()))

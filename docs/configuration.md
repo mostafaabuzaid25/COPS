@@ -170,13 +170,23 @@ explicit operator LANplus action. The site key `oob_lanplus`
 path is `site$bmc_creds_file` / `COPS_BMC_CREDS_FILE` /
 `COPS_BMC_CREDS` (default `/etc/cops-hpc/bmc_creds.json`).
 
-## PDU inventory
+## PDU inventory and SNMP assets
 
-Rack PDU metadata files currently describe assets, placement, and configured electrical ratings for the rack UI. This is inventory/configuration evidence.
+Rack PDU metadata files describe assets, placement, and configured electrical ratings for the rack UI — inventory/configuration evidence.
 
-It is **not** live SNMP polling. The current Development branch has no production SNMP provider for PDU/switch/UPS telemetry.
+Live PDU telemetry comes from the SNMP collector, configured separately:
 
-When the SNMP provider is implemented, keep protocol credentials/secrets outside rack CSV files and normalize results through a dedicated provider boundary.
+- `snmp_assets.csv` (next to `racks.csv`, override `COPS_SNMP_ASSETS_FILE`)
+  declares infrastructure assets: `asset_id`, `device_class`, `host`,
+  `port`, `version`, `profile`, `snmp_credential_ref`, cadence class.
+- `site$snmp_creds_file` (`COPS_SNMP_CREDS_FILE`, default
+  `/etc/cops-hpc-ops/snmp_creds.json`) is the ONLY place community/SNMPv3
+  material lives — keyed by `snmp_credential_ref`, resolved server-side
+  into a private temp `snmp.conf`. Keep secrets out of rack CSVs.
+- Poll cadence classes: `snmp_poll_fast_sec` (60), `snmp_poll_normal_sec`
+  (300), `snmp_poll_slow_sec` (1800).
+- Vendor profiles are YAML in `config/snmp_profiles/` (OID maps, scales,
+  indexed tables); `bin/cops-snmp-discover` aids profile authoring.
 
 ## Collection state and compatibility names
 
@@ -216,7 +226,22 @@ Custom remote-command rules are different: their purpose is explicitly to execut
 
 Node network topology is derived from node exporter evidence such as interfaces, routes, bonds/bridges/VLANs, LLDP, and link statistics.
 
-There is currently no authoritative `snmp` integration configuration because the SNMP provider is not implemented. Do not add undocumented production community strings or SNMPv3 secrets to general COPS config files before that provider defines a reviewed secret-storage contract.
+SNMP credentials use the reviewed `snmp_creds_file` contract above —
+never place community strings or SNMPv3 secrets in general COPS config,
+rack CSVs, or Jobs-visible fields.
+
+### Management-network policy
+
+Agent↔management traffic is restricted to policy-approved interfaces and
+CIDRs. Site keys `mgmt_interfaces` / `mgmt_cidrs` / `mgmt_ip` (env
+`COPS_MGMT_INTERFACES` / `COPS_MGMT_CIDRS` / `COPS_MGMT_IP`) gate both the
+agent-side uplink selection (`agent/cops_agent/netselect.py` — real
+prefix math, fabric interfaces like InfiniBand rejected by default) and
+the management-side route endpoints (`cops_agent_route_endpoints()`).
+With CIDR policy set, addresses outside the allowed CIDRs — enrolled
+routes included — are suppressed; no allowed match fails closed as
+`no_allowed_management_network`. `/etc/hosts` and system routes are never
+modified.
 
 ## Validation
 

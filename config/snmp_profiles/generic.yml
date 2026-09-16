@@ -1,0 +1,39 @@
+# generic — vendor-neutral SNMP profile (SNMPv2-MIB + ENTITY-SENSOR-MIB)
+# Fallback for any infrastructure device; cadence classes drive polling.
+name: generic
+device_class: other_snmp
+vendor: ""
+match:
+  sysObjectID: ""
+  sysDescr: ""
+oids:
+  system.description:
+    oid: .1.3.6.1.2.1.1.1.0
+    unit: ""
+    cadence: slow
+    type: inventory
+  system.object_id:
+    oid: .1.3.6.1.2.1.1.2.0
+    unit: ""
+    cadence: slow
+    type: inventory
+  system.uptime:
+    oid: .1.3.6.1.2.1.1.3.0
+    unit: seconds
+    scale: 0.01
+    cadence: normal
+  system.contact:
+    oid: .1.3.6.1.2.1.1.4.0
+    unit: ""
+    cadence: slow
+    type: inventory
+  system.name:
+    oid: .1.3.6.1.2.1.1.5.0
+    unit: ""
+    cadence: slow
+    type: inventory
+  health.status:
+    oid: .1.3.6.1.2.1.1.3.0     # reachability proxy — uptime GET answers
+    unit: ""
+    cadence: fast
+    type: health

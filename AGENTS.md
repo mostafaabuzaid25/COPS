@@ -144,6 +144,11 @@ Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registr
 Rscript --vanilla tests/test-inventory-sync.R    # agent-discovery -> racks.csv sync
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
+Rscript --vanilla tests/test_snmp_collector.R     # SNMP collector: creds/profiles/normalize/drawer (mock)
+Rscript --vanilla tests/test_install_modes.R      # 3-mode install command generation
+Rscript --vanilla tests/test_mgmt_routes.R        # management route policy + CIDR enforcement
+python3 tests/test_agent_profile.py              # deterministic profile auto-detection
+python3 tests/test_netselect.py                  # management network selection + CIDR policy
 python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist + fresh-node setup tests
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
@@ -436,17 +441,21 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops-collect repo-key-create`; unlimited use, optional `ttl_sec`,
   revocable).  Enrollment needs a separate `enr-*` token — a repo key is
   never accepted as enrollment authority.
-- Install flow: `curl --cacert /etc/cops-agent/ca.crt -fsSL
-  https://hpcmgmt1:3836/install.sh | bash -s -- <repo-key> <enr-token>
-  <role>` — writes `/etc/cops-agent/repo.key` + `pip-repo.conf` (keyed
-  index URL), bootstraps pip when absent, installs `cops-agent` +
-  `cops-updater` from the private index, and enrolls when a role AND an
-  enr-* token are given.  Nodes without a CA yet fetch it and verify the
-  SHA-256 fingerprint (`--ca-fp`, shown in Agent Management) — no
-  `-k`/`--insecure` anywhere.  `--migrate` performs the per-node
-  RPM→pip transition (removes `cops-target-agent`/`cops-privd`,
-  preserves enrollment).  Migration is manual operator work:
-  `install.sh --migrate` per node.
+- Install flow: Agent Management → Enrollment generates ONE command —
+  `curl --pinnedpubkey 'sha256//<edge-spki>'
+  https://<mgmt>:3836/cops-agent.sh/<bst-token> | sudo bash`.  The
+  `bst-*` token in the URL path is single-use/short-lived and the served
+  script carries the SPKI pin + agent-CA fingerprint + mgmt name/IP +
+  network policy substituted by the edge — first contact is verified,
+  no `-k`/`--insecure`, no `/etc/hosts` writes.  Modes: hostname;
+  no-DNS (`curl --resolve <mgmt>:3836:<ip>` — hostname kept for SNI,
+  wheels fetched individually + `pip install --no-index`); direct-IP
+  (only when the edge cert has the IP SAN — refused otherwise).  The
+  script claims the token, installs `cops-agent` + `cops-updater`,
+  reports Jobs stages (`NETWORK_SELECT`, `PROFILE_DETECT`, …), and
+  enrolls.  `--migrate` performs the per-node RPM→pip transition
+  (removes `cops-target-agent`/`cops-privd`, preserves enrollment).
+  Migration is manual operator work: `install.sh --migrate` per node.
 - Heartbeat cadence: agent default `heartbeat_sec: 300`; each heartbeat
   reply carries the server-advised interval (`site.yml
   agent_heartbeat_sec` / `COPS_AGENT_HEARTBEAT_SEC`) which the agent
@@ -478,6 +487,29 @@ journalctl -u cops-hpc-ops-websockify -f
   ordering — bump N each build).
 - `enroll.py` pitfall: `--ca-cert` pointing AT `/etc/cops-agent/ca.crt`
   used to self-truncate (open wb before rb read) — now path-compared.
+- Auto-profile: `agent/cops_agent/profile_detect.py` — deterministic
+  facts→rules→precedence (`generic < cpu < gpu < storage < management <
+  cluster-login < cluster-head < hypervisor < vm-guest`), hostnames never
+  consulted, explicit config wins; `cops-agent profile-detect` prints the
+  evaluation; evidence rides enroll/heartbeat into registry
+  `detected_profile`/`detection_json`/`network_json`.
+- Management-network policy: `agent/cops_agent/netselect.py` picks the
+  agent uplink by real prefix math under `COPS_MGMT_INTERFACES`/
+  `COPS_MGMT_CIDRS` (site keys `mgmt_interfaces`/`mgmt_cidrs`/`mgmt_ip`);
+  fabric interfaces rejected; no match → `no_allowed_management_network`.
+  `cops_agent_route_endpoints()` applies the same CIDR filter to enrolled
+  routes and suppresses aliases under policy.
+- SNMP collector: `R/services/snmp_service.R` + `R/snmp_profiles.R` +
+  `R/snmp_normalize.R`, driven by `bin/cops-snmp-poll` /
+  `bin/cops-snmp-discover`; profiles in `config/snmp_profiles/*.yml`;
+  assets in `snmp_assets.csv` (beside racks.csv /
+  `COPS_SNMP_ASSETS_FILE`); secrets only in `site$snmp_creds_file`
+  (`COPS_SNMP_CREDS_FILE`) keyed by `snmp_credential_ref` → temp `0600`
+  snmp.conf.  Infra classes only (pdu/switch/ups/…; servers refused),
+  read-only, honest unavailable snapshots.  `COPS_SNMP_MOCK_DIR` for
+  deterministic tests.  Bound PDUs open the dedicated drawer
+  (`R/pdu_ui.R`) — Overview/Phases & Banks/Outlets/Environment/Events/
+  Source with SNMP provenance.
 - pip index: `bin/cops-repo-publish` builds both wheels into
   `/var/lib/cops/agent-repo/pypi/packages/` + regenerates the PEP 503
   index.  Nodes are installed individually by the operator via

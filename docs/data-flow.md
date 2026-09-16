@@ -181,7 +181,7 @@ Time Machine mounts historical evidence for display. It never replaces the live 
 
 Network topology is built primarily from node-side OS evidence, rack/inventory data, BMC addresses, and normalized interface/route data.
 
-The current Development branch does not yet contain a production SNMP provider for switches, PDUs, UPSs, or environmental devices. Future SNMP evidence should enter through a dedicated provider rather than by adding arbitrary SNMP calls to the node exporter.
+Switch/PDU/UPS/environmental evidence enters through the dedicated management-side SNMP collector (`bin/cops-snmp-poll`, `R/services/snmp_service.R` + `config/snmp_profiles/`). Per-asset snapshots publish under `collection/snmp/` and feed the PDU drawer; they are separate from the per-node merge. SNMP calls never live in the node exporter.
 
 ## Fetch Missing Data
 

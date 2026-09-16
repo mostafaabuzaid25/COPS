@@ -1,0 +1,26 @@
+# nvidia_mellanox — NVIDIA/Mellanox fabric switch profile (IF-MIB +
+# MELLANOX-ENTITY-STATE / platform MIB, enterprise 33049).
+name: nvidia_mellanox
+device_class: fabric
+vendor: NVIDIA-Mellanox
+match:
+  sysObjectID: ".1.3.6.1.4.1.33049.*"
+  sysDescr: "mellanox|mlnx|nvidia"
+oids:
+  system.description:   {oid: ".1.3.6.1.2.1.1.1.0", unit: "", cadence: slow, type: inventory}
+  system.uptime:        {oid: ".1.3.6.1.2.1.1.3.0", unit: seconds, scale: 0.01, cadence: normal}
+  system.name:          {oid: ".1.3.6.1.2.1.1.5.0", unit: "", cadence: slow, type: inventory}
+  inventory.model:      {oid: ".1.3.6.1.4.1.33049.1.1.1.1.0", unit: "", cadence: slow, type: inventory}
+  inventory.serial:     {oid: ".1.3.6.1.4.1.33049.1.1.1.2.0", unit: "", cadence: slow, type: inventory}
+  inventory.firmware:   {oid: ".1.3.6.1.4.1.33049.1.1.1.3.0", unit: "", cadence: slow, type: inventory}
+  temperature.celsius:  {oid: ".1.3.6.1.4.1.33049.10.1.1.1.1.0", unit: "°C", cadence: fast, type: env}
+  health.status:        {oid: ".1.3.6.1.2.1.1.3.0", unit: "", cadence: fast, type: health}
+tables:
+  interfaces:
+    base: ".1.3.6.1.2.1.31.1.1.1"
+    columns:
+      name:      ".1"
+      rx_bytes:  ".6"
+      tx_bytes:  ".10"
+      rx_errors: ".5"    # ifInErrors via ifTable appended index
+      tx_errors: ".14"

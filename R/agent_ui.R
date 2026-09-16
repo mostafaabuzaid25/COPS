@@ -391,6 +391,8 @@ cops_agent_ui <- function(id) {
             "Install COPS Agent",
             subtitle = "Install the Target Agent on a new node with one command — paste it on the node, then watch progress in Jobs.",
             icon_name = "rocket",
+            div(class = "cops-agent-install-hint",
+              "Auto-detected profile: Enabled — the agent identifies its role from real machine facts (hardware, virtualization, storage, Slurm), never hostname patterns."),
             shiny::fluidRow(
               shiny::column(3, shiny::selectInput(
                 ns("install_role"), "Role",
@@ -402,6 +404,12 @@ cops_agent_ui <- function(id) {
               shiny::column(4, shiny::textInput(
                 ns("install_host"), "Expected hostname (optional)",
                 placeholder = "e.g. compt340")),
+              shiny::column(4, shiny::radioButtons(
+                ns("install_mode"), "Management connection",
+                choices = c("Hostname" = "hostname",
+                            "No DNS (--resolve)" = "resolve",
+                            "Direct IP" = "direct-ip"),
+                selected = "hostname", inline = TRUE)),
               shiny::column(3, shiny::br(), cops_action_button(
                 ns("gen_install"), "Generate Install Command",
                 icon = shiny::icon("bolt"),
@@ -865,6 +873,7 @@ cops_agent_server <- function(id, actor) {
       res <- tryCatch(
         cops_agent_install_begin(role = input$install_role %||% "auto",
                                  hostname = trimws(input$install_host %||% ""),
+                                 mode = input$install_mode %||% "hostname",
                                  actor = who()),
         error = function(e) list(ok = FALSE, error = list(
           message = conditionMessage(e))))
@@ -878,7 +887,24 @@ cops_agent_server <- function(id, actor) {
                                "could not generate install command", "bad"))
       }
       d <- res$data
+      mode_label <- switch(d$mode %||% "hostname",
+        "resolve" = "No DNS (curl --resolve)",
+        "direct-ip" = "Direct management IP",
+        "Management hostname")
+      if (!isTRUE(d$command_ok)) {
+        # Direct-IP TLS unavailable — never degrade verification.
+        return(tagList(
+          cops_ds_alert(d$command_error %||% "command unavailable", "warn"),
+          shiny::p(class = "cops-muted",
+            sprintf("Job %s — token expires %s.",
+                    d$job_id, cops_or_dash(d$token_expires_at)))))
+      }
       tagList(
+        div(class = "cops-agent-mode-meta",
+          span(class = "cops-agent-mode", mode_label),
+          if (nzchar(cops_or_dash(d$mgmt_ip, "")))
+            span(class = "cops-muted",
+                 sprintf(" · management IP %s", d$mgmt_ip))),
         div(class = "cops-ds-code-block",
           shiny::tags$pre(class = "cops-agent-bootstrap", d$command)),
         shiny::tags$button(
@@ -887,16 +913,24 @@ cops_agent_server <- function(id, actor) {
             "navigator.clipboard&&navigator.clipboard.writeText(%s)",
             jsonlite::toJSON(d$command, auto_unbox = TRUE)),
           shiny::icon("copy"), " Copy command"),
+        shiny::tags$details(class = "cops-advanced", shiny::tags$summary(
+          "Connection details"),
+          shiny::tags$ul(class = "cops-agent-adv",
+            shiny::tags$li(sprintf("Edge: %s", cops_or_dash(d$edge))),
+            shiny::tags$li(sprintf("Management IP: %s",
+                                   cops_or_dash(d$mgmt_ip, "—"))),
+            shiny::tags$li(sprintf("Version: %s",
+                                   cops_or_dash(d$version, "latest"))),
+            shiny::tags$li(sprintf("Token expires: %s",
+                                   cops_or_dash(d$token_expires_at))),
+            shiny::tags$li("Bootstrap token: short-lived, single-use, embedded in the script — no repo/enrollment credential is ever shown"))),
         shiny::p(class = "cops-muted", style = "margin-top:8px",
-          sprintf("Job %s — token expires %s.  Role: %s%s.  ",
-                  d$job_id, cops_or_dash(d$token_expires_at),
-                  cops_agent_profile_label(d$role),
-                  if (nzchar(cops_or_dash(d$version, "")))
-                    sprintf(".  Version: %s", d$version) else ""),
-          "Progress appears in Jobs as the node reports each stage. ",
-          "The public CA fetch is unauthenticated but fingerprint-pinned ",
-          "before any credential or code runs — nothing else crosses ",
-          "the wire unverified."))
+          sprintf("Job %s — role: %s.  ",
+                  d$job_id, cops_agent_profile_label(d$role)),
+          "Progress appears in Jobs as the node reports each stage ",
+          "(network selection, profile detection, enrollment, verify). ",
+          "The edge peer is verified by its SPKI pin — no -k/--insecure ",
+          "anywhere, and /etc/hosts is never touched."))
     })
 
     repokeys <- shiny::reactiveVal(data.frame())

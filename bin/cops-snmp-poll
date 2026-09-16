@@ -1,0 +1,91 @@
+#!/usr/bin/env Rscript
+# cops-snmp-poll — infrastructure SNMP poller (CopsSnmpCollector CLI).
+#
+#   cops-snmp-poll [--cadence fast|normal|slow] [--asset <id>]
+#                  [--write] [--json]
+#
+# Reads config/snmp_assets.csv, resolves each asset's snmp_credential_ref
+# server-side, and runs targeted Net-SNMP GETs through the provider
+# boundary (R/services/snmp_service.R).  Poll failures record honest
+# quality=unavailable — never a fabricated zero.  No SNMP SET exists;
+# every operation is a read.
+
+args <- commandArgs(trailingOnly = TRUE)
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg))
+  sub("^--file=", "", file_arg[1]) else
+  file.path(getwd(), "bin", "cops-snmp-poll")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "ssh.R"))   # exec_local_bash — local exec helper
+source(file.path(base, "R", "snmp_profiles.R"))
+source(file.path(base, "R", "snmp_normalize.R"))
+source(file.path(base, "R", "services", "snmp_service.R"))
+
+opt <- function(flag, default = "") {
+  hit <- grep(paste0("^", flag, "="), args, value = TRUE)
+  if (length(hit)) return(sub("^[^=]+=", "", hit[1L]))
+  i <- match(flag, args)
+  if (!is.na(i) && i < length(args)) return(args[i + 1L])
+  default
+}
+cadence <- tolower(opt("--cadence", "fast"))
+if (!(cadence %in% c("fast", "normal", "slow", "all"))) {
+  cat("usage: cops-snmp-poll [--cadence fast|normal|slow|all]",
+      "[--asset id] [--write] [--json]\n", file = stderr())
+  quit(status = 2)
+}
+want_asset <- opt("--asset", "")
+do_write <- "--write" %in% args
+as_json <- "--json" %in% args
+
+assets <- cops_snmp_load_assets()
+if (nzchar(want_asset)) {
+  assets <- assets[tolower(assets$asset_id) == tolower(want_asset) |
+                   tolower(assets$hostname) == tolower(want_asset), ,
+                   drop = FALSE]
+}
+if (!nrow(assets)) {
+  out <- list(ok = FALSE, error = "no_snmp_assets",
+              message = "no enabled infrastructure assets in snmp_assets.csv")
+  cat(if (as_json) jsonlite::toJSON(out, auto_unbox = TRUE)
+      else paste0("cops-snmp-poll: ", out$message, "\n"))
+  quit(status = if (as_json) 0 else 1)
+}
+
+profiles <- cops_snmp_load_profiles()
+results <- vector("list", nrow(assets))
+for (i in seq_len(nrow(assets))) {
+  asset <- as.list(assets[i, , drop = FALSE])
+  results[[i]] <- cops_snmp_poll_asset(asset, cadence = cadence,
+                                       profiles = profiles)
+  if (do_write && isTRUE(results[[i]]$ok)) {
+    results[[i]]$snapshot_path <- cops_snmp_write_snapshot(results[[i]])
+  } else if (do_write && !isTRUE(results[[i]]$ok)) {
+    # Failed polls still write a snapshot — quality=unavailable is the
+    # honest record (the drawer must not freeze on the last good value).
+    snap <- results[[i]]$snapshot %||% cops_snmp_failure_snapshot(
+      asset, results[[i]]$profile %||% "generic",
+      results[[i]]$error, cred_state =
+        cops_or_dash(results[[i]]$credential, "missing"))
+    results[[i]]$snapshot_path <- cops_snmp_write_snapshot(snap)
+  }
+}
+ok_n <- sum(vapply(results, function(r) isTRUE(r$ok), logical(1)))
+if (as_json) {
+  cat(jsonlite::toJSON(list(
+    ok = ok_n > 0L, polled = nrow(assets), ok_count = ok_n,
+    cadence = cadence, results = results), auto_unbox = TRUE), "\n")
+} else {
+  for (r in results) {
+    cat(sprintf("%-24s %s\n",
+                cops_or_dash(r$asset_id, "?"),
+                if (isTRUE(r$ok)) sprintf("OK quality=%s metrics=%d",
+                  cops_or_dash(r$quality, "?"), length(r$metrics %||% list()))
+                else sprintf("UNAVAILABLE %s", cops_or_dash(r$error, ""))))
+  }
+}
+quit(status = if (ok_n > 0L || !nrow(assets)) 0 else 1)

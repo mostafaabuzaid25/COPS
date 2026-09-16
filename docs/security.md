@@ -161,6 +161,20 @@ no data-view grant receive an empty operational snapshot.
   switch and re-opens plaintext for public bootstrap material only
   (agent CA cert, management CA cert, install script) — every other
   route stays hidden.
+- Agent bootstrap commands are SPKI-pinned end to end:
+  `GET /cops-agent.sh/<bst-*>` embeds a single-use bootstrap token plus
+  the edge's `sha256//` SPKI pin into the served script, so the first
+  fetch verifies the peer via `curl --pinnedpubkey` and the script then
+  verifies the fetched agent CA against the substituted SHA-256
+  fingerprint.  No `-k`/`--insecure` exists in any generated path;
+  direct-IP mode is refused unless the edge cert's SANs contain the
+  management IP; `/etc/hosts` is never modified (no-DNS mode rides
+  `curl --resolve` hints).
+- SNMP credentials are reference-resolved: `snmp_assets.csv` carries only
+  a `snmp_credential_ref`; community/SNMPv3 material lives solely in
+  `site$snmp_creds_file` and reaches Net-SNMP through a private `0600`
+  temp `snmp.conf` — never argv, logs, Jobs, browser state, or URLs.
+  The collector exposes reads only; there is no SNMP SET path.
 - Agent updates are exact-version and verified: the installer and the
   updater's staged unit pin `==version`, assert `pip show` equals the
   request (RPM-style `1.1.0-0.devN` normalizes to PEP440 `1.1.0.devN`),

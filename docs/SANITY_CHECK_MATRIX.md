@@ -20,7 +20,7 @@ This matrix records the expected architectural boundaries after the API-first mi
 | Frontend | Render path does not execute raw infrastructure commands | Shiny consumes normalized snapshot/service objects; explicit actions are separately authorized | PASS | `R/api_client.R`, `R/app_server.R` |
 | Interactive SSH | Separate from monitoring | SSH terminal remains an explicit operator console, not the normal telemetry path | PASS | `R/api_client.R`, console code |
 | Credentials | Not in argv/browser/cache | BMC password supplied via `IPMI_PASSWORD` + `-E`; exporter action token handled outside payload data | PASS | `R/collect.R`, `bin/cops-exporter` |
-| SNMP infrastructure | Documentation must match implementation | No production switch/PDU/UPS SNMP provider exists yet; documented as planned provider work | PASS | repository search, `docs/data-acquisition.md` |
+| SNMP infrastructure | Dedicated collector, credential-ref secrets, honest failure snapshots | `bin/cops-snmp-poll` + `R/services/snmp_service.R` + `config/snmp_profiles/`; mock-tested | PASS | `tests/test_snmp_collector.R`, `docs/data-acquisition.md` |
 | Documentation | One consistent API-first model | architecture, collectors, data flow, API migration, BMC, Slurm, GPU and acquisition reference reconciled | PASS | `docs/*.md` |
 
 ## Important schema note

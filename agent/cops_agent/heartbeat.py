@@ -92,6 +92,14 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
     return {
         "agent_id": ident.get("agent_id"),
         "profile": cfg.profile,
+        "detected_profile": getattr(cfg, "detected_profile", ""),
+        "configured_profile": getattr(cfg, "configured_profile", ""),
+        "operational_role": getattr(cfg, "operational_role", ""),
+        "detection_confidence": getattr(cfg, "detection_confidence", ""),
+        "detection_evidence": getattr(cfg, "detection_evidence", {}),
+        "network_facts": (cfg.refresh_mgmt_route_facts()
+                          if hasattr(cfg, "refresh_mgmt_route_facts")
+                          else getattr(cfg, "network_facts", {})),
         "hostname": os_ident.get("hostname"),
         "fqdn": os_ident.get("fqdn"),
         "addresses": addrs,

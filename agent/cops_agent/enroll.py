@@ -136,14 +136,81 @@ def _post_enroll(server, token, payload, ca_file=None):
             # endpoints need --ca-cert (fetch /api/v1/agents/ca and verify
             # its SHA-256 fingerprint) — there is no insecure opt-out.
             ctx = ssl.create_default_context()
+    # No-DNS installs: COPS_MGMT_RESOLVE_IP pins the TCP destination while
+    # SNI/verification still use the URL hostname — the equivalent of
+    # curl --resolve, with no /etc/hosts write.
+    resolve_ip = os.environ.get("COPS_MGMT_RESOLVE_IP", "").strip()
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                  headers=headers, method="POST")
+    if resolve_ip and url.startswith("https://"):
+        body = json.dumps(payload).encode()
+        host = url.split("://", 1)[-1].split("/", 1)[0]
+        port = 443
+        if ":" in host:
+            host, _, p = host.rpartition(":")
+            try:
+                port = int(p)
+            except ValueError:
+                port = 443
+        return _post_enroll_resolved(host, port, resolve_ip, ctx, body,
+                                     headers)
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ctx)) if ctx else \
         urllib.request.build_opener()
     with opener.open(req, timeout=30) as resp:
         raw = resp.read().decode("utf-8")
     return json.loads(raw)
+
+
+def _post_enroll_resolved(host, port, ip, ctx, body, headers):
+    """POST to `host` connecting to `ip` — TLS SNI + cert verification
+    stay bound to `host`.  Used when the management name is not in the
+    node resolver; equivalent to `curl --resolve host:port:ip`."""
+    import socket as _sock
+    conn = _sock.create_connection((ip, port), timeout=30)
+    try:
+        tls = ctx.wrap_socket(conn, server_hostname=host)
+        path = "/api/v1/agents/enroll"
+        req = ("POST %s HTTP/1.1\r\nHost: %s:%d\r\n" % (path, host, port) +
+               "".join("%s: %s\r\n" % (k, v) for k, v in headers.items()) +
+               "Content-Length: %d\r\nConnection: close\r\n\r\n"
+               % len(body)).encode() + body
+        tls.sendall(req)
+        raw = b""
+        while True:
+            chunk = tls.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+    head, _, payload_b = raw.partition(b"\r\n\r\n")
+    status_line = head.split(b"\r\n", 1)[0].decode("utf-8", "replace")
+    try:
+        code = int(status_line.split()[1])
+    except (IndexError, ValueError):
+        code = 0
+    if not (200 <= code < 300):
+        raise OSError("enroll HTTP %s" % status_line.strip())
+    # Chunked transfer-encoding fallback (simple content-length parse).
+    if b"chunked" in head.lower():
+        out = b""
+        rest = payload_b
+        while rest:
+            line, _, rest = rest.partition(b"\r\n")
+            try:
+                n = int(line.strip(), 16)
+            except ValueError:
+                break
+            if n == 0:
+                break
+            out += rest[:n]
+            rest = rest[n + 2:]
+        payload_b = out
+    return json.loads(payload_b.decode("utf-8"))
 
 
 def _write_pip_repo(server, key=""):
@@ -340,9 +407,38 @@ def cmd_setup(args):
     csr = open(csr_path).read()
 
     from . import agent_version
+    from .profile_detect import detect_hardware_profile
+    from .netselect import route_facts, resolve_host
+    # Detection runs at enrollment regardless of the requested profile —
+    # the evidence record lets management compare detected vs effective.
+    try:
+        det = detect_hardware_profile()
+    except Exception:
+        det = {}
+    try:
+        host = server.split("://")[-1].split("/")[0]
+        host = host.rsplit(":", 1)[0].strip("[]")
+        import ipaddress
+        try:
+            ipaddress.ip_address(host)
+            mgmt_ip = host
+        except ValueError:
+            ips = resolve_host(host)
+            mgmt_ip = ips[0] if ips else ""
+        net_facts = route_facts(
+            mgmt_ip, mgmt_hostname=host,
+            allowed_ifaces=os.environ.get("COPS_MGMT_INTERFACES", ""),
+            allowed_cidrs=os.environ.get("COPS_MGMT_CIDRS", ""))
+    except Exception:
+        net_facts = {}
     payload = {
         "csr": csr,
         "profile": profile,
+        "detected_profile": det.get("detected_profile", ""),
+        "detection_confidence": det.get("confidence", ""),
+        "detection_evidence": det.get("evidence", {}),
+        "operational_role": det.get("operational_role", ""),
+        "network_facts": net_facts,
         "hostname": cn,
         "fqdn": socket.getfqdn(),
         # The build actually installed — the registry uses this as version

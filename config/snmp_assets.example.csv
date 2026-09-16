@@ -1,0 +1,29 @@
+# COPS SNMP infrastructure asset inventory — EXAMPLE.
+#
+# Copy to snmp_assets.csv next to racks.csv (or point COPS_SNMP_ASSETS_FILE
+# at it).  Each row declares ONE infrastructure device polled by
+# bin/cops-snmp-poll.  Columns:
+#
+#   asset_id             stable identity used for snapshot filenames/UI
+#   hostname             display name (inventory label, not a route hint)
+#   management_ip        IPv4 the collector polls
+#   device_class         pdu|switch|router|fabric|ups|environmental|
+#                        cooling|rack_sensor|other_snmp
+#                        (server classes are refused outright)
+#   vendor / model       display metadata
+#   serial / firmware    inventory metadata (polled OIDs win when present)
+#   snmp_profile         config/snmp_profiles/<name>.yml
+#                        (generic|vertiv_liebert|cisco|nvidia_mellanox|
+#                         ups_generic|environmental)
+#   snmp_version         2c | 3
+#   snmp_credential_ref  key into site$snmp_creds_file — NEVER put the
+#                        community string or SNMPv3 secret in this file
+#   enabled              1/true/yes to poll; anything else skips the row
+#   rack / bay           rack binding + vertical PDU bay (1.1-1.4) — a
+#                        bound PDU opens the operational drawer in Racks
+#
+asset_id,hostname,management_ip,device_class,vendor,model,serial,firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,rack,bay
+pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,,,vertiv_liebert,2c,pdu-ro,1,KH03,1.1
+sw-kh03-tor,sw-kh03-tor,10.0.0.12,switch,Cisco,Nexus,,,cisco,3,sw-ro-v3,1,KH03,
+ups-main-a,ups-main-a,10.0.0.13,ups,APC,Smart-UPS,,,ups_generic,2c,ups-ro,1,,
+env-kh03,env-kh03,10.0.0.14,environmental,,,,,environmental,2c,env-ro,1,KH03,

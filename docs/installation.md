@@ -157,16 +157,21 @@ The exporter fails closed for action endpoints when no token is configured.
 
 ### Operator installation
 
-Node bootstrap is manual operator work: run `install.sh` on each node
-(fetched over verified TLS — the exact command is generated in Agent
-Management). A fresh node first needs the agent CA staged by a trusted
-out-of-band path (`--ca <file>`), then `install.sh --ca ... --version X
-'<repo-key>' '<enr-token>' <role>` installs the exact pinned build,
-enrolls via the `enr-*` token, writes the systemd units, and proves
-success through the running services' own version APIs. `--migrate`
-performs the RPM→pip transition on legacy nodes only — it is never part
-of a fresh install. There is no fleet deployment tool — COPS manages an
-agent after it is installed/enrolled; it never installs one by itself.
+Node bootstrap is manual operator work: Agent Management → Enrollment
+generates one command per node — `curl --pinnedpubkey …
+https://<mgmt>:3836/cops-agent.sh/<bst-token> | sudo bash` — carrying a
+single-use `bst-*` bootstrap token in the URL path and the edge SPKI pin
+for first-contact verification (no `-k`/`--insecure`, no `/etc/hosts`
+writes).  Three management-connection modes exist: hostname, no-DNS
+(`curl --resolve` keeps the hostname for SNI while routing to the
+management IP), and direct-IP (offered only when the edge cert carries
+the management IP in its SANs).  The script claims the token, installs
+the pinned wheels, reports stages to the Jobs journal, auto-detects the
+node profile from machine facts, enrolls, and proves success through the
+running services' own version APIs. `--migrate` performs the RPM→pip
+transition on legacy nodes only — it is never part of a fresh install.
+There is no fleet deployment tool — COPS manages an agent after it is
+installed/enrolled; it never installs one by itself.
 
 Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote agents automatically.
 
@@ -259,7 +264,7 @@ Then verify representative targets:
 
 ## SNMP
 
-No production SNMP provider is currently installed by COPS for switches, PDUs, UPSs, or environmental devices. Do not open SNMP firewall paths or configure community credentials “for COPS” until that provider is implemented and reviewed.
+Infrastructure devices (switches, PDUs, UPSs, environmental) are polled by `bin/cops-snmp-poll`. To enable it: declare each device in `snmp_assets.csv` (see `config/snmp_assets.example.csv`) with a device class, vendor profile, and `snmp_credential_ref`; place the referenced community/SNMPv3 material in `site$snmp_creds_file` (`COPS_SNMP_CREDS_FILE`, default `/etc/cops-hpc-ops/snmp_creds.json`, root-only 0600); and permit the management host's read-only SNMP access on the devices. Credentials never enter rack CSVs, argv, logs, or the browser.
 
 ## Related documentation
 

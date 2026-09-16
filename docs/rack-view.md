@@ -130,15 +130,19 @@ Clicking a rack slot opens the node drawer. The rack/inventory name is resolved
 to the normalized snapshot identity rather than assuming rack and Slurm names
 are identical.
 
-## PDU display versus live monitoring
+## PDU drawer versus configured inventory
 
-Rack PDU bays and their ratings are currently inventory/configuration evidence.
-COPS does not yet have a production SNMP provider that polls those PDUs live.
-Do not interpret a configured rack PDU asset, amps, voltage, or phase as proof
-of an active SNMP session or real-time outlet telemetry.
+Rack PDU bays and ratings remain inventory/configuration evidence. A PDU
+row bound to an SNMP asset (`snmp_assets.csv`) opens the dedicated PDU
+drawer — Overview, Phases & Banks, Outlets, Environment, Events, and
+Source tabs — rendered from the collector's normalized snapshot with
+explicit SNMP/profile provenance and `collected_at` freshness. Unbound or
+unverified placements render `PDU BAY REQUIRED` and open the bay editor.
 
-When a future `SnmpProvider` is implemented, live PDU evidence should remain
-distinguishable from configured nameplate/rating metadata.
+Live drawer metrics always carry `source_type = "snmp"` provenance;
+configured nameplate/rating metadata stays visually separate from polled
+telemetry, and failed polls render as unavailable rather than fabricated
+values.
 
 ## PDF export
 

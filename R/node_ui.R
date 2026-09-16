@@ -1691,6 +1691,7 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
                           text = paste("AGENT", cops_short_status(node$ssh$status, 18))),
         cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
                           text = paste("BMC", cops_short_status(node$bmc$status, 18))),
+        cops_ds_pill("Source: Agent", "info"),
         if (!is.null(agent) && exists("cops_agent_pill", mode = "function"))
           cops_agent_pill(cops_agent_status_label(agent$asset)) else NULL,
         if (isTRUE(slurm_applicable) &&

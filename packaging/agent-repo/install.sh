@@ -1,9 +1,22 @@
 #!/bin/sh
 # cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
-# FRESH NODE is the primary path — a node with zero prior COPS state
-# needs a trusted agent CA first (out-of-band copy, or --ca-fp when the
-# edge permits public bootstrap):
+# ONE-COMMAND mode (what Agent Management generates).  The edge embeds
+# the short-lived single-use bst-* token, the agent CA fingerprint, and
+# the edge TLS SPKI pin when the script is served via
+# /cops-agent.sh/<bst-*>:
+#   curl -fsSL --pinnedpubkey 'sha256//<edge-spki>' \
+#       https://<MGMT_HOST>:3836/cops-agent.sh/<bst-*> | sudo bash
+#   # no-DNS: curl --resolve <MGMT_HOST>:3836:<MGMT_IP> ... same URL
+#   # direct-IP: https://<MGMT_IP>:3836/... only when the edge cert's
+#   #            SAN covers that IP — never -k/--insecure.
+#
+# The script internally handles: management-interface selection (real
+# prefix math — never /etc/hosts or route edits), CA trust, bootstrap
+# claim, deterministic profile detection, package install, enrollment,
+# certificates, systemd, updater, first heartbeat, and Jobs progress.
+#
+# MANUAL mode (pre-staged CA on the node):
 #   curl --cacert /tmp/cops-agent-ca.crt -fsSL \
 #       https://<mgmt>:3836/install.sh |
 #       bash -s -- --ca /tmp/cops-agent-ca.crt \
@@ -11,12 +24,10 @@
 # or:
 #   bash install.sh --key <REPO-KEY> --enroll-token <ENR-TOKEN> [ROLE]
 #
-# ONE-COMMAND mode (what Agent Management generates):
-#   bash install.sh --ca <file> --bootstrap <bst-*>
-# The bst-* token is redeemed over the CA-verified channel for short-
-# lived, job-scoped install credentials — the operator never handles a
-# repo-* or enr-*.  install.sh then reports each stage back to its Jobs
-# journal entry via POST /api/v1/bootstrap/<job>/progress.
+# The bst-* token is redeemed over the verified channel for short-lived,
+# job-scoped install credentials — the operator never handles a repo-*
+# or enr-*.  install.sh reports each stage back to its Jobs journal via
+# POST /api/v1/bootstrap/<job>/progress.
 #
 # MIGRATION is the legacy RPM->pip transition only; it is never part of
 # the fresh-node flow.
@@ -112,11 +123,11 @@ SERVER="${SERVER%/}"
 # (1.1.0.devN) before comparison — used by every version check below.
 _norm_ver() { printf '%s' "$1" | sed 's/-0\.dev/.dev/; s/-/_/g'; }
 
-# Canonical fabric name: when the server URL is a raw IP, pin the
-# management name (COPS_MGMT on the server; rewritten by the edge when
-# served) to it in /etc/hosts and switch SERVER to that name.  Nodes
-# then enroll/heartbeat against a stable SAN'd name no matter which
-# fabric address they fetched through.
+# Management endpoint facts — substituted by the edge when the script is
+# served via /cops-agent.sh[/<bst>].  The management NAME stays in the URL
+# so TLS verifies it; the IP below is only a resolver hint
+# (curl --resolve) and a network-selection target — it is NEVER written
+# to /etc/hosts.
 MGMT_NAME=__COPS_MGMT__
 case "$MGMT_NAME" in *COPS*MGMT*) MGMT_NAME=copsmgmt ;; esac
 MGMT_IP=__COPS_MGMT_IP__
@@ -126,20 +137,139 @@ case "$MGMT_IP" in *COPS*) MGMT_IP="" ;; esac
 MGMT_DOMAIN=__COPS_MGMT_DOMAIN__
 case "$MGMT_DOMAIN" in *COPS*) MGMT_DOMAIN="" ;; esac
 MGMT_FQDN="$MGMT_NAME"; [ -n "$MGMT_DOMAIN" ] && MGMT_FQDN="$MGMT_NAME.$MGMT_DOMAIN"
+# Embedded one-command bootstrap material: the edge embeds the short-
+# lived single-use bst-* token + agent CA fingerprint so the generated
+# command can be just `curl ... | sudo bash`.
+[ -z "$BST" ] && BST="__COPS_BOOTSTRAP__"
+case "$BST" in *COPS*) BST="" ;; esac
+[ -z "$CA_FP" ] && CA_FP="__COPS_CA_FP__"
+case "$CA_FP" in *COPS*) CA_FP="" ;; esac
+# Operator network policy — BOTH constraints apply when both are set.
+MGMT_IFACES="${COPS_MGMT_INTERFACES:-__COPS_MGMT_INTERFACES__}"
+case "$MGMT_IFACES" in *COPS*) MGMT_IFACES="" ;; esac
+MGMT_CIDRS="${COPS_MGMT_CIDRS:-__COPS_MGMT_CIDRS__}"
+case "$MGMT_CIDRS" in *COPS*) MGMT_CIDRS="" ;; esac
 _HOSTPORT="${SERVER#*://}"; _HOSTPORT="${_HOSTPORT%%/*}"
 _IP="${_HOSTPORT%%:*}"; _PORT="${_HOSTPORT##*:}"; [ "$_PORT" = "$_HOSTPORT" ] && _PORT=443
-# Prefer the interface address the edge actually received us on; fall
-# back to a raw-IP fetch host.
+MGMT_HOST="$_IP"
 case "$MGMT_IP" in *.*.*.*) ;; *) MGMT_IP="$_IP" ;; esac
-case "$MGMT_IP" in
-    *.*.*.*)
-        sed -i "/[[:space:]]$MGMT_NAME\([[:space:]]\|$\)/d" /etc/hosts 2>/dev/null
-        printf '%s\t%s %s\n' "$MGMT_IP" "$MGMT_NAME" "$MGMT_FQDN" >> /etc/hosts
-        SERVER="${SERVER%%://*}://$MGMT_NAME:$_PORT"
-        ;;
-esac
 
 log() { echo "[cops-install] $*"; }
+
+# -- management-network selection --------------------------------------
+# Real prefix math (no hardcoded /24, no route-table or /etc/hosts
+# changes).  An interface is eligible when UP, non-fabric (unless the
+# operator allowlists it), inside COPS_MGMT_INTERFACES (when set), and
+# the management IP lands in its own subnet OR in an allowed
+# COPS_MGMT_CIDRS network.  Failure is hard: no_allowed_management_network.
+NET_IFACE=""; NET_SRCIP=""; NET_CIDR=""
+if [ -n "$MGMT_IP" ] && command -v python3 >/dev/null 2>&1; then
+    _NETSEL="$(python3 - "$MGMT_IP" "$MGMT_IFACES" "$MGMT_CIDRS" <<'PYEOF'
+import ipaddress, json, os, sys
+mgmt_ip, allow_i, allow_c = sys.argv[1], sys.argv[2], sys.argv[3]
+allow_i = [x for x in allow_i.split(",") if x]
+allow_c = []
+for c in [x for x in allow_c.split(",") if x]:
+    try: allow_c.append(ipaddress.ip_network(c, strict=False))
+    except ValueError: pass
+FABRIC = ("ib", "ibp", "ibd", "opx", "hfi", "roce")
+out = subprocess_out = None
+try:
+    import subprocess
+    out = subprocess.run(["ip", "-o", "addr", "show"],
+                         capture_output=True, timeout=5).stdout.decode()
+except Exception:
+    out = ""
+ifaces = {}
+for line in out.splitlines():
+    p = line.split()
+    if len(p) < 4 or p[2] != "inet" or "/" not in p[3]:
+        continue
+    name = p[1].split("@")[0]
+    if name == "lo":
+        continue
+    ip_s, plen = p[3].split("/", 1)
+    ifaces.setdefault(name, []).append((ip_s, int(plen)))
+result = {"ok": False, "error": "no_allowed_management_network",
+          "candidates": []}
+for name, addrs in sorted(ifaces.items()):
+    try:
+        oper = open("/sys/class/net/%s/operstate" % name).read().strip()
+    except OSError:
+        oper = "unknown"
+    fabric = os.path.isdir("/sys/class/net/%s/device/infiniband" % name) \
+        or name.startswith(FABRIC)
+    cand = {"interface": name, "fabric": fabric, "up": oper in ("up", "unknown")}
+    if not cand["up"]:
+        cand["reason"] = "interface_down"
+    elif fabric and name not in allow_i:
+        cand["reason"] = "fabric_interface"
+    elif allow_i and name not in allow_i:
+        cand["reason"] = "interface_not_allowed"
+    else:
+        for ip_s, plen in addrs:
+            net = ipaddress.ip_network("%s/%s" % (ip_s, plen), strict=False)
+            in_local = ipaddress.ip_address(mgmt_ip) in net
+            in_policy = any(ipaddress.ip_address(mgmt_ip) in c
+                            for c in allow_c)
+            if in_local or (allow_c and in_policy):
+                cand["allowed_for_cops"] = True
+                cand["source_ip"] = ip_s
+                cand["subnet"] = str(net)
+                result["ok"] = True
+                result.pop("error", None)
+                result["interface"] = name
+                result["source_ip"] = ip_s
+                result["subnet"] = str(net)
+                result["mgmt_ip"] = mgmt_ip
+            else:
+                cand.setdefault("reason", "mgmt_ip_outside_subnet")
+    result["candidates"].append(cand)
+print(json.dumps(result))
+PYEOF
+)"
+    eval "$(printf '%s' "$_NETSEL" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    d = {}
+def _sh(v):
+    v = str(v or "")
+    return v if all(c.isalnum() or c in "._/-" for c in v) else ""
+if d.get("ok"):
+    print("NET_IFACE=%s" % _sh(d.get("interface")))
+    print("NET_SRCIP=%s" % _sh(d.get("source_ip")))
+    print("NET_CIDR=%s" % _sh(d.get("subnet")))
+else:
+    print("NET_ERR=%s" % _sh(d.get("error")))')"
+    if [ -n "$NET_IFACE" ]; then
+        log "management interface: $NET_IFACE ($NET_SRCIP in $NET_CIDR)"
+    elif [ -n "${NET_ERR:-}" ]; then
+        log "management network selection: $NET_ERR (mgmt $MGMT_IP)"
+    fi
+fi
+
+# Per-request DNS resolution: when the node cannot resolve the management
+# hostname, internal fetches use curl's --resolve (URL hostname keeps
+# matching the certificate SAN).  /etc/hosts is NEVER modified.  pip —
+# which cannot take --resolve — is fed pinned wheels fetched by curl
+# directly in that mode (both agent packages are stdlib-only, so
+# --no-index is deterministic).
+RESOLVE_ARG=""
+if [ -n "$MGMT_HOST" ] && [ "$MGMT_HOST" != "$MGMT_IP" ] \
+        && ! getent hosts "$MGMT_HOST" >/dev/null 2>&1 \
+        && [ -n "$MGMT_IP" ]; then
+    RESOLVE_ARG="--resolve $MGMT_HOST:$_PORT:$MGMT_IP"
+    # The Python enrollment path reads the same hint — SNI and cert
+    # verification keep using the URL hostname.
+    export COPS_MGMT_RESOLVE_IP="$MGMT_IP"
+    log "no DNS for $MGMT_HOST — using per-request --resolve (no /etc/hosts edits)"
+fi
+CURL_BIND=""
+[ -n "$NET_SRCIP" ] && CURL_BIND="--interface $NET_SRCIP"
+# All agent-edge curls share these flags.
+CURL_NET="$RESOLVE_ARG $CURL_BIND"
 
 # pip console scripts land in /usr/local/bin — not every invoking shell
 # (curl|bash, sudo, minimal env) carries it on PATH, and `cops-agent`
@@ -164,14 +294,19 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     elif [ ! -s "$CA_FILE" ]; then
         if [ -n "$CA_FP" ]; then
             _CA_DL="$CA_FILE.dl"
-            # Fingerprint-pinned bootstrap (not TOFU): the CA bytes are
-            # retrieved over an unauthenticated channel — no trust anchor
-            # exists yet — and trusted ONLY after the sha256 below matches
-            # the independently supplied fingerprint.  This fetch carries
-            # no credentials; the repo key/enrollment token are never sent
-            # before the fingerprint succeeds.
-            curl -fsSL --insecure "$SERVER/api/v1/agents/ca" -o "$_CA_DL" \
-                || { log "CA fetch FAILED"; exit 1; }
+            # Verified bootstrap WITHOUT trusting the CA first: the edge
+            # TLS peer is authenticated by its embedded SPKI pin
+            # (curl --pinnedpubkey — hostname/SAN checks still apply),
+            # then the downloaded CA is trusted ONLY after its SHA-256
+            # fingerprint matches the embedded value.  No credential is
+            # ever sent before both checks succeed; there is no -k or
+            # --insecure anywhere in this installer.
+            EDGE_PIN="__COPS_EDGE_PIN__"
+            case "$EDGE_PIN" in *COPS*|"") EDGE_PIN="" ;; esac
+            _PIN_ARG=""
+            [ -n "$EDGE_PIN" ] && _PIN_ARG="--pinnedpubkey $EDGE_PIN"
+            curl -fsSL $_PIN_ARG $CURL_NET "$SERVER/api/v1/agents/ca" \
+                -o "$_CA_DL" || { log "CA fetch FAILED"; exit 1; }
             _GOT_FP="$(openssl x509 -in "$_CA_DL" -noout -fingerprint -sha256 \
                 2>/dev/null | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
             _WANT_FP="$(printf '%s' "$CA_FP" | tr -d '[:space:]:' | tr 'A-F' 'a-f')"
@@ -208,6 +343,7 @@ bst_stage() {  # $1=STAGE $2=message $3=error_code — best-effort journal
     _m=$(printf '%s' "${2:-}" | tr '"\n' "' ")
     _h=$(hostname 2>/dev/null | tr -d '" ')
     curl -fsS --cacert /etc/cops-agent/ca.crt --max-time 10 \
+        $CURL_NET \
         -X POST -H "Authorization: Bearer $BST" \
         -H "Content-Type: application/json" \
         -d "{\"stage\":\"$1\",\"message\":\"$_m\",\"error_code\":\"${3:-}\",\"hostname\":\"$_h\"}" \
@@ -222,11 +358,15 @@ if [ -n "$BST" ]; then
     command -v python3 >/dev/null 2>&1 \
         || { log "python3 required for bootstrap claim"; exit 1; }
     log "redeeming bootstrap token"
-    # No -f: a refused claim still returns a JSON body carrying the real
-    # reason (bootstrap_expired / invalid_bootstrap_token / already_completed).
+    # The claim carries the network-selection result so the Job journal
+    # records which interface/source the install actually used (or why
+    # selection failed) — route facts are mutable metadata, not identity.
+    _NET_CLAIM="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"error\":\"${NET_ERR:-}\"}"
     _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
+        $CURL_NET \
         -X POST -H "Authorization: Bearer $BST" \
-        -H "Content-Type: application/json" -d '{}' \
+        -H "Content-Type: application/json" \
+        -d "{\"network\":$_NET_CLAIM}" \
         "$SERVER/api/v1/bootstrap/claim" 2>/dev/null)" \
         || { log "bootstrap claim FAILED — edge unreachable"; exit 1; }
     [ -n "$_CLAIM" ] || { log "bootstrap claim FAILED — empty response"; exit 1; }
@@ -262,6 +402,24 @@ for k, v in (("BST_JOB", x.get("job_id")), ("BS_KEY", x.get("repo_key")),
     [ -n "${BS_ROLE:-}" ] && [ -z "$ROLE" ] && ROLE="$BS_ROLE"
     [ -n "$BST_JOB" ] || { log "claim returned no job id"; exit 1; }
     bst_stage TRUST_VERIFIED "agent CA verified; bootstrap claimed"
+    if [ -n "$NET_IFACE" ]; then
+        bst_stage NETWORK_SELECTED \
+            "$NET_IFACE src=$NET_SRCIP net=$NET_CIDR -> $MGMT_IP"
+    elif [ -n "${NET_ERR:-}" ]; then
+        bst_stage NETWORK_VALIDATING "management selection: $NET_ERR"
+        bst_die NO_MGMT_NETWORK \
+            "no_allowed_management_network for $MGMT_IP"
+    fi
+    # Claim-supplied wheel paths let no-DNS installs fetch the pinned
+    # wheels by curl --resolve (pip cannot resolve MGMT_HOST without
+    # /etc/hosts edits, which are never made).
+    BS_WHEELS="$(printf '%s' "$_CLAIM" | python3 -c '
+import json, sys
+try:
+    w = (json.load(sys.stdin).get("data") or {}).get("wheels") or {}
+    print(json.dumps(w))
+except Exception:
+    print("{}")' 2>/dev/null)"
 fi
 
 # Upgrade/migrate reuse the staged repo key when none was passed — the
@@ -277,33 +435,13 @@ if [ -z "$KEY" ]; then
 fi
 ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
 
-# Auto-detect platform before installing: a VM guest never wants the
-# bare-metal collector surface.  Explicit role always wins; 'auto' lets
-# the management server resolve the profile from inventory.  Skipped on
-# --upgrade/--migrate: the enrolled profile is authoritative and must
-# not change.
-if [ -z "$ROLE" ] && [ "$UPGRADE" != 1 ]; then
-    VIRT="$(systemd-detect-virt 2>/dev/null || true)"
-    if [ -z "$VIRT" ] || [ "$VIRT" = "none" ]; then
-        VIRT="$(dmidecode -s system-product-name 2>/dev/null | head -1)"
-        case "$VIRT" in
-            *VMware*|*Virtual*|*KVM*|*QEMU*|*Hyper-V*|*Xen*) VIRT=vm ;;
-            *) VIRT=none ;;
-        esac
-    fi
-    if [ "$VIRT" != "none" ]; then
-        ROLE=vm-guest
-        log "virtual machine detected ($VIRT) — role=vm-guest"
-    elif command -v nvidia-smi >/dev/null 2>&1 \
-            || ls /dev/nvidia* >/dev/null 2>&1 \
-            || lspci 2>/dev/null | grep -qi 'nvidia\|3d controller'; then
-        ROLE=gpu
-        log "NVIDIA hardware detected — role=gpu"
-    else
-        ROLE=auto
-        log "bare-metal detected — role=auto (server resolves from inventory)"
-    fi
-fi
+# Profile auto-detection runs AFTER the package install via
+# `cops-agent profile-detect` — the deterministic rules engine reads real
+# machine facts (sysfs/DMI/PCI/block capacity), never hostname patterns.
+# An explicit role (flag, claim-supplied, or /etc/cops-agent/profile
+# machine mark) always wins over detection; 'auto' resolves here.
+# Skipped on --upgrade/--migrate: the enrolled profile is authoritative.
+[ "$UPGRADE" != 1 ] && [ -z "$ROLE" ] && ROLE=auto
 
 # Already enrolled + running? nothing to do — unless this is an explicit
 # in-place upgrade/migration, which proceeds to refresh the packages.
@@ -374,7 +512,11 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
 bst_stage PREFLIGHT_COMPLETE "python/pip prerequisites OK"
 
 # 2. Package install — the keyed private index only; there is no RPM
-#    fallback anywhere in this path.
+#    fallback anywhere in this path.  When the management hostname does
+#    not resolve (RESOLVE_ARG set) pip cannot reach the index — the
+#    claim-supplied wheel paths are fetched by curl --resolve (SNI still
+#    verifies the hostname) and installed with --no-index; both packages
+#    are stdlib-only so the fetch is deterministic.
 SCHEME="${SERVER%%://*}"; HOSTPORT="${SERVER#*://}"
 export PIP_CERT="$CA_FILE" PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
@@ -388,8 +530,32 @@ else
 fi
 bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
+if [ -n "$RESOLVE_ARG" ]; then
+    # No-DNS install: verified curl --resolve fetches of the exact wheels.
+    _WDIR="$(mktemp -d /tmp/cops-wheels.XXXXXX)"
+    _WOK=1
+    for _wp in $(printf '%s' "${BS_WHEELS:-{}}" | python3 -c '
+import json, sys
+try:
+    print(" ".join(str(v) for v in json.load(sys.stdin).values()))
+except Exception:
+    pass' 2>/dev/null); do
+        curl -fsSL --cacert "$CA_FILE" $RESOLVE_ARG $CURL_BIND \
+            -u "cops:$KEY" "$SERVER/pypi/$_wp" -o "$_WDIR/$(basename "$_wp")" \
+            || { _WOK=0; break; }
+    done
+    if [ "$_WOK" = 1 ] && ls "$_WDIR"/*.whl >/dev/null 2>&1; then
+        python3 -m pip install --no-index --upgrade "$_WDIR"/*.whl \
+            || bst_die PACKAGE_INSTALL "pip --no-index install failed"
+    else
+        bst_die PACKAGE_INSTALL \
+            "no-DNS wheel fetch failed — management edge must return wheel paths"
+    fi
+    rm -rf "$_WDIR"
+else
 python3 -m pip install --upgrade "$AGENT_SPEC" "$UPDATER_SPEC" \
     || bst_die PACKAGE_INSTALL "pip install failed (repo access denied or version unavailable)"
+fi
 
 # Exact-version assert: pip show must equal the request.  A mismatch means
 # the index never served the build (or pip resolved a different one) — the
@@ -428,6 +594,7 @@ if [ "$UPGRADE" = 1 ]; then
     # the CA cert is public material, no repo key is sent.
     if [ -f /etc/cops-agent/ca.crt ] && [ "${SERVER#https://}" != "$SERVER" ]; then
         curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 \
+            $CURL_NET \
             "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
             && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
             && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \
@@ -449,6 +616,30 @@ if [ "$UPGRADE" = 1 ]; then
     systemctl is-active --quiet cops-updater \
         || bst_die SERVICE_START "cops-updater not active after restart"
 elif [ -n "$ROLE" ]; then
+    # Deterministic profile detection — real machine facts, no hostname
+    # inference.  An explicit operator role always wins; 'auto' resolves
+    # to the detected profile and the evidence lands on the install Job.
+    if [ "$ROLE" = "auto" ]; then
+        bst_stage PROFILE_DETECTING "scanning machine facts"
+        _PDET="$(cops-agent profile-detect 2>/dev/null || echo '{}')"
+        eval "$(printf '%s' "$_PDET" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    d = {}
+def _s(v):
+    v = str(v or "")
+    return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
+print("PDET_PROFILE=%s" % _s(d.get("detected_profile")))
+print("PDET_CONF=%s" % _s(d.get("confidence")))
+_b = d.get("candidates") or {}
+print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
+        [ -n "${PDET_PROFILE:-}" ] && ROLE="$PDET_PROFILE"
+        log "profile detected: ${PDET_PROFILE:-unknown} (${PDET_CONF:-?})"
+        bst_stage PROFILE_DETECTED \
+            "${PDET_PROFILE:-unknown} conf=${PDET_CONF:-?} ${PDET_EV:-}"
+    fi
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled
     # and `cops-agent setup <role> --enrollment-token <enr-*>` finishes it.
@@ -464,6 +655,18 @@ elif [ -n "$ROLE" ]; then
     cops-agent setup "$ROLE" --non-interactive \
         --server "$SERVER" $CA_ARG $ENR_ARG \
         || bst_die ENROLLMENT "enrollment/setup refused or failed"
+    # Bind the agent listener to the selected management source address —
+    # never 0.0.0.0 — and persist the mgmt policy for future beats.
+    if [ -n "$NET_SRCIP" ] && [ -f /etc/cops-agent/agent.yml ]; then
+        grep -q "^address:" /etc/cops-agent/agent.yml \
+            || printf 'address: %s\n' "$NET_SRCIP" >> /etc/cops-agent/agent.yml
+        [ -n "$MGMT_IFACES" ] && \
+            printf 'mgmt_interfaces: %s\n' "$MGMT_IFACES" \
+                >> /etc/cops-agent/agent.yml
+        [ -n "$MGMT_CIDRS" ] && \
+            printf 'mgmt_cidrs: %s\n' "$MGMT_CIDRS" \
+                >> /etc/cops-agent/agent.yml
+    fi
     [ -n "$ENROLL_TOKEN" ] \
         && bst_stage CERTIFICATE_ISSUED "agent certificate issued"
     chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null

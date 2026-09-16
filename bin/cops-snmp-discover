@@ -1,0 +1,56 @@
+#!/usr/bin/env Rscript
+# cops-snmp-discover — explicit SNMP discovery/troubleshooting walk.
+#
+#   cops-snmp-discover <asset_id|hostname> [subtree_oid] [--json]
+#
+# Bulkwalk is a DISCOVERY tool only (profile development, initial
+# discovery, troubleshooting) — routine polling uses targeted GETs via
+# cops-snmp-poll.  The credential resolves by snmp_credential_ref
+# server-side and never appears in output.
+
+args <- commandArgs(trailingOnly = TRUE)
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg))
+  sub("^--file=", "", file_arg[1]) else
+  file.path(getwd(), "bin", "cops-snmp-discover")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "ssh.R"))   # exec_local_bash — local exec helper
+source(file.path(base, "R", "snmp_profiles.R"))
+source(file.path(base, "R", "snmp_normalize.R"))
+source(file.path(base, "R", "services", "snmp_service.R"))
+
+pos <- args[!grepl("^--", args)]
+if (!length(pos)) {
+  cat("usage: cops-snmp-discover <asset_id|hostname> [subtree_oid]",
+      "[--json]\n", file = stderr())
+  quit(status = 2)
+}
+want <- pos[1]
+subtree <- if (length(pos) > 1L) pos[2] else ""
+as_json <- "--json" %in% args
+
+assets <- cops_snmp_load_assets()
+row <- assets[tolower(assets$asset_id) == tolower(want) |
+              tolower(assets$hostname) == tolower(want), , drop = FALSE]
+if (!nrow(row)) {
+  msg <- sprintf("asset %s not found in snmp_assets.csv", want)
+  cat(if (as_json)
+      jsonlite::toJSON(list(ok = FALSE, error = "not_found",
+                            message = msg), auto_unbox = TRUE)
+      else paste0("cops-snmp-discover: ", msg, "\n"))
+  quit(status = 1)
+}
+asset <- as.list(row[1L, , drop = FALSE])
+res <- cops_snmp_discover(asset, subtree = subtree)
+if (as_json) {
+  cat(jsonlite::toJSON(res, auto_unbox = TRUE), "\n")
+} else if (isTRUE(res$ok)) {
+  for (oid in names(res$values)) cat(oid, "=", res$values[[oid]], "\n")
+} else {
+  cat("cops-snmp-discover:", res$error, "\n")
+}
+quit(status = if (isTRUE(res$ok)) 0 else 1)

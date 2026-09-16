@@ -1,0 +1,27 @@
+# environmental — rack sensor / environmental monitor profile
+# (ENTITY-SENSOR-MIB entSensorValue + common probe OIDs).
+name: environmental
+device_class: environmental
+vendor: generic
+match:
+  sysObjectID: ""
+  sysDescr: "sensor|environment|watchdog|temp|probe"
+oids:
+  system.description:   {oid: ".1.3.6.1.2.1.1.1.0", unit: "", cadence: slow, type: inventory}
+  system.uptime:        {oid: ".1.3.6.1.2.1.1.3.0", unit: seconds, scale: 0.01, cadence: normal}
+  system.name:          {oid: ".1.3.6.1.2.1.1.5.0", unit: "", cadence: slow, type: inventory}
+  # ENTITY-SENSOR-MIB — first sensor of each type (probe index .1)
+  temperature.celsius:  {oid: ".1.3.6.1.2.1.99.1.1.1.4.1", unit: "", scale: 0.001, cadence: fast, type: env}
+  humidity.percent:     {oid: ".1.3.6.1.2.1.99.1.1.1.4.2", unit: "", scale: 0.001, cadence: normal, type: env}
+  sensor.door:          {oid: ".1.3.6.1.2.1.99.1.1.1.4.3", unit: "", cadence: normal, type: env}
+  sensor.leak:          {oid: ".1.3.6.1.2.1.99.1.1.1.4.4", unit: "", cadence: normal, type: env}
+  health.status:        {oid: ".1.3.6.1.2.1.1.3.0", unit: "", cadence: fast, type: health}
+tables:
+  sensors:
+    base: ".1.3.6.1.2.1.99.1.1.1"
+    columns:
+      type:   ".2"
+      scale:  ".3"
+      value:  ".4"
+      status: ".5"
+      name:   ".7"     # entPhysicalName cross-index when present

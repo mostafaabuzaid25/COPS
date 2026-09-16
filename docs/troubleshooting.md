@@ -228,13 +228,18 @@ ip -j -d link show
 
 Optional evidence such as LLDP, nmcli, bridge, and ethtool depends on those utilities/features being installed and available.
 
-There is currently no production SNMP provider. Missing switch/PDU SNMP data is not an exporter failure.
+Missing switch/PDU SNMP data is not an exporter failure — infrastructure
+telemetry comes from `bin/cops-snmp-poll` against `snmp_assets.csv`.
+Check the asset's snapshot quality (`unavailable`/`stale`), its
+`snmp_credential_ref` resolution, and that the device class/profile are
+declared correctly; server-class assets are refused by the collector.
 
 ## Rack PDU values are configured but not live
 
-PDU bay amps/voltage/phase are inventory/nameplate metadata. They are not proof that COPS is polling the PDU.
-
-Live switch/PDU/UPS SNMP monitoring is not implemented yet.
+PDU bay amps/voltage/phase in rack CSVs are inventory/nameplate metadata.
+Live electrical values appear only in the PDU drawer when the bay is bound
+to an SNMP asset with a current snapshot; a missing or failed poll shows
+honest unavailable state, not a fabricated zero.
 
 ## Interactive SSH terminal fails
 

@@ -130,18 +130,24 @@ for (flag in c("--server", "--key", "--enroll-token", "--ca", "--ca-fp",
 # allowed is the "no --insecure path" statement itself).
 expect_no_match(header, "fsSLk|curl -k|use --insecure|--insecure to",
                 "install.sh header must not document an insecure fetch")
-# The only --insecure in the file is the fingerprint-verified CA fetch —
-# and that fetch must carry NO credentials (key/token are never sent
-# before the fingerprint succeeds).
-ins_lines <- grep("--insecure", strsplit(sh_src, "\n")[[1]],
-                  value = TRUE)
-fetch_lines <- grep("curl", ins_lines, value = TRUE)
-expect(length(fetch_lines) == 1L,
-       "exactly one --insecure curl fetch may exist (the CA bootstrap)")
-expect_no_match(fetch_lines, "KEY|TOKEN|key|token|cacert.*mgmt",
-                "the unauthenticated CA fetch must carry no credentials")
-expect_match(fetch_lines, "/api/v1/agents/ca",
-             "the unauthenticated fetch is only the public CA endpoint")
+# There is NO insecure fetch at all now: the first contact verifies the
+# edge peer via --pinnedpubkey (SPKI), and the fetched agent CA is then
+# fingerprint-checked.  Every --insecure mention must be a comment
+# documenting that absence — never an executable curl.
+sh_lines <- strsplit(sh_src, "\n")[[1]]
+ins_lines <- grep("--insecure", sh_lines, value = TRUE)
+non_comment_ins <- ins_lines[!grepl("^\\s*#", ins_lines)]
+fetch_lines <- grep("curl", non_comment_ins, value = TRUE)
+expect(length(fetch_lines) == 0L,
+       "no --insecure curl fetch may exist — the edge is SPKI-pinned")
+# The public CA fetch must be verified (pinnedpubkey or --cacert) and
+# carry NO credentials (key/token are never sent before trust succeeds).
+ca_lines <- grep("/api/v1/agents/ca", sh_lines, value = TRUE)
+ca_fetch <- grep("curl", ca_lines[!grepl("^\\s*#", ca_lines)], value = TRUE)
+if (length(ca_fetch)) {
+  expect_no_match(ca_fetch, "--insecure|-k\\b",
+                  "the public CA fetch must be verified, never insecure")
+}
 # The fingerprint check must precede any use of the downloaded CA.
 fp_pos <- regexpr("_GOT_FP.*!=.*_WANT_FP|fingerprint", sh_src)
 pip_pos <- regexpr("PIP_INDEX_URL", sh_src)
@@ -207,30 +213,26 @@ Sys.unsetenv("COPS_MGMT_EDGE")
 # 7. One-command install (bst-*) — the generated command's trust contract
 # ---------------------------------------------------------------------------
 Sys.setenv(COPS_MGMT_EDGE = "https://edge-one.example.test:3836")
+# Deterministic pin (the test env has no edge cert on disk).
+cops_agent_edge_spki_pin <- function() "sha256//TESTPIN0123456789="
 one <- cops_agent_install_command("bst-0123456789abcdef0123456789abcdef")
-expect_match(one, "edge-one\\.example\\.test:3836",
+expect(isTRUE(one$ok), "one-command renders")
+one_cmd <- one$command
+expect_match(one_cmd, "edge-one\\.example\\.test:3836",
              "one-command uses the configured edge")
-expect_match(one, "bst-0123456789abcdef0123456789abcdef",
-             "one-command carries the bootstrap token")
-expect_match(one, "install\\.sh", "one-command runs install.sh")
-expect_match(one, "--bootstrap", "install.sh gets --bootstrap")
-expect_match(one, "--ca ca\\.crt", "the verified CA is persisted via --ca")
-expect_no_match(one, "-k\\b", "no curl -k anywhere")
-expect_no_match(one, "0\\.0\\.0\\.0|:8001|--migrate",
+expect_match(one_cmd, "/cops-agent\\.sh/bst-0123456789abcdef0123456789abcdef",
+             "one-command carries the bootstrap token in the URL path")
+expect_match(one_cmd, "--pinnedpubkey 'sha256//TESTPIN0123456789='",
+             "first contact is SPKI-pinned (verified TLS, not insecure)")
+expect_match(one_cmd, "\\| sudo bash", "one-command pipes to sudo bash")
+expect_no_match(one_cmd, "-k\\b|--insecure",
+                "no curl -k/--insecure anywhere in the one-command")
+expect_no_match(one_cmd, "0\\.0\\.0\\.0|:8001|--migrate",
                 "no wildcard bind, retired port, or migration in the one-command")
-# The public CA fetch may be unauthenticated ONLY because the fingerprint
-# check runs before install.sh is fetched or the token is transmitted.
-ca_get <- regexpr("--insecure \"[^\"]*/api/v1/agents/ca\"", one)
-fp_chk <- regexpr("fingerprint mismatch", one)
-sh_get <- regexpr("install\\.sh\" -o install\\.sh", one)
-expect(ca_get > 0 && fp_chk > ca_get && sh_get > fp_chk,
-       paste("command order must be: unauthenticated public CA fetch ->",
-             "fingerprint verify -> verified install.sh fetch"))
-# --insecure may appear ONLY on that public-CA fetch — nowhere else.
-ins_n <- lengths(regmatches(one, gregexpr("--insecure", one, fixed = TRUE)))
-expect(identical(ins_n, 1L),
-       "--insecure allowed exactly once (public CA fetch only)")
-expect_match(one, "sudo bash -c", "one-command runs as root via sudo")
+expect_no_match(one_cmd, "repo-|enr-",
+                "no durable credential in the generated command")
+expect_no_match(one_cmd, "/etc/hosts",
+                "the one-command never touches /etc/hosts")
 Sys.unsetenv("COPS_MGMT_EDGE")
 
 cat("bootstrap integrity tests: OK\n")

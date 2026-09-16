@@ -1264,24 +1264,107 @@ server <- function(input, output, session) {
     rack_pdu_selected(pdu)
     can_admin <- session_capability_cached("*")
     device <- cops_or_dash(pdu$device, "")
+
+    # A bay bound to an SNMP infrastructure asset opens the operational
+    # PDU drawer first — bay configuration stays reachable via Edit bay.
+    snmp_asset <- if (nzchar(device) &&
+                      exists("cops_pdu_find_asset", mode = "function"))
+      tryCatch(cops_pdu_find_asset(device), error = function(e) NULL)
+      else NULL
+    if (!is.null(snmp_asset)) {
+      snap <- tryCatch(cops_snmp_read_snapshot(
+        cops_or_dash(snmp_asset$asset_id, "")), error = function(e) NULL)
+      showModal(modalDialog(
+        title = NULL, size = "xl", easyClose = TRUE,
+        footer = tagList(
+          modalButton("Close"),
+          if (can_admin) actionButton(
+            "rack_pdu_edit", "Edit bay", icon = icon("edit"),
+            class = "btn btn-sm btn-default")),
+        cops_pdu_drawer(snmp_asset, snap)))
+      return()
+    }
+
+    show_pdu_bay_config_modal <- function(pdu) {
+      amps <- cops_or_dash(pdu$amps, "")
+      voltage <- cops_or_dash(pdu$voltage, "")
+      phase <- cops_or_dash(pdu$phase, "")
+      feed <- cops_or_dash(pdu$feed, "")
+      label <- cops_or_dash(pdu$label, "")
+      dev <- cops_or_dash(pdu$device, "")
+      showModal(modalDialog(
+        title = sprintf("%s · Vertical PDU bay %d", rack_name, slot_number),
+        div(class = "cops-rack-pdu-summary",
+          div(span("Status"), strong(if (nzchar(dev)) "Assigned" else "Available")),
+          div(span("Device"), strong(cops_or_dash(dev, "—"))),
+          div(span("Rating"), strong(if (nzchar(amps)) paste0(amps, " A") else "Not set")),
+          div(span("Source"), strong(tools::toTitleCase(cops_or_dash(pdu$source, "empty"))))
+        ),
+        if (!can_admin) div(class = "cops-rack-pdu-readonly",
+          "PDU bay configuration is read-only for this session. An administrator can record electrical ratings and feed identity."),
+        div(class = "cops-rack-pdu-form",
+          div(class = "cops-rack-pdu-wide",
+            textInput("rack_pdu_device", "PDU asset / hostname", value = dev,
+                      placeholder = "e.g. pdu-kh12-a")),
+          textInput("rack_pdu_amps", "Rated current (A)", value = amps,
+                    placeholder = "30 or 60"),
+          textInput("rack_pdu_voltage", "Voltage (V)", value = voltage,
+                    placeholder = "208"),
+          selectInput("rack_pdu_phase", "Phase", choices = c("Not set" = "", "Single phase" = "1", "Three phase" = "3"),
+                      selected = phase),
+          textInput("rack_pdu_feed", "Feed / circuit", value = feed,
+                    placeholder = "A, B, UPS-A…"),
+          div(class = "cops-rack-pdu-wide",
+            textInput("rack_pdu_label", "Display label", value = label,
+                      placeholder = sprintf("PDU %d", slot_number)))
+        ),
+        easyClose = TRUE,
+        footer = tagList(
+          modalButton("Close"),
+          if (nzchar(dev)) tags$button(
+            type = "button", class = "btn btn-sm btn-default",
+            onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'});$('.modal').modal('hide');",
+                              cops_js_string(dev)),
+            shiny::icon("server"), "Open asset drawer"
+          ),
+          if (can_admin) actionButton("rack_pdu_reset", "Reset override",
+                                      icon = icon("undo"), class = "btn btn-sm btn-default"),
+          if (can_admin) actionButton("rack_pdu_save", "Save PDU bay",
+                                      icon = icon("save"), class = "btn btn-sm btn-primary")
+        )
+      ))
+    }
+    show_pdu_bay_config_modal(pdu)
+  }, ignoreInit = TRUE)
+
+  # Edit bay from inside the PDU drawer — reopens the config modal for
+  # the slot whose drawer is open.
+  observeEvent(input$rack_pdu_edit, {
+    if (!session_capability_cached("*")) return()
+    selected <- rack_pdu_selected()
+    if (is.null(selected)) return()
+    removeModal()
+    # Build the config modal directly (same fields as the slot click).
+    rack_name <- selected$rack; slot_number <- as.integer(selected$slot)
+    can_admin <- TRUE
+    pdu <- selected
     amps <- cops_or_dash(pdu$amps, "")
     voltage <- cops_or_dash(pdu$voltage, "")
     phase <- cops_or_dash(pdu$phase, "")
     feed <- cops_or_dash(pdu$feed, "")
     label <- cops_or_dash(pdu$label, "")
+    dev <- cops_or_dash(pdu$device, "")
     showModal(modalDialog(
       title = sprintf("%s · Vertical PDU bay %d", rack_name, slot_number),
       div(class = "cops-rack-pdu-summary",
-        div(span("Status"), strong(if (nzchar(device)) "Assigned" else "Available")),
-        div(span("Device"), strong(cops_or_dash(device, "—"))),
+        div(span("Status"), strong(if (nzchar(dev)) "Assigned" else "Available")),
+        div(span("Device"), strong(cops_or_dash(dev, "—"))),
         div(span("Rating"), strong(if (nzchar(amps)) paste0(amps, " A") else "Not set")),
         div(span("Source"), strong(tools::toTitleCase(cops_or_dash(pdu$source, "empty"))))
       ),
-      if (!can_admin) div(class = "cops-rack-pdu-readonly",
-        "PDU bay configuration is read-only for this session. An administrator can record electrical ratings and feed identity."),
       div(class = "cops-rack-pdu-form",
         div(class = "cops-rack-pdu-wide",
-          textInput("rack_pdu_device", "PDU asset / hostname", value = device,
+          textInput("rack_pdu_device", "PDU asset / hostname", value = dev,
                     placeholder = "e.g. pdu-kh12-a")),
         textInput("rack_pdu_amps", "Rated current (A)", value = amps,
                   placeholder = "30 or 60"),
@@ -1298,16 +1381,10 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Close"),
-        if (nzchar(device)) tags$button(
-          type = "button", class = "btn btn-sm btn-default",
-          onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'});$('.modal').modal('hide');",
-                            cops_js_string(device)),
-          shiny::icon("server"), "Open asset drawer"
-        ),
-        if (can_admin) actionButton("rack_pdu_reset", "Reset override",
-                                    icon = icon("undo"), class = "btn btn-sm btn-default"),
-        if (can_admin) actionButton("rack_pdu_save", "Save PDU bay",
-                                    icon = icon("save"), class = "btn btn-sm btn-primary")
+        actionButton("rack_pdu_reset", "Reset override",
+                     icon = icon("undo"), class = "btn btn-sm btn-default"),
+        actionButton("rack_pdu_save", "Save PDU bay",
+                     icon = icon("save"), class = "btn btn-sm btn-primary")
       )
     ))
   }, ignoreInit = TRUE)
@@ -2585,6 +2662,21 @@ server <- function(input, output, session) {
     # names.  Resolve before deciding the node is missing.
     resolved_name <- if (is.null(data)) NULL else cops_resolve_node(node_name, data$nodes)
     if (is.null(resolved_name)) {
+      # Infrastructure asset?  PDUs/switches/UPSes never appear in the
+      # node snapshot — they get the dedicated SNMP drawer instead of
+      # the generic "not in snapshot" panel.
+      snmp_asset <- if (exists("cops_pdu_find_asset", mode = "function"))
+        tryCatch(cops_pdu_find_asset(node_name), error = function(e) NULL)
+        else NULL
+      if (!is.null(snmp_asset)) {
+        snap <- tryCatch(cops_snmp_read_snapshot(
+          cops_or_dash(snmp_asset$asset_id, "")), error = function(e) NULL)
+        showModal(modalDialog(
+          title = NULL, size = "xl", easyClose = TRUE,
+          footer = modalButton("Close"),
+          cops_pdu_drawer(snmp_asset, snap)))
+        return()
+      }
       # Node not in snapshot — check if it's in the rack layout.
       slot <- find_node_rack_slot(data, node_name)
       if (!is.null(slot)) {

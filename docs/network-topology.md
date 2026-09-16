@@ -62,18 +62,22 @@ CPU, GPU, temperature, or unrelated scheduler changes should not force expensive
 
 ## Switch/PDU/UPS SNMP status
 
-The current Development branch does **not** contain a production `SnmpProvider` that polls switches, PDUs, UPSs, or environmental devices.
+The dedicated management-side SNMP collector (`bin/cops-snmp-poll`,
+`R/services/snmp_service.R`) polls declared infrastructure assets —
+switches, PDUs, UPSs, environmental — using `snmp_assets.csv` plus
+credential refs resolved from `site$snmp_creds_file`.
 
 Therefore:
 
-- topology should not claim switch port state obtained through SNMP unless such evidence is actually present from a future provider;
-- configured PDU/switch assets are inventory, not live SNMP telemetry;
-- node LLDP evidence may identify an upstream switch/port but is still node-side evidence;
-- SNMPv2c/v3 credentials should not be added to general config until a reviewed provider/secret-storage contract exists.
+- topology claims switch evidence only where an SNMP snapshot actually
+  exists for the asset; configured assets without snapshots stay
+  inventory, not live telemetry;
+- node LLDP evidence may identify an upstream switch/port but is still
+  node-side evidence;
+- SNMPv2c/v3 secrets live only in `snmp_creds_file`, keyed by
+  `snmp_credential_ref` — never in general config or rack CSVs.
 
-The planned architecture is:
-
-![NodeProvider  -> node exporter HTTP](infographics/network-topology-nodeprovider-node-exporter-htt-2.svg)
+![Provider layer incl. SnmpProvider](infographics/network-topology-nodeprovider-node-exporter-htt-2.svg)
 
 ## Read-only boundary
 

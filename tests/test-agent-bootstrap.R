@@ -38,6 +38,16 @@ expect_equal <- function(actual, expected, message) {
 
 con <- cops_registry_db(); cops_registry_init(con)
 
+# Seed a fixture agent CA + edge cert so the generated command carries
+# the real SPKI pin (the edge embeds it into the served script).
+cops_agent_ca_ensure()
+edge_crt <- file.path(Sys.getenv("COPS_AGENT_CA_DIR"), "edge.crt")
+edge_key <- file.path(Sys.getenv("COPS_AGENT_CA_DIR"), "edge.key")
+system2("openssl", c("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                     "-days", "1", "-keyout", edge_key, "-out", edge_crt,
+                     "-subj", "/CN=cops-mgmt"),
+        stdout = FALSE, stderr = FALSE)
+
 job_for <- function(jid) {
   hit <- Filter(function(j)
     identical(as.character(j$job_id), jid), cops_job_history(500L))
@@ -49,14 +59,14 @@ b <- cops_agent_install_begin(role = "cpu", hostname = "fresh-node-01",
                               actor = "tester")
 expect(isTRUE(b$ok), "install_begin succeeds")
 expect(grepl("inst-[0-9a-f]{12}$", b$data$job_id), "job id has inst-<hex> form")
-expect(grepl("--bootstrap \"bst-[0-9a-f]{48}\"", b$data$command),
-       "generated command embeds a bst-* token")
-expect(grepl("--insecure", b$data$command),
-       "public-CA fetch is the only unauthenticated step")
-expect(grepl("fingerprint", b$data$command, ignore.case = TRUE),
-       "fingerprint pin is checked before credentials run")
+expect(grepl("/cops-agent\\.sh/bst-[0-9a-f]{48}", b$data$command),
+       "generated command embeds a bst-* token in the URL path")
+expect(!grepl("--insecure", b$data$command),
+       "no --insecure anywhere — the edge peer is SPKI-pinned")
+expect(grepl("--pinnedpubkey 'sha256//", b$data$command, fixed = TRUE),
+       "edge SPKI pin verifies the first fetch before credentials run")
 expect(!grepl("-k\\b", b$data$command), "no -k anywhere")
-expect(grepl("/install.sh", b$data$command), "install.sh fetched over HTTPS")
+expect(grepl("https://", b$data$command), "installer fetched over HTTPS")
 
 j <- job_for(b$data$job_id)
 expect(!is.null(j), "install job journaled")
@@ -67,7 +77,7 @@ expect(!grepl("bst-", j$command %||% ""),
        "bootstrap token is not in the journaled command field")
 
 # Token hash stored, raw token never lands in the DB.
-tok <- sub('.*--bootstrap "([^"]+)".*', "\\1", b$data$command)
+tok <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", b$data$command)
 expect(grepl("^bst-", tok), "extracted token from command")
 hashes <- cops_registry_query(con, "SELECT token_hash FROM bootstrap_tokens")
 expect(!tok %in% hashes$token_hash, "raw token is NOT stored")
@@ -157,7 +167,7 @@ expect(nzchar(cops_or_dash(j$finished_at, "")), "finished_at stamped")
 
 # --- Failure path -----------------------------------------------------------
 b2 <- cops_agent_install_begin(role = "auto", actor = "tester")
-tok2 <- sub('.*--bootstrap "([^"]+)".*', "\\1", b2$data$command)
+tok2 <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", b2$data$command)
 cops_agent_bootstrap_claim(tok2)
 cops_agent_bootstrap_progress(tok2, b2$data$job_id, "PACKAGES_INSTALLING")
 cops_agent_bootstrap_progress(tok2, b2$data$job_id, "FAILED",
@@ -173,7 +183,7 @@ rj <- cops_agent_install_retry(b2$data$job_id, actor = "tester")
 expect(isTRUE(rj$ok), "retry succeeds on a failed install job")
 expect_equal(rj$data$job_id, b2$data$job_id, "retry keeps the same job")
 expect_equal(as.numeric(rj$data$attempt), 2, "attempt counter advances")
-tok2b <- sub('.*--bootstrap "([^"]+)".*', "\\1", rj$data$command)
+tok2b <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", rj$data$command)
 expect(!identical(tok2, tok2b), "retry mints a NEW token")
 stale <- cops_agent_bootstrap_claim(tok2)
 expect(!isTRUE(stale$ok), "old token cannot claim after retry")
@@ -188,7 +198,7 @@ expect(!isTRUE(nr$ok) && identical(nr$error$status, "not_terminal"),
 
 # --- Expiry -------------------------------------------------------------------
 b3 <- cops_agent_install_begin(role = "auto", actor = "tester")
-tok3 <- sub('.*--bootstrap "([^"]+)".*', "\\1", b3$data$command)
+tok3 <- sub('.*/cops-agent\\.sh/(bst-[A-Za-z0-9]+).*', "\\1", b3$data$command)
 cops_registry_exec(con,
   "UPDATE bootstrap_tokens SET expires_at = '2000-01-01T00:00:00Z'
    WHERE token_hash = ?", list(cops_registry_sha256(tok3)))

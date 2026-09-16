@@ -21,13 +21,15 @@ Browser
   v
 <COPS_MGMT>                Shiny + orchestration + merge/cache + agent API client
   |
-  +-- HTTP --> node agent ---------> local Linux commands / /proc / /sys
-  +-- HTTP --> Slurm agent --------> local Slurm CLI
-  +-- HTTP --> node agent hw API --> OS-native + local in-band IPMI
+  +-- HTTPS --> node agent ---------> local Linux commands / /proc / /sys
+  +-- HTTPS --> Slurm agent --------> local Slurm CLI
+  +-- HTTPS --> node agent hw API --> OS-native + local in-band IPMI
+  +-- SNMP  --> infra assets (pdu/switch/ups/env) -> normalized snapshots
 ```
 
 (No management-side BMC transport exists — no Redfish, no LANplus,
-no network IPMI.  Hardware is produced on each node by its agent.)
+no network IPMI.  Hardware is produced on each node by its agent.
+SNMP is a separate infrastructure collector — never in the node agent.)
 
 ### The central rule
 
@@ -199,20 +201,34 @@ Interactive SSH remains intentional for operator terminals. It is separate from 
 
 Other intentional SSH uses can include administrator bootstrap/exporter deployment, custom remote-command rules, and the reverse tunnel to the frontend.
 
-## SNMP status
+## SNMP infrastructure collector
 
-There is **no production SNMP provider yet** for switches, PDUs, UPSs, or environmental devices.
-
-Planned provider architecture:
+Non-server infrastructure is polled by a dedicated management-side
+collector — kept strictly out of the node agent:
 
 ```text
-NodeProvider     -> node agent HTTP(S)
-SlurmProvider    -> head-node agent HTTP
-HardwareProvider -> agent /api/v1/hardware/* (in-band on each node)
-SnmpProvider     -> switches / PDUs / UPSs / environment
+snmp_assets.csv (asset, class, profile, snmp_credential_ref)
+  + snmp_creds_file (secrets keyed by ref — server-side only)
+  -> bin/cops-snmp-poll [--all] --cadence fast|normal|slow
+  -> cops_snmp_poll_asset() (R/services/snmp_service.R)
+  -> config/snmp_profiles/*.yml (vendor OIDs, scales, indexed tables)
+  -> R/snmp_normalize.R -> provenance metrics/events -> snapshots
+  -> PDU drawer (R/pdu_ui.R): Overview / Phases & Banks / Outlets /
+     Environment / Events / Source
 ```
 
-Do not describe SNMP polling as implemented until code/tests exist.
+- Eligible classes: `pdu`, `switch`, `router`, `fabric`, `ups`,
+  `environmental`, `cooling`, `rack_sensor`, `other_snmp` — server
+  profiles are refused by `cops_snmp_asset_ok()`.
+- Reads only; no SNMP SET. Secrets reach Net-SNMP via a private `0600`
+  `snmp.conf` + `SNMPCONFPATH` — never argv/logs/Jobs/UI.
+- Failures write honest `unavailable`/`stale` snapshots; Net-SNMP error
+  tokens are never normalized to zero.
+- `bin/cops-snmp-discover` is a read-only walk for profile authoring;
+  `COPS_SNMP_MOCK_DIR` gives deterministic tests
+  (`tests/test_snmp_collector.R`, 16 assertions).
+- A rack PDU bound to an SNMP asset opens the operational drawer on
+  click; unbound placements still get the bay editor / `PDU BAY REQUIRED`.
 
 ## Frontend/cache invariant
 
@@ -358,19 +374,27 @@ e00f539d; live verification of the new behavior needs approved restarts.
   serves CA cert + install.sh only; tokens/keys/heartbeats/packages
   need HTTPS.
 - **One-command install (`bst-*`)**: Agent Management → Enrollment renders
-  a single **Install COPS Agent** card — role dropdown + Generate Install
-  Command + one command + Copy.  `bst-<hex>` tokens are hashed at rest
-  (registry v5 `bootstrap_tokens`), single-use, ~15 min TTL, bound to one
-  `agent.install` job (optional role/asset binding); they authorize only
-  `POST /api/v1/bootstrap/claim` + `/progress` — never the index, never
-  enroll.  Claim mints scoped repo+enrollment material server-side (never
-  shown to the operator).  The generated command fetches the public CA
-  unauthenticated, fingerprint-checks it, then runs
-  `install.sh --bootstrap` over verified TLS; install.sh reports stages to
-  the Jobs journal (`WAITING_FOR_NODE → … → COMPLETED`).  Jobs **Retry**
-  mints a new token in the same lineage; replay of a consumed token is a
-  no-op.  Repo-key/enr-token admin + migration live under **Advanced**
-  only.
+  a single **Install COPS Agent** card — role dropdown + management-
+  connection mode + Generate Install Command + one command + Copy.
+  `bst-<hex>` tokens are hashed at rest (registry v5 `bootstrap_tokens`),
+  single-use, ~15 min TTL, bound to one `agent.install` job (optional
+  role/asset binding); they authorize only `POST /api/v1/bootstrap/claim`
+  + `/progress` — never the index, never enroll.  Claim mints scoped
+  repo+enrollment material server-side (never shown to the operator).
+  The generated command fetches `/cops-agent.sh/<bst>` with
+  `curl --pinnedpubkey 'sha256//<edge-spki>'` — first-contact TLS is
+  verified by the pin, no `-k`/`--insecure` anywhere, no `/etc/hosts`
+  writes.  Three modes: **hostname**, **no-DNS** (`curl --resolve`
+  host:port:ip keeps the hostname URL for SNI; the hint is exported for
+  the script's own fetches and the Python enroll POST; wheels are fetched
+  individually + `pip install --no-index`), and **direct-IP** (offered
+  only when the edge cert has the management IP in its SANs — otherwise
+  refused with a pointer to `--resolve`).  install.sh reports stages to
+  the Jobs journal (`WAITING_FOR_NODE → BOOTSTRAP_STARTED →
+  NETWORK_SELECT → TRUST_VERIFIED → … → PROFILE_DETECT → ENROLLING → … →
+  COMPLETED`).  Jobs **Retry** mints a new token in the same lineage;
+  replay of a consumed token is a no-op.  Repo-key/enr-token admin +
+  migration live under **Advanced** only.
 - **Live-verified on a scratch instance** (`/tmp/cops-api-live`, real
   TLS+mTLS edge on :18001, mgmt API :18000): actor matrix (forged
   actor→403, bad/expired/tampered/mis-bound assertion→401, session→200),
@@ -403,6 +427,51 @@ e00f539d; live verification of the new behavior needs approved restarts.
 Fixture: R suite 62/62, Python 95/95 (`test_agent` 36, `test_hardware`
 16, `test_cops_api` 43), UI verify 35/35 (incl. PDU BAY REQUIRED in
 browser), sanity 58 PASS/0 FAIL.
+
+### Collection/installation/auto-profile/PDU pass (2026-09-14, later)
+
+- **SNMP infrastructure collector** (new): `R/services/snmp_service.R`,
+  `R/snmp_profiles.R`, `R/snmp_normalize.R`, `config/snmp_profiles/*.yml`
+  (generic, vertiv_liebert, cisco, nvidia_mellanox, ups_generic,
+  environmental), `snmp_assets.csv` inventory, `bin/cops-snmp-poll` +
+  `bin/cops-snmp-discover`.  Credential model: `snmp_credential_ref` →
+  `site$snmp_creds_file` → private `0600` `snmp.conf` via `SNMPCONFPATH`
+  — secrets never in argv/logs/Jobs/UI.  Read-only; failures publish
+  honest `unavailable`/`stale` snapshots.  `COPS_SNMP_MOCK_DIR` =
+  deterministic test seam.
+- **Dedicated PDU drawer** (`R/pdu_ui.R`): bound SNMP assets open an
+  operational drawer (Overview / Phases & Banks / Outlets / Environment /
+  Events / Source) with SNMP provenance, normalized values (scaled
+  tables), and bay identity; bay editing stays reachable via Edit Bay.
+  `pdu-kh03-b`-style unverified placements still show PDU BAY REQUIRED.
+- **Deterministic auto-profile** (`agent/cops_agent/profile_detect.py`):
+  facts → all rules → candidates+evidence → fixed precedence
+  (`generic < cpu < gpu < storage < management < cluster-login <
+  cluster-head < hypervisor < vm-guest`); hostnames never consulted;
+  explicit config wins.  `cops-agent profile-detect` CLI; detection +
+  network facts ride enroll + heartbeat into new registry columns
+  (`detected_profile`, `detection_json`, `network_json`).
+- **Management-network policy** (`agent/cops_agent/netselect.py` +
+  `cops_agent_route_endpoints()`): real `ip -o addr` prefix math,
+  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS`/`mgmt_*` site keys gate both
+  agent uplink selection and management-side routes; fabric interfaces
+  rejected; no allowed route → `no_allowed_management_network` (no
+  public/storage/default-route fallback).  Enrolled routes are filtered
+  by the same CIDR policy.
+- **Simplified installer**: `GET /cops-agent.sh/<bst>` embeds token +
+  mgmt name/IP + network policy + agent-CA fingerprint + edge SPKI pin
+  into the served script.  UI generates ONE command per mode — hostname
+  / `curl --resolve` no-DNS (hostname kept for SNI, wheels fetched +
+  `pip --no-index`) / direct-IP (requires IP SAN, refused otherwise).
+  Zero `-k`/`--insecure`, zero `/etc/hosts` writes.  New stages:
+  `NETWORK_SELECT`, `PROFILE_DETECT`.  Agent Management shows detected
+  profile + install-mode metadata; Jobs renders stage progression.
+- **Node drawer provenance**: server records carry a `Source: Agent`
+  pill; PDU drawer carries `SNMP / <profile>` provenance.
+- Tests: `test_snmp_collector.R` 16, `test_agent_profile.py` 14,
+  `test_netselect.py` 11, `test_install_modes.R` 21,
+  `test_mgmt_routes.R` 16; UI verify **81/81** (install modes, PDU
+  drawer, SYNC→LIVE, Jobs theming).
 
 ## Important files
 

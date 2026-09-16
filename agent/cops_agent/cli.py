@@ -209,6 +209,13 @@ def main(argv=None):
     p.add_argument("--server")
     p.add_argument("--config")
 
+    p = sub.add_parser(
+        "profile-detect",
+        help="print deterministic profile detection JSON (evidence)")
+    p.add_argument("--config")
+    p.add_argument("--json", action="store_true",
+                   help="emit one-line JSON (default)")
+
     sub.add_parser("version", help="print version")
 
     sub.add_parser("units", help="(re)write the systemd unit files")
@@ -224,6 +231,14 @@ def main(argv=None):
         return cmd_identity(args)
     if cmd == "heartbeat":
         return cmd_heartbeat(args)
+    if cmd == "profile-detect":
+        cfg = AgentConfig(path=args.config)
+        from .profile_detect import profile_report
+        rep = profile_report(cfg)
+        rep["configured_profile"] = cfg.configured_profile
+        rep["effective_profile"] = cfg.profile
+        print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
     if cmd == "version":
         print("cops-agent %s (api v1, schema %s)" % (__version__,
                                                    SCHEMA_VERSION))

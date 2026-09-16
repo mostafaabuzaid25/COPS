@@ -179,7 +179,7 @@ Important invariants:
 
 Current network topology is primarily built from node-side network evidence plus inventory/BMC context.
 
-No production SNMP provider currently exists for switches, PDUs, UPSs, or environmental devices. Implement these through a dedicated provider rather than embedding SNMP into Shiny or the node exporter.
+Switches, PDUs, UPSs, and environmental devices are polled by the dedicated SNMP collector: `R/services/snmp_service.R` (exec + credential refs + poll), `R/snmp_profiles.R` (YAML profile loader), `R/snmp_normalize.R` (provenance normalization), `bin/cops-snmp-poll` / `bin/cops-snmp-discover` (CLIs), `config/snmp_profiles/*.yml` (vendor OID maps + tables), `config/snmp_assets.example.csv` (inventory schema), and `R/pdu_ui.R` (the PDU drawer). Secrets live only in `site$snmp_creds_file` via `snmp_credential_ref`. SNMP stays out of Shiny render functions and the node agent.
 
 ## Maintainer workflow
 

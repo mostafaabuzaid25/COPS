@@ -444,7 +444,7 @@ async function waitBadge(page, re, timeout) {
   check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText) &&
         !/fleet deploy(?! tool)/i.test(agentsText));
   check('no 0.0.0.0 user-facing URL', !/0\.0\.0\.0/.test(agentsText));
-  check('no :8001 legacy bootstrap', !/:8001|cops-agent\.sh/.test(agentsText));
+  check('no :8001 legacy bootstrap', !/:8001/.test(agentsText));
   check('no -k in bootstrap', !/-fsSLk|curl -k\b/.test(agentsText));
   check('Install COPS Agent card present', /Install COPS Agent/i.test(agentsText));
   check('Generate Install Command button present',
@@ -482,21 +482,88 @@ async function waitBadge(page, re, timeout) {
   }, { n: 0, cmd: '', text: '' }, 15000);
   check('exactly ONE install command rendered', genOut.n === 1,
         genOut.n + ' pre blocks');
-  check('command carries bst- bootstrap token', /--bootstrap "bst-[0-9a-f]{20,}"/.test(genOut.cmd));
-  check('command fetches install.sh over :3836', /:3836\/install\.sh/.test(genOut.cmd));
-  check('command persists verified CA (--ca)', /--ca ca\.crt/.test(genOut.cmd));
-  check('command pins CA fingerprint', /fingerprint|cut -d= -f2/.test(genOut.cmd));
-  const insCnt = (genOut.cmd.match(/--insecure/g) || []).length;
-  check('--insecure only on the public CA fetch',
-        insCnt === 1 && /--insecure "[^"]*\/api\/v1\/agents\/ca"/.test(genOut.cmd),
-        'count=' + insCnt);
-  check('fingerprint check precedes credential use',
-        genOut.cmd.indexOf('/api/v1/agents/ca') < genOut.cmd.indexOf('--bootstrap') &&
-        genOut.cmd.indexOf('fingerprint') < genOut.cmd.indexOf('--bootstrap'));
+  check('command carries bst- bootstrap token in URL path',
+        /cops-agent\.sh\/bst-[0-9a-f]{20,}/.test(genOut.cmd), genOut.cmd.slice(0, 140));
+  check('command fetches cops-agent.sh over :3836', /:3836\/cops-agent\.sh\//.test(genOut.cmd));
+  check('command pins edge SPKI (--pinnedpubkey)', /--pinnedpubkey/.test(genOut.cmd));
+  const insCnt = (genOut.cmd.match(/--insecure|-fsSLk| -k /g) || []).length;
+  check('no -k/--insecure anywhere in generated command',
+        insCnt === 0, 'count=' + insCnt);
+  check('command never touches /etc/hosts', !/etc\/hosts/.test(genOut.cmd));
+  check('no durable repo/enr token in command', !/repo-[0-9a-f]|enr-[0-9a-f]/.test(genOut.cmd));
+  check('command stays short (one line)', genOut.cmd.split('\n').length <= 2);
   check('job metadata shown', /Job inst-[0-9a-f]+/.test(genOut.text),
         genOut.text.slice(0, 120));
   const jobIdM = genOut.text.match(/Job (inst-[0-9a-f]+)/);
   const genJobId = jobIdM ? jobIdM[1] : '';
+
+  // --- Install modes: No DNS (--resolve) and Direct IP -----------------
+  step('Agents → install mode: No DNS (--resolve)');
+  const modeInfo = await evalSafe(page, () => {
+    const radios = Array.from(document.querySelectorAll(
+      '[id*="install_mode"] input[type="radio"]'));
+    const labels = radios.map(r => (r.closest('label') ||
+      document.querySelector('label[for="' + r.id + '"]') || {}).innerText || '');
+    return { n: radios.length, labels };
+  }, { n: 0, labels: [] }, 10000);
+  check('three management-connection modes offered', modeInfo.n === 3,
+        modeInfo.labels.join(' | '));
+
+  // switch to resolve mode and regenerate
+  await page.evaluate(() => {
+    const r = Array.from(document.querySelectorAll(
+      '[id*="install_mode"] input[type="radio"]'))
+      .find(x => x.value === 'resolve');
+    if (r) { r.click(); r.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('button')).find(x =>
+      /Generate Install Command/i.test(x.innerText || ''));
+    if (b) b.click();
+  });
+  await page.waitForTimeout(2000);
+  const resOut = await evalSafe(page, () => {
+    const pre = document.querySelector('[id*="install_out"] pre');
+    return { cmd: pre ? pre.innerText : '' };
+  }, { cmd: '' }, 15000);
+  check('no-DNS command uses curl --resolve',
+        /--resolve [^\s:]+:3836:\d+\.\d+\.\d+\.\d+/.test(resOut.cmd) ||
+        /--resolve /.test(resOut.cmd),
+        resOut.cmd.slice(0, 160));
+  check('no-DNS command keeps hostname URL for SNI',
+        !resOut.cmd || /https:\/\/[A-Za-z]/.test(resOut.cmd));
+  check('no-DNS command still has no -k/--insecure',
+        !/-k\b|--insecure/.test(resOut.cmd));
+
+  // direct-IP: fixture has no edge cert -> SAN list empty -> unavailable
+  step('Agents → install mode: Direct IP');
+  await page.evaluate(() => {
+    const r = Array.from(document.querySelectorAll(
+      '[id*="install_mode"] input[type="radio"]'))
+      .find(x => x.value === 'direct-ip');
+    if (r) { r.click(); r.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('button')).find(x =>
+      /Generate Install Command/i.test(x.innerText || ''));
+    if (b) b.click();
+  });
+  await page.waitForTimeout(2000);
+  const dipOut = await evalSafe(page, () => {
+    const el = document.querySelector('[id*="install_out"]');
+    const pre = document.querySelector('[id*="install_out"] pre');
+    return { text: el ? el.innerText : '', cmd: pre ? pre.innerText : '' };
+  }, { text: '', cmd: '' }, 15000);
+  check('direct-IP either SAN-gated or shows unavailable message',
+        /Direct-IP TLS unavailable/i.test(dipOut.text) ||
+        /https:\/\/\d+\.\d+\.\d+\.\d+/.test(dipOut.cmd),
+        dipOut.text.slice(0, 140));
+  if (/Direct-IP TLS unavailable/i.test(dipOut.text)) {
+    check('direct-IP refusal points at --resolve',
+          /resolve/i.test(dipOut.text));
+  }
 
   // --- Jobs journal: the install job must appear -----------------------
   if (genJobId) {
@@ -606,6 +673,51 @@ async function waitBadge(page, re, timeout) {
   check('verified PDU binds its explicit bay, unverified claims none',
         /pdu-kh03-a/.test(verifiedPdu) && !/pdu-kh03-b/.test(verifiedPdu),
         verifiedPdu || 'no rail devices');
+
+  // ---------- PDU DRAWER: dedicated infrastructure drawer ---------------
+  step('Racks → open PDU drawer (pdu-kh03-a)');
+  // The vertical rail button fires rack_pdu_slot_click; a bound SNMP asset
+  // resolves into the dedicated PDU drawer instead of the bay editor.
+  await page.evaluate(() => {
+    const btn = Array.from(document.querySelectorAll('.cops-vertical-pdu'))
+      .find(b => /pdu-kh03-a/.test(b.innerText || ''));
+    if (btn) btn.click();
+  });
+  await page.waitForSelector('.modal-dialog .cops-pdu-head, .modal-dialog',
+                             { timeout: 15000 }).catch(() => null);
+  await page.waitForTimeout(2000);
+  const pduDrawer = await evalSafe(page, () => {
+    const m = document.querySelector('.modal-dialog');
+    return { text: m ? (m.innerText || '') : '',
+             isPdu: !!(m && m.querySelector('.cops-pdu-head')),
+             tabs: m ? Array.from(m.querySelectorAll('.nav-tabs a, .nav a'))
+               .map(a => (a.innerText || '').trim()).join('|') : '' };
+  }, { text: '', isPdu: false, tabs: '' }, 15000);
+  check('PDU drawer opens (not bay editor)', pduDrawer.isPdu,
+        pduDrawer.tabs || pduDrawer.text.slice(0, 120));
+  check('PDU drawer shows all six tabs',
+        /Overview/i.test(pduDrawer.tabs) && /Phases/i.test(pduDrawer.tabs) &&
+        /Outlets/i.test(pduDrawer.tabs) && /Environment/i.test(pduDrawer.tabs) &&
+        /Events/i.test(pduDrawer.tabs) && /Source/i.test(pduDrawer.tabs),
+        pduDrawer.tabs);
+  check('PDU header badges present',
+        /HEALTH/i.test(pduDrawer.text) && /SNMP/i.test(pduDrawer.text) &&
+        /LAST POLL/i.test(pduDrawer.text) && /DATA QUALITY/i.test(pduDrawer.text),
+        '');
+  check('PDU provenance shows SNMP + profile',
+        /SNMP \/ vertiv_liebert/i.test(pduDrawer.text) ||
+        /vertiv_liebert/i.test(pduDrawer.text));
+  check('PDU shows normalized metric (1520 W)',
+        /1,520|1520/.test(pduDrawer.text));
+  check('PDU never shows a community string',
+        !/community\s*[:=]|SECRETx/i.test(pduDrawer.text));
+  check('PDU drawer shows bay identity 1.1', /Bay 1\.1|1\.1/.test(pduDrawer.text));
+  await page.screenshot({ path: path.join(OUT, 'pdu-drawer.png') })
+    .catch(e => check('screenshot pdu drawer', false, e.message));
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.click('.modal-dialog .close, .modal-dialog button[data-dismiss]',
+                   { timeout: 4000 }).catch(() => null);
+  await page.waitForTimeout(800);
 
   if (WORK) {
     // The reported production sequence, driven against fixture state:

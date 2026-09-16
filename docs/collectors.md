@@ -231,9 +231,17 @@ Progress state may use `done` for a successful completed pass. `partial` is not 
 
 Each source retains its own status, timestamp, and staleness semantics. Merge is the boundary where evidence is combined; collectors must not silently overwrite another source's observation.
 
-## What is not implemented yet
+## SNMP infrastructure collector
 
-The current Development branch does not yet contain a production SNMP provider for switches, PDUs, UPSs, or environmental devices. Those devices should be added through a dedicated `SnmpProvider` rather than through the node exporter.
+Switches, PDUs, UPSs, and environmental devices are polled by a dedicated
+management-side collector — `R/services/snmp_service.R` driven by
+`bin/cops-snmp-poll` — with vendor profiles in `config/snmp_profiles/*.yml`
+and credential references resolved server-side from
+`site$snmp_creds_file`. Only infrastructure device classes are eligible;
+server profiles are refused, all operations are reads, and failures
+publish honest `unavailable`/`stale` snapshots. See
+[data-acquisition.md](data-acquisition.md#switches-pdus-upss-and-snmp)
+for the full contract.
 
 ## Related documentation
 

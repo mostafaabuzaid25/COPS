@@ -6,6 +6,6 @@
 <tspan x="20" dy="0">NodeProvider  -&gt; node exporter HTTP</tspan>
 <tspan x="20" dy="18">HardwareProvider -&gt; node agent /api/v1/hardware/* (in-band)</tspan>
 <tspan x="20" dy="18">SlurmProvider -&gt; head exporter HTTP</tspan>
-<tspan x="20" dy="18">SnmpProvider  -&gt; switches / PDUs / UPSs / environment   [future]</tspan>
+<tspan x="20" dy="18">SnmpProvider  -&gt; switches / PDUs / UPSs / environment</tspan>
 </text>
 </svg>

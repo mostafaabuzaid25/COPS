@@ -60,6 +60,71 @@ writeLines(c(
   rack_rows
 ), Sys.getenv("COPS_RACKS"))
 
+now_fixture <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+
+# --- Fixture SNMP inventory + snapshot ---------------------------------------
+# The rack PDU above (pdu-kh03-a, bay 1.1) resolves through the SNMP asset
+# inventory — the drawer renders live normalized metrics, phases, outlets
+# and provenance from this snapshot.
+writeLines(c(
+  paste0("asset_id,hostname,management_ip,device_class,vendor,model,serial,",
+         "firmware,snmp_profile,snmp_version,snmp_credential_ref,enabled,",
+         "rack,bay"),
+  "pdu-kh03-a,pdu-kh03-a,10.0.0.11,pdu,Vertiv,MPX,SN12345,1.0.4,vertiv_liebert,2c,pdu-fixture,1,KH03,1.1"
+), file.path(dirname(Sys.getenv("COPS_RACKS")), "snmp_assets.csv"))
+dir.create(file.path(coll, "snmp"), recursive = TRUE, showWarnings = FALSE)
+mk_metric <- function(metric, value, unit, oid, quality = "good") list(
+  asset_id = "pdu-kh03-a", source_type = "snmp", collector = "cops-snmp",
+  metric = metric, value = value, unit = unit,
+  collected_at = now_fixture, received_at = now_fixture, quality = quality,
+  profile = "vertiv_liebert", vendor_oid = oid)
+pdu_snap <- list(
+  asset_id = "pdu-kh03-a", device_class = "pdu", source = "SNMP",
+  collector = "cops-snmp", profile = "vertiv_liebert", quality = "good",
+  metrics = list(
+    "power.output_watts" = mk_metric("power.output_watts", 1520, "W",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.35.1"),
+    "electrical.voltage_volts" = mk_metric("electrical.voltage_volts", 208, "V",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.20.1"),
+    "electrical.current_amps" = mk_metric("electrical.current_amps", 7.4, "A",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.25.1"),
+    "electrical.apparent_power_va" = mk_metric("electrical.apparent_power_va",
+      1700, "VA", ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.30.1"),
+    "electrical.power_factor" = mk_metric("electrical.power_factor", 0.89, "",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.45.1"),
+    "electrical.frequency_hz" = mk_metric("electrical.frequency_hz", 60, "Hz",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.15.1"),
+    "energy.kwh" = mk_metric("energy.kwh", 1452.1, "kWh",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.50.1"),
+    "power.capacity_used_pct" = mk_metric("power.capacity_used_pct", 61, "%",
+      ".1.3.6.1.4.1.476.1.42.3.9.30.20.1.60.1"),
+    "temperature.celsius" = mk_metric("temperature.celsius", 23.4, "°C",
+      ".1.3.6.1.4.1.476.1.42.3.9.20.1.20.1"),
+    # Deliberately absent: humidity, all health.* — the drawer must render
+    # the missing families as unavailable, not fake zeros.
+    "health.status" = mk_metric("health.status", "normal", "",
+      ".1.3.6.1.4.1.476.1.42.3.9.10.1.10.1")),
+  tables = list(
+    phases = list(
+      "1" = list(voltage = 208, current = 3.1, power = 640,
+                 updated = now_fixture),
+      "2" = list(voltage = 208, current = 4.3, power = 880,
+                 updated = now_fixture)),
+    outlets = list(
+      "1" = list(name = "Outlet-1", state = "on", current = 1.2,
+                 power = 240, updated = now_fixture))),
+  events = list(list(
+    asset_id = "pdu-kh03-a", severity = "warning", kind = "threshold",
+    metric = "power.capacity_used_pct",
+    message = "power.capacity_used_pct 61% exceeds 60%",
+    source_type = "snmp", collector = "cops-snmp", at = now_fixture)),
+  diagnostics = list(provider = "SNMP", version = "2c",
+                     credential = "configured", latency_ms = 42,
+                     last_poll = now_fixture),
+  collected_at = now_fixture)
+jsonlite::write_json(pdu_snap, file.path(coll, "snmp", "pdu-kh03-a.json"),
+                     auto_unbox = TRUE, digits = NA)
+
 # --- Fixture merged snapshot + generation marker -----------------------------
 now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 node <- function(h, power = "on") list(
@@ -127,6 +192,23 @@ for (i in 1:3) {
            sprintf("child %d", i), progress = if (i < 3) 1 else 0.4,
            parent = "job-fleet-1")
 }
+
+# --- Fixture edge CA + cert ---------------------------------------------------
+# The install command renders --pinnedpubkey from the edge cert's SPKI and
+# gates direct-IP mode on its IP SANs.  The fixture cert carries DNS SANs
+# only, so direct-IP deterministically shows the TLS-unavailable message.
+ca_dir <- Sys.getenv("COPS_AGENT_CA_DIR")
+dir.create(ca_dir, recursive = TRUE, showWarnings = FALSE)
+system2("openssl", c("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+  "-days", "3650", "-keyout", shQuote(file.path(ca_dir, "ca.key")),
+  "-out", shQuote(file.path(ca_dir, "ca.crt")),
+  "-subj", "/CN=COPS Agent CA/O=COPS"), stdout = FALSE, stderr = FALSE)
+system2("openssl", c("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+  "-days", "365", "-keyout", shQuote(file.path(ca_dir, "edge.key")),
+  "-out", shQuote(file.path(ca_dir, "edge.crt")),
+  "-subj", "/CN=cops-mgmt",
+  "-addext", "subjectAltName=DNS:cops-mgmt,DNS:cops-mgmt.local"),
+  stdout = FALSE, stderr = FALSE)
 
 # --- Auth: real session for the harness user --------------------------------
 cops_auth_init_db()

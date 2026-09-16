@@ -406,26 +406,44 @@ server cert; plain http still answers for legacy callers.
 
 **Bootstrap tokens are the primary credential.**  Config > Infrastructure >
 Agents → Enrollment renders **Install COPS Agent**: pick a role (or `auto`),
-click **Generate Install Command**, and paste the one produced command on the
-target node.  The command carries a single-use, short-lived `bst-<hex>`
-bootstrap token (stored hashed server-side, bound to one `agent.install` job,
-optionally role/asset-scoped) — never a reusable `repo-*`/`enr-*` secret.  The
-generated one-liner fetches the public agent CA unauthenticated, verifies its
-SHA-256 fingerprint **before any credential crosses the wire**, then runs
-`/install.sh --bootstrap '<bst>'` over CA-verified TLS.
+pick a **Management connection** mode, click **Generate Install Command**,
+and paste the one produced command on the target node.  The command fetches
+`https://<mgmt>:3836/cops-agent.sh/<bst-<hex>>` — a single-use, short-lived
+bootstrap token embedded in the URL path (stored hashed server-side, bound
+to one `agent.install` job, optionally role/asset-scoped) — never a reusable
+`repo-*`/`enr-*` secret.  The edge substitutes the token, management name/IP,
+network policy, agent-CA fingerprint, and edge **SPKI pin** into the served
+script, so the very first fetch is verified by `curl --pinnedpubkey` —
+no `-k`/`--insecure` anywhere, and no credential crosses the wire before
+the peer is pinned.
 
-`install.sh --bootstrap` claims the token at
+Three management-connection modes:
+
+| Mode | Generated command shape | When |
+|---|---|---|
+| **Hostname** | `curl --pinnedpubkey 'sha256//…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | DNS resolves the management name |
+| **No DNS (`--resolve`)** | `curl --resolve <mgmt>:3836:<ip> --pinnedpubkey '…' https://<mgmt>:3836/cops-agent.sh/<bst> \| sudo bash` | No DNS on the node — hostname stays in the URL for SNI/cert verification while curl routes to the management IP |
+| **Direct IP** | `curl --pinnedpubkey '…' https://<ip>:3836/cops-agent.sh/<bst> \| sudo bash` | Only offered when the edge certificate carries the management IP in its SANs; otherwise the UI refuses and points at `--resolve` |
+
+`/etc/hosts` is never modified — no-DNS mode carries the mapping as a curl
+resolve hint and exports it for the installer's own fetches and the Python
+enrollment POST.  In no-DNS mode the wheels are fetched individually over
+the same verified channel and installed with `pip install --no-index`
+(the package index needs DNS).
+
+`install.sh` claims the token at
 `POST /api/v1/bootstrap/claim` — the edge returns scoped minted material
 (repo key + one-time enrollment token + CA) valid for that job only — then
 reports each stage to `POST /api/v1/bootstrap/progress` so the Jobs journal
-walks `WAITING_FOR_NODE → BOOTSTRAP_STARTED → TRUST_VERIFIED →
-PREFLIGHT_COMPLETE → PACKAGES_INSTALLING → PACKAGES_INSTALLED → ENROLLING →
-CERTIFICATE_ISSUED → SERVICES_CONFIGURED → SERVICES_STARTED →
-HEARTBEAT_WAITING → VERIFYING → COMPLETED` (or `FAILED`).  Enrollment consumes
-the token and binds the job to the issued `agent_id`/`asset_id`; a replayed
-token gets a clear already-completed result — no duplicate identity, job, or
-asset.  **Retry** on a failed/completed install job invalidates the old token
-and mints a fresh one in the same lineage.
+walks `WAITING_FOR_NODE → BOOTSTRAP_STARTED → NETWORK_SELECT →
+TRUST_VERIFIED → PREFLIGHT_COMPLETE → PACKAGES_INSTALLING →
+PACKAGES_INSTALLED → PROFILE_DETECT → ENROLLING → CERTIFICATE_ISSUED →
+SERVICES_CONFIGURED → SERVICES_STARTED → HEARTBEAT_WAITING → VERIFYING →
+COMPLETED` (or `FAILED`).  Enrollment consumes the token and binds the job
+to the issued `agent_id`/`asset_id`; a replayed token gets a clear
+already-completed result — no duplicate identity, job, or asset.  **Retry**
+on a failed/completed install job invalidates the old token and mints a
+fresh one in the same lineage.
 
 `bst-*` authorizes only its own bootstrap job — it cannot read the package
 index, enroll, or call any other API, and the repo/enrollment secrets it
@@ -437,16 +455,18 @@ URL) — unlimited use, optional `ttl_sec`, revocable via `repo-key-revoke`.
 The mint response carries `ca_cert` + `ca_fingerprint` for pinning.
 
 ```bash
-# FRESH NODE — what the UI generates (one command, fingerprint-pinned):
-sudo bash -c 'set -e; d=$(mktemp -d /tmp/cops-bs.XXXXXX); cd "$d"
-  curl -fsS --insecure "https://hpcmgmt1:3836/api/v1/agents/ca" -o ca.crt
-  openssl x509 -in ca.crt -noout -fingerprint -sha256   # must match UI value
-  curl -fsS --cacert ca.crt "https://hpcmgmt1:3836/install.sh" -o install.sh
-  bash install.sh --ca ca.crt --bootstrap "bst-<hex>"'
+# FRESH NODE — what the UI generates (hostname mode):
+curl -fsSL --pinnedpubkey 'sha256//<edge-spki>' \
+  https://cops-mgmt:3836/cops-agent.sh/bst-<hex> | sudo bash
+
+# NO DNS — same URL, routed by resolve hint:
+curl --resolve cops-mgmt:3836:10.0.0.5 -fsSL \
+  --pinnedpubkey 'sha256//<edge-spki>' \
+  https://cops-mgmt:3836/cops-agent.sh/bst-<hex> | sudo bash
 
 # MIGRATION — legacy RPM-era nodes only (Advanced → Legacy Migration;
 # identity + CA already staged; needs neither key nor token):
-curl --cacert /etc/cops-agent/ca.crt -fsSL https://hpcmgmt1:3836/install.sh | bash -s -- --migrate
+curl --cacert /etc/cops-agent/ca.crt -fsSL https://cops-mgmt:3836/install.sh | bash -s -- --migrate
 ```
 
 install.sh is platform-neutral — the only requirements are python3
@@ -472,14 +492,33 @@ Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
 `--key`, `COPS_REPO_KEY`, `/etc/cops-agent/repo.key` (staged by
 install.sh), or legacy `--enrollment-token`.
 
-All node→management traffic goes over the management name only: the
-served install.sh pins that name (resolved from `COPS_MGMT`, then
-`config/site.yml` `mgmt`, else the `copsmgmt` fabric alias) to the fabric
-IP the request arrived on in `/etc/hosts` — with the
-`mgmt_priv_domain` FQDN appended — then rewrites the server URL to
-`https://<mgmt>:3836`.  The edge cert carries the management-name SANs, so
-CA fetch, keyed repo, enrollment, and heartbeats all verify under the
-stable name regardless of which fabric IP a node fetched through.
+**Auto-detection.**  `auto` (the default) defers to
+`agent/cops_agent/profile_detect.py` — a deterministic, evidence-based
+rules engine.  It collects machine facts (VM/hypervisor signatures,
+local `slurmctld`, explicit `/etc/cops-agent/profile` marker, physical
+block-device capacity, accelerator PCI hardware, Slurm worker facts),
+evaluates every rule, records candidates + evidence, then applies fixed
+precedence `generic < cpu < gpu < storage < management < cluster-login <
+cluster-head < hypervisor < vm-guest`.  Hostnames are never a signal.
+An explicit configured profile always wins over detection; the detected
+hardware profile and the operational role remain separate fields, reported
+at enrollment and on each heartbeat (`detected_profile`,
+`detection_json`, `network_json` registry columns) and visible in Agent
+Management/Jobs.  `cops-agent profile-detect` prints the evaluation.
+
+All node→management traffic goes over the management name only (resolved
+from `COPS_MGMT`, then `config/site.yml` `mgmt`, else the `copsmgmt`
+fabric alias).  The edge cert carries the management-name SANs, so CA
+fetch, keyed repo, enrollment, and heartbeats all verify under the stable
+name regardless of which fabric IP a node fetched through.  Nodes without
+DNS use the curl `--resolve` hint end-to-end — `/etc/hosts` is never
+written.  The installer additionally reports the management-interface
+selection (`NETWORK_SELECT` stage): the agent picks its uplink via
+`agent/cops_agent/netselect.py` — real prefix-length subnet math gated by
+`COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` policy, fabric interfaces such as
+InfiniBand rejected by default, failing closed as
+`no_allowed_management_network` rather than falling back to a public,
+storage, or default-route interface.
 
 The installer writes the keyed index URL
 (`https://cops:<key>@host:3836/pypi/simple` + `PIP_CERT` CA pinning),

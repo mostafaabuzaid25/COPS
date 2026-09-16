@@ -343,3 +343,67 @@ html[data-theme="dark"] .cops-refresh-badge.is-time-machine {
   .cops-node-history-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-node-history-dashboard { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* --- PDU infrastructure drawer ------------------------------------------ */
+/* Theme-token driven — light/dark both resolve via --cops-ds-*. */
+
+.cops-pdu-head { flex-wrap: wrap; }
+.cops-pdu-idline {
+  width: 100%; color: var(--cops-ds-text-dim);
+  font: 600 10px/1.5 var(--cops-ds-mono); letter-spacing: .04em;
+}
+.cops-pdu-badge {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 4px 9px; border-radius: var(--cops-ds-radius-sm);
+  border: 1px solid var(--cops-ds-border);
+  background: var(--cops-ds-surface-2);
+  font-family: var(--cops-ds-mono);
+}
+.cops-pdu-badge-label {
+  font-size: 8px; font-weight: 700; letter-spacing: .08em;
+  color: var(--cops-ds-text-mute, var(--cops-ds-text-dim));
+  text-transform: uppercase;
+}
+.cops-pdu-badge-value {
+  font-size: 11px; font-weight: 700; color: var(--cops-ds-text);
+}
+.cops-pdu-badge-good { border-color: var(--cops-ds-good); }
+.cops-pdu-badge-good .cops-pdu-badge-value { color: var(--cops-ds-good); }
+.cops-pdu-badge-warn { border-color: var(--cops-ds-warn); }
+.cops-pdu-badge-warn .cops-pdu-badge-value { color: var(--cops-ds-warn); }
+.cops-pdu-badge-bad  { border-color: var(--cops-ds-bad); }
+.cops-pdu-badge-bad  .cops-pdu-badge-value { color: var(--cops-ds-bad); }
+.cops-pdu-badge-info { border-color: var(--cops-ds-info, var(--cops-ds-accent)); }
+.cops-pdu-badge-neutral { border-color: var(--cops-ds-border-2); }
+
+.cops-pdu-metric-grid {
+  display: grid; gap: 8px; margin: 8px 0 14px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+.cops-pdu-metric {
+  padding: 10px 12px; border-radius: var(--cops-ds-radius-md);
+  border: 1px solid var(--cops-ds-border);
+  background: var(--cops-ds-surface-2);
+}
+.cops-pdu-metric-good  { border-left: 3px solid var(--cops-ds-good); }
+.cops-pdu-metric-warn  { border-left: 3px solid var(--cops-ds-warn); }
+.cops-pdu-metric-bad   { border-left: 3px solid var(--cops-ds-bad); }
+.cops-pdu-metric-neutral { border-left: 3px solid var(--cops-ds-border-3); }
+.cops-pdu-metric-value {
+  font: 700 16px/1.2 var(--cops-ds-mono); color: var(--cops-ds-text);
+  word-break: break-all;
+}
+.cops-pdu-metric-label {
+  margin-top: 4px; font: 700 8px/1.3 var(--cops-ds-mono);
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--cops-ds-text-mute, var(--cops-ds-text-dim));
+}
+.cops-pdu-health { display: grid; gap: 4px; margin-top: 6px; }
+.cops-pdu-note {
+  margin: 10px 0; padding: 8px 10px; border-radius: var(--cops-ds-radius-sm);
+  border: 1px dashed var(--cops-ds-border-2);
+  color: var(--cops-ds-text-dim); font-size: 11px; line-height: 1.5;
+}
+.cops-pdu-table td, .cops-pdu-table th {
+  font-family: var(--cops-ds-mono); font-size: 11px;
+}

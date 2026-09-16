@@ -63,6 +63,9 @@ jobs:
           python3 tests/test_agent.py
           python3 tests/test_hardware.py
           python3 tests/test_cops_api.py
+          python3 tests/test_agent_profile.py
+          python3 tests/test_netselect.py
+          python3 tests/test_transport_retirement.py
 
   js-checks:
     runs-on: ubuntu-latest

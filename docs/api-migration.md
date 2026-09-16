@@ -194,13 +194,22 @@ evidence — the runtime never changes transports.
 
 ## SNMP / non-server infrastructure
 
-There is currently no production SNMP provider in the Development branch for switches, PDUs, UPSs, or environmental devices.
+Non-server infrastructure (switches, PDUs, UPSs, environmental devices) is
+polled by the dedicated management-side SNMP collector:
 
-The planned provider architecture is:
+- `bin/cops-snmp-poll` / `R/services/snmp_service.R` — per-asset read-only
+  `get`/`bulkwalk` at cadence classes (`snmp_poll_*_sec` site keys).
+- `config/snmp_profiles/*.yml` — vendor OID maps + indexed tables.
+- `R/snmp_normalize.R` — normalizes into the same provenance-bearing
+  evidence model; failures publish `unavailable`/`stale` snapshots.
+- `snmp_assets.csv` + `site$snmp_creds_file` (`snmp_credential_ref`) —
+  secrets resolved server-side into a private temp `snmp.conf`, never
+  argv/logs/browser.
+- `bin/cops-snmp-discover` — read-only OID walk for profile authoring.
 
-![NodeProvider  -> cops-exporter HTTP](infographics/api-migration-nodeprovider-cops-exporter-htt-1.svg)
+SNMP stays out of Shiny render functions and out of the node agent.
 
-The SNMP provider should normalize data into the same evidence model without embedding SNMP polling inside Shiny render functions or node exporters.
+![Provider layer incl. SnmpProvider](infographics/api-migration-nodeprovider-cops-exporter-htt-1.svg)
 
 ## Remaining migration / cleanup stages
 
@@ -212,7 +221,11 @@ The SNMP provider should normalize data into the same evidence model without emb
    `CopsOobProvider`/`LanplusOobProvider` covers explicit power/SEL/SOL
    actions. Telemetry for powered-off hosts remains honestly unavailable
    by design — OOB is control-only.
-6. Implement the dedicated SNMP provider for switches, PDUs, UPSs, and related infrastructure.
+6. ~~Implement the dedicated SNMP provider for switches, PDUs, UPSs, and
+   related infrastructure~~ — done: `bin/cops-snmp-poll`,
+   `R/services/snmp_service.R`, `R/snmp_profiles.R`,
+   `R/snmp_normalize.R`, `config/snmp_profiles/`, `snmp_assets.csv` +
+   `snmp_creds_file` credential refs, PDU drawer provenance.
 7. Keep the browser out of direct infrastructure command execution.
 
 ## Related documentation

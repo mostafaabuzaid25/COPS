@@ -35,7 +35,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 | Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally, plus local in-band IPMI where available. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
 | BMCs | iDRAC/BMC management controllers | **Explicit control plane only.** The `CopsOobProvider` (`R/services/oob_service.R`) opens a LANplus connection to a BMC only in response to an operator action (power, SEL list/clear, SOL). Nothing on `<COPS_MGMT>` polls, sweeps, or collects telemetry from a BMC. Verified `bmc_ip` metadata + a credential profile + `oob.*` permission are all required before any control is even offered. |
-| Network/facility devices | switches, PDUs, UPSs | No production SNMP provider yet. Future `SnmpProvider` boundary. |
+| Network/facility devices | switches, PDUs, UPSs, environmental | Polled by the dedicated management-side SNMP collector (`R/services/snmp_service.R`, `bin/cops-snmp-poll`). Read-only `get`/`bulkwalk`; credentials resolved server-side by `snmp_credential_ref` and never enter argv/logs. SNMP is never inside the node agent. |
 
 ## Deployment and remote access
 
@@ -169,11 +169,35 @@ Node/agent unreachability and stale telemetry suppress dependent service checks 
 
 ## SNMP boundary
 
-The current Development branch does not yet implement production SNMP polling for switches, PDUs, UPSs, or environmental devices. The intended design is a separate provider:
+SNMP infrastructure polling is implemented as a dedicated management-side
+collector, kept strictly separate from the node agent:
 
-![NodeProvider  -> HTTP exporter](infographics/architecture-nodeprovider-http-exporter-2.svg)
+```text
+snmp_assets.csv + snmp_creds.json (credential refs)
+  -> bin/cops-snmp-poll (per-asset, cadence class fast/normal/slow)
+  -> cops_snmp_poll_asset() in R/services/snmp_service.R
+  -> vendor profile (config/snmp_profiles/*.yml) selects OIDs + tables
+  -> R/snmp_normalize.R normalizes into provenance-bearing metrics/events
+  -> per-asset snapshots + PDU drawer in the Racks view
+```
+
+- Only infrastructure device classes are eligible (`pdu`, `switch`,
+  `router`, `fabric`, `ups`, `environmental`, `cooling`, `rack_sensor`,
+  `other_snmp`); server profiles are refused outright by
+  `cops_snmp_asset_ok()`.
+- All operations are reads — there is no SNMP SET path.
+- Secrets live only in `site$snmp_creds_file`
+  (`COPS_SNMP_CREDS_FILE`, default `/etc/cops-hpc-ops/snmp_creds.json`)
+  keyed by `snmp_credential_ref`; material is passed to Net-SNMP through a
+  private `0600` `snmp.conf` + `SNMPCONFPATH`, never argv/logs/Jobs/UI.
+- Poll failures write honest snapshots (`quality = "unavailable"` /
+  `"stale"`); Net-SNMP error values are normalized away, never to zero.
+- `COPS_SNMP_MOCK_DIR` provides deterministic recorded responses for
+  tests (`tests/test_snmp_collector.R`).
 
 SNMP must not be mixed into the node agent merely because it is another monitoring protocol.
+
+![Provider layer](infographics/architecture-nodeprovider-http-exporter-2.svg)
 
 ## Security invariants
 

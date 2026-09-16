@@ -9,6 +9,6 @@
 <tspan x="20" dy="18">Chassis power     &lt;- agent POST /api/v1/hardware/power (in-band)</tspan>
 <tspan x="20" dy="18">Interactive shell &lt;- explicit SSH console</tspan>
 <tspan x="20" dy="18">Legacy telemetry  &lt;- SSH/pdsh only when explicitly enabled</tspan>
-<tspan x="20" dy="18">Switch/PDU/UPS    &lt;- SNMP provider not implemented yet</tspan>
+<tspan x="20" dy="18">Switch/PDU/UPS    &lt;- dedicated SNMP collector (cops-snmp-poll)</tspan>
 </text>
 </svg>

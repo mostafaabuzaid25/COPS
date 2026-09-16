@@ -101,7 +101,7 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
     # the token itself is the credential (never an X-COPS-Token).
     "agent-bootstrap-claim" = {
       p <- read_payload(args[2])
-      cops_agent_bootstrap_claim(p$token %||% "")
+      cops_agent_bootstrap_claim(p$token %||% "", network = p$network)
     },
     "agent-bootstrap-progress" = {
       p <- read_payload(args[2])
@@ -116,7 +116,12 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
                         profile = p$profile %||% "",
                         hostname = p$hostname %||% "",
                         fqdn = p$fqdn %||% "",
-                        agent_version = p$agent_version %||% "")
+                        agent_version = p$agent_version %||% "",
+                        detected_profile = p$detected_profile %||% "",
+                        detection_evidence = p$detection_evidence,
+                        detection_confidence = p$detection_confidence %||% "",
+                        operational_role = p$operational_role %||% "",
+                        network_facts = p$network_facts)
     },
     "agent-enroll-token" = {
       p <- read_payload(args[2])

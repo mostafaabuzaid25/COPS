@@ -93,6 +93,22 @@ COPS_SITE_DEFAULTS <- list(
   # edge — same flag bin/cops-api reads; default off (hardened edge).
   agent_edge_allow_http = "",
   mgmt_priv_domain = "",
+  # Management-network policy.  mgmt_ip is the address the management
+  # edge serves on the cluster fabric (used for --resolve/direct-IP
+  # install commands).  mgmt_interfaces/mgmt_cidrs restrict BOTH the
+  # node-side agent bind and management->agent route selection: an agent
+  # route outside every allowed CIDR is never polled.
+  mgmt_ip = "",
+  mgmt_interfaces = "",
+  mgmt_cidrs = "",
+  # SNMP infrastructure collector.  snmp_creds_file holds credential
+  # material keyed by snmp_credential_ref — the ONLY place a community
+  # string or SNMPv3 auth may live; assets carry the ref, never the
+  # secret.  Default cadence classes (seconds) per device class.
+  snmp_creds_file = "/etc/cops-hpc-ops/snmp_creds.json",
+  snmp_poll_fast_sec = 60,
+  snmp_poll_normal_sec = 300,
+  snmp_poll_slow_sec = 1800,
   config_dir = "",
   node_hosts_file = "",
   # "0"/"false"/"no"/"off" disables the LANplus OOB control plane entirely.
@@ -197,6 +213,10 @@ cops_site_env <- function() {
     service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),
     mgmt_edge = Sys.getenv("COPS_MGMT_EDGE", Sys.getenv("COPS_AGENT_EDGE", "")),
     mgmt_priv_domain = Sys.getenv("COPS_MGMT_PRIV_DOMAIN", ""),
+    mgmt_ip = Sys.getenv("COPS_MGMT_IP", ""),
+    mgmt_interfaces = Sys.getenv("COPS_MGMT_INTERFACES", ""),
+    mgmt_cidrs = Sys.getenv("COPS_MGMT_CIDRS", ""),
+    snmp_creds_file = Sys.getenv("COPS_SNMP_CREDS_FILE", ""),
     config_dir = Sys.getenv("COPS_CONFIG_DIR", ""),
     node_hosts_file = Sys.getenv("COPS_NODE_HOSTS_FILE", "")
   )

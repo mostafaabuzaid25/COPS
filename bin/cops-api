@@ -1580,11 +1580,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_install_script(self):
-        """GET /cops-agent.sh — the one-liner agent installer.
+        """GET /cops-agent.sh[/bst-*] — the one-liner agent installer.
 
         Served unauthenticated; `__DEFAULT_SERVER__` is rewritten to the
         host the client fetched from so the script enrolls back to the
-        same endpoint by default."""
+        same endpoint by default.  A ``bst-*`` path suffix embeds the
+        bootstrap token directly so the generated command is just
+        ``curl ... | sudo bash`` — the token is a short-lived, single-use
+        capability, never a durable credential."""
+        token = ""
+        m = re.match(r"^/cops-agent\.sh/(bst-[A-Za-z0-9]{8,64})$",
+                     self.path.split("?", 1)[0])
+        if m:
+            token = m.group(1)
         path = os.path.join(REPO_DIR, "files", "install.sh")
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -1601,17 +1609,55 @@ class Handler(BaseHTTPRequestHandler):
         ) else "http"
         body = body.replace("__DEFAULT_SERVER__",
                             "%s://%s" % (scheme, host))
-        # Canonical management name pinned into node /etc/hosts —
-        # resolved once at startup from env -> site.yml -> fabric alias.
+        # Canonical management name — used for TLS SNI / certificate
+        # verification; the node's own resolver (or the --resolve hint)
+        # maps it to the fabric IP.  Never written to /etc/hosts.
         body = body.replace("__COPS_MGMT__", MGMT_NAME)
         body = body.replace("__COPS_MGMT_DOMAIN__", MGMT_PRIV_DOMAIN)
-        # Local interface address this request arrived on — the correct
-        # fabric IP to pin the management name to for this client.
+        # Local interface address this request arrived on — the
+        # management fabric IP this client should connect to.
         try:
             lip = self.request.getsockname()[0]
         except OSError:
             lip = ""
         body = body.replace("__COPS_MGMT_IP__", lip)
+        body = body.replace("__COPS_BOOTSTRAP__", token)
+        body = body.replace(
+            "__COPS_MGMT_INTERFACES__",
+            os.environ.get("COPS_MGMT_INTERFACES",
+                           _site_conf("mgmt_interfaces")))
+        body = body.replace(
+            "__COPS_MGMT_CIDRS__",
+            os.environ.get("COPS_MGMT_CIDRS",
+                           _site_conf("mgmt_cidrs")))
+        # Agent CA fingerprint — the script's internal trust anchor:
+        # the node verifies the CA it downloads against this value
+        # before any credential is transmitted.
+        fp = ""
+        try:
+            out = subprocess.check_output(
+                ["openssl", "x509", "-in", AGENT_CA_FILE, "-noout",
+                 "-fingerprint", "-sha256"], universal_newlines=True)
+            fp = out.split("=", 1)[-1].strip().replace(":", "").lower()
+        except Exception:
+            fp = ""
+        body = body.replace("__COPS_CA_FP__", fp)
+        # Edge SPKI pin — lets a fresh node verify THIS TLS peer without
+        # trusting the CA yet:  curl --pinnedpubkey sha256//<pin> ...
+        # Hostname/SAN checks still apply; the pin replaces CA trust only.
+        pin = ""
+        try:
+            spki = subprocess.check_output(
+                ["openssl", "x509", "-in", EDGE_CERT, "-noout", "-pubkey"])
+            der = subprocess.check_output(
+                ["openssl", "pkey", "-pubin", "-outform", "DER"],
+                input=spki)
+            import base64, hashlib
+            pin = "sha256//" + base64.b64encode(
+                hashlib.sha256(der).digest()).decode()
+        except Exception:
+            pin = ""
+        body = body.replace("__COPS_EDGE_PIN__", pin)
         data = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/x-sh")
@@ -2029,7 +2075,8 @@ class AgentEdgeHandler(Handler):
         unrestricted."""
         if self._edge_tls_active() or not EDGE_TLS_ACTIVE:
             return None
-        if EDGE_ALLOW_HTTP and path in EDGE_HTTP_PUBLIC_GETS:
+        if EDGE_ALLOW_HTTP and (path in EDGE_HTTP_PUBLIC_GETS or
+            re.match(r"^/cops-agent\.sh/bst-[A-Za-z0-9]{8,64}$", path)):
             return None
         if EDGE_ALLOW_HTTP:
             return (envelope(False, status="not_found",
@@ -2047,7 +2094,8 @@ class AgentEdgeHandler(Handler):
         denied = self._edge_plaintext_forbidden(path)
         if denied is not None:
             return self._send(*denied)
-        if path in ("/cops-agent.sh", "/install.sh"):
+        if path in ("/cops-agent.sh", "/install.sh") or \
+                re.match(r"^/cops-agent\.sh/bst-[A-Za-z0-9]{8,64}$", path):
             return self._send_install_script()
         if path == "/api/v1/agents/ca" or path == "/ca.crt":
             return self._edge_get_ca()

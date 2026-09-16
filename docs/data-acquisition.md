@@ -33,9 +33,9 @@ Separately, an explicit **OOB control plane** exists for operator actions only: 
 | BMC / iDRAC out-of-band control | `CopsOobProvider` → `ipmitool -I lanplus` | Explicit operator actions only: power status/on/off/reset/cycle, SEL list/clear, SOL | Control plane only — never telemetry |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
-| Switch | None yet | — | SNMP provider not implemented |
-| PDU | None yet | — | SNMP provider not implemented |
-| UPS / other SNMP infrastructure | None yet | — | SNMP provider not implemented |
+| Switch | SNMP collector (`bin/cops-snmp-poll`) | Management-side `snmpget`/`bulkwalk`, vendor profile YAML | Implemented — credential-ref model, read-only |
+| PDU | SNMP collector (`bin/cops-snmp-poll`) | Profile tables (phases/banks/outlets) → PDU drawer | Implemented — honest unavailable on failure |
+| UPS / other SNMP infrastructure | SNMP collector (`bin/cops-snmp-poll`) | `environmental`/`ups_generic`/`generic` profiles | Implemented |
 
 ## Important compatibility note: source name is not transport
 
@@ -344,13 +344,27 @@ These paths must not be described as the default telemetry architecture.
 
 ## Switches, PDUs, UPSs, and SNMP
 
-The current Development branch does **not** yet contain a production SNMP collector/provider for switches, PDUs, UPSs, or other non-server infrastructure. Network topology today is primarily derived from node-side OS evidence, rack/BMC inventory, and related normalized data.
+Non-server infrastructure is polled by the dedicated management-side SNMP
+collector — never by the node agent. Assets are declared in
+`snmp_assets.csv` (next to `racks.csv`, or `COPS_SNMP_ASSETS_FILE`) with a
+device class, vendor `profile`, and a `snmp_credential_ref`; the secret
+itself lives only in `site$snmp_creds_file`.
 
-The planned provider boundary should be:
+`bin/cops-snmp-poll` polls one asset (or `--all`) at a cadence class
+(`fast`/`normal`/`slow` → `snmp_poll_*_sec` site keys), resolves the
+credential server-side into a private temp `snmp.conf`, and runs
+Net-SNMP `get`/`bulkwalk` only — SNMP SET is not exposed. The vendor
+profile (`config/snmp_profiles/*.yml`) maps OIDs, scales, and indexed
+tables (e.g. PDU phases/banks/outlets); `R/snmp_normalize.R` produces
+provenance-bearing normalized metrics/events and per-asset snapshots that
+the PDU drawer renders.
+
+Failures publish `quality = "unavailable"`/`"stale"` snapshots — never a
+fabricated zero. `bin/cops-snmp-discover` is a read-only OID walk for
+profile authoring. `tests/test_snmp_collector.R` exercises the whole path
+through `COPS_SNMP_MOCK_DIR`.
 
 ![COPS provider layer](infographics/data-acquisition-cops-provider-layer-7.svg)
-
-Until `SnmpProvider` exists in code and tests, documentation must not claim that COPS polls those devices through SNMP.
 
 ## Data publication
 

@@ -190,39 +190,74 @@
     "extra": "1 pre blocks"
   },
   {
-    "name": "command carries bst- bootstrap token",
+    "name": "command carries bst- bootstrap token in URL path",
+    "ok": true,
+    "extra": "curl -fsSL --pinnedpubkey 'sha256//GZMTpVHMM/SLQ3moFXoXIwLczKAzYcAJ7hoMQrQjXa4=' https://cops-mgmt:3836/cops-agent.sh/bst-e154a0fa81a98b899f"
+  },
+  {
+    "name": "command fetches cops-agent.sh over :3836",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "command fetches install.sh over :3836",
+    "name": "command pins edge SPKI (--pinnedpubkey)",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "command persists verified CA (--ca)",
+    "name": "no -k/--insecure anywhere in generated command",
+    "ok": true,
+    "extra": "count=0"
+  },
+  {
+    "name": "command never touches /etc/hosts",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "command pins CA fingerprint",
+    "name": "no durable repo/enr token in command",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "--insecure only on the public CA fetch",
-    "ok": true,
-    "extra": "count=1"
-  },
-  {
-    "name": "fingerprint check precedes credential use",
+    "name": "command stays short (one line)",
     "ok": true,
     "extra": ""
   },
   {
     "name": "job metadata shown",
     "ok": true,
-    "extra": "sudo bash -c 'set -e; d=$(mktemp -d /tmp/cops-bs.XXXXXX); cd \"$d\"; curl -fsS --insecure \"https://cops-mgmt:3836/api/v1/a"
+    "extra": "Management hostname · management IP 10.0.0.5\ncurl -fsSL --pinnedpubkey 'sha256//GZMTpVHMM/SLQ3moFXoXIwLczKAzYcAJ7hoMQrQj"
+  },
+  {
+    "name": "three management-connection modes offered",
+    "ok": true,
+    "extra": "HOSTNAME | NO DNS (--RESOLVE) | DIRECT IP"
+  },
+  {
+    "name": "no-DNS command uses curl --resolve",
+    "ok": true,
+    "extra": "curl --resolve cops-mgmt:3836:10.0.0.5 \\\n     -fsSL --pinnedpubkey 'sha256//GZMTpVHMM/SLQ3moFXoXIwLczKAzYcAJ7hoMQrQjXa4=' https://cops-mgmt:3836/cops-agent.sh/b"
+  },
+  {
+    "name": "no-DNS command keeps hostname URL for SNI",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no-DNS command still has no -k/--insecure",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "direct-IP either SAN-gated or shows unavailable message",
+    "ok": true,
+    "extra": "Direct-IP TLS unavailable — the edge certificate has no SAN for 10.0.0.5. Use the No-DNS (--resolve) command instead.\n\nJob inst-a163ee8a594f"
+  },
+  {
+    "name": "direct-IP refusal points at --resolve",
+    "ok": true,
+    "extra": ""
   },
   {
     "name": "install job appears in Jobs",
@@ -288,6 +323,41 @@
     "name": "verified PDU binds its explicit bay, unverified claims none",
     "ok": true,
     "extra": "PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
+  },
+  {
+    "name": "PDU drawer opens (not bay editor)",
+    "ok": true,
+    "extra": "OVERVIEW|PHASES & BANKS|OUTLETS|ENVIRONMENT|EVENTS|SOURCE"
+  },
+  {
+    "name": "PDU drawer shows all six tabs",
+    "ok": true,
+    "extra": "OVERVIEW|PHASES & BANKS|OUTLETS|ENVIRONMENT|EVENTS|SOURCE"
+  },
+  {
+    "name": "PDU header badges present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "PDU provenance shows SNMP + profile",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "PDU shows normalized metric (1520 W)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "PDU never shows a community string",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "PDU drawer shows bay identity 1.1",
+    "ok": true,
+    "extra": ""
   },
   {
     "name": "badge SYNC for interactive lease (no reload)",
