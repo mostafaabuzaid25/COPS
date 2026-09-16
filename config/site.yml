@@ -54,6 +54,10 @@ ssh_timeout: 180
 mgmt_edge: "https://192.168.207.215:3836"
 mgmt_priv_domain: "priv.cwru.edu"
 
+# Fleet Update-All: unlocked (COPS_AGENT_UPDATE_ALL=1 equivalent).  Pinned
+# agents are still skipped; per-asset Update remains available regardless.
+agent_update_all: "1"
+
 node_hosts_file: "/opt/COPS/config/node_hosts.json"
 
 # COMPATIBILITY ONLY — hostname-prefix -> cluster hints for nodes that have

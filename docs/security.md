@@ -85,18 +85,29 @@ no data-view grant receive an empty operational snapshot.
 
 ## Infrastructure credentials
 
-### BMC (retired transport — metadata only)
+### BMC credentials (OOB control plane)
 
-- No runtime path uses BMC credentials: all management-side BMC transports
-  (Redfish, network IPMI/LANplus) are removed. Hardware access is in-band
-  on each node through its Target Agent.
-- Legacy credential files that may still exist on disk are inert — nothing
-  reads them at runtime. They are not deleted by this change; operators
-  may retire them on their own schedule.
-- `bmc_ip` remains inventory metadata for operator reference and a future
-  dedicated out-of-band provider; it never opens a connection.
-- Browser responses, snapshots, reports, inventory, and logs must not expose
-  credentials — the invariant stands regardless of transport.
+- All management-side BMC *telemetry* transports remain removed (Redfish,
+  network IPMI/LANplus collection). Hardware access for telemetry is
+  in-band on each node through its Target Agent.
+- The one consumer of BMC credentials is the explicit OOB control plane:
+  `CopsOobProvider` (`R/services/oob_service.R`) resolves a credential
+  profile from the root-only store (`site$bmc_creds_file`, default
+  `/etc/cops-hpc/bmc_creds.json`, env `COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`)
+  only while dispatching an operator-initiated LANplus action.
+- The password travels to `ipmitool` exclusively through the
+  `IPMI_PASSWORD` environment variable (`-E`) — never on argv, never in
+  the process list. The R reference is dropped immediately after spawn.
+- The credential store's `node_credentials` map binds asset name/alias →
+  profile id; profiles carry `username`/`password`. Missing store,
+  unreadable file, unbound asset, or empty password all fail closed as
+  `credential_missing` — no OOB call is attempted.
+- `bmc_ip` comes from verified asset/inventory metadata or exact-key
+  `bmc_map` bindings on canonical names — never from hostname transforms.
+- Browser responses, Jobs records, audit messages, snapshots, reports,
+  inventory, and logs never contain credentials — the invariant stands
+  regardless of transport. Audit records carry actor/asset/op/BMC
+  address/request id only.
 
 ### SSH
 
@@ -202,13 +213,19 @@ and records a hash of the live maintenance evidence. The executor rereads the
 live snapshot and requires that same evidence hash immediately before
 posting to the agent's in-band power endpoint; the Shiny handler consumes
 the staged action before execution to reject a replay. The interlock also
-requires a reachable Target Agent — with no out-of-band provider, an
-offline agent means power control is honestly unavailable. Drain/resume
-requires an operator or admin and validated node/reason values. SEL clear
-archives evidence before the destructive clear workflow.
+requires a reachable Target Agent for in-band power; the explicit OOB
+plane substitutes only that agent-liveness check — drain state, zero-job,
+fresh scheduler evidence, and the evidence-hash re-read all still apply —
+because OOB exists precisely for hosts the agent cannot reach. OOB power
+mutations are journaled in the Jobs store before dispatch (a failed
+journal aborts the action) and audited. Drain/resume requires an operator
+or admin and validated node/reason values. SEL clear archives evidence
+before the destructive clear workflow on both planes.
 Fleet SEL operations (`bin/cops-sel-live`) fan out over the node agents'
 `GET/POST /api/v1/sel` endpoints — in-band only. An unreachable agent is
-a failed target, never retried through another transport.
+a failed target, never retried through another transport. The OOB
+provider's `sel list`/`sel clear` are operator-triggered control actions,
+not collection, and run under `oob.sel.read`/`oob.sel.clear`.
 A clear is successful only after a live post-clear read contains no actionable
 records; failures preserve the previous evidence and are reported as stale.
 

@@ -71,6 +71,9 @@ source(file.path(base, "R", "mail_discovery.R"))
 source(file.path(base, "R", "auth_email.R"))
 source(file.path(base, "R", "auth_enrollment.R"))
 source(file.path(base, "R", "auth_core.R"))
+# OOB control plane (CopsOobProvider / LANplus) — explicit operator actions
+# only; never invoked by any collection path.
+source(file.path(base, "R", "services", "oob_service.R"))
 
 # --- Target Agent subcommands ------------------------------------------------
 # These back the cops-api agent routes.  JSON payloads arrive via a temp
@@ -328,6 +331,9 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
 # --- API-style subcommands ---------------------------------------------------
 if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "exporter-status",
                                         "power-on", "power-off", "power-cycle", "power-reset", "power-stat",
+                                        "oob-power-on", "oob-power-off", "oob-power-cycle",
+                                        "oob-power-reset", "oob-power-stat",
+                                        "oob-sel", "oob-sel-clear",
                                         "slurm-drain", "slurm-resume")) {
   node <- if (length(args) > 1) cops_validate_node(args[2]) else NULL
   if (is.null(node)) stop("Usage: cops-collect ", args[1], " <node>")
@@ -350,6 +356,16 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
   } else if (grepl("^power-", args[1])) {
     cmd <- sub("^power-", "", args[1])
     cops_ipmi_power(node, cmd, actor = actor)
+  } else if (grepl("^oob-power-", args[1])) {
+    # Explicit OOB control-plane dispatch: LANplus via CopsOobProvider.
+    # The interlock re-check (drain/zero-jobs/fresh evidence) and the
+    # oob.power.* capability check both run inside cops_oob_power_guarded.
+    cmd <- sub("^oob-power-", "", args[1])
+    cops_oob_power_guarded(node, cmd, actor = actor)
+  } else if (args[1] == "oob-sel") {
+    cops_oob_sel_list(node, actor = actor)
+  } else if (args[1] == "oob-sel-clear") {
+    cops_oob_sel_clear(node, actor = actor)
   } else if (grepl("^slurm-", args[1])) {
     action <- sub("^slurm-", "", args[1])
     reason <- Sys.getenv("COPS_REASON", "")

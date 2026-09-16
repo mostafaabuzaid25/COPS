@@ -13,6 +13,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### OOB control plane reintroduced — LANplus, explicit actions only
+
+- **`CopsOobProvider` (`R/services/oob_service.R`)** is the single
+  LANplus boundary.  All `ipmitool -I lanplus` execution funnels through
+  `cops_oob_exec()` with a fixed allowlist (`chassis power
+  status/on/off/reset/cycle`, `sel list/elist/info/clear`, `sol
+  info/activate/deactivate`) — arbitrary IPMI subcommands cannot be
+  constructed.  It is a control plane only: never a telemetry source,
+  never an agent-offline fallback, never scheduled, never sensor/FRU.
+  No user action → no LANplus call.
+- **Power**: OOB `power.status/on/off/reset/cycle` behind `oob.power.*`
+  permissions, the staged confirmation flow, the Jobs journal (intent
+  written before dispatch; a journal failure aborts the action), and the
+  maintenance interlock — which substitutes only the agent-liveness check
+  (`cops_power_interlock(..., oob = TRUE)`), keeping drain/zero-jobs/
+  fresh-evidence requirements.  The drawer's OUT-OF-BAND section shows
+  `Agent: Offline / OOB: Available` independently.
+- **SEL**: `oob.sel.read` reads `sel elist` into the existing SEL table;
+  `oob.sel.clear` snapshots the BMC SEL to the archive dir first, then
+  clears, journals, audits, and refreshes once.  In-band agent SEL
+  remains the telemetry path — no OOB fan-out.
+- **SOL**: `sol activate`/`deactivate` inside the existing tmux/noVNC
+  session machinery (`oob.sol.open` + `sol:interactive`); early pane
+  output is classified so `sol_already_active` surfaces with an
+  authorized "deactivate existing session" control.  SOL is interactive
+  console only — never scraped.
+- **Dell iDRAC/KVM**: `OPEN iDRAC` opens `https://<verified-bmc-ip>/` in
+  a new tab (no credentials in the URL, browser TLS policy untouched);
+  `OPEN KVM` opens iDRAC with a "Launch Virtual Console" note — KVM is
+  not a LANplus capability and no undocumented URLs are constructed.
+  Both are gated on verified Dell metadata + `oob.idrac.open`/
+  `oob.kvm.open`.
+- **Credentials**: the root-only `bmc_creds.json` store
+  (`node_credentials` name→profile map + `profiles` list) is read only by
+  the provider; the password reaches `ipmitool` exclusively via
+  `IPMI_PASSWORD` (`-E`) — never argv, Jobs, audit, API responses, or
+  browser state.  Missing store/unbound asset/empty password fail closed
+  as `credential_missing`; unreachable BMCs classify as
+  `lanplus_unreachable`/`lanplus_authentication_failed`/
+  `operation_timeout`.
+- **BMC identity** comes from verified asset/inventory metadata or
+  exact-key `bmc_map` bindings — no hostname transforms.  Site gate:
+  `oob_lanplus` / `COPS_OOB_LANPLUS` (default enabled).
+- New permissions `oob.view`, `oob.power.{status,on,off,reset,cycle}`,
+  `oob.sel.{read,clear}`, `oob.sol.open`, `oob.idrac.open`,
+  `oob.kvm.open` mapped onto the `cops-power` capability; `bin/cops-api`
+  dispatches `oob-power-*`/`oob-sel*` with per-command permission checks,
+  and `bin/cops-collect` re-checks actor + interlock on direct CLI runs.
+- New test suite `tests/test-oob-provider.R`; `test-sel-oob.R` and
+  `test-collection-architecture.R` updated so the LANplus vocabulary is
+  allowed only inside the provider boundary while the no-telemetry-fan-out
+  invariants still hold.
+
 ### Target Agent transport hardened — verified HTTPS, fail closed
 
 - **Plaintext HTTP fallback deleted.**  `bin/cops-collect-http` and

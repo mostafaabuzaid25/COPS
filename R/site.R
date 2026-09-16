@@ -95,6 +95,10 @@ COPS_SITE_DEFAULTS <- list(
   mgmt_priv_domain = "",
   config_dir = "",
   node_hosts_file = "",
+  # "0"/"false"/"no"/"off" disables the LANplus OOB control plane entirely.
+  # Default enabled; per-node availability still requires a verified BMC
+  # endpoint + credential binding + capability grant.
+  oob_lanplus = "",
   # COMPATIBILITY: prefix -> cluster hints for nodes the Slurm identity map
   # has not covered yet.  Deployment-owned: configure in site.yml as
   #   cluster_prefix_map: {cluster_name: ["^prefixregex", ...]}
@@ -187,6 +191,7 @@ cops_site_env <- function() {
     collector_command = Sys.getenv("COPS_COLLECTOR", ""),
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
     agent_update_all = Sys.getenv("COPS_AGENT_UPDATE_ALL", ""),
+    oob_lanplus = Sys.getenv("COPS_OOB_LANPLUS", ""),
     actor_key_file = Sys.getenv("COPS_ACTOR_KEY_FILE", ""),
     service_principals_file = Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", ""),
     service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),

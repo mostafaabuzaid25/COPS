@@ -8,7 +8,9 @@ The key rule is:
 
 > **API-first does not mean commands disappeared. It means remote collection is requested through an API and the commands execute locally on the system that owns the data.**
 
-For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the Target Agent (`cops-agent`, the evolution of `cops-exporter`) over HTTP(S); the agent reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. **Hardware data follows exactly the same model**: the agent answers `GET /api/v1/hardware/*` from OS-native sources and local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no management-side BMC transport at all — no Redfish, no network IPMI/LANplus, no out-of-band fallback. A powered-off host has no reachable agent, so its hardware is honestly unavailable.
+For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the Target Agent (`cops-agent`, the evolution of `cops-exporter`) over HTTP(S); the agent reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. **Hardware data follows exactly the same model**: the agent answers `GET /api/v1/hardware/*` from OS-native sources and local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no management-side BMC telemetry transport — no Redfish, no network IPMI/LANplus collection, no out-of-band fallback. A powered-off host has no reachable agent, so its hardware is honestly unavailable.
+
+Separately, an explicit **OOB control plane** exists for operator actions only: `CopsOobProvider` (`R/services/oob_service.R`) drives `ipmitool -I lanplus` for power control, SEL list/clear, and SOL — but only when a user clicks a control. It is never a telemetry source, never a fallback for an offline agent, never scheduled, and never a sensor/FRU collector. No user action → no LANplus call.
 
 ## Runtime model
 
@@ -28,7 +30,7 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 | Hardware telemetry ("ipmi") | Target Agent `GET /api/v1/hardware/*` | Agent on each node: OS-native + local `ipmitool -I open` | Current default |
 | Chassis power action | COPS service → agent `POST /api/v1/hardware/power` | Agent runs `ipmitool -I open chassis power <action>` locally | Current default |
 | SEL read / verified clear | Agent `GET /api/v1/sel`, `POST /api/v1/sel/clear` | Agent runs local in-band IPMI | Current default |
-| BMC / iDRAC out-of-band | none | — | RETIRED — no OOB provider configured |
+| BMC / iDRAC out-of-band control | `CopsOobProvider` → `ipmitool -I lanplus` | Explicit operator actions only: power status/on/off/reset/cycle, SEL list/clear, SOL | Control plane only — never telemetry |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
 | Switch | None yet | — | SNMP provider not implemented |
@@ -292,9 +294,15 @@ network error and never a retry through another transport.
 `POST /api/v1/hardware/power` accepts only `on`, `off`, `cycle`, `reset`
 and runs `ipmitool -I open chassis power <action>` locally.
 
-**Power-on from a fully powered-off host is unavailable**: the agent is
-offline too and no out-of-band provider exists. The UI disables the
-action and explains why instead of failing silently.
+**Power-on from a fully powered-off host works only through the explicit
+OOB path**: the agent is offline too, so the in-band route cannot help.
+When the asset has a verified BMC endpoint, a bound credential profile,
+and the operator holds `oob.power.on`, the drawer shows the OOB plane as
+available and offers the power buttons. The action still passes the
+maintenance interlock (drain, zero jobs, fresh evidence) — only the
+agent-liveness check is substituted, because OOB exists precisely for
+hosts the agent cannot reach. OOB power mutations are journaled in Jobs
+and audited before dispatch.
 
 Authorization, live-evidence checks, Slurm drain/job safety checks,
 agent liveness, confirmation nonce/evidence binding, and audit remain
@@ -309,7 +317,10 @@ One SEL path exists — the node agent:
 
 `bin/cops-sel-live` fans the operation out over the node agents and
 publishes verified results into the snapshot. An unreachable agent is a
-failed target — there is no out-of-band second transport.
+failed target — there is no out-of-band second *telemetry* transport.
+Separately, an operator can explicitly read or clear the BMC SEL through
+the OOB provider (`oob.sel.read` / `oob.sel.clear`); that is an audited
+control-plane action, not collection.
 
 ## SSH: what remains and what does not
 
@@ -360,9 +371,10 @@ Current failures remain current failures. Older successful evidence may be retai
 
 1. Prefer **provider/API boundaries** over adding new command execution to Shiny.
 2. Execute Linux and Slurm inspection **locally on the managed system's exporter**.
-3. Keep all hardware access in-band on the node agent — no management-side
-   BMC transport may be reintroduced without an explicit, dedicated
-   out-of-band provider.
+3. Keep all hardware access in-band on the node agent — the only
+   management-side BMC transport is the dedicated out-of-band provider
+   (`R/services/oob_service.R`), which serves explicit operator control
+   actions exclusively and is forbidden as a telemetry/freshness source.
 4. Do not silently turn an HTTP failure into SSH success; fallback must be explicit and observable.
 5. Keep commands fixed or allowlisted, validate targets, bound execution time, and sanitize output.
 6. Never place credentials in argv, browser responses, collection JSON, or logs.

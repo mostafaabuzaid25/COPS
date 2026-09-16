@@ -39,7 +39,8 @@ cops_power_evidence_id <- function(node) {
 #' completed drain with zero jobs and fresh successful source evidence.
 #' Configured scheduler/control-plane hosts are deliberately denied: they do
 #' not have equivalent independent maintenance evidence in COPS.
-cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = NULL) {
+cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = NULL,
+                                 oob = FALSE) {
   if (!is.list(node)) {
     return(cops_power_denied("missing_node", "Current node evidence is unavailable."))
   }
@@ -119,18 +120,33 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
       hostname, evidence_id))
   }
 
-  # In-band-only architecture: the chassis power command executes on the
-  # node through its Target Agent (`ipmitool -I open`).  If the agent is
-  # not reachable there is NO transport left — no BMC network fallback —
-  # so power control is honestly unavailable rather than a silent failure.
+  # Transport check.  Default plane: the chassis power command executes on
+  # the node through its Target Agent (`ipmitool -I open`).  When the caller
+  # explicitly selected the OOB control plane (oob = TRUE), the in-band
+  # reachability check is replaced by OOB availability — a verified BMC
+  # endpoint + bound credential + enabled provider.  That check is
+  # metadata-only: it NEVER probes the BMC.  Every other interlock
+  # (fresh Slurm evidence, DRAINED, zero jobs, not a control-plane node)
+  # applies identically to both planes.
   ssh <- if (is.list(node$ssh)) node$ssh else list()
   agent_up <- isTRUE(ssh$reachable) ||
     tolower(cops_or_dash(ssh$status, "")) %in% c("reachable", "collected", "partial")
-  if (!agent_up) {
+  if (!isTRUE(oob) && !agent_up) {
     return(cops_power_denied(
       "agent_offline",
       "Power is unavailable: the Target Agent is offline, so no in-band path exists. No out-of-band provider is configured.",
       hostname, evidence_id))
+  }
+  if (isTRUE(oob)) {
+    oob_ok <- exists("cops_oob_transport_available", mode = "function") &&
+      isTRUE(tryCatch(cops_oob_transport_available(hostname),
+                     error = function(e) FALSE))
+    if (!oob_ok) {
+      return(cops_power_denied(
+        "oob_not_configured",
+        "OOB power is unavailable: no verified BMC endpoint or credential is bound to this asset, or the LANplus provider is disabled.",
+        hostname, evidence_id))
+    }
   }
 
   list(allowed = TRUE, reason = "maintenance_verified",
@@ -140,7 +156,8 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
 }
 
 #' Resolve and validate one node exclusively from the live collector snapshot.
-cops_power_live_decision <- function(node, now = as.numeric(Sys.time()), max_age = NULL) {
+cops_power_live_decision <- function(node, now = as.numeric(Sys.time()), max_age = NULL,
+                                     oob = FALSE) {
   clean <- tryCatch(cops_validate_node(node), error = function(e) NULL)
   if (is.null(clean)) return(cops_power_denied("invalid_node", "Invalid node name."))
   if (isTRUE(cops_cache_time_machine_active())) {
@@ -156,20 +173,22 @@ cops_power_live_decision <- function(node, now = as.numeric(Sys.time()), max_age
   if (is.null(key)) {
     return(cops_power_denied("untrusted_node", "Node is not present in the current trusted inventory.", clean))
   }
-  decision <- cops_power_interlock(data$nodes[[key]], now = now, max_age = max_age)
+  decision <- cops_power_interlock(data$nodes[[key]], now = now, max_age = max_age,
+                                   oob = oob)
   decision$node <- key
   decision
 }
 
-cops_power_confirmation_create <- function(node, cmd, actor = "", now = as.numeric(Sys.time())) {
-  if (!cmd %in% c("on", "off", "reset")) {
+cops_power_confirmation_create <- function(node, cmd, actor = "", now = as.numeric(Sys.time()),
+                                           oob = FALSE) {
+  if (!cmd %in% c("on", "off", "reset", "cycle")) {
     return(cops_power_denied("invalid_command", "Invalid power command.", node))
   }
-  decision <- cops_power_live_decision(node, now = now)
+  decision <- cops_power_live_decision(node, now = now, oob = oob)
   if (!isTRUE(decision$allowed)) return(decision)
   list(allowed = TRUE, type = "power", cmd = cmd, node = decision$node,
        evidence_id = decision$evidence_id, requested_at = as.numeric(now),
-       requested_by = actor,
+       requested_by = actor, oob = isTRUE(oob),
        nonce = sodium::bin2hex(openssl::rand_bytes(32)))
 }
 
@@ -177,7 +196,7 @@ cops_power_confirmation_validate <- function(action, current_node = NULL,
                                              actor = "", now = as.numeric(Sys.time()),
                                              max_age = 60) {
   if (!is.list(action) || !identical(action$type, "power") ||
-      !action$cmd %in% c("on", "off", "reset") ||
+      !action$cmd %in% c("on", "off", "reset", "cycle") ||
       !is.character(action$nonce) || length(action$nonce) != 1L ||
       !grepl("^[a-f0-9]{64}$", action$nonce) ||
       !identical(as.character(action$requested_by), as.character(actor))) {
@@ -190,7 +209,8 @@ cops_power_confirmation_validate <- function(action, current_node = NULL,
   if (!is.null(current_node) && !identical(as.character(current_node), as.character(action$node))) {
     return(cops_power_denied("target_changed", "Selected node changed after the power request; action cancelled.", action$node))
   }
-  decision <- cops_power_live_decision(action$node, now = now)
+  decision <- cops_power_live_decision(action$node, now = now,
+                                       oob = isTRUE(action$oob))
   if (!isTRUE(decision$allowed)) return(decision)
   if (!identical(decision$evidence_id, action$evidence_id)) {
     return(cops_power_denied("evidence_changed", "Maintenance evidence changed; review the live state and request power again.", action$node,

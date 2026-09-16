@@ -998,6 +998,57 @@ cops_tab_sel <- function(node) {
   uiOutput("sel_content")
 }
 
+#' Render an OOB (LANplus) SEL result inside the drawer's Out-of-Band
+#' section.  Same normalized event shape as the agent SEL path; labelled so
+#' the transport plane is unmistakable.
+cops_render_oob_sel <- function(result) {
+  if (is.null(result) || !isTRUE(result$ok)) {
+    err <- if (!is.null(result)) result$error else NULL
+    msg <- cops_or_dash(err$message, "OOB SEL read failed")
+    code <- cops_or_dash(err$status, "")
+    return(div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title", "OOB SEL read failed"),
+      div(class = "cops-sel-empty-sub", msg),
+      if (nzchar(code)) div(class = "cops-sel-empty-sub",
+                            sprintf("error code: %s", code)) else NULL))
+  }
+  data <- result$data
+  events <- if (is.null(data$events)) list() else data$events
+  meta <- div(class = "cops-sel-meta",
+    span(class = "cops-cache-badge", "LANplus OOB"),
+    span(class = "cops-sel-count",
+         sprintf("%d event%s", length(events), if (length(events) == 1) "" else "s")),
+    if (nzchar(cops_or_dash(data$collected_at, "")))
+      span(class = "cops-muted", sprintf("read %s", data$collected_at)))
+  events_table <- if (length(events) == 0) {
+    div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title", "No events"),
+      div(class = "cops-sel-empty-sub", "The system event log is empty."))
+  } else {
+    rows <- lapply(events, function(e) {
+      sev <- cops_or_dash(e$severity, "Info")
+      if (sev == "Informational") sev <- "Info"
+      sev_kind <- switch(sev,
+        "Critical" = "bad", "Warning" = "warn", "Recovered" = "good",
+        "Info" = "neutral", "muted")
+      tags$tr(
+        tags$td(class = "cops-sel-sev", cops_pill(sev, sev_kind)),
+        tags$td(class = "cops-sel-time", cops_or_dash(e$timestamp, "")),
+        tags$td(class = "cops-sel-sensor", cops_or_dash(e$sensor, "")),
+        tags$td(class = "cops-sel-desc", cops_or_dash(e$description, "")))
+    })
+    div(class = "cops-sel-table-wrap",
+      tags$table(class = "cops-sel-table",
+        tags$thead(tags$tr(
+          tags$th(class = "cops-sel-sev", "Severity"),
+          tags$th(class = "cops-sel-time", "Time"),
+          tags$th(class = "cops-sel-sensor", "Sensor"),
+          tags$th(class = "cops-sel-desc", "Description"))),
+        tags$tbody(rows)))
+  }
+  tagList(meta, events_table)
+}
+
 #' Render the SEL content from a collected result.
 cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) {
   if (is.null(result) || !isTRUE(result$ok)) {
@@ -1164,7 +1215,7 @@ cops_tab_bios <- function(node) {
   )
 }
 
-cops_tab_console <- function(node, agent_detail = NULL) {
+cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   pw <- cops_power_label(node)
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
@@ -1173,6 +1224,15 @@ cops_tab_console <- function(node, agent_detail = NULL) {
   bmc_ip <- cops_or_dash(node$bmc_ip, "")
   busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
   maint_busy <- isTRUE(busy$slurm)
+  # OOB control plane: explicit capabilities, never inferred from names.
+  oob <- tryCatch(cops_oob_capabilities(node, actor = actor),
+                  error = function(e) NULL)
+  oob_on <- is.list(oob) && isTRUE(oob$available)
+  oob_caps <- if (oob_on) oob$caps %||% character(0) else character(0)
+  # OOB power runs the same Slurm interlock with the OOB transport check.
+  oob_pwr_allowed <- oob_on &&
+    isTRUE(tryCatch(cops_power_interlock(node, oob = TRUE)$allowed,
+                    error = function(e) FALSE))
 
   drain_btn <- cops_action_button("maint_drain", "Drain node",
                             class = "btn btn-sm btn-warning")
@@ -1210,7 +1270,10 @@ cops_tab_console <- function(node, agent_detail = NULL) {
     # --- Power control (in-band via Target Agent) --------------------------
     cops_section("Power Control",
       p(class = "cops-muted",
-        "Chassis power runs on the node through its Target Agent (local in-band IPMI). No out-of-band provider is configured — a powered-off host cannot be powered on remotely."),
+        if (oob_on)
+          "Chassis power runs on the node through its Target Agent (local in-band IPMI). When the agent is offline, explicit OOB power control is available below."
+        else
+          "Chassis power runs on the node through its Target Agent (local in-band IPMI). No out-of-band provider is configured — a powered-off host cannot be powered on remotely."),
       div(class = "cops-control-grid",
         cops_kv("Power State", cops_pill(pw$text, pw$kind)),
         cops_kv("Safety interlock", if (allowed)
@@ -1220,7 +1283,71 @@ cops_tab_console <- function(node, agent_detail = NULL) {
       )
     ),
 
-    # --- Operating System (via Target Agent) -------------------------------
+    # --- Out-of-band control plane (LANplus provider) ----------------------
+    if (oob_on) {
+      cops_section("Out-of-Band",
+        p(class = "cops-muted",
+          "Explicit operator actions through the LANplus OOB provider (ipmitool -I lanplus to the BMC). OOB is a control plane only — it never feeds telemetry and never runs automatically."),
+        div(class = "cops-control-grid",
+          cops_kv("Provider", cops_pill("LANplus", "info")),
+          cops_kv("BMC", tagList(
+            span(class = "cops-ds-value-mono", oob$bmc),
+            if (nzchar(cops_or_dash(oob$cred_profile, "")))
+              cops_agent_prov_badge("credential bound", "verified"))),
+          cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
+                                     cops_agent_state_kind(oob$agent))),
+          if (any(c("idrac.open", "kvm.open", "sol.open") %in% oob_caps)) {
+            cops_control_row("Console",
+              cops_control_actions(
+                if ("idrac.open" %in% oob_caps)
+                  cops_action_button("oob_idrac_open", "OPEN iDRAC",
+                                     class = "btn btn-sm btn-info") else NULL,
+                if ("kvm.open" %in% oob_caps)
+                  cops_action_button("oob_kvm_open", "OPEN KVM",
+                                     class = "btn btn-sm btn-info") else NULL,
+                if ("sol.open" %in% oob_caps)
+                  cops_action_button("sol_open_window", "SERIAL CONSOLE",
+                                     class = "btn btn-sm btn-default") else NULL))
+          } else NULL,
+          if (any(grepl("^power\\.", oob_caps))) {
+            cops_control_row("Power",
+              cops_control_actions(
+                if ("power.status" %in% oob_caps)
+                  cops_action_button("oob_power_stat", "STATUS",
+                                     class = "btn btn-sm btn-default") else NULL,
+                if (oob_pwr_allowed && "power.on" %in% oob_caps)
+                  cops_action_button("oob_power_on", "ON",
+                                     class = "btn btn-sm btn-success") else NULL,
+                if (oob_pwr_allowed && "power.off" %in% oob_caps)
+                  cops_action_button("oob_power_off", "OFF",
+                                     class = "btn btn-sm btn-danger") else NULL,
+                if (oob_pwr_allowed && "power.reset" %in% oob_caps)
+                  cops_action_button("oob_power_reset", "RESET",
+                                     class = "btn btn-sm btn-warning") else NULL,
+                if (oob_pwr_allowed && "power.cycle" %in% oob_caps)
+                  cops_action_button("oob_power_cycle", "CYCLE",
+                                     class = "btn btn-sm btn-warning") else NULL),
+              if (!oob_pwr_allowed &&
+                  any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
+                span(class = "cops-muted",
+                     "OOB power unlocks when the node is Slurm-drained")
+              else NULL)
+          } else NULL,
+          if (any(c("sel.list", "sel.clear") %in% oob_caps)) {
+            cops_control_row("SEL",
+              cops_control_actions(
+                if ("sel.list" %in% oob_caps)
+                  cops_action_button("oob_sel_view", "VIEW SEL",
+                                     class = "btn btn-sm btn-default") else NULL,
+                if ("sel.clear" %in% oob_caps)
+                  cops_action_button("oob_sel_clear", "CLEAR SEL",
+                                     class = "btn btn-sm btn-danger") else NULL))
+          } else NULL,
+          cops_kv("", uiOutput("oob_sel_content")),
+          cops_kv("", uiOutput("oob_action_output"))
+        )
+      )
+    } else NULL,
     if (!is.null(agent_detail) &&
         exists("cops_agent_status_label", mode = "function")) {
       a <- agent_detail$asset
@@ -1250,7 +1377,10 @@ cops_tab_console <- function(node, agent_detail = NULL) {
     # --- Shell -------------------------------------------------------------
     cops_section("Shell",
       p(class = "cops-muted",
-        "SSH terminal. Requires admin role. The SOL serial console is unavailable — it required network IPMI (lanplus), which is retired."),
+        if (oob_on && "sol.open" %in% oob_caps)
+          "SSH terminal (interactive shell). The SOL serial console is available in the Out-of-Band section above — it runs through the LANplus provider as an explicit, audited console session."
+        else
+          "SSH terminal. Requires admin role."),
       div(class = "cops-control-grid",
         if (!is.null(agent_detail) &&
             nzchar(cops_or_dash(agent_detail$asset$ssh_host, ""))) {
@@ -1715,7 +1845,8 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
       else cops_render_sel(result, node$node, read_only = TRUE)
     } else cops_tab_sel(node)),
     if (isTRUE(retired)) node_tab("Retirement", "archive", cops_tab_retirement(retirement_record))
-    else node_tab("Maintenance", "screwdriver-wrench", cops_tab_console(node, agent_detail))
+    else node_tab("Maintenance", "screwdriver-wrench",
+                  cops_tab_console(node, agent_detail, actor = actor))
   )
   tabs <- Filter(Negate(is.null), tabs)
   tagList(

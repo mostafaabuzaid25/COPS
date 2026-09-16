@@ -37,7 +37,19 @@ COPS_PERMISSIONS <- list(
   host.reboot       = "host.reboot",
   host.shutdown     = "host.shutdown",
   vm.read           = "vm.read",
-  vm.control        = "vm.control"
+  vm.control        = "vm.control",
+  # OOB control plane (CopsOobProvider / LANplus) — operator-triggered only.
+  oob.view          = "oob.view",
+  oob.sel.read      = "oob.sel.read",
+  oob.sel.clear     = "oob.sel.clear",
+  oob.sol.open      = "oob.sol.open",
+  oob.power.status  = "oob.power.status",
+  oob.power.on      = "oob.power.on",
+  oob.power.off     = "oob.power.off",
+  oob.power.reset   = "oob.power.reset",
+  oob.power.cycle   = "oob.power.cycle",
+  oob.idrac.open    = "oob.idrac.open",
+  oob.kvm.open      = "oob.kvm.open"
 )
 
 # Default role-to-permission map.  Site-specific auth (LDAP/AD/Keycloak) may
@@ -49,11 +61,13 @@ COPS_ROLE_PERMISSIONS <- list(
                "console.open", "reports.read", "alerts.manage",
                "monitoring.read", "network.read", "lifecycle.read",
                "collection.run",
-               "agent.read", "identity.read", "vm.read"),
+               "agent.read", "identity.read", "vm.read",
+               "oob.view", "oob.sel.read", "oob.sol.open",
+               "oob.power.status", "oob.idrac.open", "oob.kvm.open"),
   viewer = c("node.read", "metrics.read", "hardware.read", "slurm.read",
              "bmc.read", "sel.read", "reports.read", "monitoring.read",
              "network.read", "lifecycle.read",
-             "agent.read", "identity.read")
+             "agent.read", "identity.read", "oob.view")
 )
 
 # Bridge from the legacy COPS_PERMISSIONS values to the new granular
@@ -95,7 +109,18 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   host.reboot       = "host:reboot",
   host.shutdown     = "host:shutdown",
   vm.read           = "vm:read",
-  vm.control        = "vm:control"
+  vm.control        = "vm:control",
+  oob.view          = "oob:view",
+  oob.sel.read      = "oob:sel:read",
+  oob.sel.clear     = "oob:sel:clear",
+  oob.sol.open      = "oob:sol:open",
+  oob.power.status  = "oob:power:status",
+  oob.power.on      = "oob:power:on",
+  oob.power.off     = "oob:power:off",
+  oob.power.reset   = "oob:power:reset",
+  oob.power.cycle   = "oob:power:cycle",
+  oob.idrac.open    = "oob:idrac:open",
+  oob.kvm.open      = "oob:kvm:open"
 )
 
 #' Return the permissions granted to a role.

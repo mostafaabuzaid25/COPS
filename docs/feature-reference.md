@@ -133,7 +133,9 @@ repository files.
   with longitudinal utilization, warranty, support, energy, and workload data.
 - Hardware visibility ends at the OS boundary: a powered-off host's agent
   is unreachable, so its hardware reports `agent_offline` /
-  `oob_not_configured`. No out-of-band provider is configured; restoring
-  powered-off visibility would require a dedicated OOB provider.
+  `oob_not_configured`. The explicit OOB control plane
+  (`CopsOobProvider`/LANplus) can still offer power control, SEL
+  list/clear, and SOL for such hosts — operator-initiated only; it never
+  restores telemetry.
 - Rack placement is operator-maintained rather than auto-discovered.
 - Local `sendmail` acceptance does not prove final remote delivery.

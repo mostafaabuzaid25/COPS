@@ -102,19 +102,55 @@ there is no management-side BMC transport at all.
 - `POST /api/v1/hardware/power` (allowlisted on/off/cycle/reset) runs
   `ipmitool -I open chassis power <action>` locally; the management-side
   power path posts to this endpoint.
-- RETIRED and removed: Redfish, LANplus, `ipmitool -H`,
-  `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, BMC credential profiles,
-  the Redfish sweep UI, and SOL/KVM/iDRAC console transports.
-- A powered-off host has no reachable agent → `agent_offline` /
-  `oob_not_configured`; the UI disables power-ON and explains why.
+- RETIRED and removed: Redfish, network IPMI telemetry (`ipmitool -H`
+  collection), `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, management-side
+  BMC sweeps, the Redfish sweep UI.
+- An explicit OOB **control plane** exists — see below.
+- A powered-off host has no reachable agent → telemetry is
+  `agent_offline`/`oob_not_configured`.  OOB power/SEL/SOL controls may
+  still be offered when BMC endpoint + credential + permission exist.
 - Unservable capabilities return explicit availability states
   (`tool_missing`, `device_missing`, `permission_denied`,
   `not_supported`, `hardware_unavailable`, ...) — never fabricated
   network errors, never retried through another transport.
 
-`bmc_ip` remains inventory metadata (operator reference, future OOB
-provider); it never opens a connection.  Legacy `bmc_creds.json` files
-are inert — nothing reads them at runtime.
+## OOB control plane (LANplus — explicit operator actions only)
+
+`R/services/oob_service.R` (`CopsOobProvider`) is the single LANplus
+boundary: `cops_oob_exec()` runs only the fixed `COPS_OOB_LANPLUS_OPS`
+allowlist (power status/on/off/reset/cycle, sel list/elist/info/clear,
+sol info/activate/deactivate).  It is never a telemetry source, never an
+agent-offline fallback, never scheduled — no user action → no LANplus
+call.
+
+- **BMC identity**: verified asset `bmc_ip` → inventory `bmc_ip` →
+  exact-key `bmc_map` binding on canonical names/aliases.  No hostname
+  transforms.  IPv4-validated.
+- **Credentials**: root-only `site$bmc_creds_file`
+  (`COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`, default
+  `/etc/cops-hpc/bmc_creds.json`) with `node_credentials` name→profile
+  + `profiles[{id,username,password}]`.  Password reaches `ipmitool` via
+  `IPMI_PASSWORD`/`-E` only — never argv/Jobs/audit/API/browser.  Missing
+  pieces fail closed (`credential_missing`, `bmc_address_missing`).
+- **Permissions**: `oob.view`, `oob.power.*`, `oob.sel.read/clear`,
+  `oob.sol.open`, `oob.idrac.open`, `oob.kvm.open` (see
+  `R/auth/permissions.R`; mapped onto `cops-power`).
+- **Power**: interlock `oob = TRUE` substitutes only agent-liveness;
+  drain/zero-jobs/fresh evidence still required.  Mutations are
+  journaled BEFORE dispatch (journal failure aborts) and audited.
+- **SEL**: `sel elist` renders in the existing SEL UI; `sel clear`
+  archives first, journals, audits, refreshes once.
+- **SOL**: `sol activate` in the existing tmux/noVNC machinery;
+  `sol_already_active` is detected from early pane output with an
+  authorized deactivate control.
+- **Dell**: `OPEN iDRAC`/`OPEN KVM` navigate to `https://<bmc>/` — pure
+  browser navigation gated on verified Dell metadata; no LANplus, no
+  credentials, no undocumented KVM URLs.
+- **Dispatch**: `bin/cops-api` COMMANDS `oob-power-*`/`oob-sel*` →
+  `bin/cops-collect` → provider (actor re-checked).  Shiny runs them as
+  detached background jobs (`cops_oob_*_async_start`) — the event loop
+  never blocks on a BMC.
+- Site gate: `oob_lanplus` / `COPS_OOB_LANPLUS` (default enabled).
 
 ## Node exporter command model
 
@@ -154,6 +190,8 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
 - clear: token-gated agent `POST /api/v1/sel/clear`, verified by re-read;
 - fleet fan-out: `bin/cops-sel-live` — unreachable agent = failed target;
 - RETIRED: the OOB Redfish bulk lane (`bin/cops-sel-oob`) is removed.
+- OOB SEL via LANplus exists only as explicit drawer actions
+  (`oob.sel.read`/`oob.sel.clear`) — control plane, never collection.
 
 ## Interactive SSH
 

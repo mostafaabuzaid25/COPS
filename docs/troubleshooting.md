@@ -128,15 +128,19 @@ IPMI). If the agent is unreachable, hardware is honestly unavailable:
 
 - `agent_offline` — the agent did not answer (host down, agent stopped,
   network/TLS problem). For a powered-off host this is expected: the
-  agent is off too, and no out-of-band provider exists to take over.
+  agent is off too. Telemetry is honestly unavailable — the OOB control
+  plane never substitutes for it, though explicit OOB power/SEL/SOL
+  actions may still be offered when BMC endpoint + credential +
+  permission exist.
 - `tool_missing` — `ipmitool` is not installed on the node.
 - `device_missing` — no `/dev/ipmi*` interface (e.g. VM, container, or a
   platform without a BMC exposed to the OS).
 - `permission_denied` — the agent cannot open the in-band device.
 - `not_supported`/`unsupported` — the platform doesn't serve the
   capability through any local provider.
-- `oob_not_configured` — the request needed out-of-band reachability and
-  no such provider exists.
+- `oob_not_configured` — the request needed the OOB control plane but the
+  provider is disabled (`oob_lanplus`/`COPS_OOB_LANPLUS`), the asset is
+  not a verified Dell for iDRAC/KVM, or no BMC endpoint exists.
 
 ### Verify on the node (admin shell)
 
@@ -160,8 +164,10 @@ executes `ipmitool -I open chassis power <action>` locally. Check:
 2. the action's recorded availability reason (`agent_offline`,
    `oob_not_configured`, ...);
 3. Slurm drain/job safety evidence and confirmation binding;
-4. whether the host is powered off — power-ON from a fully off host is
-   unavailable by design (no OOB provider).
+4. whether the host is powered off — in-band power-ON is impossible
+   (the agent is off too); use the explicit OOB power control in the
+   drawer, which substitutes only the agent-liveness check while keeping
+   drain/zero-jobs/fresh-evidence requirements.
 
 ## GPU missing / `nvidia_smi_failed`
 
@@ -207,7 +213,7 @@ Current in-band SEL path uses exporter HTTP:
 curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/sel
 ```
 
-SEL clear is token-gated. If live in-band SEL is unavailable the node is honestly unavailable — there is no out-of-band SEL transport.
+SEL clear is token-gated on the in-band path. If live in-band SEL is unavailable the telemetry is honestly unavailable — but the drawer's explicit OOB SEL controls (VIEW SEL / CLEAR SEL) can still reach the BMC over LANplus under `oob.sel.read`/`oob.sel.clear`, with confirmation, Jobs journaling, and a post-clear refresh. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`.
 
 ## Network topology missing interfaces
 

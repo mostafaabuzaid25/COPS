@@ -168,6 +168,15 @@
     }
   });
 
+  // Open a verified external URL (e.g. a BMC/iDRAC web UI) in a new tab.
+  // COPS only supplies URLs built from verified asset BMC metadata — never
+  // credentials, never a user-supplied host.
+  Shiny.addCustomMessageHandler("open_external_url", function(msg) {
+    var url = (msg && msg.url) || "";
+    if (!/^https:\/\//i.test(url)) return;
+    window.open(url, "_blank", "noopener,noreferrer");
+  });
+
   Shiny.addCustomMessageHandler("sol_close_window", function(msg) {
     if (copsSolWindow && !copsSolWindow.closed) {
       try { copsSolWindow.close(); } catch (e) {}

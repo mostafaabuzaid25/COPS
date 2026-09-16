@@ -48,15 +48,17 @@ cops_console_token_unlock <- function() {
 #'
 #' Supported types:
 #'   "ssh"  - SSH terminal in an xterm/websockify/noVNC window (interactive)
+#'   "sol"  - Serial-over-LAN through the LANplus OOB provider
+#'          (R/services/oob_service.R): one controlled tmux PTY running
+#'          `ipmitool -I lanplus … sol activate`.  Interactive console only —
+#'          never a telemetry path, never spawned without an explicit,
+#'          authorized user action.
 #'
 #' Retired types (report an honest unavailable error):
 #'   "kvm"  - proxied iDRAC VNC through the management host to the BMC
 #'   "idrac"- server-side Chromium to the BMC web UI
-#'   "sol"  - SOL over LAN (ipmitool lanplus — network IPMI)
-#' All three require a management-host -> BMC connection, which this
-#' architecture prohibits: there is no out-of-band provider.  They remain
-#' routed so a future dedicated OOB provider can re-enable them without
-#' changing the session/token machinery.
+#' KVM/iDRAC are NOT LANplus capabilities: the provider instead exposes
+#' verified-BMC browser navigation (cops_oob_idrac_url/cops_oob_kvm_info).
 #'
 #' Returns a list with session_id, viewer_url, node, console_type, target,
 #' and expires_at.
@@ -126,7 +128,7 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
   res <- switch(
     type,
     kvm = cops_console_start_kvm(node, session_id),
-    sol = cops_console_start_sol(node, session_id),
+    sol = cops_console_start_sol(node, session_id, actor),
     ssh = cops_console_start_ssh(node, session_id),
     idrac = cops_console_start_idrac(node, session_id)
   )
@@ -159,11 +161,11 @@ cops_console_start_kvm <- function(node, session_id) {
              "to the BMC (no out-of-band provider is configured)."))
 }
 
-cops_console_start_sol <- function(node, session_id) {
+cops_console_start_sol <- function(node, session_id, actor = "") {
   # Never expose a prior operator's detachable pane. A new authenticated grant
   # starts a fresh SOL payload for the node.
   tryCatch(cops_sol_stop(node), error = function(e) NULL)
-  sol <- cops_sol_start(node)
+  sol <- cops_sol_start(node, actor = actor)
   if (!isTRUE(sol$ok)) {
     stop(if (!is.null(sol$error)) sol$error else "SOL session failed to start")
   }

@@ -68,7 +68,7 @@
 | Recommended fix | Reuse `cops_bmc_profile_reader()` and a dedicated helper that exports `IPMI_PASSWORD` from base64 without passing it through R. |
 | Regression risk | Medium. |
 | Required tests | Power action with multi-profile credential file. |
-| Status | Fixed in `R/api_client.R`: same refactor as P0-002; credentials are resolved by the collector's shell-side `cops_bmc_profile_reader()` and `IPMI_PASSWORD` is exported in the shell without passing through an R string or temporary file. |
+| Status | Fixed in `R/api_client.R`: same refactor as P0-002; credentials are resolved by the collector's shell-side `cops_bmc_profile_reader()` and `IPMI_PASSWORD` is exported in the shell without passing through an R string or temporary file. The reintroduced OOB control plane (`R/services/oob_service.R`) follows the same discipline: the password reaches `ipmitool` only via `IPMI_PASSWORD`/`-E`, is resolved immediately before spawn, and the R reference is dropped right after; SOL writes a `0700` launcher that resolves the secret itself at exec time. |
 
 ---
 

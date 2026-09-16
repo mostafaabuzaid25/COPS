@@ -347,7 +347,8 @@ cops_validate_jobid <- function(jobid) {
 # unavailable — there is no out-of-band transport to fall back to.
 
 COPS_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
-                        "reset" = "Hard reset", "stat" = "Refresh state")
+                        "reset" = "Hard reset", "cycle" = "Power cycle",
+                        "stat" = "Refresh state")
 
 # --- node naming -------------------------------------------------------------
 #
@@ -1205,7 +1206,7 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
 cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
                             expected_evidence_id = NULL,
                             executor = exec_local_bash,
-                            timeout = NULL) {
+                            timeout = NULL, oob = FALSE) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
@@ -1213,8 +1214,10 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   # refreshes power state inside an already-authorized collection cycle,
   # so a UI maintenance lock must not blank fleet power data.  Control
   # commands always authorize the actor — this flag can never skip a
-  # power mutation.
+  # power mutation.  Internal stat NEVER takes the OOB plane: LANplus is
+  # operator-triggered control only, never a telemetry fallback.
   internal_stat <- isTRUE(skip_auth) && identical(cmd, "stat")
+  if (internal_stat) oob <- FALSE
   if (!internal_stat &&
       !identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
@@ -1223,11 +1226,21 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   }
 
   if (cmd != "stat") {
-    if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+    if (isTRUE(oob)) {
+      # OOB control plane: the dedicated oob.power.<cmd> permission, not
+      # bmc:power.  The provider re-checks it at execution.
+      perm <- COPS_PERMISSIONS[[paste0("oob.power.", cmd)]]
+      if (is.null(perm) ||
+          !is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+          !isTRUE(tryCatch(cops_is_permitted(actor, perm),
+                           error = function(e) FALSE))) {
+        return(list(ok = FALSE, output = "OOB power action is not authorized."))
+      }
+    } else if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
         !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE))) {
       return(list(ok = FALSE, output = "Power action is not authorized."))
     }
-    decision <- cops_power_live_decision(node)
+    decision <- cops_power_live_decision(node, oob = isTRUE(oob))
     if (!isTRUE(decision$allowed)) {
       return(list(ok = FALSE, output = decision$message,
                   interlock_reason = decision$reason))
@@ -1239,6 +1252,24 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
                   interlock_reason = "evidence_changed"))
     }
     key <- decision$node
+    if (isTRUE(oob)) {
+      # Explicit OOB dispatch — the single LanplusOobProvider boundary.
+      res <- cops_oob_power(key, cmd, actor = actor)
+      if (!isTRUE(res$ok)) {
+        err <- res$error
+        return(list(ok = FALSE,
+                    command = paste("oob power", cmd, key),
+                    output = cops_or_dash(err$message, "OOB power action failed"),
+                    state = cops_or_dash(err$status, "ipmi_command_failed"),
+                    exit_code = -1L))
+      }
+      return(list(ok = TRUE,
+                  command = paste("oob power", cmd, key),
+                  output = sprintf("OOB (LANplus) power %s dispatched to %s",
+                                   cmd, res$data$bmc),
+                  state = cops_or_dash(res$data$state, ""),
+                  exit_code = 0L))
+    }
   } else {
     data <- cops_cache_read_live()
     if (is.null(data) || is.null(data$nodes)) {
@@ -1522,37 +1553,41 @@ cops_asset_name_candidates <- function(node) {
   unique(cands[!is.na(cands) & nzchar(cands)])
 }
 
-#' SOL is RETIRED.
+#' SOL runs through the LANplus OOB provider ONLY.
 #'
-#' Serial-over-LAN required `ipmitool -I lanplus -H <bmc>` from the
-#' management host — network IPMI, which this architecture prohibits.
-#' There is no in-band SOL (the serial console is a BMC-side payload that
-#' cannot be reached through the OS), and no substitute transport is
-#' silently wired in.  A future dedicated OOB provider may reintroduce a
-#' console capability through the agent API; until then every SOL entry
-#' point reports an honest unsupported state.
+#' Serial-over-LAN is an interactive console payload — it is never a
+#' telemetry transport and never runs without an explicit, authorized user
+#' action.  The single execution boundary is
+#' R/services/oob_service.R (CopsOobProvider): `ipmitool -I lanplus … sol
+#' activate` inside a node-keyed tmux PTY, credentials resolved from the
+#' root-only credential store by the spawned process itself.
 COPS_SOL_UNAVAILABLE <- paste(
-  "SOL console unavailable: requires network IPMI (lanplus), which is",
-  "retired. No out-of-band console provider is configured.")
+  "SOL console unavailable: no out-of-band provider is enabled or no",
+  "verified BMC endpoint/credential exists for this asset.")
 
 cops_sol_remote_command <- function(node, op = "activate") {
-  # Retained signature for stale call sites — never returns a command.
-  # Must NEVER emit ipmitool/-H/lanplus again.
+  # Retained signature for stale call sites — the raw-command helper is gone.
+  # All LANplus execution goes through cops_oob_exec() in oob_service.R.
   ""
 }
 
-#' Start a SOL session — always reports unavailable (lanplus retired).
+#' Start a SOL session through the LANplus OOB provider.
 #'
-#' The tmux session keying is preserved so a hypothetical future provider
-#' could reattach to the same session naming, but no session is created.
-cops_sol_start <- function(node, token = NULL) {
+#' The tmux session keying is preserved (detachable console; reconnects
+#' reattach to the same node-keyed session).  Returns state "already_active"
+#' when the BMC reports an existing payload so the UI can offer an explicit,
+#' authorized "deactivate existing session" path.
+cops_sol_start <- function(node, token = NULL, actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
+  if (exists("cops_oob_sol_start", mode = "function")) {
+    return(cops_oob_sol_start(node, actor = actor))
+  }
   list(ok = FALSE, error = COPS_SOL_UNAVAILABLE,
        session = cops_sol_session_name(node), state = "not_supported")
 }
 
-#' Stop the SOL tmux session and run a one-shot `sol deactivate` locally.
+#' Stop the SOL tmux session and deactivate the BMC SOL payload.
 #'
 #' This is the only function that tears down a SOL session.  The tmux session
 #' is killed and the BMC SOL payload is explicitly deactivated so the serial
@@ -1570,6 +1605,23 @@ cops_sol_stop <- function(node, token = NULL) {
     Sys.sleep(0.5)
     system2("tmux", c("kill-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = TRUE)
+  }
+  # Best-effort BMC-side deactivate in case the pane died without sending
+  # '~.' — frees the serial payload for future sessions.  Metadata-only
+  # credential resolution; the one-shot command goes through the provider
+  # boundary like every other LANplus call.
+  if (exists("cops_oob_endpoint", mode = "function") &&
+      exists("cops_oob_exec", mode = "function")) {
+    ep <- tryCatch(cops_oob_endpoint(node), error = function(e) NULL)
+    if (isTRUE(ep$ok) && isTRUE(ep$cred$ok) && nzchar(ep$bmc_user)) {
+      tryCatch(cops_oob_exec(ep, "sol.deactivate", timeout = 10),
+               error = function(e) NULL)
+    }
+  }
+  # Remove the per-node launcher script (contains no secret — belt & braces).
+  log_dir <- tryCatch(cops_site()$console_log_dir, error = function(e) "")
+  if (nzchar(cops_or_dash(log_dir, ""))) {
+    unlink(file.path(log_dir, sprintf("%s.sh", session)))
   }
   list(ok = TRUE, session = session, output = "SOL session stopped")
 }
@@ -2184,6 +2236,41 @@ cops_sel_async_check <- function(job) {
   list(running = FALSE, done = TRUE, timeout = FALSE, out = out, err = err)
 }
 
+#' Start an async OOB command (LANplus control plane) in the background.
+#' Dispatches through the backend API when reachable; falls back to the
+#' local collector binary — both paths authorize at the API boundary and
+#' re-check inside the collector.  `command` is one of the oob-* names in
+#' the cops-api command table.
+cops_oob_async_start <- function(command, node, timeout = 60, actor = "") {
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(NULL)
+  api_job <- cops_api_async_start(command, node, "oob", node, timeout, actor)
+  if (!is.null(api_job)) return(api_job)
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  base <- file.path(tempdir(), sprintf("cops-oob-%s-%s", node, stamp))
+  out <- paste0(base, ".out")
+  err <- paste0(base, ".err")
+  pidfile <- paste0(base, ".pid")
+  cmd <- sprintf("%s %s %s", shQuote(COPS_CONFIG$collector),
+                 shQuote(command), shQuote(node))
+  if (!cops_start_background(cmd, out, err, pidfile)) return(NULL)
+  list(node = node, out = out, err = err, pidfile = pidfile,
+       start = Sys.time(), timeout = timeout)
+}
+
+#' Async OOB SEL list (operator-triggered — never a background sweep).
+cops_oob_sel_async_start <- function(node, clear = FALSE, timeout = 90,
+                                     actor = "") {
+  cops_oob_async_start(if (isTRUE(clear)) "oob-sel-clear" else "oob-sel",
+                       node, timeout = timeout, actor = actor)
+}
+
+#' Async one-shot OOB chassis power status.
+cops_oob_power_stat_async_start <- function(node, timeout = 30, actor = "") {
+  cops_oob_async_start("oob-power-stat", node, timeout = timeout,
+                       actor = actor)
+}
+
 #' Start an async single-node refresh (IPMI + SSH + merge) for the drawer.
 cops_refresh_node_async_start <- function(node, timeout = 360, actor = "") {
   node <- cops_validate_node(node)
@@ -2205,6 +2292,26 @@ cops_refresh_node_async_start <- function(node, timeout = 360, actor = "") {
 }
 
 cops_refresh_node_async_check <- cops_sel_async_check
+
+#' Decode a finished OOB background job (oob-sel / oob-sel-clear /
+#' oob-power-stat).  Same envelope contract as cops_sel_async_parse; also
+#' hoists `data$state`/`data$raw` to the top level so the power confirm
+#' loop and status output read the same fields the agent path produces.
+cops_oob_async_parse <- function(check) {
+  res <- cops_sel_async_parse(check)
+  if (is.null(res)) return(NULL)
+  if (isTRUE(res$ok) && is.list(res$data)) {
+    if (is.null(res$state) && !is.null(res$data$state)) {
+      res$state <- res$data$state
+    }
+    if (is.null(res$output)) {
+      res$output <- cops_or_dash(res$data$raw, "ok")
+    }
+  } else if (!isTRUE(res$ok) && is.null(res$output)) {
+    res$output <- cops_or_dash(res$error$message, "OOB action failed")
+  }
+  res
+}
 
 cops_sel_async_parse <- function(check) {
   if (isTRUE(check$timeout)) {

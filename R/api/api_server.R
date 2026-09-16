@@ -18,6 +18,15 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "sel.clear"           = cops_api_sel_clear(params, actor),
     "console.open"        = cops_api_console_open(params, actor, session),
     "console.close"       = cops_api_console_close(params, actor),
+    # OOB control plane (LANplus provider) — explicit operator actions only.
+    "oob.capabilities"    = cops_api_oob_capabilities(params, actor),
+    "oob.power"           = cops_api_oob_power(params, actor),
+    "oob.status"          = cops_api_oob_status(params, actor),
+    "oob.sel"             = cops_api_oob_sel(params, actor),
+    "oob.sel_clear"       = cops_api_oob_sel_clear(params, actor),
+    "oob.sol_deactivate"  = cops_api_oob_sol_deactivate(params, actor),
+    "oob.idrac"           = cops_api_oob_idrac(params, actor),
+    "oob.kvm"             = cops_api_oob_kvm(params, actor),
     "monitoring.status"   = cops_api_monitoring_status(params, actor),
     "monitoring.test"     = cops_api_monitoring_test(params, actor),
     # Target Agent platform

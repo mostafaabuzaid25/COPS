@@ -3,10 +3,12 @@
 # SEL out-of-band retirement tests.
 #
 # The OOB SEL fan-out (bin/cops-sel-oob + the cops-bmc-redfish helper it
-# drove) is RETIRED: SEL reads and clears now run on each node through its
-# Target Agent (`GET/POST /api/v1/sel`, in-band `ipmitool -I open`).  These
-# tests prove the OOB surface is gone and that nothing re-creates a
-# management-side BMC path.
+# drove) stays RETIRED: SEL telemetry reads run on each node through its
+# Target Agent (`GET/POST /api/v1/sel`, in-band `ipmitool -I open`).  The
+# scoped LANplus control plane (R/services/oob_service.R) may answer
+# explicit operator SEL/power/SOL actions, but never a fleet fan-out —
+# these tests prove the retired surface stays gone and that no
+# management-side BMC path exists outside the provider boundary.
 
 suppressPackageStartupMessages(library(jsonlite))
 
@@ -79,6 +81,21 @@ for (helper in c("bin/cops-sel-discover", "bin/cops-sel-fanout")) {
          sprintf("%s verifies against the Agent CA", helper))
   expect(any(grepl("load_cert_chain", src, fixed = TRUE)),
          sprintf("%s presents the management client identity", helper))
+}
+
+# The LANplus OOB provider is the ONLY network-IPMI surface, and it is
+# never a fan-out: the collector helpers and the SEL pipeline carry no
+# cops_oob_* calls, and the provider itself is invoked only by the
+# explicit oob-* dispatch commands and the console grant path.
+oob_callers <- c("R/collect.R", "bin/cops-collect-http",
+                 "bin/cops-refresh", "bin/cops-refresh-node",
+                 "bin/cops-sel-live", "bin/cops-sel-discover",
+                 "bin/cops-sel-fanout", "R/telemetry.R",
+                 "R/monitoring_integration.R")
+for (p in oob_callers) {
+  src <- scan_code(file.path(repo, p))
+  expect(!grepl("cops_oob_", src, fixed = TRUE),
+         sprintf("%s never invokes the OOB provider", p))
 }
 
 cat("SEL OOB retirement tests: OK\n")

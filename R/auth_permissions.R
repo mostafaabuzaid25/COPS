@@ -19,9 +19,19 @@ cops_default_permission_map <- function() {
     "cops-operator" = c("dashboard:view", "racks:view", "nodes:view",
                         "sensors:view", "inventory:view", "jobs:view",
                         "jobs:details", "node:drain", "node:resume",
-                        "collection:run"),
+                        "collection:run",
+                        # OOB read-only surface: view, power status, SEL read,
+                        # SOL session, iDRAC/KVM navigation.  Mutations stay
+                        # with cops-power.
+                        "oob:view", "oob:power:status", "oob:sel:read",
+                        "oob:sol:open", "oob:idrac:open", "oob:kvm:open"),
     "cops-power" = c("bmc:view", "bmc:power", "sol:view",
-                     "sol:interactive", "bmc:console"),
+                     "sol:interactive", "bmc:console",
+                     # OOB control plane: full LANplus power/SEL/SOL surface.
+                     "oob:view", "oob:power:status", "oob:power:on",
+                     "oob:power:off", "oob:power:reset", "oob:power:cycle",
+                     "oob:sel:read", "oob:sel:clear",
+                     "oob:sol:open", "oob:idrac:open", "oob:kvm:open"),
     "cops-notify-admin" = c("notifications:view", "notifications:manage",
                              "notifications:test"),
     # Custom rules are remote command fan-out, not ordinary notification

@@ -4162,11 +4162,13 @@ server <- function(input, output, session) {
     }
   }
 
-  stage_power_action <- function(cmd, node = current_node()) {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
+  stage_power_action <- function(cmd, node = current_node(), oob = FALSE) {
+    capability <- if (isTRUE(oob)) paste0("oob:power:", cmd) else "bmc:power"
+    if (!cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) return(invisible(FALSE))
     actor <- cops_or_dash(session_user(), "")
-    staged <- cops_power_confirmation_create(node, cmd, actor = actor)
+    staged <- cops_power_confirmation_create(node, cmd, actor = actor,
+                                             oob = oob)
     cops_audit_log("power_request", target = cops_or_dash(node, ""), reason = cmd,
                    result = if (isTRUE(staged$allowed)) "confirmation_required" else "denied",
                    actor = actor, session_id = session_id, email = FALSE)
@@ -4227,6 +4229,14 @@ server <- function(input, output, session) {
   # sandbox).  The Shiny token is no longer used for session naming.
   sol_connected <- reactiveVal(FALSE)
   sol_error <- reactiveVal(NULL)
+  sol_already_active <- reactiveVal(FALSE)
+  # OOB control plane (LANplus provider) — drawer async job state.
+  oob_sel_data <- reactiveVal(NULL)
+  oob_sel_loading <- reactiveVal(FALSE)
+  oob_sel_job <- reactiveVal(NULL)
+  oob_sel_clear_job <- reactiveVal(NULL)
+  oob_stat_job <- reactiveVal(NULL)
+  oob_stat_result <- reactiveVal(NULL)
   sol_timer <- reactiveTimer(500)
 
   observeEvent(input$power_on,    { stage_power_action("on") })
@@ -4458,15 +4468,27 @@ server <- function(input, output, session) {
 
     node <- act$node
     if (act$type == "power") {
-      labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset")
-      btn_class <- c(on = "btn-success", off = "btn-danger", reset = "btn-warning")[[act$cmd]]
+      labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset",
+                  cycle = "Power Cycle")
+      btn_class <- c(on = "btn-success", off = "btn-danger", reset = "btn-warning",
+                     cycle = "btn-warning")[[act$cmd]]
+      plane <- if (isTRUE(act$oob)) " via OOB (LANplus)" else ""
       desc <- switch(act$cmd,
-        on = sprintf("Power ON %s?", node),
-        off = sprintf("Power OFF %s? This will terminate any running OS.", node),
-        reset = sprintf("Hard reset %s? This is equivalent to pressing the reset button.", node))
+        on = sprintf("Power ON %s%s?", node, plane),
+        off = sprintf("Power OFF %s%s? This will terminate any running OS.", node, plane),
+        reset = sprintf("Hard reset %s%s? This is equivalent to pressing the reset button.", node, plane),
+        cycle = sprintf("Power cycle %s%s? The host will power off then on.", node, plane))
       div(class = "cops-confirm-box",
         strong(desc),
         cops_action_button("confirm_action", labels[[act$cmd]], class = paste("btn btn-sm", btn_class)),
+        actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
+      )
+    } else if (act$type == "oob_sel_clear") {
+      div(class = "cops-confirm-box",
+        strong(sprintf("Clear the SEL on %s via OOB (LANplus)?", node)),
+        p("This erases the BMC system event log. The action is journaled and audited."),
+        cops_action_button("confirm_action", "Clear SEL",
+                     class = "btn btn-sm btn-danger"),
         actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
       )
     } else if (act$type == "maint") {
@@ -4543,8 +4565,10 @@ server <- function(input, output, session) {
 
     power_running(TRUE)
     power_result(NULL)
-    job_id <- cops_job_add("power", node, toupper(cmd), actor = actor,
-      idempotency_key = cops_job_idem_key(paste0("power.", cmd), node))
+    job_id <- cops_job_add("power", node,
+      paste0(if (isTRUE(act$oob)) "OOB " else "", toupper(cmd)), actor = actor,
+      idempotency_key = cops_job_idem_key(
+        paste0(if (isTRUE(act$oob)) "oob.power." else "power.", cmd), node))
     target_state <- switch(cmd, on = "on", off = "off", "on")
     showNotification(paste(toupper(cmd), "power queued for", node), type = "message", duration = 2)
 
@@ -4558,6 +4582,7 @@ server <- function(input, output, session) {
     state$attempt <- 1L
     state$current <- NULL
     state$job <- NULL
+    state$oob <- isTRUE(act$oob)
 
     # Optimistic update: show the expected power state immediately; backend
     # snapshots collected after this action reconcile it (see
@@ -4593,8 +4618,10 @@ server <- function(input, output, session) {
     power_step <- function() {
       if (identical(state$stage, "send")) {
         if (is.null(state$job)) {
-          j <- cops_api_async_start(paste0("power-", state$cmd), state$node,
-                                    "power", state$node, 30, state$actor)
+          j <- cops_api_async_start(
+            paste0(if (isTRUE(state$oob)) "oob-power-" else "power-",
+                   state$cmd),
+            state$node, "power", state$node, 30, state$actor)
           if (is.null(j)) {
             state$current <- list(ok = FALSE,
                                   output = "Failed to launch power request")
@@ -4656,8 +4683,9 @@ server <- function(input, output, session) {
         }
         if (state$attempt > 1L) {
           if (is.null(state$job)) {
-            j <- cops_api_async_start("power-stat", state$node, "power",
-                                      state$node, 10, state$actor)
+            j <- cops_api_async_start(
+              if (isTRUE(state$oob)) "oob-power-stat" else "power-stat",
+              state$node, "power", state$node, 10, state$actor)
             if (is.null(j)) {
               current <- list(ok = FALSE,
                               output = "Failed to launch status request")
@@ -5114,17 +5142,27 @@ server <- function(input, output, session) {
   observeEvent(current_node(), {
     sol_connected(FALSE)
     sol_error(NULL)
+    sol_already_active(FALSE)
+    oob_sel_data(NULL)
+    oob_sel_loading(FALSE)
+    oob_stat_result(NULL)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   output$sol_console_ui <- renderUI({
     req(session_capability_cached("sol:interactive"))
     if (!isTRUE(sol_connected())) {
       if (!is.null(sol_error())) {
-        div(class = "cops-error", style = "margin-top:8px;",
-            icon("exclamation-triangle"), " ", sol_error())
+        tagList(
+          div(class = "cops-error", style = "margin-top:8px;",
+              icon("exclamation-triangle"), " ", sol_error()),
+          if (isTRUE(sol_already_active()))
+            div(style = "margin-top:6px;",
+              cops_action_button("oob_sol_deactivate",
+                                 "Deactivate existing SOL session",
+                                 class = "btn btn-sm btn-warning"))
+            else NULL)
       } else {
-        p(class = "cops-sol-help",
-          "SOL serial console is unavailable — it required network IPMI (lanplus), which is retired. No out-of-band console provider is configured.")
+        NULL
       }
     } else {
       div(class = "cops-sol-status",
@@ -5132,6 +5170,197 @@ server <- function(input, output, session) {
         cops_action_button("sol_disconnect", "Disconnect",
                      class = "btn btn-sm btn-danger"))
     }
+  })
+
+  # --- OOB control plane handlers (LANplus provider) -----------------------
+  # Every observer below is an explicit operator action: capability-gated at
+  # the Shiny boundary, re-authorized at the API boundary, and re-checked in
+  # the collector subprocess.  None of them run without a click.
+
+  observeEvent(input$oob_power_stat, {
+    if (!cops_guard_capability(authenticated, session_user, "oob:power:status",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node) || !is.null(oob_stat_job())) return()
+    job <- cops_oob_power_stat_async_start(
+      node, actor = cops_or_dash(session_user(), ""))
+    if (is.null(job)) {
+      oob_stat_result(list(ok = FALSE, output = "Could not launch OOB power status"))
+      return()
+    }
+    oob_stat_result(NULL)
+    oob_stat_job(job)
+  })
+
+  observe({
+    invalidateLater(1000, session)
+    job <- oob_stat_job()
+    if (is.null(job)) return()
+    check <- cops_sel_async_check(job)
+    if (isTRUE(check$running)) return()
+    oob_stat_job(NULL)
+    parsed <- cops_oob_async_parse(check)
+    oob_stat_result(parsed)
+    unlink(c(job$out, job$err, job$pidfile))
+  })
+
+  observeEvent(input$oob_power_on,    { stage_power_action("on",    oob = TRUE) })
+  observeEvent(input$oob_power_off,   { stage_power_action("off",   oob = TRUE) })
+  observeEvent(input$oob_power_reset, { stage_power_action("reset", oob = TRUE) })
+  observeEvent(input$oob_power_cycle, { stage_power_action("cycle", oob = TRUE) })
+
+  observeEvent(input$oob_sel_view, {
+    if (!cops_guard_capability(authenticated, session_user, "oob:sel:read",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node) || isTRUE(oob_sel_loading())) return()
+    oob_sel_loading(TRUE)
+    oob_sel_data(NULL)
+    job <- cops_oob_sel_async_start(node, actor = cops_or_dash(session_user(), ""))
+    if (is.null(job)) {
+      oob_sel_loading(FALSE)
+      oob_sel_data(cops_error("backend_unreachable",
+                              "Could not launch the OOB SEL read"))
+      return()
+    }
+    cops_set_busy(node, "sel", TRUE)
+    oob_sel_job(job)
+  })
+
+  observe({
+    invalidateLater(1000, session)
+    job <- oob_sel_job()
+    if (is.null(job)) return()
+    check <- cops_sel_async_check(job)
+    if (isTRUE(check$running)) return()
+    oob_sel_job(NULL)
+    oob_sel_loading(FALSE)
+    cops_set_busy(job$node, "sel", FALSE)
+    oob_sel_data(cops_oob_async_parse(check))
+    unlink(c(job$out, job$err, job$pidfile))
+  })
+
+  observe({
+    invalidateLater(1000, session)
+    job <- oob_sel_clear_job()
+    if (is.null(job)) return()
+    check <- cops_sel_async_check(job)
+    if (isTRUE(check$running)) return()
+    oob_sel_clear_job(NULL)
+    cops_set_busy(job$node, "sel", FALSE)
+    parsed <- cops_oob_async_parse(check)
+    if (!is.null(job$journal_id))
+      cops_job_update(job$journal_id,
+        status = if (isTRUE(parsed$ok)) "done" else "failed",
+        progress = 1,
+        message = cops_or_dash(parsed$error$message, "OOB SEL clear finished"))
+    cops_audit_log("sel_clear", target = cops_or_dash(job$node, ""),
+                  result = if (isTRUE(parsed$ok)) "success" else "failed",
+                  reason = "oob lanplus",
+                  actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
+    unlink(c(job$out, job$err, job$pidfile))
+    # After a successful clear, refresh the OOB SEL once so the operator
+    # sees the current (empty) state — never silently clear.
+    if (isTRUE(parsed$ok)) {
+      oob_sel_loading(TRUE)
+      oob_sel_data(NULL)
+      rjob <- cops_oob_sel_async_start(job$node,
+                                       actor = cops_or_dash(session_user(), ""))
+      if (is.null(rjob)) {
+        oob_sel_loading(FALSE)
+        oob_sel_data(parsed)
+      } else {
+        cops_set_busy(job$node, "sel", TRUE)
+        oob_sel_job(rjob)
+      }
+    } else {
+      oob_sel_loading(FALSE)
+      oob_sel_data(parsed)
+    }
+  })
+
+  observeEvent(input$oob_sel_clear, {
+    if (!cops_guard_capability(authenticated, session_user, "oob:sel:clear",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    pending_action(list(type = "oob_sel_clear", node = node,
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  })
+
+  observeEvent(input$oob_idrac_open, {
+    if (!cops_guard_capability(authenticated, session_user, "oob:idrac:open",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    res <- cops_oob_idrac_url(node, actor = cops_or_dash(session_user(), ""))
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error$message, "iDRAC unavailable"),
+                       type = "error", duration = 5)
+      return()
+    }
+    session$sendCustomMessage("open_external_url",
+                              list(url = res$data$url))
+  })
+
+  observeEvent(input$oob_kvm_open, {
+    if (!cops_guard_capability(authenticated, session_user, "oob:kvm:open",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    res <- cops_oob_kvm_info(node, actor = cops_or_dash(session_user(), ""))
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error$message,
+                                    "Virtual Console unavailable"),
+                       type = "error", duration = 5)
+      return()
+    }
+    showNotification(res$data$note, type = "message", duration = 6)
+    session$sendCustomMessage("open_external_url",
+                              list(url = res$data$url))
+  })
+
+  observeEvent(input$oob_sol_deactivate, {
+    if (!cops_guard_capability(authenticated, session_user, "oob:sol:open",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    res <- cops_oob_sol_deactivate(node,
+                                   actor = cops_or_dash(session_user(), ""))
+    if (isTRUE(res$ok)) {
+      sol_error(NULL)
+      sol_already_active(FALSE)
+      showNotification("Existing SOL session deactivated — reconnect to open yours",
+                       type = "message", duration = 5)
+    } else {
+      showNotification(cops_or_dash(res$error$message,
+                                    "SOL deactivate failed"),
+                       type = "error", duration = 6)
+    }
+  })
+
+  output$oob_action_output <- renderUI({
+    res <- oob_stat_result()
+    if (is.null(res)) return(NULL)
+    cls <- if (isTRUE(res$ok)) "good" else "bad"
+    txt <- if (isTRUE(res$ok)) {
+      sprintf("Chassis power: %s",
+              toupper(cops_or_dash(res$state, res$output)))
+    } else {
+      cops_or_dash(res$output, res$error$message)
+    }
+    div(class = paste("cops-ds-alert", cls), txt)
+  })
+
+  output$oob_sel_content <- renderUI({
+    if (isTRUE(oob_sel_loading())) {
+      return(div(class = "cops-loading", "Reading SEL via LANplus OOB\u2026"))
+    }
+    res <- oob_sel_data()
+    if (is.null(res)) return(NULL)
+    cops_render_oob_sel(res)
   })
 
   # --- Detached terminal pop-up window (Proxmox-style) ---------------------
@@ -5154,9 +5383,15 @@ server <- function(input, output, session) {
                                           auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
+      sol_error(res$error)
+      sol_already_active(grepl("already active", res$error,
+                               ignore.case = TRUE))
       showNotification(res$error, type = "error", duration = 5)
       return()
     }
+    sol_error(NULL)
+    sol_already_active(FALSE)
+    sol_connected(TRUE)
     track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
     cops_audit_log("sol_open", target = res$node, result = "initiated",
@@ -5392,6 +5627,7 @@ server <- function(input, output, session) {
     console_grants(list())
 
     sol_connected(FALSE)
+    sol_already_active(FALSE)
     ssh_term_connected(FALSE)
     current_node(NULL)
     node_data(NULL)
@@ -5400,6 +5636,12 @@ server <- function(input, output, session) {
     sel_loading(FALSE)
     sel_job(NULL)
     sel_clear_job(NULL)
+    oob_sel_data(NULL)
+    oob_sel_loading(FALSE)
+    oob_sel_job(NULL)
+    oob_sel_clear_job(NULL)
+    oob_stat_job(NULL)
+    oob_stat_result(NULL)
     node_refresh_job(NULL)
     topo_selected(NULL)
     topo_telemetry(NULL)
@@ -5501,7 +5743,9 @@ server <- function(input, output, session) {
   observeEvent(input$confirm_action, {
     act <- pending_action()
     if (is.null(act)) return()
-    capability <- if (act$type == "power") "bmc:power" else
+    capability <- if (act$type == "power") {
+      if (isTRUE(act$oob)) paste0("oob:power:", act$cmd) else "bmc:power"
+    } else if (act$type == "oob_sel_clear") "oob:sel:clear" else
       if (act$type == "agent_host") {
         if (identical(act$action, "reboot")) "host:reboot" else "host:shutdown"
       } else if (identical(act$action, "drain")) "node:drain" else "node:resume"
@@ -5516,6 +5760,25 @@ server <- function(input, output, session) {
     pending_action(NULL)
     if (act$type == "power") {
       do_power(act)
+    } else if (act$type == "oob_sel_clear") {
+      actor <- cops_or_dash(session_user(), "")
+      cops_audit_log("sel_clear", target = act$node, result = "initiated",
+                    reason = "oob lanplus", actor = actor,
+                    session_id = session_id)
+      job <- cops_oob_sel_async_start(act$node, clear = TRUE,
+                                      actor = actor)
+      if (is.null(job)) {
+        oob_sel_data(cops_error("backend_unreachable",
+                                "Could not launch the OOB SEL clear"))
+      } else {
+        job$journal_id <- cops_job_add("sel", act$node, "OOB SEL CLEAR",
+          actor = actor,
+          idempotency_key = cops_job_idem_key("oob.sel.clear", act$node))
+        oob_sel_loading(TRUE)
+        oob_sel_data(NULL)
+        cops_set_busy(act$node, "sel", TRUE)
+        oob_sel_clear_job(job)
+      }
     } else if (act$type == "agent_host") {
       actor <- cops_or_dash(session_user(), "")
       host_job_id <- cops_job_add("host", act$node,

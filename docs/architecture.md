@@ -34,7 +34,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 | Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, agent API fan-out, merge/cache, reporting, notifications, audit, console helpers. **No BMC-network transport exists on this host.** |
 | Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally, plus local in-band IPMI where available. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
-| BMCs | iDRAC/BMC management controllers | **Metadata only.** `bmc_ip` remains documented inventory metadata for operator reference and a future dedicated out-of-band provider; nothing on `<COPS_MGMT>` opens a BMC connection. |
+| BMCs | iDRAC/BMC management controllers | **Explicit control plane only.** The `CopsOobProvider` (`R/services/oob_service.R`) opens a LANplus connection to a BMC only in response to an operator action (power, SEL list/clear, SOL). Nothing on `<COPS_MGMT>` polls, sweeps, or collects telemetry from a BMC. Verified `bmc_ip` metadata + a credential profile + `oob.*` permission are all required before any control is even offered. |
 | Network/facility devices | switches, PDUs, UPSs | No production SNMP provider yet. Future `SnmpProvider` boundary. |
 
 ## Deployment and remote access
@@ -62,20 +62,34 @@ ONLINE HOST
 OFFLINE HOST
 
     no Target Agent
-       -> hardware honestly unavailable
-       -> no current out-of-band provider configured
+       -> telemetry/hardware honestly unavailable (never an OOB fallback)
+       -> the OOB CONTROL PLANE may still be AVAILABLE:
+          verified BMC endpoint + credential profile + oob.* permission
+          -> explicit operator action only
 
-FUTURE
+OOB CONTROL PLANE (explicit, audited, journaled)
 
-    a dedicated COPS OOB appliance/card/provider may add capabilities
-    behind the same provider interface without rewriting the UI
+    User action
+       -> capability/authorization (oob.* permissions)
+       -> CopsOobProvider  (R/services/oob_service.R)
+       -> ipmitool -I lanplus   (allowlisted ops only)
+       -> BMC
+          +-- chassis power status/on/off/reset/cycle
+          +-- sel list / elist / info / clear
+          +-- sol info / activate / deactivate
+
+    Dell assets additionally expose OPEN iDRAC / OPEN KVM — pure browser
+    navigation to https://<verified-bmc>/ (Virtual Console is launched by
+    the operator inside iDRAC; KVM is NOT a LANplus capability).
 ```
 
-Retired transports — **removed, not fallback**: Redfish, LANplus, network
-IPMI (`ipmitool -H`), management-side BMC credential profiles, the OOB SEL
-fan-out, and SOL/KVM/iDRAC console transports that required a
-management-host→BMC connection. Historical records may still carry their
-labels; no runtime path can produce them.
+Retired transports — **removed, not fallback**: Redfish, network
+IPMI telemetry (`ipmitool -H` sensor/FRU collection), management-side BMC
+sweeps, the OOB SEL fan-out collector, and management-side compute-node
+SSH collection. LANplus survives ONLY inside `CopsOobProvider` as an
+explicit control plane — it can never feed telemetry, freshness,
+schedules, or agent-offline fallback. Historical records may still carry
+their labels; no runtime path can produce them.
 
 ## Runtime data-source separation
 

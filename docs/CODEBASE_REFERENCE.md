@@ -100,10 +100,18 @@ management-side BMC transport.
   state (`tool_missing`, `device_missing`, `not_supported`,
   `agent_offline`, `oob_not_configured`, ...) — never a fabricated
   network error, never a retry through another transport.
-- RETIRED and removed: Redfish, LANplus, `ipmitool -H`,
-  `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, BMC credential profiles.
-- Power-on of a fully powered-off host is unavailable — the agent is
-  offline too; the UI disables the action and explains why.
+- RETIRED and removed: Redfish, network IPMI telemetry (`ipmitool -H`
+  collection), `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, management-side
+  BMC sweeps.
+- An explicit OOB **control plane** exists: `R/services/oob_service.R`
+  (`CopsOobProvider`/LANplus) serves operator-triggered power, SEL
+  list/clear, and SOL through a fixed allowlist — never telemetry, never
+  an agent-offline fallback, never scheduled. `oob.*` permissions gate
+  every operation; the password reaches `ipmitool` via `IPMI_PASSWORD`
+  (`-E`), never argv.
+- Power-on of a fully powered-off host is available only through the
+  explicit OOB power control (interlock still applies; only the
+  agent-liveness check is substituted).
 
 ## Slurm provider boundary
 
@@ -140,12 +148,15 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 - clear: agent token-gated `POST /api/v1/sel/clear`, verified by re-read;
 - fleet fan-out: `bin/cops-sel-live` — unreachable agent = failed target;
 - RETIRED: the OOB Redfish bulk lane (`bin/cops-sel-oob`) is removed.
+- OOB SEL (operator-triggered): `oob.sel.read` → `sel elist` over LANplus;
+  `oob.sel.clear` → archive-first `sel clear`, journaled + audited.
+  Control-plane actions only — nothing here feeds the snapshot.
 
 ## Interactive consoles
 
 SSH/SOL/vendor consoles are explicit operator workflows. They are not monitoring collectors.
 
-Interactive SSH may legitimately execute an operator shell on the target. SOL runs through local BMC tooling. Console authorization/session isolation must remain separate from cache read permissions.
+Interactive SSH may legitimately execute an operator shell on the target. SOL runs through the LANplus OOB provider (`sol activate`/`deactivate` inside the existing tmux/noVNC session machinery; `oob.sol.open` + `sol:interactive` required, `sol_already_active` handled with an authorized deactivate). Console authorization/session isolation must remain separate from cache read permissions.
 
 ## Merge/cache boundary
 

@@ -77,15 +77,25 @@ Use the narrowest owner/group permissions possible. BMC and exporter tokens must
 
 ## BMC credentials
 
-Create the root-only credential profile file outside git:
+BMC credential files are required only when the explicit OOB control
+plane is used. Management-side BMC *telemetry* transports stay retired —
+the file is read solely by `CopsOobProvider`
+(`R/services/oob_service.R`) while dispatching an operator-initiated
+LANplus action (power, SEL list/clear, SOL). Format:
 
-```bash
+```json
+{
+  "node_credentials": { "comp340": "idrac-default" },
+  "profiles": [
+    { "id": "idrac-default", "username": "root", "password": "…" }
+  ]
+}
 ```
 
-BMC credential files are no longer required by any runtime path — the
-management-side BMC transports (Redfish/network IPMI) are retired and
-hardware access is in-band on each node. Any legacy `bmc_creds.json` left
-on disk is inert and can be retired on the operator's schedule.
+`node_credentials` binds an asset name/alias to a profile id; the profile
+carries the BMC account. The file must stay root-only (`0600`). The
+provider can be disabled site-wide with `oob_lanplus: false` in
+`site.yml` or `COPS_OOB_LANPLUS=0`.
 
 ## Deploy the native node exporter
 

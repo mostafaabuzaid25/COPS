@@ -163,8 +163,12 @@ lacks a usable address. `bmc_ip` is an inventory label for operator
 reference — no runtime path opens a BMC connection (all management-side
 BMC transports are retired; hardware access is in-band on each node).
 
-A legacy `bmc_creds.json` may still exist on disk from the retired OOB
-transport; nothing reads it at runtime.
+`bmc_creds.json` is read at runtime by exactly one consumer: the OOB
+control plane (`R/services/oob_service.R`), only while dispatching an
+explicit operator LANplus action. The site key `oob_lanplus`
+(`COPS_OOB_LANPLUS`, default enabled) gates the provider; the credential
+path is `site$bmc_creds_file` / `COPS_BMC_CREDS_FILE` /
+`COPS_BMC_CREDS` (default `/etc/cops-hpc/bmc_creds.json`).
 
 ## PDU inventory
 

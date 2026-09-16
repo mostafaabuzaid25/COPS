@@ -134,14 +134,19 @@ local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`).
   (`os_native`, `hwmon`, `ipmi_inband`).
 - `POST /api/v1/hardware/power` (allowlisted actions) and
   `GET/POST /api/v1/sel` run local in-band IPMI on the node.
-- RETIRED and removed: Redfish, LANplus, network IPMI (`ipmitool -H`),
-  the `bin/cops-bmc-redfish` helper, the `bin/cops-sel-oob` fan-out,
-  management-side BMC credential profiles, and SOL/KVM/iDRAC console
-  transports.
-- A powered-off host has no reachable agent — hardware is honestly
-  unavailable (`agent_offline`/`oob_not_configured`), never retried
-  through a second transport. A future dedicated OOB provider may plug
-  into the same provider interface.
+- RETIRED and removed: Redfish, network IPMI telemetry (`ipmitool -H`
+  collection), the `bin/cops-bmc-redfish` helper, the `bin/cops-sel-oob`
+  fan-out, and management-side BMC sweeps.
+- An explicit OOB **control plane** now exists — `CopsOobProvider`
+  (`R/services/oob_service.R`) runs allowlisted `ipmitool -I lanplus`
+  operations (power status/on/off/reset/cycle, SEL list/elist/info/clear,
+  SOL info/activate/deactivate) strictly on operator action, behind
+  `oob.*` permissions, the maintenance interlock, Jobs journaling, and
+  audit. It is never a telemetry source or agent-offline fallback.
+- A powered-off host has no reachable agent — telemetry is honestly
+  unavailable, never retried through LANplus. OOB power controls remain
+  available for such hosts when BMC endpoint + credential + permission
+  exist.
 
 This is intentional: in-band-only removes the management host's BMC
 network trust boundary entirely — there are no BMC credentials on
@@ -203,9 +208,10 @@ The SNMP provider should normalize data into the same evidence model without emb
 2. ~~Remove legacy SSH collector code~~ — done: the workers, env switches, and dispatcher flags are deleted.
 3. Continue promoting structured `/api/v1` endpoints over compatibility text payloads where the migration has clear value.
 4. Add exporter reachability/version/compatibility visibility without automatic runtime installation.
-5. A dedicated out-of-band hardware provider (e.g. `CopsOobProvider`) may
-   later restore powered-off visibility behind the existing provider
-   interface — until then offline means honestly unavailable.
+5. ~~A dedicated out-of-band provider~~ — done for the control plane:
+   `CopsOobProvider`/`LanplusOobProvider` covers explicit power/SEL/SOL
+   actions. Telemetry for powered-off hosts remains honestly unavailable
+   by design — OOB is control-only.
 6. Implement the dedicated SNMP provider for switches, PDUs, UPSs, and related infrastructure.
 7. Keep the browser out of direct infrastructure command execution.
 
