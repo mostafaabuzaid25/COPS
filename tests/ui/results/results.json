@@ -415,6 +415,91 @@
     "extra": ""
   },
   {
+    "name": "Maintenance tab exists",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "OOB section is always visible",
+    "ok": true,
+    "extra": "NODE OPERATIONS WORKSPACE\ncpu\nKH03 / U5\nCPU\nfreshest source 2026-09-17T01:02:22Z\nPOWER ON\n—\nAGENT SSH ACTIVE\nBMC OK\nSOURCE: AGENT\nREFRESH NODE\nEDIT LAYOUT\nRETIRE ASSET\nOVERVIEW\nAGENT\nHISTORY\nTOPOLOGY\n"
+  },
+  {
+    "name": "OOB provider is LANplus",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "BMC address shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Vendor identified as Dell",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "OPEN iDRAC present + enabled without credential",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "OPEN KVM present + enabled without credential",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "SERIAL CONSOLE present + disabled (credential missing)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "OOB STATUS present + disabled (credential missing)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "VIEW SEL present + disabled (credential missing)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "unavailable reason shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 OOB section visible",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 credential profile shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 STATUS enabled",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 SERIAL CONSOLE enabled",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 VIEW SEL enabled",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 power ON gated by drain interlock",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "no horizontal overflow (Racks)",
     "ok": true,
     "extra": ""

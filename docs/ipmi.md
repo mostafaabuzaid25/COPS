@@ -8,13 +8,15 @@ Hardware collection is **in-band**: every fact COPS reports about a host's
 hardware is produced *on that host* by its Target Agent, from OS-native
 sources and local in-band IPMI.
 
-There is **no out-of-band path**:
+There is **no out-of-band telemetry path**:
 
 - no Redfish
-- no LANplus / network IPMI (`ipmitool -H`, `-I lan`, `-I lanplus`)
-- no management-side BMC client or credential profile
+- no LANplus / network IPMI collection (`ipmitool -H`, `-I lan`,
+  `-I lanplus`) — LANplus exists ONLY as an explicit, operator-triggered
+  OOB control plane (`CopsOobProvider` → `cops_oob_exec()`): power,
+  SEL, SOL.  It never feeds telemetry and never runs automatically.
+- no management-side BMC telemetry client
 - no OOB SEL fan-out
-- no SOL/KVM/iDRAC console transport
 
 A host that is powered off has no reachable agent, so its hardware is
 honestly unavailable — that is the expected behavior, not a gap to work
@@ -63,8 +65,8 @@ ipmitool -I open fru print
 ipmitool -I open sel elist last 50
 ```
 
-A future dedicated out-of-band provider (e.g. `CopsOobProvider`) can plug
-into the same interface without changing the UI or the capability API.
+The out-of-band control plane (`CopsOobProvider`, LANplus) is a separate
+explicit-action surface — it never serves this collection API.
 
 ## Normalized availability states
 
@@ -93,9 +95,10 @@ and executes `ipmitool -I open chassis power <action>` locally.
 
 - `on` is effectively a verified no-op when the agent is reachable — a
   truly powered-off host has no agent to receive the call.
-- Powering **on** a fully powered-off host is **unavailable**: the agent
-  is offline and no out-of-band provider exists. The UI disables the
-  action and says why.
+- Powering **on** a fully powered-off host is unavailable in-band (the
+  agent is offline); where a verified BMC endpoint + credential exist,
+  explicit LANplus `power.on` is offered under Maintenance →
+  Out-of-Band Management, behind the same drain interlock.
 - The management-side safety interlock is unchanged: exact authorization,
   fresh drained scheduler evidence, zero active jobs, agent liveness,
   confirmation binding, and audit.
@@ -118,23 +121,36 @@ The UI distinguishes `SEL available`, `unsupported`, `agent_offline`, and
 
 ## BMC metadata
 
-`bmc_ip` remains stored inventory metadata — useful for operator
-reference, asset documentation, and a future dedicated OOB provider.
-It never triggers a network connection, an identity merge, or an action.
-BMC IP alone can never establish physical identity.
+`bmc_ip` is stored inventory metadata that binds the verified OOB
+endpoint — resolved from the registry asset, the committed
+`config/racks.csv`, or an exact-key `config/bmc_map.txt` binding.
+BMC IP alone never establishes physical identity and never triggers a
+network connection on the telemetry plane.
 
-Legacy BMC credential files that may still exist on disk are inert:
-nothing in the runtime reads them.
+BMC credentials live runtime-only in the protected store
+(`site$bmc_creds_file`, default `/etc/cops-hpc/bmc_creds.json`):
+`node_credentials` binds an asset's real names to a credential profile
+id; the profile holds the username/password.  Secrets never reach argv,
+logs, Jobs, the API, or the browser — the password travels in
+`IPMI_PASSWORD` only while an operator-initiated LANplus action runs.
 
-## Consoles
+## Consoles and out-of-band control
 
 - **SSH terminal** — unchanged; interactive SSH is a separate operator
   workflow.
-- **SOL** — unavailable. Serial-over-LAN required `ipmitool -I lanplus`
-  (network IPMI), which is retired.
-- **KVM / iDRAC** — unavailable. Both proxied a management-host→BMC
-  connection. Operators may open the BMC's own web UI directly from their
-  workstation.
+- **iDRAC / KVM** — browser navigation to the verified BMC endpoint on
+  Dell assets (`https://<bmc-ip>/`); they require a verified endpoint,
+  Dell identification and permission — no LANplus credential.  KVM opens
+  the iDRAC surface and the operator launches Virtual Console there.
+- **SOL** — explicit LANplus session (`ipmitool -I lanplus sol activate`)
+  through `CopsOobProvider`, permission-gated and audited, with the
+  existing tmux/noVNC lifecycle.
+- **OOB power / SEL** — explicit LANplus operator actions
+  (`chassis power`, `sel elist/clear`) through the same provider.
+
+All of these render in Maintenance → Out-of-Band Management with
+per-capability availability and reasons — a missing credential disables
+LANplus functions without hiding iDRAC/KVM navigation.
 
 ## Failure semantics
 

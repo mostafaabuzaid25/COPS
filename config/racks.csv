@@ -284,8 +284,8 @@ hpcmgmt3,KH10,18,1,management,,root,ipmi_inband
 hpctransfer1,KH10,26,1,dtn,,root,ipmi_inband
 markov01,KH10,25,1,management,,root,ipmi_inband
 rcci-sjl-dev,,,,storage,,root,ipmi_inband
-rdsajs21501,KH01,39,4,storage,,,
-rdsajs21503,KH07,37,4,storage,,,
+rdsajs21501,KH01,39,4,storage,,,-
+rdsajs21503,KH07,37,4,storage,,,-
 rdsaxm78801,KH01,21,4,storage,,root,ipmi_inband
 rdsbes1901,KH01,31,4,storage,,root,ipmi_inband
 rdscxy56701,KH22,28,4,storage,,root,ipmi_inband
@@ -293,8 +293,8 @@ rdsjlh21301,KH21,31,4,storage,,root,ipmi_inband
 rdsjrc3501,KH01,35,4,storage,,root,ipmi_inband
 rdsmjc2301,KH01,26,4,storage,,-,ipmi_inband
 rdsrcci01,KH00,29,4,storage,,root,ipmi_inband
-rdsrxf13101,KH07,5,4,storage,,,
-rdsrxf13102,KH07,9,4,storage,,,
+rdsrxf13101,KH07,5,4,storage,,,-
+rdsrxf13102,KH07,9,4,storage,,,-
 rdsrxf13103,KH07,13,4,storage,,root,ipmi_inband
 rdsrxf13104,KH07,17,4,storage,,root,ipmi_inband
 rdsski01,KH22,16,4,storage,,root,ipmi_inband
@@ -309,3 +309,4 @@ smpt10,KH17,29,1,smp,,root,ipmi_inband
 smpt11,KH17,30,1,smp,,root,ipmi_inband
 smpt12,KH17,31,1,smp,,root,ipmi_inband
 wmaster,KH10,8,1,cluster-head,,root,ipmi_inband
+hpcc-pdu-KH06,KH06,1.1,1,pdu,10.0.239.27,,unknown

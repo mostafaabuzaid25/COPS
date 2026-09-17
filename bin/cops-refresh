@@ -20,6 +20,20 @@
 
 set -uo pipefail
 
+# Fail closed on test contamination: a production refresh daemon must never
+# boot with test-only environment seams set (mirrors R/startup_guard.R;
+# the spawned cops-collect re-checks resolved paths on every cycle).
+if [ "${COPS_DEV_INSTANCE:-}" != "1" ]; then
+  for v in COPS_SNMP_MOCK_DIR COPS_TEST_MODE COPS_TEST_EMAIL \
+           COPS_FIXTURE_DIR COPS_SEED_DIR COPS_UI_FIXTURE; do
+    if [ -n "${!v:-}" ]; then
+      echo "cops-refresh: refusing to start — test-only environment variable $v is set" >&2
+      echo "  unset it, or set COPS_DEV_INSTANCE=1 for a development instance" >&2
+      exit 2
+    fi
+  done
+fi
+
 # Every collection spawned by this daemon is routine background work. The
 # lease it writes carries origin=scheduled so the UI badge stays LIVE during a
 # normal cycle (per-source RUNNING chips carry that signal instead); only

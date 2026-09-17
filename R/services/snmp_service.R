@@ -297,34 +297,16 @@ cops_snmp_scrub <- function(text, cred) {
 #' `op` is one of get/getnext/bulkwalk; `oids` are profile-supplied.
 #' Returns list(ok, values{named by oid}, latency_ms, error) — the
 #' community/secret is confined to the temp conf and never logged.
-#' Canned-output fixture: when COPS_SNMP_MOCK_DIR points at a directory
-#' containing `<op>.txt`, exec returns its lines as the SNMP output —
-#' deterministic tests and `bin/cops-snmp-poll` validation without touching
-#' real devices.  A first line of `FAIL` forces an error result.
+#'
+#' `exec_fn` is the explicit dependency-injection seam for tests: a
+#' function(cmd_string) -> list(ok, stdout, stderr) replacing the local
+#' exec helper.  Production callers never pass it — there is no
+#' environment-controlled mock path.  Test doubles live under
+#' tests/fixtures/ (see cops_test_snmp_exec()).
 cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
                            oids = character(0), cred = NULL,
-                           timeout_sec = 10L) {
+                           timeout_sec = 10L, exec_fn = NULL) {
   op <- match.arg(op)
-  mock_dir <- Sys.getenv("COPS_SNMP_MOCK_DIR", "")
-  if (nzchar(mock_dir) && dir.exists(mock_dir)) {
-    f <- file.path(mock_dir, paste0(op, ".txt"))
-    if (!file.exists(f))
-      return(list(ok = FALSE, error = "mock_missing", values = list(),
-                  latency_ms = 0))
-    lines <- readLines(f, warn = FALSE)
-    if (length(lines) && identical(lines[1], "FAIL"))
-      return(list(ok = FALSE, error = "mock_failure", values = list(),
-                  latency_ms = 0))
-    vals <- list()
-    for (ln in lines) {
-      ln <- trimws(ln)
-      if (!nzchar(ln)) next
-      kv <- strsplit(ln, "\\s+", perl = TRUE)[[1L]]
-      vals[[kv[1L]]] <- paste(kv[-1L], collapse = " ")
-    }
-    return(list(ok = TRUE, values = vals, latency_ms = 1,
-                credential = "configured"))
-  }
   host <- trimws(cops_or_dash(asset$management_ip %||%
                               asset$ip %||% asset$hostname, ""))
   if (!nzchar(host) || grepl("[^A-Za-z0-9.:-]", host)) {
@@ -360,8 +342,9 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   args <- c(args, "-Oqn", "-r", "1", "-t",
             as.character(as.integer(timeout_sec)), host, oids)
   t0 <- proc.time()[3]
-  res <- exec_local_bash(sprintf("%s %s %s", env_prefix, bin,
-                                 paste(shQuote(args), collapse = " ")))
+  run <- exec_fn %||% exec_local_bash
+  res <- run(sprintf("%s %s %s", env_prefix, bin,
+                     paste(shQuote(args), collapse = " ")))
   latency <- round((proc.time()[3] - t0) * 1000)
   out <- cops_snmp_scrub(res$stdout, cred)
   err <- cops_snmp_scrub(res$stderr, cred)
@@ -398,14 +381,16 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
 #' the trailing index suffix keys the rows).  Only data the MIB actually
 #' exposes is produced — an unreachable table yields an empty list, never
 #' invented rows.
-cops_snmp_poll_tables <- function(asset, profile, cred = NULL) {
+cops_snmp_poll_tables <- function(asset, profile, cred = NULL,
+                                  exec_fn = NULL) {
   out <- list()
   for (tname in names(profile$tables %||% list())) {
     tdef <- profile$tables[[tname]]
     base <- cops_or_dash(tdef$base, "")
     cols <- tdef$columns %||% list()
     if (!nzchar(base) || !length(cols)) next
-    res <- cops_snmp_exec(asset, "bulkwalk", base, cred = cred)
+    res <- cops_snmp_exec(asset, "bulkwalk", base, cred = cred,
+                          exec_fn = exec_fn)
     if (!isTRUE(res$ok)) next
     rows <- list()
     # A column is either a bare ".NN" suffix or a map {sfx, scale}.
@@ -472,7 +457,7 @@ cops_snmp_failure_snapshot <- function(asset, profile, error,
 #' COPS snapshot.  Poll failure -> quality unavailable + honest error —
 #' never a fabricated zero.
 cops_snmp_poll_asset <- function(asset, cadence = "fast",
-                                 profiles = NULL) {
+                                 profiles = NULL, exec_fn = NULL) {
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   if (!cops_snmp_asset_ok(asset)) {
     return(list(ok = FALSE, error = "not_infrastructure",
@@ -501,7 +486,8 @@ cops_snmp_poll_asset <- function(asset, cadence = "fast",
   oid_vec <- vapply(oids, function(o) cops_or_dash(o$oid, ""),
                     character(1))
   oid_vec <- oid_vec[nzchar(oid_vec)]
-  res <- cops_snmp_exec(asset, "get", oid_vec, cred = cred)
+  res <- cops_snmp_exec(asset, "get", oid_vec, cred = cred,
+                        exec_fn = exec_fn)
   if (!isTRUE(res$ok)) {
     return(list(ok = FALSE, error = res$error,
                 asset_id = cops_or_dash(
@@ -525,7 +511,8 @@ cops_snmp_poll_asset <- function(asset, cadence = "fast",
   # cadences — never on every fast tick.
   if (cadence %in% c("normal", "slow", "all") &&
       length(profile$tables %||% list())) {
-    snap$tables <- cops_snmp_poll_tables(asset, profile, cred = cred)
+    snap$tables <- cops_snmp_poll_tables(asset, profile, cred = cred,
+                                         exec_fn = exec_fn)
   }
   snap$ok <- TRUE
   snap
@@ -535,14 +522,15 @@ cops_snmp_poll_asset <- function(asset, cadence = "fast",
 #' profile development, and troubleshooting only; routine polling uses
 #' targeted GETs.
 cops_snmp_discover <- function(asset, subtree = "",
-                               cred = NULL) {
+                               cred = NULL, exec_fn = NULL) {
   cred <- cred %||% cops_snmp_resolve_cred(asset)
   if (!isTRUE(cred$ok)) {
     return(list(ok = FALSE, error = cred$error, credential = "missing"))
   }
   oid <- if (nzchar(cops_or_dash(subtree, ""))) subtree else
     ".1.3.6.1.4.1"   # vendor enterprise tree by default
-  cops_snmp_exec(asset, "bulkwalk", oid, cred = cred, timeout_sec = 30L)
+  cops_snmp_exec(asset, "bulkwalk", oid, cred = cred, timeout_sec = 30L,
+                 exec_fn = exec_fn)
 }
 
 #' Snapshot store — one JSON per asset under collection/snmp/.

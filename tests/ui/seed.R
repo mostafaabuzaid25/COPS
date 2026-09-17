@@ -3,7 +3,7 @@
 #   TOKEN=<raw session token>
 # Requires the harness env vars already exported by bin/cops-ui-verify
 # (COPS_AUTH_DB, COPS_AUTH_MODE_FILE, COPS_COLLECTION_DIR, COPS_RACKS,
-#  COPS_CONFIG_DIR, COPS_CACHE_DIR, COPS_AGENT_REGISTRY, COPS_TEST_MODE=1,
+#  COPS_CONFIG_DIR, COPS_CACHE_DIR, COPS_AGENT_REGISTRY, COPS_DEV_INSTANCE=1,
 #  COPS_SUPERUSERS=root).
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -141,7 +141,7 @@ jsonlite::write_json(pdu_snap, file.path(coll, "snmp", "pdu-kh03-a.json"),
 
 # --- Fixture merged snapshot + generation marker -----------------------------
 now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-node <- function(h, power = "on") list(
+node <- function(h, power = "on", manufacturer = "") list(
   hostname = h, rack = "KH03", ru = "4", profile = "CPU",
   cluster = "ui-test", power = power,
   # The drawer reads node$ssh$status — a bare ssh_status string would
@@ -149,13 +149,18 @@ node <- function(h, power = "on") list(
   # carry both the structured ssh object and the flat ssh_status field.
   ssh = list(state = "collected", status = "reachable", collected_at = now),
   ssh_status = "reachable", state = "collected",
+  hardware = if (nzchar(manufacturer)) list(manufacturer = manufacturer) else NULL,
   collected_at = now,
   sources = list(
     ipmi = list(state = "collected", collected_at = now),
     ssh = list(state = "collected", collected_at = now),
     slurm = list(state = "collected", collected_at = now)))
 gen <- "gen-ui-fixture-0001"
-nodes <- list(comp340 = node("comp340"), comp341 = node("comp341", "off"))
+# comp340: Dell + verified BMC + bound credential -> full OOB surface.
+# comp341: Dell + verified BMC but NO credential -> iDRAC/KVM available,
+# LANplus power/SEL/SOL show 'credential missing' (dependency split).
+nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc."),
+              comp341 = node("comp341", "off", manufacturer = "Dell Inc."))
 # Stale legacy agent rows for the PDUs — the exact production condition
 # that made hpcc-pdu-KH06 open the server drawer.  The infra resolver must
 # still win.
@@ -234,7 +239,29 @@ system2("openssl", c("req", "-x509", "-newkey", "rsa:2048", "-nodes",
   "-addext", "subjectAltName=DNS:cops-mgmt,DNS:cops-mgmt.local"),
   stdout = FALSE, stderr = FALSE)
 
+# --- Fixture BMC credential store -------------------------------------------
+# Runtime-only shape: node_credentials binds the asset name to a profile id;
+# the profile carries the fake test secret.  This is a fixture value — the
+# production store lives at the site bmc_creds_file (root-only, 0600).
+bmc_creds <- Sys.getenv("COPS_BMC_CREDS_FILE")
+if (nzchar(bmc_creds)) {
+  jsonlite::write_json(list(
+    profiles = list(list(id = "dell_idrac", username = "fixture_oob",
+                         password = "fixture-bmc-pass-do-not-use")),
+    node_credentials = list(comp340 = "dell_idrac")),
+    bmc_creds, auto_unbox = TRUE)
+  Sys.chmod(bmc_creds, mode = "0600")
+}
+
 # --- Auth: real session for the harness user --------------------------------
+# Explicit NORMAL mode — production fails closed on a missing control file;
+# the harness writes one into its isolated tree instead of an env bypass.
+mode_file <- Sys.getenv("COPS_AUTH_MODE_FILE")
+if (nzchar(mode_file)) {
+  dir.create(dirname(mode_file), recursive = TRUE, showWarnings = FALSE)
+  writeLines('{"version":1,"mode":"NORMAL"}', mode_file)
+}
+
 cops_auth_init_db()
 cops_user_allow("root", actor = "ui-seed", reason = "ui verification")
 con <- cops_auth_db()

@@ -27,8 +27,7 @@ on.exit(unlink(root, recursive = TRUE, force = TRUE), add = TRUE)
 db_path <- file.path(root, "auth.sqlite")
 mode_path <- file.path(root, "auth-mode.json")
 writeLines('{"version":1,"mode":"NORMAL"}', mode_path)
-Sys.setenv(COPS_AUTH_DB = db_path, COPS_AUTH_MODE_FILE = mode_path,
-           COPS_TEST_MODE = "1")
+Sys.setenv(COPS_AUTH_DB = db_path, COPS_AUTH_MODE_FILE = mode_path)
 
 # Prove schema v2 securely removes obsolete TOTP state.
 legacy <- DBI::dbConnect(RSQLite::SQLite(), db_path)

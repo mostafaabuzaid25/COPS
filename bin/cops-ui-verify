@@ -54,7 +54,9 @@ fi
 WORK="$(mktemp -d /tmp/cops-ui-verify.XXXXXX)"
 
 export COPS_APP_DIR="$APP_DIR"
-export COPS_TEST_MODE=1
+# Explicit dev-instance declaration: the production startup guard requires
+# this on a fixture instance; there is no test-mode bypass anywhere else.
+export COPS_DEV_INSTANCE=1
 export COPS_SUPERUSERS=root
 export COPS_COLLECTION_DIR="$WORK/collection"
 export COPS_COLLECTION_FILE="$WORK/collection/merged/all.json"

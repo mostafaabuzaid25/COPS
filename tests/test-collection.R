@@ -5,6 +5,7 @@ tmp <- tempfile("cops-collection-test-")
 dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
+           COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
            COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
            COPS_BASE = repo)
@@ -240,22 +241,26 @@ expect_equal(length(which(cops_inventory_match(helper_read, "compt1"))), 0L,
 expect(!nzchar(helper_read$ssh_host[1]) || is.na(helper_read$ssh_host[1]),
        "ssh_host is not fabricated by a naming convention")
 
-# Latest merged cache facts synchronize back to the canonical inventory CSV.
-# Only BMC facts persist — identity/routing is agent-populated and derived.
+# Runtime facts NEVER write back to racks.csv — it is version-controlled
+# desired state.  Observed BMC identity/check facts land in the registry
+# (asset fields + provenance) via cops_inventory_runtime_facts(); with no
+# registry asset resolved the function must leave the file byte-identical.
 cache_facts <- list(comp1 = list(
   cluster = "test-live", ssh_host = "compt1",
   bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "ipmi_inband"))
-expect(cops_update_inventory_facts(helper_read, cache_facts, helper_path),
-       "inventory facts update must succeed")
+expect(!exists("cops_update_inventory_facts", mode = "function"),
+       "cops_update_inventory_facts removed — no CSV write-back remains")
+before_bytes <- readLines(helper_path, warn = FALSE)
+cops_inventory_runtime_facts(cache_facts)
+expect_identical <- function(a, b, msg) expect(identical(a, b), msg)
+expect_identical(readLines(helper_path, warn = FALSE), before_bytes,
+             "runtime facts must not rewrite the inventory file")
 helper_updated <- cops_inventory_frame(helper_path)
-expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
-expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
-expect_equal(helper_updated$bmc_check[1], "ipmi_inband", "inventory BMC check synced from cache")
+expect_equal(helper_updated$bmc_ip[1], "10.0.0.1",
+             "BMC IP stays the operator-committed value, not an observed fact")
 expect(is.na(helper_updated$ssh_host[1]) || !nzchar(helper_updated$ssh_host[1]),
        "ssh_host is a live registry route, not a persisted file fact")
 expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
-expect_equal(cops_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
-             "unchanged cache facts must not rewrite inventory")
 
 inventory <- data.frame(
   hostname = c("node_on", "node_off", "node_bmc", "node_unknown"),

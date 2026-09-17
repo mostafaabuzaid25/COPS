@@ -260,6 +260,64 @@ expect(isTRUE(kvm$ok) && grepl("Virtual Console", kvm$data$note) &&
        "KVM guides into the iDRAC Virtual Console — no undocumented URL")
 
 # ---------------------------------------------------------------------------
+# Capability dependency split: iDRAC/KVM need endpoint+Dell+permission only;
+# LANplus power/SEL/SOL additionally need the bound credential.
+# ---------------------------------------------------------------------------
+.test_env$inventory <- rbind(.test_env$inventory, data.frame(
+  hostname = "comp341", bmc_ip = "10.0.0.41", bmc_user = "",
+  manufacturer = "Dell Inc.", bmc_check = "", stringsAsFactors = FALSE))
+.test_env$bmc_map <- c(.test_env$bmc_map, comp341 = "10.0.0.41")
+
+caps <- cops_oob_capabilities("comp341", actor = "op1")
+expect(is.list(caps) && isTRUE(caps$available),
+       "endpoint-only Dell asset still reports the OOB surface")
+expect(all(c("idrac.open", "kvm.open") %in% caps$caps),
+       "iDRAC/KVM stay available with NO LANplus credential")
+expect(!any(c("power.status", "sel.list", "sol.open") %in% caps$caps),
+       "LANplus power/SEL/SOL require the credential")
+expect(identical(caps$caps_detail$power.status$reason, "credential_missing") &&
+       identical(caps$caps_detail$sel.list$reason, "credential_missing") &&
+       identical(caps$caps_detail$sol.open$reason, "credential_missing"),
+       "credential-dependent caps report credential_missing")
+expect(!isTRUE(caps$cred$ok) && !nzchar(cops_or_dash(caps$cred_profile, "")),
+       "credential diagnostics expose state, not secrets")
+
+# Full credential: everything an operator is permitted becomes available.
+caps340 <- cops_oob_capabilities("comp340", actor = "op1")
+expect(all(c("idrac.open", "kvm.open", "power.status", "sel.list",
+             "sel.clear", "sol.open") %in% caps340$caps),
+       "bound credential unlocks the LANplus caps")
+
+# Non-Dell: navigation caps carry not_dell while LANplus stays available.
+.test_env$inventory$manufacturer[
+  .test_env$inventory$hostname == "comp341"] <- "Supermicro"
+# comp341 has no credential either; use comp340 with flipped vendor instead.
+.test_env$inventory$manufacturer[
+  .test_env$inventory$hostname == "comp340"] <- "Supermicro"
+caps_nd <- cops_oob_capabilities("comp340", actor = "op1")
+expect(!"idrac.open" %in% caps_nd$caps &&
+       identical(caps_nd$caps_detail$idrac.open$reason, "not_dell"),
+       "non-Dell reports not_dell for iDRAC")
+expect("power.status" %in% caps_nd$caps,
+       "non-Dell keeps LANplus power (vendor gate is navigation-only)")
+.test_env$inventory$manufacturer[
+  .test_env$inventory$hostname == "comp340"] <- "Dell Inc."
+
+# Missing endpoint: every cap reports endpoint_missing.
+caps_dark <- cops_oob_capabilities("nodedark", actor = "op1")
+expect(is.list(caps_dark) && !isTRUE(caps_dark$available) &&
+       identical(caps_dark$caps_detail$idrac.open$reason, "endpoint_missing"),
+       "no endpoint degrades every capability with a visible reason")
+
+# Permission denial is a first-class reason.
+.test_env$granted <- setdiff(.test_env$allowed, "oob.idrac.open")
+caps_denied <- cops_oob_capabilities("comp340", actor = "op1")
+expect(identical(caps_denied$caps_detail$idrac.open$reason,
+                 "permission_denied"),
+       "missing permission reports permission_denied")
+.test_env$granted <- .test_env$allowed
+
+# ---------------------------------------------------------------------------
 # 6. SOL uses only SOL subcommands; the launcher carries no secret.
 # ---------------------------------------------------------------------------
 ep <- cops_oob_endpoint("comp340")

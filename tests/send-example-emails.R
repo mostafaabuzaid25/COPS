@@ -12,7 +12,6 @@ r_dir <- if (file.exists(file.path("R", "auth.R"))) "R" else if (file.exists(fil
 
 source(file.path(r_dir, "site.R"))
 test_email <- Sys.getenv("COPS_TEST_EMAIL", cops_site()$admin_email)
-Sys.setenv(COPS_TEST_EMAIL = test_email)
 test_username <- Sys.getenv("COPS_TEST_USERNAME", "testuser")
 
 source(file.path(r_dir, "auth.R"))
@@ -33,6 +32,13 @@ source(file.path(r_dir, "notification_templates.R"))
 source(file.path(r_dir, "zzz_brand_email.R"))
 source(file.path(r_dir, "auth_email.R"))
 source(file.path(r_dir, "auth_core.R"))
+
+# Redirect every user-facing template to the review address — explicit
+# session-local injection (production has no env-var recipient override).
+.institutional_resolver <- cops_institutional_email_for
+cops_institutional_email_for <- function(username, override = NULL) {
+  test_email
+}
 
 cops_load_notification_config()
 authorized <- cops_notify_test_recipient()

@@ -1,12 +1,16 @@
 #!/usr/bin/env Rscript
 
-# Agent-discovery -> racks.csv synchronization tests.
-# When a live agent claims an inventory row, the fields it authoritatively
-# reports (profile, hostname) are persisted back to racks.csv.  `profile` is
-# the single classification column — there is no `type` column anymore; a
-# legacy file's `type` column seeds blank profiles once and is then dropped.
-# Physical placement and BMC fields stay administrator-owned; unrelated
-# rows are preserved.
+# racks.csv authority contract tests.
+#
+# racks.csv is version-controlled MANUAL DESIRED STATE:
+#   * runtime reads/maintenance NEVER write it (no agent write-back, no
+#     legacy-schema rewrite, no fact sync);
+#   * agent-discovered profile/hostname show in the derived FRAME and in
+#     the identity registry — never on disk;
+#   * an agent matching no row stays UNPLACED/UNCOMMISSIONED until an
+#     operator explicitly adds the row;
+#   * reconcile still binds rows to registry assets (registry is runtime
+#     state, not the tracked file).
 
 repo <- getwd()
 tmp <- tempfile("cops-inventory-sync-test-")
@@ -16,15 +20,16 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_BASE = repo)
 
 csv <- file.path(tmp, "racks.csv")
-# Legacy 9-column file (with `type`) — exercising the migration path.
-writeLines(c(
+# Legacy 9-column file (with `type`) — must stay byte-identical on disk.
+csv_lines <- c(
   "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check",
   "comp340,RACK-01,24,1,CPU,,10.0.1.40,root,lanplus",
   "comp341,RACK-01,23,1,CPU,cpu,10.0.1.41,root,lanplus",
   "compt999,RACK-01,22,1,CPU,compute,10.0.1.99,root,lanplus",
   "sw-leaf-01,RACK-01,42,1,switch,,10.0.2.1,admin,lanplus",
   "pdu-01,RACK-01,,1,pdu,,,,"
-), csv)
+)
+writeLines(csv_lines, csv)
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
@@ -33,6 +38,11 @@ source(file.path(repo, "R", "rack_config.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "asset_lifecycle.R"))
 source(file.path(repo, "R", "agent_store.R"))
+
+# This CSV is the canonical inventory for this test process — the
+# reconcile pass inside cops_inventory_frame(mutate=TRUE) only runs on the
+# canonical path (helper/export CSVs are never reconciled).
+COPS_RACKS_PATH <- csv
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_equal <- function(actual, expected, message) {
@@ -50,15 +60,14 @@ cops_registry_upsert_asset(list(
   inventory_name = "comp340", os_hostname = "comp340",
   profile = "gpu", status = "healthy",
   last_seen = cops_registry_now()), con)
-# An OFFLINE agent — must be ignored entirely for inventory writes.
+# An OFFLINE agent — ignored entirely by inventory derivation.
 cops_registry_upsert_asset(list(
   asset_id = "node-offline1", agent_id = "agent-dead99",
   inventory_name = "dead99", os_hostname = "dead99",
   profile = "gpu", status = "healthy",
   last_seen = format(Sys.time() - 7200, "%Y-%m-%dT%H:%M:%SZ",
                      tz = "UTC")), con)
-# A live agent reachable only via its Slurm/fabric alias — the row's
-# hostname must normalize to the agent's own hostname.
+# A live agent reachable only via its Slurm/fabric alias.
 cops_registry_upsert_asset(list(
   asset_id = "node-alias001", agent_id = "agent-comp341",
   os_hostname = "comp999", slurm_name = "compt999",
@@ -70,29 +79,22 @@ frame <- cops_inventory_frame(csv, mutate = TRUE)
 expect(!is.null(frame) && nrow(frame) == 5L, "inventory frame loads")
 expect(!("type" %in% names(frame)), "no type column on the frame")
 expect_equal(frame$profile[frame$hostname == "comp340"], "gpu",
-             "agent profile overwrites blank inventory profile in-frame")
+             "agent profile shows in the derived frame")
 
-# Schema migration: type column dropped, compute normalized to cpu, blank
-# profiles filled from the legacy type value.
+# THE CORE CONTRACT: the file on disk is byte-identical — maintenance is
+# registry-side only.  Legacy `type`, `compute`, and blank profiles are
+# NOT rewritten; that migration is an explicit operator operation.
+expect_identical <- function(a, b, msg) expect(identical(a, b), msg)
+expect_identical(readLines(csv, warn = FALSE), csv_lines,
+                 "racks.csv is never rewritten by runtime maintenance")
+
 on_disk <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
-expect(!("type" %in% names(on_disk)),
-       "type column removed from racks.csv")
-expect_equal(ncol(on_disk), 8L, "canonical 8-column schema")
-expect_equal(on_disk$profile[on_disk$hostname == "comp999"], "gpu",
-             "agent profile wins over legacy compute value")
-expect_equal(on_disk$profile[on_disk$hostname == "sw-leaf-01"], "network",
-             "blank profile filled from legacy switch type")
-expect_equal(on_disk$profile[on_disk$hostname == "pdu-01"], "pdu",
-             "blank profile filled from legacy pdu type")
-
-# Hostname normalization: the row keyed by the Slurm alias adopts the
-# agent's real os_hostname, in-frame and on disk.
-row999 <- on_disk[on_disk$hostname == "comp999", , drop = FALSE]
-expect(nrow(row999) == 1L &&
-         !any(on_disk$hostname == "compt999"),
-       "row hostname normalizes to the agent os_hostname")
-expect_equal(row999$rack, "RACK-01",
-             "alias-matched row keeps physical placement")
+expect("type" %in% names(on_disk),
+       "legacy type column is left on disk until explicit migration")
+expect_equal(on_disk$profile[on_disk$hostname == "compt999"], "compute",
+             "stale configured profile is NOT overwritten on disk")
+expect(!any(on_disk$hostname == "comp999"),
+       "row hostname is NOT normalized to the agent os_hostname on disk")
 
 # Offline agent is ignored: no row created, nothing persisted.
 expect(!any(on_disk$hostname == "dead99"),
@@ -100,43 +102,23 @@ expect(!any(on_disk$hostname == "dead99"),
 expect(!any(frame$agent_asset_id == "node-offline1"),
        "offline agent does not claim a row")
 
-# The derived value must have been written back to the CSV on load.
-row340 <- on_disk[on_disk$hostname == "comp340", , drop = FALSE]
-expect_equal(row340$profile, "gpu",
-             "agent-discovered profile persisted to racks.csv")
-expect_equal(row340$rack, "RACK-01",
-             "physical placement untouched")
-expect_equal(as.character(row340$ru), "24",
-             "physical RU untouched")
-expect_equal(row340$bmc_ip, "10.0.1.40",
-             "BMC fields untouched")
+# Registry reconcile still binds rows to assets — registry is runtime state.
+con <- cops_registry_db(); cops_registry_init(con)
+a340 <- cops_registry_find_asset("inventory_name", "comp340", con)
+cops_registry_close(con)
+expect(length(a340) >= 1L &&
+         isTRUE(as.integer(a340[[1]]$in_inventory) == 1L),
+       "reconcile marks the row in-inventory in the registry")
 
-# Unrelated rows must be preserved exactly (minus the removed type column).
-row341 <- on_disk[on_disk$hostname == "comp341", , drop = FALSE]
-expect_equal(row341$profile, "cpu", "unclaimed row keeps file profile")
-expect_equal(row341$rack, "RACK-01", "unclaimed row keeps placement")
-expect_equal(names(on_disk)[1], "hostname", "header order preserved")
-
-# Idempotent: a second load sees no diff and must not rewrite.
+# Idempotent read stability: repeated loads never touch the file.
 mtime1 <- file.info(csv)$mtime
 Sys.sleep(0.05)
 frame2 <- cops_inventory_frame(csv, mutate = TRUE)
 expect(identical(file.info(csv)$mtime, mtime1),
-       "second load does not rewrite an already-synced file")
-
-# A stale file value loses to the agent too (first-time migration).
-writeLines(c(
-  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
-  "comp340,RACK-01,24,1,cpu,10.0.1.40,root,lanplus"
-), csv)
-frame3 <- cops_inventory_frame(csv, mutate = TRUE)
-on_disk3 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
-expect_equal(on_disk3$profile[1], "gpu",
-             "stale configured profile overwritten by agent on migration")
-expect(!("type" %in% names(on_disk3)), "type stays absent")
+       "reload never rewrites racks.csv")
 
 # NO self-registration: a live agent matching no inventory row stays
-# UNPLACED in the registry and must NEVER append to runtime racks.csv —
+# UNPLACED in the registry and must NEVER append to racks.csv —
 # commissioning is an explicit operator action.
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
@@ -147,10 +129,8 @@ cops_registry_upsert_asset(list(
 cops_registry_close(con)
 
 frame4 <- cops_inventory_frame(csv, mutate = TRUE)
-on_disk4 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
-new_row <- on_disk4[on_disk4$hostname == "comp555", , drop = FALSE]
-expect(nrow(new_row) == 0L,
-       "unmatched live agent never self-commissions into racks.csv")
+expect_identical(readLines(csv, warn = FALSE), csv_lines,
+                 "unmatched live agent never self-commissions into racks.csv")
 con <- cops_registry_db(); cops_registry_init(con)
 sc555 <- cops_asset_scope(cops_registry_get_asset("node-selfreg1", con))
 cops_registry_close(con)
@@ -159,7 +139,7 @@ expect(isTRUE(sc555$unplaced) && !isTRUE(sc555$in_inventory),
 
 # Explicit commissioning path: the operator adds the row, reconcile binds
 # the same asset (alias match), and the file is then stable.
-writeLines(c(readLines(csv),
+writeLines(c(csv_lines,
              "comp555,RACK-01,30,1,cpu,,root,open"), csv)
 con <- cops_registry_db(); cops_registry_init(con)
 cops_inventory_reconcile(
@@ -178,4 +158,4 @@ expect(identical(file.info(csv)$mtime, mtime2),
 expect_equal(sum(read.csv(csv, stringsAsFactors = FALSE)$hostname ==
                  "comp555"), 1L, "no duplicate inventory rows")
 
-cat("inventory sync tests: OK\n")
+cat("inventory authority tests: OK\n")

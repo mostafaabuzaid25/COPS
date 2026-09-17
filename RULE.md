@@ -41,9 +41,38 @@
 ## Hardware
 
 - Redfish is retired.
-- Network IPMI/LANplus is retired.
 - Hardware collection is Agent-local: OS-native + local/in-band IPMI.
+- LANplus is an explicit OOB control plane ONLY — operator-triggered
+  Power/SEL/SOL through `cops_oob_exec()`.  It never feeds telemetry and
+  never runs automatically.
+- iDRAC/KVM are browser navigation to a verified Dell BMC endpoint; they
+  require no LANplus credential.
 - An offline host with no OOB provider is honestly UNAVAILABLE.
+
+## Inventory
+
+- `config/racks.csv` is version-controlled manual desired state — the
+  authoritative physical inventory.  Runtime processes MUST NOT write to
+  it; runtime/discovered facts live in the registry, snapshots and
+  provenance.  Explicit operator actions (commission, edit, retire,
+  migration) are the only writers.
+- Unknown agents stay UNPLACED — they never append inventory rows.
+
+## UI completeness
+
+- Every user-facing backend capability must declare its UI surface in
+  `COPS_CAPABILITY_REGISTRY` (R/capability_registry.R): permission,
+  ui_surface, control id, browser coverage.
+- A capability without a UI control is an orphan — the registry test
+  fails.  Unavailable capabilities render disabled with a reason; they
+  are never silently hidden from operators.
+
+## Production hygiene
+
+- Production services must never boot into mock/test state.  Test seams
+  (fixture dirs, seeds, test databases, `COPS_TEST_*`) are rejected at
+  startup by `cops_startup_guard()`; test mocks use explicit dependency
+  injection, never environment switches in `R/services/`.
 
 ## Frontend legacy cleanup
 

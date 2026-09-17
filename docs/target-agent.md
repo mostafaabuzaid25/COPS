@@ -554,8 +554,9 @@ for enrolled agents; changing it calls
 `cops_svc_agent_set_profile` → `POST /api/agent/set-profile` (:3837)
 → cops-updater `agent.set_profile` → `cops-agent setup <profile>` +
 agent restart.  The next heartbeat reports
-the new profile, which `cops_inventory_agent_sync` persists back to
-`racks.csv`.  API equivalents: `POST /api/v1/agents/<id>/profile` or
+the new profile, which the identity registry records as an agent-sourced
+fact (provenance-tracked; `racks.csv` itself is operator-owned desired
+state and is never runtime-written).  API equivalents: `POST /api/v1/agents/<id>/profile` or
 `bin/cops-collect agent-set-profile '{"asset_id":"…","profile":"gpu"}'`.
 An enrolled agent that matches no inventory row stays **UNPLACED** in
 the registry and Agent Management — it never appends itself to the

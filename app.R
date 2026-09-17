@@ -26,6 +26,10 @@ options(error = function() {
 # Load all R modules in the required source order (see R/app_sources.R).
 source("R/app_sources.R")
 
+# Fail closed on test contamination: no production boot with fixture/mock
+# seams in the environment (explicit dev instances set COPS_DEV_INSTANCE=1).
+cops_production_guard()
+
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
 # Version — single source of truth from the VERSION file.

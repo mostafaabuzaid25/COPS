@@ -15,8 +15,9 @@ Use `gh` CLI, not web URLs: `gh issue view 123`, `gh issue list`,
 **Never `git commit`/`push`/`merge`/`rebase` unless the user explicitly
 asks.** Leave changes in the working tree and report `git status`/diff.
 
-`config/racks.csv` is live-updated by the refresh service — check
-`git status` before staging; don't fold live data edits into code commits.
+`config/racks.csv` is version-controlled desired state — runtime services
+never write it. Check `git status` before staging anyway; don't fold
+unrelated working-tree changes into code commits.
 
 ## Commit messages
 

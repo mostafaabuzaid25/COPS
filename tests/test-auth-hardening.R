@@ -16,11 +16,12 @@ expect_error <- function(expr, pattern, message) {
 
 test_root <- tempfile("cops-auth-hardening-")
 dir.create(test_root, recursive = TRUE, mode = "0700")
+mode_file <- file.path(test_root, "auth-mode.json")
+writeLines('{"version":1,"mode":"NORMAL"}', mode_file)
 Sys.setenv(
-  COPS_TEST_MODE = "1",
   COPS_AUTH_DB = file.path(test_root, "auth.sqlite"),
   COPS_AUDIT_LOG = file.path(test_root, "audit.log"),
-  COPS_AUTH_MODE_FILE = file.path(test_root, "missing-mode.json")
+  COPS_AUTH_MODE_FILE = mode_file
 )
 
 for (file in c("auth.R", "auth_storage.R", "auth_identity.R", "auth_config.R",

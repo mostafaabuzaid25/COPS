@@ -10,9 +10,13 @@ if (!exists("cops_sanitize_recipient", mode = "function")) {
   source(.utils_path)
 }
 
-cops_institutional_email_for <- function(username) {
-  test_addr <- Sys.getenv("COPS_TEST_EMAIL", "")
-  if (nzchar(test_addr)) return(test_addr)
+cops_institutional_email_for <- function(username, override = NULL) {
+  # `override` is the explicit injection point for template-review tooling
+  # (tests/send-example-emails.R rebinds this resolver in its own session).
+  # No environment variable may silently redirect user-facing mail.
+  if (!is.null(override) && nzchar(cops_or_dash(override, ""))) {
+    return(override)
+  }
 
   domain <- cops_auth_cfg("institutional_domain") %||%
             if (exists("cops_site") && !is.null(cops_site()$institutional_domain) && nzchar(as.character(cops_site()$institutional_domain[1]))) as.character(cops_site()$institutional_domain[1]) else "example.edu"

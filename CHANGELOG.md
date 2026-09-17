@@ -13,6 +13,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Productionization — authoritative inventory, no mock runtime, OOB UI completeness
+
+- **`config/racks.csv` is the authoritative physical inventory**:
+  version-controlled manual desired state.  All runtime write-back is
+  removed (`cops_inventory_agent_sync` now reconciles registry
+  facts/provenance only; `cops_update_inventory_facts` deleted).
+  Explicit operator actions (commission, edit, retire, migration) remain
+  the only writers.  Unmatched agents stay UNPLACED.
+- **Inventory validator**: `bin/cops-validate-inventory` — blank
+  rack+RU rows are "unplaced" warnings (matching the rack view's
+  unracked list); malformed rows, bad coordinates and rack overlaps
+  error.  The committed inventory was repaired for four truncated rows;
+  two physical rack overlaps remain flagged for operator resolution.
+- **No production mock/test seams**: `COPS_SNMP_MOCK_DIR` removed from
+  `R/services/snmp_service.R` — tests inject `exec_fn`/`mock_dir`
+  explicitly (`tests/fixtures/snmp_mock.R`).  `COPS_TEST_MODE` /
+  `COPS_TEST_EMAIL` production branches removed; harnesses seed explicit
+  state instead.
+- **Startup contamination guard**: `R/startup_guard.R` +
+  `bin/cops-api`/`bin/cops-collect`/`bin/cops-refresh`/`app.R` refuse to
+  boot when test env vars are set or resolved state paths point into
+  tempdir/tests/ — `COPS_DEV_INSTANCE=1` is the explicit dev escape.
+- **OOB capability split**: `cops_oob_capabilities()` reports
+  `caps_detail` — iDRAC/KVM need verified endpoint + Dell + permission
+  (no LANplus credential); LANplus power/SEL/SOL additionally need the
+  bound credential.  Fixed two causes of hidden iDRAC/KVM: caps were
+  gated behind `has_cred`, and `cops_oob_endpoint()` rejected merged
+  node *records* (name-only validator) so the endpoint never resolved
+  from the drawer.
+- **Maintenance UI**: permanent "Out-of-Band Management" section on
+  server-class assets — provider, BMC address, vendor, credential
+  profile/state, reachability and per-capability rows with disabled
+  controls + reasons (never silently hidden).  Power section separates
+  IN-BAND (Target Agent) from OOB (LANplus).  SEL tab shows the OOB SEL
+  state with a jump into Maintenance.
+- **UI completeness contract**: `R/capability_registry.R` declares every
+  user-facing capability (permission, ui_surface, control, browser
+  coverage); `tests/test-capability-registry.R` fails on orphans.
+- Browser verification: `bin/cops-ui-verify` 102/102 — Dell OOB with and
+  without credential, PDU drawer + first-poll state, SYNC→LIVE.
+
 ### Simplified agent bootstrap — tokenless HTTP install + node-initiated enrollment
 
 - **Primary install command** is now the static, credential-free line

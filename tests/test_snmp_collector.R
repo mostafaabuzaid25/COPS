@@ -12,6 +12,9 @@
 #   8-12. Credential non-disclosure contract (fake TEST_COMMUNITY_DO_NOT_USE):
 #         private 0700/0600 snmp.conf, never argv/results/logs/Jobs/UI/API,
 #         unknown_snmp_credential_ref, no public fallback, repo-clean scan.
+#         Canned output reaches the collector ONLY through the explicit
+#         `exec_fn` injection (tests/fixtures/snmp_mock.R) — production has
+#         no environment-controlled mock path.
 
 args0 <- commandArgs(FALSE)
 file_arg <- grep("^--file=", args0, value = TRUE)
@@ -26,6 +29,9 @@ source(file.path(base, "R", "ssh.R"))   # exec_local_bash — the local exec hel
 source(file.path(base, "R", "snmp_profiles.R"))
 source(file.path(base, "R", "snmp_normalize.R"))
 source(file.path(base, "R", "services", "snmp_service.R"))
+# Test-only exec double — injected explicitly via `exec_fn`; production
+# code has no environment-controlled mock path.
+source(file.path(base, "tests", "fixtures", "snmp_mock.R"))
 
 PASS <- 0; FAIL <- 0
 check <- function(cond, label) {
@@ -68,12 +74,11 @@ check(!is.null(built) && !any(grepl("TEST_COMMUNITY_DO_NOT_USE", built$args)),
       "3. community never on argv")
 mock_dir <- tempfile("snmpmock-"); dir.create(mock_dir)
 writeLines(".1.3.6.1.2.1.1.1.0 Test Device", file.path(mock_dir, "get.txt"))
-Sys.setenv(COPS_SNMP_MOCK_DIR = mock_dir)
-exec_mock <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred)
+exec_mock <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+                            exec_fn = cops_test_snmp_exec(mock_dir))
 check(isTRUE(exec_mock$ok) &&
       !any(grepl("TEST_COMMUNITY_DO_NOT_USE", unlist(exec_mock))),
       "3. community absent from exec output")
-Sys.unsetenv("COPS_SNMP_MOCK_DIR")
 
 # -- 4. Normalization produces common COPS metrics --------------------------
 prof <- cops_snmp_profile(pdu)
@@ -241,11 +246,11 @@ check(!isTRUE(leak_res$ok) &&
 Sys.setenv(COPS_SNMP_CREDS_FILE = creds_path2)
 if (exists("COPS_SITE", envir = .GlobalEnv))
   rm("COPS_SITE", envir = .GlobalEnv)   # env override must re-read
-Sys.setenv(COPS_SNMP_MOCK_DIR = mock_dir)
 writeLines(".1.3.6.1.2.1.1.1.0 Vertiv Liebert test",
            file.path(mock_dir, "get.txt"))
 poll_out <- capture.output(
-  res_lb <- cops_snmp_poll_asset(pdu_lb, cadence = "fast"))
+  res_lb <- cops_snmp_poll_asset(pdu_lb, cadence = "fast",
+                                 exec_fn = cops_test_snmp_exec(mock_dir)))
 check(isTRUE(res_lb$ok) && identical(res_lb$profile, "vertiv_liebert"),
       "11. poll asset succeeds with liebert_ro + vertiv_liebert")
 check(identical(res_lb$diagnostics$credential %||%
@@ -291,6 +296,22 @@ svc_src <- paste(readLines(file.path(
 check(!grepl('"public"', svc_src, fixed = TRUE) &&
       !grepl("community = \"public\"", svc_src, fixed = TRUE),
       "12. no 'public' default community in the service")
+check(!grepl("COPS_SNMP_MOCK_DIR", svc_src, fixed = TRUE),
+      "12. no environment-controlled mock seam in production service")
+# A stray COPS_SNMP_MOCK_DIR in the environment must not change exec
+# behavior — inject a sentinel executor (no real network): if the env var
+# could substitute canned output the marker would be absent.
+Sys.setenv(COPS_SNMP_MOCK_DIR = mock_dir)
+exec_env <- cops_snmp_exec(pdu_lb, "get", ".1.3.6.1.2.1.1.1.0",
+                           cred = cred_lb,
+                           exec_fn = function(argv, env, ...)
+                             list(rc = 99L, out = "REAL_EXEC_BOUNDARY"))
+Sys.unsetenv("COPS_SNMP_MOCK_DIR")
+check(!any(grepl("Vertiv Liebert test", unlist(exec_env), fixed = TRUE)),
+      "12. env var alone cannot substitute canned output")
+check(any(grepl("REAL_EXEC_BOUNDARY", unlist(exec_env), fixed = TRUE)) ||
+      !isTRUE(exec_env$ok),
+      "12. env var cannot replace the injected executor")
 Sys.unsetenv("COPS_SNMP_CREDS_FILE")
 if (exists("COPS_SITE", envir = .GlobalEnv))
   rm("COPS_SITE", envir = .GlobalEnv)

@@ -85,20 +85,14 @@ test_that("capabilities map root group to admin wildcard", {
 
 test_that("auth mode fail-closed on missing file", {
   old_mode_file <- Sys.getenv("COPS_AUTH_MODE_FILE", unset = NA_character_)
-  old_test_mode <- Sys.getenv("COPS_TEST_MODE", unset = NA_character_)
   on.exit({
     if (is.na(old_mode_file)) Sys.unsetenv("COPS_AUTH_MODE_FILE") else Sys.setenv(COPS_AUTH_MODE_FILE = old_mode_file)
-    if (is.na(old_test_mode)) Sys.unsetenv("COPS_TEST_MODE") else Sys.setenv(COPS_TEST_MODE = old_test_mode)
   }, add = TRUE)
 
   Sys.setenv(COPS_AUTH_MODE_FILE = file.path(tempdir(), "nonexistent.json"))
-  Sys.unsetenv("COPS_TEST_MODE")
+  # Missing control file always fails closed — there is no environment
+  # variable that relaxes this in production or test code.
   expect_equal(cops_auth_mode(), "LOCKDOWN")
-
-  # The permissive missing-file behavior is reserved for explicitly isolated
-  # test processes and must never become the production default.
-  Sys.setenv(COPS_TEST_MODE = "1")
-  expect_equal(cops_auth_mode(), "NORMAL")
 })
 
 test_that("maintenance mode can be set/read via root script", {

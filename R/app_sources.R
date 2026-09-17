@@ -7,6 +7,7 @@
 
 # Load site topology first so every supporting R/ file can use cops_site().
 source("R/site.R")
+source("R/startup_guard.R")
 
 source("R/api_client.R")
 source("R/auth.R")
@@ -69,6 +70,7 @@ source("R/docs_public.R")
 # API route layers.  They are loaded after the existing modules so the shared
 # helpers (cops_or_dash, cops_error, etc.) are already defined.
 source("R/auth/permissions.R")
+source("R/capability_registry.R")
 source("R/audit/audit_logger.R")
 source("R/services/monitoring_service.R")
 source("R/services/slurm_service.R")

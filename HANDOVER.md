@@ -27,8 +27,11 @@ Browser
   +-- SNMP  --> infra assets (pdu/switch/ups/env) -> normalized snapshots
 ```
 
-(No management-side BMC transport exists — no Redfish, no LANplus,
-no network IPMI.  Hardware is produced on each node by its agent.
+(No management-side BMC telemetry transport exists — no Redfish, no
+network IPMI collection.  Hardware is produced on each node by its agent.
+LANplus survives ONLY inside `CopsOobProvider` as an explicit,
+operator-triggered OOB control plane (power/SEL/SOL); iDRAC/KVM are
+browser navigation to a verified Dell BMC endpoint.
 SNMP is a separate infrastructure collector — never in the node agent.)
 
 ### The central rule
@@ -331,6 +334,37 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   6 `rack_pdu`, 26 `pdu` at bay `1.1` — zero `oob` rows remain.
   `cops_load_local_racks`: 27 racks, 0 quarantined, 0 bay conflicts.
   Session tokens rotate on use — always mint a fresh token per live run.
+
+### Productionization pass (2026-09-17)
+
+- **`config/racks.csv` is now authoritative** version-controlled desired
+  state. Runtime write-back removed (`cops_inventory_agent_sync` updates
+  registry facts only; `cops_update_inventory_facts` deleted); explicit
+  operator writes remain. Validation: `bin/cops-validate-inventory` —
+  unplaced rows (blank rack+RU) warn, malformed/overlapping rows error.
+- **No production mock seams**: `COPS_SNMP_MOCK_DIR` env removed from
+  `R/services/snmp_service.R`; tests inject `exec_fn`/`mock_dir`
+  (`tests/fixtures/snmp_mock.R`). `COPS_TEST_MODE`/`COPS_TEST_EMAIL`
+  production branches removed; the ui-verify harness seeds an explicit
+  auth-mode file instead.
+- **Startup contamination guard**: `R/startup_guard.R` +
+  `bin/cops-api`/`bin/cops-collect`/`bin/cops-refresh`/`app.R` reject
+  test/mock contamination (fixture dirs, test DBs, `COPS_TEST_MODE`,
+  mock dirs) unless `COPS_DEV_INSTANCE=1`.
+- **OOB capability split**: `cops_oob_capabilities()` now returns
+  `caps_detail` — iDRAC/KVM need endpoint+Dell+permission (no LANplus
+  credential); power/SEL/SOL additionally need the bound credential.
+  Root cause of hidden iDRAC/KVM was twofold: every cap was gated behind
+  `has_cred`, AND `cops_oob_endpoint()` rejected the merged node *record*
+  (`cops_validate_node` wants a name) so `ep$ok` was always FALSE in the
+  drawer. Both fixed; the Maintenance "Out-of-Band Management" section is
+  always rendered for server-class assets with per-capability
+  availability + reason.
+- **UI completeness contract**: `R/capability_registry.R` declares every
+  user-facing capability (permission, ui_surface, control, browser_test);
+  `tests/test-capability-registry.R` fails on orphans.
+- Playwright (`bin/cops-ui-verify`) covers Dell OOB (credentialed and
+  credential-missing), PDU drawer, first-poll state, SYNC→LIVE.
 
 ### Correction pass (2026-09-14, HEAD e00f539d)
 

@@ -62,10 +62,9 @@ COPS_NODES_DIR <- file.path(COPS_COLLECTION_DIR, "nodes")
 COPS_MERGED_DIR <- file.path(COPS_COLLECTION_DIR, "merged")
 COPS_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE",
                              Sys.getenv("COPS_RACKS", "/opt/COPS/config/racks.csv"))
-# DEPRECATED: management-side BMC credential file path.  No active
-# collection path reads it — hardware access is in-band on each node.
-# Retained only so legacy config keys still resolve to a path for
-# operator reference (see §10 of the transport-retirement spec).
+# Management-side BMC credential store path — used ONLY by the explicit
+# OOB control plane (R/services/oob_service.R) for operator-triggered
+# LANplus actions.  No telemetry/collection path reads it.
 COPS_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS_FILE",
                                                                                                                                                           Sys.getenv("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json"))
 
@@ -4004,7 +4003,7 @@ cops_merge_collection <- function() {
     file.path(COPS_MERGED_DIR, "generation.json"))
 
   cops_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
-  cops_update_inventory_facts(racks, all_nodes)
+  cops_inventory_runtime_facts(all_nodes)
   invisible(list(generation_id = generation_id, nodes = length(all_nodes)))
 }
 
@@ -4073,74 +4072,40 @@ cops_source_freshness_ui <- function(snap = NULL) {
   shiny::tags$span(class = "cops-src-fresh-row", chips)
 }
 
-# Persist only durable discovery facts back into the inventory. Runtime health,
-# power and telemetry remain in the collection cache. This makes a fast
-# Agent/Slurm pass immediately useful to later runs and to inventory exports.
-# Synchronize only non-secret identity/routing facts; passwords and profile ids
-# remain exclusively in /etc/cops-hpc/bmc_creds.json.
-cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
-  if (is.null(racks) || nrow(racks) == 0 || !length(nodes)) return(invisible(FALSE))
-  inventory_lock <- paste0(path, ".update.lock")
-  if (!dir.create(inventory_lock, showWarnings = FALSE)) return(invisible(FALSE))
-  on.exit(unlink(inventory_lock, recursive = TRUE), add = TRUE)
-  # Re-read the on-disk CSV without normalization so syncing discovered facts
-  # does not lowercase types or rewrite unrelated user-maintained fields.
-  disk <- tryCatch(read.csv(path, stringsAsFactors = FALSE, colClasses = "character",
-                            check.names = FALSE), error = function(e) NULL)
-  if (is.null(disk) || nrow(disk) == 0) return(invisible(FALSE))
-  if (!"hostname" %in% names(disk) && "device" %in% names(disk)) disk$hostname <- disk$device
-  racks <- disk
-  sync_columns <- c("bmc_ip", "bmc_user", "bmc_check")
-  for (column in sync_columns) {
-    if (!column %in% names(racks)) racks[[column]] <- ""
-  }
-  for (i in seq_len(nrow(racks))) {
-    hostname <- cops_clean_scalar(racks$hostname[i])
-    node <- nodes[[hostname]]
-    if (is.null(node)) next
-    facts <- list(
-      bmc_ip = if (!is.null(node$bmc_ip)) node$bmc_ip else node$ipmi_ip,
-      bmc_user = node$bmc_user,
-      bmc_check = node$bmc_check
-    )
-    for (column in names(facts)) {
-      value <- cops_clean_scalar(facts[[column]])
-      if (nzchar(value)) racks[[column]][i] <- value
-    }
-  }
-  # Avoid rewriting racks.csv on every fast Slurm merge when no fact changed;
-  # preserving mtime prevents unnecessary config-page/rack reloads.
-  compare_columns <- intersect(names(disk), names(racks))
-  canonical <- !identical(sort(names(disk)),
-                          sort(COPS_INVENTORY_FILE_COLUMNS))
-  if (!canonical &&
-      identical(disk[, compare_columns, drop = FALSE],
-                racks[, compare_columns, drop = FALSE])) {
+# Record durable agent-discovered identity facts in the identity registry —
+# NEVER in racks.csv.  racks.csv is version-controlled desired state that
+# only an explicit administrator edit/migration may write; observed facts
+# (agent-reported BMC address, check state) live in the registry's asset
+# fields and provenance table where they are visible, sourced, and free.
+# An agent matching no asset stays UNPLACED/UNCOMMISSIONED in the registry —
+# this function never creates production inventory.
+cops_inventory_runtime_facts <- function(nodes) {
+  if (!length(nodes) ||
+      !exists("cops_resolve_asset", mode = "function")) {
     return(invisible(FALSE))
   }
-  # Canonical write: legacy `type`/extra columns are dropped on the way out
-  # (configured identity extras were already imported by cops_inventory_frame).
-  # Fold a legacy `type` column into blank profile cells before dropping it.
-  if ("type" %in% names(racks)) {
-    lt <- tolower(trimws(as.character(racks$type)))
-    lt[is.na(lt)] <- ""
-    prof <- tolower(trimws(as.character(racks$profile)))
-    prof[is.na(prof)] <- ""
-    fill <- !nzchar(prof) & lt %in% names(COPS_TYPE_PROFILE)
-    if (any(fill)) racks$profile[fill] <- unname(COPS_TYPE_PROFILE[lt[fill]])
-  }
-  is_compute <- !is.na(racks$profile) &
-    tolower(trimws(as.character(racks$profile))) == "compute"
-  if (any(is_compute)) racks$profile[is_compute] <- "cpu"
-  if (is.function(cops_inventory_write)) {
-    cops_inventory_write(racks, path)
-  } else {
-    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
-    on.exit(unlink(tmp), add = TRUE)
-    keep <- intersect(COPS_INVENTORY_FILE_COLUMNS, names(racks))
-    write.csv(racks[, keep, drop = FALSE], tmp,
-              row.names = FALSE, na = "", quote = FALSE)
-    if (!file.rename(tmp, path)) stop("cannot atomically update inventory: ", path)
+  for (hostname in names(nodes)) {
+    node <- nodes[[hostname]]
+    asset <- tryCatch(cops_resolve_asset(hostname)$asset,
+                      error = function(e) NULL)
+    if (is.null(asset)) next
+    bmc_ip <- cops_clean_scalar(node$bmc_ip %||% node$ipmi_ip)
+    if (nzchar(bmc_ip) && cops_validate_bmc_ipv4(bmc_ip) &&
+        exists("cops_identity_merge_field", mode = "function")) {
+      tryCatch(cops_identity_merge_field(asset$asset_id, "bmc_ip", bmc_ip,
+                                         source = "agent"),
+               error = function(e) FALSE)
+    }
+    if (exists("cops_registry_provenance_set", mode = "function")) {
+      for (f in c("bmc_user", "bmc_check")) {
+        v <- cops_clean_scalar(node[[f]])
+        if (nzchar(v)) {
+          tryCatch(cops_registry_provenance_set(
+            asset$asset_id, f, v, source = "agent",
+            confidence = "discovered"), error = function(e) FALSE)
+        }
+      }
+    }
   }
   invisible(TRUE)
 }
@@ -4181,9 +4146,11 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
     source = paste(sources, collapse = "+"), wait_sec = wait_sec)
   on.exit(cops_collection_lock_release(lock_dir), add = TRUE)
 
-  # Inventory maintenance (registry import / reconcile / agent fact sync)
-  # is a WRITE path and must never be a read side-effect — it runs once
-  # here per node collection cycle, not inside cops_inventory_frame().
+  # Inventory maintenance is registry-side only (extras import + reconcile)
+  # — a WRITE path on the registry that must never be a read side-effect,
+  # so it runs once here per node collection cycle, not inside
+  # cops_inventory_frame().  racks.csv itself is desired state and is never
+  # written by runtime code.
   if (!slurm_only &&
       exists("cops_inventory_maintenance", mode = "function")) {
     tryCatch(cops_inventory_maintenance(), error = function(e) NULL)

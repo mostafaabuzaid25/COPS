@@ -998,6 +998,35 @@ cops_tab_sel <- function(node) {
   uiOutput("sel_content")
 }
 
+#' OOB SEL surface on the SEL tab: shows the LANplus SEL capability state
+#' beside the agent SEL so both transports are visible in one place.  The
+#' actual VIEW/CLEAR controls live in Maintenance > Out-of-Band Management;
+#' the jump control takes the operator straight there.
+cops_sel_oob_banner <- function(node, actor = "") {
+  oob <- tryCatch(cops_oob_capabilities(node, actor = actor),
+                  error = function(e) NULL)
+  if (is.null(oob)) return(NULL)
+  detail <- oob$caps_detail %||% list()
+  sel_state <- detail[["sel.list"]]
+  avail <- isTRUE(sel_state$available)
+  reason <- if (avail) "" else switch(cops_or_dash(sel_state$reason, ""),
+    endpoint_missing   = "BMC address missing",
+    credential_missing = "BMC credential missing",
+    permission_denied  = "not permitted for your role",
+    "unavailable")
+  div(class = "cops-control-row",
+    div(class = "cops-control-label", "OOB SEL"),
+    div(class = "cops-control-value",
+      tagList(
+        cops_pill("LANplus", "info"),
+        span(class = "cops-muted", style = "margin-left:8px;",
+             if (avail) "Available" else paste0("unavailable — ", reason)),
+        tagAppendAttributes(
+          cops_action_button("sel_goto_oob", "Open in Maintenance",
+                             class = "btn btn-sm btn-default"),
+          style = "margin-left:8px;"))))
+}
+
 #' Render an OOB (LANplus) SEL result inside the drawer's Out-of-Band
 #' section.  Same normalized event shape as the agent SEL path; labelled so
 #' the transport plane is unmistakable.
@@ -1227,12 +1256,51 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   # OOB control plane: explicit capabilities, never inferred from names.
   oob <- tryCatch(cops_oob_capabilities(node, actor = actor),
                   error = function(e) NULL)
+  oob_profile <- tolower(cops_or_dash(
+    agent_detail$asset$profile, cops_or_dash(node$profile, "")))
+  # Physical server classes can carry a BMC; PDUs and VM guests cannot.
+  oob_eligible <- !(oob_profile %in% c("pdu", "vm-guest", "vm_guest"))
+  # oob.view gates the whole section (viewer role holds it); empty/NULL
+  # actor is the test-harness path and stays visible.
+  oob_view <- is.null(actor) || !nzchar(actor) ||
+    isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$oob.view),
+                    error = function(e) FALSE))
   oob_on <- is.list(oob) && isTRUE(oob$available)
-  oob_caps <- if (oob_on) oob$caps %||% character(0) else character(0)
+  oob_caps <- if (is.list(oob)) oob$caps %||% character(0) else character(0)
+  oob_detail <- if (is.list(oob)) oob$caps_detail %||% list() else list()
+  oob_cap_reason <- function(cap) {
+    d <- oob_detail[[cap]]
+    if (is.null(d)) return("capability not registered")
+    if (isTRUE(d$available)) return("")
+    switch(d$reason,
+      endpoint_missing   = "BMC address missing",
+      not_dell           = "vendor is not Dell",
+      credential_missing = "BMC credential missing",
+      permission_denied  = "not permitted for your role",
+      cops_or_dash(d$reason, "unavailable"))
+  }
   # OOB power runs the same Slurm interlock with the OOB transport check.
   oob_pwr_allowed <- oob_on &&
     isTRUE(tryCatch(cops_power_interlock(node, oob = TRUE)$allowed,
                     error = function(e) FALSE))
+  # Capability pill + disabled control with the reason — the feature is
+  # never silently hidden (rule: user-facing capability must have UI).
+  oob_btn <- function(btn, enable) {
+    if (isTRUE(enable)) btn else
+      tagAppendAttributes(btn, disabled = "disabled")
+  }
+  oob_cap_row <- function(label, cap, btn = NULL) {
+    avail <- cap %in% oob_caps
+    reason <- oob_cap_reason(cap)
+    if (!is.null(btn) && !avail)
+      btn <- tagAppendAttributes(btn, disabled = "disabled")
+    cops_control_row(label,
+      tagList(
+        if (!is.null(btn)) btn else NULL,
+        span(class = "cops-muted",
+             style = if (is.null(btn)) NULL else "margin-left:8px;",
+             if (avail) "Available" else paste0("unavailable — ", reason))))
+  }
 
   drain_btn <- cops_action_button("maint_drain", "Drain node",
                             class = "btn btn-sm btn-warning")
@@ -1270,11 +1338,20 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     # --- Power control (in-band via Target Agent) --------------------------
     cops_section("Power Control",
       p(class = "cops-muted",
-        if (oob_on)
-          "Chassis power runs on the node through its Target Agent (local in-band IPMI). When the agent is offline, explicit OOB power control is available below."
-        else
-          "Chassis power runs on the node through its Target Agent (local in-band IPMI). No out-of-band provider is configured — a powered-off host cannot be powered on remotely."),
+        "Chassis power runs on the node through its Target Agent (local in-band IPMI). Out-of-band power over LANplus is a separate explicit control plane — see Out-of-Band Management below."),
       div(class = "cops-control-grid",
+        cops_kv("In-band power", tagList(
+          cops_pill("TARGET AGENT", "info"),
+          span(class = "cops-muted", style = "margin-left:8px;",
+               cops_or_dash(oob$agent, "unknown")))),
+        cops_kv("OOB power",
+          if ("power.status" %in% oob_caps)
+            cops_pill("LANPLUS · AVAILABLE", "good")
+          else
+            tagList(
+              cops_pill("LANPLUS · UNAVAILABLE", "muted"),
+              span(class = "cops-muted", style = "margin-left:8px;",
+                   oob_cap_reason("power.status")))),
         cops_kv("Power State", cops_pill(pw$text, pw$kind)),
         cops_kv("Safety interlock", if (allowed)
           cops_pill("DRAINED · POWER CONTROL ENABLED", "good")
@@ -1283,69 +1360,101 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
       )
     ),
 
-    # --- Out-of-band control plane (LANplus provider) ----------------------
-    if (oob_on) {
-      cops_section("Out-of-Band",
+    # --- Out-of-band management (BMC endpoint: iDRAC/KVM nav + LANplus) ----
+    # The section is always rendered for OOB-eligible server classes; each
+    # capability shows its own availability and reason rather than hiding.
+    if (oob_eligible && oob_view) {
+      cops_section("Out-of-Band Management",
         p(class = "cops-muted",
-          "Explicit operator actions through the LANplus OOB provider (ipmitool -I lanplus to the BMC). OOB is a control plane only — it never feeds telemetry and never runs automatically."),
-        div(class = "cops-control-grid",
-          cops_kv("Provider", cops_pill("LANplus", "info")),
-          cops_kv("BMC", tagList(
-            span(class = "cops-ds-value-mono", oob$bmc),
-            if (nzchar(cops_or_dash(oob$cred_profile, "")))
-              cops_agent_prov_badge("credential bound", "verified"))),
-          cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
-                                     cops_agent_state_kind(oob$agent))),
-          if (any(c("idrac.open", "kvm.open", "sol.open") %in% oob_caps)) {
-            cops_control_row("Console",
-              cops_control_actions(
-                if ("idrac.open" %in% oob_caps)
-                  cops_action_button("oob_idrac_open", "OPEN iDRAC",
-                                     class = "btn btn-sm btn-info") else NULL,
-                if ("kvm.open" %in% oob_caps)
-                  cops_action_button("oob_kvm_open", "OPEN KVM",
-                                     class = "btn btn-sm btn-info") else NULL,
-                if ("sol.open" %in% oob_caps)
-                  cops_action_button("sol_open_window", "SERIAL CONSOLE",
-                                     class = "btn btn-sm btn-default") else NULL))
-          } else NULL,
-          if (any(grepl("^power\\.", oob_caps))) {
-            cops_control_row("Power",
-              cops_control_actions(
-                if ("power.status" %in% oob_caps)
-                  cops_action_button("oob_power_stat", "STATUS",
-                                     class = "btn btn-sm btn-default") else NULL,
-                if (oob_pwr_allowed && "power.on" %in% oob_caps)
-                  cops_action_button("oob_power_on", "ON",
-                                     class = "btn btn-sm btn-success") else NULL,
-                if (oob_pwr_allowed && "power.off" %in% oob_caps)
-                  cops_action_button("oob_power_off", "OFF",
-                                     class = "btn btn-sm btn-danger") else NULL,
-                if (oob_pwr_allowed && "power.reset" %in% oob_caps)
-                  cops_action_button("oob_power_reset", "RESET",
-                                     class = "btn btn-sm btn-warning") else NULL,
-                if (oob_pwr_allowed && "power.cycle" %in% oob_caps)
-                  cops_action_button("oob_power_cycle", "CYCLE",
-                                     class = "btn btn-sm btn-warning") else NULL),
-              if (!oob_pwr_allowed &&
-                  any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
+          "Explicit operator actions against the verified BMC endpoint. iDRAC/KVM open browser navigation; LANplus (ipmitool -I lanplus) carries Power/SEL/SOL. OOB is a control plane only — it never feeds telemetry and never runs automatically."),
+        if (is.null(oob)) {
+          div(class = "cops-muted", "OOB provider is disabled on this deployment.")
+        } else {
+          div(class = "cops-control-grid",
+            cops_kv("Provider", cops_pill("LANplus", "info")),
+            cops_kv("BMC Address",
+              if (oob_on)
+                tagList(
+                  span(class = "cops-ds-value-mono", oob$bmc),
+                  if (nzchar(cops_or_dash(oob$cred_profile, "")))
+                    cops_agent_prov_badge("credential bound", "verified"))
+              else
+                tagList(cops_pill("NOT CONFIGURED", "muted"),
+                        span(class = "cops-muted", style = "margin-left:8px;",
+                             cops_or_dash(oob$error_code,
+                                          "no verified BMC address")))),
+            cops_kv("Vendor",
+              if (oob_on)
+                cops_pill(if (isTRUE(oob$dell)) "DELL" else "OTHER/UNKNOWN",
+                          if (isTRUE(oob$dell)) "info" else "muted")
+              else cops_pill("UNKNOWN", "muted")),
+            cops_kv("Credential Profile",
+              if (nzchar(cops_or_dash(oob$cred_profile, "")))
+                cops_or_dash(oob$cred_profile) else "—"),
+            cops_kv("Credential",
+              if (isTRUE(oob$cred$ok)) cops_pill("CONFIGURED", "good")
+              else cops_pill("NOT CONFIGURED", "muted")),
+            cops_kv("OOB Reachability", cops_pill("UNKNOWN", "muted")),
+            cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
+                                       cops_agent_state_kind(oob$agent))),
+
+            # --- Console surface (iDRAC/KVM are browser navigation; SOL is
+            # LANplus) — each with its own availability reason.
+            oob_cap_row("iDRAC", "idrac.open",
+              cops_action_button("oob_idrac_open", "OPEN iDRAC",
+                                 class = "btn btn-sm btn-info")),
+            oob_cap_row("KVM", "kvm.open",
+              cops_action_button("oob_kvm_open", "OPEN KVM",
+                                 class = "btn btn-sm btn-info")),
+            oob_cap_row("SOL", "sol.open",
+              cops_action_button("sol_open_window", "SERIAL CONSOLE",
+                                 class = "btn btn-sm btn-default")),
+
+            # --- OOB power over LANplus, behind the Slurm drain interlock.
+            cops_control_row("OOB Power",
+              tagList(
+                cops_control_actions(
+                  oob_btn(cops_action_button("oob_power_stat", "STATUS",
+                                             class = "btn btn-sm btn-default"),
+                          "power.status" %in% oob_caps),
+                  oob_btn(cops_action_button("oob_power_on", "ON",
+                                             class = "btn btn-sm btn-success"),
+                          "power.on" %in% oob_caps && oob_pwr_allowed),
+                  oob_btn(cops_action_button("oob_power_off", "OFF",
+                                             class = "btn btn-sm btn-danger"),
+                          "power.off" %in% oob_caps && oob_pwr_allowed),
+                  oob_btn(cops_action_button("oob_power_reset", "RESET",
+                                             class = "btn btn-sm btn-warning"),
+                          "power.reset" %in% oob_caps && oob_pwr_allowed),
+                  oob_btn(cops_action_button("oob_power_cycle", "CYCLE",
+                                             class = "btn btn-sm btn-warning"),
+                          "power.cycle" %in% oob_caps && oob_pwr_allowed)),
                 span(class = "cops-muted",
-                     "OOB power unlocks when the node is Slurm-drained")
-              else NULL)
-          } else NULL,
-          if (any(c("sel.list", "sel.clear") %in% oob_caps)) {
-            cops_control_row("SEL",
-              cops_control_actions(
-                if ("sel.list" %in% oob_caps)
-                  cops_action_button("oob_sel_view", "VIEW SEL",
-                                     class = "btn btn-sm btn-default") else NULL,
-                if ("sel.clear" %in% oob_caps)
-                  cops_action_button("oob_sel_clear", "CLEAR SEL",
-                                     class = "btn btn-sm btn-danger") else NULL))
-          } else NULL,
-          cops_kv("", uiOutput("oob_sel_content")),
-          cops_kv("", uiOutput("oob_action_output"))
-        )
+                  if (!"power.status" %in% oob_caps)
+                    paste0("unavailable — ", oob_cap_reason("power.status"))
+                  else if (!oob_pwr_allowed &&
+                           any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
+                    "power mutations unlock when the node is Slurm-drained"
+                  else ""))),
+
+            # --- OOB SEL over LANplus.
+            cops_control_row("OOB SEL",
+              tagList(
+                cops_control_actions(
+                  oob_btn(cops_action_button("oob_sel_view", "VIEW SEL",
+                                             class = "btn btn-sm btn-default"),
+                          "sel.list" %in% oob_caps),
+                  oob_btn(cops_action_button("oob_sel_clear", "CLEAR SEL",
+                                             class = "btn btn-sm btn-danger"),
+                          "sel.clear" %in% oob_caps)),
+                if (!"sel.list" %in% oob_caps)
+                  span(class = "cops-muted",
+                       paste0("unavailable — ", oob_cap_reason("sel.list")))
+                else NULL)),
+            cops_kv("", uiOutput("oob_sel_content")),
+            cops_kv("", uiOutput("oob_action_output"))
+          )
+        }
       )
     } else NULL,
     if (!is.null(agent_detail) &&

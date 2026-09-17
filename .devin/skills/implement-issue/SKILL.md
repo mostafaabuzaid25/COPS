@@ -20,7 +20,7 @@ compatibility: Requires the `gh` CLI and an authenticated GitHub session.
 
 Follow `AGENTS.md`: source files load via `R/app_sources.R` order;
 tests are `Rscript --vanilla tests/test-*.R`; keep the working tree
-clean of unrelated changes (`config/racks.csv` is live-mutated).
+clean of unrelated changes.
 
 Verify via the ladder: unit test → headless `bin/cops-collect` →
 read-only live → `comp340` → batch.

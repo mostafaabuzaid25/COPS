@@ -141,7 +141,9 @@ node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js
 Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
-Rscript --vanilla tests/test-inventory-sync.R    # agent-discovery -> racks.csv sync
+Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runtime racks.csv writes
+Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
+Rscript --vanilla tests/test-startup-guard.R      # production startup contamination guard
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
 Rscript --vanilla tests/test_snmp_collector.R     # SNMP collector: creds/profiles/normalize/drawer (mock)
@@ -312,7 +314,7 @@ journalctl -u cops-hpc-ops-websockify -f
 
 ## Git
 
-- `config/racks.csv` is live-updated by the refresh service. Verify status before committing; do not include unintended live BMC/RACADM edits in code commits.
+- `config/racks.csv` is version-controlled manual desired state — the authoritative physical inventory. Runtime services NEVER write to it; runtime/discovered facts live in the agent registry, snapshots and provenance. Only explicit operator actions (commission, inventory edit, retire, `cops-inventory-migrate`) write the file.
 
 ## API-first architecture (target state)
 
@@ -517,7 +519,9 @@ journalctl -u cops-hpc-ops-websockify -f
   Vertiv ref `liebert_ro`) keyed by `snmp_credential_ref` → private
   `0700` dir + `0600` snmp.conf.  Infra classes only
   (pdu/switch/ups/…; servers refused), read-only, honest unavailable
-  snapshots.  `COPS_SNMP_MOCK_DIR` for deterministic tests.  Net-SNMP
+  snapshots.  Tests inject `exec_fn`/`mock_dir` explicitly
+  (`tests/fixtures/snmp_mock.R`) — there is NO production mock env
+  switch.  Net-SNMP
   stdout/stderr is secret-scrubbed at the exec boundary;
   `cops_redact_secrets()` (R/utils.R) rewrites
   community/auth_*/priv_*/password/secret keys to `[REDACTED]` at
@@ -593,24 +597,20 @@ journalctl -u cops-hpc-ops-websockify -f
   No identity-conflict concept anywhere: agent-sourced merges are
   authoritative; losing discovered values are skipped, never queued for
   operator adjudication.
-- Agent→inventory sync: `cops_inventory_frame()` (R/rack_config.R) diffs
-  agent-written cells (`hostname` normalization, `profile`)
-  against the file and persists them back to `racks.csv` via
-  `cops_inventory_agent_sync()` — atomic write, only agent-touched cells
-  patched, physical placement and BMC fields stay administrator-owned.
-  Idempotent (no rewrite once synced).  **Live agents only** —
-  `cops_inventory_agent_live()` (status not pending/revoked/offline and
-  last_seen within 3600s) gates every CSV write; offline agents are
-  ignored entirely.  A live agent whose names match no row stays
-  UNPLACED in the registry — `cops_inventory_agent_sync()` NEVER appends
-  production inventory rows; runtime racks.csv is manually maintained and
+- Agent→inventory reconciliation: `cops_inventory_frame()` (R/rack_config.R)
+  reconciles live agents against the committed inventory for REGISTRY
+  facts only — `cops_inventory_runtime_facts()` (R/collect.R, called from
+  `cops_merge_collection()`) records agent-reported BMC facts as registry
+  asset fields/provenance, and `cops_inventory_frame()` derives the
+  `agent_id`/`agent_asset_id`/`agent_state` linkage columns
+  (`COPS_INVENTORY_AGENT_COLS`, in-memory only).  It
+  NEVER writes `racks.csv`: the file is operator-owned desired state.
+  A live agent whose names match no row stays UNPLACED in the registry;
   commissioning is an explicit operator action (`commission_run` /
-  `cops_inventory_apply_row`).  The committed repo `racks.csv` is a
-  mock/example file, not production authority.  A row matched via an
-  existing alias adopts the agent's `os_hostname` as its hostname.
-  Live linkage rides the frame as `agent_id`/`agent_asset_id`/
-  `agent_state` (`COPS_INVENTORY_AGENT_COLS`, never written to the CSV).
-  The "Sync live agents" toolbar button forces a rebuild pass.
+  `cops_inventory_apply_row`).  The committed repo `racks.csv` IS the
+  production physical inventory — validate it with
+  `bin/cops-validate-inventory` before commit (unplaced rows warn;
+  malformed rows and rack overlaps error).
 - Scalar-safe filesystem checks: `cops_fs_exists`/`cops_fs_dir_exists`/
   `cops_fs_join` (R/utils.R) return FALSE/"" for NULL/empty/NA paths —
   use them inside reactive polls; bare `file.exists()` on a length-0

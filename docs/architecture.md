@@ -81,6 +81,17 @@ OOB CONTROL PLANE (explicit, audited, journaled)
     Dell assets additionally expose OPEN iDRAC / OPEN KVM — pure browser
     navigation to https://<verified-bmc>/ (Virtual Console is launched by
     the operator inside iDRAC; KVM is NOT a LANplus capability).
+
+    Capability dependencies are split per tier:
+       iDRAC / KVM navigation = verified endpoint + Dell + permission
+       LANplus power/SEL/SOL  = verified endpoint + credential + permission
+    `cops_oob_capabilities()` reports each capability's availability and
+    reason (endpoint_missing / not_dell / credential_missing /
+    permission_denied); the Maintenance UI renders the Out-of-Band
+    Management section for every server-class asset with disabled
+    controls + reasons — capabilities are never silently hidden.
+    User-facing capability surfaces are declared in
+    R/capability_registry.R and enforced by tests/test-capability-registry.R.
 ```
 
 Retired transports — **removed, not fallback**: Redfish, network
@@ -192,8 +203,9 @@ snmp_assets.csv + snmp_creds.json (credential refs)
   private `0600` `snmp.conf` + `SNMPCONFPATH`, never argv/logs/Jobs/UI.
 - Poll failures write honest snapshots (`quality = "unavailable"` /
   `"stale"`); Net-SNMP error values are normalized away, never to zero.
-- `COPS_SNMP_MOCK_DIR` provides deterministic recorded responses for
-  tests (`tests/test_snmp_collector.R`).
+- Tests use explicit executor injection (`exec_fn`) plus
+  `tests/fixtures/snmp_mock.R` — there is no environment-controlled mock
+  seam in production (`tests/test_snmp_collector.R`).
 
 SNMP must not be mixed into the node agent merely because it is another monitoring protocol.
 

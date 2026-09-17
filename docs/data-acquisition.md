@@ -362,7 +362,8 @@ the PDU drawer renders.
 Failures publish `quality = "unavailable"`/`"stale"` snapshots — never a
 fabricated zero. `bin/cops-snmp-discover` is a read-only OID walk for
 profile authoring. `tests/test_snmp_collector.R` exercises the whole path
-through `COPS_SNMP_MOCK_DIR`.
+through explicit `exec_fn` injection (`tests/fixtures/snmp_mock.R`) —
+production has no mock env seam.
 
 Drawer/provider routing is decided by **physical device class**, not by
 telemetry presence: `cops_infra_resolve_asset()` (`R/services/snmp_service.R`)

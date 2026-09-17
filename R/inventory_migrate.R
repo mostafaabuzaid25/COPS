@@ -51,8 +51,24 @@ cops_inventory_import_bundle <- function(bundle, actor = "unknown") {
                                                null = "null", na = "null"),
                              simplifyDataFrame = TRUE)
     if (!is.data.frame(df)) df <- as.data.frame(df, stringsAsFactors = FALSE)
+    # Explicit migration is the ONLY place a legacy schema is folded into
+    # the canonical one: `device` -> hostname, legacy `type` seeds blank
+    # profile cells, and `compute` normalizes to `cpu`.  Runtime reads
+    # never perform this rewrite.
+    if (!"hostname" %in% names(df) && "device" %in% names(df))
+      df$hostname <- df$device
+    if ("type" %in% names(df)) {
+      lt <- tolower(trimws(as.character(df$type)))
+      lt[is.na(lt)] <- ""
+      prof <- tolower(trimws(as.character(df$profile %||% "")))
+      if (length(prof) != nrow(df)) prof <- rep("", nrow(df))
+      prof[is.na(prof)] <- ""
+      fill <- !nzchar(prof) & lt %in% names(COPS_TYPE_PROFILE)
+      if (any(fill)) df$profile[fill] <- unname(COPS_TYPE_PROFILE[lt[fill]])
+    }
     for (col in COPS_INVENTORY_COLUMNS) if (!(col %in% names(df))) df[[col]] <- ""
     df <- df[, COPS_INVENTORY_COLUMNS, drop = FALSE]
+    df$profile[tolower(trimws(df$profile)) == "compute"] <- "cpu"
 
     dest <- COPS_RACKS_PATH
     if (file.exists(dest)) {

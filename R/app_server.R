@@ -2638,8 +2638,15 @@ server <- function(input, output, session) {
     res <- sel_data()
     if (is.null(res) || is.null(current_node())) return(NULL)
     nd <- node_data()
-    cops_render_sel(res, current_node(),
-                    busy = isTRUE(if (is.list(nd$cops_busy)) nd$cops_busy$sel else FALSE))
+    tagList(
+      cops_sel_oob_banner(current_node(),
+                          actor = cops_or_dash(session_user(), "")),
+      cops_render_sel(res, current_node(),
+                      busy = isTRUE(if (is.list(nd$cops_busy)) nd$cops_busy$sel else FALSE)))
+  })
+
+  observeEvent(input$sel_goto_oob, {
+    updateTabsetPanel(session, "node_tabs", selected = "Maintenance")
   })
 
   observeEvent(input$node_click, {

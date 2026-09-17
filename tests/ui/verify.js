@@ -823,6 +823,53 @@ async function waitBadge(page, re, timeout) {
       }, { timeout: 20000, polling: 250 }).then(() => true).catch(() => false);
       check('action click reached the server (Refresh notification)', notified);
     }
+    // ---------- OOB: Maintenance tab capability surface -------------------
+    // comp341: Dell + verified BMC endpoint, NO bound credential ->
+    // iDRAC/KVM stay available (browser navigation), LANplus power/SEL/SOL
+    // are disabled with an explicit reason.  Nothing is silently hidden.
+    step('Maintenance tab → Out-of-Band Management (comp341, no credential)');
+    const maintTab = await page.$(
+      '.modal a[data-toggle="tab"][data-value="Maintenance"], ' +
+      '.modal a[data-value="Maintenance"]');
+    check('Maintenance tab exists', maintTab !== null);
+    if (maintTab) {
+      await maintTab.click().catch(() => null);
+      await page.waitForSelector('.modal', { timeout: 5000 }).catch(() => null);
+      await page.waitForTimeout(600);
+      const maintText = await evalSafe(page, () => {
+        const m = document.querySelector('.modal');
+        return m ? m.innerText : '';
+      }, '');
+      check('OOB section is always visible', /Out-of-Band Management/.test(maintText),
+            maintText.slice(0, 200));
+      check('OOB provider is LANplus', /LANplus/.test(maintText));
+      check('BMC address shown', /192\.0\.2\.41/.test(maintText));
+      check('Vendor identified as Dell', /\bDELL\b/.test(maintText));
+      const btn = async (id) => evalSafe(page, (i) => {
+        const b = document.getElementById(i);
+        return b ? { present: true, disabled: !!b.disabled } : { present: false };
+      }, { present: false }, 8000, id);
+      const idrac = await btn('oob_idrac_open');
+      const kvm = await btn('oob_kvm_open');
+      const sol = await btn('sol_open_window');
+      const pstat = await btn('oob_power_stat');
+      const selv = await btn('oob_sel_view');
+      check('OPEN iDRAC present + enabled without credential',
+            idrac.present && !idrac.disabled);
+      check('OPEN KVM present + enabled without credential',
+            kvm.present && !kvm.disabled);
+      check('SERIAL CONSOLE present + disabled (credential missing)',
+            sol.present && sol.disabled);
+      check('OOB STATUS present + disabled (credential missing)',
+            pstat.present && pstat.disabled);
+      check('VIEW SEL present + disabled (credential missing)',
+            selv.present && selv.disabled);
+      check('unavailable reason shown', /unavailable —/.test(maintText));
+      await page.screenshot({ path: path.join(OUT, 'maintenance-oob-nocred.png'),
+                              timeout: 15000 })
+        .catch(e => check('screenshot oob nocred', false, e.message));
+    }
+
     // Close the drawer (easyClose modal).
     await page.keyboard.press('Escape').catch(() => null);
     await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 })
@@ -830,10 +877,58 @@ async function waitBadge(page, re, timeout) {
     await page.waitForTimeout(500);
   }
 
+  // comp340: Dell + endpoint + bound dell_idrac profile -> the full OOB
+  // surface (navigation + LANplus) is enabled; power mutations still sit
+  // behind the Slurm drain interlock.
+  step('Maintenance OOB with credential (comp340)');
+  const slot340 = '.cops-slot[data-cops-value="comp340"]';
+  await page.click(slot340).catch(() => null);
+  await page.waitForSelector('.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
+    { timeout: 20000 }).catch(() => null);
+  const mt340 = await page.$('.modal a[data-value="Maintenance"]');
+  if (mt340) {
+    await mt340.click().catch(() => null);
+    await page.waitForTimeout(600);
+    const t340 = await evalSafe(page, () => {
+      const m = document.querySelector('.modal');
+      return m ? m.innerText : '';
+    }, '');
+    check('comp340 OOB section visible', /Out-of-Band Management/.test(t340));
+    check('comp340 credential profile shown', /dell_idrac/.test(t340));
+    const btn340 = async (id) => evalSafe(page, (i) => {
+      const b = document.getElementById(i);
+      return b ? { present: true, disabled: !!b.disabled } : { present: false };
+    }, { present: false }, 8000, id);
+    check('comp340 STATUS enabled', (await btn340('oob_power_stat')).present &&
+          !(await btn340('oob_power_stat')).disabled);
+    check('comp340 SERIAL CONSOLE enabled', (await btn340('sol_open_window')).present &&
+          !(await btn340('sol_open_window')).disabled);
+    check('comp340 VIEW SEL enabled', (await btn340('oob_sel_view')).present &&
+          !(await btn340('oob_sel_view')).disabled);
+    check('comp340 power ON gated by drain interlock',
+          (await btn340('oob_power_on')).disabled);
+    await page.screenshot({ path: path.join(OUT, 'maintenance-oob.png'),
+                            timeout: 15000 })
+      .catch(e => check('screenshot oob credentialed', false, e.message));
+  } else {
+    check('comp340 Maintenance tab exists', false);
+  }
+  await page.click('.modal .modal-footer button, .modal-footer .btn')
+    .catch(() => null);
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 })
+    .catch(() => null);
+  await page.waitForTimeout(400);
+
   // Light-theme drawer screenshot for the pair.
   step('theme toggle → light; reopen drawer');
-  await page.click('#cops-theme-toggle', { timeout: 5000 }).catch(() => null);
-  await page.waitForTimeout(800);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.click('#cops-theme-toggle', { timeout: 5000 }).catch(() => null);
+    await page.waitForTimeout(800);
+    const t = await evalSafe(page, () =>
+      document.documentElement.getAttribute('data-theme'), null);
+    if (t !== 'dark') break;
+  }
   const theme2 = await evalSafe(page, () =>
     document.documentElement.getAttribute('data-theme'), null);
   if (theme2 !== 'dark') {

@@ -123,11 +123,14 @@ cops_inventory_agent_live <- function(a) {
 #' Read an inventory CSV into a display frame.
 #'
 #' `mutate = FALSE` (the default) is a PURE READ: no registry imports, no
-#' reconciliation, no writes back to the CSV — safe for UI/validation
-#' paths.  `mutate = TRUE` runs the full maintenance pass (extras import,
-#' reconcile, agent-fact sync); the refresh cycle calls it via
-#' `cops_inventory_maintenance()` so side effects happen exactly once per
-#' collection, not on every page render.
+#' reconciliation — safe for UI/validation paths.  `mutate = TRUE` runs the
+#' registry maintenance pass (extras import, reconcile); the refresh cycle
+#' calls it via `cops_inventory_maintenance()` so registry side effects
+#' happen exactly once per collection, not on every page render.
+#'
+#' racks.csv itself is NEVER written here.  It is version-controlled
+#' desired state; the only writers are explicit administrator actions
+#' (commission/edit/retire in the UI) and bin/cops-inventory-migrate.
 cops_inventory_frame <- function(path, mutate = FALSE) {
   if (!nzchar(path) || !cops_fs_exists(path)) {
     return(as.data.frame(setNames(replicate(length(COPS_INVENTORY_COLUMNS),
@@ -138,25 +141,11 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
                     error = function(e) NULL)
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
-  # Snapshot the file columns before derivation so agent-written values can
-  # be detected and persisted back (first-time migration overwrite).
-  before <- frame
-  before[is.na(before)] <- ""
-  # Keep a legacy `type` column out of the written schema but let the sync
-  # use it to seed blank profile cells during the one-time migration.
-  # (data.frame subsetting drops custom attributes — attach afterwards.)
-  file_type <- if ("type" %in% names(before)) as.character(before$type) else NULL
-  for (column in COPS_INVENTORY_FILE_COLUMNS)
-    if (!column %in% names(before)) before[[column]] <- ""
-  before <- before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
-  attr(before, "file_type") <- file_type
   # Configured identity columns (cluster/slurm_name/ssh_host) are not part
-  # of the canonical file schema — import them into the registry before the
-  # canonical rewrite strips them, so configured facts survive as locked
-  # provenance rather than being lost.
+  # of the canonical file schema — import them into the registry so
+  # configured facts survive as locked provenance.
   extras <- setdiff(names(frame), c(COPS_INVENTORY_FILE_COLUMNS,
                                     "device", "type"))
-  attr(before, "file_extras") <- extras
   if (mutate && length(extras) &&
       exists("cops_identity_import_inventory", mode = "function")) {
     tryCatch(cops_identity_import_inventory(frame), error = function(e) NULL)
@@ -173,18 +162,14 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
     tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
   }
   frame <- cops_inventory_derive(frame)
-  if (mutate) {
-    tryCatch(cops_inventory_agent_sync(before, frame, path),
-             error = function(e) FALSE)
-  }
   for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
     if (!column %in% names(frame)) frame[[column]] <- ""
   frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS), drop = FALSE]
 }
 
-#' Inventory maintenance pass — the ONLY place where loading racks.csv
-#' writes back (registry import, reconcile, agent fact sync).  Called by
-#' the collection/refresh cycle, never by read paths.
+#' Inventory maintenance pass — registry-side upkeep only (extras import,
+#' reconcile).  Called by the collection/refresh cycle, never by read
+#' paths.  racks.csv is desired state and is not modified.
 cops_inventory_maintenance <- function(path = NULL) {
   if (is.null(path)) {
     path <- if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else ""
@@ -316,68 +301,14 @@ cops_inventory_derive <- function(frame) {
   frame
 }
 
-#' Persist agent-discovered inventory fields back to the CSV.
-#'
-#' First-time migration rule: when a live agent claims an inventory row, the
-#' values it authoritatively reported (profile, hostname) overwrite the
-#' on-disk record so racks.csv converges to current reality.  An agent that
-#' matches no row stays UNPLACED in the registry — this function NEVER
-#' appends new production inventory rows; commissioning is an explicit
-#' operator action.  Physical placement
-#' (rack/ru/height), hostname, and BMC fields of existing rows are
-#' administrator-owned and never rewritten here.  Only rows the agent
-#' actually set are patched; unrelated rows and non-agent heuristic fills
-#' are preserved byte-for-byte.  The write is atomic (tmp + rename) and
-#' no-ops when nothing changed.
-cops_inventory_agent_sync <- function(before, after, path) {
-  if (is.null(before) || is.null(after) ||
-      !nzchar(path) || !cops_fs_exists(path)) {
-    return(invisible(FALSE))
-  }
-  changed <- FALSE
-
-  # One-time schema migration fills: `compute` normalizes to `cpu`, and a
-  # legacy `type` column (kept on `before` as an attribute) seeds blank
-  # profile cells before the column is dropped on write.
-  is_compute <- tolower(before$profile) == "compute"
-  if (any(is_compute)) {
-    before$profile[is_compute] <- "cpu"
-    changed <- TRUE
-  }
-  file_type <- attr(before, "file_type")
-  if (!is.null(file_type)) {
-    fill <- !nzchar(trimws(before$profile)) &
-      tolower(trimws(file_type)) %in% names(COPS_TYPE_PROFILE)
-    if (any(fill)) {
-      before$profile[fill] <-
-        unname(COPS_TYPE_PROFILE[tolower(trimws(file_type[fill]))])
-    }
-    # A legacy schema on disk is itself a change: rewrite canonically so
-    # `type` never survives in the file even when nothing else changed.
-    changed <- TRUE
-  }
-  # Non-canonical extra columns (legacy cluster/slurm_name/high_bw/low_bw)
-  # are stripped on the same rewrite; their configured values were already
-  # imported into the identity registry by cops_inventory_frame.
-  if (length(attr(before, "file_extras"))) changed <- TRUE
-
-  agent_set <- attr(after, "agent_set")
-  if (!is.null(agent_set)) for (col in names(agent_set)) {
-    idx <- which(agent_set[[col]] &
-                 !is.na(after[[col]]) &
-                 before[[col]] != after[[col]])
-    if (length(idx)) {
-      before[[col]][idx] <- after[[col]][idx]
-      changed <- TRUE
-    }
-  }
-
-  # No self-registration: an uncorrelated agent must NEVER append itself to
-  # production inventory.  It stays a registry asset (UNPLACED) until the
-  # operator explicitly commissions it.
-  if (changed) cops_inventory_write(before, path)
-  invisible(changed)
-}
+# cops_inventory_agent_sync() was REMOVED: agent-discovered facts no longer
+# write back to racks.csv.  racks.csv is version-controlled desired state —
+# observed profile/hostname/BMC facts live in the identity registry (asset
+# fields + provenance) and surface in display frames via
+# cops_inventory_derive().  An agent matching no row stays UNPLACED in the
+# registry until an administrator commissions it explicitly.  Legacy schema
+# migration (`type` columns, extras) is the explicit bin/cops-inventory-migrate
+# operation, never a refresh side effect.
 
 cops_inventory_write <- function(frame, path) {
   if (is.null(frame)) return(FALSE)

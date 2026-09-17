@@ -55,6 +55,9 @@ cops_oob_enabled <- function() {
 #' bmc_map binding on canonical names/aliases.  NO string transforms, no
 #' drac-prefix guessing, no ssh_host.
 cops_oob_endpoint <- function(node) {
+  # Accept either a node name or the merged drawer record — the UI passes
+  # the full record; normalize to the name for resolution.
+  if (is.list(node)) node <- cops_or_dash(node$hostname, node$node)
   node <- tryCatch(cops_validate_node(node), error = function(e) NULL)
   if (is.null(node)) return(list(ok = FALSE, error_code = "invalid_node"))
 
@@ -118,6 +121,7 @@ cops_oob_endpoint <- function(node) {
 #' file.  Returns the secret in memory only — it is never written to Jobs,
 #' logs, audit, the API, or the browser.
 cops_oob_credential_lookup <- function(node, creds_path = NULL) {
+  if (is.list(node)) node <- cops_or_dash(node$hostname, node$node)
   if (is.null(creds_path)) {
     creds_path <- tryCatch(cops_site()$bmc_creds_file, error = function(e) "")
     if (!nzchar(cops_or_dash(creds_path, ""))) {
@@ -237,49 +241,84 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
 
 # --- capability model --------------------------------------------------------
 
-#' Explicit OOB capabilities for a node+actor.  Availability requires: the
-#' provider enabled, a verified BMC endpoint, a bound credential, and the
-#' actor's permission.  Nothing is derived from hostname patterns.
+#' Explicit OOB capabilities for a node+actor.  Two dependency tiers:
+#'
+#'   browser navigation (idrac.open, kvm.open)
+#'       = verified BMC endpoint + Dell/iDRAC identification + permission
+#'
+#'   LANplus functions (power.*, sel.*, sol.open)
+#'       = verified BMC endpoint + bound credential + permission
+#'
+#' iDRAC/KVM never require the LANplus credential — they are browser
+#' navigation to the verified BMC address only.  Every declared capability
+#' reports its own availability reason in `caps_detail` so the UI can show a
+#' disabled control with an explanation instead of hiding the feature.
 cops_oob_capabilities <- function(node, actor = NULL) {
   if (!cops_oob_enabled()) return(NULL)
   ep <- cops_oob_endpoint(node)
   agent_state <- "unknown"
   if (exists("cops_agent_for_node", mode = "function")) {
-    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    det <- tryCatch(cops_agent_for_node(
+      if (is.list(node)) cops_or_dash(node$hostname, node$node) else node),
+      error = function(e) NULL)
     if (!is.null(det$asset)) {
       agent_state <- tryCatch(cops_agent_status_label(det$asset),
                               error = function(e) "unknown")
     }
   }
-  if (!isTRUE(ep$ok)) {
-    return(list(provider = "lanplus", available = FALSE,
-                agent = agent_state, bmc = "", error_code = ep$error_code,
-                caps = character(0)))
-  }
-  is_dell <- cops_oob_is_dell(node, ep)
-  has_cred <- isTRUE(ep$cred$ok)
+  is_dell <- if (isTRUE(ep$ok)) cops_oob_is_dell(node, ep) else FALSE
+  has_cred <- isTRUE(ep$ok) && isTRUE(ep$cred$ok)
   permitted <- function(perm) {
     is.null(actor) ||
       isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS[[perm]]),
                       error = function(e) FALSE))
   }
-  caps <- character(0)
-  if (has_cred) {
-    if (permitted("oob.power.status")) caps <- c(caps, "power.status")
-    for (op in COPS_OOB_POWER_MUTATIONS) {
-      if (permitted(paste0("oob.", op))) caps <- c(caps, op)
-    }
-    if (permitted("oob.sel.read"))  caps <- c(caps, "sel.list")
-    if (permitted("oob.sel.clear")) caps <- c(caps, "sel.clear")
-    if (permitted("oob.sol.open"))  caps <- c(caps, "sol.open")
-    if (is_dell && permitted("oob.idrac.open")) caps <- c(caps, "idrac.open")
-    if (is_dell && permitted("oob.kvm.open"))   caps <- c(caps, "kvm.open")
+
+  # Per-capability availability reason codes:
+  #   ""                  available
+  #   endpoint_missing    no verified BMC address
+  #   not_dell            vendor is not identified as Dell
+  #   credential_missing  no bound OOB credential profile
+  #   permission_denied   actor lacks the permission
+  cap_state <- function(cap, perm, needs_dell = FALSE, needs_cred = TRUE) {
+    if (!permitted(perm))
+      return(list(name = cap, available = FALSE, reason = "permission_denied"))
+    if (!isTRUE(ep$ok))
+      return(list(name = cap, available = FALSE, reason = "endpoint_missing"))
+    if (needs_dell && !is_dell)
+      return(list(name = cap, available = FALSE, reason = "not_dell"))
+    if (needs_cred && !has_cred)
+      return(list(name = cap, available = FALSE, reason = "credential_missing"))
+    list(name = cap, available = TRUE, reason = "")
   }
-  list(provider = "lanplus", available = TRUE,
-       agent = agent_state, bmc = ep$bmc_ip, bmc_user = ep$bmc_user,
+
+  detail <- list(
+    cap_state("idrac.open",    "oob.idrac.open",    needs_dell = TRUE,  needs_cred = FALSE),
+    cap_state("kvm.open",      "oob.kvm.open",      needs_dell = TRUE,  needs_cred = FALSE),
+    cap_state("power.status",  "oob.power.status"),
+    cap_state("power.on",      "oob.power.on"),
+    cap_state("power.off",     "oob.power.off"),
+    cap_state("power.reset",   "oob.power.reset"),
+    cap_state("power.cycle",   "oob.power.cycle"),
+    cap_state("sel.list",      "oob.sel.read"),
+    cap_state("sel.clear",     "oob.sel.clear"),
+    cap_state("sol.open",      "oob.sol.open")
+  )
+  names(detail) <- vapply(detail, `[[`, "", "name")
+  caps <- names(detail)[vapply(detail, function(d) isTRUE(d$available), logical(1))]
+
+  list(provider = "lanplus",
+       available = isTRUE(ep$ok),
+       agent = agent_state,
+       bmc = if (isTRUE(ep$ok)) ep$bmc_ip else "",
+       bmc_user = if (isTRUE(ep$ok)) ep$bmc_user else "",
        cred_profile = if (has_cred) ep$cred$profile else "",
-       dell = is_dell, caps = caps,
-       error_code = if (has_cred) "" else "credential_missing")
+       cred = list(ok = has_cred,
+                   error_code = if (has_cred) "" else
+                     cops_or_dash(ep$cred$error_code, "credential_missing")),
+       dell = is_dell, caps = caps, caps_detail = detail,
+       error_code = if (isTRUE(ep$ok))
+         (if (has_cred) "" else "credential_missing") else ep$error_code)
 }
 
 #' Dell detection for the iDRAC/KVM surface: agent-reported manufacturer on

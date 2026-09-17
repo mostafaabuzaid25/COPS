@@ -2422,8 +2422,35 @@ class EdgeServer(ThreadedHTTPServer):
         return sock, addr
 
 
+# Test-only environment seams that must never be present on a production
+# service.  They no longer change behavior anywhere in the codebase — a set
+# variable can only mean the process inherited a contaminated test
+# environment, so startup refuses (mirrors R/startup_guard.R).
+_FORBIDDEN_TEST_ENV = (
+    "COPS_SNMP_MOCK_DIR",
+    "COPS_TEST_MODE",
+    "COPS_TEST_EMAIL",
+    "COPS_FIXTURE_DIR",
+    "COPS_SEED_DIR",
+    "COPS_UI_FIXTURE",
+)
+
+
+def _production_guard():
+    if os.environ.get("COPS_DEV_INSTANCE") == "1":
+        return
+    bad = [v for v in _FORBIDDEN_TEST_ENV if os.environ.get(v)]
+    if bad:
+        sys.stderr.write(
+            "cops-api: refusing to start — test contamination detected: %s. "
+            "Unset the test-only variables or set COPS_DEV_INSTANCE=1 to "
+            "declare a development instance.\n" % ", ".join(bad))
+        sys.exit(2)
+
+
 def main():
     global EDGE_TLS_ACTIVE
+    _production_guard()
     servers = []
     if not TOKEN and not INSECURE_DEV:
         if not AGENT_EDGE:

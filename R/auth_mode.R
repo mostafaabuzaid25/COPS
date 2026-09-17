@@ -24,9 +24,10 @@ cops_auth_mode_file <- function() {
 cops_auth_mode <- function() {
   path <- cops_auth_mode_file()
   if (!file.exists(path)) {
-    # Production authentication state must be explicit. Tests may opt into the
-    # bootstrap default without weakening the deployed fail-closed behavior.
-    return(if (identical(Sys.getenv("COPS_TEST_MODE", ""), "1")) "NORMAL" else "LOCKDOWN")
+    # Production authentication state must be explicit: a missing control
+    # file fails closed.  Test harnesses write an explicit NORMAL file into
+    # their isolated COPS_AUTH_MODE_FILE — there is no env-var bypass.
+    return("LOCKDOWN")
   }
 
   tryCatch({
@@ -70,10 +71,8 @@ cops_auth_check_mode <- function(operation = "login") {
 cops_breakglass_secret <- function() {
   env <- Sys.getenv("COPS_BREAKGLASS_SECRET", "")
   if (!nzchar(env)) {
-    # For testing, allow a deterministic in-memory secret. Production must set env.
-    if (isTRUE(Sys.getenv("COPS_TEST_MODE", "") == "1")) {
-      return("test-breakglass-secret")
-    }
+    # The break-glass secret is operator-managed configuration.  Tests set
+    # COPS_BREAKGLASS_SECRET explicitly; there is no implicit default.
     stop("Break-glass secret not configured")
   }
   env

@@ -469,9 +469,19 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
 
     # --- RACK ---
     rack <- cops_or_dash(row$rack, "")
+    ru_blank <- !nzchar(trimws(cops_or_dash(row$ru, "")))
     if (!nzchar(rack)) {
-      issues <- cops_issue(issues, "error", row$line_no, hostname, "rack",
-                          "missing RACK")
+      if (ru_blank) {
+        # Blank rack AND ru = explicitly unplaced inventory (not-yet-racked
+        # assets, VM guests) — the rack view renders them in the unracked
+        # list.  A warning keeps them visible in the report without
+        # blocking validation.
+        issues <- cops_issue(issues, "warning", row$line_no, hostname,
+                            "rack", "unplaced — no rack/RU assigned")
+      } else {
+        issues <- cops_issue(issues, "error", row$line_no, hostname, "rack",
+                            "missing RACK (RU is set)")
+      }
     }
     row$rack <- rack
 
@@ -504,6 +514,12 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       row$ru <- if (isTRUE(place$ok)) place$bay else
         trimws(cops_or_dash(row$ru, ""))
       row$height <- "0"
+    } else if (!nzchar(rack) && ru_blank) {
+      # Explicitly unplaced row — no RU to validate.
+      row$ru_low <- NA_integer_
+      row$ru_high <- NA_integer_
+      row$ru <- ""
+      row$height <- trimws(cops_or_dash(row$height, ""))
     } else {
       rack_height <- as.integer(cops_or_dash(rack_heights[[rack]], COPS_DEFAULT_RACK_HEIGHT))
       if (is.na(rack_height) || rack_height < 1) rack_height <- COPS_DEFAULT_RACK_HEIGHT
