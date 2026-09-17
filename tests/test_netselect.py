@@ -128,6 +128,27 @@ class TestSelection(unittest.TestCase):
             allowed_cidrs="203.0.113.0/24", interfaces=self.ifaces)
         self.assertFalse(r["ok"])
 
+    def test_malformed_cidr_fails_closed(self):
+        # A malformed COPS_MGMT_CIDRS entry must never be silently
+        # ignored — a config typo cannot weaken the restriction.
+        r = ns.select_management_route(
+            "192.168.208.5", allowed_cidrs="192.168.208.0/20,bogus",
+            interfaces=self.ifaces)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"], "invalid_management_cidr")
+        self.assertEqual(r["detail"], "bogus")
+        self.assertEqual(r["candidates"], [])
+
+    def test_allowed_cidr_alone_never_promotes_nic(self):
+        # Regression: mgmt inside an allowed CIDR must not select a NIC
+        # whose own subnet lacks the management IP.  stor0 172.16.8.4/24
+        # cannot claim mgmt 192.168.210.10 just because the CIDR allows
+        # the destination.
+        r = ns.select_management_route(
+            "192.168.210.10", allowed_ifaces="stor0",
+            allowed_cidrs="192.168.208.0/20", interfaces=self.ifaces)
+        self.assertFalse(r["ok"])
+
     def test_no_route_table_mutation(self):
         # 29: the module never invokes route/hosts mutation — scan source
         # for mutation calls.

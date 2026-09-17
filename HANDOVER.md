@@ -34,9 +34,14 @@ operator-triggered OOB control plane (power/SOL) and as the audited
 fallback lane inside `CopsSelService` (SEL read/clear when the agent
 path fails).  OPEN BMC (`bmc_web`) and KVM CONSOLE (`kvm`) are distinct
 console session types sharing the COPS noVNC popup: bmc_web embeds the
-BMC's own web UI via Xvfb+Chromium+x11vnc+websockify; kvm goes through
-`BmcKvmProvider` (vendor/declared provider required — unknown vendors
-report kvm_unsupported, never aliased to bmc_web).
+BMC's own web UI via Xvfb+Chromium+x11vnc+websockify; kvm dispatches
+through a real `BmcKvmProvider` execution contract
+(`cops_bmc_kvm_provider()` resolves the adapter —
+`cops_bmc_kvm_provider_start()` runs its launcher against the vendor's
+documented console URL: iDRAC9 `/console`, iLO5 `/irc.htm`; adapters
+with no real launcher — Supermicro iKVM, Lenovo XCC, generic_web —
+report `kvm_provider_not_implemented`, unknown vendors report
+`kvm_unsupported`, never aliased to bmc_web).
 SNMP is a separate infrastructure collector — never in the node agent.)
 
 ### The central rule
@@ -159,10 +164,14 @@ call.
 - **BMC consoles**: `OPEN BMC` (`bmc_web`) and `KVM CONSOLE` (`kvm`) are
   distinct console types sharing the COPS noVNC popup.  `bmc_web` runs
   Xvfb + Chromium → `https://<bmc>/` + x11vnc + websockify — the BMC's
-  own web UI embedded in COPS.  `kvm` runs through `BmcKvmProvider`
-  (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or explicit
-  `bmc_provider`/`bmc_kvm`; unknown vendors report `kvm_unsupported`,
-  never alias to `bmc_web`).  Sessions key on `node + console_type` and
+  own web UI embedded in COPS.  `kvm` dispatches through
+  `BmcKvmProvider.start()` — only adapters with an executable launcher
+  are supported (iDRAC9 `/console`, iLO5 `/irc.htm` via the shared
+  X/noVNC pipeline against the vendor console URL — never the BMC Web
+  launcher); Supermicro iKVM, Lenovo XCC, and `generic_web` report
+  `kvm_provider_not_implemented`; unknown vendors report
+  `kvm_unsupported`; explicit `bmc_provider`/`bmc_kvm` declarations win.
+  Sessions key on `node + console_type` and
   popup titles carry the type label.  No LANplus, no credentials in
   URLs, no unmanaged browser tabs.
 - **Dispatch**: `bin/cops-api` COMMANDS `oob-power-*`/`oob-sel*` →
@@ -219,8 +228,13 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
   `POST /api/v1/sel/clear` first, LANplus `sel clear` only on definitive
   non-execution (`agent_offline`/`unreachable`/`unsupported`,
   `not_supported`); `timeout` never falls back; exactly one provider
-  executes; one verification re-read after a successful clear; audit
-  records user/node/asset/source/request_id/result.
+  executes; one verification re-read after a successful clear.  Three
+  outcomes: `cleared` (executed+verified), `sel_clear_unverified`
+  (executed, verification failed — the previous record is kept marked
+  `unknown_after_clear`, no fabricated empty SEL, never retried),
+  `sel_clear_failed` (nothing executed).  Audit records
+  `sel.clear.executed`/`verified`/`unverified`/`failed` with
+  user/node/asset/provider/request_id — never credentials.
 - fleet fan-out: `bin/cops-sel-live` runs the agent sweep then retries
   failed targets through `CopsSelService`; the normalized store feeds
   both the Node → SEL tab and Hardware Issues with stable physical-event
@@ -607,6 +621,57 @@ browser), sanity 58 PASS/0 FAIL.
 - Tests: `test-snmp-pipeline.R` 16, `test_infra_drawer.R` 19,
   `test_install_modes.R` 28, fresh-node E2E **36/36** (incl. HTTP
   begin→claim→enroll + plaintext refusal), UI verify **85/85**.
+
+### Installer correction pass (one-command bootstrap fail-closed)
+
+- **Root cause of the live hpcmaster1 failure**: the embedded Python
+  selector in `packaging/agent-repo/install.sh` reused `allow_c` as both
+  the raw csv string and the parsed list — `allow_c.split()` on the list
+  raised `AttributeError`; the failure was silently tolerated and the
+  stale deployed copy at `/var/lib/cops/agent-repo/files/install.sh`
+  (pre-bootstrap-begin vintage, refreshed by `bin/cops-repo-publish`)
+  fell through to the legacy "no repo key" operator prompt.
+- **Explicit install modes**: `MODE` is resolved once at startup —
+  `one_command` (no credential → `POST bootstrap/begin` mandatory),
+  `bootstrap_compat` (`bst-*` → claim only), `manual` (`repo-*`/`enr-*`),
+  `upgrade`/`migrate`.  No deep-script inference from empty variables.
+- **Fail-closed bootstrap**: begin failures stop the install with typed
+  statuses — `bootstrap_begin_failed` (transport/HTTP error),
+  `bootstrap_network_denied` (HTTP 403 / source outside the CIDR
+  policy), `bootstrap_invalid_response` (malformed reply or missing
+  session fields).  A bootstrap-mode run that mints no repo key ends as
+  `bootstrap_credentials_unavailable`; the "no repo key — mint one in
+  Agent Management" hint exists only for `manual`/`upgrade` modes.
+- **Selector policy is AND-only**: `in_local` (mgmt IP inside the
+  interface's own subnet) AND `in_policy` (inside a configured allowed
+  CIDR when `COPS_MGMT_CIDRS` is set) AND interface-allowed AND up AND
+  not-disallowed-fabric.  A destination in an allowed CIDR never
+  promotes a NIC.  Malformed CIDRs fail closed as
+  `invalid_management_cidr` (installer + `agent/cops_agent/netselect.py`
+  both).  Selector crash/empty-result aborts the install — `set -u` no
+  longer tolerates it.  Probe errors report `interface_probe_failed`;
+  the embedded selector is py3.6-safe (`stdout=PIPE`, not
+  `capture_output`).
+- **Stage journal order**: `NETWORK_VALIDATING → NETWORK_SELECTED →
+  BOOTSTRAP_STARTED → TRUST_VERIFIED → PREFLIGHT_COMPLETE →
+  PACKAGES_INSTALLING → PACKAGES_INSTALLED → PROFILE_DETECTING →
+  PROFILE_DETECTED → ENROLLING → CERTIFICATE_ISSUED →
+  SERVICES_CONFIGURED → SERVICES_STARTED → HEARTBEAT_WAITING →
+  VERIFYING → COMPLETED`.  `_probe_ver` includes `NET_SRCIP` — the
+  enrolled agent binds the selected source address.
+- **Edge substitution hardening** (`bin/cops-api`): `_site_conf_list`
+  reads scalar/YAML-inline/YAML-block list shapes from `config/site.yml`;
+  `_shell_csv` normalizes them (and `COPS_MGMT_*` env values, including
+  JSON literals) to canonical comma-separated strings; `_sh` sanitizes
+  every substituted value so a crafted Host header or config string can
+  never inject shell syntax.
+- **Tests**: `tests/test-install-netselect.py` (10 — executes the real
+  embedded selector with fixture `ip`/sysfs; spec §10/§12 A–F),
+  `tests/test_edge_substitution.py` (12 — real cops-api parsers),
+  `test_netselect.py` +2 (malformed CIDR fail-closed, CIDR-alone
+  non-promotion); fresh-node E2E **40/40** incl. real selector on the
+  one-command path, begin-500 fail-closed, and no-legacy-fallthrough
+  assertions.
 
 ## Important files
 

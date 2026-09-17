@@ -138,8 +138,27 @@ permitted only when the agent definitively did not execute
 Authorization denial, archive failure, command failure, or verification
 failure means the agent was reached: no second destructive clear runs.
 Exactly one provider executes per request; a successful clear performs
-one refresh read and publishes the result.  Audit records
-user/node/asset/source/request_id/result — never credentials.
+one refresh read and publishes the result.
+
+A clear resolves to exactly one of three outcomes:
+
+- `cleared` — command executed and the verification re-read proved the
+  log empty (`ok`, `clear_executed`, `clear_verified`).
+- `sel_clear_unverified` — the command executed (or may have, on a
+  timeout) but verification failed or found records remaining
+  (`clear_executed`, `clear_verified = false`,
+  `sel_state = unknown_after_clear`).  The previous SEL record is kept
+  and marked — an `events = []` payload is never published — and **no
+  second clear is retried on any provider**.  The SEL tab shows
+  `CLEAR SENT — VERIFICATION FAILED` plus REFRESH SEL; Hardware Issues
+  keeps the last known events until a successful read reconciles them.
+- `sel_clear_failed` — no provider executed a clear
+  (`clear_executed = false`, `clear_verified = false`).
+
+Audit records `sel.clear.executed` / `sel.clear.verified` /
+`sel.clear.unverified` / `sel.clear.failed` with
+user/node/asset/provider/request_id/executed/verified — never
+credentials.
 
 `bin/cops-sel-live` fans the agent read out over the fleet and then
 retries failed targets through `CopsSelService` — the same normalized
@@ -182,11 +201,22 @@ asset.  Popup titles identify the type: `BMC Web — <node>`,
   URL; certificate errors are not bypassed unless the site explicitly
   sets `bmc_console_insecure_tls: true`.
 - **KVM** (`console_type = kvm`, `cops_console_start_bmc_kvm()`) — the
-  vendor remote console through `BmcKvmProvider`: vendor identification
-  (iDRAC, iLO, XCC, Supermicro) selects the provider, an explicit
-  `bmc_provider`/`bmc_kvm` declaration wins, and an unknown vendor
-  disables the button with `kvm_unsupported` — there is no silent
-  fallback to BMC Web.  Requires `bmc.kvm.open` + `console.open`.
+  vendor remote console through a real `BmcKvmProvider` execution
+  contract (`detect`/`capabilities`/`start`/`stop`/`diagnostics`).
+  `cops_bmc_kvm_provider()` resolves the adapter — an explicit
+  `bmc_provider`/`bmc_kvm` declaration wins, otherwise vendor detection
+  picks it — and a descriptor is only `supported` when it carries an
+  executable launcher.  `cops_bmc_kvm_provider_start()` dispatches that
+  launcher (`embedded_browser` runs the shared X/noVNC pipeline against
+  the vendor's documented standalone console URL — e.g. iDRAC9
+  `https://<bmc>/console`, iLO5 `https://<bmc>/irc.htm`); it never calls
+  the BMC Web launcher, and no URLs or ports are invented.  Adapters
+  whose only mechanism is the BMC web UI itself (Supermicro iKVM, Lenovo
+  XCC, `generic_web`) report `supported = false` with
+  `kvm_provider_not_implemented`; an unknown vendor reports
+  `kvm_unsupported`.  There is no silent fallback to BMC Web — OPEN BMC
+  already provides that workflow.  Requires `bmc.kvm.open` +
+  `console.open`.
 - **SOL** (`console_type = sol`) — explicit LANplus session
   (`ipmitool -I lanplus sol activate`) through `CopsOobProvider`,
   permission-gated (`oob.sol.open` + `console.open`) and audited, with

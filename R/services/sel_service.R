@@ -81,39 +81,21 @@ cops_sel_oob_available <- function(node, actor, permission = "oob.sel.read") {
   list(ok = TRUE)
 }
 
-#' Publish one node's normalized SEL record into the collection store.
+#' Update one node's stored SEL record under the shared collection lock.
 #'
-#' Mirrors the cops-sel-live patch discipline: the per-domain ipmi record and
-#' the merged snapshot node are updated atomically under the shared
-#' .collect.lock directory so a concurrent merge cannot observe a torn write.
-#' The lock is best-effort — when a publisher already holds it the read
-#' result still returns to the caller; only the store update is skipped.
-cops_sel_store_publish <- function(node, data) {
-  if (is.null(data) || !is.list(data)) return(invisible(FALSE))
+#' `update_fn(old_sel)` receives the node's previous stored SEL record (or
+#' an empty list) and returns the replacement.  The per-domain ipmi record
+#' and the merged snapshot node are written atomically under the shared
+#' .collect.lock directory so a concurrent merge cannot observe a torn
+#' write.  The lock is best-effort — when a publisher already holds it the
+#' caller's read/clear result still returns; only the store update skips.
+cops_sel_store_patch <- function(node, update_fn) {
   collection_dir <- tryCatch(COPS_COLLECTION_DIR, error = function(e) NULL)
   merged_dir <- tryCatch(COPS_MERGED_DIR, error = function(e) NULL)
   if (is.null(collection_dir) || is.null(merged_dir)) return(invisible(FALSE))
   ipmi_path <- file.path(collection_dir, "ipmi", paste0(node, ".json"))
   snap_path <- file.path(merged_dir, "all.json")
   if (!file.exists(snap_path)) return(invisible(FALSE))
-
-  events <- data$events %||% list()
-  sel_rec <- list(
-    status = cops_or_dash(data$status, "ok"),
-    entries = length(events),
-    critical = sum(vapply(events, function(e)
-      identical(e$severity, "Critical"), logical(1))),
-    warning = sum(vapply(events, function(e)
-      identical(e$severity, "Warning"), logical(1))),
-    events = events,
-    raw = cops_or_dash(data$raw, ""),
-    source = cops_or_dash(data$source, "sel_service"),
-    source_type = cops_or_dash(data$source_type, "agent"),
-    transport = cops_or_dash(data$transport, "local_ipmi"),
-    source_label = cops_or_dash(data$source_label, "AGENT"),
-    collected_at = cops_or_dash(data$collected_at, cops_timestamp()),
-    fresh = TRUE,
-    bounded = TRUE, window = 50L, count = length(events))
 
   lock <- file.path(collection_dir, ".collect.lock")
   if (!dir.create(lock, showWarnings = FALSE)) return(invisible(FALSE))
@@ -124,17 +106,6 @@ cops_sel_store_publish <- function(node, data) {
                        format(Sys.time(), "%Y%m%d%H%M%OS3", tz = "UTC")),
       phase = "publish", source = "sel", origin = "interactive"),
     error = function(e) NULL)
-
-  # Per-domain record — the merge cycle reads it back on the next sweep.
-  if (file.exists(ipmi_path)) {
-    ipmi_rec <- tryCatch(jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE),
-                         error = function(e) NULL)
-    if (is.list(ipmi_rec)) {
-      ipmi_rec$sel <- sel_rec
-      tryCatch(cops_write_json_atomic(ipmi_rec, ipmi_path),
-               error = function(e) NULL)
-    }
-  }
 
   # Merged snapshot node — what the drawer, cache reader, and Hardware
   # Issues all consume.
@@ -156,16 +127,63 @@ cops_sel_store_publish <- function(node, data) {
   }
   if (!length(canon)) return(invisible(FALSE))
   canon <- canon[1L]
+
+  old_sel <- snap$nodes[[canon]]$sel %||% snap$data$nodes[[canon]]$sel %||% list()
+  sel_rec <- update_fn(old_sel)
+
+  # Per-domain record — the merge cycle reads it back on the next sweep.
+  if (file.exists(ipmi_path)) {
+    ipmi_rec <- tryCatch(jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE),
+                         error = function(e) NULL)
+    if (is.list(ipmi_rec)) {
+      ipmi_rec$sel <- sel_rec
+      tryCatch(cops_write_json_atomic(ipmi_rec, ipmi_path),
+               error = function(e) NULL)
+    }
+  }
+
   if (!is.null(snap$nodes)) snap$nodes[[canon]]$sel <- sel_rec
   if (!is.null(snap$data$nodes)) snap$data$nodes[[canon]]$sel <- sel_rec
   bmc <- snap$nodes[[canon]]$bmc %||% snap$data$nodes[[canon]]$bmc
   if (is.list(bmc)) {
-    bmc$sel_count <- length(events)
+    bmc$sel_count <- length(sel_rec$events %||% list())
     if (!is.null(snap$nodes)) snap$nodes[[canon]]$bmc <- bmc
     if (!is.null(snap$data$nodes)) snap$data$nodes[[canon]]$bmc <- bmc
   }
   tryCatch(cops_write_json_atomic(snap, snap_path), error = function(e) NULL)
   invisible(TRUE)
+}
+
+#' Publish one node's normalized SEL record into the collection store —
+#' a full record replacement through cops_sel_store_patch().
+cops_sel_store_publish <- function(node, data) {
+  if (is.null(data) || !is.list(data)) return(invisible(FALSE))
+  events <- data$events %||% list()
+  sel_rec <- list(
+    status = cops_or_dash(data$status, "ok"),
+    entries = length(events),
+    critical = sum(vapply(events, function(e)
+      identical(e$severity, "Critical"), logical(1))),
+    warning = sum(vapply(events, function(e)
+      identical(e$severity, "Warning"), logical(1))),
+    events = events,
+    raw = cops_or_dash(data$raw, ""),
+    source = cops_or_dash(data$source, "sel_service"),
+    source_type = cops_or_dash(data$source_type, "agent"),
+    transport = cops_or_dash(data$transport, "local_ipmi"),
+    source_label = cops_or_dash(data$source_label, "AGENT"),
+    collected_at = cops_or_dash(data$collected_at, cops_timestamp()),
+    fresh = TRUE,
+    bounded = TRUE, window = 50L, count = length(events))
+  invisible(cops_sel_store_patch(node, function(old) sel_rec))
+}
+
+#' Mark the stored SEL record without touching its events.  Used when a
+#' clear executed but verification could not prove the outcome — the
+#' previous event list is kept (never a fabricated empty SEL) and the
+#' record is stamped sel_state/verification markers for the UI.
+cops_sel_store_mark <- function(node, fields) {
+  invisible(cops_sel_store_patch(node, function(old) modifyList(old, fields)))
 }
 
 #' CopsSelService.read — agent-primary SEL read with OOB LANplus fallback.
@@ -244,7 +262,14 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
   agent_res <- tryCatch(agent_clear(node), error = function(e)
     cops_error("agent_clear_failed", conditionMessage(e)))
   if (isTRUE(agent_res$ok)) {
-    if (is.list(agent_res$data)) agent_res$data$clear_source <- "agent"
+    if (is.list(agent_res$data)) {
+      agent_res$data$clear_source <- "agent"
+      agent_res$data$clear_executed <- TRUE
+      agent_res$data$clear_verified <- TRUE
+      agent_res$data$sel_state <- "cleared"
+    }
+    cops_sel_audit_clear(actor, node, "verified", "agent", request_id,
+                         executed = TRUE, verified = TRUE)
     return(agent_res)
   }
 
@@ -255,6 +280,30 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
     # possibly executing.  Never run a second destructive clear.
     if (is.null(agent_res$data)) agent_res$data <- list()
     agent_res$data$fallback_skipped <- "agent_reached"
+    unverified <- st %in% c("timeout", "verification_failed",
+                            "clear_unverified")
+    if (unverified) {
+      # The clear may have executed — mark the stored record honestly,
+      # normalize the outcome, and never fabricate an empty SEL.
+      agent_res$error$status <- "sel_clear_unverified"
+      agent_res$data$clear_executed <- TRUE
+      agent_res$data$clear_verified <- FALSE
+      agent_res$data$clear_source <- "agent"
+      agent_res$data$sel_state <- "unknown_after_clear"
+      cops_sel_store_mark(node, list(sel_state = "unknown_after_clear",
+                                     clear_executed = TRUE,
+                                     clear_verified = FALSE,
+                                     clear_source = "agent",
+                                     clear_request_id = request_id,
+                                     clear_at = cops_timestamp()))
+      cops_sel_audit_clear(actor, node, "unverified", "agent", request_id,
+                           executed = TRUE, verified = FALSE)
+    } else {
+      agent_res$data$clear_executed <- FALSE
+      agent_res$data$clear_verified <- FALSE
+      cops_sel_audit_clear(actor, node, "failed", "agent", request_id,
+                           executed = FALSE, verified = FALSE)
+    }
     return(agent_res)
   }
 
@@ -263,11 +312,14 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
   oob_res <- tryCatch(oob_clear(node), error = function(e)
     cops_error("oob_unavailable", conditionMessage(e)))
   if (!isTRUE(oob_res$ok)) {
+    cops_sel_audit_clear(actor, node, "failed", "oob", request_id,
+                         executed = FALSE, verified = FALSE)
     return(cops_error("sel_clear_failed", "SEL clear failed",
       detail = sprintf("agent: %s | oob: %s",
         cops_or_dash(agent_res$error$message, "agent clear failed"),
         cops_or_dash(oob_res$error$message, "oob clear failed")),
-      data = list(diagnostics = list(
+      data = list(clear_executed = FALSE, clear_verified = FALSE,
+                  diagnostics = list(
         primary = list(source = "agent", transport = "local_ipmi",
                        error = st,
                        message = cops_or_dash(agent_res$error$message, "")),
@@ -276,9 +328,8 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
                         message = cops_or_dash(oob_res$error$message, ""))))))
   }
 
-  tryCatch(cops_audit_log("sel_clear", target = node, result = "ok",
-                          reason = sprintf("oob lanplus fallback (agent %s)", st),
-                          actor = actor), error = function(e) NULL)
+  cops_sel_audit_clear(actor, node, "executed", "oob", request_id,
+                       executed = TRUE, verified = FALSE)
 
   # One post-clear refresh through the same service — it will use OOB again
   # while the agent stays down and switch back to the agent on recovery.
@@ -291,23 +342,87 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
       !grepl("log[[:space:]]+area[[:space:]]+(reset|cleared)|sel.*(reset|cleared)",
              text, ignore.case = TRUE)
     }, ev)
-    refreshed$data$clear_verified <- length(actionable) == 0L
+    cleared <- length(actionable) == 0L
     refreshed$data$clear_source <- "oob"
     refreshed$data$clear_request_id <- request_id
-    if (!isTRUE(refreshed$data$clear_verified)) {
-      return(cops_error("verification_failed",
+    refreshed$data$clear_executed <- TRUE
+    refreshed$data$clear_verified <- cleared
+    if (!cleared) {
+      # The clear command executed and verification ran — the log still
+      # holds records.  This is an unverified clear: never report success,
+      # never retry a second destructive clear.
+      cops_sel_audit_clear(actor, node, "unverified", "oob", request_id,
+                           executed = TRUE, verified = FALSE)
+      return(cops_error("sel_clear_unverified",
         "OOB SEL clear could not be verified",
-        sprintf("%d SEL record(s) remained after clear.", length(actionable))))
+        sprintf("%d SEL record(s) remained after clear.", length(actionable)),
+        data = list(clear_executed = TRUE, clear_verified = FALSE,
+                    clear_source = "oob", sel_state = "not_cleared",
+                    remaining = length(actionable),
+                    diagnostics = list(
+                      primary = list(source = "agent", transport = "local_ipmi",
+                                     error = st, message = ""),
+                      fallback = list(source = "oob", transport = "lanplus",
+                                      error = "verification_failed",
+                                      message = sprintf("%d record(s) remained",
+                                                        length(actionable)))))))
     }
+    refreshed$data$sel_state <- "cleared"
+    cops_sel_audit_clear(actor, node, "verified", "oob", request_id,
+                         executed = TRUE, verified = TRUE)
     return(refreshed)
   }
-  # The OOB clear succeeded but the verification re-read failed — report it
-  # honestly rather than pretending the clear state is known.
-  list(ok = TRUE, data = list(status = "ok", events = list(), entries = 0,
-    source = "lanplus_oob", source_type = "oob", transport = "lanplus",
-    source_label = "OOB LANPLUS", collected_at = cops_timestamp(),
-    clear_verified = FALSE, reread_failed = TRUE, clear_source = "oob",
-    critical = 0, warning = 0))
+
+  # The clear executed but the verification re-read failed — the outcome is
+  # unknown.  Never publish a fabricated empty SEL: the stored record keeps
+  # its previous events and is marked unknown_after_clear; never retry.
+  cops_sel_store_mark(node, list(sel_state = "unknown_after_clear",
+                                 clear_executed = TRUE,
+                                 clear_verified = FALSE,
+                                 clear_source = "oob",
+                                 clear_request_id = request_id,
+                                 clear_at = cops_timestamp()))
+  cops_sel_audit_clear(actor, node, "unverified", "oob", request_id,
+                       executed = TRUE, verified = FALSE)
+  cops_error("sel_clear_unverified",
+    "OOB SEL clear executed but verification failed",
+    sprintf("verification read: %s",
+            cops_or_dash(refreshed$error$message, "unavailable")),
+    data = list(clear_executed = TRUE, clear_verified = FALSE,
+                clear_source = "oob", sel_state = "unknown_after_clear",
+                diagnostics = list(
+                  primary = list(source = "agent", transport = "local_ipmi",
+                                 error = st, message = ""),
+                  fallback = list(source = "oob", transport = "lanplus",
+                                  error = cops_or_dash(refreshed$error$status,
+                                                       "read_failed"),
+                                  message = cops_or_dash(refreshed$error$message,
+                                                         "")))))
+}
+
+#' Audit one SEL clear outcome distinctly — sel.clear.executed /
+#' sel.clear.verified / sel.clear.unverified / sel.clear.failed — with the
+#' actor, node, provider, request id, and executed/verified flags.  Never
+#' credentials.
+cops_sel_audit_clear <- function(actor, node, outcome, provider, request_id,
+                                 executed, verified) {
+  asset_id <- ""
+  if (exists("cops_resolve_asset", mode = "function")) {
+    a <- tryCatch(cops_resolve_asset(node, error = function(e) NULL)$asset,
+                  error = function(e) NULL)
+    if (!is.null(a)) asset_id <- cops_or_dash(a$asset_id, "")
+  }
+  tryCatch(
+    cops_audit_log(sprintf("sel.clear.%s", outcome), target = node,
+      result = if (outcome %in% c("executed", "verified")) "ok" else "failed",
+      reason = sprintf(paste("provider=%s asset=%s request=%s",
+                             "executed=%s verified=%s"),
+                       provider, cops_or_dash(asset_id, "-"),
+                       cops_or_dash(request_id, "-"),
+                       executed, verified),
+      actor = actor),
+    error = function(e) NULL)
+  invisible(TRUE)
 }
 
 #' CopsSelService.source_status — which source would serve a read now.

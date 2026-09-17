@@ -47,6 +47,32 @@ COPS_MERGED_DIR <- NULL
 
 source(file.path(base, "R", "services", "sel_service.R"))
 
+# Store/audit recorders — defined after the source so they override the
+# real implementations.  The store must never receive a fabricated empty
+# SEL; the audit must carry the distinct sel.clear.* outcomes.
+store_state <- new.env()
+store_state$published <- NULL
+store_state$marks <- list()
+cops_sel_store_publish <- function(node, data) {
+  store_state$published <- data
+  invisible(TRUE)
+}
+cops_sel_store_mark <- function(node, fields) {
+  store_state$marks[[length(store_state$marks) + 1L]] <- fields
+  invisible(TRUE)
+}
+audit_state <- new.env()
+audit_state$actions <- character(0)
+cops_audit_log <- function(action, ...) {
+  audit_state$actions <- c(audit_state$actions, action)
+  invisible(TRUE)
+}
+reset_store <- function() {
+  store_state$published <- NULL
+  store_state$marks <- list()
+  audit_state$actions <- character(0)
+}
+
 events1 <- list(
   list(record_id = "12", severity = "Critical", timestamp = "2026-09-16 10:00",
        sensor = "PSU1", description = "Power Supply failed", state = "Asserted"))
@@ -89,7 +115,7 @@ agent_clear_fail <- function(status) function(n) {
   cops_error(status, sprintf("agent clear failed: %s", status))
 }
 reset <- function() { oob_state$reads <- 0L; oob_state$clears <- 0L
-                      agent_clear_state$clears <- 0L }
+                      agent_clear_state$clears <- 0L; reset_store() }
 
 # --- §36: agent primary — OOB is never invoked -------------------------------
 reset()
@@ -185,15 +211,25 @@ expect(identical(res$data$fallback_skipped, "agent_reached"),
        "the skipped fallback is recorded for audit")
 
 # --- never clear twice: timeout may have delivered the clear -----------------
+# A timeout means the clear may have executed → sel_clear_unverified, the
+# stored record is marked unknown_after_clear, and NO provider retries.
 reset()
 res <- cops_svc_sel_clear("node01", actor = "operator",
                           agent_clear = agent_clear_fail("timeout"),
                           oob_clear = oob_clear_ok,
                           read = function(n) agent_empty(n))
-expect(!isTRUE(res$ok) && identical(res$error$status, "timeout"),
-       "agent clear timeout is returned — the clear may have executed")
+expect(!isTRUE(res$ok) && identical(res$error$status, "sel_clear_unverified"),
+       "agent clear timeout is an unverified clear — never a success")
+expect(isTRUE(res$data$clear_executed) && !isTRUE(res$data$clear_verified) &&
+       identical(res$data$sel_state, "unknown_after_clear"),
+       "timeout reports executed-but-unverified, not a failed clear")
 expect(oob_state$clears == 0L,
        "timeout NEVER falls back — never clear twice")
+expect(length(store_state$marks) == 1L &&
+       identical(store_state$marks[[1]]$sel_state, "unknown_after_clear"),
+       "the stored record is marked unknown_after_clear, events preserved")
+expect(is.null(store_state$published),
+       "no fabricated SEL record is published after a timeout clear")
 
 # --- both clears unavailable -> dual diagnostics ------------------------------
 reset()
@@ -230,5 +266,87 @@ res <- cops_svc_sel_read("node01", actor = "operator", use_cache = TRUE,
 expect(identical(res$data$source_type, "oob"),
        "cached OOB-sourced record keeps its provenance badge")
 cops_cached_sel <- function(node) NULL
+
+# --- §15: OOB clear executed + verification read fails -> UNVERIFIED ---------
+# The canonical dangerous case: the destructive command ran, but nothing
+# proves the resulting state.  The service must report it as unverified —
+# never ok=TRUE, never a fabricated empty SEL, never a second clear.
+reset()
+read_calls <- 0L
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("agent_offline"),
+                          oob_clear = oob_clear_ok,
+                          read = function(n) {
+                            read_calls <<- read_calls + 1L
+                            cops_error("lanplus_timeout",
+                                       "verification read failed")
+                          })
+expect(!isTRUE(res$ok), "executed-but-unverified clear is NOT ok")
+expect(identical(res$error$status, "sel_clear_unverified"),
+       "error_code is sel_clear_unverified")
+expect(isTRUE(res$data$clear_executed) && !isTRUE(res$data$clear_verified),
+       "clear_executed=TRUE, clear_verified=FALSE")
+expect(identical(res$data$sel_state, "unknown_after_clear"),
+       "sel_state is unknown_after_clear")
+expect(agent_clear_state$clears == 1L && oob_state$clears == 1L,
+       "no second clear on ANY provider — exactly one OOB clear ran")
+expect(read_calls == 1L, "exactly one verification read ran")
+expect(is.null(store_state$published),
+       "no events=[] publication — the fake empty SEL is never written")
+expect(length(store_state$marks) == 1L &&
+       identical(store_state$marks[[1]]$sel_state, "unknown_after_clear") &&
+       isTRUE(store_state$marks[[1]]$clear_executed) &&
+       !isTRUE(store_state$marks[[1]]$clear_verified),
+       "previous SEL record is kept and marked unknown_after_clear")
+expect(any(grepl("sel.clear.executed", audit_state$actions, fixed = TRUE)) &&
+       any(grepl("sel.clear.unverified", audit_state$actions, fixed = TRUE)),
+       "audit carries sel.clear.executed and sel.clear.unverified")
+expect(!any(grepl("sel.clear.verified", audit_state$actions, fixed = TRUE)),
+       "no sel.clear.verified audit — nothing was verified")
+
+# --- clear ran + verification read succeeded but records remain --------------
+# Same unverified outcome: the read proves the clear did not empty the log.
+reset()
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("agent_offline"),
+                          oob_clear = oob_clear_ok,
+                          read = function(n) oob_read(n))
+expect(!isTRUE(res$ok) &&
+       identical(res$error$status, "sel_clear_unverified"),
+       "records remaining after clear is unverified, not success")
+expect(isTRUE(res$data$clear_executed) && !isTRUE(res$data$clear_verified),
+       "remaining records: executed=TRUE verified=FALSE")
+expect(oob_state$clears == 1L,
+       "no second clear after verification found remaining records")
+expect(any(grepl("sel.clear.unverified", audit_state$actions, fixed = TRUE)),
+       "unverified outcome is audited")
+
+# --- verified clear audits sel.clear.verified --------------------------------
+reset()
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("agent_offline"),
+                          oob_clear = oob_clear_ok,
+                          read = function(n) agent_empty(n))
+expect(isTRUE(res$ok) && isTRUE(res$data$clear_verified),
+       "clean OOB clear + empty re-read verifies")
+expect(any(grepl("sel.clear.executed", audit_state$actions, fixed = TRUE)) &&
+       any(grepl("sel.clear.verified", audit_state$actions, fixed = TRUE)),
+       "verified clear audits executed + verified")
+
+# --- clear that failed before execution audits sel.clear.failed --------------
+reset()
+oob_clear_fail2 <- function(n) cops_error("lanplus_unreachable", "oob down")
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("agent_offline"),
+                          oob_clear = oob_clear_fail2,
+                          read = function(n) agent_empty(n))
+expect(!isTRUE(res$ok) && identical(res$error$status, "sel_clear_failed"),
+       "both clears failing reports sel_clear_failed")
+expect(!isTRUE(res$data$clear_executed),
+       "nothing executed — clear_executed=FALSE")
+expect(any(grepl("sel.clear.failed", audit_state$actions, fixed = TRUE)),
+       "failed clear audits sel.clear.failed")
+expect(is.null(store_state$published) && length(store_state$marks) == 0L,
+       "a failed clear never touches the stored record")
 
 cat("unified SEL service tests: OK\n")

@@ -452,11 +452,24 @@ plaintext claim/enroll is refused.  `/etc/hosts` is never modified —
 no-DNS installs carry the management name as a per-request curl
 `--resolve` hint.
 
+**Install modes are explicit, never inferred.**  The installer resolves
+its mode once at startup: `one_command` (credential-free curl|bash —
+bootstrap/begin is mandatory), `bootstrap_compat` (embedded/flagged
+`bst-*` — claim only), `manual` (operator `repo-*`/`enr-*`), and
+`upgrade`/`migrate`.  In `one_command` every bootstrap failure is a hard
+stop with a typed status — `bootstrap_begin_failed` (transport/HTTP
+error), `bootstrap_network_denied` (source outside the management CIDR
+policy), `bootstrap_invalid_response` (malformed reply or missing
+session fields), `bootstrap_credentials_unavailable` (a completed
+session that minted no repo key).  The operator-facing *"no repo key —
+mint one in Agent Management"* hint is reachable only in `manual`/`upgrade`
+modes — the one-command path can never fall through to it.
+
 Each stage reports to `POST /api/v1/bootstrap/progress` so the Jobs
-journal walks `WAITING_FOR_NODE → BOOTSTRAP_STARTED → TRUST_VERIFIED →
-NETWORK_VALIDATING → NETWORK_SELECTED → PROFILE_DETECTING →
-PROFILE_DETECTED → PREFLIGHT_COMPLETE → PACKAGES_INSTALLING →
-PACKAGES_INSTALLED → ENROLLING → CERTIFICATE_ISSUED →
+journal walks `WAITING_FOR_NODE → NETWORK_VALIDATING → NETWORK_SELECTED →
+BOOTSTRAP_STARTED → TRUST_VERIFIED → PREFLIGHT_COMPLETE →
+PACKAGES_INSTALLING → PACKAGES_INSTALLED → PROFILE_DETECTING →
+PROFILE_DETECTED → ENROLLING → CERTIFICATE_ISSUED →
 SERVICES_CONFIGURED → SERVICES_STARTED → HEARTBEAT_WAITING → VERIFYING →
 COMPLETED` (or `FAILED`).  The agent **private key is generated on the
 node** and never leaves it — management sees only the CSR and public
@@ -525,12 +538,20 @@ fetch, keyed repo, enrollment, and heartbeats all verify under the stable
 name regardless of which fabric IP a node fetched through.  Nodes without
 DNS use the curl `--resolve` hint end-to-end — `/etc/hosts` is never
 written.  The installer additionally reports the management-interface
-selection (`NETWORK_SELECT` stage): the agent picks its uplink via
-`agent/cops_agent/netselect.py` — real prefix-length subnet math gated by
-`COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` policy, fabric interfaces such as
-InfiniBand rejected by default, failing closed as
-`no_allowed_management_network` rather than falling back to a public,
-storage, or default-route interface.
+selection (`NETWORK_VALIDATING`/`NETWORK_SELECTED` stages): the agent
+picks its uplink via `agent/cops_agent/netselect.py` — real
+prefix-length subnet math gated by `COPS_MGMT_INTERFACES`/
+`COPS_MGMT_CIDRS` policy.  An interface is eligible only when ALL hold:
+it is UP, it is in the interface allowlist when configured, it is not a
+disallowed fabric (InfiniBand & co. refuse unless the operator names
+them), the management IP is inside the interface's OWN subnet
+(`in_local`), AND the management IP is inside a configured allowed CIDR
+when `COPS_MGMT_CIDRS` is set (`in_policy`).  A destination sitting in an
+allowed CIDR never promotes a NIC whose own subnet lacks it.  A
+malformed `COPS_MGMT_CIDRS` entry fails closed as
+`invalid_management_cidr` — a config typo can never weaken the
+restriction — and selection failure is a hard stop, never a fallthrough
+to a public, storage, or default-route interface.
 
 The installer writes the keyed index URL
 (`https://cops:<key>@host:3836/pypi/simple` + `PIP_CERT` CA pinning),

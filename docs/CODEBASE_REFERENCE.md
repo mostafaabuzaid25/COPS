@@ -155,7 +155,12 @@ Custom notification rules are different: remote Bash/Python execution is an inte
   `sel clear` only on definitive agent non-execution
   (`agent_offline`/`unreachable`/`unsupported`/`not_supported`);
   `timeout` never falls back; exactly one provider executes; one
-  verification re-read afterward.
+  verification re-read afterward.  Three outcomes: `cleared`
+  (executed+verified), `sel_clear_unverified` (executed, verification
+  failed — previous record kept marked `unknown_after_clear`, no
+  fabricated empty SEL, never retried), `sel_clear_failed` (nothing
+  executed).  Audit: `sel.clear.executed`/`verified`/`unverified`/
+  `failed`.
 - fleet fan-out: `bin/cops-sel-live` — agent sweep, then failed targets
   retry through `CopsSelService`; the normalized store feeds Node → SEL
   and Hardware Issues.
@@ -178,9 +183,14 @@ popup titles carry the type label.
 
 `bmc_web` embeds the BMC's own web UI: Xvfb + Chromium →
 `https://<verified-bmc>/` + x11vnc + websockify (TLS errors are not
-bypassed unless `bmc_console_insecure_tls: true`). `kvm` runs through
-`BmcKvmProvider` — vendor/declared provider required, unknown vendors
-report `kvm_unsupported`, no silent fallback to `bmc_web`.
+bypassed unless `bmc_console_insecure_tls: true`). `kvm` dispatches
+through `BmcKvmProvider.start()` (`cops_bmc_kvm_provider()` resolves the
+adapter; `cops_bmc_kvm_provider_start()` executes its launcher contract
+— `embedded_browser` targets the vendor's documented standalone console
+URL through the shared X/noVNC pipeline, never the BMC Web launcher).
+Adapters without a real launcher (`generic_web`, Supermicro iKVM, Lenovo
+XCC) report `kvm_provider_not_implemented`; unknown vendors report
+`kvm_unsupported`; no silent fallback to `bmc_web`.
 
 Interactive SSH may legitimately execute an operator shell on the target. SOL runs through the LANplus OOB provider (`sol activate`/`deactivate` inside the existing tmux/noVNC session machinery; `oob.sol.open` + `sol:interactive` required, `sol_already_active` handled with an authorized deactivate). Console authorization/session isolation must remain separate from cache read permissions.
 

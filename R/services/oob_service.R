@@ -286,7 +286,9 @@ cops_oob_capabilities <- function(node, actor = NULL) {
   # Per-capability availability reason codes:
   #   ""                  available
   #   endpoint_missing    no verified BMC address
-  #   kvm_unsupported     no KVM provider capability for this asset/vendor
+  #   kvm_unsupported     no KVM provider exists for this asset/vendor
+  #   kvm_provider_not_implemented  vendor/adapter known, no executable
+  #                                 launcher implemented
   #   provider_missing    embedded console runtime not installed
   #   credential_missing  no bound OOB credential profile
   #   permission_denied   actor lacks the permission
@@ -384,28 +386,60 @@ cops_oob_is_dell <- function(node, ep = NULL) {
   identical(cops_oob_vendor(node)$vendor, "dell")
 }
 
-# --- BMC console provider model ----------------------------------------------
+# --- BmcKvmProvider model ----------------------------------------------------
 #
-# BmcConsoleProvider registry.  GenericBmcWebProvider serves every verified
-# endpoint (the operator drives the BMC's own web UI, including its virtual
-# console, inside the embedded Chromium session).  Vendor providers enhance
-# the same surface for known vendors; an unknown vendor defaults to
-# kvm_supported = FALSE unless the asset/registry explicitly declares
-# bmc_kvm/bmc_provider — capability must be explicit, never inferred from
-# the mere presence of a BMC address.
-COPS_BMC_CONSOLE_PROVIDERS <- list(
-  generic    = list(id = "generic_web", kvm_supported = TRUE,
-                    note = "Launch the vendor virtual console from the BMC web interface."),
-  dell       = list(id = "dell_idrac", kvm_supported = TRUE,
-                    note = "Launch Virtual Console from the iDRAC web interface."),
-  hpe        = list(id = "hpe_ilo", kvm_supported = TRUE,
-                    note = "Launch the Integrated Remote Console from the iLO web interface."),
-  lenovo     = list(id = "lenovo_xcc", kvm_supported = TRUE,
-                    note = "Launch the remote console from the XClarity Controller web interface."),
-  supermicro = list(id = "supermicro_bmc", kvm_supported = TRUE,
-                    note = "Launch the remote console (iKVM) from the BMC web interface."),
-  unknown    = list(id = "none", kvm_supported = FALSE,
-                    note = "No KVM provider is declared for this asset's vendor.")
+# A KVM provider is a REAL virtual-console execution path — never "open the
+# BMC web UI and click Virtual Console" (that workflow already exists as the
+# bmc_web console and must not be duplicated behind the KVM button).
+#
+# Provider contract — each adapter implements:
+#   detect(node, endpoint)         vendor/adapter identification
+#   capabilities(node, endpoint)   provider descriptor:
+#       list(supported, provider, mode, launcher, console_path, reason, note)
+#   start(node, endpoint, session) launch the console — dispatched through
+#                                  cops_bmc_kvm_provider_start() on the
+#                                  descriptor's launcher
+#   stop(session)                  shared console session cleanup
+#   diagnostics(node, endpoint)    provider id, support state, detail
+#
+# Only adapters with a genuine standalone launch mechanism are supported.
+# "Embedded browser" providers point the COPS X/noVNC session at the
+# vendor's own HTML5 console entry point — the vendor console itself, not
+# the BMC dashboard.  Vendors whose only mechanism is the embedded web UI
+# report kvm_provider_not_implemented rather than re-serving bmc_web.
+#
+# KVM support is explicit, never inferred from the mere presence of a BMC
+# address: an asset with no vendor match and no declaration gets
+# kvm_unsupported.
+COPS_KVM_PROVIDERS <- list(
+  dell_idrac = list(
+    id = "dell_idrac", vendor = "dell",
+    launcher = "embedded_browser", mode = "html5_vconsole",
+    # iDRAC9's documented standalone HTML5 virtual-console entry point.
+    console_path = "/console",
+    note = "Dell iDRAC9 HTML5 Virtual Console (embedded session)"),
+  hpe_ilo = list(
+    id = "hpe_ilo", vendor = "hpe",
+    launcher = "embedded_browser", mode = "html5_irc",
+    # iLO5's documented standalone Integrated Remote Console page.
+    console_path = "/irc.htm",
+    note = "HPE iLO5 Integrated Remote Console (embedded session)"),
+  supermicro_bmc = list(
+    id = "supermicro_bmc", vendor = "supermicro",
+    launcher = NULL, mode = "unimplemented",
+    note = "Supermicro iKVM has no implemented standalone launcher"),
+  lenovo_xcc = list(
+    id = "lenovo_xcc", vendor = "lenovo",
+    launcher = NULL, mode = "unimplemented",
+    note = "XCC remote console is embedded-only — no standalone launcher"),
+  generic_web = list(
+    id = "generic_web", vendor = "generic",
+    launcher = NULL, mode = "unimplemented",
+    note = "The BMC web UI is the bmc_web console — not a KVM provider"),
+  none = list(
+    id = "none", vendor = "unknown",
+    launcher = NULL, mode = "unimplemented",
+    note = "No KVM provider is declared for this asset's vendor")
 )
 
 #' Whether the embedded-console runtime (Xvfb + Chromium + x11vnc) exists on
@@ -424,10 +458,13 @@ cops_bmc_console_runtime_available <- function(which_fn = NULL) {
                which_fn, logical(1)))
 }
 
-#' Resolve the KVM console provider for an asset.  Explicit declaration wins:
-#' asset/inventory field bmc_provider or bmc_kvm=true selects the provider;
-#' otherwise vendor detection picks the vendor provider; unknown vendors get
-#' the `none` provider (KVM NOT SUPPORTED — BMC web still works).
+#' Resolve the KVM console provider for an asset.  Explicit declaration
+#' wins: `bmc_provider` names an adapter id, `bmc_kvm = true` resolves the
+#' detected vendor's adapter, `bmc_kvm = false` opts the asset out.  With no
+#' declaration, vendor detection picks the adapter; unknown vendors get the
+#' `none` provider.  The returned descriptor is the full provider contract —
+#' supported, provider, mode, launcher, console_path, reason, note — and
+#' `supported` is only TRUE when the adapter has an executable launcher.
 cops_bmc_kvm_provider <- function(node, ep = NULL, runtime_ok = NULL) {
   name <- if (is.list(node)) cops_or_dash(node$hostname, node$node) else node
   declared <- ""
@@ -455,39 +492,98 @@ cops_bmc_kvm_provider <- function(node, ep = NULL, runtime_ok = NULL) {
   declared <- tolower(trimws(declared))
 
   vendor <- cops_oob_vendor(node)$vendor
-  prov <- NULL
+  adapter <- NULL
   if (nzchar(declared)) {
     if (declared %in% c("false", "0", "no", "none", "unsupported")) {
       return(list(supported = FALSE, provider = "none",
                   reason = "kvm_unsupported",
                   note = "KVM is explicitly marked unsupported for this asset."))
     }
-    key <- if (declared %in% c("true", "1", "yes")) "generic" else declared
-    prov <- COPS_BMC_CONSOLE_PROVIDERS[[key]]
-    if (is.null(prov)) {
+    # A boolean "has KVM" flag resolves the detected vendor's adapter; an
+    # explicit adapter id selects it directly.
+    if (declared %in% c("true", "1", "yes")) {
+      matches <- Filter(function(a) identical(a$vendor, vendor),
+                        COPS_KVM_PROVIDERS)
+      adapter <- if (length(matches)) matches[[1L]] else NULL
+    } else {
+      adapter <- COPS_KVM_PROVIDERS[[declared]]
+    }
+    if (is.null(adapter)) {
       return(list(supported = FALSE, provider = "none",
                   reason = "kvm_unsupported",
                   note = sprintf("Unknown KVM provider declaration '%s'.",
                                  declared)))
     }
   } else {
-    prov <- COPS_BMC_CONSOLE_PROVIDERS[[vendor]] %||%
-      COPS_BMC_CONSOLE_PROVIDERS$unknown
+    matches <- Filter(function(a) identical(a$vendor, vendor),
+                      COPS_KVM_PROVIDERS)
+    adapter <- if (length(matches)) matches[[1L]] else COPS_KVM_PROVIDERS$none
   }
-  if (!isTRUE(prov$kvm_supported)) {
-    return(list(supported = FALSE, provider = prov$id,
-                reason = "kvm_unsupported", note = prov$note))
+
+  if (is.null(adapter$launcher)) {
+    reason <- if (identical(adapter$id, "none")) "kvm_unsupported"
+              else "kvm_provider_not_implemented"
+    return(list(supported = FALSE, provider = adapter$id,
+                mode = adapter$mode, launcher = NULL,
+                reason = reason, note = adapter$note))
   }
   if (is.null(runtime_ok)) {
     runtime_ok <- tryCatch(cops_bmc_console_runtime_available(),
                            error = function(e) FALSE)
   }
   if (!isTRUE(runtime_ok)) {
-    return(list(supported = FALSE, provider = prov$id,
+    return(list(supported = FALSE, provider = adapter$id,
+                mode = adapter$mode, launcher = adapter$launcher,
                 reason = "provider_missing",
                 note = "Embedded console runtime (Xvfb/Chromium/x11vnc) is not installed on this host."))
   }
-  list(supported = TRUE, provider = prov$id, reason = "", note = prov$note)
+  list(supported = TRUE, provider = adapter$id, mode = adapter$mode,
+       launcher = adapter$launcher,
+       console_path = cops_or_dash(adapter$console_path, ""),
+       reason = "", note = adapter$note)
+}
+
+#' BmcKvmProvider.start — execute the provider's launcher contract.  This is
+#' the ONLY path a KVM console session takes: the provider descriptor must
+#' be supported and carry an executable launcher.  The `embedded_browser`
+#' launcher shares the COPS X/noVNC presentation pipeline but targets the
+#' vendor's own console URL — it never calls the BMC Web launcher.
+cops_bmc_kvm_provider_start <- function(prov, node, ep, session_id) {
+  if (is.null(prov) || !isTRUE(prov$supported) ||
+      is.null(prov$launcher)) {
+    stop(paste("KVM console unavailable:",
+               cops_or_dash(prov$note, "no KVM provider for this asset")))
+  }
+  switch(prov$launcher,
+    embedded_browser = {
+      url <- sprintf("https://%s%s", ep$bmc_ip,
+                     cops_or_dash(prov$console_path, "/"))
+      res <- cops_console_start_x_session_url(session_id, url)
+      res$target <- paste0("bmc-kvm:", ep$bmc_ip)
+      res$provider <- prov$provider
+      res
+    },
+    stop(sprintf("KVM console unavailable: launcher '%s' is not implemented",
+                 cops_or_dash(prov$launcher, "none"))))
+}
+
+#' BmcKvmProvider.stop — shared console session cleanup.
+cops_bmc_kvm_provider_stop <- function(session_id) {
+  tryCatch(cops_console_stop(session_id), error = function(e) FALSE)
+}
+
+#' BmcKvmProvider.diagnostics — provider resolution detail for admins.
+#' Metadata only; no host contact.
+cops_bmc_kvm_diagnostics <- function(node, ep = NULL) {
+  if (is.null(ep)) ep <- tryCatch(cops_oob_endpoint(node),
+                                  error = function(e) NULL)
+  prov <- cops_bmc_kvm_provider(node, ep)
+  list(vendor = cops_oob_vendor(node)$vendor,
+       provider = prov$provider, mode = cops_or_dash(prov$mode, ""),
+       launcher = cops_or_dash(prov$launcher, ""),
+       supported = isTRUE(prov$supported),
+       reason = cops_or_dash(prov$reason, ""),
+       note = cops_or_dash(prov$note, ""))
 }
 
 # --- service operations ------------------------------------------------------
@@ -902,9 +998,10 @@ cops_oob_idrac_url <- function(node, actor = "") {
 }
 
 #' KVM console info for an asset: resolves the explicit KVM provider
-#' capability and reports how the operator reaches the virtual console
-#' (through the BMC web UI via the embedded console session).  KVM is never
-#' claimed from the BMC address alone — a provider capability must exist.
+#' capability and reports the vendor console mechanism.  KVM is never
+#' claimed from the BMC address alone — a provider with an executable
+#' launcher must exist; unsupported/unimplemented providers report their
+#' real reason rather than masquerading as the BMC Web console.
 cops_oob_kvm_console <- function(node, actor = "") {
   if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$bmc.kvm.open),
                      error = function(e) FALSE))) {
@@ -915,14 +1012,16 @@ cops_oob_kvm_console <- function(node, actor = "") {
   if (!isTRUE(ep$ok)) return(cops_error(ep$error_code, ep$message))
   prov <- cops_bmc_kvm_provider(node, ep)
   if (!isTRUE(prov$supported)) {
-    return(cops_error("kvm_unsupported",
+    return(cops_error(cops_or_dash(prov$reason, "kvm_unsupported"),
                       cops_or_dash(prov$note,
                                    "No KVM provider is configured for this asset")))
   }
   cops_oob_audit(actor, cops_oob_node_name(node), "bmc.kvm.open", "ok", ep)
   list(ok = TRUE, data = list(
-    url = sprintf("https://%s/", ep$bmc_ip),
-    provider = prov$provider,
+    url = sprintf("https://%s%s", ep$bmc_ip,
+                  cops_or_dash(prov$console_path, "/")),
+    provider = prov$provider, mode = cops_or_dash(prov$mode, ""),
+    launcher = cops_or_dash(prov$launcher, ""),
     note = prov$note))
 }
 

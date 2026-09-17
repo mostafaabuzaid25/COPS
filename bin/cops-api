@@ -206,6 +206,77 @@ def _site_conf(key, default=""):
     return default
 
 
+def _site_conf_list(key):
+    """Read a list-valued site.yml key and return a canonical
+    comma-separated string.  Accepts the three shapes operators write:
+    ``key: "a,b"``, ``key: [a, b]`` (JSON/YAML inline list), and the YAML
+    block form::
+
+        key:
+          - a
+          - b
+
+    Returns "" when the key is absent."""
+    try:
+        with open(SITE_YML, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    for i, line in enumerate(lines):
+        m = re.match(r"^%s:\s*(.*)$" % re.escape(key), line.strip())
+        if not m:
+            continue
+        rest = m.group(1).strip()
+        if rest.startswith("["):
+            try:
+                return ",".join(str(x).strip()
+                                for x in json.loads(rest))
+            except Exception:
+                rest = rest.strip("[]")
+        if rest:
+            return rest.strip("\"'")
+        # YAML block list: following indented "- item" lines.
+        items = []
+        for sub in lines[i + 1:]:
+            ms = re.match(r"^\s+-\s*(.+?)\s*$", sub)
+            if ms:
+                items.append(ms.group(1).strip("\"'"))
+            elif not sub.strip():
+                continue
+            else:
+                break
+        return ",".join(items)
+    return ""
+
+
+def _sh(value, extra=""):
+    """Sanitize a value substituted into an unquoted shell assignment —
+    keep only shell-word-safe characters; anything else collapses to ""
+    so a crafted value can never break out of the generated script."""
+    v = str(value or "")
+    return v if all(c.isalnum() or c in "._-:/@+=," + extra
+                    for c in v) else ""
+
+
+def _shell_csv(value):
+    """Normalize a policy value (scalar, JSON/YAML inline list, or csv)
+    to a canonical comma-separated string that is always a valid shell
+    string — ``["eno1", "ens224"]`` becomes ``eno1,ens224``, never the
+    JSON literal.  Unsafe entries are dropped, not escaped."""
+    v = str(value or "").strip()
+    if v.startswith("["):
+        try:
+            v = ",".join(str(x).strip() for x in json.loads(v))
+        except Exception:
+            v = v.strip("[]")
+    parts = []
+    for p in v.split(","):
+        p = p.strip().strip("\"'")
+        if p and all(c.isalnum() or c in "._-/:" for c in p):
+            parts.append(p)
+    return ",".join(parts)
+
+
 # Canonical management hostname pinned into node /etc/hosts and the edge
 # cert SANs.  Precedence: COPS_MGMT env, site.yml `mgmt`, the neutral
 # fabric alias (already carried in the SAN list).
@@ -1672,29 +1743,37 @@ class Handler(BaseHTTPRequestHandler):
             isinstance(self.request, ssl.SSLSocket) or
             self.headers.get("X-Forwarded-Proto", "").lower() == "https"
         ) else "http"
+        # Every value substituted into the served shell is sanitized —
+        # the placeholders sit inside the script's own quoting, but a
+        # crafted Host header or config string must never inject shell
+        # syntax.  _sh/_shell_csv keep only shell-word-safe characters.
         body = body.replace("__DEFAULT_SERVER__",
-                            "%s://%s" % (scheme, host))
+                            _sh("%s://%s" % (scheme, host), "[]"))
         # Canonical management name — used for TLS SNI / certificate
         # verification; the node's own resolver (or the --resolve hint)
         # maps it to the fabric IP.  Never written to /etc/hosts.
-        body = body.replace("__COPS_MGMT__", MGMT_NAME)
-        body = body.replace("__COPS_MGMT_DOMAIN__", MGMT_PRIV_DOMAIN)
+        body = body.replace("__COPS_MGMT__", _sh(MGMT_NAME))
+        body = body.replace("__COPS_MGMT_DOMAIN__", _sh(MGMT_PRIV_DOMAIN))
         # Local interface address this request arrived on — the
         # management fabric IP this client should connect to.
         try:
             lip = self.request.getsockname()[0]
         except OSError:
             lip = ""
-        body = body.replace("__COPS_MGMT_IP__", lip)
-        body = body.replace("__COPS_BOOTSTRAP__", token)
-        body = body.replace(
-            "__COPS_MGMT_INTERFACES__",
-            os.environ.get("COPS_MGMT_INTERFACES",
-                           _site_conf("mgmt_interfaces")))
-        body = body.replace(
-            "__COPS_MGMT_CIDRS__",
-            os.environ.get("COPS_MGMT_CIDRS",
-                           _site_conf("mgmt_cidrs")))
+        body = body.replace("__COPS_MGMT_IP__", _sh(lip))
+        body = body.replace("__COPS_BOOTSTRAP__", _sh(token))
+        # Operator network policy — config values may be scalars, JSON
+        # lists, or YAML lists; they are ALWAYS normalized to canonical
+        # comma-separated strings before entering the shell.
+        mgmt_ifaces = os.environ.get("COPS_MGMT_INTERFACES")
+        if mgmt_ifaces is None:
+            mgmt_ifaces = _site_conf_list("mgmt_interfaces")
+        body = body.replace("__COPS_MGMT_INTERFACES__",
+                            _shell_csv(mgmt_ifaces))
+        mgmt_cidrs = os.environ.get("COPS_MGMT_CIDRS")
+        if mgmt_cidrs is None:
+            mgmt_cidrs = _site_conf_list("mgmt_cidrs")
+        body = body.replace("__COPS_MGMT_CIDRS__", _shell_csv(mgmt_cidrs))
         # Agent CA fingerprint — the script's internal trust anchor:
         # the node verifies the CA it downloads against this value
         # before any credential is transmitted.
@@ -1706,7 +1785,7 @@ class Handler(BaseHTTPRequestHandler):
             fp = out.split("=", 1)[-1].strip().replace(":", "").lower()
         except Exception:
             fp = ""
-        body = body.replace("__COPS_CA_FP__", fp)
+        body = body.replace("__COPS_CA_FP__", _sh(fp))
         # Agent CA PEM (base64) — embedded so the node needs no second
         # TLS fetch to establish trust.  The edge context serves the CA
         # alongside the leaf (OpenSSL auto-completes the chain from the
@@ -1723,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
                 ca_b64 = base64.b64encode(cf.read()).decode()
         except Exception:
             ca_b64 = ""
-        body = body.replace("__COPS_CA_B64__", ca_b64)
+        body = body.replace("__COPS_CA_B64__", _sh(ca_b64))
         # Edge SPKI pin — lets a fresh node verify THIS TLS peer without
         # trusting the CA yet:  curl --pinnedpubkey sha256//<pin> ...
         # Hostname/SAN checks still apply; the pin replaces CA trust only.
@@ -1739,7 +1818,7 @@ class Handler(BaseHTTPRequestHandler):
                 hashlib.sha256(der).digest()).decode()
         except Exception:
             pin = ""
-        body = body.replace("__COPS_EDGE_PIN__", pin)
+        body = body.replace("__COPS_EDGE_PIN__", _sh(pin))
         data = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/x-sh")

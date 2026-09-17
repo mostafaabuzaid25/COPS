@@ -23,6 +23,13 @@
 # enrollment, certificates, systemd, updater, first heartbeat, and
 # Jobs progress.
 #
+# INSTALL MODES — determined ONCE near startup, never re-inferred later
+# from incidental variable state:
+#   one_command      curl|bash with NO credential -> POST bootstrap/begin
+#   bootstrap_compat /cops-agent.sh/<bst-*> or --bootstrap -> claim only
+#   manual           explicit repo-*/enr-* credentials
+#   upgrade/migrate  in-place refresh / RPM->pip transition
+#
 # COMPAT mode (deprecated generated-command shape): a script served via
 # /cops-agent.sh/<bst-*> carries a pre-embedded bootstrap token and
 # redeems it through the same claim path — kept working for installs
@@ -176,32 +183,78 @@ _IP="${_HOSTPORT%%:*}"; _PORT="${_HOSTPORT##*:}"; [ "$_PORT" = "$_HOSTPORT" ] &&
 MGMT_HOST="$_IP"
 case "$MGMT_IP" in *.*.*.*) ;; *) MGMT_IP="$_IP" ;; esac
 
+# Install mode — resolved ONCE here, before any network or credential
+# work, and never re-inferred later from whether variables happen to be
+# empty.  Precedence: explicit flags > explicit credentials > embedded
+# bootstrap token > the credential-free one-command flow.
+MODE=one_command
+if [ "$MIGRATE" = 1 ]; then
+    MODE=migrate
+elif [ "$UPGRADE" = 1 ]; then
+    MODE=upgrade
+elif [ -n "$KEY" ] || [ -n "$ENROLL_TOKEN" ]; then
+    MODE=manual
+elif [ -n "$BST" ]; then
+    MODE=bootstrap_compat
+fi
+
 log() { echo "[cops-install] $*"; }
 
 # -- management-network selection --------------------------------------
 # Real prefix math (no hardcoded /24, no route-table or /etc/hosts
-# changes).  An interface is eligible when UP, non-fabric (unless the
-# operator allowlists it), inside COPS_MGMT_INTERFACES (when set), and
-# the management IP lands in its own subnet OR in an allowed
-# COPS_MGMT_CIDRS network.  Failure is hard: no_allowed_management_network.
-NET_IFACE=""; NET_SRCIP=""; NET_CIDR=""
-if [ -n "$MGMT_IP" ] && command -v python3 >/dev/null 2>&1; then
-    _NETSEL="$(python3 - "$MGMT_IP" "$MGMT_IFACES" "$MGMT_CIDRS" <<'PYEOF'
-import ipaddress, json, os, sys
-mgmt_ip, allow_i, allow_c = sys.argv[1], sys.argv[2], sys.argv[3]
-allow_i = [x for x in allow_i.split(",") if x]
+# changes).  An interface is eligible ONLY when ALL of these hold:
+#   interface_up               — operstate up/unknown
+#   interface_allowed          — in COPS_MGMT_INTERFACES when configured
+#   not_disallowed_fabric      — InfiniBand & co. refuse unless the
+#                                operator allowlists them by name
+#   in_local                   — mgmt IP inside the interface's OWN subnet
+#   in_policy                  — when COPS_MGMT_CIDRS is configured, the
+#                                mgmt IP must be inside an allowed CIDR
+# A destination sitting in an allowed CIDR never promotes a NIC whose own
+# subnet lacks it.  Malformed policy fails closed: invalid_management_cidr.
+# Selection failure is a HARD stop — the install never continues into
+# unrelated code paths on a network it could not prove.
+NET_IFACE=""; NET_SRCIP=""; NET_CIDR=""; NET_ERR=""; NET_ERR_DETAIL=""
+if [ -n "$MGMT_IP" ] && command -v python3 >/dev/null 2>&1 \
+        && python3 -c 'import ipaddress, sys
+ipaddress.IPv4Address(sys.argv[1])' "$MGMT_IP" 2>/dev/null; then
+    if ! _NETSEL="$(python3 - "$MGMT_IP" "$MGMT_IFACES" "$MGMT_CIDRS" <<'PYEOF'
+import ipaddress, json, os, subprocess, sys
+# Raw operator policy arrives as comma-separated STRINGS — keep them
+# separate from the parsed lists below (a reused variable previously
+# destroyed the string before it was parsed: AttributeError on .split).
+mgmt_ip = sys.argv[1]
+allow_i_raw = sys.argv[2]
+allow_c_raw = sys.argv[3] if len(sys.argv) > 3 else ""
+allow_i = [x.strip() for x in allow_i_raw.split(",") if x.strip()]
 allow_c = []
-for c in [x for x in allow_c.split(",") if x]:
-    try: allow_c.append(ipaddress.ip_network(c, strict=False))
-    except ValueError: pass
+bad_cidr = None
+for raw in allow_c_raw.split(","):
+    raw = raw.strip()
+    if not raw:
+        continue
+    try:
+        allow_c.append(ipaddress.ip_network(raw, strict=False))
+    except ValueError:
+        bad_cidr = raw
+        break
+if bad_cidr is not None:
+    # A malformed management CIDR is a hard failure — silently dropping
+    # it would weaken the configured network restriction.
+    print(json.dumps({"ok": False, "error": "invalid_management_cidr",
+                      "detail": bad_cidr, "candidates": []}))
+    sys.exit(0)
+sys_root = os.environ.get("COPS_SYSFS_ROOT", "/sys")
 FABRIC = ("ib", "ibp", "ibd", "opx", "hfi", "roce")
-out = subprocess_out = None
 try:
-    import subprocess
     out = subprocess.run(["ip", "-o", "addr", "show"],
-                         capture_output=True, timeout=5).stdout.decode()
+                         stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL,
+                         timeout=5).stdout.decode()
 except Exception:
-    out = ""
+    print(json.dumps({"ok": False, "error": "interface_probe_failed",
+                      "candidates": []}))
+    sys.exit(0)
 ifaces = {}
 for line in out.splitlines():
     p = line.split()
@@ -216,12 +269,15 @@ result = {"ok": False, "error": "no_allowed_management_network",
           "candidates": []}
 for name, addrs in sorted(ifaces.items()):
     try:
-        oper = open("/sys/class/net/%s/operstate" % name).read().strip()
+        oper = open(os.path.join(sys_root, "class/net/%s/operstate"
+                                 % name)).read().strip()
     except OSError:
         oper = "unknown"
-    fabric = os.path.isdir("/sys/class/net/%s/device/infiniband" % name) \
+    fabric = os.path.isdir(os.path.join(
+        sys_root, "class/net/%s/device/infiniband" % name)) \
         or name.startswith(FABRIC)
-    cand = {"interface": name, "fabric": fabric, "up": oper in ("up", "unknown")}
+    cand = {"interface": name, "fabric": fabric,
+            "up": oper in ("up", "unknown")}
     if not cand["up"]:
         cand["reason"] = "interface_down"
     elif fabric and name not in allow_i:
@@ -230,11 +286,12 @@ for name, addrs in sorted(ifaces.items()):
         cand["reason"] = "interface_not_allowed"
     else:
         for ip_s, plen in addrs:
-            net = ipaddress.ip_network("%s/%s" % (ip_s, plen), strict=False)
+            net = ipaddress.ip_network("%s/%s" % (ip_s, plen),
+                                       strict=False)
             in_local = ipaddress.ip_address(mgmt_ip) in net
-            in_policy = any(ipaddress.ip_address(mgmt_ip) in c
-                            for c in allow_c)
-            if in_local or (allow_c and in_policy):
+            in_policy = True if not allow_c else any(
+                ipaddress.ip_address(mgmt_ip) in c for c in allow_c)
+            if in_local and in_policy:
                 cand["allowed_for_cops"] = True
                 cand["source_ip"] = ip_s
                 cand["subnet"] = str(net)
@@ -244,12 +301,18 @@ for name, addrs in sorted(ifaces.items()):
                 result["source_ip"] = ip_s
                 result["subnet"] = str(net)
                 result["mgmt_ip"] = mgmt_ip
-            else:
+            elif not in_local:
                 cand.setdefault("reason", "mgmt_ip_outside_subnet")
+            else:
+                cand.setdefault("reason",
+                                "mgmt_ip_outside_allowed_cidrs")
     result["candidates"].append(cand)
 print(json.dumps(result))
 PYEOF
-)"
+)"; then
+        log "management network selection failed (selector error) — aborting"
+        exit 1
+    fi
     eval "$(printf '%s' "$_NETSEL" | python3 -c '
 import json, sys
 try:
@@ -264,12 +327,18 @@ if d.get("ok"):
     print("NET_SRCIP=%s" % _sh(d.get("source_ip")))
     print("NET_CIDR=%s" % _sh(d.get("subnet")))
 else:
-    print("NET_ERR=%s" % _sh(d.get("error")))')"
-    if [ -n "$NET_IFACE" ]; then
-        log "management interface: $NET_IFACE ($NET_SRCIP in $NET_CIDR)"
-    elif [ -n "${NET_ERR:-}" ]; then
-        log "management network selection: $NET_ERR (mgmt $MGMT_IP)"
+    print("NET_ERR=%s" % (_sh(d.get("error")) or "selection_failed"))
+    print("NET_ERR_DETAIL=%s" % _sh(d.get("detail")))')"
+    if [ -n "$NET_ERR" ]; then
+        log "management network selection: $NET_ERR${NET_ERR_DETAIL:+ ($NET_ERR_DETAIL)} (mgmt $MGMT_IP)"
+        exit 1
+    elif [ -z "$NET_IFACE" ]; then
+        # The selector ran but produced neither a choice nor an error —
+        # fail closed rather than continuing on an unproven network.
+        log "management network selection produced no result — aborting"
+        exit 1
     fi
+    log "management interface: $NET_IFACE ($NET_SRCIP in $NET_CIDR)"
 fi
 
 # Per-request DNS resolution: when the node cannot resolve the management
@@ -301,21 +370,24 @@ export PATH="/usr/local/bin:$PATH"
 mkdir -p /etc/cops-agent
 
 # ---------------------------------------------------------------------
-# AUTO-BOOTSTRAP — the primary install path.  A fresh node that fetched
-# this script with NO operator credential (no bst-*, --key,
-# --enroll-token, --upgrade, --migrate, --version) opens its install
-# session here: POST /api/v1/bootstrap/begin is the single plaintext
-# call of the whole install.  It carries NO credential — the edge gates
-# it by management-network policy (listener binding + mgmt CIDRs), and
-# its trust depends on the approved private management network until
-# certificate enrollment completes (documented tradeoff).  The reply
-# hands back a job-scoped session token, the agent CA (fingerprint-
-# verified below before trust), and the canonical HTTPS edge — every
-# call after this block runs over the CA-verified channel, and the
-# enrolled agent speaks HTTPS/mTLS only.
+# ONE-COMMAND BOOTSTRAP — the primary install path (MODE=one_command).
+# A fresh node that fetched this script with NO operator credential
+# opens its install session here: POST /api/v1/bootstrap/begin is the
+# single plaintext call of the whole install.  It carries NO credential —
+# the edge gates it by management-network policy (listener binding +
+# mgmt CIDRs), and its trust depends on the approved private management
+# network until certificate enrollment completes (documented tradeoff).
+# The reply hands back a job-scoped session token, the agent CA
+# (fingerprint-verified below before trust), and the canonical HTTPS
+# edge — every call after this block runs over the CA-verified channel,
+# and the enrolled agent speaks HTTPS/mTLS only.
+#
+# Failure taxonomy (fail closed — there is NO manual fallback):
+#   bootstrap_begin_failed      transport/HTTP failure reaching the edge
+#   bootstrap_network_denied    source outside the management CIDR policy
+#   bootstrap_invalid_response  malformed reply or missing session fields
 # ---------------------------------------------------------------------
-if [ -z "$BST" ] && [ -z "$KEY" ] && [ -z "$ENROLL_TOKEN" ] \
-        && [ "$UPGRADE" != 1 ]; then
+if [ "$MODE" = "one_command" ]; then
     # Already enrolled + running — nothing to install, and no reason to
     # mint a session for a node that does not need one.
     if systemctl is-active --quiet cops-agent 2>/dev/null \
@@ -329,11 +401,22 @@ if [ -z "$BST" ] && [ -z "$KEY" ] && [ -z "$ENROLL_TOKEN" ] \
     _HN="$(printf '%s' "$_HN" | tr -cd 'A-Za-z0-9._-')"
     _NET_BEGIN="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"error\":\"${NET_ERR:-}\"}"
     log "opening bootstrap session on $SERVER"
-    _BEGIN="$(curl -fsS --max-time 15 $CURL_NET \
+    # -w captures the HTTP status WITHOUT -f so a policy refusal's JSON
+    # body/status survives — a 403 is bootstrap_network_denied, not a
+    # transport error.
+    _BEGIN_RAW="$(curl -sS --max-time 15 $CURL_NET \
         -X POST -H "Content-Type: application/json" \
         -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
-        "$SERVER/api/v1/bootstrap/begin")" \
-        || { log "bootstrap begin FAILED — node must be on the approved management network"; exit 1; }
+        -w '\n%{http_code}' \
+        "$SERVER/api/v1/bootstrap/begin" 2>/dev/null)" \
+        || { log "bootstrap_begin_failed — node must be on the approved management network"; exit 1; }
+    _BEGIN_CODE="$(printf '%s' "$_BEGIN_RAW" | tail -n 1)"
+    _BEGIN="$(printf '%s' "$_BEGIN_RAW" | sed '$d')"
+    case "$_BEGIN_CODE" in
+        2*) ;;
+        403) log "bootstrap_network_denied — source outside the management network policy"; exit 1 ;;
+        *)   log "bootstrap_begin_failed (HTTP ${_BEGIN_CODE:-000})"; exit 1 ;;
+    esac
     eval "$(printf '%s' "$_BEGIN" | python3 -c '
 import json, sys
 try:
@@ -360,10 +443,22 @@ print("BS_MGMT_IP=%s" % _s(m.get("ip")))
 print("BS_MGMT_DOMAIN=%s" % _s(m.get("domain")))')"
     case "${BSERR:-}" in
         "") ;;
-        *) log "bootstrap begin refused: $BSERR ${BSMSG:-}"; exit 1 ;;
+        bad_response)
+            log "bootstrap_invalid_response — malformed begin reply"; exit 1 ;;
+        forbidden|network_denied|unauthorized_network)
+            log "bootstrap_network_denied: ${BSMSG:-source outside management policy}"
+            exit 1 ;;
+        *) log "bootstrap_begin_failed: $BSERR ${BSMSG:-}"; exit 1 ;;
     esac
+    # Required fields are checked explicitly — a reply without a session
+    # token + job id is an invalid response, never a credential prompt.
     [ -n "${BST:-}" ] && [ -n "${BST_JOB:-}" ] \
-        || { log "bootstrap begin returned no session"; exit 1; }
+        || { log "bootstrap_invalid_response — no session token/job"; exit 1; }
+    if [ -z "$EMBED_CA_B64" ] && [ -z "${BS_CA_B64:-}" ] \
+            && [ -z "$CA_PEM" ] && [ ! -s "$CA_FILE" ]; then
+        log "bootstrap_invalid_response — no agent CA material in begin reply"
+        exit 1
+    fi
     # The begin reply supplies the agent CA for scripts that were not
     # edge-served (static repo copies); the embedded placeholder wins.
     [ -z "$EMBED_CA_B64" ] && EMBED_CA_B64="${BS_CA_B64:-}"
@@ -549,15 +644,21 @@ for k, v in (("BST_JOB", x.get("job_id")), ("BS_KEY", x.get("repo_key")),
     [ -n "${BS_VER:-}" ] && [ -z "$PIN_VER" ] && PIN_VER="$BS_VER"
     [ -n "${BS_ROLE:-}" ] && [ -z "$ROLE" ] && ROLE="$BS_ROLE"
     [ -n "$BST_JOB" ] || { log "claim returned no job id"; exit 1; }
-    bst_stage TRUST_VERIFIED "agent CA verified; bootstrap claimed"
+    # Journal the network/bootstrap narrative in order — the install Job
+    # reads this as the stage timeline.
+    bst_stage NETWORK_VALIDATING "management interface policy check"
     if [ -n "$NET_IFACE" ]; then
         bst_stage NETWORK_SELECTED \
             "$NET_IFACE src=$NET_SRCIP net=$NET_CIDR -> $MGMT_IP"
     elif [ -n "${NET_ERR:-}" ]; then
-        bst_stage NETWORK_VALIDATING "management selection: $NET_ERR"
         bst_die NO_MGMT_NETWORK \
-            "no_allowed_management_network for $MGMT_IP"
+            "management network selection: $NET_ERR"
+    else
+        bst_stage NETWORK_SELECTED \
+            "selection skipped (no IPv4 mgmt hint)"
     fi
+    bst_stage BOOTSTRAP_STARTED "session $BST_JOB claimed"
+    bst_stage TRUST_VERIFIED "agent CA verified; bootstrap claimed"
     # Claim-supplied wheel paths let no-DNS installs fetch the pinned
     # wheels by curl --resolve (pip cannot resolve MGMT_HOST without
     # /etc/hosts edits, which are never made).
@@ -577,9 +678,23 @@ if [ -z "$KEY" ] && [ "$UPGRADE" = 1 ] && [ -s /etc/cops-agent/repo.key ]; then
 fi
 
 if [ -z "$KEY" ]; then
-    log "no repo key — mint one in Agent Management, then:"
-    log "  bash install.sh <repo-key> <enr-token> [role]   (two separate credentials)"
-    exit 2
+    case "$MODE" in
+        one_command|bootstrap_compat)
+            # A bootstrap-mode run that reached this point minted no repo
+            # key — that is an internal bootstrap failure, NEVER an
+            # operator omission.  The operator-facing "mint a repo key"
+            # guidance is valid for explicit manual installs only and
+            # must never appear on the curl|bash path.
+            log "bootstrap_credentials_unavailable — session yielded no repo key"
+            [ -n "${BST_JOB:-}" ] && bst_stage FAILED \
+                "bootstrap credentials unavailable" \
+                bootstrap_credentials_unavailable 2>/dev/null
+            exit 1 ;;
+        *)
+            log "no repo key — mint one in Agent Management, then:"
+            log "  bash install.sh <repo-key> <enr-token> [role]   (two separate credentials)"
+            exit 2 ;;
+    esac
 fi
 ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
 
@@ -833,7 +948,7 @@ fi
 #     old one (the dev15/dev16 split-brain class); success is credited only
 #     when each service's OWN API reports the installed version.
 _probe_ver() {  # $1=port $2=path -> running version or ""
-    _p_scheme=http; _p_hosts="127.0.0.1"
+    _p_scheme=http; _p_hosts="127.0.0.1${NET_SRCIP:+ $NET_SRCIP}"
     _p_cert=""
     # TLS only when the node is actually enrolled (agent.crt exists) —
     # --ca alone yields plaintext-serving services on the deferred path.
@@ -842,7 +957,9 @@ _probe_ver() {  # $1=port $2=path -> running version or ""
         _p_cert="--cacert /etc/cops-agent/ca.crt"
         # The enrolled cert carries local IPs + hostname + FQDN as SANs —
         # try each so the probe verifies without --insecure anywhere.
-        _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) $(hostname 2>/dev/null)"
+        # NET_SRCIP is explicit: when the selector bound the agent to the
+        # management source address, that is exactly where it listens.
+        _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) $(hostname 2>/dev/null)${NET_SRCIP:+ $NET_SRCIP}"
     fi
     for _h in $_p_hosts; do
         [ -z "$_h" ] && continue

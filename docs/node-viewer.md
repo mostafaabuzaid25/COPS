@@ -100,7 +100,11 @@ System Event Log — the canonical per-node SEL surface, loaded on demand:
 - **Export CSV** button downloads the SEL as a CSV file
 - **Clear SEL** button (admin, confirmation-gated) clears through
   `CopsSelService.clear()` — agent local clear first, LANplus only when
-  the agent definitively did not execute; never both
+  the agent definitively did not execute; never both.  A clear that
+  executed but could not be verified shows
+  `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL — the previous
+  events are kept marked `unknown_after_clear`, never replaced by a
+  fabricated empty SEL, and no second clear runs automatically
 
 Events table columns: Severity (pill), Time, Sensor, Description.
 
@@ -150,11 +154,18 @@ type-identified titles:
   embedded noVNC session (Xvfb + Chromium → `https://<bmc-ip>/` +
   x11vnc + websockify).  Needs a verified endpoint and permission — no
   LANplus credential.
-- **KVM CONSOLE** (`kvm`) — the vendor remote console through
-  `BmcKvmProvider` (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or an
-  explicit `bmc_provider`/`bmc_kvm` declaration).  An unknown vendor
-  disables the button with `kvm_unsupported`; it never silently opens
-  BMC Web instead.
+- **KVM CONSOLE** (`kvm`) — the vendor remote console through a real
+  `BmcKvmProvider` execution contract.  An adapter is enabled only when
+  it carries an executable launcher: iDRAC9's documented standalone
+  virtual console (`https://<bmc>/console`) and iLO5's Integrated Remote
+  Console (`https://<bmc>/irc.htm`) run through the same X/noVNC
+  pipeline against the vendor console URL — never the BMC Web launcher.
+  Adapters whose only mechanism is the BMC web UI (Supermicro iKVM,
+  Lenovo XCC, `generic_web`) disable the button with
+  `kvm_provider_not_implemented`; an unknown vendor reports
+  `kvm_unsupported`; an explicit `bmc_provider`/`bmc_kvm` declaration
+  wins.  It never silently opens BMC Web instead — OPEN BMC already
+  provides that workflow.
 - **SERIAL CONSOLE** (`sol`) — LANplus `sol activate` through
   `CopsOobProvider`.
 

@@ -259,10 +259,13 @@ journal aborts the action) and audited. Drain/resume requires an operator
 or admin and validated node/reason values. SEL clear archives evidence
 before the destructive clear workflow on both planes.
 Fleet SEL operations (`bin/cops-sel-live`) fan out over the node agents'
-`GET/POST /api/v1/sel` endpoints — in-band only. An unreachable agent is
-a failed target, never retried through another transport. The OOB
-provider's `sel list`/`sel clear` are operator-triggered control actions,
-not collection, and run under `oob.sel.read`/`oob.sel.clear`.
+`GET/POST /api/v1/sel` endpoints; agent-failed targets get one retry
+through `CopsSelService`, which applies its own fallback eligibility —
+LANplus `sel elist`/`sel clear` runs only as that audited service
+fallback under `oob.sel.read`/`oob.sel.clear`, never as a second
+collector. A clear that executes without verification resolves to
+`sel_clear_unverified` (never a fake empty SEL, never retried); audit
+distinguishes `sel.clear.executed`/`verified`/`unverified`/`failed`.
 A clear is successful only after a live post-clear read contains no actionable
 records; failures preserve the previous evidence and are reported as stale.
 

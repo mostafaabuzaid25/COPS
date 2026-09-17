@@ -198,7 +198,13 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/v1/bootstrap/begin":
             # The ONE unauthenticated POST: the management network is the
             # trust boundary; the reply hands back the session token +
-            # agent CA + canonical HTTPS edge.
+            # agent CA + canonical HTTPS edge.  $T/begin_fail injects an
+            # HTTP 500 so a scenario can prove the installer fails closed
+            # instead of falling through to the legacy credential prompt.
+            if os.path.exists(os.path.join(D, "begin_fail")):
+                self._j({"ok": False, "error": {
+                    "status": "injected_failure",
+                    "message": "begin boom"}}, 500); return
             st = bs_state(); st["begun"] = True; bs_save(st)
             self._j({"ok": True, "data": {
                 "job_id": BS_JOB, "token": BS_TOKEN,
@@ -230,7 +236,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self._j({"ok": True, "data": {
                 "job_id": BS_JOB, "repo_key": "repo-E2EKEY",
                 "enroll_token": "enr-E2ETOK", "version": VER,
-                "role": "cpu"}}); return
+                "role": "auto"}}); return
         m = re.match(r"^/api/v1/bootstrap/([\w.:-]+)/progress$", p)
         if m:
             tok = (self.headers.get("Authorization") or "") \
@@ -460,13 +466,30 @@ chmod 755 "$T/stubs/systemctl"
 
 cat > "$T/stubs/hostname" <<'HNEOF'
 #!/bin/sh
+# -I mirrors a real multihomed node: every local IP, including the
+# fixture NIC's (e2e0 127.0.0.2) the selector binds the agent to.
 case "$1" in
-    -I) echo "127.0.0.1" ;;
+    -I) echo "127.0.0.1 127.0.0.2" ;;
     -f) echo "edge-node.test" ;;
     *)  echo "edge-node" ;;
 esac
 HNEOF
 chmod 755 "$T/stubs/hostname"
+
+# ip: the netns only has loopback, so `ip -o addr show` is stubbed with a
+# fixture management NIC (e2e0 127.0.0.2/8 — a non-"lo" name the real
+# selector accepts; curl --interface 127.0.0.2 still binds on loopback).
+# This exercises the REAL embedded selector end-to-end — the exact code
+# path that crashed on hpcmaster1.
+cat > "$T/stubs/ip" <<IPEOF
+#!/bin/sh
+case "\$*" in
+    *"addr show"*)
+        printf '2: e2e0    inet 127.0.0.2/8 brd 127.255.255.255 scope global e2e0\n' ;;
+    *) exit 0 ;;
+esac
+IPEOF
+chmod 755 "$T/stubs/ip"
 
 # hosts: the edge name resolves inside the sandbox
 printf '127.0.0.1 localhost edge.test edge-node edge-node.test\n' > "$T/hosts"
@@ -705,7 +728,7 @@ if [ "$rc" -eq 0 ] && grep -q "redeeming bootstrap token" "$T/bs.log"; then
     ok "--bootstrap install completes (rc=0)"
 else bad "--bootstrap install failed (rc=$rc)"; fi
 
-WANT_STAGES="TRUST_VERIFIED PREFLIGHT_COMPLETE PACKAGES_INSTALLING PACKAGES_INSTALLED ENROLLING CERTIFICATE_ISSUED SERVICES_CONFIGURED SERVICES_STARTED HEARTBEAT_WAITING VERIFYING COMPLETED"
+WANT_STAGES="NETWORK_VALIDATING NETWORK_SELECTED BOOTSTRAP_STARTED TRUST_VERIFIED PREFLIGHT_COMPLETE PACKAGES_INSTALLING PACKAGES_INSTALLED PROFILE_DETECTING PROFILE_DETECTED ENROLLING CERTIFICATE_ISSUED SERVICES_CONFIGURED SERVICES_STARTED HEARTBEAT_WAITING VERIFYING COMPLETED"
 GOT_STAGES=$(/usr/bin/python3 -c \
     'import json; print(" ".join(json.load(open("'"$T"'/bootstrap_state.json"))["stages"]))' \
     2>/dev/null)
@@ -820,7 +843,41 @@ if /usr/bin/python3 -c 'import json,sys; s=json.load(open("'"$T"'/bootstrap_stat
         2>/dev/null; then
     ok "HTTP bootstrap enrollment consumed the session"
 else bad "HTTP bootstrap session not consumed"; fi
+# The REAL embedded selector ran end-to-end: the stub NIC (e2e0
+# 127.0.0.2/8) contains mgmt 127.0.0.1 — selection must succeed and the
+# journal must show the ordered network/bootstrap stages.
+if grep -q "management interface: e2e0" "$T/http_boot.log"; then
+    ok "embedded selector selected the fixture NIC (no AttributeError)"
+else bad "network selection did not produce an interface"; fi
+GOT_STAGES=$(/usr/bin/python3 -c \
+    'import json; print(" ".join(json.load(open("'"$T"'/bootstrap_state.json"))["stages"]))' \
+    2>/dev/null)
+if [ "$GOT_STAGES" = "$WANT_STAGES" ]; then
+    ok "one-command stage sequence journaled in order"
+else bad "one-command stage journal mismatch: $GOT_STAGES"; fi
 stop_svcs
+
+# --- Scenario 16: bootstrap-begin HTTP 500 -> fail closed -------------
+# The exact live regression: the installer must STOP at begin failure —
+# never fall through to the legacy "no repo key" operator prompt.
+reset_node
+rm -f "$T/bootstrap_state.json"
+touch "$T/begin_fail"
+run_sandbox <<S16
+bash -c "curl -fsSL http://edge.test:3836/cops-agent.sh | bash" \
+    >"$T/beginfail.log" 2>&1
+echo \$? > "$T/beginfail.rc"
+S16
+rm -f "$T/begin_fail"
+rc=$(SRC beginfail)
+if [ "$rc" -ne 0 ] && grep -q "bootstrap_begin_failed" "$T/beginfail.log"; then
+    ok "begin HTTP 500 aborts the install (bootstrap_begin_failed)"
+else bad "begin failure did not fail closed (rc=$rc)"; fi
+if ! grep -q "no repo key" "$T/beginfail.log" \
+        && ! grep -q "mint one in Agent Management" "$T/beginfail.log" \
+        && ! grep -q "bash install.sh <repo-key>" "$T/beginfail.log"; then
+    ok "no legacy credential prompt on the one-command path"
+else bad "legacy 'no repo key' fallthrough still reachable"; fi
 
 echo "== fresh-node E2E: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]

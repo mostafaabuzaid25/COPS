@@ -2444,7 +2444,7 @@ cops_sel_async_parse <- function(check) {
   err <- parsed$error
   cops_error(if (!is.null(err$status)) err$status else "command_failed",
             if (!is.null(err$message)) err$message else "Backend reported an error",
-            err$detail)
+            err$detail, data = err$data)
 }
 
 # ---------------------------------------------------------------------------

@@ -268,8 +268,100 @@ expect(!any(grepl("kvm", names(COPS_OOB_LANPLUS_OPS), ignore.case = TRUE)),
 cops_bmc_console_runtime_available <- function(which_fn = NULL) TRUE
 kvm <- cops_oob_kvm_info("comp340", actor = "op1")
 expect(isTRUE(kvm$ok) && grepl("Virtual Console", kvm$data$note) &&
-         identical(kvm$data$provider, "dell_idrac"),
+         identical(kvm$data$provider, "dell_idrac") &&
+         identical(kvm$data$launcher, "embedded_browser"),
        "Dell KVM resolves through the dell_idrac provider — no invented URL")
+
+# The provider contract: a supported descriptor MUST carry an executable
+# launcher + mode + console target — never supported=TRUE alone.
+prov_dell <- cops_bmc_kvm_provider("comp340")
+expect(isTRUE(prov_dell$supported) && identical(prov_dell$launcher,
+       "embedded_browser") && nzchar(prov_dell$console_path) &&
+       identical(prov_dell$provider, "dell_idrac"),
+       "supported provider descriptor carries the executable launcher contract")
+
+# Diagnostics report the full contract — provider, mode, launcher,
+# support, reason, note — metadata only.
+diag <- cops_bmc_kvm_diagnostics("comp340")
+expect(identical(diag$provider, "dell_idrac") && isTRUE(diag$supported) &&
+       identical(diag$launcher, "embedded_browser") &&
+       nzchar(diag$mode) && !nzchar(diag$reason) && nzchar(diag$note),
+       "KVM diagnostics expose provider/mode/launcher/support/reason/note")
+
+# generic_web is NOT a KVM provider — "open the BMC web UI and pick
+# Virtual Console" is the bmc_web console's own workflow, so an adapter
+# with no real launcher reports kvm_provider_not_implemented.
+prov_gen <- cops_bmc_kvm_provider("comp340")  # resolved via vendor → dell
+expect(!identical(prov_gen$provider, "generic_web") ||
+       !isTRUE(prov_gen$supported),
+       "generic_web is never a supported KVM provider")
+gen_adapter <- COPS_KVM_PROVIDERS$generic_web
+expect(is.null(gen_adapter$launcher) && identical(gen_adapter$mode,
+       "unimplemented"),
+       "the generic_web adapter carries no executable launcher")
+
+# BmcKvmProvider.start dispatches the launcher contract — never the BMC
+# Web launcher.  Stub the URL-parameterized X pipeline and the web
+# launcher to prove which backend a KVM start takes.
+.test_env$kvm_url <- NULL; .test_env$web_calls <- 0L
+cops_console_start_x_session_url <- function(session_id, url) {
+  .test_env$kvm_url <- url
+  list(token = paste0(session_id, ": 127.0.0.1:16000"),
+       target = "127.0.0.1:16000")
+}
+cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
+  .test_env$web_calls <- .test_env$web_calls + 1L
+  stop("BMC Web launcher must never serve a KVM session")
+}
+ep_dell <- cops_oob_endpoint("comp340")
+kvm_sess <- cops_bmc_kvm_provider_start(prov_dell, "comp340", ep_dell,
+                                        "sess-kvm-1")
+expect(identical(.test_env$kvm_url, "https://10.0.0.40/console") &&
+       identical(.test_env$web_calls, 0L) &&
+       identical(kvm_sess$provider, "dell_idrac"),
+       "provider start launches the vendor console URL, never the BMC Web launcher")
+unsup <- tryCatch({
+  cops_bmc_kvm_provider_start(
+    list(supported = FALSE, provider = "generic_web", launcher = NULL,
+         note = "not a KVM provider"), "comp340", ep_dell, "sess-kvm-2")
+  FALSE
+}, error = function(e) grepl("KVM console unavailable", conditionMessage(e),
+                             fixed = TRUE))
+expect(unsup && identical(.test_env$web_calls, 0L),
+       "an unsupported provider descriptor can never start a KVM session")
+
+# Explicit declarations: bmc_provider names the adapter id (wins over
+# vendor detection), bmc_kvm = true resolves the detected vendor's
+# adapter, = false opts the asset out.
+.test_env$inventory$bmc_provider <- ""
+.test_env$inventory$bmc_kvm <- ""
+.test_env$inventory <- rbind(.test_env$inventory, data.frame(
+  hostname = c("decl1", "decl2", "decl3", "decl4"),
+  bmc_ip = c("10.0.0.60", "10.0.0.61", "10.0.0.62", "10.0.0.63"),
+  bmc_user = "",
+  manufacturer = c("Supermicro", "Supermicro", "Dell Inc.", "Dell Inc."),
+  bmc_check = "",
+  bmc_provider = c("hpe_ilo", "", "", ""),
+  bmc_kvm = c("", "true", "true", "false"),
+  stringsAsFactors = FALSE))
+.test_env$bmc_map <- c(.test_env$bmc_map, decl1 = "10.0.0.60",
+                       decl2 = "10.0.0.61", decl3 = "10.0.0.62",
+                       decl4 = "10.0.0.63")
+
+p1 <- cops_bmc_kvm_provider("decl1")
+expect(isTRUE(p1$supported) && identical(p1$provider, "hpe_ilo"),
+       "explicit bmc_provider declaration wins over vendor detection")
+p2 <- cops_bmc_kvm_provider("decl2")
+expect(!isTRUE(p2$supported) &&
+       identical(p2$reason, "kvm_provider_not_implemented") &&
+       identical(p2$provider, "supermicro_bmc"),
+       "bmc_kvm=true resolves the vendor adapter — honest not_implemented")
+p3 <- cops_bmc_kvm_provider("decl3")
+expect(isTRUE(p3$supported) && identical(p3$provider, "dell_idrac"),
+       "bmc_kvm=true on a supported vendor enables the KVM provider")
+p4 <- cops_bmc_kvm_provider("decl4")
+expect(!isTRUE(p4$supported) && identical(p4$reason, "kvm_unsupported"),
+       "bmc_kvm=false opts the asset out of KVM")
 
 # ---------------------------------------------------------------------------
 # Capability dependency split: bmc.web.open/bmc.kvm.open need
@@ -278,7 +370,8 @@ expect(isTRUE(kvm$ok) && grepl("Virtual Console", kvm$data$note) &&
 # ---------------------------------------------------------------------------
 .test_env$inventory <- rbind(.test_env$inventory, data.frame(
   hostname = "comp341", bmc_ip = "10.0.0.41", bmc_user = "",
-  manufacturer = "Dell Inc.", bmc_check = "", stringsAsFactors = FALSE))
+  manufacturer = "Dell Inc.", bmc_check = "",
+  bmc_provider = "", bmc_kvm = "", stringsAsFactors = FALSE))
 .test_env$bmc_map <- c(.test_env$bmc_map, comp341 = "10.0.0.41")
 
 caps <- cops_oob_capabilities("comp341", actor = "op1")
@@ -301,15 +394,19 @@ expect(all(c("bmc.web.open", "bmc.kvm.open", "power.status", "sel.list",
              "sel.clear", "sol.open") %in% caps340$caps),
        "bound credential unlocks the LANplus caps")
 
-# Non-Dell: generic navigation AND a vendor KVM provider stay available —
-# vendor detection enhances, it never gates.
+# Supermicro: generic navigation stays available, but iKVM has no
+# implemented standalone launcher — the adapter honestly reports
+# kvm_provider_not_implemented rather than duplicating the bmc_web
+# console behind the KVM button.
 .test_env$inventory$manufacturer[
   .test_env$inventory$hostname == "comp340"] <- "Supermicro"
 caps_nd <- cops_oob_capabilities("comp340", actor = "op1")
 expect("bmc.web.open" %in% caps_nd$caps,
        "non-Dell keeps generic BMC web navigation")
-expect("bmc.kvm.open" %in% caps_nd$caps,
-       "known vendor (Supermicro) resolves its KVM provider")
+expect(!"bmc.kvm.open" %in% caps_nd$caps &&
+       identical(caps_nd$caps_detail$bmc.kvm.open$reason,
+                 "kvm_provider_not_implemented"),
+       "Supermicro iKVM reports kvm_provider_not_implemented — no fake KVM")
 expect("power.status" %in% caps_nd$caps,
        "non-Dell keeps LANplus power")
 

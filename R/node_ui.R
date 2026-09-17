@@ -1061,10 +1061,18 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   }
   if (!isTRUE(result$ok)) {
     err <- result$error
+    st <- if (!is.null(err)) cops_or_dash(err$status) else ""
     msg <- if (!is.null(err)) cops_or_dash(err$message) else "Collection failed"
     detail <- if (!is.null(err)) err$detail else NULL
+    # A clear that executed without a verified outcome is reported
+    # distinctly — never as SEL EMPTY, never as success.
+    title <- switch(st,
+      sel_clear_unverified = "CLEAR SENT — VERIFICATION FAILED",
+      sel_clear_failed = "SEL CLEAR FAILED",
+      sel_unavailable = "SEL UNAVAILABLE",
+      "SEL collection failed")
     return(tagList(actions, div(class = "cops-sel-empty",
-      div(class = "cops-sel-empty-title", "SEL collection failed"),
+      div(class = "cops-sel-empty-title", title),
       div(class = "cops-sel-empty-sub", msg),
       if (!is.null(detail)) div(class = "cops-sel-empty-sub", detail) else NULL)))
   }
@@ -1089,6 +1097,18 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   collected_at <- cops_or_dash(data$collected_at)
   cached <- isTRUE(data$cached)
   entry_count <- if (is.null(data$entries)) length(events) else data$entries
+
+  # A clear that executed but could not be verified keeps the previous
+  # events — the record is marked, never presented as a proven-empty SEL.
+  state_note <- if (identical(data$sel_state, "unknown_after_clear"))
+    div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title",
+          "CLEAR SENT — VERIFICATION FAILED"),
+      div(class = "cops-sel-empty-sub",
+          paste("The log state after the clear is unknown. The events below",
+                "are the last known contents — press REFRESH SEL to",
+                "reconcile.")))
+  else NULL
 
   # Meta line with source and timestamp
   meta <- div(class = "cops-sel-meta",
@@ -1136,6 +1156,7 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   tagList(
     meta,
     actions,
+    state_note,
     events_table
   )
 }
@@ -1231,6 +1252,7 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     switch(d$reason,
       endpoint_missing   = "BMC address missing",
       kvm_unsupported    = "no KVM provider for this asset",
+      kvm_provider_not_implemented = "vendor KVM has no standalone launcher — use OPEN BMC",
       provider_missing   = "embedded console runtime not installed",
       credential_missing = "BMC credential missing",
       permission_denied  = "not permitted for your role",

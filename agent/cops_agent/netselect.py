@@ -155,11 +155,18 @@ def select_management_route(mgmt_addrs, allowed_ifaces=None,
     ifaces = enumerate_interfaces() if interfaces is None else interfaces
     allow_i = parse_policy_list(allowed_ifaces)
     allow_c = []
+    bad_cidr = None
     for c in parse_policy_list(allowed_cidrs):
         try:
             allow_c.append(ipaddress.ip_network(c, strict=False))
         except ValueError:
-            continue
+            bad_cidr = c
+            break
+    if bad_cidr is not None:
+        # Fail closed: a malformed management CIDR must never silently
+        # weaken the configured network restriction.
+        return {"ok": False, "error": "invalid_management_cidr",
+                "detail": bad_cidr, "candidates": []}
 
     candidates = []
     for iface in ifaces:

@@ -82,11 +82,14 @@ OOB CONTROL PLANE (explicit, audited, journaled)
     distinct console session types inside the shared COPS noVNC popup:
        bmc_web = Xvfb + Chromium -> https://<verified-bmc>/ + x11vnc
                  (the BMC's own web UI embedded in the popup)
-       kvm     = BmcKvmProvider -> vendor remote console -> noVNC popup
-                 (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or an
-                  explicit bmc_provider/bmc_kvm declaration; an unknown
-                  vendor reports kvm_unsupported — never an alias for
-                  bmc_web, never a LANplus capability)
+       kvm     = BmcKvmProvider.start() -> vendor remote console ->
+                 noVNC popup — a real provider execution contract:
+                 supported only with an executable launcher (iDRAC9
+                 https://<bmc>/console, iLO5 /irc.htm through the shared
+                 X/noVNC pipeline); Supermicro iKVM / Lenovo XCC /
+                 generic_web report kvm_provider_not_implemented — an
+                 unknown vendor reports kvm_unsupported — never an alias
+                 for bmc_web, never a LANplus capability
     Session keys are node + console_type, so BMC Web and KVM coexist on
     the same asset; popup titles carry the type label.
 
@@ -176,7 +179,13 @@ primary clear, and `CopsOobProvider` LANplus `sel elist`/`sel clear` is
 the audited fallback lane — engaged only on agent failure (reads) or
 definitive non-execution (`agent_offline`/`unreachable`/`unsupported`;
 clears). An empty healthy SEL never triggers fallback; a `timeout` never
-falls back for clear. Records carry `source_type`/`transport` provenance
+falls back for clear. A clear that executed but could not be verified
+reports `sel_clear_unverified` (`clear_executed`, `clear_verified =
+false`, `sel_state = unknown_after_clear`) — the previous record is
+kept, no fabricated empty SEL is published, and no provider retries.
+Audit outcomes are distinct: `sel.clear.executed` /
+`sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
+Records carry `source_type`/`transport` provenance
 and one normalized store feeds both the Node → SEL tab and Hardware
 Issues.
 

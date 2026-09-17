@@ -46,9 +46,10 @@ rack_rows <- c(
   # Vendor-neutral BMC coverage: an HPE iLO asset and an unknown-vendor
   # asset — generic OPEN BMC must render for both; KVM is provider-gated.
   "hpe001,KH03,6,1,cpu,192.0.2.50,root,open",
-  # gen001 keeps bmc_check empty — any vendor-ish token would classify the
-  # asset 'generic' (KVM-capable); this row must stay 'unknown' so KVM
-  # resolves to the explicit kvm_unsupported reason.
+  # gen001 keeps bmc_check empty — the row must stay 'unknown' so KVM
+  # resolves to the explicit kvm_unsupported reason.  (Even a 'generic'
+  # vendor would map to the generic_web adapter, which carries no real
+  # launcher → kvm_provider_not_implemented.)
   "gen001,KH03,7,1,cpu,192.0.2.51,root,",
   "gpu001,KH01,10,2,gpu,,,",
   # One verified vertical PDU (explicit bay) + one unverified (blank ru ->

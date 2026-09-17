@@ -215,6 +215,10 @@ curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/age
 
 SEL clear is token-gated on the in-band path. `CopsSelService` treats the agent as primary and, when the agent read/clear fails, may fall back to LANplus `sel elist`/`sel clear` against the verified BMC endpoint under `oob.sel.read`/`oob.sel.clear` — with confirmation, Jobs journaling, an archive-first discipline, and a post-clear refresh. The SEL tab's source badge shows `AGENT` or `OOB LANPLUS`; diagnostics retain both attempts when both fail. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`.
 
+A clear has three outcomes: `cleared` (verified by re-read), `sel_clear_unverified` (the command executed or may have — a timeout counts — but verification failed or found records remaining), and `sel_clear_failed` (no provider executed). `sel_clear_unverified` never publishes `events = []`: the previous record stays marked `unknown_after_clear`, the SEL tab shows `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL, and **no automatic retry runs on any provider** — investigate manually, then REFRESH SEL to reconcile. Audit distinguishes `sel.clear.executed` / `sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
+
+KVM CONSOLE availability reasons: `kvm_provider_not_implemented` (vendor adapter exists but has no real standalone launcher — e.g. Supermicro iKVM, Lenovo XCC, `generic_web`; use OPEN BMC and pick the vendor's Virtual Console there), `kvm_unsupported` (no adapter for the vendor, or `bmc_kvm = false`), `provider_missing` (Xvfb/Chromium/x11vnc not installed on the management host), `endpoint_missing` (no verified BMC address), `permission_denied`. Supported adapters: `dell_idrac` (`https://<bmc>/console`), `hpe_ilo` (`https://<bmc>/irc.htm`).
+
 ## Network topology missing interfaces
 
 Check the node exporter and then local tools on the affected node:

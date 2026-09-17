@@ -217,10 +217,11 @@ cops_console_start_bmc_web <- function(node, session_id) {
   res
 }
 
-#' Embedded KVM console — the vendor virtual console is reached through the
-#' BMC web UI inside the embedded browser.  Requires an explicit KVM
-#' provider capability (cops_bmc_kvm_provider): a verified BMC address alone
-#' never claims KVM support.
+#' KVM console — the vendor virtual console through the BmcKvmProvider
+#' contract (cops_bmc_kvm_provider + cops_bmc_kvm_provider_start).  A
+#' verified BMC address alone never claims KVM support; a provider whose
+#' only mechanism is the BMC web UI is reported kvm_provider_not_implemented
+#' rather than silently degrading to the bmc_web launcher.
 cops_console_start_bmc_kvm <- function(node, session_id, actor = "") {
   ep <- cops_oob_endpoint(node)
   if (!isTRUE(ep$ok) || !nzchar(ep$bmc_ip)) {
@@ -228,13 +229,7 @@ cops_console_start_bmc_kvm <- function(node, session_id, actor = "") {
                cops_or_dash(ep$message, "no verified BMC endpoint for this asset")))
   }
   prov <- cops_bmc_kvm_provider(node, ep)
-  if (!isTRUE(prov$supported)) {
-    stop(paste("KVM console unavailable:",
-               cops_or_dash(prov$note, "no KVM provider for this asset")))
-  }
-  res <- cops_console_start_x_session_bmc(session_id, ep$bmc_ip)
-  res$target <- paste0("bmc-kvm:", ep$bmc_ip)
-  res
+  cops_bmc_kvm_provider_start(prov, node, ep, session_id)
 }
 
 #' Deprecated compatibility wrappers — the generic names are
@@ -357,7 +352,7 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
 #' `bmc_console_insecure_tls: true` in site.yml (or
 #' COPS_BMC_CONSOLE_INSECURE_TLS=1) after documenting the policy; the flag
 #' is otherwise never emitted.
-cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
+cops_console_start_x_session_url <- function(session_id, url) {
   res <- cops_console_find_resources()
   display <- res$display
   port <- res$port
@@ -400,7 +395,7 @@ cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
     "--no-first-run --no-default-browser-check --disable-extensions ",
     tls_flags,
     "--window-size=1920,1080 --start-fullscreen --kiosk ",
-    "--app=https://", bmc_ip, " ",
+    "--app=", url, " ",
     "> ", file.path(log_dir, "console-chromium.log"), " 2>&1 &"
   )
   # Wrap the whole command in shQuote because system2 does not automatically
@@ -426,6 +421,15 @@ cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
 
   list(token = paste0(session_id, ": 127.0.0.1:", port),
        target = paste0("127.0.0.1:", port))
+}
+
+#' BMC Web launcher — the dashboard entry point https://<bmc>/.  This is the
+#' bmc_web console path only; the KVM console never launches through here
+#' (its provider start contract targets the vendor console URL via
+#' cops_console_start_x_session_url()).
+cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
+  cops_console_start_x_session_url(session_id,
+                                   sprintf("https://%s/", bmc_ip))
 }
 
 #' Deprecated compatibility alias — generic name is
