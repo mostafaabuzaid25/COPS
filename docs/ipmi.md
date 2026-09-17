@@ -138,10 +138,15 @@ logs, Jobs, the API, or the browser — the password travels in
 
 - **SSH terminal** — unchanged; interactive SSH is a separate operator
   workflow.
-- **iDRAC / KVM** — browser navigation to the verified BMC endpoint on
-  Dell assets (`https://<bmc-ip>/`); they require a verified endpoint,
-  Dell identification and permission — no LANplus credential.  KVM opens
-  the iDRAC surface and the operator launches Virtual Console there.
+- **BMC Web / KVM** — vendor-neutral browser navigation to the verified
+  BMC endpoint (`https://<bmc-ip>/`); they require a verified endpoint and
+  permission — no LANplus credential.  The KVM console additionally needs
+  a KVM provider for the asset: vendor identification (iDRAC, iLO, XCC,
+  Supermicro) selects the embedded console provider, an explicit
+  `bmc_provider`/`bmc_kvm` declaration wins, and an unknown vendor reports
+  `kvm_unsupported` rather than claiming support.  The console opens the
+  BMC's own web surface and the operator launches the vendor remote
+  console there.
 - **SOL** — explicit LANplus session (`ipmitool -I lanplus sol activate`)
   through `CopsOobProvider`, permission-gated and audited, with the
   existing tmux/noVNC lifecycle.
@@ -150,7 +155,7 @@ logs, Jobs, the API, or the browser — the password travels in
 
 All of these render in Maintenance → Out-of-Band Management with
 per-capability availability and reasons — a missing credential disables
-LANplus functions without hiding iDRAC/KVM navigation.
+LANplus functions without hiding BMC Web/KVM navigation.
 
 ## Failure semantics
 

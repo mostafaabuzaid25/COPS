@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# bin/cops-reachability-snapshot — capture pre-teardown reachability
+# evidence and produce the reachable-only candidate inventory.
+#
+# Non-destructive: writes migration/reachability.json,
+# migration/racks.reachable.csv, migration/racks.excluded.csv and
+# migration/original-racks.csv.  The live racks.csv is never modified.
+#
+# Usage: bin/cops-reachability-snapshot [inventory.csv] [--out migration/]
+set -euo pipefail
+
+COPS_BASE="${COPS_BASE:-/opt/COPS}"
+INV="${COPS_RACKS_FILE:-$COPS_BASE/config/racks.csv}"
+OUT="$COPS_BASE/migration"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) OUT="$2"; shift 2 ;;
+    *) INV="$1"; shift ;;
+  esac
+done
+
+Rscript --vanilla - "$INV" "$OUT" <<'REOF'
+args <- commandArgs(trailingOnly = TRUE)
+inv_path <- args[1]; out_dir <- args[2]
+base <- Sys.getenv("COPS_BASE", "/opt/COPS")
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "rack_config.R"))
+source(file.path(base, "R", "inventory_validator.R"))
+for (f in c("R/identity/identity_registry.R", "R/agent_store.R",
+            "R/identity/identity_resolver.R", "R/snapshot_history.R")) {
+  p <- file.path(base, f)
+  if (file.exists(p)) tryCatch(source(p), error = function(e) NULL)
+}
+source(file.path(base, "R", "migration_reachability.R"))
+
+COPS_RACKS_PATH <- inv_path
+res <- cops_migration_capture(inv_path, out_dir)
+cat(sprintf("reachability: %d/%d reachable -> %s/racks.reachable.csv\n",
+            res$reachable, res$total, res$out_dir))
+cat(sprintf("excluded: %d -> %s/racks.excluded.csv\n",
+            res$excluded, res$out_dir))
+cat(sprintf("original preserved: %s/original-racks.csv\n", res$out_dir))
+cat(sprintf("evidence: %s/reachability.json\n", res$out_dir))
+REOF

@@ -21,7 +21,7 @@ cops_session_validate <- function(token, touch = FALSE) {
 cops_cache_time_machine_active <- function() FALSE
 cops_console_cleanup <- function() invisible(NULL)
 cops_console_remove_by_node_and_type <- function(node, type) invisible(NULL)
-cops_console_start_kvm <- function(node, session_id)
+cops_console_start_bmc_web <- function(node, session_id)
   list(token = paste0(session_id, ": invalid-target"), target = "invalid-target")
 
 bad <- tryCatch({

@@ -285,6 +285,46 @@
     "extra": ""
   },
   {
+    "name": "BMC Credentials surface renders",
+    "ok": true,
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 25s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+  },
+  {
+    "name": "seeded profile listed",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "password shown as CONFIGURED (never the secret)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Add Profile control present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "binding controls present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "edit form opens for seeded profile",
+    "ok": true,
+    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true}"
+  },
+  {
+    "name": "edit form password field blank (write-only)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Backup & Restore surface renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "fixture slot comp341 starts OFF",
     "ok": true,
     "extra": "OFF"
@@ -422,7 +462,7 @@
   {
     "name": "OOB section is always visible",
     "ok": true,
-    "extra": "NODE OPERATIONS WORKSPACE\ncpu\nKH03 / U5\nCPU\nfreshest source 2026-09-17T01:02:22Z\nPOWER ON\n—\nAGENT SSH ACTIVE\nBMC OK\nSOURCE: AGENT\nREFRESH NODE\nEDIT LAYOUT\nRETIRE ASSET\nOVERVIEW\nAGENT\nHISTORY\nTOPOLOGY\n"
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        cpu\n        \n          \n            \n            KH03 / U5\n          \n          \n            \n "
   },
   {
     "name": "OOB provider is LANplus",
@@ -440,12 +480,17 @@
     "extra": ""
   },
   {
-    "name": "OPEN iDRAC present + enabled without credential",
+    "name": "OPEN BMC present + enabled without credential",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "OPEN KVM present + enabled without credential",
+    "name": "KVM CONSOLE present + enabled without credential",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no iDRAC product lock in OOB surface",
     "ok": true,
     "extra": ""
   },
@@ -498,6 +543,41 @@
     "name": "comp340 power ON gated by drain interlock",
     "ok": true,
     "extra": ""
+  },
+  {
+    "name": "hpe001 shows OOB section",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "hpe001 vendor identified as HPE",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "hpe001 OPEN BMC enabled (no Dell gate)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "hpe001 BMC address shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "gen001 shows OOB section",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "gen001 OPEN BMC enabled (vendor unknown)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "gen001 KVM not supported (explicit reason)",
+    "ok": true,
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        cpu\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-17T08:54:16Z\n "
   },
   {
     "name": "no horizontal overflow (Racks)",

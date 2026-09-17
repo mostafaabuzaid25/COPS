@@ -69,8 +69,18 @@ delayedAssign("clusters_file",
 
 # Load cluster configuration from JSON. Falls back to hardcoded defaults
 # if the file is missing or unreadable.
+# Resolve the clusters path at CALL time.  COPS_CONFIG$clusters_file is a
+# delayedAssign that caches the first forced resolution — and this file is
+# sourced before site.R under shiny autoload, so a source-time call (e.g.
+# COPS_CLUSTERS_CFG below) would permanently pin the site.yml/default path
+# and drop later env overrides (COPS_CLUSTERS_CONFIG in the UI fixture).
+.cops_clusters_path <- function() {
+  as.character(.cops_cfg("clusters_config",
+                         "/etc/cops-hpc/clusters/clusters.json"))
+}
+
 cops_load_clusters <- function() {
-  path <- COPS_CONFIG$clusters_file
+  path <- .cops_clusters_path()
   site <- if (exists("cops_site")) cops_site() else list()
   defaults <- list(
     clusters = list(),
@@ -290,7 +300,7 @@ cops_is_head_node <- function(node) {
 
 # Save cluster configuration back to the JSON file.
 cops_save_clusters <- function(cfg) {
-  path <- COPS_CONFIG$clusters_file
+  path <- .cops_clusters_path()
   if (!nzchar(path)) return(FALSE)
   json <- jsonlite::toJSON(cfg, auto_unbox = TRUE, pretty = TRUE)
   writeLines(json, path)
@@ -1950,20 +1960,33 @@ cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
   }
 
   timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
-  handle <- curl::new_handle(timeout = max(5, timeout_s))
-  curl::handle_setheaders(handle, .list = headers)
-  # Avoid stale persistent connections that can hang against the local cops-api.
-  curl::handle_setopt(handle,
-                      post = TRUE,
-                      postfields = charToRaw(as.character(body)),
-                      connecttimeout = 10L,
-                      forbid_reuse = 1L,
-                      fresh_connect = 1L)
+  handle <- tryCatch({
+    h <- curl::new_handle(timeout = max(5, timeout_s))
+    curl::handle_setheaders(h, .list = headers)
+    # Fresh handle per call — connection reuse guards (forbid_reuse /
+    # fresh_connect) are rejected by libcurl inside the Shiny runtime, so
+    # they are not set here; the request is a plain POST + Content-Length.
+    curl::handle_setopt(h,
+                        post = TRUE,
+                        postfields = charToRaw(as.character(body)),
+                        connecttimeout = 10L)
+    h
+  }, error = function(e) e)
+  if (inherits(handle, "error")) {
+    return(list(lines = character(0), status = -1L,
+                message = paste("curl handle setup failed:",
+                                conditionMessage(handle))))
+  }
   resp <- tryCatch(
     curl::curl_fetch_memory(url, handle = handle),
     error = function(e) e)
   if (inherits(resp, "error")) {
     msg <- conditionMessage(resp)
+    if (nzchar(Sys.getenv("COPS_API_DEBUG_TRANSPORT", ""))) {
+      cat("[cops_transport_http]", url, "ERR:", msg,
+          "call:", paste(deparse(conditionCall(resp)), collapse = " "), "\n",
+          file = stderr())
+    }
     status <- if (grepl("timed? ?out", msg, ignore.case = TRUE)) 124L else -1L
     return(list(lines = character(0), status = status, message = msg))
   }
@@ -2024,9 +2047,15 @@ cops_call <- function(command, args = character(0), reason = "", actor = "", tim
     # non-banner line rather than the whole banner.
     detail <- cops_first_meaningful(result$lines)
     if (identical(result$status, 124L) || identical(result$status, -1L)) {
+      transport_msg <- cops_or_dash(result$message, "")
       return(cops_error("timeout",
-                       sprintf("Backend did not respond within %ss",
-                               COPS_CONFIG$ssh_timeout), detail))
+                       if (identical(result$status, 124L))
+                         sprintf("Backend did not respond within %ss",
+                                 COPS_CONFIG$ssh_timeout)
+                       else sprintf("Backend transport failed: %s",
+                                    if (nzchar(transport_msg)) transport_msg
+                                    else "connection error"),
+                       detail))
     }
     return(cops_error("backend_unreachable",
                      "Could not run the local collector", detail))
@@ -2191,7 +2220,7 @@ cops_start_background <- function(command, out, err, pidfile) {
 #' lands in the .out file exactly as it did for direct collector spawns.
 #' Returns NULL when the API is not configured or the launch failed.
 cops_api_async_start <- function(command, args, tag, node = NULL, timeout = 180,
-                                 actor = "") {
+                                 actor = "", payload = NULL) {
   api_base <- sub("/+$", "", trimws(cops_or_dash(COPS_CONFIG$api_base, "")))
   if (!nzchar(api_base)) return(NULL)
   if (!is.null(node)) {
@@ -2205,10 +2234,9 @@ cops_api_async_start <- function(command, args, tag, node = NULL, timeout = 180,
   pidfile <- paste0(base, ".pid")
   # Identity goes in validated headers only — the body's actor field is
   # never trusted by the API.
-  body <- jsonlite::toJSON(
-    list(command = command,
-         args = as.list(as.character(args))),
-    auto_unbox = TRUE, null = "null")
+  req <- list(command = command, args = as.list(as.character(args)))
+  if (!is.null(payload)) req$payload <- payload
+  body <- jsonlite::toJSON(req, auto_unbox = TRUE, null = "null")
   headers <- "Content-Type: application/json"
   token <- cops_api_token()
   if (nzchar(token)) headers <- c(headers, paste0("X-COPS-Token: ", token))

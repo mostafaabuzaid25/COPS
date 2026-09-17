@@ -17,12 +17,37 @@ default:
       - node:drain
       - node:resume
       - collection:run
+      - oob:view
+      - oob:power:status
+      - oob:sel:read
+      - oob:sol:open
+      - bmc:web:open
+      - bmc:kvm:open
     cops-power:
       - bmc:view
       - bmc:power
       - sol:view
       - sol:interactive
       - bmc:console
+      - oob:view
+      - oob:power:status
+      - oob:power:on
+      - oob:power:off
+      - oob:power:reset
+      - oob:power:cycle
+      - oob:sel:read
+      - oob:sel:clear
+      - oob:sol:open
+      - bmc:web:open
+      - bmc:kvm:open
+    # Deployment administration: credential profiles, backups, inventory
+    # import/repair, site config.  Distinct from cops-auth-admin so user
+    # management and deployment management stay separate authorities.
+    cops-config-admin:
+      - config:admin
+      - bmc:creds:manage
+      - backup:manage
+      - inventory:import
     cops-notify-admin:
       - notifications:view
       - notifications:manage

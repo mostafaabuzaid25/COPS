@@ -53,12 +53,14 @@ cops_console_token_unlock <- function() {
 #'          `ipmitool -I lanplus … sol activate`.  Interactive console only —
 #'          never a telemetry path, never spawned without an explicit,
 #'          authorized user action.
+#'   "bmc"  - embedded BMC console: Xvfb + Chromium kiosk pointed at the
+#'          verified BMC web endpoint, exported through x11vnc/websockify
+#'          into the COPS noVNC viewer.  Vendor-neutral — the operator drives
+#'          the BMC's own web UI (including its virtual console / KVM)
+#'          inside the embedded browser.
 #'
-#' Retired types (report an honest unavailable error):
-#'   "kvm"  - proxied iDRAC VNC through the management host to the BMC
-#'   "idrac"- server-side Chromium to the BMC web UI
-#' KVM/iDRAC are NOT LANplus capabilities: the provider instead exposes
-#' verified-BMC browser navigation (cops_oob_idrac_url/cops_oob_kvm_info).
+#' Deprecated aliases (accepted, mapped to "bmc"):
+#'   "idrac", "kvm" - legacy names for the embedded BMC console.
 #'
 #' Returns a list with session_id, viewer_url, node, console_type, target,
 #' and expires_at.
@@ -69,11 +71,13 @@ cops_console_auth_key <- function(auth_session) {
   substr(as.character(openssl::sha256(charToRaw(auth_session))), 1L, 20L)
 }
 
-cops_console_start <- function(node, type = "kvm", actor = "", auth_session = "") {
+cops_console_start <- function(node, type = "bmc", actor = "", auth_session = "") {
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
-  if (!type %in% c("kvm", "sol", "ssh", "idrac")) {
+  # Deprecated type aliases map to the generic embedded BMC console.
+  if (type %in% c("idrac", "kvm")) type <- "bmc"
+  if (!type %in% c("bmc", "sol", "ssh")) {
     stop("Console type '", type, "' is not supported")
   }
   if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
@@ -83,8 +87,7 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
   capability <- switch(type,
     sol = "sol:interactive",
     ssh = "ssh:interactive",
-    kvm = "bmc:console",
-    idrac = "bmc:console")
+    bmc = "bmc:console")
   if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
       !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
     stop("Console access is not authorized")
@@ -111,8 +114,8 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
   cops_console_token_lock()
   on.exit(cops_console_token_unlock(), add = TRUE)
 
-  # Different console types for the same node can coexist (KVM + SOL + SSH +
-  # iDRAC).  Clean up any expired tokens, then replace only a previous session
+  # Different console types for the same node can coexist (BMC + SOL + SSH).
+  # Clean up any expired tokens, then replace only a previous session
   # of the same type; other open sessions keep running.
   cops_console_cleanup()
   cops_console_remove_by_node_and_type(node, type)
@@ -127,10 +130,9 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
 
   res <- switch(
     type,
-    kvm = cops_console_start_kvm(node, session_id),
+    bmc = cops_console_start_bmc_web(node, session_id),
     sol = cops_console_start_sol(node, session_id, actor),
-    ssh = cops_console_start_ssh(node, session_id),
-    idrac = cops_console_start_idrac(node, session_id)
+    ssh = cops_console_start_ssh(node, session_id)
   )
 
   cat(res$token, "\n", sep = "",
@@ -153,12 +155,54 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
   )
 }
 
+#' Embedded BMC web console — vendor-neutral.
+#'
+#' Resolves the VERIFIED BMC endpoint through cops_oob_endpoint()
+#' (registry/inventory/explicit bindings only — never a derived name), then
+#' starts an Xvfb + Chromium kiosk session pointing at https://<bmc>/ and
+#' exports it through x11vnc/websockify into the noVNC viewer.  The operator
+#' drives the BMC's own web UI — including the vendor's virtual console —
+#' inside the embedded browser.
+cops_console_start_bmc_web <- function(node, session_id) {
+  ep <- cops_oob_endpoint(node)
+  if (!isTRUE(ep$ok) || !nzchar(ep$bmc_ip)) {
+    stop(paste("BMC console unavailable:",
+               cops_or_dash(ep$message, "no verified BMC endpoint for this asset")))
+  }
+  res <- cops_console_start_x_session_bmc(session_id, ep$bmc_ip)
+  res$target <- paste0("bmc:", ep$bmc_ip)
+  res
+}
+
+#' Embedded KVM console — the vendor virtual console is reached through the
+#' BMC web UI inside the embedded browser.  Requires an explicit KVM
+#' provider capability (cops_bmc_kvm_provider): a verified BMC address alone
+#' never claims KVM support.
+cops_console_start_bmc_kvm <- function(node, session_id, actor = "") {
+  ep <- cops_oob_endpoint(node)
+  if (!isTRUE(ep$ok) || !nzchar(ep$bmc_ip)) {
+    stop(paste("KVM console unavailable:",
+               cops_or_dash(ep$message, "no verified BMC endpoint for this asset")))
+  }
+  prov <- cops_bmc_kvm_provider(node, ep)
+  if (!isTRUE(prov$supported)) {
+    stop(paste("KVM console unavailable:",
+               cops_or_dash(prov$note, "no KVM provider for this asset")))
+  }
+  res <- cops_console_start_x_session_bmc(session_id, ep$bmc_ip)
+  res$target <- paste0("bmc-kvm:", ep$bmc_ip)
+  res
+}
+
+#' Deprecated compatibility wrappers — the generic names are
+#' cops_console_start_bmc_web()/cops_console_start_bmc_kvm().  Old session
+#' records and out-of-tree callers keep working.
+cops_console_start_idrac <- function(node, session_id) {
+  cops_console_start_bmc_web(node, session_id)
+}
+
 cops_console_start_kvm <- function(node, session_id) {
-  # Retired: the session token proxied websockify on the management host to
-  # <bmc_ip>:5901 — a management-host -> BMC connection with no place in the
-  # in-band architecture.  Report honest unavailability.
-  stop(paste("KVM console unavailable: requires a management-host connection",
-             "to the BMC (no out-of-band provider is configured)."))
+  cops_console_start_bmc_kvm(node, session_id)
 }
 
 cops_console_start_sol <- function(node, session_id, actor = "") {
@@ -205,13 +249,7 @@ cops_console_start_ssh <- function(node, session_id) {
   res
 }
 
-cops_console_start_idrac <- function(node, session_id) {
-  # Retired: server-side Chromium browsed from the management host to the
-  # BMC web UI — a management-host -> BMC connection.  Operators may open
-  # the BMC's own web UI directly from their workstation instead.
-  stop(paste("iDRAC console unavailable: requires a management-host connection",
-             "to the BMC (no out-of-band provider is configured)."))
-}
+
 
 #' Allocate a virtual display + VNC port, start Xvfb/x11vnc/xterm.
 #' Returns a list with token and target.
@@ -268,8 +306,15 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
        target = paste0("127.0.0.1:", port))
 }
 
-#' Allocate a 1920x1080 display for Chromium + x11vnc (iDRAC web UI).
-cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
+#' Allocate a 1920x1080 display for Chromium + x11vnc (embedded BMC web UI).
+#'
+#' TLS posture: by default Chromium shows its normal certificate warning for
+#' self-signed BMC certificates — COPS never silently bypasses BMC TLS.  A
+#' site may explicitly opt into --ignore-certificate-errors by setting
+#' `bmc_console_insecure_tls: true` in site.yml (or
+#' COPS_BMC_CONSOLE_INSECURE_TLS=1) after documenting the policy; the flag
+#' is otherwise never emitted.
+cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
   res <- cops_console_find_resources()
   display <- res$display
   port <- res$port
@@ -293,13 +338,24 @@ cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
   }
   Sys.sleep(1)
 
-  # Start Chromium in kiosk mode pointed at the iDRAC HTTPS login.
+  # Start Chromium in kiosk mode pointed at the BMC HTTPS login.
+  tls_flags <- ""
+  insecure <- tryCatch(cops_site()$bmc_console_insecure_tls,
+                       error = function(e) NULL)
+  if (is.null(insecure) || !nzchar(as.character(insecure)[1L])) {
+    insecure <- Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", "")
+  }
+  if (tolower(as.character(insecure)[1L]) %in% c("1", "true", "yes", "on")) {
+    # Explicit site policy only — never a default.  Operators see this flag
+    # in the audit trail because it weakens BMC TLS verification.
+    tls_flags <- "--ignore-certificate-errors --allow-insecure-localhost "
+  }
   chromium_cmd <- paste0(
     "export DISPLAY=", dpy, "; ",
     "export HOME=/root; ",
     "nohup /usr/bin/chromium-browser --no-sandbox --disable-gpu --disable-dev-shm-usage ",
     "--no-first-run --no-default-browser-check --disable-extensions ",
-    "--ignore-certificate-errors --allow-insecure-localhost ",
+    tls_flags,
     "--window-size=1920,1080 --start-fullscreen --kiosk ",
     "--app=https://", bmc_ip, " ",
     "> ", file.path(log_dir, "console-chromium.log"), " 2>&1 &"
@@ -327,6 +383,12 @@ cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
 
   list(token = paste0(session_id, ": 127.0.0.1:", port),
        target = paste0("127.0.0.1:", port))
+}
+
+#' Deprecated compatibility alias — generic name is
+#' cops_console_start_x_session_bmc().
+cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
+  cops_console_start_x_session_bmc(session_id, bmc_ip)
 }
 
 #' Find an unused Xvfb display number and a free TCP port.
@@ -468,8 +530,8 @@ cops_console_kill_processes <- function(token_line) {
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
     try(system2("pkill", c("-9", "-f", paste0("[x]term -display :", display)),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
-    # Chromium for idrac runs on the same X display, but the DISPLAY env is not
-    # in the cmdline. Killing the Chromium for this display is best-effort.
+    # Chromium for the BMC console runs on the same X display, but the
+    # DISPLAY env is not in the cmdline.  Killing it is best-effort.
     try(system2("pkill", c("-9", "-f", '[c]hromium-browser'),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
   }

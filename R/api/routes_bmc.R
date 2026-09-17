@@ -89,14 +89,46 @@ cops_api_oob_sol_deactivate <- function(params, actor) {
   cops_oob_sol_deactivate(node, actor = actor)
 }
 
-cops_api_oob_idrac <- function(params, actor) {
+cops_api_oob_bmc_web <- function(params, actor) {
   node <- cops_validate_node(params$node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-  cops_oob_idrac_url(node, actor = actor)
+  cops_oob_bmc_web_url(node, actor = actor)
 }
 
 cops_api_oob_kvm <- function(params, actor) {
   node <- cops_validate_node(params$node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-  cops_oob_kvm_info(node, actor = actor)
+  cops_oob_kvm_console(node, actor = actor)
+}
+
+# Deprecated aliases kept for out-of-tree clients of the old route names.
+cops_api_oob_idrac <- cops_api_oob_bmc_web
+
+# --- BMC credential-profile administration -----------------------------------
+# Write-only secret handling: list/bind routes never return passwords; the
+# service enforces bmc.creds.manage, atomic 0600 writes, and audit events.
+
+cops_api_bmc_creds_list <- function(params, actor) {
+  cops_bmc_creds_list(actor)
+}
+
+cops_api_bmc_creds_upsert <- function(params, actor) {
+  cops_bmc_creds_upsert(actor,
+    id = params$id, username = params$username,
+    password = params$password,
+    vendor_hint = params$vendor_hint,
+    enabled = isTRUE(params$enabled))
+}
+
+cops_api_bmc_creds_remove <- function(params, actor) {
+  cops_bmc_creds_remove(actor, id = params$id)
+}
+
+cops_api_bmc_creds_bind <- function(params, actor) {
+  cops_bmc_creds_bind(actor, asset = params$asset,
+                      profile_id = params$profile_id)
+}
+
+cops_api_bmc_creds_test <- function(params, actor) {
+  cops_bmc_creds_test(actor, asset = params$asset)
 }

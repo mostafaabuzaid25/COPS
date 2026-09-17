@@ -4,7 +4,9 @@ cops_api_console_open <- function(params, actor, session) {
   node <- cops_validate_node(params$node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
   type <- as.character(params$type)[1L]
-  if (!type %in% c("ssh", "sol", "kvm", "idrac")) {
+  # "bmc" is the generic embedded BMC console; "kvm"/"idrac" are deprecated
+  # aliases accepted for compatibility.
+  if (!type %in% c("ssh", "sol", "bmc", "kvm", "idrac")) {
     return(cops_error("invalid_request", "Invalid console type"))
   }
   res <- tryCatch(

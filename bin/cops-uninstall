@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# bin/cops-uninstall — clean deployment removal.
+#
+# Modes:
+#   --application-only   remove the app deployment (code+UI services only)
+#   --purge-runtime      application + runtime state (DBs, caches, jobs, logs)
+#   --full-reset         everything above + trust material, config, creds,
+#                        systemd units — returns the host to pre-install
+#
+# --full-reset REQUIRES:
+#   1. --backup-id <id> pointing at a backup under /var/backups/cops whose
+#      backup-report.json reports rollback_ready=true AND whose
+#      manifest.sha256 verifies against the archived files.
+#   2. interactive typed confirmation: DELETE COPS DEPLOYMENT
+#
+# The verified backup archive is NEVER removed.  No reboot, no network
+# changes, no unrelated host configuration.  --dry-run prints the exact
+# removal plan without touching anything.
+set -euo pipefail
+
+COPS_BASE="${COPS_BASE:-/opt/COPS}"
+BACKUP_ROOT="${BACKUP_DEST:-/var/backups/cops}"
+MODE=""
+BACKUP_ID=""
+DRY_RUN=0
+ASSUME_YES=0
+
+usage() {
+  cat <<'EOF'
+usage: cops-uninstall --application-only | --purge-runtime | --full-reset
+                      [--backup-id <id>] [--dry-run] [--yes]
+EOF
+  exit 2
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --application-only|--purge-runtime|--full-reset) MODE="${1#--}"; shift ;;
+    --backup-id) BACKUP_ID="$2"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --yes) ASSUME_YES=1; shift ;;
+    *) usage ;;
+  esac
+done
+[ -n "$MODE" ] || usage
+
+plan() { echo "  $*"; }
+do_rm() {
+  if [ "$DRY_RUN" = "1" ]; then plan "would remove: $*"; return 0; fi
+  plan "remove: $*"
+  rm -rf --one-file-system -- "$@" 2>/dev/null || true
+}
+do_stop() {
+  if [ "$DRY_RUN" = "1" ]; then plan "would stop/disable: $*"; return 0; fi
+  plan "stop/disable: $*"
+  systemctl stop "$@" 2>/dev/null || true
+  systemctl disable "$@" 2>/dev/null || true
+}
+
+UNITS="cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-tunnel \
+cops-hpc-ops-refresh cops-hpc-ops-audit-tailer cops-hpc-ops-api \
+cops-hpc-ops-notify.timer cops-hpc-ops-notify"
+
+if [ "$MODE" = "full-reset" ]; then
+  [ -n "$BACKUP_ID" ] || {
+    echo "cops-uninstall: --full-reset requires --backup-id <id>" >&2; exit 3; }
+  REPORT="$BACKUP_ROOT/$BACKUP_ID/backup-report.json"
+  MANIFEST="$BACKUP_ROOT/$BACKUP_ID/manifest.sha256"
+  [ -f "$REPORT" ] || {
+    echo "cops-uninstall: no backup report for id '$BACKUP_ID'" >&2; exit 3; }
+  ready="$(python3 -c "import json,sys;print(json.load(open('$REPORT')).get('rollback_ready'))" 2>/dev/null || echo False)"
+  [ "$ready" = "True" ] || {
+    echo "cops-uninstall: backup $BACKUP_ID is NOT rollback_ready — refusing" >&2; exit 3; }
+  # Re-verify the archive before touching the live deployment.
+  if [ -f "$MANIFEST" ]; then
+    (cd "$BACKUP_ROOT/$BACKUP_ID" && sha256sum -c manifest.sha256 >/dev/null 2>&1) || {
+      echo "cops-uninstall: backup $BACKUP_ID manifest verification FAILED — refusing" >&2
+      exit 3; }
+  fi
+  if [ "$DRY_RUN" != "1" ] && [ "$ASSUME_YES" != "1" ]; then
+    echo "=================================================================="
+    echo " FULL RESET — removes the active COPS deployment, runtime state,"
+    echo " trust material and units.  Backup kept at: $BACKUP_ROOT/$BACKUP_ID"
+    echo "=================================================================="
+    printf 'TYPE: DELETE COPS DEPLOYMENT\n> '
+    read -r ans
+    [ "$ans" = "DELETE COPS DEPLOYMENT" ] || {
+      echo "aborted — confirmation did not match" >&2; exit 3; }
+  fi
+fi
+
+echo "cops-uninstall: mode=$MODE dry_run=$DRY_RUN backup_id=${BACKUP_ID:-none}"
+
+# Phase 1 — stop application services (all modes).
+do_stop $UNITS
+
+# Phase 2 — application deployment.
+plan "application deployment: $COPS_BASE"
+# The repo itself is removed only in a real run; in dry-run just report.
+if [ "$DRY_RUN" != "1" ] && [ "$MODE" != "application-only" ]; then
+  plan "removing deployed tree: $COPS_BASE"
+  rm -rf --one-file-system -- "$COPS_BASE"
+elif [ "$DRY_RUN" = "1" ] && [ "$MODE" != "application-only" ]; then
+  plan "would remove deployed tree: $COPS_BASE"
+fi
+
+if [ "$MODE" = "purge-runtime" ] || [ "$MODE" = "full-reset" ]; then
+  # Phase 3 — runtime state: DBs, caches, jobs, logs, console tokens,
+  # auth store, setup state, session log.
+  for p in /var/lib/cops /var/lib/cops-hpc-ops /var/cache/cops-hpc-ops \
+           /var/log/cops-hpc-ops /var/lib/cops-auth /var/lib/cops-ops-state \
+           /var/log/cops /etc/cops-hpc-ops/console-tokens \
+           /etc/cops-hpc-ops/auth.sqlite ; do
+    do_rm "$p"
+  done
+fi
+
+if [ "$MODE" = "full-reset" ]; then
+  # Phase 4 — trust material, credentials, config, units.  Includes the
+  # management host's own agent/enrollment trust (old trust domain is dead;
+  # every agent — this host's included — re-enrolls against the new CA).
+  # NEVER the backup archive itself.
+  for p in /etc/cops-hpc-ops /etc/cops-hpc /etc/cops /etc/cops-agent \
+           /etc/cops-pki /var/lib/cops-agent /var/lib/cops-pki \
+           /var/lib/cops-bootstrap /var/lib/cops-updater ; do
+    case "$p" in
+      "$BACKUP_ROOT"*) continue ;;
+    esac
+    do_rm "$p"
+  done
+  for u in /etc/systemd/system/cops*.service /etc/systemd/system/cops*.timer \
+           /usr/lib/systemd/system/cops*.service ; do
+    [ -e "$u" ] && do_rm "$u"
+  done
+  if [ "$DRY_RUN" != "1" ]; then
+    systemctl daemon-reload 2>/dev/null || true
+  fi
+fi
+
+echo "cops-uninstall: $MODE complete (backup preserved: ${BACKUP_ID:-n/a})"

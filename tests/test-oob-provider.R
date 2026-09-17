@@ -87,11 +87,13 @@ cops_asset_name_candidates <- function(node) node
 .test_env$bmc_map <- c(comp340 = "10.0.0.40")
 cops_bmc_map_entries <- function(path = NULL) .test_env$bmc_map
 
-# Permissions: the test actor set is explicit.
+# Permissions: the test actor set is explicit — generic BMC capability names
+# plus the legacy aliases (kept grant-compatible).
 .test_env$allowed <- c("oob.power.on", "oob.power.off", "oob.power.reset",
                        "oob.power.cycle", "oob.power.status", "oob.sel.read",
                        "oob.sel.clear", "oob.sol.open", "oob.idrac.open",
-                       "oob.kvm.open", "oob.view")
+                       "oob.kvm.open", "oob.view",
+                       "bmc.web.open", "bmc.kvm.open", "bmc.creds.manage")
 COPS_PERMISSIONS <- lapply(.test_env$allowed, function(x) x)
 names(COPS_PERMISSIONS) <- .test_env$allowed
 cops_is_permitted <- function(actor, perm) {
@@ -236,32 +238,43 @@ expect(identical(res$error$status, "sol_already_active"),
        "already-active payload normalizes to sol_already_active")
 
 # ---------------------------------------------------------------------------
-# 12. iDRAC URL comes from verified asset BMC metadata — pure navigation.
+# 12. BMC web URL comes from verified asset BMC metadata — pure navigation.
+#     Vendor never gates it: the same verified endpoint serves Dell, HPE,
+#     Supermicro, generic and unknown vendors alike.
 # ---------------------------------------------------------------------------
-res <- cops_oob_idrac_url("comp340", actor = "op1")
+res <- cops_oob_bmc_web_url("comp340", actor = "op1")
 expect(isTRUE(res$ok) && identical(res$data$url, "https://10.0.0.40/"),
-       "iDRAC opens https://<verified-bmc>/ with no credentials in the URL")
+       "OPEN BMC opens https://<verified-bmc>/ with no credentials in the URL")
+
+# The deprecated alias resolves identically for out-of-tree callers.
+alias_res <- cops_oob_idrac_url("comp340", actor = "op1")
+expect(isTRUE(alias_res$ok) &&
+         identical(alias_res$data$url, res$data$url),
+       "deprecated cops_oob_idrac_url alias still resolves the BMC web URL")
 
 .test_env$inventory$manufacturer <- "Supermicro"
-nondell <- cops_oob_idrac_url("comp340", actor = "op1")
-expect(!isTRUE(nondell$ok) &&
-         identical(nondell$error$status, "oob_not_configured"),
-       "non-Dell asset is honestly refused iDRAC navigation")
+nondell <- cops_oob_bmc_web_url("comp340", actor = "op1")
+expect(isTRUE(nondell$ok) &&
+         identical(nondell$data$url, "https://10.0.0.40/"),
+       "non-Dell asset gets generic BMC web navigation — no vendor gate")
 .test_env$inventory$manufacturer <- "Dell Inc."
 
 # ---------------------------------------------------------------------------
-# 13. KVM is not a fake LANplus command.
+# 13. KVM is not a fake LANplus command — it resolves through the explicit
+#     BmcConsoleProvider model, never the BMC address alone.
 # ---------------------------------------------------------------------------
 expect(!any(grepl("kvm", names(COPS_OOB_LANPLUS_OPS), ignore.case = TRUE)),
        "the LANplus allowlist contains no KVM operation")
+cops_bmc_console_runtime_available <- function(which_fn = NULL) TRUE
 kvm <- cops_oob_kvm_info("comp340", actor = "op1")
 expect(isTRUE(kvm$ok) && grepl("Virtual Console", kvm$data$note) &&
-         identical(kvm$data$provider, "idrac"),
-       "KVM guides into the iDRAC Virtual Console — no undocumented URL")
+         identical(kvm$data$provider, "dell_idrac"),
+       "Dell KVM resolves through the dell_idrac provider — no invented URL")
 
 # ---------------------------------------------------------------------------
-# Capability dependency split: iDRAC/KVM need endpoint+Dell+permission only;
-# LANplus power/SEL/SOL additionally need the bound credential.
+# Capability dependency split: bmc.web.open/bmc.kvm.open need
+# endpoint+permission (+KVM provider) only; LANplus power/SEL/SOL
+# additionally need the bound credential.  NO vendor gate anywhere.
 # ---------------------------------------------------------------------------
 .test_env$inventory <- rbind(.test_env$inventory, data.frame(
   hostname = "comp341", bmc_ip = "10.0.0.41", bmc_user = "",
@@ -271,8 +284,8 @@ expect(isTRUE(kvm$ok) && grepl("Virtual Console", kvm$data$note) &&
 caps <- cops_oob_capabilities("comp341", actor = "op1")
 expect(is.list(caps) && isTRUE(caps$available),
        "endpoint-only Dell asset still reports the OOB surface")
-expect(all(c("idrac.open", "kvm.open") %in% caps$caps),
-       "iDRAC/KVM stay available with NO LANplus credential")
+expect(all(c("bmc.web.open", "bmc.kvm.open") %in% caps$caps),
+       "BMC web/KVM stay available with NO LANplus credential")
 expect(!any(c("power.status", "sel.list", "sol.open") %in% caps$caps),
        "LANplus power/SEL/SOL require the credential")
 expect(identical(caps$caps_detail$power.status$reason, "credential_missing") &&
@@ -284,35 +297,46 @@ expect(!isTRUE(caps$cred$ok) && !nzchar(cops_or_dash(caps$cred_profile, "")),
 
 # Full credential: everything an operator is permitted becomes available.
 caps340 <- cops_oob_capabilities("comp340", actor = "op1")
-expect(all(c("idrac.open", "kvm.open", "power.status", "sel.list",
+expect(all(c("bmc.web.open", "bmc.kvm.open", "power.status", "sel.list",
              "sel.clear", "sol.open") %in% caps340$caps),
        "bound credential unlocks the LANplus caps")
 
-# Non-Dell: navigation caps carry not_dell while LANplus stays available.
-.test_env$inventory$manufacturer[
-  .test_env$inventory$hostname == "comp341"] <- "Supermicro"
-# comp341 has no credential either; use comp340 with flipped vendor instead.
+# Non-Dell: generic navigation AND a vendor KVM provider stay available —
+# vendor detection enhances, it never gates.
 .test_env$inventory$manufacturer[
   .test_env$inventory$hostname == "comp340"] <- "Supermicro"
 caps_nd <- cops_oob_capabilities("comp340", actor = "op1")
-expect(!"idrac.open" %in% caps_nd$caps &&
-       identical(caps_nd$caps_detail$idrac.open$reason, "not_dell"),
-       "non-Dell reports not_dell for iDRAC")
+expect("bmc.web.open" %in% caps_nd$caps,
+       "non-Dell keeps generic BMC web navigation")
+expect("bmc.kvm.open" %in% caps_nd$caps,
+       "known vendor (Supermicro) resolves its KVM provider")
 expect("power.status" %in% caps_nd$caps,
-       "non-Dell keeps LANplus power (vendor gate is navigation-only)")
+       "non-Dell keeps LANplus power")
+
+# Unknown vendor: web navigation still works; KVM honestly reports
+# kvm_unsupported (explicit capability, never inferred from a BMC address).
+.test_env$inventory$manufacturer[
+  .test_env$inventory$hostname == "comp340"] <- ""
+caps_unk <- cops_oob_capabilities("comp340", actor = "op1")
+expect("bmc.web.open" %in% caps_unk$caps,
+       "unknown-vendor asset still gets generic BMC web")
+expect(!"bmc.kvm.open" %in% caps_unk$caps &&
+       identical(caps_unk$caps_detail$bmc.kvm.open$reason, "kvm_unsupported"),
+       "unknown vendor reports kvm_unsupported — shown, not hidden")
 .test_env$inventory$manufacturer[
   .test_env$inventory$hostname == "comp340"] <- "Dell Inc."
 
 # Missing endpoint: every cap reports endpoint_missing.
 caps_dark <- cops_oob_capabilities("nodedark", actor = "op1")
 expect(is.list(caps_dark) && !isTRUE(caps_dark$available) &&
-       identical(caps_dark$caps_detail$idrac.open$reason, "endpoint_missing"),
+       identical(caps_dark$caps_detail$bmc.web.open$reason, "endpoint_missing"),
        "no endpoint degrades every capability with a visible reason")
 
-# Permission denial is a first-class reason.
-.test_env$granted <- setdiff(.test_env$allowed, "oob.idrac.open")
+# Permission denial is a first-class reason; legacy grants satisfy the
+# generic permission through the alias map.
+.test_env$granted <- setdiff(.test_env$allowed, "bmc.web.open")
 caps_denied <- cops_oob_capabilities("comp340", actor = "op1")
-expect(identical(caps_denied$caps_detail$idrac.open$reason,
+expect(identical(caps_denied$caps_detail$bmc.web.open$reason,
                  "permission_denied"),
        "missing permission reports permission_denied")
 .test_env$granted <- .test_env$allowed

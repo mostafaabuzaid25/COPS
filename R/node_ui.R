@@ -1274,7 +1274,8 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     if (isTRUE(d$available)) return("")
     switch(d$reason,
       endpoint_missing   = "BMC address missing",
-      not_dell           = "vendor is not Dell",
+      kvm_unsupported    = "no KVM provider for this asset",
+      provider_missing   = "embedded console runtime not installed",
       credential_missing = "BMC credential missing",
       permission_denied  = "not permitted for your role",
       cops_or_dash(d$reason, "unavailable"))
@@ -1360,13 +1361,13 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
       )
     ),
 
-    # --- Out-of-band management (BMC endpoint: iDRAC/KVM nav + LANplus) ----
+    # --- Out-of-band management (BMC endpoint: web/KVM console + LANplus) --
     # The section is always rendered for OOB-eligible server classes; each
     # capability shows its own availability and reason rather than hiding.
     if (oob_eligible && oob_view) {
       cops_section("Out-of-Band Management",
         p(class = "cops-muted",
-          "Explicit operator actions against the verified BMC endpoint. iDRAC/KVM open browser navigation; LANplus (ipmitool -I lanplus) carries Power/SEL/SOL. OOB is a control plane only — it never feeds telemetry and never runs automatically."),
+          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and KVM CONSOLE are vendor-neutral browser/console navigation; LANplus (ipmitool -I lanplus) carries Power/SEL/SOL. OOB is a control plane only — it never feeds telemetry and never runs automatically."),
         if (is.null(oob)) {
           div(class = "cops-muted", "OOB provider is disabled on this deployment.")
         } else {
@@ -1385,8 +1386,11 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
                                           "no verified BMC address")))),
             cops_kv("Vendor",
               if (oob_on)
-                cops_pill(if (isTRUE(oob$dell)) "DELL" else "OTHER/UNKNOWN",
-                          if (isTRUE(oob$dell)) "info" else "muted")
+                tagList(
+                  cops_pill(toupper(cops_or_dash(oob$vendor, "unknown")), "info"),
+                  if (nzchar(cops_or_dash(oob$bmc_product, "")))
+                    span(class = "cops-muted", style = "margin-left:8px;",
+                         oob$bmc_product))
               else cops_pill("UNKNOWN", "muted")),
             cops_kv("Credential Profile",
               if (nzchar(cops_or_dash(oob$cred_profile, "")))
@@ -1398,13 +1402,13 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
             cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
                                        cops_agent_state_kind(oob$agent))),
 
-            # --- Console surface (iDRAC/KVM are browser navigation; SOL is
-            # LANplus) — each with its own availability reason.
-            oob_cap_row("iDRAC", "idrac.open",
-              cops_action_button("oob_idrac_open", "OPEN iDRAC",
+            # --- Console surface — generic BMC Web/KVM navigation plus the
+            # LANplus SOL payload, each with its own availability reason.
+            oob_cap_row("BMC Web", "bmc.web.open",
+              cops_action_button("oob_bmc_open", "OPEN BMC",
                                  class = "btn btn-sm btn-info")),
-            oob_cap_row("KVM", "kvm.open",
-              cops_action_button("oob_kvm_open", "OPEN KVM",
+            oob_cap_row("KVM", "bmc.kvm.open",
+              cops_action_button("oob_kvm_console", "KVM CONSOLE",
                                  class = "btn btn-sm btn-info")),
             oob_cap_row("SOL", "sol.open",
               cops_action_button("sol_open_window", "SERIAL CONSOLE",

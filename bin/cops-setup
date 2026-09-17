@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# bin/cops-setup — setup-state maintenance (root only).
+#
+#   cops-setup status    show whether first-run setup is complete
+#   cops-setup reopen    reopen the setup wizard: marks the deployment
+#                        incomplete and prints a NEW one-time setup token
+#                        (only its SHA-256 is stored)
+#
+# Reopening does not re-run the installer and does not touch trust
+# material — it only re-enables the wizard surface.
+set -euo pipefail
+
+COPS_BASE="${COPS_BASE:-/opt/COPS}"
+export COPS_BASE
+
+[ "$(id -u)" = "0" ] || { echo "cops-setup: root required" >&2; exit 1; }
+cmd="${1:-status}"
+
+RSCRIPT_SNIPPET='
+base <- Sys.getenv("COPS_BASE", "/opt/COPS")
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "setup_state.R"))
+'
+
+case "$cmd" in
+  status)
+    Rscript --vanilla -e "$RSCRIPT_SNIPPET
+      st <- cops_setup_state()
+      cat('setup state file:', cops_setup_state_file(), '\n')
+      if (isTRUE(st$.missing)) { cat('status: no setup state (installed deployment)\n'); quit(status=0) }
+      cat('status:', if (isTRUE(st$complete)) 'complete' else 'INCOMPLETE (wizard active)', '\n')
+      if (nzchar(cops_or_dash(st$completed_at, '')))
+        cat('completed:', st$completed_at, 'by', cops_or_dash(st$completed_by, '?'), '\n')
+    "
+    ;;
+  reopen)
+    Rscript --vanilla -e "$RSCRIPT_SNIPPET
+      library(openssl); library(sodium)
+      tok <- cops_setup_reopen(actor = Sys.info()[['user']])
+      cat('setup mode reopened.\n')
+      cat('NEW SETUP TOKEN (shown once):', tok, '\n')
+    "
+    ;;
+  *)
+    echo "usage: cops-setup status|reopen" >&2; exit 2 ;;
+esac

@@ -115,6 +115,11 @@ COPS_SITE_DEFAULTS <- list(
   # Default enabled; per-node availability still requires a verified BMC
   # endpoint + credential binding + capability grant.
   oob_lanplus = "",
+  # Embedded BMC console TLS posture.  FALSE (default): Chromium shows its
+  # normal certificate warning for self-signed BMC certs — COPS never
+  # silently bypasses BMC TLS.  TRUE is an explicit documented site policy
+  # that adds --ignore-certificate-errors to the embedded session.
+  bmc_console_insecure_tls = "",
   # COMPATIBILITY: prefix -> cluster hints for nodes the Slurm identity map
   # has not covered yet.  Deployment-owned: configure in site.yml as
   #   cluster_prefix_map: {cluster_name: ["^prefixregex", ...]}
@@ -208,6 +213,7 @@ cops_site_env <- function() {
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
     agent_update_all = Sys.getenv("COPS_AGENT_UPDATE_ALL", ""),
     oob_lanplus = Sys.getenv("COPS_OOB_LANPLUS", ""),
+    bmc_console_insecure_tls = Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", ""),
     actor_key_file = Sys.getenv("COPS_ACTOR_KEY_FILE", ""),
     service_principals_file = Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", ""),
     service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),

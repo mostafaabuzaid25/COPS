@@ -50,8 +50,10 @@ for (cap in reg) {
 }
 
 # Reverse direction: every capability the OOB backend can report must be
-# registered (no silent backend-only surface).
-oob_caps <- c("idrac.open" = "oob.idrac.open", "kvm.open" = "oob.kvm.open",
+# registered (no silent backend-only surface).  Backend names are generic —
+# bmc.web.open / bmc.kvm.open have replaced the retired Dell-gated
+# idrac.open/kvm.open ids.
+oob_caps <- c("bmc.web.open" = "bmc.web.open", "bmc.kvm.open" = "bmc.kvm.open",
               "sol.open" = "oob.sol.open",
               "power.status" = "oob.power.status",
               "power.on" = "oob.power.on", "power.off" = "oob.power.off",
@@ -64,12 +66,22 @@ for (c in names(oob_caps)) {
          sprintf("backend OOB capability '%s' is not in the registry", c))
 }
 
-# Every oob.* permission must map to a registry entry (no permission that
-# gates an invisible capability).
-oob_perms <- perm_names[grepl("^oob\\.", perm_names)]
+# Every user-facing permission must gate at least one registered capability
+# (a permission nothing surfaces is a dead grant).  The check compares
+# against the `permission` field of registry entries — capability ids need
+# not equal permission names (e.g. backup.manage gates both backup.create
+# and backup.verify).  oob.idrac.open/oob.kvm.open remain declared only as
+# deprecated grant aliases; bmc.read/bmc.control/sel.read/sel.clear are
+# legacy LANplus-era names superseded by the oob.* permissions — all four
+# stay grant-compatible but are not user-facing surfaces.
+gated_perms <- unique(vapply(reg, function(c)
+  cops_or_dash(c$permission, ""), character(1)))
+oob_perms <- perm_names[grepl("^(oob|bmc|backup|inventory)\\.", perm_names)]
+oob_perms <- setdiff(oob_perms, c("oob.idrac.open", "oob.kvm.open",
+                                  "bmc.read", "bmc.control"))
 for (p in oob_perms) {
-  expect(p %in% reg_ids,
-         sprintf("permission '%s' has no capability registry entry", p))
+  expect(p %in% gated_perms,
+         sprintf("permission '%s' gates no registered capability", p))
 }
 
 cat("capability registry tests: OK\n")

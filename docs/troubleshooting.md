@@ -139,8 +139,8 @@ IPMI). If the agent is unreachable, hardware is honestly unavailable:
 - `not_supported`/`unsupported` — the platform doesn't serve the
   capability through any local provider.
 - `oob_not_configured` — the request needed the OOB control plane but the
-  provider is disabled (`oob_lanplus`/`COPS_OOB_LANPLUS`), the asset is
-  not a verified Dell for iDRAC/KVM, or no BMC endpoint exists.
+  provider is disabled (`oob_lanplus`/`COPS_OOB_LANPLUS`), no KVM provider
+  exists for the asset's vendor, or no BMC endpoint exists.
 
 ### Verify on the node (admin shell)
 

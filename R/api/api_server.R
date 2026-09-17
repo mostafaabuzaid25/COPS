@@ -25,8 +25,15 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "oob.sel"             = cops_api_oob_sel(params, actor),
     "oob.sel_clear"       = cops_api_oob_sel_clear(params, actor),
     "oob.sol_deactivate"  = cops_api_oob_sol_deactivate(params, actor),
-    "oob.idrac"           = cops_api_oob_idrac(params, actor),
+    # BMC credential-profile administration (write-only secrets).
+    "bmc.creds.list"      = cops_api_bmc_creds_list(params, actor),
+    "bmc.creds.upsert"    = cops_api_bmc_creds_upsert(params, actor),
+    "bmc.creds.remove"    = cops_api_bmc_creds_remove(params, actor),
+    "bmc.creds.bind"      = cops_api_bmc_creds_bind(params, actor),
+    "bmc.creds.test"      = cops_api_bmc_creds_test(params, actor),
+    "oob.bmc_web"         = cops_api_oob_bmc_web(params, actor),
     "oob.kvm"             = cops_api_oob_kvm(params, actor),
+    "oob.idrac"           = cops_api_oob_idrac(params, actor),
     "monitoring.status"   = cops_api_monitoring_status(params, actor),
     "monitoring.test"     = cops_api_monitoring_test(params, actor),
     # Target Agent platform

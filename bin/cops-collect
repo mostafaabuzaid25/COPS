@@ -328,6 +328,43 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       list(ok = TRUE, data = list(result = as.character(res)[1]))
     }, error = function(e) cops_error("backend_failure",
                                     conditionMessage(e))),
+    # First-install administrator bootstrap — credentialed by the one-time
+    # setup token in the payload (verified against the setup state file),
+    # not a user capability.  Refused outright once setup is complete.
+    "auth-setup-bootstrap" = tryCatch({
+      p <- read_payload(args[2])
+      source(file.path(base, "R", "setup_state.R"))
+      tok <- as.character(p$setup_token %||% "")
+      uname <- cops_validate_username(p$username %||% "")
+      if (!isTRUE(cops_setup_required()))
+        cops_error("forbidden", "setup mode is not active")
+      else if (!isTRUE(cops_setup_token_valid(tok)))
+        cops_error("forbidden", "invalid setup token")
+      else if (is.null(uname))
+        cops_error("invalid_request", "invalid username")
+      else if (!isTRUE(cops_server_user_exists(uname)))
+        cops_error("invalid_request",
+                   "username must exist as a server account")
+      else {
+        cops_user_allow(uname, actor = "setup-bootstrap",
+                        reason = "first-install administrator")
+        # The one-time setup token IS the authorization for this grant — no
+        # actor account exists yet to delegate from, and the "admin" role
+        # marker is the delegable form of the wildcard capability.
+        cops_user_capabilities_set(uname, "admin", actor = "",
+                                   reason = "first-install administrator")
+        tmp <- cops_password_generate_temporary()
+        cops_password_store_temporary(uname, tmp, purpose = "initial",
+                                      actor = "setup-bootstrap")
+        cops_password_activate_temporary(uname, purpose = "initial",
+                                         actor = "setup-bootstrap")
+        cops_auth_audit_log("SETUP_ADMIN_BOOTSTRAP", actor = "setup-bootstrap",
+                            target_user = uname, result = "success")
+        list(ok = TRUE, data = list(username = uname,
+                                    temporary_password = tmp))
+      }
+    }, error = function(e) cops_error("backend_failure",
+                                    conditionMessage(e))),
     "asset-retire" = tryCatch({
       p <- read_payload(args[2])
       aid <- as.character(p$asset_id %||% "")
@@ -425,6 +462,102 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
     cops_node_exporter_status(node)
   }
   out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE, null = "null")
+  cat(JSON_BEGIN, "\n", out, "\n", JSON_END, "\n", sep = "")
+  quit(save = "no", status = if (isTRUE(result$ok)) 0L else 1L)
+}
+
+# --- Deployment backup administration -----------------------------------------
+# backup-create runs bin/cops-deployment-backup (root); backup-list scans the
+# backup root for backup-report.json files; backup-verify re-checks a backup's
+# manifest + report.  The API boundary already enforced backup.manage.
+if (length(args) > 0 && args[1] %in% c("backup-create", "backup-list",
+                                      "backup-verify")) {
+  actor <- Sys.getenv("COPS_ACTOR", "")
+  if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
+  read_payload <- function(path) {
+    if (is.null(path) || !file.exists(path)) return(list())
+    tryCatch(jsonlite::fromJSON(paste(readLines(path, warn = FALSE),
+                                      collapse = "\n"),
+                              simplifyVector = FALSE),
+             error = function(e) list())
+  }
+  bkp_root <- Sys.getenv("BACKUP_DEST", "/var/backups/cops")
+  tool <- file.path(base, "bin", "cops-deployment-backup")
+  result <- if (args[1] == "backup-create") {
+    if (!file.exists(tool)) {
+      cops_error("backend_failure", "backup tool not installed")
+    } else {
+      out <- tryCatch(
+        system2(tool, "--quiet", stdout = TRUE, stderr = TRUE),
+        error = function(e) structure(conditionMessage(e), status = 127L))
+      rc <- as.integer(attr(out, "status") %||% 0L)
+      # Locate the newest report written under the backup root.
+      reports <- Sys.glob(file.path(bkp_root, "*", "backup-report.json"))
+      latest <- if (length(reports))
+        reports[order(file.info(reports)$mtime, decreasing = TRUE)][1L] else ""
+      rep <- if (nzchar(latest)) tryCatch(
+        jsonlite::fromJSON(latest, simplifyVector = FALSE),
+        error = function(e) NULL) else NULL
+      if (rc == 0L && !is.null(rep) && isTRUE(rep$rollback_ready)) {
+        tryCatch(cops_audit_log("backup_create", actor = actor,
+                                target = cops_or_dash(rep$backup_id, ""),
+                                result = "ok", email = FALSE),
+                 error = function(e) NULL)
+        list(ok = TRUE, data = rep)
+      } else {
+        cops_error("backend_failure",
+                   paste(c("backup failed verification",
+                           tail(out, 5)), collapse = " | "))
+      }
+    }
+  } else if (args[1] == "backup-list") {
+    reports <- Sys.glob(file.path(bkp_root, "*", "backup-report.json"))
+    items <- lapply(reports, function(f) {
+      r <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
+                    error = function(e) NULL)
+      if (is.null(r)) return(NULL)
+      r$path <- dirname(f)
+      r
+    })
+    items <- Filter(Negate(is.null), items)
+    list(ok = TRUE, data = list(backups = items, root = bkp_root))
+  } else {
+    # backup-verify — payload carries backup_id
+    p <- read_payload(args[2])
+    bid <- as.character(p$backup_id %||% "")
+    if (!grepl("^[A-Za-z0-9._-]{1,80}$", bid)) {
+      cops_error("invalid_request", "invalid backup_id")
+    } else {
+      dir <- file.path(bkp_root, bid)
+      rep_f <- file.path(dir, "backup-report.json")
+      rep <- if (file.exists(rep_f)) tryCatch(
+        jsonlite::fromJSON(rep_f, simplifyVector = FALSE),
+        error = function(e) NULL) else NULL
+      man_ok <- FALSE
+      if (file.exists(file.path(dir, "manifest.sha256"))) {
+        old <- setwd(dir)
+        man_ok <- identical(0L, tryCatch(
+          system2("sha256sum", c("-c", "manifest.sha256"),
+                  stdout = FALSE, stderr = FALSE, wait = TRUE),
+          error = function(e) -1L))
+        setwd(old)
+      }
+      if (is.null(rep)) {
+        cops_error("not_found", "backup report missing/unreadable")
+      } else {
+        verified <- isTRUE(man_ok) && isTRUE(rep$rollback_ready)
+        tryCatch(cops_audit_log("backup_verify", actor = actor,
+                                target = bid,
+                                result = if (verified) "ok" else "failed",
+                                email = FALSE), error = function(e) NULL)
+        list(ok = TRUE, data = c(rep, list(
+          path = dir, manifest_verified = isTRUE(man_ok),
+          verified = verified)))
+      }
+    }
+  }
+  out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE,
+                          null = "null")
   cat(JSON_BEGIN, "\n", out, "\n", JSON_END, "\n", sep = "")
   quit(save = "no", status = if (isTRUE(result$ok)) 0L else 1L)
 }

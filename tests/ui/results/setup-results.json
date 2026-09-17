@@ -1,0 +1,102 @@
+[
+  {
+    "name": "setup wizard renders instead of login",
+    "ok": true
+  },
+  {
+    "name": "login password field not rendered",
+    "ok": true
+  },
+  {
+    "name": "token gate is the first screen",
+    "ok": true
+  },
+  {
+    "name": "bad setup token rejected",
+    "ok": true
+  },
+  {
+    "name": "token unlocks step 1",
+    "ok": true
+  },
+  {
+    "name": "step 1 saves → step 2",
+    "ok": true
+  },
+  {
+    "name": "step 2 saves → step 3",
+    "ok": true
+  },
+  {
+    "name": "step 3 saves → step 4",
+    "ok": true
+  },
+  {
+    "name": "step 4 refuses to advance without an administrator",
+    "ok": true
+  },
+  {
+    "name": "admin bootstrap issues a temporary password",
+    "ok": true
+  },
+  {
+    "name": "temporary password shown once in-band",
+    "ok": true
+  },
+  {
+    "name": "forced password change at first sign-in is stated",
+    "ok": true
+  },
+  {
+    "name": "step 4 saves → step 5",
+    "ok": true
+  },
+  {
+    "name": "inventory preview reports keep/repair + quarantine counts",
+    "ok": true
+  },
+  {
+    "name": "step 5 saves → step 6",
+    "ok": true
+  },
+  {
+    "name": "step 6 saves → step 7",
+    "ok": true
+  },
+  {
+    "name": "wizard embeds the shared BMC credential component",
+    "ok": true
+  },
+  {
+    "name": "step 7 saves → step 8",
+    "ok": true
+  },
+  {
+    "name": "step 8 saves → step 9",
+    "ok": true
+  },
+  {
+    "name": "step 9 saves → step 10",
+    "ok": true
+  },
+  {
+    "name": "final validation summary renders",
+    "ok": true
+  },
+  {
+    "name": "wizard closed after completion",
+    "ok": true
+  },
+  {
+    "name": "login page renders after completion",
+    "ok": true
+  },
+  {
+    "name": "setup state complete + token burned",
+    "ok": true
+  },
+  {
+    "name": "no browser console/page errors",
+    "ok": true
+  }
+]

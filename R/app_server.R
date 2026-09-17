@@ -100,9 +100,23 @@ server <- function(input, output, session) {
       session_capability_allowed, logical(1)))
   }
 
+  # First-run setup wizard replaces the login page while the deployment is
+  # incomplete (setup state file marks complete=FALSE).  Token-gated — the
+  # token was printed by bin/cops-first-install for the installing operator.
+  setup_mode <- isTRUE(tryCatch(cops_setup_required(), error = function(e) FALSE))
+  if (setup_mode) {
+    cops_setup_wizard_server(input, output, session,
+                             session_user = reactive("setup"),
+                             session_token = session_token)
+  }
+
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
+    if (isTRUE(tryCatch(cops_setup_required(), error = function(e) FALSE))) {
+      session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
+      return(cops_setup_wizard_ui())
+    }
     if (!isTRUE(COPS_AUTH_STARTUP_READY)) {
       session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
       return(cops_auth_unavailable_ui())
@@ -831,6 +845,15 @@ server <- function(input, output, session) {
   cops_security_config_server(input, output, session,
                               authenticated, session_user, session_token,
                               session_capability_cached)
+  cops_bmc_creds_server(input, output, session,
+                        session_user = session_user,
+                        session_token = session_token,
+                        authorized = function()
+                          session_capability_cached("bmc:creds:manage"))
+  cops_backup_server(input, output, session,
+                     session_user = session_user,
+                     authorized = function()
+                       session_capability_cached("backup:manage"))
 
   #' Normalized network topology model derived from view_data.
   #'
@@ -5453,14 +5476,15 @@ server <- function(input, output, session) {
                         requested_at = as.numeric(Sys.time())))
   })
 
-  observeEvent(input$oob_idrac_open, {
-    if (!cops_guard_capability(authenticated, session_user, "oob:idrac:open",
+  # OPEN BMC — generic browser navigation to the verified BMC endpoint.
+  observeEvent(input$oob_bmc_open, {
+    if (!cops_guard_capability(authenticated, session_user, "bmc:web:open",
                                session, session_token)) return()
     node <- current_node()
     if (is.null(node)) return()
-    res <- cops_oob_idrac_url(node, actor = cops_or_dash(session_user(), ""))
+    res <- cops_oob_bmc_web_url(node, actor = cops_or_dash(session_user(), ""))
     if (!isTRUE(res$ok)) {
-      showNotification(cops_or_dash(res$error$message, "iDRAC unavailable"),
+      showNotification(cops_or_dash(res$error$message, "BMC web console unavailable"),
                        type = "error", duration = 5)
       return()
     }
@@ -5468,21 +5492,61 @@ server <- function(input, output, session) {
                               list(url = res$data$url))
   })
 
-  observeEvent(input$oob_kvm_open, {
-    if (!cops_guard_capability(authenticated, session_user, "oob:kvm:open",
+  # KVM CONSOLE — embedded console session (Xvfb+Chromium→BMC web UI)
+  # where the operator launches the vendor virtual console.  Requires an
+  # explicit KVM provider capability — never inferred from the BMC address.
+  observeEvent(input$oob_kvm_console, {
+    if (!cops_guard_capability(authenticated, session_user, "bmc:kvm:open",
                                session, session_token)) return()
     node <- current_node()
     if (is.null(node)) return()
-    res <- cops_oob_kvm_info(node, actor = cops_or_dash(session_user(), ""))
-    if (!isTRUE(res$ok)) {
-      showNotification(cops_or_dash(res$error$message,
-                                    "Virtual Console unavailable"),
+    info <- cops_oob_kvm_console(node, actor = cops_or_dash(session_user(), ""))
+    if (!isTRUE(info$ok)) {
+      showNotification(cops_or_dash(info$error$message,
+                                    "KVM console unavailable"),
                        type = "error", duration = 5)
       return()
     }
-    showNotification(res$data$note, type = "message", duration = 6)
-    session$sendCustomMessage("open_external_url",
-                              list(url = res$data$url))
+    res <- tryCatch(cops_svc_console_start(node, "bmc", actor = session_user(),
+                                          auth_session = session_token()),
+                    error = function(e) list(error = conditionMessage(e)))
+    if (!is.null(res$error)) {
+      showNotification(res$error, type = "error", duration = 5)
+      return()
+    }
+    showNotification(info$data$note, type = "message", duration = 6)
+    track_console_grant(res)
+    session$sendCustomMessage("open_console_window",
+                              list(url = res$viewer_url, session_id = res$session_id,
+                                   node = res$node, console_type = res$console_type))
+    cops_audit_log("bmc_kvm_open", target = res$node, result = "initiated",
+                  reason = res$session_id,
+                  actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
+  })
+
+  # Deprecated input ids — legacy sessions may still carry them.
+  observeEvent(input$oob_idrac_open, {
+    if (!cops_guard_capability(authenticated, session_user, "bmc:web:open",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    res <- cops_oob_bmc_web_url(node, actor = cops_or_dash(session_user(), ""))
+    if (isTRUE(res$ok)) {
+      session$sendCustomMessage("open_external_url", list(url = res$data$url))
+    }
+  })
+
+  observeEvent(input$oob_kvm_open, {
+    if (!cops_guard_capability(authenticated, session_user, "bmc:kvm:open",
+                               session, session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    res <- cops_oob_kvm_console(node, actor = cops_or_dash(session_user(), ""))
+    if (isTRUE(res$ok)) {
+      showNotification(res$data$note, type = "message", duration = 6)
+      session$sendCustomMessage("open_external_url", list(url = res$data$url))
+    }
   })
 
   observeEvent(input$oob_sol_deactivate, {
@@ -5667,7 +5731,9 @@ server <- function(input, output, session) {
     session$sendCustomMessage("sol_close_window", "")
   })
 
-  # --- noVNC / iDRAC KVM ---------------------------------------------------
+  # --- noVNC / embedded BMC console -----------------------------------------
+  # Deprecated ids (open_kvm/open_idrac, kvm/idrac console types) are kept
+  # live as aliases — they all resolve to the generic "bmc" console type.
 
   observeEvent(input$open_kvm, {
     if (!cops_guard_capability(authenticated, session_user, "bmc:console", session,
@@ -5686,7 +5752,7 @@ server <- function(input, output, session) {
     }
     track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
-    cops_audit_log("kvm_open", target = res$node, result = "initiated",
+    cops_audit_log("bmc_console_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)
   })
@@ -5708,7 +5774,7 @@ server <- function(input, output, session) {
     }
     track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
-    cops_audit_log("idrac_open", target = res$node, result = "initiated",
+    cops_audit_log("bmc_console_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)
   })
@@ -5724,7 +5790,7 @@ server <- function(input, output, session) {
     node <- parts[1]
     cmd <- parts[2]
     ctype <- parts[3]
-    if (!ctype %in% c("kvm", "idrac") || !cmd %in% c("on", "off", "reset")) {
+    if (!ctype %in% c("bmc", "kvm", "idrac") || !cmd %in% c("on", "off", "reset")) {
       showNotification("Invalid console power request", type = "error", duration = 3)
       return()
     }
@@ -5748,7 +5814,8 @@ server <- function(input, output, session) {
     node <- parts[1]
     ctype <- parts[2]
     capability <- switch(ctype, sol = "sol:interactive", ssh = "ssh:interactive",
-                         kvm = "bmc:console", idrac = "bmc:console", "")
+                         bmc = "bmc:console", kvm = "bmc:console",
+                         idrac = "bmc:console", "")
     if (!nzchar(capability) ||
         !cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) return()
@@ -6168,6 +6235,8 @@ server <- function(input, output, session) {
               uiOutput("inventory_view")),
             tabPanel("Agents",
               cops_agent_ui("agent_mgmt")),
+            tabPanel("BMC Credentials",
+              cops_bmc_creds_ui()),
             tabPanel("Collection", cops_config_workspace(
               "Infrastructure & Collection",
               "Configure direct BMC access and hardware chassis groups, then run the streamed data-center collection pipeline.",
@@ -6202,6 +6271,7 @@ server <- function(input, output, session) {
             ))
           )
         ),
+        tabPanel("Backup & Restore", cops_backup_ui()),
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Security", cops_security_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
@@ -7467,6 +7537,10 @@ server <- function(input, output, session) {
                                  icon = icon("download")),
                   actionButton("cfg_inv_import_show", "Import",
                                class = "btn btn-sm btn-default", icon = icon("upload")),
+                  actionButton("cfg_inv_csv_import_show", "Import CSV",
+                               class = "btn btn-sm btn-default",
+                               icon = icon("file-import"),
+                               title = "Normalize/repair a CSV inventory — ambiguous rows are quarantined, never guessed"),
                   actionButton("cfg_inv_agent_sync", "Sync live agents",
                                class = "btn btn-sm btn-default",
                                icon = icon("satellite-dish"),
@@ -7591,6 +7665,119 @@ server <- function(input, output, session) {
       cops_audit_log("inventory_import", actor = cops_or_dash(session_user(), "user"),
                      session_id = session_id, result = "success", target = "bundle")
     }
+  }, ignoreInit = TRUE)
+
+  # --- CSV import with normalization preview --------------------------------
+  # Explicit operator action: paste/upload a CSV, review the per-row
+  # KEEP/REPAIR/QUARANTINE/DROP-EMPTY report, then Apply writes racks.csv.
+  # QUARANTINE rows are never written — they land in a sidecar report.
+  csv_import_state <- reactiveVal(NULL)
+
+  observeEvent(input$cfg_inv_csv_import_show, {
+    if (!cops_guard_capability(authenticated, session_user,
+                               "inventory:import", session,
+                               session_token)) return()
+    csv_import_state(NULL)
+    showModal(modalDialog(
+      title = "Import Inventory CSV",
+      size = "l",
+      easyClose = TRUE,
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("cfg_inv_csv_apply", "Apply Normalized Rows",
+                     class = "btn btn-success")),
+      div(class = "cops-muted",
+          "Rows are normalized to the canonical schema. Ambiguous rows are ",
+          "quarantined — never guessed and never written."),
+      fileInput("cfg_inv_csv_file", "CSV file", accept = c(".csv", "text/csv"),
+                multiple = FALSE),
+      textAreaInput("cfg_inv_csv_text", "…or paste CSV",
+                    rows = 8, width = "100%"),
+      actionButton("cfg_inv_csv_preview", "Preview",
+                   class = "btn btn-sm btn-default"),
+      uiOutput("cfg_inv_csv_preview_ui")
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_inv_csv_preview, {
+    txt <- cops_or_dash(input$cfg_inv_csv_text, "")
+    if (!nzchar(txt) && !is.null(input$cfg_inv_csv_file)) {
+      txt <- tryCatch(paste(readLines(input$cfg_inv_csv_file$datapath,
+                                      warn = FALSE), collapse = "\n"),
+                      error = function(e) "")
+    }
+    res <- tryCatch(
+      cops_inventory_import(strsplit(txt, "\n", fixed = TRUE)[[1]]),
+      error = function(e) NULL)
+    csv_import_state(res)
+  }, ignoreInit = TRUE)
+
+  output$cfg_inv_csv_preview_ui <- renderUI({
+    res <- csv_import_state()
+    if (is.null(res) || is.null(res$report)) return(NULL)
+    rep <- res$report
+    rows <- lapply(seq_len(min(nrow(rep), 200L)), function(i) {
+      act <- rep$action[i]
+      pill <- switch(act,
+        KEEP = "cops-pill cops-pill-neutral",
+        REPAIR = "cops-pill cops-pill-good",
+        QUARANTINE = "cops-pill cops-pill-bad",
+        "cops-pill cops-pill-muted")
+      tags$tr(
+        tags$td(span(class = pill, act)),
+        tags$td(tags$code(substr(rep$input_row[i], 1, 80))),
+        tags$td(tags$code(substr(rep$normalized[i], 1, 80))),
+        tags$td(rep$reason[i]))
+    })
+    tagList(
+      div(class = "cops-muted", sprintf(
+        "%d rows: %d keep/repair, %d quarantined (never written), %d dropped",
+        nrow(rep), sum(rep$action %in% c("KEEP", "REPAIR")),
+        sum(rep$action == "QUARANTINE"), sum(rep$action == "DROP-EMPTY"))),
+      div(style = "max-height: 320px; overflow-y: auto;",
+        tags$table(class = "cops-table",
+          tags$thead(tags$tr(tags$th("Action"), tags$th("Input"),
+                             tags$th("Normalized"), tags$th("Reason"))),
+          tags$tbody(rows))))
+  })
+
+  observeEvent(input$cfg_inv_csv_apply, {
+    res <- csv_import_state()
+    if (is.null(res) || is.null(res$frame) || !nrow(res$frame)) {
+      showNotification("Preview the import first — nothing to apply",
+                       type = "warning", duration = 5)
+      return()
+    }
+    if (!cops_guard_capability(authenticated, session_user,
+                               "inventory:import", session,
+                               session_token)) return()
+    path <- tryCatch(cops_racks_path(), error = function(e) "")
+    ok <- tryCatch(cops_inventory_write(res$frame, path),
+                   error = function(e) FALSE)
+    rep <- res$report
+    q <- rep[rep$action == "QUARANTINE", , drop = FALSE]
+    if (nrow(q)) {
+      tryCatch(write.csv(q, paste0(path, ".quarantined.csv"),
+                         row.names = FALSE), error = function(e) NULL)
+    }
+    removeModal()
+    if (isTRUE(ok)) {
+      showNotification(sprintf(
+        "Imported %d rows (%d quarantined — see %s.quarantined.csv)",
+        nrow(res$frame), nrow(q), path), type = "message", duration = 8)
+      cops_audit_log("inventory_csv_import",
+                     actor = cops_or_dash(session_user(), "user"),
+                     session_id = session_id, result = "success",
+                     target = sprintf("%d rows", nrow(res$frame)))
+      inv_table_trigger(inv_table_trigger() + 1L)
+      layout_trigger(layout_trigger() + 1L)
+    } else {
+      showNotification("Inventory write failed", type = "error", duration = 8)
+      cops_audit_log("inventory_csv_import",
+                     actor = cops_or_dash(session_user(), "user"),
+                     session_id = session_id, result = "error")
+    }
+    csv_import_state(NULL)
   }, ignoreInit = TRUE)
 
   # Placeholder for optional inline group form; the Add path currently uses a

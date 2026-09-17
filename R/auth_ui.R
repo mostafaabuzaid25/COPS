@@ -31,6 +31,12 @@ cops_auth_token_ui <- function() {
           localStorage.removeItem('cops_session_token');
           setToken('');
         });
+        // Full page reload (e.g. after the setup wizard completes so the
+        // login flow starts cleanly).  Relative-safe: reload() reuses the
+        // current origin + path, including reverse-proxy base paths.
+        Shiny.addCustomMessageHandler('cops_reload', function(message) {
+          window.location.reload();
+        });
         var setLoginSubmitState = function(pending) {
           var button = document.getElementById('cops_login_btn');
           if (!button) return;

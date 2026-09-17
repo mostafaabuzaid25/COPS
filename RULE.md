@@ -45,8 +45,10 @@
 - LANplus is an explicit OOB control plane ONLY — operator-triggered
   Power/SEL/SOL through `cops_oob_exec()`.  It never feeds telemetry and
   never runs automatically.
-- iDRAC/KVM are browser navigation to a verified Dell BMC endpoint; they
-  require no LANplus credential.
+- OPEN BMC/KVM CONSOLE are vendor-neutral browser navigation to a verified
+  BMC endpoint; they require no LANplus credential.  KVM needs an explicit
+  provider (vendor-identified or operator-declared) — unknown vendors
+  report kvm_unsupported.
 - An offline host with no OOB provider is honestly UNAVAILABLE.
 
 ## Inventory

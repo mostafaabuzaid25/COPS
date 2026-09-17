@@ -3,8 +3,9 @@
 # =============================================================================
 #
 # LANplus is reintroduced ONLY as an operator-triggered control plane for
-# explicit OOB functions: power control, SOL, SEL list/clear, and (through
-# verified BMC metadata only) iDRAC/KVM navigation.
+# explicit OOB functions: power control, SOL, SEL list/clear.  BMC web/KVM
+# console navigation is a separate, vendor-neutral capability driven by
+# verified BMC endpoint metadata — it never requires a LANplus credential.
 #
 # This is NOT a telemetry path.  Normal collection stays on the verified-HTTPS
 # Target Agent; the provider is never invoked by the collector, never as a
@@ -96,7 +97,7 @@ cops_oob_endpoint <- function(node) {
   }
   if (!nzchar(bmc_ip)) {
     return(list(ok = FALSE, error_code = "bmc_address_missing",
-                    message = "no verified BMC/iDRAC address for this asset"))
+                    message = "no verified BMC address for this asset"))
   }
 
   # BMC user: inventory/registry metadata field, then the credential profile's
@@ -241,18 +242,24 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
 
 # --- capability model --------------------------------------------------------
 
-#' Explicit OOB capabilities for a node+actor.  Two dependency tiers:
+#' Explicit OOB capabilities for a node+actor.  Vendor-neutral model —
+#' no capability is gated on Dell/iDRAC identification:
 #'
-#'   browser navigation (idrac.open, kvm.open)
-#'       = verified BMC endpoint + Dell/iDRAC identification + permission
+#'   browser navigation (bmc.web.open)
+#'       = verified BMC endpoint + permission
+#'
+#'   embedded KVM console (bmc.kvm.open)
+#'       = verified BMC endpoint + permission + an explicit KVM provider
+#'         capability (vendor-supported or operator-declared) — a BMC IP
+#'         alone never claims KVM
 #'
 #'   LANplus functions (power.*, sel.*, sol.open)
 #'       = verified BMC endpoint + bound credential + permission
 #'
-#' iDRAC/KVM never require the LANplus credential — they are browser
-#' navigation to the verified BMC address only.  Every declared capability
-#' reports its own availability reason in `caps_detail` so the UI can show a
-#' disabled control with an explanation instead of hiding the feature.
+#' Browser navigation never requires the LANplus credential.  Every
+#' declared capability reports its own availability reason in
+#' `caps_detail` so the UI can show a disabled control with an
+#' explanation instead of hiding the feature.
 cops_oob_capabilities <- function(node, actor = NULL) {
   if (!cops_oob_enabled()) return(NULL)
   ep <- cops_oob_endpoint(node)
@@ -266,7 +273,8 @@ cops_oob_capabilities <- function(node, actor = NULL) {
                               error = function(e) "unknown")
     }
   }
-  is_dell <- if (isTRUE(ep$ok)) cops_oob_is_dell(node, ep) else FALSE
+  vendor <- cops_oob_vendor(node)
+  kvm_prov <- cops_bmc_kvm_provider(node, ep)
   has_cred <- isTRUE(ep$ok) && isTRUE(ep$cred$ok)
   permitted <- function(perm) {
     is.null(actor) ||
@@ -277,24 +285,26 @@ cops_oob_capabilities <- function(node, actor = NULL) {
   # Per-capability availability reason codes:
   #   ""                  available
   #   endpoint_missing    no verified BMC address
-  #   not_dell            vendor is not identified as Dell
+  #   kvm_unsupported     no KVM provider capability for this asset/vendor
+  #   provider_missing    embedded console runtime not installed
   #   credential_missing  no bound OOB credential profile
   #   permission_denied   actor lacks the permission
-  cap_state <- function(cap, perm, needs_dell = FALSE, needs_cred = TRUE) {
+  cap_state <- function(cap, perm, needs_kvm = FALSE, needs_cred = TRUE) {
     if (!permitted(perm))
       return(list(name = cap, available = FALSE, reason = "permission_denied"))
     if (!isTRUE(ep$ok))
       return(list(name = cap, available = FALSE, reason = "endpoint_missing"))
-    if (needs_dell && !is_dell)
-      return(list(name = cap, available = FALSE, reason = "not_dell"))
+    if (needs_kvm && !isTRUE(kvm_prov$supported))
+      return(list(name = cap, available = FALSE,
+                  reason = cops_or_dash(kvm_prov$reason, "kvm_unsupported")))
     if (needs_cred && !has_cred)
       return(list(name = cap, available = FALSE, reason = "credential_missing"))
     list(name = cap, available = TRUE, reason = "")
   }
 
   detail <- list(
-    cap_state("idrac.open",    "oob.idrac.open",    needs_dell = TRUE,  needs_cred = FALSE),
-    cap_state("kvm.open",      "oob.kvm.open",      needs_dell = TRUE,  needs_cred = FALSE),
+    cap_state("bmc.web.open",  "bmc.web.open", needs_cred = FALSE),
+    cap_state("bmc.kvm.open",  "bmc.kvm.open", needs_kvm = TRUE, needs_cred = FALSE),
     cap_state("power.status",  "oob.power.status"),
     cap_state("power.on",      "oob.power.on"),
     cap_state("power.off",     "oob.power.off"),
@@ -316,35 +326,162 @@ cops_oob_capabilities <- function(node, actor = NULL) {
        cred = list(ok = has_cred,
                    error_code = if (has_cred) "" else
                      cops_or_dash(ep$cred$error_code, "credential_missing")),
-       dell = is_dell, caps = caps, caps_detail = detail,
+       vendor = vendor$vendor, bmc_product = vendor$product,
+       bmc_provider = kvm_prov$provider,
+       dell = identical(vendor$vendor, "dell"),
+       caps = caps, caps_detail = detail,
        error_code = if (isTRUE(ep$ok))
          (if (has_cred) "" else "credential_missing") else ep$error_code)
 }
 
-#' Dell detection for the iDRAC/KVM surface: agent-reported manufacturer on
-#' the merged record or the registry asset, normalized via cops_vendor_short.
-cops_oob_is_dell <- function(node, ep = NULL) {
+#' Vendor/product detection — enhances behavior and display, never decides
+#' whether the generic BMC surface exists.  Returns vendor id
+#' (dell|hpe|lenovo|supermicro|generic|unknown) and a product label.
+cops_oob_vendor <- function(node) {
   cands <- character(0)
   if (is.list(node)) {
     cands <- c(node$manufacturer, node$system$manufacturer,
-               node$hardware$manufacturer, node$bmc$manufacturer)
+               node$hardware$manufacturer, node$bmc$manufacturer,
+               node$system$product_name)
   }
+  name <- if (is.list(node)) cops_or_dash(node$hostname, node$node) else node
   if (exists("cops_resolve_asset", mode = "function")) {
-    a <- tryCatch(cops_resolve_asset(
-      if (is.list(node)) cops_or_dash(node$hostname, node$node) else node,
-      error = function(e) NULL)$asset, error = function(e) NULL)
-    if (!is.null(a)) cands <- c(cands, a$manufacturer, a$vendor, a$product_name)
-  }
-  if (exists("cops_identity_inventory_lookup", mode = "function")) {
-    inv <- tryCatch(cops_identity_inventory_lookup(
-      if (is.list(node)) cops_or_dash(node$hostname, node$node) else node),
-      error = function(e) NULL)
-    if (!is.null(inv)) {
-      cands <- c(cands, inv$manufacturer, inv$bmc_check)
+    a <- tryCatch(cops_resolve_asset(name, error = function(e) NULL)$asset,
+                  error = function(e) NULL)
+    if (!is.null(a)) {
+      cands <- c(cands, a$manufacturer, a$vendor, a$product_name,
+                 a$bmc_vendor)
     }
   }
-  cands <- tolower(as.character(unlist(cands)))
-  any(grepl("dell|idrac|drac", cands))
+  if (exists("cops_identity_inventory_lookup", mode = "function")) {
+    inv <- tryCatch(cops_identity_inventory_lookup(name),
+                    error = function(e) NULL)
+    if (!is.null(inv)) {
+      cands <- c(cands, inv$manufacturer, inv$bmc_vendor, inv$bmc_check)
+    }
+  }
+  raw <- as.character(unlist(cands))
+  txt <- tolower(paste(raw, collapse = " "))
+  product <- raw[nzchar(raw)][1L] %||% ""
+  vendor <- if (grepl("dell|idrac|drac", txt)) "dell"
+    else if (grepl("hpe|hewlett|ilo", txt)) "hpe"
+    else if (grepl("lenovo|xcc|thinksystem", txt)) "lenovo"
+    else if (grepl("supermicro|super micro", txt)) "supermicro"
+    else if (nzchar(trimws(txt))) "generic"
+    else "unknown"
+  list(vendor = vendor, product = product)
+}
+
+#' TRUE when the asset is identified as Dell — kept for display badges and
+#' the deprecated iDRAC alias path.  NOT a capability gate.
+cops_oob_is_dell <- function(node, ep = NULL) {
+  identical(cops_oob_vendor(node)$vendor, "dell")
+}
+
+# --- BMC console provider model ----------------------------------------------
+#
+# BmcConsoleProvider registry.  GenericBmcWebProvider serves every verified
+# endpoint (the operator drives the BMC's own web UI, including its virtual
+# console, inside the embedded Chromium session).  Vendor providers enhance
+# the same surface for known vendors; an unknown vendor defaults to
+# kvm_supported = FALSE unless the asset/registry explicitly declares
+# bmc_kvm/bmc_provider — capability must be explicit, never inferred from
+# the mere presence of a BMC address.
+COPS_BMC_CONSOLE_PROVIDERS <- list(
+  generic    = list(id = "generic_web", kvm_supported = TRUE,
+                    note = "Launch the vendor virtual console from the BMC web interface."),
+  dell       = list(id = "dell_idrac", kvm_supported = TRUE,
+                    note = "Launch Virtual Console from the iDRAC web interface."),
+  hpe        = list(id = "hpe_ilo", kvm_supported = TRUE,
+                    note = "Launch the Integrated Remote Console from the iLO web interface."),
+  lenovo     = list(id = "lenovo_xcc", kvm_supported = TRUE,
+                    note = "Launch the remote console from the XClarity Controller web interface."),
+  supermicro = list(id = "supermicro_bmc", kvm_supported = TRUE,
+                    note = "Launch the remote console (iKVM) from the BMC web interface."),
+  unknown    = list(id = "none", kvm_supported = FALSE,
+                    note = "No KVM provider is declared for this asset's vendor.")
+)
+
+#' Whether the embedded-console runtime (Xvfb + Chromium + x11vnc) exists on
+#' this management host.  Injectable for tests.
+cops_bmc_console_runtime_available <- function(which_fn = NULL) {
+  if (is.null(which_fn)) {
+    which_fn <- function(bin) {
+      isTRUE(tryCatch(
+        nzchar(system2("sh", c("-c", sprintf("command -v %s", shQuote(bin))),
+                       stdout = TRUE, stderr = FALSE, wait = TRUE)[1L]),
+        error = function(e) FALSE))
+    }
+  }
+  all(vapply(c("Xvfb", "x11vnc"), which_fn, logical(1))) &&
+    any(vapply(c("chromium-browser", "chromium", "google-chrome"),
+               which_fn, logical(1)))
+}
+
+#' Resolve the KVM console provider for an asset.  Explicit declaration wins:
+#' asset/inventory field bmc_provider or bmc_kvm=true selects the provider;
+#' otherwise vendor detection picks the vendor provider; unknown vendors get
+#' the `none` provider (KVM NOT SUPPORTED — BMC web still works).
+cops_bmc_kvm_provider <- function(node, ep = NULL, runtime_ok = NULL) {
+  name <- if (is.list(node)) cops_or_dash(node$hostname, node$node) else node
+  declared <- ""
+  if (is.list(node)) {
+    declared <- cops_or_dash(node$bmc_kvm, cops_or_dash(node$bmc_provider, ""))
+  }
+  if (!nzchar(declared) && exists("cops_resolve_asset", mode = "function")) {
+    a <- tryCatch(cops_resolve_asset(name, error = function(e) NULL)$asset,
+                  error = function(e) NULL)
+    if (!is.null(a)) {
+      declared <- cops_registry_str(a$bmc_provider)
+      if (is.na(declared)) declared <- cops_registry_str(a$bmc_kvm)
+    }
+    if (is.na(declared)) declared <- ""
+  }
+  if (!nzchar(declared) &&
+      exists("cops_identity_inventory_lookup", mode = "function")) {
+    inv <- tryCatch(cops_identity_inventory_lookup(name),
+                    error = function(e) NULL)
+    if (!is.null(inv)) {
+      declared <- cops_clean_scalar(inv$bmc_provider)
+      if (!nzchar(declared)) declared <- cops_clean_scalar(inv$bmc_kvm)
+    }
+  }
+  declared <- tolower(trimws(declared))
+
+  vendor <- cops_oob_vendor(node)$vendor
+  prov <- NULL
+  if (nzchar(declared)) {
+    if (declared %in% c("false", "0", "no", "none", "unsupported")) {
+      return(list(supported = FALSE, provider = "none",
+                  reason = "kvm_unsupported",
+                  note = "KVM is explicitly marked unsupported for this asset."))
+    }
+    key <- if (declared %in% c("true", "1", "yes")) "generic" else declared
+    prov <- COPS_BMC_CONSOLE_PROVIDERS[[key]]
+    if (is.null(prov)) {
+      return(list(supported = FALSE, provider = "none",
+                  reason = "kvm_unsupported",
+                  note = sprintf("Unknown KVM provider declaration '%s'.",
+                                 declared)))
+    }
+  } else {
+    prov <- COPS_BMC_CONSOLE_PROVIDERS[[vendor]] %||%
+      COPS_BMC_CONSOLE_PROVIDERS$unknown
+  }
+  if (!isTRUE(prov$kvm_supported)) {
+    return(list(supported = FALSE, provider = prov$id,
+                reason = "kvm_unsupported", note = prov$note))
+  }
+  if (is.null(runtime_ok)) {
+    runtime_ok <- tryCatch(cops_bmc_console_runtime_available(),
+                           error = function(e) FALSE)
+  }
+  if (!isTRUE(runtime_ok)) {
+    return(list(supported = FALSE, provider = prov$id,
+                reason = "provider_missing",
+                note = "Embedded console runtime (Xvfb/Chromium/x11vnc) is not installed on this host."))
+  }
+  list(supported = TRUE, provider = prov$id, reason = "", note = prov$note)
 }
 
 # --- service operations ------------------------------------------------------
@@ -734,44 +871,56 @@ cops_oob_sol_deactivate <- function(node, actor = "", runner = NULL) {
   list(ok = TRUE, data = list(raw = res$stdout, provider = "lanplus"))
 }
 
-#' Verified iDRAC URL for a Dell asset.  This is pure browser navigation to
-#' the asset's verified BMC address — it is NOT a LANplus call and carries
-#' no credentials.
-cops_oob_idrac_url <- function(node, actor = "") {
-  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$oob.idrac.open),
+#' Verified BMC web URL for an asset — generic, vendor-neutral.  This is
+#' pure browser navigation to the asset's verified BMC address: it is NOT a
+#' LANplus call and carries no credentials.  No vendor requirement — Dell,
+#' HPE, Lenovo, Supermicro and generic BMCs all qualify on endpoint alone.
+cops_oob_bmc_web_url <- function(node, actor = "") {
+  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$bmc.web.open),
                      error = function(e) FALSE))) {
     return(cops_error("permission_denied",
-                      "Permission denied: oob.idrac.open"))
+                      "Permission denied: bmc.web.open"))
   }
   ep <- cops_oob_endpoint(node)
   if (!isTRUE(ep$ok)) return(cops_error(ep$error_code, ep$message))
-  if (!cops_oob_is_dell(node, ep)) {
-    return(cops_error("oob_not_configured",
-                      "iDRAC is only offered on verified Dell assets"))
-  }
-  cops_oob_audit(actor, cops_oob_node_name(node), "idrac.open", "ok", ep)
+  cops_oob_audit(actor, cops_oob_node_name(node), "bmc.web.open", "ok", ep)
   list(ok = TRUE, data = list(url = sprintf("https://%s/", ep$bmc_ip),
-                              provider = "idrac", bmc = ep$bmc_ip))
+                              provider = "browser", bmc = ep$bmc_ip,
+                              vendor = cops_oob_vendor(node)$vendor))
 }
 
-#' KVM/Virtual Console for Dell assets: open the iDRAC UI and instruct the
-#' operator to launch Virtual Console from it.  No undocumented direct-launch
-#' URLs are constructed and no LANplus command pretends to be KVM.
-cops_oob_kvm_info <- function(node, actor = "") {
-  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$oob.kvm.open),
+#' Deprecated compatibility alias — generic name is cops_oob_bmc_web_url().
+#' Kept so old session/UI records and out-of-tree callers keep working.
+cops_oob_idrac_url <- function(node, actor = "") {
+  cops_oob_bmc_web_url(node, actor = actor)
+}
+
+#' KVM console info for an asset: resolves the explicit KVM provider
+#' capability and reports how the operator reaches the virtual console
+#' (through the BMC web UI via the embedded console session).  KVM is never
+#' claimed from the BMC address alone — a provider capability must exist.
+cops_oob_kvm_console <- function(node, actor = "") {
+  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$bmc.kvm.open),
                      error = function(e) FALSE))) {
     return(cops_error("permission_denied",
-                      "Permission denied: oob.kvm.open"))
+                      "Permission denied: bmc.kvm.open"))
   }
   ep <- cops_oob_endpoint(node)
   if (!isTRUE(ep$ok)) return(cops_error(ep$error_code, ep$message))
-  if (!cops_oob_is_dell(node, ep)) {
-    return(cops_error("oob_not_configured",
-                      "KVM/Virtual Console is only offered on verified Dell assets"))
+  prov <- cops_bmc_kvm_provider(node, ep)
+  if (!isTRUE(prov$supported)) {
+    return(cops_error("kvm_unsupported",
+                      cops_or_dash(prov$note,
+                                   "No KVM provider is configured for this asset")))
   }
-  cops_oob_audit(actor, cops_oob_node_name(node), "kvm.open", "ok", ep)
+  cops_oob_audit(actor, cops_oob_node_name(node), "bmc.kvm.open", "ok", ep)
   list(ok = TRUE, data = list(
     url = sprintf("https://%s/", ep$bmc_ip),
-    provider = "idrac",
-    note = "Launch Virtual Console from the iDRAC web interface."))
+    provider = prov$provider,
+    note = prov$note))
+}
+
+#' Deprecated compatibility alias — generic name is cops_oob_kvm_console().
+cops_oob_kvm_info <- function(node, actor = "") {
+  cops_oob_kvm_console(node, actor = actor)
 }

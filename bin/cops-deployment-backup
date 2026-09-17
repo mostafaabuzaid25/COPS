@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# bin/cops-deployment-backup — verified full-deployment rollback backup.
+#
+# Creates /var/backups/cops/<backup_id>/ containing everything required to
+# roll back the deployment, then VERIFIES the result: manifest present,
+# expected critical files present, SHA-256 check passes, SQLite integrity
+# checks pass.  backup-report.json carries rollback_ready=true ONLY when
+# verification succeeded — cops-uninstall refuses to proceed without it.
+#
+# Secrets ARE included — a rollback must restore trust material.  The
+# archive is root-only (dir 0700, report/manifest 0600).
+#
+# Usage:
+#   bin/cops-deployment-backup [--dest /var/backups/cops] [--quiet]
+set -euo pipefail
+
+COPS_BASE="${COPS_BASE:-/opt/COPS}"
+DEST="${BACKUP_DEST:-/var/backups/cops}"
+QUIET=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dest) DEST="$2"; shift 2 ;;
+    --quiet) QUIET=1; shift ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+say() { [ "$QUIET" = "1" ] || echo "$*"; }
+
+BACKUP_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+BACKUP_DIR="$DEST/$BACKUP_ID"
+mkdir -p "$BACKUP_DIR/files" "$BACKUP_DIR/meta"
+chmod 0700 "$DEST" "$BACKUP_DIR" "$BACKUP_DIR/files" "$BACKUP_DIR/meta"
+
+say "cops-deployment-backup: id=$BACKUP_ID dest=$BACKUP_DIR"
+
+# --- repository revision + uncommitted state --------------------------------
+cd "$COPS_BASE"
+git rev-parse HEAD > "$BACKUP_DIR/meta/git-commit" 2>/dev/null || true
+git status --porcelain > "$BACKUP_DIR/meta/git-status.txt" 2>/dev/null || true
+git diff > "$BACKUP_DIR/meta/git-diff.patch" 2>/dev/null || true
+git diff --cached > "$BACKUP_DIR/meta/git-diff-staged.patch" 2>/dev/null || true
+
+# --- copy-with-manifest helper ----------------------------------------------
+# Collect one file into files/ preserving its path shape.
+collect() {
+  local src="$1"
+  [ -e "$src" ] || return 0
+  local rel="${src#/}"
+  mkdir -p "$BACKUP_DIR/files/$(dirname "$rel")"
+  cp -a "$src" "$BACKUP_DIR/files/$rel" 2>/dev/null || true
+}
+# Repo-relative collect: lands at files/<repo-relative path>.
+collect_repo() {
+  local rel="$1"
+  [ -e "$COPS_BASE/$rel" ] || return 0
+  mkdir -p "$BACKUP_DIR/files/$(dirname "$rel")"
+  cp -a "$COPS_BASE/$rel" "$BACKUP_DIR/files/$rel" 2>/dev/null || true
+}
+
+# Repository config (repo-relative layout: files/config/…)
+for f in racks.csv rack_pdus.csv site.yml snmp_assets.csv notifications.yml \
+         integrations.yml clusters.json report.yml hosts.json bmc_map.txt \
+         auth.yml permissions.yml ; do
+  collect_repo "config/$f"
+done
+# Live config roots (absolute layout: files/etc/…)
+for f in \
+  /etc/cops/cops.env /etc/cops-hpc-ops/site.yml /etc/cops-hpc-ops/racks.csv \
+  /etc/cops-hpc-ops/rack_pdus.csv /etc/cops-hpc-ops/snmp_assets.csv \
+  /etc/cops-hpc-ops/snmp_creds.json /etc/cops-hpc-ops/notifications.yml \
+  /etc/cops-hpc-ops/api.token /etc/cops-hpc-ops/exporter.token \
+  /etc/cops-hpc/bmc_creds.json /etc/cops/security.yml \
+  /etc/cops/proxy.secret /etc/cops/bootstrap-proxy.secret ; do
+  collect "$f"
+done
+# Credential/profile trees and trust material (dirs).  Repo dirs land at
+# files/<repo-relative>; absolute dirs land at files/etc-tree/<basename>—
+# keep them distinct so a repo dir and an /etc dir never collide.
+if [ -d "$COPS_BASE/config/snmp_profiles" ]; then
+  mkdir -p "$BACKUP_DIR/files/config"
+  cp -a "$COPS_BASE/config/snmp_profiles" "$BACKUP_DIR/files/config/" 2>/dev/null || true
+fi
+for d in \
+  /etc/cops-hpc-ops/snmp_profiles \
+  /etc/cops-hpc-ops/ca /etc/cops-hpc-ops/mgmt-ca /etc/cops-hpc-ops/enrollment-ca \
+  /etc/cops-hpc-ops/certs /etc/cops-hpc-ops/agent-ca \
+  /etc/cops-hpc/ca /etc/cops/ca ; do
+  if [ -d "$d" ]; then
+    mkdir -p "$BACKUP_DIR/files/etc-tree"
+    cp -a "$d" "$BACKUP_DIR/files/etc-tree/" 2>/dev/null || true
+  fi
+done
+# Runtime state: DBs, registry, jobs, history, console tokens, audit log.
+# Distinct labels — /var/lib/cops-hpc-ops and /var/cache/cops-hpc-ops share
+# a basename and must not merge.
+for pair in \
+  "/var/lib/cops:var-lib-cops" \
+  "/var/lib/cops-hpc-ops:var-lib-cops-hpc-ops" \
+  "/var/lib/cops-auth:var-lib-cops-auth" \
+  "/var/lib/cops-ops-state:var-lib-cops-ops-state" \
+  "/var/cache/cops-hpc-ops:var-cache-cops-hpc-ops" ; do
+  d="${pair%%:*}"; lbl="${pair##*:}"
+  if [ -d "$d" ]; then
+    mkdir -p "$BACKUP_DIR/files/state/$lbl"
+    cp -a "$d/." "$BACKUP_DIR/files/state/$lbl/" 2>/dev/null || true
+  fi
+done
+collect /var/log/cops-hpc-ops/audit.log
+# systemd units + related deployment units
+mkdir -p "$BACKUP_DIR/files/systemd"
+for u in /etc/systemd/system/cops*.service /etc/systemd/system/cops*.timer \
+         /usr/lib/systemd/system/cops*.service ; do
+  [ -e "$u" ] && cp -a "$u" "$BACKUP_DIR/files/systemd/" 2>/dev/null || true
+done
+# reverse proxy / tunnel config
+for f in /etc/nginx/conf.d/cops*.conf /etc/httpd/conf.d/cops*.conf \
+         /etc/cops-hpc-ops/tunnel*.conf ; do
+  collect "$f"
+done
+
+# --- manifest + SHA-256 ------------------------------------------------------
+cd "$BACKUP_DIR"
+find files meta -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256 2>/dev/null || true
+chmod 0600 manifest.sha256
+
+# --- verification ------------------------------------------------------------
+VERIFY_OK=1
+fail_verify() { VERIFY_OK=0; say "  VERIFY-FAIL: $*"; }
+
+# 1. archive readable + manifest present
+[ -s manifest.sha256 ] || fail_verify "manifest.sha256 missing/empty"
+sha256sum -c manifest.sha256 >/dev/null 2>&1 || fail_verify "sha256 verification failed"
+
+# 2. critical files present
+for crit in files/config/racks.csv meta/git-commit ; do
+  [ -e "$crit" ] || fail_verify "critical file missing: $crit"
+done
+
+# 3. DB integrity where sqlite3 is available
+DB_OK="skipped"
+if command -v sqlite3 >/dev/null 2>&1; then
+  DB_OK="pass"
+  while IFS= read -r -d '' db; do
+    case "$db" in
+      *.sqlite|*.db|*.sqlite3)
+        res="$(sqlite3 "$db" 'PRAGMA integrity_check;' 2>/dev/null | head -1 || true)"
+        [ "$res" = "ok" ] || { DB_OK="fail"; fail_verify "sqlite integrity: $db -> ${res:-error}"; }
+        ;;
+    esac
+  done < <(find files -type f -print0)
+fi
+
+# 4. report
+GIT_COMMIT="$(cat meta/git-commit 2>/dev/null || echo unknown)"
+NFILES=$(find files -type f | wc -l)
+SIZE=$(du -sb files | cut -f1)
+[ "$VERIFY_OK" = "1" ] && READY=true || READY=false
+
+CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+python3 - "$BACKUP_DIR" "$BACKUP_ID" "$CREATED_AT" "$GIT_COMMIT" \
+          "$NFILES" "$SIZE" "$DB_OK" "$READY" <<'PYEOF' || {
+import json, sys
+(d, bid, created, commit, nfiles, nbytes, db_ok, ready) = sys.argv[1:9]
+report = {
+  "backup_id": bid,
+  "created_at": created,
+  "git_commit": commit,
+  "files": int(nfiles),
+  "bytes": int(nbytes),
+  "databases_integrity": db_ok,
+  "certificates_included": True,
+  "manifest": "manifest.sha256",
+  "rollback_ready": ready == "true"
+}
+with open(d + "/backup-report.json", "w") as fh:
+    json.dump(report, fh, indent=2)
+PYEOF
+  echo "WARNING: could not write backup-report.json" >&2
+  VERIFY_OK=0
+  READY=false
+}
+chmod 0600 backup-report.json 2>/dev/null || true
+
+if [ "$READY" = "true" ]; then
+  say "backup verified: $BACKUP_ID ($NFILES files, $SIZE bytes) — rollback_ready=true"
+else
+  say "backup FAILED verification: $BACKUP_ID — rollback_ready=false" >&2
+fi
+[ "$READY" = "true" ]

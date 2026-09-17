@@ -248,6 +248,52 @@ At minimum consider these flows:
 
 Restrict exporter access to the management host/network. Do not expose exporter action endpoints broadly.
 
+## Clean-slate deployment tools
+
+First-time and lifecycle operations are handled by root-only tools under
+`bin/`:
+
+- **`bin/cops-first-install`** — scaffolds a clean-slate deployment:
+  required directories, fresh CA/trust state, auth database, setup state,
+  and prints a one-time **setup token**.  The raw token is never stored —
+  only its SHA-256 lands in `site$setup_state_file`
+  (`COPS_SETUP_STATE_FILE`, default `/var/lib/cops-ops-state/setup.json`).
+- **First-run setup wizard** — while the setup state marks the deployment
+  incomplete, the app renders a token-gated ten-step wizard instead of the
+  login page: site identity, management hostname/IP and CIDRs,
+  administrator bootstrap (API-first `auth-setup-bootstrap`, issues a
+  temporary password once in-band, forced change at first sign-in), rack
+  inventory import (normalize/repair preview with keep/repair/quarantine
+  counts), SNMP credentials, BMC credential profiles, Slurm clusters,
+  email/notifications, and final validation.  Completion is one-way and
+  burns the token.
+- **`bin/cops-setup reopen`** — root-only maintenance command that marks
+  the deployment incomplete again and mints a fresh one-time setup token.
+- **`bin/cops-inventory-import`** — normalizes an operator-supplied
+  inventory CSV into canonical `racks.csv` rows.  Deterministic issues are
+  repaired (`REPAIR`), already-canonical rows are `KEEP`, ambiguous rows
+  are preserved in a quarantine report — unknown hardware identity or
+  placement is never guessed.
+- **`bin/cops-reachability-snapshot`** — captures registry/SNMP evidence
+  and writes a reachable-only desired-state inventory plus an excluded
+  asset report for unreachable or ambiguous assets.
+- **`bin/cops-deployment-backup`** — creates, lists, and verifies
+  deployment backups (configuration, auth DB, agent registry, credential
+  and trust material, collection/snapshot state, logs/reports) with a
+  hashed manifest and verification report.
+- **`bin/cops-uninstall`** — gated removal.  Refuses without explicit
+  confirmation, supports `--dry-run`, and reports the exact files and
+  directories it would delete; the full-reset scope matches the backup
+  scope (`/var/lib/cops-auth`, `/var/lib/cops-ops-state`, `/var/log/cops*`,
+  agent trust directories, and the other runtime paths listed by
+  `--dry-run`).
+
+BMC credential profiles are administered in the UI under
+**Config → Infrastructure → BMC Credentials** (also embedded in the setup
+wizard): list/add/edit/remove profiles and bind asset names to profile
+ids.  The store is root-only `0600`; passwords are write-only — never
+displayed, logged, or passed on command lines.
+
 ## Initial validation
 
 Before user exposure:

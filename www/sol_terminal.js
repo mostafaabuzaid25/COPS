@@ -168,7 +168,7 @@
     }
   });
 
-  // Open a verified external URL (e.g. a BMC/iDRAC web UI) in a new tab.
+  // Open a verified external URL (e.g. a BMC web UI) in a new tab.
   // COPS only supplies URLs built from verified asset BMC metadata — never
   // credentials, never a user-supplied host.
   Shiny.addCustomMessageHandler("open_external_url", function(msg) {

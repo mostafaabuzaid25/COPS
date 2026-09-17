@@ -49,7 +49,15 @@ COPS_PERMISSIONS <- list(
   oob.power.reset   = "oob.power.reset",
   oob.power.cycle   = "oob.power.cycle",
   oob.idrac.open    = "oob.idrac.open",
-  oob.kvm.open      = "oob.kvm.open"
+  oob.kvm.open      = "oob.kvm.open",
+  # Generic BMC console navigation — vendor-neutral.  The legacy
+  # oob.idrac.open/oob.kvm.open keys above remain as deprecated aliases so
+  # existing role grants keep working; new code uses bmc.web/bmc.kvm.
+  bmc.web.open      = "bmc.web.open",
+  bmc.kvm.open      = "bmc.kvm.open",
+  bmc.creds.manage  = "bmc.creds.manage",
+  backup.manage     = "backup.manage",
+  inventory.import  = "inventory.import"
 )
 
 # Default role-to-permission map.  Site-specific auth (LDAP/AD/Keycloak) may
@@ -63,7 +71,8 @@ COPS_ROLE_PERMISSIONS <- list(
                "collection.run",
                "agent.read", "identity.read", "vm.read",
                "oob.view", "oob.sel.read", "oob.sol.open",
-               "oob.power.status", "oob.idrac.open", "oob.kvm.open"),
+               "oob.power.status", "oob.idrac.open", "oob.kvm.open",
+               "bmc.web.open", "bmc.kvm.open"),
   viewer = c("node.read", "metrics.read", "hardware.read", "slurm.read",
              "bmc.read", "sel.read", "reports.read", "monitoring.read",
              "network.read", "lifecycle.read",
@@ -120,7 +129,20 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   oob.power.reset   = "oob:power:reset",
   oob.power.cycle   = "oob:power:cycle",
   oob.idrac.open    = "oob:idrac:open",
-  oob.kvm.open      = "oob:kvm:open"
+  oob.kvm.open      = "oob:kvm:open",
+  bmc.web.open      = "bmc:web:open",
+  bmc.kvm.open      = "bmc:kvm:open",
+  bmc.creds.manage  = "bmc:creds:manage",
+  backup.manage     = "backup:manage",
+  inventory.import  = "inventory:import"
+)
+
+# Legacy capability strings granted to existing sessions/roles still satisfy
+# the renamed generic permissions.  This is an alias map only — new UI and
+# services check the generic permissions above.
+COPS_PERMISSION_CAPABILITY_ALIAS <- list(
+  bmc.web.open = c("oob:idrac:open"),
+  bmc.kvm.open = c("oob:kvm:open")
 )
 
 #' Return the permissions granted to a role.
@@ -165,6 +187,8 @@ cops_is_permitted <- function(actor, perm, roles = NULL) {
       if (!is.null(all_caps) && all(all_caps %in% caps)) return(TRUE)
       one_cap <- COPS_PERMISSION_CAPABILITY_ONE[[perm]]
       if (!is.null(one_cap) && one_cap %in% caps) return(TRUE)
+      alias_caps <- COPS_PERMISSION_CAPABILITY_ALIAS[[perm]]
+      if (!is.null(alias_caps) && any(alias_caps %in% caps)) return(TRUE)
     }
   }
 

@@ -78,16 +78,23 @@ OOB CONTROL PLANE (explicit, audited, journaled)
           +-- sel list / elist / info / clear
           +-- sol info / activate / deactivate
 
-    Dell assets additionally expose OPEN iDRAC / OPEN KVM — pure browser
-    navigation to https://<verified-bmc>/ (Virtual Console is launched by
-    the operator inside iDRAC; KVM is NOT a LANplus capability).
+    Server-class assets additionally expose OPEN BMC / KVM CONSOLE —
+    vendor-neutral browser navigation to https://<verified-bmc>/ (the
+    vendor's own remote console is launched by the operator inside the BMC
+    web UI; KVM is NOT a LANplus capability).  Vendor identification
+    (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro) selects the embedded
+    console provider where the runtime supports it; an unknown vendor
+    reports kvm_unsupported instead of hiding the control.
 
     Capability dependencies are split per tier:
-       iDRAC / KVM navigation = verified endpoint + Dell + permission
-       LANplus power/SEL/SOL  = verified endpoint + credential + permission
+       BMC web / KVM navigation = verified endpoint + permission
+                                  (+ KVM provider for the console)
+       LANplus power/SEL/SOL    = verified endpoint + credential + permission
     `cops_oob_capabilities()` reports each capability's availability and
-    reason (endpoint_missing / not_dell / credential_missing /
-    permission_denied); the Maintenance UI renders the Out-of-Band
+    reason (endpoint_missing / kvm_unsupported / provider_missing /
+    credential_missing / permission_denied); the Maintenance UI renders
+    the Out-of-Band Management section for every server-class asset with
+    disabled controls + reasons — capabilities are never silently hidden.
     Management section for every server-class asset with disabled
     controls + reasons — capabilities are never silently hidden.
     User-facing capability surfaces are declared in

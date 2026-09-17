@@ -43,6 +43,13 @@ dir.create(Sys.getenv("COPS_CACHE_DIR"), recursive = TRUE, showWarnings = FALSE)
 rack_rows <- c(
   "comp340,KH03,4,1,cpu,192.0.2.40,root,open",
   "comp341,KH03,5,1,cpu,192.0.2.41,root,open",
+  # Vendor-neutral BMC coverage: an HPE iLO asset and an unknown-vendor
+  # asset — generic OPEN BMC must render for both; KVM is provider-gated.
+  "hpe001,KH03,6,1,cpu,192.0.2.50,root,open",
+  # gen001 keeps bmc_check empty — any vendor-ish token would classify the
+  # asset 'generic' (KVM-capable); this row must stay 'unknown' so KVM
+  # resolves to the explicit kvm_unsupported reason.
+  "gen001,KH03,7,1,cpu,192.0.2.51,root,",
   "gpu001,KH01,10,2,gpu,,,",
   # One verified vertical PDU (explicit bay) + one unverified (blank ru ->
   # PDU_BAY_REQUIRED notice) so the rack view exercises both placements.
@@ -157,10 +164,15 @@ node <- function(h, power = "on", manufacturer = "") list(
     slurm = list(state = "collected", collected_at = now)))
 gen <- "gen-ui-fixture-0001"
 # comp340: Dell + verified BMC + bound credential -> full OOB surface.
-# comp341: Dell + verified BMC but NO credential -> iDRAC/KVM available,
+# comp341: Dell + verified BMC but NO credential -> BMC web/KVM available,
 # LANplus power/SEL/SOL show 'credential missing' (dependency split).
+# hpe001:  HPE vendor — proves OPEN BMC is not a Dell/iDRAC product lock.
+# gen001:  no vendor metadata -> vendor 'unknown'; OPEN BMC still renders
+#          but KVM must show 'not supported' (no provider, not hidden).
 nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc."),
-              comp341 = node("comp341", "off", manufacturer = "Dell Inc."))
+              comp341 = node("comp341", "off", manufacturer = "Dell Inc."),
+              hpe001 = node("hpe001", manufacturer = "HPE"),
+              gen001 = node("gen001"))
 # Stale legacy agent rows for the PDUs — the exact production condition
 # that made hpcc-pdu-KH06 open the server drawer.  The infra resolver must
 # still win.
@@ -253,6 +265,17 @@ if (nzchar(bmc_creds)) {
   Sys.chmod(bmc_creds, mode = "0600")
 }
 
+# --- Optional: incomplete setup state ----------------------------------------
+# With COPS_SEED_SETUP=1 (bin/cops-ui-verify --setup) the fixture marks the
+# deployment incomplete so the app renders the setup wizard instead of the
+# login page.  cops_setup_reopen writes only the token SHA-256 and returns
+# the one-time token — the driver enters it through the wizard UI.
+setup_token <- ""
+if (identical(Sys.getenv("COPS_SEED_SETUP"), "1")) {
+  source("R/setup_state.R")
+  setup_token <- cops_setup_reopen("ui-seed")
+}
+
 # --- Auth: real session for the harness user --------------------------------
 # Explicit NORMAL mode — production fails closed on a missing control file;
 # the harness writes one into its isolated tree instead of an env bypass.
@@ -274,3 +297,4 @@ DBI::dbExecute(con, paste(
 cops_auth_db_close(con)
 tok <- cops_session_create("root", source_ip = "127.0.0.1", user_agent = "cops-ui-verify")
 cat("TOKEN=", tok, "\n", sep = "")
+if (nzchar(setup_token)) cat("SETUP_TOKEN=", setup_token, "\n", sep = "")

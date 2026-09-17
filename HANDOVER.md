@@ -30,8 +30,10 @@ Browser
 (No management-side BMC telemetry transport exists — no Redfish, no
 network IPMI collection.  Hardware is produced on each node by its agent.
 LANplus survives ONLY inside `CopsOobProvider` as an explicit,
-operator-triggered OOB control plane (power/SEL/SOL); iDRAC/KVM are
-browser navigation to a verified Dell BMC endpoint.
+operator-triggered OOB control plane (power/SEL/SOL); OPEN BMC/KVM
+CONSOLE are vendor-neutral browser navigation to a verified BMC
+endpoint (KVM additionally needs a vendor/declared provider — unknown
+vendors report kvm_unsupported).
 SNMP is a separate infrastructure collector — never in the node agent.)
 
 ### The central rule
@@ -138,8 +140,9 @@ call.
   `IPMI_PASSWORD`/`-E` only — never argv/Jobs/audit/API/browser.  Missing
   pieces fail closed (`credential_missing`, `bmc_address_missing`).
 - **Permissions**: `oob.view`, `oob.power.*`, `oob.sel.read/clear`,
-  `oob.sol.open`, `oob.idrac.open`, `oob.kvm.open` (see
-  `R/auth/permissions.R`; mapped onto `cops-power`).
+  `oob.sol.open`, `bmc.web.open`, `bmc.kvm.open` (see
+  `R/auth/permissions.R`; legacy `oob.idrac.open`/`oob.kvm.open` remain
+  accepted as aliases).
 - **Power**: interlock `oob = TRUE` substitutes only agent-liveness;
   drain/zero-jobs/fresh evidence still required.  Mutations are
   journaled BEFORE dispatch (journal failure aborts) and audited.
@@ -148,9 +151,12 @@ call.
 - **SOL**: `sol activate` in the existing tmux/noVNC machinery;
   `sol_already_active` is detected from early pane output with an
   authorized deactivate control.
-- **Dell**: `OPEN iDRAC`/`OPEN KVM` navigate to `https://<bmc>/` — pure
-  browser navigation gated on verified Dell metadata; no LANplus, no
-  credentials, no undocumented KVM URLs.
+- **BMC console**: `OPEN BMC`/`KVM CONSOLE` navigate to
+  `https://<bmc>/` — vendor-neutral browser navigation gated on the
+  verified endpoint (KVM additionally on a vendor/declared provider —
+  Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or explicit
+  `bmc_provider`; unknown vendors report `kvm_unsupported`).  No LANplus,
+  no credentials, no undocumented KVM URLs.
 - **Dispatch**: `bin/cops-api` COMMANDS `oob-power-*`/`oob-sel*` →
   `bin/cops-collect` → provider (actor re-checked).  Shiny runs them as
   detached background jobs (`cops_oob_*_async_start`) — the event loop
@@ -352,8 +358,9 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   test/mock contamination (fixture dirs, test DBs, `COPS_TEST_MODE`,
   mock dirs) unless `COPS_DEV_INSTANCE=1`.
 - **OOB capability split**: `cops_oob_capabilities()` now returns
-  `caps_detail` — iDRAC/KVM need endpoint+Dell+permission (no LANplus
-  credential); power/SEL/SOL additionally need the bound credential.
+  `caps_detail` — BMC web/KVM need endpoint+permission (KVM also a
+  provider — no LANplus credential); power/SEL/SOL additionally need the
+  bound credential.
   Root cause of hidden iDRAC/KVM was twofold: every cap was gated behind
   `has_cred`, AND `cops_oob_endpoint()` rejected the merged node *record*
   (`cops_validate_node` wants a name) so `ep$ok` was always FALSE in the

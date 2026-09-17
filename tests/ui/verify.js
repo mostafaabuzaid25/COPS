@@ -598,6 +598,71 @@ async function waitBadge(page, re, timeout) {
   await page.screenshot({ path: path.join(OUT, 'config-agents.png') })
     .catch(e => check('screenshot agents tab', false, e.message));
 
+  // ---------- CONFIG → Infrastructure → BMC Credentials ----------------------
+  // The credential-profile surface must render the seeded profile, show the
+  // password as CONFIGURED (never the secret), and expose add/edit/remove/
+  // bind controls — one component shared with the setup wizard.
+  step('Config → Infrastructure → BMC Credentials');
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('.cops-config-root', { timeout: 30000 })
+    .catch(() => null);
+  await page.click('.cops-config-root a[data-value="Infrastructure"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  await page.click('.cops-config-root a[data-value="BMC Credentials"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(1200);
+  const credsText = await evalSafe(page, () =>
+    document.body.innerText || '', '', 15000);
+  check('BMC Credentials surface renders',
+        /BMC CREDENTIAL PROFILES/i.test(credsText) ||
+        /Profile ID/i.test(credsText), credsText.slice(0, 120));
+  check('seeded profile listed', /dell_idrac/.test(credsText));
+  check('password shown as CONFIGURED (never the secret)',
+        /CONFIGURED/.test(credsText) &&
+        !/fixture-bmc-pass-do-not-use/.test(credsText));
+  const credAdd = await evalSafe(page, () =>
+    !!document.getElementById('bmc_cred_add'), false, 10000);
+  check('Add Profile control present', credAdd);
+  check('binding controls present',
+        await evalSafe(page, () =>
+          !!document.getElementById('bmc_cred_bind_asset') &&
+          !!document.getElementById('bmc_cred_bind_save'), false, 10000));
+  // Edit form: blank password must preserve the secret — the field carries
+  // the 'unchanged' placeholder semantics, not the stored value.
+  await page.click('#bmc_cred_edit__dell_idrac', { timeout: 10000 })
+    .catch(() => null);
+  await page.waitForTimeout(800);
+  const editForm = await evalSafe(page, () => {
+    const pw = document.getElementById('bmc_cred_pass');
+    const id = document.getElementById('bmc_cred_id');
+    const save = document.getElementById('bmc_cred_profile_save');
+    return { pwPresent: !!pw, pwValue: pw ? pw.value : null,
+             idValue: id ? id.value : null, savePresent: !!save };
+  }, {}, 10000);
+  check('edit form opens for seeded profile', editForm.idValue === 'dell_idrac',
+        JSON.stringify(editForm));
+  check('edit form password field blank (write-only)',
+        editForm.pwPresent && editForm.pwValue === '');
+  await page.screenshot({ path: path.join(OUT, 'bmc-credentials.png'),
+                          timeout: 15000 })
+    .catch(e => check('screenshot bmc credentials', false, e.message));
+
+  // ---------- CONFIG → Backup & Restore -------------------------------------
+  step('Config → Backup & Restore');
+  await page.click('.cops-config-root a[data-value="Backup & Restore"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(1200);
+  const backupText = await evalSafe(page, () =>
+    document.body.innerText || '', '', 15000);
+  check('Backup & Restore surface renders',
+        /backup/i.test(backupText) &&
+        await evalSafe(page, () =>
+          !!document.getElementById('cops_backup_create'), false, 10000));
+  await page.screenshot({ path: path.join(OUT, 'backup-restore.png'),
+                          timeout: 15000 })
+    .catch(e => check('screenshot backup restore', false, e.message));
+
   // ---------- RACKS: SYNC -> LIVE without reload -----------------------------
   step('nav → Racks');
   await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
@@ -825,8 +890,9 @@ async function waitBadge(page, re, timeout) {
     }
     // ---------- OOB: Maintenance tab capability surface -------------------
     // comp341: Dell + verified BMC endpoint, NO bound credential ->
-    // iDRAC/KVM stay available (browser navigation), LANplus power/SEL/SOL
-    // are disabled with an explicit reason.  Nothing is silently hidden.
+    // OPEN BMC/KVM CONSOLE stay available (vendor-neutral navigation),
+    // LANplus power/SEL/SOL are disabled with an explicit reason.
+    // Nothing is silently hidden.
     step('Maintenance tab → Out-of-Band Management (comp341, no credential)');
     const maintTab = await page.$(
       '.modal a[data-toggle="tab"][data-value="Maintenance"], ' +
@@ -835,10 +901,18 @@ async function waitBadge(page, re, timeout) {
     if (maintTab) {
       await maintTab.click().catch(() => null);
       await page.waitForSelector('.modal', { timeout: 5000 }).catch(() => null);
-      await page.waitForTimeout(600);
+      // The drawer's uiOutput briefly shows the previous node's rendered
+      // content, and Bootstrap keeps inactive tab panes in the DOM as
+      // display:none — innerText hides those.  Wait on THIS node's BMC
+      // address and read textContent so panes are captured regardless of
+      // which tab is visually active.
+      await page.waitForFunction(() => {
+        const m = document.querySelector('.modal');
+        return m && /192\.0\.2\.41/.test(m.textContent || '');
+      }, { timeout: 20000, polling: 300 }).catch(() => null);
       const maintText = await evalSafe(page, () => {
         const m = document.querySelector('.modal');
-        return m ? m.innerText : '';
+        return m ? m.textContent : '';
       }, '');
       check('OOB section is always visible', /Out-of-Band Management/.test(maintText),
             maintText.slice(0, 200));
@@ -849,15 +923,17 @@ async function waitBadge(page, re, timeout) {
         const b = document.getElementById(i);
         return b ? { present: true, disabled: !!b.disabled } : { present: false };
       }, { present: false }, 8000, id);
-      const idrac = await btn('oob_idrac_open');
-      const kvm = await btn('oob_kvm_open');
+      const bmcb = await btn('oob_bmc_open');
+      const kvm = await btn('oob_kvm_console');
       const sol = await btn('sol_open_window');
       const pstat = await btn('oob_power_stat');
       const selv = await btn('oob_sel_view');
-      check('OPEN iDRAC present + enabled without credential',
-            idrac.present && !idrac.disabled);
-      check('OPEN KVM present + enabled without credential',
+      check('OPEN BMC present + enabled without credential',
+            bmcb.present && !bmcb.disabled);
+      check('KVM CONSOLE present + enabled without credential',
             kvm.present && !kvm.disabled);
+      check('no iDRAC product lock in OOB surface',
+            !/OPEN iDRAC|OPEN KVM\b/.test(maintText));
       check('SERIAL CONSOLE present + disabled (credential missing)',
             sol.present && sol.disabled);
       check('OOB STATUS present + disabled (credential missing)',
@@ -888,10 +964,16 @@ async function waitBadge(page, re, timeout) {
   const mt340 = await page.$('.modal a[data-value="Maintenance"]');
   if (mt340) {
     await mt340.click().catch(() => null);
-    await page.waitForTimeout(600);
+    // The Maintenance body is a renderUI round-trip, may briefly show the
+    // previous node's content, and inactive tab panes are display:none —
+    // wait on comp340's own BMC address and read textContent.
+    await page.waitForFunction(() => {
+      const m = document.querySelector('.modal');
+      return m && /192\.0\.2\.40/.test(m.textContent || '');
+    }, { timeout: 20000, polling: 300 }).catch(() => null);
     const t340 = await evalSafe(page, () => {
       const m = document.querySelector('.modal');
-      return m ? m.innerText : '';
+      return m ? m.textContent : '';
     }, '');
     check('comp340 OOB section visible', /Out-of-Band Management/.test(t340));
     check('comp340 credential profile shown', /dell_idrac/.test(t340));
@@ -919,6 +1001,66 @@ async function waitBadge(page, re, timeout) {
   await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 })
     .catch(() => null);
   await page.waitForTimeout(400);
+
+  // ---------- OOB: vendor-neutral BMC surface -------------------------------
+  // hpe001: HPE manufacturer metadata — OPEN BMC must render exactly like
+  // the Dell asset (no vendor gate on browser navigation).
+  // gen001: no vendor metadata — OPEN BMC still renders, but KVM must show
+  // an explicit unsupported reason instead of hiding or claiming support.
+  step('Maintenance OOB is vendor-neutral (hpe001, gen001)');
+  const maint_oob = async (host, bmcIp) => {
+    await page.click(`.cops-slot[data-cops-value="${host}"]`).catch(() => null);
+    await page.waitForSelector(
+      '.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
+      { timeout: 20000 }).catch(() => null);
+    const tab = await page.$('.modal a[data-value="Maintenance"]');
+    if (tab) {
+      await tab.click().catch(() => null);
+      // Wait on this node's BMC address via textContent — the generic
+      // section title also appears in the previous node's stale render,
+      // and inactive tab panes are hidden from innerText.
+      await page.waitForFunction((ip) => {
+        const m = document.querySelector('.modal');
+        return m && (m.textContent || '').includes(ip);
+      }, bmcIp, { timeout: 20000, polling: 300 }).catch(() => null);
+    }
+    const text = await evalSafe(page, () => {
+      const m = document.querySelector('.modal');
+      return m ? m.textContent : '';
+    }, '');
+    const btn = (id) => evalSafe(page, (i) => {
+      const b = document.getElementById(i);
+      return b ? { present: true, disabled: !!b.disabled } : { present: false };
+    }, { present: false }, 8000, id);
+    const out = { text, bmc: await btn('oob_bmc_open'),
+                  kvm: await btn('oob_kvm_console') };
+    // Close reliably: Escape alone can race the drawer; if the modal is
+    // still attached afterwards, the next node's checks would silently
+    // read this one's stale content.
+    await page.keyboard.press('Escape').catch(() => null);
+    await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
+      .catch(() => null);
+    await page.click('.modal .close, .modal .btn-close, .modal-footer .btn')
+      .catch(() => null);
+    await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
+      .catch(() => null);
+    await page.waitForTimeout(400);
+    return out;
+  };
+  const hpe = await maint_oob('hpe001', '192.0.2.50');
+  check('hpe001 shows OOB section', /Out-of-Band Management/.test(hpe.text));
+  check('hpe001 vendor identified as HPE', /\bHPE\b/.test(hpe.text));
+  check('hpe001 OPEN BMC enabled (no Dell gate)',
+        hpe.bmc.present && !hpe.bmc.disabled);
+  check('hpe001 BMC address shown', /192\.0\.2\.50/.test(hpe.text));
+  const gen = await maint_oob('gen001', '192.0.2.51');
+  check('gen001 shows OOB section', /Out-of-Band Management/.test(gen.text));
+  check('gen001 OPEN BMC enabled (vendor unknown)',
+        gen.bmc.present && !gen.bmc.disabled);
+  check('gen001 KVM not supported (explicit reason)',
+        gen.kvm.present && gen.kvm.disabled &&
+        /no KVM provider for this asset/.test(gen.text),
+        gen.text.slice(0, 300));
 
   // Light-theme drawer screenshot for the pair.
   step('theme toggle → light; reopen drawer');

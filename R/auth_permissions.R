@@ -21,17 +21,21 @@ cops_default_permission_map <- function() {
                         "jobs:details", "node:drain", "node:resume",
                         "collection:run",
                         # OOB read-only surface: view, power status, SEL read,
-                        # SOL session, iDRAC/KVM navigation.  Mutations stay
-                        # with cops-power.
+                        # SOL session, generic BMC web/KVM navigation.
+                        # Mutations stay with cops-power.  The legacy
+                        # oob:idrac:open/oob:kvm:open grants remain as aliases
+                        # for sessions issued before the generic rename.
                         "oob:view", "oob:power:status", "oob:sel:read",
-                        "oob:sol:open", "oob:idrac:open", "oob:kvm:open"),
+                        "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
+                        "bmc:web:open", "bmc:kvm:open"),
     "cops-power" = c("bmc:view", "bmc:power", "sol:view",
                      "sol:interactive", "bmc:console",
                      # OOB control plane: full LANplus power/SEL/SOL surface.
                      "oob:view", "oob:power:status", "oob:power:on",
                      "oob:power:off", "oob:power:reset", "oob:power:cycle",
                      "oob:sel:read", "oob:sel:clear",
-                     "oob:sol:open", "oob:idrac:open", "oob:kvm:open"),
+                     "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
+                     "bmc:web:open", "bmc:kvm:open"),
     "cops-notify-admin" = c("notifications:view", "notifications:manage",
                              "notifications:test"),
     # Custom rules are remote command fan-out, not ordinary notification
@@ -42,6 +46,10 @@ cops_default_permission_map <- function() {
                           "auth:enrollment", "auth:reset", "auth:audit:view",
                           "auth:mail:view", "auth:mail:test", "auth:sessions:revoke",
                           "security:manage"),
+    # Deployment administration: BMC credential profiles, backups, inventory
+    # import — separate authority from user/auth management.
+    "cops-config-admin" = c("config:admin", "bmc:creds:manage",
+                            "backup:manage", "inventory:import"),
     # Target Agent platform: agent fleet, enrollment, identity, updates and
     # host lifecycle.  Kept in a dedicated group — membership in cops-admin
     # is not required and BMC power stays a separate authority.

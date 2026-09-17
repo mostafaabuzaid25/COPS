@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# bin/cops-inventory-import — normalize/repair an inventory CSV safely.
+#
+# Usage:
+#   cops-inventory-import <input.csv> [--write <target.csv>]
+#                        [--report <inventory-import-report.csv>]
+#
+# Without --write it is a pure preview: prints the action table and writes
+# the report CSV.  --write applies the normalized rows to the target file
+# (an explicit operator action — never automatic).  QUARANTINED rows are
+# never written; they appear in the report for operator adjudication.
+set -euo pipefail
+
+INPUT="${1:?usage: cops-inventory-import <input.csv> [--write target] [--report file]}"
+shift
+WRITE=""
+REPORT="inventory-import-report.csv"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --write) WRITE="$2"; shift 2 ;;
+    --report) REPORT="$2"; shift 2 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+COPS_BASE="${COPS_BASE:-/opt/COPS}"
+Rscript --vanilla - "$INPUT" "$WRITE" "$REPORT" <<'REOF'
+args <- commandArgs(trailingOnly = TRUE)
+input <- args[1]; target <- args[2]; report_path <- args[3]
+base <- Sys.getenv("COPS_BASE", "/opt/COPS")
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "rack_config.R"))
+source(file.path(base, "R", "inventory_validator.R"))
+source(file.path(base, "R", "inventory_import.R"))
+
+res <- cops_inventory_import_file(input)
+if (!is.null(res$error)) { cat("ERROR:", res$error, "\n"); quit(status = 1) }
+
+rep <- res$report
+cat(sprintf("import: %d rows -> %d kept/repaired, %d quarantined, %d dropped\n",
+            nrow(rep),
+            sum(rep$action %in% c("KEEP", "REPAIR")),
+            sum(rep$action == "QUARANTINE"),
+            sum(rep$action == "DROP-EMPTY")))
+write.csv(rep, report_path, row.names = FALSE, quote = TRUE)
+cat("report:", report_path, "\n")
+
+show <- rep[rep$action != "KEEP", ]
+if (nrow(show)) {
+  for (i in seq_len(nrow(show))) {
+    cat(sprintf("  %-10s %s  (%s)\n", show$action[i],
+                substr(show$input_row[i], 1, 60),
+                show$reason[i]))
+  }
+}
+
+if (nzchar(target)) {
+  q <- sum(rep$action == "QUARANTINE")
+  if (q > 0) {
+    cat(sprintf("NOTE: %d quarantined rows were NOT written — see %s\n",
+                q, report_path))
+  }
+  tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(target))
+  writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+               res$report$normalized[res$report$action %in% c("KEEP", "REPAIR")]),
+             tmp)
+  if (!file.rename(tmp, target)) {
+    file.copy(tmp, target, overwrite = TRUE); unlink(tmp)
+  }
+  cat("wrote:", target, "\n")
+}
+REOF

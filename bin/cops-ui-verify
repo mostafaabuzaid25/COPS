@@ -24,11 +24,13 @@ cd "$APP_DIR"
 PORT="${COPS_UI_PORT:-43838}"
 KEEP=0
 LIVE=0
+SETUP=0
 LIVE_URL="${COPS_UI_LIVE_URL:-http://127.0.0.1:3838}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) KEEP=1 ;;
     --live) LIVE=1 ;;
+    --setup) SETUP=1 ;;
     --url) LIVE_URL="$2"; shift ;;
     --port) PORT="$2"; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -105,17 +107,63 @@ export COPS_NODE_HOSTS_FILE="$WORK/node_hosts"
 export COPS_PROXY_SECRET_FILE="$WORK/proxy.secret"
 export COPS_SECURITY_CONFIG="$WORK/security.yml"
 export COPS_SNAPSHOT_RESTORE_LOCK="$WORK/snapshot-restore.lock"
+export COPS_SETUP_STATE_FILE="$WORK/setup.json"
+# site.yml is writable — the setup wizard saves site identity/mgmt/SMTP
+# keys through cops_site_config_path().  Give the fixture its own copy so
+# wizard writes land in $WORK, never in the repository's committed config.
+cp "$APP_DIR/config/site.yml" "$WORK/site.yml"
+export COPS_SITE_CONFIG="$WORK/site.yml"
+# The setup wizard also writes the SNMP credential store — scope it too.
+export COPS_SNMP_CREDS_FILE="$WORK/snmp_creds.json"
+
+if [ "$SETUP" = 1 ]; then
+  # Seed the deployment as incomplete: the app renders the setup wizard
+  # instead of the login page and the driver walks it end-to-end.  The
+  # wizard's admin bootstrap is API-first (auth-setup-bootstrap via
+  # cops-api -> cops-collect), so a fixture-scoped API instance is started
+  # — every COPS_* path it sees is already rooted under $WORK.
+  export COPS_SEED_SETUP=1
+  export COPS_API_ADDRESS=127.0.0.1
+  # Ephemeral free port — a fixed offset can collide with a leftover fixture
+  # or another service.
+  COPS_API_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  export COPS_API_PORT
+  export COPS_API_BASE="http://127.0.0.1:$COPS_API_PORT"
+  export COPS_API_DEBUG_LOG="$WORK/api-requests.log"
+  export COPS_API_DEBUG_TRANSPORT=1
+fi
 
 echo "[seed] building fixture state"
-TOKEN="$(Rscript --vanilla tests/ui/seed.R | sed -n 's/^TOKEN=//p' | tail -1)"
+SEED_OUT="$(Rscript --vanilla tests/ui/seed.R)"
+TOKEN="$(printf '%s\n' "$SEED_OUT" | sed -n 's/^TOKEN=//p' | tail -1)"
+SETUP_TOKEN="$(printf '%s\n' "$SEED_OUT" | sed -n 's/^SETUP_TOKEN=//p' | tail -1)"
 [ -n "$TOKEN" ] || { echo "seed did not emit TOKEN" >&2; exit 2; }
+if [ "$SETUP" = 1 ] && [ -z "$SETUP_TOKEN" ]; then
+  echo "seed did not emit SETUP_TOKEN" >&2; exit 2
+fi
+
+API_PID=""
+if [ "$SETUP" = 1 ]; then
+  echo "[api] starting fixture cops-api on 127.0.0.1:$COPS_API_PORT"
+  python3 bin/cops-api >"$WORK/api.log" 2>&1 &
+  API_PID=$!
+fi
 
 echo "[app] starting fixture Shiny on 127.0.0.1:$PORT"
 Rscript --vanilla -e \
   "setwd('$APP_DIR'); shiny::runApp('$APP_DIR', host='127.0.0.1', port=$PORT, launch.browser=FALSE)" \
   >"$WORK/app.log" 2>&1 &
 APP_PID=$!
-trap '[ "$KEEP" = 1 ] || { kill $APP_PID 2>/dev/null; wait $APP_PID 2>/dev/null; }; echo "workdir: $WORK"' EXIT
+trap '[ "$KEEP" = 1 ] || { kill $APP_PID 2>/dev/null; wait $APP_PID 2>/dev/null; [ -n "$API_PID" ] && kill $API_PID 2>/dev/null; }; echo "workdir: $WORK"' EXIT
+
+if [ "$SETUP" = 1 ]; then
+  for i in $(seq 1 30); do
+    curl -sf -o /dev/null -H "X-COPS-Token: $COPS_API_TOKEN" \
+      "http://127.0.0.1:$COPS_API_PORT/api/v1/health" && break
+    sleep 1
+    [ "$i" = 30 ] && { echo "fixture api did not start"; tail -20 "$WORK/api.log"; exit 2; }
+  done
+fi
 
 for i in $(seq 1 60); do
   curl -sf "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break
@@ -123,10 +171,17 @@ for i in $(seq 1 60); do
   [ "$i" = 60 ] && { echo "app did not start"; tail -20 "$WORK/app.log"; exit 2; }
 done
 
-echo "[verify] running Playwright driver"
-NODE_PATH="$PW_PATH" \
-  node tests/ui/verify.js "http://127.0.0.1:$PORT" "$TOKEN" "$RESULTS" "$WORK"
-RC=$?
+if [ "$SETUP" = 1 ]; then
+  echo "[verify] running Playwright driver (setup wizard)"
+  NODE_PATH="$PW_PATH" \
+    node tests/ui/setup.js "http://127.0.0.1:$PORT" "$SETUP_TOKEN" "$RESULTS" "$WORK"
+  RC=$?
+else
+  echo "[verify] running Playwright driver"
+  NODE_PATH="$PW_PATH" \
+    node tests/ui/verify.js "http://127.0.0.1:$PORT" "$TOKEN" "$RESULTS" "$WORK"
+  RC=$?
+fi
 
 echo "[done] artifacts in $RESULTS (app log: $WORK/app.log)"
 exit $RC

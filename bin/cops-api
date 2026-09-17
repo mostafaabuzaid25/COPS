@@ -344,6 +344,19 @@ COMMANDS = {
                              "payload_credential": True},
     "auth-temporary-password": {"action": True, "payload": True,
                                 "payload_credential": True},
+    # First-install administrator bootstrap — credentialed by the one-time
+    # setup token inside the payload (verified against the setup state file
+    # by the collector), NOT a user capability.  Only usable while the
+    # deployment is in first-run setup mode.
+    "auth-setup-bootstrap": {"action": True, "payload": True,
+                             "payload_credential": True},
+    # Deployment backup administration — the collector runs
+    # bin/cops-deployment-backup / manifest verification as root.
+    "backup-create": {"action": True, "timeout": 600,
+                      "perm": "backup.manage"},
+    "backup-list": {"action": False, "perm": "backup.manage"},
+    "backup-verify": {"action": False, "payload": True,
+                      "perm": "backup.manage"},
     "asset-retire": {"action": True, "payload": True,
                      "perm": "identity.manage"},
     "asset-recommission": {"action": True, "payload": True,
@@ -373,9 +386,23 @@ PERM_CAP_ONE = {
     "oob.sel.clear": "oob:sel:clear", "oob.sol.open": "oob:sol:open",
     "oob.power.status": "oob:power:status", "oob.power.on": "oob:power:on",
     "oob.power.off": "oob:power:off", "oob.power.reset": "oob:power:reset",
-    "oob.power.cycle": "oob:power:cycle", "oob.idrac.open": "oob:idrac:open",
+    "oob.power.cycle": "oob:power:cycle",
+    # Generic BMC console navigation — vendor-neutral.  The legacy
+    # oob:idrac:open / oob:kvm:open grants remain as aliases (see
+    # PERM_CAP_ALIAS) so existing roles keep working.
+    "bmc.web.open": "bmc:web:open", "bmc.kvm.open": "bmc:kvm:open",
+    "oob.idrac.open": "oob:idrac:open",
     "oob.kvm.open": "oob:kvm:open",
+    "bmc.creds.manage": "bmc:creds:manage",
+    "backup.manage": "backup:manage",
+    "inventory.import": "inventory:import",
     "vm.read": "vm:read", "vm.control": "vm:control",
+}
+# Legacy capability strings granted to existing sessions/roles still satisfy
+# the renamed generic permissions (mirrors COPS_PERMISSION_CAPABILITY_ALIAS).
+PERM_CAP_ALIAS = {
+    "bmc.web.open": ["oob:idrac:open"],
+    "bmc.kvm.open": ["oob:kvm:open"],
 }
 PERM_CAP_ANY = {
     "console.open": ["sol:interactive", "ssh:interactive", "bmc:console"],
@@ -401,13 +428,15 @@ DEFAULT_PERMISSION_MAP = {
                       "jobs:details", "node:drain", "node:resume",
                       "collection:run",
                       "oob:view", "oob:power:status", "oob:sel:read",
-                      "oob:sol:open", "oob:idrac:open", "oob:kvm:open"],
+                      "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
+                      "bmc:web:open", "bmc:kvm:open"],
     "cops-power": ["bmc:view", "bmc:power", "sol:view",
                    "sol:interactive", "bmc:console",
                    "oob:view", "oob:power:status", "oob:power:on",
                    "oob:power:off", "oob:power:reset", "oob:power:cycle",
                    "oob:sel:read", "oob:sel:clear",
-                   "oob:sol:open", "oob:idrac:open", "oob:kvm:open"],
+                   "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
+                   "bmc:web:open", "bmc:kvm:open"],
     "cops-notify-admin": ["notifications:view", "notifications:manage",
                           "notifications:test"],
     "cops-custom-rule-admin": ["notifications:view", "custom-rules:manage",
@@ -416,6 +445,8 @@ DEFAULT_PERMISSION_MAP = {
                         "auth:enrollment", "auth:reset", "auth:audit:view",
                         "auth:mail:view", "auth:mail:test",
                         "auth:sessions:revoke", "security:manage"],
+    "cops-config-admin": ["config:admin", "bmc:creds:manage",
+                          "backup:manage", "inventory:import"],
     "cops-agent-admin": ["agent:read", "agent:enroll", "agent:manage",
                          "agent:update", "identity:read", "identity:manage",
                          "user:activity:read", "host:reboot",
@@ -1037,7 +1068,10 @@ def _actor_permitted(actor, perm):
     if all_caps is not None and all(c in caps for c in all_caps):
         return True
     one = PERM_CAP_ONE.get(perm)
-    return one is not None and one in caps
+    if one is not None and one in caps:
+        return True
+    alias_caps = PERM_CAP_ALIAS.get(perm)
+    return alias_caps is not None and any(c in caps for c in alias_caps)
 
 
 def _authz_denied(actor, command, reason=""):
@@ -1557,8 +1591,21 @@ class Handler(BaseHTTPRequestHandler):
                         "signed actor assertion"), 403)
         return hdr, None
 
+    def _dbg(self, msg):
+        """Optional request-timing trace — enabled only when
+        COPS_API_DEBUG_LOG names a writable file.  Off in production."""
+        d = os.environ.get("COPS_API_DEBUG_LOG", "")
+        if not d:
+            return
+        try:
+            with open(d, "a", encoding="utf-8") as f:
+                f.write("%.3f %s %s\n" % (time.time(), self.path, msg))
+        except OSError:
+            pass
+
     def _send(self, obj, code=200):
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        self._dbg("respond %d" % code)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -1867,6 +1914,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/")
+        self._dbg("POST enter")
         # Agent-facing endpoints carry their own credentials inside the body
         # (one-time enrollment token / registered agent_id + mTLS upstream),
         # so they intentionally bypass the X-COPS-Token service check.  The

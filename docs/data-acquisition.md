@@ -30,7 +30,7 @@ Separately, an explicit **OOB control plane** exists for operator actions only: 
 | Hardware telemetry ("ipmi") | Target Agent `GET /api/v1/hardware/*` | Agent on each node: OS-native + local `ipmitool -I open` | Current default |
 | Chassis power action | COPS service → agent `POST /api/v1/hardware/power` | Agent runs `ipmitool -I open chassis power <action>` locally | Current default |
 | SEL read / verified clear | Agent `GET /api/v1/sel`, `POST /api/v1/sel/clear` | Agent runs local in-band IPMI | Current default |
-| BMC / iDRAC out-of-band control | `CopsOobProvider` → `ipmitool -I lanplus` | Explicit operator actions only: power status/on/off/reset/cycle, SEL list/clear, SOL | Control plane only — never telemetry |
+| BMC out-of-band control | `CopsOobProvider` → `ipmitool -I lanplus` | Explicit operator actions only: power status/on/off/reset/cycle, SEL list/clear, SOL | Control plane only — never telemetry |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
 | Switch | SNMP collector (`bin/cops-snmp-poll`) | Management-side `snmpget`/`bulkwalk`, vendor profile YAML | Implemented — credential-ref model, read-only |

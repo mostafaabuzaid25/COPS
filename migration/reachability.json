@@ -1,0 +1,2494 @@
+{
+  "generated_at": "2026-09-17T09:15:39Z",
+  "source_inventory": "/opt/COPS/config/racks.csv",
+  "assets": [
+    {
+      "asset": "glpi",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-13T03:54:39Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "hpc-db3t",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:02Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "hpcmaster1",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:57Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpc8",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:41Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "sdle3101t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:27Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "sdle3102t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisct01",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisct02",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:36Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisct03",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisct04",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:15Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisciit01",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-16T17:15:01Z",
+      "detail": "Offline"
+    },
+    {
+      "asset": "aisciit02",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:47Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisciit03",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisciit04",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:03Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "aisciit05",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cgput001",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cgput002",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cgput003",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:17Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cgput004",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:39Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cgput005",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-13T03:27:08Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "classt02",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classt03",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:26Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classt05",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:15Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classt06",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:14Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "classt07",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classt08",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:17Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classt09",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class11t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:23Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class12t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:11Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class14t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class15t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:14Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class16t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:43Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class17t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class18t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class19t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:34Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class20t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:41Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class21t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class22t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class23t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:44Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "class24t",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:29Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "classct001",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classct002",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:15Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classct003",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:05Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classct004",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:26Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classct005",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classct006",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:31Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc007t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:11Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc008t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:51Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc009t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:19Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc010t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:36Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc011t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:35Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc012t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:39Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc013t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc014t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:18Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc015t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc016t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:13Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc017t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:07Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc018t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:53Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc019t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:26Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc020t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:53Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc021t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:30Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc022t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:58Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc023t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc024t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc025t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:49Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc026t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:51Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc027t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:31Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc028t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:14Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc029t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:49Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "classc030t",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-14T17:31:02Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "classc031t",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-14T17:27:47Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "classc032t",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-14T17:32:13Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "compt217",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:26Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt254",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:00Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt255",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:51Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt256",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:05Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt257",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:49Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt258",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:18Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt259",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:51Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt260",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:18Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt261",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:11Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt262",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt263",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:33Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt264",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:35Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt265",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt266",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:06Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt267",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt268",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt269",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:10Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt270",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:22Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt271",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:20Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt273",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt274",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:48Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt275",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:54Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt276",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:55Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt277",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt278",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:39Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt279",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:58Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt280",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:38Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt281",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:19Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt282",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt283",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:28Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt284",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:07Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt285",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:43Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt286",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt287",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:23Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt288",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt289",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt291",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:53Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt292",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt293",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt294",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:19Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt295",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt296",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:24Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt297",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt298",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:37Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt299",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:59Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt300",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt301",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:41Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt302",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt303",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt304",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:39Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt305",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:15Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt306",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:27Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt307",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:08Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt308",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:41Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt309",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:30Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt310",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:47Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt311",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:17Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt312",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt313",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:36Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt317",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:14Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt318",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:45Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt319",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:20Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt320",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt321",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt322",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt323",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:34Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt324",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt325",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:13Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt326",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:11Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt327",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:24Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt328",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt329",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:36Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt330",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt331",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:36Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt332",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:33Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt333",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt334",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt335",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt336",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt337",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:47Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt338",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:22Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt339",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:48Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt340",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt341",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:53Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt342",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt343",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:48Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt344",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:05Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt345",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:57Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt346",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:18Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt347",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt348",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:59Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt349",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:20Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt350",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:58Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt351",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt352",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt353",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt354",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:39Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt355",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt356",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:48Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt357",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:25Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt358",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:40Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt359",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:25Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt360",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:27Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt361",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:51Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt363",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:09:43Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt364",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt365",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:44Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt366",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:25Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt367",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt368",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:31Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt369",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt370",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt371",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:07Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt372",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt373",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:33Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt374",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt375",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:09:57Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt376",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:57Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt377",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt378",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt379",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt380",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:53Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt381",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:03Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt382",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:55Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt383",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:00Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt384",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:08Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt385",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:05Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt386",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt387",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt388",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:35Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt389",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:03Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt390",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:19Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt391",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:45Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt392",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:07Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt393",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:28Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt394",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt395",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:45Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt396",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt397",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:54Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt398",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:44Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt399",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:49Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt400",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:53Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt401",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:24Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt402",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt403",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:11Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "compt404",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3205t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:33Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3206t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3207t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3208t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3209t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3210t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:37Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3211t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:39Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3212t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:09:52Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3213t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3214t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3215t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:57Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3216t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3217t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:28Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3218t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:47Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3219t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:06Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3301t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:31Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3302t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:10Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "cradle3303t",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "dgxt001",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput034",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:08Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput035",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:19Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gpu036t",
+      "class": "server",
+      "reachable": false,
+      "source": "agent",
+      "last_seen": "2026-09-16T16:53:14Z",
+      "detail": "Update Failed"
+    },
+    {
+      "asset": "gput037",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:00Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput039",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput040",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:14Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput041",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput042",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:43Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput043",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput044",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:28Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput045",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:09:55Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput046",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput047",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput048",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:05Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput050",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:38Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput051",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:25Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput052",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:34Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput053",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:17Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput054",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput055",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:45Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput056",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput057",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:05Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput058",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:58Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput059",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:35Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput060",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:30Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput061",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:50Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput062",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:15Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput063",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:11Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput064",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:44Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput065",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:37Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput066",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput067",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:27Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput068",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:12Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput069",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:46Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput070",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:32Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput071",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:02Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput072",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:23Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput073",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:30Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "gput075",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpc5",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:03Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpc6",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:13Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpc7",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:18Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpcmgmt1",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:13Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpcmgmt2",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:45Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpcmgmt3",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:00Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpctransfer1",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:08Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "markov01",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:23Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rcci-sjl-dev",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:27Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsajs21501",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:54Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsajs21503",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsaxm78801",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:29Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsbes1901",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:26Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdscxy56701",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:47Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsjlh21301",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:59Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsjrc3501",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:24Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsmjc2301",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsrcci01",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:09Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsrxf13101",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:06Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsrxf13102",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:42Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsrxf13103",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:54Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsrxf13104",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:30Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsski01",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:55Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdstxl8001",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:38Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsxxd15901",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:00Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "rdsxxl101501",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:00Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt06",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:16Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt07",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:11:56Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt08",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:21Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt09",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:14:55Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt10",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:10:01Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt11",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:12:38Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "smpt12",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:15:04Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "wmaster",
+      "class": "server",
+      "reachable": true,
+      "source": "agent",
+      "last_seen": "2026-09-17T09:13:52Z",
+      "detail": "Healthy"
+    },
+    {
+      "asset": "hpcc-pdu-KH06",
+      "class": "pdu",
+      "reachable": false,
+      "source": "snmp",
+      "last_seen": "",
+      "detail": "no fresh SNMP observation"
+    }
+  ]
+}

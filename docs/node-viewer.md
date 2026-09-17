@@ -154,7 +154,7 @@ console, and power control:
 - **Power ON** / **Power OFF** / **Reset** buttons — only enabled when the
   drain interlock is satisfied
 - In-tab confirmation dialog for dashboard power controls; the SOL, KVM, and
-  iDRAC console pop-ups confirm the action directly in the console window with
+  BMC console pop-ups confirm the action directly in the console window with
   a browser `confirm()` before execution
 - The action is not considered complete until the BMC reports the new power
   state through a separate `power-stat` call; the progress bar stays open while
