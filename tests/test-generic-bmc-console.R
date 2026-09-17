@@ -1,7 +1,9 @@
 #!/usr/bin/env Rscript
 # tests/test-generic-bmc-console.R — generic BMC console contract.
 #
-#   * console type "bmc" is canonical; deprecated "kvm"/"idrac" map to it
+#   * canonical console types are ssh/sol/bmc_web/kvm; deprecated "idrac"
+#     and "bmc" map to "bmc_web"; "kvm" is a REAL distinct type and never
+#     maps to "bmc_web" (regression guard for the old conflation bug)
 #   * the embedded session targets https://<verified-bmc>/ — the operator
 #     drives the BMC's own web UI (incl. its virtual console)
 #   * --ignore-certificate-errors is emitted ONLY under the explicit
@@ -10,6 +12,8 @@
 #     implementations (compatibility, not canonical API)
 #   * cops_console_start_bmc_kvm requires a provider capability — a bare
 #     BMC address never claims KVM
+#   * session ids are keyed node+console_type so bmc_web/kvm/sol/ssh
+#     coexist for the same asset
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 cops_or_dash <- function(x, dash = "") {
@@ -65,26 +69,39 @@ cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
        target = "127.0.0.1:15000")
 }
 
-# --- type mapping: deprecated aliases -> canonical "bmc" ---------------------
-g <- cops_console_start("node01", "bmc", actor = "operator",
+# --- type mapping: deprecated aliases -> canonical "bmc_web"; kvm is real --
+g <- cops_console_start("node01", "bmc_web", actor = "operator",
                         auth_session = "valid-session")
-expect(identical(g$console_type, "bmc") && grepl("^bmc_", g$session_id),
-       "bmc console type is canonical")
+expect(identical(g$console_type, "bmc_web") && grepl("^bmc_web_", g$session_id),
+       "bmc_web console type is canonical")
 expect(identical(.test_env$last_x_ip, "10.0.0.40"),
        "the embedded session targets the verified BMC endpoint")
 
 g2 <- cops_console_start("node01", "kvm", actor = "operator",
                          auth_session = "valid-session")
-expect(identical(g2$console_type, "bmc") && grepl("^bmc_", g2$session_id),
-       "deprecated 'kvm' type maps to bmc")
+expect(identical(g2$console_type, "kvm") && grepl("^kvm_", g2$session_id),
+       "kvm is a distinct canonical type — never aliased to bmc_web")
+expect(identical(g2$console_label, "KVM Console"),
+       "kvm session carries the KVM Console label")
+expect(identical(g$console_label, "BMC Web"),
+       "bmc_web session carries the BMC Web label")
 g3 <- cops_console_start("node01", "idrac", actor = "operator",
                          auth_session = "valid-session")
-expect(identical(g3$console_type, "bmc"),
-       "deprecated 'idrac' type maps to bmc")
+expect(identical(g3$console_type, "bmc_web"),
+       "deprecated 'idrac' type maps to bmc_web")
+g4 <- cops_console_start("node01", "bmc", actor = "operator",
+                         auth_session = "valid-session")
+expect(identical(g4$console_type, "bmc_web"),
+       "deprecated 'bmc' type maps to bmc_web")
+
+# Session coexistence: same node, different console types — distinct session
+# ids and no eviction of the bmc_web grant when kvm opens.
+expect(!identical(g$session_id, g2$session_id),
+       "bmc_web and kvm sessions for one node coexist (node+type keying)")
 
 # --- endpoint resolution failure is honest -----------------------------------
 bad <- tryCatch({
-  cops_console_start("darknode", "bmc", actor = "operator",
+  cops_console_start("darknode", "bmc_web", actor = "operator",
                      auth_session = "valid-session")
   FALSE
 }, error = function(e) grepl("no verified BMC endpoint", conditionMessage(e),

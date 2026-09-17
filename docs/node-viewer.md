@@ -87,13 +87,20 @@ head exporter.
 
 ### SEL
 
-System Event Log — loaded on demand to avoid polling every BMC on every node
-open:
+System Event Log — the canonical per-node SEL surface, loaded on demand:
 
 - **Cached data** from the last collection pass is shown initially
-- **Refresh** button triggers a live `ipmitool sel elist` collection
+- **Source badge** shows which provider served the data — `SOURCE: AGENT`
+  (Target Agent local in-band IPMI, primary) or `SOURCE: OOB LANPLUS`
+  (explicit backend fallback when the agent read fails); `CopsSelService`
+  picks the transport — the UI never does
+- **Refresh SEL** triggers a live `CopsSelService.read(refresh = TRUE)` —
+  agent first, LANplus fallback only on failure; a successful empty read
+  is `SEL EMPTY`, never a fallback trigger
 - **Export CSV** button downloads the SEL as a CSV file
-- **Clear SEL** button (admin) clears the event log on the BMC
+- **Clear SEL** button (admin, confirmation-gated) clears through
+  `CopsSelService.clear()` — agent local clear first, LANplus only when
+  the agent definitively did not execute; never both
 
 Events table columns: Severity (pill), Time, Sensor, Description.
 
@@ -109,8 +116,10 @@ Hardware inventory from DMI and IPMI FRU:
 
 ### Maintenance
 
-The operational action tab, combining Slurm maintenance, communication
-console, and power control:
+The operational action tab holds exactly three groups — Slurm
+maintenance, Out-of-Band Management, and the SSH shell.  One function,
+one surface: SEL lives on the SEL tab / Hardware Issues, and there is no
+OS reboot/shutdown section here.
 
 #### Slurm maintenance
 
@@ -127,13 +136,29 @@ console, and power control:
 - On success the rack view updates the node's Slurm state to the confirmed
   state before the next collection refresh
 
-#### Communication console
+#### Out-of-Band Management
 
-- **Open Console** starts a new SOL (Serial-over-LAN) grant for the current
-  authenticated session.
-- **Open SSH Terminal** starts an authenticated interactive SSH grant to the
-  resolved node target.
-- SOL, SSH, KVM, and vendor-console grants are bound to the current bearer
+Status grid: LANplus provider, verified BMC address, vendor, credential
+profile/state, OOB reachability, agent state, plus the power state pill
+(POWER ON / POWER OFF / BMC UNREACHABLE / POWER STATE UNAVAILABLE) and
+the drain safety-interlock indicator.
+
+Consoles — all four types open the same COPS noVNC popup shell with
+type-identified titles:
+
+- **OPEN BMC** (`bmc_web`) — the BMC's own web UI rendered in the
+  embedded noVNC session (Xvfb + Chromium → `https://<bmc-ip>/` +
+  x11vnc + websockify).  Needs a verified endpoint and permission — no
+  LANplus credential.
+- **KVM CONSOLE** (`kvm`) — the vendor remote console through
+  `BmcKvmProvider` (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or an
+  explicit `bmc_provider`/`bmc_kvm` declaration).  An unknown vendor
+  disables the button with `kvm_unsupported`; it never silently opens
+  BMC Web instead.
+- **SERIAL CONSOLE** (`sol`) — LANplus `sol activate` through
+  `CopsOobProvider`.
+
+- SOL, SSH, KVM, and BMC Web grants are bound to the current bearer
   session with a one-way session marker and finite TTL.
 - Opening SOL never auto-attaches to another operator's pane; the prior node
   SOL payload is stopped before the new grant starts.
@@ -143,7 +168,6 @@ console, and power control:
 
 #### Power control
 
-- Power state pill (POWER ON / POWER OFF / BMC UNREACHABLE / POWER STATE UNAVAILABLE)
 - `POWER STATE UNAVAILABLE` is shown when the BMC has not reported a power state, rather than implying a reliable "unknown" state
 - **Safety interlock** indicator:
   - `DRAINED · POWER CONTROL ENABLED` (green) — only with fresh, successful
@@ -151,8 +175,9 @@ console, and power control:
     jobs
   - `SCHEDULING ACTIVE · POWER CONTROL LOCKED` (red) — for missing, stale,
     malformed, contradictory, draining, active-job, or control-plane evidence
-- **Power ON** / **Power OFF** / **Reset** buttons — only enabled when the
-  drain interlock is satisfied
+- **STATUS** / **ON** / **OFF** / **RESET** / **CYCLE** — LANplus
+  `chassis power` through `CopsOobProvider`; mutations only enabled when
+  the drain interlock is satisfied
 - In-tab confirmation dialog for dashboard power controls; the SOL, KVM, and
   BMC console pop-ups confirm the action directly in the console window with
   a browser `confirm()` before execution
@@ -160,6 +185,11 @@ console, and power control:
   state through a separate `power-stat` call; the progress bar stays open while
   the state is polled
 - Action output displayed inline
+
+#### Shell
+
+- **SSH TERMINAL** (`ssh`) — an authenticated interactive SSH grant to
+  the resolved node target in the same noVNC popup shell.
 
 > The power interlock is a **hard fail-closed safety rule**. Confirmation is
 > bound to the actor, target, command, expiration, random nonce, and a hash of

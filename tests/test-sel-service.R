@@ -1,0 +1,234 @@
+#!/usr/bin/env Rscript
+# tests/test-sel-service.R — unified SEL service decision tree.
+#
+# CopsSelService (R/services/sel_service.R) is the single source-agnostic
+# SEL boundary.  The UI never picks a transport; the service decides:
+#
+#   read:  Target Agent local in-band IPMI is primary.  OOB LANplus runs
+#          ONLY when the agent read FAILED (offline/unreachable/unsupported/
+#          timeout) — never merely because the event count is zero.
+#   clear: exactly one provider executes per request.  LANplus sel clear
+#          runs only when the agent provably never executed (offline,
+#          unreachable, unsupported).  Authorization denials, command
+#          failures, and timeouts never fall back — the clear may have run.
+#
+# All I/O is injected — no agent, BMC, or ipmitool is touched.
+
+`%||%` <- function(x, y) if (is.null(x)) y else x
+cops_or_dash <- function(x, dash = "") {
+  v <- as.character(x)[1L]
+  if (length(v) == 0L || is.na(v) || !nzchar(v)) dash else v
+}
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+
+base <- getwd()
+source(file.path(base, "R", "auth", "permissions.R"))
+
+# --- platform stubs ---------------------------------------------------------
+cops_validate_node <- function(node) {
+  if (is.null(node) || !grepl("^[A-Za-z0-9._-]+$", as.character(node)[1L])) NULL
+  else as.character(node)[1L]
+}
+cops_error <- function(status, message, detail = NULL, data = NULL) {
+  list(ok = FALSE,
+       error = list(status = status, message = message, detail = detail),
+       data = data)
+}
+cops_timestamp <- function() "2026-09-17T00:00:00Z"
+cops_oob_enabled <- function() TRUE
+cops_oob_endpoint <- function(node) list(ok = TRUE, bmc_ip = "10.0.0.40",
+                                         cred = list(ok = TRUE))
+cops_is_permitted <- function(actor, perm, roles = NULL) identical(actor, "operator")
+cops_cached_sel <- function(node) NULL
+cops_audit_log <- function(...) invisible(TRUE)
+# No collection dirs in the sandbox — store publish is disabled per-call.
+COPS_COLLECTION_DIR <- NULL
+COPS_MERGED_DIR <- NULL
+
+source(file.path(base, "R", "services", "sel_service.R"))
+
+events1 <- list(
+  list(record_id = "12", severity = "Critical", timestamp = "2026-09-16 10:00",
+       sensor = "PSU1", description = "Power Supply failed", state = "Asserted"))
+
+agent_ok <- function(n) list(ok = TRUE, data = list(
+  status = "ok", events = events1, entries = 1L, source = "ipmi_inband",
+  collected_at = cops_timestamp()))
+agent_empty <- function(n) list(ok = TRUE, data = list(
+  status = "ok", events = list(), entries = 0L, source = "ipmi_inband",
+  collected_at = cops_timestamp()))
+agent_fail <- function(status) function(n)
+  cops_error(status, sprintf("agent failed: %s", status))
+
+oob_state <- new.env()
+oob_state$reads <- 0L
+oob_state$clears <- 0L
+oob_read <- function(n) {
+  oob_state$reads <- oob_state$reads + 1L
+  list(ok = TRUE, data = list(status = "ok", events = events1, entries = 1L,
+                              source = "lanplus_oob",
+                              collected_at = cops_timestamp()))
+}
+oob_read_fail <- function(n) {
+  oob_state$reads <- oob_state$reads + 1L
+  cops_error("lanplus_authentication_failed", "OOB auth failed")
+}
+oob_clear_ok <- function(n) {
+  oob_state$clears <- oob_state$clears + 1L
+  list(ok = TRUE, data = list(cleared = TRUE))
+}
+agent_clear_state <- new.env()
+agent_clear_state$clears <- 0L
+agent_clear_ok <- function(n) {
+  agent_clear_state$clears <- agent_clear_state$clears + 1L
+  list(ok = TRUE, data = list(status = "ok", events = list(), entries = 0L,
+                              clear_verified = TRUE))
+}
+agent_clear_fail <- function(status) function(n) {
+  agent_clear_state$clears <- agent_clear_state$clears + 1L
+  cops_error(status, sprintf("agent clear failed: %s", status))
+}
+reset <- function() { oob_state$reads <- 0L; oob_state$clears <- 0L
+                      agent_clear_state$clears <- 0L }
+
+# --- §36: agent primary — OOB is never invoked -------------------------------
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_ok, oob_read = oob_read,
+                         publish = FALSE)
+expect(isTRUE(res$ok), "agent-primary read succeeds")
+expect(identical(res$data$source_type, "agent") &&
+       identical(res$data$transport, "local_ipmi"),
+       "agent read is stamped source=agent transport=local_ipmi")
+expect(oob_state$reads == 0L, "LANplus is NOT invoked when the agent succeeds")
+expect(length(res$data$events) == 1L, "agent events pass through")
+
+# --- §38: empty valid SEL is a real answer — no fallback ---------------------
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_empty, oob_read = oob_read,
+                         publish = FALSE)
+expect(isTRUE(res$ok) && length(res$data$events) == 0L,
+       "empty agent SEL returns SEL EMPTY")
+expect(oob_state$reads == 0L,
+       "zero records NEVER triggers OOB fallback")
+
+# --- §37: agent failure -> exactly one OOB read with provenance --------------
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_fail("agent_offline"),
+                         oob_read = oob_read, publish = FALSE)
+expect(isTRUE(res$ok), "OOB fallback read succeeds when agent is offline")
+expect(oob_state$reads == 1L, "exactly one LANplus read is attempted")
+expect(identical(res$data$source_type, "oob") &&
+       identical(res$data$transport, "lanplus") &&
+       identical(res$data$source_label, "OOB LANPLUS"),
+       "fallback read is stamped source=oob transport=lanplus")
+expect(identical(res$data$fallback_from, "agent_offline"),
+       "fallback result records which agent failure triggered it")
+
+# --- §40: both sources fail -> honest unavailability, both diagnostics -------
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_fail("timeout"),
+                         oob_read = oob_read_fail, publish = FALSE)
+expect(!isTRUE(res$ok) && identical(res$error$status, "sel_unavailable"),
+       "dual failure reports SEL unavailable, never a fake empty SEL")
+diag <- res$data$diagnostics
+expect(identical(diag$primary$source, "agent") &&
+       identical(diag$primary$error, "timeout"),
+       "diagnostics retain the agent attempt")
+expect(identical(diag$fallback$source, "oob") &&
+       identical(diag$fallback$error, "lanplus_authentication_failed"),
+       "diagnostics retain the OOB attempt")
+
+# --- clear: agent succeeds -> one agent clear, zero OOB clears ----------------
+reset()
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_ok,
+                          oob_clear = oob_clear_ok,
+                          read = function(n) agent_empty(n))
+expect(isTRUE(res$ok), "agent clear succeeds")
+expect(agent_clear_state$clears == 1L && oob_state$clears == 0L,
+       "agent clear ran once; OOB clear was never dispatched")
+expect(identical(res$data$clear_source, "agent"),
+       "clear result is stamped clear_source=agent")
+
+# --- §39: agent unreachable -> one OOB clear, one refresh read ----------------
+reset()
+oob_state$clears <- 0L
+read_calls <- 0L
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("agent_offline"),
+                          oob_clear = oob_clear_ok,
+                          read = function(n) { read_calls <<- read_calls + 1L
+                                               agent_empty(n) })
+expect(isTRUE(res$ok), "OOB fallback clear succeeds")
+expect(agent_clear_state$clears == 1L && oob_state$clears == 1L,
+       "exactly one OOB clear after the failed agent attempt")
+expect(read_calls == 1L, "exactly one refresh read follows the clear")
+expect(isTRUE(res$data$clear_verified) &&
+       identical(res$data$clear_source, "oob"),
+       "fallback clear is verified and stamped clear_source=oob")
+
+# --- §22: authorization failure is terminal — never a second clear ------------
+reset()
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("authorization"),
+                          oob_clear = oob_clear_ok,
+                          read = function(n) agent_empty(n))
+expect(!isTRUE(res$ok) && identical(res$error$status, "authorization"),
+       "agent authorization denial is returned verbatim")
+expect(oob_state$clears == 0L,
+       "no OOB clear after an explicit authorization failure")
+expect(identical(res$data$fallback_skipped, "agent_reached"),
+       "the skipped fallback is recorded for audit")
+
+# --- never clear twice: timeout may have delivered the clear -----------------
+reset()
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("timeout"),
+                          oob_clear = oob_clear_ok,
+                          read = function(n) agent_empty(n))
+expect(!isTRUE(res$ok) && identical(res$error$status, "timeout"),
+       "agent clear timeout is returned — the clear may have executed")
+expect(oob_state$clears == 0L,
+       "timeout NEVER falls back — never clear twice")
+
+# --- both clears unavailable -> dual diagnostics ------------------------------
+reset()
+oob_clear_fail <- function(n) { oob_state$clears <- oob_state$clears + 1L
+                                cops_error("lanplus_unreachable", "oob down") }
+res <- cops_svc_sel_clear("node01", actor = "operator",
+                          agent_clear = agent_clear_fail("agent_offline"),
+                          oob_clear = oob_clear_fail,
+                          read = function(n) agent_empty(n))
+expect(!isTRUE(res$ok) && identical(res$error$status, "sel_clear_failed"),
+       "dual clear failure reports sel_clear_failed")
+expect(identical(res$data$diagnostics$fallback$error, "lanplus_unreachable"),
+       "clear diagnostics retain the OOB attempt")
+
+# --- §28: source recovery — agent preferred again after it heals --------------
+reset()
+res1 <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                          agent_read = agent_fail("agent_offline"),
+                          oob_read = oob_read, publish = FALSE)
+expect(identical(res1$data$source_type, "oob"), "T0: agent down -> OOB serves")
+res2 <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                          agent_read = agent_ok, oob_read = oob_read,
+                          publish = FALSE)
+expect(identical(res2$data$source_type, "agent"),
+       "T1: agent healed -> agent is preferred again (no OOB pinning)")
+
+# --- provenance propagation through the cached snapshot path ------------------
+cops_cached_sel <- function(node) list(ok = TRUE, data = list(
+  status = "ok", events = list(), entries = 0L, source = "snapshot",
+  source_type = "oob", transport = "lanplus", source_label = "OOB LANPLUS",
+  collected_at = cops_timestamp(), cached = TRUE))
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = TRUE,
+                         publish = FALSE)
+expect(identical(res$data$source_type, "oob"),
+       "cached OOB-sourced record keeps its provenance badge")
+cops_cached_sel <- function(node) NULL
+
+cat("unified SEL service tests: OK\n")

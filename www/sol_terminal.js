@@ -168,14 +168,8 @@
     }
   });
 
-  // Open a verified external URL (e.g. a BMC web UI) in a new tab.
-  // COPS only supplies URLs built from verified asset BMC metadata — never
-  // credentials, never a user-supplied host.
-  Shiny.addCustomMessageHandler("open_external_url", function(msg) {
-    var url = (msg && msg.url) || "";
-    if (!/^https:\/\//i.test(url)) return;
-    window.open(url, "_blank", "noopener,noreferrer");
-  });
+  // All interactive consoles (SSH terminal, SOL, BMC Web, KVM) present
+  // through the same COPS-managed noVNC popup — no unmanaged external tabs.
 
   Shiny.addCustomMessageHandler("sol_close_window", function(msg) {
     if (copsSolWindow && !copsSolWindow.closed) {
@@ -301,8 +295,23 @@
     copsSshWindow = null;
   });
 
+  // Display labels per canonical console type — the popup toolbar and title
+  // say "BMC Web"/"KVM Console"/"Serial Console"/"SSH Terminal", never a
+  // generic "KVM" for everything.  The server may also send console_label.
+  var CONSOLE_LABELS = {
+    bmc_web: "BMC Web", bmc: "BMC Web", idrac: "BMC Web",
+    kvm: "KVM Console",
+    sol: "Serial Console",
+    ssh: "SSH Terminal"
+  };
+  function consoleLabel(msg) {
+    if (msg && msg.console_label) return msg.console_label;
+    var t = (msg && msg.console_type) || "";
+    return CONSOLE_LABELS[t] || (t ? t.toUpperCase() : "Console");
+  }
+
   function buildConsoleHtml(msg) {
-    var ctype = (msg.console_type || "Console").toUpperCase();
+    var ctype = consoleLabel(msg);
     var node = escapeHtml(msg.node || "node");
     var url = escapeHtml(msg.url || "");
     var ct = escapeHtml(msg.console_type || "console");
@@ -310,7 +319,7 @@
       '<!DOCTYPE html>',
       '<html lang="en"><head>',
       '<meta charset="utf-8">',
-      '<title>' + node + ' &mdash; ' + ctype + ' console</title>',
+      '<title>' + ctype + ' &mdash; ' + node + '</title>',
       '<style>',
       '  * { box-sizing: border-box; margin: 0; padding: 0; }',
       '  html, body { height: 100%; overflow: hidden; }',
@@ -327,7 +336,7 @@
       '</style>',
       '</head><body>',
       '  <div class="cops-console-toolbar">',
-      '    <div class="cops-console-title">' + node + ' &mdash; ' + ctype + '</div>',
+      '    <div class="cops-console-title">' + ctype + ' &mdash; ' + node + '</div>',
       '    <button class="cops-console-btn success" onclick="copsPower(\'on\')">Power ON</button>',
       '    <button class="cops-console-btn danger" onclick="copsPower(\'off\')">Power OFF</button>',
       '    <button class="cops-console-btn warning" onclick="copsPower(\'reset\')">Reset</button>',
@@ -354,8 +363,9 @@
   }
 
   Shiny.addCustomMessageHandler("open_console_window", function(msg) {
-    var ctype = (msg.console_type || "Console").toUpperCase();
-    var name = "cops-" + ctype.toLowerCase() + "-" + (msg.node || "node");
+    var ctype = consoleLabel(msg);
+    var sessType = (msg.console_type || "console").toLowerCase();
+    var name = "cops-" + sessType + "-" + (msg.node || "node");
     var w = window.open("", name,
       "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no,popup");
     if (!w) {
@@ -383,7 +393,7 @@
       w.document.open();
       w.document.write(buildConsoleHtml(msg));
       w.document.close();
-      w.document.title = (msg.node || "node") + " — " + ctype + " console";
+      w.document.title = ctype + " — " + (msg.node || "node");
       w.focus();
     }
   });

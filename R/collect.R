@@ -4266,11 +4266,16 @@ cops_cached_sel <- function(node) {
   sel <- snap$nodes[[node]]$sel
   events <- if (!is.null(sel$events) && length(sel$events) > 0) sel$events
             else cops_parse_sel_raw(sel$raw)
+  # Provenance rides the stored record (written by cops_sel_store_publish);
+  # records predating the unified service were agent-collected by design.
   list(ok = TRUE, data = list(
     status = if (is.null(sel$status)) "ok" else sel$status,
     events = events,
     entries = if (is.null(sel$entries)) length(events) else sel$entries,
     source = cops_or_dash(sel$source, "snapshot"),
+    source_type = cops_or_dash(sel$source_type, "agent"),
+    transport = cops_or_dash(sel$transport, "local_ipmi"),
+    source_label = cops_or_dash(sel$source_label, "AGENT"),
     collected_at = cops_or_dash(sel$collected_at, ""),
     cached = TRUE
   ))
@@ -4302,8 +4307,10 @@ cops_agent_sel_read <- function(node) {
 #' Collect SEL for a single node — IN-BAND via the Target Agent only.
 #'
 #' If use_cache is TRUE, the merged snapshot is consulted first.  An
-#' unreachable agent yields an explicit agent_offline / unsupported state;
-#' there is no out-of-band BMC path to fall back to.
+#' unreachable agent yields an explicit agent_offline / unsupported state.
+#' This function is the AGENT leg of the SEL service — the source-agnostic
+#' read/fallback boundary lives in cops_svc_sel_read()
+#' (R/services/sel_service.R), which is what `cops-collect sel` invokes.
 #' Returns the same envelope expected by cops_sel_async_parse().
 cops_collect_sel <- function(node, use_cache = TRUE) {
   node <- cops_validate_node(node)
@@ -4390,6 +4397,19 @@ cops_collect_sel_clear <- function(node) {
     if (identical(status, "unsupported")) {
       return(cops_error("unsupported", "SEL clear unsupported on this node",
                         detail))
+    }
+    # Transport-level failure means the agent never executed the clear —
+    # the status must say so distinctly so the SEL service can decide
+    # whether an OOB fallback is safe (never clear twice).
+    if (grepl("timed out|timeout", detail, ignore.case = TRUE)) {
+      return(cops_error("timeout",
+                        "SEL clear timed out — the agent may still be running it",
+                        detail))
+    }
+    if (grepl("failed to connect|could not resolve|couldn't connect|connection refused|no route|unreachable",
+              detail, ignore.case = TRUE)) {
+      return(cops_error("agent_offline",
+                        "Agent offline — in-band SEL clear unavailable", detail))
     }
     return(cops_error("command_failed", "SEL clear failed", detail))
   }

@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# bin/cops-deployment-paths — canonical deployment path inventory.
+#
+# Single source of truth shared by bin/cops-deployment-backup (coverage
+# plan) and bin/cops-uninstall (deletion scope).  Every path a full reset
+# may delete MUST appear here so backup coverage can be proven:
+#
+#   uninstall deletion set  MINUS  backup coverage set  ==  EMPTY
+#
+# Source this file; do not execute it directly.
+#
+# Path classes:
+#   UNITS        systemd units stopped/disabled by every uninstall mode
+#   APPLICATION  the deployed app tree (COPS_BASE) — removed in every mode
+#   RUNTIME      state/DBs/caches/jobs/logs — added by --purge-runtime
+#   TRUST        config/credentials/CA/units — added by --full-reset
+#
+# NOTE: COPS_BASE is read from the environment when sourced; both tools
+# default it to /opt/COPS before sourcing this file.
+
+# --- systemd units (stopped in every mode; files removed only in full-reset)
+COPS_DEPLOY_UNITS=(
+  cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-tunnel
+  cops-hpc-ops-refresh cops-hpc-ops-audit-tailer cops-hpc-ops-api
+  cops-hpc-ops-notify.timer cops-hpc-ops-notify
+)
+# Unit FILE glob patterns (for removal + backup collection).  Quoted so the
+# patterns stay LITERAL — unquoted globs would expand at source time and the
+# array would silently become a snapshot of whatever matched that instant.
+# Expand at the use site (nullglob) or match with `case`.
+COPS_DEPLOY_UNIT_GLOBS=(
+  "/etc/systemd/system/cops*.service"
+  "/etc/systemd/system/cops*.timer"
+  "/usr/lib/systemd/system/cops*.service"
+  "/usr/lib/systemd/system/cops*.timer"
+)
+
+# --- application deployment (removed in every uninstall mode)
+COPS_DEPLOY_APPLICATION_PATHS=(
+  "${COPS_BASE:-/opt/COPS}"
+)
+
+# --- runtime state (added by --purge-runtime)
+COPS_DEPLOY_RUNTIME_PATHS=(
+  /var/lib/cops
+  /var/lib/cops-hpc-ops
+  /var/lib/cops-auth
+  /var/lib/cops-ops-state
+  /var/cache/cops-hpc-ops
+  /var/log/cops-hpc-ops
+  /var/log/cops
+  /etc/cops-hpc-ops/console-tokens
+  /etc/cops-hpc-ops/auth.sqlite
+)
+
+# --- trust material, credentials, configuration (added by --full-reset)
+COPS_DEPLOY_TRUST_PATHS=(
+  /etc/cops-hpc-ops
+  /etc/cops-hpc
+  /etc/cops
+  /etc/cops-agent
+  /etc/cops-pki
+  /var/lib/cops-agent
+  /var/lib/cops-pki
+  /var/lib/cops-bootstrap
+  /var/lib/cops-updater
+)
+
+# Repository files preserved individually inside the worktree archive —
+# these are the administrator-owned desired-state inputs a rollback needs
+# even when the rest of the tree is rebuilt.
+COPS_DEPLOY_REPO_FILES=(
+  config/racks.csv
+  config/rack_pdus.csv
+  config/site.yml
+  config/snmp_assets.csv
+  config/snmp_creds.example.json
+  config/notifications.yml
+  config/integrations.yml
+  config/clusters.json
+  config/report.yml
+  config/hosts.json
+  config/bmc_map.txt
+  config/auth.yml
+  config/permissions.yml
+  config/snmp_profiles
+)
+
+# Auxiliary deployment files worth preserving when present (nginx/apache
+# proxy config, tunnel config) — optional in the coverage sense: the
+# deployment functions without them but a faithful rollback keeps them.
+COPS_DEPLOY_AUX_GLOBS=(
+  "/etc/nginx/conf.d/cops*.conf"
+  "/etc/httpd/conf.d/cops*.conf"
+  "/etc/cops-hpc-ops/tunnel*.conf"
+)
+
+# Trust material is anything under these directories plus the explicit
+# credential/secret/token files below.  The backup walks the directories
+# for certificates and private keys; every file found must verify.
+COPS_DEPLOY_TRUST_SCAN_DIRS=(
+  /etc/cops-hpc-ops/ca
+  /etc/cops-hpc-ops/mgmt-ca
+  /etc/cops-hpc-ops/enrollment-ca
+  /etc/cops-hpc-ops/certs
+  /etc/cops-hpc-ops/agent-ca
+  /etc/cops-hpc/ca
+  /etc/cops/ca
+  /etc/cops-pki
+  /var/lib/cops/agent-ca
+  /var/lib/cops/enrollment-ca
+  /var/lib/cops-pki
+  /var/lib/cops/ca
+)
+COPS_DEPLOY_SECRET_FILES=(
+  /etc/cops-hpc-ops/api.token
+  /etc/cops-hpc-ops/exporter.token
+  /etc/cops-hpc/bmc_creds.json
+  /etc/cops-hpc-ops/snmp_creds.json
+  /etc/cops/proxy.secret
+  /etc/cops/bootstrap-proxy.secret
+  /etc/cops-hpc-ops/service-keys.json
+)
+
+# Full deletion set for --full-reset (application + runtime + trust).
+# Unit files come from COPS_DEPLOY_UNIT_GLOBS.
+cops_full_reset_paths() {
+  printf '%s\n' "${COPS_DEPLOY_APPLICATION_PATHS[@]}" \
+              "${COPS_DEPLOY_RUNTIME_PATHS[@]}" \
+              "${COPS_DEPLOY_TRUST_PATHS[@]}"
+}

@@ -129,9 +129,9 @@ IPMI). If the agent is unreachable, hardware is honestly unavailable:
 - `agent_offline` — the agent did not answer (host down, agent stopped,
   network/TLS problem). For a powered-off host this is expected: the
   agent is off too. Telemetry is honestly unavailable — the OOB control
-  plane never substitutes for it, though explicit OOB power/SEL/SOL
-  actions may still be offered when BMC endpoint + credential +
-  permission exist.
+  plane never substitutes for it, though explicit OOB power/SOL actions
+  and the audited SEL fallback may still engage when BMC endpoint +
+  credential + permission exist.
 - `tool_missing` — `ipmitool` is not installed on the node.
 - `device_missing` — no `/dev/ipmi*` interface (e.g. VM, container, or a
   platform without a BMC exposed to the OS).
@@ -213,7 +213,7 @@ Current in-band SEL path uses exporter HTTP:
 curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/sel
 ```
 
-SEL clear is token-gated on the in-band path. If live in-band SEL is unavailable the telemetry is honestly unavailable — but the drawer's explicit OOB SEL controls (VIEW SEL / CLEAR SEL) can still reach the BMC over LANplus under `oob.sel.read`/`oob.sel.clear`, with confirmation, Jobs journaling, and a post-clear refresh. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`.
+SEL clear is token-gated on the in-band path. `CopsSelService` treats the agent as primary and, when the agent read/clear fails, may fall back to LANplus `sel elist`/`sel clear` against the verified BMC endpoint under `oob.sel.read`/`oob.sel.clear` — with confirmation, Jobs journaling, an archive-first discipline, and a post-clear refresh. The SEL tab's source badge shows `AGENT` or `OOB LANPLUS`; diagnostics retain both attempts when both fail. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`.
 
 ## Network topology missing interfaces
 

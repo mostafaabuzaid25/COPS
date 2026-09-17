@@ -144,17 +144,43 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 
 ## SEL paths
 
-- read: agent `GET /api/v1/sel` (bounded recent window, in-band IPMI on the node);
-- clear: agent token-gated `POST /api/v1/sel/clear`, verified by re-read;
-- fleet fan-out: `bin/cops-sel-live` — unreachable agent = failed target;
+- one service: `CopsSelService` (`R/services/sel_service.R`) —
+  `read`/`clear`/`source_status`; the UI never picks a transport.
+- read: agent `GET /api/v1/sel` primary (bounded recent window, in-band
+  IPMI on the node); LANplus `sel elist` fallback only on agent failure
+  (never on a successful empty read).  Records carry
+  `source_type`/`transport`/`source_label` provenance.
+- clear: `CopsSelService.clear()` — agent token-gated
+  `POST /api/v1/sel/clear` first (verified by re-read); LANplus
+  `sel clear` only on definitive agent non-execution
+  (`agent_offline`/`unreachable`/`unsupported`/`not_supported`);
+  `timeout` never falls back; exactly one provider executes; one
+  verification re-read afterward.
+- fleet fan-out: `bin/cops-sel-live` — agent sweep, then failed targets
+  retry through `CopsSelService`; the normalized store feeds Node → SEL
+  and Hardware Issues.
+- surfaces: Node → SEL tab + Hardware Issues (`sel.read`/`sel.clear`
+  user-facing; `oob.sel.*` are backend/provider permissions).
 - RETIRED: the OOB Redfish bulk lane (`bin/cops-sel-oob`) is removed.
-- OOB SEL (operator-triggered): `oob.sel.read` → `sel elist` over LANplus;
-  `oob.sel.clear` → archive-first `sel clear`, journaled + audited.
-  Control-plane actions only — nothing here feeds the snapshot.
+- `oob.sel.read`/`oob.sel.clear` remain explicit API-gated diagnostic
+  commands (`bin/cops-collect oob-sel[-clear]`) — control plane only,
+  not UI surfaces.
 
 ## Interactive consoles
 
-SSH/SOL/vendor consoles are explicit operator workflows. They are not monitoring collectors.
+SSH/SOL/BMC Web/KVM consoles are explicit operator workflows sharing one
+noVNC popup shell. They are not monitoring collectors.
+
+Console types are canonical: `ssh`, `sol`, `bmc_web`, `kvm`
+(`idrac`/`bmc` normalize to `bmc_web`; `kvm` is never aliased). Sessions
+key on `node + console_type` so BMC Web and KVM coexist on one asset;
+popup titles carry the type label.
+
+`bmc_web` embeds the BMC's own web UI: Xvfb + Chromium →
+`https://<verified-bmc>/` + x11vnc + websockify (TLS errors are not
+bypassed unless `bmc_console_insecure_tls: true`). `kvm` runs through
+`BmcKvmProvider` — vendor/declared provider required, unknown vendors
+report `kvm_unsupported`, no silent fallback to `bmc_web`.
 
 Interactive SSH may legitimately execute an operator shell on the target. SOL runs through the LANplus OOB provider (`sol activate`/`deactivate` inside the existing tmux/noVNC session machinery; `oob.sol.open` + `sol:interactive` required, `sol_already_active` handled with an authorized deactivate). Console authorization/session isolation must remain separate from cache read permissions.
 

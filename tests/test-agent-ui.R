@@ -139,7 +139,7 @@ expect(grepl("Update channel", detail_html, fixed = TRUE) &&
 expect(grepl("agent_update_node", detail_html, fixed = TRUE),
        "detail UI must render the Update Agent action")
 expect(!grepl("agent_reboot", detail_html, fixed = TRUE),
-       "OS actions must not duplicate — they live in the Maintenance tab")
+       "OS actions are internal-only — no UI control anywhere in the drawer")
 
 # The agent reports capabilities as a JSON *array* of dotted names — the
 # detail UI must not crash on it and must still expose agent.update.
@@ -236,20 +236,20 @@ expect(grepl("No Target Agent registered", dr_none, fixed = TRUE),
 expect(!grepl("AGENT OK", dr_none, fixed = TRUE),
        "unregistered nodes must not show an agent health pill")
 
-# Maintenance tab: resolved agent address + OS actions for registered nodes
+# Maintenance tab: resolved agent address, OOB section, NO OS lifecycle
+# surface (host.reboot/host.shutdown are internal API capabilities — the
+# single canonical lifecycle control is OOB power).
 expect(grepl("Agent address", dr, fixed = TRUE) &&
        grepl("admin-node.example.edu:22", dr, fixed = TRUE),
        "console tab must display the resolved node route")
-expect(grepl("Operating System", dr, fixed = TRUE),
-       "console tab must show an Operating System section")
-# Fixture is IDLE → interlock must LOCK the buttons, not bypass silently
-expect(grepl("OS ACTIONS LOCKED", dr, fixed = TRUE) &&
-       !grepl("agent_reboot", dr, fixed = TRUE),
-       "OS actions must be locked when the node is not DRAINED")
+expect(!grepl("Operating System", dr, fixed = TRUE) &&
+       !grepl("GRACEFUL REBOOT|agent_reboot|agent_shutdown", dr),
+       "Maintenance must not render an Operating System action section")
 expect(grepl("Out-of-Band", dr, fixed = TRUE) ||
        grepl("iDRAC|BMC", dr), "OOB section must remain visually distinct")
 
-# A DRAINED node with fresh collected evidence unlocks graceful OS actions
+# A DRAINED node still has no OS lifecycle controls — the host-action
+# backend is internal-only; lifecycle power lives on the OOB surface.
 drained <- mknode("alpha01")
 drained$hostname <- "alpha01"
 drained$slurm$state <- "DRAINED"
@@ -261,9 +261,10 @@ drained$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
 drained$sources <- list(slurm = list(state = "collected",
                                      collected_at = drained$slurm$collected_at))
 dr_drained <- as.character(cops_node_drawer(drained, actor = "root"))
-expect(grepl("agent_reboot", dr_drained, fixed = TRUE) &&
-       grepl("agent_shutdown", dr_drained, fixed = TRUE),
-       "a DRAINED node must expose graceful reboot/shutdown")
+expect(!grepl("agent_reboot|agent_shutdown|GRACEFUL REBOOT", dr_drained),
+       "a DRAINED node must still expose no OS lifecycle controls")
+expect(grepl("oob_power_on|Power Control", dr_drained),
+       "the canonical power surface is the OOB power control")
 
 # ---------------------------------------------------------------------------
 # 8. Issues integration

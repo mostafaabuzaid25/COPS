@@ -276,10 +276,11 @@ cops_oob_capabilities <- function(node, actor = NULL) {
   vendor <- cops_oob_vendor(node)
   kvm_prov <- cops_bmc_kvm_provider(node, ep)
   has_cred <- isTRUE(ep$ok) && isTRUE(ep$cred$ok)
-  permitted <- function(perm) {
+  permitted <- function(perms) {
     is.null(actor) ||
-      isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS[[perm]]),
-                      error = function(e) FALSE))
+      all(vapply(perms, function(perm) isTRUE(tryCatch(
+        cops_is_permitted(actor, COPS_PERMISSIONS[[perm]]),
+        error = function(e) FALSE)), logical(1)))
   }
 
   # Per-capability availability reason codes:
@@ -302,9 +303,14 @@ cops_oob_capabilities <- function(node, actor = NULL) {
     list(name = cap, available = TRUE, reason = "")
   }
 
+  # The console capabilities also require console.open: OPEN BMC / KVM
+  # CONSOLE launch embedded noVNC sessions, which carry the console-grant
+  # permission on top of the OOB surface grant.
   detail <- list(
-    cap_state("bmc.web.open",  "bmc.web.open", needs_cred = FALSE),
-    cap_state("bmc.kvm.open",  "bmc.kvm.open", needs_kvm = TRUE, needs_cred = FALSE),
+    cap_state("bmc.web.open",  c("bmc.web.open", "console.open"),
+              needs_cred = FALSE),
+    cap_state("bmc.kvm.open",  c("bmc.kvm.open", "console.open"),
+              needs_kvm = TRUE, needs_cred = FALSE),
     cap_state("power.status",  "oob.power.status"),
     cap_state("power.on",      "oob.power.on"),
     cap_state("power.off",     "oob.power.off"),
@@ -312,7 +318,7 @@ cops_oob_capabilities <- function(node, actor = NULL) {
     cap_state("power.cycle",   "oob.power.cycle"),
     cap_state("sel.list",      "oob.sel.read"),
     cap_state("sel.clear",     "oob.sel.clear"),
-    cap_state("sol.open",      "oob.sol.open")
+    cap_state("sol.open",      c("oob.sol.open", "console.open"))
   )
   names(detail) <- vapply(detail, `[[`, "", "name")
   caps <- names(detail)[vapply(detail, function(d) isTRUE(d$available), logical(1))]

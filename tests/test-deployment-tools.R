@@ -44,6 +44,13 @@ expect(length(report_files) == 1L,
                r$rc, paste(tail(r$out, 3), collapse = " | ")))
 rep <- fromJSON(report_files[1], simplifyVector = FALSE)
 bid <- rep$backup_id
+if (!isTRUE(rep$rollback_ready)) {
+  bad <- Filter(function(s) s$copy_status == "failed", rep$sources)
+  cat("FAILED sources:", paste(vapply(bad, `[[`, "", "source"), collapse = ", "), "\n")
+  cat("rehearsal:", rep$restore_rehearsal, " bundle:", rep$git_bundle, "\n")
+  rlog <- file.path(dirname(report_files[1]), "meta", "rehearsal.log")
+  if (file.exists(rlog)) cat(paste(readLines(rlog, warn = FALSE), collapse = "\n"), "\n")
+}
 expect(isTRUE(rep$rollback_ready),
        "backup reports rollback_ready after manifest + integrity checks")
 expect(nzchar(cops_or_dash(rep$git_commit, "")) && rep$files > 0,
@@ -55,9 +62,11 @@ expect(file.exists(file.path(bk_dir, "manifest.sha256")) &&
        "manifest re-verifies independently")
 
 # A backup that fails verification must not claim rollback_ready — corrupt
-# one archived file and re-check.
-victim <- Sys.glob(file.path(bk_dir, "files", "**", "*"))[1]
-if (is.na(victim)) victim <- Sys.glob(file.path(bk_dir, "files", "*"))[1]
+# one archived FILE and re-check.
+all_files <- list.files(file.path(bk_dir, "files"), recursive = TRUE,
+                        full.names = TRUE, all.files = TRUE)
+victim <- all_files[!file.info(all_files)$isdir][1]
+expect(!is.na(victim), "archive contains at least one file to tamper")
 cat("tampered\n", file = victim, append = TRUE)
 expect(!identical(run(sprintf("cd %s && sha256sum -c manifest.sha256",
                              shQuote(bk_dir)))$rc, 0L),
@@ -113,6 +122,154 @@ expect(grepl("would remove", plan_txt) &&
          grepl("would stop/disable", plan_txt),
        "dry-run lists units + paths it would touch")
 expect(dir.exists(bk_root2), "dry-run leaves the backup tree intact")
+
+# ---------------------------------------------------------------------------
+# 2b. Coverage proof: the uninstall deletion set minus the backup coverage
+#     set is EMPTY, and absolute sources keep their full path under files/.
+# ---------------------------------------------------------------------------
+manifest_probe <- paste(
+  "cd", shQuote(base), "&& source bin/cops-deployment-paths;",
+  "cops_full_reset_paths;",
+  'for g in "${COPS_DEPLOY_UNIT_GLOBS[@]}"; do echo "$g"; done')
+del_paths <- run(manifest_probe)$out
+del_paths <- del_paths[nzchar(del_paths)]
+cov_paths <- run(sprintf("COPS_BASE=%s %s/bin/cops-deployment-backup --print-sources",
+                         shQuote(base), shQuote(base)))$out
+cov_paths <- cov_paths[nzchar(cov_paths)]
+# Every non-glob deletion target must appear in the backup plan.
+is_glob <- grepl("[*?[]", del_paths)
+missing_cov <- setdiff(del_paths[!is_glob], cov_paths)
+expect(length(missing_cov) == 0L,
+       sprintf("deletion set minus backup coverage is empty (missing: %s)",
+               paste(missing_cov, collapse = ", ")))
+# Glob deletion targets (unit files) are emitted by --print-sources too.
+expect(length(setdiff(del_paths[is_glob], cov_paths)) == 0L,
+       "unit-file deletion globs are covered by the backup plan")
+
+# Path preservation: /etc/<tree>/x lands at files/etc/<tree>/x — never a
+# basename-flattened files/etc-tree/<x>.
+bk2_dir <- dirname(Sys.glob(file.path(bk_root2, "*", "backup-report.json"))[1])
+expect(!dir.exists(file.path(bk2_dir, "files", "etc-tree")),
+       "no basename-flattened files/etc-tree layout")
+for (etc_dir in c("/etc/cops-hpc-ops", "/etc/cops-hpc", "/etc/cops")) {
+  if (dir.exists(etc_dir)) {
+    expect(dir.exists(file.path(bk2_dir, "files", sub("^/", "", etc_dir))),
+           sprintf("full path preserved: %s -> files%s", etc_dir, etc_dir))
+  }
+}
+
+# Per-source manifest rows carry the required fields and honest counts.
+srcs <- rep2$sources
+expect(length(srcs) > 0L, "report carries a per-source inventory")
+ok_fields <- all(vapply(srcs, function(s)
+  all(c("source", "destination", "exists", "required_if_present",
+        "copy_status", "sha256_verified") %in% names(s)), logical(1)))
+expect(ok_fields, "every source row has the required fields")
+statuses <- vapply(srcs, `[[`, character(1), "copy_status")
+expect(all(statuses %in% c("copied", "absent", "optional_absent", "failed")),
+       "copy_status uses the documented outcome vocabulary")
+expect(rep2$expected_source_count == length(srcs) &&
+         rep2$copied_source_count == sum(statuses == "copied") &&
+         rep2$missing_optional_count == sum(statuses == "optional_absent") &&
+         rep2$failed_source_count == sum(statuses == "failed"),
+       "report counts match the per-source inventory")
+expect(is.character(rep2$git_bundle) && rep2$git_bundle == "verified" &&
+         file.exists(file.path(bk2_dir, "git", "cops.bundle")),
+       "self-contained git bundle verified")
+expect(file.exists(file.path(bk2_dir, "repository-worktree.tar")) &&
+         file.exists(file.path(bk2_dir, "meta", "untracked-files.txt")),
+       "worktree tar + untracked manifest exist")
+expect(rep2$restore_rehearsal == "pass",
+       "restore rehearsal ran and passed inside the backup")
+
+# Standalone rehearsal entry point on the same archive.
+r <- run(sprintf("%s/bin/cops-deployment-backup rehearse %s",
+                 shQuote(base), shQuote(bk2_dir)))
+expect(r$rc == 0L && any(grepl("REHEARSAL PASS", r$out)),
+       sprintf("standalone rehearsal passes (rc=%d)", r$rc))
+
+# ---------------------------------------------------------------------------
+# 2c. Uninstall mode semantics — exact deletion sets in a prefix sandbox.
+# ---------------------------------------------------------------------------
+sx <- file.path(tmp, "uninstall-sandbox")
+mk_targets <- function(root) {
+  for (p in del_paths[!is_glob]) {
+    d <- file.path(root, p)
+    dir.create(d, showWarnings = FALSE, recursive = TRUE)
+    writeLines("state", file.path(d, "marker"))
+  }
+  # A unit file under the glob root.
+  dir.create(file.path(root, "etc/systemd/system"), showWarnings = FALSE,
+             recursive = TRUE)
+  writeLines("[Unit]", file.path(root, "etc/systemd/system/cops-hpc-ops-api.service"))
+  invisible(root)
+}
+mk_targets(sx)
+
+# --application-only: removes the app tree, keeps runtime/trust.  The
+# prefix redirects the actual rm; path approval still sees the logical path.
+r <- run(sprintf("COPS_UNINSTALL_PREFIX=%s %s --application-only --yes",
+                 shQuote(sx), shQuote(un)))
+expect(r$rc == 0L,
+       sprintf("application-only exits cleanly (rc=%d): %s",
+               r$rc, paste(tail(r$out, 3), collapse = " | ")))
+expect(!dir.exists(file.path(sx, "opt/COPS")),
+       "application-only removes the deployed app tree")
+expect(file.exists(file.path(sx, "var/lib/cops/marker")) &&
+         file.exists(file.path(sx, "etc/cops-hpc-ops/marker")) &&
+         file.exists(file.path(sx, "etc/systemd/system/cops-hpc-ops-api.service")),
+       "application-only preserves runtime state, trust and units")
+
+# --purge-runtime: runtime state goes; trust/config/units stay.
+dir.create(file.path(sx, "opt/COPS"), showWarnings = FALSE, recursive = TRUE)
+r <- run(sprintf("COPS_UNINSTALL_PREFIX=%s %s --purge-runtime --yes",
+                 shQuote(sx), shQuote(un)))
+expect(r$rc == 0L, "purge-runtime exits cleanly")
+expect(!dir.exists(file.path(sx, "opt/COPS")) &&
+         !file.exists(file.path(sx, "var/lib/cops/marker")) &&
+         !file.exists(file.path(sx, "var/cache/cops-hpc-ops/marker")),
+       "purge-runtime removes app + runtime state")
+expect(file.exists(file.path(sx, "etc/cops-hpc-ops/marker")) &&
+         file.exists(file.path(sx, "etc/systemd/system/cops-hpc-ops-api.service")),
+       "purge-runtime preserves trust/config/units")
+
+# --full-reset: everything in the manifest goes; backup root survives.
+# A verified backup under a *different* root satisfies the gate.
+bk_root3 <- file.path(sx, "var/backups/cops")
+dir.create(bk_root3, showWarnings = FALSE, recursive = TRUE)
+r <- run(sprintf("COPS_BASE=%s %s/bin/cops-deployment-backup --dest %s --quiet",
+                 shQuote(base), shQuote(base), shQuote(bk_root3)))
+rep3 <- fromJSON(Sys.glob(file.path(bk_root3, "*", "backup-report.json"))[1],
+                 simplifyVector = FALSE)
+expect(isTRUE(rep3$rollback_ready), "sandbox backup verifies")
+# Dry-run still skips the typed phrase; a real (non-dry) run would demand it.
+r <- run(sprintf("COPS_UNINSTALL_PREFIX=%s BACKUP_DEST=%s %s --full-reset --backup-id %s --dry-run",
+                 shQuote(sx), shQuote(bk_root3), shQuote(un), rep3$backup_id))
+expect(r$rc == 0L, "full-reset dry-run proceeds with a verified backup")
+# --yes must NOT bypass the typed phrase for a real full-reset: feed wrong
+# input on stdin and expect refusal before any deletion.
+r <- run(sprintf("printf %s | COPS_UNINSTALL_PREFIX=%s BACKUP_DEST=%s %s --full-reset --backup-id %s --yes",
+                 shQuote("wrong\n"),
+                 shQuote(sx), shQuote(bk_root3),
+                 shQuote(un), rep3$backup_id))
+expect(r$rc == 3L, "full-reset refuses without the exact typed phrase")
+expect(dir.exists(file.path(sx, "etc/cops-hpc-ops")),
+       "refused full-reset deleted nothing")
+# Correct phrase -> all manifest paths deleted, backup archive preserved.
+r <- run(sprintf("printf %s | COPS_UNINSTALL_PREFIX=%s BACKUP_DEST=%s %s --full-reset --backup-id %s",
+                 shQuote("DELETE COPS DEPLOYMENT\n"),
+                 shQuote(sx), shQuote(bk_root3),
+                 shQuote(un), rep3$backup_id))
+expect(r$rc == 0L,
+       sprintf("typed phrase completes full-reset (rc=%d): %s",
+               r$rc, paste(tail(r$out, 3), collapse = " | ")))
+expect(!dir.exists(file.path(sx, "etc/cops-hpc-ops")) &&
+         !dir.exists(file.path(sx, "var/lib/cops")) &&
+         !file.exists(file.path(sx, "etc/systemd/system/cops-hpc-ops-api.service")),
+       "full-reset removes trust, runtime and units")
+expect(dir.exists(bk_root3) &&
+         length(Sys.glob(file.path(bk_root3, "*", "backup-report.json"))) == 1L,
+       "full-reset never deletes the backup archive")
 
 # ---------------------------------------------------------------------------
 # 3. First-install sandbox: --root redirects every absolute path.
@@ -217,7 +374,52 @@ expect(isTRUE(cops_setup_required()) &&
 Sys.unsetenv("COPS_SETUP_STATE_FILE")
 
 # ---------------------------------------------------------------------------
-# 5. No production secrets ship in the tracked tree.
+# 5. Fixture guard: isolation assertions + exact-PID cleanup.
+# ---------------------------------------------------------------------------
+guard <- file.path(base, "bin", "cops-fixture-guard")
+
+# Isolation: a writable path outside the fixture root must fail.
+r <- run(sprintf(
+  paste("source %s;",
+        "export COPS_AUTH_DB=/etc/cops-hpc-ops/auth.sqlite;",
+        "export COPS_LIB_DIR=%s/lib;",
+        "cops_fixture_assert_isolation %s COPS_AUTH_DB COPS_LIB_DIR"),
+  shQuote(guard), shQuote(tmp), shQuote(tmp)))
+expect(r$rc != 0L && any(grepl("ISOLATION FAIL.*COPS_AUTH_DB", r$out)),
+       "isolation guard fails when a writable path escapes the fixture root")
+r <- run(sprintf(
+  paste("source %s;",
+        "export COPS_AUTH_DB=%s/auth.sqlite;",
+        "export COPS_LIB_DIR=%s/lib;",
+        "cops_fixture_assert_isolation %s COPS_AUTH_DB COPS_LIB_DIR"),
+  shQuote(guard), shQuote(tmp), shQuote(tmp), shQuote(tmp)))
+expect(r$rc == 0L, "isolation guard passes when all paths are under $WORK")
+
+# Exact-PID cleanup: a non-fixture process in the pidfile is NEVER killed.
+pidfile <- file.path(tmp, "pids")
+r <- run(sprintf(
+  paste("source %s;",
+        "sleep 60 & DECOY=$!; echo $DECOY > %s;",
+        "cops_fixture_cleanup %s;",
+        "kill -0 $DECOY 2>/dev/null && echo DECOY_ALIVE;",
+        "kill $DECOY 2>/dev/null"),
+  shQuote(guard), shQuote(pidfile), shQuote(pidfile)))
+expect(any(grepl("DECOY_ALIVE", r$out)) &&
+         any(grepl("not a fixture process", r$out)),
+       "cleanup refuses to kill a process without the fixture env marker")
+
+# A fixture-marked process IS killed (environ proof required).
+r <- run(sprintf(
+  paste("source %s;",
+        "COPS_DEV_INSTANCE=1 sleep 60 & F=$!;",
+        "cops_fixture_kill_pid $F; sleep 0.3;",
+        "kill -0 $F 2>/dev/null || echo FIXTURE_KILLED"),
+  shQuote(guard)))
+expect(any(grepl("FIXTURE_KILLED", r$out)),
+       "cleanup kills the recorded fixture PID after environ verification")
+
+# ---------------------------------------------------------------------------
+# 6. No production secrets ship in the tracked tree.
 # ---------------------------------------------------------------------------
 tracked <- run(sprintf("cd %s && git ls-files", shQuote(base)))
 expect(length(tracked$out) > 50L, "git ls-files works")

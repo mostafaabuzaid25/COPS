@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# bin/cops-fixture-guard — central test/fixture isolation guard.
+#
+# One shared implementation of the two rules the UI harness must never
+# break again:
+#
+#   1. ISOLATION — every writable COPS_* path must resolve inside the
+#      fixture root ($WORK).  Any escape is a hard startup failure.
+#   2. EXACT-PID CLEANUP — cleanup kills ONLY PIDs the harness recorded,
+#      and only after proving via /proc/<pid>/environ that the process
+#      still belongs to the fixture (COPS_DEV_INSTANCE=1).  No pkill, no
+#      name matching: a reused PID or an unrelated production process is
+#      never a target.
+#
+# Source this file; do not execute it directly.
+
+# cops_fixture_assert_isolation <workdir> [VARNAME ...]
+# Returns non-zero if any listed env var is unset or resolves outside the
+# workdir.  COPS_APP_DIR is exempt — the repo tree is read-only.
+cops_fixture_assert_isolation() {
+  local work="$1"; shift
+  local fail=0 var val wcanon
+  wcanon="$(realpath -m "$work")"
+  for var in "$@"; do
+    val="${!var:-}"
+    if [ -z "$val" ]; then
+      echo "ISOLATION FAIL: $var unset" >&2; fail=1; continue
+    fi
+    [ "$var" = "COPS_APP_DIR" ] && continue
+    case "$(realpath -m "$val")" in
+      "$wcanon"/*) ;;
+      *) echo "ISOLATION FAIL: $var=$val escapes $work" >&2; fail=1 ;;
+    esac
+  done
+  return "$fail"
+}
+
+# cops_fixture_kill_pid <pid> — kill only if /proc proves fixture ownership.
+cops_fixture_kill_pid() {
+  local pid="$1" envf="/proc/$1/environ"
+  [ -n "$pid" ] && [ -d "/proc/$pid" ] || return 0
+  if [ -r "$envf" ] && tr '\0' '\n' < "$envf" 2>/dev/null | grep -q '^COPS_DEV_INSTANCE=1$'; then
+    kill "$pid" 2>/dev/null || true
+    return 0
+  fi
+  echo "fixture-guard: PID $pid is not a fixture process — not touching it" >&2
+  return 1
+}
+
+# cops_fixture_cleanup <pidfile> — kill each recorded PID, verified.
+cops_fixture_cleanup() {
+  local pidfile="$1" pid
+  [ -f "$pidfile" ] || return 0
+  while IFS= read -r pid; do
+    cops_fixture_kill_pid "$pid" || true
+  done < "$pidfile"
+}
+
+# Writable COPS_* paths the harness must keep inside the fixture root.
+COPS_FIXTURE_WRITABLE_VARS=(
+  COPS_APP_DIR COPS_COLLECTION_DIR COPS_COLLECTION_FILE
+  COPS_CONFIG_DIR COPS_CACHE_DIR COPS_LIB_DIR COPS_RACKS
+  COPS_AUTH_DB COPS_AUTH_MODE_FILE COPS_AGENT_REGISTRY
+  COPS_FETCH_STATUS_FILE COPS_FETCH_LOCK COPS_AUDIT_LOG
+  COPS_RETIRED_ASSETS_DIR COPS_SEL_ARCHIVE_DIR
+  COPS_CLUSTERS_CONFIG COPS_BMC_CREDS_FILE COPS_BMC_CREDS
+  COPS_BMC_MAP_FILE COPS_LOG_DIR COPS_CONSOLE_TOKEN_FILE
+  COPS_CONSOLE_LOG_DIR COPS_REFRESH_LOG COPS_REPORTS_DIR
+  COPS_NOTIFY_SNAPSHOT COPS_IPMI_CYCLE_FILE COPS_AGENT_CA_DIR
+  COPS_API_TOKEN_FILE COPS_EXPORTER_TOKEN_FILE COPS_NODE_HOSTS_FILE
+  COPS_PROXY_SECRET_FILE COPS_SECURITY_CONFIG
+  COPS_SNAPSHOT_RESTORE_LOCK COPS_SETUP_STATE_FILE
+  COPS_SITE_CONFIG COPS_SNMP_CREDS_FILE
+)

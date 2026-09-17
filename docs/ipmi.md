@@ -13,10 +13,13 @@ There is **no out-of-band telemetry path**:
 - no Redfish
 - no LANplus / network IPMI collection (`ipmitool -H`, `-I lan`,
   `-I lanplus`) — LANplus exists ONLY as an explicit, operator-triggered
-  OOB control plane (`CopsOobProvider` → `cops_oob_exec()`): power,
-  SEL, SOL.  It never feeds telemetry and never runs automatically.
+  OOB control plane (`CopsOobProvider` → `cops_oob_exec()`): power, SOL,
+  and the SEL *fallback* lane inside `CopsSelService`.  It never feeds
+  telemetry and never runs automatically.
 - no management-side BMC telemetry client
-- no OOB SEL fan-out
+- no independent OOB SEL fan-out — the fleet refresh retries failed
+  agent targets through `CopsSelService`, which is the only place a
+  LANplus SEL read can originate
 
 A host that is powered off has no reachable agent, so its hardware is
 honestly unavailable — that is the expected behavior, not a gap to work
@@ -105,19 +108,44 @@ and executes `ipmitool -I open chassis power <action>` locally.
 
 ## SEL
 
-SEL is available only while the OS/agent is alive and local IPMI works.
+SEL is served by one source-agnostic service, `CopsSelService`
+(`R/services/sel_service.R`), consumed by the Node → SEL tab and by
+Hardware Issues.  The UI never chooses a transport.
 
 ```text
-GET  /api/v1/sel          # bounded recent window
+GET  /api/v1/sel          # bounded recent window (agent, primary)
 POST /api/v1/sel/clear    # token-gated; re-read and verified
 ```
 
-`bin/cops-sel-live` fans the operation out over the node agents and
-publishes verified results into the snapshot. An unreachable agent is a
-failed target — there is no second transport to retry through.
+**Read order.** The Target Agent local in-band IPMI read is primary.  A
+successful agent read — including a healthy `0 records` — is the answer;
+an empty SEL never triggers fallback.  Only when the agent read *fails*
+(offline, unreachable, unsupported, timed out, stale beyond threshold)
+may the service fall back to `CopsOobProvider` LANplus `sel elist`, and
+only with a verified BMC endpoint, a bound credential profile,
+`oob.sel.read`, and LANplus enabled.  Every record carries provenance
+(`source_type` = `agent`/`oob`, `transport`, `source_label`) and the UI
+shows a small `SOURCE: AGENT` / `SOURCE: OOB LANPLUS` badge on the same
+table.  A recovered agent becomes preferred again on the next refresh —
+nothing pins a node to OOB.  If both sources fail the UI shows
+`SEL unavailable` and diagnostics retain both error chains.
 
-The UI distinguishes `SEL available`, `unsupported`, `agent_offline`, and
-`local IPMI unavailable`.
+**Clear.** `sel.clear` is destructive and confirmation-gated.  The agent
+local clear is attempted first; a LANplus `sel clear` fallback is
+permitted only when the agent definitively did not execute
+(`agent_offline`, `unreachable`, `unsupported`, `not_supported`) — a
+`timeout` never falls back because a timed-out POST may have executed.
+Authorization denial, archive failure, command failure, or verification
+failure means the agent was reached: no second destructive clear runs.
+Exactly one provider executes per request; a successful clear performs
+one refresh read and publishes the result.  Audit records
+user/node/asset/source/request_id/result — never credentials.
+
+`bin/cops-sel-live` fans the agent read out over the fleet and then
+retries failed targets through `CopsSelService` — the same normalized
+store feeds Node → SEL and Hardware Issues, so source changes do not
+duplicate physical SEL records (dedup fingerprint: asset, record id,
+timestamp, sensor, event data).
 
 ## BMC metadata
 
@@ -136,26 +164,43 @@ logs, Jobs, the API, or the browser — the password travels in
 
 ## Consoles and out-of-band control
 
+All four interactive consoles share the COPS noVNC popup shell
+(`kvm/vnc.html` + websockify + console grant) with distinct session
+types — `ssh`, `sol`, `bmc_web`, `kvm` (`idrac`/`bmc` are compatibility
+aliases that normalize to `bmc_web`; `kvm` is never aliased).  Sessions
+key on `node + console_type`, so BMC Web and KVM coexist on the same
+asset.  Popup titles identify the type: `BMC Web — <node>`,
+`KVM Console — <node>`, `Serial Console — <node>`, `SSH Terminal — <node>`.
+
 - **SSH terminal** — unchanged; interactive SSH is a separate operator
   workflow.
-- **BMC Web / KVM** — vendor-neutral browser navigation to the verified
-  BMC endpoint (`https://<bmc-ip>/`); they require a verified endpoint and
-  permission — no LANplus credential.  The KVM console additionally needs
-  a KVM provider for the asset: vendor identification (iDRAC, iLO, XCC,
-  Supermicro) selects the embedded console provider, an explicit
-  `bmc_provider`/`bmc_kvm` declaration wins, and an unknown vendor reports
-  `kvm_unsupported` rather than claiming support.  The console opens the
-  BMC's own web surface and the operator launches the vendor remote
-  console there.
-- **SOL** — explicit LANplus session (`ipmitool -I lanplus sol activate`)
-  through `CopsOobProvider`, permission-gated and audited, with the
-  existing tmux/noVNC lifecycle.
-- **OOB power / SEL** — explicit LANplus operator actions
-  (`chassis power`, `sel elist/clear`) through the same provider.
+- **BMC Web** (`console_type = bmc_web`, `cops_console_start_bmc_web()`) —
+  launches Xvfb + Chromium pointed at `https://<verified-bmc-ip>/` +
+  x11vnc + websockify: the BMC's own web UI embedded inside the COPS
+  noVNC popup.  Requires a verified endpoint and `bmc.web.open` +
+  `console.open` — no LANplus credential.  Credentials never enter the
+  URL; certificate errors are not bypassed unless the site explicitly
+  sets `bmc_console_insecure_tls: true`.
+- **KVM** (`console_type = kvm`, `cops_console_start_bmc_kvm()`) — the
+  vendor remote console through `BmcKvmProvider`: vendor identification
+  (iDRAC, iLO, XCC, Supermicro) selects the provider, an explicit
+  `bmc_provider`/`bmc_kvm` declaration wins, and an unknown vendor
+  disables the button with `kvm_unsupported` — there is no silent
+  fallback to BMC Web.  Requires `bmc.kvm.open` + `console.open`.
+- **SOL** (`console_type = sol`) — explicit LANplus session
+  (`ipmitool -I lanplus sol activate`) through `CopsOobProvider`,
+  permission-gated (`oob.sol.open` + `console.open`) and audited, with
+  the existing tmux/noVNC lifecycle.
+- **OOB power** — explicit LANplus `chassis power` actions through the
+  same provider, behind the drain interlock.
 
-All of these render in Maintenance → Out-of-Band Management with
-per-capability availability and reasons — a missing credential disables
-LANplus functions without hiding BMC Web/KVM navigation.
+These render in Maintenance → Out-of-Band Management with per-capability
+availability and reasons — a missing credential disables LANplus
+functions without hiding BMC Web/KVM consoles.  Maintenance holds only
+Slurm maintenance, the OOB section, and the SSH shell: SEL lives on the
+Node → SEL tab and in Hardware Issues, and there is no duplicate OS
+reboot/shutdown surface (the Target Agent host-action backend remains an
+internal API).
 
 ## Failure semantics
 

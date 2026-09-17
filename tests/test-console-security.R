@@ -1,8 +1,13 @@
 #!/usr/bin/env Rscript
 
-source("R/zz_console.R")
-
+`%||%` <- function(x, y) if (is.null(x)) y else x
+cops_or_dash <- function(x, dash = "") {
+  v <- as.character(x)[1L]
+  if (length(v) == 0L || is.na(v) || !nzchar(v)) dash else v
+}
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+
+source("R/zz_console.R")
 
 root <- tempfile("cops-console-")
 dir.create(root, recursive = TRUE)
@@ -25,18 +30,18 @@ cops_console_start_bmc_web <- function(node, session_id)
   list(token = paste0(session_id, ": invalid-target"), target = "invalid-target")
 
 bad <- tryCatch({
-  cops_console_start("node01", "kvm", actor = "operator", auth_session = "")
+  cops_console_start("node01", "bmc", actor = "operator", auth_session = "")
   FALSE
 }, error = function(e) grepl("authenticated session", conditionMessage(e), fixed = TRUE))
 expect(bad, "console grant requires an authenticated-session binding")
 
 mismatch <- tryCatch({
-  cops_console_start("node01", "kvm", actor = "another-user", auth_session = "valid-session")
+  cops_console_start("node01", "bmc", actor = "another-user", auth_session = "valid-session")
   FALSE
 }, error = function(e) TRUE)
 expect(mismatch, "console grant actor must match authorization and session identity")
 
-grant <- cops_console_start("node01", "kvm", actor = "operator",
+grant <- cops_console_start("node01", "bmc", actor = "operator",
                             auth_session = "valid-session")
 key <- cops_console_auth_key("valid-session")
 expect(grepl(paste0("_s", key, "_"), grant$session_id, fixed = TRUE),

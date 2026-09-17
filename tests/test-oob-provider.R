@@ -92,7 +92,7 @@ cops_bmc_map_entries <- function(path = NULL) .test_env$bmc_map
 .test_env$allowed <- c("oob.power.on", "oob.power.off", "oob.power.reset",
                        "oob.power.cycle", "oob.power.status", "oob.sel.read",
                        "oob.sel.clear", "oob.sol.open", "oob.idrac.open",
-                       "oob.kvm.open", "oob.view",
+                       "oob.kvm.open", "oob.view", "console.open",
                        "bmc.web.open", "bmc.kvm.open", "bmc.creds.manage")
 COPS_PERMISSIONS <- lapply(.test_env$allowed, function(x) x)
 names(COPS_PERMISSIONS) <- .test_env$allowed

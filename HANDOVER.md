@@ -30,10 +30,13 @@ Browser
 (No management-side BMC telemetry transport exists — no Redfish, no
 network IPMI collection.  Hardware is produced on each node by its agent.
 LANplus survives ONLY inside `CopsOobProvider` as an explicit,
-operator-triggered OOB control plane (power/SEL/SOL); OPEN BMC/KVM
-CONSOLE are vendor-neutral browser navigation to a verified BMC
-endpoint (KVM additionally needs a vendor/declared provider — unknown
-vendors report kvm_unsupported).
+operator-triggered OOB control plane (power/SOL) and as the audited
+fallback lane inside `CopsSelService` (SEL read/clear when the agent
+path fails).  OPEN BMC (`bmc_web`) and KVM CONSOLE (`kvm`) are distinct
+console session types sharing the COPS noVNC popup: bmc_web embeds the
+BMC's own web UI via Xvfb+Chromium+x11vnc+websockify; kvm goes through
+`BmcKvmProvider` (vendor/declared provider required — unknown vendors
+report kvm_unsupported, never aliased to bmc_web).
 SNMP is a separate infrastructure collector — never in the node agent.)
 
 ### The central rule
@@ -146,21 +149,28 @@ call.
 - **Power**: interlock `oob = TRUE` substitutes only agent-liveness;
   drain/zero-jobs/fresh evidence still required.  Mutations are
   journaled BEFORE dispatch (journal failure aborts) and audited.
-- **SEL**: `sel elist` renders in the existing SEL UI; `sel clear`
-  archives first, journals, audits, refreshes once.
+- **SEL**: LANplus `sel elist`/`sel clear` run only inside
+  `CopsSelService` as the audited fallback lane (agent read/clear
+  primary); the provider still self-checks `oob.sel.*`, archives first,
+  journals, audits.
 - **SOL**: `sol activate` in the existing tmux/noVNC machinery;
   `sol_already_active` is detected from early pane output with an
   authorized deactivate control.
-- **BMC console**: `OPEN BMC`/`KVM CONSOLE` navigate to
-  `https://<bmc>/` — vendor-neutral browser navigation gated on the
-  verified endpoint (KVM additionally on a vendor/declared provider —
-  Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or explicit
-  `bmc_provider`; unknown vendors report `kvm_unsupported`).  No LANplus,
-  no credentials, no undocumented KVM URLs.
+- **BMC consoles**: `OPEN BMC` (`bmc_web`) and `KVM CONSOLE` (`kvm`) are
+  distinct console types sharing the COPS noVNC popup.  `bmc_web` runs
+  Xvfb + Chromium → `https://<bmc>/` + x11vnc + websockify — the BMC's
+  own web UI embedded in COPS.  `kvm` runs through `BmcKvmProvider`
+  (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or explicit
+  `bmc_provider`/`bmc_kvm`; unknown vendors report `kvm_unsupported`,
+  never alias to `bmc_web`).  Sessions key on `node + console_type` and
+  popup titles carry the type label.  No LANplus, no credentials in
+  URLs, no unmanaged browser tabs.
 - **Dispatch**: `bin/cops-api` COMMANDS `oob-power-*`/`oob-sel*` →
-  `bin/cops-collect` → provider (actor re-checked).  Shiny runs them as
-  detached background jobs (`cops_oob_*_async_start`) — the event loop
-  never blocks on a BMC.
+  `bin/cops-collect` → provider (actor re-checked).  `sel`/`sel-clear`
+  route through `CopsSelService` (agent-primary + OOB fallback);
+  `oob-sel`/`oob-sel-clear` remain explicit API-gated diagnostics, not UI
+  surfaces.  Shiny runs OOB work as detached background jobs
+  (`cops_oob_*_async_start`) — the event loop never blocks on a BMC.
 - Site gate: `oob_lanplus` / `COPS_OOB_LANPLUS` (default enabled).
 
 ## Node exporter command model
@@ -197,12 +207,27 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
 
 ## SEL
 
-- read: agent `GET /api/v1/sel` (bounded recent window, in-band IPMI);
-- clear: token-gated agent `POST /api/v1/sel/clear`, verified by re-read;
-- fleet fan-out: `bin/cops-sel-live` — unreachable agent = failed target;
+- one source-agnostic service: `CopsSelService`
+  (`R/services/sel_service.R`) — `read`/`clear`/`source_status`; the UI
+  never picks a transport.
+- read: agent `GET /api/v1/sel` primary (bounded recent window, in-band
+  IPMI); LANplus `sel elist` fallback only on agent failure — never on a
+  successful empty read; records carry `source_type`/`transport`/
+  `source_label` provenance and a SOURCE badge; recovered agent becomes
+  preferred again on the next refresh.
+- clear: confirmation-gated `CopsSelService.clear()` — agent
+  `POST /api/v1/sel/clear` first, LANplus `sel clear` only on definitive
+  non-execution (`agent_offline`/`unreachable`/`unsupported`,
+  `not_supported`); `timeout` never falls back; exactly one provider
+  executes; one verification re-read after a successful clear; audit
+  records user/node/asset/source/request_id/result.
+- fleet fan-out: `bin/cops-sel-live` runs the agent sweep then retries
+  failed targets through `CopsSelService`; the normalized store feeds
+  both the Node → SEL tab and Hardware Issues with stable physical-event
+  fingerprints (source is provenance, not identity).
+- user surfaces: Node → SEL tab and Hardware Issues only — Maintenance
+  no longer carries VIEW SEL / CLEAR SEL.
 - RETIRED: the OOB Redfish bulk lane (`bin/cops-sel-oob`) is removed.
-- OOB SEL via LANplus exists only as explicit drawer actions
-  (`oob.sel.read`/`oob.sel.clear`) — control plane, never collection.
 
 ## Interactive SSH
 

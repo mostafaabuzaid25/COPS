@@ -18,9 +18,9 @@ cops_svc_console_start <- function(node, type, actor, auth_session) {
 #' Stop a console session and log its end.
 cops_svc_console_stop <- function(session_id, actor) {
   target <- NA_character_
-  # Best-effort target extraction from session id: type_node_...
-  if (grepl("^ssh_", session_id)) {
-    target <- sub("^ssh_", "", session_id)
+  # Best-effort target extraction from session id: <type>_<node>_s<key>_...
+  if (grepl("^(ssh|sol|kvm|bmc_web|bmc|idrac)_", session_id)) {
+    target <- sub("^(ssh|sol|kvm|bmc_web|bmc|idrac)_", "", session_id)
     target <- sub("_s[0-9a-f]+_.*$", "", target)
   }
   cops_console_stop(session_id)

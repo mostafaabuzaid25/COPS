@@ -2345,13 +2345,6 @@ cops_oob_async_start <- function(command, node, timeout = 60, actor = "") {
        start = Sys.time(), timeout = timeout)
 }
 
-#' Async OOB SEL list (operator-triggered — never a background sweep).
-cops_oob_sel_async_start <- function(node, clear = FALSE, timeout = 90,
-                                     actor = "") {
-  cops_oob_async_start(if (isTRUE(clear)) "oob-sel-clear" else "oob-sel",
-                       node, timeout = timeout, actor = actor)
-}
-
 #' Async one-shot OOB chassis power status.
 cops_oob_power_stat_async_start <- function(node, timeout = 30, actor = "") {
   cops_oob_async_start("oob-power-stat", node, timeout = timeout,

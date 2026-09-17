@@ -68,16 +68,26 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "node/maintenance/oob",
        control = "oob_power_cycle",
        browser_test = "cops-ui-verify:oob"),
-  list(id = "oob.sel.read",     user_facing = TRUE,
-       permission = "oob.sel.read",
-       ui_surface = "node/maintenance/oob",
-       control = "oob_sel_view",
-       browser_test = "cops-ui-verify:oob"),
-  list(id = "oob.sel.clear",    user_facing = TRUE,
-       permission = "oob.sel.clear",
-       ui_surface = "node/maintenance/oob",
-       control = "oob_sel_clear",
-       browser_test = "cops-ui-verify:oob"),
+  # SEL is transport-neutral at the UI: one read + one clear control on the
+  # canonical surfaces (Node SEL tab, Hardware Issues).  The unified service
+  # picks the source — Target Agent primary, LANplus backend fallback.
+  list(id = "sel.read",         user_facing = TRUE,
+       permission = "sel.read",
+       ui_surface = "node/sel",
+       control = "sel_refresh_btn",
+       browser_test = "cops-ui-verify:sel"),
+  list(id = "sel.clear",        user_facing = TRUE,
+       permission = "sel.clear",
+       ui_surface = "node/sel",
+       control = "sel_clear_btn",
+       browser_test = "cops-ui-verify:sel"),
+  # oob.sel.* stay registered as BACKEND capability ids: the API commands
+  # (oob-sel / oob-sel-clear) and the unified-service LANplus fallback still
+  # enforce these permissions, but no UI control selects the OOB transport.
+  list(id = "oob.sel.read",     user_facing = FALSE,
+       permission = "oob.sel.read"),
+  list(id = "oob.sel.clear",    user_facing = FALSE,
+       permission = "oob.sel.clear"),
   list(id = "slurm.drain",      user_facing = TRUE,
        permission = "slurm.drain",
        ui_surface = "node/maintenance/slurm",
@@ -103,16 +113,14 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "infrastructure/drawer",
        control = "pdu_refresh",
        browser_test = "cops-ui-verify:pdu"),
-  list(id = "host.reboot",      user_facing = TRUE,
-       permission = "host.reboot",
-       ui_surface = "node/maintenance/os",
-       control = "agent_reboot",
-       browser_test = "cops-ui-verify:maintenance"),
-  list(id = "host.shutdown",    user_facing = TRUE,
-       permission = "host.shutdown",
-       ui_surface = "node/maintenance/os",
-       control = "agent_shutdown",
-       browser_test = "cops-ui-verify:maintenance"),
+  # Target Agent host lifecycle (graceful OS reboot/shutdown) is an
+  # intentionally internal API capability — the single user-facing lifecycle
+  # surface is OOB power in Maintenance.  The backend stays live for the
+  # host-action service/API; it is just not rendered as a UI control.
+  list(id = "host.reboot",      user_facing = FALSE,
+       permission = "host.reboot"),
+  list(id = "host.shutdown",    user_facing = FALSE,
+       permission = "host.shutdown"),
   list(id = "bmc.credentials.manage", user_facing = TRUE,
        permission = "bmc.creds.manage",
        ui_surface = "config/infrastructure/bmc-credentials",

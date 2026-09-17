@@ -47,6 +47,12 @@ sel_live_src <- scan_code(file.path(repo, "bin", "cops-sel-live"))
 expect(!grepl("cops-sel-oob|cops-bmc-redfish|COPS_BMC_REDFISH|COPS_BMC_CREDS|lanplus|ipmitool -H",
               sel_live_src, ignore.case = TRUE),
        "cops-sel-live has no OOB lane or credential surface")
+# The fleet script's agent-failed targets may retry ONLY through the
+# unified service boundary (cops-collect sel / sel-clear ->
+# cops_svc_sel_read / cops_svc_sel_clear).  It never constructs a second
+# LANplus collector: no provider call, no ipmitool argv, no creds.
+expect(grepl("cops-collect", sel_live_src, fixed = TRUE),
+       "cops-sel-live fallback pass invokes the cops-collect service boundary")
 
 collector_src <- scan_code(file.path(repo, "bin", "cops-collect-http"))
 expect(!grepl("ipmitool|redfish|lanplus|pdsh|paramiko|urllib|requests\\.",

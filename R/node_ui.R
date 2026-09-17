@@ -985,11 +985,16 @@ cops_sel_from_node <- function(node) {
   sel <- node$sel
   if (is.null(sel)) return(NULL)
   events <- cops_sel_events(sel)
+  # Provenance rides the stored record; records predating the unified SEL
+  # service were agent-collected by design.
   list(ok = TRUE, data = list(
     status = if (is.null(sel$status)) "not_collected" else sel$status,
     events = events,
     entries = if (is.null(sel$entries)) length(events) else sel$entries,
     source = cops_or_dash(sel$source),
+    source_type = cops_or_dash(sel$source_type, "agent"),
+    transport = cops_or_dash(sel$transport, "local_ipmi"),
+    source_label = cops_or_dash(sel$source_label, "AGENT"),
     collected_at = cops_or_dash(sel$collected_at),
     cached = TRUE))
 }
@@ -998,130 +1003,36 @@ cops_tab_sel <- function(node) {
   uiOutput("sel_content")
 }
 
-#' OOB SEL surface on the SEL tab: shows the LANplus SEL capability state
-#' beside the agent SEL so both transports are visible in one place.  The
-#' actual VIEW/CLEAR controls live in Maintenance > Out-of-Band Management;
-#' the jump control takes the operator straight there.
-cops_sel_oob_banner <- function(node, actor = "") {
-  oob <- tryCatch(cops_oob_capabilities(node, actor = actor),
-                  error = function(e) NULL)
-  if (is.null(oob)) return(NULL)
-  detail <- oob$caps_detail %||% list()
-  sel_state <- detail[["sel.list"]]
-  avail <- isTRUE(sel_state$available)
-  reason <- if (avail) "" else switch(cops_or_dash(sel_state$reason, ""),
-    endpoint_missing   = "BMC address missing",
-    credential_missing = "BMC credential missing",
-    permission_denied  = "not permitted for your role",
-    "unavailable")
+#' SEL provenance badge — which source served the current result.  The
+#' unified SEL service stamps source_type/transport/source_label on every
+#' read; an OOB fallback is honestly labelled (LANplus) while the event
+#' table and controls stay identical regardless of transport.
+cops_sel_source_badge <- function(result) {
+  data <- if (is.list(result)) result$data else NULL
+  if (is.null(data)) return(NULL)
+  src <- cops_or_dash(data$source_type, "")
+  if (!nzchar(src)) return(NULL)
+  label <- switch(src,
+    agent = "SOURCE: AGENT",
+    oob   = "SOURCE: OOB LANPLUS",
+    toupper(paste("SOURCE:", src)))
+  kind <- if (identical(src, "oob")) "warn" else "info"
+  detail <- cops_or_dash(data$source_label, cops_or_dash(data$transport, ""))
   div(class = "cops-control-row",
-    div(class = "cops-control-label", "OOB SEL"),
+    div(class = "cops-control-label", "SEL Source"),
     div(class = "cops-control-value",
       tagList(
-        cops_pill("LANplus", "info"),
-        span(class = "cops-muted", style = "margin-left:8px;",
-             if (avail) "Available" else paste0("unavailable — ", reason)),
-        tagAppendAttributes(
-          cops_action_button("sel_goto_oob", "Open in Maintenance",
-                             class = "btn btn-sm btn-default"),
-          style = "margin-left:8px;"))))
+        cops_pill(label, kind),
+        if (nzchar(detail))
+          span(class = "cops-muted", style = "margin-left:8px;", detail)
+        else NULL)))
 }
 
-#' Render an OOB (LANplus) SEL result inside the drawer's Out-of-Band
-#' section.  Same normalized event shape as the agent SEL path; labelled so
-#' the transport plane is unmistakable.
-cops_render_oob_sel <- function(result) {
-  if (is.null(result) || !isTRUE(result$ok)) {
-    err <- if (!is.null(result)) result$error else NULL
-    msg <- cops_or_dash(err$message, "OOB SEL read failed")
-    code <- cops_or_dash(err$status, "")
-    return(div(class = "cops-sel-empty",
-      div(class = "cops-sel-empty-title", "OOB SEL read failed"),
-      div(class = "cops-sel-empty-sub", msg),
-      if (nzchar(code)) div(class = "cops-sel-empty-sub",
-                            sprintf("error code: %s", code)) else NULL))
-  }
-  data <- result$data
-  events <- if (is.null(data$events)) list() else data$events
-  meta <- div(class = "cops-sel-meta",
-    span(class = "cops-cache-badge", "LANplus OOB"),
-    span(class = "cops-sel-count",
-         sprintf("%d event%s", length(events), if (length(events) == 1) "" else "s")),
-    if (nzchar(cops_or_dash(data$collected_at, "")))
-      span(class = "cops-muted", sprintf("read %s", data$collected_at)))
-  events_table <- if (length(events) == 0) {
-    div(class = "cops-sel-empty",
-      div(class = "cops-sel-empty-title", "No events"),
-      div(class = "cops-sel-empty-sub", "The system event log is empty."))
-  } else {
-    rows <- lapply(events, function(e) {
-      sev <- cops_or_dash(e$severity, "Info")
-      if (sev == "Informational") sev <- "Info"
-      sev_kind <- switch(sev,
-        "Critical" = "bad", "Warning" = "warn", "Recovered" = "good",
-        "Info" = "neutral", "muted")
-      tags$tr(
-        tags$td(class = "cops-sel-sev", cops_pill(sev, sev_kind)),
-        tags$td(class = "cops-sel-time", cops_or_dash(e$timestamp, "")),
-        tags$td(class = "cops-sel-sensor", cops_or_dash(e$sensor, "")),
-        tags$td(class = "cops-sel-desc", cops_or_dash(e$description, "")))
-    })
-    div(class = "cops-sel-table-wrap",
-      tags$table(class = "cops-sel-table",
-        tags$thead(tags$tr(
-          tags$th(class = "cops-sel-sev", "Severity"),
-          tags$th(class = "cops-sel-time", "Time"),
-          tags$th(class = "cops-sel-sensor", "Sensor"),
-          tags$th(class = "cops-sel-desc", "Description"))),
-        tags$tbody(rows)))
-  }
-  tagList(meta, events_table)
-}
-
-#' Render the SEL content from a collected result.
+#' Render the SEL content from a collected result.  This is the canonical
+#' per-node SEL surface — the action bar always renders (refresh is the
+#' retry path for every failure state); the result area below it reports
+#' the current state honestly.
 cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) {
-  if (is.null(result) || !isTRUE(result$ok)) {
-    err <- if (!is.null(result)) result$error else NULL
-    status <- if (!is.null(err)) cops_or_dash(err$status) else "unknown"
-    msg <- if (!is.null(err)) cops_or_dash(err$message) else "Collection failed"
-    detail <- if (!is.null(err)) err$detail else NULL
-    return(div(class = "cops-sel-empty",
-      div(class = "cops-sel-empty-title", "SEL collection failed"),
-      div(class = "cops-sel-empty-sub", msg),
-      if (!is.null(detail)) div(class = "cops-sel-empty-sub", detail) else NULL))
-  }
-
-  data <- result$data
-  if (is.null(data)) return(div(class = "cops-sel-empty",
-    div(class = "cops-sel-empty-title", "No SEL data returned")))
-
-  status <- data$status
-  if (status == "unsupported") {
-    return(div(class = "cops-sel-empty",
-      div(class = "cops-sel-empty-title", "SEL not available"),
-      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Out-of-band SEL is not supported for this node"))))
-  }
-  if (status == "ssh_unreachable" || status == "timeout") {
-    return(div(class = "cops-sel-empty",
-      div(class = "cops-sel-empty-title", "Node unreachable"),
-      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Cannot reach the node agent"))))
-  }
-
-  events <- if (is.null(data$events)) list() else data$events
-  collected_at <- cops_or_dash(data$collected_at)
-  cached <- isTRUE(data$cached)
-  entry_count <- if (is.null(data$entries)) length(events) else data$entries
-
-  # Meta line with source and timestamp
-  meta <- div(class = "cops-sel-meta",
-    if (cached) span(class = "cops-cache-badge", "CACHED") else NULL,
-    span(class = "cops-sel-count", sprintf("%d event%s", entry_count,
-      if (entry_count == 1) "" else "s")),
-    if (nzchar(collected_at))
-      span(class = "cops-muted", sprintf("collected %s", collected_at))
-    else NULL)
-
-  # Action bar
   actions <- if (isTRUE(read_only)) {
     div(class = "cops-note", "Archived SEL evidence from the final active snapshot. Controls are disabled for retired assets.")
   } else {
@@ -1142,6 +1053,51 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
                      icon("circle-notch", class = "fa-spin")) else NULL
     )
   }
+
+  if (is.null(result)) {
+    return(tagList(actions, div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title", "SEL not loaded"),
+      div(class = "cops-sel-empty-sub", "Press Refresh to read the system event log."))))
+  }
+  if (!isTRUE(result$ok)) {
+    err <- result$error
+    msg <- if (!is.null(err)) cops_or_dash(err$message) else "Collection failed"
+    detail <- if (!is.null(err)) err$detail else NULL
+    return(tagList(actions, div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title", "SEL collection failed"),
+      div(class = "cops-sel-empty-sub", msg),
+      if (!is.null(detail)) div(class = "cops-sel-empty-sub", detail) else NULL)))
+  }
+
+  data <- result$data
+  if (is.null(data)) return(tagList(actions, div(class = "cops-sel-empty",
+    div(class = "cops-sel-empty-title", "No SEL data returned"))))
+
+  status <- data$status
+  if (status == "unsupported") {
+    return(tagList(actions, div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title", "SEL not available"),
+      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Out-of-band SEL is not supported for this node")))))
+  }
+  if (status == "ssh_unreachable" || status == "timeout") {
+    return(tagList(actions, div(class = "cops-sel-empty",
+      div(class = "cops-sel-empty-title", "Node unreachable"),
+      div(class = "cops-sel-empty-sub", cops_or_dash(data$detail, "Cannot reach the node agent")))))
+  }
+
+  events <- if (is.null(data$events)) list() else data$events
+  collected_at <- cops_or_dash(data$collected_at)
+  cached <- isTRUE(data$cached)
+  entry_count <- if (is.null(data$entries)) length(events) else data$entries
+
+  # Meta line with source and timestamp
+  meta <- div(class = "cops-sel-meta",
+    if (cached) span(class = "cops-cache-badge", "CACHED") else NULL,
+    span(class = "cops-sel-count", sprintf("%d event%s", entry_count,
+      if (entry_count == 1) "" else "s")),
+    if (nzchar(collected_at))
+      span(class = "cops-muted", sprintf("collected %s", collected_at))
+    else NULL)
 
   # Events table — no summary cards, just the table with text labels
   if (length(events) == 0) {
@@ -1336,38 +1292,15 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
         "Head/infrastructure node — Slurm drain/resume not applicable") else NULL
     ),
 
-    # --- Power control (in-band via Target Agent) --------------------------
-    cops_section("Power Control",
-      p(class = "cops-muted",
-        "Chassis power runs on the node through its Target Agent (local in-band IPMI). Out-of-band power over LANplus is a separate explicit control plane — see Out-of-Band Management below."),
-      div(class = "cops-control-grid",
-        cops_kv("In-band power", tagList(
-          cops_pill("TARGET AGENT", "info"),
-          span(class = "cops-muted", style = "margin-left:8px;",
-               cops_or_dash(oob$agent, "unknown")))),
-        cops_kv("OOB power",
-          if ("power.status" %in% oob_caps)
-            cops_pill("LANPLUS · AVAILABLE", "good")
-          else
-            tagList(
-              cops_pill("LANPLUS · UNAVAILABLE", "muted"),
-              span(class = "cops-muted", style = "margin-left:8px;",
-                   oob_cap_reason("power.status")))),
-        cops_kv("Power State", cops_pill(pw$text, pw$kind)),
-        cops_kv("Safety interlock", if (allowed)
-          cops_pill("DRAINED · POWER CONTROL ENABLED", "good")
-          else cops_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
-        cops_kv("", uiOutput("power_action_output"))
-      )
-    ),
-
     # --- Out-of-band management (BMC endpoint: web/KVM console + LANplus) --
     # The section is always rendered for OOB-eligible server classes; each
     # capability shows its own availability and reason rather than hiding.
+    # Power has ONE canonical surface: the LANplus OOB control below.  SEL
+    # lives in the Node SEL tab / Hardware Issues — never duplicated here.
     if (oob_eligible && oob_view) {
       cops_section("Out-of-Band Management",
         p(class = "cops-muted",
-          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and KVM CONSOLE are vendor-neutral browser/console navigation; LANplus (ipmitool -I lanplus) carries Power/SEL/SOL. OOB is a control plane only — it never feeds telemetry and never runs automatically."),
+          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and KVM CONSOLE open inside the COPS noVNC console; SERIAL CONSOLE and POWER run through the LANplus provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
         if (is.null(oob)) {
           div(class = "cops-muted", "OOB provider is disabled on this deployment.")
         } else {
@@ -1414,8 +1347,13 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
               cops_action_button("sol_open_window", "SERIAL CONSOLE",
                                  class = "btn btn-sm btn-default")),
 
-            # --- OOB power over LANplus, behind the Slurm drain interlock.
-            cops_control_row("OOB Power",
+            # --- Power control: the single canonical surface — OOB LANplus,
+            # behind the Slurm drain interlock.  No OS lifecycle buttons here.
+            cops_kv("Power State", cops_pill(pw$text, pw$kind)),
+            cops_kv("Safety interlock", if (allowed)
+              cops_pill("DRAINED · POWER CONTROL ENABLED", "good")
+              else cops_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
+            cops_control_row("Power Control",
               tagList(
                 cops_control_actions(
                   oob_btn(cops_action_button("oob_power_stat", "STATUS",
@@ -1440,51 +1378,11 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
                            any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
                     "power mutations unlock when the node is Slurm-drained"
                   else ""))),
-
-            # --- OOB SEL over LANplus.
-            cops_control_row("OOB SEL",
-              tagList(
-                cops_control_actions(
-                  oob_btn(cops_action_button("oob_sel_view", "VIEW SEL",
-                                             class = "btn btn-sm btn-default"),
-                          "sel.list" %in% oob_caps),
-                  oob_btn(cops_action_button("oob_sel_clear", "CLEAR SEL",
-                                             class = "btn btn-sm btn-danger"),
-                          "sel.clear" %in% oob_caps)),
-                if (!"sel.list" %in% oob_caps)
-                  span(class = "cops-muted",
-                       paste0("unavailable — ", oob_cap_reason("sel.list")))
-                else NULL)),
-            cops_kv("", uiOutput("oob_sel_content")),
-            cops_kv("", uiOutput("oob_action_output"))
+            cops_kv("", uiOutput("oob_action_output")),
+            cops_kv("", uiOutput("power_action_output"))
           )
         }
       )
-    } else NULL,
-    if (!is.null(agent_detail) &&
-        exists("cops_agent_status_label", mode = "function")) {
-      a <- agent_detail$asset
-      agent_state <- cops_agent_status_label(a)
-      os_allowed <- cops_node_power_control_allowed(node)
-      cops_section("Operating System",
-        p(class = "cops-muted",
-          "Graceful OS lifecycle through cops-updater on the Target Agent. ",
-          "Chassis power/reset runs in-band on the agent (local IPMI) above."),
-        div(class = "cops-control-grid",
-          cops_kv("Agent", cops_pill(agent_state,
-                                     cops_agent_state_kind(agent_state))),
-          cops_kv("Safety interlock", if (os_allowed)
-            cops_pill("DRAINED · OS ACTIONS ENABLED", "good")
-            else cops_pill("SCHEDULING ACTIVE · OS ACTIONS LOCKED", "bad")),
-          cops_control_actions(
-            if (os_allowed) tagList(
-              cops_action_button("agent_reboot", "Graceful Reboot",
-                           class = "btn btn-sm btn-warning"),
-              cops_action_button("agent_shutdown", "Shutdown",
-                           class = "btn btn-sm btn-danger"))
-            else span(class = "cops-muted",
-              "OS actions unlock when the node is Slurm-drained"),
-            uiOutput("agent_action_output"))))
     } else NULL,
 
     # --- Shell -------------------------------------------------------------
@@ -1517,67 +1415,6 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
 cops_node_power_control_allowed <- function(node) {
   if (isTRUE(cops_cache_time_machine_active())) return(FALSE)
   isTRUE(cops_power_interlock(node)$allowed)
-}
-
-cops_tab_power <- function(node) {
-  pw <- cops_power_label(node)
-  allowed <- cops_node_power_control_allowed(node)
-  slurm <- node$slurm
-  st <- if (is.null(slurm$state)) "unknown" else slurm$state
-  is_head <- cops_is_head_node(cops_or_dash(node$hostname, ""))
-  busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
-  power_busy <- isTRUE(busy$power)
-  maint_busy <- isTRUE(busy$slurm)
-
-  pwr_on <- cops_action_button("power_on",   "Power ON",  class = "btn btn-success btn-sm")
-  pwr_off <- cops_action_button("power_off", "Power OFF", class = "btn btn-danger btn-sm")
-  drain_btn <- cops_action_button("maint_drain", "Drain node",
-                            class = "btn btn-sm btn-warning")
-  resume_btn <- cops_action_button("maint_resume", "Resume node",
-                             class = "btn btn-sm btn-success")
-  if (power_busy) {
-    pwr_on <- tagAppendAttributes(pwr_on, disabled = "disabled")
-    pwr_off <- tagAppendAttributes(pwr_off, disabled = "disabled")
-  }
-  if (maint_busy) {
-    drain_btn <- tagAppendAttributes(drain_btn, disabled = "disabled")
-    resume_btn <- tagAppendAttributes(resume_btn, disabled = "disabled")
-  }
-
-  tagList(
-    cops_section("Power State (in-band)",
-      cops_kv("Power state", pw$text),
-      cops_kv("Last collected", cops_or_dash(node$bmc$collected_at, "unknown"))
-    ),
-    cops_section("Power Control",
-      if (allowed) {
-        tagList(
-          pwr_on, pwr_off,
-          if (power_busy) tags$span(class = "cops-ds-spinner info",
-                                    style = "width:14px;height:14px;margin-left:6px;",
-                                    `aria-hidden` = "true") else NULL,
-          uiOutput("power_action_output")
-        )
-      } else {
-        tagList(
-          p(class = "cops-error",
-            icon("exclamation-triangle"),
-            " Power ON / OFF are disabled. The node must be Slurm-drained and its Target Agent reachable — in-band power runs on the node itself; no out-of-band provider exists."),
-          uiOutput("power_action_output")
-        )
-      }
-    ),
-    cops_section("Slurm Maintenance",
-      cops_kv("Current Slurm state", cops_or_dash(st)),
-      cops_kv("Reason", cops_or_dash(slurm$reason)),
-      if (!is_head) tagList(
-        drain_btn, resume_btn,
-        if (maint_busy) tags$span(class = "cops-ds-spinner info",
-                                  style = "width:14px;height:14px;margin-left:6px;",
-                                  `aria-hidden` = "true") else NULL
-      ) else p(class = "cops-muted", "Head/infrastructure node — Slurm drain/resume not applicable")
-    )
-  )
 }
 
 # Shared profile choices for commission and edit modals.  `profile` is the

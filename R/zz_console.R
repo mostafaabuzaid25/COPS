@@ -44,26 +44,62 @@ cops_console_token_unlock <- function() {
   invisible(TRUE)
 }
 
+#' Canonical console types.  Every interactive console is presented through
+#' the same COPS grant -> websockify -> noVNC popup shell; the type selects
+#' the backend session implementation only.
+COPS_CONSOLE_TYPES <- c("ssh", "sol", "bmc_web", "kvm")
+
+#' Deprecated type aliases.  "idrac" and "bmc" are legacy names for the
+#' embedded BMC *web* session; "kvm" is NOT an alias — it is a distinct
+#' console type with its own provider contract.
+COPS_CONSOLE_TYPE_ALIASES <- c(idrac = "bmc_web", bmc = "bmc_web")
+
+#' Normalize a caller-supplied console type to its canonical form.
+#' Returns NULL for unsupported types.
+cops_console_type <- function(type) {
+  type <- tolower(cops_or_dash(as.character(type)[1L], ""))
+  if (type %in% names(COPS_CONSOLE_TYPE_ALIASES)) {
+    type <- unname(COPS_CONSOLE_TYPE_ALIASES[[type]])
+  }
+  if (!type %in% COPS_CONSOLE_TYPES) return(NULL)
+  type
+}
+
+#' Operator-facing label for a console type (popup title, audit text).
+cops_console_type_label <- function(type) {
+  switch(cops_or_dash(cops_console_type(type), "console"),
+    bmc_web = "BMC Web",
+    kvm     = "KVM Console",
+    sol     = "Serial Console",
+    ssh     = "SSH Terminal",
+    "Console")
+}
+
 #' Start a COPS console session for a node.
 #'
 #' Supported types:
-#'   "ssh"  - SSH terminal in an xterm/websockify/noVNC window (interactive)
-#'   "sol"  - Serial-over-LAN through the LANplus OOB provider
-#'          (R/services/oob_service.R): one controlled tmux PTY running
-#'          `ipmitool -I lanplus … sol activate`.  Interactive console only —
-#'          never a telemetry path, never spawned without an explicit,
-#'          authorized user action.
-#'   "bmc"  - embedded BMC console: Xvfb + Chromium kiosk pointed at the
-#'          verified BMC web endpoint, exported through x11vnc/websockify
-#'          into the COPS noVNC viewer.  Vendor-neutral — the operator drives
-#'          the BMC's own web UI (including its virtual console / KVM)
-#'          inside the embedded browser.
+#'   "ssh"     - SSH terminal in an xterm/websockify/noVNC window (interactive)
+#'   "sol"     - Serial-over-LAN through the LANplus OOB provider
+#'             (R/services/oob_service.R): one controlled tmux PTY running
+#'             `ipmitool -I lanplus … sol activate`.  Interactive console only —
+#'             never a telemetry path, never spawned without an explicit,
+#'             authorized user action.
+#'   "bmc_web" - embedded BMC web console: Xvfb + Chromium kiosk pointed at
+#'             the verified BMC web endpoint, exported through
+#'             x11vnc/websockify into the COPS noVNC viewer.  Vendor-neutral —
+#'             the operator drives the BMC's own web UI inside the embedded
+#'             browser.
+#'   "kvm"     - KVM / virtual console through the asset's declared
+#'             BmcKvmProvider (cops_bmc_kvm_provider).  A verified BMC
+#'             address alone never claims KVM; unsupported assets fail
+#'             honestly rather than silently degrading to bmc_web.
 #'
-#' Deprecated aliases (accepted, mapped to "bmc"):
-#'   "idrac", "kvm" - legacy names for the embedded BMC console.
+#' Deprecated aliases (accepted, mapped to "bmc_web"):
+#'   "idrac", "bmc" - legacy names for the embedded BMC web console.
+#'   ("kvm" is a real console type, never an alias.)
 #'
-#' Returns a list with session_id, viewer_url, node, console_type, target,
-#' and expires_at.
+#' Returns a list with session_id, viewer_url, node, console_type,
+#' console_label, target, and expires_at.
 cops_console_auth_key <- function(auth_session) {
   if (!is.character(auth_session) || length(auth_session) != 1L || !nzchar(auth_session)) {
     return(NULL)
@@ -71,14 +107,16 @@ cops_console_auth_key <- function(auth_session) {
   substr(as.character(openssl::sha256(charToRaw(auth_session))), 1L, 20L)
 }
 
-cops_console_start <- function(node, type = "bmc", actor = "", auth_session = "") {
+cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session = "") {
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
-  # Deprecated type aliases map to the generic embedded BMC console.
-  if (type %in% c("idrac", "kvm")) type <- "bmc"
-  if (!type %in% c("bmc", "sol", "ssh")) {
-    stop("Console type '", type, "' is not supported")
+  # Deprecated aliases normalize to their canonical type; "kvm" is a real
+  # console type and never degrades to the embedded web session.
+  raw_type <- cops_or_dash(as.character(type)[1L], "unknown")
+  type <- cops_console_type(type)
+  if (is.null(type)) {
+    stop("Console type '", raw_type, "' is not supported")
   }
   if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
@@ -87,7 +125,8 @@ cops_console_start <- function(node, type = "bmc", actor = "", auth_session = ""
   capability <- switch(type,
     sol = "sol:interactive",
     ssh = "ssh:interactive",
-    bmc = "bmc:console")
+    bmc_web = "bmc:console",
+    kvm = "bmc:console")
   if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
       !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
     stop("Console access is not authorized")
@@ -130,7 +169,8 @@ cops_console_start <- function(node, type = "bmc", actor = "", auth_session = ""
 
   res <- switch(
     type,
-    bmc = cops_console_start_bmc_web(node, session_id),
+    bmc_web = cops_console_start_bmc_web(node, session_id),
+    kvm = cops_console_start_bmc_kvm(node, session_id),
     sol = cops_console_start_sol(node, session_id, actor),
     ssh = cops_console_start_ssh(node, session_id)
   )
@@ -142,7 +182,9 @@ cops_console_start <- function(node, type = "bmc", actor = "", auth_session = ""
 
   # The noVNC iframe path is resolved by the browser against the COPS page URL.
   # This lets the console work through reverse proxies (e.g., Open OnDemand)
-  # without hard-coding a hostname or base path.
+  # without hard-coding a hostname or base path.  The internal asset path
+  # stays kvm/vnc.html for every console type — the type lives in the
+  # session metadata and the popup title.
   viewer_url <- "kvm/vnc.html"
 
   list(
@@ -150,6 +192,7 @@ cops_console_start <- function(node, type = "bmc", actor = "", auth_session = ""
     viewer_url = viewer_url,
     node = node,
     console_type = type,
+    console_label = cops_console_type_label(type),
     target = res$target,
     expires_at = as.character(Sys.time() + cops_site()$console_ttl)
   )
@@ -427,8 +470,11 @@ cops_console_remove_by_node <- function(node) {
 }
 
 #' Remove token file entries for a specific node and console type.
-#' This lets different console types for the same node (KVM, SOL, SSH, iDRAC)
-#' remain open while only a same-type re-click replaces an existing session.
+#' Different console types for the same node (bmc_web, kvm, sol, ssh) share
+#' the BMC endpoint but never evict one another — only a same-type re-click
+#' replaces an existing session.  The type is normalized first so a removal
+#' request for "bmc_web" also clears a legacy "bmc_"-prefixed session (same
+#' console surface, old session id) while never touching "kvm_" sessions.
 cops_console_remove_by_node_and_type <- function(node, type) {
   cops_console_token_lock()
   on.exit(cops_console_token_unlock(), add = TRUE)
@@ -436,7 +482,11 @@ cops_console_remove_by_node_and_type <- function(node, type) {
   if (!is.character(node) || length(node) == 0 || !nzchar(node)) return(invisible(NULL))
   if (!is.character(type) || length(type) == 0 || !nzchar(type)) return(invisible(NULL))
   node_key <- gsub("[^A-Za-z0-9]", "-", node)
-  pattern <- paste0("^", type, "_", node_key, "_")
+  # Match the canonical prefix plus every alias that resolves to it.
+  prefixes <- unique(c(cops_or_dash(cops_console_type(type), type),
+    names(COPS_CONSOLE_TYPE_ALIASES)[
+      unname(COPS_CONSOLE_TYPE_ALIASES) %in% cops_console_type(type)]))
+  pattern <- paste0("^(", paste(prefixes, collapse = "|"), ")_", node_key, "_")
   lines <- readLines(cops_site()$console_token_file)
   removed <- grepl(pattern, lines, perl = TRUE)
   if (!any(removed)) return(invisible(NULL))

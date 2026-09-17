@@ -891,7 +891,9 @@ async function waitBadge(page, re, timeout) {
     // ---------- OOB: Maintenance tab capability surface -------------------
     // comp341: Dell + verified BMC endpoint, NO bound credential ->
     // OPEN BMC/KVM CONSOLE stay available (vendor-neutral navigation),
-    // LANplus power/SEL/SOL are disabled with an explicit reason.
+    // LANplus power/SOL are disabled with an explicit reason.
+    // SEL is NOT here — it lives on the Node SEL tab / Hardware Issues.
+    // OS lifecycle is NOT here — power is the single OOB LANplus surface.
     // Nothing is silently hidden.
     step('Maintenance tab → Out-of-Band Management (comp341, no credential)');
     const maintTab = await page.$(
@@ -928,6 +930,13 @@ async function waitBadge(page, re, timeout) {
       const sol = await btn('sol_open_window');
       const pstat = await btn('oob_power_stat');
       const selv = await btn('oob_sel_view');
+      const selc = await btn('oob_sel_clear');
+      const agtr = await btn('agent_reboot');
+      const agts = await btn('agent_shutdown');
+      const pwon = await btn('oob_power_on');
+      const pwoff = await btn('oob_power_off');
+      const pwrst = await btn('oob_power_reset');
+      const pwcyc = await btn('oob_power_cycle');
       check('OPEN BMC present + enabled without credential',
             bmcb.present && !bmcb.disabled);
       check('KVM CONSOLE present + enabled without credential',
@@ -938,8 +947,15 @@ async function waitBadge(page, re, timeout) {
             sol.present && sol.disabled);
       check('OOB STATUS present + disabled (credential missing)',
             pstat.present && pstat.disabled);
-      check('VIEW SEL present + disabled (credential missing)',
-            selv.present && selv.disabled);
+      check('POWER ON/OFF/RESET/CYCLE present',
+            pwon.present && pwoff.present && pwrst.present && pwcyc.present);
+      check('VIEW SEL absent from Maintenance (SEL tab is canonical)',
+            !selv.present);
+      check('CLEAR SEL absent from Maintenance (SEL tab is canonical)',
+            !selc.present);
+      check('no OS lifecycle controls in Maintenance',
+            !agtr.present && !agts.present &&
+            !/OPERATING SYSTEM|GRACEFUL REBOOT|\bSHUTDOWN\b/.test(maintText));
       check('unavailable reason shown', /unavailable —/.test(maintText));
       await page.screenshot({ path: path.join(OUT, 'maintenance-oob-nocred.png'),
                               timeout: 15000 })
@@ -985,13 +1001,37 @@ async function waitBadge(page, re, timeout) {
           !(await btn340('oob_power_stat')).disabled);
     check('comp340 SERIAL CONSOLE enabled', (await btn340('sol_open_window')).present &&
           !(await btn340('sol_open_window')).disabled);
-    check('comp340 VIEW SEL enabled', (await btn340('oob_sel_view')).present &&
-          !(await btn340('oob_sel_view')).disabled);
+    check('comp340 no OOB SEL controls in Maintenance',
+          !(await btn340('oob_sel_view')).present &&
+          !(await btn340('oob_sel_clear')).present);
+    check('comp340 no OS lifecycle controls',
+          !(await btn340('agent_reboot')).present &&
+          !(await btn340('agent_shutdown')).present);
     check('comp340 power ON gated by drain interlock',
           (await btn340('oob_power_on')).disabled);
     await page.screenshot({ path: path.join(OUT, 'maintenance-oob.png'),
                             timeout: 15000 })
       .catch(e => check('screenshot oob credentialed', false, e.message));
+
+    // Canonical per-node SEL surface: the SEL tab carries REFRESH /
+    // EXPORT / CLEAR — the unified service picks the transport.
+    const selTab = await page.$('.modal a[data-value="SEL"]');
+    if (selTab) {
+      await selTab.click().catch(() => null);
+      await page.waitForSelector('#sel_refresh_btn', { timeout: 15000 })
+        .catch(() => null);
+      check('SEL tab shows REFRESH control',
+            (await btn340('sel_refresh_btn')).present);
+      check('SEL tab shows CLEAR SEL control',
+            (await btn340('sel_clear_btn')).present);
+      check('SEL tab shows EXPORT control',
+            (await btn340('sel_export_btn')).present);
+      await page.screenshot({ path: path.join(OUT, 'node-sel.png'),
+                              timeout: 15000 })
+        .catch(e => check('screenshot node sel', false, e.message));
+    } else {
+      check('comp340 SEL tab exists', false);
+    }
   } else {
     check('comp340 Maintenance tab exists', false);
   }

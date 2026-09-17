@@ -76,6 +76,11 @@ source(file.path(base, "R", "auth_core.R"))
 # OOB control plane (CopsOobProvider / LANplus) — explicit operator actions
 # only; never invoked by any collection path.
 source(file.path(base, "R", "services", "oob_service.R"))
+# CopsSelService — the source-agnostic SEL boundary.  The `sel`/`sel-clear`
+# subcommands route through it: Target Agent (local in-band IPMI) is the
+# primary source; the LANplus OOB provider is a backend fallback for the
+# operator-triggered read/clear only — never the scheduled sweep.
+source(file.path(base, "R", "services", "sel_service.R"))
 
 # --- Target Agent subcommands ------------------------------------------------
 # These back the cops-api agent routes.  JSON payloads arrive via a temp
@@ -435,9 +440,11 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
   if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
   result <- if (args[1] == "sel") {
     use_cache <- !("--no-cache" %in% args)
-    cops_collect_sel(node, use_cache)
+    # Unified SEL service: agent-primary read, OOB LANplus backend fallback
+    # when the agent source fails.  The caller never selects a transport.
+    cops_svc_sel_read(node, actor = actor, use_cache = use_cache)
   } else if (args[1] == "sel-clear") {
-    cops_collect_sel_clear(node)
+    cops_svc_sel_clear(node, actor = actor)
   } else if (args[1] == "sel-export") {
     use_cache <- !("--no-cache" %in% args)
     cops_collect_sel_export(node, use_cache)

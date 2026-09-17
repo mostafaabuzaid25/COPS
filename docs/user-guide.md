@@ -196,11 +196,12 @@ drawer and review provenance before acting.
 
 **Refresh SEL** performs a live read rather than redisplaying the cache.
 Each target's Target Agent answers `GET /api/v1/sel` from local in-band
-IPMI; unreachable agents are failed targets — there is no out-of-band
-telemetry transport. The drawer separately offers an explicit **OOB SEL**
-path (VIEW SEL / CLEAR SEL under OUT-OF-BAND) that reads the BMC directly
-over LANplus on operator request only — audited, permission-gated, and
-never part of collection.
+IPMI; where the agent cannot serve the read, `CopsSelService` may fall
+back to a LANplus `sel elist` against the verified BMC endpoint —
+audited, permission-gated, and only ever as a fallback inside the one
+normalized SEL pipeline.  The source badge on each record shows whether
+the data came from `AGENT` or `OOB LANPLUS`; the same table and the same
+Hardware Issues feed are used either way.
 
 **Clear All SEL** is an administrator action. COPS first archives the current
 evidence, clears reachable logs, re-reads every attempted controller, and only

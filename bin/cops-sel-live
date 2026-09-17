@@ -9,11 +9,16 @@
 # The cluster head supplies Slurm node names and the in-band fan-out both go
 # over the Target Agent HTTP API — no SSH/pdsh transport remains.
 #
-# TRANSPORTS: in-band only.  Each node's own agent runs `ipmitool -I open`
-# locally (SEL_COLLECT_SCRIPT / SEL_CLEAR_SCRIPT).  There is no
-# management-side BMC client in this pipeline — no LANplus, no network
-# IPMI, no out-of-band fan-out.  Nodes whose agent is unreachable are
-# reported as failed targets, never retried through a second transport.
+# TRANSPORTS: agent-primary.  Each node's own agent runs `ipmitool -I open`
+# locally (SEL_COLLECT_SCRIPT / SEL_CLEAR_SCRIPT).  This is an explicit
+# operator-triggered job (never scheduled telemetry), so a node whose agent
+# leg fails gets ONE backend fallback attempt through the unified SEL
+# service (`cops-collect sel`/`sel-clear` → cops_svc_sel_read/clear): the
+# service re-checks the agent, then — only for fallback-eligible failures —
+# runs the LANplus OOB provider (verified endpoint + bound credential +
+# oob.sel.* permission on COPS_ACTOR).  There is no second LANplus collector
+# implementation here; the fallback reuses the service wholesale.  Nodes
+# that fail both sources stay honestly marked failed/stale.
 
 set -euo pipefail
 
@@ -340,6 +345,66 @@ def write_json_atomic(value, path):
         if os.path.exists(staging):
             os.unlink(staging)
 
+import subprocess
+import concurrent.futures
+
+# The unified SEL service is the ONLY OOB fallback implementation: the
+# collector `sel`/`sel-clear` commands route through cops_svc_sel_read /
+# cops_svc_sel_clear, which re-check the agent first and then — only for
+# fallback-eligible failures — run the LANplus provider.  The service's own
+# store-publish is best-effort and will skip while this script holds the
+# collection lock, so the normalized payload returned here is patched into
+# the snapshot below by the same write path the agent leg uses.
+COLLECT_BIN = os.path.join(os.environ.get("COPS_APP_DIR", "/opt/COPS"),
+                           "bin", "cops-collect")
+
+def _envelope(text):
+    begin, end = "__COPS_JSON_BEGIN__", "__COPS_JSON_END__"
+    if begin not in text or end not in text:
+        return None
+    try:
+        return json.loads(text.split(begin, 1)[1].split(end, 1)[0])
+    except (ValueError, IndexError):
+        return None
+
+def _svc_call(canonical):
+    sub = "sel-clear" if action == "clear" else "sel"
+    argv = [COLLECT_BIN, sub, canonical] + ([] if action == "clear"
+                                           else ["--no-cache"])
+    try:
+        proc = subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=240,
+                              env=os.environ.copy())
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return canonical, None, f"service launch failed: {error}"
+    env = _envelope(proc.stdout.decode("utf-8", errors="replace"))
+    if not isinstance(env, dict):
+        return canonical, None, "service returned no envelope"
+    return canonical, env, None
+
+def _sel_payload_from_service(data):
+    events = data.get("events") or []
+    # Provenance fields are authoritative from the service envelope — it
+    # always stamps source_type/transport/source_label; a missing field
+    # falls back to the generic "oob" marker, never an assumed transport.
+    return {
+        "status": "ok",
+        "entries": int(data.get("entries") or len(events)),
+        "critical": sum(e.get("severity") == "Critical" for e in events),
+        "warning": sum(e.get("severity") == "Warning" for e in events),
+        "events": events,
+        "source": data.get("source") or "sel_service",
+        "source_type": data.get("source_type") or "oob",
+        "transport": data.get("transport") or "oob",
+        "source_label": data.get("source_label") or "OOB",
+        "collected_at": data.get("collected_at") or now,
+        "clear_verified": bool(data.get("clear_verified")) if action == "clear" else False,
+        "raw": data.get("raw") or "",
+        "bounded": True,
+        "window": 50,
+        "count": len(events),
+    }
+
 for target in targets:
     result = node_results[target]
     canonical = resolve_node(target)
@@ -383,6 +448,9 @@ for target in targets:
             "warning": warning,
             "events": events,
             "source": "ipmi_inband_live_verified",
+            "source_type": "agent",
+            "transport": "local_ipmi",
+            "source_label": "AGENT",
             "collected_at": now,
             "clear_verified": action == "clear",
             "raw": "\n".join(result["raw_lines"]) + ("\n" if result["raw_lines"] else ""),
@@ -397,16 +465,84 @@ for target in targets:
             verified = False
             reason = f"persistent SEL update failed: {error}"
 
+    result["verified"] = verified
+    result["reason"] = reason
+    result["canonical"] = canonical
+    result["ipmi_path"] = ipmi_path
+    result["ipmi_record"] = ipmi_record
+    result["sel_payload"] = sel_payload if verified else None
+
+# --- Backend fallback pass -------------------------------------------------
+# Agent-failed targets get ONE retry through the unified service: it
+# re-checks the agent (cheap on a down agent), then applies its LANplus
+# fallback eligibility rules.  Bounded parallelism keeps a mass agent
+# outage from turning into a serial LANplus sweep.
+fallback_targets = [t for t in targets
+                    if not node_results[t]["verified"]
+                    and node_results[t]["canonical"] is not None]
+# Two slurm names can resolve to one canonical node — one service call each.
+fallback_canon = []
+for t in fallback_targets:
+    c = node_results[t]["canonical"]
+    if c not in fallback_canon:
+        fallback_canon.append(c)
+fallback_used = 0
+if fallback_canon:
+    print(f"[cops-sel-live] {len(fallback_canon)} agent-failed target(s): "
+          f"unified-service fallback pass...")
+    workers = min(8, len(fallback_canon))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for canonical, env, err in pool.map(_svc_call, fallback_canon):
+            result = next((r for r in node_results.values()
+                           if r["canonical"] == canonical
+                           and not r["verified"]), None)
+            if result is None:
+                continue
+            if err is not None:
+                result["reason"] += f"; fallback: {err}"
+                continue
+            if not isinstance(env, dict) or not env.get("ok"):
+                msg = ((env or {}).get("error") or {}).get("message",
+                                                          "service failed")
+                result["reason"] += f"; fallback: {msg}"
+                continue
+            data = env.get("data") or {}
+            if action == "clear" and not data.get("clear_verified"):
+                result["reason"] += "; fallback: clear not verified"
+                continue
+            result["sel_payload"] = _sel_payload_from_service(data)
+            result["verified"] = True
+            result["fallback_source"] = data.get("source_type", "oob")
+            fallback_used += 1
+
+for target in targets:
+    result = node_results[target]
+    canonical = result["canonical"]
+    ipmi_path = result["ipmi_path"]
+    ipmi_record = result["ipmi_record"]
+    verified = result["verified"]
+    reason = result["reason"]
+
     if verified:
-        node_data = nodes[canonical]
-        node_data["sel"] = sel_payload
-        bmc = node_data.get("bmc")
-        if isinstance(bmc, dict):
-            bmc["sel_count"] = len(events)
-        succeeded += 1
-        patched += 1
-        event_total += len(events)
-    else:
+        sel_payload = result["sel_payload"]
+        events = sel_payload["events"]
+        if isinstance(ipmi_record, dict) and ipmi_path:
+            ipmi_record["sel"] = sel_payload
+            try:
+                write_json_atomic(ipmi_record, ipmi_path)
+            except (OSError, ValueError) as error:
+                verified = False
+                reason = f"persistent SEL update failed: {error}"
+        if verified:
+            node_data = nodes[canonical]
+            node_data["sel"] = sel_payload
+            bmc = node_data.get("bmc")
+            if isinstance(bmc, dict):
+                bmc["sel_count"] = len(events)
+            succeeded += 1
+            patched += 1
+            event_total += len(events)
+    if not verified:
         failed += 1
         detail = "; ".join(result["errors"][:2])
         failure_details.append(f"{target}: {reason}" + (f" ({detail})" if detail else ""))
@@ -437,7 +573,7 @@ for target in targets:
 # failed. Atomic replacement prevents Shiny from reading partial JSON.
 write_json_atomic(snapshot, snapshot_path)
 
-print(f"[cops-sel-live] RESULT action={action} targets={len(targets)} succeeded={succeeded} failed={failed} patched={patched} events={event_total} discovery_failures={discovery_failures}")
+print(f"[cops-sel-live] RESULT action={action} targets={len(targets)} succeeded={succeeded} failed={failed} patched={patched} events={event_total} fallback_used={fallback_used} discovery_failures={discovery_failures}")
 for detail in failure_details[:20]:
     print(f"[cops-sel-live] FAILED {detail}")
 if len(failure_details) > 20:

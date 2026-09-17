@@ -277,16 +277,34 @@ First-time and lifecycle operations are handled by root-only tools under
 - **`bin/cops-reachability-snapshot`** — captures registry/SNMP evidence
   and writes a reachable-only desired-state inventory plus an excluded
   asset report for unreachable or ambiguous assets.
-- **`bin/cops-deployment-backup`** — creates, lists, and verifies
-  deployment backups (configuration, auth DB, agent registry, credential
-  and trust material, collection/snapshot state, logs/reports) with a
-  hashed manifest and verification report.
-- **`bin/cops-uninstall`** — gated removal.  Refuses without explicit
-  confirmation, supports `--dry-run`, and reports the exact files and
-  directories it would delete; the full-reset scope matches the backup
-  scope (`/var/lib/cops-auth`, `/var/lib/cops-ops-state`, `/var/log/cops*`,
-  agent trust directories, and the other runtime paths listed by
-  `--dry-run`).
+- **`bin/cops-deployment-backup`** — creates and verifies a rollback backup
+  under `/var/backups/cops/<backup_id>/`.  Every absolute source preserves
+  its full path under `files/` (`/etc/cops-hpc-ops/ca` →
+  `files/etc/cops-hpc-ops/ca` — no basename flattening).  The repository is
+  preserved twice: a self-contained `git/cops.bundle` (offline rollback, no
+  GitHub dependency) plus `repository-worktree.tar` for uncommitted and
+  untracked work, with `meta/untracked-files.txt` proving coverage.  Live
+  SQLite databases are snapshotted through the online-backup API (a plain
+  `cp` races WAL churn and produces inconsistent copies).  Each source gets
+  a per-item outcome (`copied`/`absent`/`optional_absent`/`failed`) in
+  `backup-report.json`; any failed required source, missing trust material,
+  manifest mismatch, or failed **restore rehearsal**
+  (`cops-deployment-backup rehearse <dir>` — shape/hash/bundle/racks/
+  SQLite/cert checks into a temporary root) makes `rollback_ready=false`.
+- **`bin/cops-uninstall`** — gated removal with cumulative modes:
+  `--application-only` (stop services + remove `$COPS_BASE`, preserving all
+  runtime state, DBs, credentials and trust), `--purge-runtime` (adds
+  runtime state/caches/jobs/logs), and `--full-reset` (adds trust material,
+  config, credentials and unit files).  The deletion scope comes from one
+  shared manifest, `bin/cops-deployment-paths`, which the backup plan also
+  uses — every full-reset target is proven covered.  All removal targets
+  are canonicalized with `realpath` and asserted against the manifest: the
+  backup root, its ancestors, and generic roots can never be deleted, and
+  the verified backup archive always survives.  `--full-reset` additionally
+  requires `--backup-id` pointing at a `rollback_ready=true` backup whose
+  manifest re-verifies, plus the interactively typed phrase
+  `DELETE COPS DEPLOYMENT` — `--yes`, CI and environment variables cannot
+  bypass it.  `--dry-run` prints the exact plan noninteractively.
 
 BMC credential profiles are administered in the UI under
 **Config → Infrastructure → BMC Credentials** (also embedded in the setup

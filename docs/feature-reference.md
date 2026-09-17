@@ -28,7 +28,7 @@ service, hardware capability, and user permission are present.
 | **Cluster / Groups** | Slurm state, flags, resources, partitions, GRES, and node reason |
 | **Jobs** | Jobs associated with the selected node; clicking a job opens the job detail modal |
 | **SEL** | BMC System Event Log review, export, refresh, archive, and authorized clear |
-| **Maintenance** | Drain/resume, SSH/SOL/vendor console launch, and guarded power actions |
+| **Maintenance** | Drain/resume, OOB consoles (BMC Web, KVM, Serial), SSH shell, and guarded OOB power actions |
 
 The **Retire Asset** action is an administrator control in the drawer header,
 not a tab. It archives the final node record and removes the asset from active
@@ -134,8 +134,9 @@ repository files.
 - Hardware visibility ends at the OS boundary: a powered-off host's agent
   is unreachable, so its hardware reports `agent_offline` /
   `oob_not_configured`. The explicit OOB control plane
-  (`CopsOobProvider`/LANplus) can still offer power control, SEL
-  list/clear, and SOL for such hosts — operator-initiated only; it never
-  restores telemetry.
+  (`CopsOobProvider`/LANplus) can still offer power control and SOL for
+  such hosts, and `CopsSelService` may serve the SEL over LANplus as its
+  audited fallback — operator-initiated only; it never restores
+  telemetry.
 - Rack placement is operator-maintained rather than auto-discovered.
 - Local `sendmail` acceptance does not prove final remote delivery.

@@ -10,7 +10,7 @@ The key rule is:
 
 For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the Target Agent (`cops-agent`, the evolution of `cops-exporter`) over HTTP(S); the agent reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. **Hardware data follows exactly the same model**: the agent answers `GET /api/v1/hardware/*` from OS-native sources and local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no management-side BMC telemetry transport — no Redfish, no network IPMI/LANplus collection, no out-of-band fallback. A powered-off host has no reachable agent, so its hardware is honestly unavailable.
 
-Separately, an explicit **OOB control plane** exists for operator actions only: `CopsOobProvider` (`R/services/oob_service.R`) drives `ipmitool -I lanplus` for power control, SEL list/clear, and SOL — but only when a user clicks a control. It is never a telemetry source, never a fallback for an offline agent, never scheduled, and never a sensor/FRU collector. No user action → no LANplus call.
+Separately, an explicit **OOB control plane** exists for operator actions only: `CopsOobProvider` (`R/services/oob_service.R`) drives `ipmitool -I lanplus` for power control and SOL, and `CopsSelService` uses it as the audited SEL read/clear fallback when the agent path fails — but only in response to a user action. It is never a telemetry source, never a fallback for an offline agent's telemetry, never scheduled, and never a sensor/FRU collector. No user action → no LANplus call.
 
 ## Runtime model
 
@@ -310,17 +310,26 @@ above this transport layer.
 
 ## SEL
 
-One SEL path exists — the node agent:
+One SEL service fronts two paths — `CopsSelService`
+(`R/services/sel_service.R`):
 
-- `GET /api/v1/sel` for bounded recent-window reads;
-- `POST /api/v1/sel/clear` (token-gated, verified by re-read) for clears.
+- `GET /api/v1/sel` on the node agent is the primary read (bounded
+  recent window, in-band IPMI);
+- `POST /api/v1/sel/clear` (token-gated, verified by re-read) is the
+  primary clear;
+- when the agent cannot serve the operation, the service may fall back
+  to LANplus `sel elist`/`sel clear` through `CopsOobProvider` — an
+  audited control-plane fallback, never a telemetry transport.  A
+  successful empty agent read never triggers fallback; a clear `timeout`
+  never falls back (the POST may have executed); exactly one provider
+  runs per request.
 
-`bin/cops-sel-live` fans the operation out over the node agents and
-publishes verified results into the snapshot. An unreachable agent is a
-failed target — there is no out-of-band second *telemetry* transport.
-Separately, an operator can explicitly read or clear the BMC SEL through
-the OOB provider (`oob.sel.read` / `oob.sel.clear`); that is an audited
-control-plane action, not collection.
+`bin/cops-sel-live` fans the agent read out over the fleet and retries
+failed targets through `CopsSelService`, publishing one normalized store
+with `source_type`/`transport` provenance — the same store feeds the
+Node → SEL tab and Hardware Issues.  `oob.sel.read`/`oob.sel.clear`
+remain explicit API-gated diagnostic commands; they are not UI
+surfaces.
 
 ## SSH: what remains and what does not
 

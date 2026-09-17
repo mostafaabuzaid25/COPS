@@ -2658,18 +2658,18 @@ server <- function(input, output, session) {
     if (isTRUE(sel_loading())) {
       return(div(class = "cops-loading", "Collecting SEL data\u2026"))
     }
+    if (is.null(current_node())) return(NULL)
     res <- sel_data()
-    if (is.null(res) || is.null(current_node())) return(NULL)
     nd <- node_data()
+    # Canonical per-node SEL surface: the unified service reports which
+    # source served the data (Agent local IPMI primary, LANplus fallback);
+    # the table never changes with the transport.  A NULL result renders
+    # the not-loaded state with the refresh control — the surface always
+    # exposes its actions.
     tagList(
-      cops_sel_oob_banner(current_node(),
-                          actor = cops_or_dash(session_user(), "")),
+      cops_sel_source_badge(res),
       cops_render_sel(res, current_node(),
                       busy = isTRUE(if (is.list(nd$cops_busy)) nd$cops_busy$sel else FALSE)))
-  })
-
-  observeEvent(input$sel_goto_oob, {
-    updateTabsetPanel(session, "node_tabs", selected = "Maintenance")
   })
 
   observeEvent(input$node_click, {
@@ -2985,24 +2985,19 @@ server <- function(input, output, session) {
     contentType = "text/csv"
   )
 
-  # SEL clear — execute directly, no confirmation dialog
+  # SEL clear — destructive, confirmation-gated.  The capability is the
+  # sel.clear permission's capability bridge (bmc:power), the same grant the
+  # API boundary enforces on the sel-clear command; a bare "*" was wrong.
+  # Execution runs through the unified SEL service (agent-primary, LANplus
+  # fallback only when the agent provably never executed).
   observeEvent(input$sel_clear_btn, {
     node <- current_node()
     if (is.null(node)) return()
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
+    if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
                                session_token)) return()
-    cops_audit_log("sel_clear", target = node, result = "initiated",
-                  actor = "user", session_id = session_id)
-    # Clear SEL in background to avoid blocking the UI
-    job <- cops_sel_async_start_clear(node, actor = cops_or_dash(session_user(), ""))
-    if (is.null(job)) return()
-    job$journal_id <- cops_job_add("sel", node, "SEL CLEAR",
-      actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("sel.clear", node))
-    sel_loading(TRUE)
-    sel_data(NULL)
-    cops_set_busy(node, "sel", TRUE)
-    sel_clear_job(job)
+    pending_action(list(type = "sel_clear", node = node,
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
   }, ignoreInit = TRUE)
 
   # --- job detail ----------------------------------------------------------
@@ -4046,12 +4041,13 @@ server <- function(input, output, session) {
 
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
   #
-  # Both buttons run a LIVE SEL collection (not cache) through each node's
-  # Target Agent — local `ipmitool -I open` on the node itself.  Clear
-  # archives evidence, clears, re-reads, and only then publishes the
-  # updated snapshot.  Nodes whose agent is offline are reported honestly
-  # as unavailable; there is no out-of-band path.  Jobs remain
-  # asynchronous so the UI stays responsive while collection runs.
+  # Both buttons run a LIVE SEL job (not cache) through each node's Target
+  # Agent — local `ipmitool -I open` on the node itself — with the unified
+  # SEL service as the only backend fallback: agent-failed targets get one
+  # LANplus attempt when its eligibility rules pass.  Clear archives
+  # evidence, clears, re-reads, and only then publishes the updated
+  # snapshot.  Nodes failing both sources are reported honestly as
+  # unavailable.  Jobs remain asynchronous so the UI stays responsive.
 
   issues_refresh_trigger <- reactiveVal(0)
   issues_job_pidfile <- reactiveVal(NULL)
@@ -4095,9 +4091,13 @@ server <- function(input, output, session) {
     } else NULL
   })
 
-  # Shared helper: start a background job and poll for completion
+  # Shared helper: start a background job and poll for completion.  The
+  # actor propagates via COPS_ACTOR so the unified-service OOB fallback
+  # re-authorizes oob.sel.* against the real operator, not the service
+  # account.  Clear gates on the sel.clear permission's capability bridge
+  # (bmc:power) — a bare "*" would restrict it to superusers only.
   start_issues_job <- function(args, label, action = "refresh") {
-    capability <- if (identical(action, "clear")) "*" else "collection:run"
+    capability <- if (identical(action, "clear")) "bmc:power" else "collection:run"
     if (!cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) return(FALSE)
     active_pidfile <- issues_job_pidfile()
@@ -4111,7 +4111,10 @@ server <- function(input, output, session) {
     pidfile <- file.path(tempdir(), sprintf("cops-issues-%s.pid", stamp))
     exit_file <- file.path(tempdir(), sprintf("cops-issues-%s.exit", stamp))
     app_dir <- cops_site()$app_dir
-    cmd <- paste(shQuote(file.path(app_dir, "bin", "cops-sel-live")), trimws(args))
+    actor <- cops_or_dash(session_user(), "user")
+    cmd <- sprintf("COPS_ACTOR=%s %s %s", shQuote(actor),
+                   shQuote(file.path(app_dir, "bin", "cops-sel-live")),
+                   trimws(args))
     wrapped_cmd <- sprintf(
       "{ %s; }; cops_rc=$?; printf '%%s\\n' \"$cops_rc\" > %s; exit \"$cops_rc\"",
       cmd, shQuote(exit_file))
@@ -4121,7 +4124,7 @@ server <- function(input, output, session) {
     }
     issues_job_meta(list(
       action = action, out = out_file, err = err_file, exit = exit_file,
-      pidfile = pidfile, actor = cops_or_dash(session_user(), "user"),
+      pidfile = pidfile, actor = actor,
       started_at = Sys.time()
     ))
     issues_job_pidfile(pidfile)
@@ -4134,7 +4137,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
+    if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
                                session_token)) return()
     if (!is.null(issues_job_pidfile())) {
       showNotification("A live SEL operation is already running.", type = "warning", duration = 4)
@@ -4143,7 +4146,7 @@ server <- function(input, output, session) {
     showModal(modalDialog(
       title = "Clear all reachable SEL logs?",
       div(class = "cops-hardware-clear-confirm",
-        tags$p("COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI), verify each result, and publish a fresh snapshot."),
+        tags$p("COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI; the unified service may use one audited LANplus fallback when an agent cannot execute), verify each result, and publish a fresh snapshot."),
         tags$p(tags$strong("Nodes that cannot be cleared or verified will be reported as failures and their prior evidence will be preserved."))
       ),
       easyClose = TRUE,
@@ -4156,7 +4159,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_confirm, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
+    if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
                                session_token)) return()
     removeModal()
     if (isTRUE(start_issues_job("--clear", "Archiving, clearing via node agents, verifying, and refreshing SEL...", "clear"))) {
@@ -4417,60 +4420,20 @@ server <- function(input, output, session) {
   sol_error <- reactiveVal(NULL)
   sol_already_active <- reactiveVal(FALSE)
   # OOB control plane (LANplus provider) — drawer async job state.
-  oob_sel_data <- reactiveVal(NULL)
-  oob_sel_loading <- reactiveVal(FALSE)
-  oob_sel_job <- reactiveVal(NULL)
-  oob_sel_clear_job <- reactiveVal(NULL)
+  # OOB SEL is intentionally NOT staged here: SEL read/clear flows through
+  # the unified cops_sel service (agent-primary, LANplus backend fallback)
+  # on the canonical Node SEL / Hardware Issues surfaces.
   oob_stat_job <- reactiveVal(NULL)
   oob_stat_result <- reactiveVal(NULL)
   sol_timer <- reactiveTimer(500)
 
-  observeEvent(input$power_on,    { stage_power_action("on") })
-  observeEvent(input$power_off,   { stage_power_action("off") })
-  observeEvent(input$power_reset, { stage_power_action("reset") })
   observeEvent(input$maint_drain, { run_maintenance_action("drain") })
   observeEvent(input$maint_resume, { run_maintenance_action("resume") })
 
-  # --- Target Agent host actions (graceful OS reboot/shutdown) --------------
-  # Same confirmation contract as BMC power, but dispatched to the agent's
-  # fixed cops-updater operation — never to ipmitool.  Physical reset stays OOB.
-  agent_action_result <- reactiveVal(NULL)
-
-  stage_agent_host_action <- function(action, node = current_node()) {
-    capability <- if (identical(action, "reboot")) "host:reboot" else
-      "host:shutdown"
-    if (!cops_guard_capability(authenticated, session_user, capability,
-                               session, session_token)) {
-      return(invisible(FALSE))
-    }
-    actor <- cops_or_dash(session_user(), "")
-    staged <- cops_svc_host_action_confirm(node, action, actor = actor)
-    cops_audit_log("host_action_request",
-                   target = cops_or_dash(node, ""), reason = action,
-                   result = if (isTRUE(staged$allowed))
-                     "confirmation_required" else "denied",
-                   actor = actor, session_id = session_id, email = FALSE)
-    if (!isTRUE(staged$allowed)) {
-      agent_action_result(list(
-        ok = FALSE,
-        output = cops_or_dash(staged$message, "host action denied"),
-        interlock_reason = staged$reason))
-      showNotification(cops_or_dash(staged$message,
-                                    "Host action is not permitted right now"),
-                       type = "error", duration = 6)
-      pending_action(NULL)
-      return(invisible(FALSE))
-    }
-    pending_action(list(type = "agent_host", action = action,
-                        node = cops_or_dash(staged$node, node),
-                        confirm = staged,
-                        requested_by = actor,
-                        requested_at = as.numeric(Sys.time())))
-    invisible(TRUE)
-  }
-
-  observeEvent(input$agent_reboot,   { stage_agent_host_action("reboot") })
-  observeEvent(input$agent_shutdown, { stage_agent_host_action("shutdown") })
+  # Target Agent host actions (graceful OS reboot/shutdown) remain available
+  # through the API/service layer (R/services/host_action_service.R) — they
+  # are intentionally NOT exposed in the Maintenance UI; the single canonical
+  # lifecycle surface is the OOB LANplus power control.
 
   # Drawer "Update Agent" → explicit modal (installed/target/channel), then
   # a tracked update job through the service layer.  No editable commands.
@@ -4669,10 +4632,15 @@ server <- function(input, output, session) {
         cops_action_button("confirm_action", labels[[act$cmd]], class = paste("btn btn-sm", btn_class)),
         actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
       )
-    } else if (act$type == "oob_sel_clear") {
+    } else if (act$type == "sel_clear") {
+      # Transport-neutral: the unified SEL service clears through the agent
+      # first and falls back to LANplus only when the agent provably never
+      # executed.  The operator confirms the operation, not the transport.
       div(class = "cops-confirm-box",
-        strong(sprintf("Clear the SEL on %s via OOB (LANplus)?", node)),
-        p("This erases the BMC system event log. The action is journaled and audited."),
+        strong(sprintf("Clear the SEL on %s?", node)),
+        p("This erases the system event log via the available source ",
+          "(Target Agent first, OOB LANplus fallback). ",
+          "The action is journaled and audited."),
         cops_action_button("confirm_action", "Clear SEL",
                      class = "btn btn-sm btn-danger"),
         actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
@@ -4693,35 +4661,6 @@ server <- function(input, output, session) {
           actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
         )
       }
-    } else if (act$type == "agent_host") {
-      labels <- c(reboot = "Reboot", shutdown = "Shutdown")
-      btn_class <- c(reboot = "btn-warning", shutdown = "btn-danger")[[act$action]]
-      nd <- node_data()
-      slurm_state <- toupper(cops_or_dash(cops_slurm_lookup(nd$slurm$state), "UNKNOWN"))
-      jobs <- suppressWarnings(as.integer(nd$slurm$active_jobs[1] %||% 0))
-      if (is.na(jobs)) jobs <- 0L
-      det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
-      agent_state <- if (!is.null(det)) cops_agent_status_label(det$asset) else "Not Enrolled"
-      div(class = "cops-confirm-box",
-        strong(sprintf("%s %s?", labels[[act$action]], node)),
-        div(class = "cops-confirm-evidence",
-          div(class = "cops-confirm-row",
-            span("Slurm State"), strong(slurm_state)),
-          div(class = "cops-confirm-row",
-            span("Active Jobs"), strong(jobs)),
-          div(class = "cops-confirm-row",
-            span("Maintenance Safety"),
-            strong(if (identical(slurm_state, "DRAINED") && jobs == 0L)
-              "Verified" else "NOT SATISFIED")),
-          div(class = "cops-confirm-row",
-            span("Agent"), strong(agent_state)),
-          div(class = "cops-confirm-row",
-            span("Path"),
-            strong(sprintf("COPS API → cops-updater (host.%s)", act$action)))),
-        cops_action_button("confirm_action", labels[[act$action]],
-                     class = paste("btn btn-sm", btn_class)),
-        actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
-      )
     } else {
       div()
     }
@@ -5329,8 +5268,6 @@ server <- function(input, output, session) {
     sol_connected(FALSE)
     sol_error(NULL)
     sol_already_active(FALSE)
-    oob_sel_data(NULL)
-    oob_sel_loading(FALSE)
     oob_stat_result(NULL)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
@@ -5395,158 +5332,62 @@ server <- function(input, output, session) {
   observeEvent(input$oob_power_reset, { stage_power_action("reset", oob = TRUE) })
   observeEvent(input$oob_power_cycle, { stage_power_action("cycle", oob = TRUE) })
 
-  observeEvent(input$oob_sel_view, {
-    if (!cops_guard_capability(authenticated, session_user, "oob:sel:read",
-                               session, session_token)) return()
-    node <- current_node()
-    if (is.null(node) || isTRUE(oob_sel_loading())) return()
-    oob_sel_loading(TRUE)
-    oob_sel_data(NULL)
-    job <- cops_oob_sel_async_start(node, actor = cops_or_dash(session_user(), ""))
-    if (is.null(job)) {
-      oob_sel_loading(FALSE)
-      oob_sel_data(cops_error("backend_unreachable",
-                              "Could not launch the OOB SEL read"))
-      return()
-    }
-    cops_set_busy(node, "sel", TRUE)
-    oob_sel_job(job)
-  })
-
-  observe({
-    invalidateLater(1000, session)
-    job <- oob_sel_job()
-    if (is.null(job)) return()
-    check <- cops_sel_async_check(job)
-    if (isTRUE(check$running)) return()
-    oob_sel_job(NULL)
-    oob_sel_loading(FALSE)
-    cops_set_busy(job$node, "sel", FALSE)
-    oob_sel_data(cops_oob_async_parse(check))
-    unlink(c(job$out, job$err, job$pidfile))
-  })
-
-  observe({
-    invalidateLater(1000, session)
-    job <- oob_sel_clear_job()
-    if (is.null(job)) return()
-    check <- cops_sel_async_check(job)
-    if (isTRUE(check$running)) return()
-    oob_sel_clear_job(NULL)
-    cops_set_busy(job$node, "sel", FALSE)
-    parsed <- cops_oob_async_parse(check)
-    if (!is.null(job$journal_id))
-      cops_job_update(job$journal_id,
-        status = if (isTRUE(parsed$ok)) "done" else "failed",
-        progress = 1,
-        message = cops_or_dash(parsed$error$message, "OOB SEL clear finished"))
-    cops_audit_log("sel_clear", target = cops_or_dash(job$node, ""),
-                  result = if (isTRUE(parsed$ok)) "success" else "failed",
-                  reason = "oob lanplus",
-                  actor = cops_or_dash(session_user(), "user"),
-                  session_id = session_id)
-    unlink(c(job$out, job$err, job$pidfile))
-    # After a successful clear, refresh the OOB SEL once so the operator
-    # sees the current (empty) state — never silently clear.
-    if (isTRUE(parsed$ok)) {
-      oob_sel_loading(TRUE)
-      oob_sel_data(NULL)
-      rjob <- cops_oob_sel_async_start(job$node,
-                                       actor = cops_or_dash(session_user(), ""))
-      if (is.null(rjob)) {
-        oob_sel_loading(FALSE)
-        oob_sel_data(parsed)
-      } else {
-        cops_set_busy(job$node, "sel", TRUE)
-        oob_sel_job(rjob)
-      }
-    } else {
-      oob_sel_loading(FALSE)
-      oob_sel_data(parsed)
-    }
-  })
-
-  observeEvent(input$oob_sel_clear, {
-    if (!cops_guard_capability(authenticated, session_user, "oob:sel:clear",
-                               session, session_token)) return()
-    node <- current_node()
-    if (is.null(node)) return()
-    pending_action(list(type = "oob_sel_clear", node = node,
-                        requested_by = cops_or_dash(session_user(), ""),
-                        requested_at = as.numeric(Sys.time())))
-  })
-
-  # OPEN BMC — generic browser navigation to the verified BMC endpoint.
-  observeEvent(input$oob_bmc_open, {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:web:open",
-                               session, session_token)) return()
-    node <- current_node()
-    if (is.null(node)) return()
-    res <- cops_oob_bmc_web_url(node, actor = cops_or_dash(session_user(), ""))
-    if (!isTRUE(res$ok)) {
-      showNotification(cops_or_dash(res$error$message, "BMC web console unavailable"),
-                       type = "error", duration = 5)
-      return()
-    }
-    session$sendCustomMessage("open_external_url",
-                              list(url = res$data$url))
-  })
-
-  # KVM CONSOLE — embedded console session (Xvfb+Chromium→BMC web UI)
-  # where the operator launches the vendor virtual console.  Requires an
-  # explicit KVM provider capability — never inferred from the BMC address.
-  observeEvent(input$oob_kvm_console, {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:kvm:open",
-                               session, session_token)) return()
-    node <- current_node()
-    if (is.null(node)) return()
-    info <- cops_oob_kvm_console(node, actor = cops_or_dash(session_user(), ""))
-    if (!isTRUE(info$ok)) {
-      showNotification(cops_or_dash(info$error$message,
-                                    "KVM console unavailable"),
-                       type = "error", duration = 5)
-      return()
-    }
-    res <- tryCatch(cops_svc_console_start(node, "bmc", actor = session_user(),
+  # OPEN BMC — embedded BMC web console (console_type "bmc_web"):
+  # Xvfb + Chromium kiosk at https://<verified-bmc>/ exported through
+  # x11vnc/websockify into the shared noVNC popup.  The operator stays inside
+  # COPS — no unmanaged browser tab, no credentials in the URL.
+  launch_embedded_console <- function(node, console_type, capability) {
+    if (!cops_guard_capability(authenticated, session_user, capability,
+                               session, session_token)) return(invisible(FALSE))
+    res <- tryCatch(cops_svc_console_start(node, console_type,
+                                          actor = session_user(),
                                           auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
-      return()
+      return(invisible(FALSE))
     }
-    showNotification(info$data$note, type = "message", duration = 6)
     track_console_grant(res)
     session$sendCustomMessage("open_console_window",
                               list(url = res$viewer_url, session_id = res$session_id,
-                                   node = res$node, console_type = res$console_type))
-    cops_audit_log("bmc_kvm_open", target = res$node, result = "initiated",
+                                   node = res$node, console_type = res$console_type,
+                                   console_label = res$console_label))
+    cops_audit_log(paste0("console_", res$console_type, "_open"),
+                  target = res$node, result = "initiated",
                   reason = res$session_id,
                   actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)
-  })
+    invisible(TRUE)
+  }
 
-  # Deprecated input ids — legacy sessions may still carry them.
-  observeEvent(input$oob_idrac_open, {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:web:open",
-                               session, session_token)) return()
+  observeEvent(input$oob_bmc_open, {
     node <- current_node()
     if (is.null(node)) return()
-    res <- cops_oob_bmc_web_url(node, actor = cops_or_dash(session_user(), ""))
-    if (isTRUE(res$ok)) {
-      session$sendCustomMessage("open_external_url", list(url = res$data$url))
-    }
+    launch_embedded_console(node, "bmc_web", "bmc:web:open")
+  })
+
+  # KVM CONSOLE — distinct console_type "kvm" through its own execution path
+  # (cops_console_start_bmc_kvm).  Requires the explicit KVM provider
+  # capability; a verified BMC address alone never claims KVM support and
+  # an unsupported provider never silently degrades to bmc_web.
+  observeEvent(input$oob_kvm_console, {
+    node <- current_node()
+    if (is.null(node)) return()
+    launch_embedded_console(node, "kvm", "bmc:kvm:open")
+  })
+
+  # Deprecated input ids — legacy sessions may still carry them.  They map
+  # to the same canonical console types; no external-URL path remains.
+  observeEvent(input$oob_idrac_open, {
+    node <- current_node()
+    if (is.null(node)) return()
+    launch_embedded_console(node, "bmc_web", "bmc:web:open")
   })
 
   observeEvent(input$oob_kvm_open, {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:kvm:open",
-                               session, session_token)) return()
     node <- current_node()
     if (is.null(node)) return()
-    res <- cops_oob_kvm_console(node, actor = cops_or_dash(session_user(), ""))
-    if (isTRUE(res$ok)) {
-      showNotification(res$data$note, type = "message", duration = 6)
-      session$sendCustomMessage("open_external_url", list(url = res$data$url))
-    }
+    launch_embedded_console(node, "kvm", "bmc:kvm:open")
   })
 
   observeEvent(input$oob_sol_deactivate, {
@@ -5579,15 +5420,6 @@ server <- function(input, output, session) {
       cops_or_dash(res$output, res$error$message)
     }
     div(class = paste("cops-ds-alert", cls), txt)
-  })
-
-  output$oob_sel_content <- renderUI({
-    if (isTRUE(oob_sel_loading())) {
-      return(div(class = "cops-loading", "Reading SEL via LANplus OOB\u2026"))
-    }
-    res <- oob_sel_data()
-    if (is.null(res)) return(NULL)
-    cops_render_oob_sel(res)
   })
 
   # --- Detached terminal pop-up window (Proxmox-style) ---------------------
@@ -5735,50 +5567,6 @@ server <- function(input, output, session) {
   # Deprecated ids (open_kvm/open_idrac, kvm/idrac console types) are kept
   # live as aliases — they all resolve to the generic "bmc" console type.
 
-  observeEvent(input$open_kvm, {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:console", session,
-                               session_token)) return()
-    node <- current_node()
-    if (is.null(node)) {
-      showNotification("No node selected", type = "error", duration = 3)
-      return()
-    }
-    res <- tryCatch(cops_svc_console_start(node, "kvm", actor = session_user(),
-                                          auth_session = session_token()),
-                    error = function(e) list(error = conditionMessage(e)))
-    if (!is.null(res$error)) {
-      showNotification(res$error, type = "error", duration = 5)
-      return()
-    }
-    track_console_grant(res)
-    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
-    cops_audit_log("bmc_console_open", target = res$node, result = "initiated",
-                  reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
-                  session_id = session_id)
-  })
-
-  observeEvent(input$open_idrac, {
-    if (!cops_guard_capability(authenticated, session_user, "bmc:console", session,
-                               session_token)) return()
-    node <- current_node()
-    if (is.null(node)) {
-      showNotification("No node selected", type = "error", duration = 3)
-      return()
-    }
-    res <- tryCatch(cops_svc_console_start(node, "idrac", actor = session_user(),
-                                          auth_session = session_token()),
-                    error = function(e) list(error = conditionMessage(e)))
-    if (!is.null(res$error)) {
-      showNotification(res$error, type = "error", duration = 5)
-      return()
-    }
-    track_console_grant(res)
-    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
-    cops_audit_log("bmc_console_open", target = res$node, result = "initiated",
-                  reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
-                  session_id = session_id)
-  })
-
   # --- Console pop-up toolbar: power and disconnect -------------------------
   # The console pop-up already confirmed with window.confirm; execute directly.
   observeEvent(input$console_popup_power, {
@@ -5790,7 +5578,8 @@ server <- function(input, output, session) {
     node <- parts[1]
     cmd <- parts[2]
     ctype <- parts[3]
-    if (!ctype %in% c("bmc", "kvm", "idrac") || !cmd %in% c("on", "off", "reset")) {
+    if (!ctype %in% c("bmc_web", "bmc", "kvm", "idrac") ||
+        !cmd %in% c("on", "off", "reset")) {
       showNotification("Invalid console power request", type = "error", duration = 3)
       return()
     }
@@ -5814,8 +5603,8 @@ server <- function(input, output, session) {
     node <- parts[1]
     ctype <- parts[2]
     capability <- switch(ctype, sol = "sol:interactive", ssh = "ssh:interactive",
-                         bmc = "bmc:console", kvm = "bmc:console",
-                         idrac = "bmc:console", "")
+                         bmc_web = "bmc:console", kvm = "bmc:console",
+                         bmc = "bmc:console", idrac = "bmc:console", "")
     if (!nzchar(capability) ||
         !cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) return()
@@ -5866,10 +5655,6 @@ server <- function(input, output, session) {
     sel_loading(FALSE)
     sel_job(NULL)
     sel_clear_job(NULL)
-    oob_sel_data(NULL)
-    oob_sel_loading(FALSE)
-    oob_sel_job(NULL)
-    oob_sel_clear_job(NULL)
     oob_stat_job(NULL)
     oob_stat_result(NULL)
     node_refresh_job(NULL)
@@ -5975,10 +5760,8 @@ server <- function(input, output, session) {
     if (is.null(act)) return()
     capability <- if (act$type == "power") {
       if (isTRUE(act$oob)) paste0("oob:power:", act$cmd) else "bmc:power"
-    } else if (act$type == "oob_sel_clear") "oob:sel:clear" else
-      if (act$type == "agent_host") {
-        if (identical(act$action, "reboot")) "host:reboot" else "host:shutdown"
-      } else if (identical(act$action, "drain")) "node:drain" else "node:resume"
+    } else if (act$type == "sel_clear") "bmc:power" else
+      if (identical(act$action, "drain")) "node:drain" else "node:resume"
     if (!cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) {
       pending_action(NULL)
@@ -5990,81 +5773,30 @@ server <- function(input, output, session) {
     pending_action(NULL)
     if (act$type == "power") {
       do_power(act)
-    } else if (act$type == "oob_sel_clear") {
+    } else if (act$type == "sel_clear") {
+      # Unified SEL clear: cops-collect sel-clear -> cops_svc_sel_clear()
+      # chooses exactly one provider (agent-primary; LANplus only when the
+      # agent provably never executed).  Journal + audit regardless.
       actor <- cops_or_dash(session_user(), "")
       cops_audit_log("sel_clear", target = act$node, result = "initiated",
-                    reason = "oob lanplus", actor = actor,
+                    reason = "confirmed", actor = actor,
                     session_id = session_id)
-      job <- cops_oob_sel_async_start(act$node, clear = TRUE,
-                                      actor = actor)
+      job <- cops_sel_async_start_clear(act$node, actor = actor)
       if (is.null(job)) {
-        oob_sel_data(cops_error("backend_unreachable",
-                                "Could not launch the OOB SEL clear"))
+        sel_data(cops_error("backend_unreachable",
+                            "Could not launch the SEL clear"))
       } else {
-        job$journal_id <- cops_job_add("sel", act$node, "OOB SEL CLEAR",
+        job$journal_id <- cops_job_add("sel", act$node, "SEL CLEAR",
           actor = actor,
-          idempotency_key = cops_job_idem_key("oob.sel.clear", act$node))
-        oob_sel_loading(TRUE)
-        oob_sel_data(NULL)
+          idempotency_key = cops_job_idem_key("sel.clear", act$node))
+        sel_loading(TRUE)
+        sel_data(NULL)
         cops_set_busy(act$node, "sel", TRUE)
-        oob_sel_clear_job(job)
-      }
-    } else if (act$type == "agent_host") {
-      actor <- cops_or_dash(session_user(), "")
-      host_job_id <- cops_job_add("host", act$node,
-        paste0("HOST ", toupper(act$action)), actor = actor,
-        idempotency_key = cops_job_idem_key(
-          paste0("host.", act$action), act$node))
-      # The agent POST runs in a detached background job — the event loop
-      # stays responsive while the result is polled.
-      begun <- cops_svc_host_action_begin(act$node, act$action,
-                                          confirm = act$confirm,
-                                          actor = actor)
-      host_finish <- function(res) {
-        cops_job_update(host_job_id,
-          status = if (isTRUE(res$ok)) "done" else "failed",
-          progress = 1,
-          message = cops_or_dash(res$error$message, act$action))
-        agent_action_result(list(
-          ok = isTRUE(res$ok),
-          output = if (isTRUE(res$ok))
-            sprintf("%s dispatched (request %s)", act$action,
-                    res$data$request_id)
-          else cops_or_dash(res$error$message, "agent action failed")))
-        if (isTRUE(res$ok)) {
-          showNotification(sprintf("%s dispatched to %s via agent",
-                                   act$action, act$node),
-                           type = "message", duration = 5)
-        } else {
-          showNotification(cops_or_dash(res$error$message,
-                                        "agent action failed"),
-                           type = "error", duration = 6)
-        }
-      }
-      if (is.null(begun$job)) {
-        host_finish(begun)   # permission/confirmation/launch failure
-      } else {
-        agent_action_result(list(ok = NA, output = "Dispatching..."))
-        host_poll <- function() {
-          res <- cops_svc_host_action_finish(begun)
-          if (is.null(res)) {
-            cops_later(host_poll, 0.5)
-            return()
-          }
-          host_finish(res)
-        }
-        cops_later(host_poll, 0.3)
+        sel_clear_job(job)
       }
     } else if (act$type == "maint") {
       do_maintain(act)
     }
-  })
-
-  output$agent_action_output <- renderUI({
-    res <- agent_action_result()
-    if (is.null(res)) return(NULL)
-    cls <- if (isTRUE(res$ok)) "good" else if (isTRUE(is.na(res$ok))) "" else "bad"
-    div(class = paste("cops-ds-alert", cls), cops_or_dash(res$output, ""))
   })
 
   output$power_action_output <- renderUI({

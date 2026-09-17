@@ -70,7 +70,7 @@ export COPS_AUTH_DB="$WORK/auth.sqlite"
 export COPS_AUTH_MODE_FILE="$WORK/auth_mode"
 export COPS_AGENT_REGISTRY="$WORK/agent-registry.sqlite"
 export COPS_FETCH_STATUS_FILE="$WORK/fetch_status.json"
-export COPS_FETCH_LOCK="/tmp/cops-fetch-missing-uiverify.lock"
+export COPS_FETCH_LOCK="$WORK/fetch-missing.lock"
 # The fixture instance must never reach the production backend: point the
 # API-first command transport at a dead port and bound any spawned collector
 # so fixture clicks cannot fan out to real nodes.
@@ -115,6 +115,61 @@ cp "$APP_DIR/config/site.yml" "$WORK/site.yml"
 export COPS_SITE_CONFIG="$WORK/site.yml"
 # The setup wizard also writes the SNMP credential store — scope it too.
 export COPS_SNMP_CREDS_FILE="$WORK/snmp_creds.json"
+# jobs.sqlite / snapshot-history / other runtime DBs resolve under
+# COPS_CACHE_DIR / COPS_LIB_DIR — both scoped above, no separate env vars.
+
+# --- production-isolation guard -------------------------------------------------
+# Every writable COPS_* path MUST resolve inside $WORK.  A single escape
+# (fixture writing to /etc, /var/lib, or the repository config) previously
+# contaminated production state; this is now a hard startup failure.
+source "$APP_DIR/bin/cops-fixture-guard"
+cops_fixture_assert_isolation "$WORK" "${COPS_FIXTURE_WRITABLE_VARS[@]}" || {
+  echo "fixture isolation violated — refusing to launch" >&2
+  rm -rf "$WORK"; exit 4; }
+
+# --- production immutability regression -----------------------------------------
+# Snapshot metadata+hashes of protected production paths BEFORE the fixture
+# launches; compare after cleanup.  Config/credential/trust files only —
+# naturally-changing production telemetry (live collection output, console/
+# KVM token dirs, SQLite DBs and WAL/journal churn) is excluded so the check
+# measures fixture interference, not normal daemon activity.
+prot_snapshot() {
+  {
+    for d in /etc/cops-hpc-ops /etc/cops-hpc /etc/cops /etc/cops-agent \
+             /etc/cops-pki; do
+      [ -d "$d" ] || continue
+      find "$d" -type f \
+          ! -path "*/collection/*" ! -path "*/console-tokens/*" \
+          ! -path "*/kvm-tokens/*" ! -path "*.update.lock/*" \
+          ! -name "*.lock" \
+          -exec stat -c '%n %a %U:%G' {} \; -exec sha256sum {} \; 2>/dev/null
+    done
+    # /var/lib/cops: top-level structure check (mode/owner/name) — contents
+    # of live DBs/archives churn continuously and are excluded by name.
+    [ -d /var/lib/cops ] && \
+      find /var/lib/cops -mindepth 1 -maxdepth 1 \
+          ! -name "*.sqlite*" ! -name "*.rds" \
+          ! -name "*-wal" ! -name "*-shm" ! -name "*-journal" \
+          ! -name "sel-archive" ! -name "collection" \
+          ! -name "time-machine" ! -name "retired-assets" \
+          ! -name "agent-repo" ! -name "agent-manual" \
+          -printf '%M %u:%g %p\n' 2>/dev/null
+    for f in "$APP_DIR/config/site.yml" "$APP_DIR/config/racks.csv"; do
+      [ -f "$f" ] && { stat -c '%n %a %U:%G' "$f"; sha256sum "$f"; }
+    done
+  } | sort
+}
+PROT_SNAP="$WORK/.protected-paths.snapshot"
+prot_snapshot > "$PROT_SNAP"
+assert_production_untouched() {
+  local now="$WORK/.protected-paths.now"
+  prot_snapshot > "$now"
+  diff -q "$PROT_SNAP" "$now" >/dev/null && { rm -f "$now"; return 0; }
+  echo "PRODUCTION IMMUTABILITY FAIL — protected paths changed:" >&2
+  diff "$PROT_SNAP" "$now" >&2 | head -40
+  rm -f "$now"
+  return 1
+}
 
 if [ "$SETUP" = 1 ]; then
   # Seed the deployment as incomplete: the app renders the setup wizard
@@ -154,7 +209,17 @@ Rscript --vanilla -e \
   "setwd('$APP_DIR'); shiny::runApp('$APP_DIR', host='127.0.0.1', port=$PORT, launch.browser=FALSE)" \
   >"$WORK/app.log" 2>&1 &
 APP_PID=$!
-trap '[ "$KEEP" = 1 ] || { kill $APP_PID 2>/dev/null; wait $APP_PID 2>/dev/null; [ -n "$API_PID" ] && kill $API_PID 2>/dev/null; }; echo "workdir: $WORK"' EXIT
+echo "$APP_PID" > "$WORK/.fixture-pids"
+[ -n "$API_PID" ] && echo "$API_PID" >> "$WORK/.fixture-pids"
+
+# --- exact-PID cleanup ------------------------------------------------------------
+# Cleanup kills ONLY the exact recorded fixture PIDs, and only after
+# /proc/<pid>/environ proves fixture ownership (COPS_DEV_INSTANCE=1).
+# Shared implementation: bin/cops-fixture-guard.
+cleanup_fixture() {
+  [ "$KEEP" = 1 ] || cops_fixture_cleanup "$WORK/.fixture-pids"
+}
+trap 'cleanup_fixture; echo "workdir: $WORK"' EXIT
 
 if [ "$SETUP" = 1 ]; then
   for i in $(seq 1 30); do
@@ -183,5 +248,27 @@ else
   RC=$?
 fi
 
+# Setup-mode write isolation: every wizard write target must exist under
+# $WORK (proving writes went to the fixture) AND production must be
+# untouched (immutability check below).
+if [ "$SETUP" = 1 ]; then
+  for f in site.yml clusters.json snmp_creds.json auth.sqlite setup.json \
+           bmc_creds.json; do
+    [ -e "$WORK/$f" ] || echo "note: $f not written under \$WORK (may be legitimately absent)"
+  done
+  # Hard assertion on the files the wizard MUST have written.
+  ISO_RC=0
+  for f in site.yml auth.sqlite setup.json; do
+    [ -e "$WORK/$f" ] || { echo "ISOLATION FAIL: wizard write $f missing under \$WORK" >&2; ISO_RC=1; }
+  done
+  [ "$ISO_RC" = 0 ] || exit 4
+fi
+
+# Production immutability regression — any protected-path change fails the
+# run regardless of driver outcome.
+IMMUTABLE_RC=0
+assert_production_untouched || IMMUTABLE_RC=1
+
 echo "[done] artifacts in $RESULTS (app log: $WORK/app.log)"
+[ "$IMMUTABLE_RC" = 0 ] || exit 4
 exit $RC

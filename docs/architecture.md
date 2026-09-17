@@ -34,7 +34,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 | Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, agent API fan-out, merge/cache, reporting, notifications, audit, console helpers. **No BMC-network transport exists on this host.** |
 | Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally, plus local in-band IPMI where available. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
-| BMCs | iDRAC/BMC management controllers | **Explicit control plane only.** The `CopsOobProvider` (`R/services/oob_service.R`) opens a LANplus connection to a BMC only in response to an operator action (power, SEL list/clear, SOL). Nothing on `<COPS_MGMT>` polls, sweeps, or collects telemetry from a BMC. Verified `bmc_ip` metadata + a credential profile + `oob.*` permission are all required before any control is even offered. |
+| BMCs | iDRAC/BMC management controllers | **Explicit control plane only.** The `CopsOobProvider` (`R/services/oob_service.R`) opens a LANplus connection to a BMC only in response to an operator action (power, SOL) or a `CopsSelService` fallback (SEL read/clear when the agent path fails). Nothing on `<COPS_MGMT>` polls, sweeps, or collects telemetry from a BMC. Verified `bmc_ip` metadata + a credential profile + `oob.*` permission are all required before any control is even offered. |
 | Network/facility devices | switches, PDUs, UPSs, environmental | Polled by the dedicated management-side SNMP collector (`R/services/snmp_service.R`, `bin/cops-snmp-poll`). Read-only `get`/`bulkwalk`; credentials resolved server-side by `snmp_credential_ref` and never enter argv/logs. SNMP is never inside the node agent. |
 
 ## Deployment and remote access
@@ -78,35 +78,38 @@ OOB CONTROL PLANE (explicit, audited, journaled)
           +-- sel list / elist / info / clear
           +-- sol info / activate / deactivate
 
-    Server-class assets additionally expose OPEN BMC / KVM CONSOLE —
-    vendor-neutral browser navigation to https://<verified-bmc>/ (the
-    vendor's own remote console is launched by the operator inside the BMC
-    web UI; KVM is NOT a LANplus capability).  Vendor identification
-    (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro) selects the embedded
-    console provider where the runtime supports it; an unknown vendor
-    reports kvm_unsupported instead of hiding the control.
+    Server-class assets additionally expose OPEN BMC / KVM CONSOLE as two
+    distinct console session types inside the shared COPS noVNC popup:
+       bmc_web = Xvfb + Chromium -> https://<verified-bmc>/ + x11vnc
+                 (the BMC's own web UI embedded in the popup)
+       kvm     = BmcKvmProvider -> vendor remote console -> noVNC popup
+                 (Dell iDRAC, HPE iLO, Lenovo XCC, Supermicro, or an
+                  explicit bmc_provider/bmc_kvm declaration; an unknown
+                  vendor reports kvm_unsupported — never an alias for
+                  bmc_web, never a LANplus capability)
+    Session keys are node + console_type, so BMC Web and KVM coexist on
+    the same asset; popup titles carry the type label.
 
     Capability dependencies are split per tier:
-       BMC web / KVM navigation = verified endpoint + permission
-                                  (+ KVM provider for the console)
-       LANplus power/SEL/SOL    = verified endpoint + credential + permission
+       BMC web / KVM consoles    = verified endpoint + console permission
+                                   (+ KVM provider for the console)
+       LANplus power/SEL/SOL     = verified endpoint + credential + permission
     `cops_oob_capabilities()` reports each capability's availability and
     reason (endpoint_missing / kvm_unsupported / provider_missing /
     credential_missing / permission_denied); the Maintenance UI renders
     the Out-of-Band Management section for every server-class asset with
     disabled controls + reasons — capabilities are never silently hidden.
-    Management section for every server-class asset with disabled
-    controls + reasons — capabilities are never silently hidden.
     User-facing capability surfaces are declared in
     R/capability_registry.R and enforced by tests/test-capability-registry.R.
 ```
 
 Retired transports — **removed, not fallback**: Redfish, network
 IPMI telemetry (`ipmitool -H` sensor/FRU collection), management-side BMC
-sweeps, the OOB SEL fan-out collector, and management-side compute-node
-SSH collection. LANplus survives ONLY inside `CopsOobProvider` as an
-explicit control plane — it can never feed telemetry, freshness,
-schedules, or agent-offline fallback. Historical records may still carry
+sweeps, a standalone OOB SEL fan-out collector, and management-side
+compute-node SSH collection. LANplus survives ONLY inside
+`CopsOobProvider` as an explicit control plane and inside
+`CopsSelService` as the audited SEL fallback lane — it can never feed
+telemetry, freshness, or schedules. Historical records may still carry
 their labels; no runtime path can produce them.
 
 ## Runtime data-source separation
@@ -158,15 +161,24 @@ No runtime SSH to the head is required for normal scheduler collection or mainte
 
 ### Chassis power and SEL
 
-Power status reads `GET /api/v1/hardware/power`; mutations POST
+In-band power status reads `GET /api/v1/hardware/power`; mutations POST
 `/api/v1/hardware/power` with an allowlisted action (`on`, `off`, `cycle`,
 `reset`). The agent executes `ipmitool -I open chassis power <action>`
-locally. SEL reads `GET /api/v1/sel`; clears POST `/api/v1/sel/clear` and
-are re-read for verification.
+locally. The single user-facing power surface is Maintenance →
+Out-of-Band Management → POWER CONTROL, which executes LANplus
+`chassis power` through `CopsOobProvider` behind the drain interlock;
+the Target Agent host-action backend (`reboot`/`shutdown`) remains an
+internal API with no drawer control.
 
-**Consequence:** powering on a fully powered-off host is unavailable —
-the agent is offline too, and no out-of-band provider exists. The UI
-disables the action and explains why rather than failing silently.
+SEL is served by `CopsSelService` (`R/services/sel_service.R`): the agent
+`GET /api/v1/sel` read is primary, `POST /api/v1/sel/clear` is the
+primary clear, and `CopsOobProvider` LANplus `sel elist`/`sel clear` is
+the audited fallback lane — engaged only on agent failure (reads) or
+definitive non-execution (`agent_offline`/`unreachable`/`unsupported`;
+clears). An empty healthy SEL never triggers fallback; a `timeout` never
+falls back for clear. Records carry `source_type`/`transport` provenance
+and one normalized store feeds both the Node → SEL tab and Hardware
+Issues.
 
 ## Data publication
 

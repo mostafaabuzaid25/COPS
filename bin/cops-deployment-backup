@@ -3,19 +3,130 @@
 #
 # Creates /var/backups/cops/<backup_id>/ containing everything required to
 # roll back the deployment, then VERIFIES the result: manifest present,
-# expected critical files present, SHA-256 check passes, SQLite integrity
-# checks pass.  backup-report.json carries rollback_ready=true ONLY when
-# verification succeeded — cops-uninstall refuses to proceed without it.
+# every required source copied with source-path identity preserved,
+# SHA-256 check passes, SQLite integrity checks pass, trust material
+# coverage proven, and a restore rehearsal into a temporary root succeeds.
+# backup-report.json carries rollback_ready=true ONLY when all of that
+# passed — cops-uninstall refuses to proceed without it.
+#
+# Layout: every absolute source /a/b/c lands at files/a/b/c — the full
+# source path is preserved, never flattened to a basename.  The repository
+# is preserved twice: a self-contained git bundle (offline rollback — no
+# GitHub dependency) plus a worktree tarball for uncommitted/untracked
+# work, with meta/untracked-files.txt proving coverage.
 #
 # Secrets ARE included — a rollback must restore trust material.  The
 # archive is root-only (dir 0700, report/manifest 0600).
 #
 # Usage:
 #   bin/cops-deployment-backup [--dest /var/backups/cops] [--quiet]
+#   bin/cops-deployment-backup rehearse <backup_dir>   # restore rehearsal
+#   bin/cops-deployment-backup --print-sources          # coverage list
 set -euo pipefail
 
+SELF="$(realpath -m "$0")"   # absolute — re-invocation must survive cd
 COPS_BASE="${COPS_BASE:-/opt/COPS}"
+COPS_BASE_REL="${COPS_BASE#/}"
 DEST="${BACKUP_DEST:-/var/backups/cops}"
+source "$COPS_BASE/bin/cops-deployment-paths"
+
+say() { [ "${QUIET:-0}" = "1" ] || echo "$*"; }
+
+# ---------------------------------------------------------------------------
+# --print-sources: emit every absolute source path the coverage plan would
+# back up (existing or not) — used by the coverage test to prove the
+# uninstall deletion set is fully covered.
+# ---------------------------------------------------------------------------
+if [ "${1:-}" = "--print-sources" ]; then
+  for f in "${COPS_DEPLOY_REPO_FILES[@]}"; do
+    printf '%s\n' "$COPS_BASE/$f"
+  done
+  for p in $(cops_full_reset_paths) \
+             "${COPS_DEPLOY_UNIT_GLOBS[@]}" \
+             "${COPS_DEPLOY_AUX_GLOBS[@]}" \
+             "${COPS_DEPLOY_SECRET_FILES[@]}" \
+             "${COPS_DEPLOY_TRUST_SCAN_DIRS[@]}"; do
+    printf '%s\n' "$p"
+  done
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# rehearse: restore rehearsal into a TEMPORARY root.  A backup is not
+# rollback-ready until this passes.  Never touches production paths.
+# ---------------------------------------------------------------------------
+if [ "${1:-}" = "rehearse" ]; then
+  BK="${2:-}"
+  [ -n "$BK" ] && [ -d "$BK/files" ] || {
+    echo "usage: cops-deployment-backup rehearse <backup_dir>" >&2; exit 2; }
+  BK="$(realpath -m "$BK")"
+  ROOT="$(mktemp -d /tmp/cops-restore-rehearsal.XXXXXX)"
+  trap 'rm -rf "$ROOT"' EXIT
+  fails=0
+  rcheck() { if "$@"; then echo "  PASS $1"; else echo "  FAIL $1"; fails=$((fails+1)); fi; }
+  echo "restore rehearsal: $BK -> $ROOT (temporary root only)"
+
+  # 1. archive integrity + path-preserved shape (verify in place — the
+  #    manifest is relative to the backup root, no copy needed).
+  rcheck bash -c "cd '$BK' && [ -s manifest.sha256 ] && sha256sum -c manifest.sha256 >/dev/null 2>&1"
+  for top in etc var opt usr; do
+    [ -d "$BK/files/$top" ] && { echo "  PASS path-preserved top dir: files/$top"; break; }
+  done
+  [ -d "$BK/files/etc" ] || [ -d "$BK/files/var" ] || [ -d "$BK/files/opt" ] \
+    || { echo "  FAIL no path-preserved tree under files/"; fails=$((fails+1)); }
+  [ -d "$BK/files/etc-tree" ] \
+    && { echo "  FAIL basename-flattened etc-tree/ layout present"; fails=$((fails+1)); } || true
+
+  # 2. git bundle restores the deployed revision offline.  (bundle verify
+  #    needs a repo context — run it inside the clone, not the backup dir.)
+  if [ -f "$BK/git/cops.bundle" ]; then
+    if git clone -q "$BK/git/cops.bundle" "$ROOT/repo-check" 2>/dev/null; then
+      rcheck git -C "$ROOT/repo-check" bundle verify "$BK/git/cops.bundle"
+      want="$(cat "$BK/meta/git-commit" 2>/dev/null || echo '')"
+      got="$(git -C "$ROOT/repo-check" rev-parse HEAD 2>/dev/null || echo '')"
+      [ -n "$want" ] && [ "$want" = "$got" ] \
+        && echo "  PASS bundle HEAD == deployed commit" \
+        || { echo "  FAIL bundle HEAD $got != $want"; fails=$((fails+1)); }
+    else
+      echo "  FAIL bundle clone"; fails=$((fails+1))
+    fi
+  else
+    echo "  FAIL git/cops.bundle missing"; fails=$((fails+1))
+  fi
+
+  # 3. worktree tar restores uncommitted/untracked state.
+  if [ -f "$BK/repository-worktree.tar" ]; then
+    mkdir -p "$ROOT/worktree"
+    rcheck tar -xf "$BK/repository-worktree.tar" -C "$ROOT/worktree"
+  fi
+
+  # 4. inventory validates: racks.csv parses with the canonical header.
+  RC="$BK/files/$COPS_BASE_REL/config/racks.csv"
+  [ -f "$RC" ] || RC="$(find "$BK/files" -name racks.csv -path '*config*' | head -1)"
+  if [ -f "$RC" ]; then
+    rcheck python3 -c "import csv;r=list(csv.reader(open('$RC')));assert r and 'hostname' in r[0],'bad header'"
+  else
+    echo "  FAIL racks.csv not present in backup"; fails=$((fails+1))
+  fi
+
+  # 5. SQLite databases open + integrity_check (read-only against archive).
+  while IFS= read -r -d '' db; do
+    rcheck python3 -c "import sqlite3;c=sqlite3.connect('file:$db?mode=ro',uri=True);assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'"
+  done < <(find "$BK/files" -type f \( -name '*.sqlite' -o -name '*.db' -o -name '*.sqlite3' \) -print0 2>/dev/null)
+
+  # 6. certificates parse; private keys non-empty.
+  while IFS= read -r -d '' f; do
+    if openssl x509 -in "$f" -noout 2>/dev/null; then
+      rcheck openssl x509 -in "$f" -noout -subject
+    elif grep -q "PRIVATE KEY" "$f" 2>/dev/null; then
+      rcheck test -s "$f"
+    fi
+  done < <(find "$BK/files" -type f \( -name '*.crt' -o -name '*.pem' -o -name '*.key' -o -name '*.cert' \) -print0 2>/dev/null)
+
+  if [ "$fails" = 0 ]; then echo "REHEARSAL PASS"; exit 0; fi
+  echo "REHEARSAL FAIL ($fails checks failed)" >&2; exit 1
+fi
+
 QUIET=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -25,119 +136,240 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-say() { [ "$QUIET" = "1" ] || echo "$*"; }
-
 BACKUP_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 BACKUP_DIR="$DEST/$BACKUP_ID"
-mkdir -p "$BACKUP_DIR/files" "$BACKUP_DIR/meta"
-chmod 0700 "$DEST" "$BACKUP_DIR" "$BACKUP_DIR/files" "$BACKUP_DIR/meta"
+mkdir -p "$BACKUP_DIR/files" "$BACKUP_DIR/meta" "$BACKUP_DIR/git"
+chmod 0700 "$DEST" "$BACKUP_DIR" "$BACKUP_DIR/files" "$BACKUP_DIR/meta" "$BACKUP_DIR/git"
 
 say "cops-deployment-backup: id=$BACKUP_ID dest=$BACKUP_DIR"
 
-# --- repository revision + uncommitted state --------------------------------
+# --- per-source outcome tracking --------------------------------------------
+# Every planned source lands in ITEMS as a manifest row; a copy failure on an
+# existing required path immediately makes the backup non-rollback-ready.
+ITEMS_TSV="$BACKUP_DIR/meta/.items.tsv"
+: > "$ITEMS_TSV"
+FAILED=0; COPIED=0; ABSENT=0; OPT_ABSENT=0
+
+# sqlite_consistent_copy <src_db> <dest_db> — online-backup API snapshot.
+# A live SQLite file cannot be copied safely with cp (WAL churn races and
+# inconsistent main+wal pairs).  The Python sqlite3 backup API produces a
+# consistent standalone DB; stale -wal/-shm/-journal siblings must never
+# accompany it or recovery would replay mismatched journals.
+sqlite_consistent_copy() {
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 - "$1" "$2" <<'PY' 2>/dev/null
+import sqlite3, sys, os
+src, dst = sys.argv[1], sys.argv[2]
+tmp = dst + ".backup-tmp"
+try:
+    s = sqlite3.connect("file:%s?mode=ro" % src, uri=True)
+    d = sqlite3.connect(tmp)
+    with d:
+        s.backup(d)
+    s.close(); d.close()
+    st = os.stat(src)
+    os.chmod(tmp, st.st_mode & 0o7777)
+    try: os.chown(tmp, st.st_uid, st.st_gid)
+    except OSError: pass
+    os.replace(tmp, dst)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PY
+}
+
+is_sqlite_file() {
+  case "$1" in *.sqlite|*.db|*.sqlite3) return 0 ;; *) return 1 ;; esac
+}
+
+# copy_item <abs_source> <required|optional>
+# Preserves the FULL source path: /etc/a/b -> files/etc/a/b.
+# Directories retry once — a file vanishing mid-copy on a live system is
+# transient, not a real failure.  SQLite files inside a copied tree are
+# re-snapshotted consistently afterwards.
+copy_item() {
+  local src="$1" req="${2:-required}" status rel dest
+  rel="${src#/}"
+  if [ ! -e "$src" ]; then
+    if [ "$req" = "required" ]; then status="absent"; ABSENT=$((ABSENT+1));
+    else status="optional_absent"; OPT_ABSENT=$((OPT_ABSENT+1)); fi
+    printf '%s\t%s\t%s\t%s\n' "$src" "files/$rel" "$req" "$status" >> "$ITEMS_TSV"
+    return 0
+  fi
+  dest="$BACKUP_DIR/files/$rel"
+  mkdir -p "$(dirname "$dest")"
+  # Copy to a temp sibling then rename: a failed first attempt must not let
+  # the retry nest src inside a partially-created dest directory.
+  cp_into() {  # cp_into <src> <dest>
+    local dtmp="$2.copytmp"
+    rm -rf "$dtmp" 2>/dev/null
+    if cp -a "$1" "$dtmp" 2>/dev/null; then
+      rm -rf "$2" 2>/dev/null && mv "$dtmp" "$2" && return 0
+    fi
+    rm -rf "$dtmp" 2>/dev/null
+    return 1
+  }
+  if [ -d "$src" ]; then
+    if cp_into "$src" "$dest" || cp_into "$src" "$dest"; then
+      status="copied"
+    else
+      status="failed"
+    fi
+    if [ "$status" = "copied" ]; then
+      local sdb srel ddb
+      while IFS= read -r -d '' sdb; do
+        srel="${sdb#$src/}"; ddb="$dest/$srel"
+        if sqlite_consistent_copy "$sdb" "$ddb"; then
+          rm -f "$ddb-wal" "$ddb-shm" "$ddb-journal"
+        fi
+      done < <(find "$src" -type f \( -name '*.sqlite' -o -name '*.db' -o -name '*.sqlite3' \) -print0 2>/dev/null)
+    fi
+  elif is_sqlite_file "$src"; then
+    if sqlite_consistent_copy "$src" "$dest" || cp_into "$src" "$dest"; then
+      status="copied"; rm -f "$dest-wal" "$dest-shm" "$dest-journal"
+    else
+      status="failed"
+    fi
+  else
+    if cp_into "$src" "$dest" || cp_into "$src" "$dest"; then
+      status="copied"
+    else
+      status="failed"
+    fi
+  fi
+  if [ "$status" = "copied" ]; then COPIED=$((COPIED+1));
+  else FAILED=$((FAILED+1)); say "  COPY-FAILED: $src"; fi
+  printf '%s\t%s\t%s\t%s\n' "$src" "files/$rel" "$req" "$status" >> "$ITEMS_TSV"
+}
+
+# --- repository revision + uncommitted state ---------------------------------
 cd "$COPS_BASE"
 git rev-parse HEAD > "$BACKUP_DIR/meta/git-commit" 2>/dev/null || true
 git status --porcelain > "$BACKUP_DIR/meta/git-status.txt" 2>/dev/null || true
 git diff > "$BACKUP_DIR/meta/git-diff.patch" 2>/dev/null || true
 git diff --cached > "$BACKUP_DIR/meta/git-diff-staged.patch" 2>/dev/null || true
+git branch --show-current > "$BACKUP_DIR/meta/git-branch" 2>/dev/null || true
+git ls-files --others --exclude-standard > "$BACKUP_DIR/meta/untracked-files.txt" 2>/dev/null || true
 
-# --- copy-with-manifest helper ----------------------------------------------
-# Collect one file into files/ preserving its path shape.
-collect() {
-  local src="$1"
-  [ -e "$src" ] || return 0
-  local rel="${src#/}"
-  mkdir -p "$BACKUP_DIR/files/$(dirname "$rel")"
-  cp -a "$src" "$BACKUP_DIR/files/$rel" 2>/dev/null || true
-}
-# Repo-relative collect: lands at files/<repo-relative path>.
-collect_repo() {
-  local rel="$1"
-  [ -e "$COPS_BASE/$rel" ] || return 0
-  mkdir -p "$BACKUP_DIR/files/$(dirname "$rel")"
-  cp -a "$COPS_BASE/$rel" "$BACKUP_DIR/files/$rel" 2>/dev/null || true
-}
-
-# Repository config (repo-relative layout: files/config/…)
-for f in racks.csv rack_pdus.csv site.yml snmp_assets.csv notifications.yml \
-         integrations.yml clusters.json report.yml hosts.json bmc_map.txt \
-         auth.yml permissions.yml ; do
-  collect_repo "config/$f"
-done
-# Live config roots (absolute layout: files/etc/…)
-for f in \
-  /etc/cops/cops.env /etc/cops-hpc-ops/site.yml /etc/cops-hpc-ops/racks.csv \
-  /etc/cops-hpc-ops/rack_pdus.csv /etc/cops-hpc-ops/snmp_assets.csv \
-  /etc/cops-hpc-ops/snmp_creds.json /etc/cops-hpc-ops/notifications.yml \
-  /etc/cops-hpc-ops/api.token /etc/cops-hpc-ops/exporter.token \
-  /etc/cops-hpc/bmc_creds.json /etc/cops/security.yml \
-  /etc/cops/proxy.secret /etc/cops/bootstrap-proxy.secret ; do
-  collect "$f"
-done
-# Credential/profile trees and trust material (dirs).  Repo dirs land at
-# files/<repo-relative>; absolute dirs land at files/etc-tree/<basename>—
-# keep them distinct so a repo dir and an /etc dir never collide.
-if [ -d "$COPS_BASE/config/snmp_profiles" ]; then
-  mkdir -p "$BACKUP_DIR/files/config"
-  cp -a "$COPS_BASE/config/snmp_profiles" "$BACKUP_DIR/files/config/" 2>/dev/null || true
+# Self-contained git backup — offline rollback, no GitHub/network dependency.
+BUNDLE_OK="skipped"
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  refs="HEAD"
+  git show-ref --verify --quiet refs/heads/Development && refs="$refs refs/heads/Development" || true
+  if git bundle create "$BACKUP_DIR/git/cops.bundle" $refs >/dev/null 2>&1 \
+     && git bundle verify "$BACKUP_DIR/git/cops.bundle" >/dev/null 2>&1; then
+    BUNDLE_OK="verified"
+  else
+    BUNDLE_OK="failed"; FAILED=$((FAILED+1))
+    say "  COPY-FAILED: git bundle"
+  fi
 fi
-for d in \
-  /etc/cops-hpc-ops/snmp_profiles \
-  /etc/cops-hpc-ops/ca /etc/cops-hpc-ops/mgmt-ca /etc/cops-hpc-ops/enrollment-ca \
-  /etc/cops-hpc-ops/certs /etc/cops-hpc-ops/agent-ca \
-  /etc/cops-hpc/ca /etc/cops/ca ; do
-  if [ -d "$d" ]; then
-    mkdir -p "$BACKUP_DIR/files/etc-tree"
-    cp -a "$d" "$BACKUP_DIR/files/etc-tree/" 2>/dev/null || true
-  fi
-done
-# Runtime state: DBs, registry, jobs, history, console tokens, audit log.
-# Distinct labels — /var/lib/cops-hpc-ops and /var/cache/cops-hpc-ops share
-# a basename and must not merge.
-for pair in \
-  "/var/lib/cops:var-lib-cops" \
-  "/var/lib/cops-hpc-ops:var-lib-cops-hpc-ops" \
-  "/var/lib/cops-auth:var-lib-cops-auth" \
-  "/var/lib/cops-ops-state:var-lib-cops-ops-state" \
-  "/var/cache/cops-hpc-ops:var-cache-cops-hpc-ops" ; do
-  d="${pair%%:*}"; lbl="${pair##*:}"
-  if [ -d "$d" ]; then
-    mkdir -p "$BACKUP_DIR/files/state/$lbl"
-    cp -a "$d/." "$BACKUP_DIR/files/state/$lbl/" 2>/dev/null || true
-  fi
-done
-collect /var/log/cops-hpc-ops/audit.log
-# systemd units + related deployment units
-mkdir -p "$BACKUP_DIR/files/systemd"
-for u in /etc/systemd/system/cops*.service /etc/systemd/system/cops*.timer \
-         /usr/lib/systemd/system/cops*.service ; do
-  [ -e "$u" ] && cp -a "$u" "$BACKUP_DIR/files/systemd/" 2>/dev/null || true
-done
-# reverse proxy / tunnel config
-for f in /etc/nginx/conf.d/cops*.conf /etc/httpd/conf.d/cops*.conf \
-         /etc/cops-hpc-ops/tunnel*.conf ; do
-  collect "$f"
+
+# Worktree archive: uncommitted/untracked state needed for recovery.
+# Excludes .git (the bundle provides it), regenerable UI test artifacts,
+# and the backup destination itself when nested under the repo.
+tar --exclude='./.git' \
+    --exclude='./tests/ui/results' \
+    --exclude='./node_modules' \
+    --exclude="${DEST#/}" \
+    -cf "$BACKUP_DIR/repository-worktree.tar" -C "$COPS_BASE" . 2>/dev/null \
+  || { FAILED=$((FAILED+1)); say "  COPY-FAILED: repository-worktree.tar"; }
+
+# Prove every untracked file is in the tarball or explicitly excluded.
+while IFS= read -r uf; do
+  case "$uf" in tests/ui/results/*|node_modules/*) continue ;; esac
+  tar -tf "$BACKUP_DIR/repository-worktree.tar" "./$uf" >/dev/null 2>&1 \
+    || tar -tf "$BACKUP_DIR/repository-worktree.tar" "$uf" >/dev/null 2>&1 \
+    || { FAILED=$((FAILED+1)); say "  UNTRACKED-NOT-ARCHIVED: $uf"; }
+done < "$BACKUP_DIR/meta/untracked-files.txt"
+
+# --- deployment sources -------------------------------------------------------
+# Repo desired-state files (administrator-owned; also inside the worktree
+# tar — kept individually so rollback can inspect them directly).
+for f in "${COPS_DEPLOY_REPO_FILES[@]}"; do
+  copy_item "$COPS_BASE/$f" required
 done
 
-# --- manifest + SHA-256 ------------------------------------------------------
+# Every path the full reset can delete — required coverage when it exists.
+while IFS= read -r p; do
+  [ "$p" = "$COPS_BASE" ] && continue   # covered by bundle+worktree tar
+  copy_item "$p" required
+done < <(cops_full_reset_paths | sort -u)
+
+# Unit files (patterns are literal — expand each at the use site).
+shopt -s nullglob
+for pat in "${COPS_DEPLOY_UNIT_GLOBS[@]}"; do
+  for u in $pat; do copy_item "$u" required; done
+done
+# Auxiliary deployment config (optional).
+for pat in "${COPS_DEPLOY_AUX_GLOBS[@]}"; do
+  for f in $pat; do copy_item "$f" optional; done
+done
+# Explicit credential/secret files.
+for f in "${COPS_DEPLOY_SECRET_FILES[@]}"; do
+  copy_item "$f" required
+done
+shopt -u nullglob
+
+# --- trust material verification ----------------------------------------------
+# Walk the trust scan dirs for certificates/keys; record path, presence,
+# mode, owner, hash and (for parseable certs) subject/fingerprint.  An
+# existing private key absent from the backup fails rollback readiness.
+TRUST_TSV="$BACKUP_DIR/meta/.trust.tsv"
+: > "$TRUST_TSV"
+TRUST_MISSING=0
+trust_row() {  # path present mode owner hash detail
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" >> "$TRUST_TSV"
+}
+scan_trust_file() {
+  local f="$1" mode owner hash detail backup_path
+  mode="$(stat -c '%a' "$f" 2>/dev/null || echo '?')"
+  owner="$(stat -c '%U:%G' "$f" 2>/dev/null || echo '?')"
+  hash="$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1 || echo '')"
+  detail=""
+  if openssl x509 -in "$f" -noout 2>/dev/null; then
+    detail="$(openssl x509 -in "$f" -noout -subject -fingerprint -sha256 2>/dev/null | tr '\n' ' ')"
+  elif grep -q "PRIVATE KEY" "$f" 2>/dev/null; then
+    detail="private-key"
+  fi
+  backup_path="$BACKUP_DIR/files/${f#/}"
+  if [ -e "$backup_path" ]; then
+    trust_row "$f" "yes" "$mode" "$owner" "$hash" "$detail"
+  else
+    trust_row "$f" "MISSING-BACKUP" "$mode" "$owner" "$hash" "$detail"
+    TRUST_MISSING=$((TRUST_MISSING+1))
+    say "  TRUST-NOT-BACKED-UP: $f"
+  fi
+}
+shopt -s nullglob
+for d in "${COPS_DEPLOY_TRUST_SCAN_DIRS[@]}"; do
+  [ -d "$d" ] || continue
+  while IFS= read -r -d '' f; do scan_trust_file "$f"; done \
+    < <(find "$d" -type f \( -name '*.crt' -o -name '*.pem' -o -name '*.key' \
+         -o -name '*.cert' -o -name '*.csr' \) -print0 2>/dev/null)
+done
+for f in "${COPS_DEPLOY_SECRET_FILES[@]}"; do
+  [ -f "$f" ] && scan_trust_file "$f"
+done
+shopt -u nullglob
+
+# --- manifest + SHA-256 --------------------------------------------------------
 cd "$BACKUP_DIR"
-find files meta -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256 2>/dev/null || true
+find files git -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+sha256sum repository-worktree.tar >> manifest.sha256 2>/dev/null || true
 chmod 0600 manifest.sha256
 
-# --- verification ------------------------------------------------------------
+# --- verification ----------------------------------------------------------------
 VERIFY_OK=1
 fail_verify() { VERIFY_OK=0; say "  VERIFY-FAIL: $*"; }
 
-# 1. archive readable + manifest present
 [ -s manifest.sha256 ] || fail_verify "manifest.sha256 missing/empty"
 sha256sum -c manifest.sha256 >/dev/null 2>&1 || fail_verify "sha256 verification failed"
-
-# 2. critical files present
-for crit in files/config/racks.csv meta/git-commit ; do
-  [ -e "$crit" ] || fail_verify "critical file missing: $crit"
+[ "$FAILED" = 0 ] || fail_verify "$FAILED source(s) failed to copy"
+[ "$TRUST_MISSING" = 0 ] || fail_verify "$TRUST_MISSING trust file(s) not backed up"
+for crit in meta/git-commit git/cops.bundle repository-worktree.tar; do
+  [ -e "$crit" ] || fail_verify "critical artifact missing: $crit"
 done
 
-# 3. DB integrity where sqlite3 is available
 DB_OK="skipped"
 if command -v sqlite3 >/dev/null 2>&1; then
   DB_OK="pass"
@@ -149,19 +381,69 @@ if command -v sqlite3 >/dev/null 2>&1; then
         ;;
     esac
   done < <(find files -type f -print0)
+elif command -v python3 >/dev/null 2>&1; then
+  # No sqlite3 CLI — Python's sqlite3 module runs the same integrity_check.
+  DB_OK="pass"
+  while IFS= read -r -d '' db; do
+    case "$db" in
+      *.sqlite|*.db|*.sqlite3)
+        python3 -c "import sqlite3,sys;c=sqlite3.connect('file:$db?mode=ro',uri=True);sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" 2>/dev/null \
+          || { DB_OK="fail"; fail_verify "sqlite integrity: $db"; }
+        ;;
+    esac
+  done < <(find files -type f -print0)
 fi
 
-# 4. report
+# --- restore rehearsal (into a temp root — never production) ---------------------
+REHEARSAL="skipped"
+if [ "$VERIFY_OK" = 1 ]; then
+  if "$SELF" rehearse "$BACKUP_DIR" > meta/rehearsal.log 2>&1; then
+    REHEARSAL="pass"
+  else
+    REHEARSAL="fail"; fail_verify "restore rehearsal failed (see meta/rehearsal.log)"
+  fi
+fi
+
+# --- report ----------------------------------------------------------------------
 GIT_COMMIT="$(cat meta/git-commit 2>/dev/null || echo unknown)"
 NFILES=$(find files -type f | wc -l)
 SIZE=$(du -sb files | cut -f1)
+EXPECTED=$(wc -l < "$ITEMS_TSV")
 [ "$VERIFY_OK" = "1" ] && READY=true || READY=false
 
 CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 - "$BACKUP_DIR" "$BACKUP_ID" "$CREATED_AT" "$GIT_COMMIT" \
-          "$NFILES" "$SIZE" "$DB_OK" "$READY" <<'PYEOF' || {
-import json, sys
-(d, bid, created, commit, nfiles, nbytes, db_ok, ready) = sys.argv[1:9]
+          "$NFILES" "$SIZE" "$DB_OK" "$READY" "$BUNDLE_OK" "$REHEARSAL" \
+          "$EXPECTED" "$COPIED" "$ABSENT" "$OPT_ABSENT" "$FAILED" \
+          "$TRUST_MISSING" <<'PYEOF' || {
+import json, sys, os
+(d, bid, created, commit, nfiles, nbytes, db_ok, ready, bundle, rehearsal,
+ expected, copied, absent, opt_absent, failed, trust_missing) = sys.argv[1:17]
+
+sources = []
+with open(os.path.join(d, "meta", ".items.tsv")) as fh:
+    for line in fh:
+        src, dest, req, status = line.rstrip("\n").split("\t")
+        backup_path = os.path.join(d, dest)
+        sources.append({
+            "source": src,
+            "destination": dest,
+            "exists": status != "optional_absent" or os.path.exists(src),
+            "required_if_present": req == "required",
+            "copy_status": status,
+            "sha256_verified": status == "copied" and os.path.exists(backup_path),
+        })
+
+trust = []
+tp = os.path.join(d, "meta", ".trust.tsv")
+if os.path.exists(tp):
+    with open(tp) as fh:
+        for line in fh:
+            path, present, mode, owner, h, detail = line.rstrip("\n").split("\t")
+            trust.append({"path": path, "present": present == "yes",
+                          "mode": mode, "owner": owner, "sha256": h,
+                          "detail": detail})
+
 report = {
   "backup_id": bid,
   "created_at": created,
@@ -169,9 +451,18 @@ report = {
   "files": int(nfiles),
   "bytes": int(nbytes),
   "databases_integrity": db_ok,
-  "certificates_included": True,
+  "git_bundle": bundle,
+  "restore_rehearsal": rehearsal,
+  "expected_source_count": int(expected),
+  "copied_source_count": int(copied),
+  "absent_source_count": int(absent),
+  "missing_optional_count": int(opt_absent),
+  "failed_source_count": int(failed),
+  "trust_missing_count": int(trust_missing),
+  "trust_material": trust,
+  "sources": sources,
   "manifest": "manifest.sha256",
-  "rollback_ready": ready == "true"
+  "rollback_ready": ready == "true",
 }
 with open(d + "/backup-report.json", "w") as fh:
     json.dump(report, fh, indent=2)
@@ -180,6 +471,7 @@ PYEOF
   VERIFY_OK=0
   READY=false
 }
+rm -f meta/.items.tsv meta/.trust.tsv
 chmod 0600 backup-report.json 2>/dev/null || true
 
 if [ "$READY" = "true" ]; then

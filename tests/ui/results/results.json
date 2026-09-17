@@ -287,7 +287,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 25s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 27s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
   },
   {
     "name": "seeded profile listed",
@@ -505,7 +505,22 @@
     "extra": ""
   },
   {
-    "name": "VIEW SEL present + disabled (credential missing)",
+    "name": "POWER ON/OFF/RESET/CYCLE present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "VIEW SEL absent from Maintenance (SEL tab is canonical)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "CLEAR SEL absent from Maintenance (SEL tab is canonical)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no OS lifecycle controls in Maintenance",
     "ok": true,
     "extra": ""
   },
@@ -535,12 +550,32 @@
     "extra": ""
   },
   {
-    "name": "comp340 VIEW SEL enabled",
+    "name": "comp340 no OOB SEL controls in Maintenance",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 no OS lifecycle controls",
     "ok": true,
     "extra": ""
   },
   {
     "name": "comp340 power ON gated by drain interlock",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "SEL tab shows REFRESH control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "SEL tab shows CLEAR SEL control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "SEL tab shows EXPORT control",
     "ok": true,
     "extra": ""
   },
@@ -577,7 +612,7 @@
   {
     "name": "gen001 KVM not supported (explicit reason)",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        cpu\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-17T08:54:16Z\n "
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        cpu\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-17T17:52:00Z\n "
   },
   {
     "name": "no horizontal overflow (Racks)",
