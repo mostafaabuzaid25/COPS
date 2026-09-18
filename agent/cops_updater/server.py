@@ -265,7 +265,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             result = stage_update(
                 request_id, package,
                 body.get("desired_version") or body.get("version"),
-                srv, repo_key=str(body.get("repo_key") or ""))
+                srv, repo_key=str(body.get("repo_key") or ""),
+                edge_ip=getattr(self.server.cfg, "edge_ip", ""))
         else:
             params = None
             if operation == "agent.set_profile":

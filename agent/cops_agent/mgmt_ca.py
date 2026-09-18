@@ -92,11 +92,12 @@ def ensure_mgmt_ca(cfg, quiet=False):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.load_verify_locations(cfg.ca_file)
         ctx.check_hostname = True
-        req = urllib.request.Request(url + MGMT_CA_PATH)
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=ctx))
-        with opener.open(req, timeout=15) as resp:
-            pem = resp.read()
+        from . import edgeconn
+        status, pem = edgeconn.request(
+            url + MGMT_CA_PATH, ctx=ctx,
+            pin_ip=getattr(cfg, "edge_ip", ""), timeout=15)
+        if not (200 <= status < 300):
+            return None
         if b"BEGIN CERTIFICATE" not in pem:
             return None
         d = os.path.dirname(MGMT_CA_FILE)

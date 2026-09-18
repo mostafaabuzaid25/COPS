@@ -51,7 +51,10 @@ ssh_timeout: 180
 
 # Management edge listener advertised to agents (enrollment + repo), and the
 # private cluster domain used for host entries / certificate SANs.
-mgmt_edge: "https://192.168.207.215:3836"
+# hpcmgmt1t fabric — ens2f0np0, 192.168.223.215/20 — the only edge the
+# compt*/gput* node fabric can reach (hpcmgmt1/192.168.207.215 is legacy).
+mgmt_edge: "https://192.168.223.215:3836"
+mgmt_ip: "192.168.223.215"
 mgmt_priv_domain: "priv.cwru.edu"
 
 # Fleet Update-All: unlocked (COPS_AGENT_UPDATE_ALL=1 equivalent).  Pinned

@@ -138,8 +138,18 @@ def _post_enroll(server, token, payload, ca_file=None):
             ctx = ssl.create_default_context()
     # No-DNS installs: COPS_MGMT_RESOLVE_IP pins the TCP destination while
     # SNI/verification still use the URL hostname — the equivalent of
-    # curl --resolve, with no /etc/hosts write.
-    resolve_ip = os.environ.get("COPS_MGMT_RESOLVE_IP", "").strip()
+    # curl --resolve, with no /etc/hosts write.  COPS_AGENT_EDGE_IP is the
+    # persisted proven-path pin (agent.yml edge_ip) for re-runs.
+    resolve_ip = os.environ.get("COPS_MGMT_RESOLVE_IP", "").strip() or \
+        os.environ.get("COPS_AGENT_EDGE_IP", "").strip()
+    if not resolve_ip:
+        # Standalone re-enroll (operator re-run): the install-persisted
+        # edge_ip in agent.yml is the proven path — reuse it.
+        from .config import load_config_file, DEFAULT_CONFIG_PATH
+        cfg_file = os.environ.get("COPS_AGENT_CONFIG", DEFAULT_CONFIG_PATH)
+        resolve_ip = str(load_config_file(cfg_file).get("edge_ip") or "")
+        if not _IP_RE.match(resolve_ip):
+            resolve_ip = ""
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                  headers=headers, method="POST")
     if resolve_ip and url.startswith("https://"):
@@ -416,19 +426,27 @@ def cmd_setup(args):
     except Exception:
         det = {}
     try:
-        host = server.split("://")[-1].split("/")[0]
-        host = host.rsplit(":", 1)[0].strip("[]")
+        hostport = server.split("://")[-1].split("/")[0]
+        host, _, _p = hostport.rpartition(":")
+        host = (host or hostport).strip("[]")
+        eport = int(_p) if _p.isdigit() else (
+            443 if server.startswith("https://") else 80)
+        # The installer's proven edge address — re-proved here so the
+        # enrollment facts carry the real path, not a DNS guess.
+        pin = os.environ.get("COPS_AGENT_EDGE_IP", "").strip() or \
+            os.environ.get("COPS_MGMT_RESOLVE_IP", "").strip()
         import ipaddress
         try:
             ipaddress.ip_address(host)
-            mgmt_ip = host
+            ips = [host]
         except ValueError:
             ips = resolve_host(host)
-            mgmt_ip = ips[0] if ips else ""
+        mgmt_ip = pin or (ips[0] if ips else "")
         net_facts = route_facts(
             mgmt_ip, mgmt_hostname=host,
             allowed_ifaces=os.environ.get("COPS_MGMT_INTERFACES", ""),
-            allowed_cidrs=os.environ.get("COPS_MGMT_CIDRS", ""))
+            allowed_cidrs=os.environ.get("COPS_MGMT_CIDRS", ""),
+            port=eport, prefer_ip=pin, extra_ips=ips)
     except Exception:
         net_facts = {}
     payload = {

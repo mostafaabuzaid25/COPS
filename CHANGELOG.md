@@ -75,6 +75,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The e2e harness now serves the *published* artifact and executes it
   under Bash (the script is Bash — `sh` was never valid).
 
+### Measured multi-fabric edge path selection — begin/claim fabric pinning
+
+- **Root cause fixed**: the management name (`hpcmgmt1t`) can resolve to
+  several addresses across fabrics (stale DNS/`/etc/hosts` records kept
+  the retired `192.168.207.215` answer alive alongside the jumbo
+  `192.168.223.215` one).  The installer picked its interface by
+  single-address subnet containment and `bootstrap/begin` /
+  `bootstrap/claim` re-resolved the name independently — a session
+  could open on one fabric and the HTTPS claim could land on a fabric
+  the node cannot reach (`bootstrap claim FAILED — edge unreachable`,
+  or `bootstrap_begin_failed` when the fetch fabric was unreachable).
+- **Measured selection replaces subnet containment**: the embedded
+  selector and `agent/cops_agent/netselect.py` `probe_edge_path()` now
+  TCP-probe *every* resolved edge address through *every* eligible
+  local source address (parallel `connect()` with latency measured).
+  Ranking is deterministic: jumbo-frame interfaces (MTU ≥ 9000) first,
+  then the pinned address (hysteresis), then lowest latency.  Policy is
+  unchanged — `COPS_MGMT_INTERFACES`, `COPS_MGMT_CIDRS` (edge *and*
+  source must be inside), fabric-interface refusal, and fail-closed
+  `invalid_management_cidr` all still gate candidacy before probing.
+- **Proven-path pinning**: the winning edge IP rides every installer
+  call via `curl --resolve` (fetch → begin → claim → wheels →
+  enrollment); the pip index URL is rewritten to the IP literal (edge
+  cert IP SANs make verification hold); `edge_ip:` is persisted to
+  `agent.yml` and journaled in `NETWORK_SELECTED` (iface, source, edge
+  IP, MTU, latency).  `begin`/`claim` retry transport failures (3
+  attempts, pinned — a retry can never migrate fabrics) and HTTP 403 is
+  reported as `bootstrap_network_denied`, distinct from transport
+  `edge_unreachable`.
+- **Runtime pinning + self-heal**: `agent/cops_agent/edgeconn.py`
+  provides `--resolve`-equivalent requests (TCP to the literal,
+  SNI/hostname verification on the name) for heartbeats
+  (`heartbeat.py`), the management-CA fetch (`mgmt_ca.py`) and
+  enrollment (`enroll.py`, `COPS_AGENT_EDGE_IP`).  Each heartbeat
+  re-probes the full candidate set and persists a new `edge_ip` when
+  the proven path changes — a stale pin heals itself on the next beat.
+  The staged updater pins the pip index and mgmt-CA refresh to the same
+  proven address (`cops_updater/jobs.py`).
+
 ### Console — real server-side VNC replaces the KVM abstraction
 
 - **VNC CONSOLE replaces KVM CONSOLE**: `vnc` is the canonical console

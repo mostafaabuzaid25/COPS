@@ -214,6 +214,40 @@ concatenated command strings — and management selectors (`mgmt_ip`,
 comma-joined strings before substitution so a list value can never split
 into phantom hostnames.
 
+### Multi-fabric management edge (measured path selection)
+
+When the management host has interfaces on several fabrics (for example
+an MTU-1500 onboarding VLAN and an MTU-9000 jumbo management fabric),
+the edge name may resolve differently per node — or staleness may leave
+an old address in DNS/`/etc/hosts`.  The installer does **not** trust a
+single resolved address:
+
+1. Every A record for the edge name (plus the arrival-IP hint) is
+   TCP-probed through every eligible local interface — real
+   `connect()` calls bound to each candidate source address.
+2. Eligibility still honors `COPS_MGMT_INTERFACES` / `COPS_MGMT_CIDRS`
+   and refuses fabric interfaces (InfiniBand & co.) unless allowlisted.
+3. Ranking is deterministic: **jumbo-frame interfaces (MTU ≥ 9000)
+   first, then lowest connect latency** — never DNS answer order.
+4. The proven edge IP is then pinned for the *whole* install via
+   per-request `curl --resolve` (fetch → begin → claim → wheels →
+   enrollment), so begin and claim can never land on different fabrics
+   — the cause of `bootstrap claim FAILED — edge unreachable` after a
+   successful `begin`.  The pip index uses the proven IP literal (the
+   edge certificate carries IP SANs).
+5. The proven path is persisted as `edge_ip:` in
+   `/etc/cops-agent/agent.yml`; the running agent re-probes each
+   heartbeat and re-pins a live path if the saved one dies.
+
+`begin`/`claim` retry transport failures a bounded number of times and
+report `edge_unreachable` distinctly from `bootstrap_network_denied`
+(HTTP 403 — the edge's source-CIDR policy refused the node).
+
+**Operator note:** if fleet `/etc/hosts` files or DNS still pin the
+management name to a retired fabric address, probing cannot manufacture
+a route to an address that does not answer — fix the stale records.
+The selector only chooses among addresses that actually respond.
+
 ## Slurm head installation
 
 Install the same `cops-exporter` on each configured Slurm head/login/exporter host.

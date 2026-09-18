@@ -549,23 +549,52 @@ All node→management traffic goes over the management name only (resolved
 from `COPS_MGMT`, then `config/site.yml` `mgmt`, else the `copsmgmt`
 fabric alias).  The edge cert carries the management-name SANs, so CA
 fetch, keyed repo, enrollment, and heartbeats all verify under the stable
-name regardless of which fabric IP a node fetched through.  Nodes without
-DNS use the curl `--resolve` hint end-to-end — `/etc/hosts` is never
-written.  The installer additionally reports the management-interface
-selection (`NETWORK_VALIDATING`/`NETWORK_SELECTED` stages): the agent
-picks its uplink via `agent/cops_agent/netselect.py` — real
-prefix-length subnet math gated by `COPS_MGMT_INTERFACES`/
-`COPS_MGMT_CIDRS` policy.  An interface is eligible only when ALL hold:
-it is UP, it is in the interface allowlist when configured, it is not a
-disallowed fabric (InfiniBand & co. refuse unless the operator names
-them), the management IP is inside the interface's OWN subnet
-(`in_local`), AND the management IP is inside a configured allowed CIDR
-when `COPS_MGMT_CIDRS` is set (`in_policy`).  A destination sitting in an
-allowed CIDR never promotes a NIC whose own subnet lacks it.  A
-malformed `COPS_MGMT_CIDRS` entry fails closed as
-`invalid_management_cidr` — a config typo can never weaken the
-restriction — and selection failure is a hard stop, never a fallthrough
-to a public, storage, or default-route interface.
+name regardless of which fabric IP a node fetched through.  `/etc/hosts`
+is never written — pinning is per-request `--resolve` semantics.
+
+**Path selection is measured, not assumed.**  The management name can
+resolve to several addresses (multi-fabric DNS, stale records) and a
+node may sit on several fabrics — subnet membership alone can pick a
+path that cannot actually connect (the fleet-wide begin/claim failure
+mode).  The installer's embedded selector and the agent's
+`agent/cops_agent/netselect.py` `probe_edge_path()` therefore TCP-probe
+**every** resolved edge address through **every** eligible local source
+address and let the PROVEN path win.  Eligibility is policy-gated
+before any probe runs: the interface must be UP, inside
+`COPS_MGMT_INTERFACES` when configured, and not a disallowed fabric
+(InfiniBand & co. refuse unless the operator names them).  When
+`COPS_MGMT_CIDRS` is configured BOTH the edge address and the source
+address must sit inside an allowed prefix — mirroring the edge's own
+source-IP policy — and a malformed entry fails closed as
+`invalid_management_cidr`.  Ranking is deterministic: jumbo-frame
+fabric first (mtu >= 9000), then the already-pinned address
+(hysteresis — a working path never flaps on probe noise), then lowest
+connect latency.  `edge_unreachable` / `no_allowed_management_network`
+is a hard stop — never a fallthrough to a public, storage, or
+default-route interface.
+
+**The proven path is pinned for the whole install and persisted.**  The
+winning edge address rides every installer call as a per-request curl
+`--resolve` (fetch → begin → claim → wheels → enrollment), so begin and
+claim can never land on different fabrics when the name re-resolves
+mid-install — the exact cause of `bootstrap claim FAILED — edge
+unreachable` after a successful `begin`.  The pip index URL itself is
+rewritten to the proven IP literal (the edge cert carries IP SANs, so
+pip verifies the literal without touching the resolver).  The result is
+journaled on the install Job (`NETWORK_SELECTED` records interface,
+source IP, proven edge IP, MTU and latency) and persisted as
+`edge_ip:` in `/etc/cops-agent/agent.yml`.
+
+At runtime the enrolled agent re-probes the candidate set (every
+resolved A record + the pinned address) on each heartbeat —
+`cfg.edge_ip` follows the proven path and a new pin is written back to
+`agent.yml`.  Heartbeats, the management-CA fetch and updater package
+index all connect to the pinned literal while SNI/hostname verification
+stay bound to the management name (`cops_agent/edgeconn.py` is the
+urllib `--resolve` equivalent; `COPS_AGENT_EDGE_IP` is the env
+override).  If the pinned path dies the next probe re-pins a live one;
+if nothing is reachable the beat fails honestly and the pip-repo.conf
+edge (recorded at install) remains as a last-resort fallback.
 
 The installer writes the keyed index URL
 (`https://cops:<key>@host:3836/pypi/simple` + `PIP_CERT` CA pinning),

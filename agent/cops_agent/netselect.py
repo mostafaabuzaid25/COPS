@@ -14,7 +14,10 @@ default route.
 
 import ipaddress
 import os
+import socket
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 # Interface prefixes that are cluster fabric, never a COPS route unless
 # the operator explicitly allowlists them.
@@ -231,7 +234,6 @@ def select_management_route(mgmt_addrs, allowed_ifaces=None,
 
 def resolve_host(name):
     """DNS resolve to IPv4 addresses; [] when the name does not resolve."""
-    import socket
     try:
         infos = socket.getaddrinfo(name, None, socket.AF_INET)
         return sorted({i[4][0] for i in infos})
@@ -239,18 +241,171 @@ def resolve_host(name):
         return []
 
 
+def interface_mtu(name, sys_root="/"):
+    """Interface MTU from sysfs; 1500 when unreadable."""
+    try:
+        with open(os.path.join(sys_root, "sys/class/net", name,
+                               "mtu")) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 1500
+
+
+def _connect_ms(target, port, source_ip, timeout):
+    """One real TCP connect; latency in ms or None on failure."""
+    t0 = time.time()
+    try:
+        s = socket.create_connection((target, port), timeout=timeout,
+                                     source_address=(source_ip, 0))
+        s.close()
+        return round((time.time() - t0) * 1000.0, 2)
+    except OSError:
+        return None
+
+
+def probe_edge_path(mgmt_addrs, port, allowed_ifaces=None,
+                    allowed_cidrs=None, interfaces=None, timeout=2.5,
+                    prefer_ip="", sys_root="/"):
+    """Pick the management path by measuring it, not assuming it.
+
+    The edge name can resolve to several addresses (multi-fabric DNS,
+    stale records) and a node can sit on several fabrics — subnet
+    membership alone can pick a path that cannot actually connect.
+    Every candidate edge address is TCP-probed through every eligible
+    local source address and the PROVEN path wins.
+
+    Ranking: jumbo-frame fabric first (mtu >= 9000), then lowest
+    connect latency.  ``prefer_ip`` is hysteresis — an already-pinned
+    edge address wins ties so a working path is never flapped by probe
+    noise.  ``allowed_cidrs`` (when configured) requires BOTH the edge
+    address and the source address inside an allowed prefix, mirroring
+    the edge's own source-IP policy.
+
+    Returns the same result shape as select_management_route plus
+    ``edge_ip``, ``mtu`` and ``latency_ms``, or
+    ``{"ok": False, "error": "edge_unreachable", ...}``.
+    """
+    if isinstance(mgmt_addrs, str):
+        mgmt_addrs = [mgmt_addrs]
+    targets = []
+    for a in mgmt_addrs:
+        if a and a not in targets:
+            targets.append(a)
+    allow_i = parse_policy_list(allowed_ifaces)
+    allow_c = []
+    for c in parse_policy_list(allowed_cidrs):
+        try:
+            allow_c.append(ipaddress.ip_network(c, strict=False))
+        except ValueError:
+            return {"ok": False, "error": "invalid_management_cidr",
+                    "detail": c, "candidates": []}
+    if allow_c:
+        targets = [t for t in targets if any(
+            ipaddress.ip_address(t) in c for c in allow_c)]
+    if not targets:
+        return {"ok": False, "error": "no_allowed_management_network",
+                "candidates": []}
+    ifaces = (enumerate_interfaces(sys_root=sys_root)
+              if interfaces is None else interfaces)
+    probes = []
+    candidates = []
+    for iface in ifaces:
+        name = iface["name"]
+        purpose = iface.get("purpose") or classify_purpose(name, sys_root)
+        cand = {"interface": name, "purpose": purpose,
+                "mtu": interface_mtu(name, sys_root), "paths": []}
+        eligible = bool(iface.get("up", True))
+        if not eligible:
+            cand["reason"] = "interface_down"
+        elif purpose == "fabric" and name not in allow_i:
+            cand["reason"] = "fabric_interface"
+            eligible = False
+        elif allow_i and name not in allow_i:
+            cand["reason"] = "interface_not_allowed"
+            eligible = False
+        for a in iface.get("addresses") or []:
+            if a.get("family") != "inet":
+                continue
+            subnet = interface_subnet(a["address"], a["prefixlen"])
+            for t in targets:
+                path = {"edge_ip": t, "source_ip": a["address"],
+                        "subnet": subnet,
+                        "in_local_subnet": addr_in_subnet(
+                            t, a["address"], a["prefixlen"])}
+                if eligible and (not allow_c or any(
+                        ipaddress.ip_address(a["address"]) in c
+                        for c in allow_c)):
+                    probes.append((cand, path))
+                else:
+                    path["probe"] = "skipped"
+                cand["paths"].append(path)
+        candidates.append(cand)
+
+    def _one(item):
+        _cand, path = item
+        path["latency_ms"] = _connect_ms(path["edge_ip"], port,
+                                       path["source_ip"], timeout)
+        path["probe"] = "ok" if path["latency_ms"] is not None \
+            else "failed"
+
+    if probes:
+        with ThreadPoolExecutor(max_workers=min(8, len(probes))) as ex:
+            list(ex.map(_one, probes))
+    live = [(c, p) for c in candidates for p in c["paths"]
+            if p.get("latency_ms") is not None]
+    if not live:
+        return {"ok": False, "error": "edge_unreachable",
+                "candidates": candidates}
+    # Jumbo-frame fabric first (operator preference), then the pinned
+    # address (a working path never flaps inside its MTU class), then
+    # lowest connect latency — total order, deterministic winner.
+    live.sort(key=lambda cp: (
+        0 if cp[0].get("mtu", 1500) >= 9000 else 1,
+        0 if cp[1]["edge_ip"] == prefer_ip else 1,
+        cp[1]["latency_ms"], cp[0]["interface"], cp[1]["edge_ip"]))
+    cand, path = live[0]
+    return {"ok": True, "interface": cand["interface"],
+            "source_ip": path["source_ip"], "subnet": path["subnet"],
+            "edge_ip": path["edge_ip"], "mgmt_ip": path["edge_ip"],
+            "mtu": cand.get("mtu", 1500),
+            "latency_ms": path["latency_ms"],
+            "purpose": cand["purpose"], "candidates": candidates}
+
+
 def route_facts(mgmt_ip, mgmt_hostname="", allowed_ifaces=None,
-                allowed_cidrs=None, interfaces=None):
-    """Enrollment/heartbeat route facts — mutable metadata, not identity."""
-    sel = select_management_route(
-        [mgmt_ip] if mgmt_ip else [], allowed_ifaces=allowed_ifaces,
-        allowed_cidrs=allowed_cidrs, interfaces=interfaces)
+                allowed_cidrs=None, interfaces=None, port=0,
+                prefer_ip="", extra_ips=None, sys_root="/"):
+    """Enrollment/heartbeat route facts — mutable metadata, not identity.
+
+    When a port is given the candidate edge addresses (every resolved A
+    record + the pinned ``prefer_ip`` + ``extra_ips``) are TCP-probed and
+    the proven path is reported; without a port this falls back to the
+    subnet-containment selection used for offline analysis."""
     facts = {"management_ip": mgmt_ip,
              "management_hostname": mgmt_hostname}
+    addrs = []
+    for a in [mgmt_ip, prefer_ip] + list(extra_ips or []):
+        if a and a not in addrs:
+            addrs.append(a)
+    sel = {"ok": False}
+    if port:
+        sel = probe_edge_path(addrs, port, allowed_ifaces=allowed_ifaces,
+                              allowed_cidrs=allowed_cidrs,
+                              interfaces=interfaces,
+                              prefer_ip=prefer_ip, sys_root=sys_root)
+    if not sel.get("ok"):
+        sel = select_management_route(
+            addrs, allowed_ifaces=allowed_ifaces,
+            allowed_cidrs=allowed_cidrs, interfaces=interfaces)
     if sel.get("ok"):
         facts.update(selected_interface=sel["interface"],
                      selected_source_ip=sel["source_ip"],
                      network_cidr=sel["subnet"])
+        if sel.get("edge_ip"):
+            facts["edge_ip"] = sel["edge_ip"]
+            facts["mtu"] = sel.get("mtu")
+            facts["latency_ms"] = sel.get("latency_ms")
+        facts.pop("selection_error", None)
     else:
         facts.update(selected_interface="", selected_source_ip="",
                      network_cidr="", selection_error=sel.get("error"))

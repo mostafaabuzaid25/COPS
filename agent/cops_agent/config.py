@@ -237,6 +237,12 @@ class AgentConfig(object):
             pick(["COPS_MGMT_INTERFACES"], ["mgmt_interfaces"], ""))
         self.mgmt_cidrs = parse_policy_list(
             pick(["COPS_MGMT_CIDRS"], ["mgmt_cidrs"], ""))
+        # Proven management-edge address pinned at install/refresh time —
+        # edge calls connect to it directly while SNI/verification stay on
+        # the configured server name (per-request --resolve equivalent).
+        # Prevents multi-fabric DNS rotation from stranding the agent.
+        self.edge_ip = str(pick(["COPS_AGENT_EDGE_IP"], ["edge_ip"], "")
+                           or "")
         try:
             self.storage_min_tb = float(
                 pick(["COPS_STORAGE_PROFILE_MIN_TB"],
@@ -385,16 +391,28 @@ class AgentConfig(object):
     def refresh_mgmt_route_facts(self):
         from .netselect import route_facts, resolve_host
         host = ""
+        port = 0
         if self.server:
-            host = self.server.split("://")[-1].split("/")[0]
-            host = host.rsplit(":", 1)[0] if ":" in host else host
+            hostport = self.server.split("://")[-1].split("/")[0]
+            host, sep, p = hostport.rpartition(":")
+            if sep and p.isdigit():
+                port = int(p)
+            else:
+                host = hostport
+                port = 443 if self.server.startswith("https://") else 80
             host = host.strip("[]")
         ips = resolve_host(host) if host else []
         mgmt_ip = ips[0] if ips else (host if _is_ip(host) else "")
-        self.network_facts = route_facts(
+        facts = route_facts(
             mgmt_ip, mgmt_hostname=host,
             allowed_ifaces=self.mgmt_interfaces,
-            allowed_cidrs=self.mgmt_cidrs)
+            allowed_cidrs=self.mgmt_cidrs,
+            port=port, prefer_ip=self.edge_ip, extra_ips=ips)
+        self.network_facts = facts
+        # A freshly-proven path supersedes a stale pin — the heartbeat
+        # picks cfg.edge_ip up immediately, and the loop persists it.
+        if facts.get("edge_ip") and facts["edge_ip"] != self.edge_ip:
+            self.edge_ip = facts["edge_ip"]
         return self.network_facts
 
     def collectors(self):

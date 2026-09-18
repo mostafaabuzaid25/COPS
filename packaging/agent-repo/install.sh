@@ -210,32 +210,46 @@ fi
 log() { echo "[cops-install] $*"; }
 log "installer build ${COPS_INSTALLER_GIT_SHA}${COPS_INSTALLER_SHA256:+ sha256:${COPS_INSTALLER_SHA256:0:12}}"
 
-# -- management-network selection --------------------------------------
-# Real prefix math (no hardcoded /24, no route-table or /etc/hosts
-# changes).  An interface is eligible ONLY when ALL of these hold:
+# -- management-path selection -----------------------------------------
+# Measured, not assumed.  The edge name may resolve to several addresses
+# (multi-fabric DNS, stale records) and a node may sit on several
+# fabrics — subnet membership alone can pick a path that cannot actually
+# reach the edge (the fleet-wide begin/claim failure mode).  Every
+# resolved edge address is therefore TCP-probed through every eligible
+# local source address and the PROVEN path wins:
 #   interface_up               — operstate up/unknown
 #   interface_allowed          — in COPS_MGMT_INTERFACES when configured
 #   not_disallowed_fabric      — InfiniBand & co. refuse unless the
 #                                operator allowlists them by name
-#   in_local                   — mgmt IP inside the interface's OWN subnet
-#   in_policy                  — when COPS_MGMT_CIDRS is configured, the
-#                                mgmt IP must be inside an allowed CIDR
-# A destination sitting in an allowed CIDR never promotes a NIC whose own
-# subnet lacks it.  Malformed policy fails closed: invalid_management_cidr.
-# Selection failure is a HARD stop — the install never continues into
-# unrelated code paths on a network it could not prove.
-NET_IFACE=""; NET_SRCIP=""; NET_CIDR=""; NET_ERR=""; NET_ERR_DETAIL=""
-if [ -n "$MGMT_IP" ] && command -v python3 >/dev/null 2>&1 \
-        && python3 -c 'import ipaddress, sys
-ipaddress.IPv4Address(sys.argv[1])' "$MGMT_IP" 2>/dev/null; then
-    if ! _NETSEL="$(python3 - "$MGMT_IP" "$MGMT_IFACES" "$MGMT_CIDRS" <<'PYEOF'
-import ipaddress, json, os, subprocess, sys
-# Raw operator policy arrives as comma-separated STRINGS — keep them
-# separate from the parsed lists below (a reused variable previously
+#   connect_probe              — real connect() to edge_ip:port bound to
+#                                the candidate source address
+# Ranking: jumbo-frame fabric first (mtu >= 9000), then lowest connect
+# latency — deterministic, never DNS order.  The proven edge IP is
+# pinned via --resolve for the whole install, so no later call can
+# wander onto another fabric when the name re-resolves differently.
+# COPS_MGMT_CIDRS (when set) requires BOTH the edge address and the
+# source address inside an allowed prefix — mirroring the edge's own
+# source-IP policy.  Malformed policy fails closed:
+# invalid_management_cidr.  No reachable path is a HARD stop — the
+# install never continues on a network it could not prove.
+NET_IFACE=""; NET_SRCIP=""; NET_CIDR=""; NET_EDGE_IP=""
+NET_MTU=""; NET_LAT=""; NET_ERR=""; NET_ERR_DETAIL=""
+if [ -n "$MGMT_HOST" ] && command -v python3 >/dev/null 2>&1; then
+    if ! _NETSEL="$(python3 - "$MGMT_HOST" "$_PORT" "$MGMT_IP" "$MGMT_IFACES" "$MGMT_CIDRS" <<'PYEOF'
+import ipaddress, json, os, socket, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+# argv: edge host (name or IP literal), edge port, arrival-IP hint,
+# allowed-interface CSV, allowed-CIDR CSV.  Raw operator policy strings
+# stay separate from the parsed lists (a reused variable previously
 # destroyed the string before it was parsed: AttributeError on .split).
-mgmt_ip = sys.argv[1]
-allow_i_raw = sys.argv[2]
-allow_c_raw = sys.argv[3] if len(sys.argv) > 3 else ""
+host = sys.argv[1]
+try:
+    port = int(sys.argv[2])
+except Exception:
+    port = 443
+hint_ip = sys.argv[3] if len(sys.argv) > 3 else ""
+allow_i_raw = sys.argv[4] if len(sys.argv) > 4 else ""
+allow_c_raw = sys.argv[5] if len(sys.argv) > 5 else ""
 allow_i = [x.strip() for x in allow_i_raw.split(",") if x.strip()]
 allow_c = []
 bad_cidr = None
@@ -253,6 +267,36 @@ if bad_cidr is not None:
     # it would weaken the configured network restriction.
     print(json.dumps({"ok": False, "error": "invalid_management_cidr",
                       "detail": bad_cidr, "candidates": []}))
+    sys.exit(0)
+def _is_ip(s):
+    try:
+        ipaddress.IPv4Address(s)
+        return True
+    except Exception:
+        return False
+# Candidate edge addresses: EVERY A record for the name plus the
+# arrival-interface hint — DNS answer order is never trusted.
+targets = []
+if _is_ip(host):
+    targets.append(host)
+elif host:
+    try:
+        for info in socket.getaddrinfo(host, None, socket.AF_INET):
+            targets.append(info[4][0])
+    except Exception:
+        pass
+if _is_ip(hint_ip):
+    targets.append(hint_ip)
+_seen = set()
+targets = [t for t in targets if not (t in _seen or _seen.add(t))]
+if allow_c:
+    targets = [t for t in targets if any(
+        ipaddress.ip_address(t) in c for c in allow_c)]
+if not targets:
+    print(json.dumps({"ok": False,
+                      "error": "edge_unresolved" if not allow_c
+                              else "no_allowed_management_network",
+                      "detail": host, "candidates": []}))
     sys.exit(0)
 sys_root = os.environ.get("COPS_SYSFS_ROOT", "/sys")
 FABRIC = ("ib", "ibp", "ibd", "opx", "hfi", "roce")
@@ -275,8 +319,23 @@ for line in out.splitlines():
         continue
     ip_s, plen = p[3].split("/", 1)
     ifaces.setdefault(name, []).append((ip_s, int(plen)))
-result = {"ok": False, "error": "no_allowed_management_network",
-          "candidates": []}
+def _mtu(name):
+    try:
+        return int(open(os.path.join(
+            sys_root, "class/net/%s/mtu" % name)).read().strip())
+    except Exception:
+        return 1500
+def _probe(target, src):
+    t0 = time.time()
+    try:
+        s = socket.create_connection((target, port), timeout=2.5,
+                                     source_address=(src, 0))
+        s.close()
+        return round((time.time() - t0) * 1000.0, 2)
+    except OSError:
+        return None
+candidates = []
+jobs = []
 for name, addrs in sorted(ifaces.items()):
     try:
         oper = open(os.path.join(sys_root, "class/net/%s/operstate"
@@ -287,40 +346,62 @@ for name, addrs in sorted(ifaces.items()):
         sys_root, "class/net/%s/device/infiniband" % name)) \
         or name.startswith(FABRIC)
     cand = {"interface": name, "fabric": fabric,
-            "up": oper in ("up", "unknown")}
+            "up": oper in ("up", "unknown"), "mtu": _mtu(name),
+            "paths": []}
     if not cand["up"]:
         cand["reason"] = "interface_down"
     elif fabric and name not in allow_i:
         cand["reason"] = "fabric_interface"
     elif allow_i and name not in allow_i:
         cand["reason"] = "interface_not_allowed"
-    else:
-        for ip_s, plen in addrs:
-            net = ipaddress.ip_network("%s/%s" % (ip_s, plen),
-                                       strict=False)
-            in_local = ipaddress.ip_address(mgmt_ip) in net
-            in_policy = True if not allow_c else any(
-                ipaddress.ip_address(mgmt_ip) in c for c in allow_c)
-            if in_local and in_policy:
-                cand["allowed_for_cops"] = True
-                cand["source_ip"] = ip_s
-                cand["subnet"] = str(net)
-                result["ok"] = True
-                result.pop("error", None)
-                result["interface"] = name
-                result["source_ip"] = ip_s
-                result["subnet"] = str(net)
-                result["mgmt_ip"] = mgmt_ip
-            elif not in_local:
-                cand.setdefault("reason", "mgmt_ip_outside_subnet")
+    eligible = "reason" not in cand
+    for ip_s, plen in addrs:
+        net = ipaddress.ip_network("%s/%s" % (ip_s, plen), strict=False)
+        for t in targets:
+            path = {"edge_ip": t, "source_ip": ip_s, "subnet": str(net),
+                    "in_local_subnet":
+                        bool(ipaddress.ip_address(t) in net)}
+            # The edge checks the client SOURCE against mgmt_cidrs —
+            # probe only pairs the edge would accept.
+            if eligible and allow_c and not any(
+                    ipaddress.ip_address(ip_s) in c for c in allow_c):
+                path["probe"] = "skipped"
+                path["reason"] = "source_outside_allowed_cidrs"
+            elif not eligible:
+                path["probe"] = "skipped"
             else:
-                cand.setdefault("reason",
-                                "mgmt_ip_outside_allowed_cidrs")
-    result["candidates"].append(cand)
-print(json.dumps(result))
+                jobs.append((cand, path))
+            cand["paths"].append(path)
+    candidates.append(cand)
+def _job(item):
+    cand, path = item
+    path["latency_ms"] = _probe(path["edge_ip"], path["source_ip"])
+    path["probe"] = "ok" if path["latency_ms"] is not None else "failed"
+if jobs:
+    with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as ex:
+        list(ex.map(_job, jobs))
+live = [(c, p) for c in candidates for p in c["paths"]
+        if p.get("latency_ms") is not None]
+if not live:
+    print(json.dumps({"ok": False, "error": "edge_unreachable",
+                      "detail": "%s:%d" % (host, port),
+                      "candidates": candidates}))
+    sys.exit(0)
+# Jumbo-frame fabric first, then fastest connect — the sort is total,
+# so the winner is deterministic and independent of DNS order.
+live.sort(key=lambda cp: (0 if cp[0].get("mtu", 1500) >= 9000 else 1,
+                          cp[1]["latency_ms"], cp[0]["interface"],
+                          cp[1]["edge_ip"]))
+_c, _w = live[0]
+print(json.dumps({"ok": True, "interface": _c["interface"],
+                  "source_ip": _w["source_ip"], "subnet": _w["subnet"],
+                  "edge_ip": _w["edge_ip"], "mgmt_ip": _w["edge_ip"],
+                  "mtu": _c.get("mtu", 1500),
+                  "latency_ms": _w["latency_ms"],
+                  "candidates": candidates}))
 PYEOF
 )"; then
-        log "management network selection failed (selector error) — aborting"
+        log "management path probe failed (selector error) — aborting"
         exit 1
     fi
     eval "$(printf '%s' "$_NETSEL" | python3 -c '
@@ -336,41 +417,50 @@ if d.get("ok"):
     print("NET_IFACE=%s" % _sh(d.get("interface")))
     print("NET_SRCIP=%s" % _sh(d.get("source_ip")))
     print("NET_CIDR=%s" % _sh(d.get("subnet")))
+    print("NET_EDGE_IP=%s" % _sh(d.get("edge_ip")))
+    print("NET_MTU=%s" % _sh(d.get("mtu")))
+    print("NET_LAT=%s" % _sh(d.get("latency_ms")))
 else:
     print("NET_ERR=%s" % (_sh(d.get("error")) or "selection_failed"))
     print("NET_ERR_DETAIL=%s" % _sh(d.get("detail")))')"
     if [ -n "$NET_ERR" ]; then
-        log "management network selection: $NET_ERR${NET_ERR_DETAIL:+ ($NET_ERR_DETAIL)} (mgmt $MGMT_IP)"
+        log "management path selection: $NET_ERR${NET_ERR_DETAIL:+ ($NET_ERR_DETAIL)} (edge $MGMT_HOST:$_PORT)"
         exit 1
     elif [ -z "$NET_IFACE" ]; then
         # The selector ran but produced neither a choice nor an error —
         # fail closed rather than continuing on an unproven network.
-        log "management network selection produced no result — aborting"
+        log "management path probe produced no result — aborting"
         exit 1
     fi
-    log "management interface: $NET_IFACE ($NET_SRCIP in $NET_CIDR)"
+    log "management path: $NET_IFACE ($NET_SRCIP in $NET_CIDR) -> $NET_EDGE_IP mtu=$NET_MTU ${NET_LAT}ms"
 fi
 
-# Per-request DNS resolution: when the node cannot resolve the management
-# hostname, internal fetches use curl's --resolve (URL hostname keeps
-# matching the certificate SAN).  /etc/hosts is NEVER modified.  pip —
-# which cannot take --resolve — is fed pinned wheels fetched by curl
-# directly in that mode (both agent packages are stdlib-only, so
-# --no-index is deterministic).
+# Edge-IP pinning: the probed edge address (or the arrival-IP hint when
+# probing did not run) is bound to the management name via per-request
+# curl --resolve for EVERY edge call — fetch, begin, claim, wheels,
+# enrollment.  The name may re-resolve to another fabric mid-install
+# (multi-A DNS, stale records); the pin makes the whole install ride the
+# one path that was proven to connect.  /etc/hosts is NEVER modified.
 # CURL_NET is a bash array — each flag/value occupies exactly one argv
 # slot, so a malformed or multi-word config value can never word-split
 # into extra curl arguments (the phantom-hostname failure class).
+_is_ipv4() { echo "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; }
+PIN_IP=""
+[ -n "$NET_EDGE_IP" ] && PIN_IP="$NET_EDGE_IP"
+[ -z "$PIN_IP" ] && _is_ipv4 "$MGMT_IP" && PIN_IP="$MGMT_IP"
 CURL_NET=()
 RESOLVE_SPEC=""    # "host:port:ip" value only — never a raw flag string
-if [ -n "$MGMT_HOST" ] && [ "$MGMT_HOST" != "$MGMT_IP" ] \
-        && ! getent hosts "$MGMT_HOST" >/dev/null 2>&1 \
-        && [ -n "$MGMT_IP" ]; then
-    RESOLVE_SPEC="$MGMT_HOST:$_PORT:$MGMT_IP"
+if [ -n "$PIN_IP" ] && [ -n "$MGMT_HOST" ] && ! _is_ipv4 "$MGMT_HOST"; then
+    RESOLVE_SPEC="$MGMT_HOST:$_PORT:$PIN_IP"
     CURL_NET+=(--resolve "$RESOLVE_SPEC")
     # The Python enrollment path reads the same hint — SNI and cert
     # verification keep using the URL hostname.
-    export COPS_MGMT_RESOLVE_IP="$MGMT_IP"
-    log "no DNS for $MGMT_HOST — using per-request --resolve (no /etc/hosts edits)"
+    export COPS_MGMT_RESOLVE_IP="$PIN_IP"
+    if getent hosts "$MGMT_HOST" >/dev/null 2>&1; then
+        log "edge pinned: $MGMT_HOST -> $PIN_IP${NET_IFACE:+ via $NET_IFACE}${NET_MTU:+ mtu=$NET_MTU}${NET_LAT:+ ${NET_LAT}ms}"
+    else
+        log "no DNS for $MGMT_HOST — using per-request --resolve (no /etc/hosts edits)"
+    fi
 fi
 # All agent-edge curls share these flags.
 [ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
@@ -412,17 +502,25 @@ if [ "$MODE" = "one_command" ]; then
         || { log "python3 required for bootstrap"; exit 1; }
     _HN="$(hostname -s 2>/dev/null || hostname 2>/dev/null)"
     _HN="$(printf '%s' "$_HN" | tr -cd 'A-Za-z0-9._-')"
-    _NET_BEGIN="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"error\":\"${NET_ERR:-}\"}"
+    _NET_BEGIN="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"edge_ip\":\"$NET_EDGE_IP\",\"mtu\":\"$NET_MTU\",\"latency_ms\":\"$NET_LAT\",\"error\":\"${NET_ERR:-}\"}"
     log "opening bootstrap session on $SERVER"
     # -w captures the HTTP status WITHOUT -f so a policy refusal's JSON
     # body/status survives — a 403 is bootstrap_network_denied, not a
-    # transport error.
-    _BEGIN_RAW="$(curl -sS --max-time 15 "${CURL_NET[@]}" \
-        -X POST -H "Content-Type: application/json" \
-        -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
-        -w '\n%{http_code}' \
-        "$SERVER/api/v1/bootstrap/begin" 2>/dev/null)" \
-        || { log "bootstrap_begin_failed — node must be on the approved management network"; exit 1; }
+    # transport error.  Bounded retry absorbs transient loss between the
+    # path probe and this call; the pinned edge IP means a retry never
+    # migrates to another fabric.
+    _BEGIN_RAW=""; _TRY=0
+    while [ "$_TRY" -lt 3 ]; do
+        _TRY=$((_TRY + 1))
+        _BEGIN_RAW="$(curl -sS --max-time 15 "${CURL_NET[@]}" \
+            -X POST -H "Content-Type: application/json" \
+            -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
+            -w '\n%{http_code}' \
+            "$SERVER/api/v1/bootstrap/begin" 2>/dev/null)" && break
+        sleep 2
+    done
+    [ -n "$_BEGIN_RAW" ] \
+        || { log "bootstrap_begin_failed — edge unreachable after $_TRY attempts"; exit 1; }
     _BEGIN_CODE="$(printf '%s' "$_BEGIN_RAW" | tail -n 1)"
     _BEGIN="$(printf '%s' "$_BEGIN_RAW" | sed '$d')"
     case "$_BEGIN_CODE" in
@@ -493,20 +591,22 @@ print("BS_MGMT_DOMAIN=%s" % _s(m.get("domain")))')"
     [ -z "$_HBASE" ] && _HBASE="https://$_HOSTPORT"
     SERVER="${_HBASE%/}"
     _HHOST="${SERVER#*://}"; _HHOST="${_HHOST%%:*}"
-    # Rebuild CURL_NET for the HTTPS edge: the earlier --resolve targeted
-    # the fetch host and does not carry over unless the edge name also
-    # lacks DNS.
+    _HPORT="${SERVER##*:}"; _HPORT="${_HPORT%%/*}"
+    case "$_HPORT" in ''|*[!0-9]*) _HPORT="443" ;; esac
+    # Rebuild CURL_NET for the HTTPS edge.  The advertised edge name is
+    # pinned to the PROVEN edge IP regardless of what the resolver would
+    # answer now — the claim/heartbeat path can never rotate onto a
+    # sibling fabric the node cannot reach.
     RESOLVE_SPEC=""
-    if ! echo "$_HHOST" | grep -qE '^[0-9.]+$' \
-            && ! getent hosts "$_HHOST" >/dev/null 2>&1 \
-            && [ -n "$MGMT_IP" ]; then
-        _HPORT="${SERVER##*:}"; _HPORT="${_HPORT%%/*}"
-        RESOLVE_SPEC="$_HHOST:$_HPORT:$MGMT_IP"
-        export COPS_MGMT_RESOLVE_IP="$MGMT_IP"
-        log "no DNS for $_HHOST — using per-request --resolve (no /etc/hosts edits)"
-    fi
     CURL_NET=()
-    [ -n "$RESOLVE_SPEC" ] && CURL_NET+=(--resolve "$RESOLVE_SPEC")
+    if [ -n "$PIN_IP" ] && ! _is_ipv4 "$_HHOST"; then
+        RESOLVE_SPEC="$_HHOST:$_HPORT:$PIN_IP"
+        CURL_NET+=(--resolve "$RESOLVE_SPEC")
+        export COPS_MGMT_RESOLVE_IP="$PIN_IP"
+        if ! getent hosts "$_HHOST" >/dev/null 2>&1; then
+            log "no DNS for $_HHOST — using per-request --resolve (no /etc/hosts edits)"
+        fi
+    fi
     [ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
     log "session $BST_JOB opened — switching to HTTPS"
 fi
@@ -625,14 +725,20 @@ if [ -n "$BST" ]; then
     # The claim carries the network-selection result so the Job journal
     # records which interface/source the install actually used (or why
     # selection failed) — route facts are mutable metadata, not identity.
-    _NET_CLAIM="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"error\":\"${NET_ERR:-}\"}"
-    _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
-        "${CURL_NET[@]}" \
-        -X POST -H "Authorization: Bearer $BST" \
-        -H "Content-Type: application/json" \
-        -d "{\"network\":$_NET_CLAIM}" \
-        "$SERVER/api/v1/bootstrap/claim" 2>/dev/null)" \
-        || { log "bootstrap claim FAILED — edge unreachable"; exit 1; }
+    _NET_CLAIM="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"edge_ip\":\"$NET_EDGE_IP\",\"mtu\":\"$NET_MTU\",\"latency_ms\":\"$NET_LAT\",\"error\":\"${NET_ERR:-}\"}"
+    _CLAIM=""; _TRY=0
+    while [ "$_TRY" -lt 3 ]; do
+        _TRY=$((_TRY + 1))
+        _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
+            "${CURL_NET[@]}" \
+            -X POST -H "Authorization: Bearer $BST" \
+            -H "Content-Type: application/json" \
+            -d "{\"network\":$_NET_CLAIM}" \
+            "$SERVER/api/v1/bootstrap/claim" 2>/dev/null)" && break
+        sleep 2
+    done
+    [ -n "$_CLAIM" ] \
+        || { log "bootstrap claim FAILED — edge unreachable after $_TRY attempts"; exit 1; }
     [ -n "$_CLAIM" ] || { log "bootstrap claim FAILED — empty response"; exit 1; }
     eval "$(printf '%s' "$_CLAIM" | python3 -c '
 import json, sys
@@ -670,7 +776,7 @@ for k, v in (("BST_JOB", x.get("job_id")), ("BS_KEY", x.get("repo_key")),
     bst_stage NETWORK_VALIDATING "management interface policy check"
     if [ -n "$NET_IFACE" ]; then
         bst_stage NETWORK_SELECTED \
-            "$NET_IFACE src=$NET_SRCIP net=$NET_CIDR -> $MGMT_IP"
+            "$NET_IFACE src=$NET_SRCIP net=$NET_CIDR -> ${NET_EDGE_IP:-$MGMT_IP}${NET_MTU:+ mtu=$NET_MTU}${NET_LAT:+ ${NET_LAT}ms}"
     elif [ -n "${NET_ERR:-}" ]; then
         bst_die NO_MGMT_NETWORK \
             "management network selection: $NET_ERR"
@@ -796,14 +902,26 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
 bst_stage PREFLIGHT_COMPLETE "python/pip prerequisites OK"
 
 # 2. Package install — the keyed private index only; there is no RPM
-#    fallback anywhere in this path.  When the management hostname does
-#    not resolve (RESOLVE_ARG set) pip cannot reach the index — the
-#    claim-supplied wheel paths are fetched by curl --resolve (SNI still
-#    verifies the hostname) and installed with --no-index; both packages
-#    are stdlib-only so the fetch is deterministic.
+#    fallback anywhere in this path.  When a proven edge address exists
+#    (the path probe, or the served arrival IP) the index URL uses the
+#    IP literal — the edge certificate carries IP SANs, so pip verifies
+#    the literal and never touches the resolver: no mid-install fabric
+#    rotation and no DNS requirement at all.  Without a proven IP the
+#    name must resolve or the install stops honestly — there is no
+#    blind fetch against an unreachable index.
 SCHEME="${SERVER%%://*}"; HOSTPORT="${SERVER#*://}"
+_PHOST="${HOSTPORT%%:*}"; _PHOST="${_PHOST%%/*}"
+_PPORT="${HOSTPORT##*:}"; _PPORT="${_PPORT%%/*}"
+case "$_PPORT" in ''|*[!0-9]*) _PPORT=443 ;; esac
 export PIP_CERT="$CA_FILE" PIP_DISABLE_PIP_VERSION_CHECK=1
-export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
+if [ -n "$PIN_IP" ]; then
+    export PIP_INDEX_URL="$SCHEME://cops:$KEY@$PIN_IP:$_PPORT/pypi/simple"
+else
+    _is_ipv4 "$_PHOST" || getent hosts "$_PHOST" >/dev/null 2>&1 || \
+        bst_die PACKAGE_INSTALL \
+            "edge name $_PHOST does not resolve and no proven edge IP exists"
+    export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
+fi
 # --version pins BOTH packages: an unpinned run can exit 0 having changed
 # nothing (unreachable/untrusted index, already-satisfied resolver), which
 # is exactly the false-success the update workflow must reject.
@@ -814,32 +932,8 @@ else
 fi
 bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
-if [ -n "$RESOLVE_SPEC" ]; then
-    # No-DNS install: verified curl --resolve fetches of the exact wheels.
-    _WDIR="$(mktemp -d /tmp/cops-wheels.XXXXXX)"
-    _WOK=1
-    for _wp in $(printf '%s' "${BS_WHEELS:-{}}" | python3 -c '
-import json, sys
-try:
-    print(" ".join(str(v) for v in json.load(sys.stdin).values()))
-except Exception:
-    pass' 2>/dev/null); do
-        curl -fsSL --cacert "$CA_FILE" "${CURL_NET[@]}" \
-            -u "cops:$KEY" "$SERVER/pypi/$_wp" -o "$_WDIR/$(basename "$_wp")" \
-            || { _WOK=0; break; }
-    done
-    if [ "$_WOK" = 1 ] && ls "$_WDIR"/*.whl >/dev/null 2>&1; then
-        python3 -m pip install --no-index --upgrade "$_WDIR"/*.whl \
-            || bst_die PACKAGE_INSTALL "pip --no-index install failed"
-    else
-        bst_die PACKAGE_INSTALL \
-            "no-DNS wheel fetch failed — management edge must return wheel paths"
-    fi
-    rm -rf "$_WDIR"
-else
 python3 -m pip install --upgrade "$AGENT_SPEC" "$UPDATER_SPEC" \
     || bst_die PACKAGE_INSTALL "pip install failed (repo access denied or version unavailable)"
-fi
 
 # Exact-version assert: pip show must equal the request.  A mismatch means
 # the index never served the build (or pip resolved a different one) — the
@@ -962,6 +1056,20 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
 else
     log "installed; enroll with:  cops-agent setup <role>"
     log "roles: compute cpu gpu storage management cluster-head cluster-login"
+fi
+
+# Persist the proven edge address — the agent pins heartbeats, mgmt-CA
+# fetches and staged updates to it instead of trusting per-request DNS
+# (which can rotate between fabrics mid-flight).  Written after
+# `cops-agent setup` because setup rewrites agent.yml wholesale.
+if [ -n "$NET_EDGE_IP" ]; then
+    mkdir -p /etc/cops-agent
+    touch /etc/cops-agent/agent.yml
+    if grep -q '^edge_ip:' /etc/cops-agent/agent.yml; then
+        sed -i "s|^edge_ip:.*|edge_ip: $NET_EDGE_IP|" /etc/cops-agent/agent.yml
+    else
+        printf 'edge_ip: %s\n' "$NET_EDGE_IP" >> /etc/cops-agent/agent.yml
+    fi
 fi
 
 # 3b. Running-version verification — the decisive check.  pip on disk can

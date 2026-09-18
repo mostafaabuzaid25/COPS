@@ -1604,13 +1604,22 @@ cops_agent_bootstrap_claim <- function(token, network = NULL) {
   # failed).  Route facts are mutable metadata, never identity.
   if (is.list(network) && length(network)) {
     if (isTRUE(network$ok)) {
+      # The proven path: interface + source + the connect-verified edge
+      # address (edge_ip), with MTU and measured latency when probed.
       cops_agent_install_job_stage(
         job_id, "NETWORK_SELECTED", sprintf(
-          "%s src=%s net=%s -> %s",
+          "%s src=%s net=%s -> %s%s%s",
           cops_or_dash(network$interface, "?"),
           cops_or_dash(network$source_ip, "?"),
           cops_or_dash(network$network_cidr, "?"),
-          cops_or_dash(network$mgmt_ip, "?")))
+          cops_or_dash(network$edge_ip %||% network$mgmt_ip, "?"),
+          if (length(network$mtu) &&
+              nzchar(cops_registry_str(network$mtu)))
+            sprintf(" mtu=%s", cops_registry_str(network$mtu)) else "",
+          if (length(network$latency_ms) &&
+              nzchar(cops_registry_str(network$latency_ms)))
+            sprintf(" %sms", cops_registry_str(network$latency_ms))
+          else ""))
     } else {
       cops_agent_install_job_stage(
         job_id, "NETWORK_VALIDATING", sprintf(
@@ -1963,13 +1972,22 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
   # the node selected (or why selection failed).
   if (is.list(network) && length(network)) {
     if (isTRUE(network$ok)) {
+      # The proven path: interface + source + the connect-verified edge
+      # address (edge_ip), with MTU and measured latency when probed.
       cops_agent_install_job_stage(
         job_id, "NETWORK_SELECTED", sprintf(
-          "%s src=%s net=%s -> %s",
+          "%s src=%s net=%s -> %s%s%s",
           cops_or_dash(network$interface, "?"),
           cops_or_dash(network$source_ip, "?"),
           cops_or_dash(network$network_cidr, "?"),
-          cops_or_dash(network$mgmt_ip, "?")))
+          cops_or_dash(network$edge_ip %||% network$mgmt_ip, "?"),
+          if (length(network$mtu) &&
+              nzchar(cops_registry_str(network$mtu)))
+            sprintf(" mtu=%s", cops_registry_str(network$mtu)) else "",
+          if (length(network$latency_ms) &&
+              nzchar(cops_registry_str(network$latency_ms)))
+            sprintf(" %sms", cops_registry_str(network$latency_ms))
+          else ""))
     } else {
       cops_agent_install_job_stage(
         job_id, "NETWORK_VALIDATING", sprintf(

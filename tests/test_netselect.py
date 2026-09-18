@@ -173,6 +173,121 @@ class TestSelection(unittest.TestCase):
                          "no_allowed_management_network")
 
 
+class TestProbeEdgePath(unittest.TestCase):
+    """probe_edge_path(): measured multi-address path selection.
+
+    Real loopback listeners stand in for the edge — 127.0.0.0/8
+    addresses bind/connect for real on any host, so probes exercise
+    genuine TCP connects (no mock seam).
+    """
+
+    def setUp(self):
+        import socket as _s
+        self._s = _s
+        self.sysfs = tempfile.mkdtemp(prefix="sysfs-")
+        self._socks = []
+        for name, mtu in (("mg0", 1500), ("mg1", 9000)):
+            d = os.path.join(self.sysfs, "sys/class/net", name)
+            os.makedirs(d)
+            with open(os.path.join(d, "mtu"), "w") as f:
+                f.write("%d\n" % mtu)
+            with open(os.path.join(d, "operstate"), "w") as f:
+                f.write("up\n")
+
+    def tearDown(self):
+        for s in self._socks:
+            try:
+                s.close()
+            except OSError:
+                pass
+
+    def listen(self, ip, port):
+        s = self._s.socket(self._s.AF_INET, self._s.SOCK_STREAM)
+        s.setsockopt(self._s.SOL_SOCKET, self._s.SO_REUSEADDR, 1)
+        s.bind((ip, port))
+        s.listen(8)
+        self._socks.append(s)
+        return s
+
+    def free_port(self):
+        s = self._s.socket(self._s.AF_INET, self._s.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        p = s.getsockname()[1]
+        s.close()
+        return p
+
+    def ifaces(self):
+        return [iface("mg0", [("127.0.0.10", 8)]),
+                iface("mg1", [("127.0.0.11", 8)])]
+
+    def probe(self, targets, port, **kw):
+        kw.setdefault("sys_root", self.sysfs)
+        return ns.probe_edge_path(targets, port, **kw)
+
+    def test_jumbo_iface_wins(self):
+        # Both ifaces reach the edge; the mtu-9000 fabric wins.
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "mg1")
+        self.assertEqual(r["edge_ip"], "127.0.0.5")
+        self.assertEqual(r["mtu"], 9000)
+
+    def test_unreachable_target_rejected(self):
+        # DNS answer A is dead; B answers — the selector must land on B.
+        port = self.free_port()
+        self.listen("127.0.0.6", port)
+        r = self.probe(["127.0.0.99", "127.0.0.6"], port,
+                       interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["edge_ip"], "127.0.0.6")
+
+    def test_nothing_reachable(self):
+        port = self.free_port()   # no listener anywhere
+        r = self.probe(["127.0.0.99"], port, interfaces=self.ifaces())
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["error"], "edge_unreachable")
+
+    def test_prefer_ip_hysteresis(self):
+        # Two live addresses on the same fabric class — the pinned one
+        # wins so a working path never flaps on probe noise.
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        self.listen("127.0.0.6", port)
+        r = self.probe(["127.0.0.5", "127.0.0.6"], port,
+                       prefer_ip="127.0.0.6", interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["edge_ip"], "127.0.0.6")
+
+    def test_cidr_policy_still_gates(self):
+        # An allowed-CIDR policy keeps gating which edge addresses may
+        # be used — reachability alone never overrides policy.
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.probe(["127.0.0.5"], port, allowed_cidrs="10.0.0.0/8",
+                       interfaces=self.ifaces())
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["error"], "no_allowed_management_network")
+        # Invalid CIDR fails closed.
+        r = self.probe(["127.0.0.5"], port,
+                       allowed_cidrs="127.0.0.0/8,bogus",
+                       interfaces=self.ifaces())
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["error"], "invalid_management_cidr")
+
+    def test_route_facts_reports_edge_ip(self):
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        f = ns.route_facts("127.0.0.5", mgmt_hostname="edge.test",
+                           interfaces=self.ifaces(), port=port,
+                           sys_root=self.sysfs)
+        self.assertEqual(f["selected_interface"], "mg1")
+        self.assertEqual(f["edge_ip"], "127.0.0.5")
+        self.assertEqual(f["mtu"], 9000)
+        self.assertIsNotNone(f["latency_ms"])
+
+
 class TestSysfsClassification(unittest.TestCase):
 
     def test_ib_sysfs_mark(self):

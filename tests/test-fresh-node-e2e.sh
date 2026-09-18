@@ -864,12 +864,18 @@ if /usr/bin/python3 -c 'import json,sys; s=json.load(open("'"$T"'/bootstrap_stat
         2>/dev/null; then
     ok "HTTP bootstrap enrollment consumed the session"
 else bad "HTTP bootstrap session not consumed"; fi
-# The REAL embedded selector ran end-to-end: the stub NIC (e2e0
-# 127.0.0.2/8) contains mgmt 127.0.0.1 — selection must succeed and the
-# journal must show the ordered network/bootstrap stages.
-if grep -q "management interface: e2e0" "$T/http_boot.log"; then
-    ok "embedded selector selected the fixture NIC (no AttributeError)"
-else bad "network selection did not produce an interface"; fi
+# The REAL embedded selector ran end-to-end: it probed the resolved
+# edge addresses through the stub NIC (e2e0 127.0.0.2/8) and pinned the
+# proven path — the journal shows "management path: e2e0 (...)" plus
+# the pinned resolve spec for every later edge call.
+if grep -q "management path: e2e0 (127.0.0.2" "$T/http_boot.log" \
+        && grep -q -- "-> 127.0.0.1" "$T/http_boot.log"; then
+    ok "embedded selector probed+pinned the fixture NIC (real connect)"
+else bad "network selection did not produce a proven path"; fi
+if grep -q "edge_ip.*127.0.0.1\|edge_ip: 127.0.0.1" "$T/etc-cops/agent.yml" \
+        2>/dev/null; then
+    ok "proven edge_ip persisted to agent.yml"
+else bad "edge_ip not persisted to agent.yml"; fi
 GOT_STAGES=$(/usr/bin/python3 -c \
     'import json; print(" ".join(json.load(open("'"$T"'/bootstrap_state.json"))["stages"]))' \
     2>/dev/null)

@@ -25,6 +25,7 @@ import time
 import urllib.request
 
 from . import __version__
+from . import edgeconn
 
 REPO_FILE = "/etc/cops-agent/pip-repo.conf"
 
@@ -52,9 +53,9 @@ def _edge_from_repo():
     return ""
 
 
-def _persist_server(cfg, url):
-    """Write the working edge URL back to agent.yml so the heal survives
-    restarts."""
+def _persist_cfg_key(cfg, key, value):
+    """Write one ``key: value`` back to agent.yml (upsert) so the proven
+    value survives restarts."""
     path = getattr(cfg, "config_path", "") or "/etc/cops-agent/agent.yml"
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -63,18 +64,24 @@ def _persist_server(cfg, url):
         lines = []
     out, done = [], False
     for ln in lines:
-        if not done and ln.strip().startswith("server:"):
-            out.append("server: %s" % url)
+        if not done and ln.strip().startswith("%s:" % key):
+            out.append("%s: %s" % (key, value))
             done = True
         else:
             out.append(ln)
     if not done:
-        out.append("server: %s" % url)
+        out.append("%s: %s" % (key, value))
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(out) + "\n")
     except OSError:
         pass
+
+
+def _persist_server(cfg, url):
+    """Write the working edge URL back to agent.yml so the heal survives
+    restarts."""
+    _persist_cfg_key(cfg, "server", url)
 
 
 def heartbeat_payload(cfg, identity_fn, health_fn):
@@ -145,11 +152,10 @@ def _cert_fingerprint(cert_file):
         return None
 
 
-def _http_client(cfg, url):
-    """Return (opener, headers) — mTLS when material exists, else plain."""
+def _edge_request_ctx(cfg, url):
+    """Return (ctx, headers) — an mTLS context when material exists, else
+    the token-bearing headers for the plaintext enrollment-pending lane."""
     headers = {"Content-Type": "application/json"}
-    if not url:
-        return None, headers
     if url.startswith("https://") and cfg.has_mtls():
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
@@ -157,36 +163,47 @@ def _http_client(cfg, url):
         # The edge cert SANs cover every local interface IP plus the
         # management names (hostname, copsmgmt, site mgmt name), so the
         # configured server address verifies by name — a MITM presenting
-        # a CA-signed cert for a DIFFERENT name is rejected.
+        # a CA-signed cert for a DIFFERENT name is rejected.  When
+        # cfg.edge_ip pins the connection the SAN check still runs on the
+        # URL hostname (curl --resolve semantics).
         ctx.check_hostname = True
-        return urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=ctx)), headers
+        return ctx, headers
     if cfg.enrollment_token:
         headers["Authorization"] = "Bearer " + cfg.enrollment_token
     if cfg.token:
         headers["X-COPS-Token"] = cfg.token
-    return urllib.request.build_opener(), headers
+    return None, headers
 
 
-def post_heartbeat(cfg, identity_fn, health_fn, server=None):
-    """One heartbeat attempt.  Returns the parsed server reply or None."""
+def post_heartbeat(cfg, identity_fn, health_fn, server=None, pin=True):
+    """One heartbeat attempt.  Returns the parsed server reply or None.
+
+    ``pin=False`` skips the edge_ip pin — used by the repo-edge
+    fallback, which deliberately tries a different endpoint spelling
+    after the pinned path just failed."""
     url = (server or cfg.server or "").rstrip("/")
     if not url:
         return None
-    opener, headers = _http_client(cfg, url)
-    if opener is None:
-        return None
+    ctx, headers = _edge_request_ctx(cfg, url)
     body = json.dumps(heartbeat_payload(cfg, identity_fn, health_fn))
-    req = urllib.request.Request(url + "/api/v1/agents/heartbeat",
-                                 data=body.encode("utf-8"),
-                                 headers=headers, method="POST")
     try:
-        with opener.open(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+        status, raw = edgeconn.request(
+            url + "/api/v1/agents/heartbeat", method="POST",
+            body=body.encode("utf-8"), headers=headers, ctx=ctx,
+            pin_ip=(getattr(cfg, "edge_ip", "") if pin else ""),
+            timeout=15)
     except Exception as e:
         sys.stderr.write("heartbeat to %s failed: %s\n" % (url, e))
         return None
+    if not (200 <= status < 300):
+        sys.stderr.write("heartbeat to %s refused: HTTP %s\n"
+                         % (url, status))
+        return None
+    try:
+        raw = raw.decode("utf-8")
+        return json.loads(raw) if raw.strip() else {}
+    except Exception:
+        return {}
 
 
 class HeartbeatLoop(object):
@@ -210,6 +227,7 @@ class HeartbeatLoop(object):
         return max(10.0, base * random.uniform(0.8, 1.25))
 
     def _tick(self):
+        prev_edge_ip = getattr(self.cfg, "edge_ip", "")
         reply = post_heartbeat(self.cfg, self.identity_fn, self.health_fn)
         if not reply:
             # Configured edge unreachable — the repo file records the edge
@@ -218,7 +236,8 @@ class HeartbeatLoop(object):
             alt = _edge_from_repo()
             if alt and alt != (self.cfg.server or "").rstrip("/"):
                 reply = post_heartbeat(self.cfg, self.identity_fn,
-                                       self.health_fn, server=alt)
+                                       self.health_fn, server=alt,
+                                       pin=False)
                 if reply:
                     sys.stderr.write(
                         "heartbeat recovered via repo edge %s\n" % alt)
@@ -226,6 +245,11 @@ class HeartbeatLoop(object):
                     _persist_server(self.cfg, alt)
         if not reply:
             return
+        # The payload build re-probed the management path — persist a new
+        # proven edge address so a restart keeps it (stale pins are
+        # re-probed away on the next beat).
+        if getattr(self.cfg, "edge_ip", "") != prev_edge_ip:
+            _persist_cfg_key(self.cfg, "edge_ip", self.cfg.edge_ip)
         data = reply.get("data") or {}
         advised = data.get("heartbeat_sec") or reply.get("heartbeat_sec")
         try:

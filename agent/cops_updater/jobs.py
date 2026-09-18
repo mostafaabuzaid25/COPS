@@ -123,14 +123,37 @@ if [ "$VER" = "latest" ]; then SPEC="$PKG"; else SPEC="$PKG==$VER"; fi
 # server arg + repo.key.
 CONF=/etc/cops-agent/pip-repo.conf
 INDEX=$(sed -n 's/^index_url=//p' $CONF 2>/dev/null | head -1)
+EDGE_IP=""; RARG=""
+[ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env
+[ -z "$EDGE_IP" ] && \
+  EDGE_IP=$(sed -n 's/^edge_ip:[[:space:]]*//p' /etc/cops-agent/agent.yml 2>/dev/null | head -1)
 if [ -z "$INDEX" ]; then
   # The dispatch may carry a short-TTL repo key (reproducible even when
   # pip-repo.conf/repo.key are absent); the staged env file holds it.
-  KEY=""; [ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env && KEY="$REPO_KEY"
+  KEY="$REPO_KEY"
   [ -z "$KEY" ] && KEY=$(tr -d '[:space:]' < /etc/cops-agent/repo.key 2>/dev/null)
   HOST=$(echo "$SERVER" | sed 's|^[a-z]*://||; s|/.*||')
   SCHEME=$(echo "$SERVER" | sed 's|://.*||'); [ -z "$SCHEME" ] && SCHEME=https
   INDEX="$SCHEME://cops:$KEY@$HOST/pypi/simple"
+fi
+# Proven-path pin: route the index + CA fetches through the install-proven
+# edge address — the edge cert carries IP SANs, so pip verifies the
+# literal and a stale/rotating DNS answer cannot strand the update.
+if [ -n "$EDGE_IP" ]; then
+  # Host:port come from the INDEX itself (pre-rewrite) so --resolve
+  # covers exactly the endpoint pip will dial.
+  EH=$(echo "$INDEX" | sed -E 's|^[a-z]*://([^@/]*@)?||; s|[:/].*||')
+  EP=$(echo "$INDEX" | sed -nE 's|^[a-z]*://([^@/]*@)?[^:/]*:([0-9]+).*|\2|p')
+  [ -z "$EP" ] && EP=443
+  INDEX=$(echo "$INDEX" | sed -E "s|(//([^@/]*@)?)[^:/]*|\1$EDGE_IP|")
+  RARG="--resolve $EH:$EP:$EDGE_IP"
+  # The mgmt-CA curl dials SERVER — pin that host:port too when it
+  # differs from the index endpoint.
+  SH=$(echo "$SERVER" | sed 's|^[a-z]*://||; s|[:/].*||')
+  SP=$(echo "$SERVER" | sed -n 's|.*:\([0-9][0-9]*\).*|\1|p')
+  [ -z "$SP" ] && SP=443
+  [ "$SH:$SP" != "$EH:$EP" ] && [ -n "$SH" ] && \
+    RARG="$RARG --resolve $SH:$SP:$EDGE_IP"
 fi
 export PIP_CERT=/etc/cops-agent/ca.crt PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_INDEX_URL="$INDEX"
@@ -157,7 +180,7 @@ fi
 # code trusts the current management anchor immediately.  The CA cert is
 # public material over the agent-CA-verified channel — best-effort only.
 if [ -f /etc/cops-agent/ca.crt ]; then
-  curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 \
+  curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 $RARG \
     "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
     && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
     && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \
@@ -195,7 +218,8 @@ step "done"
 """
 
 
-def stage_update(request_id, package, desired_version, server, repo_key=""):
+def stage_update(request_id, package, desired_version, server, repo_key="",
+                 edge_ip=""):
     """Stage a detached pip update for ``package`` (cops-agent|cops-updater).
 
     Always a clean ``pip install --upgrade`` — pip resolves the package
@@ -203,7 +227,9 @@ def stage_update(request_id, package, desired_version, server, repo_key=""):
     the service restart it performs.  ``repo_key`` (a short-TTL key the
     management side mints per dispatch) is written to the job env file so
     the download works even on nodes whose pip-repo.conf/repo.key are
-    missing — the update flow stays reproducible.
+    missing — the update flow stays reproducible.  ``edge_ip`` (the
+    install-proven management path) is staged the same way so the pip
+    index is pinned to a reachable edge address.
     """
     if package not in ("cops-agent", "cops-updater"):
         return {"accepted": False, "error": "unknown package %r" % package}
@@ -214,12 +240,15 @@ def stage_update(request_id, package, desired_version, server, repo_key=""):
     # before dispatch; the updater never interprets a floating version.
     if not re.match(r"^[A-Za-z0-9.\-+_]{1,64}$", ver) or ver == "latest":
         return {"accepted": False, "error": "invalid desired_version"}
+    if edge_ip and not re.match(r"^\d+\.\d+\.\d+\.\d+$", str(edge_ip)):
+        edge_ip = ""
     if repo_key:
         if not re.match(r"^repo-[A-Za-z0-9\-]{4,80}$", repo_key):
             return {"accepted": False, "error": "invalid repo_key"}
+    if repo_key or edge_ip:
         envp = os.path.join(JOBS_DIR, request_id + ".env")
         with open(envp, "w", encoding="utf-8") as f:
-            f.write("REPO_KEY=%s\n" % repo_key)
+            f.write("REPO_KEY=%s\nEDGE_IP=%s\n" % (repo_key, edge_ip))
         os.chmod(envp, 0o600)
     script = _write_script("update.sh", _UPDATE_SCRIPT)
     save_job(request_id, state="queued", op=package + ".update",

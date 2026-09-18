@@ -239,6 +239,34 @@ Exit codes:
   `bash`, never `sh`.  Deployments publish through the `release-publish`
   API action; `tests/test-fresh-node-e2e.sh` exercises the served artifact.
 
+## Multi-fabric edge path selection (measured, pinned)
+
+- The edge name may resolve to several addresses across fabrics (multi-A
+  DNS, stale records).  The installer's embedded selector and
+  `agent/cops_agent/netselect.py` `probe_edge_path()` TCP-probe **every**
+  resolved edge IP through **every** eligible local source address —
+  subnet membership alone is never trusted to imply reachability.
+- Ranking: jumbo MTU (>= 9000) first, then the pinned address
+  (hysteresis), then lowest connect latency — deterministic, never DNS
+  order.  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` (edge + source both
+  inside) and fabric-interface refusal still gate candidacy;
+  `invalid_management_cidr` fails closed.
+- The proven `edge_ip` is pinned for the whole install via per-request
+  `curl --resolve` (fetch→begin→claim→wheels→enroll) — begin and claim
+  can never land on different fabrics (the `bootstrap claim FAILED —
+  edge unreachable` regression).  The pip index uses the IP literal
+  (edge cert IP SANs).  `edge_ip:` persists in `agent.yml`.
+- Runtime: `agent/cops_agent/edgeconn.py` is the urllib `--resolve`
+  equivalent (TCP to the literal, SNI/verify on the name) used by
+  `heartbeat.py`, `mgmt_ca.py`, `enroll.py` (`COPS_AGENT_EDGE_IP`).
+  Each heartbeat re-probes and re-pins — a stale `edge_ip` self-heals.
+  The staged updater pins its pip index + mgmt-CA refresh the same way
+  (`cops_updater/jobs.py`, `$JOBS/<req>.env` carries `EDGE_IP`).
+- Operator action (NOT repo code): fleet `/etc/hosts`/DNS records that
+  still pin the management name to a retired fabric address must be
+  fixed — probing cannot manufacture a route to an address that does
+  not answer.
+
 ## Collection leases, generations and snapshot freshness
 
 - Writer coordination uses per-scope lock dirs under `COPS_COLLECTION_DIR`:
@@ -498,10 +526,12 @@ journalctl -u cops-hpc-ops-websockify -f
 - No `cops-agent` service account: both `cops-agent.service` and
   `cops-updater.service` run as root; node images that purge local
   accounts no longer kill the agent.
-- Agent edge listener: `COPS_AGENT_EDGE` (currently
-  `192.168.207.215:3836` in `/etc/cops/cops.env`) — HTTPS via a CA-signed
-  server cert (`agent-ca/edge.{crt,key}`, SAN covers bind IP + hostnames
-  + `copsmgmt`), dual-stack TLS sniffing so plain-http still answers.
+- Agent edge listener: `COPS_AGENT_EDGE` (`0.0.0.0:3836` in
+  `/etc/cops/cops.env` — wildcard bind so both mgmt fabrics answer;
+  `hpcmgmt1t`/`192.168.223.215` is the fabric nodes reach) — HTTPS via a
+  CA-signed server cert (`agent-ca/edge.{crt,key}`, SAN covers bind IPs +
+  hostnames + `copsmgmt`), dual-stack TLS sniffing so plain-http still
+  answers.
   Open routes: `/install.sh` (`/cops-agent.sh`), `/api/v1/agents/ca`
   (`/ca.crt`), enroll/heartbeat POSTs, read-only `/api/v1/commands`
   whitelist.  **pip index is key-gated**: `/pypi/*` requires a valid `repo_keys`
