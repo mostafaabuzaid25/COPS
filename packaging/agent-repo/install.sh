@@ -955,9 +955,15 @@ log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 # predates features the installer then invokes (profile-detect,
 # edgeconn pinning).  The wheels are tiny and dependency-free, so a
 # reinstall is cheap and guarantees the node runs the published build.
-python3 -m pip install --upgrade --force-reinstall \
-    "$AGENT_SPEC" "$UPDATER_SPEC" \
-    || bst_die PACKAGE_INSTALL "pip install failed (repo access denied or version unavailable)"
+# Capture pip output and echo through our own stdout — fleet wrappers
+# (xdsh ... 2>/dev/null) otherwise hide pip's stderr, which once
+# concealed TLS/connectivity failures behind "repo access denied".
+if ! PIP_OUT=$(python3 -m pip install --upgrade --force-reinstall \
+        "$AGENT_SPEC" "$UPDATER_SPEC" 2>&1); then
+    printf '%s\n' "$PIP_OUT" | tail -20
+    bst_die PACKAGE_INSTALL "pip install failed (output above)"
+fi
+printf '%s\n' "$PIP_OUT" | tail -3
 
 # Exact-version assert: pip show must equal the request.  A mismatch means
 # the index never served the build (or pip resolved a different one) — the

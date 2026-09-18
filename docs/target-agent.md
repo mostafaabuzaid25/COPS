@@ -407,7 +407,17 @@ the CA-signed server cert and full routing; a plaintext connection gets
 the bootstrap lane only.  The sniff runs inside the worker thread, never
 in the accept loop, and the listen backlog is sized for a fleet-wide
 install burst — a stalled sender cannot serialize hundreds of nodes
-probing and posting at once.
+probing and posting at once.  Burst capacity is protected three further
+ways: the process raises its own `RLIMIT_NOFILE` soft limit to the hard
+limit at startup (a systemd `LimitNOFILE=` written into `[Install]`
+instead of `[Service]` is silently ignored — seen in production, where
+`accept()` failed EMFILE at soft 1024 and clients saw `edge
+unreachable`); `agent-bootstrap-progress` posts are journaled straight
+into `jobs.sqlite` (the ~10-per-node stage updates would otherwise each
+cost an Rscript spawn); and synchronous collector dispatch runs under a
+bounded semaphore (`COPS_API_DISPATCH_CONCURRENCY`, default 2×cores) so
+a burst queues in cheap client sockets instead of fork-storming
+Rscript subprocesses.
 
 **Fresh install is one tokenless HTTP command.**  Config > Infrastructure >
 Agents → Enrollment renders **Install COPS Agent** with two static lines —

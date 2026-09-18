@@ -99,6 +99,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tiny and dependency-free, so the node always lands the published
   build.
 
+### Edge burst starvation — fd limit + native progress + dispatch bound
+
+- **Root cause**: the running edge carried a **1024-fd soft limit** —
+  the unit file's `LimitNOFILE=262144` sat in `[Install]` (silently
+  ignored; it belongs in `[Service]`).  A fleet install burst of ~366
+  nodes needed thousands of concurrent fds (one socket per connection +
+  subprocess pipes per dispatch), so `accept()` failed EMFILE and
+  clients saw `edge unreachable`.  The amplifier: every `begin`/`claim`/
+  `enroll`/`progress` POST spawned a **~1.5s Rscript subprocess** —
+  ~4400 spawns of pure CPU serialized behind client timeouts.
+- **`_raise_nofile()` at startup**: cops-api lifts its own
+  `RLIMIT_NOFILE` soft limit to the hard limit — no privilege needed,
+  robust regardless of unit-file section placement.
+- **Native bootstrap-progress path**: `agent-bootstrap-progress` posts
+  (~10 per node — the dominant spawn volume) are journaled straight into
+  `jobs.sqlite`, replicating `cops_agent_install_job_stage()` exactly
+  (stage vocabulary, progress map, log format, credential redaction,
+  token scope/expiry checks) with a collector fallback on error.
+- **Bounded dispatch**: a `threading.BoundedSemaphore`
+  (`COPS_API_DISPATCH_CONCURRENCY`, default 2×cores) caps concurrent
+  Rscript spawns — a burst queues in cheap client sockets instead of
+  fork-storming processes.
+- **Installer surfaces pip output**: `pip install` output is captured
+  and echoed through installer stdout (same fix as `cops-agent setup`)
+  — TLS/connectivity failures no longer hide behind "repo access
+  denied".
+
 ### Locale-safe agent CLI — ASCII fleet shells can no longer kill setup
 
 - **Root cause**: fleet shells (`xdsh`, `pdsh`, cron) run `LC_ALL=C`,

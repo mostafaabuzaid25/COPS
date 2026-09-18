@@ -670,6 +670,18 @@ def extract_envelope(stdout_text):
         return None, "malformed_response: %s" % e
 
 
+# Bound synchronous collector dispatch: every dispatch() spawns an Rscript
+# subprocess (~1.5s CPU each).  ThreadingMixIn gives every connection a
+# thread, so an unbounded fleet burst would fork-storm the management host
+# — CPU thrash plus pipe-fd exhaustion — and clients would time out as
+# 'edge unreachable'.  Capping in-flight spawns parks the excess in cheap
+# client sockets instead of processes.  ~1 spawn/sec/core is the real
+# throughput; the cap only shapes the queue.
+_DISPATCH_SEM = threading.BoundedSemaphore(
+    int(os.environ.get("COPS_API_DISPATCH_CONCURRENCY",
+                       max(4, (os.cpu_count() or 4) * 2))))
+
+
 def dispatch(command, args, actor="", reason=""):
     """Run an allowlisted collector subcommand and return its JSON envelope.
 
@@ -742,6 +754,7 @@ def dispatch(command, args, actor="", reason=""):
     proc_env = os.environ.copy()
     proc_env["COPS_ACTOR"] = actor
     proc_env["COPS_REASON"] = reason
+    _DISPATCH_SEM.acquire()
     try:
         proc = subprocess.run(argv, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=timeout,
@@ -752,6 +765,8 @@ def dispatch(command, args, actor="", reason=""):
     except OSError as e:
         return envelope(False, status="backend_failure",
                         message="could not run collector", detail=str(e)), 500
+    finally:
+        _DISPATCH_SEM.release()
     out = proc.stdout.decode("utf-8", errors="replace")
     if spec.get("raw"):
         tail = [l for l in out.splitlines() if l.strip()][-3:]
@@ -1402,6 +1417,180 @@ def _heartbeat_peer_check(agent_id, peer_fp, bearer_ok):
         False, status="authorization",
         message="mTLS client certificate or enrollment credential "
                 "required"), 401
+
+
+def _raise_nofile():
+    """Lift the RLIMIT_NOFILE soft limit to the hard limit.
+
+    The edge runs one worker thread per connection (ThreadingMixIn) and
+    each collector dispatch adds subprocess pipes, so a fleet-wide install
+    burst needs thousands of concurrent fds.  systemd units must set
+    LimitNOFILE in [Service] — a misplaced directive (seen in production:
+    it sat in [Install] and was silently ignored) leaves the daemon at
+    the default soft 1024, where accept() starts failing EMFILE and
+    clients see 'edge unreachable'.  Raising the soft limit to the hard
+    limit needs no privilege and makes the edge robust regardless of the
+    unit file."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard == resource.RLIM_INFINITY:
+            target = 1048576
+        else:
+            target = hard
+        if soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+            sys.stderr.write(
+                "cops-api: raised RLIMIT_NOFILE %d -> %d\n" % (soft, target))
+    except Exception as e:
+        sys.stderr.write("cops-api: could not raise RLIMIT_NOFILE: %s\n" % e)
+
+
+def _jobs_db_path():
+    """jobs.sqlite path — same store R/job_store.R writes."""
+    env = os.environ.get("COPS_JOBS_DB", "").strip()
+    if env:
+        return env
+    return os.path.join(
+        _site_conf("cache_dir", "/var/cache/cops-hpc-ops"), "jobs.sqlite")
+
+
+# Install-stage vocabulary — must stay identical to
+# COPS_AGENT_INSTALL_STAGES in R/agent_store.R (ordering drives progress).
+COPS_AGENT_INSTALL_STAGES = (
+    "WAITING_FOR_NODE", "BOOTSTRAP_STARTED", "TRUST_VERIFIED",
+    "NETWORK_VALIDATING", "NETWORK_SELECTED",
+    "PROFILE_DETECTING", "PROFILE_DETECTED",
+    "PREFLIGHT_COMPLETE", "PACKAGES_INSTALLING", "PACKAGES_INSTALLED",
+    "ENROLLING", "CERTIFICATE_ISSUED", "SERVICES_CONFIGURED",
+    "SERVICES_STARTED", "HEARTBEAT_WAITING", "VERIFYING", "COMPLETED")
+
+_JOB_CRED_RES = (
+    # key=value / "key": "value" credential fields
+    (re.compile(
+        r"(?i)(password|passwd|pwd|token|api[_-]?key|repo[_-]?key|"
+        r"enrollment[_-]?key|enrollment[_-]?token|secret|private[_-]?key|"
+        r"session[_-]?token|cookie|bmc[_-]?(pass(word)?|cred)|"
+        r"client[_-]?secret)"
+        r"(\s*[=:]\s*|\\?\"\s*:\s*\\?\")[^\s,;\\\"}]+"),
+     r"\1\2[REDACTED]"),
+    (re.compile(
+        r"(?i)(authorization\s*[=:]\s*)(basic|bearer)\s+\S+"),
+     r"\1\2 [REDACTED]"),
+    (re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{8,}"),
+     "Bearer [REDACTED]"),
+    (re.compile(r"\brepo-[0-9a-f]{8,}\b"), "repo-[REDACTED]"),
+    (re.compile(r"\benr-[0-9a-f]{8,}\b"), "enr-[REDACTED]"),
+    (re.compile(r"\bbst-[0-9a-f]{8,}\b"), "bst-[REDACTED]"),
+    (re.compile(r"(?i)X-COPS-Token\s*[=:]\s*\S+"),
+     "X-COPS-Token: [REDACTED]"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?"
+                r"-----END [A-Z ]*PRIVATE KEY-----", re.S),
+     "[REDACTED PRIVATE KEY]"),
+)
+
+
+def _job_sanitize(text):
+    """Mirror of cops_job_sanitize() — credential material never lands in
+    the job journal even when a node posts a careless stage message."""
+    if not text:
+        return text
+    for rx, repl in _JOB_CRED_RES:
+        text = rx.sub(repl, text)
+    return text
+
+
+def _edge_bootstrap_progress(req):
+    """Fast native path for POST /api/v1/bootstrap/<job>/progress.
+
+    The installer posts ~10 stage events per node; through dispatch() each
+    costs a full Rscript spawn (~1.5s CPU) — a fleet install burst starves
+    the listener (CPU + fd exhaustion, clients see 'edge unreachable').
+    The write is a single jobs-row update, so it is replicated here with
+    the identical stage vocabulary, progress map, and log format as
+    cops_agent_install_job_stage() — any failure falls back to the Rscript
+    dispatch so correctness never hinges on this path.
+    """
+    token = str(req.get("token") or "").strip()
+    job_id = str(req.get("job_id") or "").strip()
+    stage = str(req.get("stage") or "").strip().upper()
+    message = _job_sanitize(str(req.get("message") or ""))
+    error_code = str(req.get("error_code") or "")
+    hostname = str(req.get("hostname") or "")
+
+    if not re.match(r"^bst-[0-9a-f]{20,}$", token):
+        return envelope(False, status="invalid_bootstrap_token",
+                        message="unknown bootstrap token"), 200
+    th = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    con = sqlite3.connect(REGISTRY_DB, timeout=15)
+    try:
+        con.execute("PRAGMA busy_timeout = 15000")
+        row = con.execute(
+            "SELECT job_id, expires_at FROM bootstrap_tokens "
+            "WHERE token_hash = ?", (th,)).fetchone()
+    finally:
+        con.close()
+    if row is None:
+        return envelope(False, status="invalid_bootstrap_token",
+                        message="unknown bootstrap token"), 200
+    if str(row[0] or "") != job_id:
+        return envelope(False, status="wrong_job",
+                        message="bootstrap token is not scoped to this job"
+                        ), 200
+    exp = str(row[1] or "")
+    if exp:
+        try:
+            exp_dt = datetime.strptime(
+                exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) > exp_dt:
+                return envelope(False, status="bootstrap_expired",
+                                message="token expired"), 200
+        except ValueError:
+            pass
+    if stage not in COPS_AGENT_INSTALL_STAGES and stage != "FAILED":
+        return envelope(False, status="unknown_stage",
+                        message="unrecognized install stage"), 200
+
+    status = {"FAILED": "failed", "COMPLETED": "done",
+              "WAITING_FOR_NODE": "queued"}.get(stage, "running")
+    idx = (COPS_AGENT_INSTALL_STAGES.index(stage) + 1
+           if stage in COPS_AGENT_INSTALL_STAGES else None)
+    prog = None
+    if idx is not None:
+        prog = (round(((idx - 1) / (len(COPS_AGENT_INSTALL_STAGES) - 1))
+                      * 100) / 100
+                + (0.03 if idx == 1 else 0))
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    log_line = "%s %s %s" % (now, stage,
+                             "— " + message if message else "")
+
+    jcon = sqlite3.connect(_jobs_db_path(), timeout=15)
+    try:
+        jcon.execute("PRAGMA busy_timeout = 15000")
+        jcon.row_factory = sqlite3.Row
+        job = jcon.execute(
+            "SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+        if job is None:
+            return envelope(False, status="job_not_found",
+                            message="install job missing"), 200
+        new_log = "%s\n%s" % (job["log"] or "", log_line) \
+            if (job["log"] or "") else log_line
+        jcon.execute(
+            "UPDATE jobs SET status=?, state=?, progress=?, message=?, "
+            "error_code=?, target=?, log=?, updated_at=?, finished_at=? "
+            "WHERE id=?",
+            (status, stage,
+             prog if prog is not None else job["progress"],
+             message if message else job["message"],
+             error_code if error_code else job["error_code"],
+             hostname if hostname else job["target"],
+             new_log, now,
+             now if status in ("done", "failed") else job["finished_at"],
+             job["id"]))
+        jcon.commit()
+    finally:
+        jcon.close()
+    return envelope(True, data={"job_id": job_id, "stage": stage}), 200
 
 
 def _edge_heartbeat(payload, peer_fp=""):
@@ -2469,8 +2658,15 @@ class AgentEdgeHandler(Handler):
             if authz.lower().startswith("bearer "):
                 req["token"] = authz[7:].strip()
             req["job_id"] = m.group(1)
-            obj, code = dispatch_payload("agent-bootstrap-progress", req,
-                                         actor="agent-bootstrap")
+            try:
+                obj, code = _edge_bootstrap_progress(req)
+            except Exception as e:
+                sys.stderr.write(
+                    "bootstrap progress fast path failed (%s); "
+                    "falling back to collector\n" % e)
+                obj, code = dispatch_payload(
+                    "agent-bootstrap-progress", req,
+                    actor="agent-bootstrap")
             return self._send(obj, code)
         if path not in ("/api/v1/agents/enroll", "/api/v1/agents/heartbeat"):
             return self._send(envelope(False, status="not_found",
@@ -2659,6 +2855,7 @@ def _production_guard():
 def main():
     global EDGE_TLS_ACTIVE
     _production_guard()
+    _raise_nofile()
     servers = []
     if not TOKEN and not INSECURE_DEV:
         if not AGENT_EDGE:
