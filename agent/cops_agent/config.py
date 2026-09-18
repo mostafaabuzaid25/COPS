@@ -55,9 +55,14 @@ PROFILE_COLLECTORS = {
                    "services", "processes", "utilization", "inventory",
                    "identity", "telemetry", "slurm_controller",
                    "hardware"),
-    "vm-guest": ("system", "cpu", "memory", "storage", "network",
+    # vm-guest = compute minus the in-band IPMI assumption + guest facts.
+    # A virtualized Slurm worker still needs slurm_local/policy/gpu; the
+    # os-native hardware collector degrades honestly on guests, and the
+    # absent /dev/ipmi surface reports device_missing rather than failing.
+    "vm-guest": ("system", "cpu", "memory", "storage", "network", "gpu",
                  "services", "processes", "users", "utilization",
-                 "inventory", "identity", "telemetry", "virt_guest"),
+                 "inventory", "identity", "policy", "slurm_local",
+                 "telemetry", "hardware", "virt_guest"),
     "hypervisor": ("system", "cpu", "memory", "storage", "network",
                    "services", "processes", "utilization", "inventory",
                    "identity", "telemetry", "virt_host", "hardware"),

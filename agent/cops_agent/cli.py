@@ -9,12 +9,45 @@ Subcommands:
 """
 
 import argparse
+import io
 import json
 import sys
 
 from . import SCHEMA_VERSION, __version__
 from .config import AgentConfig, PROFILES
 from .scheduler import Scheduler
+
+
+def _harden_stdio():
+    """Make stdout/stderr immune to locale encoding crashes.
+
+    Fleet shells (xdsh/pdsh/cron) commonly run ``LC_ALL=C`` — on Python 3.6
+    that leaves ``sys.stdout`` as ASCII strict, so a single non-ASCII
+    character in a ``print`` raises ``UnicodeEncodeError`` and kills the
+    command with exit 1 (seen in production on the enrollment-reuse path).
+    Re-wrap the binary buffers as UTF-8 ``errors=replace`` so no message
+    can ever crash the CLI.  Skips streams without a ``.buffer`` (StringIO
+    under test harnesses) and streams already UTF-8.
+    """
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        buf = getattr(stream, "buffer", None)
+        if buf is None:
+            continue
+        enc = (getattr(stream, "encoding", "") or "").lower()
+        if enc in ("utf-8", "utf8"):
+            continue
+        try:
+            if name == "stderr":
+                setattr(sys, name, io.TextIOWrapper(
+                    buf, encoding="utf-8", errors="replace",
+                    write_through=True))
+            else:
+                setattr(sys, name, io.TextIOWrapper(
+                    buf, encoding="utf-8", errors="replace",
+                    line_buffering=getattr(stream, "line_buffering", True)))
+        except Exception:
+            pass
 
 
 def _register_collectors(cfg, scheduler):
@@ -165,6 +198,7 @@ def cmd_heartbeat(args):
 
 
 def main(argv=None):
+    _harden_stdio()
     parser = argparse.ArgumentParser(prog="cops-agent",
                                    description="COPS Target Agent")
     parser.add_argument("--config", help="agent.yml path")

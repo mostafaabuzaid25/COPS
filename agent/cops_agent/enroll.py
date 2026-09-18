@@ -300,7 +300,7 @@ def _interactive_profile():
         for num, key, _ in PROFILE_MENU:
             if choice in (num, key):
                 return key
-        print("Invalid selection — choose 1-%d." % len(PROFILE_MENU))
+        print("Invalid selection - choose 1-%d." % len(PROFILE_MENU))
 
 
 def cmd_setup(args):
@@ -363,7 +363,7 @@ def cmd_setup(args):
                              % e)
 
     if not token or not server:
-        print("no enrollment token/server — local profile configured only.")
+        print("no enrollment token/server - local profile configured only.")
         print("re-run with --enrollment-token to complete mTLS enrollment.")
         return 0
 
@@ -385,7 +385,7 @@ def cmd_setup(args):
         _cert_ok = False
     if (_cert_ok and os.path.isfile(key_path) and os.path.isfile(ca_path)
             and os.path.isfile(agent_id_path)):
-        print("existing enrollment found — reusing identity")
+        print("existing enrollment found - reusing identity")
         _write_pip_repo(server, key=repo_key)
         return 0
     # --ca-cert pins the CA used to verify the enrollment endpoint, closing

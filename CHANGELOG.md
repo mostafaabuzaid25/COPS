@@ -75,6 +75,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The e2e harness now serves the *published* artifact and executes it
   under Bash (the script is Bash — `sh` was never valid).
 
+### Profile autodetect fix — bare metal no longer reports vm-guest
+
+- **Root cause**: Xen-aware kernels create `/sys/hypervisor` as an
+  *empty* kset directory on bare metal (verified on physical PowerEdge
+  R440s).  `virt_facts` treated the directory's existence as a
+  hypervisor fact, so every physical node detected `vm-guest` and lost
+  the `slurm_local`/`ipmi`/`hardware`/`policy`/`gpu` collector surface.
+  The flag now requires populated attribute files (`type`, `uuid`,
+  `version`) — a running hypervisor's signature, absent on bare metal.
+- **vm-guest collectors aligned to spec**: the profile is documented as
+  "compute minus in-band IPMI assumptions + guest facts" but also
+  dropped `gpu`, `policy`, `slurm_local`, and `hardware` — a
+  virtualized Slurm worker lost its node-identity surface.  It now
+  keeps everything `compute` has except `ipmi` (which reports
+  `device_missing` honestly on guests anyway), plus `virt_guest`.
+- **Same-version stale builds self-heal**: dev wheels are republished
+  under the same `X.Y.Z.devN` version, so `pip install --upgrade`
+  reported "already satisfied" and kept code that predates
+  `profile-detect`/edge pinning (classc024 enrolled `auto`/`generic`
+  with `profile detected: unknown`).  The installer and the updater's
+  staged-update script now pass `--force-reinstall` — the wheels are
+  tiny and dependency-free, so the node always lands the published
+  build.
+
+### Locale-safe agent CLI — ASCII fleet shells can no longer kill setup
+
+- **Root cause**: fleet shells (`xdsh`, `pdsh`, cron) run `LC_ALL=C`,
+  which leaves `sys.stdout` as ASCII strict on Python 3.6.  The
+  enrollment-reuse path printed an em-dash
+  (`existing enrollment found — reusing identity`) → `UnicodeEncodeError`
+  → exit 1.  The reuse check itself had already passed — every
+  already-enrolled node crashed *after* passing it, and `xdsh ...
+  2>/dev/null` hid the traceback behind the installer's generic
+  `enrollment/setup refused or failed`.  Reproduced live on comp325.
+- **Fix**: all `print`/`stderr` messages in `enroll.py` are ASCII-only;
+  `cli._harden_stdio()` (called first in both `cops-agent` and
+  `cops-updater` `main()`) re-wraps non-UTF-8 stdio buffers as UTF-8
+  `errors=replace`, so no future message can ever crash the CLI under a
+  POSIX/C locale.
+- **Installer surfaces setup output**: `cops-agent setup` stdout+stderr
+  is now captured and echoed through the installer's own stdout — the
+  real traceback/refusal reason reaches fleet logs even when stderr is
+  discarded, instead of a bare `enrollment/setup refused or failed`.
+- Ships in `cops-agent`/`cops-updater` `1.1.0.dev18`.
+
 ### Measured multi-fabric edge path selection — begin/claim fabric pinning
 
 - **Root cause fixed**: the management name (`hpcmgmt1t`) can resolve to

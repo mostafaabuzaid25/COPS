@@ -950,7 +950,13 @@ else
 fi
 bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
-python3 -m pip install --upgrade "$AGENT_SPEC" "$UPDATER_SPEC" \
+# --force-reinstall: dev builds are republished under the SAME version —
+# "Requirement already satisfied" would otherwise keep stale code that
+# predates features the installer then invokes (profile-detect,
+# edgeconn pinning).  The wheels are tiny and dependency-free, so a
+# reinstall is cheap and guarantees the node runs the published build.
+python3 -m pip install --upgrade --force-reinstall \
+    "$AGENT_SPEC" "$UPDATER_SPEC" \
     || bst_die PACKAGE_INSTALL "pip install failed (repo access denied or version unavailable)"
 
 # Exact-version assert: pip show must equal the request.  A mismatch means
@@ -1048,9 +1054,15 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
         log "enrolling (role=$ROLE)"
         bst_stage ENROLLING "CSR submitted; awaiting certificate"
     fi
-    cops-agent setup "$ROLE" --non-interactive \
-        --server "$SERVER" "${CA_ARGS[@]}" "${ENR_ARGS[@]}" \
-        || bst_die ENROLLMENT "enrollment/setup refused or failed"
+    # Capture combined setup output and echo it through our own stdout —
+    # fleet wrappers (xdsh ... 2>/dev/null) otherwise hide setup's stderr,
+    # which once concealed a Python traceback behind this generic message.
+    if ! SETUP_OUT=$(cops-agent setup "$ROLE" --non-interactive \
+            --server "$SERVER" "${CA_ARGS[@]}" "${ENR_ARGS[@]}" 2>&1); then
+        printf '%s\n' "$SETUP_OUT"
+        bst_die ENROLLMENT "enrollment/setup refused or failed (output above)"
+    fi
+    printf '%s\n' "$SETUP_OUT"
     # Bind the agent listener to the selected management source address —
     # never 0.0.0.0 — and persist the mgmt policy for future beats.
     if [ -n "$NET_SRCIP" ] && [ -f /etc/cops-agent/agent.yml ]; then

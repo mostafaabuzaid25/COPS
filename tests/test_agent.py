@@ -522,6 +522,58 @@ class FreshNodeTests(unittest.TestCase):
             enroll._post_enroll = orig_post
         self.assertEqual(rc, 0)
 
+    def _stage_enrolled_identity(self):
+        for rel, text in (
+                ("agent.key", "K"), ("agent.crt",
+                 "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----"),
+                ("ca.crt", "-----BEGIN CERTIFICATE-----\nY\n"
+                 "-----END CERTIFICATE-----")):
+            os.makedirs(self.etc, exist_ok=True)
+            with open(os.path.join(self.etc, rel), "w") as f:
+                f.write(text + "\n")
+        os.makedirs(self.lib, exist_ok=True)
+        with open(os.path.join(self.lib, "agent_id"), "w") as f:
+            f.write("agent-existing\n")
+
+    def test_reuse_path_ascii_locale_safe(self):
+        """Fleet shells run LC_ALL=C — sys.stdout is ASCII strict on
+        Python 3.6.  Every cmd_setup print must survive an ASCII-only
+        stream; the em-dash in the reuse message killed installs with a
+        UnicodeEncodeError (exit 1) that stderr suppression hid."""
+        import io
+        self._stage_enrolled_identity()
+        raw = io.BytesIO()
+        ascii_out = io.TextIOWrapper(raw, encoding="ascii")
+        orig_stdout, orig_stderr = sys.stdout, sys.stderr
+        sys.stdout = ascii_out
+        try:
+            rc = enroll.cmd_setup(self._args(enrollment_token="enr-x"))
+            sys.stdout.flush()
+        finally:
+            sys.stdout, sys.stderr = orig_stdout, orig_stderr
+        self.assertEqual(rc, 0)
+        self.assertIn(b"existing enrollment found", raw.getvalue())
+
+    def test_harden_stdio_wraps_ascii_stdout(self):
+        """_harden_stdio converts an ASCII strict stdout into UTF-8
+        errors=replace so no print can ever crash under LC_ALL=C."""
+        import io
+        from cops_agent import cli as agent_cli
+        raw = io.BytesIO()
+        ascii_out = io.TextIOWrapper(raw, encoding="ascii")
+        orig_stdout, orig_stderr = sys.stdout, sys.stderr
+        sys.stdout = ascii_out
+        try:
+            agent_cli._harden_stdio()
+            self.assertEqual(sys.stdout.encoding.lower().replace("-", ""),
+                             "utf8")
+            print("non-ascii ok: —")
+            sys.stdout.flush()
+            data = raw.getvalue()  # read while the wrapper still owns raw
+        finally:
+            sys.stdout, sys.stderr = orig_stdout, orig_stderr
+        self.assertIn(b"non-ascii ok", data)
+
     def test_enroll_refusal_propagates(self):
         orig_post = enroll._post_enroll
         enroll._post_enroll = lambda *a, **k: {

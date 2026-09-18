@@ -7,6 +7,11 @@ from . import __version__
 
 
 def main(argv=None):
+    try:
+        from cops_agent.cli import _harden_stdio
+        _harden_stdio()
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(
         prog="cops-updater",
         description="COPS update controller + privileged operations broker")

@@ -108,8 +108,16 @@ def virt_facts(sys_root="/", runner=_run):
     dmi = os.path.join(sys_root, "sys/class/dmi/id")
     ev["dmi_product"] = _read(os.path.join(dmi, "product_name")).lower()
     ev["dmi_vendor"] = _read(os.path.join(dmi, "sys_vendor")).lower()
-    ev["hypervisor_flag"] = os.path.isdir(
-        os.path.join(sys_root, "sys/hypervisor"))
+    # Xen-aware kernels create /sys/hypervisor as an EMPTY kset on bare
+    # metal — directory existence alone is not a guest fact.  A running
+    # hypervisor populates attribute files inside it (type/uuid/version).
+    hv_dir = os.path.join(sys_root, "sys/hypervisor")
+    try:
+        ev["hypervisor_flag"] = any(
+            os.path.isfile(os.path.join(hv_dir, e))
+            for e in os.listdir(hv_dir))
+    except OSError:
+        ev["hypervisor_flag"] = False
     cpuinfo = _read(os.path.join(sys_root, "proc/cpuinfo")).lower()
     ev["cpuinfo_hypervisor_flag"] = "\nflags" in "\n" + cpuinfo and \
         " hypervisor" in cpuinfo

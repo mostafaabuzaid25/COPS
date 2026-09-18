@@ -158,7 +158,12 @@ fi
 export PIP_CERT=/etc/cops-agent/ca.crt PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_INDEX_URL="$INDEX"
 step "pip install --upgrade $SPEC"
-python3 -m pip install --upgrade "$SPEC" >> $LOG 2>&1 || \
+# --force-reinstall: dev builds are republished under the SAME version,
+# so "already satisfied" would leave stale code in place while the job
+# reports success.  The wheel is tiny; reinstalling guarantees the node
+# runs the published build.
+python3 -m pip install --upgrade --force-reinstall "$SPEC" \
+  >> $LOG 2>&1 || \
   { step "pip failed"; mark x failed 1 "pip install failed"; exit 1; }
 step "verifying install"
 MOD=$(echo "$PKG" | tr '-' '_')

@@ -149,6 +149,48 @@ class TestGpuVmDetection(unittest.TestCase):
         self.assertEqual(r["detected_profile"], "vm-guest")
 
 
+class TestVirtFacts(unittest.TestCase):
+    """virt_facts sysfs probing — /sys/hypervisor exists as an EMPTY
+    kset on Xen-aware bare-metal kernels; only populated attributes
+    (type/uuid/version files) mark a real guest."""
+
+    @staticmethod
+    def _runner(argv, timeout=5):
+        return 1, "none\n"          # systemd-detect-virt: bare metal
+
+    def _sysroot(self, populate_hv):
+        root = tempfile.mkdtemp(prefix="pd-sysroot-")
+        os.makedirs(os.path.join(root, "sys/class/dmi/id"))
+        os.makedirs(os.path.join(root, "sys/hypervisor"))
+        os.makedirs(os.path.join(root, "proc"))
+        if populate_hv:
+            for attr in ("type", "uuid", "version"):
+                with open(os.path.join(root, "sys/hypervisor", attr),
+                          "w") as fh:
+                    fh.write("xen\n")
+        return root
+
+    def test_empty_hypervisor_kset_is_bare_metal(self):
+        # Regression: physical PowerEdge nodes reported vm-guest because
+        # the kernel leaves an empty /sys/hypervisor directory behind.
+        root = self._sysroot(populate_hv=False)
+        ev = pd.virt_facts(sys_root=root, runner=self._runner)
+        self.assertFalse(ev["hypervisor_flag"])
+        f = facts(virt=ev)
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertNotEqual(r["detected_profile"], "vm-guest")
+
+    def test_populated_hypervisor_attrs_mark_guest(self):
+        root = self._sysroot(populate_hv=True)
+        ev = pd.virt_facts(sys_root=root, runner=self._runner)
+        self.assertTrue(ev["hypervisor_flag"])
+        f = facts(virt=ev)
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "vm-guest")
+
+
 class TestOverrideAndEvidence(unittest.TestCase):
     """13-15: configured>detected; no hostname regex; evidence stored."""
 

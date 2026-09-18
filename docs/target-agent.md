@@ -542,6 +542,13 @@ block-device capacity, accelerator PCI hardware, Slurm worker facts),
 evaluates every rule, records candidates + evidence, then applies fixed
 precedence `generic < cpu < gpu < storage < management < cluster-login <
 cluster-head < hypervisor < vm-guest`.  Hostnames are never a signal.
+The VM-guest sysfs fact requires a **populated** `/sys/hypervisor`
+(attribute files such as `type`/`uuid`/`version`) — Xen-aware kernels
+leave an empty kset directory on bare metal, which must not read as a
+guest (this was the fleet-wide `vm-guest` misdetection on physical
+PowerEdge nodes).  `vm-guest` collectors are *compute minus the in-band
+IPMI assumption plus guest facts*: a virtualized Slurm worker keeps
+`slurm_local`, `policy`, `gpu`, and the os-native `hardware` surface.
 An explicit configured profile always wins over detection; the detected
 hardware profile and the operational role remain separate fields, reported
 at enrollment and on each heartbeat (`detected_profile`,
