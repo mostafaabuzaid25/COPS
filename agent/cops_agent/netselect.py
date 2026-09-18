@@ -134,15 +134,17 @@ def parse_policy_list(value):
 
 
 def select_management_route(mgmt_addrs, allowed_ifaces=None,
-                            allowed_cidrs=None, interfaces=None):
-    """Pick the interface+source address allowed to reach mgmt_addrs.
+                            allowed_cidrs=None, denied_ifaces=None,
+                            interfaces=None):
+    """Pick an interface+source address able to reach mgmt_addrs —
+    OFFLINE variant used only when no port is available to probe.
 
-    ``mgmt_addrs``: management IP(s) the agent must reach (list or str).
-    ``allowed_ifaces``/``allowed_cidrs``: operator policy — when BOTH are
-    configured BOTH must be satisfied (interface name in the allowlist AND
-    the interface subnet in the allowed CIDR set).  When neither is
-    configured, any interface whose own subnet contains a management
-    address is eligible — the actual local prefix defines 'same network'.
+    Any UP non-loopback interface with an IPv4 address is eligible
+    (Part F — no fabric refusal, no default allowlist).  An interface
+    whose own subnet contains the edge address is preferred; a routed
+    path is a valid fallback, marked ``routed_unverified`` since no
+    probe can prove it offline.  ``denied_ifaces`` excludes interfaces
+    an operator blacklists.
 
     Returns::
 
@@ -157,6 +159,7 @@ def select_management_route(mgmt_addrs, allowed_ifaces=None,
     mgmt_addrs = [a for a in mgmt_addrs if a]
     ifaces = enumerate_interfaces() if interfaces is None else interfaces
     allow_i = parse_policy_list(allowed_ifaces)
+    deny_i = set(parse_policy_list(denied_ifaces))
     allow_c = []
     bad_cidr = None
     for c in parse_policy_list(allowed_cidrs):
@@ -181,10 +184,8 @@ def select_management_route(mgmt_addrs, allowed_ifaces=None,
             entry["reason"] = "interface_down"
             candidates.append(entry)
             continue
-        # Fabric (InfiniBand & co.) is never a default COPS route — only
-        # an explicit interface allowlist can promote it.
-        if purpose == "fabric" and name not in allow_i:
-            entry["reason"] = "fabric_interface"
+        if name in deny_i:
+            entry["reason"] = "interface_denied"
             candidates.append(entry)
             continue
         if allow_i and name not in allow_i:
@@ -195,29 +196,25 @@ def select_management_route(mgmt_addrs, allowed_ifaces=None,
             if a.get("family") != "inet":
                 continue  # management reachability is v4 for now
             subnet = interface_subnet(a["address"], a["prefixlen"])
-            sub = {"address": a["address"], "subnet": subnet}
             for mgmt in mgmt_addrs:
                 in_local = addr_in_subnet(mgmt, a["address"],
                                           a["prefixlen"])
                 in_policy = any(
                     ipaddress.ip_address(mgmt) in c for c in allow_c
                 ) if allow_c else None
-                sub["mgmt_ip"] = mgmt
-                sub["in_local_subnet"] = in_local
-                sub["in_allowed_cidr"] = in_policy
-                # BOTH configured constraints must be respected: the
-                # interface's own real subnet must contain the
-                # management address, AND when an allowed-CIDR policy
-                # exists the destination must sit inside it.  There is
-                # no routed-network promotion — an interface whose own
-                # subnet lacks the address never claims it.
                 if in_local and (not allow_c or in_policy):
                     entry["allowed_for_cops"] = True
                     entry["source_ip"] = a["address"]
                     entry["subnet"] = subnet
                     entry["mgmt_ip"] = mgmt
-                elif not entry.get("reason"):
-                    entry["reason"] = "mgmt_ip_outside_subnet"
+                elif not allow_c and not entry.get("routed"):
+                    # Routed fallback — allowed when no CIDR policy
+                    # forbids it, ranked below same-subnet picks.
+                    entry["routed"] = True
+                    entry["routed_source_ip"] = a["address"]
+                    entry["routed_subnet"] = subnet
+                    entry["routed_mgmt_ip"] = mgmt
+                    entry.setdefault("reason", "mgmt_ip_outside_subnet")
         if not entry["allowed_for_cops"] and not entry.get("reason"):
             entry["reason"] = "mgmt_ip_outside_subnet"
         candidates.append(entry)
@@ -227,6 +224,14 @@ def select_management_route(mgmt_addrs, allowed_ifaces=None,
             return {"ok": True, "interface": cand["interface"],
                     "source_ip": cand["source_ip"],
                     "subnet": cand["subnet"], "mgmt_ip": cand["mgmt_ip"],
+                    "purpose": cand["purpose"], "candidates": candidates}
+    for cand in candidates:
+        if cand.get("routed"):
+            return {"ok": True, "interface": cand["interface"],
+                    "source_ip": cand["routed_source_ip"],
+                    "subnet": cand["routed_subnet"],
+                    "mgmt_ip": cand["routed_mgmt_ip"],
+                    "routed_unverified": True,
                     "purpose": cand["purpose"], "candidates": candidates}
     return {"ok": False, "error": "no_allowed_management_network",
             "candidates": candidates}
@@ -264,22 +269,27 @@ def _connect_ms(target, port, source_ip, timeout):
 
 
 def probe_edge_path(mgmt_addrs, port, allowed_ifaces=None,
-                    allowed_cidrs=None, interfaces=None, timeout=2.5,
-                    prefer_ip="", sys_root="/"):
-    """Pick the management path by measuring it, not assuming it.
+                    allowed_cidrs=None, denied_ifaces=None,
+                    interfaces=None, timeout=2.5, prefer_ip="",
+                    avoid_ips=None, app_probe=None, sys_root="/"):
+    """Pick the edge path by measuring it — ANY working interface wins.
 
-    The edge name can resolve to several addresses (multi-fabric DNS,
-    stale records) and a node can sit on several fabrics — subnet
-    membership alone can pick a path that cannot actually connect.
-    Every candidate edge address is TCP-probed through every eligible
-    local source address and the PROVEN path wins.
+    Eligibility (Part F): every UP, non-loopback interface with a usable
+    IPv4 source address is probed against every candidate edge address.
+    A path is eligible because it WORKS — never because the interface
+    name looks like management, never because the edge sits inside the
+    local subnet (routed paths are valid), and fabric interfaces
+    (ib*/hfi*/roce*) are allowed when they actually connect.
 
-    Ranking: jumbo-frame fabric first (mtu >= 9000), then lowest
-    connect latency.  ``prefer_ip`` is hysteresis — an already-pinned
-    edge address wins ties so a working path is never flapped by probe
-    noise.  ``allowed_cidrs`` (when configured) requires BOTH the edge
-    address and the source address inside an allowed prefix, mirroring
-    the edge's own source-IP policy.
+    Policy: ``allowed_ifaces``/``allowed_cidrs`` still restrict when an
+    operator configures them; ``denied_ifaces`` is the denylist for
+    sites that need one.  ``avoid_ips`` demotes edge addresses that just
+    failed a real request (failover — last-resort candidates).
+    ``app_probe(edge_ip, port, source_ip, timeout)`` is an optional
+    application-level check ranking HTTP-proven paths above bare TCP.
+
+    Ranking (F4): pinned healthy path -> application-proven -> lowest
+    connect latency -> deterministic tie-break.
 
     Returns the same result shape as select_management_route plus
     ``edge_ip``, ``mtu`` and ``latency_ms``, or
@@ -292,6 +302,8 @@ def probe_edge_path(mgmt_addrs, port, allowed_ifaces=None,
         if a and a not in targets:
             targets.append(a)
     allow_i = parse_policy_list(allowed_ifaces)
+    deny_i = set(parse_policy_list(denied_ifaces))
+    avoid = set(avoid_ips or [])
     allow_c = []
     for c in parse_policy_list(allowed_cidrs):
         try:
@@ -317,8 +329,8 @@ def probe_edge_path(mgmt_addrs, port, allowed_ifaces=None,
         eligible = bool(iface.get("up", True))
         if not eligible:
             cand["reason"] = "interface_down"
-        elif purpose == "fabric" and name not in allow_i:
-            cand["reason"] = "fabric_interface"
+        elif name in deny_i:
+            cand["reason"] = "interface_denied"
             eligible = False
         elif allow_i and name not in allow_i:
             cand["reason"] = "interface_not_allowed"
@@ -356,25 +368,44 @@ def probe_edge_path(mgmt_addrs, port, allowed_ifaces=None,
     if not live:
         return {"ok": False, "error": "edge_unreachable",
                 "candidates": candidates}
-    # Jumbo-frame fabric first (operator preference), then the pinned
-    # address (a working path never flaps inside its MTU class), then
-    # lowest connect latency — total order, deterministic winner.
+    # Application-level probe on TCP-proven paths — an HTTP-proven
+    # route outranks a bare TCP one when the caller provides a checker.
+    if app_probe:
+        for cand0, path0 in live:
+            try:
+                path0["app_ok"] = bool(app_probe(
+                    path0["edge_ip"], port, path0["source_ip"], timeout))
+            except Exception:
+                path0["app_ok"] = False
+    # Ranking (F4): a failed edge address demotes to last resort, the
+    # pinned healthy path wins ties, app-proven beats bare TCP, then
+    # lowest latency, then deterministic name tie-break.
     live.sort(key=lambda cp: (
-        0 if cp[0].get("mtu", 1500) >= 9000 else 1,
+        1 if cp[1]["edge_ip"] in avoid else 0,
         0 if cp[1]["edge_ip"] == prefer_ip else 1,
+        0 if cp[1].get("app_ok") else 1,
         cp[1]["latency_ms"], cp[0]["interface"], cp[1]["edge_ip"]))
     cand, path = live[0]
+    alternates = [{"interface": c["interface"],
+                   "source_ip": p["source_ip"],
+                   "edge_ip": p["edge_ip"],
+                   "latency_ms": p["latency_ms"]}
+                  for c, p in live[1:]]
     return {"ok": True, "interface": cand["interface"],
             "source_ip": path["source_ip"], "subnet": path["subnet"],
             "edge_ip": path["edge_ip"], "mgmt_ip": path["edge_ip"],
             "mtu": cand.get("mtu", 1500),
             "latency_ms": path["latency_ms"],
-            "purpose": cand["purpose"], "candidates": candidates}
+            "app_ok": path.get("app_ok"),
+            "purpose": cand["purpose"],
+            "alternates": alternates,
+            "candidates": candidates}
 
 
 def route_facts(mgmt_ip, mgmt_hostname="", allowed_ifaces=None,
-                allowed_cidrs=None, interfaces=None, port=0,
-                prefer_ip="", extra_ips=None, sys_root="/"):
+                allowed_cidrs=None, denied_ifaces=None, interfaces=None,
+                port=0, prefer_ip="", extra_ips=None, avoid_ips=None,
+                app_probe=None, sys_root="/"):
     """Enrollment/heartbeat route facts — mutable metadata, not identity.
 
     When a port is given the candidate edge addresses (every resolved A
@@ -391,12 +422,15 @@ def route_facts(mgmt_ip, mgmt_hostname="", allowed_ifaces=None,
     if port:
         sel = probe_edge_path(addrs, port, allowed_ifaces=allowed_ifaces,
                               allowed_cidrs=allowed_cidrs,
+                              denied_ifaces=denied_ifaces,
                               interfaces=interfaces,
-                              prefer_ip=prefer_ip, sys_root=sys_root)
+                              prefer_ip=prefer_ip, avoid_ips=avoid_ips,
+                              app_probe=app_probe, sys_root=sys_root)
     if not sel.get("ok"):
         sel = select_management_route(
             addrs, allowed_ifaces=allowed_ifaces,
-            allowed_cidrs=allowed_cidrs, interfaces=interfaces)
+            allowed_cidrs=allowed_cidrs, denied_ifaces=denied_ifaces,
+            interfaces=interfaces)
     if sel.get("ok"):
         facts.update(selected_interface=sel["interface"],
                      selected_source_ip=sel["source_ip"],
@@ -405,6 +439,8 @@ def route_facts(mgmt_ip, mgmt_hostname="", allowed_ifaces=None,
             facts["edge_ip"] = sel["edge_ip"]
             facts["mtu"] = sel.get("mtu")
             facts["latency_ms"] = sel.get("latency_ms")
+        if sel.get("routed_unverified"):
+            facts["routed_unverified"] = True
         facts.pop("selection_error", None)
     else:
         facts.update(selected_interface="", selected_source_ip="",

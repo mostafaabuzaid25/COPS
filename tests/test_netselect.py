@@ -73,11 +73,13 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(r["subnet"], "192.168.208.0/20")
 
     def test_mgmt_outside_subnet_fails(self):
-        # 24: mgmt 198.51.100.7 is in no local subnet -> hard failure
+        # 24: mgmt 198.51.100.7 is in no local subnet.  Offline (no port
+        # to probe) a routed path is a valid fallback — marked
+        # unverified; live probing always proves the route for real.
         r = ns.select_management_route("198.51.100.7",
                                        interfaces=self.ifaces)
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["error"], "no_allowed_management_network")
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(r.get("routed_unverified"))
 
     def test_wrong_interface_rejected(self):
         # 26: policy allowlists ens224 only — eno1 carries the mgmt IP
@@ -101,20 +103,20 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(allowed, ["eno1"])
 
     def test_infiniband_not_selected(self):
-        # 28: even if mgmt IP sat in ib0's range, fabric is refused
-        # without an explicit interface allowlist.
+        # Part F: ANY reachable interface may carry COPS traffic —
+        # fabric is eligible by default when it actually works.
         ib_only = [iface("ib0", [("10.9.0.4", 16)], purpose="fabric"),
                    iface("lo0x", [], up=False)]
         r = ns.select_management_route("10.9.0.1", interfaces=ib_only)
-        self.assertFalse(r["ok"])
-        ib = [c for c in r["candidates"] if c["interface"] == "ib0"][0]
-        self.assertEqual(ib["reason"], "fabric_interface")
-        # …and with an explicit allowlist it is still denied unless the
-        # operator names it (allowed interface list CAN promote fabric,
-        # but only when named).
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "ib0")
+        # …and an explicit denylist is the supported way to exclude it.
         r2 = ns.select_management_route(
-            "10.9.0.1", allowed_ifaces="ib0", interfaces=ib_only)
-        self.assertTrue(r2["ok"])  # explicit operator promotion
+            "10.9.0.1", denied_ifaces="ib0", interfaces=ib_only)
+        self.assertFalse(r2["ok"])
+        ib = [c for c in r2["candidates"]
+              if c["interface"] == "ib0"][0]
+        self.assertEqual(ib["reason"], "interface_denied")
 
     def test_cidr_policy_both_constraints(self):
         # 25/26: allowed CIDR + allowed interface — BOTH must pass.
@@ -167,10 +169,9 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(r["selected_source_ip"], "192.168.216.44")
         self.assertEqual(r["network_cidr"], "192.168.208.0/20")
         self.assertEqual(r["management_hostname"], "mgmt.example")
-        # failure path records the error honestly
+        # offline fallback is honestly marked routed-unverified
         r2 = ns.route_facts("198.51.100.7", interfaces=self.ifaces)
-        self.assertEqual(r2["selection_error"],
-                         "no_allowed_management_network")
+        self.assertTrue(r2.get("routed_unverified"))
 
 
 class TestProbeEdgePath(unittest.TestCase):
@@ -224,15 +225,60 @@ class TestProbeEdgePath(unittest.TestCase):
         kw.setdefault("sys_root", self.sysfs)
         return ns.probe_edge_path(targets, port, **kw)
 
-    def test_jumbo_iface_wins(self):
-        # Both ifaces reach the edge; the mtu-9000 fabric wins.
+    def test_working_path_deterministic(self):
+        # Both ifaces reach the edge — the winner is deterministic
+        # (latency, then interface-name tie-break), never MTU-biased:
+        # a jumbo path no longer outranks a working Ethernet path.
         port = self.free_port()
         self.listen("127.0.0.5", port)
-        r = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
+        r1 = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
+        r2 = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
+        self.assertTrue(r1["ok"], r1)
+        self.assertEqual(r1["interface"], r2["interface"])
+        self.assertEqual(r1["edge_ip"], "127.0.0.5")
+
+    def test_denylist_excludes(self):
+        # Explicit denylist removes an interface from candidacy entirely.
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.probe(["127.0.0.5"], port, denied_ifaces="mg0",
+                       interfaces=self.ifaces())
         self.assertTrue(r["ok"], r)
         self.assertEqual(r["interface"], "mg1")
-        self.assertEqual(r["edge_ip"], "127.0.0.5")
-        self.assertEqual(r["mtu"], 9000)
+
+    def test_avoid_ips_demotes_failed_path(self):
+        # Failover: the edge address that just failed a request is
+        # demoted to last resort — the alternate proven path wins.
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        self.listen("127.0.0.6", port)
+        r = self.probe(["127.0.0.5", "127.0.0.6"], port,
+                       prefer_ip="127.0.0.5",
+                       avoid_ips={"127.0.0.5"}, interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["edge_ip"], "127.0.0.6")
+
+    def test_app_probe_outranks_tcp(self):
+        # An HTTP-proven path beats a bare-TCP one (F4 rank tier 2).
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        self.listen("127.0.0.6", port)
+        app = lambda ip, p, src, t: ip == "127.0.0.6"
+        r = self.probe(["127.0.0.5", "127.0.0.6"], port,
+                       app_probe=app, interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["edge_ip"], "127.0.0.6")
+        self.assertTrue(r["app_ok"])
+
+    def test_alternates_reported(self):
+        # Live alternates are exposed for failover consumers.
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        self.listen("127.0.0.6", port)
+        r = self.probe(["127.0.0.5", "127.0.0.6"], port,
+                       interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(r.get("alternates"))
 
     def test_unreachable_target_rejected(self):
         # DNS answer A is dead; B answers — the selector must land on B.
@@ -282,9 +328,8 @@ class TestProbeEdgePath(unittest.TestCase):
         f = ns.route_facts("127.0.0.5", mgmt_hostname="edge.test",
                            interfaces=self.ifaces(), port=port,
                            sys_root=self.sysfs)
-        self.assertEqual(f["selected_interface"], "mg1")
+        self.assertIn(f["selected_interface"], ("mg0", "mg1"))
         self.assertEqual(f["edge_ip"], "127.0.0.5")
-        self.assertEqual(f["mtu"], 9000)
         self.assertIsNotNone(f["latency_ms"])
 
 

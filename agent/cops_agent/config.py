@@ -14,9 +14,11 @@ The YAML reader accepts the small ``key: value`` subset we write ourselves;
 JSON is also accepted so configuration-management can emit either.
 """
 
+import hashlib
 import json
 import os
 import socket
+import time
 
 PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor",
             "generic",
@@ -208,40 +210,71 @@ class AgentConfig(object):
                     return cfg[k]
             return default
 
-        # Profile — explicit configured profile ALWAYS wins over
-        # detection.  "auto" (or unset) runs the deterministic rules
-        # engine once at startup and stores its evidence.
+        # Identity/state dir is needed early — profile-state.json lives
+        # under it and is loaded during profile reconciliation below.
+        self.state_dir = str(pick(["COPS_AGENT_STATE_DIR"], ["state_dir"],
+                                  DEFAULT_STATE_DIR))
+
+        # Profile mode — "auto" (default): hardware detection is
+        # authoritative and effective_profile follows it, reconciled
+        # continuously with hysteresis.  "locked": an explicit operator
+        # pin — the configured profile stays effective no matter what
+        # detection reports.  A legacy ``profile:`` value WITHOUT an
+        # explicit profile_mode migrates to auto and is preserved as
+        # previous_configured_profile (B2 — never silently destroyed).
+        self.profile_mode = str(
+            pick(["COPS_AGENT_PROFILE_MODE"], ["profile_mode"], "auto")
+            or "auto").lower()
+        if self.profile_mode not in ("auto", "locked"):
+            self.profile_mode = "auto"
         profile = pick(["COPS_AGENT_PROFILE"], ["profile"], "auto")
         if profile not in PROFILES and profile != "auto":
             profile = "generic"
         self.configured_profile = "" if profile == "auto" else profile
-        self.profile_detected = profile == "auto"
+        # Locked mode with no configured profile degenerates to auto —
+        # a lock on nothing pins nothing.
+        if self.profile_mode == "locked" and not self.configured_profile:
+            self.profile_mode = "auto"
+        self.profile_detected = True  # detection always runs (B3)
         self.detected_profile = ""
         self.detection_evidence = {}
         self.detection_confidence = ""
         self.operational_role = ""
-        if self.profile_detected:
-            from .profile_detect import detect_hardware_profile
-            rep = detect_hardware_profile(
-                environ=env, sys_root=str(env.get("COPS_SYS_ROOT", "/")),
-                marker=str(env.get("COPS_AGENT_PROFILE_MARKER",
-                                   "/etc/cops-agent/profile")))
-            self.detected_profile = rep["detected_profile"]
-            self.detection_evidence = rep.get("evidence") or {}
-            self.detection_confidence = rep.get("confidence") or ""
-            self.operational_role = rep.get("operational_role") or ""
-            self.profile = rep["detected_profile"]
-        else:
-            self.profile = self.configured_profile
+        self.profile_previous = ""
+        self.profile_source = ("operator_lock"
+                               if self.profile_mode == "locked"
+                               else "auto_detection")
+        self._env = env
+        self._detect_args = {
+            "environ": env,
+            "sys_root": str(env.get("COPS_SYS_ROOT", "/")),
+            "marker": str(env.get("COPS_AGENT_PROFILE_MARKER",
+                                "/etc/cops-agent/profile"))}
+        state = self._load_profile_state()
+        # Migration record: a configured profile without a lock becomes
+        # history, not a permanent override.
+        if self.profile_mode == "auto" and self.configured_profile and \
+                not state.get("previous_configured_profile"):
+            state["previous_configured_profile"] = \
+                self.configured_profile
+            self._save_profile_state(state)
+        self._reconcile_from_state(state)
+        if not self.detected_profile:
+            self.refresh_profile()
 
-        # Management-network policy — agent communication is restricted
-        # to an allowed interface AND allowed destination CIDR; both
-        # constraints apply when both are configured, and there is no
-        # fallback to another fabric or the default route.
+        # Management-network policy — any UP non-loopback interface that
+        # can actually reach the edge may carry COPS traffic (Part F).
+        # The legacy allowlist/CIDR keys still gate when an operator
+        # explicitly configures them.
         self.mgmt_interfaces = parse_policy_list(
             pick(["COPS_MGMT_INTERFACES"], ["mgmt_interfaces"], ""))
         self.mgmt_cidrs = parse_policy_list(
             pick(["COPS_MGMT_CIDRS"], ["mgmt_cidrs"], ""))
+        # Opt-in denylist for sites that need one (e.g. never use the
+        # storage NIC) — interface name match, applied at probe time.
+        self.mgmt_deny_interfaces = parse_policy_list(
+            pick(["COPS_MGMT_DENY_INTERFACES"],
+                 ["mgmt_deny_interfaces"], ""))
         # Proven management-edge address pinned at install/refresh time —
         # edge calls connect to it directly while SNI/verification stay on
         # the configured server name (per-request --resolve equivalent).
@@ -335,8 +368,6 @@ class AgentConfig(object):
         self.tls_required = tls_mode in ("require", "required", "mtls")
 
         # Identity / state.
-        self.state_dir = str(pick(["COPS_AGENT_STATE_DIR"], ["state_dir"],
-                                  DEFAULT_STATE_DIR))
         self.runtime_dir = str(pick(["COPS_AGENT_RUNTIME_DIR"],
                                     ["runtime_dir"], DEFAULT_RUNTIME_DIR))
         self.agent_id_file = str(pick(["COPS_AGENT_AGENT_ID_FILE"],
@@ -393,7 +424,7 @@ class AgentConfig(object):
         ``refresh_mgmt_route_facts`` after network changes."""
         return self.network_facts
 
-    def refresh_mgmt_route_facts(self):
+    def refresh_mgmt_route_facts(self, avoid_ips=None):
         from .netselect import route_facts, resolve_host
         host = ""
         port = 0
@@ -412,13 +443,126 @@ class AgentConfig(object):
             mgmt_ip, mgmt_hostname=host,
             allowed_ifaces=self.mgmt_interfaces,
             allowed_cidrs=self.mgmt_cidrs,
-            port=port, prefer_ip=self.edge_ip, extra_ips=ips)
+            denied_ifaces=getattr(self, "mgmt_deny_interfaces", None),
+            port=port, prefer_ip=self.edge_ip, extra_ips=ips,
+            avoid_ips=avoid_ips)
         self.network_facts = facts
         # A freshly-proven path supersedes a stale pin — the heartbeat
         # picks cfg.edge_ip up immediately, and the loop persists it.
         if facts.get("edge_ip") and facts["edge_ip"] != self.edge_ip:
             self.edge_ip = facts["edge_ip"]
         return self.network_facts
+
+    # -- profile state -----------------------------------------------------
+
+    # Consecutive matching detections a medium/low-confidence candidate
+    # needs before it may displace the effective profile (B7).
+    PROFILE_HYSTERESIS_COUNT = 3
+
+    def _profile_state_path(self):
+        return os.path.join(self.state_dir, "profile-state.json")
+
+    def _load_profile_state(self):
+        try:
+            with open(self._profile_state_path(),
+                      "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _save_profile_state(self, state):
+        state["updated_at"] = time.time()
+        tmp = self._profile_state_path() + ".tmp"
+        try:
+            os.makedirs(self.state_dir, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2, sort_keys=True)
+            os.replace(tmp, self._profile_state_path())
+        except OSError:
+            pass
+        return state
+
+    def _reconcile_from_state(self, state):
+        """Adopt persisted effective/detected values (pre-detection)."""
+        self.detected_profile = state.get("detected") or ""
+        if self.profile_mode == "locked":
+            self.profile = self.configured_profile
+        else:
+            self.profile = state.get("effective") or ""
+        self.profile_previous = state.get("previous") or ""
+
+    def refresh_profile(self, facts=None):
+        """Re-run hardware detection and reconcile the effective profile.
+
+        AUTO mode (default): detected becomes effective — immediately for
+        high-confidence immutable hardware evidence, after
+        PROFILE_HYSTERESIS_COUNT consecutive matching detections for
+        medium/low-confidence transitions (B7 — no flapping on transient
+        probe failure).  LOCKED mode: detection still runs and reports;
+        effective stays configured.
+
+        Returns True when the effective profile changed — callers use it
+        to live-reconfigure the collector set (B6).
+        """
+        from .profile_detect import detect_hardware_profile
+        rep = detect_hardware_profile(facts=facts, **self._detect_args)
+        detected = rep["detected_profile"]
+        confidence = rep.get("confidence") or "low"
+        self.detected_profile = detected
+        self.detection_evidence = rep.get("evidence") or {}
+        self.detection_confidence = confidence
+        self.operational_role = rep.get("operational_role") or ""
+
+        state = self._load_profile_state()
+        state["mode"] = self.profile_mode
+        state["detected"] = detected
+        state["confidence"] = confidence
+        try:
+            state["evidence_hash"] = hashlib.sha256(json.dumps(
+                rep.get("candidates") or {}, sort_keys=True,
+                default=str).encode()).hexdigest()
+        except (TypeError, ValueError):
+            state["evidence_hash"] = ""
+
+        if self.profile_mode == "locked":
+            state["effective"] = self.configured_profile
+            self._save_profile_state(state)
+            self.profile = self.configured_profile
+            return False
+
+        current = self.profile or state.get("effective") or ""
+        changed = False
+        if not current or detected == current:
+            new_eff = detected
+            state["candidate"] = ""
+            state["candidate_count"] = 0
+        elif confidence == "high":
+            # Immutable hardware evidence — apply immediately.
+            new_eff = detected
+            state["candidate"] = ""
+            state["candidate_count"] = 0
+        else:
+            cand = state.get("candidate") or ""
+            count = int(state.get("candidate_count") or 0)
+            if cand == detected:
+                count += 1
+            else:
+                cand, count = detected, 1
+            state["candidate"] = cand
+            state["candidate_count"] = count
+            new_eff = detected if count >= \
+                self.PROFILE_HYSTERESIS_COUNT else current
+
+        if new_eff and new_eff != current:
+            changed = True
+            state["previous"] = current
+            state["changed_at"] = time.time()
+            state["change_reason"] = "auto_detection"
+        state["effective"] = new_eff or current or detected
+        self.profile_previous = state.get("previous") or ""
+        self.profile = state["effective"]
+        self._save_profile_state(state)
+        return changed
 
     def collectors(self):
         return set(PROFILE_COLLECTORS.get(self.profile, ()))

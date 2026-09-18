@@ -257,19 +257,30 @@ cops_agent_capabilities <- function(asset) {
 #' fields (job_id, desired_version, channel, created_at, dispatched_at,
 #' finished_at) for a header line and timestamps footer.
 cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
-  states <- c("QUEUED", "PREFLIGHT", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
-              "INSTALLING", "RESTARTING", "VERIFYING", "HEARTBEAT_WAITING",
-              "HEALTHY")
-  labels <- c("Request queued", "Preflight checks", "Dispatched to agent",
-              "Request accepted",
-              "Package download (pip)", "Package installed",
-              "Agent restarted", "mTLS reconnected / version verified",
-              "Post-update heartbeat", "Health verified")
+  # The staged updater state machine (cops_updater/stager.py G2) —
+  # stage names are persisted verbatim in the job record.  REPAIRING is
+  # the corrupt-install branch of INSTALLING: it occupies the install
+  # slot with its own label rather than a separate linear step.
+  states <- c("QUEUED", "STAGING", "PACKAGE_VALIDATING",
+              "EXISTING_INSTALL_CHECK", "INSTALLING", "IMPORT_VERIFYING",
+              "DISTINFO_RECONCILING", "RESTARTING", "SERVICE_VERIFYING",
+              "PROFILE_RECONCILING", "HEARTBEAT", "COMPLETED")
+  labels <- c("Request queued", "Wheel staged (exact version)",
+              "Wheel integrity validated", "Existing install checked",
+              "Package installed",
+              "Import + file verification", "Old dist-info reconciled",
+              "Agent restarted", "Service verified",
+              "Profile reconciled", "Post-update heartbeat",
+              "Health verified")
   st <- toupper(cops_or_dash(job_state, ""))
+  repairing <- identical(st, "REPAIRING")
+  if (repairing) st <- "INSTALLING"
   # Terminal-complete lights every stage (COMPLETED is canonical;
-  # SUCCESS is the pre-rename equivalent).
+  # SUCCESS/HEALTHY are the legacy equivalents).
   cur <- if (st %in% c("COMPLETED", "SUCCESS", "HEALTHY")) length(states) else
     match(st, states)
+  if (repairing && !is.na(cur)) labels[cur] <-
+    "Repairing corrupt package install"
   failed <- st %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")
   items <- lapply(seq_along(states), function(i) {
     cls <- "cops-agent-step"
@@ -1206,6 +1217,13 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
   cert <- cops_agent_cert_state(a)
   caps <- cops_agent_capabilities(a)
 
+  pmode <- tolower(cops_or_dash(a$profile_mode, ""))
+  pdet <- cops_or_dash(a$detected_profile, "")
+  peff <- cops_or_dash(a$profile, "")
+  # E1: in AUTO mode detected!=effective is a REAL unresolved failure —
+  # badge it as such; never a cosmetic warning.
+  recon_failed <- identical(pmode, "auto") && nzchar(pdet) &&
+    nzchar(peff) && pdet != peff
   version_dl <- cops_ds_dl(
     cops_ds_kv("Agent status",
                cops_ds_pill(state, cops_agent_state_kind(state))),
@@ -1215,6 +1233,22 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
     cops_ds_kv("API version", cops_or_dash(a$api_version)),
     cops_ds_kv("Schema version", cops_or_dash(a$schema_version)),
     cops_ds_kv("Profile", cops_agent_profile_label(a$profile)),
+    if (nzchar(pmode))
+      cops_ds_kv("Profile mode", toupper(pmode)) else NULL,
+    if (nzchar(pdet))
+      cops_ds_kv("Detected", cops_agent_profile_label(pdet)) else NULL,
+    if (nzchar(cops_or_dash(a$profile_source, "")))
+      cops_ds_kv("Profile source",
+                 gsub("_", " ", cops_or_dash(a$profile_source, "")))
+    else NULL,
+    if (nzchar(cops_or_dash(a$profile_previous, "")))
+      cops_ds_kv("Previous profile",
+                 cops_agent_profile_label(a$profile_previous))
+    else NULL,
+    if (recon_failed)
+      cops_ds_kv("Reconciliation",
+                 cops_ds_pill("PROFILE RECONCILIATION FAILED", "bad"))
+    else NULL,
     cops_ds_kv("Last heartbeat", cops_agent_seen_age(a$last_seen)),
     cops_ds_kv("Last identity refresh",
                cops_agent_seen_age(a$last_identity_refresh)))

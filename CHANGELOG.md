@@ -13,6 +13,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent resiliency pass — self-healing rollout, authoritative profile detection, any-interface edge failover
+
+- **Package self-repair (comp303 class)**: `cops_updater/pkg_integrity.py`
+  inspects an installed distribution via dist-info `RECORD` — missing
+  files, malformed/absent metadata, orphan `~`-prefixed pip remnants,
+  import failure — and classifies `healthy`/`degraded`/`corrupt`/
+  `absent`.  Corrupt/degraded installs update through a REPAIRING path:
+  backup → quarantine COPS-owned remnants into
+  `/var/lib/cops-updater/quarantine/<request_id>/` (never deleted, never
+  foreign packages) → `pip install --ignore-installed --no-deps
+  --no-index <staged wheel>` → import + file-manifest verification →
+  dist-info reconciliation.  Rollback restores a backup only when the
+  backup itself verifies healthy — corruption is never restored and
+  called success.  `install.sh` runs the same generic RECORD preflight
+  (no special-cased filenames).
+- **Wheel validation at publication**: `bin/cops-repo-publish` inspects
+  every built wheel (valid RECORD, all listed files present with
+  matching sha256, critical modules shipped, isolated-extraction import
+  check) and writes `pypi/files/release-manifest.json` (wheel name,
+  version, sha256, size, file count).  An incomplete wheel fails
+  publication — it can never become a rollout candidate.
+- **Staged rollout state machine**: `cops_updater/stager.py` replaces
+  the shell monolith — STAGING → PACKAGE_VALIDATING →
+  EXISTING_INSTALL_CHECK → INSTALLING|REPAIRING → IMPORT_VERIFYING →
+  DISTINFO_RECONCILING → RESTARTING → SERVICE_VERIFYING →
+  PROFILE_RECONCILING → HEARTBEAT → COMPLETED, every transition
+  persisted to `$JOBS/<request_id>.json`.  Same `request_id` returns the
+  existing job (idempotent); one open update per node (`update_busy`);
+  stale running records reconcile after a lease; auto-mode profile
+  mismatch fails `profile_reconciliation_failed`.
+- **Authoritative profile detection**: `profile_mode` (default `auto`)
+  makes hardware detection control the effective profile —
+  `AgentConfig.refresh_profile()` re-detects every heartbeat and
+  reconciles with hysteresis (high-confidence evidence immediately,
+  else `PROFILE_HYSTERESIS_COUNT` consecutive matches).  Mutable state
+  in `/var/lib/cops-agent/profile-state.json`; `profile_mode: locked`
+  pins an operator profile and a bare legacy `profile:` migrates to
+  `previous_configured_profile`.  Live changes reconfigure collectors
+  via `scheduler.reconfigure()` — no agent restart.  Heartbeat reports
+  `detected`/`effective`/`configured`/`profile_mode`/`profile_source`/
+  `operational_role` and the registry auto-syncs them.
+- **Storage = >70% bays occupied**: `disk_bay_facts()` discovers
+  total/occupied bays from sysfs enclosure, storcli, ssacli, or arcconf
+  (read-only, only when already installed).  `storage` requires
+  `total_bays > 0` and `occupied/total > COPS_STORAGE_BAY_OCCUPANCY_PCT`
+  (default 70 — strictly greater; exactly 70% is not storage; unknown
+  totals never classify).  Raw TB capacity stays evidence-only;
+  `COPS_STORAGE_PROFILE_MIN_TB` is retired as a classifier.
+- **Any-interface edge failover**: `netselect.probe_edge_path()` treats
+  every up non-loopback interface/address as a candidate — fabric and
+  storage NICs included — and a routed (off-subnet) edge is valid when
+  a source-bound TCP connect succeeds.  Ranking: pinned path →
+  application-probe-verified → lowest latency → deterministic
+  tie-break.  `COPS_MGMT_DENY_INTERFACES` is the opt-in denylist;
+  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` still gate when configured.
+  Heartbeat invalidates a failed pinned path, re-probes (`avoid_ips`),
+  and retries a proven alternate — no restart, no `/etc/hosts` or route
+  mutation.
+- **Transport**: COPS does not own Agent/Edge certificates — generated
+  curl uses `-k`, pip uses `PIP_TRUSTED_HOST`; application-level
+  authentication and the bootstrap CA fingerprint check are unchanged.
+- **Tests**: `tests/test_agent_resiliency.py` (26) — comp303-class
+  corruption detection + repair, quarantine, interrupted-pip resume,
+  wheel-incomplete publication failure, idempotency, update_busy,
+  persistence, py3.6 surface; `test_agent_profile.py` (+bay-occupancy
+  matrix, auto/locked reconciliation); `test_netselect.py`
+  (+denylist/avoid_ips/app-probe/alternates); `test-fresh-node-e2e.sh`
+  masks host site-packages so the sandbox is genuinely fresh.
+
 ### Global browser confirmation overlay — one shared destructive-action modal
 
 - **Shared overlay component**: `cops_browser_confirm()`

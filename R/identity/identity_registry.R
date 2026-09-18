@@ -64,6 +64,9 @@ cops_registry_schema <- function() {
       slurm_addr TEXT,
       profile TEXT DEFAULT 'generic',
       physical_profile TEXT,
+      profile_mode TEXT,
+      profile_source TEXT,
+      profile_previous TEXT,
       machine_id_hash TEXT,
       product_uuid TEXT,
       serial TEXT,
@@ -462,6 +465,7 @@ ASSET_COLUMNS <- c(
   "in_inventory", "inventory_present", "canonical_hostname",
   "agent_uptime_s",
   "detected_profile", "detection_json", "network_json",
+  "profile_mode", "profile_source", "profile_previous",
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "created_at", "updated_at")
 

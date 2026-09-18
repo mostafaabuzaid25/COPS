@@ -810,9 +810,10 @@ cops_agent_heartbeat <- function(payload) {
     health_json = payload$health %||% NULL,
     agent_uptime_s = cops_registry_str(payload$agent_uptime_s),
     virt_json = payload$virtualization %||% NULL,
-    # Detection + route facts refresh on every beat — the effective
-    # profile stays operator-authoritative while detected_profile keeps
-    # tracking what the machine actually is.
+    # Detection + route facts refresh on every beat.  AUTO mode (the
+    # default) is authoritative: the registry's effective profile
+    # follows the agent-reported value — never left stale after the
+    # agent reconciled.  LOCKED mode records the operator pin only.
     detected_profile = {
       d <- cops_registry_str(payload$detected_profile)
       if (!is.na(d) && nzchar(d)) d else NULL
@@ -820,6 +821,29 @@ cops_agent_heartbeat <- function(payload) {
     physical_profile = {
       d <- cops_registry_str(payload$detected_profile)
       if (!is.na(d) && nzchar(d)) d else NULL
+    },
+    profile_mode = {
+      m <- tolower(cops_registry_str(payload$profile_mode))
+      if (!is.na(m) && m %in% c("auto", "locked")) m else NULL
+    },
+    profile_source = {
+      s <- cops_registry_str(payload$profile_source)
+      if (!is.na(s) && nzchar(s)) s else NULL
+    },
+    profile_previous = {
+      p <- cops_registry_str(payload$profile_previous)
+      if (!is.na(p) && nzchar(p)) p else NULL
+    },
+    profile = {
+      # AUTO reconciliation: the agent's reported effective profile is
+      # authoritative (auto_detection already applied on the node — the
+      # registry mirrors it).  Locked/absent mode leaves the operator's
+      # profile untouched.
+      mode <- tolower(cops_registry_str(payload$profile_mode))
+      eff <- cops_registry_str(payload$profile_effective %||%
+                               payload$profile)
+      if (!is.na(mode) && identical(mode, "auto") &&
+          !is.na(eff) && nzchar(eff)) eff else NULL
     },
     detection_json = if (!is.null(payload$detection_evidence))
       jsonlite::toJSON(list(

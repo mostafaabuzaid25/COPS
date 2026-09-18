@@ -546,9 +546,23 @@ INNEOF
 
 run_sandbox() {  # $1 = scenario script written to $T/scenario.sh
     cat > "$T/scenario.sh"
+    # The dev host itself has a cops_agent install in site-packages;
+    # --dev-bind / / would leak it into the "fresh node" fixture and the
+    # integrity preflight would (correctly) report the host's damaged
+    # metadata.  Mask every host site dir that carries a cops_* dist so
+    # the sandbox is genuinely fresh.
+    SITE_MASKS=""
+    mkdir -p "$T/empty-site"
+    for d in $(/usr/bin/python3 -c 'import sysconfig,sys
+ps=set(sysconfig.get_paths().values()); ps.update(p for p in sys.path if "site-packages" in p or "dist-packages" in p)
+print(" ".join(sorted(ps)))' 2>/dev/null); do
+        [ -d "$d" ] || continue
+        ls "$d"/cops_* >/dev/null 2>&1 || continue
+        SITE_MASKS="$SITE_MASKS --bind $T/empty-site $d"
+    done
     unshare -rmn sh -c '
         ip link set lo up 2>/dev/null || true
-        exec bwrap --dev-bind / / \
+        exec bwrap --dev-bind / / '"$SITE_MASKS"' \
             --dir /etc/cops-agent \
             --bind "'"$T"'/etc-cops" /etc/cops-agent \
             --dir /var/lib/cops-agent \

@@ -27,6 +27,12 @@ import time
 from . import JOBS_DIR
 
 
+# Seconds an open update record may sit without its unit existing
+# before it is reconciled as stale (G5 — PID/time-aware lock lease).
+UPDATE_STALE_S = int(os.environ.get("COPS_UPDATE_STALE_S", "3600")
+                     or 3600)
+
+
 def job_path(request_id):
     rid = re.sub(r"[^A-Za-z0-9_.\-]", "_", request_id)
     return os.path.join(JOBS_DIR, rid + ".json")
@@ -76,11 +82,21 @@ def job_state(request_id):
                 ["systemctl", "show", "cops-update-%s.service" % request_id,
                  "-p", "LoadState", "-p", "ActiveState",
                  "-p", "ExecMainStatus"],
-                capture_output=True, text=True, timeout=10).stdout
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=10).stdout.decode("utf-8", "replace")
         except Exception:
             return rec
         vals = dict(kv.split("=", 1) for kv in out.split() if "=" in kv)
         if vals.get("LoadState") == "not-found":
+            # A job whose transient unit was never loaded (or is already
+            # gone) is stale once it outlives the lease — recover the
+            # node-local update lock instead of reporting update_busy
+            # forever (G5 stale-lock recovery).
+            age = time.time() - float(rec.get("updated_at") or 0)
+            if age > UPDATE_STALE_S:
+                save_job(request_id, state="failed", rc=1,
+                         detail="stale update record — unit never ran")
+                rec = load_job(request_id)
             return rec
         if vals.get("ActiveState") in ("failed", "inactive") and \
                 vals.get("ExecMainStatus") not in (None, ""):
@@ -103,128 +119,29 @@ def _write_script(name, text):
 
 
 # The staged update script.  Runs INSIDE its own transient unit, so a
-# service restart (agent or updater) cannot kill it.  pip is the only
-# installer; the private index URL carries the repo key for auth and
-# PIP_CERT pins the CA — no RPM/dnf anywhere in the path.
+# service restart (agent or updater) cannot kill it.  The unit is now a
+# thin wrapper: all stage logic lives in cops_updater.stager (Python —
+# wheel staging + hash/manifest verification + integrity-driven repair +
+# import verification + rollback), which persists every transition into
+# the job record so an interrupted run resumes instead of restarting
+# blind.  pip is the only installer; the private index URL carries the
+# repo key for auth.
 #
-# Usage: staged-update.sh <request_id> <package> <desired_version> <server>
+# Usage: update.sh <request_id> <package> <desired_version> <server>
 _UPDATE_SCRIPT = r"""#!/bin/sh
 REQ=$1; PKG=$2; VER=$3; SERVER=$4
 JOBS=/var/lib/cops-updater/jobs
 LOG=$JOBS/$REQ.log
-mark() { printf '{"request_id":"%s","state":"%s","rc":%s,"detail":"%s","updated_at":%s}\n' \
-  "$REQ" "$2" "$3" "$4" "$(date +%s)" > $JOBS/$REQ.json.tmp \
-  && mv -f $JOBS/$REQ.json.tmp $JOBS/$REQ.json; }
-step() { echo "$1" > $JOBS/$REQ.json.detail; echo "cops-updater[$REQ] $1" >> $LOG; }
-step "resolving $PKG $VER"
-if [ "$VER" = "latest" ]; then SPEC="$PKG"; else SPEC="$PKG==$VER"; fi
-# The recorded index URL (written at setup) is authoritative — it keeps
-# working when agent.yml carries a stale server value.  Fall back to the
-# server arg + repo.key.
-CONF=/etc/cops-agent/pip-repo.conf
-INDEX=$(sed -n 's/^index_url=//p' $CONF 2>/dev/null | head -1)
-EDGE_IP=""; RARG=""
+REPO_KEY=""
 [ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env
-[ -z "$EDGE_IP" ] && \
-  EDGE_IP=$(sed -n 's/^edge_ip:[[:space:]]*//p' /etc/cops-agent/agent.yml 2>/dev/null | head -1)
-if [ -z "$INDEX" ]; then
-  # The dispatch may carry a short-TTL repo key (reproducible even when
-  # pip-repo.conf/repo.key are absent); the staged env file holds it.
-  KEY="$REPO_KEY"
-  [ -z "$KEY" ] && KEY=$(tr -d '[:space:]' < /etc/cops-agent/repo.key 2>/dev/null)
-  HOST=$(echo "$SERVER" | sed 's|^[a-z]*://||; s|/.*||')
-  SCHEME=$(echo "$SERVER" | sed 's|://.*||'); [ -z "$SCHEME" ] && SCHEME=https
-  INDEX="$SCHEME://cops:$KEY@$HOST/pypi/simple"
-fi
-# Proven-path pin: route the index + CA fetches through the install-proven
-# edge address — the edge cert carries IP SANs, so pip verifies the
-# literal and a stale/rotating DNS answer cannot strand the update.
-if [ -n "$EDGE_IP" ]; then
-  # Host:port come from the INDEX itself (pre-rewrite) so --resolve
-  # covers exactly the endpoint pip will dial.
-  EH=$(echo "$INDEX" | sed -E 's|^[a-z]*://([^@/]*@)?||; s|[:/].*||')
-  EP=$(echo "$INDEX" | sed -nE 's|^[a-z]*://([^@/]*@)?[^:/]*:([0-9]+).*|\2|p')
-  [ -z "$EP" ] && EP=443
-  INDEX=$(echo "$INDEX" | sed -E "s|(//([^@/]*@)?)[^:/]*|\1$EDGE_IP|")
-  RARG="--resolve $EH:$EP:$EDGE_IP"
-  # The mgmt-CA curl dials SERVER — pin that host:port too when it
-  # differs from the index endpoint.
-  SH=$(echo "$SERVER" | sed 's|^[a-z]*://||; s|[:/].*||')
-  SP=$(echo "$SERVER" | sed -n 's|.*:\([0-9][0-9]*\).*|\1|p')
-  [ -z "$SP" ] && SP=443
-  [ "$SH:$SP" != "$EH:$EP" ] && [ -n "$SH" ] && \
-    RARG="$RARG --resolve $SH:$SP:$EDGE_IP"
-fi
-export PIP_CERT=/etc/cops-agent/ca.crt PIP_DISABLE_PIP_VERSION_CHECK=1
-export PIP_INDEX_URL="$INDEX"
-step "pip install --upgrade $SPEC"
-# --force-reinstall: dev builds are republished under the SAME version,
-# so "already satisfied" would leave stale code in place while the job
-# reports success.  The wheel is tiny; reinstalling guarantees the node
-# runs the published build.
-python3 -m pip install --upgrade --force-reinstall "$SPEC" \
-  >> $LOG 2>&1 || \
-  { step "pip failed"; mark x failed 1 "pip install failed"; exit 1; }
-step "verifying install"
-MOD=$(echo "$PKG" | tr '-' '_')
-python3 -c "import $MOD" >/dev/null 2>&1 || \
-  { step "import check failed"; mark x failed 1 "package not importable"; exit 1; }
-# Exact-version assert: a run reporting success while the old build stays
-# installed is a false positive (untrusted/unreachable index -> resolver
-# no-op).  pip show must equal the request or the job is failed.  RPM-style
-# requests (1.1.0-0.devN) normalize to PEP440 (1.1.0.devN).
-if [ "$VER" != "latest" ]; then
-  GOT=$(python3 -m pip show "$PKG" 2>/dev/null | sed -n 's/^Version: //p')
-  WANT=$(echo "$VER" | sed 's/-0\.dev/.dev/; s/-/_/g')
-  GOT=$(echo "$GOT" | sed 's/-0\.dev/.dev/; s/-/_/g')
-  [ "$GOT" = "$WANT" ] || \
-    { step "version mismatch ($GOT != $WANT)"; mark x failed 1 \
-      "installed version $GOT does not match requested $WANT"; exit 1; }
-fi
-# Trust migration: refresh the management CA before restarting so the new
-# code trusts the current management anchor immediately.  The CA cert is
-# public material over the agent-CA-verified channel — best-effort only.
-if [ -f /etc/cops-agent/ca.crt ]; then
-  curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 $RARG \
-    "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
-    && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
-    && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \
-    && chmod 644 /etc/cops-agent/mgmt-ca.crt \
-    || { rm -f /etc/cops-agent/mgmt-ca.crt.new; \
-         step "mgmt-ca refresh skipped"; }
-fi
-case "$PKG" in
-  cops-agent)
-    step "restarting cops-agent"
-    systemctl restart cops-agent >> $LOG 2>&1 || \
-      { step "agent restart failed"; mark x failed 1 "restart failed"; exit 1; }
-    # Installation loop: confirm the agent is alive before finishing;
-    # retry the restart once if it is still coming up.
-    i=0; while [ $i -lt 12 ]; do
-      sleep 5
-      systemctl is-active --quiet cops-agent && break
-      i=$((i+1))
-      if [ $i -eq 6 ]; then step "agent still starting; retrying restart"; \
-        systemctl restart cops-agent >> $LOG 2>&1; fi
-    done
-    systemctl is-active --quiet cops-agent || \
-      { step "agent not active after update"; mark x failed 1 \
-        "agent did not recover"; exit 1; }
-    ;;
-  cops-updater)
-    step "restarting cops-updater"
-    # systemctl restart returns after the unit is signalled; the new
-    # updater process runs with the upgraded code.
-    systemctl restart cops-updater >> $LOG 2>&1 || true
-    ;;
-esac
-mark x success 0 "done"
-step "done"
+exec python3 -m cops_updater.stager "$REQ" "$PKG" "$VER" "$SERVER" \
+  --repo-key "$REPO_KEY" --jobs-dir "$JOBS" >> $LOG 2>&1
 """
 
 
 def stage_update(request_id, package, desired_version, server, repo_key="",
-                 edge_ip=""):
+                 edge_ip="", release_id="", wheel_sha256="",
+                 parent_request_id=""):
     """Stage a detached pip update for ``package`` (cops-agent|cops-updater).
 
     Always a clean ``pip install --upgrade`` — pip resolves the package
@@ -257,7 +174,10 @@ def stage_update(request_id, package, desired_version, server, repo_key="",
         os.chmod(envp, 0o600)
     script = _write_script("update.sh", _UPDATE_SCRIPT)
     save_job(request_id, state="queued", op=package + ".update",
-             target=ver,
+             target=ver, stage="QUEUED",
+             desired_version=ver, release_id=release_id or ver,
+             wheel_sha256=wheel_sha256 or "",
+             parent_request_id=parent_request_id or "",
              detail="staged update to %s" % ver)
     rc = subprocess.call(
         ["systemd-run", "--unit", "cops-update-%s" % request_id,
@@ -317,13 +237,13 @@ def run_operation(operation, request_id, params=None):
                  detail="dispatch rc=%d" % rc)
         return {"ok": False, "error": "dispatch failed rc=%d" % rc}
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True,
-                              timeout=240)
+        proc = subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=240)
     except subprocess.TimeoutExpired:
         save_job(request_id, state="failed", rc=124,
                  detail="timed out")
         return {"ok": False, "error": "operation timed out"}
-    out = ((proc.stdout or "") + (proc.stderr or ""))[:2000]
+    out = (proc.stdout or b"").decode("utf-8", "replace")[:2000]
     save_job(request_id, state="success" if proc.returncode == 0
              else "failed", rc=proc.returncode, detail=out)
     return {"ok": proc.returncode == 0, "rc": proc.returncode,

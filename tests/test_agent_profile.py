@@ -26,6 +26,10 @@ def facts(**over):
                        "vm_definitions": 0},
         "block": {"physical_disk_count": 0, "total_raw_capacity_tb": 0.0,
                   "disks": []},
+        "disk_bays": {"total_bays": 0, "occupied_bays": 0,
+                      "empty_bays": 0, "occupancy_ratio": 0.0,
+                      "occupancy_pct": 0.0, "source": "none",
+                      "confidence": "none", "slots": []},
         "gpu": {"gpu_devices": [], "count": 0, "nvidia_smi_present": False},
         "slurm": {"slurmctld_active": False, "slurmd_present": False,
                   "slurm_conf": False},
@@ -34,34 +38,98 @@ def facts(**over):
     return base
 
 
+def bays(total, occupied, source="sysfs_enclosure"):
+    return {"total_bays": total, "occupied_bays": occupied,
+            "empty_bays": max(0, total - occupied),
+            "occupancy_ratio": (occupied / float(total)) if total else 0.0,
+            "occupancy_pct": round(occupied * 100.0 / total, 2) if total
+            else 0.0,
+            "source": source, "confidence": "high", "slots": []}
+
+
 class TestStorageDetection(unittest.TestCase):
-    """8. >threshold local capacity -> storage; 9-10 dedup/exclusion."""
+    """8. >70% bay occupancy -> storage; 9-10 dedup/exclusion."""
 
     def test_storage_over_threshold(self):
-        # 8: 12 x 7.2TB = 86.4TB raw -> storage (default 15TB min)
-        f = facts(block={"physical_disk_count": 12,
-                         "total_raw_capacity_tb": 86.4,
-                         "disks": []})
+        # 8: 10/12 bays occupied = 83.33% > 70% -> storage
+        f = facts(block={"physical_disk_count": 10,
+                         "total_raw_capacity_tb": 86.4, "disks": []},
+                  disk_bays=bays(12, 10))
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
         self.assertEqual(r["detected_profile"], "storage")
         self.assertEqual(r["confidence"], "high")
-        self.assertEqual(r["evidence"]["storage_min_tb"], 15.0)
         self.assertEqual(
-            r["candidates"]["storage"]["facts"]["physical_disk_count"], 12)
+            r["evidence"]["storage_bay_occupancy_pct_threshold"], 70.0)
+        sf = r["candidates"]["storage"]["facts"]
+        self.assertEqual(sf["occupied_bays"], 10)
+        self.assertEqual(sf["total_bays"], 12)
+        self.assertEqual(r["candidates"]["storage"]["source"],
+                         "disk_bay_occupancy")
 
-    def test_storage_below_threshold_falls_to_generic(self):
-        f = facts(block={"physical_disk_count": 2,
-                         "total_raw_capacity_tb": 4.0, "disks": []})
+    def test_exactly_70pct_not_storage(self):
+        # Part I.2: 7/10 bays = exactly 70% — STRICTLY greater required.
+        f = facts(disk_bays=bays(10, 7))
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
-        self.assertEqual(r["detected_profile"], "generic")
+        self.assertNotEqual(r["detected_profile"], "storage")
+        self.assertNotIn("storage", r["candidates"])
 
-    def test_storage_threshold_configurable(self):
+    def test_80pct_is_storage(self):
+        # Part I.3: 8/10 bays = 80% -> storage.
+        f = facts(disk_bays=bays(10, 8))
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "storage")
+
+    def test_unknown_total_bays_not_storage(self):
+        # Part I.4: occupied known but total unknown — the ratio can
+        # never classify (C3).
+        f = facts(disk_bays={"total_bays": 0, "occupied_bays": 9,
+                             "empty_bays": 0, "occupancy_ratio": 0.0,
+                             "occupancy_pct": 0.0,
+                             "source": "occupancy_unknown",
+                             "confidence": "low", "slots": []})
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertNotEqual(r["detected_profile"], "storage")
+
+    def test_huge_capacity_few_bays_not_storage(self):
+        # Part I.5: 200 TB raw across 4/12 bays = 33% — capacity alone
+        # NEVER classifies storage (C4).
+        f = facts(block={"physical_disk_count": 4,
+                         "total_raw_capacity_tb": 200.0, "disks": []},
+                  disk_bays=bays(12, 4))
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertNotEqual(r["detected_profile"], "storage")
+        # capacity remains evidence, not classifier
+        self.assertEqual(r["evidence"]["disk_bays"]["occupied_bays"], 4)
+
+    def test_capacity_alone_no_bays_not_storage(self):
+        # Legacy rule removed: 86 TB with no bay evidence at all is not
+        # storage — raw capacity is telemetry only.
+        f = facts(block={"physical_disk_count": 12,
+                         "total_raw_capacity_tb": 86.4, "disks": []})
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertNotEqual(r["detected_profile"], "storage")
+
+    def test_min_tb_env_no_longer_classifies(self):
+        # C6: COPS_STORAGE_PROFILE_MIN_TB is deprecated — it must have
+        # no classification effect even when set low.
         f = facts(block={"physical_disk_count": 2,
                          "total_raw_capacity_tb": 8.0, "disks": []})
         r = pd.detect_hardware_profile(
             facts=f, environ={"COPS_STORAGE_PROFILE_MIN_TB": "5"},
+            marker="/nonexistent")
+        self.assertNotEqual(r["detected_profile"], "storage")
+
+    def test_storage_threshold_configurable(self):
+        # C6: COPS_STORAGE_BAY_OCCUPANCY_PCT lowers the bar — 60% > 50%.
+        f = facts(disk_bays=bays(10, 6))
+        r = pd.detect_hardware_profile(
+            facts=f, environ={"COPS_STORAGE_BAY_OCCUPANCY_PCT": "50"},
             marker="/nonexistent")
         self.assertEqual(r["detected_profile"], "storage")
 
@@ -194,20 +262,54 @@ class TestVirtFacts(unittest.TestCase):
 class TestOverrideAndEvidence(unittest.TestCase):
     """13-15: configured>detected; no hostname regex; evidence stored."""
 
-    def test_configured_profile_wins(self):
-        # 13: AgentConfig keeps explicit profile authoritative.
+    def _agent_config(self, env):
         from cops_agent import config
-        env = {"COPS_AGENT_PROFILE": "management",
-               "COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp()}
+        env = dict(env)
+        env["COPS_AGENT_RUNTIME_DIR"] = tempfile.mkdtemp()
         saved = os.environ.copy()
         os.environ.update(env)
         try:
-            cfg = config.AgentConfig()
+            return config.AgentConfig()
         finally:
             os.environ.clear()
             os.environ.update(saved)
+
+    def test_configured_profile_wins(self):
+        # 13 / Part I.9: an EXPLICIT lock keeps the configured profile
+        # authoritative; detection still reports hardware underneath.
+        cfg = self._agent_config(
+            {"COPS_AGENT_PROFILE": "management",
+             "COPS_AGENT_PROFILE_MODE": "locked"})
         self.assertEqual(cfg.profile, "management")
         self.assertEqual(cfg.configured_profile, "management")
+        self.assertEqual(cfg.profile_mode, "locked")
+        self.assertEqual(cfg.profile_source, "operator_lock")
+
+    def test_legacy_profile_without_lock_is_auto(self):
+        # B2: a bare COPS_AGENT_PROFILE with no profile_mode is NOT a
+        # lock — the value migrates to previous_configured_profile and
+        # AUTO detection becomes authoritative.
+        cfg = self._agent_config({"COPS_AGENT_PROFILE": "management"})
+        self.assertEqual(cfg.profile_mode, "auto")
+        self.assertEqual(cfg.profile, cfg.detected_profile)
+        self.assertNotEqual(cfg.profile, "management")
+        self.assertEqual(cfg.profile_source, "auto_detection")
+
+    def test_auto_reconciles_on_detection_change(self):
+        # B4/Part I.10-11: in auto mode a changed detection updates the
+        # effective profile via refresh_profile() — no restart, no
+        # operator action.  High-confidence evidence applies immediately.
+        cfg = self._agent_config({})
+        self.assertEqual(cfg.profile_mode, "auto")
+        old = cfg.profile
+        f = facts(gpu={"gpu_devices": [{"pci": "z", "class": "0x030200",
+                                        "vendor": "0x10de"}],
+                       "count": 1, "nvidia_smi_present": False})
+        cfg.refresh_profile(facts=f)
+        self.assertEqual(cfg.detected_profile, "gpu")
+        self.assertEqual(cfg.profile, "gpu")
+        if old != "gpu":
+            self.assertEqual(cfg.profile_previous, old)
 
     def test_no_hostname_in_detection(self):
         # 14: the detector must never read a hostname — scan the module
@@ -223,8 +325,12 @@ class TestOverrideAndEvidence(unittest.TestCase):
 
     def test_evidence_recorded(self):
         # 15: detection evidence + candidates persist in the report.
-        f = facts(block={"physical_disk_count": 12,
+        # Part I.6: storage AND gpu are BOTH physical candidates; the
+        # deterministic precedence (vm-guest > hypervisor > storage >
+        # gpu > cpu > generic) picks storage.
+        f = facts(block={"physical_disk_count": 10,
                          "total_raw_capacity_tb": 86.4, "disks": []},
+                  disk_bays=bays(12, 10),
                   gpu={"gpu_devices": [{"pci": "x", "class": "0x030200",
                                         "vendor": "0x10de"}],
                        "count": 1, "nvidia_smi_present": False})
@@ -232,7 +338,6 @@ class TestOverrideAndEvidence(unittest.TestCase):
                                        marker="/nonexistent")
         self.assertIn("evidence", r)
         self.assertIn("candidates", r)
-        # Both storage and gpu fired; storage wins by precedence.
         self.assertIn("storage", r["candidates"])
         self.assertIn("gpu", r["candidates"])
         self.assertEqual(r["detected_profile"], "storage")
@@ -252,7 +357,8 @@ class TestOverrideAndEvidence(unittest.TestCase):
                         "dmi_vendor": "", "hypervisor_flag": True,
                         "cpuinfo_hypervisor_flag": False},
                   block={"physical_disk_count": 20,
-                         "total_raw_capacity_tb": 200.0, "disks": []})
+                         "total_raw_capacity_tb": 200.0, "disks": []},
+                  disk_bays=bays(24, 20))
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
         self.assertEqual(r["detected_profile"], "vm-guest")

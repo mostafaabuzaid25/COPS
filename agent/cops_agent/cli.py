@@ -97,6 +97,11 @@ def cmd_serve(args):
     if args.profile:
         cfg.profile = args.profile
         cfg.profile_detected = False
+        # CLI override = operator lock for this process — auto reconcile
+        # must not silently replace it on the next heartbeat.
+        cfg.configured_profile = args.profile
+        cfg.profile_mode = "locked"
+        cfg.profile_source = "operator_lock"
 
     scheduler = Scheduler()
     _register_collectors(cfg, scheduler)
@@ -106,12 +111,28 @@ def cmd_serve(args):
     hb = None
     if cfg.server:
         from .actions import _canonical_body  # noqa: F401
+
+        def _profile_check():
+            """B4/B6 — reconcile the effective profile every beat; live-
+            reconfigure the collector set when it changed (no restart)."""
+            try:
+                if cfg.refresh_profile():
+                    scheduler.reconfigure(
+                        lambda s: _register_collectors(cfg, s))
+                    sys.stderr.write(
+                        "cops-agent: profile reconciled %s -> %s "
+                        "(auto)\n" % (cfg.profile_previous, cfg.profile))
+            except Exception as e:
+                sys.stderr.write("cops-agent: profile check failed: %s\n"
+                                 % e)
+
         hb = HeartbeatLoop(
             cfg,
             lambda: state.identity(
                 max_age=max(600, int(cfg.heartbeat_sec) * 2)),
             lambda: state.health(),
-            desired_state_fn=lambda d: _apply_desired_state(cfg, state, d))
+            desired_state_fn=lambda d: _apply_desired_state(cfg, state, d),
+            profile_check_fn=_profile_check)
         hb.start()
 
     scheduler.start()

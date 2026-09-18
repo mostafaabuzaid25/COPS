@@ -43,7 +43,11 @@ import re
 # Written by config-management or the operator; never inferred here.
 PROFILE_MARKER = "/etc/cops-agent/profile"
 
+# DEPRECATED (config migration only): raw capacity is no longer the
+# storage classifier — occupied_bays / total_bays > 70% is (Part C).
 DEFAULT_STORAGE_MIN_TB = 15.0
+# Storage classification: strictly GREATER THAN this occupancy percent.
+DEFAULT_STORAGE_BAY_OCCUPANCY_PCT = 70.0
 
 # Detection precedence — index IS the rank (higher index wins).
 PRECEDENCE = ("generic", "cpu", "gpu", "storage", "management",
@@ -205,6 +209,178 @@ def block_facts(sys_root="/"):
             "disks": disks}
 
 
+def _enclosure_bays_sysfs(sys_root="/"):
+    """sysfs SES enclosure components — total bays = component dirs,
+    occupied = components carrying a ``device`` symlink."""
+    root = os.path.join(sys_root, "sys/class/enclosure")
+    try:
+        encs = sorted(os.listdir(root))
+    except OSError:
+        return None
+    slots = []
+    for enc in encs:
+        edir = os.path.join(root, enc)
+        if not os.path.isdir(edir):
+            continue
+        try:
+            comps = sorted(os.listdir(edir))
+        except OSError:
+            continue
+        for comp in comps:
+            cdir = os.path.join(edir, comp)
+            if not os.path.isdir(cdir):
+                continue
+            # Enclosure components are directories named by slot; the
+            # 'type' attribute confirms a device-capable slot.
+            typ = _read(os.path.join(cdir, "type")).lower()
+            if typ and "array device" not in typ and \
+                    "slot" not in typ and "device" not in typ:
+                continue
+            occupied = os.path.exists(os.path.join(cdir, "device"))
+            slots.append({"slot": "%s/%s" % (enc, comp),
+                          "occupied": occupied,
+                          "device": comp if occupied else ""})
+    if not slots:
+        return None
+    return {"slots": slots, "source": "sysfs_enclosure"}
+
+
+def _bays_storcli(binary, runner):
+    """storcli/perccli JSON: enclosure slot count vs populated PD slots."""
+    rc, out = runner([binary, "/call/eall/sall", "show", "J"],
+                   timeout=15)
+    if rc != 0 or not out.strip():
+        return None
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        return None
+    slots = []
+    for ctrl in doc.get("Controllers") or []:
+        data = ctrl.get("Response Data") or ctrl
+        encs = data.get("Enclosure List") or []
+        pds = data.get("PD LIST") or data.get("PD List") or []
+        for enc in encs:
+            try:
+                total = int(enc.get("Slots") or
+                            enc.get("PD Slots") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            eid = enc.get("EID", "?")
+            for i in range(total):
+                slots.append({"slot": "%s:%d" % (eid, i),
+                              "occupied": False, "device": ""})
+        for pd in pds:
+            eid_slt = str(pd.get("EID:Slt") or pd.get("EID:SLOT") or "")
+            state = str(pd.get("State") or "")
+            for s in slots:
+                if s["slot"] == eid_slt:
+                    s["occupied"] = True
+                    s["device"] = state or "pd"
+    if not slots:
+        # No enclosure table — a plain JBOD/HBA reports only the PD
+        # list; slot count is then unknowable -> occupancy_unknown.
+        return None
+    return {"slots": slots, "source": os.path.basename(binary)}
+
+
+def _bays_ssacli(runner):
+    """ssacli: 'physicaldrive' rows occupy bays; 'Number of Bays' totals."""
+    rc, out = runner(["ssacli", "ctrl", "all", "show", "config"],
+                   timeout=15)
+    if rc != 0 or "physicaldrive" not in out:
+        return None
+    occupied = len(re.findall(r"physicaldrive\s+\S+", out))
+    rc, out = runner(["ssacli", "ctrl", "all", "enclosure", "all",
+                      "show", "detail"], timeout=15)
+    total = 0
+    if rc == 0:
+        for m in re.finditer(r"(?:Number of|Drive)\s+Bays[:\s]+(\d+)",
+                             out, re.I):
+            total += int(m.group(1))
+    slots = [{"slot": "pd%d" % i, "occupied": True, "device": "pd"}
+             for i in range(occupied)]
+    if total > occupied:
+        slots += [{"slot": "empty%d" % i, "occupied": False,
+                   "device": ""} for i in range(total - occupied)]
+    return {"slots": slots, "source": "ssacli",
+            "total_hint": total or None}
+
+
+def _bays_arcconf(runner):
+    """arcconf: PD entries occupy slots; EN section reports slot count."""
+    rc, out = runner(["arcconf", "getconfig", "1", "PD"],
+                   timeout=15)
+    if rc != 0 or "Device #" not in out:
+        return None
+    occupied = len(re.findall(r"^\s*Device #\d+", out, re.M))
+    rc, out = runner(["arcconf", "getconfig", "1", "EN"], timeout=15)
+    total = 0
+    if rc == 0:
+        for m in re.finditer(r"Number of Slots[:\s]+(\d+)", out, re.I):
+            total += int(m.group(1))
+    slots = [{"slot": "pd%d" % i, "occupied": True, "device": "pd"}
+             for i in range(occupied)]
+    if total > occupied:
+        slots += [{"slot": "empty%d" % i, "occupied": False,
+                   "device": ""} for i in range(total - occupied)]
+    return {"slots": slots, "source": "arcconf",
+            "total_hint": total or None}
+
+
+def disk_bay_facts(sys_root="/", runner=_run, environ=None):
+    """Physical disk-bay occupancy from LOCAL read-only hardware facts.
+
+    Provider order: sysfs enclosure -> storcli/perccli -> ssacli ->
+    arcconf.  Vendor CLIs are used ONLY when already installed — nothing
+    is ever installed to satisfy detection (C2).
+
+    Returns the spec shape: total/occupied/empty bays, ratio, percent,
+    source, confidence, slots[].  When occupied is known but total is
+    not, ``occupancy_unknown`` is True and the caller must NOT classify
+    storage from the ratio (C3)."""
+    env = os.environ if environ is None else environ
+    result = None
+    for provider in (_enclosure_bays_sysfs(sys_root),):
+        if provider:
+            result = provider
+            break
+    if result is None:
+        for binary in ("storcli", "perccli"):
+            if _have(binary) or environ is not None:
+                got = _bays_storcli(binary, runner)
+                if got:
+                    result = got
+                    break
+    if result is None:
+        got = _bays_ssacli(runner)
+        if got and (got.get("slots") or got.get("total_hint")):
+            result = got
+    if result is None:
+        got = _bays_arcconf(runner)
+        if got and (got.get("slots") or got.get("total_hint")):
+            result = got
+
+    if result is None:
+        return {"total_bays": 0, "occupied_bays": 0, "empty_bays": 0,
+                "occupancy_ratio": 0.0, "occupancy_pct": 0.0,
+                "source": "", "confidence": "low",
+                "occupancy_unknown": True, "slots": []}
+
+    slots = result.get("slots") or []
+    total = result.get("total_hint") or len(slots)
+    occupied = sum(1 for s in slots if s.get("occupied"))
+    ratio = (occupied / float(total)) if total else 0.0
+    return {"total_bays": total, "occupied_bays": occupied,
+            "empty_bays": max(0, total - occupied),
+            "occupancy_ratio": round(ratio, 4),
+            "occupancy_pct": round(ratio * 100.0, 2),
+            "source": result.get("source", ""),
+            "confidence": "high" if total else "low",
+            "occupancy_unknown": not bool(total),
+            "slots": slots}
+
+
 def gpu_facts(sys_root="/"):
     """Accelerator PCI hardware — driver availability is NOT required."""
     devices = []
@@ -283,17 +459,28 @@ def detect_hardware_profile(facts=None, environ=None,
     f.setdefault("block", block_facts(sys_root))
     f.setdefault("gpu", gpu_facts(sys_root))
     f.setdefault("slurm", slurm_facts(sys_root, runner))
+    f.setdefault("disk_bays", disk_bay_facts(sys_root, runner, env))
     mark, mark_source = machine_mark(marker, env)
 
     try:
-        min_tb = float(env.get("COPS_STORAGE_PROFILE_MIN_TB", "") or
-                       DEFAULT_STORAGE_MIN_TB)
+        bay_pct = float(env.get("COPS_STORAGE_BAY_OCCUPANCY_PCT", "") or
+                        DEFAULT_STORAGE_BAY_OCCUPANCY_PCT)
     except (TypeError, ValueError):
-        min_tb = DEFAULT_STORAGE_MIN_TB
+        bay_pct = DEFAULT_STORAGE_BAY_OCCUPANCY_PCT
 
     candidates = {}
-    evidence = {"storage_min_tb": min_tb, "machine_mark": mark or None,
-                "machine_mark_source": mark_source or None}
+    evidence = {"storage_bay_occupancy_pct_threshold": bay_pct,
+                "machine_mark": mark or None,
+                "machine_mark_source": mark_source or None,
+                # Capacity is telemetry/evidence, never the classifier.
+                "physical_disk_count":
+                f["block"].get("physical_disk_count", 0),
+                "total_raw_capacity_tb":
+                f["block"].get("total_raw_capacity_tb", 0),
+                "disk_bays": {k: f["disk_bays"].get(k) for k in
+                              ("total_bays", "occupied_bays",
+                               "occupancy_pct", "source",
+                               "occupancy_unknown")}}
 
     if is_vm_guest(f["virt"]):
         candidates["vm-guest"] = {"source": "virt", "facts": f["virt"]}
@@ -306,12 +493,18 @@ def detect_hardware_profile(facts=None, environ=None,
     if mark in ("cluster-login", "management"):
         candidates[mark] = {"source": "machine_mark:%s" % mark_source,
                             "facts": {"mark": mark}}
-    if f["block"].get("total_raw_capacity_tb", 0) >= min_tb and \
-            f["block"].get("physical_disk_count", 0) > 0:
-        candidates["storage"] = {"source": "block_capacity",
-                                 "facts": {k: f["block"][k] for k in
-                                           ("physical_disk_count",
-                                            "total_raw_capacity_tb")}}
+    # Storage = physical disk-bay occupancy STRICTLY above the
+    # threshold (Part C).  Raw capacity remains evidence only — it no
+    # longer classifies.  Unknown total bays can never satisfy the rule.
+    bays = f["disk_bays"]
+    if bays.get("total_bays", 0) > 0 and \
+            bays.get("occupancy_pct", 0.0) > bay_pct:
+        candidates["storage"] = {
+            "source": "disk_bay_occupancy",
+            "facts": {"total_bays": bays["total_bays"],
+                      "occupied_bays": bays["occupied_bays"],
+                      "occupancy_pct": bays["occupancy_pct"],
+                      "provider": bays.get("source", "")}}
     if f["gpu"].get("count", 0) > 0:
         candidates["gpu"] = {"source": "pci", "facts": f["gpu"]}
     if f["slurm"].get("slurmd_present") or f["slurm"].get("slurm_conf"):
@@ -342,10 +535,22 @@ def detect_profile():
     return detect_hardware_profile()["detected_profile"]
 
 
-def profile_report(cfg=None):
-    """JSON-serializable detection report for CLI/Jobs/identity payloads."""
-    rep = detect_hardware_profile()
+def profile_report(cfg=None, facts=None):
+    """JSON-serializable detection report for CLI/Jobs/identity payloads.
+
+    Reports every dimension distinctly — a caller must never conflate
+    detected hardware profile, effective profile, and configured role.
+    """
+    rep = detect_hardware_profile(facts=facts)
     rep["configured_profile"] = getattr(cfg, "configured_profile", "") or ""
     rep["effective_profile"] = getattr(cfg, "profile",
                                      rep["detected_profile"])
+    rep["profile_mode"] = getattr(cfg, "profile_mode", "auto") or "auto"
+    rep["profile_source"] = ("operator_lock"
+                           if rep["profile_mode"] == "locked"
+                           else "auto_detection")
+    rep["profile_previous"] = getattr(cfg, "profile_previous", "") or ""
+    rep["profile_reconciled"] = (
+        rep["effective_profile"] == rep["detected_profile"]
+        if rep["profile_mode"] == "auto" else True)
     return rep

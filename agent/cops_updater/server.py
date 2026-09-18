@@ -241,6 +241,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 message="operation requires the COPS management "
                         "identity"), status=403)
 
+        # Idempotency BEFORE the replay check (G4): a repeated update
+        # request_id returns its existing job — management retries and
+        # desired-state re-dispatches never double-install.
+        rid_hint = str(body.get("request_id") or "")
+        if operation in ("agent.update", "updater.update") and rid_hint:
+            prior = load_job(rid_hint)
+            if prior is not None:
+                return self._send_json(api(
+                    True, {"request_id": rid_hint,
+                           "operation": operation, "accepted": True,
+                           "idempotent": True,
+                           "state": (prior.get("stage") or
+                                     prior.get("state") or "QUEUED"),
+                           "job": prior}))
+
         ok, status, message, request_id = self.server.validator.validate(
             operation, body, self.server.identity(),
             authenticated=_peer_authenticated(self))
@@ -255,7 +270,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             open_job = _update_in_flight()
             if open_job and open_job.get("request_id") != request_id:
                 return self._send_json(api(
-                    False, status="conflict",
+                    False, status="update_busy",
                     message="update %s already in flight"
                     % open_job.get("request_id")), status=409)
             # The dispatch's server is authoritative — agent.yml can carry
@@ -266,7 +281,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 request_id, package,
                 body.get("desired_version") or body.get("version"),
                 srv, repo_key=str(body.get("repo_key") or ""),
-                edge_ip=getattr(self.server.cfg, "edge_ip", ""))
+                edge_ip=getattr(self.server.cfg, "edge_ip", ""),
+                release_id=str(body.get("release_id") or ""),
+                wheel_sha256=str(body.get("wheel_sha256") or ""),
+                parent_request_id=str(
+                    body.get("parent_request_id") or ""))
         else:
             params = None
             if operation == "agent.set_profile":

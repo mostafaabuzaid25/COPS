@@ -1,0 +1,552 @@
+"""Generic installed-package integrity inspection and repair helpers.
+
+This module exists because of the comp303 failure class: an interrupted
+pip uninstall/install leaves a HALF package behind — RECORD still lists
+files that are gone (``cops_agent/scheduler.py``), pip's rename-based
+uninstall leaves ``~``-prefixed remnants (``~ops_agent``,
+``~~ps_agent``), and every subsequent install inherits the damage.
+
+Nothing here special-cases a module name: the check is RECORD-driven,
+so ANY missing file the distribution claims to ship is corruption.
+
+Layering note: this lives in ``cops_updater`` on purpose — the repairer
+must not import the possibly-broken patient package to diagnose it.
+
+Python 3.6 compatible (no importlib.metadata, no dataclasses).
+"""
+
+import base64
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+# Modules every cops-agent/cops-updater build must ship.  The wheel
+# publisher validates the same list; node-side verification re-checks it
+# after install so a truncated wheel can never read as success.
+REQUIRED_MODULES = (
+    "cops_agent/__init__.py",
+    "cops_agent/cli.py",
+    "cops_agent/config.py",
+    "cops_agent/server.py",
+    "cops_agent/scheduler.py",
+    "cops_agent/profile_detect.py",
+    "cops_agent/netselect.py",
+    "cops_agent/heartbeat.py",
+)
+
+DIST_PACKAGES = {"cops-agent": "cops_agent", "cops-updater": "cops_updater"}
+
+
+def _norm_pkg(dist):
+    """'cops-agent' -> 'cops_agent' (wheel filename normalization)."""
+    return re.sub(r"[-_.]+", "_", dist).lower()
+
+
+def site_dirs(extra=None):
+    """site-package roots that may hold the distribution.
+
+    ``sys.path`` covers venv + user-site installs; the fleet's root pip
+    lands in /usr/local/lib*/python*/site-packages which IS on sys.path
+    for the system interpreter.  ``extra`` appends additional roots.
+    Callers that need CONFINEMENT (fixtures, alternate prefixes) pass
+    ``site_roots`` to inspect_installation() instead — see below.
+    """
+    out = []
+    for p in list(sys.path) + list(extra or []):
+        if p and os.path.isdir(p) and p not in out:
+            out.append(p)
+    return out
+
+
+def _find_dist_infos(dist, roots):
+    """All <norm>-<ver>.dist-info dirs across roots, newest-mtime first."""
+    norm = _norm_pkg(dist)
+    found = []
+    for root in roots:
+        for di in glob.glob(os.path.join(root, norm + "-*.dist-info")):
+            if os.path.isdir(di):
+                found.append(di)
+        for di in glob.glob(os.path.join(root, norm + "-*.egg-info")):
+            if os.path.isdir(di):
+                found.append(di)
+    def _mt(d):
+        try:
+            return os.path.getmtime(d)
+        except OSError:
+            return 0.0
+    found.sort(key=_mt, reverse=True)
+    return found
+
+
+def _dist_version(di):
+    """Version from dist-info METADATA, falling back to the dir name."""
+    try:
+        with open(os.path.join(di, "METADATA"),
+                  "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("Version:"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    base = os.path.basename(di)
+    m = re.match(r"^[A-Za-z0-9_.]+?-([0-9][A-Za-z0-9.]*)\."
+                 r"(?:dist|egg)-info$", base)
+    return m.group(1) if m else ""
+
+
+def _parse_record(path):
+    """Parse a wheel RECORD: {arcname: {"sha256": b64, "size": int}}.
+
+    Returns (entries, error).  Malformed lines are collected rather than
+    silently skipped — a RECORD that cannot be trusted is itself
+    corruption evidence.
+    """
+    entries = {}
+    bad = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                parts = line.split(",")
+                arc = parts[0]
+                rec = {"sha256": "", "size": -1}
+                if len(parts) >= 2 and parts[1].startswith("sha256="):
+                    rec["sha256"] = parts[1][len("sha256="):]
+                if len(parts) >= 3 and parts[2] != "":
+                    try:
+                        rec["size"] = int(parts[2])
+                    except ValueError:
+                        bad.append(line)
+                if arc:
+                    entries[arc] = rec
+                else:
+                    bad.append(line)
+    except OSError as e:
+        return {}, "record_unreadable: %s" % e
+    return entries, ("record_malformed: %d lines" % len(bad) if bad else "")
+
+
+def _record_hash_ok(data, b64):
+    digest = hashlib.sha256(data).digest()
+    want = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return want == b64
+
+
+def _is_orphan(name, package):
+    """True when ``name`` is a pip-remnant of THIS package.
+
+    pip's interrupted rename leaves ``~`` + name[1:] (``cops_agent`` ->
+    ``~ops_agent``, ``~~ps_agent`` on a second generation).  Only
+    ``~``-prefixed entries whose stripped form is a suffix of the
+    package name (or of a ``<pkg>-X.dist-info/egg-info`` dir) count —
+    an unrelated ``~something`` is never touched.
+    """
+    if not name.startswith("~"):
+        return False
+    stripped = name.lstrip("~")
+    if not stripped:
+        return False
+    if package.endswith(stripped):
+        return True
+    if stripped.endswith((".dist-info", ".egg-info")):
+        stem = stripped.split("-", 1)[0]
+        if stem and package.endswith(stem):
+            return True
+    return False
+
+
+def _find_orphans(roots, package):
+    """Orphan pip-remnant dirs belonging to ``package`` across roots."""
+    out = []
+    for root in roots:
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for n in names:
+            if _is_orphan(n, package):
+                out.append(os.path.join(root, n))
+    return sorted(out)
+
+
+def _find_package_dir(roots, package):
+    for root in roots:
+        cand = os.path.join(root, package)
+        if os.path.isdir(cand):
+            return cand
+    return ""
+
+
+def _importable(package):
+    """Import check in a CLEAN subprocess — in-process import would
+    poison the updater with the old/broken module state."""
+    try:
+        rc = subprocess.call(
+            [sys.executable, "-c", "import %s" % package],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return rc == 0
+    except Exception:
+        return False
+
+
+def inspect_installation(dist="cops-agent", site_roots=None,
+                         import_check=True):
+    """Structured integrity state for an installed distribution.
+
+    Returns::
+
+        {"state": "healthy"|"degraded"|"corrupt"|"absent",
+         "version": "...", "package_dir": "...", "dist_info": "...",
+         "missing_files": [...], "mismatched_files": [...],
+         "orphan_dirs": [...], "extra_dist_infos": [...],
+         "import_ok": bool, "record_ok": bool, "detail": "..."}
+
+    healthy  — package dir + dist-info + RECORD present, every RECORD
+               file exists with matching hash, package imports, no
+               orphan remnants.
+    degraded — imports and files present but verification metadata is
+               incomplete (no RECORD, unreadable RECORD) or orphan
+               remnants exist alongside an otherwise working install.
+    corrupt  — files RECORD claims are missing/hashed-wrong, the
+               package dir is absent while remnants/metadata remain,
+               dist-info absent, or the package fails to import.
+    absent   — no package, no dist-info, no remnants: a fresh node,
+               not a damaged one.
+    """
+    package = DIST_PACKAGES.get(dist, _norm_pkg(dist))
+    if site_roots is not None:
+        # Explicit roots confine inspection — a fixture/alternate prefix
+        # must never see a same-named package on sys.path.
+        roots = [p for p in site_roots if p and os.path.isdir(p)]
+    else:
+        roots = site_dirs()
+    pkg_dir = _find_package_dir(roots, package)
+    dist_infos = _find_dist_infos(dist, roots)
+    di = dist_infos[0] if dist_infos else ""
+    orphans = _find_orphans(roots, package)
+    missing, mismatched = [], []
+    record_ok = True
+    detail = []
+
+    version = _dist_version(di) if di else ""
+
+    if di:
+        rec_path = os.path.join(di, "RECORD")
+        if not os.path.isfile(rec_path):
+            record_ok = False
+            detail.append("record_missing")
+        else:
+            entries, err = _parse_record(rec_path)
+            if err:
+                record_ok = False
+                detail.append(err)
+            site_root = os.path.dirname(di)
+            for arc, rec in entries.items():
+                target = os.path.join(site_root, arc)
+                if arc.endswith("RECORD") or not os.path.exists(target):
+                    # RECORD itself has no hash/size entry; every other
+                    # listed file MUST exist on disk.
+                    if not arc.endswith("RECORD"):
+                        missing.append(arc)
+                    continue
+                if rec.get("sha256") and not arc.endswith(('.pyc',)):
+                    try:
+                        with open(target, "rb") as f:
+                            data = f.read()
+                        if not _record_hash_ok(data, rec["sha256"]):
+                            mismatched.append(arc)
+                    except OSError:
+                        missing.append(arc)
+    else:
+        detail.append("dist_info_missing")
+
+    # A file the wheel must ship missing on disk is corruption no matter
+    # what RECORD says — catches RECORD-less and hand-damaged installs.
+    for rel in (REQUIRED_MODULES if dist == "cops-agent" else ()):
+        if pkg_dir and not os.path.isfile(
+                os.path.join(os.path.dirname(pkg_dir), rel)):
+            if rel not in missing:
+                missing.append(rel)
+
+    imp = _importable(package) if import_check else None
+
+    if not pkg_dir and not di and not orphans:
+        state = "absent"      # never installed — nothing to repair
+    elif not pkg_dir or not di or missing or \
+            (pkg_dir and imp is False):
+        state = "corrupt"
+    elif not record_ok or mismatched or orphans:
+        state = "degraded"
+    else:
+        state = "healthy"
+
+    return {"state": state, "version": version,
+            "package": package, "dist": dist,
+            "package_dir": pkg_dir, "dist_info": di,
+            "extra_dist_infos": dist_infos[1:],
+            "missing_files": sorted(missing),
+            "mismatched_files": sorted(mismatched),
+            "orphan_dirs": [os.path.basename(o) for o in orphans],
+            "orphan_paths": orphans,
+            "import_ok": imp, "record_ok": record_ok,
+            "detail": ";".join(detail)}
+
+
+def _safe_move(src, dest_dir):
+    """Move ``src`` under ``dest_dir`` preserving its name; collision ->
+    suffixed.  Returns the destination path."""
+    os.makedirs(dest_dir, exist_ok=True)
+    base = os.path.basename(src.rstrip("/"))
+    dst = os.path.join(dest_dir, base)
+    n = 1
+    while os.path.exists(dst):
+        dst = os.path.join(dest_dir, "%s.%d" % (base, n))
+        n += 1
+    try:
+        os.rename(src, dst)
+    except OSError:
+        # Cross-device or stubborn dir — copy then remove.
+        if os.path.isdir(src):
+            shutil.copytree(src, dst, symlinks=True)
+            shutil.rmtree(src)
+        else:
+            shutil.copy2(src, dst)
+            os.unlink(src)
+    return dst
+
+
+def quarantine_remnants(paths, quarantine_dir):
+    """Move positively-identified remnants into quarantine (A5).
+
+    NEVER deletes — the remnants are evidence and potential rollback
+    material.  Only paths the caller passed are touched; nothing glob-
+    deletes ``~*``.
+    """
+    moved = []
+    for p in paths:
+        if not os.path.exists(p):
+            continue
+        if not os.path.basename(p.rstrip("/")).startswith("~"):
+            continue  # refuse to quarantine non-remnant paths
+        moved.append(_safe_move(p, quarantine_dir))
+    return moved
+
+
+def backup_installation(info, backup_dir):
+    """Snapshot package dir + dist-info for rollback (A8).
+
+    ``info`` is the inspect_installation() result.  Returns the backup
+    root (empty when nothing existed to back up — a fresh install).
+    """
+    saved = False
+    for key, sub in (("package_dir", "package"), ("dist_info", "dist")):
+        src = info.get(key) or ""
+        if src and os.path.exists(src):
+            _safe_move_copy(src, os.path.join(backup_dir, sub))
+            saved = True
+    return backup_dir if saved else ""
+
+
+def _safe_move_copy(src, dst):
+    if os.path.isdir(src):
+        shutil.copytree(src, dst, symlinks=True)
+    else:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+
+
+def restore_backup(backup_dir, info):
+    """Restore a backup produced by backup_installation().
+
+    Only restores into the site root the backup came from.  Returns
+    True when something was restored.  Callers must re-inspect — a
+    restored backup that was itself corrupt is still corrupt (A8:
+    never restore corruption and call it success).
+    """
+    restored = False
+    pkg_dir = info.get("package_dir") or ""
+    di = info.get("dist_info") or ""
+    for sub, dst in (("package", pkg_dir), ("dist", di)):
+        src = os.path.join(backup_dir, sub)
+        if not os.path.isdir(src) or not dst:
+            continue
+        if os.path.exists(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, symlinks=True)
+        restored = True
+    return restored
+
+
+def retire_dist_infos(paths, quarantine_dir):
+    """A6: after a verified install, older dist-info entries move to
+    quarantine — never deleted, never touching foreign metadata."""
+    moved = []
+    for p in paths:
+        if not os.path.isdir(p):
+            continue
+        base = os.path.basename(p)
+        if not base.endswith((".dist-info", ".egg-info")):
+            continue
+        moved.append(_safe_move(p, quarantine_dir))
+    return moved
+
+
+def installed_files_ok(info):
+    """True when the last inspect shows every RECORD file present."""
+    return bool(info) and not info.get("missing_files") and \
+        info.get("package_dir") and info.get("dist_info")
+
+
+def inspect_wheel(path, package="cops_agent", required=REQUIRED_MODULES):
+    """Validate a wheel artifact before it becomes a rollout candidate.
+
+    Checks (A1/A2): readable zip, valid RECORD, every RECORD-listed file
+    present with matching sha256, and every required module shipped.
+    The required list is a MINIMUM, not the whole check — RECORD covers
+    every file.  Returns::
+
+        {"ok": bool, "error": "", "files": {arc: {sha256, size}},
+         "missing_modules": [...], "wheel_sha256": "...", "size": int}
+    """
+    import zipfile
+    out = {"ok": False, "error": "", "files": {},
+           "missing_modules": [], "wheel_sha256": "", "size": 0}
+    try:
+        with open(path, "rb") as f:
+            blob = f.read()
+    except OSError as e:
+        out["error"] = "wheel_unreadable: %s" % e
+        return out
+    out["wheel_sha256"] = hashlib.sha256(blob).hexdigest()
+    out["size"] = len(blob)
+    try:
+        zf = zipfile.ZipFile(path)
+        names = set(zf.namelist())
+    except Exception as e:
+        out["error"] = "wheel_not_zip: %s" % e
+        return out
+    record_names = [n for n in names if n.endswith(".dist-info/RECORD")]
+    if not record_names:
+        out["error"] = "record_missing"
+        return out
+    try:
+        raw = zf.read(record_names[0]).decode("utf-8", "replace")
+    except Exception as e:
+        out["error"] = "record_unreadable: %s" % e
+        return out
+    entries, err = _parse_record_text(raw)
+    if err:
+        out["error"] = err
+        return out
+    files = {}
+    bad_hash, missing = [], []
+    for arc, rec in entries.items():
+        if arc not in names:
+            missing.append(arc)
+            continue
+        try:
+            data = zf.read(arc)
+        except Exception:
+            missing.append(arc)
+            continue
+        files[arc] = {"sha256": hashlib.sha256(data).hexdigest(),
+                      "size": len(data)}
+        if rec.get("sha256") and not _record_hash_ok(data, rec["sha256"]):
+            bad_hash.append(arc)
+    for rel in required:
+        if package == "cops_agent" and rel not in names:
+            out["missing_modules"].append(rel)
+    out["files"] = files
+    if missing:
+        out["error"] = "record_files_missing: %s" % ",".join(missing[:8])
+    elif bad_hash:
+        out["error"] = "record_hash_mismatch: %s" % ",".join(bad_hash[:8])
+    elif out["missing_modules"]:
+        out["error"] = "critical_modules_missing: %s" % \
+            ",".join(out["missing_modules"])
+    else:
+        out["ok"] = True
+    return out
+
+
+def wheel_imports_ok(path, modules=None):
+    """Extract a wheel into an isolated temp dir and import it there —
+    proves the package stands alone (A1: 'cannot be imported from an
+    isolated extraction' fails publication).  Returns (ok, detail)."""
+    import tempfile
+    import zipfile
+    modules = modules or ("cops_agent", "cops_agent.scheduler",
+                          "cops_agent.profile_detect",
+                          "cops_agent.server")
+    tmp = tempfile.mkdtemp(prefix="cops-whlcheck-")
+    try:
+        with zipfile.ZipFile(path) as z:
+            z.extractall(tmp)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = tmp
+        for mod in modules:
+            p = subprocess.run(
+                [sys.executable, "-c", "import %s" % mod],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=env, timeout=60)
+            if p.returncode != 0:
+                return False, "isolated import %s failed: %s" % (
+                    mod, (p.stdout or b"").decode(
+                        "utf-8", "replace")[-200:])
+        return True, ""
+    except Exception as e:
+        return False, "isolated extraction failed: %s" % e
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _parse_record_text(text):
+    """RECORD content from an already-opened source (wheel member)."""
+    entries = {}
+    bad = 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(",")
+        arc = parts[0]
+        rec = {"sha256": "", "size": -1}
+        if len(parts) >= 2 and parts[1].startswith("sha256="):
+            rec["sha256"] = parts[1][len("sha256="):]
+        if len(parts) >= 3 and parts[2] != "":
+            try:
+                rec["size"] = int(parts[2])
+            except ValueError:
+                bad += 1
+        if arc:
+            entries[arc] = rec
+        else:
+            bad += 1
+    return entries, ("record_malformed: %d lines" % bad if bad else "")
+
+
+def main(argv=None):
+    """CLI: ``python3 -m cops_updater.pkg_integrity [dist] [--json]`` —
+    used by install.sh preflight and by operators diagnosing a node."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="pkg_integrity")
+    ap.add_argument("dist", nargs="?", default="cops-agent")
+    ap.add_argument("--site", action="append", default=[],
+                    help="extra site-packages root (fixtures/tests)")
+    ap.add_argument("--no-import", action="store_true")
+    args = ap.parse_args(argv)
+    info = inspect_installation(args.dist, site_roots=args.site,
+                                import_check=not args.no_import)
+    print(json.dumps(info, indent=2, sort_keys=True))
+    return 0 if info["state"] == "healthy" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

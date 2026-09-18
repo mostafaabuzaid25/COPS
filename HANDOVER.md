@@ -567,17 +567,31 @@ browser), sanity 58 PASS/0 FAIL.
 - **Deterministic auto-profile** (`agent/cops_agent/profile_detect.py`):
   facts → all rules → candidates+evidence → fixed precedence
   (`generic < cpu < gpu < storage < management < cluster-login <
-  cluster-head < hypervisor < vm-guest`); hostnames never consulted;
-  explicit config wins.  `cops-agent profile-detect` CLI; detection +
-  network facts ride enroll + heartbeat into new registry columns
-  (`detected_profile`, `detection_json`, `network_json`).
+  cluster-head < hypervisor < vm-guest`); hostnames never consulted.
+  `profile_mode` (default `auto`) makes detection authoritative —
+  `refresh_profile()` reconciles `effective = detected` every heartbeat
+  with hysteresis and live-reconfigures collectors
+  (`scheduler.reconfigure()`); `profile_mode: locked` pins an operator
+  profile; a bare legacy `profile:` migrates to
+  `previous_configured_profile`.  Storage = `occupied_bays/total_bays >
+  70%` (`disk_bay_facts()`, strictly greater, unknown totals never
+  classify; raw TB is evidence only).  `cops-agent profile-detect` CLI;
+  detection + network facts + profile dimensions ride enroll +
+  heartbeat into registry columns (`detected_profile`, `detection_json`,
+  `network_json`, `profile_mode`, `profile_source`, `operational_role`).
 - **Management-network policy** (`agent/cops_agent/netselect.py` +
-  `cops_agent_route_endpoints()`): real `ip -o addr` prefix math,
-  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS`/`mgmt_*` site keys gate both
-  agent uplink selection and management-side routes; fabric interfaces
-  rejected; no allowed route → `no_allowed_management_network` (no
-  public/storage/default-route fallback).  Enrolled routes are filtered
-  by the same CIDR policy.
+  `cops_agent_route_endpoints()`): real `ip -o addr` prefix math; the
+  default Agent route strategy is **any reachable non-loopback
+  interface** — fabric/storage NICs are eligible, routed (off-subnet)
+  edges are valid when a source-bound TCP probe succeeds.
+  `COPS_MGMT_DENY_INTERFACES` is the opt-in denylist; the legacy
+  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS`/`mgmt_*` site keys still
+  gate when explicitly configured; nothing reachable →
+  `edge_unreachable`/`no_allowed_management_network`.  Ranking: pinned
+  path → app-probe-verified → lowest latency → deterministic
+  tie-break; a failed path is demoted and alternates retried without
+  an agent restart.  Enrolled routes are filtered by the same CIDR
+  policy.
 - **Simplified installer**: `GET /cops-agent.sh/<bst>` embeds token +
   mgmt name/IP + network policy + agent-CA fingerprint + agent CA
   (base64, fingerprint-verified before trust) + edge SPKI pin into the
@@ -689,6 +703,72 @@ browser), sanity 58 PASS/0 FAIL.
   non-promotion); fresh-node E2E **40/40** incl. real selector on the
   one-command path, begin-500 fail-closed, and no-legacy-fallthrough
   assertions.
+
+### Agent resiliency pass (2026-09-18, self-healing rollout + authoritative profiles)
+
+- **Package self-repair** (`agent/cops_updater/pkg_integrity.py`):
+  generic RECORD-driven inspection classifies
+  `healthy`/`degraded`/`corrupt`/`absent` — missing files, broken
+  dist-info, `~`-prefixed pip remnants, import failure.  The comp303
+  class (interrupted pip uninstall/install) is repaired by backup →
+  quarantine (`/var/lib/cops-updater/quarantine/<req>/`, never delete)
+  → `pip install --ignore-installed --no-deps --no-index` → import +
+  file verification → dist-info reconciliation; rollback restores only
+  a verified-healthy backup.  `install.sh` runs the same preflight —
+  no special-cased filenames anywhere.
+- **Wheel gate** (`bin/cops-repo-publish`): every built wheel is
+  validated (RECORD completeness + hashes + required modules +
+  isolated-extraction import) and recorded in
+  `pypi/files/release-manifest.json` before the index can reference
+  it — an incomplete wheel fails publication outright.
+- **Staged rollout** (`agent/cops_updater/stager.py`): the update
+  transient unit is now a thin wrapper over a Python state machine —
+  STAGING → PACKAGE_VALIDATING → EXISTING_INSTALL_CHECK →
+  INSTALLING|REPAIRING → IMPORT_VERIFYING → DISTINFO_RECONCILING →
+  RESTARTING → SERVICE_VERIFYING → PROFILE_RECONCILING → HEARTBEAT →
+  COMPLETED — persisted per-request under `$JOBS`.  Same `request_id`
+  replays the existing job; `update_busy` refuses a second in-flight
+  update; stale running records reconcile after `COPS_UPDATE_STALE_S`;
+  auto-mode `detected != effective` fails
+  `profile_reconciliation_failed`.  Management refresh maps
+  `pj$stage`/`reason`/`repair_mode`/`missing_files` into update_jobs
+  state/detail/error_code (REPAIRING → INSTALLING with a repair
+  detail; ROLLED_BACK distinct from FAILED).
+- **Authoritative profile detection**: `profile_mode` (default `auto`)
+  — `refresh_profile()` re-detects every heartbeat and reconciles
+  `effective = detected` with hysteresis (high-confidence immediate,
+  else 3 consecutive matches), state in
+  `/var/lib/cops-agent/profile-state.json`, live collector swap via
+  `scheduler.reconfigure()`.  `profile_mode: locked` pins an operator
+  profile (`cops-agent setup <role>` writes the lock; `setup auto`
+  clears it); bare legacy `profile:` migrates to
+  `previous_configured_profile`.  Storage = strictly `>70%` occupied
+  physical bays (`disk_bay_facts()`: sysfs enclosure → storcli →
+  ssacli → arcconf; unknown totals never classify; raw TB is evidence
+  only).  Heartbeat carries profile_mode/source/previous/
+  operational_role; the registry auto-syncs and the Agent detail card
+  shows mode/detected/source/previous + a real
+  `PROFILE RECONCILIATION FAILED` badge.
+- **Any-interface edge failover**: `probe_edge_path()` probes every up
+  non-loopback source against every candidate edge address — fabric
+  and storage NICs eligible, routed edges valid; ranking pinned →
+  app-probe → latency → deterministic tie-break.  `avoid_ips` demotes
+  a failed path and the heartbeat retries an alternate in-process.
+  `COPS_MGMT_DENY_INTERFACES` is the denylist; legacy
+  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` still gate when configured.
+- **Transport**: installer/updater curls are `-k` (upstream owns TLS);
+  application authentication and the bootstrap CA fingerprint check
+  are unchanged.  `EDGE_IP` still pins the pip index + manifest fetch.
+- **Tests**: `tests/test_agent_resiliency.py` (26 — comp303 repair,
+  quarantine, resume, wheel-gate, idempotency, update_busy, stale
+  recovery, py3.6 surface); `test_agent_profile.py` (23 — bay-occupancy
+  matrix, auto/locked reconciliation); `test_netselect.py` (23 —
+  denylist/avoid_ips/app-probe/alternates); `test_agent.py` (43);
+  fresh-node E2E **43/43** (host site-packages masked so the sandbox
+  is genuinely fresh — the host's damaged cops_agent install was what
+  the preflight was correctly repairing).
+- No SSH/pdsh anywhere in the rollout path; no live-fleet action was
+  taken.  A manual live canary is still required before fleet rollout.
 
 ## Important files
 

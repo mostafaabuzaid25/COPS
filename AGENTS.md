@@ -248,11 +248,18 @@ Exit codes:
   `agent/cops_agent/netselect.py` `probe_edge_path()` TCP-probe **every**
   resolved edge IP through **every** eligible local source address —
   subnet membership alone is never trusted to imply reachability.
-- Ranking: jumbo MTU (>= 9000) first, then the pinned address
-  (hysteresis), then lowest connect latency — deterministic, never DNS
-  order.  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` (edge + source both
-  inside) and fabric-interface refusal still gate candidacy;
+  ANY up, non-loopback interface is eligible by default — Ethernet,
+  `ib*`/fabric, and storage NICs alike; a routed (off-subnet) edge is
+  valid when a source-bound connect succeeds.  `COPS_MGMT_DENY_INTERFACES`
+  is the opt-in denylist; the legacy `COPS_MGMT_INTERFACES`/
+  `COPS_MGMT_CIDRS` allowlists still gate when explicitly configured and
   `invalid_management_cidr` fails closed.
+- Ranking: the proven/pinned address first (hysteresis — a working path
+  never flaps on probe noise), then application-probe-verified paths,
+  then lowest connect latency, then a deterministic interface/address
+  tie-break — never DNS order, never MTU bias.  A failed path is demoted
+  via `avoid_ips` and the heartbeat re-probes alternatives without an
+  agent restart (`edge_unreachable` only when nothing answers).
 - The proven `edge_ip` is pinned for the whole install via per-request
   `curl --resolve` (fetch→begin→claim→wheels→enroll) — begin and claim
   can never land on different fabrics (the `bootstrap claim FAILED —
@@ -603,13 +610,29 @@ journalctl -u cops-hpc-ops-websockify -f
 - Auto-profile: `agent/cops_agent/profile_detect.py` — deterministic
   facts→rules→precedence (`generic < cpu < gpu < storage < management <
   cluster-login < cluster-head < hypervisor < vm-guest`), hostnames never
-  consulted, explicit config wins; `cops-agent profile-detect` prints the
+  consulted.  `profile_mode` (default `auto`) makes detection
+  authoritative — `AgentConfig.refresh_profile()` re-detects each
+  heartbeat and reconciles `effective = detected` with hysteresis
+  (high-confidence hardware applies immediately); `profile_mode: locked`
+  pins an operator profile.  A bare legacy `profile:` migrates to
+  `previous_configured_profile` — never a silent lock.  Storage is
+  classified ONLY by physical bay occupancy `occupied_bays/total_bays >
+  COPS_STORAGE_BAY_OCCUPANCY_PCT` (default 70, strictly greater) from
+  `disk_bay_facts()` (sysfs enclosure → storcli → ssacli → arcconf);
+  raw TB capacity remains evidence, never a classifier.  Mutable state
+  lives in `/var/lib/cops-agent/profile-state.json`; a live profile
+  change reconfigures the collector set via `scheduler.reconfigure()`
+  — no agent restart.  `cops-agent profile-detect` prints the
   evaluation; evidence rides enroll/heartbeat into registry
-  `detected_profile`/`detection_json`/`network_json`.
-- Management-network policy: `agent/cops_agent/netselect.py` picks the
-  agent uplink by real prefix math under `COPS_MGMT_INTERFACES`/
-  `COPS_MGMT_CIDRS` (site keys `mgmt_interfaces`/`mgmt_cidrs`/`mgmt_ip`);
-  fabric interfaces rejected; no match → `no_allowed_management_network`.
+  `detected_profile`/`detection_json`/`network_json` plus
+  `profile_mode`/`profile_source`/`operational_role`.
+- Management-network policy: `agent/cops_agent/netselect.py` probes
+  every up non-loopback interface — any reachable path to the edge is
+  eligible (fabric/storage NICs included, routed paths valid);
+  `COPS_MGMT_DENY_INTERFACES` denies by name and the legacy
+  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` allowlists still gate when
+  configured; nothing reachable → `edge_unreachable` /
+  `no_allowed_management_network` (offline CIDR-policy path).
   `cops_agent_route_endpoints()` applies the same CIDR filter to enrolled
   routes and suppresses aliases under policy.
 - SNMP collector: `R/services/snmp_service.R` + `R/snmp_profiles.R` +

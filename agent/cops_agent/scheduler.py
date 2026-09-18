@@ -31,6 +31,30 @@ class Scheduler(object):
     def register(self, name, fn, tier):
         self._jobs[name] = (fn, tier)
 
+    def reconfigure(self, register_fn):
+        """Live collector-set swap for a profile change (B6).
+
+        Rebuilds the job table via ``register_fn(scheduler)`` — the same
+        registrar used at startup — then drops cache entries for
+        collectors that no longer exist so stale data is never served as
+        current.  Existing collectors keep their cache; the next loop
+        tick refreshes added ones.  Never spawns a second loop thread.
+        """
+        with self._lock:
+            self._jobs = {}
+            register_fn(self)
+            stale = [n for n in self._cache if n not in self._jobs]
+            for n in stale:
+                del self._cache[n]
+            fresh = [n for n in self._jobs if n not in self._cache]
+        # Collect newly-added collectors synchronously so the first post-
+        # reconfigure request isn't served an empty cache.
+        for name in fresh:
+            try:
+                self._collect(name)
+            except Exception:
+                traceback.print_exc()
+
     def _collect(self, name):
         fn, tier = self._jobs[name]
         try:

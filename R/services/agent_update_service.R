@@ -825,25 +825,59 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
     if (st == "queued") {
       cops_agent_update_job_state(job$job_id, "ACCEPTED", "", con = con)
     } else if (st == "running") {
-      # The staged update script reports its phase in the job detail —
-      # map it onto the lifecycle so the UI shows real progress.
+      # The staged updater persists its G2 stage verbatim — map it onto
+      # the lifecycle so the UI shows real progress (REPAIRING is the
+      # corrupt-install branch of INSTALLING, surfaced honestly).
       pjd <- substr(as.character(pj$detail %||% ""), 1, 200)
-      phase <- if (grepl("restarting cops-(agent|updater)", pjd)) {
-        "RESTARTING"
-      } else if (grepl("pip install|verifying install", pjd)) {
-        "INSTALLING"
-      } else if (grepl("resolving|download|staged", pjd)) {
-        "DOWNLOADING"
-      } else {
-        "INSTALLING"
+      pst <- toupper(as.character(pj$stage %||% ""))
+      phase <- switch(pst,
+        STAGING = "DOWNLOADING",
+        PACKAGE_VALIDATING = "DOWNLOADING",
+        EXISTING_INSTALL_CHECK = "DOWNLOADING",
+        INSTALLING = "INSTALLING",
+        REPAIRING = "INSTALLING",
+        IMPORT_VERIFYING = "VERIFYING",
+        DISTINFO_RECONCILING = "INSTALLING",
+        RESTARTING = "RESTARTING",
+        SERVICE_VERIFYING = "RESTARTING",
+        PROFILE_RECONCILING = "HEARTBEAT_WAITING",
+        HEARTBEAT = "HEARTBEAT_WAITING",
+        if (grepl("restarting", pjd)) "RESTARTING" else "INSTALLING")
+      # G14: repair jobs carry their reason in the stage detail — a
+      # comp303-class node reads "repairing: installed_package_corrupt".
+      if (identical(pst, "REPAIRING")) {
+        rm <- cops_registry_str(pj$repair_mode %||% "repair")
+        miss <- cops_registry_str(
+          paste(utils::head(pj$missing_files %||% character(0), 3),
+                collapse = ","))
+        pjd <- sprintf("repairing (%s)%s", rm,
+          if (nzchar(miss) && !identical(miss, "NA"))
+            sprintf(" missing=%s", miss) else "")
       }
       cops_agent_update_job_state(job$job_id, phase, pjd, con = con)
     } else if (st == "failed") {
       detail <- substr(as.character(
         pj$detail %||% "update failed"), 1, 500)
-      ucode <- if (grepl("pip|download|resolve|index", tolower(detail)))
-        "PIP_FAILED" else "UPDATER_JOB_FAILED"
-      cops_agent_update_job_state(job$job_id, "FAILED", detail,
+      # The stager's reason is the honest failure class (G2 terminals) —
+      # surface it as the error code rather than a generic bucket.
+      reason <- toupper(gsub("[^A-Za-z0-9]+", "_",
+                             as.character(pj$reason %||% "")))
+      ucode <- if (nzchar(reason)) reason else
+        if (grepl("pip|download|resolve|index", tolower(detail)))
+          "PIP_FAILED" else "UPDATER_JOB_FAILED"
+      # Missing-file evidence rides the detail for comp303-class jobs.
+      miss <- cops_registry_str(
+        paste(utils::head(pj$missing_files %||% character(0), 3),
+              collapse = ","))
+      if (nzchar(miss) && !identical(miss, "NA") &&
+          !grepl("missing=", detail, fixed = TRUE))
+        detail <- sprintf("%s missing=%s", detail, miss)
+      # A restored-backup failure is ROLLED_BACK, distinct from FAILED —
+      # the previous healthy install came back, not a dead node.
+      mstate <- if (identical(toupper(as.character(pj$stage %||% "")),
+                              "ROLLED_BACK") ||
+                    isTRUE(pj$rolled_back)) "ROLLED_BACK" else "FAILED"
+      cops_agent_update_job_state(job$job_id, mstate, detail,
                                   con = con, error_code = ucode)
     } else if (st == "success") {
       ver <- cops_agent_get_first(asset, "/api/v1/agent/version",

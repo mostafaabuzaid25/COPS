@@ -281,7 +281,14 @@ def _write_agent_yml(path, profile, server):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("# COPS Target Agent configuration\n")
-        f.write("profile: %s\n" % profile)
+        # An explicit `setup <profile>` IS the operator lock (B2): the
+        # configured profile stays effective until reconfigured.  `setup
+        # auto` returns the node to hardware-authoritative detection.
+        if profile == "auto":
+            f.write("profile_mode: auto\n")
+        else:
+            f.write("profile_mode: locked\n")
+            f.write("profile: %s\n" % profile)
         if server:
             f.write("server: %s\n" % server)
         f.write("heartbeat_sec: 300\n")

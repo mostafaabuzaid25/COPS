@@ -683,7 +683,10 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
             case "$EDGE_PIN" in *COPS*|"") EDGE_PIN="" ;; esac
             PIN_ARGS=()
             [ -n "$EDGE_PIN" ] && PIN_ARGS=(--pinnedpubkey "$EDGE_PIN")
-            curl -fsSL "${PIN_ARGS[@]}" "${CURL_NET[@]}" \
+            # Transport TLS is upstream-owned (Part K): -k per site
+            # requirement; the SHA-256 fingerprint check below is what
+            # authenticates the CA bytes themselves.
+            curl -fsSLk "${PIN_ARGS[@]}" "${CURL_NET[@]}" \
                 "$SERVER/api/v1/agents/ca" \
                 -o "$_CA_DL" 2>/dev/null || \
             curl -fsSL "${CURL_NET[@]}" \
@@ -724,7 +727,7 @@ bst_stage() {  # $1=STAGE $2=message $3=error_code — best-effort journal
     [ -n "$BST" ] && [ -n "$BST_JOB" ] || return 0
     _m=$(printf '%s' "${2:-}" | tr '"\n' "' ")
     _h=$(hostname 2>/dev/null | tr -d '" ')
-    curl -fsS --cacert /etc/cops-agent/ca.crt --max-time 10 \
+    curl -fsSk --max-time 10 \
         "${CURL_NET[@]}" \
         -X POST -H "Authorization: Bearer $BST" \
         -H "Content-Type: application/json" \
@@ -747,7 +750,7 @@ if [ -n "$BST" ]; then
     _CLAIM=""; _TRY=0; _CERR=/tmp/.cops-curl-err.$$
     while [ "$_TRY" -lt 4 ]; do
         _TRY=$((_TRY + 1))
-        _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
+        _CLAIM="$(curl -sSk --max-time 15 \
             "${CURL_NET[@]}" \
             -X POST -H "Authorization: Bearer $BST" \
             -H "Content-Type: application/json" \
@@ -931,14 +934,19 @@ SCHEME="${SERVER%%://*}"; HOSTPORT="${SERVER#*://}"
 _PHOST="${HOSTPORT%%:*}"; _PHOST="${_PHOST%%/*}"
 _PPORT="${HOSTPORT##*:}"; _PPORT="${_PPORT%%/*}"
 case "$_PPORT" in ''|*[!0-9]*) _PPORT=443 ;; esac
-export PIP_CERT="$CA_FILE" PIP_DISABLE_PIP_VERSION_CHECK=1
+# Upstream owns transport TLS (Part K): pip trusts the edge host rather
+# than layering a COPS-owned CA on top.  Wheel integrity is bound by
+# sha256 (index anchors + release manifest), not by transport certs.
+export PIP_DISABLE_PIP_VERSION_CHECK=1
 if [ -n "$PIN_IP" ]; then
     export PIP_INDEX_URL="$SCHEME://cops:$KEY@$PIN_IP:$_PPORT/pypi/simple"
+    export PIP_TRUSTED_HOST="$PIN_IP"
 else
     _is_ipv4 "$_PHOST" || getent hosts "$_PHOST" >/dev/null 2>&1 || \
         bst_die PACKAGE_INSTALL \
             "edge name $_PHOST does not resolve and no proven edge IP exists"
     export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
+    export PIP_TRUSTED_HOST="$_PHOST"
 fi
 # --version pins BOTH packages: an unpinned run can exit 0 having changed
 # nothing (unreachable/untrusted index, already-satisfied resolver), which
@@ -948,6 +956,84 @@ if [ -n "$PIN_VER" ]; then
 else
     AGENT_SPEC="cops-agent"; UPDATER_SPEC="cops-updater"
 fi
+
+# Existing-install integrity preflight (comp303 class): an interrupted
+# pip uninstall/install leaves RECORD-listed files missing and ~-prefixed
+# remnants behind; a plain --upgrade then inherits the damage.  Detect it
+# here — GENERIC RECORD check, no special-cased filenames — quarantine
+# the remnants, and lay the complete package down with --ignore-installed
+# instead of asking pip to uninstall a broken distribution.
+_PIP_MODE="--upgrade --force-reinstall"
+_INTEG_JSON="$(python3 - <<'PYEOF' 2>/dev/null
+import glob, json, os, re, sys
+pkg, norm = "cops_agent", "cops_agent"
+roots = [p for p in sys.path if p and os.path.isdir(p)]
+pkg_dir = next((os.path.join(r, pkg) for r in roots
+                if os.path.isdir(os.path.join(r, pkg))), "")
+dis = sorted(d for r in roots
+             for d in glob.glob(os.path.join(r, norm + "-*.dist-info")))
+orphans = []
+for r in roots:
+    try:
+        for n in os.listdir(r):
+            if n.startswith("~"):
+                s = n.lstrip("~")
+                if s and (pkg.endswith(s) or
+                          (s.endswith((".dist-info", ".egg-info")) and
+                           pkg.endswith(s.split("-", 1)[0]))):
+                    orphans.append(os.path.join(r, n))
+    except OSError:
+        pass
+missing = []
+if dis:
+    try:
+        for ln in open(os.path.join(dis[0], "RECORD")):
+            arc = ln.split(",")[0].strip()
+            if arc and not arc.endswith("RECORD") and \
+                    not os.path.exists(os.path.join(
+                        os.path.dirname(dis[0]), arc)):
+                missing.append(arc)
+    except OSError:
+        pass
+imp = os.system("%s -c 'import cops_agent' >/dev/null 2>&1"
+                % sys.executable) == 0
+if not pkg_dir and not dis and not orphans:
+    state = "absent"          # fresh install — nothing to repair
+elif not pkg_dir or not dis or missing or (pkg_dir and not imp):
+    state = "corrupt"
+else:
+    state = "degraded" if orphans else "healthy"
+print(json.dumps({"state": state, "missing": missing[:8],
+                  "orphans": orphans}))
+PYEOF
+)"
+_INTEG_STATE="$(printf '%s' "$_INTEG_JSON" | sed -n 's/.*"state": *"\([a-z]*\)".*/\1/p')"
+if [ "$_INTEG_STATE" = "corrupt" ] || [ "$_INTEG_STATE" = "degraded" ]; then
+    _MISSING="$(printf '%s' "$_INTEG_JSON" | \
+        sed -n 's/.*"missing": *\[\([^]]*\)\].*/\1/p' | head -c 200)"
+    _QUAR="/var/lib/cops-updater/quarantine/install-$(date +%s)"
+    log "existing cops-agent install $_INTEG_STATE (missing: ${_MISSING:-unknown}) — repair mode"
+    bst_stage PACKAGE_REPAIR "repairing $_INTEG_STATE cops-agent install"
+    printf '%s' "$_INTEG_JSON" | python3 -c '
+import json, os, shutil, sys
+q = sys.argv[1]
+data = json.load(sys.stdin)
+for p in data.get("orphans") or []:
+    try:
+        os.makedirs(q, exist_ok=True)
+        dst = os.path.join(q, os.path.basename(p.rstrip("/")))
+        n = 0
+        while os.path.exists(dst):
+            n += 1; dst = os.path.join(q, "%s.%d" % (os.path.basename(p), n))
+        shutil.move(p, dst)
+    except OSError:
+        pass
+' "$_QUAR" 2>/dev/null || :
+    # --ignore-installed lays the complete package down without asking
+    # pip to uninstall the damaged distribution first.
+    _PIP_MODE="--ignore-installed --no-deps --force-reinstall"
+fi
+
 bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 # --force-reinstall: dev builds are republished under the SAME version —
@@ -958,7 +1044,7 @@ log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 # Capture pip output and echo through our own stdout — fleet wrappers
 # (xdsh ... 2>/dev/null) otherwise hide pip's stderr, which once
 # concealed TLS/connectivity failures behind "repo access denied".
-if ! PIP_OUT=$(python3 -m pip install --upgrade --force-reinstall \
+if ! PIP_OUT=$(python3 -m pip install $_PIP_MODE \
         "$AGENT_SPEC" "$UPDATER_SPEC" 2>&1); then
     printf '%s\n' "$PIP_OUT" | tail -20
     bst_die PACKAGE_INSTALL "pip install failed (output above)"
@@ -1001,7 +1087,7 @@ if [ "$UPGRADE" = 1 ]; then
     # with unknown-ca.  The fetch rides the agent-CA-verified channel —
     # the CA cert is public material, no repo key is sent.
     if [ -f /etc/cops-agent/ca.crt ] && [ "${SERVER#https://}" != "$SERVER" ]; then
-        curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 \
+        curl -sfk --max-time 15 \
             "${CURL_NET[@]}" \
             "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
             && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
@@ -1119,9 +1205,10 @@ _probe_ver() {  # $1=port $2=path -> running version or ""
     # --ca alone yields plaintext-serving services on the deferred path.
     if [ -s /etc/cops-agent/ca.crt ] && [ -s /etc/cops-agent/agent.crt ]; then
         _p_scheme=https
-        _p_cert=(--cacert /etc/cops-agent/ca.crt)
+        _p_cert=(-k)
         # The enrolled cert carries local IPs + hostname + FQDN as SANs —
-        # try each so the probe verifies without --insecure anywhere.
+        # try each; TLS verification is upstream-owned (Part K), the
+        # probe only proves the service answers on that address.
         # NET_SRCIP is explicit: when the selector bound the agent to the
         # management source address, that is exactly where it listens.
         _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) $(hostname 2>/dev/null)${NET_SRCIP:+ $NET_SRCIP}"

@@ -98,9 +98,17 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
                 addrs.append(a["address"])
     return {
         "agent_id": ident.get("agent_id"),
+        # Profile dimensions are reported distinctly — hardware-detected,
+        # effective, configured/locked, and the source that picked the
+        # effective value (auto_detection vs operator_lock).
         "profile": cfg.profile,
+        "profile_effective": cfg.profile,
         "detected_profile": getattr(cfg, "detected_profile", ""),
+        "hardware_profile": getattr(cfg, "detected_profile", ""),
         "configured_profile": getattr(cfg, "configured_profile", ""),
+        "profile_mode": getattr(cfg, "profile_mode", "auto"),
+        "profile_source": getattr(cfg, "profile_source", "auto_detection"),
+        "profile_previous": getattr(cfg, "profile_previous", ""),
         "operational_role": getattr(cfg, "operational_role", ""),
         "detection_confidence": getattr(cfg, "detection_confidence", ""),
         "detection_evidence": getattr(cfg, "detection_evidence", {}),
@@ -180,21 +188,50 @@ def post_heartbeat(cfg, identity_fn, health_fn, server=None, pin=True):
 
     ``pin=False`` skips the edge_ip pin — used by the repo-edge
     fallback, which deliberately tries a different endpoint spelling
-    after the pinned path just failed."""
+    after the pinned path just failed.
+
+    F5 failover: when a pinned request fails at transport level the
+    current path is invalidated — the route facts are re-probed with
+    the failed edge address demoted, and the beat retries once on the
+    next proven path.  No agent restart, no DNS/system mutation.
+    """
     url = (server or cfg.server or "").rstrip("/")
     if not url:
         return None
     ctx, headers = _edge_request_ctx(cfg, url)
     body = json.dumps(heartbeat_payload(cfg, identity_fn, health_fn))
+    pin_ip = getattr(cfg, "edge_ip", "") if pin else ""
     try:
         status, raw = edgeconn.request(
             url + "/api/v1/agents/heartbeat", method="POST",
             body=body.encode("utf-8"), headers=headers, ctx=ctx,
-            pin_ip=(getattr(cfg, "edge_ip", "") if pin else ""),
-            timeout=15)
+            pin_ip=pin_ip, timeout=15)
     except Exception as e:
         sys.stderr.write("heartbeat to %s failed: %s\n" % (url, e))
-        return None
+        # Transport failure on a pinned path — re-probe alternatives and
+        # retry once on another proven route (F5 automatic failover).
+        if pin_ip and hasattr(cfg, "refresh_mgmt_route_facts"):
+            try:
+                facts = cfg.refresh_mgmt_route_facts(
+                    avoid_ips={pin_ip})
+                alt_pin = facts.get("edge_ip")
+            except Exception:
+                alt_pin = ""
+            if alt_pin and alt_pin != pin_ip:
+                try:
+                    status, raw = edgeconn.request(
+                        url + "/api/v1/agents/heartbeat", method="POST",
+                        body=body.encode("utf-8"), headers=headers,
+                        ctx=ctx, pin_ip=alt_pin, timeout=15)
+                    sys.stderr.write(
+                        "heartbeat failed over %s -> %s\n"
+                        % (pin_ip, alt_pin))
+                except Exception:
+                    return None
+            else:
+                return None
+        else:
+            return None
     if not (200 <= status < 300):
         sys.stderr.write("heartbeat to %s refused: HTTP %s\n"
                          % (url, status))
@@ -207,11 +244,16 @@ def post_heartbeat(cfg, identity_fn, health_fn, server=None, pin=True):
 
 
 class HeartbeatLoop(object):
-    def __init__(self, cfg, identity_fn, health_fn, desired_state_fn=None):
+    def __init__(self, cfg, identity_fn, health_fn, desired_state_fn=None,
+                 profile_check_fn=None):
         self.cfg = cfg
         self.identity_fn = identity_fn
         self.health_fn = health_fn
         self.desired_state_fn = desired_state_fn
+        # B3/B4: detection runs on every beat, not just startup — the
+        # callback reconciles the effective profile (and live-reconfigures
+        # collectors) when the hardware facts changed.
+        self.profile_check_fn = profile_check_fn
         self._stop = threading.Event()
         self._thread = None
 
@@ -228,6 +270,14 @@ class HeartbeatLoop(object):
 
     def _tick(self):
         prev_edge_ip = getattr(self.cfg, "edge_ip", "")
+        # Profile reconciliation first — the beat reports the fresh
+        # effective profile, and a high-confidence hardware change is
+        # already applied before management sees this payload.
+        if self.profile_check_fn:
+            try:
+                self.profile_check_fn()
+            except Exception:
+                pass
         reply = post_heartbeat(self.cfg, self.identity_fn, self.health_fn)
         if not reply:
             # Configured edge unreachable — the repo file records the edge

@@ -243,6 +243,7 @@ def write_manifest(repo_dir):
     Written atomically so a mid-publish fetch never sees a partial list.
     """
     roots = [os.path.join(repo_dir, "pypi", "packages"),
+             os.path.join(repo_dir, "pypi", "files"),
              os.path.join(repo_dir, "files")]
     lines = []
     for root in roots:
@@ -294,6 +295,90 @@ def write_index(repo_dir):
     return sorted(projects)
 
 
+def _pkg_integrity():
+    """Import the shared wheel/integrity checker from agent/."""
+    sys.path.insert(0, os.path.join(REPO_ROOT, "agent"))
+    from cops_updater import pkg_integrity
+    return pkg_integrity
+
+
+def validate_wheel(path, dist):
+    """A1: a wheel that fails validation never reaches the index.
+
+    Checks: readable zip, valid RECORD, every RECORD file present with
+    matching hash, every required module shipped, and the package
+    imports from an isolated extraction.  Returns the inspect_wheel
+    result; raises RuntimeError on any failure.
+    """
+    pi = _pkg_integrity()
+    package = dist.replace("-", "_")
+    required = pi.REQUIRED_MODULES if dist == "cops-agent" else ()
+    res = pi.inspect_wheel(path, package=package, required=required)
+    if not res["ok"]:
+        raise RuntimeError("wheel validation failed for %s: %s"
+                           % (os.path.basename(path), res["error"]))
+    if dist == "cops-agent":
+        ok, detail = pi.wheel_imports_ok(path)
+        if not ok:
+            raise RuntimeError("wheel isolated-import check failed "
+                               "for %s: %s"
+                               % (os.path.basename(path), detail))
+    return res
+
+
+def write_release_manifest(repo_dir, versions):
+    """Complete wheel manifest (A1/G1) — immutable release record.
+
+    For every published wheel: sha256 + size of the artifact plus the
+    per-file {path: {sha256, size}} table from RECORD.  Written to
+    pypi/files/release-manifest.json so nodes can fetch it through the
+    same keyed transport as the index and bind the staged wheel to the
+    release hash (package_manifest_sha256)."""
+    pi = _pkg_integrity()
+    pkg_dir = os.path.join(repo_dir, "pypi", "packages")
+    wheels = {}
+    if os.path.isdir(pkg_dir):
+        for fn in sorted(os.listdir(pkg_dir)):
+            if not fn.endswith(".whl"):
+                continue
+            path = os.path.join(pkg_dir, fn)
+            res = pi.inspect_wheel(
+                path, package=fn.split("-", 1)[0],
+                required=() if fn.startswith("cops_updater") else
+                pi.REQUIRED_MODULES)
+            if not res["ok"]:
+                raise RuntimeError(
+                    "published wheel %s failed manifest validation: %s"
+                    % (fn, res["error"]))
+            wheels[fn] = {"sha256": res["wheel_sha256"],
+                          "size": res["size"], "files": res["files"]}
+    # Versions come from the publish run or are derived from the wheel
+    # filenames on reindex (cops_agent-1.2.3-py3-none-any.whl).
+    ver = dict(versions)
+    for fn in wheels:
+        m = WHEEL_RE.match(fn)
+        if m and m.group(1).replace("_", "-") not in ver:
+            ver[m.group(1).replace("_", "-")] = m.group(2)
+    manifest = {
+        "release_id": "agent-%s/updater-%s" % (
+            ver.get("cops-agent", "?"),
+            ver.get("cops-updater", "?")),
+        "agent_version": ver.get("cops-agent", ""),
+        "updater_version": ver.get("cops-updater", ""),
+        "created_at": int(time.time()),
+        "git_sha": _installer_build_id(),
+        "wheels": wheels,
+    }
+    out_dir = os.path.join(repo_dir, "pypi", "files")
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, "release-manifest.json")
+    tmp = out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, sort_keys=True)
+    os.replace(tmp, out)
+    return out
+
+
 def main(argv):
     import argparse
     ap = argparse.ArgumentParser(prog="cops-repo-publish")
@@ -329,13 +414,22 @@ def main(argv):
             separators=(",", ":")))
         return 0
 
+    versions = {}
     if not args.reindex:
         for dist in DISTRIBUTIONS:
             version = args.version or _pyproject_version(dist) or "1.0.0"
             if args.dev is not None:
                 version = re.sub(r"\.dev\d+$", "", version)
                 version = "%s.dev%d" % (version, args.dev)
+            versions[dist] = version
             path = build_wheel(dist, version, pkg_dir)
+            # A1 — fail closed: an invalid/incomplete wheel is never
+            # indexed and never becomes a rollout candidate.
+            try:
+                validate_wheel(path, dist)
+            except RuntimeError as e:
+                os.unlink(path)
+                return _err("wheel validation failed", str(e))
             added.append(os.path.basename(path))
 
     # Support files under files/ — the node installer and anything else
@@ -362,12 +456,20 @@ def main(argv):
             os.chmod(tmp, 0o644)
             os.replace(tmp, dst)
 
+    # Release manifest BEFORE the index — every wheel in packages/ is
+    # validated and recorded; a bad wheel aborts before the index can
+    # reference it (G1: releases are immutable once published).
+    try:
+        rel_manifest = write_release_manifest(repo, versions)
+    except RuntimeError as e:
+        return _err("release manifest failed", str(e))
     projects = write_index(repo)
     manifest = write_manifest(repo)
     print(json.dumps({"ok": True, "data": {
         "repo": repo, "added": added, "projects": projects,
         "packages": sorted(os.listdir(pkg_dir)),
-        "manifest": os.path.basename(manifest)}},
+        "manifest": os.path.basename(manifest),
+        "release_manifest": os.path.relpath(rel_manifest, repo)}},
         separators=(",", ":")))
     return 0
 

@@ -25,7 +25,11 @@ from cops_updater import server as updater_server  # noqa: E402
 
 
 def make_cfg(profile="compute", **kw):
+    # These tests pin a profile to check its collector/capability map —
+    # an explicit operator lock (B2).  AUTO reconciliation semantics are
+    # covered separately in test_agent_profile.py.
     env = {"COPS_AGENT_PROFILE": profile,
+           "COPS_AGENT_PROFILE_MODE": "locked",
            "COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp(prefix="cops-cfg-")}
     env.update(kw)
     saved = os.environ.copy()
@@ -186,12 +190,13 @@ class UpdaterOpsTests(unittest.TestCase):
                           "host.shutdown"])
 
     def test_update_script_is_pip_not_dnf(self):
+        # The update script is a thin wrapper: all install logic lives
+        # in the staged Python state machine (cops_updater.stager) —
+        # never dnf/rpm, never a network-stream pip install.
         script = updater_jobs._UPDATE_SCRIPT
-        self.assertIn("pip install --upgrade", script)
-        self.assertIn("PIP_INDEX_URL", script)
-        self.assertIn("pip-repo.conf", script)
-        self.assertIn("systemctl restart cops-agent", script)
-        self.assertIn("systemctl restart cops-updater", script)
+        self.assertIn("cops_updater.stager", script)
+        self.assertIn("--jobs-dir", script)
+        self.assertIn("$REQ.env", script)
         self.assertNotIn("dnf", script)
         self.assertNotIn("rpm -", script)
 
