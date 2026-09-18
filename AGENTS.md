@@ -477,8 +477,14 @@ journalctl -u cops-hpc-ops-websockify -f
   `bin/cops-exporter` is now a compatibility wrapper.
 - `cops-updater` is a root HTTPS+mTLS daemon (`:3837`) with a FIXED
   operation table: `agent.update`/`updater.update` (staged transient
-  systemd units running `pip install --upgrade` against the keyed index,
-  surviving the service restart they perform), `host.reboot`,
+  systemd units over `cops_updater/stager.py`, a journaled state
+  machine — STAGING → PACKAGE_VALIDATING → EXISTING_INSTALL_CHECK →
+  ALREADY_CURRENT|INSTALLING|REPAIRING → IMPORT_VERIFYING →
+  DISTINFO_RECONCILING → RESTARTING → SERVICE_VERIFYING →
+  PROFILE_STATE_RESET → PROFILE_DETECTING → PROFILE_RECONCILING →
+  HEARTBEAT_WAITING → COMPLETED; healthy same-version installs skip pip
+  entirely, corrupt same-version installs repair via
+  `--ignore-installed` — never a normal uninstall), `host.reboot`,
   `host.shutdown`, `agent.set_profile`.  Job records persist in
   `/var/lib/cops-updater/jobs`.  It never accepts shell strings; new ops
   require code changes.  The agent delegates `/api/self-update` and the
@@ -568,8 +574,10 @@ journalctl -u cops-hpc-ops-websockify -f
   `ca_b64`/`ca_fingerprint`; the script switches to HTTPS and claims
   the token over the verified channel (plaintext claim/enroll refused),
   generates the node keypair locally (never transmitted), installs
-  `cops-agent` + `cops-updater`, auto-detects the profile, reports Jobs
-  stages, enrolls, heartbeats.  After enrollment: HTTPS/mTLS only — no
+  `cops-agent` + `cops-updater`, auto-detects the profile (evidence
+  only — an auto install writes `profile_mode: auto`, never a
+  `profile:` lock), reports Jobs stages, enrolls, heartbeats.  After
+  enrollment: HTTPS/mTLS only — no
   HTTP telemetry/action/updater fallback, no SSH/pdsh, no `-k`, no
   `/etc/hosts` writes (`--resolve` hints instead).  `--migrate`
   performs the per-node RPM→pip transition (removes
@@ -602,15 +610,31 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops-agent setup <role>` accepts roles compute/management/
   cluster-head/cluster-login/cpu/gpu/storage (+legacy profile names);
   `--key`, `COPS_REPO_KEY`, or `repo.key` supply the credential.
+  `setup <role>` writes `profile_mode: locked` (explicit operator lock
+  — add `--lock` to affirm intent); `setup auto` clears the lock and
+  writes `profile_mode: auto`; `setup auto --lock` is contradictory
+  and exits 2.  `cops-agent profile-reconcile` re-runs detection +
+  reconciliation on demand.
 - Dev versioning: `packaging/pypi/*/pyproject.toml` `version = "X.Y.Z"`;
   `cops-repo-publish --dev N` stamps `X.Y.Z.devN` (PEP 440 prerelease
-  ordering — bump N each build).
+  ordering — bump N each build).  Published versions are IMMUTABLE:
+  identical bytes re-index idempotently, different bytes under the
+  same version fail `release_version_collision` and never overwrite —
+  bump the version instead.
 - `enroll.py` pitfall: `--ca-cert` pointing AT `/etc/cops-agent/ca.crt`
   used to self-truncate (open wb before rb read) — now path-compared.
 - Auto-profile: `agent/cops_agent/profile_detect.py` — deterministic
   facts→rules→precedence (`generic < cpu < gpu < storage < management <
   cluster-login < cluster-head < hypervisor < vm-guest`), hostnames never
-  consulted.  `profile_mode` (default `auto`) makes detection
+  consulted.  Compute GPU requires NVIDIA `0x10de` or AMD `0x1002`
+  accelerator evidence — Matrox `0x102b`/ASPEED `0x1a03` BMC-console
+  VGA and generic "3D controllers" are `display_devices`
+  (`compute_gpu: false`), never a `gpu` profile (compt401 class).
+  `DETECTOR_SCHEMA_VERSION` (currently 2) is stored in profile state —
+  a schema change invalidates detected/effective/candidate state
+  (identity + operator fields survive) and forces re-detection;
+  `SCHEMA_CHANGE_REASON` names the migration.  `profile_mode`
+  (default `auto`) makes detection
   authoritative — `AgentConfig.refresh_profile()` re-detects each
   heartbeat and reconciles `effective = detected` with hysteresis
   (high-confidence hardware applies immediately); `profile_mode: locked`
@@ -625,7 +649,8 @@ journalctl -u cops-hpc-ops-websockify -f
   — no agent restart.  `cops-agent profile-detect` prints the
   evaluation; evidence rides enroll/heartbeat into registry
   `detected_profile`/`detection_json`/`network_json` plus
-  `profile_mode`/`profile_source`/`operational_role`.
+  `profile_mode`/`profile_source`/`operational_role`/
+  `detector_schema`.
 - Management-network policy: `agent/cops_agent/netselect.py` probes
   every up non-loopback interface — any reachable path to the edge is
   eligible (fabric/storage NICs included, routed paths valid);

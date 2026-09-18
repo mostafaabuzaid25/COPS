@@ -239,6 +239,7 @@ class AgentConfig(object):
         self.detected_profile = ""
         self.detection_evidence = {}
         self.detection_confidence = ""
+        self.detector_schema = 0
         self.operational_role = ""
         self.profile_previous = ""
         self.profile_source = ("operator_lock"
@@ -252,12 +253,16 @@ class AgentConfig(object):
                                 "/etc/cops-agent/profile"))}
         state = self._load_profile_state()
         # Migration record: a configured profile without a lock becomes
-        # history, not a permanent override.
+        # history, not a permanent override.  legacy_auto_profile marks
+        # it explicitly — installer/detector-written profiles are never
+        # mistaken for an operator lock (Part J).
         if self.profile_mode == "auto" and self.configured_profile and \
                 not state.get("previous_configured_profile"):
             state["previous_configured_profile"] = \
                 self.configured_profile
+            state["legacy_auto_profile"] = self.configured_profile
             self._save_profile_state(state)
+        state = self._invalidate_stale_schema(state)
         self._reconcile_from_state(state)
         if not self.detected_profile:
             self.refresh_profile()
@@ -482,9 +487,38 @@ class AgentConfig(object):
             pass
         return state
 
+    def _invalidate_stale_schema(self, state):
+        """Drop detection state written by an older detector schema.
+
+        A schema bump means the RULES changed — persisted detected/
+        effective/candidate values are not evidence under the new rules
+        (the Matrox-VGA-as-GPU generation must never survive the fix).
+        Identity and history keys (previous, previous_configured_profile,
+        legacy_auto_profile, mode) survive; detection re-runs from live
+        facts.  Locked profiles keep their configured profile — the lock
+        is operator intent, not detector state.
+        """
+        from .profile_detect import DETECTOR_SCHEMA_VERSION, \
+            SCHEMA_CHANGE_REASON
+        if not state or \
+                state.get("detector_schema") == DETECTOR_SCHEMA_VERSION:
+            return state
+        stale = dict(state)
+        for k in ("detected", "effective", "candidate", "candidate_count",
+                  "confidence", "evidence_hash"):
+            stale.pop(k, None)
+        stale["detector_schema"] = DETECTOR_SCHEMA_VERSION
+        stale["schema_reset_reason"] = SCHEMA_CHANGE_REASON
+        stale["schema_reset_at"] = time.time()
+        return self._save_profile_state(stale)
+
     def _reconcile_from_state(self, state):
         """Adopt persisted effective/detected values (pre-detection)."""
         self.detected_profile = state.get("detected") or ""
+        try:
+            self.detector_schema = int(state.get("detector_schema") or 0)
+        except (TypeError, ValueError):
+            self.detector_schema = 0
         if self.profile_mode == "locked":
             self.profile = self.configured_profile
         else:
@@ -517,6 +551,11 @@ class AgentConfig(object):
         state["mode"] = self.profile_mode
         state["detected"] = detected
         state["confidence"] = confidence
+        state["detector_schema"] = rep.get("detector_schema")
+        try:
+            self.detector_schema = int(rep.get("detector_schema") or 0)
+        except (TypeError, ValueError):
+            self.detector_schema = 0
         try:
             state["evidence_hash"] = hashlib.sha256(json.dumps(
                 rep.get("candidates") or {}, sort_keys=True,
@@ -557,7 +596,8 @@ class AgentConfig(object):
             changed = True
             state["previous"] = current
             state["changed_at"] = time.time()
-            state["change_reason"] = "auto_detection"
+            state["change_reason"] = state.get("schema_reset_reason") or \
+                "auto_detection"
         state["effective"] = new_eff or current or detected
         self.profile_previous = state.get("previous") or ""
         self.profile = state["effective"]

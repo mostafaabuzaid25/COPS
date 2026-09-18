@@ -281,9 +281,10 @@ def _write_agent_yml(path, profile, server):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("# COPS Target Agent configuration\n")
-        # An explicit `setup <profile>` IS the operator lock (B2): the
-        # configured profile stays effective until reconfigured.  `setup
-        # auto` returns the node to hardware-authoritative detection.
+        # Identity lifecycle and profile lifecycle are separate: this
+        # file records ONLY the mode (+ an explicit lock), never the
+        # detector's current answer.  `setup auto` -> hardware-authoritative
+        # detection; `setup <profile>` -> an explicit operator lock.
         if profile == "auto":
             f.write("profile_mode: auto\n")
         else:
@@ -293,6 +294,26 @@ def _write_agent_yml(path, profile, server):
             f.write("server: %s\n" % server)
         f.write("heartbeat_sec: 300\n")
     _service_readable(path, 0o640)
+
+
+def _redetect_profile(config_path):
+    """Re-run detection + reconcile the effective profile.
+
+    Used on the identity-reuse path: agent_id/certs/asset binding are
+    kept, but the profile is NEVER inherited from a stale config or an
+    older detector — it is re-derived from live hardware facts now.
+    """
+    try:
+        from .config import AgentConfig
+        cfg = AgentConfig(path=config_path)
+        cfg.refresh_profile()
+        print("profile mode: %s" % (cfg.profile_mode or "auto"))
+        print("profile detected: %s (%s)" % (
+            cfg.detected_profile or "unknown",
+            cfg.detection_confidence or "?"))
+        print("profile effective: %s" % (cfg.profile or "unknown"))
+    except Exception as e:
+        sys.stderr.write("warning: profile re-detection failed: %s\n" % e)
 
 
 def _interactive_profile():
@@ -341,6 +362,12 @@ def cmd_setup(args):
     if profile not in PROFILES and profile != "auto":
         sys.stderr.write("error: unknown profile %r (choose from %s)\n"
                          % (profile, ", ".join(PROFILES)))
+        return 2
+    if getattr(args, "lock", False) and profile == "auto":
+        sys.stderr.write("error: 'setup auto --lock' is contradictory — "
+                         "auto means hardware detection is authoritative; "
+                         "lock a specific profile instead "
+                         "(e.g. 'setup cpu --lock')\n")
         return 2
 
     os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -392,8 +419,13 @@ def cmd_setup(args):
         _cert_ok = False
     if (_cert_ok and os.path.isfile(key_path) and os.path.isfile(ca_path)
             and os.path.isfile(agent_id_path)):
-        print("existing enrollment found - reusing identity")
+        # Identity reuse ONLY: agent_id + certs + asset binding survive.
+        # The detected/effective profile is never inherited from the
+        # previous install — it is re-derived from hardware facts now.
+        print("existing identity found - reusing agent_id")
+        print("profile will be re-detected")
         _write_pip_repo(server, key=repo_key)
+        _redetect_profile(config_path)
         return 0
     # --ca-cert pins the CA used to verify the enrollment endpoint, closing
     # the CERT_NONE bootstrap gap.  It is installed as ca.crt so heartbeats
@@ -458,10 +490,17 @@ def cmd_setup(args):
         net_facts = {}
     payload = {
         "csr": csr,
+        # `profile` is the REQUESTED setup mode ("auto" or the locked
+        # role) — profile dimensions ride their own fields so `role`
+        # semantics never overload hardware detection (Part J).
         "profile": profile,
+        "profile_mode": "auto" if profile == "auto" else "locked",
         "detected_profile": det.get("detected_profile", ""),
+        "effective_profile": (det.get("detected_profile", "")
+                              if profile == "auto" else profile),
         "detection_confidence": det.get("confidence", ""),
         "detection_evidence": det.get("evidence", {}),
+        "detector_schema": det.get("detector_schema", 0),
         "operational_role": det.get("operational_role", ""),
         "network_facts": net_facts,
         "hostname": cn,
@@ -521,14 +560,15 @@ def cmd_setup(args):
     except OSError:
         pass
     _write_pip_repo(server, key=repo_key)
-    # The server may resolve an "auto"/generic role to the inventory-known
-    # profile (compute/gpu/storage/cluster-head/...).  Adopt it so the
-    # local endpoint surface matches what management recorded.
+    # Management may resolve the classification to an inventory-known
+    # value — that is REGISTRY metadata only.  It never rewrites the
+    # local config: `profile_mode: auto` stays auto, and an explicit
+    # operator profile stays exactly what the operator set.
     resolved = data.get("profile")
     if resolved and resolved != profile and resolved in PROFILES:
-        _write_agent_yml(config_path, resolved, server)
-        print("profile resolved: %s -> %s" % (profile, resolved))
-        profile = resolved
+        print("management recorded profile: %s" % resolved)
+        if profile == "auto":
+            print("profile mode remains auto")
     print("enrolled: agent_id=%s serial=%s" %
           (agent_id or "?", data.get("certificate_serial", "?")))
     print("next: systemctl enable --now cops-agent cops-updater")

@@ -876,12 +876,18 @@ if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
     fi
     _HAVE="$(python3 -m pip show cops-agent 2>/dev/null \
         | sed -n 's/^Version: //p')"
-    if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
-        log "already at cops-agent $PIN_VER — skipping"
-        exit 0
-    fi
     UPGRADE=1
-    log "installed ${_HAVE:-none} != requested $PIN_VER — upgrading in place"
+    if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
+        # Same version is only "current" when the package is HEALTHY —
+        # a missing console script or RECORD gap means repair, never a
+        # normal uninstall (compt298/300/302 class).  The integrity
+        # preflight below makes that call; do not exit here.
+        _SAME_VER=1
+        log "installed $_HAVE == requested $PIN_VER — " \
+            "integrity decides skip vs repair"
+    else
+        log "installed ${_HAVE:-none} != requested $PIN_VER — upgrading in place"
+    fi
 fi
 
 # CA trust is established before any credential is persisted — a failed
@@ -987,31 +993,88 @@ for r in roots:
 missing = []
 if dis:
     try:
-        for ln in open(os.path.join(dis[0], "RECORD")):
-            arc = ln.split(",")[0].strip()
-            if arc and not arc.endswith("RECORD") and \
-                    not os.path.exists(os.path.join(
-                        os.path.dirname(dis[0]), arc)):
-                missing.append(arc)
+        with open(os.path.join(dis[0], "RECORD")) as _fh:
+            for ln in _fh:
+                arc = ln.split(",")[0].strip()
+                if arc and not arc.endswith("RECORD") and \
+                        not os.path.exists(os.path.join(
+                            os.path.dirname(dis[0]), arc)):
+                    missing.append(arc)
     except OSError:
         pass
+# Console entry points (compt298 class): entry_points.txt declares the
+# scripts pip must lay down — a missing cops-agent binary is corrupt
+# even when every package file is present.
+eps = []
+if dis:
+    try:
+        in_cs = False
+        with open(os.path.join(dis[0], "entry_points.txt")) as _fh:
+            for ln in _fh:
+                s = ln.strip()
+                if s.startswith("["):
+                    in_cs = s.lower() == "[console_scripts]"
+                    continue
+                if in_cs and s and not s.startswith("#"):
+                    eps.append(s.split("=", 1)[0].strip())
+    except OSError:
+        pass
+sdirs = []
+try:
+    import sysconfig
+    sdirs.append(sysconfig.get_path("scripts"))
+except Exception:
+    pass
+# pip's script target is scheme/platform dependent (posix_prefix gives
+# /usr/bin on some distros, /usr/local/bin on others) — check every
+# plausible location, never just the one sysconfig reports.
+for _d in ("/usr/local/bin", "/usr/bin"):
+    if _d not in sdirs:
+        sdirs.append(_d)
+missing_eps = [n for n in eps if n and not any(
+    os.path.isfile(os.path.join(d, n)) for d in sdirs)]
 imp = os.system("%s -c 'import cops_agent' >/dev/null 2>&1"
                 % sys.executable) == 0
 if not pkg_dir and not dis and not orphans:
     state = "absent"          # fresh install — nothing to repair
-elif not pkg_dir or not dis or missing or (pkg_dir and not imp):
+elif not pkg_dir or not dis or missing or missing_eps or \
+        (pkg_dir and not imp):
     state = "corrupt"
 else:
     state = "degraded" if orphans else "healthy"
 print(json.dumps({"state": state, "missing": missing[:8],
+                  "missing_scripts": missing_eps[:8],
                   "orphans": orphans}))
 PYEOF
 )"
 _INTEG_STATE="$(printf '%s' "$_INTEG_JSON" | sed -n 's/.*"state": *"\([a-z]*\)".*/\1/p')"
+# ALREADY_CURRENT (Part J): requested == installed AND integrity
+# healthy -> pip is never invoked.  Detection + profile reconciliation
+# still run — the effective profile is re-derived from hardware facts,
+# never inherited from a stale state file.
+if [ "${_SAME_VER:-0}" = 1 ] && [ "$_INTEG_STATE" = "healthy" ]; then
+    log "cops-agent $PIN_VER already installed and healthy — ALREADY_CURRENT"
+    bst_stage ALREADY_CURRENT \
+        "installed == desired (healthy) — no package uninstall/install"
+    cops-agent profile-reconcile >/dev/null 2>&1 || :
+    cops-agent heartbeat >/dev/null 2>&1 || :
+    exit 0
+fi
+if [ "${_SAME_VER:-0}" = 1 ]; then
+    # Same-version corrupt/degraded -> repair with the staged exact
+    # wheel via --ignore-installed, never a normal uninstall (the
+    # missing console script is exactly what kills pip's uninstall).
+    log "same-version cops-agent install is $_INTEG_STATE — " \
+        "repair mode, not skip"
+fi
+
+_QUAR="/var/lib/cops-updater/quarantine/install-$(date +%s)"
 if [ "$_INTEG_STATE" = "corrupt" ] || [ "$_INTEG_STATE" = "degraded" ]; then
     _MISSING="$(printf '%s' "$_INTEG_JSON" | \
-        sed -n 's/.*"missing": *\[\([^]]*\)\].*/\1/p' | head -c 200)"
-    _QUAR="/var/lib/cops-updater/quarantine/install-$(date +%s)"
+        sed -n 's/.*"missing": *\[\([^]]*\)\].*/\1/p' | head -c 160)"
+    _MISS_EPS="$(printf '%s' "$_INTEG_JSON" | \
+        sed -n 's/.*"missing_scripts": *\[\([^]]*\)\].*/\1/p' | head -c 120)"
+    [ -n "$_MISS_EPS" ] && _MISSING="${_MISSING}${_MISSING:+ }scripts:${_MISS_EPS}"
     log "existing cops-agent install $_INTEG_STATE (missing: ${_MISSING:-unknown}) — repair mode"
     bst_stage PACKAGE_REPAIR "repairing $_INTEG_STATE cops-agent install"
     printf '%s' "$_INTEG_JSON" | python3 -c '
@@ -1076,8 +1139,9 @@ chmod 600 /etc/cops-agent/pip-repo.conf
 #    <role>` for the operator (the repo key is already staged).  setup
 #    writes the systemd units and pip-repo.conf and mints the mTLS
 #    identity — enrollment stays invisible to the operator.
-#    --upgrade skips enrollment — the existing identity, cert and
-#    profile are authoritative; only packages + services are refreshed.
+#    --upgrade skips enrollment — the existing identity and cert are
+#    authoritative; the profile is NOT: it is re-detected and reconciled
+#    under the new detector below (identity/profile separation, Part J).
 if [ "$UPGRADE" = 1 ]; then
     log "upgrading in place (enrollment preserved)"
     cops-agent units || :                   # refresh unit files only
@@ -1109,10 +1173,31 @@ if [ "$UPGRADE" = 1 ]; then
         || bst_die SERVICE_START "cops-agent not active after restart"
     systemctl is-active --quiet cops-updater \
         || bst_die SERVICE_START "cops-updater not active after restart"
+    # Profile lifecycle is independent of the package upgrade (Part J):
+    # detection re-runs under the new detector and reconciles the
+    # effective profile — identity stays untouched, no re-enrollment.
+    _PREC="$(cops-agent profile-reconcile 2>/dev/null || echo '{}')"
+    eval "$(printf '%s' "$_PREC" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    d = {}
+def _s(v):
+    v = str(v or "")
+    return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
+print("PREC_MODE=%s" % _s(d.get("profile_mode")))
+print("PREC_DET=%s" % _s(d.get("detected_profile")))
+print("PREC_EFF=%s" % _s(d.get("effective_profile")))' 2>/dev/null)"
+    log "profile mode: ${PREC_MODE:-auto}"
+    log "profile detected: ${PREC_DET:-unknown}"
+    log "profile effective: ${PREC_EFF:-unknown}"
 elif [ -n "$ROLE" ]; then
     # Deterministic profile detection — real machine facts, no hostname
-    # inference.  An explicit operator role always wins; 'auto' resolves
-    # to the detected profile and the evidence lands on the install Job.
+    # inference.  An explicit operator role always wins; 'auto' STAYS
+    # auto: detection is informational evidence, never a config lock
+    # (Part J).  `cops-agent setup auto` writes profile_mode: auto and
+    # the effective profile lives in /var/lib/cops-agent/profile-state.json.
     if [ "$ROLE" = "auto" ]; then
         bst_stage PROFILE_DETECTING "scanning machine facts"
         _PDET="$(cops-agent profile-detect 2>/dev/null || echo '{}')"
@@ -1126,24 +1211,30 @@ def _s(v):
     v = str(v or "")
     return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
 print("PDET_PROFILE=%s" % _s(d.get("detected_profile")))
+print("PDET_EFF=%s" % _s(d.get("effective_profile") or
+                          d.get("detected_profile")))
 print("PDET_CONF=%s" % _s(d.get("confidence")))
 _b = d.get("candidates") or {}
 print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
-        [ -n "${PDET_PROFILE:-}" ] && ROLE="$PDET_PROFILE"
+        log "profile mode: auto"
         log "profile detected: ${PDET_PROFILE:-unknown} (${PDET_CONF:-?})"
+        log "profile effective: ${PDET_EFF:-unknown}"
         bst_stage PROFILE_DETECTED \
             "${PDET_PROFILE:-unknown} conf=${PDET_CONF:-?} ${PDET_EV:-}"
     fi
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled
     # and `cops-agent setup <role> --enrollment-token <enr-*>` finishes it.
+    # Registration is identity-only: it carries detected/effective profile
+    # as evidence, never as an enrollment role (Part J).
     ENR_ARGS=()
     [ -n "$ENROLL_TOKEN" ] && ENR_ARGS=(--enrollment-token "$ENROLL_TOKEN")
     if [ -z "$ENROLL_TOKEN" ]; then
         log "no enr-* token — installing packages only; enroll later with:"
         log "  cops-agent setup $ROLE --enrollment-token <enr-*>"
     else
-        log "enrolling (role=$ROLE)"
+        log "registering agent identity"
+        [ "$ROLE" = "auto" ] && log "profile mode remains auto"
         bst_stage ENROLLING "CSR submitted; awaiting certificate"
     fi
     # Capture combined setup output and echo it through our own stdout —

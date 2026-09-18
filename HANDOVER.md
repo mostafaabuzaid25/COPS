@@ -770,6 +770,56 @@ browser), sanity 58 PASS/0 FAIL.
 - No SSH/pdsh anywhere in the rollout path; no live-fleet action was
   taken.  A manual live canary is still required before fleet rollout.
 
+### False-GPU fix + clean reconciliation + immutable rollout (1.1.0.dev19)
+
+- **False GPU root cause**: `profile_detect.py` counted Matrox
+  (`0x102b`) as a compute vendor, so CPU nodes with onboard BMC VGA
+  (compt401 class) detected `gpu`.  Matrox and ASPEED (`0x1a03`) are
+  now `display_devices` (`compute_gpu: false`, purpose
+  `server_console_graphics`) — inventory keeps the hardware, profile
+  ignores it.  Compute GPU requires NVIDIA `0x10de` or AMD `0x1002`;
+  the lspci fallback needs the same vendors — generic "3D controller"
+  no longer qualifies.
+- **Detector schema v2**: `DETECTOR_SCHEMA_VERSION = 2`,
+  `SCHEMA_CHANGE_REASON = detector_v2_false_bmc_graphics_fix`.
+  `profile-state.json` from an older schema is invalidated
+  (detected/effective/candidate/count dropped; agent_id, tokens,
+  asset bindings, operator locks preserved) and re-detected — the old
+  false-GPU state cannot survive this rollout.  A post-reconcile
+  schema mismatch fails `profile_schema_stale`.
+- **Identity vs profile**: reuse logs `existing identity found -
+  reusing agent_id` + `profile will be re-detected`; payloads carry
+  `detected_profile`/`effective_profile`/`profile_mode`/
+  `profile_source`/`operational_role`/`detector_schema` — never a
+  conflated "role".  A management-resolved profile is registry
+  metadata and never rewrites local config.
+- **Auto install stays auto**: `install.sh` removed
+  `ROLE="$PDET_PROFILE"` — `setup auto` writes `profile_mode: auto`,
+  no `profile:` line; `setup auto --lock` exits 2; only explicit
+  `setup <role> --lock` creates a lock.  `cops-agent
+  profile-reconcile` re-derives effective profile on demand.
+- **Same-version split**: healthy `installed == desired` →
+  `ALREADY_CURRENT` (no pip; detection + reconciliation still run).
+  Corrupt same-version — e.g. `/usr/local/bin/cops-agent` missing
+  (compt298/300/302) → `REPAIRING` via `--ignore-installed`, never a
+  normal uninstall.  Integrity now includes `entry_points.txt`
+  console-script presence (sysconfig scripts + `/usr/local/bin` +
+  `/usr/bin` + prefix-derived bins; fixture roots stay confined).
+- **Immutable releases**: `cops-repo-publish` builds into scratch with
+  deterministic ZIP timestamps → identical bytes re-index, different
+  bytes under the same version fail `release_version_collision` and
+  never overwrite.  Agent/updater are `1.1.0.dev19`; dev18 is sealed.
+- **New stages**: `ALREADY_CURRENT`, `PACKAGE_REPAIR`,
+  `PROFILE_STATE_RESET`, `PROFILE_DETECTING`, `PROFILE_RECONCILING`,
+  `HEARTBEAT_WAITING` — journaled and mapped into update_jobs with
+  missing-script repair detail; the UI shows DETECTOR VERSION +
+  EFFECTIVE on the agent card.
+- **Tests**: resiliency 35 (same-version skip/repair, schema-stale
+  fail-closed, release collision), profile 34 (Matrox/ASPEED/NVIDIA/
+  generic-3D fixtures), agent 45 (identity reuse, `auto --lock`
+  rejection), fresh-node E2E **59/59** (healthy ALREADY_CURRENT,
+  corrupt repair + post-repair convergence, auto-mode no-lock).
+
 ## Important files
 
 | Path | Purpose |

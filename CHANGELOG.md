@@ -13,6 +13,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### False-GPU fix + clean profile reconciliation + immutable rollout (1.1.0.dev19)
+
+- **Matrox/ASPEED are not compute GPUs**: `profile_detect.py` removes
+  `0x102b` (Matrox) from compute-vendor classification and explicitly
+  excludes ASPEED (`0x1a03`) — server-console/BMC VGA is recorded under
+  `display_devices` (`compute_gpu: false`) and can never produce a
+  `gpu` profile.  Compute GPU now requires NVIDIA (`0x10de`) or AMD
+  (`0x1002`) accelerator evidence; the lspci fallback requires those
+  vendors too — a generic "3D controller" no longer qualifies
+  (compt401-class false `gpu` fixed).
+- **Detector schema v2**: `DETECTOR_SCHEMA_VERSION = 2` with
+  `SCHEMA_CHANGE_REASON = detector_v2_false_bmc_graphics_fix`.  Stored
+  profile state from an older schema is invalidated (detected/
+  effective/candidate/hysteresis dropped, identity and operator fields
+  preserved) and re-derived from hardware — stale false-GPU state
+  cannot survive the rollout.
+- **Identity ≠ profile**: re-enrollment logs `existing identity found -
+  reusing agent_id` + `profile will be re-detected`; the detected
+  profile is never reused as configuration and never sent as an
+  enrollment "role".  Enrollment/heartbeat payloads carry
+  `detected_profile`/`effective_profile`/`profile_mode`/
+  `profile_source`/`operational_role`/`detector_schema` separately.
+- **Installer can no longer lock detection**: `install.sh` keeps
+  `ROLE=auto` for automatic installs — detection is evidence, not
+  configuration.  `cops-agent setup auto` writes `profile_mode: auto`
+  and no `profile:` line; `setup auto --lock` is rejected (exit 2);
+  explicit `setup <role> --lock` is the only lock path.  A management-
+  resolved profile is registry metadata and never rewrites local
+  config.  `cops-agent profile-reconcile` re-runs detection +
+  reconciliation on demand.
+- **Same-version rollout split**: `installed == desired` + integrity
+  `healthy` → `ALREADY_CURRENT` — pip is never invoked; detection and
+  profile reconciliation still run.  Same-version `corrupt`/`degraded`
+  (e.g. missing `/usr/local/bin/cops-agent`) → `REPAIRING` with the
+  staged exact wheel via `--ignore-installed` — never a normal pip
+  uninstall (compt298/300/302 class).
+- **Console entry-point integrity**: `pkg_integrity` and the installer
+  preflight verify every `entry_points.txt` `[console_scripts]` binary
+  exists (sysconfig scripts dir + `/usr/local/bin` + `/usr/bin` +
+  prefix-derived bins); a missing script is `corrupt` even when every
+  package file is present.  Fixture/site-root checks stay confined —
+  host `/usr/local/bin` can never pass a fixture.
+- **Immutable releases**: `bin/cops-repo-publish` builds into a scratch
+  dir with deterministic ZIP timestamps, compares bytes against the
+  published artifact — identical bytes re-index idempotently, different
+  bytes under an existing version fail `release_version_collision` and
+  the published wheel is never overwritten.  Agent/updater bumped to
+  `1.1.0.dev19` (dev18 is sealed).
+- **Registry/UI**: `detector_schema` persisted on assets; Agent
+  Management shows PROFILE MODE / DETECTED / EFFECTIVE / DETECTOR
+  VERSION / PROFILE SOURCE; update-job stages cover
+  `ALREADY_CURRENT`, `PACKAGE_REPAIR`, `PROFILE_STATE_RESET`,
+  `PROFILE_DETECTING`, `PROFILE_RECONCILING`, `HEARTBEAT_WAITING` with
+  missing-script detail in repair diagnostics.
+
 ### Agent resiliency pass — self-healing rollout, authoritative profile detection, any-interface edge failover
 
 - **Package self-repair (comp303 class)**: `cops_updater/pkg_integrity.py`

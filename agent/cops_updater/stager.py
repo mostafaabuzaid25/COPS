@@ -12,12 +12,23 @@ instead of starting blind.  All external effects (pip, systemctl,
 curl, downloads) go through injectable seams so the whole machine is
 fixture-tested without touching a live node.
 
-State machine (G2):
+State machine (G2/Part J):
 
     STAGING -> PACKAGE_VALIDATING -> EXISTING_INSTALL_CHECK
-      -> INSTALLING | REPAIRING -> IMPORT_VERIFYING
-      -> DISTINFO_RECONCILING -> RESTARTING -> SERVICE_VERIFYING
-      -> PROFILE_RECONCILING -> HEARTBEAT -> COMPLETED
+      -> ALREADY_CURRENT | INSTALLING | REPAIRING
+      -> IMPORT_VERIFYING -> DISTINFO_RECONCILING
+      -> RESTARTING -> SERVICE_VERIFYING
+      -> PROFILE_STATE_RESET -> PROFILE_DETECTING
+      -> PROFILE_RECONCILING -> HEARTBEAT_WAITING -> COMPLETED
+
+ALREADY_CURRENT: installed == desired AND integrity healthy — pip is
+never invoked (no uninstall of a same-version distribution, the
+compt298/300/302 failure class).  Detection + profile reconciliation
+still run.
+
+PROFILE_STATE_RESET drops AUTO-generated detection state on a detector-
+schema change (the false-Matrox-GPU migration); locked profiles,
+agent_id, tokens and asset bindings are never touched.
 
 Terminal: FAILED with a machine-readable ``reason`` (G2 list) or
 REPAIR_FAILED when even rollback could not produce a healthy install.
@@ -40,12 +51,21 @@ _RETRYABLE = ("timeout", "temporarily", "connection refused",
               "http error 429", "http error 503", "429", "503")
 
 STAGES = ("STAGING", "PACKAGE_VALIDATING", "EXISTING_INSTALL_CHECK",
-          "INSTALLING", "REPAIRING", "IMPORT_VERIFYING",
-          "DISTINFO_RECONCILING", "RESTARTING", "SERVICE_VERIFYING",
-          "PROFILE_RECONCILING", "HEARTBEAT", "COMPLETED")
+          "ALREADY_CURRENT", "INSTALLING", "REPAIRING",
+          "IMPORT_VERIFYING", "DISTINFO_RECONCILING", "RESTARTING",
+          "SERVICE_VERIFYING", "PROFILE_STATE_RESET",
+          "PROFILE_DETECTING", "PROFILE_RECONCILING",
+          "HEARTBEAT_WAITING", "COMPLETED")
 
 # Which package's systemd unit gets restarted after install.
 _SERVICE_FOR = {"cops-agent": "cops-agent", "cops-updater": "cops-updater"}
+
+
+def _norm_ver(v):
+    """'1.1.0-0.dev18' ~ '1.1.0.dev18' — RPM-era epoch hyphen and the
+    pip-normalized form compare equal (skill note: never fail a same-
+    version check on the separator alone)."""
+    return re.sub(r"-0\.", ".", str(v or "").strip())
 
 
 def _default_runner(argv, timeout=300, env=None):
@@ -233,19 +253,129 @@ def _agent_bin():
     return "cops-agent"
 
 
+def _yml_value(config_path, key):
+    """Flat ``key: value`` read from agent.yml (no YAML dependency)."""
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.split("#", 1)[0].strip()
+                if s.startswith(key + ":"):
+                    return s.split(":", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
+def _detector_schema_version(site_roots=None):
+    """DETECTOR_SCHEMA_VERSION from the installed profile_detect.py —
+    the constant is read, never imported (the updater must not load
+    the patient package to inspect it)."""
+    roots = [r for r in (site_roots or []) if r]
+    if not roots:
+        roots = [p for p in sys.path if p]
+    for root in roots:
+        path = os.path.join(root, "cops_agent", "profile_detect.py")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                m = re.search(r"DETECTOR_SCHEMA_VERSION\s*=\s*(\d+)",
+                              f.read())
+        except OSError:
+            continue
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _detector_schema_reason(site_roots=None):
+    """SCHEMA_CHANGE_REASON from the installed profile_detect.py — the
+    migration reason the update job + UI surface (same no-import rule
+    as _detector_schema_version)."""
+    roots = [r for r in (site_roots or []) if r]
+    if not roots:
+        roots = [p for p in sys.path if p]
+    for root in roots:
+        path = os.path.join(root, "cops_agent", "profile_detect.py")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                m = re.search(
+                    r"SCHEMA_CHANGE_REASON\s*=\s*[\"']([^\"']+)[\"']",
+                    f.read())
+        except OSError:
+            continue
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _profile_state_reset(state_dir, config_path, site_roots=None):
+    """PROFILE_STATE_RESET — drop AUTO-generated detection state.
+
+    Triggered when the persisted detector_schema is stale (the
+    detector rules themselves changed — e.g. the Matrox-VGA-as-GPU
+    fix).  Only detection-derived keys are removed; agent_id, tokens,
+    asset_id, operator locks and history survive.  Locked nodes are
+    never reset — the lock is operator intent, not detector state.
+    """
+    if _yml_value(config_path, "profile_mode") == "locked":
+        return {"reset": False, "reason": "locked_profile_preserved"}
+    schema_now = _detector_schema_version(site_roots)
+    if schema_now is None:
+        return {"reset": False, "reason": "schema_unknown"}
+    path = os.path.join(state_dir, "profile-state.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if st.get("detector_schema") == schema_now and st.get("detected"):
+        return {"reset": False, "reason": "schema_current",
+                "schema": schema_now}
+    old = {"detected": st.get("detected") or "",
+           "effective": st.get("effective") or ""}
+    # Identity/history survives — only detection-derived keys reset.
+    keep = {k: st[k] for k in
+            ("mode", "previous", "previous_configured_profile",
+             "legacy_auto_profile", "changed_at")
+            if k in st}
+    keep["detector_schema"] = schema_now
+    keep["schema_reset_reason"] = \
+        _detector_schema_reason(site_roots) or \
+        "detector_v%d_schema_upgrade" % schema_now
+    keep["schema_reset_at"] = time.time()
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(keep, f, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError as e:
+        return {"reset": False, "reason": "state_write_failed",
+                "error": str(e)}
+    out = {"reset": True, "schema": schema_now,
+           "reason": keep["schema_reset_reason"]}
+    out.update(old)
+    return out
+
+
 def run_staged(request_id, package, desired_version, server,
                jobs_dir=JOBS_DIR, repo_key="", runner=None,
                fetch=None, site_roots=None, skip_restart=False,
-               skip_heartbeat=False):
+               skip_heartbeat=False, state_dir=None, config_path=None):
     """Execute the full staged update.  Returns the final job record.
 
     ``runner``/``fetch`` inject fakes for fixtures; ``site_roots``
     confines integrity checks to a fixture site-packages; ``skip_*``
     flag the stages that need a live service (tests assert the state
-    transitions happened without requiring systemd).
+    transitions happened without requiring systemd).  ``state_dir`` /
+    ``config_path`` locate profile-state.json and agent.yml for the
+    PROFILE_STATE_RESET stage (fixture-injectable).
     """
     runner = runner or _default_runner
     fetch = fetch or _default_fetch
+    config_path = config_path or os.environ.get(
+        "COPS_AGENT_CONFIG", "/etc/cops-agent/agent.yml")
+    state_dir = state_dir or os.environ.get(
+        "COPS_AGENT_STATE_DIR", "/var/lib/cops-agent")
     job = _Job(jobs_dir, request_id)
     rec = job.load()
 
@@ -347,12 +477,30 @@ def run_staged(request_id, package, desired_version, server,
     job.save(existing_state=pre["state"],
              previous_version=pre.get("version") or "",
              missing_files=pre.get("missing_files") or [],
+             missing_console_scripts=
+             pre.get("missing_console_scripts") or [],
              orphan_dirs=pre.get("orphan_dirs") or [])
+
+    # ALREADY_CURRENT (Part J): installed == desired AND integrity
+    # healthy — pip is NEVER invoked.  A same-version --upgrade makes
+    # pip uninstall the existing distribution first, which is exactly
+    # what kills compt298/300/302-class nodes (missing console script
+    # -> uninstall dies mid-flight).  Detection + reconciliation below
+    # still run.
+    already_current = (
+        pre["state"] == "healthy" and bool(desired_version) and
+        _norm_ver(pre.get("version")) == _norm_ver(desired_version))
+    if already_current:
+        job.stage("ALREADY_CURRENT", repair_mode="none",
+                  detail="installed %s == desired %s (healthy) — "
+                         "no package uninstall/install" %
+                         (pre.get("version") or desired_version,
+                          desired_version))
 
     # --- INSTALLING / REPAIRING ----------------------------------------
     repair = pre["state"] in ("degraded", "corrupt")
     backup_root = ""
-    if not repair:
+    if not repair and not already_current:
         job.stage("INSTALLING", repair_mode="normal")
         rc, out = runner(
             [sys.executable, "-m", "pip", "install", "--upgrade",
@@ -400,41 +548,47 @@ def run_staged(request_id, package, desired_version, server,
                             detail=out[-300:])
 
     # --- IMPORT_VERIFYING ----------------------------------------------
-    job.stage("IMPORT_VERIFYING")
-    mods = ("cops_agent", "cops_agent.scheduler",
-            "cops_agent.profile_detect", "cops_agent.server") \
-        if dist == "cops-agent" else (pkg_name,)
-    bad = []
-    for mod in mods:
-        rc, out = runner([sys.executable, "-c", "import %s" % mod],
-                         timeout=60)
-        if rc != 0:
-            bad.append(mod)
-    post = pkg_integrity.inspect_installation(dist, site_roots=site_roots)
-    ver_ok = post.get("version") == desired_version or not desired_version
-    integrity_ok = post["state"] == "healthy" and \
-        pkg_integrity.installed_files_ok(post)
-    if bad or not integrity_ok or not ver_ok:
-        # Rollback ONLY when the backup itself verifies healthy (A8 —
-        # never restore corruption and call it success).
-        rolled = False
-        if backup_root:
-            try:
-                pkg_integrity.restore_backup(backup_root, pre)
-                chk = pkg_integrity.inspect_installation(
-                    dist, site_roots=site_roots, import_check=False)
-                rolled = chk["state"] == "healthy"
-            except OSError as e:
-                job.step("rollback restore failed: %s" % e)
-        return job.save(
-            state="failed",
-            stage="ROLLED_BACK" if rolled else "FAILED",
-            reason=("repair_failed" if (repair and not rolled)
-                    else "import_verify_failed"),
-            rolled_back=rolled,
-            detail=("imports failed: %s; integrity=%s version=%s" %
-                    (",".join(bad), post["state"],
-                     post.get("version")))[:300])
+    # Skipped on ALREADY_CURRENT — nothing was installed; the healthy
+    # verdict already covers files, imports, and console entry points.
+    post = pre
+    if not already_current:
+        job.stage("IMPORT_VERIFYING")
+        mods = ("cops_agent", "cops_agent.scheduler",
+                "cops_agent.profile_detect", "cops_agent.server") \
+            if dist == "cops-agent" else (pkg_name,)
+        bad = []
+        for mod in mods:
+            rc, out = runner([sys.executable, "-c", "import %s" % mod],
+                             timeout=60)
+            if rc != 0:
+                bad.append(mod)
+        post = pkg_integrity.inspect_installation(
+            dist, site_roots=site_roots)
+        ver_ok = _norm_ver(post.get("version")) == \
+            _norm_ver(desired_version) or not desired_version
+        integrity_ok = post["state"] == "healthy" and \
+            pkg_integrity.installed_files_ok(post)
+        if bad or not integrity_ok or not ver_ok:
+            # Rollback ONLY when the backup itself verifies healthy
+            # (A8 — never restore corruption and call it success).
+            rolled = False
+            if backup_root:
+                try:
+                    pkg_integrity.restore_backup(backup_root, pre)
+                    chk = pkg_integrity.inspect_installation(
+                        dist, site_roots=site_roots, import_check=False)
+                    rolled = chk["state"] == "healthy"
+                except OSError as e:
+                    job.step("rollback restore failed: %s" % e)
+            return job.save(
+                state="failed",
+                stage="ROLLED_BACK" if rolled else "FAILED",
+                reason=("repair_failed" if (repair and not rolled)
+                        else "import_verify_failed"),
+                rolled_back=rolled,
+                detail=("imports failed: %s; integrity=%s version=%s" %
+                        (",".join(bad), post["state"],
+                         post.get("version")))[:300])
 
     # --- DISTINFO_RECONCILING (A6) -------------------------------------
     job.stage("DISTINFO_RECONCILING")
@@ -448,50 +602,99 @@ def run_staged(request_id, package, desired_version, server,
     # --- RESTARTING / SERVICE_VERIFYING ---------------------------------
     svc = _SERVICE_FOR.get(dist, "")
     if svc and not skip_restart:
-        job.stage("RESTARTING")
-        runner(["systemctl", "restart", svc], timeout=120)
-        job.stage("SERVICE_VERIFYING")
-        alive = False
-        for i in range(12):
-            time.sleep(5)
+        # ALREADY_CURRENT restarts only when the service is actually
+        # down — a healthy same-version node is not bounced.
+        need_restart = not already_current
+        if already_current:
             rc, _o = runner(["systemctl", "is-active", "--quiet", svc],
                             timeout=30)
-            if rc == 0:
-                alive = True
-                break
-            if i == 6:
-                job.step("service still starting; retrying restart")
-                runner(["systemctl", "restart", svc], timeout=120)
-        if not alive:
-            return job.save(state="failed", stage="FAILED",
-                            reason="service_restart_failed",
-                            detail="%s did not recover" % svc)
+            need_restart = rc != 0
+        if need_restart:
+            job.stage("RESTARTING")
+            runner(["systemctl", "restart", svc], timeout=120)
+            job.stage("SERVICE_VERIFYING")
+            alive = False
+            for i in range(12):
+                time.sleep(5)
+                rc, _o = runner(["systemctl", "is-active", "--quiet",
+                                 svc], timeout=30)
+                if rc == 0:
+                    alive = True
+                    break
+                if i == 6:
+                    job.step("service still starting; retrying restart")
+                    runner(["systemctl", "restart", svc], timeout=120)
+            if not alive:
+                return job.save(state="failed", stage="FAILED",
+                                reason="service_restart_failed",
+                                detail="%s did not recover" % svc)
 
-    # --- PROFILE_RECONCILING --------------------------------------------
+    # --- PROFILE_STATE_RESET / DETECTING / RECONCILING (Part J) --------
     if dist == "cops-agent":
-        job.stage("PROFILE_RECONCILING")
+        job.stage("PROFILE_STATE_RESET")
+        reset = _profile_state_reset(state_dir, config_path,
+                                     site_roots=site_roots)
+        job.save(profile_state_reset=bool(reset.get("reset")),
+                 profile_reset_reason=reset.get("reason") or "",
+                 profile_old=(reset.get("effective") or
+                              reset.get("detected") or ""))
+        job.step("profile state reset: %s" % (reset.get("reason") or "?"))
+
+        job.stage("PROFILE_DETECTING")
         rc, out = runner([_agent_bin(), "profile-detect"], timeout=120)
-        detected, effective, mode = "", "", ""
         try:
             rep = json.loads(out[out.index("{"):]) if "{" in out else {}
-            detected = rep.get("detected_profile") or ""
-            effective = rep.get("effective_profile") or \
-                rep.get("profile") or ""
-            mode = rep.get("profile_mode") or ""
         except (ValueError, KeyError):
-            pass
-        job.save(profile_detected=detected,
-                 profile_effective=effective, profile_mode=mode)
-        if mode == "auto" and detected and effective and \
-                detected != effective:
-            return job.save(state="failed", stage="FAILED",
-                            reason="profile_reconciliation_failed",
-                            detail="detected=%s effective=%s" %
-                            (detected, effective))
+            rep = {}
+        detected = rep.get("detected_profile") or ""
+        job.save(profile_detected=detected)
 
-    # --- HEARTBEAT -------------------------------------------------------
+        job.stage("PROFILE_RECONCILING")
+        rc, out = runner([_agent_bin(), "profile-reconcile"],
+                         timeout=120)
+        try:
+            rep = json.loads(out[out.index("{"):]) if "{" in out else {}
+        except (ValueError, KeyError):
+            rep = {}
+        detected = rep.get("detected_profile") or detected
+        effective = rep.get("effective_profile") or \
+            rep.get("profile") or ""
+        mode = rep.get("profile_mode") or ""
+        try:
+            schema = int(rep.get("detector_schema") or 0)
+        except (TypeError, ValueError):
+            schema = 0
+        previous = rep.get("previous_profile") or ""
+        job.save(profile_detected=detected,
+                 profile_effective=effective, profile_mode=mode,
+                 profile_previous=previous,
+                 profile_new=effective,
+                 detector_schema=schema,
+                 profile_change_reason=(
+                     reset.get("reason") if reset.get("reset") else ""))
+        job.step("profile: mode=%s detected=%s effective=%s schema=%s" %
+                 (mode or "?", detected or "?", effective or "?",
+                  schema or "?"))
+        want_schema = _detector_schema_version(site_roots)
+        if mode == "auto":
+            if detected and effective and detected != effective:
+                return job.save(
+                    state="failed", stage="FAILED",
+                    reason="profile_reconciliation_failed",
+                    detail="old=%s new=%s reason=%s" %
+                           (previous or reset.get("effective") or "?",
+                            effective,
+                            reset.get("reason") or "auto_detection"))
+            if want_schema and schema and schema != want_schema:
+                return job.save(
+                    state="failed", stage="FAILED",
+                    reason="profile_schema_stale",
+                    detail="detector_schema=%s want=%s" %
+                           (schema, want_schema))
+
+    # --- HEARTBEAT_WAITING ----------------------------------------------
     if dist == "cops-agent" and not skip_heartbeat:
-        job.stage("HEARTBEAT")
+        job.stage("HEARTBEAT_WAITING")
         rc, out = runner([_agent_bin(), "heartbeat"], timeout=60)
         if rc != 0:
             job.step("heartbeat-once unavailable/failed — "

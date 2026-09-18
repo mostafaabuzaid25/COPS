@@ -58,11 +58,26 @@ _NON_PHYSICAL_BLOCK = re.compile(
     r"^(loop|ram|dm-|md|sr|zram|nbd|rbd|zd|vd[a-z]*-part|fd|mtd|ubi|"
     r"mmcblk[0-9]+boot|drbd|xvd[a-z]+\d|nvme[0-9]+c[0-9]+n[0-9]+p)")
 
+# Detector schema — bumped whenever detection logic materially changes.
+# Stored in profile-state.json; a stale schema invalidates persisted
+# detected/effective/candidate state so old false classifications (the
+# Matrox-VGA-as-GPU generation) can never survive a detector fix.
+DETECTOR_SCHEMA_VERSION = 2
+# Machine reason surfaced in rollout jobs / UI when v2 state replaces a
+# stale persisted profile (kept as a constant so the updater can read
+# it without importing the patient package).
+SCHEMA_CHANGE_REASON = "detector_v2_false_bmc_graphics_fix"
+
 # PCI class codes that mark an accelerator/GPU: 0x03xxxx is the whole
 # display controller class; 0x12xxxx covers processing accelerators
 # (Tesla-class compute cards can present there).
 _PCI_GPU_CLASSES = ("0x03", "0x12")
-_PCI_GPU_VENDORS = ("0x10de", "0x1002", "0x102b")  # NVIDIA, AMD, Matrox
+# COMPUTE accelerator vendors only.  A GPU profile means a compute
+# accelerator — never "any VGA controller".  Matrox/ASPEED are
+# server-management console graphics (BMC/motherboard video), explicitly
+# excluded: they live in display_devices inventory instead.
+_PCI_GPU_VENDORS = ("0x10de", "0x1002")  # NVIDIA, AMD
+_PCI_DISPLAY_VENDORS = {"0x102b": "Matrox", "0x1a03": "ASPEED"}
 
 # DMI strings that positively identify a virtual platform.
 _DMI_VM_MARKS = ("vmware", "kvm", "qemu", "virtualbox", "hyper-v",
@@ -381,9 +396,43 @@ def disk_bay_facts(sys_root="/", runner=_run, environ=None):
             "slots": slots}
 
 
+def _display_vendor_name(vendor_hex, lspci_line=""):
+    """Human name for a non-compute display vendor."""
+    if vendor_hex in _PCI_DISPLAY_VENDORS:
+        return _PCI_DISPLAY_VENDORS[vendor_hex]
+    low = (lspci_line or "").lower()
+    if "matrox" in low:
+        return "Matrox"
+    if "aspeed" in low:
+        return "ASPEED"
+    return vendor_hex or "unknown"
+
+
+def _lspci_compute_vendor(low):
+    """True when an lspci line carries COMPUTE-vendor evidence.
+
+    A bare "3D controller" or "VGA compatible controller" class string
+    is never sufficient — the vendor must be a known compute
+    accelerator maker.  Matrox/ASPEED BMC graphics are refused no
+    matter what class they present.
+    """
+    if "matrox" in low or "aspeed" in low:
+        return False
+    # "amd" covers both "Advanced Micro Devices, Inc. [AMD/ATI]" and
+    # bare "AMD ..." device strings; no non-compute vendor carries it.
+    return "nvidia" in low or "amd" in low
+
+
 def gpu_facts(sys_root="/"):
-    """Accelerator PCI hardware — driver availability is NOT required."""
+    """Compute-accelerator PCI hardware — driver availability NOT required.
+
+    Returns ``gpu_devices`` (compute accelerators: NVIDIA/AMD in display
+    or processing-accelerator PCI classes) and ``display_devices``
+    (non-compute graphics — Matrox/ASPEED server-console VGA and other
+    display controllers — recorded for inventory, never profile input).
+    """
     devices = []
+    displays = []
     pci = os.path.join(sys_root, "sys/bus/pci/devices")
     try:
         names = sorted(os.listdir(pci))
@@ -393,21 +442,54 @@ def gpu_facts(sys_root="/"):
         dev = os.path.join(pci, name)
         cls = _read(os.path.join(dev, "class")).lower()
         vendor = _read(os.path.join(dev, "vendor")).lower()
-        if cls[:4] in _PCI_GPU_CLASSES and vendor in _PCI_GPU_VENDORS:
-            devices.append({"pci": name, "class": cls, "vendor": vendor})
+        if cls[:4] not in _PCI_GPU_CLASSES:
+            continue
+        if vendor in _PCI_GPU_VENDORS:
+            devices.append({"pci": name, "class": cls, "vendor": vendor,
+                            "compute_gpu": True})
+        elif cls[:4] == "0x03":
+            # Display-class device from a non-compute vendor — console/
+            # management graphics, recorded as inventory only.
+            displays.append({
+                "pci": name, "class": cls, "vendor": vendor,
+                "vendor_name": _display_vendor_name(vendor),
+                "purpose": "server_console_graphics"
+                if vendor in _PCI_DISPLAY_VENDORS else "display_controller",
+                "compute_gpu": False})
+        # 0x12 (processing accelerator) from an unknown vendor: unknown
+        # compute capability — not classified as GPU, not a display.
     # lspci / nvidia-smi supplement the sysfs evidence but a missing or
-    # broken driver never demotes the hardware fact.
+    # broken driver never demotes the hardware fact.  The fallback
+    # requires compute-vendor evidence — a generic "3D controller"
+    # string alone never promotes a node to gpu.
     rc, out = _run(["lspci"], timeout=5)
     if rc == 0:
         for line in out.splitlines():
             low = line.lower()
-            if ("nvidia" in low or "3d controller" in low or
-                    "vga compatible" in low and "amd" in low):
-                if not any(d["pci"] in line for d in devices):
-                    slot = line.split(None, 1)[0] if line else ""
-                    devices.append({"pci": slot, "class": "",
-                                    "vendor": "", "source": "lspci"})
+            slot = line.split(None, 1)[0] if line else ""
+            # lspci prints short slots (03:00.0) where sysfs uses the
+            # domain form (0000:03:00.0) — dedupe on the slot suffix.
+            if any(d["pci"] in line or
+                   (slot and d["pci"].endswith(slot))
+                   for d in devices + displays):
+                continue
+            is_display_class = ("vga" in low or "3d controller" in low or
+                                "display" in low or "accel" in low)
+            if not is_display_class:
+                continue
+            if _lspci_compute_vendor(low):
+                devices.append({"pci": slot, "class": "", "vendor": "",
+                                "source": "lspci", "compute_gpu": True})
+            elif "vga" in low:
+                displays.append({
+                    "pci": slot, "class": "", "vendor": "",
+                    "vendor_name": _display_vendor_name("", low),
+                    "purpose": "server_console_graphics"
+                    if ("matrox" in low or "aspeed" in low)
+                    else "display_controller",
+                    "compute_gpu": False, "source": "lspci"})
     return {"gpu_devices": devices, "count": len(devices),
+            "display_devices": displays,
             "nvidia_smi_present": _have("nvidia-smi")}
 
 
@@ -480,7 +562,11 @@ def detect_hardware_profile(facts=None, environ=None,
                 "disk_bays": {k: f["disk_bays"].get(k) for k in
                               ("total_bays", "occupied_bays",
                                "occupancy_pct", "source",
-                               "occupancy_unknown")}}
+                               "occupancy_unknown")},
+                # Non-compute display hardware (Matrox/ASPEED BMC
+                # graphics) stays in inventory as evidence — it never
+                # reaches the candidate set.
+                "display_devices": f["gpu"].get("display_devices") or []}
 
     if is_vm_guest(f["virt"]):
         candidates["vm-guest"] = {"source": "virt", "facts": f["virt"]}
@@ -526,6 +612,7 @@ def detect_hardware_profile(facts=None, environ=None,
     return {"detected_profile": detected,
             "confidence": confidence,
             "operational_role": mark or "",
+            "detector_schema": DETECTOR_SCHEMA_VERSION,
             "evidence": evidence,
             "candidates": candidates}
 

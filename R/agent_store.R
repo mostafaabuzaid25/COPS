@@ -523,7 +523,8 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
                               fqdn = "", agent_version = "",
                               detected_profile = "", detection_evidence = NULL,
                               detection_confidence = "", operational_role = "",
-                              network_facts = NULL) {
+                              network_facts = NULL, profile_mode = "",
+                              effective_profile = "", detector_schema = "") {
   row <- cops_agent_enroll_token_consume(token)
   if (is.null(row)) {
     return(list(ok = FALSE, error = list(status = "authorization",
@@ -557,31 +558,52 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     }
   }
   if (is.null(asset_id)) asset_id <- cops_asset_new_id(agent_id)
-  profile <- if (nzchar(profile)) profile else
-    cops_registry_str(row$profile) %||% "generic"
-  # Profile resolution precedence: explicit configured profile >
-  # node-detected profile (real machine facts) > inventory role >
-  # generic.  Detection evidence lands on the asset record either way.
+  # Identity and profile lifecycles are separate (Part J): `profile`
+  # here is the REQUESTED setup mode — "auto" or an explicit lock —
+  # never a resolved hardware class.  The registry `profile` column
+  # records the EFFECTIVE profile the node actually runs.
+  req_profile <- if (nzchar(profile)) profile else
+    cops_registry_str(row$profile) %||% "auto"
+  mode <- tolower(cops_or_dash(profile_mode, ""))
+  if (!nzchar(mode)) {
+    # Only an explicit operator role is a lock — "auto"/"generic"/"" are
+    # request defaults, not intent; they stay auto (legacy_auto_profile
+    # semantics — detection keeps authority).
+    mode <- if (req_profile %in% c("auto", "generic", ""))
+      "auto" else "locked"
+  }
   det <- tolower(cops_or_dash(as.character(detected_profile), ""))
-  if (profile %in% c("auto", "generic") &&
-      nzchar(det) && !identical(det, "generic")) {
-    profile <- det
-  } else if (profile %in% c("auto", "generic")) {
-    inv_name <- NULL
-    if (!is.null(asset_id)) {
-      row_a <- tryCatch(cops_registry_get_asset(asset_id, con),
-                        error = function(e) NULL)
-      inv_name <- cops_registry_str(row_a$inventory_name)
+  eff <- tolower(cops_or_dash(effective_profile, ""))
+  if (identical(mode, "auto")) {
+    # Auto: effective = reported effective > detected > inventory > generic.
+    if (!nzchar(eff) || identical(eff, "auto")) {
+      eff <- if (nzchar(det) && !identical(det, "generic")) det else ""
     }
-    inv_p <- cops_agent_inventory_profile(
-      c(cops_registry_str(hostname), cops_registry_str(fqdn), inv_name))
-    if (!is.null(inv_p) && nzchar(inv_p)) profile <- inv_p
+    if (!nzchar(eff)) {
+      inv_name <- NULL
+      if (!is.null(asset_id)) {
+        row_a <- tryCatch(cops_registry_get_asset(asset_id, con),
+                          error = function(e) NULL)
+        inv_name <- cops_registry_str(row_a$inventory_name)
+      }
+      inv_p <- cops_agent_inventory_profile(
+        c(cops_registry_str(hostname), cops_registry_str(fqdn), inv_name))
+      eff <- if (!is.null(inv_p) && nzchar(inv_p)) inv_p else "generic"
+    }
+  } else {
+    # Locked: the operator-requested profile IS the effective profile.
+    eff <- if (req_profile %in% c("auto", "generic")) det else req_profile
+    if (!nzchar(eff)) eff <- "generic"
   }
   upsert <- list(
     asset_id = asset_id, agent_id = agent_id,
     os_hostname = cops_registry_str(hostname),
     fqdn = cops_registry_str(fqdn),
-    profile = profile,
+    profile = eff,
+    profile_mode = mode,
+    profile_source = if (identical(mode, "auto"))
+      "auto_detection" else "operator_lock",
+    detector_schema = cops_registry_str(detector_schema),
     agent_version = cops_registry_str(agent_version),
     certificate_serial = signed$serial,
     certificate_expiry = signed$expiry,
@@ -817,6 +839,10 @@ cops_agent_heartbeat <- function(payload) {
     detected_profile = {
       d <- cops_registry_str(payload$detected_profile)
       if (!is.na(d) && nzchar(d)) d else NULL
+    },
+    detector_schema = {
+      s <- cops_registry_str(payload$detector_schema)
+      if (!is.na(s) && nzchar(s)) s else NULL
     },
     physical_profile = {
       d <- cops_registry_str(payload$detected_profile)

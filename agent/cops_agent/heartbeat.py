@@ -109,6 +109,7 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         "profile_mode": getattr(cfg, "profile_mode", "auto"),
         "profile_source": getattr(cfg, "profile_source", "auto_detection"),
         "profile_previous": getattr(cfg, "profile_previous", ""),
+        "detector_schema": getattr(cfg, "detector_schema", 0),
         "operational_role": getattr(cfg, "operational_role", ""),
         "detection_confidence": getattr(cfg, "detection_confidence", ""),
         "detection_evidence": getattr(cfg, "detection_evidence", {}),

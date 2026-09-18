@@ -257,30 +257,39 @@ cops_agent_capabilities <- function(asset) {
 #' fields (job_id, desired_version, channel, created_at, dispatched_at,
 #' finished_at) for a header line and timestamps footer.
 cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
-  # The staged updater state machine (cops_updater/stager.py G2) —
-  # stage names are persisted verbatim in the job record.  REPAIRING is
-  # the corrupt-install branch of INSTALLING: it occupies the install
-  # slot with its own label rather than a separate linear step.
-  states <- c("QUEUED", "STAGING", "PACKAGE_VALIDATING",
-              "EXISTING_INSTALL_CHECK", "INSTALLING", "IMPORT_VERIFYING",
-              "DISTINFO_RECONCILING", "RESTARTING", "SERVICE_VERIFYING",
-              "PROFILE_RECONCILING", "HEARTBEAT", "COMPLETED")
-  labels <- c("Request queued", "Wheel staged (exact version)",
-              "Wheel integrity validated", "Existing install checked",
-              "Package installed",
+  # The staged updater state machine (cops_updater/stager.py G2, Part J)
+  # — stage names are persisted verbatim in the job record.  REPAIRING is
+  # the corrupt-install branch of INSTALLING and ALREADY_CURRENT the
+  # healthy-same-version branch: both occupy the install slot with their
+  # own labels rather than separate linear steps.
+  states <- c("QUEUED", "ROUTE_PROBING", "DISPATCHED", "STAGING",
+              "PACKAGE_VALIDATING", "EXISTING_INSTALL_CHECK",
+              "INSTALLING", "IMPORT_VERIFYING", "DISTINFO_RECONCILING",
+              "RESTARTING", "SERVICE_VERIFYING", "PROFILE_STATE_RESET",
+              "PROFILE_DETECTING", "PROFILE_RECONCILING",
+              "HEARTBEAT_WAITING", "COMPLETED")
+  labels <- c("Request queued", "Route probed", "Dispatched to node",
+              "Wheel staged (exact version)", "Wheel integrity validated",
+              "Existing install checked", "Package installed",
               "Import + file verification", "Old dist-info reconciled",
               "Agent restarted", "Service verified",
+              "Profile state reset", "Profile detected",
               "Profile reconciled", "Post-update heartbeat",
               "Health verified")
   st <- toupper(cops_or_dash(job_state, ""))
+  # Legacy heartbeat stage name folds onto the Part J wait stage.
+  if (identical(st, "HEARTBEAT")) st <- "HEARTBEAT_WAITING"
   repairing <- identical(st, "REPAIRING")
-  if (repairing) st <- "INSTALLING"
+  current_ok <- identical(st, "ALREADY_CURRENT")
+  if (repairing || current_ok) st <- "INSTALLING"
   # Terminal-complete lights every stage (COMPLETED is canonical;
   # SUCCESS/HEALTHY are the legacy equivalents).
   cur <- if (st %in% c("COMPLETED", "SUCCESS", "HEALTHY")) length(states) else
     match(st, states)
   if (repairing && !is.na(cur)) labels[cur] <-
     "Repairing corrupt package install"
+  if (current_ok && !is.na(cur)) labels[cur] <-
+    "Already current — package skipped (healthy same-version)"
   failed <- st %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")
   items <- lapply(seq_along(states), function(i) {
     cls <- "cops-agent-step"
@@ -1232,11 +1241,15 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       cops_ds_kv("Build SHA", cops_or_dash(a$build_sha)) else NULL,
     cops_ds_kv("API version", cops_or_dash(a$api_version)),
     cops_ds_kv("Schema version", cops_or_dash(a$schema_version)),
-    cops_ds_kv("Profile", cops_agent_profile_label(a$profile)),
+    cops_ds_kv("Effective", cops_agent_profile_label(a$profile)),
     if (nzchar(pmode))
       cops_ds_kv("Profile mode", toupper(pmode)) else NULL,
     if (nzchar(pdet))
       cops_ds_kv("Detected", cops_agent_profile_label(pdet)) else NULL,
+    if (nzchar(cops_or_dash(a$detector_schema, "")))
+      cops_ds_kv("Detector version",
+                 cops_or_dash(a$detector_schema, ""))
+    else NULL,
     if (nzchar(cops_or_dash(a$profile_source, "")))
       cops_ds_kv("Profile source",
                  gsub("_", " ", cops_or_dash(a$profile_source, "")))

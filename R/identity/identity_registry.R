@@ -97,6 +97,7 @@ cops_registry_schema <- function() {
       inventory_present INTEGER DEFAULT 0,
       canonical_hostname TEXT,
       detected_profile TEXT,
+      detector_schema TEXT,
       detection_json TEXT,
       network_json TEXT,
       routes_json TEXT,
@@ -464,7 +465,7 @@ ASSET_COLUMNS <- c(
   "rack", "ru", "height", "bmc_ip", "lifecycle_state", "migration_state",
   "in_inventory", "inventory_present", "canonical_hostname",
   "agent_uptime_s",
-  "detected_profile", "detection_json", "network_json",
+  "detected_profile", "detector_schema", "detection_json", "network_json",
   "profile_mode", "profile_source", "profile_previous",
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "created_at", "updated_at")

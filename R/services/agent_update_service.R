@@ -47,7 +47,9 @@ AGENT_UPDATE_ERROR_CODES <- c(
   "HEARTBEAT_VERIFY_FAILED",    # no fresh heartbeat carrying desired version
   "AGENT_UNAVAILABLE",          # agent dark/unreachable
   "UPDATER_JOB_FAILED",         # updater-side job record reported failed
-  "INVALID_VERSION"             # no exact version (or unresolved "latest")
+  "INVALID_VERSION",            # no exact version (or unresolved "latest")
+  "PROFILE_RECONCILIATION_FAILED", # auto mode: detected != effective
+  "PROFILE_SCHEMA_STALE"        # detector_schema behind installed detector
 )
 
 #' Resolve the deployable exact version: "latest"/"" maps to the newest
@@ -834,25 +836,58 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         STAGING = "DOWNLOADING",
         PACKAGE_VALIDATING = "DOWNLOADING",
         EXISTING_INSTALL_CHECK = "DOWNLOADING",
+        ALREADY_CURRENT = "VERIFYING",
         INSTALLING = "INSTALLING",
         REPAIRING = "INSTALLING",
         IMPORT_VERIFYING = "VERIFYING",
         DISTINFO_RECONCILING = "INSTALLING",
         RESTARTING = "RESTARTING",
         SERVICE_VERIFYING = "RESTARTING",
-        PROFILE_RECONCILING = "HEARTBEAT_WAITING",
+        PROFILE_STATE_RESET = "VERIFYING",
+        PROFILE_DETECTING = "VERIFYING",
+        PROFILE_RECONCILING = "VERIFYING",
         HEARTBEAT = "HEARTBEAT_WAITING",
+        HEARTBEAT_WAITING = "HEARTBEAT_WAITING",
         if (grepl("restarting", pjd)) "RESTARTING" else "INSTALLING")
       # G14: repair jobs carry their reason in the stage detail — a
-      # comp303-class node reads "repairing: installed_package_corrupt".
+      # comp303-class node reads "repairing: installed_package_corrupt";
+      # a compt298-class node names the missing console entry point.
       if (identical(pst, "REPAIRING")) {
         rm <- cops_registry_str(pj$repair_mode %||% "repair")
         miss <- cops_registry_str(
           paste(utils::head(pj$missing_files %||% character(0), 3),
                 collapse = ","))
-        pjd <- sprintf("repairing (%s)%s", rm,
+        miss_eps <- cops_registry_str(
+          paste(utils::head(pj$missing_console_scripts %||%
+                            character(0), 3), collapse = ","))
+        if (nzchar(miss_eps) && !identical(miss_eps, "NA")) {
+          miss_eps <- sprintf(" missing console entry point: %s",
+                              miss_eps)
+        } else miss_eps <- ""
+        pjd <- sprintf("repairing (%s)%s%s", rm,
           if (nzchar(miss) && !identical(miss, "NA"))
-            sprintf(" missing=%s", miss) else "")
+            sprintf(" missing=%s", miss) else "", miss_eps)
+      } else if (identical(pst, "ALREADY_CURRENT")) {
+        pjd <- substr(cops_registry_str(pj$detail %||%
+          "installed == desired (healthy) — no package uninstall/install"),
+          1, 200)
+      } else if (pst %in% c("PROFILE_STATE_RESET", "PROFILE_DETECTING",
+                            "PROFILE_RECONCILING")) {
+        # Part J profile evidence — old/new + the schema-migration reason.
+        pold <- cops_registry_str(pj$profile_previous %||%
+                                  pj$profile_old %||% "")
+        pnew <- cops_registry_str(pj$profile_effective %||%
+                                  pj$profile_new %||% "")
+        prea <- cops_registry_str(pj$profile_change_reason %||%
+                                  pj$profile_reset_reason %||% "")
+        bits <- tolower(gsub("_", " ", pst))
+        if (nzchar(pold) && nzchar(pnew) && !identical(pold, pnew)) {
+          bits <- sprintf("%s: old=%s new=%s", bits, pold, pnew)
+        } else if (nzchar(pnew)) {
+          bits <- sprintf("%s: %s", bits, pnew)
+        }
+        if (nzchar(prea)) bits <- sprintf("%s reason=%s", bits, prea)
+        pjd <- substr(bits, 1, 200)
       }
       cops_agent_update_job_state(job$job_id, phase, pjd, con = con)
     } else if (st == "failed") {
@@ -865,13 +900,21 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       ucode <- if (nzchar(reason)) reason else
         if (grepl("pip|download|resolve|index", tolower(detail)))
           "PIP_FAILED" else "UPDATER_JOB_FAILED"
-      # Missing-file evidence rides the detail for comp303-class jobs.
+      # Missing-file/entry-point evidence rides the detail for
+      # comp303/compt298-class jobs.
       miss <- cops_registry_str(
         paste(utils::head(pj$missing_files %||% character(0), 3),
               collapse = ","))
       if (nzchar(miss) && !identical(miss, "NA") &&
           !grepl("missing=", detail, fixed = TRUE))
         detail <- sprintf("%s missing=%s", detail, miss)
+      miss_eps <- cops_registry_str(
+        paste(utils::head(pj$missing_console_scripts %||%
+                          character(0), 3), collapse = ","))
+      if (nzchar(miss_eps) && !identical(miss_eps, "NA") &&
+          !grepl("console entry point", detail, fixed = TRUE))
+        detail <- sprintf("%s; missing console entry point: %s",
+                          detail, miss_eps)
       # A restored-backup failure is ROLLED_BACK, distinct from FAILED —
       # the previous healthy install came back, not a dead node.
       mstate <- if (identical(toupper(as.character(pj$stage %||% "")),

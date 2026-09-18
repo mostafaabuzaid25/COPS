@@ -196,8 +196,73 @@ def _importable(package):
         return False
 
 
+def _console_scripts(dist_info):
+    """Console entry-point names the distribution must provide.
+
+    Read from ``<dist-info>/entry_points.txt`` — the same metadata pip
+    uses to lay the scripts down.  A missing ``cops-agent`` console
+    script is exactly the compt298/300/302 failure: pip's uninstall of
+    a damaged same-version distribution dies looking for it.
+    """
+    path = os.path.join(dist_info, "entry_points.txt")
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    names = []
+    in_cs = False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("["):
+            in_cs = s.lower() == "[console_scripts]"
+            continue
+        if in_cs and s and not s.startswith("#"):
+            name = s.split("=", 1)[0].strip()
+            if name:
+                names.append(name)
+    return names
+
+
+def _script_dirs(roots, include_sysconfig=True):
+    """Candidate console-script directories for the given site roots.
+
+    ``sysconfig.get_path('scripts')`` covers the real interpreter
+    (/usr/local/bin for a root pip install); each site root also
+    contributes its prefix ``bin`` (``.../lib/pythonX.Y/site-packages``
+    -> ``<prefix>/bin``) so fixture/venv prefixes resolve correctly.
+    ``include_sysconfig=False`` confines checks to the given roots —
+    a fixture must never pass because the HOST has the scripts.
+    """
+    out = []
+    if include_sysconfig:
+        try:
+            import sysconfig
+            d = sysconfig.get_path("scripts")
+            if d:
+                out.append(d)
+        except Exception:
+            pass
+        # pip's script target is scheme/platform dependent
+        # (posix_prefix -> /usr/bin, posix_local -> /usr/local/bin) —
+        # check both canonical locations, never just sysconfig's word.
+        for d in ("/usr/local/bin", "/usr/bin"):
+            if d not in out:
+                out.append(d)
+    for root in roots:
+        # site-packages -> pythonX.Y -> lib -> <prefix>/bin
+        cand = os.path.normpath(os.path.join(root, "..", "..", "..", "bin"))
+        if os.path.isdir(cand) and cand not in out:
+            out.append(cand)
+        # Flat fixture layouts keep bin/ beside the site root.
+        sib = os.path.join(os.path.dirname(root.rstrip("/")), "bin")
+        if os.path.isdir(sib) and sib not in out:
+            out.append(sib)
+    return out
+
+
 def inspect_installation(dist="cops-agent", site_roots=None,
-                         import_check=True):
+                         import_check=True, script_dirs=None):
     """Structured integrity state for an installed distribution.
 
     Returns::
@@ -206,6 +271,7 @@ def inspect_installation(dist="cops-agent", site_roots=None,
          "version": "...", "package_dir": "...", "dist_info": "...",
          "missing_files": [...], "mismatched_files": [...],
          "orphan_dirs": [...], "extra_dist_infos": [...],
+         "console_scripts": [...], "missing_console_scripts": [...],
          "import_ok": bool, "record_ok": bool, "detail": "..."}
 
     healthy  — package dir + dist-info + RECORD present, every RECORD
@@ -216,7 +282,9 @@ def inspect_installation(dist="cops-agent", site_roots=None,
                remnants exist alongside an otherwise working install.
     corrupt  — files RECORD claims are missing/hashed-wrong, the
                package dir is absent while remnants/metadata remain,
-               dist-info absent, or the package fails to import.
+               dist-info absent, a declared console entry point is
+               missing from the script dir (the compt298 class), or
+               the package fails to import.
     absent   — no package, no dist-info, no remnants: a fresh node,
                not a damaged one.
     """
@@ -275,11 +343,31 @@ def inspect_installation(dist="cops-agent", site_roots=None,
             if rel not in missing:
                 missing.append(rel)
 
+    # Console entry points (compt298 class): the distribution declares
+    # scripts in entry_points.txt — a missing cops-agent/cops-updater
+    # binary is corruption even when every cops_*.py file is present,
+    # because pip's normal uninstall dies on the absent script.
+    eps = _console_scripts(di) if di else []
+    if script_dirs is not None:
+        sdirs = list(script_dirs)
+    elif site_roots is not None:
+        # Confined fixture inspection — only script dirs derived from
+        # the given roots; the host's real bin dirs are out of scope.
+        sdirs = _script_dirs(roots, include_sysconfig=False)
+    else:
+        sdirs = _script_dirs(roots)
+    missing_scripts = [n for n in eps
+                       if not any(os.path.isfile(os.path.join(d, n))
+                                  for d in sdirs)]
+    if missing_scripts:
+        detail.append("console_script_missing: %s"
+                      % ",".join(missing_scripts))
+
     imp = _importable(package) if import_check else None
 
     if not pkg_dir and not di and not orphans:
         state = "absent"      # never installed — nothing to repair
-    elif not pkg_dir or not di or missing or \
+    elif not pkg_dir or not di or missing or missing_scripts or \
             (pkg_dir and imp is False):
         state = "corrupt"
     elif not record_ok or mismatched or orphans:
@@ -295,6 +383,8 @@ def inspect_installation(dist="cops-agent", site_roots=None,
             "mismatched_files": sorted(mismatched),
             "orphan_dirs": [os.path.basename(o) for o in orphans],
             "orphan_paths": orphans,
+            "console_scripts": eps,
+            "missing_console_scripts": missing_scripts,
             "import_ok": imp, "record_ok": record_ok,
             "detail": ";".join(detail)}
 
@@ -399,8 +489,10 @@ def retire_dist_infos(paths, quarantine_dir):
 
 
 def installed_files_ok(info):
-    """True when the last inspect shows every RECORD file present."""
+    """True when the last inspect shows every RECORD file present and
+    every declared console entry point exists."""
     return bool(info) and not info.get("missing_files") and \
+        not info.get("missing_console_scripts") and \
         info.get("package_dir") and info.get("dist_info")
 
 

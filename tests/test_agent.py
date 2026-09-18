@@ -423,7 +423,7 @@ class FreshNodeTests(unittest.TestCase):
 
     def _args(self, **kw):
         import types
-        d = dict(role="cpu", profile=None, key=None,
+        d = dict(role="cpu", profile=None, key=None, lock=False,
                  server="https://mgmt.example:3836",
                  ca_cert=None, enrollment_token=None,
                  non_interactive=True,
@@ -527,6 +527,66 @@ class FreshNodeTests(unittest.TestCase):
             enroll._post_enroll = orig_post
         self.assertEqual(rc, 0)
 
+    def test_setup_auto_lock_rejected(self):
+        """req 9: 'setup auto --lock' is contradictory — auto means the
+        detector is authoritative; rejected, never silently ignored."""
+        rc = enroll.cmd_setup(self._args(role="auto", lock=True))
+        self.assertEqual(rc, 2)
+
+    def test_identity_reuse_re_detects_profile(self):
+        """req 34: existing identity + stale AUTO gpu state -> the same
+        agent_id is kept and the profile is re-derived from hardware —
+        'reusing identity' never means 'reusing profile'."""
+        import io
+        self._stage_enrolled_identity()
+        state_dir = os.path.join(self.dir, "state")
+        os.makedirs(state_dir, exist_ok=True)
+        # The polluted v1 state the old detector left behind.
+        with open(os.path.join(state_dir, "profile-state.json"),
+                  "w") as f:
+            json.dump({"mode": "auto", "detected": "gpu",
+                       "effective": "gpu", "detector_schema": 1}, f)
+        from cops_agent import profile_detect as pd
+        orig_detect = pd.detect_hardware_profile
+        pd.detect_hardware_profile = lambda **kw: {
+            "detected_profile": "cpu", "confidence": "medium",
+            "operational_role": "", "detector_schema": 2,
+            "evidence": {}, "candidates": {"cpu": {}}}
+        old_env = os.environ.get("COPS_AGENT_STATE_DIR")
+        os.environ["COPS_AGENT_STATE_DIR"] = state_dir
+        buf = io.StringIO()
+        orig_stdout = sys.stdout
+        sys.stdout = buf
+        try:
+            rc = enroll.cmd_setup(self._args(
+                role="auto", enrollment_token="enr-x"))
+        finally:
+            sys.stdout = orig_stdout
+            pd.detect_hardware_profile = orig_detect
+            if old_env is None:
+                os.environ.pop("COPS_AGENT_STATE_DIR", None)
+            else:
+                os.environ["COPS_AGENT_STATE_DIR"] = old_env
+        out = buf.getvalue()
+        self.assertEqual(rc, 0, out)
+        # Identity preserved — the same agent_id survives untouched.
+        self.assertEqual(open(os.path.join(
+            self.lib, "agent_id")).read().strip(), "agent-existing")
+        # Identity-reuse wording, never profile-reuse.
+        self.assertIn("existing identity found - reusing agent_id", out)
+        self.assertIn("profile will be re-detected", out)
+        self.assertIn("profile detected: cpu", out)
+        self.assertIn("profile effective: cpu", out)
+        self.assertNotIn("profile reused", out)
+        # Runtime state re-derived under detector v2 — the stale gpu is
+        # gone, mode stayed auto.
+        with open(os.path.join(state_dir, "profile-state.json")) as f:
+            st = json.load(f)
+        self.assertEqual(st.get("detected"), "cpu")
+        self.assertEqual(st.get("effective"), "cpu")
+        self.assertEqual(st.get("detector_schema"), 2)
+        self.assertEqual(st.get("mode"), "auto")
+
     def _stage_enrolled_identity(self):
         for rel, text in (
                 ("agent.key", "K"), ("agent.crt",
@@ -557,7 +617,7 @@ class FreshNodeTests(unittest.TestCase):
         finally:
             sys.stdout, sys.stderr = orig_stdout, orig_stderr
         self.assertEqual(rc, 0)
-        self.assertIn(b"existing enrollment found", raw.getvalue())
+        self.assertIn(b"existing identity found", raw.getvalue())
 
     def test_harden_stdio_wraps_ascii_stdout(self):
         """_harden_stdio converts an ASCII strict stdout into UTF-8

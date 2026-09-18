@@ -235,9 +235,13 @@ def main(argv=None):
     p.add_argument("role", nargs="?", choices=list(PROFILES) + ["auto"],
                    help="node role: compute, management, cluster-head, "
                         "cluster-login, cpu, gpu, storage, smp, oob, "
-                        "vm-guest, hypervisor, or 'auto' to let the "
-                        "management server resolve it from inventory")
+                        "vm-guest, hypervisor, or 'auto' for "
+                        "hardware-authoritative detection (default)")
     p.add_argument("--profile", choices=PROFILES)
+    p.add_argument("--lock", action="store_true",
+                   help="explicitly lock the chosen profile — the only "
+                        "way an operator pins a profile on the node "
+                        "(automatic installs never create a lock)")
     p.add_argument("--key", help="repo key (package-index access only — "
                                  "NOT enrollment authority); also read "
                                  "from /etc/cops-agent/repo.key or "
@@ -271,6 +275,13 @@ def main(argv=None):
     p.add_argument("--json", action="store_true",
                    help="emit one-line JSON (default)")
 
+    p = sub.add_parser(
+        "profile-reconcile",
+        help="re-run detection and reconcile the effective profile "
+             "now (prints JSON; used by the staged updater's "
+             "PROFILE_RECONCILING stage)")
+    p.add_argument("--config")
+
     sub.add_parser("version", help="print version")
 
     sub.add_parser("units", help="(re)write the systemd unit files")
@@ -293,6 +304,20 @@ def main(argv=None):
         rep["configured_profile"] = cfg.configured_profile
         rep["effective_profile"] = cfg.profile
         print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
+    if cmd == "profile-reconcile":
+        cfg = AgentConfig(path=args.config)
+        changed = cfg.refresh_profile()
+        print(json.dumps({
+            "profile_mode": cfg.profile_mode,
+            "detected_profile": cfg.detected_profile,
+            "effective_profile": cfg.profile,
+            "configured_profile": cfg.configured_profile,
+            "previous_profile": cfg.profile_previous,
+            "changed": changed,
+            "detector_schema": cfg.detector_schema,
+            "confidence": cfg.detection_confidence,
+        }, indent=2, sort_keys=True))
         return 0
     if cmd == "version":
         print("cops-agent %s (api v1, schema %s)" % (__version__,

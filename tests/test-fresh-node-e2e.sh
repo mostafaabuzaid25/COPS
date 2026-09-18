@@ -407,11 +407,23 @@ if [ "\$1" = "-m" ] && [ "\$2" = "pip" ]; then
                 # Replace any previous dist-info — real pip removes the
                 # old version's metadata, and version evidence must be
                 # unambiguous for probes.
-                rm -rf "\$PYLIB"/\$(echo "\$P" | tr '-' '_')-*.dist-info
-                D="\$PYLIB/\$(echo "\$P" | tr '-' '_')-\$V.dist-info"
+                B=\$(echo "\$P" | tr '-' '_')
+                rm -rf "\$PYLIB"/\$B-*.dist-info "\$PYLIB/\$B"
+                D="\$PYLIB/\$B-\$V.dist-info"
                 mkdir -p "\$D"
                 printf 'Name: %s\nVersion: %s\n' "\$P" "\$V" > "\$D/METADATA"
-                B=\$(echo "\$P" | tr '-' '_')
+                # A HEALTHY install needs the package dir on sys.path,
+                # entry_points.txt declaring the console script, and a
+                # RECORD whose listed files all exist — the integrity
+                # preflight gates ALREADY_CURRENT on exactly that.
+                cp -r "$REPO/agent/\$B" "\$PYLIB/\$B" 2>/dev/null \
+                    || mkdir -p "\$PYLIB/\$B"
+                cat > "\$D/entry_points.txt" <<EPEOF
+[console_scripts]
+\$P = \$B.cli:main
+EPEOF
+                ( cd "\$PYLIB" && find "\$B" -type f -print \\
+                    | sed 's/\$/,,/' ) > "\$D/RECORD"
                 cat > "\$LBIN/\$P" <<SCPEOF
 #!/bin/sh
 exec env PYTHONPATH="\$PYLIB:$REPO/agent" /usr/bin/python3 \\
@@ -532,6 +544,9 @@ E2E_VER="$VER"
 E2E_REPO="$REPO"
 E2E_INSTALL_SRC="$INSTALL"
 export E2E_T E2E_VER E2E_REPO E2E_INSTALL_SRC
+# The stubbed pip "site-packages" must be on sys.path so the embedded
+# integrity preflight sees the install exactly as a real node would.
+export PYTHONPATH="$T/pylib"
 /usr/bin/python3 "$T/fake_edge.py" >>"$T/logs/edge.log" 2>&1 &
 EDGE=\$!
 # wait for the edge to answer
@@ -629,11 +644,65 @@ done
     && ok "both systemd units written" || bad "units missing"
 [ -f "$T/svc/cops-agent.active" ] && [ -f "$T/svc/cops-updater.active" ] \
     && ok "both services launched" || bad "services not running"
+# Part J: an explicit operator role IS the lock path — profile_mode:
+# locked + profile: cpu on disk; detection never silently overrides it.
+if grep -q "profile_mode: locked" "$E/agent.yml" \
+        && grep -q "^profile: cpu" "$E/agent.yml"; then
+    ok "explicit role -> profile_mode: locked, profile: cpu"
+else bad "explicit-role agent.yml missing locked profile"; fi
+# Registration is identity-only — no 'enrolling (role=...)' line.
+if grep -q "enrolling (role=" "$T/s1.log"; then
+    bad "enrollment carried a profile role (role= semantics banned)"
+else ok "registration is identity-only (no role= enrollment)"; fi
+grep -q "registering agent identity" "$T/s1.log" \
+    && ok "identity registration logged" \
+    || bad "identity-registration message missing"
 
 rc=$(SRC rerun)
-if [ "$rc" -eq 0 ] && grep -q "already at cops-agent $VER" "$T/rerun.log"; then
-    ok "re-run at same version is a no-op"
-else bad "re-run did not detect installed==requested (rc=$rc)"; fi
+if [ "$rc" -eq 0 ] && grep -q "ALREADY_CURRENT" "$T/rerun.log"; then
+    ok "re-run at same version is ALREADY_CURRENT (no pip uninstall)"
+else bad "re-run did not reach ALREADY_CURRENT (rc=$rc)"; fi
+# Part J: same-version healthy -> pip install is never invoked at all.
+if grep -q "pip install" "$T/rerun.log"; then
+    bad "same-version healthy re-run invoked pip install"
+else ok "same-version healthy re-run skipped pip entirely"; fi
+
+# Part J: same-version CORRUPT (compt298 class) -> REPAIR, never a
+# normal uninstall.  Remove the console script; the entry_points.txt
+# declaration makes the preflight judge the install corrupt, so the
+# rerun must repair via --ignore-installed and restore the script.
+rm -f "$T/lbin/cops-agent"
+run_sandbox <<SREPAIR
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \
+    --version $VER repo-TESTKEY enr-TESTTOK >"$T/repair.log" 2>&1
+echo \$? > "$T/repair.rc"
+SREPAIR
+rc=$(SRC repair)
+if [ "$rc" -eq 0 ]; then ok "same-version corrupt re-run exits 0"
+else bad "same-version corrupt re-run rc=$rc"; fi
+if grep -q "ALREADY_CURRENT" "$T/repair.log"; then
+    bad "corrupt install misjudged as ALREADY_CURRENT"
+else ok "corrupt same-version install did not skip"; fi
+if grep -q "repair mode" "$T/repair.log"; then
+    ok "corrupt same-version install entered repair mode"
+else bad "corrupt install did not enter repair mode"; fi
+if [ -x "$T/lbin/cops-agent" ]; then
+    ok "repair restored the missing console script"
+else bad "repair did not restore cops-agent script"; fi
+if grep -q "Attempting uninstall" "$T/repair.log"; then
+    bad "repair used a normal pip uninstall path"
+else ok "repair avoided normal uninstall"; fi
+# Re-run once more — post-repair the install is healthy again, so the
+# ALREADY_CURRENT contract must now hold (repair converged).
+run_sandbox <<SREPAIR2
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \
+    --version $VER repo-TESTKEY enr-TESTTOK >"$T/repair2.log" 2>&1
+echo \$? > "$T/repair2.rc"
+SREPAIR2
+rc=$(SRC repair2)
+if [ "$rc" -eq 0 ] && grep -q "ALREADY_CURRENT" "$T/repair2.log"; then
+    ok "post-repair re-run reaches ALREADY_CURRENT"
+else bad "post-repair re-run not ALREADY_CURRENT (rc=$rc)"; fi
 
 rc=$(SRC upg)
 if [ "$rc" -eq 0 ] && grep -q "upgrading in place" "$T/upg.log" \
@@ -641,6 +710,37 @@ if [ "$rc" -eq 0 ] && grep -q "upgrading in place" "$T/upg.log" \
     ok "--version upgrade path taken on enrolled node"
 else bad "--version upgrade rc=$rc"; fi
 stop_svcs
+
+# --- Scenario 3b: AUTO install — detection must NOT become a lock ----
+# req 33/Part J: no explicit role -> BS_ROLE=auto -> setup auto ->
+# agent.yml carries profile_mode: auto and NO profile: line, even when
+# the detector reports gpu.
+reset_node
+run_sandbox <<S3B
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+    --version $VER repo-TESTKEY enr-TESTTOK >"$T/auto.log" 2>&1
+echo \$? > "$T/auto.rc"
+S3B
+rc=$(SRC auto)
+E="$T/etc-cops"
+if [ "$rc" -eq 0 ]; then ok "auto install+enroll exits 0"
+else bad "auto install+enroll rc=$rc"; fi
+if grep -q "profile_mode: auto" "$E/agent.yml"; then
+    ok "auto install writes profile_mode: auto"
+else bad "auto install missing profile_mode: auto"; fi
+if grep -q "^profile:" "$E/agent.yml"; then
+    bad "auto install persisted a profile: lock"
+else ok "auto install persists no profile: lock"; fi
+if grep -q "profile_mode: locked" "$E/agent.yml"; then
+    bad "auto install created an operator lock"
+else ok "auto install created no lock"; fi
+# The installer reports detection as evidence, never as the config.
+grep -q "profile mode: auto" "$T/auto.log" \
+    && ok "installer logs profile mode: auto" \
+    || bad "installer did not log profile mode: auto"
+if grep -q "setup gpu\|ROLE=gpu\|enrolling (role=" "$T/auto.log"; then
+    bad "installer turned detection into a role/lock"
+else ok "detection stayed informational (no role/lock conversion)"; fi
 
 # --- Scenario 4: fresh node, WRONG CA -> must fail ---------------------
 reset_node

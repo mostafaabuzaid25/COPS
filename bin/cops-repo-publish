@@ -44,6 +44,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 
@@ -69,6 +70,11 @@ DISTRIBUTIONS = {
 
 WHEEL_RE = re.compile(
     r"^([a-z0-9_]+)-([0-9][A-Za-z0-9.\-+]*)-py3-none-any\.whl$")
+
+# Fixed zip timestamp — wheels are content-addressed release artifacts:
+# identical source + version must produce byte-identical files so a
+# sha256 can prove identity (release immutability, Part J).
+_ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 
 def _err(msg, detail=None):
@@ -116,7 +122,8 @@ def build_wheel(dist, version, out_dir):
     """Build a py3-none-any wheel for ``dist`` from agent/<src_pkg>.
 
     Hand-rolled: zip the package .py files + a generated dist-info.
-    Deterministic — file order sorted, no timestamps in content.
+    Deterministic — file order sorted, fixed zip entry timestamps:
+    the same source always produces byte-identical wheels.
     """
     spec = DISTRIBUTIONS[dist]
     src_pkg = spec["src"]
@@ -168,7 +175,10 @@ def build_wheel(dist, version, out_dir):
     path = os.path.join(out_dir, fname)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for arc in sorted(entries):
-            z.writestr(arc, entries[arc])
+            zi = zipfile.ZipInfo(arc, date_time=_ZIP_EPOCH)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            z.writestr(zi, entries[arc])
     return path
 
 
@@ -422,15 +432,35 @@ def main(argv):
                 version = re.sub(r"\.dev\d+$", "", version)
                 version = "%s.dev%d" % (version, args.dev)
             versions[dist] = version
-            path = build_wheel(dist, version, pkg_dir)
-            # A1 — fail closed: an invalid/incomplete wheel is never
-            # indexed and never becomes a rollout candidate.
+            # Build to a scratch dir first — a published wheel is
+            # immutable (G1/Part J): identical bytes re-index
+            # idempotently; different bytes under the same version are
+            # a hard collision and must never overwrite the release.
+            tmp_dir = tempfile.mkdtemp(prefix=".wheel-", dir=pkg_dir)
             try:
-                validate_wheel(path, dist)
-            except RuntimeError as e:
-                os.unlink(path)
-                return _err("wheel validation failed", str(e))
-            added.append(os.path.basename(path))
+                path = build_wheel(dist, version, tmp_dir)
+                # A1 — fail closed: an invalid/incomplete wheel is
+                # never indexed and never becomes a rollout candidate.
+                try:
+                    validate_wheel(path, dist)
+                except RuntimeError as e:
+                    return _err("wheel validation failed", str(e))
+                fname = os.path.basename(path)
+                dst = os.path.join(pkg_dir, fname)
+                if os.path.exists(dst):
+                    if _sha256(dst) != _sha256(path):
+                        return _err(
+                            "release_version_collision",
+                            "%s already published with different "
+                            "content (existing sha256=%s, incoming "
+                            "sha256=%s) — bump the version" % (
+                                fname, _sha256(dst), _sha256(path)))
+                    # Identical bytes — idempotent republish.
+                else:
+                    shutil.move(path, dst)
+                added.append(fname)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
     # Support files under files/ — the node installer and anything else
     # nodes fetch over the same keyed transport.

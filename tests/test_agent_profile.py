@@ -365,5 +365,166 @@ class TestOverrideAndEvidence(unittest.TestCase):
         self.assertIn("storage", r["candidates"])
 
 
+class TestBmcGraphicsNotGpu(unittest.TestCase):
+    """Part J (req 30-32): Matrox/ASPEED server-console VGA is display
+    inventory, NEVER a compute GPU.  compt401 class: a CPU worker with
+    only onboard Matrox video must detect cpu, not gpu."""
+
+    def _sysfs(self, devices):
+        """Fixture /sys/bus/pci/devices tree: [(slot, class, vendor)]."""
+        root = tempfile.mkdtemp(prefix="pci-")
+        for slot, cls, vendor in devices:
+            d = os.path.join(root, "sys/bus/pci/devices", slot)
+            os.makedirs(d)
+            with open(os.path.join(d, "class"), "w") as fh:
+                fh.write(cls + "\n")
+            with open(os.path.join(d, "vendor"), "w") as fh:
+                fh.write(vendor + "\n")
+        return root
+
+    def _no_lspci(self):
+        """Stub _run so the lspci fallback is inert in sysfs tests."""
+        self._orig_run = pd._run
+        pd._run = lambda argv, timeout=5: (127, "not found")
+
+    def tearDown(self):
+        if getattr(self, "_orig_run", None):
+            pd._run = self._orig_run
+            self._orig_run = None
+
+    def _cpu_worker(self, gpu_fact):
+        return facts(
+            gpu=gpu_fact,
+            slurm={"slurmctld_active": False, "slurmd_present": True,
+                   "slurm_conf": True},
+            disk_bays=bays(10, 5))       # 50% — not storage
+
+    def test_matrox_vga_is_cpu_not_gpu(self):
+        # req 30: Matrox G200-class VGA (0x102b, display class) + slurmd
+        # -> detected cpu; the gpu candidate MUST NOT exist.
+        self._no_lspci()
+        root = self._sysfs([("0000:03:00.0", "0x030000", "0x102b")])
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(len(g["display_devices"]), 1)
+        dd = g["display_devices"][0]
+        self.assertEqual(dd["vendor_name"], "Matrox")
+        self.assertFalse(dd["compute_gpu"])
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "cpu")
+        self.assertNotIn("gpu", r["candidates"])
+        self.assertEqual(r["detector_schema"], 2)
+        ev_dd = r["evidence"]["display_devices"][0]
+        self.assertEqual(ev_dd["vendor_name"], "Matrox")
+        self.assertEqual(ev_dd["purpose"], "server_console_graphics")
+        self.assertFalse(ev_dd["compute_gpu"])
+
+    def test_aspeed_vga_is_cpu_not_gpu(self):
+        # req 31: ASPEED BMC graphics (0x1a03) — same refusal.
+        self._no_lspci()
+        root = self._sysfs([("0000:07:00.0", "0x030000", "0x1a03")])
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(g["display_devices"][0]["vendor_name"], "ASPEED")
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "cpu")
+        self.assertNotIn("gpu", r["candidates"])
+
+    def test_nvidia_pci_still_gpu(self):
+        # req 32: driver-independent detection — NVIDIA PCI device with
+        # no driver/nvidia-smi still classifies as a compute GPU.
+        self._no_lspci()
+        root = self._sysfs([("0000:65:00.0", "0x030200", "0x10de")])
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 1)
+        self.assertTrue(g["gpu_devices"][0]["compute_gpu"])
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_amd_accelerator_still_gpu(self):
+        self._no_lspci()
+        root = self._sysfs([("0000:83:00.0", "0x030000", "0x1002")])
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 1)
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_unknown_display_vendor_not_gpu(self):
+        # A display-class device from an unrecognized vendor is display
+        # inventory — PCI class 0x03 alone never classifies.
+        self._no_lspci()
+        root = self._sysfs([("0000:04:00.0", "0x030000", "0x1a2b")])
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(g["display_devices"][0]["purpose"],
+                         "display_controller")
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertNotIn("gpu", r["candidates"])
+
+    def test_unknown_accelerator_vendor_not_gpu(self):
+        # PCI class 0x12 (processing accelerator) with unknown vendor:
+        # compute capability unknown — not classified, not a display.
+        self._no_lspci()
+        root = self._sysfs([("0000:09:00.0", "0x120000", "0xbeef")])
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(g["display_devices"], [])
+
+    def _lspci_only(self, output):
+        """Empty sysfs + stubbed lspci output — exercises the fallback."""
+        root = tempfile.mkdtemp(prefix="pci-empty-")
+        os.makedirs(os.path.join(root, "sys/bus/pci/devices"))
+        self._orig_run = pd._run
+        pd._run = lambda argv, timeout=5: (0, output)
+        return root
+
+    def test_lspci_matrox_vga_refused(self):
+        root = self._lspci_only(
+            "03:00.0 VGA compatible controller: Matrox Electronics "
+            "Systems Ltd. MGA G200eW WPCM450 (rev 0a)\n")
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(len(g["display_devices"]), 1)
+        self.assertEqual(g["display_devices"][0]["vendor_name"], "Matrox")
+        self.assertFalse(g["display_devices"][0]["compute_gpu"])
+
+    def test_lspci_aspeed_vga_refused(self):
+        root = self._lspci_only(
+            "07:00.0 VGA compatible controller: ASPEED Technology, Inc. "
+            "ASPEED Graphics Family (rev 41)\n")
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(g["display_devices"][0]["vendor_name"], "ASPEED")
+
+    def test_lspci_generic_3d_controller_refused(self):
+        # "3D controller" alone is NOT compute evidence — the vendor
+        # must be a known accelerator maker.
+        root = self._lspci_only(
+            "65:00.0 3D controller: Mystery Corp Device 9000\n")
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 0)
+        self.assertEqual(g["display_devices"], [])
+
+    def test_lspci_nvidia_3d_accepted(self):
+        root = self._lspci_only(
+            "65:00.0 3D controller: NVIDIA Corporation GA100 "
+            "[A100 PCIe 80GB] (rev a1)\n")
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 1)
+        self.assertTrue(g["gpu_devices"][0]["compute_gpu"])
+
+    def test_lspci_amd_accelerator_accepted(self):
+        root = self._lspci_only(
+            "83:00.0 Display controller: Advanced Micro Devices, Inc. "
+            "[AMD/ATI] MI210 (rev 01)\n")
+        g = pd.gpu_facts(sys_root=root)
+        self.assertEqual(g["count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

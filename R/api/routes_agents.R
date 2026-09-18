@@ -42,7 +42,19 @@ cops_route_agents_enroll_csr <- function(params, actor) {
     profile = as.character(params$profile %||% "")[1L],
     hostname = as.character(params$hostname %||% "")[1L],
     fqdn = as.character(params$fqdn %||% "")[1L],
-    agent_version = as.character(params$agent_version %||% "")[1L])
+    agent_version = as.character(params$agent_version %||% "")[1L],
+    # Part J: profile dimensions ride their own fields — the requested
+    # setup `profile` is never overloaded with hardware detection.
+    detected_profile = as.character(params$detected_profile %||% "")[1L],
+    detection_evidence = params$detection_evidence,
+    detection_confidence =
+      as.character(params$detection_confidence %||% "")[1L],
+    operational_role = as.character(params$operational_role %||% "")[1L],
+    network_facts = params$network_facts,
+    profile_mode = as.character(params$profile_mode %||% "")[1L],
+    effective_profile =
+      as.character(params$effective_profile %||% "")[1L],
+    detector_schema = as.character(params$detector_schema %||% "")[1L])
 }
 
 cops_route_agents_user_activity <- function(params, actor) {

@@ -47,7 +47,13 @@ def _b64sha(data):
         hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
 
 
-def make_wheel(path, version, files=None, drop=(), bad_hash=False):
+_CONSOLE_EPS = ("[console_scripts]\n"
+                "cops-agent = cops_agent.cli:main\n"
+                "cops-exporter = cops_agent.cli:main\n")
+
+
+def make_wheel(path, version, files=None, drop=(), bad_hash=False,
+               entry_points=False):
     """Build a real wheel zip with a spec-valid RECORD."""
     files = dict(files or {f: b"# %s\n" % f.encode() for f in AGENT_FILES})
     for d in drop:
@@ -56,6 +62,8 @@ def make_wheel(path, version, files=None, drop=(), bad_hash=False):
     files[di + "/METADATA"] = ("Metadata-Version: 2.1\nName: cops-agent\n"
                                "Version: %s\n" % version).encode()
     files[di + "/WHEEL"] = b"Wheel-Version: 1.0\nTag: py3-none-any\n"
+    if entry_points:
+        files[di + "/entry_points.txt"] = _CONSOLE_EPS.encode()
     record = []
     for arc in sorted(files):
         if bad_hash and arc.endswith("scheduler.py"):
@@ -72,8 +80,13 @@ def make_wheel(path, version, files=None, drop=(), bad_hash=False):
     return path
 
 
-def make_site(root, version, drop=(), orphans=(), tamper=None):
-    """Lay a fake site-packages: cops_agent/ + dist-info with RECORD."""
+def make_site(root, version, drop=(), orphans=(), tamper=None,
+              entry_points=False, scripts=()):
+    """Lay a fake site-packages: cops_agent/ + dist-info with RECORD.
+
+    ``entry_points`` writes a real entry_points.txt; ``scripts`` lists
+    the console scripts that exist under <site>/../bin (the compt298
+    fixture declares both but drops cops-agent)."""
     pkg = os.path.join(root, "cops_agent")
     os.makedirs(pkg)
     tamper = tamper or {}
@@ -104,6 +117,19 @@ def make_site(root, version, drop=(), orphans=(), tamper=None):
         meta = fh.read()
     record.append("cops_agent-%s.dist-info/METADATA,%s,%d" % (
         version, _b64sha(meta), len(meta)))
+    if entry_points:
+        ep = _CONSOLE_EPS.encode()
+        with open(os.path.join(di, "entry_points.txt"), "wb") as fh:
+            fh.write(ep)
+        record.append("cops_agent-%s.dist-info/entry_points.txt,%s,%d"
+                      % (version, _b64sha(ep), len(ep)))
+        # Console scripts live beside the site root's prefix bin/ —
+        # _script_dirs resolves <site>/../bin for fixture roots.
+        bindir = os.path.join(os.path.dirname(root.rstrip("/")), "bin")
+        for s in scripts:
+            os.makedirs(bindir, exist_ok=True)
+            with open(os.path.join(bindir, s), "w") as fh:
+                fh.write("#!/bin/sh\n")
     record.append("cops_agent-%s.dist-info/RECORD,," % version)
     with open(os.path.join(di, "RECORD"), "w") as fh:
         fh.write("\n".join(record) + "\n")
@@ -112,18 +138,40 @@ def make_site(root, version, drop=(), orphans=(), tamper=None):
     return root
 
 
+def _entry_point_names(site_root):
+    """Console-script names declared by the installed dist-info."""
+    import glob
+    names = []
+    for di in glob.glob(os.path.join(site_root,
+                                     "cops_agent-*.dist-info")):
+        try:
+            with open(os.path.join(di, "entry_points.txt")) as fh:
+                in_cs = False
+                for line in fh:
+                    s = line.strip()
+                    if s.startswith("["):
+                        in_cs = s.lower() == "[console_scripts]"
+                    elif in_cs and s and "=" in s:
+                        names.append(s.split("=", 1)[0].strip())
+        except OSError:
+            pass
+    return names
+
+
 class FakeRunner(object):
     """Runner seam — simulates pip download/install and import checks
     against the fixture site root.  Records every argv for assertions."""
 
     def __init__(self, wheel_src, site_root, fail_install=False,
-                 profile_json=None):
+                 profile_json=None, bin_dir=None):
         self.wheel_src = wheel_src
         self.site_root = site_root
         self.fail_install = fail_install
+        self.bin_dir = bin_dir or os.path.join(
+            os.path.dirname(site_root.rstrip("/")), "bin")
         self.profile_json = profile_json or {
             "detected_profile": "cpu", "effective_profile": "cpu",
-            "profile_mode": "auto"}
+            "profile_mode": "auto", "detector_schema": 2}
         self.calls = []
 
     def __call__(self, argv, timeout=300, env=None):
@@ -143,6 +191,11 @@ class FakeRunner(object):
             wheel = [a for a in argv if a.endswith(".whl")][0]
             with zipfile.ZipFile(wheel) as z:
                 z.extractall(self.site_root)
+            # pip also generates console scripts from entry_points.txt.
+            for name in _entry_point_names(self.site_root):
+                os.makedirs(self.bin_dir, exist_ok=True)
+                with open(os.path.join(self.bin_dir, name), "w") as fh:
+                    fh.write("#!/bin/sh\n")
             return 0, "Successfully installed"
         if "-c" in argv and any("import" in a for a in argv):
             mod = argv[-1].split()[-1]              # import cops_agent.x
@@ -153,6 +206,8 @@ class FakeRunner(object):
                 return 0, ""
             return 1, "ModuleNotFoundError: %s" % mod
         if argv[0].endswith("cops-agent") and "profile-detect" in argv:
+            return 0, json.dumps(self.profile_json)
+        if argv[0].endswith("cops-agent") and "profile-reconcile" in argv:
             return 0, json.dumps(self.profile_json)
         if argv[0].endswith("cops-agent") and "heartbeat" in argv:
             return 0, "ok"
@@ -223,6 +278,29 @@ class TestPackageIntegrity(unittest.TestCase):
                                        import_check=False)
         self.assertEqual(info["state"], "degraded", info)
         self.assertIn("~ops_agent", info["orphan_dirs"])
+
+    def test_missing_console_script_is_corrupt(self):
+        # compt298 class (req 22): every cops_agent/*.py present, RECORD
+        # clean — but entry_points.txt declares cops-agent/cops-exporter
+        # and the bin scripts are gone.  That is corrupt, not healthy:
+        # pip's same-version uninstall dies on the missing script.
+        site = os.path.join(self.tmp, "site-packages")
+        make_site(site, "1.1.0.dev19", entry_points=True,
+                  scripts=("cops-agent",))
+        info = pi.inspect_installation(site_roots=[site],
+                                       import_check=False)
+        self.assertEqual(info["state"], "corrupt", info)
+        self.assertIn("cops-exporter", info["missing_console_scripts"])
+        self.assertNotIn("cops-agent", info["missing_console_scripts"])
+
+    def test_console_scripts_present_is_healthy(self):
+        site = os.path.join(self.tmp, "site-packages")
+        make_site(site, "1.1.0.dev19", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        info = pi.inspect_installation(site_roots=[site],
+                                       import_check=False)
+        self.assertEqual(info["state"], "healthy", info)
+        self.assertEqual(info["missing_console_scripts"], [])
 
     def test_quarantine_moves_only_cops_remnants(self):
         make_site(self.tmp, "1.1.0.dev17", orphans=("~ops_agent",))
@@ -325,15 +403,33 @@ class TestStagedRollout(unittest.TestCase):
         self.jobs = os.path.join(self.root, "jobs")
         self.site = os.path.join(self.root, "site-packages")
         os.makedirs(self.site)
+        self.bin = os.path.join(self.root, "bin")
+        self.state = os.path.join(self.root, "state")
+        os.makedirs(self.state)
+        self.config = os.path.join(self.root, "agent.yml")
+        with open(self.config, "w") as fh:
+            fh.write("profile_mode: auto\n"
+                     "server: https://edge.test:3836\n")
+        # The wheel's profile_detect.py carries the v2 detector schema —
+        # post-install the stager reads the constant from the installed
+        # file (never imports it).
+        wf = {f: b"# %s\n" % f.encode() for f in AGENT_FILES}
+        wf["cops_agent/profile_detect.py"] = (
+            b"DETECTOR_SCHEMA_VERSION = 2\n"
+            b"SCHEMA_CHANGE_REASON = "
+            b"'detector_v2_false_bmc_graphics_fix'\n")
         self.wheel = make_wheel(
-            os.path.join(self.root, "cops_agent-1.1.0.dev19-py3-none-any.whl"),
-            "1.1.0.dev19")
+            os.path.join(self.root,
+                         "cops_agent-1.1.0.dev19-py3-none-any.whl"),
+            "1.1.0.dev19", files=wf, entry_points=True)
 
     def _run(self, runner, **kw):
         kw.setdefault("jobs_dir", self.jobs)
         kw.setdefault("site_roots", [self.site])
         kw.setdefault("skip_restart", True)
         kw.setdefault("fetch", fake_fetch)
+        kw.setdefault("state_dir", self.state)
+        kw.setdefault("config_path", self.config)
         return stager.run_staged("req-1", "cops-agent", "1.1.0.dev19",
                                  "https://edge.test:3836", runner=runner,
                                  **kw)
@@ -450,6 +546,178 @@ class TestStagedRollout(unittest.TestCase):
         self.assertEqual(rec["previous_version"], "1.1.0.dev17")
         self.assertEqual(rec["desired_version"], "1.1.0.dev19")
         self.assertTrue(rec["wheel_sha256"])
+
+    # -- Part J: clean rollout model ------------------------------------
+
+    def test_same_version_healthy_skips_pip(self):
+        # req 35/20: installed == desired AND integrity healthy ->
+        # ALREADY_CURRENT.  pip install/uninstall is NEVER invoked
+        # (the compt298/300/302 uninstall cascade is impossible);
+        # detection + profile reconciliation still run to COMPLETED.
+        make_site(self.site, "1.1.0.dev19", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        runner = FakeRunner(self.wheel, self.site)
+        rec = self._run(runner)
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertEqual(rec["stage"], "COMPLETED")
+        self.assertEqual(rec.get("repair_mode"), "none")
+        installs = [c for c in runner.calls if "install" in c]
+        self.assertEqual(installs, [],
+                         "ALREADY_CURRENT must never invoke pip install")
+        # Profile reconciliation still ran — the job carries the
+        # detected/effective result even when no package changed.
+        self.assertTrue(runner.has("profile-reconcile"))
+        self.assertEqual(rec.get("profile_detected"), "cpu")
+        self.assertEqual(rec.get("profile_effective"), "cpu")
+        # The stage journal records ALREADY_CURRENT honestly.
+        with open(os.path.join(self.jobs, "req-1.log")) as fh:
+            self.assertIn("already_current", fh.read())
+
+    def test_same_version_missing_entry_point_repairs(self):
+        # req 36/21-22: installed == desired BUT the cops-agent console
+        # script is gone -> corrupt -> REPAIRING via --ignore-installed
+        # (never a normal uninstall) -> script restored -> COMPLETED.
+        make_site(self.site, "1.1.0.dev19", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        os.unlink(os.path.join(self.bin, "cops-agent"))
+        runner = FakeRunner(self.wheel, self.site)
+        rec = self._run(runner)
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertEqual(rec["stage"], "COMPLETED")
+        self.assertEqual(rec["existing_state"], "corrupt")
+        self.assertEqual(rec.get("repair_mode"), "repair")
+        self.assertIn("cops-agent", rec["missing_console_scripts"])
+        self.assertTrue(runner.has("--ignore-installed"))
+        self.assertFalse(runner.has("--upgrade"))
+        # The exact wheel laid the console script back down.
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.bin, "cops-agent")))
+        post = pi.inspect_installation(site_roots=[self.site],
+                                       import_check=False)
+        self.assertEqual(post["state"], "healthy", post)
+
+    def test_legacy_auto_profile_state_reset(self):
+        # req 12/28: stale schema-1 state (the Matrox-era gpu false
+        # positive) is dropped at PROFILE_STATE_RESET — identity and
+        # history keys survive, detection-derived keys are cleared.
+        make_site(self.site, "1.1.0.dev17",
+                  tamper={"cops_agent/profile_detect.py":
+                          b"DETECTOR_SCHEMA_VERSION = 1\n"})
+        with open(os.path.join(self.state, "profile-state.json"),
+                  "w") as fh:
+            json.dump({"mode": "auto", "detected": "gpu",
+                       "effective": "gpu", "detector_schema": 1,
+                       "legacy_auto_profile": "gpu"}, fh)
+        runner = FakeRunner(self.wheel, self.site)
+        rec = self._run(runner)
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertTrue(rec.get("profile_state_reset"), rec)
+        self.assertEqual(rec.get("profile_reset_reason"),
+                         "detector_v2_false_bmc_graphics_fix")
+        self.assertEqual(rec.get("profile_change_reason"),
+                         "detector_v2_false_bmc_graphics_fix")
+        self.assertEqual(rec.get("profile_old"), "gpu")
+        self.assertEqual(rec.get("profile_detected"), "cpu")
+        self.assertEqual(rec.get("profile_effective"), "cpu")
+        # The persisted state kept identity/history but dropped the
+        # stale detection result.
+        with open(os.path.join(self.state, "profile-state.json")) as fh:
+            st = json.load(fh)
+        self.assertEqual(st.get("detector_schema"), 2)
+        self.assertNotIn("detected", st)
+        self.assertNotIn("effective", st)
+        self.assertEqual(st.get("legacy_auto_profile"), "gpu")
+
+    def test_locked_profile_never_reset(self):
+        # req 13: profile_mode: locked is operator intent — the reset
+        # stage preserves it and still reports the detected value.
+        make_site(self.site, "1.1.0.dev17")
+        with open(self.config, "w") as fh:
+            fh.write("profile_mode: locked\nprofile: cluster-login\n")
+        runner = FakeRunner(
+            self.wheel, self.site,
+            profile_json={"detected_profile": "gpu",
+                          "effective_profile": "cluster-login",
+                          "profile_mode": "locked",
+                          "detector_schema": 2})
+        rec = self._run(runner)
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertFalse(rec.get("profile_state_reset"), rec)
+        self.assertEqual(rec.get("profile_reset_reason"),
+                         "locked_profile_preserved")
+        self.assertEqual(rec.get("profile_effective"), "cluster-login")
+        self.assertEqual(rec.get("profile_detected"), "gpu")
+
+    def test_profile_schema_stale_fails(self):
+        # req 29: a reconcile that reports an older detector schema
+        # than the installed detector is NOT complete.
+        make_site(self.site, "1.1.0.dev17")
+        runner = FakeRunner(
+            self.wheel, self.site,
+            profile_json={"detected_profile": "cpu",
+                          "effective_profile": "cpu",
+                          "profile_mode": "auto",
+                          "detector_schema": 1})
+        rec = self._run(runner)
+        self.assertEqual(rec["state"], "failed", rec)
+        self.assertEqual(rec["reason"], "profile_schema_stale")
+
+
+class TestReleaseImmutability(unittest.TestCase):
+    """req 18-19/37: a published version is immutable — identical bytes
+    re-index idempotently, different bytes are a hard collision."""
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="repo-")
+        self.pub = os.path.join(REPO, "bin", "cops-repo-publish")
+
+    def _publish(self, version):
+        import subprocess
+        p = subprocess.Popen(
+            [sys.executable, self.pub, "--dir", self.repo,
+             "--version", version],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = p.communicate()[0].decode("utf-8", "replace")
+        return p.returncode, out
+
+    def _wheel(self):
+        import glob
+        whl = glob.glob(os.path.join(
+            self.repo, "pypi", "packages", "cops_agent-*.whl"))
+        return whl[0] if whl else ""
+
+    def test_publish_then_identical_republish_ok(self):
+        rc, out = self._publish("9.9.9.test")
+        self.assertEqual(rc, 0, out)
+        w = self._wheel()
+        self.assertTrue(w)
+        sha = _sha256_file(w)
+        rc, out = self._publish("9.9.9.test")
+        self.assertEqual(rc, 0, out)
+        # Deterministic build — identical bytes, same hash.
+        self.assertEqual(_sha256_file(w), sha)
+
+    def test_release_version_collision(self):
+        # Publish hash A, tamper the artifact, republish the same
+        # version -> release_version_collision; A is never overwritten.
+        rc, out = self._publish("9.9.9.collide")
+        self.assertEqual(rc, 0, out)
+        w = self._wheel()
+        with open(w, "ab") as fh:
+            fh.write(b"tampered")
+        tampered_sha = _sha256_file(w)
+        rc, out = self._publish("9.9.9.collide")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("release_version_collision", out)
+        self.assertEqual(_sha256_file(w), tampered_sha,
+                         "colliding publish must never overwrite")
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        h.update(fh.read())
+    return h.hexdigest()
 
 
 class TestUpdaterApiState(unittest.TestCase):
