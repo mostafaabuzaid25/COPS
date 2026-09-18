@@ -156,4 +156,137 @@ res <- cops_bmc_creds_upsert("setup", "late", "u", password = "p",
 expect(!isTRUE(res$ok),
        "the setup token is dead once setup mode closes")
 
+# --- VNC profile block --------------------------------------------------------
+# The VNC password is a SEPARATE secret from the BMC password — write-only,
+# preserve-on-blank, replaced on set, removed with the profile, and never
+# present in list output or audit detail.
+
+res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
+                             password = "bmc-secret",
+                             vnc_enabled = TRUE, vnc_port = "5901",
+                             vnc_password = "vnc-secret-one")
+expect(isTRUE(res$ok) && isTRUE(res$data$created),
+       "profile create with a VNC password succeeds")
+expect(isTRUE(res$data$vnc$enabled) &&
+         identical(res$data$vnc$port, 5901L) &&
+         isTRUE(res$data$vnc$password_configured),
+       "upsert reports VNC enabled/port/configured without the secret")
+expect(!grepl("vnc-secret-one", deparse(res$data$vnc), fixed = TRUE),
+       "upsert response never carries the VNC password")
+
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+vp <- raw$profiles[[length(raw$profiles)]]$vnc
+expect(isTRUE(vp$enabled) && identical(vp$password, "vnc-secret-one") &&
+         identical(vp$port, 5901L),
+       "VNC block is stored in the protected profile")
+expect(identical(raw$profiles[[length(raw$profiles)]]$password, "bmc-secret"),
+       "VNC password does not overwrite the BMC password")
+expect(identical(sprintf("%o", file.info(creds_path)$mode %% 512), "600"),
+       "store stays mode 0600 with a VNC secret inside")
+
+lst <- cops_bmc_creds_list(ADMIN)
+vp_list <- lst$data$profiles[[length(lst$data$profiles)]]$vnc
+expect(isTRUE(vp_list$enabled) && identical(vp_list$port, 5901L) &&
+         isTRUE(vp_list$password_configured) &&
+         !"password" %in% names(vp_list),
+       "list reports VNC configured state, never the secret")
+expect(!grepl("vnc-secret-one",
+              paste(capture.output(str(lst)), collapse = "\n"), fixed = TRUE),
+       "stored VNC password never appears in list output")
+
+# blank VNC password on edit preserves the stored secret; new replaces it
+res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
+                             vnc_enabled = TRUE, vnc_password = "")
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(raw$profiles[[length(raw$profiles)]]$vnc$password,
+                 "vnc-secret-one"),
+       "blank VNC password on edit preserves the stored secret")
+res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
+                             vnc_enabled = TRUE, vnc_password = "vnc-secret-two")
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(raw$profiles[[length(raw$profiles)]]$vnc$password,
+                 "vnc-secret-two"),
+       "a new VNC password replaces the stored secret")
+
+# disabling VNC preserves the secret but drops the capability descriptor
+res <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
+                             vnc_enabled = FALSE)
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(identical(raw$profiles[[length(raw$profiles)]]$vnc$password,
+                 "vnc-secret-two") &&
+         identical(raw$profiles[[length(raw$profiles)]]$vnc$enabled, FALSE),
+       "disabling VNC preserves the secret and disables the flag")
+lst <- cops_bmc_creds_list(ADMIN)
+expect(!isTRUE(lst$data$profiles[[length(lst$data$profiles)]]$vnc$enabled),
+       "disabled VNC reports disabled in list")
+
+# invalid VNC port is rejected
+bad <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
+                             vnc_enabled = TRUE, vnc_port = "99999")
+expect(!isTRUE(bad$ok) && identical(bad$error$status, "invalid_request"),
+       "VNC port outside 1-65535 is rejected")
+bad <- cops_bmc_creds_upsert(ADMIN, "vnc-nodes", "ops_bmc",
+                             vnc_enabled = TRUE, vnc_port = "abc")
+expect(!isTRUE(bad$ok), "non-numeric VNC port is rejected")
+
+# audit history contains no VNC secret
+audit_blob <- paste(capture.output(str(.test_env$audit)), collapse = "\n")
+expect(!grepl("vnc-secret", audit_blob, fixed = TRUE),
+       "audit events never carry the VNC password")
+
+# --- read-only VNC endpoint test ----------------------------------------------
+cops_oob_vnc_lookup <- function(asset) {
+  if (!identical(asset, "vnc-host")) {
+    return(list(ok = FALSE, error_code = "vnc_not_configured",
+                message = "no VNC configuration on the bound credential profile"))
+  }
+  list(ok = TRUE, enabled = TRUE, port = 5901L, password = "vnc-secret-two",
+       password_configured = TRUE, profile = "vnc-nodes")
+}
+.test_env$endpoint$`vnc-host` <- list(
+  ok = TRUE, bmc_ip = "10.0.0.99", bmc_user = "ops_bmc",
+  cred = list(ok = TRUE, password = "bmc-secret", profile = "vnc-nodes"))
+
+tv <- cops_bmc_creds_test_vnc(ADMIN, "vnc-host",
+  connect = function(host, port, timeout) {
+    .test_env$vnc_probe <- list(host = host, port = port)
+    list(banner = charToRaw("RFB 003.008\n"))
+  })
+expect(isTRUE(tv$ok) && identical(tv$data$status, "reachable") &&
+         identical(tv$data$port, 5901L) &&
+         identical(.test_env$vnc_probe$host, "10.0.0.99"),
+       "read-only VNC probe reports reachable against the configured port")
+expect(!grepl("vnc-secret-two",
+              paste(capture.output(str(tv)),
+                    capture.output(str(.test_env$audit)), collapse = "\n"),
+              fixed = TRUE),
+       "the VNC probe never exposes the VNC password")
+
+tv <- cops_bmc_creds_test_vnc(ADMIN, "vnc-host",
+  connect = function(host, port, timeout) list(banner = charToRaw("hello")))
+expect(identical(tv$data$status, "protocol_unsupported"),
+       "a non-RFB banner reports protocol_unsupported")
+tv <- cops_bmc_creds_test_vnc(ADMIN, "vnc-host",
+  connect = function(host, port, timeout)
+    structure(list(message = "Connection refused"),
+              class = c("error", "condition")))
+expect(identical(tv$data$status, "refused"),
+       "a refused TCP connect reports refused")
+tv <- cops_bmc_creds_test_vnc(ADMIN, "vnc-host",
+  connect = function(host, port, timeout)
+    structure(list(message = "Timeout was reached"),
+              class = c("error", "condition")))
+expect(identical(tv$data$status, "timeout"),
+       "a timed-out connect reports timeout")
+tv <- cops_bmc_creds_test_vnc(ADMIN, "ghost-vnc")
+expect(identical(tv$data$status, "unavailable"),
+       "asset without a verified endpoint tests as unavailable")
+
+# removing the profile removes the VNC secret with it
+res <- cops_bmc_creds_remove(ADMIN, "vnc-nodes")
+raw <- fromJSON(creds_path, simplifyVector = FALSE)
+expect(!grepl("vnc-secret-two", paste(readLines(creds_path), collapse = "\n"),
+              fixed = TRUE),
+       "removing the profile removes the VNC secret from the store")
+
 cat("BMC credential service tests: OK\n")

@@ -47,12 +47,15 @@ cops_console_token_unlock <- function() {
 #' Canonical console types.  Every interactive console is presented through
 #' the same COPS grant -> websockify -> noVNC popup shell; the type selects
 #' the backend session implementation only.
-COPS_CONSOLE_TYPES <- c("ssh", "sol", "bmc_web", "kvm")
+COPS_CONSOLE_TYPES <- c("ssh", "sol", "bmc_web", "vnc")
 
 #' Deprecated type aliases.  "idrac" and "bmc" are legacy names for the
-#' embedded BMC *web* session; "kvm" is NOT an alias — it is a distinct
-#' console type with its own provider contract.
-COPS_CONSOLE_TYPE_ALIASES <- c(idrac = "bmc_web", bmc = "bmc_web")
+#' embedded BMC *web* session.  "kvm" is the retired virtual-console name:
+#' it resolves to "vnc" and succeeds ONLY when an explicit VNC profile is
+#' configured — it never maps to bmc_web and otherwise fails with
+#' vnc_not_configured.
+COPS_CONSOLE_TYPE_ALIASES <- c(idrac = "bmc_web", bmc = "bmc_web",
+                               kvm = "vnc")
 
 #' Normalize a caller-supplied console type to its canonical form.
 #' Returns NULL for unsupported types.
@@ -69,7 +72,7 @@ cops_console_type <- function(type) {
 cops_console_type_label <- function(type) {
   switch(cops_or_dash(cops_console_type(type), "console"),
     bmc_web = "BMC Web",
-    kvm     = "KVM Console",
+    vnc     = "VNC Console",
     sol     = "Serial Console",
     ssh     = "SSH Terminal",
     "Console")
@@ -89,14 +92,17 @@ cops_console_type_label <- function(type) {
 #'             x11vnc/websockify into the COPS noVNC viewer.  Vendor-neutral —
 #'             the operator drives the BMC's own web UI inside the embedded
 #'             browser.
-#'   "kvm"     - KVM / virtual console through the asset's declared
-#'             BmcKvmProvider (cops_bmc_kvm_provider).  A verified BMC
-#'             address alone never claims KVM; unsupported assets fail
-#'             honestly rather than silently degrading to bmc_web.
+#'   "vnc"     - real VNC console: a native VNC client (vncviewer/TigerVNC)
+#'             on the management host connects to the asset's configured
+#'             BMC VNC endpoint and renders the remote framebuffer on a
+#'             dedicated Xvfb display, exported through x11vnc/websockify.
+#'             Requires explicit VNC configuration on the bound credential
+#'             profile — never inferred from vendor, never bmc_web.
 #'
 #' Deprecated aliases (accepted, mapped to "bmc_web"):
 #'   "idrac", "bmc" - legacy names for the embedded BMC web console.
-#'   ("kvm" is a real console type, never an alias.)
+#'   "kvm"          - retired virtual-console name; maps to "vnc" and fails
+#'             with vnc_not_configured when no VNC profile is configured.
 #'
 #' Returns a list with session_id, viewer_url, node, console_type,
 #' console_label, target, and expires_at.
@@ -111,8 +117,9 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
-  # Deprecated aliases normalize to their canonical type; "kvm" is a real
-  # console type and never degrades to the embedded web session.
+  # Deprecated aliases normalize to their canonical type; "kvm" maps to the
+  # real VNC console and fails honestly when VNC is not configured — it
+  # never degrades to the embedded web session.
   raw_type <- cops_or_dash(as.character(type)[1L], "unknown")
   type <- cops_console_type(type)
   if (is.null(type)) {
@@ -126,7 +133,7 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
     sol = "sol:interactive",
     ssh = "ssh:interactive",
     bmc_web = "bmc:console",
-    kvm = "bmc:console")
+    vnc = "bmc:vnc:open")
   if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
       !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
     stop("Console access is not authorized")
@@ -170,7 +177,7 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
   res <- switch(
     type,
     bmc_web = cops_console_start_bmc_web(node, session_id),
-    kvm = cops_console_start_bmc_kvm(node, session_id),
+    vnc = cops_console_start_vnc(node, session_id),
     sol = cops_console_start_sol(node, session_id, actor),
     ssh = cops_console_start_ssh(node, session_id)
   )
@@ -179,6 +186,7 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
       file = cops_site()$console_token_file, append = TRUE)
   tryCatch(Sys.chmod(cops_site()$console_token_file, mode = "0600"),
            error = function(e) NULL)
+  .cops_console_write_session_meta(session_id, res, type)
 
   # The noVNC iframe path is resolved by the browser against the COPS page URL.
   # This lets the console work through reverse proxies (e.g., Open OnDemand)
@@ -217,30 +225,49 @@ cops_console_start_bmc_web <- function(node, session_id) {
   res
 }
 
-#' KVM console — the vendor virtual console through the BmcKvmProvider
-#' contract (cops_bmc_kvm_provider + cops_bmc_kvm_provider_start).  A
-#' verified BMC address alone never claims KVM support; a provider whose
-#' only mechanism is the BMC web UI is reported kvm_provider_not_implemented
-#' rather than silently degrading to the bmc_web launcher.
-cops_console_start_bmc_kvm <- function(node, session_id, actor = "") {
+#' VNC console — a REAL VNC session to the asset's BMC endpoint.
+#'
+#' Resolves the VERIFIED BMC endpoint through cops_oob_endpoint() and the
+#' explicit VNC configuration (enabled + port + password) through
+#' cops_oob_vnc_config() on the bound credential profile — never inferred
+#' from vendor, never a BMC web session.  A native VNC client renders the
+#' remote framebuffer on a dedicated Xvfb display exported through
+#' x11vnc/websockify into the noVNC viewer.  The VNC secret travels only
+#' through a protected per-session password file — never on argv, never to
+#' the browser.
+cops_console_start_vnc <- function(node, session_id, actor = "") {
   ep <- cops_oob_endpoint(node)
   if (!isTRUE(ep$ok) || !nzchar(ep$bmc_ip)) {
-    stop(paste("KVM console unavailable:",
+    stop(paste("VNC console unavailable:",
                cops_or_dash(ep$message, "no verified BMC endpoint for this asset")))
   }
-  prov <- cops_bmc_kvm_provider(node, ep)
-  cops_bmc_kvm_provider_start(prov, node, ep, session_id)
+  cfg <- cops_oob_vnc_config(node, ep)
+  if (!isTRUE(cfg$available)) {
+    stop(paste("VNC console unavailable:",
+               cops_or_dash(cfg$reason, "vnc_not_configured"), "-",
+               cops_or_dash(cfg$note, "VNC is not configured for this asset")))
+  }
+  # The secret lives only in this call frame — written to a protected
+  # per-session file by the launcher, unlinked on session teardown, and
+  # never placed on argv/logs.
+  secret <- cops_oob_vnc_lookup(node)$password
+  cops_console_start_x_session_vnc(session_id, ep$bmc_ip, cfg$port, secret)
 }
 
 #' Deprecated compatibility wrappers — the generic names are
-#' cops_console_start_bmc_web()/cops_console_start_bmc_kvm().  Old session
-#' records and out-of-tree callers keep working.
+#' cops_console_start_bmc_web()/cops_console_start_vnc().  A legacy "kvm"
+#' request reaches the VNC launcher only; it never maps to bmc_web and
+#' fails with vnc_not_configured when no VNC profile exists.
 cops_console_start_idrac <- function(node, session_id) {
   cops_console_start_bmc_web(node, session_id)
 }
 
+cops_console_start_bmc_kvm <- function(node, session_id, actor = "") {
+  cops_console_start_vnc(node, session_id, actor = actor)
+}
+
 cops_console_start_kvm <- function(node, session_id) {
-  cops_console_start_bmc_kvm(node, session_id)
+  cops_console_start_vnc(node, session_id)
 }
 
 cops_console_start_sol <- function(node, session_id, actor = "") {
@@ -359,6 +386,14 @@ cops_console_start_x_session_url <- function(session_id, url) {
   log_dir <- cops_site()$console_log_dir
   dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
 
+  # Per-session Chromium profile dir — doubles as a scoped teardown marker:
+  # cops_console_kill_processes() targets chromium-browser argv carrying
+  # this exact sid, never a host-wide pattern.  It also keeps concurrent
+  # bmc_web sessions off each other's profile singleton lock.
+  tok_dir <- dirname(cops_site()$console_token_file)
+  dir.create(tok_dir, showWarnings = FALSE, recursive = TRUE)
+  chrome_profile <- file.path(tok_dir, paste0(".chromium-", session_id))
+
   dpy <- paste0(":", display)
 
   # Start a 1920x1080 virtual X server.
@@ -394,6 +429,7 @@ cops_console_start_x_session_url <- function(session_id, url) {
     "nohup /usr/bin/chromium-browser --no-sandbox --disable-gpu --disable-dev-shm-usage ",
     "--no-first-run --no-default-browser-check --disable-extensions ",
     tls_flags,
+    "--user-data-dir=", chrome_profile, " ",
     "--window-size=1920,1080 --start-fullscreen --kiosk ",
     "--app=", url, " ",
     "> ", file.path(log_dir, "console-chromium.log"), " 2>&1 &"
@@ -438,6 +474,132 @@ cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
   cops_console_start_x_session_bmc(session_id, bmc_ip)
 }
 
+#' Write the per-session credential for the native client's -passwd file.
+#' The on-disk format is the standard VNC obfuscation produced by vncpasswd
+#' and `x11vnc -storepasswd` and read by TigerVNC's PasswordFile: the
+#' password truncated to 8 bytes, NUL-padded, DES-ECB-encrypted under the
+#' fixed VNC key e84ad660c4721ae0.  Obfuscation is at-rest hygiene only —
+#' confidentiality still comes from the 0600 mode and session-scoped
+#' lifetime.  Plaintext reaches openssl over stdin, never argv.
+cops_vnc_write_password_file <- function(password, pw_file,
+                                        openssl = "openssl") {
+  pw <- charToRaw(as.character(password)[1L])
+  pw <- c(utils::head(pw, 8L), rep(as.raw(0L), max(0L, 8L - length(pw))))
+  in_file <- tempfile(pattern = "vncpw-in-", tmpdir = dirname(pw_file))
+  file.create(in_file)
+  Sys.chmod(in_file, mode = "0600")
+  writeBin(pw, in_file)
+  file.create(pw_file)
+  Sys.chmod(pw_file, mode = "0600")
+  run <- function(extra = character()) {
+    rc <- tryCatch(
+      system2(openssl,
+              c("enc", "-des-ecb", "-K", "e84ad660c4721ae0",
+                "-nopad", "-nosalt", extra),
+              stdin = in_file, stdout = pw_file, stderr = FALSE),
+      error = function(e) -1L)
+    identical(as.integer(rc), 0L) &&
+      file.exists(pw_file) &&
+      identical(file.info(pw_file)$size, 8)
+  }
+  # OpenSSL 1.x ships DES in the default provider; OpenSSL 3.x may need the
+  # legacy provider loaded before enc can select des-ecb.
+  ok <- isTRUE(run())
+  if (!ok) {
+    file.create(pw_file)
+    Sys.chmod(pw_file, mode = "0600")
+    ok <- isTRUE(run(c("-provider", "default", "-provider", "legacy")))
+  }
+  unlink(in_file)
+  if (!ok || !isTRUE(tryCatch(Sys.chmod(pw_file, mode = "0600"),
+                              error = function(e) FALSE))) {
+    unlink(pw_file)
+    stop("VNC console unavailable: cannot protect the session credential file")
+  }
+  invisible(pw_file)
+}
+
+#' Allocate an Xvfb display, launch the native VNC client against
+#' host:port, and export the display through x11vnc — the real-VNC path.
+#'
+#' The VNC credential is written to a per-session file `.<session_id>.vncpw`
+#' inside the console-token directory (already owner-restricted), mode
+#' 0600; the client reads it through -passwd so the secret never appears on
+#' argv, in logs, or to the browser.  cops_console_kill_processes() unlinks
+#' the file and kills this display's vncviewer when the session ends.
+#' `spawn`/`sleep`/`listener_probe` are injectable for tests; the real path
+#' spawns Xvfb + vncviewer + x11vnc exactly like the BMC Web pipeline —
+#' except the framebuffer source is vncviewer, never Chromium.
+cops_console_start_x_session_vnc <- function(session_id, host, port, credential,
+                                             spawn = NULL, sleep = NULL,
+                                             listener_probe = NULL) {
+  if (is.null(spawn)) {
+    spawn <- function(bin, args, env = NULL, wait = FALSE, log = NULL) {
+      system2(bin, args, wait = wait,
+              stdout = if (!is.null(log)) log else FALSE,
+              stderr = if (!is.null(log)) log else FALSE)
+    }
+  }
+  if (is.null(sleep)) sleep <- Sys.sleep
+  res <- cops_console_find_resources()
+  display <- res$display
+  rfb_port <- res$port
+  log_dir <- cops_site()$console_log_dir
+  dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
+  dpy <- paste0(":", display)
+
+  # Protected per-session VNC credential — owner-only file inside the
+  # console-token directory.  Fails closed: never launch the client with
+  # the secret on argv or in a world-readable file.
+  tok_dir <- dirname(cops_site()$console_token_file)
+  dir.create(tok_dir, showWarnings = FALSE, recursive = TRUE)
+  pw_file <- file.path(tok_dir, paste0(".", session_id, ".vncpw"))
+  cops_vnc_write_password_file(credential, pw_file)
+
+  spawn("/usr/bin/Xvfb",
+        c(dpy, "-ac", "-screen", "0", "1600x900x24", "+extension", "RANDR",
+          "-nolisten", "tcp"),
+        wait = FALSE, log = file.path(log_dir, "console-Xvfb.log"))
+
+  # Wait until the X11 Unix socket for the display exists and settle.
+  x11_socket <- file.path("/tmp/.X11-unix", paste0("X", display))
+  for (i in 1:50) {
+    if (file.exists(x11_socket)) break
+    sleep(0.1)
+  }
+  sleep(0.5)
+
+  # Native VNC client.  `-display` binds it to THIS session's Xvfb (and
+  # makes the process discoverable for scoped cleanup + paste injection);
+  # `-passwd` reads the protected file — the secret never touches argv.
+  spawn("/usr/bin/vncviewer",
+        c("-display", dpy, "-passwd", pw_file,
+          paste0(host, "::", as.integer(port))),
+        wait = FALSE, log = file.path(log_dir, "console-vncviewer.log"))
+
+  spawn("/usr/bin/x11vnc",
+        c("-display", dpy, "-rfbport", as.character(rfb_port),
+          "-localhost", "-nopw", "-forever", "-xkb", "-onetile"),
+        wait = FALSE, log = file.path(log_dir, "console-x11vnc.log"))
+
+  if (is.null(listener_probe)) {
+    listener_probe <- function(port) {
+      check <- suppressWarnings(
+        system2("ss", c("-lnt"), stdout = TRUE, stderr = FALSE, wait = TRUE))
+      any(grepl(paste0(":", port, "\\b"), check, perl = TRUE))
+    }
+  }
+  for (i in 1:20) {
+    if (isTRUE(listener_probe(rfb_port))) break
+    sleep(0.2)
+  }
+
+  list(token = paste0(session_id, ": 127.0.0.1:", rfb_port),
+       target = paste0("127.0.0.1:", rfb_port),
+       display = display, rfb_port = rfb_port,
+       credential_file = pw_file)
+}
+
 #' Find an unused Xvfb display number and a free TCP port.
 cops_console_find_resources <- function() {
   for (i in 1:100) {
@@ -474,7 +636,7 @@ cops_console_remove_by_node <- function(node) {
 }
 
 #' Remove token file entries for a specific node and console type.
-#' Different console types for the same node (bmc_web, kvm, sol, ssh) share
+#' Different console types for the same node (bmc_web, vnc, sol, ssh) share
 #' the BMC endpoint but never evict one another — only a same-type re-click
 #' replaces an existing session.  The type is normalized first so a removal
 #' request for "bmc_web" also clears a legacy "bmc_"-prefixed session (same
@@ -584,10 +746,284 @@ cops_console_kill_processes <- function(token_line) {
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
     try(system2("pkill", c("-9", "-f", paste0("[x]term -display :", display)),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
-    # Chromium for the BMC console runs on the same X display, but the
-    # DISPLAY env is not in the cmdline.  Killing it is best-effort.
-    try(system2("pkill", c("-9", "-f", '[c]hromium-browser'),
+    # vncviewer carries -display on argv — scoped to THIS session's display.
+    try(system2("pkill", c("-9", "-f",
+                           paste0("[v]ncviewer.*-display :", display, "\\b")),
                 stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
   }
+  # Chromium for the BMC web console carries no DISPLAY on argv — it is
+  # scoped by the per-session --user-data-dir marker instead.  NEVER a
+  # host-wide pkill: other sessions (and the operator's own browser) run
+  # the same binary name.
+  sid <- sub(":.*$", "", token_line)
+  if (grepl("^[A-Za-z0-9_-]+$", sid)) {
+    try(system2("pkill", c("-9", "-f",
+                           paste0("[c]hromium-browser.*\\.chromium-", sid)),
+                stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
+  }
+  # Remove this session's protected VNC credential file, session meta, and
+  # the Chromium profile dir — all scoped by the literal session id.
+  if (grepl("^[A-Za-z0-9_-]+$", sid)) {
+    tok_dir <- tryCatch(dirname(cops_site()$console_token_file),
+                        error = function(e) "")
+    if (nzchar(cops_or_dash(tok_dir, ""))) {
+      try(unlink(file.path(tok_dir,
+                          paste0(".", sid, c(".vncpw", ".meta")))),
+          silent = TRUE)
+      try(unlink(file.path(tok_dir, paste0(".chromium-", sid)),
+                 recursive = TRUE), silent = TRUE)
+      try(unlink(file.path(tok_dir, paste0(".", sid, ".paste.lock")),
+                 recursive = TRUE), silent = TRUE)
+    }
+  }
   invisible(NULL)
+}
+
+# ---------------------------------------------------------------------------
+# VNC text paste — Shift+Insert / PASTE TEXT
+#
+# The operator's clipboard text is injected as keystrokes into the session's
+# own VNC viewer window via xdotool on that session's Xvfb display — never
+# the VNC clipboard protocol (many BMC remote consoles do not implement it),
+# never the VNC password path, and never a local shell.  The text is
+# ephemeral: held in memory only for the injection and never written to
+# disk, the Jobs journal, the audit log, or any API response.
+# ---------------------------------------------------------------------------
+
+#' Keystroke-injection tool used for VNC paste.
+cops_vnc_paste_tool <- function() "xdotool"
+
+#' Whether the injection tool exists on this host.
+cops_vnc_paste_available <- function(which_fn = NULL) {
+  if (is.null(which_fn)) which_fn <- Sys.which
+  path <- tryCatch(which_fn(cops_vnc_paste_tool()), error = function(e) "")
+  is.character(path) && length(path) >= 1L && nzchar(path[1L])
+}
+
+#' Locate the token-file line for a live session id (NULL when absent).
+#' Session ids are [A-Za-z0-9_-] only, so a literal prefix match is safe.
+.cops_console_session_line <- function(session_id) {
+  tf <- cops_site()$console_token_file
+  if (!file.exists(tf)) return(NULL)
+  lines <- readLines(tf, warn = FALSE)
+  hit <- grepl(paste0("^", session_id, ":"), lines, perl = TRUE)
+  if (!any(hit)) NULL else lines[which(hit)[1L]]
+}
+
+#' Per-session metadata written at launch: `.<session_id>.meta` JSON inside
+#' the console-token directory carrying console_type/display/rfb_port.
+#' Paste needs the X display, which is not derivable from the token line.
+.cops_console_write_session_meta <- function(session_id, res, type) {
+  tok_dir <- dirname(cops_site()$console_token_file)
+  meta <- list(console_type = type,
+               display = cops_or_dash(res$display, ""),
+               rfb_port = cops_or_dash(res$rfb_port, ""),
+               created_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
+  f <- file.path(tok_dir, paste0(".", session_id, ".meta"))
+  tryCatch({
+    writeLines(jsonlite::toJSON(meta, auto_unbox = TRUE), f)
+    Sys.chmod(f, mode = "0600")
+  }, error = function(e) NULL)
+  invisible(f)
+}
+
+.cops_console_session_meta <- function(session_id) {
+  tok_dir <- dirname(cops_site()$console_token_file)
+  f <- file.path(tok_dir, paste0(".", session_id, ".meta"))
+  if (!file.exists(f)) return(NULL)
+  tryCatch(jsonlite::fromJSON(f), error = function(e) NULL)
+}
+
+#' Ownership: the console session id embeds `_s<auth_key>_` where the key
+#' derives from the authenticated login session — a paste request must
+#' carry the same auth session, so one operator cannot type into another's
+#' console by guessing a session id.
+.cops_console_paste_owns <- function(session_id, auth_session) {
+  key <- cops_console_auth_key(auth_session)
+  !is.null(key) && grepl(paste0("_s", key, "_"), session_id, fixed = TRUE)
+}
+
+#' Structured argv runner for xdotool — every argument is passed verbatim
+#' through system2 (no shell, no interpolation).  `display` sets the
+#' session-scoped DISPLAY so keystrokes can only land in that Xvfb.
+.cops_console_xdotool_runner <- function(bin, args, display = "") {
+  env <- if (nzchar(cops_or_dash(display, ""))) paste0("DISPLAY=", display) else NULL
+  suppressWarnings(
+    system2(bin, args, env = env, stdout = TRUE, stderr = TRUE, wait = TRUE))
+}
+
+#' Inject `text` as keystrokes into the viewer window on X display
+#' `:<display>`.  `runner(bin, args, display=)` must invoke argv directly;
+#' `alive()` is consulted between keystroke events — when the session goes
+#' away it must return FALSE and injection aborts with
+#' console_session_closed.
+#'
+#' Line endings normalize to \n; newline segments inject as `Return`, tab
+#' segments as `Tab`; printable segments go through `xdotool type -- <text>`
+#' so the payload is keyboard data only — never flag-bearing or shell input.
+.cops_console_vnc_inject <- function(display, text, runner, delay_ms, alive) {
+  text <- gsub("\r\n", "\n", text, fixed = TRUE)
+  text <- gsub("\r", "\n", text, fixed = TRUE)
+  lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+
+  # Locate the session's viewer window — scoped to THIS Xvfb display only;
+  # on a session display the vncviewer window is the only visible client.
+  dpy <- paste0(":", display)
+  wids <- runner("xdotool", c("search", "--onlyvisible", "--name", "."),
+                 display = dpy)
+  wids <- wids[nzchar(trimws(wids))]
+  if (length(wids) == 0L) stop("console_window_unavailable")
+  runner("xdotool", c("windowactivate", "--sync", wids[1L]), display = dpy)
+
+  delay <- as.character(max(0L, suppressWarnings(
+    as.integer(cops_or_dash(delay_ms, 8L)))))
+  for (li in seq_along(lines)) {
+    if (!isTRUE(alive())) stop("console_session_closed")
+    segs <- strsplit(lines[li], "\t", fixed = TRUE)[[1L]]
+    for (si in seq_along(segs)) {
+      if (nzchar(segs[si])) {
+        runner("xdotool", c("type", "--clearmodifiers", "--delay", delay,
+                            "--", segs[si]), display = dpy)
+      }
+      if (si < length(segs)) {
+        if (!isTRUE(alive())) stop("console_session_closed")
+        runner("xdotool", c("key", "--clearmodifiers", "Tab"), display = dpy)
+      }
+    }
+    if (li < length(lines)) {
+      if (!isTRUE(alive())) stop("console_session_closed")
+      runner("xdotool", c("key", "--clearmodifiers", "Return"), display = dpy)
+    }
+  }
+  invisible(TRUE)
+}
+
+#' Paste text into a live VNC console session — the authenticated entry
+#' point for Shift+Insert / PASTE TEXT.
+#'
+#' Verifies the session exists, is a VNC console, and is owned by the
+#' requesting authenticated session; resolves the session's own Xvfb
+#' display; serializes one paste at a time per session; injects via
+#' xdotool.  Returns list(ok=TRUE, data=list(bytes=<n>)) — byte metadata
+#' only, the text is never echoed back or logged.
+cops_console_vnc_paste <- function(session_id, text, actor = "",
+                                   auth_session = "", runner = NULL,
+                                   tool_available = NULL) {
+  if (is.null(runner)) runner <- .cops_console_xdotool_runner
+
+  session_id <- cops_or_dash(as.character(session_id)[1L], "")
+  if (!nzchar(session_id) || !grepl("^[A-Za-z0-9_-]+$", session_id)) {
+    return(cops_error("invalid_request", "Invalid console session id"))
+  }
+  text <- as.character(text)[1L]
+  if (length(text) == 0L || is.na(text)) text <- ""
+
+  max_bytes <- as.numeric(cops_site()$console_paste_max_bytes %||% 16384)
+  nbytes <- suppressWarnings(
+    nchar(text, type = "bytes", allowNA = TRUE, keepNA = FALSE))
+  if (!is.finite(nbytes)) {
+    return(cops_error("invalid_request", "Clipboard payload is not valid text"))
+  }
+  if (nbytes > max_bytes) {
+    return(cops_error("paste_too_large",
+                      sprintf("Paste exceeds the %d-byte console paste limit",
+                              as.integer(max_bytes))))
+  }
+
+  # Session must exist (not expired/closed) and be a VNC console —
+  # bmc_web, ssh and sol sessions are never paste targets.
+  line <- .cops_console_session_line(session_id)
+  if (is.null(line)) {
+    return(cops_error("console_session_expired",
+                      "Console session expired or unknown"))
+  }
+  stype <- sub("_.*$", "", session_id)
+  if (!stype %in% c("vnc", "kvm")) {
+    return(cops_error("console_wrong_type",
+                      "Paste is only supported for VNC console sessions"))
+  }
+
+  # Ownership: session id embeds this login's auth key AND the login
+  # session must still be valid and belong to the requesting actor.
+  if (!isTRUE(.cops_console_paste_owns(session_id, auth_session))) {
+    return(cops_error("console_session_forbidden",
+                      "Console session is not owned by this login session"))
+  }
+  auth_row <- if (exists("cops_session_validate", mode = "function")) {
+    tryCatch(cops_session_validate(auth_session, touch = FALSE),
+             error = function(e) NULL)
+  } else NULL
+  if (is.null(auth_row)) {
+    return(cops_error("console_session_expired",
+                      "Authenticated session is no longer valid"))
+  }
+  if (!identical(as.character(auth_row$username[1L]), cops_or_dash(actor, ""))) {
+    return(cops_error("console_session_forbidden",
+                      "Console session is not owned by this actor"))
+  }
+
+  if (is.null(tool_available)) tool_available <- cops_vnc_paste_available()
+  if (!isTRUE(tool_available)) {
+    return(cops_error("paste_tool_missing",
+                      sprintf("%s is not installed on the management host",
+                              cops_vnc_paste_tool())))
+  }
+
+  # Resolve THIS session's X display from its launch metadata.
+  meta <- .cops_console_session_meta(session_id)
+  display <- suppressWarnings(
+    as.integer(cops_or_dash(if (is.null(meta)) "" else meta$display, "")))
+  if (is.na(display)) {
+    return(cops_error("console_window_unavailable",
+                      "The session's X display is not recorded"))
+  }
+
+  # One active paste per session — mkdir is an atomic mutex.
+  lock_dir <- file.path(dirname(cops_site()$console_token_file),
+                        paste0(".", session_id, ".paste.lock"))
+  if (!dir.create(lock_dir, showWarnings = FALSE)) {
+    return(cops_error("paste_busy",
+                      "Another paste operation is in progress for this session"))
+  }
+  on.exit(unlink(lock_dir, recursive = TRUE, force = TRUE), add = TRUE)
+
+  # Session closure during paste aborts injection immediately.
+  alive <- function() !is.null(.cops_console_session_line(session_id))
+
+  delay_ms <- as.integer(cops_site()$console_paste_key_delay_ms %||% 8L)
+  node_name <- sub("_s[0-9a-f]{20}_.*$", "", session_id)
+  node_name <- sub("^[A-Za-z]+_", "", node_name)
+  res <- tryCatch({
+    .cops_console_vnc_inject(display, text, runner, delay_ms, alive)
+    list(ok = TRUE)
+  }, error = function(e) {
+    msg <- conditionMessage(e)
+    if (identical(msg, "console_session_closed")) {
+      cops_error("console_session_closed",
+                 "Console session closed during paste")
+    } else if (identical(msg, "console_window_unavailable")) {
+      cops_error("console_window_unavailable",
+                 "VNC viewer window is unavailable")
+    } else {
+      cops_error("paste_failed",
+                 paste("Keystroke injection failed:", msg))
+    }
+  })
+
+  # Audit metadata only — byte count, never the pasted text.
+  tryCatch(
+    cops_audit_log("console_vnc_paste", target = node_name,
+                   reason = sprintf("%d bytes", as.integer(nbytes)),
+                   result = if (isTRUE(res$ok)) "ok"
+                            else cops_or_dash(res$error$status, "error"),
+                   actor = actor, session_id = auth_session,
+                   email = FALSE),
+    error = function(e) NULL)
+
+  if (!isTRUE(res$ok)) return(res)
+  list(ok = TRUE,
+       data = list(bytes = as.integer(nbytes),
+                   chars = nchar(text, type = "chars", allowNA = TRUE,
+                                 keepNA = FALSE)),
+       error = NULL)
 }

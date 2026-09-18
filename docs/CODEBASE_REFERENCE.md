@@ -173,24 +173,43 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 
 ## Interactive consoles
 
-SSH/SOL/BMC Web/KVM consoles are explicit operator workflows sharing one
+SSH/SOL/BMC Web/VNC consoles are explicit operator workflows sharing one
 noVNC popup shell. They are not monitoring collectors.
 
-Console types are canonical: `ssh`, `sol`, `bmc_web`, `kvm`
-(`idrac`/`bmc` normalize to `bmc_web`; `kvm` is never aliased). Sessions
-key on `node + console_type` so BMC Web and KVM coexist on one asset;
-popup titles carry the type label.
+Console types are canonical: `ssh`, `sol`, `bmc_web`, `vnc`
+(`idrac`/`bmc` normalize to `bmc_web`; `kvm` is a deprecated alias that
+normalizes to `vnc` — never to `bmc_web`). Sessions key on
+`node + console_type` so BMC Web and VNC coexist on one asset; popup
+titles carry the type label.
 
 `bmc_web` embeds the BMC's own web UI: Xvfb + Chromium →
 `https://<verified-bmc>/` + x11vnc + websockify (TLS errors are not
-bypassed unless `bmc_console_insecure_tls: true`). `kvm` dispatches
-through `BmcKvmProvider.start()` (`cops_bmc_kvm_provider()` resolves the
-adapter; `cops_bmc_kvm_provider_start()` executes its launcher contract
-— `embedded_browser` targets the vendor's documented standalone console
-URL through the shared X/noVNC pipeline, never the BMC Web launcher).
-Adapters without a real launcher (`generic_web`, Supermicro iKVM, Lenovo
-XCC) report `kvm_provider_not_implemented`; unknown vendors report
-`kvm_unsupported`; no silent fallback to `bmc_web`.
+bypassed unless `bmc_console_insecure_tls: true`). `vnc` launches a real
+native VNC client: `cops_oob_vnc_lookup()` resolves the bound credential
+profile's `vnc{enabled,port,password}` block (explicit configuration —
+never vendor-inferred), `cops_console_start_vnc()` writes a per-session
+0600 password file (standard VNC obfuscated form via `openssl` — the
+same bytes `vncpasswd` produces; plaintext is rejected by TigerVNC) and
+runs `vncviewer -passwd <file> <bmc>::<port>` on
+the session's Xvfb display (`cops_console_start_x_session_vnc()`, never
+the Chromium launcher). The VNC secret never reaches the browser —
+noVNC sees only the proxied local display. Missing prerequisites disable
+the control with an explicit reason (`vnc_not_configured` /
+`vnc_disabled` / `vnc_port_missing` / `vnc_password_missing` /
+`vnc_client_missing` / `provider_missing` / `endpoint_missing` /
+`credential_missing` / `permission_denied`); no silent fallback to
+`bmc_web`.
+
+VNC paste (`Shift+Insert` / `PASTE TEXT`) is keystroke injection, not
+the VNC clipboard protocol: `cops_console_vnc_paste()` validates
+session ownership (`console_type=vnc`, same bearer session), then types
+the clipboard text into the session's own Xvfb display via `xdotool`
+(`search` → `windowactivate` → `type`/`key` events; `\r\n`/`\r` →
+`Return`, `\t` → `Tab`). Paste payloads are ephemeral — never logged,
+audited beyond a byte count, stored, or echoed. `console_paste_max_bytes`
+(default 16 KiB), a per-session paste lock (`paste_busy`), and
+`console_paste_key_delay_ms` bound the path; a session that closes
+mid-paste aborts with `console_session_closed`.
 
 Interactive SSH may legitimately execute an operator shell on the target. SOL runs through the LANplus OOB provider (`sol activate`/`deactivate` inside the existing tmux/noVNC session machinery; `oob.sol.open` + `sol:interactive` required, `sol_already_active` handled with an authorized deactivate). Console authorization/session isolation must remain separate from cache read permissions.
 

@@ -77,6 +77,17 @@ openssl req -x509 -new -newkey rsa:2048 -nodes -keyout wrong.key \
     -subj "/CN=Wrong CA" -out wrong-ca.crt -days 1 2>/dev/null
 cd "$REPO"
 
+# Publish the REAL installer artifact into a scratch repo — the same
+# stamped bytes cops-api serves.  This is the exact surface that once
+# went stale in production; the e2e must exercise the published copy,
+# never the raw source.
+python3 "$REPO/bin/cops-repo-publish" --installer-only \
+    --dir "$T/repo" >/dev/null \
+    || { echo "SKIP: installer publish failed"; exit 77; }
+INSTALL="$T/repo/files/install.sh"
+grep -q 'COPS_INSTALLER_SHA256="[0-9a-f]\{64\}"' "$INSTALL" \
+    || { echo "FAIL: published installer lacks build stamp"; exit 1; }
+
 # --------------------------------------------------------- fake edge ---
 cat > "$T/fake_edge.py" <<PYEOF
 import http.server, json, os, re, socket, socketserver, ssl, subprocess, sys, tempfile
@@ -87,7 +98,9 @@ BS_FILE = os.path.join(D, "bootstrap_state.json")
 BS_TOKEN = "bst-E2ETOKEN"
 BS_JOB = "inst-e2e1"
 VER = os.environ.get("E2E_VER", "")
-INSTALL_SRC = os.environ["E2E_REPO"] + "/packaging/agent-repo/install.sh"
+# Serve the PUBLISHED installer artifact — the same bytes the real edge
+# serves (build stamp included), never the raw repo source.
+INSTALL_SRC = os.environ["E2E_INSTALL_SRC"]
 
 def bs_state():
     try:
@@ -501,7 +514,8 @@ cat > "$T/inner.sh" <<INNEOF
 E2E_T="$T"
 E2E_VER="$VER"
 E2E_REPO="$REPO"
-export E2E_T E2E_VER E2E_REPO
+E2E_INSTALL_SRC="$INSTALL"
+export E2E_T E2E_VER E2E_REPO E2E_INSTALL_SRC
 /usr/bin/python3 "$T/fake_edge.py" >>"$T/logs/edge.log" 2>&1 &
 EDGE=\$!
 # wait for the edge to answer
@@ -534,7 +548,6 @@ run_sandbox() {  # $1 = scenario script written to $T/scenario.sh
     return $?
 }
 
-INSTALL="$REPO/packaging/agent-repo/install.sh"
 CA_OP="$T/pki/agent-ca.crt"   # operator-supplied trusted CA
 SRC() { cat "$T/$1.rc" 2>/dev/null || echo 99; }
 
@@ -544,15 +557,15 @@ echo "== fresh-node E2E (sandboxed) =="
 #   fresh install+enroll (dev16) -> idempotent re-run (dev16) ->
 #   --version in-place upgrade (dev17)
 run_sandbox <<S1
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/s1.log" 2>&1
 echo \$? > "$T/s1.rc"
 # re-run while services are still up -> must no-op at the same version
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/rerun.log" 2>&1
 echo \$? > "$T/rerun.rc"
 # different --version on the enrolled node -> in-place upgrade
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --version $VER2 repo-TESTKEY >"$T/upg.log" 2>&1
 echo \$? > "$T/upg.rc"
 S1
@@ -562,6 +575,14 @@ else bad "fresh install+enroll rc=$rc"; fi
 grep -q "running versions verified" "$T/s1.log" \
     && ok "running versions verified via service APIs" \
     || bad "running-version verification absent"
+grep -q "installer build [0-9a-f]" "$T/s1.log" \
+    && ok "published installer build stamp logged" \
+    || bad "installer build stamp absent from run log"
+# The legacy failure shapes can never return: no Python tracebacks and
+# no repo-key fallthrough on any install path exercised here.
+if grep -q "AttributeError\|mint one in Agent Management" "$T/s1.log"; then
+    bad "legacy failure shape resurfaced in install output"
+else ok "no traceback/repo-key fallthrough in install output"; fi
 
 E="$T/etc-cops"; L="$T/var-cops"
 for f in ca.crt repo.key agent.key agent.crt mgmt-ca.crt pip-repo.conf \
@@ -594,7 +615,7 @@ stop_svcs
 # --- Scenario 4: fresh node, WRONG CA -> must fail ---------------------
 reset_node
 run_sandbox <<S4
-sh "$INSTALL" --server https://edge.test:3836 --ca "$T/pki/wrong-ca.crt" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$T/pki/wrong-ca.crt" \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/wrong.log" 2>&1
 echo \$? > "$T/wrong.rc"
 S4
@@ -606,7 +627,7 @@ else bad "wrong CA should fail (rc=$rc)"; fi
 # --- Scenario 5: no CA at all -> fail with instructions ---------------
 reset_node
 run_sandbox <<S5
-sh "$INSTALL" --server https://edge.test:3836 \\
+bash "$INSTALL" --server https://edge.test:3836 \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/noca.log" 2>&1
 echo \$? > "$T/noca.rc"
 S5
@@ -644,7 +665,7 @@ fi
 
 # --- Scenario 6: --ca-fp wrong fingerprint -> abort --------------------
 run_sandbox <<S6
-sh "$T/install-rendered.sh" --server https://edge.test:3836 \
+bash "$T/install-rendered.sh" --server https://edge.test:3836 \
     --ca-fp deadbeef \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/badfp.log" 2>&1
 echo \$? > "$T/badfp.rc"
@@ -659,7 +680,7 @@ reset_node
 FP=$(openssl x509 -in "$T/pki/agent-ca.crt" -noout -fingerprint -sha256 \
      | sed 's/.*=//; s/://g')
 run_sandbox <<S7
-sh "$T/install-rendered.sh" --server https://edge.test:3836 \
+bash "$T/install-rendered.sh" --server https://edge.test:3836 \
     --ca-fp "$FP" \\
     --version $VER repo-TESTKEY enr-TESTTOK cpu >"$T/fp.log" 2>&1
 echo \$? > "$T/fp.rc"
@@ -673,7 +694,7 @@ else bad "fingerprint bootstrap failed (rc=$rc)"; fi
 # --- Scenario 8: bad enr token -> enrollment refused ------------------
 reset_node
 run_sandbox <<S8
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --version $VER repo-TESTKEY enr-BADTOKEN cpu >"$T/badenr.log" 2>&1
 echo \$? > "$T/badenr.rc"
 S8
@@ -683,7 +704,7 @@ else bad "bad enr token should fail"; fi
 
 # --- Scenario 9: unavailable --version -> fail -------------------------
 run_sandbox <<S9
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --version 9.9.9 repo-TESTKEY enr-TESTTOK cpu >"$T/badver.log" 2>&1
 echo \$? > "$T/badver.rc"
 S9
@@ -696,7 +717,7 @@ else bad "unavailable version should fail (rc=$rc)"; fi
 # --- Scenario 10: deferred enrollment (key only, no enr token) ---------
 reset_node
 run_sandbox <<S10
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --version $VER repo-TESTKEY cpu >"$T/defer.log" 2>&1
 echo \$? > "$T/defer.rc"
 S10
@@ -715,11 +736,11 @@ stop_svcs
 reset_node
 rm -f "$T/bootstrap_state.json"
 run_sandbox <<S11
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --bootstrap bst-E2ETOKEN >"$T/bs.log" 2>&1
 echo \$? > "$T/bs.rc"
 # replay on the now-enrolled node -> already_completed -> exit 0
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --bootstrap bst-E2ETOKEN >"$T/bs2.log" 2>&1
 echo \$? > "$T/bs2.rc"
 S11
@@ -751,7 +772,7 @@ stop_svcs
 reset_node
 rm -f "$T/bootstrap_state.json"
 run_sandbox <<S12
-sh "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
+bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \\
     --bootstrap bst-WRONGTOKEN >"$T/bsbad.log" 2>&1
 echo \$? > "$T/bsbad.rc"
 S12

@@ -22,6 +22,8 @@ default:
       - oob:sel:read
       - oob:sol:open
       - bmc:web:open
+      - bmc:vnc:open
+      # Deprecated alias — legacy grants keep satisfying bmc:vnc:open.
       - bmc:kvm:open
     cops-power:
       - bmc:view
@@ -39,6 +41,8 @@ default:
       - oob:sel:clear
       - oob:sol:open
       - bmc:web:open
+      - bmc:vnc:open
+      # Deprecated alias — legacy grants keep satisfying bmc:vnc:open.
       - bmc:kvm:open
     # Deployment administration: credential profiles, backups, inventory
     # import/repair, site config.  Distinct from cops-auth-admin so user

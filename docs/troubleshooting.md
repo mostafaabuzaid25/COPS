@@ -139,8 +139,9 @@ IPMI). If the agent is unreachable, hardware is honestly unavailable:
 - `not_supported`/`unsupported` — the platform doesn't serve the
   capability through any local provider.
 - `oob_not_configured` — the request needed the OOB control plane but the
-  provider is disabled (`oob_lanplus`/`COPS_OOB_LANPLUS`), no KVM provider
-  exists for the asset's vendor, or no BMC endpoint exists.
+  provider is disabled (`oob_lanplus`/`COPS_OOB_LANPLUS`), no VNC
+  configuration exists on the bound credential profile, or no BMC
+  endpoint exists.
 
 ### Verify on the node (admin shell)
 
@@ -217,7 +218,9 @@ SEL clear is token-gated on the in-band path. `CopsSelService` treats the agent 
 
 A clear has three outcomes: `cleared` (verified by re-read), `sel_clear_unverified` (the command executed or may have — a timeout counts — but verification failed or found records remaining), and `sel_clear_failed` (no provider executed). `sel_clear_unverified` never publishes `events = []`: the previous record stays marked `unknown_after_clear`, the SEL tab shows `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL, and **no automatic retry runs on any provider** — investigate manually, then REFRESH SEL to reconcile. Audit distinguishes `sel.clear.executed` / `sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
 
-KVM CONSOLE availability reasons: `kvm_provider_not_implemented` (vendor adapter exists but has no real standalone launcher — e.g. Supermicro iKVM, Lenovo XCC, `generic_web`; use OPEN BMC and pick the vendor's Virtual Console there), `kvm_unsupported` (no adapter for the vendor, or `bmc_kvm = false`), `provider_missing` (Xvfb/Chromium/x11vnc not installed on the management host), `endpoint_missing` (no verified BMC address), `permission_denied`. Supported adapters: `dell_idrac` (`https://<bmc>/console`), `hpe_ilo` (`https://<bmc>/irc.htm`).
+VNC CONSOLE availability reasons: `vnc_not_configured` (the bound credential profile has no `vnc` block — enable VNC on the profile in Config → Infrastructure → BMC Credentials), `vnc_disabled` (profile VNC block present but `enabled = false`), `vnc_port_missing` (enabled but no port), `vnc_password_missing` (enabled but no VNC password stored), `vnc_client_missing` (no native `vncviewer` on the management host), `provider_missing` (Xvfb/x11vnc/websockify not installed), `endpoint_missing` (no verified BMC address), `credential_missing` (no credential profile bound to the asset), `permission_denied` (`bmc.vnc.open` not granted). The VNC console is a real native VNC client session — it is never inferred from vendor and never falls back to BMC Web; use OPEN BMC for the BMC's own web UI instead.
+
+VNC paste (`Shift+Insert` / `PASTE TEXT`) errors: `paste_too_large` (exceeds `console_paste_max_bytes`, default 16 KiB — not truncated), `paste_busy` (a paste is already in flight for that session), `paste_tool_missing` (`xdotool` not installed on the management host), `console_window_unavailable` (no VNC viewer window on the session display), `console_session_closed` (session ended mid-paste), `console_session_expired` / `console_session_forbidden` (session gone or owned by another login). If the browser denies clipboard access the popup falls back to the Paste Text dialog — the feature never depends on the remote VNC clipboard protocol.
 
 ## Network topology missing interfaces
 

@@ -133,7 +133,8 @@ OS reboot/shutdown section here.
   `POST /api/v1/slurm/nodes/<slurm_name>/drain` to the head-node exporter
 - **Resume node** button (operator with `node:resume` capability) — posts
   `POST /api/v1/slurm/nodes/<slurm_name>/resume` to the head-node exporter
-- In-tab confirmation dialog before execution
+- Shared browser confirmation overlay before execution (`cops_browser_confirm`,
+  warning severity) — it stacks over the drawer without replacing it
 - A spinner is shown while the action runs; the UI waits for the exporter's
   response and then confirms the new Slurm state by re-reading the node list
 - Action output displayed inline with the confirmed state
@@ -154,22 +155,27 @@ type-identified titles:
   embedded noVNC session (Xvfb + Chromium → `https://<bmc-ip>/` +
   x11vnc + websockify).  Needs a verified endpoint and permission — no
   LANplus credential.
-- **KVM CONSOLE** (`kvm`) — the vendor remote console through a real
-  `BmcKvmProvider` execution contract.  An adapter is enabled only when
-  it carries an executable launcher: iDRAC9's documented standalone
-  virtual console (`https://<bmc>/console`) and iLO5's Integrated Remote
-  Console (`https://<bmc>/irc.htm`) run through the same X/noVNC
-  pipeline against the vendor console URL — never the BMC Web launcher.
-  Adapters whose only mechanism is the BMC web UI (Supermicro iKVM,
-  Lenovo XCC, `generic_web`) disable the button with
-  `kvm_provider_not_implemented`; an unknown vendor reports
-  `kvm_unsupported`; an explicit `bmc_provider`/`bmc_kvm` declaration
-  wins.  It never silently opens BMC Web instead — OPEN BMC already
-  provides that workflow.
+- **VNC CONSOLE** (`vnc`) — the BMC's real VNC service through a native
+  VNC client (`vncviewer`) on the management host.  The client
+  authenticates server-side to `<verified-bmc>:<vnc-port>` using the VNC
+  password from the bound BMC credential profile, renders on a dedicated
+  Xvfb display, and is exported through x11vnc + websockify to the same
+  noVNC popup.  noVNC is only the presentation layer — the VNC password
+  never reaches the browser.  Availability requires an explicit
+  `vnc{enabled,port,password}` block on the bound profile plus the
+  native client and X runtime on the host; otherwise the button is
+  disabled with the exact reason (`vnc_not_configured`,
+  `vnc_disabled`, `vnc_port_missing`, `vnc_password_missing`,
+  `vnc_client_missing`, `credential_missing`, `endpoint_missing`,
+  `permission_denied`).  It never silently opens BMC Web instead — OPEN
+  BMC already provides that workflow.  `Shift+Insert` or the
+  `PASTE TEXT` toolbar button pastes clipboard text as server-side
+  keystroke injection (xdotool into the session's Xvfb display) — it
+  does not depend on the remote VNC clipboard protocol.
 - **SERIAL CONSOLE** (`sol`) — LANplus `sol activate` through
   `CopsOobProvider`.
 
-- SOL, SSH, KVM, and BMC Web grants are bound to the current bearer
+- SOL, SSH, VNC, and BMC Web grants are bound to the current bearer
   session with a one-way session marker and finite TTL.
 - Opening SOL never auto-attaches to another operator's pane; the prior node
   SOL payload is stopped before the new grant starts.
@@ -189,9 +195,10 @@ type-identified titles:
 - **STATUS** / **ON** / **OFF** / **RESET** / **CYCLE** — LANplus
   `chassis power` through `CopsOobProvider`; mutations only enabled when
   the drain interlock is satisfied
-- In-tab confirmation dialog for dashboard power controls; the SOL, KVM, and
-  BMC console pop-ups confirm the action directly in the console window with
-  a browser `confirm()` before execution
+- Shared browser confirmation overlay for dashboard power controls (danger
+  severity, staged nonce + drain-interlock evidence re-validated server-side);
+  the SOL, VNC, and BMC console pop-ups confirm the action directly in the
+  console window with a browser `confirm()` before execution
 - The action is not considered complete until the BMC reports the new power
   state through a separate `power-stat` call; the progress bar stays open while
   the state is polled

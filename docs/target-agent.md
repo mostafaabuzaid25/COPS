@@ -465,6 +465,20 @@ session that minted no repo key).  The operator-facing *"no repo key —
 mint one in Agent Management"* hint is reachable only in `manual`/`upgrade`
 modes — the one-command path can never fall through to it.
 
+**Served-artifact integrity.**  `GET /cops-agent.sh` and `/install.sh`
+never serve repository source directly — they serve the published copy
+at `agent-repo/files/install.sh`, which `bin/cops-repo-publish` stamps
+with `COPS_INSTALLER_GIT_SHA`/`COPS_INSTALLER_SHA256` and writes
+atomically (temp → validate → rename).  cops-api compares the embedded
+hash against the source at startup (self-healing one-shot republish)
+and on every request; a stale, missing, or unstamped artifact returns
+`503 installer_out_of_sync` rather than bootstrap code that predates
+the running revision.  The installer itself is Bash — all `curl` calls
+use argv arrays (`CURL_NET[@]`, `RESOLVE_ARGS[@]`, `CA_ARGS[@]`) and
+management selectors are normalized to canonical comma-joined strings
+before substitution, so a list-valued config can never split into
+phantom curl hostnames.
+
 Each stage reports to `POST /api/v1/bootstrap/progress` so the Jobs
 journal walks `WAITING_FOR_NODE → NETWORK_VALIDATING → NETWORK_SELECTED →
 BOOTSTRAP_STARTED → TRUST_VERIFIED → PREFLIGHT_COMPLETE →

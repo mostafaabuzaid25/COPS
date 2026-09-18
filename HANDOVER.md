@@ -32,16 +32,23 @@ network IPMI collection.  Hardware is produced on each node by its agent.
 LANplus survives ONLY inside `CopsOobProvider` as an explicit,
 operator-triggered OOB control plane (power/SOL) and as the audited
 fallback lane inside `CopsSelService` (SEL read/clear when the agent
-path fails).  OPEN BMC (`bmc_web`) and KVM CONSOLE (`kvm`) are distinct
+path fails).  OPEN BMC (`bmc_web`) and VNC CONSOLE (`vnc`) are distinct
 console session types sharing the COPS noVNC popup: bmc_web embeds the
-BMC's own web UI via Xvfb+Chromium+x11vnc+websockify; kvm dispatches
-through a real `BmcKvmProvider` execution contract
-(`cops_bmc_kvm_provider()` resolves the adapter —
-`cops_bmc_kvm_provider_start()` runs its launcher against the vendor's
-documented console URL: iDRAC9 `/console`, iLO5 `/irc.htm`; adapters
-with no real launcher — Supermicro iKVM, Lenovo XCC, generic_web —
-report `kvm_provider_not_implemented`, unknown vendors report
-`kvm_unsupported`, never aliased to bmc_web).
+BMC's own web UI via Xvfb+Chromium+x11vnc+websockify; vnc runs a native
+VNC client (`vncviewer`) on the management host against the BMC's real
+VNC endpoint — `cops_oob_vnc_lookup()` resolves the bound credential
+profile's explicit `vnc{enabled,port,password}` block (never
+vendor-inferred), the password travels through a per-session 0600 file
+to `vncviewer -passwd`, and the framebuffer rides the same
+Xvfb+x11vnc+websockify pipeline to noVNC (presentation only — the secret
+never reaches the browser).  Missing prerequisites report explicit
+reasons (`vnc_not_configured`/`vnc_disabled`/`vnc_port_missing`/
+`vnc_password_missing`/`vnc_client_missing`), never aliased to bmc_web.
+The retired `BmcKvmProvider` model is replaced by deprecated shims that
+resolve to VNC only when configured.  Operator paste
+(`Shift+Insert`/`PASTE TEXT`) injects keystrokes via `xdotool` into the
+session's own Xvfb display — not the VNC clipboard protocol — and the
+payload is ephemeral (never logged/stored/echoed).
 SNMP is a separate infrastructure collector — never in the node agent.)
 
 ### The central rule
@@ -144,13 +151,18 @@ call.
 - **Credentials**: root-only `site$bmc_creds_file`
   (`COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`, default
   `/etc/cops-hpc/bmc_creds.json`) with `node_credentials` name→profile
-  + `profiles[{id,username,password}]`.  Password reaches `ipmitool` via
-  `IPMI_PASSWORD`/`-E` only — never argv/Jobs/audit/API/browser.  Missing
-  pieces fail closed (`credential_missing`, `bmc_address_missing`).
+  + `profiles[{id,username,password,vnc{enabled,port,password}}]`.  The
+  BMC password reaches `ipmitool` via `IPMI_PASSWORD`/`-E` only; the
+  independent VNC password reaches `vncviewer` via a per-session 0600
+  file only — neither ever hits argv/Jobs/audit/API/browser.  List
+  responses expose `password_configured`/`vnc.password_configured`
+  booleans, never the secrets.  Missing pieces fail closed
+  (`credential_missing`, `bmc_address_missing`, `vnc_*`).
 - **Permissions**: `oob.view`, `oob.power.*`, `oob.sel.read/clear`,
-  `oob.sol.open`, `bmc.web.open`, `bmc.kvm.open` (see
-  `R/auth/permissions.R`; legacy `oob.idrac.open`/`oob.kvm.open` remain
-  accepted as aliases).
+  `oob.sol.open`, `bmc.web.open`, `bmc.vnc.open` (see
+  `R/auth/permissions.R`; `bmc.kvm.open` is a deprecated grant alias,
+  and legacy `oob.idrac.open`/`oob.kvm.open` remain accepted as
+  aliases).
 - **Power**: interlock `oob = TRUE` substitutes only agent-liveness;
   drain/zero-jobs/fresh evidence still required.  Mutations are
   journaled BEFORE dispatch (journal failure aborts) and audited.
@@ -161,16 +173,20 @@ call.
 - **SOL**: `sol activate` in the existing tmux/noVNC machinery;
   `sol_already_active` is detected from early pane output with an
   authorized deactivate control.
-- **BMC consoles**: `OPEN BMC` (`bmc_web`) and `KVM CONSOLE` (`kvm`) are
+- **BMC consoles**: `OPEN BMC` (`bmc_web`) and `VNC CONSOLE` (`vnc`) are
   distinct console types sharing the COPS noVNC popup.  `bmc_web` runs
   Xvfb + Chromium → `https://<bmc>/` + x11vnc + websockify — the BMC's
-  own web UI embedded in COPS.  `kvm` dispatches through
-  `BmcKvmProvider.start()` — only adapters with an executable launcher
-  are supported (iDRAC9 `/console`, iLO5 `/irc.htm` via the shared
-  X/noVNC pipeline against the vendor console URL — never the BMC Web
-  launcher); Supermicro iKVM, Lenovo XCC, and `generic_web` report
-  `kvm_provider_not_implemented`; unknown vendors report
-  `kvm_unsupported`; explicit `bmc_provider`/`bmc_kvm` declarations win.
+  own web UI embedded in COPS.  `vnc` runs a native `vncviewer` on the
+  management host → `<verified-bmc>:<vnc-port>` on a dedicated Xvfb
+  display → x11vnc + websockify — the BMC's real VNC service, with the
+  password delivered through a per-session 0600 file removed at session
+  end.  VNC requires an explicit `vnc{enabled,port,password}` block on
+  the bound credential profile (never vendor-inferred); unconfigured
+  assets report the exact reason and never degrade to `bmc_web`.
+  Deprecated `kvm`/`cops_console_start_bmc_kvm()`/`cops_bmc_kvm_*` shims
+  resolve to VNC only.  `Shift+Insert`/`PASTE TEXT` paste is `xdotool`
+  keystroke injection into the session display (`console.paste` route,
+  owner-validated, byte-counted audit, ephemeral payload).
   Sessions key on `node + console_type` and
   popup titles carry the type label.  No LANplus, no credentials in
   URLs, no unmanaged browser tabs.
@@ -397,10 +413,11 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   test/mock contamination (fixture dirs, test DBs, `COPS_TEST_MODE`,
   mock dirs) unless `COPS_DEV_INSTANCE=1`.
 - **OOB capability split**: `cops_oob_capabilities()` now returns
-  `caps_detail` — BMC web/KVM need endpoint+permission (KVM also a
-  provider — no LANplus credential); power/SEL/SOL additionally need the
-  bound credential.
-  Root cause of hidden iDRAC/KVM was twofold: every cap was gated behind
+  `caps_detail` — BMC web needs endpoint+permission; VNC needs
+  endpoint+permission+an explicit VNC-enabled credential profile;
+  power/SEL/SOL additionally need the bound LANplus credential.
+  Root cause of hidden iDRAC/KVM (now VNC) was twofold: every cap was
+  gated behind
   `has_cred`, AND `cops_oob_endpoint()` rejected the merged node *record*
   (`cops_validate_node` wants a name) so `ep$ok` was always FALSE in the
   drawer. Both fixed; the Maintenance "Out-of-Band Management" section is

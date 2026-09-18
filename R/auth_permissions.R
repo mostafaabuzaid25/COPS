@@ -21,13 +21,13 @@ cops_default_permission_map <- function() {
                         "jobs:details", "node:drain", "node:resume",
                         "collection:run",
                         # OOB read-only surface: view, power status, SEL read,
-                        # SOL session, generic BMC web/KVM navigation.
+                        # SOL session, generic BMC web + real VNC console.
                         # Mutations stay with cops-power.  The legacy
-                        # oob:idrac:open/oob:kvm:open grants remain as aliases
-                        # for sessions issued before the generic rename.
+                        # oob:idrac:open/oob:kvm:open/bmc:kvm:open grants remain
+                        # as deprecated aliases satisfying bmc:vnc:open.
                         "oob:view", "oob:power:status", "oob:sel:read",
                         "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
-                        "bmc:web:open", "bmc:kvm:open"),
+                        "bmc:web:open", "bmc:vnc:open", "bmc:kvm:open"),
     "cops-power" = c("bmc:view", "bmc:power", "sol:view",
                      "sol:interactive", "bmc:console",
                      # OOB control plane: full LANplus power/SEL/SOL surface.
@@ -35,7 +35,7 @@ cops_default_permission_map <- function() {
                      "oob:power:off", "oob:power:reset", "oob:power:cycle",
                      "oob:sel:read", "oob:sel:clear",
                      "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
-                     "bmc:web:open", "bmc:kvm:open"),
+                     "bmc:web:open", "bmc:vnc:open", "bmc:kvm:open"),
     "cops-notify-admin" = c("notifications:view", "notifications:manage",
                              "notifications:test"),
     # Custom rules are remote command fan-out, not ordinary notification
@@ -444,9 +444,19 @@ cops_expand_role_capability <- function(cap) {
   cap
 }
 
+#' Deprecated capability aliases — a stored legacy grant also satisfies its
+#' canonical replacement.  "bmc:kvm:open"/"oob:kvm:open" (retired KVM
+#' console names) grant "bmc:vnc:open"; the reverse is NOT implied at the
+#' capability layer (new grants do not masquerade as old ones).
+COPS_CAPABILITY_DEPRECATED_ALIASES <- list(
+  "bmc:vnc:open" = c("bmc:kvm:open", "oob:kvm:open"),
+  "bmc:web:open" = c("oob:idrac:open")
+)
+
 #' Expand a vector of stored capabilities/role markers.
 #' Returns "*" as soon as any marker maps to the wildcard, otherwise a sorted
-#' unique vector of concrete capabilities.
+#' unique vector of concrete capabilities.  Deprecated capability aliases
+#' expand to their canonical replacement so legacy grants keep working.
 cops_expand_capabilities <- function(caps) {
   caps <- as.character(caps)
   expanded <- character(0)
@@ -455,7 +465,14 @@ cops_expand_capabilities <- function(caps) {
     if (length(e) == 1L && e == "*") return("*")
     expanded <- c(expanded, e)
   }
-  sort(unique(expanded[nzchar(expanded)]))
+  expanded <- unique(expanded[nzchar(expanded)])
+  # Grant canonical capabilities implied by deprecated aliases.
+  implied <- unlist(lapply(names(COPS_CAPABILITY_DEPRECATED_ALIASES),
+    function(canon) {
+      if (any(COPS_CAPABILITY_DEPRECATED_ALIASES[[canon]] %in% expanded)) canon
+      else character(0)
+    }), use.names = FALSE)
+  sort(unique(c(expanded, implied)))
 }
 
 #' Set the per-user COPS application capabilities.

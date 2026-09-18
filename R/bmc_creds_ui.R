@@ -65,6 +65,9 @@ cops_bmc_creds_server <- function(input, output, session,
   creds_tick <- reactiveVal(0L)
   status <- reactiveVal(NULL)
   editing <- reactiveVal(NULL)
+  # Server-side stage for the remove confirmation — a forged confirm input
+  # with nothing staged is a no-op.
+  creds_rm_pending <- reactiveVal(NULL)
 
   can_manage <- function() {
     if (is.function(authorized)) return(isTRUE(authorized()))
@@ -86,15 +89,25 @@ cops_bmc_creds_server <- function(input, output, session,
                  cops_or_dash(res$error$message, "credential store unavailable")))
     }
     profs <- res$data$profiles
-    header <- tags$tr(tags$th("Profile ID"), tags$th("Username"),
-                    tags$th("Password"), tags$th("Vendor hint"),
-                    tags$th("Enabled"), tags$th(""))
+    header <- tags$tr(tags$th("Profile ID"), tags$th("BMC Username"),
+                    tags$th("BMC Password"), tags$th("VNC"),
+                    tags$th("Vendor Hint"), tags$th("Enabled"), tags$th(""))
     rows <- lapply(profs, function(p) {
+      vnc <- p$vnc %||% list()
+      vnc_cell <- if (!isTRUE(vnc$enabled)) {
+        if (isTRUE(vnc$password_configured) || !is.null(vnc$port))
+          cops_pill("DISABLED", "muted") else cops_pill("—", "muted")
+      } else if (!isTRUE(vnc$password_configured)) {
+        cops_pill(sprintf("NO PASSWORD :%s", cops_or_dash(vnc$port, "?")), "bad")
+      } else {
+        cops_pill(sprintf("CONFIGURED :%s", cops_or_dash(vnc$port, "?")), "good")
+      }
       tags$tr(
         tags$td(span(class = "cops-ds-value-mono", p$id)),
         tags$td(p$username),
         tags$td(if (isTRUE(p$configured))
           cops_pill("CONFIGURED", "good") else cops_pill("EMPTY", "bad")),
+        tags$td(vnc_cell),
         tags$td(cops_or_dash(p$vendor_hint)),
         tags$td(if (isTRUE(p$enabled)) "yes" else "no"),
         tags$td(
@@ -126,18 +139,62 @@ cops_bmc_creds_server <- function(input, output, session,
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
           }
-          res <- cops_bmc_creds_remove(cops_or_dash(session_user(), ""), pid,
-                                   setup_token = stok())
-          status(list(ok = isTRUE(res$ok),
-                      message = if (isTRUE(res$ok))
-                        sprintf("Profile '%s' removed (unbound: %s)",
-                                pid, paste(res$data$unbound, collapse = ", "))
-                        else cops_or_dash(res$error$message, "remove failed")))
-          creds_tick(creds_tick() + 1L)
+          res <- creds()
+          bound <- 0L
+          if (isTRUE(res$ok)) {
+            nc <- res$data$node_credentials %||% list()
+            bound <- sum(vapply(nc, function(x)
+              identical(as.character(x), pid), logical(1)))
+          }
+          nonce <- cops_confirm_new_nonce()
+          creds_rm_pending(list(pid = pid, nonce = nonce))
+          cops_browser_confirm(session,
+            title = sprintf("Delete credential profile '%s'?", pid),
+            message = sprintf("Delete the BMC credential profile '%s'?", pid),
+            confirm_label = "Delete Profile",
+            severity = "danger",
+            confirm_id = "bmc_cred_rm_confirm",
+            cancel_id = "bmc_cred_rm_cancel",
+            request_id = nonce,
+            details = list(
+              Profile = pid,
+              `Bound assets` = if (bound > 0L)
+                sprintf("%d — bound assets lose LANplus/VNC credential resolution", bound)
+                else "none",
+              Store = "stored BMC and VNC passwords are removed with the profile"))
         }, ignoreInit = TRUE, once = FALSE)
       })
     }
   }, ignoreNULL = TRUE)
+
+  # Confirm executes the staged removal — the overlay is UX only; the
+  # stage, nonce, and permission are re-checked here so a forged or stale
+  # confirm input is a no-op.
+  observeEvent(input$bmc_cred_rm_confirm, {
+    staged <- creds_rm_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$bmc_cred_rm_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    creds_rm_pending(NULL)
+    cops_confirm_dismiss(session)
+    pid <- staged$pid
+    if (!can_manage()) return()
+    res <- cops_bmc_creds_remove(cops_or_dash(session_user(), ""), pid,
+                                 setup_token = stok())
+    status(list(ok = isTRUE(res$ok),
+                message = if (isTRUE(res$ok))
+                  sprintf("Profile '%s' removed (unbound: %s)",
+                          pid, paste(res$data$unbound, collapse = ", "))
+                  else cops_or_dash(res$error$message, "remove failed")))
+    creds_tick(creds_tick() + 1L)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$bmc_cred_rm_cancel, {
+    creds_rm_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
 
   observeEvent(input$bmc_cred_add, {
     editing("")
@@ -157,13 +214,25 @@ cops_bmc_creds_server <- function(input, output, session,
                 else "New credential profile"),
         div(class = "cops-config-control-grid",
           textInput("bmc_cred_id", "Profile ID", value = pid, width = "220px"),
-          textInput("bmc_cred_user", "Username",
+          textInput("bmc_cred_user", "BMC Username",
                     value = cops_or_dash(cur$username, ""), width = "220px"),
-          passwordInput("bmc_cred_pass", "Password",
+          passwordInput("bmc_cred_pass", "BMC Password",
                         value = "", placeholder =
                           if (nzchar(pid)) "unchanged" else "required",
                         width = "220px"),
-          textInput("bmc_cred_vendor", "Vendor hint",
+          checkboxInput("bmc_cred_vnc_enabled", "VNC Console enabled",
+                        value = if (is.null(cur)) FALSE
+                                else isTRUE(cur$vnc$enabled)),
+          textInput("bmc_cred_vnc_port", "VNC Port",
+                    value = cops_or_dash(cur$vnc$port,
+                                         cops_bmc_vnc_default_port()),
+                    width = "220px"),
+          passwordInput("bmc_cred_vnc_pass", "VNC Password",
+                        value = "", placeholder =
+                          if (nzchar(pid) && isTRUE(cur$vnc$password_configured))
+                            "unchanged" else "optional",
+                        width = "220px"),
+          textInput("bmc_cred_vendor", "Vendor Hint",
                     value = cops_or_dash(cur$vendor_hint, ""),
                     placeholder = "dell / hpe / lenovo / supermicro / generic",
                     width = "220px"),
@@ -190,6 +259,9 @@ cops_bmc_creds_server <- function(input, output, session,
       password = cops_or_dash(input$bmc_cred_pass, ""),
       vendor_hint = cops_or_dash(input$bmc_cred_vendor, ""),
       enabled = isTRUE(input$bmc_cred_enabled),
+      vnc_enabled = isTRUE(input$bmc_cred_vnc_enabled),
+      vnc_port = cops_or_dash(input$bmc_cred_vnc_port, ""),
+      vnc_password = cops_or_dash(input$bmc_cred_vnc_pass, ""),
       setup_token = stok())
     status(list(ok = isTRUE(res$ok),
                 message = if (isTRUE(res$ok))
@@ -219,6 +291,8 @@ cops_bmc_creds_server <- function(input, output, session,
         tags$td(binds[[a]]),
         tags$td(
           actionButton(paste0("bmc_cred_test__", a), "Test",
+                       class = "btn btn-xs btn-default"),
+          actionButton(paste0("bmc_cred_test_vnc__", a), "Test VNC",
                        class = "btn btn-xs btn-default"),
           actionButton(paste0("bmc_cred_unbind__", a), "Unbind",
                        class = "btn btn-xs btn-default")))
@@ -274,6 +348,41 @@ cops_bmc_creds_server <- function(input, output, session,
           status(list(ok = identical(res$data$status, "reachable"),
                       message = sprintf("'%s': %s — %s",
                                         asset, label, res$data$detail)))
+        }, ignoreInit = TRUE, once = FALSE)
+        # TEST VNC is read-only: TCP reachability (+ RFB banner when
+        # visible) against the configured VNC port — no keyboard/mouse
+        # input, never the VNC secret.
+        observeEvent(input[[paste0("bmc_cred_test_vnc__", asset)]], {
+          if (!can_manage()) {
+            status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
+            return()
+          }
+          status(list(ok = TRUE,
+                      message = sprintf("Testing VNC on '%s' (read-only TCP probe)…",
+                                        asset)))
+          res <- tryCatch(
+            cops_bmc_creds_test_vnc(cops_or_dash(session_user(), ""), asset,
+                                    setup_token = stok()),
+            error = function(e) list(ok = FALSE,
+                                     error = list(message = conditionMessage(e))))
+          if (!isTRUE(res$ok)) {
+            status(list(ok = FALSE,
+                        message = cops_or_dash(res$error$message, "VNC test failed")))
+            return()
+          }
+          label <- switch(res$data$status,
+            reachable = "REACHABLE",
+            refused = "CONNECTION REFUSED",
+            unreachable = "UNREACHABLE",
+            timeout = "TIMEOUT",
+            protocol_unsupported = "PROTOCOL UNSUPPORTED",
+            vnc_not_configured = "VNC NOT CONFIGURED",
+            unavailable = "UNAVAILABLE",
+            toupper(res$data$status))
+          status(list(ok = identical(res$data$status, "reachable"),
+                      message = sprintf("'%s': VNC %s — %s",
+                                        asset, label,
+                                        cops_or_dash(res$data$detail, ""))))
         }, ignoreInit = TRUE, once = FALSE)
       })
     }

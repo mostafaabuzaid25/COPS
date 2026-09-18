@@ -130,9 +130,9 @@ cops_fixture_assert_isolation "$WORK" "${COPS_FIXTURE_WRITABLE_VARS[@]}" || {
 # --- production immutability regression -----------------------------------------
 # Snapshot metadata+hashes of protected production paths BEFORE the fixture
 # launches; compare after cleanup.  Config/credential/trust files only —
-# naturally-changing production telemetry (live collection output, console/
-# KVM token dirs, SQLite DBs and WAL/journal churn) is excluded so the check
-# measures fixture interference, not normal daemon activity.
+# naturally-changing production telemetry (live collection output, console
+# token dirs incl. legacy kvm-tokens, SQLite DBs and WAL/journal churn) is
+# excluded so the check measures fixture interference, not daemon activity.
 prot_snapshot() {
   {
     for d in /etc/cops-hpc-ops /etc/cops-hpc /etc/cops /etc/cops-agent \

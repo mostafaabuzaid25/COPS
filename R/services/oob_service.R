@@ -3,9 +3,12 @@
 # =============================================================================
 #
 # LANplus is reintroduced ONLY as an operator-triggered control plane for
-# explicit OOB functions: power control, SOL, SEL list/clear.  BMC web/KVM
-# console navigation is a separate, vendor-neutral capability driven by
-# verified BMC endpoint metadata — it never requires a LANplus credential.
+# explicit OOB functions: power control, SOL, SEL list/clear.  BMC web
+# console navigation is a vendor-neutral capability driven by verified BMC
+# endpoint metadata — it never requires a LANplus credential.  The VNC
+# console is a separate capability: a REAL VNC session to the BMC endpoint
+# through a native VNC client, enabled ONLY by explicit VNC configuration
+# on the asset's bound credential profile — never inferred from vendor.
 #
 # This is NOT a telemetry path.  Normal collection stays on the verified-HTTPS
 # Target Agent; the provider is never invoked by the collector, never as a
@@ -248,10 +251,11 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
 #'   browser navigation (bmc.web.open)
 #'       = verified BMC endpoint + permission
 #'
-#'   embedded KVM console (bmc.kvm.open)
-#'       = verified BMC endpoint + permission + an explicit KVM provider
-#'         capability (vendor-supported or operator-declared) — a BMC IP
-#'         alone never claims KVM
+#'   VNC console (bmc.vnc.open)
+#'       = verified BMC endpoint + permission + explicit VNC configuration
+#'         on the bound credential profile (enabled + port + password)
+#'         + a native VNC client on this host — a BMC IP or vendor alone
+#'         never claims VNC
 #'
 #'   LANplus functions (power.*, sel.*, sol.open)
 #'       = verified BMC endpoint + bound credential + permission
@@ -274,7 +278,7 @@ cops_oob_capabilities <- function(node, actor = NULL) {
     }
   }
   vendor <- cops_oob_vendor(node)
-  kvm_prov <- cops_bmc_kvm_provider(node, ep)
+  vnc <- cops_oob_vnc_config(node, ep)
   has_cred <- isTRUE(ep$ok) && isTRUE(ep$cred$ok)
   permitted <- function(perms) {
     is.null(actor) ||
@@ -284,35 +288,37 @@ cops_oob_capabilities <- function(node, actor = NULL) {
   }
 
   # Per-capability availability reason codes:
-  #   ""                  available
-  #   endpoint_missing    no verified BMC address
-  #   kvm_unsupported     no KVM provider exists for this asset/vendor
-  #   kvm_provider_not_implemented  vendor/adapter known, no executable
-  #                                 launcher implemented
-  #   provider_missing    embedded console runtime not installed
-  #   credential_missing  no bound OOB credential profile
-  #   permission_denied   actor lacks the permission
-  cap_state <- function(cap, perm, needs_kvm = FALSE, needs_cred = TRUE) {
+  #   ""                    available
+  #   endpoint_missing      no verified BMC address
+  #   credential_missing    no bound OOB credential profile
+  #   vnc_not_configured    bound profile carries no VNC block
+  #   vnc_disabled          VNC explicitly disabled in the profile
+  #   vnc_port_missing      VNC enabled but no port configured
+  #   vnc_password_missing  VNC enabled but no VNC secret stored
+  #   vnc_client_missing    no native VNC client on the management host
+  #   provider_missing      embedded console runtime not installed
+  #   permission_denied     actor lacks the permission
+  cap_state <- function(cap, perm, needs_vnc = FALSE, needs_cred = TRUE) {
     if (!permitted(perm))
       return(list(name = cap, available = FALSE, reason = "permission_denied"))
     if (!isTRUE(ep$ok))
       return(list(name = cap, available = FALSE, reason = "endpoint_missing"))
-    if (needs_kvm && !isTRUE(kvm_prov$supported))
+    if (needs_vnc && !isTRUE(vnc$available))
       return(list(name = cap, available = FALSE,
-                  reason = cops_or_dash(kvm_prov$reason, "kvm_unsupported")))
+                  reason = cops_or_dash(vnc$reason, "vnc_not_configured")))
     if (needs_cred && !has_cred)
       return(list(name = cap, available = FALSE, reason = "credential_missing"))
     list(name = cap, available = TRUE, reason = "")
   }
 
-  # The console capabilities also require console.open: OPEN BMC / KVM
+  # The console capabilities also require console.open: OPEN BMC / VNC
   # CONSOLE launch embedded noVNC sessions, which carry the console-grant
   # permission on top of the OOB surface grant.
   detail <- list(
     cap_state("bmc.web.open",  c("bmc.web.open", "console.open"),
               needs_cred = FALSE),
-    cap_state("bmc.kvm.open",  c("bmc.kvm.open", "console.open"),
-              needs_kvm = TRUE, needs_cred = FALSE),
+    cap_state("bmc.vnc.open",  c("bmc.vnc.open", "console.open"),
+              needs_vnc = TRUE, needs_cred = FALSE),
     cap_state("power.status",  "oob.power.status"),
     cap_state("power.on",      "oob.power.on"),
     cap_state("power.off",     "oob.power.off"),
@@ -335,7 +341,7 @@ cops_oob_capabilities <- function(node, actor = NULL) {
                    error_code = if (has_cred) "" else
                      cops_or_dash(ep$cred$error_code, "credential_missing")),
        vendor = vendor$vendor, bmc_product = vendor$product,
-       bmc_provider = kvm_prov$provider,
+       vnc = vnc,
        dell = identical(vendor$vendor, "dell"),
        caps = caps, caps_detail = detail,
        error_code = if (isTRUE(ep$ok))
@@ -386,61 +392,23 @@ cops_oob_is_dell <- function(node, ep = NULL) {
   identical(cops_oob_vendor(node)$vendor, "dell")
 }
 
-# --- BmcKvmProvider model ----------------------------------------------------
+# --- VncConsoleProvider model ------------------------------------------------
 #
-# A KVM provider is a REAL virtual-console execution path — never "open the
-# BMC web UI and click Virtual Console" (that workflow already exists as the
-# bmc_web console and must not be duplicated behind the KVM button).
+# The VNC console is a REAL VNC session to the BMC endpoint — a native VNC
+# client (vncviewer/TigerVNC) on the management host renders the remote
+# framebuffer on a dedicated Xvfb display, and the existing
+# x11vnc/websockify/noVNC pipeline carries that display to the operator's
+# browser.  It is NOT "open the BMC web UI and click Virtual Console" —
+# that workflow already exists as the bmc_web console and is never
+# duplicated behind the VNC button.
 #
-# Provider contract — each adapter implements:
-#   detect(node, endpoint)         vendor/adapter identification
-#   capabilities(node, endpoint)   provider descriptor:
-#       list(supported, provider, mode, launcher, console_path, reason, note)
-#   start(node, endpoint, session) launch the console — dispatched through
-#                                  cops_bmc_kvm_provider_start() on the
-#                                  descriptor's launcher
-#   stop(session)                  shared console session cleanup
-#   diagnostics(node, endpoint)    provider id, support state, detail
+# VNC is enabled ONLY by explicit configuration on the asset's bound BMC
+# credential profile: vnc.enabled + vnc.port + vnc.password.  A verified
+# BMC address, a detected vendor, or an available BMC web UI NEVER imply
+# VNC support — unconfigured assets report vnc_not_configured.
 #
-# Only adapters with a genuine standalone launch mechanism are supported.
-# "Embedded browser" providers point the COPS X/noVNC session at the
-# vendor's own HTML5 console entry point — the vendor console itself, not
-# the BMC dashboard.  Vendors whose only mechanism is the embedded web UI
-# report kvm_provider_not_implemented rather than re-serving bmc_web.
-#
-# KVM support is explicit, never inferred from the mere presence of a BMC
-# address: an asset with no vendor match and no declaration gets
-# kvm_unsupported.
-COPS_KVM_PROVIDERS <- list(
-  dell_idrac = list(
-    id = "dell_idrac", vendor = "dell",
-    launcher = "embedded_browser", mode = "html5_vconsole",
-    # iDRAC9's documented standalone HTML5 virtual-console entry point.
-    console_path = "/console",
-    note = "Dell iDRAC9 HTML5 Virtual Console (embedded session)"),
-  hpe_ilo = list(
-    id = "hpe_ilo", vendor = "hpe",
-    launcher = "embedded_browser", mode = "html5_irc",
-    # iLO5's documented standalone Integrated Remote Console page.
-    console_path = "/irc.htm",
-    note = "HPE iLO5 Integrated Remote Console (embedded session)"),
-  supermicro_bmc = list(
-    id = "supermicro_bmc", vendor = "supermicro",
-    launcher = NULL, mode = "unimplemented",
-    note = "Supermicro iKVM has no implemented standalone launcher"),
-  lenovo_xcc = list(
-    id = "lenovo_xcc", vendor = "lenovo",
-    launcher = NULL, mode = "unimplemented",
-    note = "XCC remote console is embedded-only — no standalone launcher"),
-  generic_web = list(
-    id = "generic_web", vendor = "generic",
-    launcher = NULL, mode = "unimplemented",
-    note = "The BMC web UI is the bmc_web console — not a KVM provider"),
-  none = list(
-    id = "none", vendor = "unknown",
-    launcher = NULL, mode = "unimplemented",
-    note = "No KVM provider is declared for this asset's vendor")
-)
+#   VncConsoleProvider.start = cops_console_start_vnc() in R/zz_console.R
+#   VncConsoleProvider.stop  = cops_console_stop() shared session cleanup
 
 #' Whether the embedded-console runtime (Xvfb + Chromium + x11vnc) exists on
 #' this management host.  Injectable for tests.
@@ -458,132 +426,199 @@ cops_bmc_console_runtime_available <- function(which_fn = NULL) {
                which_fn, logical(1)))
 }
 
-#' Resolve the KVM console provider for an asset.  Explicit declaration
-#' wins: `bmc_provider` names an adapter id, `bmc_kvm = true` resolves the
-#' detected vendor's adapter, `bmc_kvm = false` opts the asset out.  With no
-#' declaration, vendor detection picks the adapter; unknown vendors get the
-#' `none` provider.  The returned descriptor is the full provider contract —
-#' supported, provider, mode, launcher, console_path, reason, note — and
-#' `supported` is only TRUE when the adapter has an executable launcher.
-cops_bmc_kvm_provider <- function(node, ep = NULL, runtime_ok = NULL) {
-  name <- if (is.list(node)) cops_or_dash(node$hostname, node$node) else node
-  declared <- ""
-  if (is.list(node)) {
-    declared <- cops_or_dash(node$bmc_kvm, cops_or_dash(node$bmc_provider, ""))
+#' Whether a supported native VNC client exists on this management host.
+#' TigerVNC's vncviewer is the supported client.  Injectable for tests.
+cops_vnc_client_available <- function(which_fn = NULL) {
+  if (is.null(which_fn)) {
+    which_fn <- function(bin) {
+      isTRUE(tryCatch(
+        nzchar(system2("sh", c("-c", sprintf("command -v %s", shQuote(bin))),
+                       stdout = TRUE, stderr = FALSE, wait = TRUE)[1L]),
+        error = function(e) FALSE))
+    }
   }
-  if (!nzchar(declared) && exists("cops_resolve_asset", mode = "function")) {
-    a <- tryCatch(cops_resolve_asset(name, error = function(e) NULL)$asset,
+  any(vapply(c("vncviewer", "vncviewer64"), which_fn, logical(1)))
+}
+
+#' Whether the Xvfb + x11vnc export pipeline exists on this host (the VNC
+#' client is checked separately).  Injectable for tests.
+cops_vnc_pipeline_available <- function(which_fn = NULL) {
+  if (is.null(which_fn)) {
+    which_fn <- function(bin) {
+      isTRUE(tryCatch(
+        nzchar(system2("sh", c("-c", sprintf("command -v %s", shQuote(bin))),
+                       stdout = TRUE, stderr = FALSE, wait = TRUE)[1L]),
+        error = function(e) FALSE))
+    }
+  }
+  all(vapply(c("Xvfb", "x11vnc"), which_fn, logical(1)))
+}
+
+#' Resolve the VNC console configuration for a node from its bound BMC
+#' credential profile.  Returns the VNC secret in memory only — it is never
+#' written to Jobs, logs, audit, the API, or the browser.  Distinct from
+#' the LANplus credential: `password` here is the VNC password, not the
+#' BMC/IPMI account password.
+cops_oob_vnc_lookup <- function(node, creds_path = NULL) {
+  if (is.list(node)) node <- cops_or_dash(node$hostname, node$node)
+  if (is.null(creds_path)) {
+    creds_path <- tryCatch(cops_site()$bmc_creds_file, error = function(e) "")
+    if (!nzchar(cops_or_dash(creds_path, ""))) {
+      creds_path <- Sys.getenv("COPS_BMC_CREDS_FILE",
+                               Sys.getenv("COPS_BMC_CREDS",
+                                          "/etc/cops-hpc/bmc_creds.json"))
+    }
+  }
+  if (!file.exists(creds_path)) {
+    return(list(ok = FALSE, error_code = "vnc_not_configured",
+                message = "no OOB credential store is configured"))
+  }
+  cfg <- tryCatch(jsonlite::fromJSON(creds_path, simplifyVector = FALSE),
                   error = function(e) NULL)
-    if (!is.null(a)) {
-      declared <- cops_registry_str(a$bmc_provider)
-      if (is.na(declared)) declared <- cops_registry_str(a$bmc_kvm)
-    }
-    if (is.na(declared)) declared <- ""
+  if (is.null(cfg)) {
+    return(list(ok = FALSE, error_code = "vnc_not_configured",
+                message = "OOB credential store is unreadable"))
   }
-  if (!nzchar(declared) &&
-      exists("cops_identity_inventory_lookup", mode = "function")) {
-    inv <- tryCatch(cops_identity_inventory_lookup(name),
-                    error = function(e) NULL)
-    if (!is.null(inv)) {
-      declared <- cops_clean_scalar(inv$bmc_provider)
-      if (!nzchar(declared)) declared <- cops_clean_scalar(inv$bmc_kvm)
-    }
+  keys <- tryCatch(cops_asset_name_candidates(node),
+                   error = function(e) node)
+  keys <- unique(c(keys, tolower(keys)))
+  want <- NULL
+  ncreds <- cfg$node_credentials %||% list()
+  for (k in keys) {
+    v <- ncreds[[k]]
+    if (!is.null(v) && nzchar(as.character(v))) { want <- as.character(v); break }
   }
-  declared <- tolower(trimws(declared))
+  if (is.null(want)) {
+    return(list(ok = FALSE, error_code = "credential_missing",
+                profile = "",
+                message = "no BMC credential profile is bound to this asset"))
+  }
+  prof <- NULL
+  for (p in cfg$profiles %||% list()) {
+    if (identical(as.character(p$id %||% ""), want)) { prof <- p; break }
+  }
+  vnc <- prof$vnc %||% NULL
+  if (is.null(prof) || !is.list(vnc)) {
+    return(list(ok = FALSE, error_code = "vnc_not_configured",
+                profile = cops_or_dash(want, ""),
+                message = "no VNC configuration on the bound credential profile"))
+  }
+  port <- suppressWarnings(as.integer(as.character(vnc$port %||% "")[1L]))
+  if (is.na(port) || port < 1L || port > 65535L) port <- NULL
+  list(ok = TRUE, enabled = isTRUE(vnc$enabled), port = port,
+       password = as.character(vnc$password %||% ""),
+       password_configured = nzchar(as.character(vnc$password %||% "")),
+       profile = cops_or_dash(want, "default"))
+}
 
-  vendor <- cops_oob_vendor(node)$vendor
-  adapter <- NULL
-  if (nzchar(declared)) {
-    if (declared %in% c("false", "0", "no", "none", "unsupported")) {
-      return(list(supported = FALSE, provider = "none",
-                  reason = "kvm_unsupported",
-                  note = "KVM is explicitly marked unsupported for this asset."))
-    }
-    # A boolean "has KVM" flag resolves the detected vendor's adapter; an
-    # explicit adapter id selects it directly.
-    if (declared %in% c("true", "1", "yes")) {
-      matches <- Filter(function(a) identical(a$vendor, vendor),
-                        COPS_KVM_PROVIDERS)
-      adapter <- if (length(matches)) matches[[1L]] else NULL
-    } else {
-      adapter <- COPS_KVM_PROVIDERS[[declared]]
-    }
-    if (is.null(adapter)) {
-      return(list(supported = FALSE, provider = "none",
-                  reason = "kvm_unsupported",
-                  note = sprintf("Unknown KVM provider declaration '%s'.",
-                                 declared)))
-    }
-  } else {
-    matches <- Filter(function(a) identical(a$vendor, vendor),
-                      COPS_KVM_PROVIDERS)
-    adapter <- if (length(matches)) matches[[1L]] else COPS_KVM_PROVIDERS$none
-  }
+#' VncConsoleProvider.capabilities — the VNC availability descriptor for an
+#' asset.  available is TRUE only when the bound profile explicitly enables
+#' VNC with a port AND a password AND a native VNC client exists on this
+#' host.  `reason` names the exact missing prerequisite; the UI renders it
+#' instead of hiding the control.
+cops_oob_vnc_config <- function(node, ep = NULL,
+                                runtime_ok = NULL, client_ok = NULL) {
+  if (is.null(ep)) ep <- tryCatch(cops_oob_endpoint(node),
+                                  error = function(e) NULL)
+  base <- list(available = FALSE, provider = "vnc", enabled = FALSE,
+               port = NULL, password_configured = FALSE,
+               endpoint = "", reason = "endpoint_missing",
+               note = "No verified BMC endpoint for this asset")
+  if (is.null(ep) || !isTRUE(ep$ok)) return(base)
 
-  if (is.null(adapter$launcher)) {
-    reason <- if (identical(adapter$id, "none")) "kvm_unsupported"
-              else "kvm_provider_not_implemented"
-    return(list(supported = FALSE, provider = adapter$id,
-                mode = adapter$mode, launcher = NULL,
-                reason = reason, note = adapter$note))
+  vnc <- cops_oob_vnc_lookup(node)
+  if (!isTRUE(vnc$ok)) {
+    return(utils::modifyList(base, list(
+      enabled = FALSE, reason = cops_or_dash(vnc$error_code, "vnc_not_configured"),
+      note = cops_or_dash(vnc$message,
+                          "no VNC configuration on the bound credential profile"))))
+  }
+  port <- suppressWarnings(as.integer(cops_or_dash(vnc$port, "")))
+  ep_label <- if (!is.na(port) && nzchar(ep$bmc_ip))
+    sprintf("%s:%d", ep$bmc_ip, port) else ""
+  desc <- list(provider = "vnc", enabled = isTRUE(vnc$enabled),
+               port = if (is.na(port)) NULL else port,
+               password_configured = isTRUE(vnc$password_configured),
+               endpoint = ep_label, profile = cops_or_dash(vnc$profile, ""))
+  if (!isTRUE(vnc$enabled)) {
+    return(c(list(available = FALSE, reason = "vnc_disabled",
+                  note = "VNC is disabled in the bound credential profile"),
+             desc))
+  }
+  if (is.null(vnc$port)) {
+    return(c(list(available = FALSE, reason = "vnc_port_missing",
+                  note = "VNC is enabled but no VNC port is configured"),
+             desc))
+  }
+  if (!isTRUE(vnc$password_configured)) {
+    return(c(list(available = FALSE, reason = "vnc_password_missing",
+                  note = "VNC is enabled but no VNC password is stored"),
+             desc))
+  }
+  if (is.null(client_ok)) {
+    client_ok <- tryCatch(cops_vnc_client_available(), error = function(e) FALSE)
+  }
+  if (!isTRUE(client_ok)) {
+    return(c(list(available = FALSE, reason = "vnc_client_missing",
+                  note = "No native VNC client (vncviewer) is installed on this host"),
+             desc))
   }
   if (is.null(runtime_ok)) {
-    runtime_ok <- tryCatch(cops_bmc_console_runtime_available(),
+    runtime_ok <- tryCatch(cops_vnc_pipeline_available(),
                            error = function(e) FALSE)
   }
   if (!isTRUE(runtime_ok)) {
-    return(list(supported = FALSE, provider = adapter$id,
-                mode = adapter$mode, launcher = adapter$launcher,
-                reason = "provider_missing",
-                note = "Embedded console runtime (Xvfb/Chromium/x11vnc) is not installed on this host."))
+    return(c(list(available = FALSE, reason = "provider_missing",
+                  note = "Embedded console runtime (Xvfb/x11vnc) is not installed on this host"),
+             desc))
   }
-  list(supported = TRUE, provider = adapter$id, mode = adapter$mode,
-       launcher = adapter$launcher,
-       console_path = cops_or_dash(adapter$console_path, ""),
-       reason = "", note = adapter$note)
+  c(list(available = TRUE, reason = "",
+         note = "Real VNC console through the native VNC client"), desc)
 }
 
-#' BmcKvmProvider.start — execute the provider's launcher contract.  This is
-#' the ONLY path a KVM console session takes: the provider descriptor must
-#' be supported and carry an executable launcher.  The `embedded_browser`
-#' launcher shares the COPS X/noVNC presentation pipeline but targets the
-#' vendor's own console URL — it never calls the BMC Web launcher.
-cops_bmc_kvm_provider_start <- function(prov, node, ep, session_id) {
-  if (is.null(prov) || !isTRUE(prov$supported) ||
-      is.null(prov$launcher)) {
-    stop(paste("KVM console unavailable:",
-               cops_or_dash(prov$note, "no KVM provider for this asset")))
-  }
-  switch(prov$launcher,
-    embedded_browser = {
-      url <- sprintf("https://%s%s", ep$bmc_ip,
-                     cops_or_dash(prov$console_path, "/"))
-      res <- cops_console_start_x_session_url(session_id, url)
-      res$target <- paste0("bmc-kvm:", ep$bmc_ip)
-      res$provider <- prov$provider
-      res
-    },
-    stop(sprintf("KVM console unavailable: launcher '%s' is not implemented",
-                 cops_or_dash(prov$launcher, "none"))))
-}
-
-#' BmcKvmProvider.stop — shared console session cleanup.
-cops_bmc_kvm_provider_stop <- function(session_id) {
-  tryCatch(cops_console_stop(session_id), error = function(e) FALSE)
-}
-
-#' BmcKvmProvider.diagnostics — provider resolution detail for admins.
-#' Metadata only; no host contact.
-cops_bmc_kvm_diagnostics <- function(node, ep = NULL) {
+#' VncConsoleProvider.diagnostics — VNC resolution detail for admins.
+#' Metadata only; no host contact, never the secret.
+cops_oob_vnc_diagnostics <- function(node, ep = NULL) {
   if (is.null(ep)) ep <- tryCatch(cops_oob_endpoint(node),
                                   error = function(e) NULL)
-  prov <- cops_bmc_kvm_provider(node, ep)
+  cfg <- cops_oob_vnc_config(node, ep)
   list(vendor = cops_oob_vendor(node)$vendor,
-       provider = prov$provider, mode = cops_or_dash(prov$mode, ""),
-       launcher = cops_or_dash(prov$launcher, ""),
-       supported = isTRUE(prov$supported),
-       reason = cops_or_dash(prov$reason, ""),
-       note = cops_or_dash(prov$note, ""))
+       provider = "vnc",
+       available = isTRUE(cfg$available),
+       enabled = isTRUE(cfg$enabled),
+       port = cfg$port,
+       endpoint = cops_or_dash(cfg$endpoint, ""),
+       password_configured = isTRUE(cfg$password_configured),
+       reason = cops_or_dash(cfg$reason, ""),
+       note = cops_or_dash(cfg$note, ""))
+}
+
+#' DEPRECATED compatibility shim — the BmcKvmProvider model is retired.
+#' Old callers get the VNC descriptor: `supported` maps to VNC availability
+#' so a legacy "kvm" request works ONLY when an explicit VNC profile is
+#' configured, and reports vnc_not_configured otherwise.  Never maps to
+#' bmc_web.
+cops_bmc_kvm_provider <- function(node, ep = NULL, runtime_ok = NULL) {
+  cfg <- cops_oob_vnc_config(node, ep, runtime_ok = runtime_ok)
+  list(supported = isTRUE(cfg$available), provider = "vnc",
+       mode = "native_vnc",
+       launcher = if (isTRUE(cfg$available)) "vnc_client" else NULL,
+       reason = cops_or_dash(cfg$reason, "vnc_not_configured"),
+       note = cops_or_dash(cfg$note, "VNC not configured"))
+}
+
+#' DEPRECATED compatibility shim — dispatch a legacy KVM start through the
+#' VNC launcher (never the BMC Web launcher).
+cops_bmc_kvm_provider_start <- function(prov, node, ep, session_id) {
+  if (!exists("cops_console_start_vnc", mode = "function")) {
+    stop("VNC console unavailable: vnc launcher not loaded")
+  }
+  cops_console_start_vnc(node, session_id)
+}
+
+#' DEPRECATED compatibility alias — generic name is cops_oob_vnc_diagnostics().
+cops_bmc_kvm_diagnostics <- function(node, ep = NULL) {
+  cops_oob_vnc_diagnostics(node, ep)
 }
 
 # --- service operations ------------------------------------------------------
@@ -997,35 +1032,41 @@ cops_oob_idrac_url <- function(node, actor = "") {
   cops_oob_bmc_web_url(node, actor = actor)
 }
 
-#' KVM console info for an asset: resolves the explicit KVM provider
-#' capability and reports the vendor console mechanism.  KVM is never
-#' claimed from the BMC address alone — a provider with an executable
-#' launcher must exist; unsupported/unimplemented providers report their
-#' real reason rather than masquerading as the BMC Web console.
-cops_oob_kvm_console <- function(node, actor = "") {
-  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$bmc.kvm.open),
+#' VNC console info for an asset: resolves the explicit VNC configuration
+#' on the bound credential profile and reports the console endpoint.
+#' VNC is never claimed from the BMC address or vendor alone — an explicit
+#' vnc block (enabled + port + password) plus a native VNC client must
+#' exist; unconfigured assets report vnc_not_configured rather than
+#' masquerading as the BMC Web console.  Never returns the VNC secret.
+cops_oob_vnc_console <- function(node, actor = "") {
+  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$bmc.vnc.open),
                      error = function(e) FALSE))) {
     return(cops_error("permission_denied",
-                      "Permission denied: bmc.kvm.open"))
+                      "Permission denied: bmc.vnc.open"))
   }
   ep <- cops_oob_endpoint(node)
   if (!isTRUE(ep$ok)) return(cops_error(ep$error_code, ep$message))
-  prov <- cops_bmc_kvm_provider(node, ep)
-  if (!isTRUE(prov$supported)) {
-    return(cops_error(cops_or_dash(prov$reason, "kvm_unsupported"),
-                      cops_or_dash(prov$note,
-                                   "No KVM provider is configured for this asset")))
+  cfg <- cops_oob_vnc_config(node, ep)
+  if (!isTRUE(cfg$available)) {
+    return(cops_error(cops_or_dash(cfg$reason, "vnc_not_configured"),
+                      cops_or_dash(cfg$note,
+                                   "No VNC configuration for this asset")))
   }
-  cops_oob_audit(actor, cops_oob_node_name(node), "bmc.kvm.open", "ok", ep)
+  cops_oob_audit(actor, cops_oob_node_name(node), "bmc.vnc.open", "ok", ep)
   list(ok = TRUE, data = list(
-    url = sprintf("https://%s%s", ep$bmc_ip,
-                  cops_or_dash(prov$console_path, "/")),
-    provider = prov$provider, mode = cops_or_dash(prov$mode, ""),
-    launcher = cops_or_dash(prov$launcher, ""),
-    note = prov$note))
+    endpoint = cfg$endpoint, port = cfg$port,
+    provider = "vnc", mode = "native_vnc", launcher = "vnc_client",
+    note = cfg$note))
 }
 
-#' Deprecated compatibility alias — generic name is cops_oob_kvm_console().
+#' DEPRECATED compatibility alias — canonical name is cops_oob_vnc_console().
+#' A legacy "kvm" API call resolves ONLY through explicit VNC configuration;
+#' it never maps to bmc_web and returns vnc_not_configured when unset.
+cops_oob_kvm_console <- function(node, actor = "") {
+  cops_oob_vnc_console(node, actor = actor)
+}
+
+#' Deprecated compatibility alias — generic name is cops_oob_vnc_console().
 cops_oob_kvm_info <- function(node, actor = "") {
-  cops_oob_kvm_console(node, actor = actor)
+  cops_oob_vnc_console(node, actor = actor)
 }

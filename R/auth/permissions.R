@@ -52,8 +52,11 @@ COPS_PERMISSIONS <- list(
   oob.kvm.open      = "oob.kvm.open",
   # Generic BMC console navigation — vendor-neutral.  The legacy
   # oob.idrac.open/oob.kvm.open keys above remain as deprecated aliases so
-  # existing role grants keep working; new code uses bmc.web/bmc.kvm.
+  # existing role grants keep working; new code uses bmc.web/bmc.vnc.
+  # bmc.kvm.open is itself DEPRECATED — the canonical VNC permission is
+  # bmc.vnc.open; the kvm key remains so old grants keep resolving.
   bmc.web.open      = "bmc.web.open",
+  bmc.vnc.open      = "bmc.vnc.open",
   bmc.kvm.open      = "bmc.kvm.open",
   bmc.creds.manage  = "bmc.creds.manage",
   backup.manage     = "backup.manage",
@@ -72,7 +75,7 @@ COPS_ROLE_PERMISSIONS <- list(
                "agent.read", "identity.read", "vm.read",
                "oob.view", "oob.sel.read", "oob.sol.open",
                "oob.power.status", "oob.idrac.open", "oob.kvm.open",
-               "bmc.web.open", "bmc.kvm.open"),
+               "bmc.web.open", "bmc.vnc.open", "bmc.kvm.open"),
   viewer = c("node.read", "metrics.read", "hardware.read", "slurm.read",
              "bmc.read", "sel.read", "reports.read", "monitoring.read",
              "network.read", "lifecycle.read",
@@ -84,7 +87,8 @@ COPS_ROLE_PERMISSIONS <- list(
 # in R/services/* keep using the old permission names while the live auth
 # system grants capabilities through Linux groups / per-user extras.
 COPS_PERMISSION_CAPABILITY_ANY <- list(
-  console.open = c("sol:interactive", "ssh:interactive", "bmc:console")
+  console.open = c("sol:interactive", "ssh:interactive", "bmc:console",
+                   "bmc:vnc:open")
 )
 COPS_PERMISSION_CAPABILITY_ALL <- list(
   slurm.admin = c("node:drain", "node:resume")
@@ -131,6 +135,7 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   oob.idrac.open    = "oob:idrac:open",
   oob.kvm.open      = "oob:kvm:open",
   bmc.web.open      = "bmc:web:open",
+  bmc.vnc.open      = "bmc:vnc:open",
   bmc.kvm.open      = "bmc:kvm:open",
   bmc.creds.manage  = "bmc:creds:manage",
   backup.manage     = "backup:manage",
@@ -142,7 +147,11 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
 # services check the generic permissions above.
 COPS_PERMISSION_CAPABILITY_ALIAS <- list(
   bmc.web.open = c("oob:idrac:open"),
-  bmc.kvm.open = c("oob:kvm:open")
+  # VNC is the canonical console capability; legacy kvm capability grants
+  # keep satisfying it, and the new vnc grant satisfies the deprecated kvm
+  # permission for out-of-tree checks.
+  bmc.vnc.open = c("oob:kvm:open", "bmc:kvm:open"),
+  bmc.kvm.open = c("oob:kvm:open", "bmc:vnc:open")
 )
 
 #' Return the permissions granted to a role.

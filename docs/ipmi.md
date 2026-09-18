@@ -185,11 +185,12 @@ logs, Jobs, the API, or the browser — the password travels in
 
 All four interactive consoles share the COPS noVNC popup shell
 (`kvm/vnc.html` + websockify + console grant) with distinct session
-types — `ssh`, `sol`, `bmc_web`, `kvm` (`idrac`/`bmc` are compatibility
-aliases that normalize to `bmc_web`; `kvm` is never aliased).  Sessions
-key on `node + console_type`, so BMC Web and KVM coexist on the same
-asset.  Popup titles identify the type: `BMC Web — <node>`,
-`KVM Console — <node>`, `Serial Console — <node>`, `SSH Terminal — <node>`.
+types — `ssh`, `sol`, `bmc_web`, `vnc` (`idrac`/`bmc` are compatibility
+aliases that normalize to `bmc_web`; `kvm` is a deprecated alias that
+normalizes to `vnc` — never to `bmc_web`).  Sessions key on
+`node + console_type`, so BMC Web and VNC coexist on the same asset.
+Popup titles identify the type: `BMC Web — <node>`, `VNC Console —
+<node>`, `Serial Console — <node>`, `SSH Terminal — <node>`.
 
 - **SSH terminal** — unchanged; interactive SSH is a separate operator
   workflow.
@@ -200,23 +201,34 @@ asset.  Popup titles identify the type: `BMC Web — <node>`,
   `console.open` — no LANplus credential.  Credentials never enter the
   URL; certificate errors are not bypassed unless the site explicitly
   sets `bmc_console_insecure_tls: true`.
-- **KVM** (`console_type = kvm`, `cops_console_start_bmc_kvm()`) — the
-  vendor remote console through a real `BmcKvmProvider` execution
-  contract (`detect`/`capabilities`/`start`/`stop`/`diagnostics`).
-  `cops_bmc_kvm_provider()` resolves the adapter — an explicit
-  `bmc_provider`/`bmc_kvm` declaration wins, otherwise vendor detection
-  picks it — and a descriptor is only `supported` when it carries an
-  executable launcher.  `cops_bmc_kvm_provider_start()` dispatches that
-  launcher (`embedded_browser` runs the shared X/noVNC pipeline against
-  the vendor's documented standalone console URL — e.g. iDRAC9
-  `https://<bmc>/console`, iLO5 `https://<bmc>/irc.htm`); it never calls
-  the BMC Web launcher, and no URLs or ports are invented.  Adapters
-  whose only mechanism is the BMC web UI itself (Supermicro iKVM, Lenovo
-  XCC, `generic_web`) report `supported = false` with
-  `kvm_provider_not_implemented`; an unknown vendor reports
-  `kvm_unsupported`.  There is no silent fallback to BMC Web — OPEN BMC
-  already provides that workflow.  Requires `bmc.kvm.open` +
-  `console.open`.
+- **VNC Console** (`console_type = vnc`, `cops_console_start_vnc()`) —
+  the BMC's real VNC service through a native VNC client
+  (`vncviewer`) on the management host.  `cops_oob_vnc_lookup()`
+  resolves the bound credential profile's `vnc{enabled,port,password}`
+  block — explicit configuration only, never vendor-inferred — and
+  `cops_console_start_x_session_vnc()` writes the secret into a
+  per-session mode-0600 password file inside the protected token
+  directory — the standard VNC obfuscated form TigerVNC `-passwd`
+  requires (DES-ECB of the 8-byte NUL-padded password under the fixed
+  `e84ad660c4721ae0` key, via `openssl` over stdin) — then runs
+  `vncviewer -passwd <file> <verified-bmc>::<vnc-port>` on the session's
+  dedicated Xvfb display, exported through x11vnc + websockify to the
+  noVNC popup.  The VNC password never reaches the browser: not in the
+  URL, the DOM, JavaScript, Shiny inputs, WebSocket paths, Jobs, logs,
+  or audit details — noVNC sees only the proxied local framebuffer.
+  Missing prerequisites disable the control with an explicit reason
+  (`vnc_not_configured`, `vnc_disabled`, `vnc_port_missing`,
+  `vnc_password_missing`, `vnc_client_missing`, `provider_missing`,
+  `endpoint_missing`, `credential_missing`, `permission_denied`); there
+  is no silent fallback to BMC Web — OPEN BMC already provides that
+  workflow.  Requires `bmc.vnc.open` + `console.open`.
+  Operator paste (`Shift+Insert` or the `PASTE TEXT` toolbar button)
+  sends clipboard text through the authenticated
+  `console.paste` route to `cops_console_vnc_paste()`, which types it
+  into the session's own Xvfb display via `xdotool` keystroke
+  injection — independent of the remote VNC clipboard protocol.  Paste
+  payloads are ephemeral: never logged, stored, audited beyond a byte
+  count, or echoed in the response.
 - **SOL** (`console_type = sol`) — explicit LANplus session
   (`ipmitool -I lanplus sol activate`) through `CopsOobProvider`,
   permission-gated (`oob.sol.open` + `console.open`) and audited, with
@@ -226,7 +238,8 @@ asset.  Popup titles identify the type: `BMC Web — <node>`,
 
 These render in Maintenance → Out-of-Band Management with per-capability
 availability and reasons — a missing credential disables LANplus
-functions without hiding BMC Web/KVM consoles.  Maintenance holds only
+functions and the VNC console without hiding the BMC Web console.
+Maintenance holds only
 Slurm maintenance, the OOB section, and the SSH shell: SEL lives on the
 Node → SEL tab and in Hardware Issues, and there is no duplicate OS
 reboot/shutdown surface (the Target Agent host-action backend remains an

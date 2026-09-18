@@ -18,6 +18,7 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "sel.clear"           = cops_api_sel_clear(params, actor),
     "console.open"        = cops_api_console_open(params, actor, session),
     "console.close"       = cops_api_console_close(params, actor),
+    "console.paste"       = cops_api_console_paste(params, actor, session),
     # OOB control plane (LANplus provider) — explicit operator actions only.
     "oob.capabilities"    = cops_api_oob_capabilities(params, actor),
     "oob.power"           = cops_api_oob_power(params, actor),
@@ -31,7 +32,9 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "bmc.creds.remove"    = cops_api_bmc_creds_remove(params, actor),
     "bmc.creds.bind"      = cops_api_bmc_creds_bind(params, actor),
     "bmc.creds.test"      = cops_api_bmc_creds_test(params, actor),
+    "bmc.creds.test_vnc"  = cops_api_bmc_creds_test_vnc(params, actor),
     "oob.bmc_web"         = cops_api_oob_bmc_web(params, actor),
+    "oob.vnc"             = cops_api_oob_vnc(params, actor),
     "oob.kvm"             = cops_api_oob_kvm(params, actor),
     "oob.idrac"           = cops_api_oob_idrac(params, actor),
     "monitoring.status"   = cops_api_monitoring_status(params, actor),

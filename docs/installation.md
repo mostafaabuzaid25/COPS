@@ -184,6 +184,36 @@ one by itself.
 
 Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote agents automatically.
 
+### Served installer integrity
+
+`/cops-agent.sh` (and `/install.sh`) is served from the *published* artifact
+`agent-repo/files/install.sh`, never from repository source directly.  The
+publisher `bin/cops-repo-publish` stamps the artifact with
+`COPS_INSTALLER_GIT_SHA` / `COPS_INSTALLER_SHA256` at render time, writes it
+atomically (temp → validate → rename), and the installer logs its build ID on
+startup (`[cops-install] installer build <sha>…`).
+
+Consistency is enforced twice:
+
+- **cops-api startup** — `_installer_sync_status()` compares the published
+  artifact's embedded SHA256 against the repository source; on mismatch it
+  re-publishes once (self-heal).  If it is still out of sync the endpoint
+  stays gated.
+- **Serve time** — every `GET /cops-agent.sh` re-checks the published hash;
+  a stale or missing artifact returns `503 installer_out_of_sync` instead of
+  bootstrap code that no longer matches the running COPS revision.
+
+The `release-publish` action (`POST /api/v1/releases/publish`, dispatched
+through `bin/cops-collect`) runs `bin/cops-repo-publish` as part of the
+normal deployment/update workflow, so publishing is not a manual step.
+
+All installer `curl` invocations use Bash arrays (`CURL_ARGS`,
+`CURL_NET[@]`, `RESOLVE_ARGS[@]`, `CA_ARGS[@]`) — no dynamically
+concatenated command strings — and management selectors (`mgmt_ip`,
+`mgmt_interfaces`, `mgmt_cidrs`) are normalized to canonical
+comma-joined strings before substitution so a list value can never split
+into phantom hostnames.
+
 ## Slurm head installation
 
 Install the same `cops-exporter` on each configured Slurm head/login/exporter host.

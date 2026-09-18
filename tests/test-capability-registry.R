@@ -51,9 +51,10 @@ for (cap in reg) {
 
 # Reverse direction: every capability the OOB backend can report must be
 # registered (no silent backend-only surface).  Backend names are generic —
-# bmc.web.open / bmc.kvm.open have replaced the retired Dell-gated
-# idrac.open/kvm.open ids.
-oob_caps <- c("bmc.web.open" = "bmc.web.open", "bmc.kvm.open" = "bmc.kvm.open",
+# bmc.web.open / bmc.vnc.open have replaced the retired Dell-gated
+# idrac.open/kvm.open ids; bmc.kvm.open survives only as a deprecated
+# non-canonical grant alias.
+oob_caps <- c("bmc.web.open" = "bmc.web.open", "bmc.vnc.open" = "bmc.vnc.open",
               "sol.open" = "oob.sol.open",
               "power.status" = "oob.power.status",
               "power.on" = "oob.power.on", "power.off" = "oob.power.off",

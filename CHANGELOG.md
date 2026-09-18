@@ -13,6 +13,125 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Global browser confirmation overlay — one shared destructive-action modal
+
+- **Shared overlay component**: `cops_browser_confirm()`
+  (`R/browser_confirm.R` + `www/confirm-modal.js` + `www/styles.css`)
+  renders a custom browser overlay that *stacks over* the node drawer —
+  Shiny `showModal` owns a single modal container and would replace the
+  drawer, so confirmations are driven by `sendCustomMessage` instead.
+  Supports title/body/confirm/cancel labels, `info|warning|danger`
+  severity, and optional detail rows + captured inputs.  The drawer DOM
+  never reflows; inline confirmation cards are gone.
+- **Server-side staging + single-use dispatch**: every staged action
+  carries a 32-byte nonce (`cops_confirm_new_nonce`); CONFIRM echoes the
+  nonce and the dispatch observer consumes staged state *before*
+  executing — forged/replayed confirm inputs are no-ops.  Power actions
+  additionally re-validate the drain interlock, evidence id, actor, and
+  request age at confirm time (`cops_power_confirmation_validate`).
+- **Double-submit protection**: CONFIRM disables both buttons and shows
+  a spinner client-side; the server drives dismissal
+  (`cops_confirm_dismiss`) or re-enable + toast on validation failure
+  (`cops_confirm_reenable`).  `www/action-busy.js` independently
+  auto-restores `data-cops-busy` action buttons after a timeout.
+- **Migrated surfaces**: OOB power on/off/reset/cycle, SEL clear, Slurm
+  drain/resume, Clear-All-SEL, asset retire (reason+ack captured in the
+  overlay), Time Machine restore, rack removal, inventory delete,
+  cluster removal, BMC credential-profile removal, notification-rule
+  and custom-rule deletion, auth user remove/ban/revoke, invite revoke,
+  extra-permission clear, inventory wipe, and PDU bay reset.  Results
+  arrive as notifications/Jobs, never a second dialog.
+
+### Served installer integrity — published artifact can never go stale
+
+- **One authoritative source**: `packaging/agent-repo/install.sh` is
+  rendered by `bin/cops-repo-publish` into
+  `agent-repo/files/install.sh` with an embedded build stamp
+  (`COPS_INSTALLER_GIT_SHA` / `COPS_INSTALLER_SHA256`, logged at install
+  start as `[cops-install] installer build …`).  Publication is
+  temp-write → validate → atomic rename.
+- **Fail-closed serving**: cops-api `_installer_sync_status()` compares
+  the published artifact's embedded hash against the repository source
+  at startup (self-heal re-publish once) and at *every* `GET
+  /cops-agent.sh`/`/install.sh` — a stale or unstamped artifact returns
+  `503 installer_out_of_sync` instead of bootstrap code that predates
+  the running revision.  `release-publish` already invokes the
+  publisher in the normal deployment flow.
+- **curl construction hardened**: every installer `curl` uses Bash
+  arrays (`CURL_NET[@]`, `RESOLVE_ARGS[@]`, `CA_ARGS[@]`,
+  `PIN_ARGS[@]`, `ENR_ARGS[@]`) — no unquoted expansions that could
+  split a multi-word selector into phantom hostnames (`Could not
+  resolve host: hes/it` class).  `mgmt_ip`/`mgmt_interfaces`/
+  `mgmt_cidrs` selectors are normalized to canonical comma-joined
+  strings before substitution, and per-host probe values are sanitized.
+- **One-command contract**: `curl | sudo bash` enters
+  `MODE=one_command` only — bootstrap begin, CA trust, network
+  selection, package install, enrollment and service start each fail
+  closed with typed errors (`bootstrap_begin_failed`,
+  `bootstrap_network_denied`, `bootstrap_invalid_response`,
+  `NO_MGMT_NETWORK`, `PREFLIGHT`, `PACKAGE_INSTALL`, `ENROLLMENT`,
+  `SERVICE_START`, `VERIFY_MISMATCH`); the legacy "mint one in Agent
+  Management" fallthrough can never appear from a no-argument install.
+  The e2e harness now serves the *published* artifact and executes it
+  under Bash (the script is Bash — `sh` was never valid).
+
+### Console — real server-side VNC replaces the KVM abstraction
+
+- **VNC CONSOLE replaces KVM CONSOLE**: `vnc` is the canonical console
+  type.  A native `vncviewer` on the management host connects to the
+  asset's real BMC VNC endpoint on a dedicated Xvfb display, exported
+  through x11vnc + websockify into the same noVNC popup — noVNC is
+  presentation only.  `bmc_web` (Chromium) and `vnc` use separate
+  launchers; `kvm` is a deprecated alias that resolves to `vnc` and fails
+  `vnc_not_configured` when no VNC profile is configured — never
+  `bmc_web`.  Availability requires an explicit
+  `vnc{enabled,port,password}` block on the bound credential profile
+  (never vendor-inferred) plus host binaries; missing pieces surface
+  explicit reasons (`vnc_not_configured`, `vnc_disabled`,
+  `vnc_port_missing`, `vnc_password_missing`, `vnc_client_missing`,
+  `provider_missing`, `endpoint_missing`, `credential_missing`,
+  `permission_denied`).
+- **VNC secret stays server-side**: the profile's `vnc.password` lives
+  only in the root-owned 0600 BMC credential store
+  (`COPS_BMC_CREDS_FILE`), resolves into a per-session
+  `.<sid>.vncpw` file (mode 0600, unlinked at teardown), and feeds
+  `vncviewer -passwd` — never argv, URLs, DOM/JS, Shiny inputs,
+  WebSocket paths, Jobs, logs, audit, or browser storage.  The file
+  holds the standard VNC obfuscated form (DES-ECB of the NUL-padded
+  8-byte password under the fixed `e84ad660c4721ae0` key — byte-identical
+  to `vncpasswd`/`x11vnc -storepasswd` output) written by
+  `cops_vnc_write_password_file()` through `openssl enc` on stdin;
+  TigerVNC rejects plaintext password files.  List/API responses expose
+  `password_configured`/`vnc.password_configured` booleans only.
+- **Credential profiles carry a `vnc` block**: `bmc.creds.upsert`
+  accepts `vnc_enabled`/`vnc_port`/`vnc_password` (blank preserves the
+  stored secret); the Config → Infrastructure → BMC Credentials table
+  gains a VNC column and the edit form gains VNC enabled/port/password
+  (write-only); the Setup Wizard inherits both through the shared
+  component.  `bmc.creds.test_vnc` performs a read-only TCP/RFB probe.
+- **Shift+Insert / PASTE TEXT operator paste**: clipboard text is typed
+  into the session's own Xvfb VNC viewer via `xdotool` keystroke
+  injection (`console.paste` API / `console_vnc_paste` Shiny input) —
+  independent of the remote VNC clipboard protocol.  Owner-validated
+  (`console_session_forbidden`), size-capped
+  (`console_paste_max_bytes`, `paste_too_large`), single-flight
+  (`paste_busy`), aborts on session close (`console_session_closed`),
+  CRLF/CR normalize to `Return` and `\t` to `Tab`.  Payload is
+  ephemeral — byte-count audit only, never logged/stored/echoed.
+  Missing `xdotool` reports `paste_tool_missing` honestly.
+- **Permissions**: `bmc.vnc.open` / `bmc:vnc:open` is canonical
+  (`config/permissions.yml`, `COPS_PERMISSIONS`, capability registry
+  `oob_vnc_console`); `bmc.kvm.open`/`oob.kvm.open`/`oob:kvm:open`
+  remain deprecated grant aliases.
+- **Console teardown scoping fix**: `cops_console_kill_processes()`
+  no longer `pkill`s `chromium-browser` host-wide — BMC-web Chromium
+  carries a per-session `--user-data-dir=…/.chromium-<sid>` marker and
+  only that session's processes are terminated (this also fixes profile
+  singleton collisions between concurrent BMC web sessions).
+- **Dependencies**: first-install/preflight checks now include
+  `vncviewer` and `xdotool` alongside Xvfb/x11vnc/websockify/Chromium;
+  absent pieces degrade to explicit reason codes, never silent.
+
 ### Productionization — authoritative inventory, no mock runtime, OOB UI completeness
 
 - **`config/racks.csv` is the authoritative physical inventory**:

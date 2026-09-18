@@ -43,13 +43,15 @@ dir.create(Sys.getenv("COPS_CACHE_DIR"), recursive = TRUE, showWarnings = FALSE)
 rack_rows <- c(
   "comp340,KH03,4,1,cpu,192.0.2.40,root,open",
   "comp341,KH03,5,1,cpu,192.0.2.41,root,open",
+  # DRAINED fixture node — verified BMC + bound credential below, so the
+  # power interlock passes and the shared confirm modal can be exercised.
+  "comp342,KH03,8,1,cpu,192.0.2.42,root,open",
   # Vendor-neutral BMC coverage: an HPE iLO asset and an unknown-vendor
-  # asset — generic OPEN BMC must render for both; KVM is provider-gated.
+  # asset — generic OPEN BMC must render for both; VNC is profile-gated.
   "hpe001,KH03,6,1,cpu,192.0.2.50,root,open",
-  # gen001 keeps bmc_check empty — the row must stay 'unknown' so KVM
-  # resolves to the explicit kvm_unsupported reason.  (Even a 'generic'
-  # vendor would map to the generic_web adapter, which carries no real
-  # launcher → kvm_provider_not_implemented.)
+  # gen001 keeps bmc_check empty — the row must stay 'unknown' so VNC
+  # resolves to the explicit credential_missing reason (no bound profile
+  # → no VNC configuration; never vendor-inferred).
   "gen001,KH03,7,1,cpu,192.0.2.51,root,",
   "gpu001,KH01,10,2,gpu,,,",
   # One verified vertical PDU (explicit bay) + one unverified (blank ru ->
@@ -150,7 +152,7 @@ jsonlite::write_json(pdu_snap, file.path(coll, "snmp", "pdu-kh03-a.json"),
 # --- Fixture merged snapshot + generation marker -----------------------------
 now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 node <- function(h, power = "on", manufacturer = "") list(
-  hostname = h, rack = "KH03", ru = "4", profile = "CPU",
+  hostname = h, node = h, rack = "KH03", ru = "4", profile = "CPU",
   cluster = "ui-test", power = power,
   # The drawer reads node$ssh$status — a bare ssh_status string would
   # partial-match node$ssh and crash the overview tab.  Production nodes
@@ -164,16 +166,26 @@ node <- function(h, power = "on", manufacturer = "") list(
     ssh = list(state = "collected", collected_at = now),
     slurm = list(state = "collected", collected_at = now)))
 gen <- "gen-ui-fixture-0001"
-# comp340: Dell + verified BMC + bound credential -> full OOB surface.
-# comp341: Dell + verified BMC but NO credential -> BMC web/KVM available,
-# LANplus power/SEL/SOL show 'credential missing' (dependency split).
+# comp340: Dell + verified BMC + bound credential (with VNC) -> full OOB
+#          surface incl. VNC CONSOLE.
+# comp341: Dell + verified BMC but NO credential -> BMC web available;
+#          VNC + LANplus power/SEL/SOL show 'credential missing'.
 # hpe001:  HPE vendor — proves OPEN BMC is not a Dell/iDRAC product lock.
 # gen001:  no vendor metadata -> vendor 'unknown'; OPEN BMC still renders
-#          but KVM must show 'not supported' (no provider, not hidden).
+#          but VNC must show 'credential missing' (no profile, not hidden).
 nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc."),
               comp341 = node("comp341", "off", manufacturer = "Dell Inc."),
               hpe001 = node("hpe001", manufacturer = "HPE"),
               gen001 = node("gen001"))
+# comp342 — DRAINED + zero jobs + fresh Slurm evidence + bound credential:
+# the only fixture node that passes the power safety interlock, used to
+# prove the shared confirmation modal stages OOB power correctly.
+nodes[["comp342"]] <- modifyList(
+  node("comp342", manufacturer = "Dell Inc."),
+  list(slurm = list(status = "collected", collected_at = now,
+                    source_state = "collected",
+                    active_jobs = 0, safe_for_maintenance = TRUE,
+                    state = "DRAINED", reason = "ui-test")))
 # Stale legacy agent rows for the PDUs — the exact production condition
 # that made hpcc-pdu-KH06 open the server drawer.  The infra resolver must
 # still win.
@@ -260,8 +272,10 @@ bmc_creds <- Sys.getenv("COPS_BMC_CREDS_FILE")
 if (nzchar(bmc_creds)) {
   jsonlite::write_json(list(
     profiles = list(list(id = "dell_idrac", username = "fixture_oob",
-                         password = "fixture-bmc-pass-do-not-use")),
-    node_credentials = list(comp340 = "dell_idrac")),
+                         password = "fixture-bmc-pass-do-not-use",
+                         vnc = list(enabled = TRUE, port = 5901L,
+                                    password = "fixture-vnc-pass-do-not-use"))),
+    node_credentials = list(comp340 = "dell_idrac", comp342 = "dell_idrac")),
     bmc_creds, auto_unbox = TRUE)
   Sys.chmod(bmc_creds, mode = "0600")
 }

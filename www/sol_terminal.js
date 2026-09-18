@@ -168,7 +168,7 @@
     }
   });
 
-  // All interactive consoles (SSH terminal, SOL, BMC Web, KVM) present
+  // All interactive consoles (SSH terminal, SOL, BMC Web, VNC) present
   // through the same COPS-managed noVNC popup — no unmanaged external tabs.
 
   Shiny.addCustomMessageHandler("sol_close_window", function(msg) {
@@ -296,11 +296,12 @@
   });
 
   // Display labels per canonical console type — the popup toolbar and title
-  // say "BMC Web"/"KVM Console"/"Serial Console"/"SSH Terminal", never a
-  // generic "KVM" for everything.  The server may also send console_label.
+  // say "BMC Web"/"VNC Console"/"Serial Console"/"SSH Terminal".  "kvm" is
+  // a deprecated compatibility alias for the real VNC console.  The server
+  // may also send console_label.
   var CONSOLE_LABELS = {
     bmc_web: "BMC Web", bmc: "BMC Web", idrac: "BMC Web",
-    kvm: "KVM Console",
+    vnc: "VNC Console", kvm: "VNC Console",
     sol: "Serial Console",
     ssh: "SSH Terminal"
   };
@@ -315,6 +316,82 @@
     var node = escapeHtml(msg.node || "node");
     var url = escapeHtml(msg.url || "");
     var ct = escapeHtml(msg.console_type || "console");
+    var sid = escapeHtml(msg.session_id || "");
+    var isVnc = (msg.console_type || "").toLowerCase() === "vnc";
+    // VNC-only paste surface: Shift+Insert reads the operator clipboard and
+    // sends the text to the authenticated paste path; PASTE TEXT opens a
+    // manual dialog for browsers where Clipboard API access is denied.
+    // The pasted text is keyboard data only — never the VNC password.
+    var pasteToolbar = isVnc ? [
+      '    <button class="cops-console-btn" id="cops-paste-btn" onclick="copsPasteDialog()">PASTE TEXT</button>',
+      '    <span class="cops-paste-status" id="cops-paste-status"></span>'
+    ] : [];
+    var pasteDialog = isVnc ? [
+      '  <div class="cops-paste-overlay" id="cops-paste-overlay" style="display:none;">',
+      '    <div class="cops-paste-dialog">',
+      '      <div class="cops-paste-title">Paste text into console</div>',
+      '      <div class="cops-paste-hint">Text is typed into the remote console as keystrokes. Multiline paste is supported.</div>',
+      '      <textarea id="cops-paste-text" rows="7" spellcheck="false" autocomplete="off"></textarea>',
+      '      <div class="cops-paste-actions">',
+      '        <button class="cops-console-btn" onclick="copsPasteCancel()">Cancel</button>',
+      '        <button class="cops-console-btn success" onclick="copsPasteSend()">Send</button>',
+      '      </div>',
+      '    </div>',
+      '  </div>'
+    ] : [];
+    var pasteScript = isVnc ? [
+      '    function copsPasteStatus(m) {',
+      '      var el = document.getElementById("cops-paste-status");',
+      '      if (el) { el.textContent = m || ""; }',
+      '    }',
+      '    window.copsPasteResult = copsPasteStatus;',
+      '    function copsPasteSendText(t) {',
+      '      if (typeof t !== "string" || !t.length) { copsPasteStatus("Clipboard is empty"); return; }',
+      '      seq++;',
+      '      try {',
+      '        window.opener.Shiny.setInputValue("console_vnc_paste",',
+      '          { session_id: "' + sid + '", text: t, seq: seq }, {priority: "event"});',
+      '        copsPasteStatus("Pasting\u2026");',
+      '      } catch (e) { copsPasteStatus("Paste unavailable — connection lost"); }',
+      '    }',
+      '    function copsPasteClipboard() {',
+      '      if (navigator.clipboard && navigator.clipboard.readText) {',
+      '        navigator.clipboard.readText().then(function (t) {',
+      '          copsPasteSendText(t);',
+      '        }).catch(function () {',
+      '          copsPasteStatus("Clipboard permission denied — use Paste Text");',
+      '          copsPasteDialog();',
+      '        });',
+      '      } else { copsPasteDialog(); }',
+      '    }',
+      '    function copsPasteDialog() {',
+      '      var ov = document.getElementById("cops-paste-overlay");',
+      '      if (!ov) return;',
+      '      ov.style.display = "flex";',
+      '      var ta = document.getElementById("cops-paste-text");',
+      '      ta.value = "";',
+      '      ta.focus();',
+      '    }',
+      '    function copsPasteCancel() {',
+      '      var ov = document.getElementById("cops-paste-overlay");',
+      '      if (ov) ov.style.display = "none";',
+      '    }',
+      '    function copsPasteSend() {',
+      '      var ta = document.getElementById("cops-paste-text");',
+      '      var t = ta ? ta.value : "";',
+      '      copsPasteCancel();',
+      '      if (t && t.length) copsPasteSendText(t);',
+      '    }',
+      '    // Shift+Insert anywhere in the VNC window → paste.  Scoped to this',
+      '    // console window only — no global interception outside it.',
+      '    document.addEventListener("keydown", function (e) {',
+      '      if (e.shiftKey && (e.key === "Insert" || e.keyCode === 45)) {',
+      '        e.preventDefault();',
+      '        copsPasteClipboard();',
+      '      }',
+      '      if (e.key === "Escape") copsPasteCancel();',
+      '    });'
+    ] : [];
     return [
       '<!DOCTYPE html>',
       '<html lang="en"><head>',
@@ -331,18 +408,27 @@
       '  .cops-console-btn.success { color: #3fb950; }',
       '  .cops-console-btn.warning { color: #f0883e; }',
       '  .cops-console-btn.danger { color: #f85149; }',
+      '  .cops-paste-status { font-size: 11px; color: #8b949e; }',
       '  .cops-console-view { flex: 1; overflow: hidden; }',
       '  .cops-console-view iframe { width: 100%; height: 100%; border: none; }',
+      '  .cops-paste-overlay { position: fixed; inset: 0; background: rgba(1,4,9,.6); display: flex; align-items: center; justify-content: center; z-index: 10; }',
+      '  .cops-paste-dialog { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 14px; width: 440px; max-width: 90vw; }',
+      '  .cops-paste-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }',
+      '  .cops-paste-hint { font-size: 11px; color: #8b949e; margin-bottom: 8px; }',
+      '  .cops-paste-dialog textarea { width: 100%; background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px; padding: 6px; font-family: "SF Mono","Fira Code","DejaVu Sans Mono",monospace; font-size: 12px; resize: vertical; }',
+      '  .cops-paste-actions { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }',
       '</style>',
       '</head><body>',
       '  <div class="cops-console-toolbar">',
       '    <div class="cops-console-title">' + ctype + ' &mdash; ' + node + '</div>',
+    ].concat(pasteToolbar, [
       '    <button class="cops-console-btn success" onclick="copsPower(\'on\')">Power ON</button>',
       '    <button class="cops-console-btn danger" onclick="copsPower(\'off\')">Power OFF</button>',
       '    <button class="cops-console-btn warning" onclick="copsPower(\'reset\')">Reset</button>',
       '    <button class="cops-console-btn danger" onclick="copsDisconnect()">Disconnect</button>',
       '  </div>',
-      '  <div class="cops-console-view"><iframe src="' + url + '"></iframe></div>',
+      '  <div class="cops-console-view"><iframe src="' + url + '"></iframe></div>'
+    ], pasteDialog, [
       '  <script>',
       '    var seq = 0;',
       '    function copsPower(cmd) {',
@@ -356,11 +442,16 @@
       '      seq++;',
       '      try { window.opener.Shiny.setInputValue("console_popup_disconnect", "' + node + '|' + ct + '|" + seq, {priority: "event"}); } catch(e) {}',
       '      setTimeout(function() { window.close(); }, 300);',
-      '    }',
+      '    }'
+    ], pasteScript, [
       '  </script>',
       '</body></html>'
-    ].join('\n');
+    ]).join('\n');
   }
+
+  // Console popup windows by session id — the paste result handler writes
+  // status back into the correct window's toolbar.
+  var copsConsoleSessions = {};
 
   Shiny.addCustomMessageHandler("open_console_window", function(msg) {
     var ctype = consoleLabel(msg);
@@ -394,7 +485,17 @@
       w.document.write(buildConsoleHtml(msg));
       w.document.close();
       w.document.title = ctype + " — " + (msg.node || "node");
+      if (msg.session_id) copsConsoleSessions[msg.session_id] = w;
       w.focus();
+    }
+  });
+
+  // Paste result feedback: the popup's copsPasteResult hook receives only
+  // a status string — the pasted text is never echoed back.
+  Shiny.addCustomMessageHandler("console_paste_result", function(msg) {
+    var w = msg && msg.session_id ? copsConsoleSessions[msg.session_id] : null;
+    if (w && !w.closed && typeof w.copsPasteResult === "function") {
+      w.copsPasteResult(msg.message || "");
     }
   });
 
@@ -404,6 +505,12 @@
     }
     if (copsSshWindow && !copsSshWindow.closed) {
       try { copsSshWindow.close(); } catch (e) {}
+    }
+    for (var k in copsConsoleSessions) {
+      var cw = copsConsoleSessions[k];
+      if (cw && !cw.closed) {
+        try { cw.close(); } catch (e) {}
+      }
     }
   });
 })();

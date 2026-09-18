@@ -7,7 +7,11 @@
 #     hygiene) with an injected runner — no real ipmitool, no real BMC;
 #   * permission/confirmation gating and clean failure normalization;
 #   * the telemetry plane never reaches the provider (static assertions);
-#   * iDRAC/KVM are verified-metadata browser navigation, not LANplus.
+#   * iDRAC/BMC-web are verified-metadata browser navigation, not LANplus;
+#   * VNC is a REAL native-client console gated by explicit credential-
+#     profile configuration — never inferred from vendor or BMC address,
+#     never the bmc_web launcher, and the VNC secret never leaves the
+#     server-side launcher.
 
 suppressPackageStartupMessages(library(jsonlite))
 
@@ -27,7 +31,9 @@ dir.create(tmp, recursive = TRUE)
 creds_path <- file.path(tmp, "bmc_creds.json")
 writeLines(toJSON(list(
   profiles = list(list(id = "dell-idrac", username = "cops_oob",
-                       password = "s3cret-not-in-argv")),
+                       password = "s3cret-not-in-argv",
+                       vnc = list(enabled = TRUE, port = 5901L,
+                                  password = "vnc-s3cret-different"))),
   node_credentials = list(comp340 = "dell-idrac"),
   username = "fallback_user", password = ""
 ), auto_unbox = TRUE), creds_path)
@@ -93,7 +99,8 @@ cops_bmc_map_entries <- function(path = NULL) .test_env$bmc_map
                        "oob.power.cycle", "oob.power.status", "oob.sel.read",
                        "oob.sel.clear", "oob.sol.open", "oob.idrac.open",
                        "oob.kvm.open", "oob.view", "console.open",
-                       "bmc.web.open", "bmc.kvm.open", "bmc.creds.manage")
+                       "bmc.web.open", "bmc.vnc.open", "bmc.kvm.open",
+                       "bmc.creds.manage")
 COPS_PERMISSIONS <- lapply(.test_env$allowed, function(x) x)
 names(COPS_PERMISSIONS) <- .test_env$allowed
 cops_is_permitted <- function(actor, perm) {
@@ -119,6 +126,9 @@ cops_sol_stop <- function(node, token = NULL) list(ok = TRUE)
 cops_agent_for_node <- function(node_name, con = NULL) NULL
 
 source(file.path(repo, "R", "services", "oob_service.R"))
+# The real VNC console entry point — its launchers (x session, token file)
+# are stubbed below; the endpoint/credential/config resolution is real.
+source(file.path(repo, "R", "zz_console.R"))
 
 # Runner that records argv/env instead of spawning ipmitool.
 record_runner <- function(rc = 0L, out = "") {
@@ -260,125 +270,156 @@ expect(isTRUE(nondell$ok) &&
 .test_env$inventory$manufacturer <- "Dell Inc."
 
 # ---------------------------------------------------------------------------
-# 13. KVM is not a fake LANplus command — it resolves through the explicit
-#     BmcConsoleProvider model, never the BMC address alone.
+# 13. VNC is not a LANplus command and not a BMC-web alias — it resolves
+#     through the explicit VncConsoleProvider model (credential-profile
+#     configuration), never the BMC address or vendor alone.
 # ---------------------------------------------------------------------------
-expect(!any(grepl("kvm", names(COPS_OOB_LANPLUS_OPS), ignore.case = TRUE)),
-       "the LANplus allowlist contains no KVM operation")
+expect(!any(grepl("vnc|kvm", names(COPS_OOB_LANPLUS_OPS), ignore.case = TRUE)),
+       "the LANplus allowlist contains no VNC/KVM operation")
 cops_bmc_console_runtime_available <- function(which_fn = NULL) TRUE
-kvm <- cops_oob_kvm_info("comp340", actor = "op1")
-expect(isTRUE(kvm$ok) && grepl("Virtual Console", kvm$data$note) &&
-         identical(kvm$data$provider, "dell_idrac") &&
-         identical(kvm$data$launcher, "embedded_browser"),
-       "Dell KVM resolves through the dell_idrac provider — no invented URL")
+cops_vnc_client_available <- function(which_fn = NULL) TRUE
+cops_vnc_pipeline_available <- function(which_fn = NULL) TRUE
 
-# The provider contract: a supported descriptor MUST carry an executable
-# launcher + mode + console target — never supported=TRUE alone.
-prov_dell <- cops_bmc_kvm_provider("comp340")
-expect(isTRUE(prov_dell$supported) && identical(prov_dell$launcher,
-       "embedded_browser") && nzchar(prov_dell$console_path) &&
-       identical(prov_dell$provider, "dell_idrac"),
-       "supported provider descriptor carries the executable launcher contract")
+# The bound profile carries vnc{enabled,port,password} — the console
+# descriptor reports endpoint/port/provider, never the secret.
+vnc <- cops_oob_vnc_console("comp340", actor = "op1")
+expect(isTRUE(vnc$ok) && identical(vnc$data$provider, "vnc") &&
+         identical(vnc$data$mode, "native_vnc") &&
+         identical(vnc$data$launcher, "vnc_client") &&
+         identical(vnc$data$endpoint, "10.0.0.40:5901") &&
+         identical(vnc$data$port, 5901L),
+       "VNC console resolves the configured endpoint — no invented URL")
+expect(!grepl("vnc-s3cret", paste(capture.output(str(vnc)), collapse = "\n"),
+              fixed = TRUE),
+       "the console descriptor never carries the VNC password")
 
-# Diagnostics report the full contract — provider, mode, launcher,
-# support, reason, note — metadata only.
-diag <- cops_bmc_kvm_diagnostics("comp340")
-expect(identical(diag$provider, "dell_idrac") && isTRUE(diag$supported) &&
-       identical(diag$launcher, "embedded_browser") &&
-       nzchar(diag$mode) && !nzchar(diag$reason) && nzchar(diag$note),
-       "KVM diagnostics expose provider/mode/launcher/support/reason/note")
+# The VNC availability descriptor — explicit config only.
+cfg <- cops_oob_vnc_config("comp340")
+expect(isTRUE(cfg$available) && isTRUE(cfg$enabled) &&
+         identical(cfg$port, 5901L) && isTRUE(cfg$password_configured) &&
+         identical(cfg$endpoint, "10.0.0.40:5901"),
+       "VNC config reports available with endpoint + port + secret flag")
+expect(!"password" %in% names(cfg),
+       "the config descriptor never carries the VNC password field")
 
-# generic_web is NOT a KVM provider — "open the BMC web UI and pick
-# Virtual Console" is the bmc_web console's own workflow, so an adapter
-# with no real launcher reports kvm_provider_not_implemented.
-prov_gen <- cops_bmc_kvm_provider("comp340")  # resolved via vendor → dell
-expect(!identical(prov_gen$provider, "generic_web") ||
-       !isTRUE(prov_gen$supported),
-       "generic_web is never a supported KVM provider")
-gen_adapter <- COPS_KVM_PROVIDERS$generic_web
-expect(is.null(gen_adapter$launcher) && identical(gen_adapter$mode,
-       "unimplemented"),
-       "the generic_web adapter carries no executable launcher")
+# Diagnostics are metadata only.
+diag <- cops_oob_vnc_diagnostics("comp340")
+expect(identical(diag$provider, "vnc") && isTRUE(diag$available) &&
+         identical(diag$port, 5901L) && isTRUE(diag$password_configured) &&
+         !nzchar(diag$reason),
+       "VNC diagnostics expose provider/port/enabled/reason — metadata only")
+expect(!grepl("vnc-s3cret", paste(capture.output(str(diag)), collapse = "\n"),
+              fixed = TRUE),
+       "VNC diagnostics never expose the secret")
 
-# BmcKvmProvider.start dispatches the launcher contract — never the BMC
-# Web launcher.  Stub the URL-parameterized X pipeline and the web
-# launcher to prove which backend a KVM start takes.
-.test_env$kvm_url <- NULL; .test_env$web_calls <- 0L
-cops_console_start_x_session_url <- function(session_id, url) {
-  .test_env$kvm_url <- url
+# Deprecated KVM shims resolve through the SAME VNC configuration —
+# never a separate provider, never bmc_web.
+kvm_alias <- cops_oob_kvm_console("comp340", actor = "op1")
+expect(isTRUE(kvm_alias$ok) && identical(kvm_alias$data$provider, "vnc"),
+       "deprecated oob.kvm alias resolves the VNC console descriptor")
+prov <- cops_bmc_kvm_provider("comp340")
+expect(isTRUE(prov$supported) && identical(prov$provider, "vnc") &&
+         identical(prov$launcher, "vnc_client"),
+       "deprecated cops_bmc_kvm_provider maps to the VNC descriptor")
+diag_kvm <- cops_bmc_kvm_diagnostics("comp340")
+expect(isTRUE(diag_kvm$available) && identical(diag_kvm$provider, "vnc"),
+       "deprecated KVM diagnostics alias resolves the VNC diagnostics")
+
+# VncConsoleProvider.start dispatches the VNC X-session launcher — never
+# the BMC Web (Chromium) launcher.  Stub both to prove which path runs.
+.test_env$vnc_args <- NULL; .test_env$web_calls <- 0L
+cops_console_start_x_session_vnc <- function(session_id, host, port,
+                                             credential, ...) {
+  .test_env$vnc_args <- list(session_id = session_id, host = host,
+                             port = port, credential = credential)
   list(token = paste0(session_id, ": 127.0.0.1:16000"),
        target = "127.0.0.1:16000")
 }
 cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
   .test_env$web_calls <- .test_env$web_calls + 1L
-  stop("BMC Web launcher must never serve a KVM session")
+  stop("BMC Web launcher must never serve a VNC session")
 }
+vnc_sess <- cops_console_start_vnc("comp340", "sess-vnc-1")
+expect(identical(.test_env$vnc_args$host, "10.0.0.40") &&
+       identical(.test_env$vnc_args$port, 5901L) &&
+       identical(.test_env$vnc_args$session_id, "sess-vnc-1") &&
+       identical(.test_env$web_calls, 0L),
+       "cops_console_start_vnc targets the BMC VNC endpoint, never Chromium")
+expect(identical(.test_env$vnc_args$credential, "vnc-s3cret-different"),
+       "the VNC secret resolves server-side for the launcher only")
+# The deprecated shim reaches the same VNC launcher.
+.test_env$vnc_args <- NULL
 ep_dell <- cops_oob_endpoint("comp340")
-kvm_sess <- cops_bmc_kvm_provider_start(prov_dell, "comp340", ep_dell,
-                                        "sess-kvm-1")
-expect(identical(.test_env$kvm_url, "https://10.0.0.40/console") &&
-       identical(.test_env$web_calls, 0L) &&
-       identical(kvm_sess$provider, "dell_idrac"),
-       "provider start launches the vendor console URL, never the BMC Web launcher")
-unsup <- tryCatch({
-  cops_bmc_kvm_provider_start(
-    list(supported = FALSE, provider = "generic_web", launcher = NULL,
-         note = "not a KVM provider"), "comp340", ep_dell, "sess-kvm-2")
-  FALSE
-}, error = function(e) grepl("KVM console unavailable", conditionMessage(e),
-                             fixed = TRUE))
-expect(unsup && identical(.test_env$web_calls, 0L),
-       "an unsupported provider descriptor can never start a KVM session")
+invisible(cops_bmc_kvm_provider_start(prov, "comp340", ep_dell, "sess-kvm-1"))
+expect(identical(.test_env$vnc_args$session_id, "sess-kvm-1") &&
+       identical(.test_env$web_calls, 0L),
+       "legacy KVM start dispatches the VNC launcher, never bmc_web")
 
-# Explicit declarations: bmc_provider names the adapter id (wins over
-# vendor detection), bmc_kvm = true resolves the detected vendor's
-# adapter, = false opts the asset out.
-.test_env$inventory$bmc_provider <- ""
-.test_env$inventory$bmc_kvm <- ""
+# Vendor never implies VNC: unconfigured/disabled/incomplete profiles each
+# report their own honest reason — shown in the UI, never hidden.
 .test_env$inventory <- rbind(.test_env$inventory, data.frame(
-  hostname = c("decl1", "decl2", "decl3", "decl4"),
+  hostname = c("novnc1", "novnc2", "novnc3", "novnc4"),
   bmc_ip = c("10.0.0.60", "10.0.0.61", "10.0.0.62", "10.0.0.63"),
-  bmc_user = "",
-  manufacturer = c("Supermicro", "Supermicro", "Dell Inc.", "Dell Inc."),
-  bmc_check = "",
-  bmc_provider = c("hpe_ilo", "", "", ""),
-  bmc_kvm = c("", "true", "true", "false"),
+  bmc_user = "", manufacturer = "Dell Inc.", bmc_check = "",
   stringsAsFactors = FALSE))
-.test_env$bmc_map <- c(.test_env$bmc_map, decl1 = "10.0.0.60",
-                       decl2 = "10.0.0.61", decl3 = "10.0.0.62",
-                       decl4 = "10.0.0.63")
+.test_env$bmc_map <- c(.test_env$bmc_map, novnc1 = "10.0.0.60",
+                       novnc2 = "10.0.0.61", novnc3 = "10.0.0.62",
+                       novnc4 = "10.0.0.63")
+creds_extra <- fromJSON(creds_path, simplifyVector = FALSE)
+creds_extra$profiles <- c(creds_extra$profiles, list(
+  list(id = "vnc-none", username = "u", password = "x"),
+  list(id = "vnc-disabled", username = "u", password = "x",
+       vnc = list(enabled = FALSE, port = 5901L, password = "vnc-s3cret")),
+  list(id = "vnc-noport", username = "u", password = "x",
+       vnc = list(enabled = TRUE, password = "vnc-s3cret")),
+  list(id = "vnc-nopass", username = "u", password = "x",
+       vnc = list(enabled = TRUE, port = 5901L))))
+creds_extra$node_credentials$novnc1 <- "vnc-none"
+creds_extra$node_credentials$novnc2 <- "vnc-disabled"
+creds_extra$node_credentials$novnc3 <- "vnc-noport"
+creds_extra$node_credentials$novnc4 <- "vnc-nopass"
+writeLines(toJSON(creds_extra, auto_unbox = TRUE), creds_path)
 
-p1 <- cops_bmc_kvm_provider("decl1")
-expect(isTRUE(p1$supported) && identical(p1$provider, "hpe_ilo"),
-       "explicit bmc_provider declaration wins over vendor detection")
-p2 <- cops_bmc_kvm_provider("decl2")
-expect(!isTRUE(p2$supported) &&
-       identical(p2$reason, "kvm_provider_not_implemented") &&
-       identical(p2$provider, "supermicro_bmc"),
-       "bmc_kvm=true resolves the vendor adapter — honest not_implemented")
-p3 <- cops_bmc_kvm_provider("decl3")
-expect(isTRUE(p3$supported) && identical(p3$provider, "dell_idrac"),
-       "bmc_kvm=true on a supported vendor enables the KVM provider")
-p4 <- cops_bmc_kvm_provider("decl4")
-expect(!isTRUE(p4$supported) && identical(p4$reason, "kvm_unsupported"),
-       "bmc_kvm=false opts the asset out of KVM")
+c1 <- cops_oob_vnc_config("novnc1")
+expect(!isTRUE(c1$available) && identical(c1$reason, "vnc_not_configured"),
+       "profile without a vnc block reports vnc_not_configured — no vendor inference")
+c2 <- cops_oob_vnc_config("novnc2")
+expect(!isTRUE(c2$available) && identical(c2$reason, "vnc_disabled"),
+       "disabled VNC reports vnc_disabled")
+c3 <- cops_oob_vnc_config("novnc3")
+expect(!isTRUE(c3$available) && identical(c3$reason, "vnc_port_missing"),
+       "missing VNC port reports vnc_port_missing")
+c4 <- cops_oob_vnc_config("novnc4")
+expect(!isTRUE(c4$available) && identical(c4$reason, "vnc_password_missing"),
+       "missing VNC password reports vnc_password_missing")
+c5 <- cops_oob_vnc_config("comp340", client_ok = FALSE)
+expect(!isTRUE(c5$available) && identical(c5$reason, "vnc_client_missing"),
+       "missing native client reports vnc_client_missing")
+c6 <- cops_oob_vnc_config("comp340", runtime_ok = FALSE)
+expect(!isTRUE(c6$available) && identical(c6$reason, "provider_missing"),
+       "missing Xvfb/x11vnc pipeline reports provider_missing")
+bad <- cops_oob_vnc_console("novnc1", actor = "op1")
+expect(!isTRUE(bad$ok) && identical(bad$error$status, "vnc_not_configured"),
+       "the console endpoint returns vnc_not_configured for unconfigured assets")
 
 # ---------------------------------------------------------------------------
-# Capability dependency split: bmc.web.open/bmc.kvm.open need
-# endpoint+permission (+KVM provider) only; LANplus power/SEL/SOL
-# additionally need the bound credential.  NO vendor gate anywhere.
+# Capability dependency split: bmc.web.open needs endpoint+permission only;
+# bmc.vnc.open additionally needs explicit VNC configuration; LANplus
+# power/SEL/SOL need the bound credential.  NO vendor gate anywhere.
 # ---------------------------------------------------------------------------
 .test_env$inventory <- rbind(.test_env$inventory, data.frame(
   hostname = "comp341", bmc_ip = "10.0.0.41", bmc_user = "",
-  manufacturer = "Dell Inc.", bmc_check = "",
-  bmc_provider = "", bmc_kvm = "", stringsAsFactors = FALSE))
+  manufacturer = "Dell Inc.", bmc_check = "", stringsAsFactors = FALSE))
 .test_env$bmc_map <- c(.test_env$bmc_map, comp341 = "10.0.0.41")
 
 caps <- cops_oob_capabilities("comp341", actor = "op1")
 expect(is.list(caps) && isTRUE(caps$available),
        "endpoint-only Dell asset still reports the OOB surface")
-expect(all(c("bmc.web.open", "bmc.kvm.open") %in% caps$caps),
-       "BMC web/KVM stay available with NO LANplus credential")
+expect("bmc.web.open" %in% caps$caps,
+       "BMC web stays available with NO LANplus credential")
+expect(!"bmc.vnc.open" %in% caps$caps &&
+       identical(caps$caps_detail$bmc.vnc.open$reason, "credential_missing"),
+       "VNC without a bound profile reports credential_missing — not hidden")
 expect(!any(c("power.status", "sel.list", "sol.open") %in% caps$caps),
        "LANplus power/SEL/SOL require the credential")
 expect(identical(caps$caps_detail$power.status$reason, "credential_missing") &&
@@ -388,38 +429,49 @@ expect(identical(caps$caps_detail$power.status$reason, "credential_missing") &&
 expect(!isTRUE(caps$cred$ok) && !nzchar(cops_or_dash(caps$cred_profile, "")),
        "credential diagnostics expose state, not secrets")
 
-# Full credential: everything an operator is permitted becomes available.
+# Full credential + VNC profile: everything an operator is permitted
+# becomes available, and the VNC descriptor rides the capability list.
 caps340 <- cops_oob_capabilities("comp340", actor = "op1")
-expect(all(c("bmc.web.open", "bmc.kvm.open", "power.status", "sel.list",
+expect(all(c("bmc.web.open", "bmc.vnc.open", "power.status", "sel.list",
              "sel.clear", "sol.open") %in% caps340$caps),
-       "bound credential unlocks the LANplus caps")
+       "bound credential + VNC profile unlocks the LANplus and VNC caps")
+expect(isTRUE(caps340$vnc$available) &&
+         identical(caps340$vnc$endpoint, "10.0.0.40:5901"),
+       "the capability surface carries the VNC endpoint descriptor")
+expect(!grepl("vnc-s3cret",
+              paste(capture.output(str(caps340)), collapse = "\n"),
+              fixed = TRUE),
+       "the capability surface never exposes the VNC secret")
 
-# Supermicro: generic navigation stays available, but iKVM has no
-# implemented standalone launcher — the adapter honestly reports
-# kvm_provider_not_implemented rather than duplicating the bmc_web
-# console behind the KVM button.
+# Vendor never implies VNC: a Supermicro asset with a configured VNC
+# profile gets VNC; a Dell without one does not.
 .test_env$inventory$manufacturer[
   .test_env$inventory$hostname == "comp340"] <- "Supermicro"
 caps_nd <- cops_oob_capabilities("comp340", actor = "op1")
 expect("bmc.web.open" %in% caps_nd$caps,
        "non-Dell keeps generic BMC web navigation")
-expect(!"bmc.kvm.open" %in% caps_nd$caps &&
-       identical(caps_nd$caps_detail$bmc.kvm.open$reason,
-                 "kvm_provider_not_implemented"),
-       "Supermicro iKVM reports kvm_provider_not_implemented — no fake KVM")
+expect("bmc.vnc.open" %in% caps_nd$caps,
+       "non-Dell with a configured VNC profile still gets VNC — no vendor gate")
 expect("power.status" %in% caps_nd$caps,
        "non-Dell keeps LANplus power")
 
-# Unknown vendor: web navigation still works; KVM honestly reports
-# kvm_unsupported (explicit capability, never inferred from a BMC address).
+# Unknown vendor: web navigation still works; an unconfigured asset reports
+# vnc_not_configured (explicit capability, never inferred from an address).
 .test_env$inventory$manufacturer[
   .test_env$inventory$hostname == "comp340"] <- ""
+.test_env$bmc_map2 <- .test_env$bmc_map
+creds_x <- fromJSON(creds_path, simplifyVector = FALSE)
+creds_x$node_credentials$comp340 <- NULL
+writeLines(toJSON(creds_x, auto_unbox = TRUE), creds_path)
 caps_unk <- cops_oob_capabilities("comp340", actor = "op1")
 expect("bmc.web.open" %in% caps_unk$caps,
        "unknown-vendor asset still gets generic BMC web")
-expect(!"bmc.kvm.open" %in% caps_unk$caps &&
-       identical(caps_unk$caps_detail$bmc.kvm.open$reason, "kvm_unsupported"),
-       "unknown vendor reports kvm_unsupported — shown, not hidden")
+expect(!"bmc.vnc.open" %in% caps_unk$caps &&
+       identical(caps_unk$caps_detail$bmc.vnc.open$reason,
+                 "credential_missing"),
+       "unbound asset reports credential_missing — shown, not hidden")
+# restore the bound VNC profile
+writeLines(toJSON(creds_extra, auto_unbox = TRUE), creds_path)
 .test_env$inventory$manufacturer[
   .test_env$inventory$hostname == "comp340"] <- "Dell Inc."
 

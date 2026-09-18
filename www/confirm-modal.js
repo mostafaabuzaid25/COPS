@@ -1,0 +1,192 @@
+// Shared COPS confirmation overlay — the browser half of
+// cops_browser_confirm() (R/browser_confirm.R).
+//
+// The node drawer is itself a Shiny modal, so a second showModal() would
+// replace it.  This module renders a dedicated overlay element ABOVE the
+// existing page — dimmed backdrop, dialog, severity strip — and echoes the
+// server-generated request nonce back in the confirm payload so stale or
+// forged inputs are no-ops server-side.
+//
+// Double-submit: CONFIRM disables both buttons and shows a spinner; the
+// server drives dismissal via cops_confirm_dismiss once the staged action
+// is consumed, or re-enables the buttons via cops_confirm_reenable when a
+// validation check rejects the request (so the operator can retry).
+(function () {
+  var overlay = null;
+
+  var ICONS = {
+    info: 'fa-circle-info',
+    warning: 'fa-triangle-exclamation',
+    danger: 'fa-circle-exclamation'
+  };
+  var CONFIRM_CLASS = {
+    info: 'btn-primary',
+    warning: 'btn-warning',
+    danger: 'btn-danger'
+  };
+
+  function el(tag, cls) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    return e;
+  }
+
+  function setBusyState(busy) {
+    if (!overlay) return;
+    var btns = overlay.querySelectorAll('.cops-confirm-foot button');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].disabled = busy;
+      btns[i].setAttribute('aria-busy', busy ? 'true' : 'false');
+    }
+    var yes = overlay.querySelector('.cops-confirm-yes');
+    if (!yes) return;
+    var sp = overlay.querySelector('.cops-confirm-spinner');
+    if (busy && !sp) {
+      sp = el('span', 'cops-confirm-spinner cops-ds-spinner info');
+      sp.setAttribute('aria-hidden', 'true');
+      sp.style.cssText = 'width:14px;height:14px;margin-left:8px;' +
+        'display:inline-block;vertical-align:middle;';
+      yes.parentNode.appendChild(sp);
+    } else if (!busy && sp) {
+      sp.parentNode.removeChild(sp);
+    }
+  }
+
+  function dismiss() {
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    overlay = null;
+    document.removeEventListener('keydown', onKey, true);
+  }
+
+  function onKey(ev) {
+    if (ev.key === 'Escape' && overlay) {
+      ev.stopPropagation();
+      sendCancel();
+    }
+  }
+
+  function sendCancel() {
+    var spec = overlay ? overlay._copsSpec : null;
+    if (!spec) return;
+    setBusyState(true);
+    Shiny.setInputValue(spec.cancel_id,
+      { nonce: spec.request_id || '' }, { priority: 'event' });
+  }
+
+  function sendConfirm() {
+    var spec = overlay ? overlay._copsSpec : null;
+    if (!spec) return;
+    var values = {};
+    (spec.capture || []).forEach(function (id) {
+      var f = document.getElementById(id);
+      if (!f) return;
+      values[id] = (f.type === 'checkbox') ? !!f.checked : f.value;
+    });
+    setBusyState(true);
+    Shiny.setInputValue(spec.confirm_id,
+      { nonce: spec.request_id || '', values: values },
+      { priority: 'event' });
+  }
+
+  function build(spec) {
+    var ov = el('div', 'cops-confirm-overlay cops-sev-' + spec.severity);
+    ov._copsSpec = spec;
+    ov.setAttribute('role', 'presentation');
+
+    var dlg = el('div', 'cops-confirm-modal cops-sev-' + spec.severity);
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-label', spec.title || 'Confirm');
+
+    var head = el('div', 'cops-confirm-head');
+    var ic = el('i', 'fa ' + (ICONS[spec.severity] || ICONS.warning));
+    ic.setAttribute('aria-hidden', 'true');
+    head.appendChild(ic);
+    var ttl = el('span', 'cops-confirm-title');
+    ttl.textContent = spec.title || 'Confirm';
+    head.appendChild(ttl);
+    var x = el('button', 'cops-confirm-x');
+    x.setAttribute('type', 'button');
+    x.setAttribute('aria-label', 'Cancel');
+    x.textContent = '×';
+    x.addEventListener('click', sendCancel);
+    head.appendChild(x);
+    dlg.appendChild(head);
+
+    var body = el('div', 'cops-confirm-body');
+    if (spec.message) {
+      var msg = el('p', 'cops-confirm-msg');
+      msg.textContent = spec.message;
+      body.appendChild(msg);
+    }
+    var det = spec.details || {};
+    var keys = Object.keys(det);
+    if (keys.length) {
+      var box = el('div', 'cops-confirm-details');
+      keys.forEach(function (k) {
+        var row = el('div', 'cops-kv');
+        var lab = el('div', 'cops-kv-key');
+        lab.textContent = k;
+        var val = el('div', 'cops-kv-val');
+        val.textContent = String(det[k]);
+        row.appendChild(lab);
+        row.appendChild(val);
+        box.appendChild(row);
+      });
+      body.appendChild(box);
+    }
+    if (spec.body) {
+      var extra = el('div', 'cops-confirm-extra');
+      extra.innerHTML = spec.body;  // server-rendered trusted markup
+      body.appendChild(extra);
+    }
+    dlg.appendChild(body);
+
+    var foot = el('div', 'cops-confirm-foot');
+    var cancel = el('button',
+      'btn btn-sm btn-default cops-confirm-cancel');
+    cancel.setAttribute('type', 'button');
+    cancel.id = spec.cancel_id;
+    cancel.textContent = spec.cancel_label || 'Cancel';
+    cancel.addEventListener('click', sendCancel);
+    foot.appendChild(cancel);
+    var confirm = el('button',
+      'btn btn-sm ' + (CONFIRM_CLASS[spec.severity] || 'btn-warning') +
+      ' cops-confirm-yes');
+    confirm.setAttribute('type', 'button');
+    confirm.id = spec.confirm_id;
+    confirm.textContent = spec.confirm_label || 'Confirm';
+    confirm.addEventListener('click', sendConfirm);
+    foot.appendChild(confirm);
+    dlg.appendChild(foot);
+
+    // Backdrop click aborts like CANCEL — the staged server-side action is
+    // always cleared via the cancel input, never left armed.
+    ov.addEventListener('mousedown', function (ev) {
+      if (ev.target === ov) sendCancel();
+    });
+    ov.appendChild(dlg);
+    return ov;
+  }
+
+  Shiny.addCustomMessageHandler('cops_confirm', function (spec) {
+    dismiss();
+    overlay = build(spec);
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', onKey, true);
+    var yes = overlay.querySelector('.cops-confirm-yes');
+    if (yes) yes.focus();
+  });
+
+  // Server consumed/cleared the staged action — drop the overlay.
+  // NOTE: Shiny validates handler.length === 1 — keep the (unused) arg.
+  Shiny.addCustomMessageHandler('cops_confirm_dismiss', function (msg) {
+    dismiss();
+  });
+
+  // A validation check rejected the request — re-enable so the operator
+  // can correct inputs and retry without losing what they entered.
+  Shiny.addCustomMessageHandler('cops_confirm_reenable', function (msg) {
+    setBusyState(false);
+  });
+})();

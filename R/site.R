@@ -120,6 +120,16 @@ COPS_SITE_DEFAULTS <- list(
   # silently bypasses BMC TLS.  TRUE is an explicit documented site policy
   # that adds --ignore-certificate-errors to the embedded session.
   bmc_console_insecure_tls = "",
+  # Documented site default VNC port pre-filled in BMC credential profiles.
+  # COPS never probes port ranges — VNC is enabled only by explicit profile
+  # configuration against the asset's verified BMC address.
+  vnc_default_port = 5901L,
+  # Operator clipboard paste into a VNC console session (Shift+Insert /
+  # PASTE TEXT): max payload bytes and per-keystroke delay in milliseconds
+  # for BMCs that drop fast input.  Pasted text is ephemeral — injected as
+  # keyboard events and never stored, logged, or echoed.
+  console_paste_max_bytes = 16384L,
+  console_paste_key_delay_ms = 8L,
   # COMPATIBILITY: prefix -> cluster hints for nodes the Slurm identity map
   # has not covered yet.  Deployment-owned: configure in site.yml as
   #   cluster_prefix_map: {cluster_name: ["^prefixregex", ...]}
@@ -214,6 +224,11 @@ cops_site_env <- function() {
     agent_update_all = Sys.getenv("COPS_AGENT_UPDATE_ALL", ""),
     oob_lanplus = Sys.getenv("COPS_OOB_LANPLUS", ""),
     bmc_console_insecure_tls = Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", ""),
+    vnc_default_port = as.integer(Sys.getenv("COPS_VNC_DEFAULT_PORT", "0")),
+    console_paste_max_bytes = as.integer(
+      Sys.getenv("COPS_CONSOLE_PASTE_MAX_BYTES", "0")),
+    console_paste_key_delay_ms = as.integer(
+      Sys.getenv("COPS_CONSOLE_PASTE_KEY_DELAY_MS", "0")),
     actor_key_file = Sys.getenv("COPS_ACTOR_KEY_FILE", ""),
     service_principals_file = Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", ""),
     service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),

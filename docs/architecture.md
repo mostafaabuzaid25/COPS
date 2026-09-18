@@ -78,28 +78,34 @@ OOB CONTROL PLANE (explicit, audited, journaled)
           +-- sel list / elist / info / clear
           +-- sol info / activate / deactivate
 
-    Server-class assets additionally expose OPEN BMC / KVM CONSOLE as two
+    Server-class assets additionally expose OPEN BMC / VNC CONSOLE as two
     distinct console session types inside the shared COPS noVNC popup:
        bmc_web = Xvfb + Chromium -> https://<verified-bmc>/ + x11vnc
                  (the BMC's own web UI embedded in the popup)
-       kvm     = BmcKvmProvider.start() -> vendor remote console ->
-                 noVNC popup — a real provider execution contract:
-                 supported only with an executable launcher (iDRAC9
-                 https://<bmc>/console, iLO5 /irc.htm through the shared
-                 X/noVNC pipeline); Supermicro iKVM / Lenovo XCC /
-                 generic_web report kvm_provider_not_implemented — an
-                 unknown vendor reports kvm_unsupported — never an alias
-                 for bmc_web, never a LANplus capability
-    Session keys are node + console_type, so BMC Web and KVM coexist on
+       vnc     = native VNC client (vncviewer) on the management host ->
+                 the BMC's real VNC endpoint -> Xvfb -> x11vnc ->
+                 websockify -> noVNC popup.  The VNC password resolves
+                 server-side from the bound credential profile into a
+                 per-session 0600 password file — it never reaches the
+                 browser (noVNC is presentation only).  Requires an
+                 explicit vnc{enabled,port,password} profile block —
+                 never vendor-inferred — and never an alias for bmc_web.
+                 Operator paste (Shift+Insert / PASTE TEXT) is xdotool
+                 keystroke injection into the session's own X display,
+                 not the VNC clipboard protocol.
+    Session keys are node + console_type, so BMC Web and VNC coexist on
     the same asset; popup titles carry the type label.
 
     Capability dependencies are split per tier:
-       BMC web / KVM consoles    = verified endpoint + console permission
-                                   (+ KVM provider for the console)
+       BMC web console           = verified endpoint + console permission
+       VNC console               = verified endpoint + console permission
+                                   + explicit VNC credential profile
        LANplus power/SEL/SOL     = verified endpoint + credential + permission
     `cops_oob_capabilities()` reports each capability's availability and
-    reason (endpoint_missing / kvm_unsupported / provider_missing /
-    credential_missing / permission_denied); the Maintenance UI renders
+    reason (endpoint_missing / credential_missing / vnc_not_configured /
+    vnc_disabled / vnc_port_missing / vnc_password_missing /
+    vnc_client_missing / provider_missing / permission_denied); the
+    Maintenance UI renders
     the Out-of-Band Management section for every server-class asset with
     disabled controls + reasons — capabilities are never silently hidden.
     User-facing capability surfaces are declared in

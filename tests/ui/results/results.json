@@ -287,7 +287,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 26s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 27s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
   },
   {
     "name": "seeded profile listed",
@@ -296,6 +296,11 @@
   },
   {
     "name": "password shown as CONFIGURED (never the secret)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "VNC shown as CONFIGURED with port (never the secret)",
     "ok": true,
     "extra": ""
   },
@@ -312,10 +317,20 @@
   {
     "name": "edit form opens for seeded profile",
     "ok": true,
-    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true}"
+    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\"}"
   },
   {
     "name": "edit form password field blank (write-only)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "edit form VNC fields present (enabled + port 5901)",
+    "ok": true,
+    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\"}"
+  },
+  {
+    "name": "edit form VNC password field blank (write-only)",
     "ok": true,
     "extra": ""
   },
@@ -462,7 +477,7 @@
   {
     "name": "OOB section is always visible",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        cpu\n        \n          \n            \n            KH03 / U5\n          \n          \n            \n "
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        comp341\n        \n          \n            \n            KH03 / U5\n          \n          \n          "
   },
   {
     "name": "OOB provider is LANplus",
@@ -485,12 +500,12 @@
     "extra": ""
   },
   {
-    "name": "KVM CONSOLE present + enabled without credential",
+    "name": "VNC CONSOLE present + disabled (credential missing)",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "no iDRAC product lock in OOB surface",
+    "name": "no iDRAC/KVM product lock in OOB surface",
     "ok": true,
     "extra": ""
   },
@@ -550,6 +565,16 @@
     "extra": ""
   },
   {
+    "name": "comp340 VNC CONSOLE enabled (profile VNC configured)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp340 VNC endpoint shown",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "comp340 no OOB SEL controls in Maintenance",
     "ok": true,
     "extra": ""
@@ -565,6 +590,41 @@
     "extra": ""
   },
   {
+    "name": "VNC CONSOLE opens a popup window",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "VNC popup titled \"VNC Console — comp340\"",
+    "ok": true,
+    "extra": "VNC Console — comp340"
+  },
+  {
+    "name": "VNC popup has PASTE TEXT control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "VNC popup embeds the noVNC iframe",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no VNC/BMC secret in the popup DOM",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Shift+Insert opens Paste Text dialog when clipboard denied",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "paste returns status feedback without echoing text",
+    "ok": true,
+    "extra": "Paste unavailable — keystroke tool missing on server"
+  },
+  {
     "name": "SEL tab shows REFRESH control",
     "ok": true,
     "extra": ""
@@ -576,6 +636,46 @@
   },
   {
     "name": "SEL tab shows EXPORT control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "CLEAR SEL opens overlay modal",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "confirm overlay stacks over drawer (drawer stays)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no inline confirm card remains",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "SEL modal is danger severity",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "drawer content did not move",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "CANCEL closes overlay; drawer stays",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "CANCEL stages nothing",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "CLEAR SEL sent exactly one confirmed request",
     "ok": true,
     "extra": ""
   },
@@ -610,9 +710,89 @@
     "extra": ""
   },
   {
-    "name": "gen001 KVM not supported (explicit reason)",
+    "name": "gen001 VNC not configured (explicit reason)",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        cpu\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-17T19:26:53Z\n "
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        gen001\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-18T02:48:28"
+  },
+  {
+    "name": "comp342 evidence refreshed",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp342 drawer opened",
+    "ok": true,
+    "extra": "slotClick=true"
+  },
+  {
+    "name": "drawer is comp342",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp342 Maintenance tab present",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "comp342 CYCLE enabled",
+    "ok": true,
+    "extra": "{\"present\":true,\"disabled\":false}"
+  },
+  {
+    "name": "power cycle stages overlay modal",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "power overlay stacks over drawer (drawer stays)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "power modal is danger severity",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "power modal shows node + plane detail",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "power cancel executes nothing",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "power cycle sent exactly one confirmed request",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "retire opens overlay modal",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "retire modal is danger severity",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "retire modal carries reason + ack inputs",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "retire rejects missing reason (overlay stays, re-enabled)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "retire CANCEL closes overlay; drawer stays",
+    "ok": true,
+    "extra": ""
   },
   {
     "name": "no horizontal overflow (Racks)",

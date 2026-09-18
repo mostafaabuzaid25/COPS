@@ -45,10 +45,14 @@
 - LANplus is an explicit OOB control plane ONLY — operator-triggered
   Power/SEL/SOL through `cops_oob_exec()`.  It never feeds telemetry and
   never runs automatically.
-- OPEN BMC/KVM CONSOLE are vendor-neutral browser navigation to a verified
-  BMC endpoint; they require no LANplus credential.  KVM needs an explicit
-  provider (vendor-identified or operator-declared) — unknown vendors
-  report kvm_unsupported.
+- OPEN BMC is vendor-neutral browser navigation to a verified BMC
+  endpoint; it requires no LANplus credential.  VNC CONSOLE runs a native
+  VNC client on the management host against the BMC's real VNC service;
+  it needs an explicit `vnc{enabled,port,password}` block on the bound
+  credential profile (never vendor-inferred) — missing pieces report the
+  exact `vnc_*`/`credential_missing` reason, never `bmc_web` fallback.
+  The VNC password stays server-side in a per-session 0600 file — it
+  never reaches the browser/noVNC.
 - An offline host with no OOB provider is honestly UNAVAILABLE.
 
 ## Inventory

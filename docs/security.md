@@ -269,14 +269,34 @@ distinguishes `sel.clear.executed`/`verified`/`unverified`/`failed`.
 A clear is successful only after a live post-clear read contains no actionable
 records; failures preserve the previous evidence and are reported as stale.
 
-SSH, SOL, and vendor console grants are bound to a validated authenticated
-session and carry a finite TTL. Grant IDs contain only a one-way session marker,
-not the bearer token. Logout, revocation, policy failure, or browser-session end
-removes that session's grants and terminates helper processes. A new SOL grant
-starts fresh rather than auto-attaching to a previous operator's pane; capture
-loops recheck their exact interactive capability. `tmux` isolates interactive
-processes, input is sent literally, and x11vnc uses one-tile mode to limit
-shared-memory pressure. Console endpoints and websockify must not be public.
+SSH, SOL, VNC, and BMC Web console grants are bound to a validated
+authenticated session and carry a finite TTL. Grant IDs contain only a
+one-way session marker, not the bearer token. Logout, revocation, policy
+failure, or browser-session end removes that session's grants and
+terminates helper processes. A new SOL grant starts fresh rather than
+auto-attaching to a previous operator's pane; capture loops recheck their
+exact interactive capability. `tmux` isolates interactive processes, input
+is sent literally, and x11vnc uses one-tile mode to limit shared-memory
+pressure. Console endpoints and websockify must not be public.
+
+The VNC console's authentication secret stays server-side end to end:
+the profile's `vnc.password` lives only in the root-owned 0600 BMC
+credential store, resolves into a per-session 0600 password file inside
+the protected console-token directory, feeds `vncviewer -passwd`, and is
+deleted at session teardown. The password file uses the standard VNC
+obfuscated form (8-byte DES under the fixed `e84ad660c4721ae0` key — the
+same bytes `vncpasswd`/`x11vnc -storepasswd` produce and TigerVNC
+`-passwd` reads), generated via `openssl` over stdin; obfuscation is
+hygiene for at-rest bytes, not a substitute for the file mode. It never appears on argv, in URLs, in the
+DOM/JS/Shiny inputs, in WebSocket paths, in Jobs/audit/log output, or in
+browser storage — browser-side noVNC only ever sees the proxied local
+framebuffer. Operator paste (`Shift+Insert`/`PASTE TEXT`) is a separate
+ephemeral path: clipboard text transits the authenticated `console.paste`
+route in memory only, is typed into the session's own Xvfb display via
+`xdotool`, is size-capped (`console_paste_max_bytes`), rate-limited
+(`paste_busy`), owner-validated (`console_session_forbidden`), and
+aborted if the session closes mid-paste (`console_session_closed`).
+Audit records actor/target/byte-count metadata — never the pasted text.
 
 ![Console flow](infographics/console-flow.svg)
 

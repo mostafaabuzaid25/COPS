@@ -28,11 +28,19 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "node/maintenance/oob",
        control = "oob_bmc_open",
        browser_test = "cops-ui-verify:oob"),
-  list(id = "bmc.kvm.open",     user_facing = TRUE,
-       permission = "bmc.kvm.open",
+  # Real VNC console — native VNC client on the management host through a
+  # per-session Xvfb/x11vnc/websockify pipeline.  Requires explicit VNC
+  # configuration on the bound credential profile (never vendor-inferred).
+  list(id = "bmc.vnc.open",     user_facing = TRUE,
+       permission = "bmc.vnc.open",
        ui_surface = "node/maintenance/oob",
-       control = "oob_kvm_console",
-       browser_test = "cops-ui-verify:oob"),
+       control = "oob_vnc_console",
+       browser_test = "cops-ui-verify:oob-vnc"),
+  # Deprecated compatibility alias — the retired KVM capability.  Legacy
+  # "kvm" requests resolve through the same VNC configuration and never
+  # degrade to bmc_web; it has no user-facing control of its own.
+  list(id = "bmc.kvm.open",     user_facing = FALSE,
+       permission = "bmc.kvm.open"),
   list(id = "oob.sol.open",     user_facing = TRUE,
        permission = "oob.sol.open",
        ui_surface = "node/maintenance/oob",

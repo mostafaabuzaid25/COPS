@@ -112,6 +112,11 @@ Rscript --vanilla tests/test-snapshot-history.R # expected: snapshot history and
 Rscript --vanilla tests/test-node-drawer-ui.R # expected: node drawer workspace UI tests: OK
 Rscript --vanilla tests/test-optimistic-merge.R # expected: optimistic merge tests: OK
 Rscript --vanilla tests/test-sel-oob.R      # expected: SEL OOB retirement tests: OK
+Rscript --vanilla tests/test-bmc-creds.R    # expected: BMC credential service tests: OK
+Rscript --vanilla tests/test-oob-provider.R # expected: OOB provider tests: OK
+Rscript --vanilla tests/test-generic-bmc-console.R # expected: generic BMC console tests: OK
+Rscript --vanilla tests/test-vnc-console.R  # expected: VNC console tests: OK
+Rscript --vanilla tests/test-console-security.R # expected: console session security tests: OK
 Rscript --vanilla tests/test-migration-report.R # expected: migration report tests: OK
 Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
@@ -201,6 +206,38 @@ Exit codes:
   as detached background jobs (`cops_start_background()` + poll helpers in
   `R/api_client.R`); never block the Shiny event loop on agent HTTP or
   ipmitool.
+
+## Shared confirmation overlay
+
+- ALL destructive/sensitive user actions confirm through
+  `cops_browser_confirm()` (`R/browser_confirm.R` + `www/confirm-modal.js` +
+  `www/styles.css`) — a custom overlay that stacks ABOVE the node drawer.
+  Never `showModal()` for confirms: Shiny owns a single `#shiny-modal`
+  container and a second showModal would replace the drawer.  Inline
+  confirmation cards are prohibited.
+- Server contract: stage a `pending_action()`/dedicated reactive with a
+  `nonce = cops_confirm_new_nonce()` (64-lower-hex — it doubles as the power
+  evidence nonce, `cops_power_confirmation_validate` requires that format);
+  the overlay echoes it as `payload$nonce`; the dispatch observer calls
+  `cops_confirm_ok()`, re-checks capability, then consumes staged state
+  BEFORE executing (replay/forgery = no-op).  Server drives dismissal
+  (`cops_confirm_dismiss`) or re-enable on validation failure
+  (`cops_confirm_reenable`) — CONFIRM disables buttons + spins client-side.
+- `capture = c("input_id", ...)` pulls values out of `body` inputs into
+  `payload$values` (e.g. retire reason/ack).
+- Results are notifications/Jobs, never another dialog.
+
+## Agent installer publishing
+
+- `packaging/agent-repo/install.sh` is the ONE authoritative source; the
+  served artifact is `agent-repo/files/install.sh` published by
+  `bin/cops-repo-publish` (embeds `COPS_INSTALLER_GIT_SHA` /
+  `COPS_INSTALLER_SHA256`, atomic temp→rename).  cops-api checks sync at
+  startup (self-heal republish) and at every `GET /cops-agent.sh` —
+  stale/missing → `503 installer_out_of_sync`, never old bootstrap code.
+- The installer is Bash (arrays for every `curl` arg list) — invoke it with
+  `bash`, never `sh`.  Deployments publish through the `release-publish`
+  API action; `tests/test-fresh-node-e2e.sh` exercises the served artifact.
 
 ## Collection leases, generations and snapshot freshness
 
@@ -313,6 +350,37 @@ journalctl -u cops-hpc-ops-websockify -f
 - `x11vnc` is invoked with `-onetile` in `R/zz_console.R` to limit MIT-SHM segment use.
 - If many console sessions fail to start, check `ipcs -m` for SHM exhaustion; `kernel.shmmni` defaults to 4096.
 - Console tokens live in `<COPS_CONSOLE_TOKEN_FILE>`.
+
+## Console types / VNC
+
+- Canonical console types: `ssh`, `sol`, `bmc_web`, `vnc`.  `idrac`/`bmc`
+  normalize to `bmc_web`; `kvm` is a deprecated alias that resolves to
+  `vnc` and fails `vnc_not_configured` when no VNC profile exists — never
+  `bmc_web`.
+- `vnc` = native `vncviewer` on the management host → the BMC's real VNC
+  endpoint (`<verified-bmc>::<profile vnc port>`) on a dedicated Xvfb
+  display → x11vnc → websockify → noVNC popup.  The VNC password resolves
+  from the bound credential profile's `vnc{enabled,port,password}` block
+  into a per-session `.<sid>.vncpw` file (mode 0600, unlinked at teardown)
+  — it never reaches the browser, argv, Jobs, logs, or audit.  The file
+  holds the standard VNC obfuscated form (DES-ECB of the NUL-padded
+  8-byte password under fixed key `e84ad660c4721ae0`, identical to
+  `vncpasswd`/`x11vnc -storepasswd` output) written by
+  `cops_vnc_write_password_file()` via `openssl enc` on stdin — TigerVNC
+  `-passwd` rejects plaintext.
+- Session meta lives in `.<sid>.meta` next to the token file (display +
+  rfb port + type) — the paste path and teardown read it.
+- Session teardown kills are scoped to the session: x11vnc by rfb port,
+  Xvfb/xterm/vncviewer by display, Chromium by the per-session
+  `--user-data-dir=…/.chromium-<sid>` argv marker.  NEVER `pkill
+  chromium-browser` broadly — the operator's own browser and other
+  sessions' Chromium share the binary name.
+- VNC paste (`Shift+Insert`/`PASTE TEXT`): `input$console_vnc_paste` →
+  `cops_svc_console_paste` → `cops_console_vnc_paste` → `xdotool`
+  keystroke injection into the session's own X display.  Payload is
+  ephemeral (byte-count audit only); `console_paste_max_bytes` /
+  `console_paste_key_delay_ms` in site.yml tune it.  `xdotool` missing →
+  honest `paste_tool_missing`.
 
 ## Git
 

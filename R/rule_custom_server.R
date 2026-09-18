@@ -108,28 +108,42 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
   })
 
   # --- Delete ---
+  custom_rule_delete_pending <- reactiveVal(NULL)
   observeEvent(input$custom_rule_delete, {
     if (!guard("custom-rules:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
-    showModal(modalDialog(
+    nonce <- cops_confirm_new_nonce()
+    custom_rule_delete_pending(list(rule_id = rule$rule_id, nonce = nonce))
+    cops_browser_confirm(session,
       title = "Delete Custom Rule",
-      p("Delete this custom rule? The execution history is preserved in the database."),
-      footer = tagList(
-        modalButton("Cancel"),
-        actionButton("custom_rule_delete_confirm", "Delete", class = "cops-ds-btn cops-ds-btn-danger")
-      )
-    ), session = session)
+      message = "Delete this custom rule? The execution history is preserved in the database.",
+      confirm_label = "Delete",
+      severity = "danger",
+      confirm_id = "custom_rule_delete_confirm",
+      cancel_id = "custom_rule_delete_cancel",
+      request_id = nonce,
+      details = list(Rule = cops_or_dash(rule$rule_id, "")))
+  })
+
+  observeEvent(input$custom_rule_delete_cancel, {
+    custom_rule_delete_pending(NULL)
+    cops_confirm_dismiss(session)
   })
 
   observeEvent(input$custom_rule_delete_confirm, {
+    staged <- custom_rule_delete_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$custom_rule_delete_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    custom_rule_delete_pending(NULL)
+    cops_confirm_dismiss(session)
     if (!guard("custom-rules:manage")) return()
-    rule <- custom_rule_selected()
-    if (is.null(rule)) return()
-    cops_auth_audit_log("CUSTOM_RULE_DELETED", actor = actor(), reason = rule$rule_id)
-    cops_custom_rule_delete(rule$rule_id, actor = actor())
+    cops_auth_audit_log("CUSTOM_RULE_DELETED", actor = actor(), reason = staged$rule_id)
+    cops_custom_rule_delete(staged$rule_id, actor = actor())
     custom_rule_selected(NULL)
-    removeModal(session = session)
     notify_trigger(isolate(notify_trigger()) + 1L)
     showNotification("Custom rule deleted", type = "message", duration = 3)
   })

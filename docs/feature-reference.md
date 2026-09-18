@@ -28,7 +28,7 @@ service, hardware capability, and user permission are present.
 | **Cluster / Groups** | Slurm state, flags, resources, partitions, GRES, and node reason |
 | **Jobs** | Jobs associated with the selected node; clicking a job opens the job detail modal |
 | **SEL** | BMC System Event Log review, export, refresh, archive, and authorized clear |
-| **Maintenance** | Drain/resume, OOB consoles (BMC Web, KVM, Serial), SSH shell, and guarded OOB power actions |
+| **Maintenance** | Drain/resume, OOB consoles (BMC Web, VNC, Serial), SSH shell, and guarded OOB power actions |
 
 The **Retire Asset** action is an administrator control in the drawer header,
 not a tab. It archives the final node record and removes the asset from active

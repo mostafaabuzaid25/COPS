@@ -440,30 +440,45 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
   })
 
   # --- Delete rule ---
+  rule_delete_pending <- reactiveVal(NULL)
   observeEvent(input$rule_delete, {
     if (!guard("notifications:manage")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
-    show_rule_modal(modalDialog(
+    nonce <- cops_confirm_new_nonce()
+    rule_delete_pending(list(id = id, nonce = nonce))
+    cops_browser_confirm(session,
       title = "Delete Rule",
-      p("Delete this rule? Historical events and delivery records will be preserved."),
-      footer = tagList(
-        modalButton("Cancel"),
-        actionButton("rule_delete_confirm", "Delete Rule", class = "cops-ds-btn cops-ds-btn-danger")
-      )
-    ))
+      message = "Delete this rule? Historical events and delivery records will be preserved.",
+      confirm_label = "Delete Rule",
+      severity = "danger",
+      confirm_id = "rule_delete_confirm",
+      cancel_id = "rule_delete_cancel",
+      request_id = nonce,
+      details = list(Rule = cops_or_dash(id, "")))
+  })
+
+  observeEvent(input$rule_delete_cancel, {
+    rule_delete_pending(NULL)
+    cops_confirm_dismiss(session)
   })
 
   observeEvent(input$rule_delete_confirm, {
+    staged <- rule_delete_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$rule_delete_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    rule_delete_pending(NULL)
+    cops_confirm_dismiss(session)
     if (!guard("notifications:manage")) return()
-    id <- selected_rule_id()
-    if (is.null(id)) return()
+    id <- staged$id
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     cops_rule_delete(id, con, actor = actor())
     cops_auth_audit_log("RULE_DELETED", actor = actor(), reason = id)
     selected_rule_id(NULL)
-    removeModal()
     rules_trigger(rules_trigger() + 1)
     showNotification("Rule deleted. Events and delivery history preserved.", type = "message", duration = 3)
   })

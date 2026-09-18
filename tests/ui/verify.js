@@ -186,7 +186,12 @@ async function waitBadge(page, re, timeout) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: BROWSER, args: ['--no-sandbox'] });
+  // --disable-popup-blocking: console popups are opened from a Shiny
+  // sendCustomMessage handler (server round-trip after the click), so the
+  // transient user-activation window may already be gone by the time
+  // window.open runs — the harness must not swallow that path.
+  const browser = await chromium.launch({ executablePath: BROWSER,
+    args: ['--no-sandbox', '--disable-popup-blocking'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(45000);
   page.setDefaultNavigationTimeout(60000);
@@ -621,6 +626,9 @@ async function waitBadge(page, re, timeout) {
   check('password shown as CONFIGURED (never the secret)',
         /CONFIGURED/.test(credsText) &&
         !/fixture-bmc-pass-do-not-use/.test(credsText));
+  check('VNC shown as CONFIGURED with port (never the secret)',
+        /CONFIGURED\s*:5901/.test(credsText) &&
+        !/fixture-vnc-pass-do-not-use/.test(credsText));
   const credAdd = await evalSafe(page, () =>
     !!document.getElementById('bmc_cred_add'), false, 10000);
   check('Add Profile control present', credAdd);
@@ -637,13 +645,24 @@ async function waitBadge(page, re, timeout) {
     const pw = document.getElementById('bmc_cred_pass');
     const id = document.getElementById('bmc_cred_id');
     const save = document.getElementById('bmc_cred_profile_save');
+    const vncEn = document.getElementById('bmc_cred_vnc_enabled');
+    const vncPort = document.getElementById('bmc_cred_vnc_port');
+    const vncPw = document.getElementById('bmc_cred_vnc_pass');
     return { pwPresent: !!pw, pwValue: pw ? pw.value : null,
-             idValue: id ? id.value : null, savePresent: !!save };
+             idValue: id ? id.value : null, savePresent: !!save,
+             vncEnabled: vncEn ? vncEn.checked : null,
+             vncPort: vncPort ? vncPort.value : null,
+             vncPwPresent: !!vncPw, vncPwValue: vncPw ? vncPw.value : null };
   }, {}, 10000);
   check('edit form opens for seeded profile', editForm.idValue === 'dell_idrac',
         JSON.stringify(editForm));
   check('edit form password field blank (write-only)',
         editForm.pwPresent && editForm.pwValue === '');
+  check('edit form VNC fields present (enabled + port 5901)',
+        editForm.vncEnabled === true && editForm.vncPort === '5901',
+        JSON.stringify(editForm));
+  check('edit form VNC password field blank (write-only)',
+        editForm.vncPwPresent && editForm.vncPwValue === '');
   await page.screenshot({ path: path.join(OUT, 'bmc-credentials.png'),
                           timeout: 15000 })
     .catch(e => check('screenshot bmc credentials', false, e.message));
@@ -890,7 +909,7 @@ async function waitBadge(page, re, timeout) {
     }
     // ---------- OOB: Maintenance tab capability surface -------------------
     // comp341: Dell + verified BMC endpoint, NO bound credential ->
-    // OPEN BMC/KVM CONSOLE stay available (vendor-neutral navigation),
+    // OPEN BMC stays available (vendor-neutral navigation); VNC CONSOLE,
     // LANplus power/SOL are disabled with an explicit reason.
     // SEL is NOT here — it lives on the Node SEL tab / Hardware Issues.
     // OS lifecycle is NOT here — power is the single OOB LANplus surface.
@@ -926,7 +945,7 @@ async function waitBadge(page, re, timeout) {
         return b ? { present: true, disabled: !!b.disabled } : { present: false };
       }, { present: false }, 8000, id);
       const bmcb = await btn('oob_bmc_open');
-      const kvm = await btn('oob_kvm_console');
+      const vnc = await btn('oob_vnc_console');
       const sol = await btn('sol_open_window');
       const pstat = await btn('oob_power_stat');
       const selv = await btn('oob_sel_view');
@@ -939,10 +958,10 @@ async function waitBadge(page, re, timeout) {
       const pwcyc = await btn('oob_power_cycle');
       check('OPEN BMC present + enabled without credential',
             bmcb.present && !bmcb.disabled);
-      check('KVM CONSOLE present + enabled without credential',
-            kvm.present && !kvm.disabled);
-      check('no iDRAC product lock in OOB surface',
-            !/OPEN iDRAC|OPEN KVM\b/.test(maintText));
+      check('VNC CONSOLE present + disabled (credential missing)',
+            vnc.present && vnc.disabled);
+      check('no iDRAC/KVM product lock in OOB surface',
+            !/OPEN iDRAC|OPEN KVM\b|KVM CONSOLE/.test(maintText));
       check('SERIAL CONSOLE present + disabled (credential missing)',
             sol.present && sol.disabled);
       check('OOB STATUS present + disabled (credential missing)',
@@ -1001,6 +1020,10 @@ async function waitBadge(page, re, timeout) {
           !(await btn340('oob_power_stat')).disabled);
     check('comp340 SERIAL CONSOLE enabled', (await btn340('sol_open_window')).present &&
           !(await btn340('sol_open_window')).disabled);
+    check('comp340 VNC CONSOLE enabled (profile VNC configured)',
+          (await btn340('oob_vnc_console')).present &&
+          !(await btn340('oob_vnc_console')).disabled);
+    check('comp340 VNC endpoint shown', /192\.0\.2\.40:5901/.test(t340));
     check('comp340 no OOB SEL controls in Maintenance',
           !(await btn340('oob_sel_view')).present &&
           !(await btn340('oob_sel_clear')).present);
@@ -1012,6 +1035,110 @@ async function waitBadge(page, re, timeout) {
     await page.screenshot({ path: path.join(OUT, 'maintenance-oob.png'),
                             timeout: 15000 })
       .catch(e => check('screenshot oob credentialed', false, e.message));
+
+    // ---------- VNC console popup + Shift+Insert paste ---------------------
+    // comp340's bound profile enables VNC — the button launches a real
+    // console session (native vncviewer + Xvfb/x11vnc/websockify, noVNC
+    // presentation only).  The popup must carry the VNC title, the PASTE
+    // TEXT toolbar control, and never the VNC/BMC secrets.  Shift+Insert
+    // tries the browser Clipboard API; when denied it must open the Paste
+    // Text dialog — the pasted text is typed server-side and only a status
+    // string (never the text) comes back.
+    step('VNC CONSOLE popup + paste surface (comp340)');
+    const vncBtn = await evalSafe(page, () => {
+      const b = document.getElementById('oob_vnc_console');
+      return b ? { present: true, disabled: !!b.disabled } : { present: false };
+    }, { present: false }, 8000);
+    if (vncBtn.present && !vncBtn.disabled) {
+      let dlgText = '';
+      page.once('dialog', d => { dlgText = d.message(); d.dismiss().catch(() => null); });
+      const noticeText = async () => evalSafe(page, () =>
+        Array.from(document.querySelectorAll('.shiny-notification'))
+          .map(e => e.textContent || '').join(' | '), '', 3000);
+      const popupPromise = page.context().waitForEvent('page', { timeout: 30000 })
+        .catch(() => null);
+      // DOM click, not page.click — a mid-render DOM swap or an overlapping
+      // toast would otherwise eat a 45s actionability timeout silently.
+      await page.evaluate(() =>
+        document.getElementById('oob_vnc_console').click()).catch(() => null);
+      // Race the popup against a failure notification — both resolve the
+      // launch path; waiting the full timeout would miss a 5s toast.
+      const raced = await Promise.race([
+        popupPromise.then(p => ({ popup: p })),
+        (async () => {
+          for (let i = 0; i < 60; i++) {
+            await page.waitForTimeout(500);
+            const n = await noticeText();
+            if (n || dlgText) return { notice: n, dlg: dlgText };
+          }
+          return {};
+        })()
+      ]);
+      const popup = raced.popup || null;
+      const notice = raced.notice || raced.dlg || '';
+      check('VNC CONSOLE opens a popup window', popup !== null, notice);
+      if (popup) {
+        await popup.waitForTimeout(1500);
+        const ptext = await evalSafe(popup, () =>
+          document.body ? document.body.textContent : '', '', 15000);
+        const ptitle = await popup.title().catch(() => '');
+        check('VNC popup titled "VNC Console — comp340"',
+              /VNC Console/.test(ptitle) || /VNC Console/.test(ptext),
+              ptitle);
+        check('VNC popup has PASTE TEXT control',
+              await evalSafe(popup, () =>
+                !!document.getElementById('cops-paste-btn'), false, 15000));
+        check('VNC popup embeds the noVNC iframe',
+              await evalSafe(popup, () =>
+                !!document.querySelector('.cops-console-view iframe'),
+                false, 15000));
+        check('no VNC/BMC secret in the popup DOM',
+              !/fixture-vnc-pass-do-not-use|fixture-bmc-pass-do-not-use/
+                .test(ptext || ''));
+        // Shift+Insert with clipboard reads denied (stubbed — headless
+        // Chromium may resolve empty instead of denying) -> Paste Text
+        // dialog must open instead of failing silently.
+        await popup.evaluate(() => {
+          try {
+            Object.defineProperty(navigator, 'clipboard', {
+              configurable: true,
+              value: { readText: () => Promise.reject(new Error('denied')) }
+            });
+          } catch (e) {
+            navigator.clipboard = { readText: () => Promise.reject(new Error('denied')) };
+          }
+        }).catch(() => null);
+        await popup.keyboard.press('Shift+Insert').catch(() => null);
+        await popup.waitForTimeout(1000);
+        const overlayVisible = await evalSafe(popup, () => {
+          const ov = document.getElementById('cops-paste-overlay');
+          return !!ov && getComputedStyle(ov).display !== 'none';
+        }, false, 15000);
+        check('Shift+Insert opens Paste Text dialog when clipboard denied',
+              overlayVisible);
+        if (overlayVisible) {
+          await popup.fill('#cops-paste-text', 'line-one\nline-two')
+            .catch(() => null);
+          await popup.click('.cops-paste-actions .success').catch(() => null);
+          await popup.waitForTimeout(1500);
+          const st = await evalSafe(popup, () => {
+            const el = document.getElementById('cops-paste-status');
+            return el ? el.textContent : '';
+          }, '', 15000);
+          check('paste returns status feedback without echoing text',
+                st.length > 0 && !/line-one|line-two/.test(st), st);
+        }
+        // Disconnect cleanly — revokes the session server-side.  The popup
+        // self-closes via window.close() ~300ms after the click, so every
+        // subsequent call on it must tolerate a dead target.
+        await popup.click('button[onclick*="copsDisconnect"]').catch(() => null);
+        await popup.waitForTimeout(500).catch(() => null);
+        await popup.close().catch(() => null);
+      }
+    } else {
+      check('VNC CONSOLE opens a popup window', false,
+            'oob_vnc_console missing/disabled on comp340');
+    }
 
     // Canonical per-node SEL surface: the SEL tab carries REFRESH /
     // EXPORT / CLEAR — the unified service picks the transport.
@@ -1029,6 +1156,62 @@ async function waitBadge(page, re, timeout) {
       await page.screenshot({ path: path.join(OUT, 'node-sel.png'),
                               timeout: 15000 })
         .catch(e => check('screenshot node sel', false, e.message));
+
+      // ---------- Shared confirmation modal (SEL clear) --------------------
+      // The inline cops-confirm-box card is gone: CLEAR SEL must open a
+      // stacked overlay modal, leave drawer content unmoved, cancel
+      // cleanly, and emit exactly one confirmed request.
+      step('CLEAR SEL uses the shared overlay modal');
+      const auditPath = process.env.COPS_AUDIT_LOG || '';
+      const auditCount = (re) => {
+        try {
+          return fs.readFileSync(auditPath, 'utf8').split('\n')
+            .filter(l => re.test(l)).length;
+        } catch (e) { return -1; }
+      };
+      const drawerBox = () => evalSafe(page, () => {
+        const m = document.querySelector('.modal');
+        return m ? m.getBoundingClientRect().top : null;
+      }, null);
+      const modalCount = () => evalSafe(page,
+        () => document.querySelectorAll('.modal').length, 0);
+      const overlayCount = () => evalSafe(page,
+        () => document.querySelectorAll('.cops-confirm-overlay').length, 0);
+      const overlayGone = () => page.waitForSelector('.cops-confirm-overlay',
+        { state: 'detached', timeout: 10000 }).catch(() => null);
+
+      const topBefore = await drawerBox();
+      const selAuditBefore = auditCount(/sel_clear.*comp340|comp340.*sel_clear/);
+      await page.click('#sel_clear_btn').catch(() => null);
+      const hasModal = await page.waitForSelector('.cops-confirm-modal',
+        { timeout: 8000 }).then(() => true).catch(() => false);
+      check('CLEAR SEL opens overlay modal', hasModal);
+      check('confirm overlay stacks over drawer (drawer stays)',
+            (await overlayCount()) === 1 && (await modalCount()) === 1);
+      check('no inline confirm card remains',
+            !(await page.$('.cops-confirm-box')));
+      check('SEL modal is danger severity',
+            !!(await page.$('.cops-confirm-modal.cops-sev-danger')));
+      const topAfter = await drawerBox();
+      check('drawer content did not move',
+            topBefore !== null && topBefore === topAfter);
+      await page.click('#cancel_action').catch(() => null);
+      await overlayGone();
+      check('CANCEL closes overlay; drawer stays',
+            (await overlayCount()) === 0 && (await modalCount()) === 1);
+      check('CANCEL stages nothing',
+            auditCount(/sel_clear.*comp340|comp340.*sel_clear/) ===
+              selAuditBefore);
+      // Reopen + confirm — exactly one audited request.
+      await page.click('#sel_clear_btn').catch(() => null);
+      await page.waitForSelector('.cops-confirm-modal', { timeout: 8000 })
+        .catch(() => null);
+      await page.click('#confirm_action').catch(() => null);
+      await overlayGone();
+      await page.waitForTimeout(600);
+      const selAuditAfter = auditCount(/sel_clear.*comp340|comp340.*sel_clear/);
+      check('CLEAR SEL sent exactly one confirmed request',
+            selAuditBefore >= 0 && selAuditAfter === selAuditBefore + 1);
     } else {
       check('comp340 SEL tab exists', false);
     }
@@ -1045,7 +1228,7 @@ async function waitBadge(page, re, timeout) {
   // ---------- OOB: vendor-neutral BMC surface -------------------------------
   // hpe001: HPE manufacturer metadata — OPEN BMC must render exactly like
   // the Dell asset (no vendor gate on browser navigation).
-  // gen001: no vendor metadata — OPEN BMC still renders, but KVM must show
+  // gen001: no vendor metadata — OPEN BMC still renders, but VNC must show
   // an explicit unsupported reason instead of hiding or claiming support.
   step('Maintenance OOB is vendor-neutral (hpe001, gen001)');
   const maint_oob = async (host, bmcIp) => {
@@ -1073,7 +1256,7 @@ async function waitBadge(page, re, timeout) {
       return b ? { present: true, disabled: !!b.disabled } : { present: false };
     }, { present: false }, 8000, id);
     const out = { text, bmc: await btn('oob_bmc_open'),
-                  kvm: await btn('oob_kvm_console') };
+                  vnc: await btn('oob_vnc_console') };
     // Close reliably: Escape alone can race the drawer; if the modal is
     // still attached afterwards, the next node's checks would silently
     // read this one's stale content.
@@ -1097,10 +1280,175 @@ async function waitBadge(page, re, timeout) {
   check('gen001 shows OOB section', /Out-of-Band Management/.test(gen.text));
   check('gen001 OPEN BMC enabled (vendor unknown)',
         gen.bmc.present && !gen.bmc.disabled);
-  check('gen001 KVM not supported (explicit reason)',
-        gen.kvm.present && gen.kvm.disabled &&
-        /no KVM provider for this asset/.test(gen.text),
+  check('gen001 VNC not configured (explicit reason)',
+        gen.vnc.present && gen.vnc.disabled &&
+        /BMC credential missing/.test(gen.text),
         gen.text.slice(0, 300));
+
+  // ---------- OOB power-cycle confirmation (comp342, DRAINED fixture) ----
+  // comp342 is the one fixture node that passes the power safety
+  // interlock (DRAINED + zero jobs + fresh Slurm evidence + bound
+  // credential) — its CYCLE must stage the shared overlay modal, cancel
+  // without a request, then confirm exactly once.
+  //
+  // The Slurm evidence window is ~300s and the run reaches this point
+  // minutes after seeding — refresh comp342's evidence timestamps in the
+  // fixture snapshot so the interlock sees fresh DRAINED proof.  Both
+  // merged artifacts are rewritten (RDS is preferred when the generation
+  // marker matches); the unchanged generation_id + new mtime lets the
+  // cache poller invalidate and re-read.
+  step('refresh comp342 Slurm evidence timestamps');
+  {
+    const collDir = process.env.COPS_COLLECTION_DIR || '';
+    let bumped = false;
+    try {
+      require('child_process').execFileSync('Rscript', ['--vanilla', '-e',
+        `p <- file.path('${collDir}', 'merged', 'all.rds'); ` +
+        `s <- readRDS(p); now <- format(Sys.time(), '%Y-%m-%dT%H:%M:%SZ', tz='UTC'); ` +
+        `n <- s$nodes$comp342; ` +
+        `n$collected_at <- now; n$slurm$collected_at <- now; ` +
+        `n$sources$slurm$collected_at <- now; ` +
+        `s$nodes$comp342 <- n; saveRDS(s, p); ` +
+        `jsonlite::write_json(s, file.path(dirname(p), 'all.json'), auto_unbox=TRUE, digits=NA)`],
+        { timeout: 30000 });
+      bumped = true;
+    } catch (e) { /* asserted below */ }
+    check('comp342 evidence refreshed', bumped);
+    await page.waitForTimeout(2500);  // cache poller picks up the new mtime
+  }
+  step('OOB power cycle uses the shared overlay modal (comp342)');
+  const comp342Drawer = await page.click('.cops-slot[data-cops-value="comp342"]')
+    .then(() => true).catch(() => false);
+  const drawerOpen = await page.waitForSelector(
+    '.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
+    { timeout: 20000 }).then(() => true).catch(() => false);
+  check('comp342 drawer opened', drawerOpen,
+        `slotClick=${comp342Drawer}`);
+  check('drawer is comp342',
+        await page.waitForFunction(() => {
+          const m = document.querySelector('.modal');
+          return m && /comp342/.test(m.textContent || '');
+        }, { timeout: 20000, polling: 300 }).then(() => true).catch(() => false));
+  const tab342 = await page.$('.modal a[data-value="Maintenance"]');
+  check('comp342 Maintenance tab present', !!tab342);
+  if (tab342) {
+    await tab342.click().catch(() => null);
+    await page.waitForFunction(() => {
+      const m = document.querySelector('.modal');
+      return m && (m.textContent || '').includes('192.0.2.42');
+    }, { timeout: 20000, polling: 300 }).catch(() => null);
+  }
+  const cycBtn = await evalSafe(page, () => {
+    const b = document.getElementById('oob_power_cycle');
+    return b ? { present: true, disabled: !!b.disabled } : { present: false };
+  }, { present: false });
+  check('comp342 CYCLE enabled', cycBtn.present && !cycBtn.disabled,
+        JSON.stringify(cycBtn));
+  const auditP = process.env.COPS_AUDIT_LOG || '';
+  // power_request audits at staging (each click); power_confirmation audits
+  // only when the staged nonce validates — "exactly one execution" is the
+  // confirmation delta, not the request delta.
+  const pwrCount = (re) => {
+    try {
+      return fs.readFileSync(auditP, 'utf8').split('\n')
+        .filter(l => re.test(l) && /comp342/.test(l)).length;
+    } catch (e) { return -1; }
+  };
+  const REQ = /power_request/, CONF = /power_confirmation.*"confirmed"/;
+  const mCount = () => evalSafe(page,
+    () => document.querySelectorAll('.modal').length, 0);
+  const ovCount = () => evalSafe(page,
+    () => document.querySelectorAll('.cops-confirm-overlay').length, 0);
+  const ovGone = () => page.waitForSelector('.cops-confirm-overlay',
+    { state: 'detached', timeout: 10000 }).catch(() => null);
+  const req0 = pwrCount(REQ), conf0 = pwrCount(CONF);
+  const cycClick = await page.click('#oob_power_cycle', { timeout: 12000 })
+    .then(() => 'ok').catch(e => e.message.split('\n').slice(0, 5).join(' | '));
+  const pwrModal = await page.waitForSelector('.cops-confirm-modal',
+    { timeout: 8000 }).then(() => true).catch(() => false);
+  if (!pwrModal || cycClick !== 'ok') {
+    const diag = await evalSafe(page, () => {
+      const b = document.getElementById('oob_power_cycle');
+      const notifs = [...document.querySelectorAll('.shiny-notification')]
+        .map(n => (n.textContent || '').trim().slice(0, 160));
+      if (!b) return { btn: 'absent', notifs };
+      const r = b.getBoundingClientRect();
+      const cover = document.elementFromPoint(
+        r.x + r.width / 2, r.y + r.height / 2);
+      return {
+        btn: {
+          disabled: b.disabled, visible: r.width > 0 && r.height > 0,
+          coveredBy: cover && cover !== b && !b.contains(cover)
+            ? `${cover.tagName}.${String(cover.className).slice(0, 80)}` : null,
+        },
+        overlays: document.querySelectorAll('.cops-confirm-overlay').length,
+        modals: document.querySelectorAll('.modal').length,
+        notifs,
+      };
+    }, null);
+    console.log('  [diag] cycleClick=' + JSON.stringify(cycClick).slice(0, 300));
+    console.log('  [diag] ' + JSON.stringify(diag));
+  }
+  check('power cycle stages overlay modal', pwrModal);
+  check('power overlay stacks over drawer (drawer stays)',
+        (await ovCount()) === 1 && (await mCount()) === 1);
+  check('power modal is danger severity',
+        !!(await page.$('.cops-confirm-modal.cops-sev-danger')));
+  check('power modal shows node + plane detail',
+        await evalSafe(page, () => {
+          const m = document.querySelector('.cops-confirm-modal');
+          const t = m ? m.textContent : '';
+          return /comp342/.test(t) && /LANplus/.test(t);
+        }, false));
+  // Cancel first — the staged request is audited but never executed.
+  await page.click('#cancel_action').catch(() => null);
+  await ovGone();
+  check('power cancel executes nothing',
+        pwrCount(REQ) === req0 + 1 && pwrCount(CONF) === conf0);
+  // Now confirm — exactly one validated execution.
+  await page.click('#oob_power_cycle').catch(() => null);
+  await page.waitForSelector('.cops-confirm-modal', { timeout: 8000 })
+    .catch(() => null);
+  await page.click('#confirm_action').catch(() => null);
+  await ovGone();
+  await page.waitForTimeout(600);
+  check('power cycle sent exactly one confirmed request',
+        conf0 >= 0 && pwrCount(CONF) === conf0 + 1);
+
+  // ---------- Retire asset confirmation (same drawer, cancel only) ------
+  step('RETIRE ASSET uses the shared overlay modal');
+  await page.click('#retire_node').catch(() => null);
+  const retModal = await page.waitForSelector('.cops-confirm-modal',
+    { timeout: 8000 }).then(() => true).catch(() => false);
+  check('retire opens overlay modal', retModal);
+  check('retire modal is danger severity',
+        !!(await page.$('.cops-confirm-modal.cops-sev-danger')));
+  check('retire modal carries reason + ack inputs',
+        !!(await page.$('#retire_reason')) &&
+        !!(await page.$('#retire_ack')));
+  // Validation gate: confirm without reason/ack must be rejected and the
+  // overlay must stay open (re-enabled) so the operator can retry.  The
+  // re-enable is a server round-trip (cops_confirm_reenable) — wait for the
+  // state instead of sampling a fixed delay.
+  await page.click('#retire_confirm').catch(() => null);
+  const retRejected = await page.waitForSelector(
+    '.cops-confirm-overlay #retire_confirm:not([disabled])',
+    { timeout: 10000 }).then(() => true).catch(() => false);
+  check('retire rejects missing reason (overlay stays, re-enabled)',
+        retRejected && (await ovCount()) === 1);
+  await page.click('#retire_cancel').catch(() => null);
+  await ovGone();
+  check('retire CANCEL closes overlay; drawer stays',
+        (await ovCount()) === 0 && (await mCount()) === 1);
+  // Close comp342 drawer.
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
+    .catch(() => null);
+  await page.click('.modal .close, .modal .btn-close, .modal-footer .btn')
+    .catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
+    .catch(() => null);
+  await page.waitForTimeout(400);
 
   // Light-theme drawer screenshot for the pair.
   step('theme toggle → light; reopen drawer');

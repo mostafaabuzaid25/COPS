@@ -1250,12 +1250,19 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     if (is.null(d)) return("capability not registered")
     if (isTRUE(d$available)) return("")
     switch(d$reason,
-      endpoint_missing   = "BMC address missing",
-      kvm_unsupported    = "no KVM provider for this asset",
-      kvm_provider_not_implemented = "vendor KVM has no standalone launcher — use OPEN BMC",
-      provider_missing   = "embedded console runtime not installed",
-      credential_missing = "BMC credential missing",
-      permission_denied  = "not permitted for your role",
+      endpoint_missing      = "BMC address missing",
+      vnc_not_configured    = "VNC not configured on the bound credential profile",
+      vnc_disabled          = "VNC disabled in the credential profile",
+      vnc_port_missing      = "VNC port missing",
+      vnc_password_missing  = "VNC password not configured",
+      vnc_client_missing    = "VNC client not installed",
+      # Deprecated KVM reason codes — resolve to their VNC equivalents for
+      # any session that still carries them.
+      kvm_unsupported       = "VNC not configured on the bound credential profile",
+      kvm_provider_not_implemented = "VNC is a native console — configure VNC on the credential profile",
+      provider_missing      = "embedded console runtime not installed",
+      credential_missing    = "BMC credential missing",
+      permission_denied     = "not permitted for your role",
       cops_or_dash(d$reason, "unavailable"))
   }
   # OOB power runs the same Slurm interlock with the OOB transport check.
@@ -1291,7 +1298,8 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   }
 
   tagList(
-    uiOutput("confirm_action_ui"),
+    # Confirmations are overlay modals (cops_browser_confirm via
+    # pending_action) — never an inline card that reflows the drawer.
 
     # --- Slurm maintenance -------------------------------------------------
     cops_section("Slurm Maintenance",
@@ -1314,7 +1322,7 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
         "Head/infrastructure node — Slurm drain/resume not applicable") else NULL
     ),
 
-    # --- Out-of-band management (BMC endpoint: web/KVM console + LANplus) --
+    # --- Out-of-band management (BMC endpoint: web/VNC console + LANplus) --
     # The section is always rendered for OOB-eligible server classes; each
     # capability shows its own availability and reason rather than hiding.
     # Power has ONE canonical surface: the LANplus OOB control below.  SEL
@@ -1322,7 +1330,7 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     if (oob_eligible && oob_view) {
       cops_section("Out-of-Band Management",
         p(class = "cops-muted",
-          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and KVM CONSOLE open inside the COPS noVNC console; SERIAL CONSOLE and POWER run through the LANplus provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
+          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and VNC CONSOLE open inside the COPS noVNC console (VNC uses a real native VNC client on the management host); SERIAL CONSOLE and POWER run through the LANplus provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
         if (is.null(oob)) {
           div(class = "cops-muted", "OOB provider is disabled on this deployment.")
         } else {
@@ -1357,14 +1365,21 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
             cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
                                        cops_agent_state_kind(oob$agent))),
 
-            # --- Console surface — generic BMC Web/KVM navigation plus the
-            # LANplus SOL payload, each with its own availability reason.
+            # --- Console surface — generic BMC Web navigation, the real
+            # VNC console, and the LANplus SOL payload, each with its own
+            # availability reason.  VNC is reported separately from BMC
+            # reachability: a bound password never marks it reachable.
             oob_cap_row("BMC Web", "bmc.web.open",
               cops_action_button("oob_bmc_open", "OPEN BMC",
                                  class = "btn btn-sm btn-info")),
-            oob_cap_row("KVM", "bmc.kvm.open",
-              cops_action_button("oob_kvm_console", "KVM CONSOLE",
+            oob_cap_row("VNC", "bmc.vnc.open",
+              cops_action_button("oob_vnc_console", "VNC CONSOLE",
                                  class = "btn btn-sm btn-info")),
+            cops_kv("VNC Endpoint",
+              if (isTRUE(oob$vnc$available) || nzchar(cops_or_dash(oob$vnc$endpoint, "")))
+                tagList(span(class = "cops-ds-value-mono", oob$vnc$endpoint))
+              else "—"),
+            cops_kv("VNC Reachability", cops_pill("UNKNOWN", "muted")),
             oob_cap_row("SOL", "sol.open",
               cops_action_button("sol_open_window", "SERIAL CONSOLE",
                                  class = "btn btn-sm btn-default")),

@@ -167,6 +167,7 @@ ui <- fluidPage(
     ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
     tags$script(src = paste0("action-busy.js?v=", as.integer(file.info("www/action-busy.js")$mtime))),
+    tags$script(src = paste0("confirm-modal.js?v=", as.integer(file.info("www/confirm-modal.js")$mtime))),
     tags$script(src = paste0("rack-interactions.js?v=", as.integer(file.info("www/rack-interactions.js")$mtime))),
     tags$script(src = paste0("agent-fleet.js?v=", as.integer(file.info("www/agent-fleet.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),

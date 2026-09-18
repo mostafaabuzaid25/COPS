@@ -4,8 +4,15 @@
 # Config > Infrastructure > BMC Credentials.  The store is the root-only
 # JSON file resolved by cops_bmc_creds_path():
 #
-#   { "profiles": [ {id, username, password, vendor_hint, enabled} ],
+#   { "profiles": [ {id, username, password, vendor_hint, enabled,
+#                    vnc: {enabled, port, password}} ],
 #     "node_credentials": { "<asset/hostname>": "<profile_id>" } }
+#
+# The BMC/IPMI password and the VNC password are DISTINCT secrets: the BMC
+# credential drives the LANplus control plane (Power/SEL/SOL); the VNC
+# credential is consumed only by the VNC console launcher.  Both are
+# write-only and never leave this store except into the server-side
+# process that needs them — never to the browser, API, logs, or audit.
 #
 # Security contract:
 #   - passwords are WRITE-ONLY: list/describe paths never return them
@@ -93,8 +100,20 @@ cops_bmc_creds_path <- function() {
            error = function(e) NULL)
 }
 
+#' Normalize a stored profile's vnc block — always returns the descriptor
+#' list(enabled, port, password_configured) and NEVER the secret itself.
+cops_bmc_profile_vnc <- function(p) {
+  v <- p$vnc %||% list()
+  port <- suppressWarnings(as.integer(as.character(v$port %||% "")[1L]))
+  list(enabled = isTRUE(v$enabled),
+       port = if (is.na(port) || port < 1L || port > 65535L) NULL else port,
+       password_configured = nzchar(as.character(v$password %||% "")))
+}
+
 #' List profiles and bindings for display — NEVER includes passwords.
-#' Each profile reports configured = TRUE when a password is stored.
+#' Each profile reports configured = TRUE when a password is stored; the
+#' vnc block reports enabled/port/password_configured — never the VNC
+#' secret itself.
 cops_bmc_creds_list <- function(actor = "", setup_token = NULL) {
   if (!.cops_bmc_creds_authorized(actor, setup_token)) {
     return(.cops_bmc_creds_deny(actor, "list"))
@@ -108,7 +127,8 @@ cops_bmc_creds_list <- function(actor = "", setup_token = NULL) {
          username = as.character(p$username %||% ""),
          configured = nzchar(as.character(p$password %||% "")),
          vendor_hint = as.character(p$vendor_hint %||% p$vendor %||% ""),
-         enabled = !identical(p$enabled, FALSE))
+         enabled = !identical(p$enabled, FALSE),
+         vnc = cops_bmc_profile_vnc(p))
   })
   bindings <- lapply(store$node_credentials, as.character)
   list(ok = TRUE, data = list(
@@ -119,12 +139,39 @@ cops_bmc_creds_list <- function(actor = "", setup_token = NULL) {
     node_credentials = bindings))
 }
 
+#' Documented site default VNC port — the BMC Credentials form pre-fills
+#' it; a stored profile always carries an explicit port.
+cops_bmc_vnc_default_port <- function() {
+  v <- suppressWarnings(as.integer(tryCatch(
+    cops_site()$vnc_default_port, error = function(e) NULL)[1L] %||% NA))
+  if (is.na(v) || v < 1L || v > 65535L) 5901L else v
+}
+
+#' Validate a VNC port value: integer 1-65535.  NULL/blank -> NULL (preserve
+#' on update / site default on create); a NON-EMPTY invalid value ->
+#' NA_integer_ so the caller rejects it rather than silently defaulting.
+.cops_bmc_vnc_port <- function(port) {
+  raw <- as.character(port)[1L]
+  if (is.null(raw) || is.na(raw) || !nzchar(trimws(raw))) return(NULL)
+  p <- suppressWarnings(as.integer(trimws(raw)))
+  if (is.na(p) || p < 1L || p > 65535L) return(NA_integer_)
+  p
+}
+
 #' Create or update a credential profile.  `password` semantics:
 #'   NULL/""   -> preserve the existing secret on update; error on create
 #'   non-empty -> replace the stored secret
-#' Returns the profile descriptor WITHOUT the password.
+#' VNC block semantics (the VNC secret is independent of the BMC password):
+#'   vnc_enabled  NULL -> preserve on update / FALSE on create
+#'   vnc_port     NULL/"" -> preserve on update / site default on create
+#'   vnc_password NULL/"" -> preserve on update; blank never clears
+#'   A vnc block is stored whenever any vnc_* field is supplied or the
+#'   profile already carries one; disabling VNC preserves the secret.
+#' Returns the profile descriptor WITHOUT any secret.
 cops_bmc_creds_upsert <- function(actor, id, username, password = NULL,
                                   vendor_hint = "", enabled = TRUE,
+                                  vnc_enabled = NULL, vnc_port = NULL,
+                                  vnc_password = NULL,
                                   path = cops_bmc_creds_path(),
                                   setup_token = NULL) {
   if (!.cops_bmc_creds_authorized(actor, setup_token)) {
@@ -157,9 +204,40 @@ cops_bmc_creds_upsert <- function(actor, id, username, password = NULL,
     }
     secret <- as.character(existing$password %||% "")  # preserve existing
   }
+
+  # --- VNC block -------------------------------------------------------------
+  old_vnc <- existing$vnc %||% list()
+  vnc_supplied <- !is.null(vnc_enabled) || !is.null(vnc_port) ||
+    !is.null(vnc_password) || !is.null(existing$vnc)
+  vnc_rec <- NULL
+  if (isTRUE(vnc_supplied)) {
+    v_enabled <- if (is.null(vnc_enabled)) isTRUE(old_vnc$enabled)
+                 else isTRUE(vnc_enabled)
+    v_port <- .cops_bmc_vnc_port(vnc_port)
+    if (identical(v_port, NA_integer_)) {
+      return(cops_error("invalid_request",
+                        "VNC port must be an integer between 1 and 65535"))
+    }
+    if (is.null(v_port)) {
+      old_port <- suppressWarnings(
+        as.integer(as.character(old_vnc$port %||% "")[1L] %||% NA))
+      v_port <- if (!is.na(old_port) && old_port >= 1L && old_port <= 65535L)
+        old_port else cops_bmc_vnc_default_port()
+    }
+    v_pass <- if (is.null(vnc_password)) NULL else as.character(vnc_password)[1L]
+    if (!nzchar(cops_or_dash(v_pass, ""))) {
+      # Blank on edit preserves the stored VNC secret; it is never cleared
+      # implicitly — removing the profile removes the secret.
+      v_pass <- as.character(old_vnc$password %||% "")
+    }
+    vnc_rec <- list(enabled = v_enabled, port = v_port,
+                    password = cops_or_dash(v_pass, ""))
+  }
+
   rec <- list(id = id, username = username, password = secret,
               vendor_hint = as.character(vendor_hint)[1L] %||% "",
               enabled = isTRUE(enabled))
+  if (!is.null(vnc_rec)) rec$vnc <- vnc_rec
   if (is_new) profiles[[length(profiles) + 1L]] <- rec else
     profiles[[idx[1]]] <- rec
   store$profiles <- profiles
@@ -174,6 +252,7 @@ cops_bmc_creds_upsert <- function(actor, id, username, password = NULL,
                               configured = TRUE,
                               vendor_hint = rec$vendor_hint,
                               enabled = rec$enabled,
+                              vnc = cops_bmc_profile_vnc(rec),
                               created = is_new))
 }
 
@@ -278,4 +357,73 @@ cops_bmc_creds_test <- function(actor, asset, runner = NULL,
                               detail = if (isTRUE(res$ok))
                                 "chassis power status succeeded"
                                 else cops_or_dash(res$message, res$error_code)))
+}
+
+#' READ-ONLY VNC endpoint test: TCP connect to <verified BMC>:<configured
+#' VNC port> and read the RFB server banner — a password is NEVER sent and
+#' keyboard/mouse input is NEVER emitted.  Status vocabulary:
+#' reachable | refused | timeout | protocol_unsupported |
+#' vnc_not_configured | unavailable.  Injectable `connect` for tests.
+cops_bmc_creds_test_vnc <- function(actor, asset, timeout = 5,
+                                    connect = NULL, setup_token = NULL) {
+  if (!.cops_bmc_creds_authorized(actor, setup_token)) {
+    return(.cops_bmc_creds_deny(actor, "test_vnc"))
+  }
+  ep <- cops_oob_endpoint(asset)
+  if (!isTRUE(ep$ok)) {
+    .cops_bmc_creds_audit(actor, "test_vnc", asset,
+                          cops_or_dash(ep$error_code, "unavailable"))
+    return(list(ok = TRUE, data = list(
+      status = "unavailable",
+      detail = cops_or_dash(ep$message, "no verified BMC endpoint"))))
+  }
+  if (!exists("cops_oob_vnc_lookup", mode = "function")) {
+    return(list(ok = TRUE, data = list(status = "vnc_not_configured",
+                                       detail = "VNC is not configured")))
+  }
+  vnc <- cops_oob_vnc_lookup(asset)
+  if (!isTRUE(vnc$ok) || !isTRUE(vnc$enabled)) {
+    .cops_bmc_creds_audit(actor, "test_vnc", asset, "vnc_not_configured")
+    return(list(ok = TRUE, data = list(
+      status = "vnc_not_configured",
+      detail = cops_or_dash(vnc$message, "VNC is not configured"))))
+  }
+  port <- suppressWarnings(as.integer(vnc$port))
+  if (is.na(port) || port < 1L || port > 65535L) {
+    .cops_bmc_creds_audit(actor, "test_vnc", asset, "vnc_not_configured")
+    return(list(ok = TRUE, data = list(
+      status = "vnc_not_configured", detail = "VNC port is not configured")))
+  }
+  if (is.null(connect)) {
+    connect <- function(host, port, timeout) {
+      con <- tryCatch(
+        socketConnection(host = host, port = port, blocking = TRUE,
+                         open = "rb", timeout = timeout),
+        error = function(e) e)
+      if (inherits(con, "error")) return(con)
+      on.exit(close(con), add = TRUE)
+      banner <- tryCatch(readBin(con, "raw", n = 12L),
+                         error = function(e) raw(0))
+      list(banner = banner)
+    }
+  }
+  res <- tryCatch(connect(ep$bmc_ip, port, timeout), error = function(e) e)
+  if (inherits(res, "error")) {
+    msg <- tolower(conditionMessage(res))
+    status <- if (grepl("refused", msg)) "refused"
+      else if (grepl("timed? ?out|timeout", msg)) "timeout"
+      else "unavailable"
+    .cops_bmc_creds_audit(actor, "test_vnc", asset, status)
+    return(list(ok = TRUE, data = list(
+      status = status, bmc = ep$bmc_ip, port = port,
+      detail = cops_or_dash(conditionMessage(res), "VNC endpoint test failed"))))
+  }
+  banner <- tryCatch(rawToChar(res$banner %||% raw(0)), error = function(e) "")
+  status <- if (grepl("^RFB ", banner)) "reachable" else "protocol_unsupported"
+  .cops_bmc_creds_audit(actor, "test_vnc", asset, status)
+  list(ok = TRUE, data = list(
+    status = status, bmc = ep$bmc_ip, port = port,
+    detail = if (identical(status, "reachable"))
+      sprintf("RFB handshake banner received (%s)", trimws(banner))
+      else "endpoint answered but did not present an RFB handshake"))
 }

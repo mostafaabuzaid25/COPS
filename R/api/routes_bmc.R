@@ -95,13 +95,15 @@ cops_api_oob_bmc_web <- function(params, actor) {
   cops_oob_bmc_web_url(node, actor = actor)
 }
 
-cops_api_oob_kvm <- function(params, actor) {
+cops_api_oob_vnc <- function(params, actor) {
   node <- cops_validate_node(params$node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-  cops_oob_kvm_console(node, actor = actor)
+  cops_oob_vnc_console(node, actor = actor)
 }
 
 # Deprecated aliases kept for out-of-tree clients of the old route names.
+# oob.kvm resolves the SAME VNC configuration — never a bmc_web session.
+cops_api_oob_kvm <- cops_api_oob_vnc
 cops_api_oob_idrac <- cops_api_oob_bmc_web
 
 # --- BMC credential-profile administration -----------------------------------
@@ -117,7 +119,10 @@ cops_api_bmc_creds_upsert <- function(params, actor) {
     id = params$id, username = params$username,
     password = params$password,
     vendor_hint = params$vendor_hint,
-    enabled = isTRUE(params$enabled))
+    enabled = isTRUE(params$enabled),
+    vnc_enabled = isTRUE(params$vnc_enabled),
+    vnc_port = params$vnc_port,
+    vnc_password = params$vnc_password)
 }
 
 cops_api_bmc_creds_remove <- function(params, actor) {
@@ -131,4 +136,11 @@ cops_api_bmc_creds_bind <- function(params, actor) {
 
 cops_api_bmc_creds_test <- function(params, actor) {
   cops_bmc_creds_test(actor, asset = params$asset)
+}
+
+#' Read-only VNC probe for the bound profile — TCP reachability (and RFB
+#' banner when visible) against the configured VNC port.  Never sends
+#' keyboard/mouse input and never returns the VNC secret.
+cops_api_bmc_creds_test_vnc <- function(params, actor) {
+  cops_bmc_creds_test_vnc(actor, asset = params$asset)
 }

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
 # ONE-COMMAND mode (what Agent Management shows):
@@ -89,6 +89,15 @@
 # has no trusted CA yet, supply --ca or --ca-fp.
 
 set -u
+# Build identity — stamped by cops-repo-publish when this script is
+# published to the agent-repo; the static repo source keeps the
+# placeholders and reports "unpublished".  The edge refuses to serve a
+# published copy whose embedded source hash no longer matches the live
+# source, so a stale bootstrap can never silently reach a node.
+COPS_INSTALLER_GIT_SHA="__COPS_INSTALLER_GIT_SHA__"
+case "$COPS_INSTALLER_GIT_SHA" in *COPS*) COPS_INSTALLER_GIT_SHA="unpublished" ;; esac
+COPS_INSTALLER_SHA256="__COPS_INSTALLER_SHA256__"
+case "$COPS_INSTALLER_SHA256" in *COPS*) COPS_INSTALLER_SHA256="" ;; esac
 # __DEFAULT_SERVER__ is rewritten to the fetching host when served as
 # /install.sh or /cops-agent.sh; the static repo copy falls back here.
 # NB: the fallback pattern must NOT contain the literal placeholder —
@@ -199,6 +208,7 @@ elif [ -n "$BST" ]; then
 fi
 
 log() { echo "[cops-install] $*"; }
+log "installer build ${COPS_INSTALLER_GIT_SHA}${COPS_INSTALLER_SHA256:+ sha256:${COPS_INSTALLER_SHA256:0:12}}"
 
 # -- management-network selection --------------------------------------
 # Real prefix math (no hardcoded /24, no route-table or /etc/hosts
@@ -347,20 +357,23 @@ fi
 # which cannot take --resolve — is fed pinned wheels fetched by curl
 # directly in that mode (both agent packages are stdlib-only, so
 # --no-index is deterministic).
-RESOLVE_ARG=""
+# CURL_NET is a bash array — each flag/value occupies exactly one argv
+# slot, so a malformed or multi-word config value can never word-split
+# into extra curl arguments (the phantom-hostname failure class).
+CURL_NET=()
+RESOLVE_SPEC=""    # "host:port:ip" value only — never a raw flag string
 if [ -n "$MGMT_HOST" ] && [ "$MGMT_HOST" != "$MGMT_IP" ] \
         && ! getent hosts "$MGMT_HOST" >/dev/null 2>&1 \
         && [ -n "$MGMT_IP" ]; then
-    RESOLVE_ARG="--resolve $MGMT_HOST:$_PORT:$MGMT_IP"
+    RESOLVE_SPEC="$MGMT_HOST:$_PORT:$MGMT_IP"
+    CURL_NET+=(--resolve "$RESOLVE_SPEC")
     # The Python enrollment path reads the same hint — SNI and cert
     # verification keep using the URL hostname.
     export COPS_MGMT_RESOLVE_IP="$MGMT_IP"
     log "no DNS for $MGMT_HOST — using per-request --resolve (no /etc/hosts edits)"
 fi
-CURL_BIND=""
-[ -n "$NET_SRCIP" ] && CURL_BIND="--interface $NET_SRCIP"
 # All agent-edge curls share these flags.
-CURL_NET="$RESOLVE_ARG $CURL_BIND"
+[ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
 
 # pip console scripts land in /usr/local/bin — not every invoking shell
 # (curl|bash, sudo, minimal env) carries it on PATH, and `cops-agent`
@@ -404,7 +417,7 @@ if [ "$MODE" = "one_command" ]; then
     # -w captures the HTTP status WITHOUT -f so a policy refusal's JSON
     # body/status survives — a 403 is bootstrap_network_denied, not a
     # transport error.
-    _BEGIN_RAW="$(curl -sS --max-time 15 $CURL_NET \
+    _BEGIN_RAW="$(curl -sS --max-time 15 "${CURL_NET[@]}" \
         -X POST -H "Content-Type: application/json" \
         -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
         -w '\n%{http_code}' \
@@ -480,15 +493,21 @@ print("BS_MGMT_DOMAIN=%s" % _s(m.get("domain")))')"
     [ -z "$_HBASE" ] && _HBASE="https://$_HOSTPORT"
     SERVER="${_HBASE%/}"
     _HHOST="${SERVER#*://}"; _HHOST="${_HHOST%%:*}"
+    # Rebuild CURL_NET for the HTTPS edge: the earlier --resolve targeted
+    # the fetch host and does not carry over unless the edge name also
+    # lacks DNS.
+    RESOLVE_SPEC=""
     if ! echo "$_HHOST" | grep -qE '^[0-9.]+$' \
             && ! getent hosts "$_HHOST" >/dev/null 2>&1 \
             && [ -n "$MGMT_IP" ]; then
         _HPORT="${SERVER##*:}"; _HPORT="${_HPORT%%/*}"
-        RESOLVE_ARG="--resolve $_HHOST:$_HPORT:$MGMT_IP"
+        RESOLVE_SPEC="$_HHOST:$_HPORT:$MGMT_IP"
         export COPS_MGMT_RESOLVE_IP="$MGMT_IP"
         log "no DNS for $_HHOST — using per-request --resolve (no /etc/hosts edits)"
     fi
-    CURL_NET="$RESOLVE_ARG $CURL_BIND"
+    CURL_NET=()
+    [ -n "$RESOLVE_SPEC" ] && CURL_NET+=(--resolve "$RESOLVE_SPEC")
+    [ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
     log "session $BST_JOB opened — switching to HTTPS"
 fi
 
@@ -503,7 +522,7 @@ fi
 #         verify its fingerprint against Agent Management's published
 #         value, and only then trust it
 #    Failing all of them, stop with instructions — never verify loosely.
-CA_ARG=""
+CA_ARGS=()
 if [ "${SERVER#https://}" != "$SERVER" ]; then
     # The edge-embedded CA is the default anchor when the operator did
     # not supply one explicitly and the node has none installed yet.
@@ -544,11 +563,13 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
             # below is what actually authenticates the bytes.
             EDGE_PIN="__COPS_EDGE_PIN__"
             case "$EDGE_PIN" in *COPS*|"") EDGE_PIN="" ;; esac
-            _PIN_ARG=""
-            [ -n "$EDGE_PIN" ] && _PIN_ARG="--pinnedpubkey $EDGE_PIN"
-            curl -fsSL $_PIN_ARG $CURL_NET "$SERVER/api/v1/agents/ca" \
+            PIN_ARGS=()
+            [ -n "$EDGE_PIN" ] && PIN_ARGS=(--pinnedpubkey "$EDGE_PIN")
+            curl -fsSL "${PIN_ARGS[@]}" "${CURL_NET[@]}" \
+                "$SERVER/api/v1/agents/ca" \
                 -o "$_CA_DL" 2>/dev/null || \
-            curl -fsSL $CURL_NET "http://${SERVER#*://}/api/v1/agents/ca" \
+            curl -fsSL "${CURL_NET[@]}" \
+                "http://${SERVER#*://}/api/v1/agents/ca" \
                 -o "$_CA_DL" || { log "CA fetch FAILED"; exit 1; }
             _GOT_FP="$(openssl x509 -in "$_CA_DL" -noout -fingerprint -sha256 \
                 2>/dev/null | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
@@ -573,7 +594,7 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     if [ -s "$CA_FILE" ] && [ "$CA_FILE" != "/etc/cops-agent/ca.crt" ]; then
         cp "$CA_FILE" /etc/cops-agent/ca.crt && chmod 644 /etc/cops-agent/ca.crt
     fi
-    CA_ARG="--ca-cert /etc/cops-agent/ca.crt"
+    CA_ARGS=(--ca-cert /etc/cops-agent/ca.crt)
 fi
 
 # --bootstrap: redeem the one-time bst-* over the CA-verified channel for
@@ -586,7 +607,7 @@ bst_stage() {  # $1=STAGE $2=message $3=error_code — best-effort journal
     _m=$(printf '%s' "${2:-}" | tr '"\n' "' ")
     _h=$(hostname 2>/dev/null | tr -d '" ')
     curl -fsS --cacert /etc/cops-agent/ca.crt --max-time 10 \
-        $CURL_NET \
+        "${CURL_NET[@]}" \
         -X POST -H "Authorization: Bearer $BST" \
         -H "Content-Type: application/json" \
         -d "{\"stage\":\"$1\",\"message\":\"$_m\",\"error_code\":\"${3:-}\",\"hostname\":\"$_h\"}" \
@@ -606,7 +627,7 @@ if [ -n "$BST" ]; then
     # selection failed) — route facts are mutable metadata, not identity.
     _NET_CLAIM="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"error\":\"${NET_ERR:-}\"}"
     _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
-        $CURL_NET \
+        "${CURL_NET[@]}" \
         -X POST -H "Authorization: Bearer $BST" \
         -H "Content-Type: application/json" \
         -d "{\"network\":$_NET_CLAIM}" \
@@ -793,7 +814,7 @@ else
 fi
 bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
-if [ -n "$RESOLVE_ARG" ]; then
+if [ -n "$RESOLVE_SPEC" ]; then
     # No-DNS install: verified curl --resolve fetches of the exact wheels.
     _WDIR="$(mktemp -d /tmp/cops-wheels.XXXXXX)"
     _WOK=1
@@ -803,7 +824,7 @@ try:
     print(" ".join(str(v) for v in json.load(sys.stdin).values()))
 except Exception:
     pass' 2>/dev/null); do
-        curl -fsSL --cacert "$CA_FILE" $RESOLVE_ARG $CURL_BIND \
+        curl -fsSL --cacert "$CA_FILE" "${CURL_NET[@]}" \
             -u "cops:$KEY" "$SERVER/pypi/$_wp" -o "$_WDIR/$(basename "$_wp")" \
             || { _WOK=0; break; }
     done
@@ -857,7 +878,7 @@ if [ "$UPGRADE" = 1 ]; then
     # the CA cert is public material, no repo key is sent.
     if [ -f /etc/cops-agent/ca.crt ] && [ "${SERVER#https://}" != "$SERVER" ]; then
         curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 \
-            $CURL_NET \
+            "${CURL_NET[@]}" \
             "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
             && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
             && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \
@@ -906,8 +927,8 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled
     # and `cops-agent setup <role> --enrollment-token <enr-*>` finishes it.
-    ENR_ARG=""
-    [ -n "$ENROLL_TOKEN" ] && ENR_ARG="--enrollment-token $ENROLL_TOKEN"
+    ENR_ARGS=()
+    [ -n "$ENROLL_TOKEN" ] && ENR_ARGS=(--enrollment-token "$ENROLL_TOKEN")
     if [ -z "$ENROLL_TOKEN" ]; then
         log "no enr-* token — installing packages only; enroll later with:"
         log "  cops-agent setup $ROLE --enrollment-token <enr-*>"
@@ -916,7 +937,7 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
         bst_stage ENROLLING "CSR submitted; awaiting certificate"
     fi
     cops-agent setup "$ROLE" --non-interactive \
-        --server "$SERVER" $CA_ARG $ENR_ARG \
+        --server "$SERVER" "${CA_ARGS[@]}" "${ENR_ARGS[@]}" \
         || bst_die ENROLLMENT "enrollment/setup refused or failed"
     # Bind the agent listener to the selected management source address —
     # never 0.0.0.0 — and persist the mgmt policy for future beats.
@@ -949,12 +970,12 @@ fi
 #     when each service's OWN API reports the installed version.
 _probe_ver() {  # $1=port $2=path -> running version or ""
     _p_scheme=http; _p_hosts="127.0.0.1${NET_SRCIP:+ $NET_SRCIP}"
-    _p_cert=""
+    _p_cert=()
     # TLS only when the node is actually enrolled (agent.crt exists) —
     # --ca alone yields plaintext-serving services on the deferred path.
     if [ -s /etc/cops-agent/ca.crt ] && [ -s /etc/cops-agent/agent.crt ]; then
         _p_scheme=https
-        _p_cert="--cacert /etc/cops-agent/ca.crt"
+        _p_cert=(--cacert /etc/cops-agent/ca.crt)
         # The enrolled cert carries local IPs + hostname + FQDN as SANs —
         # try each so the probe verifies without --insecure anywhere.
         # NET_SRCIP is explicit: when the selector bound the agent to the
@@ -962,8 +983,12 @@ _probe_ver() {  # $1=port $2=path -> running version or ""
         _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) $(hostname 2>/dev/null)${NET_SRCIP:+ $NET_SRCIP}"
     fi
     for _h in $_p_hosts; do
-        [ -z "$_h" ] && continue
-        curl -fsS $_p_cert --max-time 5 "$_p_scheme://$_h:$1$2" 2>/dev/null \
+        # Hosts come from live hostname/IP output — only well-formed
+        # single-token names/IPs may reach curl; anything else (blank,
+        # punctuation junk, a truncated word) is skipped rather than
+        # handed to curl as a phantom URL.
+        case "$_h" in ""|*[!A-Za-z0-9._-]*) continue ;; esac
+        curl -fsS "${_p_cert[@]}" --max-time 5 "$_p_scheme://$_h:$1$2" 2>/dev/null \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["version"])' \
             2>/dev/null && return 0
     done

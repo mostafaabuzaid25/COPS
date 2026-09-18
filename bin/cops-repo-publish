@@ -24,6 +24,15 @@ Usage:
     cops-repo-publish [--dir /var/lib/cops/agent-repo]
                       [--version X.Y.Z[.devN] | --dev N]
     cops-repo-publish --reindex          # rebuild the index only
+    cops-repo-publish --installer-only   # republish files/ (install.sh
+                                         # build stamp) without wheels
+
+The installer is stamped at publish time with its build identity —
+COPS_INSTALLER_GIT_SHA (git revision) and COPS_INSTALLER_SHA256 (sha256
+of the SOURCE packaging/agent-repo/install.sh).  cops-api compares the
+embedded source hash against the live source before serving
+/cops-agent.sh; a stale or unstamped artifact gets 503
+installer_out_of_sync instead of reaching a node.
 """
 
 import hashlib
@@ -174,6 +183,54 @@ def _index_page(anchors):
             "  </head>\n  <body>\n%s  </body>\n</html>\n" % body)
 
 
+def _installer_build_id():
+    """Short git SHA of the publishing tree — 'unknown' when not a repo."""
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", REPO_ROOT, "rev-parse", "--short=12", "HEAD"],
+            stderr=subprocess.DEVNULL, universal_newlines=True).strip()
+        return out or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _stamp_installer(body, src_sha):
+    """Embed the build identity into install.sh content.
+
+    COPS_INSTALLER_SHA256 is the hash of the SOURCE script (with the
+    placeholders still in it) — it is the sync token cops-api recomputes
+    from packaging/agent-repo/install.sh and compares before serving."""
+    body = body.replace("__COPS_INSTALLER_GIT_SHA__", _installer_build_id())
+    body = body.replace("__COPS_INSTALLER_SHA256__", src_sha)
+    return body
+
+
+def publish_installer(repo_dir):
+    """Atomically publish install.sh into <repo>/files/ with its build
+    stamp.  Fails closed: an installer that does not parse is never
+    renamed into place.  Returns the published path."""
+    src = os.path.join(REPO_ROOT, "packaging", "agent-repo", "install.sh")
+    with open(src, "rb") as f:
+        raw = f.read()
+    body = _stamp_installer(
+        raw.decode("utf-8"), hashlib.sha256(raw).hexdigest())
+    p = subprocess.run(["bash", "-n"],
+                       input=body.encode("utf-8"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError("install.sh failed bash -n: %s"
+                           % p.stderr.decode("utf-8", "replace")[:300])
+    dst_dir = os.path.join(repo_dir, "files")
+    os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, "install.sh")
+    tmp = dst + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(body)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dst)
+    return dst
+
+
 def write_manifest(repo_dir):
     """SHA256SUMS over every published artifact (wheels + files/).
 
@@ -247,12 +304,30 @@ def main(argv):
                     help="stamp <base>.devN (base from pyproject)")
     ap.add_argument("--reindex", action="store_true",
                     help="rebuild the simple index only")
+    ap.add_argument("--installer-only", action="store_true",
+                    help="republish files/install.sh (build stamp) "
+                         "without rebuilding wheels or the index")
     args = ap.parse_args(argv)
 
     repo = args.dir
     pkg_dir = os.path.join(repo, "pypi", "packages")
     os.makedirs(pkg_dir, exist_ok=True)
     added = []
+
+    if args.installer_only:
+        # Startup/self-heal path — republish only the installer so a
+        # code update can never leave /cops-agent.sh serving a stale
+        # bootstrap.  Wheels + index are untouched.
+        try:
+            dst = publish_installer(repo)
+        except (OSError, RuntimeError) as e:
+            return _err("installer publish failed", str(e))
+        manifest = write_manifest(repo)
+        print(json.dumps({"ok": True, "data": {
+            "repo": repo, "installer": os.path.basename(dst),
+            "manifest": os.path.basename(manifest)}},
+            separators=(",", ":")))
+        return 0
 
     if not args.reindex:
         for dist in DISTRIBUTIONS:
@@ -270,15 +345,22 @@ def main(argv):
         os.makedirs(os.path.join(repo, "files"), exist_ok=True)
         for base in sorted(os.listdir(files_src)):
             src = os.path.join(files_src, base)
-            if os.path.isfile(src):
-                dst = os.path.join(repo, "files", base)
-                # Atomic publish — a node fetching mid-copy must never get
-                # a truncated install.sh (a half-script can install
-                # packages yet skip the migrate block entirely).
-                tmp = dst + ".tmp"
-                shutil.copyfile(src, tmp)
-                os.chmod(tmp, 0o644)
-                os.replace(tmp, dst)
+            if not os.path.isfile(src):
+                continue
+            dst = os.path.join(repo, "files", base)
+            # Atomic publish — a node fetching mid-copy must never get
+            # a truncated install.sh (a half-script can install
+            # packages yet skip the migrate block entirely).
+            tmp = dst + ".tmp"
+            if base == "install.sh":
+                try:
+                    publish_installer(repo)
+                except (OSError, RuntimeError) as e:
+                    return _err("installer publish failed", str(e))
+                continue
+            shutil.copyfile(src, tmp)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, dst)
 
     projects = write_index(repo)
     manifest = write_manifest(repo)

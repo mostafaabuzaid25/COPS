@@ -85,7 +85,21 @@ for bin in Rscript python3 openssl sqlite3 ipmitool; do
 done
 for bin in Xvfb x11vnc chromium-browser; do
   if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
-    warn "$bin missing — embedded BMC/KVM console will show NOT SUPPORTED"
+    warn "$bin missing — embedded BMC Web console will show NOT SUPPORTED"
+  fi
+done
+# VNC console + operator paste injection (Shift+Insert / PASTE TEXT).
+if command -v vncviewer >/dev/null 2>&1 || command -v vncviewer64 >/dev/null 2>&1; then
+  ok "vncviewer"
+else
+  warn "vncviewer missing — VNC console will show vnc_client_missing"
+fi
+for bin in websockify xdotool; do
+  if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
+    case "$bin" in
+      websockify) warn "websockify missing — noVNC console transport unavailable" ;;
+      xdotool)    warn "xdotool missing — VNC paste (Shift+Insert) unavailable" ;;
+    esac
   fi
 done
 command -v snmpget >/dev/null 2>&1 && ok "net-snmp" || \

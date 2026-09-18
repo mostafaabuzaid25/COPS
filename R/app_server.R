@@ -1179,42 +1179,44 @@ server <- function(input, output, session) {
     data <- view_data()
     if (is.null(data) || length(data$racks) == 0) return()
     rack_names <- names(data$racks)
-    showModal(modalDialog(
+    cops_browser_confirm(session,
       title = "Remove Rack",
-      div(class = "cops-commission",
+      confirm_label = "Remove",
+      severity = "danger",
+      confirm_id = "remove_rack_confirm",
+      cancel_id = "remove_rack_cancel",
+      capture = "remove_rack_name",
+      details = list(Scope = "deletes ALL devices in the rack from the layout CSV"),
+      body = tagList(
         div(class = "cops-commission-row",
           tags$label("Rack to remove"),
           selectInput("remove_rack_name", NULL, choices = rack_names,
-                      width = "200px")),
-        div(class = "cops-commission-error",
-            "This will delete ALL devices in this rack from the layout CSV."),
-        uiOutput("remove_rack_result")
-      ),
-      footer = tagList(
-        modalButton("Cancel"),
-        actionButton("remove_rack_confirm", "Remove",
-                     class = "btn btn-sm btn-danger")
-      ),
-      easyClose = TRUE
-    ))
+                      width = "200px"))))
   }, ignoreInit = TRUE)
 
-  output$remove_rack_result <- renderUI({ NULL })
+  observeEvent(input$remove_rack_cancel, {
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
 
   observeEvent(input$remove_rack_confirm, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    rack_name <- cops_or_dash(input$remove_rack_name, "")
+                               session_token)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    vals <- cops_confirm_payload(input$remove_rack_confirm)$values
+    rack_name <- cops_or_dash(vals$remove_rack_name, "")
     if (!nzchar(rack_name)) {
-      output$remove_rack_result <- renderUI(
-        div(class = "cops-commission-error", "Select a rack to remove."))
+      cops_confirm_reenable(session)
+      showNotification("Select a rack to remove.", type = "error",
+                       duration = 4)
       return()
     }
 
     rack_file <- COPS_CONFIG$racks_file
     if (!nzchar(rack_file) || !cops_fs_exists(rack_file)) {
-      output$remove_rack_result <- renderUI(
-        div(class = "cops-commission-error", "Racks file not found."))
+      cops_confirm_reenable(session)
+      showNotification("Racks file not found.", type = "error", duration = 4)
       return()
     }
 
@@ -1222,10 +1224,12 @@ server <- function(input, output, session) {
                                    colClasses = "character", check.names = FALSE),
                           error = function(e) NULL)
     if (is.null(inventory) || !"rack" %in% names(inventory)) {
-      output$remove_rack_result <- renderUI(
-        div(class = "cops-commission-error", "Inventory CSV is malformed."))
+      cops_confirm_reenable(session)
+      showNotification("Inventory CSV is malformed.", type = "error",
+                       duration = 4)
       return()
     }
+    cops_confirm_dismiss(session)
     remove <- !is.na(inventory$rack) & inventory$rack == rack_name
     removed_count <- sum(remove)
     inventory <- inventory[!remove, , drop = FALSE]
@@ -1233,7 +1237,6 @@ server <- function(input, output, session) {
     write.csv(inventory, tmp, row.names = FALSE, quote = FALSE, na = "")
     file.rename(tmp, rack_file)
     layout_trigger(layout_trigger() + 1)
-    removeModal()
     showNotification(
       sprintf("Removed rack %s (%d device%s deleted)", rack_name,
               removed_count, if (removed_count == 1) "" else "s"),
@@ -1438,11 +1441,43 @@ server <- function(input, output, session) {
                      type = "message", duration = 4)
   }, ignoreInit = TRUE)
 
+  rack_pdu_reset_pending <- reactiveVal(NULL)
+
   observeEvent(input$rack_pdu_reset, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     selected <- rack_pdu_selected()
     if (is.null(selected)) return()
+    nonce <- cops_confirm_new_nonce()
+    rack_pdu_reset_pending(list(selected = selected, nonce = nonce))
+    cops_browser_confirm(session,
+      title = sprintf("Reset %s bay %s?", selected$rack, selected$slot),
+      message = "Clear the verified PDU placement? The bay returns to inventory discovery until a PDU is verified again.",
+      confirm_label = "Reset Bay",
+      severity = "warning",
+      confirm_id = "rack_pdu_reset_confirm",
+      cancel_id = "rack_pdu_reset_cancel",
+      request_id = nonce,
+      details = list(Rack = selected$rack, Bay = selected$slot))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_pdu_reset_cancel, {
+    rack_pdu_reset_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_pdu_reset_confirm, {
+    staged <- rack_pdu_reset_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$rack_pdu_reset_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    rack_pdu_reset_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    selected <- staged$selected
     result <- tryCatch({
       cops_save_rack_pdu_slot(selected$rack, selected$slot,
                               list(device = "", amps = "", voltage = "", phase = "", feed = "", label = ""))
@@ -2005,6 +2040,8 @@ server <- function(input, output, session) {
 
   # --- node retirement -----------------------------------------------------
 
+  retire_pending <- reactiveVal(NULL)
+
   observeEvent(input$retire_node, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
@@ -2013,47 +2050,66 @@ server <- function(input, output, session) {
     nd <- isolate(node_data())
     active_jobs <- suppressWarnings(as.integer(cops_or_dash(nd$slurm$active_jobs, "0")))
     if (is.na(active_jobs)) active_jobs <- 0L
-    showModal(modalDialog(
+    nonce <- cops_confirm_new_nonce()
+    retire_pending(list(node = node, nonce = nonce))
+    cops_browser_confirm(session,
       title = sprintf("Retire asset %s?", node),
-      size = "m",
-      div(class = "cops-retire-confirm",
+      confirm_label = "Retire asset",
+      severity = "danger",
+      confirm_id = "retire_confirm",
+      cancel_id = "retire_cancel",
+      request_id = nonce,
+      capture = c("retire_reason", "retire_ack"),
+      details = list(
+        Node = node,
+        Power = cops_or_dash(nd$bmc$power_state, "unknown"),
+        `Active jobs` = active_jobs),
+      body = tagList(
         div(class = "cops-banner cops-banner-warn",
           strong("This removes the asset from active COPS inventory and collection. "),
           "Its final inventory assignment and complete current node snapshot will remain available in Config > Inventory > Retired Assets."),
-        cops_kv("Node", node),
-        cops_kv("Power", cops_or_dash(nd$bmc$power_state, "unknown")),
-        cops_kv("Active jobs", active_jobs),
         textAreaInput("retire_reason", "Retirement reason", rows = 3,
                       placeholder = "Example: decommissioned after lifecycle replacement"),
         checkboxInput("retire_ack",
           "I understand this does not drain Slurm, stop jobs, or power off the hardware.",
-          value = FALSE)
-      ),
-      footer = tagList(
-        modalButton("Cancel"),
-        cops_action_button("retire_confirm", "Retire asset", icon = icon("archive"),
-                     class = "btn btn-sm btn-danger")
-      ),
-      easyClose = TRUE
-    ))
+          value = FALSE)))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$retire_cancel, {
+    retire_pending(NULL)
+    cops_confirm_dismiss(session)
   }, ignoreInit = TRUE)
 
   observeEvent(input$retire_confirm, {
+    staged <- retire_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$retire_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
     if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    node <- current_node()
-    if (is.null(node) || !nzchar(node)) return()
-    reason <- trimws(cops_or_dash(input$retire_reason, ""))
+                               session_token)) {
+      retire_pending(NULL)
+      cops_confirm_dismiss(session)
+      return()
+    }
+    node <- staged$node
+    vals <- cops_confirm_payload(input$retire_confirm)$values
+    reason <- trimws(cops_or_dash(vals$retire_reason, ""))
     if (!nzchar(reason)) {
+      cops_confirm_reenable(session)
       showNotification("Enter a retirement reason so the asset record remains auditable.",
                        type = "error", duration = 5)
       return()
     }
-    if (!isTRUE(input$retire_ack)) {
+    if (!isTRUE(vals$retire_ack)) {
+      cops_confirm_reenable(session)
       showNotification("Confirm that retirement does not perform scheduler or power actions.",
                        type = "error", duration = 5)
       return()
     }
+    retire_pending(NULL)
+    cops_confirm_dismiss(session)
     nd <- isolate(node_data())
     if (is.null(nd)) {
       data <- isolate(view_data())
@@ -2402,29 +2458,48 @@ server <- function(input, output, session) {
       return()
     }
     point <- points[match(id, points$snapshot_id), , drop = FALSE]
-    node_restore_pending(id)
-    showModal(modalDialog(
+    nonce <- cops_confirm_new_nonce()
+    node_restore_pending(list(id = id, nonce = nonce))
+    cops_browser_confirm(session,
       title = "Activate COPS Time Machine",
-      easyClose = TRUE,
-      div(class = "cops-node-time-machine-confirm",
-        div(class = "cops-node-time-machine-notice",
+      confirm_label = "ACTIVATE TIME MACHINE",
+      severity = "warning",
+      confirm_id = "node_restore_confirm",
+      cancel_id = "node_restore_cancel",
+      request_id = nonce,
+      details = list(
+        Captured = cops_format_timestamp_12h(point$captured_at[1L], fallback = point$captured_at[1L]),
+        `Fleet nodes` = format(point$node_count[1L], big.mark = ","),
+        `Restore ID` = point$snapshot_id[1L]),
+      body = tagList(
+        div(class = "cops-banner cops-banner-warn",
           strong("This changes the COPS display source for every signed-in operator. "),
           "It does not modify nodes, Slurm, BMC power, firmware, jobs, or the live collector output."),
-        cops_section("Selected observation",
-          cops_kv("Captured", cops_format_timestamp_12h(point$captured_at[1L], fallback = point$captured_at[1L])),
-          cops_kv("Fleet nodes", format(point$node_count[1L], big.mark = ",")),
-          cops_kv("Restore ID", point$snapshot_id[1L])),
-        p("COPS automatically captures the current live observation as a rollback point before activation. A persistent banner remains visible until an administrator returns to live.")),
-      footer = tagList(modalButton("Cancel"),
-        cops_action_button("node_restore_confirm", "ACTIVATE TIME MACHINE", icon = icon("clock-rotate-left"),
-                     class = "btn btn-warning"))))
+        p("COPS automatically captures the current live observation as a rollback point before activation. A persistent banner remains visible until an administrator returns to live.")))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$node_restore_cancel, {
+    node_restore_pending(NULL)
+    cops_confirm_dismiss(session)
   }, ignoreInit = TRUE)
 
   observeEvent(input$node_restore_confirm, {
+    staged <- node_restore_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$node_restore_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
     if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    id <- node_restore_pending()
-    if (is.null(id) || !nzchar(id)) return()
+                               session_token)) {
+      node_restore_pending(NULL)
+      cops_confirm_dismiss(session)
+      return()
+    }
+    id <- staged$id
+    if (!nzchar(id)) return()
+    node_restore_pending(NULL)
+    cops_confirm_dismiss(session)
     rjob2 <- cops_job_add("snapshot", id, "RESTORE",
       actor = cops_or_dash(session_user(), "user"),
       idempotency_key = cops_job_idem_key("snapshot.restore", id))
@@ -2439,7 +2514,6 @@ server <- function(input, output, session) {
       showNotification(conditionMessage(result), type = "error", duration = 8)
       return()
     }
-    removeModal()
     historical <- cops_cache_read()
     info <- cops_cache_info()
     if (!is.null(historical) && !is.null(info)) {
@@ -2448,7 +2522,6 @@ server <- function(input, output, session) {
       cache_size(info$size)
       snapshot_hash(digest::digest(historical, algo = "xxhash64"))
     }
-    node_restore_pending(NULL)
     time_machine_trigger(isolate(time_machine_trigger()) + 1L)
     cops_audit_log("snapshot_time_machine_activate", target = result$snapshot_id,
       result = "success", reason = paste("backup", result$backup_snapshot_id),
@@ -2996,6 +3069,7 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
                                session_token)) return()
     pending_action(list(type = "sel_clear", node = node,
+                        nonce = cops_confirm_new_nonce(),
                         requested_by = cops_or_dash(session_user(), ""),
                         requested_at = as.numeric(Sys.time())))
   }, ignoreInit = TRUE)
@@ -4052,6 +4126,7 @@ server <- function(input, output, session) {
   issues_refresh_trigger <- reactiveVal(0)
   issues_job_pidfile <- reactiveVal(NULL)
   issues_job_meta <- reactiveVal(NULL)
+  issues_clear_pending <- reactiveVal(NULL)
   issues_job_status <- reactiveVal("")
 
   output$issues_action_buttons <- renderUI({
@@ -4143,25 +4218,35 @@ server <- function(input, output, session) {
       showNotification("A live SEL operation is already running.", type = "warning", duration = 4)
       return()
     }
-    showModal(modalDialog(
+    nonce <- cops_confirm_new_nonce()
+    issues_clear_pending(nonce)
+    cops_browser_confirm(session,
       title = "Clear all reachable SEL logs?",
-      div(class = "cops-hardware-clear-confirm",
-        tags$p("COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI; the unified service may use one audited LANplus fallback when an agent cannot execute), verify each result, and publish a fresh snapshot."),
-        tags$p(tags$strong("Nodes that cannot be cleared or verified will be reported as failures and their prior evidence will be preserved."))
-      ),
-      easyClose = TRUE,
-      footer = tagList(
-        modalButton("Cancel"),
-        actionButton("issues_clear_confirm", "Archive and Clear SEL",
-                     icon = shiny::icon("trash"), class = "btn btn-danger")
-      )
-    ))
+      message = "COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI; the unified service may use one audited LANplus fallback when an agent cannot execute), verify each result, and publish a fresh snapshot.",
+      confirm_label = "Archive and Clear SEL",
+      severity = "danger",
+      confirm_id = "issues_clear_confirm",
+      cancel_id = "issues_clear_cancel",
+      request_id = nonce,
+      body = tags$p(tags$strong("Nodes that cannot be cleared or verified will be reported as failures and their prior evidence will be preserved.")))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$issues_clear_cancel, {
+    issues_clear_pending(NULL)
+    cops_confirm_dismiss(session)
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_confirm, {
+    staged_nonce <- issues_clear_pending()
+    if (is.null(staged_nonce) ||
+        !cops_confirm_ok(input$issues_clear_confirm, staged_nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    issues_clear_pending(NULL)
+    cops_confirm_dismiss(session)
     if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
                                session_token)) return()
-    removeModal()
     if (isTRUE(start_issues_job("--clear", "Archiving, clearing via node agents, verifying, and refreshing SEL...", "clear"))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
@@ -4368,6 +4453,9 @@ server <- function(input, output, session) {
       pending_action(NULL)
       return(invisible(FALSE))
     }
+    # staged$nonce (set by cops_power_confirmation_create) doubles as the
+    # overlay request_id — the confirm payload echoes it and the dispatch
+    # observer + power validator both check it.
     pending_action(staged)
     invisible(TRUE)
   }
@@ -4387,6 +4475,7 @@ server <- function(input, output, session) {
       return(invisible(FALSE))
     }
     pending_action(list(type = "maint", action = action, node = clean,
+                        nonce = cops_confirm_new_nonce(),
                         requested_by = cops_or_dash(session_user(), ""),
                         requested_at = as.numeric(Sys.time())))
     invisible(TRUE)
@@ -4609,62 +4698,82 @@ server <- function(input, output, session) {
 
   observeEvent(input$cancel_action, {
     pending_action(NULL)
+    # Always dismiss — if nothing was staged the pending_action(NULL)
+    # transition is a no-op and the observer never fires, which would leave
+    # a stale overlay on screen.
+    cops_confirm_dismiss(session)
   })
 
-  output$confirm_action_ui <- renderUI({
+  # The ONE confirm surface: pending_action stages the action server-side;
+  # this observer renders it as a real overlay (dimmed backdrop — drawer
+  # content never reflows and the drawer stays behind it).  Inline
+  # confirmation cards are prohibited.  Cancel clears the staged action;
+  # confirm echoes the staged nonce and consumes it in the
+  # input$confirm_action observer, which drops the overlay via this same
+  # pending_action(NULL) transition.
+  observeEvent(pending_action(), {
     act <- pending_action()
-    if (is.null(act)) return(div())
-
+    if (is.null(act)) {
+      cops_confirm_dismiss(session)
+      return(invisible(NULL))
+    }
     node <- act$node
     if (act$type == "power") {
       labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset",
                   cycle = "Power Cycle")
-      btn_class <- c(on = "btn-success", off = "btn-danger", reset = "btn-warning",
-                     cycle = "btn-warning")[[act$cmd]]
-      plane <- if (isTRUE(act$oob)) " via OOB (LANplus)" else ""
+      plane <- if (isTRUE(act$oob)) "OOB (LANplus)" else "BMC"
       desc <- switch(act$cmd,
-        on = sprintf("Power ON %s%s?", node, plane),
-        off = sprintf("Power OFF %s%s? This will terminate any running OS.", node, plane),
-        reset = sprintf("Hard reset %s%s? This is equivalent to pressing the reset button.", node, plane),
-        cycle = sprintf("Power cycle %s%s? The host will power off then on.", node, plane))
-      div(class = "cops-confirm-box",
-        strong(desc),
-        cops_action_button("confirm_action", labels[[act$cmd]], class = paste("btn btn-sm", btn_class)),
-        actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
-      )
+        on = sprintf("Power ON %s?", node),
+        off = sprintf("Power OFF %s? This will terminate any running OS.", node),
+        reset = sprintf("Hard reset %s? Equivalent to pressing the reset button.", node),
+        cycle = sprintf("Power cycle %s? The host will power off then on.", node))
+      cops_browser_confirm(session,
+        title = sprintf("%s — %s", labels[[act$cmd]], node),
+        message = desc,
+        confirm_label = labels[[act$cmd]],
+        severity = if (act$cmd == "on") "warning" else "danger",
+        request_id = act$nonce,
+        details = list(
+          Node = node,
+          Plane = plane,
+          Evidence = cops_or_dash(act$evidence_id, "staged")))
     } else if (act$type == "sel_clear") {
       # Transport-neutral: the unified SEL service clears through the agent
       # first and falls back to LANplus only when the agent provably never
       # executed.  The operator confirms the operation, not the transport.
-      div(class = "cops-confirm-box",
-        strong(sprintf("Clear the SEL on %s?", node)),
-        p("This erases the system event log via the available source ",
-          "(Target Agent first, OOB LANplus fallback). ",
-          "The action is journaled and audited."),
-        cops_action_button("confirm_action", "Clear SEL",
-                     class = "btn btn-sm btn-danger"),
-        actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
-      )
+      cops_browser_confirm(session,
+        title = sprintf("Clear SEL — %s", node),
+        message = sprintf("Clear the SEL on %s?", node),
+        confirm_label = "Clear SEL",
+        severity = "danger",
+        request_id = act$nonce,
+        details = list(
+          Node = node,
+          Effect = "Erases the system event log",
+          Transport = "Target Agent first; OOB LANplus fallback"),
+        body = p(class = "cops-muted",
+                 "The action is journaled and audited."))
     } else if (act$type == "maint") {
       if (act$action == "drain") {
         reason <- cops_or_dash(input$drain_reason, "maintenance")
-        div(class = "cops-confirm-box",
-          strong(sprintf("Drain %s from Slurm scheduling?", node)),
-          p("Reason: ", reason),
-          cops_action_button("confirm_action", "Drain", class = "btn btn-sm btn-warning"),
-          actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
-        )
+        cops_browser_confirm(session,
+          title = sprintf("Drain %s", node),
+          message = sprintf("Drain %s from Slurm scheduling?", node),
+          confirm_label = "Drain",
+          severity = "warning",
+          request_id = act$nonce,
+          details = list(Node = node, Reason = reason))
       } else {
-        div(class = "cops-confirm-box",
-          strong(sprintf("Resume %s to Slurm scheduling?", node)),
-          cops_action_button("confirm_action", "Resume", class = "btn btn-sm btn-success"),
-          actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
-        )
+        cops_browser_confirm(session,
+          title = sprintf("Resume %s", node),
+          message = sprintf("Resume %s to Slurm scheduling?", node),
+          confirm_label = "Resume",
+          severity = "warning",
+          request_id = act$nonce,
+          details = list(Node = node))
       }
-    } else {
-      div()
     }
-  })
+  }, ignoreInit = TRUE, ignoreNULL = FALSE)
 
   do_power <- function(act) {
     if (isTRUE(power_running())) {
@@ -5366,28 +5475,72 @@ server <- function(input, output, session) {
     launch_embedded_console(node, "bmc_web", "bmc:web:open")
   })
 
-  # KVM CONSOLE — distinct console_type "kvm" through its own execution path
-  # (cops_console_start_bmc_kvm).  Requires the explicit KVM provider
-  # capability; a verified BMC address alone never claims KVM support and
-  # an unsupported provider never silently degrades to bmc_web.
-  observeEvent(input$oob_kvm_console, {
+  # VNC CONSOLE — distinct console_type "vnc" through the native-VNC path
+  # (cops_console_start_vnc): a real VNC client on the management host, NOT
+  # the Chromium BMC-web session.  Requires the explicit VNC capability; a
+  # verified BMC address alone never claims VNC support and an
+  # unconfigured asset fails with vnc_not_configured rather than silently
+  # degrading to bmc_web.
+  observeEvent(input$oob_vnc_console, {
     node <- current_node()
     if (is.null(node)) return()
-    launch_embedded_console(node, "kvm", "bmc:kvm:open")
+    launch_embedded_console(node, "vnc", "bmc:vnc:open")
   })
 
-  # Deprecated input ids — legacy sessions may still carry them.  They map
-  # to the same canonical console types; no external-URL path remains.
+  # Deprecated input ids — legacy sessions may still carry them.  "kvm"
+  # resolves to the canonical VNC console (never bmc_web); "idrac" maps to
+  # the canonical BMC web console.  No external-URL path remains.
   observeEvent(input$oob_idrac_open, {
     node <- current_node()
     if (is.null(node)) return()
     launch_embedded_console(node, "bmc_web", "bmc:web:open")
   })
 
+  observeEvent(input$oob_kvm_console, {
+    node <- current_node()
+    if (is.null(node)) return()
+    launch_embedded_console(node, "kvm", "bmc:vnc:open")
+  })
+
   observeEvent(input$oob_kvm_open, {
     node <- current_node()
     if (is.null(node)) return()
-    launch_embedded_console(node, "kvm", "bmc:kvm:open")
+    launch_embedded_console(node, "kvm", "bmc:vnc:open")
+  })
+
+  # VNC paste — the console popup's Shift+Insert / PASTE TEXT sends
+  # {session_id, text, seq} through this authenticated Shiny session.  The
+  # service re-validates session ownership/type and injects keystrokes into
+  # the session's own Xvfb VNC viewer via xdotool.  The text is ephemeral:
+  # never journaled, audited (byte count only), or echoed back — the popup
+  # only receives a status string.
+  observeEvent(input$console_vnc_paste, {
+    req <- input$console_vnc_paste
+    if (!is.list(req)) return()
+    sid <- cops_or_dash(as.character(req$session_id)[1L], "")
+    if (!nzchar(sid)) return()
+    if (!cops_guard_capability(authenticated, session_user, "bmc:vnc:open",
+                               session, session_token)) return()
+    res <- cops_svc_console_paste(sid, req$text,
+                                  actor = cops_or_dash(session_user(), ""),
+                                  auth_session = session_token())
+    msg <- if (isTRUE(res$ok)) {
+      sprintf("Pasted %s characters",
+              format(as.integer(res$data$chars %||% res$data$bytes),
+                     big.mark = ",", scientific = FALSE))
+    } else {
+      switch(cops_or_dash(res$error$status, ""),
+        console_session_expired   = "Console session expired",
+        console_session_forbidden = "Console session expired",
+        console_session_closed    = "Console session expired",
+        paste_too_large           = "Paste too large",
+        paste_busy                = "Paste busy",
+        paste_tool_missing        = "Paste unavailable — keystroke tool missing on server",
+        console_window_unavailable = "VNC window unavailable",
+        cops_or_dash(res$error$message, "Paste failed"))
+    }
+    session$sendCustomMessage("console_paste_result",
+      list(session_id = sid, ok = isTRUE(res$ok), message = msg))
   })
 
   observeEvent(input$oob_sol_deactivate, {
@@ -5578,7 +5731,7 @@ server <- function(input, output, session) {
     node <- parts[1]
     cmd <- parts[2]
     ctype <- parts[3]
-    if (!ctype %in% c("bmc_web", "bmc", "kvm", "idrac") ||
+    if (!ctype %in% c("bmc_web", "bmc", "vnc", "kvm", "idrac") ||
         !cmd %in% c("on", "off", "reset")) {
       showNotification("Invalid console power request", type = "error", duration = 3)
       return()
@@ -5603,7 +5756,8 @@ server <- function(input, output, session) {
     node <- parts[1]
     ctype <- parts[2]
     capability <- switch(ctype, sol = "sol:interactive", ssh = "ssh:interactive",
-                         bmc_web = "bmc:console", kvm = "bmc:console",
+                         bmc_web = "bmc:console", vnc = "bmc:vnc:open",
+                         kvm = "bmc:vnc:open",
                          bmc = "bmc:console", idrac = "bmc:console", "")
     if (!nzchar(capability) ||
         !cops_guard_capability(authenticated, session_user, capability, session,
@@ -5758,6 +5912,12 @@ server <- function(input, output, session) {
   observeEvent(input$confirm_action, {
     act <- pending_action()
     if (is.null(act)) return()
+    # The overlay must echo the staged request nonce — a forged input is a
+    # no-op, and a stale confirm from an old overlay is dismissed.
+    if (!cops_confirm_ok(input$confirm_action, act$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
     capability <- if (act$type == "power") {
       if (isTRUE(act$oob)) paste0("oob:power:", act$cmd) else "bmc:power"
     } else if (act$type == "sel_clear") "bmc:power" else
@@ -6544,12 +6704,45 @@ server <- function(input, output, session) {
       type = if (sent) "message" else "error", session = session)
   }, ignoreInit = TRUE)
 
+  auth_user_ban_pending <- reactiveVal(NULL)
+
   observeEvent(input$auth_user_ban, {
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
                                session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
+    nonce <- cops_confirm_new_nonce()
+    auth_user_ban_pending(list(username = u, nonce = nonce))
+    cops_browser_confirm(session,
+      title = sprintf("Ban %s?", u),
+      message = sprintf("Ban %s and revoke all active sessions? The user cannot sign in until re-invited.", u),
+      confirm_label = "Ban User",
+      severity = "danger",
+      confirm_id = "auth_user_ban_confirm",
+      cancel_id = "auth_user_ban_cancel",
+      request_id = nonce,
+      details = list(User = u,
+                     Reason = cops_or_dash(input$auth_user_reason, "admin ban")))
+  })
+
+  observeEvent(input$auth_user_ban_cancel, {
+    auth_user_ban_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$auth_user_ban_confirm, {
+    staged <- auth_user_ban_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$auth_user_ban_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    auth_user_ban_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
+    u <- staged$username
     reason <- cops_or_dash(input$auth_user_reason, "admin invite")
     tryCatch({
       ares <- cops_api_auth_admin("user_ban",
@@ -6564,12 +6757,45 @@ server <- function(input, output, session) {
     })
   })
 
+  auth_user_remove_pending <- reactiveVal(NULL)
+
   observeEvent(input$auth_user_remove, {
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
                                session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
+    nonce <- cops_confirm_new_nonce()
+    auth_user_remove_pending(list(username = u, nonce = nonce))
+    cops_browser_confirm(session,
+      title = sprintf("Remove %s?", u),
+      message = sprintf("Remove %s from COPS access? The account and its grants are deleted.", u),
+      confirm_label = "Remove User",
+      severity = "danger",
+      confirm_id = "auth_user_remove_confirm",
+      cancel_id = "auth_user_remove_cancel",
+      request_id = nonce,
+      details = list(User = u,
+                     Reason = cops_or_dash(input$auth_user_reason, "admin remove")))
+  })
+
+  observeEvent(input$auth_user_remove_cancel, {
+    auth_user_remove_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$auth_user_remove_confirm, {
+    staged <- auth_user_remove_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$auth_user_remove_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    auth_user_remove_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
+    u <- staged$username
     reason <- cops_or_dash(input$auth_user_reason, "admin remove")
     tryCatch({
       ares <- cops_api_auth_admin("user_remove",
@@ -6584,12 +6810,44 @@ server <- function(input, output, session) {
     })
   })
 
+  auth_user_revoke_pending <- reactiveVal(NULL)
+
   observeEvent(input$auth_user_revoke, {
     if (!cops_guard_capability(authenticated, session_user, "auth:sessions:revoke", session,
                                session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
+    nonce <- cops_confirm_new_nonce()
+    auth_user_revoke_pending(list(username = u, nonce = nonce))
+    cops_browser_confirm(session,
+      title = sprintf("Revoke sessions for %s?", u),
+      message = sprintf("Immediately sign out %s on every device? The user can sign back in.", u),
+      confirm_label = "Revoke Sessions",
+      severity = "warning",
+      confirm_id = "auth_user_revoke_confirm",
+      cancel_id = "auth_user_revoke_cancel",
+      request_id = nonce,
+      details = list(User = u))
+  })
+
+  observeEvent(input$auth_user_revoke_cancel, {
+    auth_user_revoke_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$auth_user_revoke_confirm, {
+    staged <- auth_user_revoke_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$auth_user_revoke_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    auth_user_revoke_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "auth:sessions:revoke", session,
+                               session_token)) return()
+    u <- staged$username
     ares <- cops_api_auth_admin("sessions_revoke_user", list(username = u))
     if (isTRUE(ares$ok))
       showNotification(paste("Revoked sessions for", u), type = "message", session = session)
@@ -6697,6 +6955,8 @@ server <- function(input, output, session) {
     })
   })
 
+  perm_clear_pending <- reactiveVal(NULL)
+
   observeEvent(input$perm_clear, {
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
                                session_token)) return()
@@ -6705,6 +6965,36 @@ server <- function(input, output, session) {
       showNotification("Enter a valid Linux username", type = "error", session = session)
       return()
     }
+    nonce <- cops_confirm_new_nonce()
+    perm_clear_pending(list(username = u, nonce = nonce))
+    cops_browser_confirm(session,
+      title = sprintf("Clear extra permissions for %s?", u),
+      message = sprintf("Remove all extra COPS capabilities granted to %s? Built-in role permissions are unaffected.", u),
+      confirm_label = "Clear Permissions",
+      severity = "warning",
+      confirm_id = "perm_clear_confirm",
+      cancel_id = "perm_clear_cancel",
+      request_id = nonce,
+      details = list(User = u))
+  })
+
+  observeEvent(input$perm_clear_cancel, {
+    perm_clear_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$perm_clear_confirm, {
+    staged <- perm_clear_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$perm_clear_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    perm_clear_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
+    u <- staged$username
     tryCatch({
       ares <- cops_api_auth_admin("capabilities_set",
         list(username = u, capabilities = list(),
@@ -6794,6 +7084,8 @@ server <- function(input, output, session) {
     })
   })
 
+  invite_revoke_pending <- reactiveVal(NULL)
+
   observeEvent(input$invite_revoke, {
     if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
                                session_token)) return()
@@ -6804,6 +7096,36 @@ server <- function(input, output, session) {
       return()
     }
     id <- df$invitation_id[idx]
+    nonce <- cops_confirm_new_nonce()
+    invite_revoke_pending(list(id = id, nonce = nonce))
+    cops_browser_confirm(session,
+      title = "Revoke invitation?",
+      message = sprintf("Revoke invitation %s? The code can no longer be redeemed.", id),
+      confirm_label = "Revoke",
+      severity = "warning",
+      confirm_id = "invite_revoke_confirm",
+      cancel_id = "invite_revoke_cancel",
+      request_id = nonce,
+      details = list(Invitation = id))
+  })
+
+  observeEvent(input$invite_revoke_cancel, {
+    invite_revoke_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$invite_revoke_confirm, {
+    staged <- invite_revoke_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$invite_revoke_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    invite_revoke_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
+                               session_token)) return()
+    id <- staged$id
     tryCatch({
       ares <- cops_api_auth_admin("invitation_revoke",
         list(invitation_id = id), actor = session_user())
@@ -7793,29 +8115,40 @@ server <- function(input, output, session) {
       cl_name <- cl_local$name
       btn <- paste0("cfg_remove_", cl_name)
       obs <- observeEvent(input[[btn]], {
-          showModal(modalDialog(
+          nonce <- cops_confirm_new_nonce()
+          session$userData$cfg_removing <- list(name = cl_name, nonce = nonce)
+          cops_browser_confirm(session,
             title = sprintf("Remove cluster '%s'?", cl_name),
-            div(class = "cops-commission-error",
-                "This will remove the cluster from the config. ",
-                "Nodes assigned to this cluster will become unassigned."),
-            footer = tagList(
-              modalButton("Cancel"),
-              actionButton("cfg_remove_confirm", "Remove",
-                           class = "btn btn-sm btn-danger")
-            ),
-            easyClose = TRUE
-          ))
-          session$userData$cfg_removing <- cl_name
+            message = "This will remove the cluster from the config. Nodes assigned to this cluster will become unassigned.",
+            confirm_label = "Remove",
+            severity = "danger",
+            confirm_id = "cfg_remove_confirm",
+            cancel_id = "cfg_remove_cancel",
+            request_id = nonce,
+            details = list(Cluster = cl_name))
       }, ignoreInit = TRUE)
       .cfg_remove_observers[[key]] <- obs
       NULL
     })
   })
 
+  observeEvent(input$cfg_remove_cancel, {
+    session$userData$cfg_removing <- NULL
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
   observeEvent(input$cfg_remove_confirm, {
+    staged <- session$userData$cfg_removing
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$cfg_remove_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    session$userData$cfg_removing <- NULL
+    cops_confirm_dismiss(session)
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
-    cl_name <- session$userData$cfg_removing
+    cl_name <- staged$name
     cfg <- cops_load_clusters()
     cfg$clusters <- Filter(function(c) cops_cluster_identity(c$name) != cops_cluster_identity(cl_name),
                            cfg$clusters)
@@ -8404,6 +8737,7 @@ server <- function(input, output, session) {
 
   # Track which inventory row is being edited
   inv_edit_idx <- reactiveVal(NULL)
+  inv_del_pending <- reactiveVal(NULL)
   inv_form_ru_init <- reactiveVal("")
 
   # RU control swaps to a bay selector for vertical zero-U PDUs — the only
@@ -8813,35 +9147,44 @@ server <- function(input, output, session) {
         observeEvent(input[[paste0("inv_del_", idx)]], {
           if (!cops_guard_capability(authenticated, session_user, "*", session,
                                      session_token)) return()
-          showModal(modalDialog(
+          nonce <- cops_confirm_new_nonce()
+          inv_del_pending(list(name = dev_name, nonce = nonce))
+          cops_browser_confirm(session,
             title = sprintf("Remove %s?", dev_name),
-            div(class = "cops-commission-error",
-                "This will delete the entry from the inventory (racks.csv)."),
-            footer = tagList(
-              modalButton("Cancel"),
-              actionButton("inv_del_confirm", "Remove",
-                           class = "btn btn-sm btn-danger")
-            ),
-            easyClose = TRUE
-          ))
-          inv_edit_idx(dev_name)
+            message = "This will delete the entry from the inventory (racks.csv).",
+            confirm_label = "Remove",
+            severity = "danger",
+            confirm_id = "inv_del_confirm",
+            cancel_id = "inv_del_cancel",
+            request_id = nonce,
+            details = list(Asset = dev_name))
         })
       })
     }
   })
 
+  observeEvent(input$inv_del_cancel, {
+    inv_del_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
   # Confirm removal from inventory table
   observeEvent(input$inv_del_confirm, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    dev_name <- inv_edit_idx()
-    if (is.null(dev_name)) {
-      removeModal()
+    staged <- inv_del_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$inv_del_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
       return()
     }
+    inv_del_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    dev_name <- staged$name
     racks_path <- cops_racks_path()
     if (!cops_fs_exists(racks_path)) {
-      removeModal()
+      showNotification("Inventory file not found.", type = "error",
+                       duration = 4)
       return()
     }
     lines <- readLines(racks_path, warn = FALSE)
@@ -8858,8 +9201,6 @@ server <- function(input, output, session) {
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
-    inv_edit_idx(NULL)
-    removeModal()
     showNotification(sprintf("Removed %s from inventory", dev_name),
                      type = "message", duration = 3)
   })
@@ -8999,7 +9340,38 @@ server <- function(input, output, session) {
   })
 
   # Clear all server entries from racks.csv
+  inv_clear_pending <- reactiveVal(NULL)
+
   observeEvent(input$cfg_inventory_clear, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    nonce <- cops_confirm_new_nonce()
+    inv_clear_pending(nonce)
+    cops_browser_confirm(session,
+      title = "Clear ALL inventory?",
+      message = "This wipes every device from racks.csv and clears the BMC map. The rack layout becomes empty.",
+      confirm_label = "Clear Inventory",
+      severity = "danger",
+      confirm_id = "inv_clear_confirm",
+      cancel_id = "inv_clear_cancel",
+      request_id = nonce,
+      details = list(Scope = "entire physical inventory + BMC map"))
+  })
+
+  observeEvent(input$inv_clear_cancel, {
+    inv_clear_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$inv_clear_confirm, {
+    staged <- inv_clear_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$inv_clear_confirm, staged)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    inv_clear_pending(NULL)
+    cops_confirm_dismiss(session)
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     racks_path <- cops_racks_path()

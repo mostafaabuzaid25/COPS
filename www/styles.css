@@ -1431,21 +1431,56 @@ a { color: var(--cops-accent); }
 hr { border-color: var(--cops-border); }
 .well { background: var(--cops-bg-2); border-color: var(--cops-border); }
 
-/* Confirmation pop-up inside the Consol tab */
-.cops-confirm-box {
+/* Shared browser confirmation overlay — the ONLY confirm surface.
+   Rendered by www/confirm-modal.js as a dedicated overlay so it stacks
+   ABOVE the node drawer (itself a Shiny modal).  z-index must clear the
+   Bootstrap .modal (1050) + .modal-backdrop (1040) pair. */
+.cops-confirm-overlay {
+  position: fixed; inset: 0; z-index: 2060;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, .5);
+}
+.cops-confirm-modal {
+  width: 480px; max-width: 92vw;
+  background: var(--cops-bg-2); color: var(--cops-text);
+  border: 1px solid var(--cops-border-2);
+  border-radius: 6px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .45);
+}
+.cops-confirm-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 16px;
+  font-weight: 600; font-size: 14px; letter-spacing: .02em;
+  border-bottom: 1px solid var(--cops-border);
+}
+.cops-confirm-x {
+  margin-left: auto; background: none; border: none; cursor: pointer;
+  color: var(--cops-text-muted, #8b93a1); font-size: 18px; line-height: 1;
+}
+.cops-confirm-x:hover { color: var(--cops-text); }
+.cops-confirm-body { padding: 14px 16px; }
+.cops-confirm-modal .cops-confirm-msg { margin-top: 0; font-size: 14px; }
+.cops-confirm-modal .cops-confirm-details {
+  margin: 10px 0 4px;
+  padding: 8px 12px;
   background: var(--cops-bg-3);
-  border: 1px solid var(--cops-accent);
+  border: 1px solid var(--cops-border);
   border-radius: 4px;
-  padding: 15px 20px;
-  margin: 12px 0;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
 }
-.cops-confirm-box strong {
-  color: var(--cops-text);
-  display: block;
-  margin-bottom: 8px;
+.cops-confirm-foot {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--cops-border);
 }
-.cops-confirm-box .btn { margin-right: 8px; }
+.cops-sev-danger  .cops-confirm-head { border-bottom: 3px solid var(--cops-bad, #d9534f); }
+.cops-sev-warning .cops-confirm-head { border-bottom: 3px solid var(--cops-warn, #f0ad4e); }
+.cops-sev-info    .cops-confirm-head { border-bottom: 3px solid var(--cops-accent); }
+.cops-sev-danger  .cops-confirm-head .fa,
+.cops-sev-danger  .cops-confirm-title { color: var(--cops-bad, #d9534f); }
+.cops-sev-warning .cops-confirm-head .fa,
+.cops-sev-warning .cops-confirm-title { color: var(--cops-warn, #f0ad4e); }
+.cops-confirm-extra .form-group { margin-bottom: 8px; }
 
 /* Scrollbar styling for dark theme */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
