@@ -404,7 +404,10 @@ The agent edge lives at **`http://hpcmgmt1:3836`** for first contact and
 `copsmgmt` once that name is in DNS — it is in the edge cert's SAN).  The
 listener is dual-stack and sniffs each connection: a TLS ClientHello gets
 the CA-signed server cert and full routing; a plaintext connection gets
-the bootstrap lane only.
+the bootstrap lane only.  The sniff runs inside the worker thread, never
+in the accept loop, and the listen backlog is sized for a fleet-wide
+install burst — a stalled sender cannot serialize hundreds of nodes
+probing and posting at once.
 
 **Fresh install is one tokenless HTTP command.**  Config > Infrastructure >
 Agents → Enrollment renders **Install COPS Agent** with two static lines —

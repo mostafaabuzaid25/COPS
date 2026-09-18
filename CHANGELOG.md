@@ -104,6 +104,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attempts, pinned — a retry can never migrate fabrics) and HTTP 403 is
   reported as `bootstrap_network_denied`, distinct from transport
   `edge_unreachable`.
+- **Burst-hardened edge listener + retries**: `bin/cops-api`'s
+  `EdgeServer` performed the TLS sniff/wrap synchronously in its accept
+  loop and kept socketserver's default listen backlog (5) — a fleet-wide
+  `xdsh` install burst overflowed the queue, kernels RST'd overflowed
+  SYNs, and nodes saw `bootstrap_begin_failed (HTTP 000)` even though
+  their raw probe had connected.  The sniff now runs inside the worker
+  thread (`finish_request`) so `accept()` stays O(1), the listen backlog
+  is sized for the herd (`request_queue_size = 1024`), and stalled
+  senders hold a worker, never the loop.  Installer `begin`/`claim`
+  retries now back off with jitter (decorrelates the herd), capture the
+  curl error string into the failure line, and all edge curls bypass any
+  configured proxy (`--noproxy '*'`).
 - **Runtime pinning + self-heal**: `agent/cops_agent/edgeconn.py`
   provides `--resolve`-equivalent requests (TCP to the literal,
   SNI/hostname verification on the name) for heartbeats

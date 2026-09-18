@@ -326,6 +326,9 @@ class H(http.server.BaseHTTPRequestHandler):
 
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    # Match the production EdgeServer: accept-queue sized for a fleet
+    # burst, sniff/wrap per-connection inside the worker thread.
+    request_queue_size = 1024
 
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(os.path.join(PKI, "edge.crt"),
@@ -339,16 +342,29 @@ ctx.verify_mode = ssl.CERT_OPTIONAL
 class DualStack(S):
     """One port, both protocols — a TLS ClientHello (0x16) gets the TLS
     wrap; anything else stays plaintext.  Same per-connection sniff the
-    production EdgeServer performs."""
-    def get_request(self):
-        conn, addr = self.socket.accept()
+    production EdgeServer performs — in the worker thread, never in the
+    accept loop, so a stalled sender cannot serialize the herd."""
+    def finish_request(self, request, client_address):
         try:
-            first = conn.recv(1, socket.MSG_PEEK)
+            request.settimeout(5)
+            first = request.recv(1, socket.MSG_PEEK)
         except OSError:
-            first = b""
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
         if first[:1] == b"\x16":
-            conn = ctx.wrap_socket(conn, server_side=True)
-        return conn, addr
+            try:
+                request = ctx.wrap_socket(request, server_side=True)
+            except Exception:
+                try:
+                    request.close()
+                except OSError:
+                    pass
+                return
+        request.settimeout(30)
+        super().finish_request(request, client_address)
 
 srv = DualStack(("127.0.0.1", 3836), H)
 sys.stderr.write("fake edge on :3836 (TLS+plaintext bootstrap)\n")

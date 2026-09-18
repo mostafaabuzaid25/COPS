@@ -159,6 +159,7 @@ python3 tests/test_agent_profile.py              # deterministic profile auto-de
 python3 tests/test_netselect.py                  # management network selection + CIDR policy
 python3 tests/test-install-netselect.py          # installer embedded selector (real heredoc, fixture ip/sysfs)
 python3 tests/test_edge_substitution.py          # cops-api /cops-agent.sh value normalization + shell safety
+python3 tests/test_edge_concurrency.py           # edge listener burst/stalled-sender/TLS concurrency
 python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist + fresh-node setup tests
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors

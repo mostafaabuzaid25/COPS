@@ -89,6 +89,10 @@
 # has no trusted CA yet, supply --ca or --ca-fp.
 
 set -u
+# The management edge is a private fabric — node http_proxy/no_proxy
+# settings must never route installer, pip, or embedded-python traffic
+# through an outbound proxy.  ('*' disables proxying for all hosts.)
+export no_proxy='*' NO_PROXY='*'
 # Build identity — stamped by cops-repo-publish when this script is
 # published to the agent-repo; the static repo source keeps the
 # placeholders and reports "unpublished".  The edge refuses to serve a
@@ -413,6 +417,9 @@ except Exception:
 def _sh(v):
     v = str(v or "")
     return v if all(c.isalnum() or c in "._/-" for c in v) else ""
+def _shtried(v):
+    v = str(v or "")
+    return v if all(c.isalnum() or c in "._/;,>-" for c in v) else ""
 if d.get("ok"):
     print("NET_IFACE=%s" % _sh(d.get("interface")))
     print("NET_SRCIP=%s" % _sh(d.get("source_ip")))
@@ -422,9 +429,17 @@ if d.get("ok"):
     print("NET_LAT=%s" % _sh(d.get("latency_ms")))
 else:
     print("NET_ERR=%s" % (_sh(d.get("error")) or "selection_failed"))
-    print("NET_ERR_DETAIL=%s" % _sh(d.get("detail")))')"
+    print("NET_ERR_DETAIL=%s" % _sh(d.get("detail")))
+    tried = []
+    for c in d.get("candidates") or []:
+        for p in c.get("paths") or []:
+            tried.append("%s/%s>%s=%s" % (
+                c.get("interface"), p.get("source_ip"),
+                p.get("edge_ip"), p.get("probe")))
+    print("NET_TRIED='%s'" % _shtried(" ;".join(tried[:16])))')"
     if [ -n "$NET_ERR" ]; then
         log "management path selection: $NET_ERR${NET_ERR_DETAIL:+ ($NET_ERR_DETAIL)} (edge $MGMT_HOST:$_PORT)"
+        [ -n "${NET_TRIED:-}" ] && log "  probed: $NET_TRIED"
         exit 1
     elif [ -z "$NET_IFACE" ]; then
         # The selector ran but produced neither a choice nor an error —
@@ -448,7 +463,7 @@ _is_ipv4() { echo "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; }
 PIN_IP=""
 [ -n "$NET_EDGE_IP" ] && PIN_IP="$NET_EDGE_IP"
 [ -z "$PIN_IP" ] && _is_ipv4 "$MGMT_IP" && PIN_IP="$MGMT_IP"
-CURL_NET=()
+CURL_NET=(--noproxy '*')
 RESOLVE_SPEC=""    # "host:port:ip" value only — never a raw flag string
 if [ -n "$PIN_IP" ] && [ -n "$MGMT_HOST" ] && ! _is_ipv4 "$MGMT_HOST"; then
     RESOLVE_SPEC="$MGMT_HOST:$_PORT:$PIN_IP"
@@ -509,25 +524,28 @@ if [ "$MODE" = "one_command" ]; then
     # transport error.  Bounded retry absorbs transient loss between the
     # path probe and this call; the pinned edge IP means a retry never
     # migrates to another fabric.
-    _BEGIN_RAW=""; _TRY=0
-    while [ "$_TRY" -lt 3 ]; do
+    _BEGIN_RAW=""; _TRY=0; _CERR=/tmp/.cops-curl-err.$$
+    while [ "$_TRY" -lt 4 ]; do
         _TRY=$((_TRY + 1))
         _BEGIN_RAW="$(curl -sS --max-time 15 "${CURL_NET[@]}" \
             -X POST -H "Content-Type: application/json" \
             -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
             -w '\n%{http_code}' \
-            "$SERVER/api/v1/bootstrap/begin" 2>/dev/null)" && break
-        sleep 2
+            "$SERVER/api/v1/bootstrap/begin" 2>"$_CERR")" && break
+        # Jittered backoff — a fleet-wide install herd must decorrelate
+        # its retries instead of re-hitting the edge in lockstep.
+        sleep $((RANDOM % 5 + 2))
     done
     [ -n "$_BEGIN_RAW" ] \
-        || { log "bootstrap_begin_failed — edge unreachable after $_TRY attempts"; exit 1; }
+        || { log "bootstrap_begin_failed — edge unreachable after $_TRY attempts$(test -s "$_CERR" && printf ' (%s)' "$(tail -1 "$_CERR")")"; exit 1; }
     _BEGIN_CODE="$(printf '%s' "$_BEGIN_RAW" | tail -n 1)"
     _BEGIN="$(printf '%s' "$_BEGIN_RAW" | sed '$d')"
     case "$_BEGIN_CODE" in
         2*) ;;
         403) log "bootstrap_network_denied — source outside the management network policy"; exit 1 ;;
-        *)   log "bootstrap_begin_failed (HTTP ${_BEGIN_CODE:-000})"; exit 1 ;;
+        *)   log "bootstrap_begin_failed (HTTP ${_BEGIN_CODE:-000})$(test -s "$_CERR" && printf ' — %s' "$(tail -1 "$_CERR")")"; exit 1 ;;
     esac
+    rm -f "$_CERR"
     eval "$(printf '%s' "$_BEGIN" | python3 -c '
 import json, sys
 try:
@@ -598,7 +616,7 @@ print("BS_MGMT_DOMAIN=%s" % _s(m.get("domain")))')"
     # answer now — the claim/heartbeat path can never rotate onto a
     # sibling fabric the node cannot reach.
     RESOLVE_SPEC=""
-    CURL_NET=()
+    CURL_NET=(--noproxy '*')
     if [ -n "$PIN_IP" ] && ! _is_ipv4 "$_HHOST"; then
         RESOLVE_SPEC="$_HHOST:$_HPORT:$PIN_IP"
         CURL_NET+=(--resolve "$RESOLVE_SPEC")
@@ -726,20 +744,20 @@ if [ -n "$BST" ]; then
     # records which interface/source the install actually used (or why
     # selection failed) — route facts are mutable metadata, not identity.
     _NET_CLAIM="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"edge_ip\":\"$NET_EDGE_IP\",\"mtu\":\"$NET_MTU\",\"latency_ms\":\"$NET_LAT\",\"error\":\"${NET_ERR:-}\"}"
-    _CLAIM=""; _TRY=0
-    while [ "$_TRY" -lt 3 ]; do
+    _CLAIM=""; _TRY=0; _CERR=/tmp/.cops-curl-err.$$
+    while [ "$_TRY" -lt 4 ]; do
         _TRY=$((_TRY + 1))
         _CLAIM="$(curl -sS --cacert /etc/cops-agent/ca.crt --max-time 15 \
             "${CURL_NET[@]}" \
             -X POST -H "Authorization: Bearer $BST" \
             -H "Content-Type: application/json" \
             -d "{\"network\":$_NET_CLAIM}" \
-            "$SERVER/api/v1/bootstrap/claim" 2>/dev/null)" && break
-        sleep 2
+            "$SERVER/api/v1/bootstrap/claim" 2>"$_CERR")" && break
+        sleep $((RANDOM % 5 + 2))
     done
     [ -n "$_CLAIM" ] \
-        || { log "bootstrap claim FAILED — edge unreachable after $_TRY attempts"; exit 1; }
-    [ -n "$_CLAIM" ] || { log "bootstrap claim FAILED — empty response"; exit 1; }
+        || { log "bootstrap claim FAILED — edge unreachable after $_TRY attempts$(test -s "$_CERR" && printf ' (%s)' "$(tail -1 "$_CERR")")"; exit 1; }
+    rm -f "$_CERR"
     eval "$(printf '%s' "$_CLAIM" | python3 -c '
 import json, sys
 try:

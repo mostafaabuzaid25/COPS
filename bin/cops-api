@@ -2507,6 +2507,12 @@ class AgentEdgeHandler(Handler):
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # socketserver's default backlog is 5 — a fleet-wide install burst
+    # (xdsh-driven probes + bootstrap POSTs from hundreds of nodes at
+    # once) overflows it instantly and kernels RST the overflowed SYNs,
+    # which clients see as connect-refused / HTTP 000.  Size the accept
+    # queue for the herd; somaxconn on a modern host is >= 4096.
+    request_queue_size = 1024
 
 
 def _ensure_edge_cert(edge_host):
@@ -2584,18 +2590,44 @@ class EdgeServer(ThreadedHTTPServer):
     ssl_ctx = None
 
     def get_request(self):
-        sock, addr = self.socket.accept()
+        # NO sniffing here — get_request runs synchronously inside the
+        # accept loop, so a recv() peek would serialize every connection
+        # behind the slowest client (a probe that connects-then-closes,
+        # a stalled sender).  Under a fleet install burst that stall +
+        # a small listen backlog is exactly how begin/claim calls died
+        # with connection resets.  accept() stays O(1); the sniff/wrap
+        # happens per-connection inside the worker thread.
+        return self.socket.accept()
+
+    def finish_request(self, request, client_address):
+        # ThreadingMixIn calls finish_request inside the spawned worker
+        # thread, so the peek/handshake wait here is parallel — a slow
+        # or half-open connection can never stall the accept loop.
         if self.ssl_ctx is not None:
             try:
-                sock.settimeout(5)
-                first = sock.recv(1, socket.MSG_PEEK)
-                sock.settimeout(None)
+                request.settimeout(5)
+                first = request.recv(1, socket.MSG_PEEK)
             except OSError:
-                sock.close()
-                raise
+                try:
+                    request.close()
+                except OSError:
+                    pass
+                return
             if first[:1] == b"\x16":
-                sock = self.ssl_ctx.wrap_socket(sock, server_side=True)
-        return sock, addr
+                try:
+                    # The 5s window above also bounds the TLS handshake.
+                    request = self.ssl_ctx.wrap_socket(
+                        request, server_side=True)
+                except Exception:
+                    try:
+                        request.close()
+                    except OSError:
+                        pass
+                    return
+            # Bound the request read: a plaintext conn that never sends
+            # cannot hold a worker thread forever.
+            request.settimeout(30)
+        super().finish_request(request, client_address)
 
 
 # Test-only environment seams that must never be present on a production
