@@ -232,9 +232,11 @@ cops_agent_update_preflight <- function(asset, desired_version) {
       gate_ok <- TRUE
     } else {
       # cops_curl_get_json unwraps API errors into a plain-string output —
-      # accept both a list body and the unwrapped message string.
+      # accept a list body too, including an error field that is itself a
+      # bare message string ({"error":"unknown request_id"}).
       gmsg <- tolower(cops_or_dash(if (is.list(gate$output)) {
-        gate$output$error$message %||% gate$output$message
+        gate$output$error$message %||% gate$output$error %||%
+          gate$output$message
       } else as.character(gate$output)[1L], ""))
       if (grepl("unknown request_id|not_found|not found", gmsg) &&
           !grepl("authoriz|forbidden|certificate", gmsg)) {
@@ -386,7 +388,71 @@ cops_agent_update_all_enabled <- function() {
     identical(Sys.getenv("COPS_AGENT_UPDATE_ALL", ""), "1")
 }
 
-#' Dispatch an update job to EVERY enrolled agent (fleet-wide "Update All").
+#' Work-file paths for one fleet Update-All dispatch.  The pidfile is the
+#' liveness signal: a later click (or a status poll) can tell a live worker
+#' from a journal row orphaned by a crashed/killed process.
+cops_agent_update_all_paths <- function(group_id) {
+  dir <- cops_or_dash(tryCatch(cops_site()$cache_dir, error = function(e) ""),
+                    "")
+  if (!nzchar(dir)) dir <- tempdir()
+  dir <- file.path(dir, "agent-updates")
+  list(dir = dir,
+       pid = file.path(dir, sprintf("%s.pid", group_id)),
+       out = file.path(dir, sprintf("%s.out", group_id)),
+       err = file.path(dir, sprintf("%s.err", group_id)),
+       payload = file.path(dir, sprintf("%s.json", group_id)))
+}
+
+#' TRUE while the recorded worker PID is a live `agent-update-all-run`
+#' cops-collect process.  /proc cmdline match guards against PID reuse —
+#' a recycled PID from an unrelated process does not count as alive.
+cops_agent_update_all_alive <- function(group_id) {
+  p <- cops_agent_update_all_paths(group_id)
+  if (!file.exists(p$pid)) return(FALSE)
+  pid <- trimws(tryCatch(readLines(p$pid, warn = FALSE, n = 1L),
+                         error = function(e) ""))
+  if (!grepl("^[0-9]+$", pid)) return(FALSE)
+  cmd_file <- file.path("/proc", pid, "cmdline")
+  if (!file.exists(cmd_file)) return(FALSE)
+  cmdline <- tryCatch(
+    rawToChar(readBin(cmd_file, "raw", 4096)),
+    error = function(e) "")
+  grepl("agent-update-all-run", cmdline, fixed = TRUE)
+}
+
+#' Most recent fleet Update-All parent row from the jobs journal, or NULL.
+cops_agent_update_all_last <- function(con) {
+  df <- tryCatch(DBI::dbGetQuery(con, paste0(
+    "SELECT * FROM jobs WHERE id LIKE 'upd-all-%' ",
+    "ORDER BY created_at DESC LIMIT 1")), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(NULL)
+  as.list(df[1L, , drop = FALSE])
+}
+
+#' Write one fleet Update-All parent row to the jobs journal.
+cops_agent_update_all_journal <- function(group_id, version, actor, status,
+                                        progress, message) {
+  if (!exists("cops_job_journal_write", mode = "function")) {
+    return(invisible(FALSE))
+  }
+  tryCatch(cops_job_journal_write(list(
+    id = group_id, job_id = group_id, type = "agent",
+    target = "fleet",
+    command = sprintf("AGENT UPDATE ALL -> %s", version),
+    actor = actor, requested_by = actor, status = status,
+    progress = progress, message = message)),
+    error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' Start a fleet-wide "Update All" dispatch and return immediately.
+#'
+#' The per-asset loop runs in a DETACHED cops-collect worker
+#' (`agent-update-all-run`): hundreds of serial per-node updater
+#' preflights must never block the Shiny event loop or the API dispatch
+#' thread.  This function does only registry/journal work — permission,
+#' feature gate, version resolution, in-flight dedup, parent-row
+#' journaling — then spawns the worker and returns the group handle.
 #' Disabled by default — single-node update must prove reproducible first.
 cops_svc_agent_update_all <- function(desired_version = "latest",
                                       channel = "production", actor = "") {
@@ -408,25 +474,103 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
   if (!is.data.frame(fleet) || !nrow(fleet)) {
     return(cops_error("not_found", "no enrolled agents"))
   }
-  # Jobs-tab parent row: every per-asset update job carries this id in
-  # parent_job_id so the fleet dispatch renders as one expandable group.
-  group_id <- sprintf("upd-all-%s", format(Sys.time(), "%Y%m%d-%H%M%S"))
-  if (exists("cops_job_journal_write", mode = "function")) {
-    tryCatch(cops_job_journal_write(list(
-      id = group_id, job_id = group_id, type = "agent",
-      target = "fleet", command = sprintf("AGENT UPDATE ALL -> %s",
-                                          gate$version),
-      actor = actor, requested_by = actor, status = "running",
-      progress = 0,
-      message = "dispatching per-asset update jobs")),
-      error = function(e) NULL)
+  # In-flight dedup: while a live worker owns the dispatch, a repeated
+  # Update-All returns the running group rather than forking a second
+  # sweep.  A stale "running" row with a dead worker is sealed as failed
+  # so history never claims a dispatch that silently died.
+  jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (!is.null(jcon)) {
+    on.exit(tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL),
+            add = TRUE)
+    last <- cops_agent_update_all_last(jcon)
+    if (!is.null(last) &&
+        identical(as.character(last$status), "running")) {
+      gid <- as.character(last$id)
+      if (cops_agent_update_all_alive(gid)) {
+        return(list(ok = TRUE, duplicate = TRUE, data = list(
+          group_id = gid, desired_version = gate$version,
+          channel = channel, state = "DISPATCHING",
+          message = "fleet update already dispatching")))
+      }
+      cops_agent_update_all_journal(
+        gid, gate$version, actor, "failed",
+        progress = as.numeric(last$progress %||% 0),
+        message = "dispatch worker exited before completing")
+    }
   }
+  # Jobs-tab parent row: every per-asset update job carries this id in
+  # group_id so the fleet dispatch renders as one expandable group.
+  group_id <- sprintf("upd-all-%s", format(Sys.time(), "%Y%m%d-%H%M%S"))
+  if (!is.null(jcon)) {
+    for (n in 2:99) {
+      clash <- tryCatch(DBI::dbGetQuery(jcon,
+        "SELECT 1 AS x FROM jobs WHERE id = ?", list(group_id)),
+        error = function(e) NULL)
+      if (is.null(clash) || !nrow(clash)) break
+      group_id <- sprintf("upd-all-%s-%d",
+                          format(Sys.time(), "%Y%m%d-%H%M%S"), n)
+    }
+  }
+  cops_agent_update_all_journal(
+    group_id, gate$version, actor, "running", 0,
+    "dispatching per-asset update jobs")
+  paths <- cops_agent_update_all_paths(group_id)
+  spawned <- tryCatch({
+    dir.create(paths$dir, recursive = TRUE, showWarnings = FALSE)
+    payload <- jsonlite::toJSON(list(
+      group_id = group_id, version = gate$version, channel = channel,
+      actor = actor), auto_unbox = TRUE)
+    writeLines(as.character(payload), paths$payload)
+    cmd <- sprintf("COPS_ACTOR=%s %s agent-update-all-run %s",
+                   shQuote(cops_or_dash(actor, "")),
+                   shQuote(COPS_CONFIG$collector),
+                   shQuote(paths$payload))
+    cops_start_background(cmd, paths$out, paths$err, paths$pid)
+  }, error = function(e) e)
+  if (!isTRUE(spawned)) {
+    cops_agent_update_all_journal(
+      group_id, gate$version, actor, "failed", 1,
+      sprintf("could not spawn the fleet dispatch worker: %s",
+              cops_or_dash(if (inherits(spawned, "error"))
+                conditionMessage(spawned) else "", "spawn refused")))
+    return(cops_error("backend_unreachable",
+                      "could not spawn the fleet dispatch worker",
+                      data = list(group_id = group_id)))
+  }
+  list(ok = TRUE, data = list(
+    desired_version = gate$version, channel = channel,
+    group_id = group_id, state = "DISPATCHING",
+    dispatched = 0L, job_ids = character(0),
+    already_current = 0L, in_flight = 0L, skipped = 0L,
+    failed = list(),
+    message = "fleet update dispatch started"))
+}
+
+#' Fleet Update-All worker — runs inside the detached cops-collect
+#' `agent-update-all-run` process spawned by cops_svc_agent_update_all().
+#' Iterates the fleet serially (per-asset dispatch = create job row +
+#' preflight + POST to the node updater), journaling parent-row progress
+#' periodically so the UI sees live counts.  Node-side updater concurrency
+#' does the parallelism — the edge only ever dispatches.
+cops_agent_update_all_run <- function(group_id, version, channel, actor) {
+  group_id <- cops_or_dash(group_id, "")
+  version <- cops_or_dash(version, "")
+  if (!nzchar(group_id) || !nzchar(version)) {
+    return(cops_error("invalid_request", "group_id and version required"))
+  }
+  fleet <- cops_agent_fleet()
+  if (!is.data.frame(fleet) || !nrow(fleet)) {
+    cops_agent_update_all_journal(group_id, version, actor, "failed", 1,
+                                  "no enrolled agents")
+    return(cops_error("not_found", "no enrolled agents"))
+  }
+  total <- nrow(fleet)
   dispatched <- character(0)
   failed <- list()
   skipped <- 0L
   already <- 0L
   inflight <- 0L
-  for (i in seq_len(nrow(fleet))) {
+  for (i in seq_len(total)) {
     a <- as.list(fleet[i, , drop = FALSE])
     aid <- as.character(a$asset_id %||% "")
     agid <- cops_registry_str(a$agent_id)
@@ -440,7 +584,7 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
       skipped <- skipped + 1L
       next
     }
-    res <- cops_svc_agent_update(aid, gate$version, channel, actor = actor,
+    res <- cops_svc_agent_update(aid, version, channel, actor = actor,
                                  group_id = group_id)
     if (isTRUE(res$ok)) {
       if (isTRUE(res$already_current)) already <- already + 1L
@@ -453,33 +597,85 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
         cops_or_dash(res$data$error_code %||% res$error$code, "FAILED"),
         cops_or_dash(res$error$message %||% res$data$message, "failed"))
     }
+    # Parent-row heartbeat: refresh progress (and updated_at liveness)
+    # every 10 assets and on the final iteration.
+    if (i %% 10L == 0L || i == total) {
+      cops_agent_update_all_journal(
+        group_id, version, actor, "running", i / total,
+        sprintf(paste0("dispatching per-asset update jobs ",
+                       "(%d/%d — %d dispatched, %d skipped, %d failed)"),
+                i, total, length(dispatched), skipped, length(failed)))
+    }
   }
   nfail <- length(failed)
-  if (exists("cops_job_journal_write", mode = "function")) {
-    tryCatch(cops_job_journal_write(list(
-      id = group_id, job_id = group_id, type = "agent",
-      target = "fleet", command = sprintf("AGENT UPDATE ALL -> %s",
-                                          gate$version),
-      actor = actor, requested_by = actor,
-      status = if (nfail && !length(dispatched) && !already) "failed"
-               else "done",
-      progress = 1,
-      message = sprintf(paste0(
-        "dispatched %d update job%s%s%s%s%s"),
-        length(dispatched), if (length(dispatched) == 1) "" else "s",
-        if (already) sprintf(", %d already current", already) else "",
-        if (inflight) sprintf(", %d already in flight", inflight) else "",
-        if (skipped) sprintf(", %d skipped", skipped) else "",
-        if (nfail) sprintf(", %d failed to dispatch", nfail) else ""))),
-      error = function(e) NULL)
-  }
+  done_status <- if (nfail && !length(dispatched) && !already) "failed"
+                 else "done"
+  cops_agent_update_all_journal(
+    group_id, version, actor, done_status, 1,
+    sprintf(paste0("dispatched %d update job%s%s%s%s%s"),
+      length(dispatched), if (length(dispatched) == 1) "" else "s",
+      if (already) sprintf(", %d already current", already) else "",
+      if (inflight) sprintf(", %d already in flight", inflight) else "",
+      if (skipped) sprintf(", %d skipped", skipped) else "",
+      if (nfail) sprintf(", %d failed to dispatch", nfail) else ""))
   list(ok = TRUE, data = list(
-    desired_version = gate$version, channel = channel,
-    group_id = group_id,
+    desired_version = version, channel = channel,
+    group_id = group_id, state = "DONE",
     dispatched = length(dispatched), job_ids = dispatched,
     already_current = already, in_flight = inflight,
     skipped = skipped,
     failed = failed))
+}
+
+#' Fleet Update-All status for UI/API polling — journal parent row plus
+#' per-asset job counts, reads only.  A "running" parent whose worker PID
+#' is gone reports INTERRUPTED: the row can never seal itself, so the
+#' status read is the only honest signal left.
+cops_svc_agent_update_all_status <- function(group_id, actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {
+    return(cops_error("forbidden", "Permission denied: agent.read"))
+  }
+  group_id <- cops_or_dash(group_id, "")
+  if (!nzchar(group_id)) {
+    return(cops_error("invalid_request", "group_id required"))
+  }
+  jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(jcon)) {
+    return(cops_error("backend_unreachable", "jobs database unavailable"))
+  }
+  on.exit(tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL),
+          add = TRUE)
+  jdf <- tryCatch(DBI::dbGetQuery(jcon,
+    "SELECT * FROM jobs WHERE id = ?", list(group_id)),
+    error = function(e) NULL)
+  if (is.null(jdf) || !nrow(jdf)) {
+    return(cops_error("not_found", "unknown group_id"))
+  }
+  jrow <- as.list(jdf[1L, , drop = FALSE])
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con), add = TRUE)
+  cdf <- cops_registry_query(con,
+    paste0("SELECT state, COUNT(*) AS n FROM update_jobs ",
+           "WHERE group_id = ? GROUP BY state"), list(group_id))
+  counts <- if (nrow(cdf)) stats::setNames(as.integer(cdf$n),
+                                         as.character(cdf$state))
+            else stats::setNames(integer(0), character(0))
+  jobs_total <- sum(counts)
+  jobs_done <- sum(counts[names(counts) %in% AGENT_UPDATE_TERMINAL])
+  jobs_failed <- sum(counts[names(counts) %in% c("FAILED", "UNCONFIRMED",
+                                               "ROLLED_BACK")])
+  alive <- cops_agent_update_all_alive(group_id)
+  status <- cops_or_dash(jrow$status, "")
+  state <- if (identical(status, "running")) {
+    if (alive) "DISPATCHING" else "INTERRUPTED"
+  } else if (identical(status, "done")) "DONE" else "FAILED"
+  list(ok = TRUE, data = list(
+    group_id = group_id, state = state, status = status,
+    progress = as.numeric(jrow$progress %||% 0),
+    message = cops_or_dash(jrow$message, ""),
+    worker_alive = alive,
+    jobs_total = jobs_total, jobs_done = jobs_done,
+    jobs_failed = jobs_failed))
 }
 
 #' Fetch a job record — cops-updater /api/job-status first (pip fleet),

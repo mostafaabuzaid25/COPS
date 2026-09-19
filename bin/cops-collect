@@ -204,6 +204,22 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
                                 channel = p$channel %||% "production",
                                 actor = actor)
     },
+    # Detached fleet-dispatch worker — spawned by cops_svc_agent_update_all
+    # (never invoked through the API: the per-node preflight loop outlives
+    # any single request budget).  The payload carries group_id so every
+    # child job and the journal parent stay linked.
+    "agent-update-all-run" = {
+      p <- read_payload(args[2])
+      cops_agent_update_all_run(p$group_id %||% "",
+                                p$version %||% p$desired_version %||% "latest",
+                                p$channel %||% "production",
+                                actor = p$actor %||% actor)
+    },
+    "agent-update-all-status" = {
+      p <- read_payload(args[2])
+      cops_svc_agent_update_all_status(p$group_id %||% args[2] %||% "",
+                                       actor = actor)
+    },
     "repo-key-create" = {
       p <- read_payload(args[2])
       cops_svc_repo_key_create(note = p$note %||% "",

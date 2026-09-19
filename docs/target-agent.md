@@ -347,7 +347,19 @@ operator repairs it once with `install.sh --migrate`; every later update
 then flows through the authenticated updater API.
 
 Fleet **Update-All** is gated off by default until single-node update is
-proven reproducible (`COPS_AGENT_UPDATE_ALL=1` re-enables).
+proven reproducible (`COPS_AGENT_UPDATE_ALL=1` re-enables).  The dispatch
+is asynchronous: `cops_svc_agent_update_all` validates + journals the
+parent row (`upd-all-<ts>`) and returns in well under a second, while the
+per-asset preflight/POST loop runs in a detached
+`bin/cops-collect agent-update-all-run` worker — hundreds of serial
+updater preflights never block the Shiny event loop or the API dispatch
+thread.  The worker heartbeats the parent journal row as it goes;
+`agent-update-all-status` (or `cops_svc_agent_update_all_status`) reports
+live counts plus `DISPATCHING`/`DONE`/`FAILED`/`INTERRUPTED` — a
+"running" parent whose worker PID is gone reads INTERRUPTED, never a
+stale success.  A second Update-All click while the worker lives returns
+the same group (dedup); an interrupted run is sealed `failed` before a
+new group is minted.
 
 Jobs are reconciled against updater records every refresh cycle
 (`rollout-tick` → `cops_agent_update_jobs_reconcile`), oldest-open-job
@@ -641,7 +653,10 @@ Bulk enrollment tokens (`enr-`, `max_uses`/`ttl_sec`, renew via
 
 Fleet-wide update: `bin/cops-collect agent-update-all
 '{"desired_version":"latest"}'` or the **Update All Agents** button in
-Agents → Updates.  Version-derived fleet states (Updating /
+Agents → Updates.  Both return immediately with the parent `group_id`;
+progress is polled via `bin/cops-collect agent-update-all-status
+'{"group_id":"upd-all-…"}'` or the journal row in the Jobs tab.
+Version-derived fleet states (Updating /
 Update Failed / Stale) are always surfaced — the former
 `COPS_AGENT_VERSIONING` dev gate was removed.
 

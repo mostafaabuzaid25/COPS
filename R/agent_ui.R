@@ -999,11 +999,35 @@ cops_agent_server <- function(id, actor) {
     })
 
     upd_all_state <- shiny::reactiveVal(NULL)
+    upd_all_group <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$upd_all_go, {
+      # Returns in <1s — the fleet loop runs in a detached cops-collect
+      # worker so this observer never holds the Shiny event loop.
       res <- cops_svc_agent_update_all(input$upd_version,
                                        input$upd_channel, actor = who())
       upd_all_state(res)
+      gid <- cops_or_dash(res$data$group_id, "")
+      if (isTRUE(res$ok) && nzchar(gid)) upd_all_group(gid)
       refresh_all()
+    })
+    # Poll the dispatch worker's journal row until it seals — per-asset
+    # jobs keep landing under the group while it runs.
+    shiny::observe({
+      shiny::invalidateLater(3000, session)
+      gid <- upd_all_group()
+      if (is.null(gid) || is.na(gid) || !nzchar(gid)) return()
+      st <- cops_svc_agent_update_all_status(gid, actor = who())
+      if (!isTRUE(st$ok)) return()
+      prev <- upd_all_state()
+      upd_all_state(list(ok = TRUE, data = modifyList(
+        list(desired_version = cops_or_dash(prev$data$desired_version, ""),
+             channel = cops_or_dash(prev$data$channel, ""),
+             dispatched = st$data$jobs_total %||% 0L,
+             failed = list()), st$data)))
+      if (!identical(st$data$state, "DISPATCHING")) {
+        upd_all_group(NULL)
+        refresh_all()
+      }
     })
     output$upd_all_gate <- shiny::renderUI({
       if (isTRUE(tryCatch(cops_agent_update_all_enabled(),
@@ -1020,10 +1044,29 @@ cops_agent_server <- function(id, actor) {
         return(cops_ds_alert(res$error$message %||%
                                "fleet update failed", "bad"))
       }
-      nfail <- length(res$data$failed %||% list())
+      if (identical(res$data$state, "DISPATCHING")) {
+        return(cops_ds_alert(sprintf(
+          "Fleet update dispatching (%s / %s) — %s",
+          cops_or_dash(res$data$desired_version, "latest"),
+          cops_or_dash(res$data$channel, "production"),
+          cops_or_dash(res$data$message,
+                       "starting per-asset update jobs")), "info"))
+      }
+      if (identical(res$data$state, "INTERRUPTED")) {
+        return(cops_ds_alert(sprintf(
+          paste0("Fleet update dispatch interrupted (%s / %s) — the ",
+                 "worker exited early; %d of %d jobs were dispatched. ",
+                 "Re-run Update All to resume."),
+          cops_or_dash(res$data$desired_version, "latest"),
+          cops_or_dash(res$data$channel, "production"),
+          res$data$jobs_done %||% 0L, res$data$jobs_total %||% 0L),
+          "warn"))
+      }
+      nfail <- length(res$data$failed %||% list()) +
+        as.integer(res$data$jobs_failed %||% 0L)
       cops_ds_alert(sprintf(
         "Dispatched %d update jobs (%s / %s)%s",
-        res$data$dispatched %||% 0L,
+        res$data$dispatched %||% res$data$jobs_total %||% 0L,
         cops_or_dash(res$data$desired_version, "latest"),
         cops_or_dash(res$data$channel, "production"),
         if (nfail) sprintf(" — %d failed dispatch", nfail) else ""),

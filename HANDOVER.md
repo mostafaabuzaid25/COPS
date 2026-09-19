@@ -930,6 +930,30 @@ browser), sanity 58 PASS/0 FAIL.
   the previously-stranded 95 nodes reach the edge over their fabric
   NICs.
 
+### Async fleet Update-All (2026-09-19)
+
+- `cops_svc_agent_update_all` no longer runs the per-asset preflight
+  loop inline — it validates (permission, `COPS_AGENT_UPDATE_ALL` gate,
+  version resolution, fleet non-empty), dedups a live run, journals the
+  `upd-all-<ts>` parent row, and spawns a detached
+  `bin/cops-collect agent-update-all-run` worker, returning in well
+  under a second.  The old shape serialized ~300 per-node mTLS
+  preflights inside the Shiny observer (8s endpoint timeouts each) —
+  the UPDATE ALL AGENTS click froze the app.
+- The worker (`cops_agent_update_all_run`) iterates the fleet,
+  heartbeat-journaling progress every 10 assets and sealing the parent
+  `done`/`failed` at the end; children keep `group_id` linkage.
+- `cops_svc_agent_update_all_status(group_id)` /
+  `bin/cops-collect agent-update-all-status` report journal state +
+  per-state child counts: `DISPATCHING`/`DONE`/`FAILED`/`INTERRUPTED`.
+  Liveness is the recorded worker PID checked against
+  `/proc/<pid>/cmdline` (PID-reuse safe) — a stale `running` row reads
+  INTERRUPTED and is sealed `failed` before the next run is minted.
+- The UI polls every 3 s (`invalidateLater`) until the row goes
+  terminal; a second click attaches to the live group instead of
+  forking.  `tests/test-agent-update-flow.R` §14 covers fast-return,
+  spawn, dedup, interrupt-seal, child linkage, and terminal counts.
+
 ## Important files
 
 | Path | Purpose |

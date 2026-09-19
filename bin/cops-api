@@ -352,6 +352,8 @@ COMMANDS = {
                         "perm": "agent.manage"},
     "agent-update-all": {"action": True, "payload": True,
                          "perm": "agent.update"},
+    "agent-update-all-status": {"action": False, "payload": True,
+                                "perm": "agent.read"},
     "agent-resolve": {"action": False, "perm": "agent.read"},
     "migration-report": {"action": False, "perm": "agent.read"},
     "identity-refresh": {"action": True, "perm": "identity.manage"},

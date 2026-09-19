@@ -41,6 +41,7 @@ source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "identity", "identity_resolver.R"))
 source(file.path(repo, "R", "identity", "identity_correlation.R"))
 source(file.path(repo, "R", "identity", "identity_discovery.R"))
+source(file.path(repo, "R", "job_store.R"))
 source(file.path(repo, "R", "agent_store.R"))
 source(file.path(repo, "R", "services", "agent_update_service.R"))
 
@@ -570,5 +571,145 @@ expect(!grepl("cops-target-agent\\s*$|dnf install -y cops-target-agent",
 expect(!file.exists(file.path(repo, "packaging", "rpm",
                               "cops-target-agent.spec")),
        "the RPM spec must be deleted")
+
+# ===========================================================================
+# 14. Fleet Update-All is ASYNC — the starter returns in <1s after spawning
+#     a detached agent-update-all-run worker; the UI polls journal/status
+#     rows instead of waiting on the fleet loop.  The spawn is stubbed —
+#     no real worker process may ever leave a unit test.
+# ===========================================================================
+Sys.setenv(COPS_AGENT_UPDATE_ALL = "1",
+           COPS_CACHE_DIR = file.path(tmp, "cache"))
+if (exists("COPS_SITE", envir = .GlobalEnv))
+  rm("COPS_SITE", envir = .GlobalEnv)
+
+spawned <- new.env()
+spawned$calls <- list()
+spawned$live <- FALSE
+cops_start_background <- function(command, out, err, pidfile) {
+  spawned$calls[[length(spawned$calls) + 1L]] <-
+    list(command = command, out = out, err = err, pidfile = pidfile)
+  writeLines("99999999", pidfile)  # dead pid — never a live worker
+  TRUE
+}
+cops_agent_update_all_alive <- function(group_id) isTRUE(spawned$live)
+
+cops_registry_upsert_asset(list(
+  asset_id = "node-two", os_hostname = "comp341",
+  agent_id = "agent-two", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev15", status = "healthy",
+  last_seen = iso()))
+
+t0 <- proc.time()[3L]
+r <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
+elapsed <- proc.time()[3L] - t0
+expect(isTRUE(r$ok), "Update-All start accepted")
+expect(identical(r$data$state, "DISPATCHING"),
+       "start reports DISPATCHING, not a finished tally")
+expect(nzchar(cops_or_dash(r$data$group_id, "")),
+       "start returns the parent group_id")
+expect(elapsed < 10,
+       "starter returns without running the fleet loop (no per-node HTTP)")
+gid <- r$data$group_id
+expect(length(spawned$calls) == 1L, "exactly one detached worker spawned")
+expect(grepl("agent-update-all-run", spawned$calls[[1L]]$command,
+             fixed = TRUE),
+       "worker runs the agent-update-all-run subcommand")
+expect(grepl("COPS_ACTOR=", spawned$calls[[1L]]$command, fixed = TRUE),
+       "actor propagates to the worker environment")
+expect(file.exists(spawned$calls[[1L]]$pidfile),
+       "worker pidfile exists for liveness checks")
+
+jcon <- cops_job_db()
+jdf <- DBI::dbGetQuery(jcon,
+  "SELECT status, progress FROM jobs WHERE id = ?", list(gid))
+DBI::dbDisconnect(jcon)
+expect(nrow(jdf) == 1L && identical(jdf$status[1L], "running"),
+       "parent journal row is running the moment the starter returns")
+
+spawned$live <- TRUE
+st <- cops_svc_agent_update_all_status(gid, actor = "tester")
+expect(isTRUE(st$ok) && identical(st$data$state, "DISPATCHING"),
+       "live worker polls as DISPATCHING")
+expect(isTRUE(st$data$worker_alive), "status reports the worker alive")
+
+r2 <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
+expect(isTRUE(r2$ok) && isTRUE(r2$duplicate),
+       "a second click while dispatching dedupes")
+expect_equal(r2$data$group_id, gid, "dedup returns the live group")
+expect(length(spawned$calls) == 1L,
+       "dedup never forks a second worker")
+
+spawned$live <- FALSE
+st <- cops_svc_agent_update_all_status(gid, actor = "tester")
+expect(identical(st$data$state, "INTERRUPTED"),
+       "dead worker + running row reports INTERRUPTED, never stale running")
+
+r3 <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
+expect(isTRUE(r3$ok) && !isTRUE(r3$duplicate),
+       "an interrupted run does not block the next Update-All")
+expect(r3$data$group_id != gid, "a fresh group_id is minted")
+expect(length(spawned$calls) == 2L, "fresh run spawns a new worker")
+jcon <- cops_job_db()
+jdf <- DBI::dbGetQuery(jcon,
+  "SELECT status FROM jobs WHERE id = ?", list(gid))
+DBI::dbDisconnect(jcon)
+expect(identical(jdf$status[1L], "failed"),
+       "the interrupted parent row is sealed failed")
+
+# Worker sweep — same mock transport as single-node dispatch.
+mock_reset()
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-fleet")))))
+gid2 <- r3$data$group_id
+res <- cops_agent_update_all_run(gid2, "1.1.0.dev16", "production",
+                                 actor = "tester")
+expect(isTRUE(res$ok), "worker completes the fleet sweep")
+expect(res$data$dispatched >= 2L, "every enrolled asset dispatched")
+con <- cops_registry_db(); cops_registry_init(con)
+kids <- cops_registry_query(con,
+  "SELECT state, group_id FROM update_jobs WHERE group_id = ?",
+  list(gid2))
+expect(nrow(kids) >= 2L, "per-asset jobs carry the parent group_id")
+expect(all(kids$state == "DISPATCHED"),
+       "children reach DISPATCHED under the group")
+cops_registry_close(con)
+jcon <- cops_job_db()
+jdf <- DBI::dbGetQuery(jcon,
+  "SELECT status, progress FROM jobs WHERE id = ?", list(gid2))
+DBI::dbDisconnect(jcon)
+expect(identical(jdf$status[1L], "done") && jdf$progress[1L] == 1,
+       "worker seals the parent row done at progress 1")
+
+st <- cops_svc_agent_update_all_status(gid2, actor = "tester")
+expect(identical(st$data$state, "DONE"), "sealed parent reports DONE")
+expect(st$data$jobs_total >= 2L, "status counts the group's child jobs")
+expect(st$data$jobs_done >= 0L, "terminal counts are queryable")
+
+# Skip classes still hold inside the worker: no-agent / pending / pinned.
+cops_registry_upsert_asset(list(
+  asset_id = "node-skip", inventory_name = "skipme",
+  installed_version = "1.1.0.dev15", status = "inventory_only",
+  last_seen = iso()))
+mock_reset()
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-f2")))))
+res <- cops_agent_update_all_run("upd-all-test-skip", "1.1.0.dev16",
+                                 "production", actor = "tester")
+expect(isTRUE(res$ok) && res$data$skipped >= 1L,
+       "inventory_only asset is skipped inside the sweep")
+Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
 
 cat("agent update flow tests: OK\n")
