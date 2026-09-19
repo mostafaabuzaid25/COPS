@@ -406,6 +406,8 @@ cops_agent_update_all_paths <- function(group_id) {
 #' TRUE while the recorded worker PID is a live `agent-update-all-run`
 #' cops-collect process.  /proc cmdline match guards against PID reuse —
 #' a recycled PID from an unrelated process does not count as alive.
+#' (cmdline is NUL-separated and rawToChar throws on embedded NULs, so
+#' the zero bytes are dropped before decoding.)
 cops_agent_update_all_alive <- function(group_id) {
   p <- cops_agent_update_all_paths(group_id)
   if (!file.exists(p$pid)) return(FALSE)
@@ -414,9 +416,10 @@ cops_agent_update_all_alive <- function(group_id) {
   if (!grepl("^[0-9]+$", pid)) return(FALSE)
   cmd_file <- file.path("/proc", pid, "cmdline")
   if (!file.exists(cmd_file)) return(FALSE)
-  cmdline <- tryCatch(
-    rawToChar(readBin(cmd_file, "raw", 4096)),
-    error = function(e) "")
+  cmdline <- tryCatch({
+    bytes <- readBin(cmd_file, "raw", 4096)
+    rawToChar(bytes[bytes != as.raw(0L)])
+  }, error = function(e) "")
   grepl("agent-update-all-run", cmdline, fixed = TRUE)
 }
 
@@ -608,8 +611,11 @@ cops_agent_update_all_run <- function(group_id, version, channel, actor) {
     }
   }
   nfail <- length(failed)
-  done_status <- if (nfail && !length(dispatched) && !already) "failed"
-                 else "done"
+  # Nothing dispatched and nothing already converging = genuine failure;
+  # a sweep whose assets were all already current or in flight achieved
+  # the desired state (dedup against a sibling run is success, not error).
+  done_status <- if (nfail && !length(dispatched) && !already && !inflight)
+                   "failed" else "done"
   cops_agent_update_all_journal(
     group_id, version, actor, done_status, 1,
     sprintf(paste0("dispatched %d update job%s%s%s%s%s"),
