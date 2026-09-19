@@ -81,19 +81,20 @@ class TestSelection(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         self.assertTrue(r.get("routed_unverified"))
 
-    def test_wrong_interface_rejected(self):
-        # 26: policy allowlists ens224 only — eno1 carries the mgmt IP
-        # but is not the allowed interface.
-        r = ns.select_management_route(
-            "192.168.208.5", allowed_ifaces="ens224",
-            interfaces=self.ifaces)
-        self.assertFalse(r["ok"])
-        eno1 = [c for c in r["candidates"] if c["interface"] == "eno1"][0]
-        self.assertEqual(eno1["reason"], "interface_not_allowed")
+    def test_every_up_interface_eligible(self):
+        # No interface policy: eno1 carries the mgmt IP in its subnet and
+        # wins; no interface is refused by name or type.
+        r = ns.select_management_route("192.168.208.5",
+                                       interfaces=self.ifaces)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["interface"], "eno1")
+        for cand in r["candidates"]:
+            self.assertNotEqual(cand.get("reason"),
+                                "interface_not_allowed")
 
-    def test_multihomed_selects_mgmt_nic_only(self):
-        # 27: mgmt reachable via eno1's /20; pub0 is a public /24 — only
-        # eno1 is selected.
+    def test_multihomed_selects_local_subnet_first(self):
+        # 27: mgmt reachable via eno1's /20; pub0 is a public /24 — the
+        # same-subnet path is selected, routed paths only fall back.
         r = ns.select_management_route("192.168.209.9",
                                        interfaces=self.ifaces)
         self.assertTrue(r["ok"])
@@ -102,54 +103,24 @@ class TestSelection(unittest.TestCase):
                    if c.get("allowed_for_cops")]
         self.assertEqual(allowed, ["eno1"])
 
-    def test_infiniband_not_selected(self):
-        # Part F: ANY reachable interface may carry COPS traffic —
-        # fabric is eligible by default when it actually works.
+    def test_infiniband_eligible(self):
+        # ANY reachable interface may carry COPS traffic — fabric is
+        # eligible by default when it actually works, with no denylist
+        # or allowlist mechanism at all.
         ib_only = [iface("ib0", [("10.9.0.4", 16)], purpose="fabric"),
                    iface("lo0x", [], up=False)]
         r = ns.select_management_route("10.9.0.1", interfaces=ib_only)
         self.assertTrue(r["ok"], r)
         self.assertEqual(r["interface"], "ib0")
-        # …and an explicit denylist is the supported way to exclude it.
-        r2 = ns.select_management_route(
-            "10.9.0.1", denied_ifaces="ib0", interfaces=ib_only)
-        self.assertFalse(r2["ok"])
-        ib = [c for c in r2["candidates"]
-              if c["interface"] == "ib0"][0]
-        self.assertEqual(ib["reason"], "interface_denied")
 
-    def test_cidr_policy_both_constraints(self):
-        # 25/26: allowed CIDR + allowed interface — BOTH must pass.
-        r = ns.select_management_route(
-            "192.168.208.5", allowed_ifaces="eno1",
-            allowed_cidrs="192.168.208.0/20", interfaces=self.ifaces)
+    def test_off_subnet_falls_back_to_routed(self):
+        # mgmt 198.51.100.7 is in no local subnet — offline selection
+        # falls back to a routed candidate marked unverified; live
+        # probing proves reachability for real.
+        r = ns.select_management_route("198.51.100.7",
+                                       interfaces=self.ifaces)
         self.assertTrue(r["ok"])
-        # Right interface, wrong CIDR -> fail.
-        r = ns.select_management_route(
-            "192.168.208.5", allowed_ifaces="eno1",
-            allowed_cidrs="203.0.113.0/24", interfaces=self.ifaces)
-        self.assertFalse(r["ok"])
-
-    def test_malformed_cidr_fails_closed(self):
-        # A malformed COPS_MGMT_CIDRS entry must never be silently
-        # ignored — a config typo cannot weaken the restriction.
-        r = ns.select_management_route(
-            "192.168.208.5", allowed_cidrs="192.168.208.0/20,bogus",
-            interfaces=self.ifaces)
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["error"], "invalid_management_cidr")
-        self.assertEqual(r["detail"], "bogus")
-        self.assertEqual(r["candidates"], [])
-
-    def test_allowed_cidr_alone_never_promotes_nic(self):
-        # Regression: mgmt inside an allowed CIDR must not select a NIC
-        # whose own subnet lacks the management IP.  stor0 172.16.8.4/24
-        # cannot claim mgmt 192.168.210.10 just because the CIDR allows
-        # the destination.
-        r = ns.select_management_route(
-            "192.168.210.10", allowed_ifaces="stor0",
-            allowed_cidrs="192.168.208.0/20", interfaces=self.ifaces)
-        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("routed_unverified"))
 
     def test_no_route_table_mutation(self):
         # 29: the module never invokes route/hosts mutation — scan source
@@ -237,14 +208,15 @@ class TestProbeEdgePath(unittest.TestCase):
         self.assertEqual(r1["interface"], r2["interface"])
         self.assertEqual(r1["edge_ip"], "127.0.0.5")
 
-    def test_denylist_excludes(self):
-        # Explicit denylist removes an interface from candidacy entirely.
+    def test_every_up_iface_probed(self):
+        # No interface policy: both candidates are probed, never skipped
+        # by name/type — only a down interface is skipped.
         port = self.free_port()
         self.listen("127.0.0.5", port)
-        r = self.probe(["127.0.0.5"], port, denied_ifaces="mg0",
-                       interfaces=self.ifaces())
+        r = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
         self.assertTrue(r["ok"], r)
-        self.assertEqual(r["interface"], "mg1")
+        probed = [p for c in r["candidates"] for p in c["paths"]]
+        self.assertTrue(all(p["probe"] == "ok" for p in probed))
 
     def test_avoid_ips_demotes_failed_path(self):
         # Failover: the edge address that just failed a request is
@@ -306,21 +278,17 @@ class TestProbeEdgePath(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         self.assertEqual(r["edge_ip"], "127.0.0.6")
 
-    def test_cidr_policy_still_gates(self):
-        # An allowed-CIDR policy keeps gating which edge addresses may
-        # be used — reachability alone never overrides policy.
+    def test_no_policy_parameters(self):
+        # The retired CIDR/interface policy surface is gone entirely —
+        # passing the old kwargs is a TypeError, never a silent gate.
         port = self.free_port()
         self.listen("127.0.0.5", port)
-        r = self.probe(["127.0.0.5"], port, allowed_cidrs="10.0.0.0/8",
-                       interfaces=self.ifaces())
-        self.assertFalse(r["ok"], r)
-        self.assertEqual(r["error"], "no_allowed_management_network")
-        # Invalid CIDR fails closed.
-        r = self.probe(["127.0.0.5"], port,
-                       allowed_cidrs="127.0.0.0/8,bogus",
-                       interfaces=self.ifaces())
-        self.assertFalse(r["ok"], r)
-        self.assertEqual(r["error"], "invalid_management_cidr")
+        for kw in ({"allowed_cidrs": "10.0.0.0/8"},
+                   {"allowed_ifaces": "mg0"},
+                   {"denied_ifaces": "mg0"}):
+            kw["interfaces"] = self.ifaces()
+            with self.assertRaises(TypeError):
+                self.probe(["127.0.0.5"], port, **kw)
 
     def test_route_facts_reports_edge_ip(self):
         port = self.free_port()

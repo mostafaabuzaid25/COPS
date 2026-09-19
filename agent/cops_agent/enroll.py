@@ -223,6 +223,22 @@ def _post_enroll_resolved(host, port, ip, ctx, body, headers):
     return json.loads(payload_b.decode("utf-8"))
 
 
+def _pip_repo_key(path):
+    """Userinfo password of the recorded index_url, when present."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("index_url"):
+                    m = re.match(r"https?://[^:/@]*:([^@/]*)@",
+                                 line.split("=", 1)[1].strip())
+                    if m:
+                        return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
 def _write_pip_repo(server, key=""):
     """Record the private pip index URL for this management server.
 
@@ -231,15 +247,21 @@ def _write_pip_repo(server, key=""):
     heartbeat's edge fallback parses the same file when agent.yml carries
     a stale ``server:`` value.  Enrollment is the moment the server URL
     is known, so the file is written here.  Mode 0600 — it holds the key.
+
+    Never downgrade the credential: a ``setup`` re-run without a fresh
+    key keeps the recorded userinfo rather than writing a keyless URL or
+    replacing a live key with an expired one.
     """
     if not server:
         return
     scheme, _, hostport = server.rstrip("/").partition("://")
+    path = os.path.join(CONFIG_DIR, "pip-repo.conf")
+    if not key:
+        key = _pip_repo_key(path)
     if key:
         index = "%s://cops:%s@%s/pypi/simple" % (scheme, key, hostport)
     else:
         index = server.rstrip("/") + "/pypi/simple"
-    path = os.path.join(CONFIG_DIR, "pip-repo.conf")
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write("# COPS private package index — consumed by\n"
@@ -411,12 +433,27 @@ def cmd_setup(args):
     # identity (key + cert + CA + agent_id) reuses it — re-enrolling would
     # mint a new identity and would FAIL anyway once the single-use enr-*
     # token is consumed.  Re-running install.sh on a fully enrolled node
-    # must be a no-op, not a re-enrollment.
+    # must be a no-op, not a re-enrollment.  The pair must also MATCH:
+    # a stale key/cert combination (KEY_VALUES_MISMATCH — the agent
+    # crash-loops while systemd shows it restarting "active") means the
+    # credential material is corrupt, not enrolled, and falls through to
+    # a fresh key+CSR submission bound to the existing agent_id.
     try:
         with open(cert_path, "r", encoding="utf-8") as f:
             _cert_ok = "BEGIN CERTIFICATE" in f.read()
     except OSError:
         _cert_ok = False
+    if _cert_ok and os.path.isfile(key_path):
+        try:
+            _cp = subprocess.check_output(
+                ["openssl", "x509", "-in", cert_path, "-noout", "-pubkey"],
+                stderr=subprocess.DEVNULL)
+            _kp = subprocess.check_output(
+                ["openssl", "pkey", "-in", key_path, "-pubout"],
+                stderr=subprocess.DEVNULL)
+            _cert_ok = (_cp.strip() == _kp.strip())
+        except (OSError, subprocess.CalledProcessError):
+            _cert_ok = False
     if (_cert_ok and os.path.isfile(key_path) and os.path.isfile(ca_path)
             and os.path.isfile(agent_id_path)):
         # Identity reuse ONLY: agent_id + certs + asset binding survive.
@@ -483,8 +520,6 @@ def cmd_setup(args):
         mgmt_ip = pin or (ips[0] if ips else "")
         net_facts = route_facts(
             mgmt_ip, mgmt_hostname=host,
-            allowed_ifaces=os.environ.get("COPS_MGMT_INTERFACES", ""),
-            allowed_cidrs=os.environ.get("COPS_MGMT_CIDRS", ""),
             port=eport, prefer_ip=pin, extra_ips=ips)
     except Exception:
         net_facts = {}

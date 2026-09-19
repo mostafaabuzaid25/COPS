@@ -260,7 +260,12 @@ cops_registry_schema <- function() {
 #   5 -> 6: update_jobs gains group_id — the fleet Update-All Jobs-tab
 #           parent id, so every per-asset update in one dispatch renders
 #           as children of that row.
-COPS_REGISTRY_SCHEMA_VERSION <- 6L
+#   6 -> 7: assets gains the Part J profile columns — profile_mode,
+#           profile_source, profile_previous, detected_profile,
+#           detector_schema, detection_json, network_json.  They were
+#           added to ASSET_COLUMNS under v6 without a bump, so a v6-stamped
+#           database skipped the additive sweep; this version re-runs it.
+COPS_REGISTRY_SCHEMA_VERSION <- 7L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a

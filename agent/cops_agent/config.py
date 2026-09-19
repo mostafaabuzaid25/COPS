@@ -267,19 +267,9 @@ class AgentConfig(object):
         if not self.detected_profile:
             self.refresh_profile()
 
-        # Management-network policy — any UP non-loopback interface that
-        # can actually reach the edge may carry COPS traffic (Part F).
-        # The legacy allowlist/CIDR keys still gate when an operator
-        # explicitly configures them.
-        self.mgmt_interfaces = parse_policy_list(
-            pick(["COPS_MGMT_INTERFACES"], ["mgmt_interfaces"], ""))
-        self.mgmt_cidrs = parse_policy_list(
-            pick(["COPS_MGMT_CIDRS"], ["mgmt_cidrs"], ""))
-        # Opt-in denylist for sites that need one (e.g. never use the
-        # storage NIC) — interface name match, applied at probe time.
-        self.mgmt_deny_interfaces = parse_policy_list(
-            pick(["COPS_MGMT_DENY_INTERFACES"],
-                 ["mgmt_deny_interfaces"], ""))
+        # No in-app management-network policy: any UP non-loopback
+        # interface that can reach the edge may carry COPS traffic.
+        # Upstream owns the network policy.
         # Proven management-edge address pinned at install/refresh time —
         # edge calls connect to it directly while SNI/verification stay on
         # the configured server name (per-request --resolve equivalent).
@@ -446,9 +436,6 @@ class AgentConfig(object):
         mgmt_ip = ips[0] if ips else (host if _is_ip(host) else "")
         facts = route_facts(
             mgmt_ip, mgmt_hostname=host,
-            allowed_ifaces=self.mgmt_interfaces,
-            allowed_cidrs=self.mgmt_cidrs,
-            denied_ifaces=getattr(self, "mgmt_deny_interfaces", None),
             port=port, prefer_ip=self.edge_ip, extra_ips=ips,
             avoid_ips=avoid_ips)
         self.network_facts = facts

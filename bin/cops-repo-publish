@@ -352,14 +352,18 @@ def write_release_manifest(repo_dir, versions):
             if not fn.endswith(".whl"):
                 continue
             path = os.path.join(pkg_dir, fn)
+            # The manifest RECORDS the truth about every published
+            # wheel — hash, size, file table.  The critical-module gate
+            # belongs at build time (validate_wheel on the artifact
+            # being published); historical wheels from before a module
+            # existed must not block future releases.  RECORD-level
+            # corruption is still reported — as manifest evidence, not
+            # a publish abort.
             res = pi.inspect_wheel(
-                path, package=fn.split("-", 1)[0],
-                required=() if fn.startswith("cops_updater") else
-                pi.REQUIRED_MODULES)
+                path, package=fn.split("-", 1)[0], required=())
             if not res["ok"]:
-                raise RuntimeError(
-                    "published wheel %s failed manifest validation: %s"
-                    % (fn, res["error"]))
+                wheels[fn] = {"validation_error": res["error"]}
+                continue
             wheels[fn] = {"sha256": res["wheel_sha256"],
                           "size": res["size"], "files": res["files"]}
     # Versions come from the publish run or are derived from the wheel

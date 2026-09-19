@@ -213,49 +213,6 @@ def _site_conf(key, default=""):
     return default
 
 
-def _site_conf_list(key):
-    """Read a list-valued site.yml key and return a canonical
-    comma-separated string.  Accepts the three shapes operators write:
-    ``key: "a,b"``, ``key: [a, b]`` (JSON/YAML inline list), and the YAML
-    block form::
-
-        key:
-          - a
-          - b
-
-    Returns "" when the key is absent."""
-    try:
-        with open(SITE_YML, "r", encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return ""
-    for i, line in enumerate(lines):
-        m = re.match(r"^%s:\s*(.*)$" % re.escape(key), line.strip())
-        if not m:
-            continue
-        rest = m.group(1).strip()
-        if rest.startswith("["):
-            try:
-                return ",".join(str(x).strip()
-                                for x in json.loads(rest))
-            except Exception:
-                rest = rest.strip("[]")
-        if rest:
-            return rest.strip("\"'")
-        # YAML block list: following indented "- item" lines.
-        items = []
-        for sub in lines[i + 1:]:
-            ms = re.match(r"^\s+-\s*(.+?)\s*$", sub)
-            if ms:
-                items.append(ms.group(1).strip("\"'"))
-            elif not sub.strip():
-                continue
-            else:
-                break
-        return ",".join(items)
-    return ""
-
-
 def _sh(value, extra=""):
     """Sanitize a value substituted into an unquoted shell assignment —
     keep only shell-word-safe characters; anything else collapses to ""
@@ -263,25 +220,6 @@ def _sh(value, extra=""):
     v = str(value or "")
     return v if all(c.isalnum() or c in "._-:/@+=," + extra
                     for c in v) else ""
-
-
-def _shell_csv(value):
-    """Normalize a policy value (scalar, JSON/YAML inline list, or csv)
-    to a canonical comma-separated string that is always a valid shell
-    string — ``["eno1", "ens224"]`` becomes ``eno1,ens224``, never the
-    JSON literal.  Unsafe entries are dropped, not escaped."""
-    v = str(value or "").strip()
-    if v.startswith("["):
-        try:
-            v = ",".join(str(x).strip() for x in json.loads(v))
-        except Exception:
-            v = v.strip("[]")
-    parts = []
-    for p in v.split(","):
-        p = p.strip().strip("\"'")
-        if p and all(c.isalnum() or c in "._-/:" for c in p):
-            parts.append(p)
-    return ",".join(parts)
 
 
 # Canonical management hostname pinned into node /etc/hosts and the edge
@@ -1652,6 +1590,12 @@ def _edge_heartbeat(payload, peer_fp=""):
                     ("os_hostname", hostname),
                     ("fqdn", fqdn),
                     ("profile", payload.get("profile")),
+                    ("detected_profile", payload.get("detected_profile")),
+                    ("profile_mode", payload.get("profile_mode")),
+                    ("detector_schema",
+                     None if payload.get("detector_schema") is None
+                     else str(payload.get("detector_schema"))),
+                    ("profile_source", payload.get("profile_source")),
                     ("machine_id_hash", payload.get("machine_id_hash")),
                     ("product_uuid", payload.get("product_uuid")),
                     ("serial", payload.get("serial")),
@@ -1703,6 +1647,29 @@ def _edge_heartbeat(payload, peer_fp=""):
         }
         if routes:
             fields["routes_json"] = json.dumps(routes)
+
+        # Profile telemetry — written only when the beat carries the key,
+        # so a pre-telemetry agent never NULLs columns enrollment set.
+        # physical_profile mirrors detected_profile (same contract as the
+        # R intake); profile_mode is allowlisted to auto/locked.
+        det = payload.get("detected_profile")
+        if det:
+            fields["detected_profile"] = det
+            fields["physical_profile"] = det
+        pmode = str(payload.get("profile_mode") or "").lower()
+        if pmode in ("auto", "locked"):
+            fields["profile_mode"] = pmode
+        for k in ("detector_schema", "profile_source", "profile_previous"):
+            if payload.get(k) is not None:
+                fields[k] = str(payload[k])
+        ev = payload.get("detection_evidence")
+        if ev or det:
+            fields["detection_json"] = json.dumps({
+                "detected_profile": det or "",
+                "confidence": payload.get("detection_confidence") or "",
+                "evidence": ev or {},
+                "operational_role":
+                    payload.get("operational_role") or ""})
 
         if row is None:
             cols = ["asset_id", "created_at", "update_channel",
@@ -2000,18 +1967,8 @@ class Handler(BaseHTTPRequestHandler):
             lip = ""
         body = body.replace("__COPS_MGMT_IP__", _sh(lip))
         body = body.replace("__COPS_BOOTSTRAP__", _sh(token))
-        # Operator network policy — config values may be scalars, JSON
-        # lists, or YAML lists; they are ALWAYS normalized to canonical
-        # comma-separated strings before entering the shell.
-        mgmt_ifaces = os.environ.get("COPS_MGMT_INTERFACES")
-        if mgmt_ifaces is None:
-            mgmt_ifaces = _site_conf_list("mgmt_interfaces")
-        body = body.replace("__COPS_MGMT_INTERFACES__",
-                            _shell_csv(mgmt_ifaces))
-        mgmt_cidrs = os.environ.get("COPS_MGMT_CIDRS")
-        if mgmt_cidrs is None:
-            mgmt_cidrs = _site_conf_list("mgmt_cidrs")
-        body = body.replace("__COPS_MGMT_CIDRS__", _shell_csv(mgmt_cidrs))
+        # No in-app management-network policy is substituted — upstream
+        # owns network policy; path selection on the node is measured.
         # Agent CA fingerprint — the script's internal trust anchor:
         # the node verifies the CA it downloads against this value
         # before any credential is transmitted.
@@ -2462,31 +2419,6 @@ class AgentEdgeHandler(Handler):
         """True when this request arrived over the TLS-wrapped channel."""
         return isinstance(getattr(self, "request", None), ssl.SSLSocket)
 
-    def _edge_bootstrap_cidr_ok(self):
-        """Approved-management-network check for plaintext bootstrap.
-
-        The edge listener binds the management interface (COPS_AGENT_EDGE);
-        when COPS_MGMT_CIDRS / site mgmt_cidrs is configured the client's
-        source address must additionally land inside one of those prefixes.
-        Unconfigured CIDRs mean the interface binding is the whole policy.
-        """
-        cidrs = os.environ.get(
-            "COPS_MGMT_CIDRS", _site_conf("mgmt_cidrs")).strip()
-        if not cidrs:
-            return True
-        try:
-            import ipaddress
-            addr = ipaddress.ip_address(self.client_address[0])
-        except Exception:
-            return False
-        for c in [x.strip() for x in cidrs.split(",") if x.strip()]:
-            try:
-                if addr in ipaddress.ip_network(c, strict=False):
-                    return True
-            except ValueError:
-                continue
-        return False
-
     # Per-source-IP begin throttle — begin mints a job + token, so an
     # unauthenticated endpoint gets a bounded in-memory window even on the
     # approved management network.
@@ -2565,21 +2497,13 @@ class AgentEdgeHandler(Handler):
             return self._send(*denied)
         # POST /api/v1/bootstrap/begin — the ONE plaintext POST on the
         # edge.  A fresh node that fetched /cops-agent.sh over HTTP opens
-        # its enrollment session here: no credential in the URL or body,
-        # the approved management network (listener binding + optional
-        # CIDR allowlist) is the bootstrap trust boundary.  The reply
+        # its enrollment session here: no credential in the URL or body;
+        # the edge listener binding is the trust boundary (upstream owns
+        # network policy — there is no in-app CIDR allowlist).  The reply
         # carries a job-scoped bst-* session token + the agent CA — every
         # call after it (claim, progress, enroll, packages, heartbeats)
         # runs over the CA-verified HTTPS channel.
         if path == "/api/v1/bootstrap/begin":
-            if not self._edge_bootstrap_cidr_ok():
-                audit("agent-bootstrap", "bootstrap_begin",
-                      self.client_address[0], "denied",
-                      reason="source outside management CIDR policy")
-                return self._send(envelope(
-                    False, status="forbidden",
-                    message="bootstrap begin not allowed from this "
-                            "network"), 403)
             if not self._edge_begin_rate_ok():
                 return self._send(envelope(
                     False, status="rate_limited",

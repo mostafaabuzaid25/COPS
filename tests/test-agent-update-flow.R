@@ -233,6 +233,28 @@ j <- cops_registry_query(con,
   list(job1))
 expect_equal(j$state[1], "COMPLETED",
              "fresh heartbeat + version + health settles COMPLETED")
+
+# Regression: cops_registry_now() stamps dispatched_at with %OS3
+# (fractional seconds, "…04.461Z").  A %S-only reader parses that as NA,
+# leaving beat_after_dispatch FALSE forever and age = Inf — the job can
+# never complete nor time out.  The reader must accept the fraction.
+cops_registry_exec(con,
+  sprintf(paste0("INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+    " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+    "('upd-frac','node-good','t','1.1.0.dev16','production','DISPATCHED',",
+    " '%s','%s')"), iso(120), iso(120)), list())
+cops_registry_exec(con,
+  sprintf(paste0("UPDATE update_jobs SET dispatched_at='%s' ",
+                 "WHERE job_id='upd-frac'"),
+          format(Sys.time() - 120, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")),
+  list())
+cops_agent_update_jobs_refresh(cops_registry_get_asset("node-good", con),
+                               con = con)
+j <- cops_registry_query(con,
+  "SELECT state, detail FROM update_jobs WHERE job_id = 'upd-frac'",
+  list())
+expect_equal(j$state[1], "COMPLETED",
+             "fractional dispatched_at must not wedge HEARTBEAT_WAITING")
 cops_registry_close(con)
 
 # ===========================================================================
@@ -467,15 +489,29 @@ expect(isTRUE(cops_agent_update_all_enabled()),
 Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
 
 # ===========================================================================
-# 13. Already-current — fresh evidence of the desired version is a no-op
+# 13. Same-version — dispatch always reaches the node.  Management-side
+# already_current was removed: heartbeat installed_version is metadata
+# that survives on-disk corruption (a missing console script still
+# reports the version), so only the node-side stager can distinguish
+# ALREADY_CURRENT (healthy -> no pip) from REPAIRING (corrupt).
 # ===========================================================================
 cops_registry_upsert_asset(list(
   asset_id = "node-good", installed_version = "1.1.0.dev16",
   last_seen = iso()))
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev16",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-same")))))
 r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
                            actor = "tester")
-expect(isTRUE(r$ok) && isTRUE(r$already_current),
-       "fresh same-version evidence reports already-current")
+expect(isTRUE(r$ok) && !isTRUE(r$already_current),
+       "same-version dispatch reaches the node — no metadata short-circuit")
+expect(any(grepl("/api/update-agent", mock$post_calls)),
+       "same-version still POSTs to the updater endpoint")
 
 # ===========================================================================
 # Retirement invariants — the fleet SSH lane must not come back
@@ -515,9 +551,15 @@ expect(grepl('AGENT_SPEC="cops-agent==$PIN_VER"', install_sh,
        grepl('UPDATER_SPEC="cops-updater==$PIN_VER"', install_sh,
              fixed = TRUE),
        "install.sh must pin BOTH packages to the requested version")
-expect(grepl("pip install --upgrade \"$AGENT_SPEC\" \"$UPDATER_SPEC\"",
-             install_sh, fixed = TRUE),
+expect(grepl("pip install $_PIP_MODE", install_sh, fixed = TRUE) &&
+       grepl('"$AGENT_SPEC" "$UPDATER_SPEC"', install_sh, fixed = TRUE),
        "install.sh must install both packages from the pip index")
+expect(grepl('_PIP_MODE="--upgrade --force-reinstall"', install_sh,
+             fixed = TRUE),
+       "healthy installs take the normal upgrade mode")
+expect(grepl('_PIP_MODE="--ignore-installed --no-deps --force-reinstall"',
+             install_sh, fixed = TRUE),
+       "corrupt installs take the --ignore-installed repair mode")
 expect(grepl("pip show cops-agent", install_sh, fixed = TRUE),
        "install.sh must verify the installed version after pip")
 expect(grepl("enrollment preserved", install_sh, fixed = TRUE),

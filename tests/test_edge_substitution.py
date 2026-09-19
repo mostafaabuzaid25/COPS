@@ -2,14 +2,10 @@
 """Edge substitution tests — bin/cops-api must normalize every value it
 injects into the served /cops-agent.sh into a valid shell string.
 
-Spec 9: config values represented as scalar strings, YAML inline/block
-lists, or JSON lists all normalize to canonical comma-separated strings
-BEFORE shell substitution:
-
-    ["eno1", "ens224"]   ->  eno1,ens224     (never the JSON literal)
-    ["10.0.0.0/8"]       ->  10.0.0.0/8
-
-and crafted values can never inject shell syntax.
+Spec 9: substituted scalars can never inject shell syntax, and the
+retired management-CIDR/interface policy surface is gone entirely —
+upstream owns network policy, so the edge substitutes no policy values
+and gates no bootstrap request by source CIDR.
 
 Run: python3 tests/test_edge_substitution.py
 """
@@ -26,7 +22,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load_api(site_yml_text):
     """Import bin/cops-api (no .py suffix) with a fixture SITE_YML so the
-    real _site_conf/_site_conf_list parsers run against real config."""
+    real _site_conf parser runs against real config."""
     d = tempfile.mkdtemp(prefix="edge-sub-")
     yml = os.path.join(d, "site.yml")
     with open(yml, "w") as f:
@@ -43,90 +39,7 @@ def load_api(site_yml_text):
 SITE_SCALAR = """\
 mgmt: hpcmgmt1t
 mgmt_priv_domain: hpc.private
-mgmt_interfaces: "eno1,ens224"
-mgmt_cidrs: "192.168.208.0/20"
 """
-
-SITE_JSON_LIST = """\
-mgmt_interfaces: ["eno1", "ens224"]
-mgmt_cidrs: ["192.168.208.0/20", "10.0.0.0/16"]
-"""
-
-SITE_YAML_BLOCK = """\
-mgmt_interfaces:
-  - eno1
-  - ens224
-mgmt_cidrs:
-  - 192.168.208.0/20
-  - 10.0.0.0/16
-"""
-
-
-class TestSiteConfList(unittest.TestCase):
-
-    def test_scalar(self):
-        api = load_api(SITE_SCALAR)
-        self.assertEqual(api._site_conf_list("mgmt_interfaces"),
-                         "eno1,ens224")
-        self.assertEqual(api._site_conf_list("mgmt_cidrs"),
-                         "192.168.208.0/20")
-
-    def test_json_inline_list(self):
-        api = load_api(SITE_JSON_LIST)
-        self.assertEqual(api._site_conf_list("mgmt_interfaces"),
-                         "eno1,ens224")
-        self.assertEqual(api._site_conf_list("mgmt_cidrs"),
-                         "192.168.208.0/20,10.0.0.0/16")
-
-    def test_yaml_block_list(self):
-        api = load_api(SITE_YAML_BLOCK)
-        self.assertEqual(api._site_conf_list("mgmt_interfaces"),
-                         "eno1,ens224")
-        self.assertEqual(api._site_conf_list("mgmt_cidrs"),
-                         "192.168.208.0/20,10.0.0.0/16")
-
-    def test_absent_key(self):
-        api = load_api(SITE_SCALAR)
-        self.assertEqual(api._site_conf_list("nonexistent"), "")
-
-
-class TestShellCsv(unittest.TestCase):
-    """_shell_csv — the boundary normalizer applied to whatever env or
-    site config produced."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.api = load_api(SITE_SCALAR)
-
-    def test_json_literal_from_env(self):
-        # A JSON list arriving via env must NOT enter the shell as JSON.
-        self.assertEqual(
-            self.api._shell_csv('["eno1", "ens224"]'), "eno1,ens224")
-        self.assertEqual(
-            self.api._shell_csv('["192.168.208.0/20","10.0.0.0/16"]'),
-            "192.168.208.0/20,10.0.0.0/16")
-
-    def test_scalar_passthrough(self):
-        self.assertEqual(self.api._shell_csv("eno1,ens224"), "eno1,ens224")
-        self.assertEqual(self.api._shell_csv("192.168.208.0/20"),
-                         "192.168.208.0/20")
-
-    def test_empty_and_none(self):
-        self.assertEqual(self.api._shell_csv(""), "")
-        self.assertEqual(self.api._shell_csv(None), "")
-
-    def test_shell_injection_dropped(self):
-        # A crafted value can never break out of the generated script —
-        # a tainted csv ENTRY is dropped whole, never truncated into
-        # something executable.
-        self.assertEqual(self.api._shell_csv('eno1"; rm -rf /'), "")
-        self.assertEqual(self.api._shell_csv("a,b`id`"), "a")
-        self.assertEqual(self.api._shell_csv("x;y"), "")
-        self.assertEqual(self.api._shell_csv("ok,bad$(id)"), "ok")
-
-    def test_ipv6_cidr_survives(self):
-        self.assertEqual(self.api._shell_csv("fd00::/8,10.0.0.0/8"),
-                         "fd00::/8,10.0.0.0/8")
 
 
 class TestShellWord(unittest.TestCase):
@@ -147,34 +60,28 @@ class TestShellWord(unittest.TestCase):
         self.assertEqual(self.api._sh("a b"), "")
 
 
-class TestRenderedScriptIntegrity(unittest.TestCase):
-    """End-to-end shape check: substituted values land inside the
-    script's own quoting and produce parseable shell."""
+class TestPolicyRetired(unittest.TestCase):
+    """The in-app management-CIDR/interface policy is retired — no
+    substitution, no source-CIDR gate, no policy env reads may remain
+    in the edge source."""
 
-    def test_mgmt_values_stay_shell_words(self):
-        api = load_api(SITE_JSON_LIST)
-        # simulate the substitution path for the policy values
-        os.environ.pop("COPS_MGMT_INTERFACES", None)
-        os.environ.pop("COPS_MGMT_CIDRS", None)
-        ifaces = os.environ.get("COPS_MGMT_INTERFACES")
-        if ifaces is None:
-            ifaces = api._site_conf_list("mgmt_interfaces")
-        cidrs = os.environ.get("COPS_MGMT_CIDRS")
-        if cidrs is None:
-            cidrs = api._site_conf_list("mgmt_cidrs")
-        frag = 'MGMT_IFACES="${COPS_MGMT_INTERFACES:-%s}"\n' \
-               'MGMT_CIDRS="${COPS_MGMT_CIDRS:-%s}"' % (
-                   api._shell_csv(ifaces), api._shell_csv(cidrs))
-        self.assertIn('MGMT_IFACES="${COPS_MGMT_INTERFACES:-eno1,ens224}"',
-                      frag)
-        self.assertIn(
-            'MGMT_CIDRS="${COPS_MGMT_CIDRS:-192.168.208.0/20,10.0.0.0/16}"',
-            frag)
-        # The rendered fragment is valid shell — sh -n parses it.
-        import subprocess
-        p = subprocess.run(["sh", "-n", "-c", frag],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.assertEqual(p.returncode, 0, p.stderr)
+    def test_no_policy_surface_in_edge(self):
+        src = open(os.path.join(REPO, "bin", "cops-api"),
+                   encoding="utf-8").read()
+        for dead in ("__COPS_MGMT_INTERFACES__", "__COPS_MGMT_CIDRS__",
+                     "COPS_MGMT_INTERFACES", "COPS_MGMT_CIDRS",
+                     "_edge_bootstrap_cidr_ok", "mgmt_cidrs",
+                     "mgmt_interfaces"):
+            self.assertNotIn(dead, src, "policy surface remains: %s" % dead)
+
+    def test_no_policy_placeholders_in_installer(self):
+        src = open(os.path.join(REPO, "packaging", "agent-repo",
+                                "install.sh"), encoding="utf-8").read()
+        for dead in ("__COPS_MGMT_INTERFACES__", "__COPS_MGMT_CIDRS__",
+                     "COPS_MGMT_INTERFACES", "COPS_MGMT_CIDRS",
+                     "MGMT_IFACES", "MGMT_CIDRS", "allow_c",
+                     "invalid_management_cidr", "fabric_interface"):
+            self.assertNotIn(dead, src, "policy surface remains: %s" % dead)
 
 
 if __name__ == "__main__":

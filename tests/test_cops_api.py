@@ -46,6 +46,10 @@ def _registry(path):
                 " installed_version TEXT, capabilities_json TEXT,"
                 " health_json TEXT, agent_uptime_s TEXT, virt_json TEXT,"
                 " routes_json TEXT, desired_version TEXT,"
+                " detected_profile TEXT, physical_profile TEXT,"
+                " profile_mode TEXT, profile_source TEXT,"
+                " profile_previous TEXT, detector_schema TEXT,"
+                " detection_json TEXT,"
                 " update_channel TEXT, update_policy TEXT)")
     # The real schema: integer PK plus a PARTIAL unique index on active
     # rows only — an upsert keyed on plain ON CONFLICT(alias) does not
@@ -373,6 +377,54 @@ class HeartbeatBindingTests(unittest.TestCase):
         con.close()
         self.assertEqual(row, ("1.2.3", "n-q", "sha256:qcert"))
         self.assertEqual(queued, 1)
+
+    def test_edge_heartbeat_writes_profile_telemetry(self):
+        # The hot path must persist the profile telemetry fields — not
+        # just legacy `profile` — or liveness truth (detected/mode/schema)
+        # silently never updates between dirty-beat R drains.
+        self._seed_asset("agent-p", fp="sha256:pcert")
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-p", "hostname": "n-p",
+             "version": "1.1.0.dev21", "profile": "cpu",
+             "profile_effective": "cpu", "detected_profile": "cpu",
+             "configured_profile": "gpu", "profile_mode": "auto",
+             "profile_source": "auto_detection", "profile_previous": "",
+             "detector_schema": 2,
+             "detection_confidence": "medium",
+             "detection_evidence": {"slurmd": "present"}},
+            peer_fp="sha256:pcert")
+        self.assertTrue(env["ok"], env)
+        con = sqlite3.connect(self.db)
+        row = con.execute(
+            "SELECT detected_profile, physical_profile, profile_mode,"
+            " profile_source, detector_schema FROM assets"
+            " WHERE agent_id='agent-p'").fetchone()
+        dj = con.execute(
+            "SELECT detection_json FROM assets"
+            " WHERE agent_id='agent-p'").fetchone()[0]
+        con.close()
+        self.assertEqual(row, ("cpu", "cpu", "auto", "auto_detection", "2"))
+        self.assertIn('"detected_profile": "cpu"', dj)
+
+    def test_edge_heartbeat_missing_telemetry_keeps_columns(self):
+        # Pre-telemetry agents (dev16) omit the keys — the beat must not
+        # NULL out columns an enrollment/drain already populated.
+        self._seed_asset("agent-old", fp="sha256:ocert")
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE assets SET detected_profile='cpu',"
+                    " profile_mode='auto' WHERE agent_id='agent-old'")
+        con.commit(); con.close()
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-old", "hostname": "n-o",
+             "version": "1.1.0.dev16", "profile": "cpu"},
+            peer_fp="sha256:ocert")
+        self.assertTrue(env["ok"], env)
+        con = sqlite3.connect(self.db)
+        row = con.execute(
+            "SELECT detected_profile, profile_mode FROM assets"
+            " WHERE agent_id='agent-old'").fetchone()
+        con.close()
+        self.assertEqual(row, ("cpu", "auto"))
 
 
 class ActorBindingTests(unittest.TestCase):

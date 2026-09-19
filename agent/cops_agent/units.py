@@ -11,6 +11,7 @@ and the agent needs /proc + /sys + local commands.  The updater binds
 """
 
 import os
+import sys
 
 UNIT_DIR = "/etc/systemd/system"
 
@@ -76,12 +77,14 @@ WantedBy=multi-user.target
 
 
 def _bin_dir():
-    """Where console scripts land: /usr/local/bin for a root pip install,
-    the virtualenv bin dir otherwise."""
-    for cand in ("/usr/local/bin", "/usr/bin"):
+    """Where console scripts land: the running interpreter's own bin dir
+    (the per-host venv ``/<hostname>_cops_agent/bin``), with the legacy
+    system locations as fallback."""
+    own = os.path.dirname(sys.executable)
+    for cand in (own, "/usr/local/bin", "/usr/bin"):
         if os.path.isfile(os.path.join(cand, "cops-agent")):
             return cand
-    return "/usr/local/bin"
+    return own
 
 
 def render_units(bindir=None):

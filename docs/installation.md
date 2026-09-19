@@ -167,9 +167,11 @@ curl -fsSL http://<mgmt-ip>:3836/cops-agent.sh | sudo bash   # no DNS
 
 — with no token, fingerprint, pin, or credential in the URL (nothing
 leaks into shell history or proxy logs; no `-k`/`--insecure`; no
-`/etc/hosts` writes).  The script fetched over the allowlisted plaintext
+`/etc/hosts` writes).  The script fetched over the plaintext
 bootstrap lane calls `POST /api/v1/bootstrap/begin` itself: the edge
-validates the source against `COPS_MGMT_CIDRS`, mints a short-lived
+accepts the request on the listener binding (application-side CIDR
+policy is retired — upstream network ACLs own source policy), mints a
+short-lived
 job-scoped bootstrap token into the response body, and the installer
 establishes CA trust, switches to HTTPS, claims the token over the
 verified channel, installs the pinned wheels, generates the node keypair
@@ -209,10 +211,9 @@ normal deployment/update workflow, so publishing is not a manual step.
 
 All installer `curl` invocations use Bash arrays (`CURL_ARGS`,
 `CURL_NET[@]`, `RESOLVE_ARGS[@]`, `CA_ARGS[@]`) — no dynamically
-concatenated command strings — and management selectors (`mgmt_ip`,
-`mgmt_interfaces`, `mgmt_cidrs`) are normalized to canonical
-comma-joined strings before substitution so a list value can never split
-into phantom hostnames.
+concatenated command strings — and every substituted value is
+normalized to a canonical single-token string before substitution so a
+list value can never split into phantom hostnames.
 
 ### Multi-fabric management edge (measured path selection)
 
@@ -225,10 +226,13 @@ single resolved address:
 1. Every A record for the edge name (plus the arrival-IP hint) is
    TCP-probed through every eligible local interface — real
    `connect()` calls bound to each candidate source address.
-2. Eligibility still honors `COPS_MGMT_INTERFACES` / `COPS_MGMT_CIDRS`
-   and refuses fabric interfaces (InfiniBand & co.) unless allowlisted.
-3. Ranking is deterministic: **jumbo-frame interfaces (MTU ≥ 9000)
-   first, then lowest connect latency** — never DNS answer order.
+2. There is no application-side interface/CIDR allowlist — any up,
+   non-loopback interface is eligible, including fabric NICs
+   (InfiniBand-class devices, which commonly carry the fastest route to
+   the edge).  Upstream network policy owns source restrictions.
+3. Ranking is deterministic: the proven/pinned address first, then
+   lowest connect latency, then a stable interface/address tie-break —
+   never DNS answer order.
 4. The proven edge IP is then pinned for the *whole* install via
    per-request `curl --resolve` (fetch → begin → claim → wheels →
    enrollment), so begin and claim can never land on different fabrics
@@ -241,7 +245,8 @@ single resolved address:
 
 `begin`/`claim` retry transport failures a bounded number of times and
 report `edge_unreachable` distinctly from `bootstrap_network_denied`
-(HTTP 403 — the edge's source-CIDR policy refused the node).
+(HTTP 403 — a refused source; today that can only come from upstream
+policy outside the app).
 
 **Operator note:** if fleet `/etc/hosts` files or DNS still pin the
 management name to a retired fabric address, probing cannot manufacture
@@ -323,8 +328,8 @@ First-time and lifecycle operations are handled by root-only tools under
   only its SHA-256 lands in `site$setup_state_file`
   (`COPS_SETUP_STATE_FILE`, default `/var/lib/cops-ops-state/setup.json`).
 - **First-run setup wizard** — while the setup state marks the deployment
-  incomplete, the app renders a token-gated ten-step wizard instead of the
-  login page: site identity, management hostname/IP and CIDRs,
+  incomplete, the app renders a token-gated nine-step wizard instead of the
+  login page: site identity, management hostname/IP,
   administrator bootstrap (API-first `auth-setup-bootstrap`, issues a
   temporary password once in-band, forced change at first sign-in), rack
   inventory import (normalize/repair preview with keep/repair/quarantine

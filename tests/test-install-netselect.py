@@ -10,13 +10,12 @@ connect-probed through every eligible interface, jumbo-frame fabric
 for real on any host, so no mock seam is needed.
 
 Covers:
-  * raw-string/list policy parsing (the original AttributeError class)
   * probe-based path choice: proven reachability required
   * jumbo-MTU preference over equal-reachability paths
   * hysteresis/none: unreachable targets are never selected
   * arrival-hint fallback when the name does not resolve (no-DNS)
-  * malformed CIDR fails closed: invalid_management_cidr
-  * InfiniBand refused unless explicitly allowlisted
+  * no interface/CIDR policy: every UP interface is probed, fabric
+    included (upstream owns network policy)
   * `ip` probe failure fails closed: interface_probe_failed
 
 Run: python3 tests/test-install-netselect.py
@@ -120,15 +119,14 @@ class SelectorCase(unittest.TestCase):
                     "esac\nexit 0\n" % data)
         os.chmod(path, stat.S_IRWXU)
 
-    def run_selector(self, host, port, hint_ip="", allow_i="", allow_c="",
+    def run_selector(self, host, port, hint_ip="",
                      ip_out=IP_ADDR_OUT, no_ip=False):
         if not no_ip:
             self._ip_stub(ip_out)
         env = {"PATH": self.bindir + ":/usr/bin:/bin",
                "COPS_SYSFS_ROOT": self.sysfs}
         p = subprocess.run(
-            [sys.executable, "-", host, str(port), hint_ip,
-             allow_i, allow_c],
+            [sys.executable, "-", host, str(port), hint_ip],
             input=SELECTOR, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, universal_newlines=True, env=env,
             timeout=30)
@@ -202,69 +200,47 @@ class TestProbeSelection(SelectorCase):
         self.assertIsNotNone(eno1["paths"][0]["latency_ms"])
 
 
-class TestPolicyParsing(SelectorCase):
-    """Raw-string policy inputs must parse without AttributeError and
-    still gate candidate selection."""
+class TestNoPolicy(SelectorCase):
+    """No in-app network policy — every UP interface is probed and a
+    path is eligible because it connects, never by name/type/subnet."""
 
-    def test_multiple_values_parsed(self):
+    def test_every_iface_probed(self):
+        # eno1 (Ethernet), ens224 (jumbo) and ib0 (fabric sysfs) are ALL
+        # probed — no allowlist/denylist/fabric refusal exists.
         port = self.free_port()
         self.listen("127.0.0.5", port)
-        r = self.run_selector("127.0.0.5", port, allow_i="eno1,ens224",
-                              allow_c="127.0.0.0/8")
+        r = self.run_selector("127.0.0.5", port)
         self.assertTrue(r["ok"], r)
-        self.assertEqual(r["interface"], "ens224")
+        probed = {c["interface"]: c["paths"][0]["probe"]
+                  for c in r["candidates"]}
+        self.assertEqual(probed, {"eno1": "ok", "ens224": "ok",
+                                  "ib0": "ok"})
 
-    def test_interface_not_in_allowlist_fails(self):
-        port = self.free_port()
-        self.listen("127.0.0.5", port)
-        r = self.run_selector("127.0.0.5", port, allow_i="ens224",
-                              ip_out=IP_ADDR_SINGLE)
-        self.assertFalse(r["ok"], r)
-        self.assertEqual(r["error"], "edge_unreachable")
-        c = [x for x in r["candidates"] if x["interface"] == "eno1"][0]
-        self.assertEqual(c["reason"], "interface_not_allowed")
-
-    def test_cidr_outside_targets_fails(self):
-        port = self.free_port()
-        self.listen("127.0.0.5", port)
-        r = self.run_selector("127.0.0.5", port, allow_c="10.0.0.0/8")
-        self.assertFalse(r["ok"], r)
-        self.assertEqual(r["error"], "no_allowed_management_network")
-
-    def test_source_outside_cidrs_skipped(self):
-        # Target inside the allowed CIDR but the iface source outside ->
-        # the pair is skipped (mirrors the edge's source-IP policy).
-        port = self.free_port()
-        self.listen("127.0.0.5", port)
-        r = self.run_selector("127.0.0.5", port, allow_c="127.0.0.0/29")
-        self.assertFalse(r["ok"], r)
-        eno1 = [c for c in r["candidates"]
-                if c["interface"] == "eno1"][0]
-        self.assertEqual(eno1["paths"][0]["reason"],
-                         "source_outside_allowed_cidrs")
-
-    def test_malformed_cidr_fails_closed(self):
-        r = self.run_selector("127.0.0.5", 3836,
-                              allow_c="127.0.0.0/8,bogus-cidr")
-        self.assertFalse(r["ok"], r)
-        self.assertEqual(r["error"], "invalid_management_cidr")
-        self.assertEqual(r["detail"], "bogus-cidr")
-        self.assertEqual(r["candidates"], [])
-
-    def test_infiniband_refused_unless_allowlisted(self):
+    def test_fabric_iface_wins_when_it_connects(self):
+        # A fabric-classified interface is a fully eligible path — the
+        # fleet failure mode where the ONLY working route rode an
+        # IB-capable NIC must never recur.
         port = self.free_port()
         self.listen("127.0.0.7", port)
         ib_only = ("4: ib0    inet 127.0.0.12/8 brd 127.255.255.255 "
                    "scope global ib0\n")
         r = self.run_selector("127.0.0.7", port, ip_out=ib_only)
-        self.assertFalse(r["ok"], r)
-        c = [x for x in r["candidates"] if x["interface"] == "ib0"][0]
-        self.assertEqual(c["reason"], "fabric_interface")
-        # Explicit allowlist promotes it.
-        r2 = self.run_selector("127.0.0.7", port, allow_i="ib0",
-                               ip_out=ib_only)
-        self.assertTrue(r2["ok"], r2)
-        self.assertEqual(r2["interface"], "ib0")
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "ib0")
+        self.assertEqual(r["edge_ip"], "127.0.0.7")
+
+    def test_down_iface_skipped(self):
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        down = os.path.join(self.sysfs, "class", "net", "ib0",
+                            "operstate")
+        with open(down, "w") as f:
+            f.write("down\n")
+        r = self.run_selector("127.0.0.5", port)
+        self.assertTrue(r["ok"], r)
+        ib = [c for c in r["candidates"] if c["interface"] == "ib0"][0]
+        self.assertEqual(ib["reason"], "interface_down")
+        self.assertEqual(ib["paths"][0]["probe"], "skipped")
 
     def test_ip_probe_failure_fails_closed(self):
         r = self.run_selector("127.0.0.5", 3836, no_ip=True)

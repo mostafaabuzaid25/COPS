@@ -170,6 +170,28 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       p <- read_payload(args[2])
       cops_svc_agent_update_retry(p$job_id %||% "", actor = actor)
     },
+    "agent-update-status" = {
+      p <- read_payload(args[2])
+      cops_svc_agent_update_status(p$job_id %||% "", actor = actor)
+    },
+    # Self-update the cops-updater package on a node. Tracked via the
+    # node-side job record (/api/job-status), not update_jobs — the
+    # job-table completion contract is bound to the agent heartbeat
+    # version. Poll with agent-updater-update-status.
+    "agent-updater-update" = {
+      p <- read_payload(args[2])
+      cops_svc_updater_update(p$asset_id %||% "",
+                              desired_version = p$desired_version %||% "latest",
+                              channel = p$channel %||% "production",
+                              actor = actor)
+    },
+    "agent-updater-update-status" = {
+      p <- read_payload(args[2])
+      asset <- cops_registry_get_asset(p$asset_id %||% "")
+      if (is.null(asset)) cops_error("not_found", "unknown asset") else
+        cops_svc_updater_update_status(asset, p$request_id %||% "",
+                                       p$desired_version %||% "")
+    },
     "agent-set-profile" = {
       p <- read_payload(args[2])
       cops_svc_agent_set_profile(p$asset_id %||% args[2] %||% "",

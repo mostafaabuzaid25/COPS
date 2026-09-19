@@ -460,8 +460,9 @@ e00f539d; live verification of the new behavior needs approved restarts.
   `curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash` — tokenless,
   no credential in the URL.  Plaintext edge traffic is method/path
   allowlisted (`GET /cops-agent.sh`, `/install.sh`, public CA fetches,
-  `POST /api/v1/bootstrap/begin`), CIDR-gated (`COPS_MGMT_CIDRS`),
-  rate-limited on begin, and everything else fails closed 404;
+  `POST /api/v1/bootstrap/begin`), rate-limited on begin, and
+  everything else fails closed 404 (in-app CIDR gating retired —
+  upstream network ACLs own source policy);
   `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables it.  The installer calls begin
   itself — the server mints the job-scoped bootstrap token into the
   response body, the script establishes CA trust (begin returns
@@ -498,7 +499,8 @@ e00f539d; live verification of the new behavior needs approved restarts.
   `curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash` and the
   management-IP variant — plus Copy.  No Generate step, no role picker,
   no credential in the URL.  The node opens the session itself:
-  `POST /api/v1/bootstrap/begin` (CIDR-gated, rate-limited) creates or
+  `POST /api/v1/bootstrap/begin` (rate-limited; source policy is
+  upstream-owned) creates or
   binds the `agent.install` job and mints a short-lived job-scoped
   `bst-<hex>` (hashed at rest in registry `bootstrap_tokens`,
   single-use, ~30 min TTL) into the **response body**.  The token
@@ -770,7 +772,7 @@ browser), sanity 58 PASS/0 FAIL.
 - No SSH/pdsh anywhere in the rollout path; no live-fleet action was
   taken.  A manual live canary is still required before fleet rollout.
 
-### False-GPU fix + clean reconciliation + immutable rollout (1.1.0.dev19)
+### False-GPU fix + clean reconciliation + immutable rollout (1.1.0.dev21)
 
 - **False GPU root cause**: `profile_detect.py` counted Matrox
   (`0x102b`) as a compute vendor, so CPU nodes with onboard BMC VGA
@@ -808,7 +810,57 @@ browser), sanity 58 PASS/0 FAIL.
 - **Immutable releases**: `cops-repo-publish` builds into scratch with
   deterministic ZIP timestamps → identical bytes re-index, different
   bytes under the same version fail `release_version_collision` and
-  never overwrite.  Agent/updater are `1.1.0.dev19`; dev18 is sealed.
+  never overwrite.  Agent/updater are `1.1.0.dev21`; dev18 is sealed,
+  dev19 was withdrawn before any deploy, and dev20 carried a stager
+  self-corruption bug (below) — never publish it further.
+- **Site-root alias dedup (dev21, found live on compt340)**: the
+  fleet's `/usr/local` is a **shared NFS mount** and
+  `/usr/local/lib64` is a symlink to `lib` — `pkg_integrity` counted
+  the same dist-info via both root spellings, marked the LIVE one
+  extra, and `DISTINFO_RECONCILING` quarantined it (self-corruption:
+  the active dev20 AND the just-installed dev18 dist-info both ended
+  in quarantine).  `site_dirs()`, `_find_dist_infos()`,
+  `_find_orphans()`, package-dir resolution, and explicit
+  `site_roots` now dedupe by realpath+inode.  Verified live: the
+  dev21 same-version job left the active dist-info untouched.
+  Operational note: because `/usr/local` is NFS-shared, a node's pip
+  install layout (lib vs lib64 roots) is shared state — stagers must
+  never treat path aliases as distinct installations.
+- **Update-job completion fix — fractional `dispatched_at`**:
+  `cops_registry_now()` writes `%OS3` but both `update_jobs` readers
+  parsed `%S` → `dispatched_at` = NA → `beat_after_dispatch` never
+  TRUE and `age` = `Inf` (no timeout): every successful same-version/
+  matching-version job wedged in `HEARTBEAT_WAITING` forever.  Both
+  readers now use `%OS`; the compt340 dev21 job completes
+  `heartbeat verified version=1.1.0.dev21`.
+- **Same-version is node-authoritative**: the management-side
+  `already_current` skip was removed — heartbeat `installed_version`
+  is metadata truth that survives on-disk corruption (a missing
+  console script still reports the version), so only the node-side
+  stager can choose ALREADY_CURRENT vs REPAIRING.
+- **FLEET STRAND (found live on compt340, fixed in dev20)**:
+  `pip-repo.conf` records the index URL with the install-time repo key
+  in userinfo — bootstrap keys die ~30 min later, so every
+  bootstrap-installed node holds a dead `index_url`.  Old stagers
+  (dev16–dev18) prefer the recorded URL unconditionally, so remote
+  updates fail `pip failed` (401) forever — verified live: both
+  `updater.update` and `agent.update` to compt340 fail identically.
+  Fix (dev20+): `stager._rekey_index` always swaps the fresh
+  per-dispatch `repo_key` into the recorded endpoint's userinfo, and
+  `enroll._write_pip_repo` never downgrades a keyed URL to
+  keyless/stale.  **Old-stager nodes cannot self-rescue** — each needs
+  ONE node-side `install.sh`/bootstrap re-run to land the dev21
+  stager; afterwards remote rollout is immune to conf-key state.
+  compt340 was re-provisioned this way (SSH --upgrade to dev20, then
+  remote `agent.update` to dev21) and now verifies end-to-end.
+- **Updater self-update is now reachable**: `cops_svc_updater_update()`
+  + `bin/cops-collect agent-updater-update[ -status]` dispatch
+  `POST /api/update-updater` — required ordering for this rollout:
+  land the dev21 stager via `updater.update` FIRST, then
+  `agent.update`.  Updater jobs poll the node-side record +
+  `/api/version` — never `update_jobs` (agent-version-bound contract).
+  Preflight's mTLS gate probe now classifies the unwrapped
+  `unknown request_id` 404 string as a pass, not a transport failure.
 - **New stages**: `ALREADY_CURRENT`, `PACKAGE_REPAIR`,
   `PROFILE_STATE_RESET`, `PROFILE_DETECTING`, `PROFILE_RECONCILING`,
   `HEARTBEAT_WAITING` — journaled and mapped into update_jobs with
@@ -819,6 +871,64 @@ browser), sanity 58 PASS/0 FAIL.
   generic-3D fixtures), agent 45 (identity reuse, `auto --lock`
   rejection), fresh-node E2E **59/59** (healthy ALREADY_CURRENT,
   corrupt repair + post-repair convergence, auto-mode no-lock).
+
+### Policy retirement + per-host venv (1.1.0.dev22)
+
+- **Why**: two fleet-failure classes shared one root — application-side
+  network policy and shared package trees.  (a) 95 `edge_unreachable`
+  nodes: the installer's embedded selector classified the WORKING
+  jumbo NIC (e.g. `ens2f0np0`, Mellanox with an infiniband sysfs
+  device) as `fabric` and refused it — TCP to the edge actually
+  succeeded from that source; the policy skip was the only failure.
+  (b) The NFS-shared `/usr/local` (lib64→lib symlink) meant one
+  corrupt pip run damaged every node, and alias-distinct dist-infos
+  self-quarantined live installs.
+- **CIDR/interface policy retired** (operator requirement: upstream
+  network ACLs own source policy): `COPS_MGMT_INTERFACES` /
+  `COPS_MGMT_CIDRS` / `mgmt_interfaces` / `mgmt_cidrs` removed from
+  the installer embedded selector, `netselect.py`, `config.py`,
+  `enroll.py`, `bin/cops-api` substitution + `_edge_bootstrap_cidr_ok`
+  gate, `R/site.R`, `R/api_client.R` route filtering, setup wizard
+  (now 9 steps), and `agent.yml` persistence.  Any UP non-loopback
+  interface is eligible — fabric/storage NICs probe like any other;
+  a routed off-subnet edge is valid when the source-bound connect
+  succeeds.  `edge_unreachable` now means "nothing answered", never a
+  policy refusal.  The exporter listener `allow`/`allow_file`
+  (`allow_nets`) is a different feature and survives.
+- **Per-host venv install root**: `install.sh` creates
+  `/<hostname>_cops_agent` (`python3 -m venv`, ≥3.6; ensurepip →
+  get-pip-style seed fallback) and installs `cops-agent` +
+  `cops-updater` there.  Console scripts: `…/bin/cops-agent`,
+  `…/bin/cops-updater`; systemd `ExecStart` points at them
+  (`units._bin_dir()` = `dirname(sys.executable)` first, legacy
+  `/usr/local/bin`+`/usr/bin` as migration fallback).  Same for
+  `server.py`/`jobs.py`/`stager.py`/`pkg_integrity._script_dirs()` —
+  every package/runtime operation resolves the venv interpreter.
+  `COPS_AGENT_VENV` overrides the root (tests).  `/etc/cops-agent` +
+  `/var/lib/cops-{agent,updater}` unchanged.
+- **Legacy sweep**: post-install, a sweep quarantines every shared-site
+  `cops_agent*`/`cops_updater*` tree — including interrupted-pip
+  `~ops_agent`/`~~ps_agent` orphans and stray `/usr/local/bin` scripts —
+  into `/var/lib/cops-updater/quarantine/legacy-<ts>/` (moved, never
+  deleted).  The NFS `/usr/local` stops mattering per node as it
+  migrates.
+- **Integrity preflight** checks the venv (`$VBIN` passed explicitly +
+  sysconfig fallback) — console-script presence is judged against the
+  venv bin, not the host's.
+- **Tests**: `test_netselect.py` 21 (reachable fabric accepted,
+  off-subnet valid, no-policy contract), `test-install-netselect.py`
+  11, `test_mgmt_routes.R` 16 (all self-reported routes eligible),
+  `test_edge_substitution.py` 4 (placeholders provably gone),
+  `test_install_modes.R` 28 (fingerprint-verified CA contract replaces
+  the stale `--cacert` grep — `-k` has been the design since Part K),
+  fresh-node E2E **59/59** with a fabricated venv (stub `python -m
+  venv` → shim whose bin dir resolves at runtime).
+- **Fleet reinstall** (operator task): every node re-runs
+  `install.sh --upgrade` node-side — the run migrates the install into
+  `/<hostname>_cops_agent`, sweeps `/usr/local`, refreshes repo.key,
+  and detector v2 re-derives profiles.  The no-policy selector lets
+  the previously-stranded 95 nodes reach the edge over their fabric
+  NICs.
 
 ## Important files
 

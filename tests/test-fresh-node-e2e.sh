@@ -51,7 +51,7 @@ stop_svcs() {
 reset_node() {  # back to a truly clean slate
     stop_svcs
     rm -rf "$T/etc-cops" "$T/var-cops" "$T/var-updater" "$T/systemd"/* \
-           "$T/lbin"/* "$T/pylib"/*
+           "$T/lbin"/* "$T/pylib"/* "$T/venv"
     mkdir -p "$T/etc-cops" "$T/var-cops" "$T/var-updater"
 }
 
@@ -176,8 +176,6 @@ class H(http.server.BaseHTTPRequestHandler):
             body = body.replace("__COPS_MGMT_DOMAIN__", "")
             body = body.replace("__COPS_MGMT_IP__", "127.0.0.1")
             body = body.replace("__COPS_BOOTSTRAP__", token)
-            body = body.replace("__COPS_MGMT_INTERFACES__", "")
-            body = body.replace("__COPS_MGMT_CIDRS__", "")
             body = body.replace("__COPS_CA_FP__", ca_fp())
             body = body.replace("__COPS_CA_B64__", ca_b64())
             body = body.replace("__COPS_EDGE_PIN__", edge_pin())
@@ -378,12 +376,35 @@ PYEOF
 # writes real console scripts into /usr/local/bin (sandbox-bound).
 cat > "$T/stubs/python3" <<PYEOF
 #!/bin/sh
-PYLIB="$T/pylib"; LBIN="$T/lbin"
+PYLIB="$T/pylib"; LBIN="\${COPS_STUB_LBIN:-$T/lbin}"
 AVAIL="$VER $VER2"
+if [ "\$1" = "-m" ] && [ "\$2" = "venv" ]; then
+    # Fabricate a venv: bin/python re-enters THIS stub so -m pip inside
+    # the "venv" keeps installing into \$PYLIB and writing console
+    # scripts into the venv bin dir (via COPS_STUB_LBIN).
+    VD=""; for a in "\$@"; do case "\$a" in -*|venv) ;; *) VD="\$a" ;; esac; done
+    [ -n "\$VD" ] || exit 1
+    mkdir -p "\$VD/bin"
+    printf 'home = /usr/bin\\ninclude-system-site-packages = false\\n' \
+        > "\$VD/pyvenv.cfg"
+    cat > "\$VD/bin/python" <<SHIMEOF
+#!/bin/sh
+# Resolve the bin dir at runtime — the installer builds the venv under a
+# temp name then mv's it into place, so a baked-in path goes stale.
+export COPS_STUB_LBIN="\\\$(CDPATH= cd -- "\\\$(dirname -- "\\\$0")" && pwd)"
+exec "$T/stubs/python3" "\\\$@"
+SHIMEOF
+    chmod 755 "\$VD/bin/python"
+    exit 0
+fi
 if [ "\$1" = "-m" ] && [ "\$2" = "pip" ]; then
     shift 2
     case "\$1" in
-        --version|"") exit 0 ;;
+        --version|"")
+            # Must print a version: the installer's venv-pip gate reads
+            # `pip --version` to decide whether provisioning is needed —
+            # a silent exit 0 means "no pip" and triggers a wheel fetch.
+            printf 'pip 25.1.1 from %s/pip (python 3.x)\n' "\$PYLIB"; exit 0 ;;
         show)
             PKG="\$2"
             D=\$(ls -d "\$PYLIB"/\$(echo "\$PKG" | tr '-' '_')-*.dist-info 2>/dev/null | head -1)
@@ -445,12 +466,15 @@ chmod 755 "$T/stubs/python3"
 cat > "$T/stubs/systemctl" <<SYSEOF
 #!/bin/sh
 SVC="$T/svc"; LBIN="$T/lbin"; LOGS="$T/logs"
+VBIN_SVC="${COPS_AGENT_VENV:-$T/venv}/bin"
 mkdir -p "\$SVC"
 launch() {
     unit="\$1"
+    B=""
     case "\$unit" in
-        cops-agent)   B="\$LBIN/cops-agent" ;;
-        cops-updater) B="\$LBIN/cops-updater" ;;
+        cops-agent|cops-updater)
+            [ -x "\$VBIN_SVC/\$unit" ] && B="\$VBIN_SVC/\$unit"
+            [ -z "\$B" ] && [ -x "\$LBIN/\$unit" ] && B="\$LBIN/\$unit" ;;
         *) return 0 ;;
     esac
     [ -x "\$B" ] || return 0
@@ -547,6 +571,9 @@ export E2E_T E2E_VER E2E_REPO E2E_INSTALL_SRC
 # The stubbed pip "site-packages" must be on sys.path so the embedded
 # integrity preflight sees the install exactly as a real node would.
 export PYTHONPATH="$T/pylib"
+# The per-host venv lands inside the sandbox (production default is
+# /<hostname>_cops_agent; the override keeps the fixture writable).
+export COPS_AGENT_VENV="$T/venv"
 /usr/bin/python3 "$T/fake_edge.py" >>"$T/logs/edge.log" 2>&1 &
 EDGE=\$!
 # wait for the edge to answer
@@ -671,7 +698,7 @@ else ok "same-version healthy re-run skipped pip entirely"; fi
 # normal uninstall.  Remove the console script; the entry_points.txt
 # declaration makes the preflight judge the install corrupt, so the
 # rerun must repair via --ignore-installed and restore the script.
-rm -f "$T/lbin/cops-agent"
+rm -f "$T/venv/bin/cops-agent"
 run_sandbox <<SREPAIR
 bash "$INSTALL" --server https://edge.test:3836 --ca "$CA_OP" \
     --version $VER repo-TESTKEY enr-TESTTOK >"$T/repair.log" 2>&1
@@ -686,7 +713,7 @@ else ok "corrupt same-version install did not skip"; fi
 if grep -q "repair mode" "$T/repair.log"; then
     ok "corrupt same-version install entered repair mode"
 else bad "corrupt install did not enter repair mode"; fi
-if [ -x "$T/lbin/cops-agent" ]; then
+if [ -x "$T/venv/bin/cops-agent" ]; then
     ok "repair restored the missing console script"
 else bad "repair did not restore cops-agent script"; fi
 if grep -q "Attempting uninstall" "$T/repair.log"; then
@@ -779,8 +806,6 @@ EDGE_PIN=$(openssl x509 -in "$T/pki/edge.crt" -noout -pubkey \
 sed -e "s|__DEFAULT_SERVER__|https://edge.test:3836|g" \
     -e "s|__COPS_MGMT_DOMAIN__||g" \
     -e "s|__COPS_MGMT_IP__|127.0.0.1|g" \
-    -e "s|__COPS_MGMT_INTERFACES__||g" \
-    -e "s|__COPS_MGMT_CIDRS__||g" \
     -e "s|__COPS_MGMT__|edge.test|g" \
     -e "s|__COPS_BOOTSTRAP__||g" \
     -e "s|__COPS_CA_FP__|$CA_FP_HEX|g" \

@@ -10,9 +10,9 @@
 # through the API (auth-setup-bootstrap, credentialed by the setup token)
 # so the unprivileged UI process never writes the authorization DB.
 
-#' The 10 wizard sections (spec V) — order is fixed.
+#' The 9 wizard sections (spec V) — order is fixed.
 COPS_SETUP_SECTIONS <- c(
-  "Site identity", "Management hostname/IP", "Management CIDRs",
+  "Site identity", "Management hostname/IP",
   "Administrator bootstrap", "Rack inventory import", "SNMP credentials",
   "BMC credential profiles", "Cluster/Slurm definitions",
   "Email/notifications", "Final validation")
@@ -249,11 +249,7 @@ cops_setup_wizard_server <- function(input, output, session,
       tagList(
         textInput("setup_mgmt", "Management hostname", width = "320px"),
         textInput("setup_mgmt_ip", "Management IP", width = "220px")),
-      # 3 — Management CIDRs
-      textAreaInput("setup_mgmt_cidrs",
-                    "Management CIDRs (one per line — agent/bootstrap traffic)",
-                    rows = 4, width = "420px"),
-      # 4 — Administrator bootstrap — issues the temporary credential in
+      # 3 — Administrator bootstrap — issues the temporary credential in
       # place (the step does NOT advance on create: the operator must see
       # the one-time password before continuing).
       tagList(
@@ -263,7 +259,7 @@ cops_setup_wizard_server <- function(input, output, session,
         actionButton("setup_admin_create", "Create Administrator",
                      class = "btn btn-sm btn-default"),
         uiOutput("setup_admin_result")),
-      # 5 — Rack inventory import
+      # 4 — Rack inventory import
       tagList(
         textAreaInput("setup_inv_csv",
                       "Paste inventory CSV (normalized + repaired; ambiguous rows are quarantined, never guessed)",
@@ -271,7 +267,7 @@ cops_setup_wizard_server <- function(input, output, session,
         actionButton("setup_inv_preview", "Preview Import",
                      class = "btn btn-sm btn-default"),
         uiOutput("setup_inv_preview_ui")),
-      # 6 — SNMP credentials
+      # 5 — SNMP credentials
       tagList(
         textInput("setup_snmp_ref", "Credential reference", width = "220px"),
         selectInput("setup_snmp_version", "SNMP version",
@@ -280,19 +276,19 @@ cops_setup_wizard_server <- function(input, output, session,
                       width = "320px"),
         p(class = "cops-muted",
           "Stored in the root-only SNMP credential store — never shown again.")),
-      # 7 — BMC credential profiles (shared component)
+      # 6 — BMC credential profiles (shared component)
       cops_bmc_creds_ui(wrap = FALSE),
-      # 8 — Cluster/Slurm definitions
+      # 7 — Cluster/Slurm definitions
       tagList(
         textInput("setup_slurm_cluster", "Cluster name", width = "260px"),
         textInput("setup_slurm_nodes", "Node expression (e.g. compt[1-10])",
                   width = "320px")),
-      # 9 — Email/notifications
+      # 8 — Email/notifications
       tagList(
         textInput("setup_smtp", "SMTP relay host (optional)", width = "320px"),
         textInput("setup_alert_to", "Alert recipient (optional)",
                   width = "320px")),
-      # 10 — Final validation
+      # 9 — Final validation
       tagList(
         p("Review and finish. Setup closes permanently after completion."),
         uiOutput("setup_summary_ui")))
@@ -385,8 +381,6 @@ cops_setup_wizard_server <- function(input, output, session,
       cops_setup_site_write(list(
         mgmt = cops_or_dash(input$setup_mgmt, ""),
         fnd = cops_or_dash(input$setup_mgmt_ip, ""))),
-      cops_setup_site_write(list(
-        mgmt_cidrs = cops_or_dash(input$setup_mgmt_cidrs, ""))),
       if (is.null(admin_cred()))
         list(ok = FALSE, error = list(
           message = "Create the administrator account before continuing"))

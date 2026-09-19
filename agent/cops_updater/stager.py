@@ -163,15 +163,35 @@ def _retryable(output):
     return any(t in low for t in _RETRYABLE)
 
 
+def _rekey_index(url, repo_key):
+    """Replace the index URL's userinfo with the fresh dispatch key.
+
+    The recorded endpoint (host:port/path) stays — it is the
+    install-proven route — but the recorded key is untrusted: bootstrap
+    keys expire ~30 min after install, and a ``setup`` run without a
+    key writes the URL with no userinfo at all.  A fresh per-dispatch
+    repo_key always wins over whatever the file holds.
+    """
+    m = re.match(r"(https?://)(?:[^@/]*@)?(.+)$", url or "")
+    if not m:
+        return url
+    return "%scops:%s@%s" % (m.group(1), repo_key, m.group(2))
+
+
 def _pip_index(server, repo_key, conf="/etc/cops-agent/pip-repo.conf"):
-    """Recorded index URL wins (written at setup); else server+repo_key."""
+    """Recorded index endpoint wins (written at setup); the dispatch
+    repo_key always re-keys it.  Without a dispatch key the recorded
+    URL is used verbatim; absent the file, server+repo_key."""
     try:
         with open(conf, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line.startswith("index_url") or \
                         line.startswith("baseurl"):
-                    return line.split("=", 1)[1].strip()
+                    url = line.split("=", 1)[1].strip()
+                    if repo_key:
+                        return _rekey_index(url, repo_key)
+                    return url
     except OSError:
         pass
     if repo_key and server:
@@ -247,7 +267,9 @@ def _download_wheel(job, package, version, index, staging, runner,
 
 
 def _agent_bin():
-    for cand in ("/usr/local/bin/cops-agent", "/usr/bin/cops-agent"):
+    for cand in (os.path.join(os.path.dirname(sys.executable),
+                              "cops-agent"),
+                 "/usr/local/bin/cops-agent", "/usr/bin/cops-agent"):
         if os.path.isfile(cand):
             return cand
     return "cops-agent"

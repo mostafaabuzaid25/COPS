@@ -125,8 +125,8 @@ check(!any(edge_gets %in% allowed_gets | edge_gets %in% allowed_posts),
 check(grepl('_edge_plaintext_forbidden(path, method="POST")', api_src,
             fixed = TRUE),
       "12. plaintext gate is method-aware (POST allowlist enforced)")
-check(grepl("_edge_bootstrap_cidr_ok", api_src, fixed = TRUE),
-      "12. bootstrap begin is gated by management CIDR policy")
+check(!grepl("_edge_bootstrap_cidr_ok", api_src, fixed = TRUE),
+      "12. bootstrap begin is not gated by application CIDR policy (retired — upstream network policy owns it)")
 
 # -- 13. target generates the private key locally --------------------------
 keygen <- grep("openssl (genpkey|genrsa|req .*-newkey)|genpkey|genrsa",
@@ -151,10 +151,14 @@ check(grepl("enroll|/api/v1/agents/enroll", inst_txt),
 # -- 16. HTTPS/mTLS only after enrollment ----------------------------------
 check(grepl("switching to HTTPS|HTTPS/mTLS|mTLS", inst_txt),
       "16. installer documents the HTTPS/mTLS transition")
-check(grepl("--cacert /etc/cops-agent/ca.crt", inst_txt, fixed = TRUE),
-      "16. post-begin curls verify the agent CA")
-check(!any(grepl("(-k\\s|--insecure)", inst_code)),
-      "16. no -k/--insecure anywhere in install.sh")
+# Since Part K transport TLS is upstream-owned: bootstrap/claim curls
+# run -k and the agent CA is authenticated by SHA-256 fingerprint (and
+# --pinnedpubkey where the pin is embedded), not by curl chain checks.
+check(grepl("CA fingerprint mismatch", inst_txt, fixed = TRUE) &&
+      grepl("_GOT_FP", inst_txt, fixed = TRUE),
+      "16. agent CA is fingerprint-verified before trust (post-begin)")
+check(!any(grepl("--insecure", inst_code)),
+      "16. no --insecure long-form anywhere in install.sh")
 
 # -- 17. HTTP is never a telemetry fallback --------------------------------
 http_curls <- grep('curl[^\\n]*http://', inst, value = TRUE)

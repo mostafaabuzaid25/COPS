@@ -264,16 +264,16 @@ rack CSVs, or Jobs-visible fields.
 
 ### Management-network policy
 
-Agent↔management traffic is restricted to policy-approved interfaces and
-CIDRs. Site keys `mgmt_interfaces` / `mgmt_cidrs` / `mgmt_ip` (env
-`COPS_MGMT_INTERFACES` / `COPS_MGMT_CIDRS` / `COPS_MGMT_IP`) gate both the
-agent-side uplink selection (`agent/cops_agent/netselect.py` — real
-prefix math, fabric interfaces like InfiniBand rejected by default) and
-the management-side route endpoints (`cops_agent_route_endpoints()`).
-With CIDR policy set, addresses outside the allowed CIDRs — enrolled
-routes included — are suppressed; no allowed match fails closed as
-`no_allowed_management_network`. `/etc/hosts` and system routes are never
-modified.
+COPS carries **no application-side management-network policy** — the
+`mgmt_interfaces` / `mgmt_cidrs` site keys (and `COPS_MGMT_INTERFACES` /
+`COPS_MGMT_CIDRS` env vars) are retired and ignored.  Any UP non-loopback
+interface may carry agent↔edge traffic; `agent/cops_agent/netselect.py`
+probes every resolved edge address through every candidate source
+address and picks the path that actually connects (pinned address first,
+then lowest connect latency).  A routed off-subnet edge is valid when
+TCP-proven.  Source-prefix restrictions belong to upstream network ACLs.
+`mgmt_ip` remains as an advertised-address hint only.  `/etc/hosts` and
+system routes are never modified.
 
 ## Validation
 

@@ -176,9 +176,9 @@ stable assets so BMC resolution needs no transforms either.
 ### Enrollment + mTLS
 
 ```
-pip install cops-agent cops-updater \
+/<hostname>_cops_agent/bin/pip install cops-agent cops-updater \
     --index-url https://cops:<repo-key>@<mgmt>:3836/pypi/simple
-cops-agent setup compute --server https://<mgmt>:3836 \
+/<hostname>_cops_agent/bin/cops-agent setup compute --server https://<mgmt>:3836 \
     [--ca-cert /path/to/ca.crt]
 ```
 
@@ -439,22 +439,38 @@ The curl URL carries **no credential** — nothing leaks into shell history,
 URL logs, proxy logs, or browser history.  The operator never copies a
 repo key, enrollment token, CA fingerprint, package version, or profile.
 
+**The agent installs into a per-host virtualenv.**  `install.sh` creates
+`/<hostname>_cops_agent/` (`python3 -m venv`, Python ≥ 3.6) and installs
+`cops-agent` + `cops-updater` there — never into the system site-packages.
+Each node owns its package tree: a shared-NFS `/usr/local` can never
+fleet-corrupt it, and an interrupted pip run damages only that node's own
+venv.  Console scripts live at `/<hostname>_cops_agent/bin/cops-agent`
+and `…/cops-updater`; both systemd units `ExecStart` those paths
+directly.  `/etc/cops-agent/` (config, CA, keys) and
+`/var/lib/cops-agent` / `/var/lib/cops-updater` (state, jobs) are
+unchanged.  On install/upgrade the installer sweeps the legacy shared
+`/usr/local` package trees (`cops_agent*`, `cops_updater*`, including
+interrupted-pip `~`/`~~` orphans) into a quarantine dir under
+`/var/lib/cops-updater/quarantine/` — nothing is deleted outright.
+`COPS_AGENT_VENV` overrides the install root for tests.
+
 **HTTP is the bootstrap lane only.**  Plaintext requests on the edge are
 method- and path-allowlisted: `GET /cops-agent.sh`, `GET /install.sh`,
 `GET /api/v1/agents/ca` (+ aliases) for CA trust establishment, and
 `POST /api/v1/bootstrap/begin`.  Every other plaintext route — telemetry,
 agent API, updater API, jobs, inventory, SNMP, credentials, management
 API — fails closed with a route-shaped 404.  The lane is additionally
-gated by `COPS_MGMT_CIDRS` (approved management prefixes) and a per-source
-rate limit on `begin`; `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables plaintext
-entirely.  The initial installer fetch depends on the security of the
+rate-limited per source on `begin`; `COPS_AGENT_EDGE_ALLOW_HTTP=0`
+disables plaintext entirely.  Application-side CIDR policy is retired —
+upstream network ACLs own source-prefix policy.  The initial installer fetch depends on the security of the
 approved private management network — it is **not** cryptographically
 authenticated; certificate enrollment is what establishes trust, and the
 agent fails closed on certificate validation afterwards.
 
 **Node-initiated enrollment.**  `install.sh` automatically
 `POST /api/v1/bootstrap/begin` with hostname + candidate management
-networks; the edge validates source CIDR, creates or binds the
+networks; the edge accepts the source on the listener binding (no
+in-app CIDR check — upstream owns network policy), creates or binds the
 `agent.install` job, and returns a short-lived job-scoped bootstrap token
 in the response body (never in the URL).  The script fetches the agent CA,
 switches `SERVER` to `https://`, then claims the token at
@@ -471,7 +487,7 @@ bootstrap/begin is mandatory), `bootstrap_compat` (embedded/flagged
 `bst-*` — claim only), `manual` (operator `repo-*`/`enr-*`), and
 `upgrade`/`migrate`.  In `one_command` every bootstrap failure is a hard
 stop with a typed status — `bootstrap_begin_failed` (transport/HTTP
-error), `bootstrap_network_denied` (source outside the management CIDR
+error), `bootstrap_network_denied` (source refused by upstream network
 policy), `bootstrap_invalid_response` (malformed reply or missing
 session fields), `bootstrap_credentials_unavailable` (a completed
 session that minted no repo key).  The operator-facing *"no repo key —
@@ -579,19 +595,16 @@ path that cannot actually connect (the fleet-wide begin/claim failure
 mode).  The installer's embedded selector and the agent's
 `agent/cops_agent/netselect.py` `probe_edge_path()` therefore TCP-probe
 **every** resolved edge address through **every** eligible local source
-address and let the PROVEN path win.  Eligibility is policy-gated
-before any probe runs: the interface must be UP, inside
-`COPS_MGMT_INTERFACES` when configured, and not a disallowed fabric
-(InfiniBand & co. refuse unless the operator names them).  When
-`COPS_MGMT_CIDRS` is configured BOTH the edge address and the source
-address must sit inside an allowed prefix — mirroring the edge's own
-source-IP policy — and a malformed entry fails closed as
-`invalid_management_cidr`.  Ranking is deterministic: jumbo-frame
-fabric first (mtu >= 9000), then the already-pinned address
-(hysteresis — a working path never flaps on probe noise), then lowest
-connect latency.  `edge_unreachable` / `no_allowed_management_network`
-is a hard stop — never a fallthrough to a public, storage, or
-default-route interface.
+address and let the PROVEN path win.  Eligibility has no
+application-side policy: any UP non-loopback interface is a candidate —
+Ethernet, fabric (InfiniBand-class), and storage NICs alike — and a
+routed (off-subnet) edge address is valid when a source-bound connect
+succeeds.  Upstream network ACLs own source policy.  Ranking is
+deterministic: the already-pinned address first (hysteresis — a working
+path never flaps on probe noise), then lowest connect latency, then a
+stable interface/address tie-break — never DNS order.
+`edge_unreachable` is a hard stop meaning no candidate could actually
+connect — never a policy refusal.
 
 **The proven path is pinned for the whole install and persisted.**  The
 winning edge address rides every installer call as a per-request curl

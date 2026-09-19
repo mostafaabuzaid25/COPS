@@ -186,11 +186,10 @@ case "$CA_FP" in *COPS*) CA_FP="" ;; esac
 # always wins over the embedded copy.
 EMBED_CA_B64=__COPS_CA_B64__
 case "$EMBED_CA_B64" in *COPS*) EMBED_CA_B64="" ;; esac
-# Operator network policy — BOTH constraints apply when both are set.
-MGMT_IFACES="${COPS_MGMT_INTERFACES:-__COPS_MGMT_INTERFACES__}"
-case "$MGMT_IFACES" in *COPS*) MGMT_IFACES="" ;; esac
-MGMT_CIDRS="${COPS_MGMT_CIDRS:-__COPS_MGMT_CIDRS__}"
-case "$MGMT_CIDRS" in *COPS*) MGMT_CIDRS="" ;; esac
+# No in-app network policy: any UP non-loopback interface that can
+# actually reach the edge may carry COPS traffic — path selection is
+# measured, never gated by CIDR/interface allowlists or fabric type.
+# Upstream owns the network policy.
 _HOSTPORT="${SERVER#*://}"; _HOSTPORT="${_HOSTPORT%%/*}"
 _IP="${_HOSTPORT%%:*}"; _PORT="${_HOSTPORT##*:}"; [ "$_PORT" = "$_HOSTPORT" ] && _PORT=443
 MGMT_HOST="$_IP"
@@ -219,59 +218,29 @@ log "installer build ${COPS_INSTALLER_GIT_SHA}${COPS_INSTALLER_SHA256:+ sha256:$
 # (multi-fabric DNS, stale records) and a node may sit on several
 # fabrics — subnet membership alone can pick a path that cannot actually
 # reach the edge (the fleet-wide begin/claim failure mode).  Every
-# resolved edge address is therefore TCP-probed through every eligible
-# local source address and the PROVEN path wins:
-#   interface_up               — operstate up/unknown
-#   interface_allowed          — in COPS_MGMT_INTERFACES when configured
-#   not_disallowed_fabric      — InfiniBand & co. refuse unless the
-#                                operator allowlists them by name
-#   connect_probe              — real connect() to edge_ip:port bound to
-#                                the candidate source address
+# resolved edge address is therefore TCP-probed through every UP local
+# source address and the PROVEN path wins — no CIDR/interface allowlist
+# and no fabric refusal: a path is eligible because it connects, never
+# because its name or subnet looks right.  Upstream owns network policy.
 # Ranking: jumbo-frame fabric first (mtu >= 9000), then lowest connect
 # latency — deterministic, never DNS order.  The proven edge IP is
 # pinned via --resolve for the whole install, so no later call can
 # wander onto another fabric when the name re-resolves differently.
-# COPS_MGMT_CIDRS (when set) requires BOTH the edge address and the
-# source address inside an allowed prefix — mirroring the edge's own
-# source-IP policy.  Malformed policy fails closed:
-# invalid_management_cidr.  No reachable path is a HARD stop — the
-# install never continues on a network it could not prove.
+# No reachable path is a HARD stop — the install never continues on a
+# network it could not prove.
 NET_IFACE=""; NET_SRCIP=""; NET_CIDR=""; NET_EDGE_IP=""
 NET_MTU=""; NET_LAT=""; NET_ERR=""; NET_ERR_DETAIL=""
 if [ -n "$MGMT_HOST" ] && command -v python3 >/dev/null 2>&1; then
-    if ! _NETSEL="$(python3 - "$MGMT_HOST" "$_PORT" "$MGMT_IP" "$MGMT_IFACES" "$MGMT_CIDRS" <<'PYEOF'
+    if ! _NETSEL="$(python3 - "$MGMT_HOST" "$_PORT" "$MGMT_IP" <<'PYEOF'
 import ipaddress, json, os, socket, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
-# argv: edge host (name or IP literal), edge port, arrival-IP hint,
-# allowed-interface CSV, allowed-CIDR CSV.  Raw operator policy strings
-# stay separate from the parsed lists (a reused variable previously
-# destroyed the string before it was parsed: AttributeError on .split).
+# argv: edge host (name or IP literal), edge port, arrival-IP hint.
 host = sys.argv[1]
 try:
     port = int(sys.argv[2])
 except Exception:
     port = 443
 hint_ip = sys.argv[3] if len(sys.argv) > 3 else ""
-allow_i_raw = sys.argv[4] if len(sys.argv) > 4 else ""
-allow_c_raw = sys.argv[5] if len(sys.argv) > 5 else ""
-allow_i = [x.strip() for x in allow_i_raw.split(",") if x.strip()]
-allow_c = []
-bad_cidr = None
-for raw in allow_c_raw.split(","):
-    raw = raw.strip()
-    if not raw:
-        continue
-    try:
-        allow_c.append(ipaddress.ip_network(raw, strict=False))
-    except ValueError:
-        bad_cidr = raw
-        break
-if bad_cidr is not None:
-    # A malformed management CIDR is a hard failure — silently dropping
-    # it would weaken the configured network restriction.
-    print(json.dumps({"ok": False, "error": "invalid_management_cidr",
-                      "detail": bad_cidr, "candidates": []}))
-    sys.exit(0)
 def _is_ip(s):
     try:
         ipaddress.IPv4Address(s)
@@ -293,13 +262,8 @@ if _is_ip(hint_ip):
     targets.append(hint_ip)
 _seen = set()
 targets = [t for t in targets if not (t in _seen or _seen.add(t))]
-if allow_c:
-    targets = [t for t in targets if any(
-        ipaddress.ip_address(t) in c for c in allow_c)]
 if not targets:
-    print(json.dumps({"ok": False,
-                      "error": "edge_unresolved" if not allow_c
-                              else "no_allowed_management_network",
+    print(json.dumps({"ok": False, "error": "edge_unresolved",
                       "detail": host, "candidates": []}))
     sys.exit(0)
 sys_root = os.environ.get("COPS_SYSFS_ROOT", "/sys")
@@ -354,10 +318,6 @@ for name, addrs in sorted(ifaces.items()):
             "paths": []}
     if not cand["up"]:
         cand["reason"] = "interface_down"
-    elif fabric and name not in allow_i:
-        cand["reason"] = "fabric_interface"
-    elif allow_i and name not in allow_i:
-        cand["reason"] = "interface_not_allowed"
     eligible = "reason" not in cand
     for ip_s, plen in addrs:
         net = ipaddress.ip_network("%s/%s" % (ip_s, plen), strict=False)
@@ -365,16 +325,10 @@ for name, addrs in sorted(ifaces.items()):
             path = {"edge_ip": t, "source_ip": ip_s, "subnet": str(net),
                     "in_local_subnet":
                         bool(ipaddress.ip_address(t) in net)}
-            # The edge checks the client SOURCE against mgmt_cidrs —
-            # probe only pairs the edge would accept.
-            if eligible and allow_c and not any(
-                    ipaddress.ip_address(ip_s) in c for c in allow_c):
-                path["probe"] = "skipped"
-                path["reason"] = "source_outside_allowed_cidrs"
-            elif not eligible:
-                path["probe"] = "skipped"
-            else:
+            if eligible:
                 jobs.append((cand, path))
+            else:
+                path["probe"] = "skipped"
             cand["paths"].append(path)
     candidates.append(cand)
 def _job(item):
@@ -480,10 +434,23 @@ fi
 # All agent-edge curls share these flags.
 [ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
 
-# pip console scripts land in /usr/local/bin — not every invoking shell
-# (curl|bash, sudo, minimal env) carries it on PATH, and `cops-agent`
-# calls below must resolve regardless.
-export PATH="/usr/local/bin:$PATH"
+# Per-host install root: the agent + updater live in an isolated venv at
+# /<hostname>_cops_agent — each node owns its package tree (a shared NFS
+# /usr/local can never fleet-corrupt it) and interrupted pip runs damage
+# only that node's own venv.  COPS_AGENT_VENV overrides for tests.
+_HN="$(hostname -s 2>/dev/null || hostname 2>/dev/null \
+        || uname -n 2>/dev/null || cat /etc/hostname 2>/dev/null)"
+_HN="$(printf '%s' "$_HN" | tr -cd 'A-Za-z0-9._-')"
+[ -n "$_HN" ] || _HN="node"
+VENV_DIR="${COPS_AGENT_VENV:-/${_HN}_cops_agent}"
+VBIN="$VENV_DIR/bin"
+VPY="$VBIN/python"
+AGENT_BIN="$VBIN/cops-agent"
+
+# Console scripts land in $VBIN — not every invoking shell (curl|bash,
+# sudo, minimal env) carries it on PATH, and `cops-agent` calls below
+# must resolve regardless.
+export PATH="$VBIN:/usr/local/bin:$PATH"
 
 mkdir -p /etc/cops-agent
 
@@ -492,9 +459,10 @@ mkdir -p /etc/cops-agent
 # A fresh node that fetched this script with NO operator credential
 # opens its install session here: POST /api/v1/bootstrap/begin is the
 # single plaintext call of the whole install.  It carries NO credential —
-# the edge gates it by management-network policy (listener binding +
-# mgmt CIDRs), and its trust depends on the approved private management
-# network until certificate enrollment completes (documented tradeoff).
+# the edge accepts it on the listener binding alone (application-side
+# CIDR policy is retired; upstream network policy governs reachability),
+# and its trust depends on the private management network until
+# certificate enrollment completes (documented tradeoff).
 # The reply hands back a job-scoped session token, the agent CA
 # (fingerprint-verified below before trust), and the canonical HTTPS
 # edge — every call after this block runs over the CA-verified channel,
@@ -502,21 +470,40 @@ mkdir -p /etc/cops-agent
 #
 # Failure taxonomy (fail closed — there is NO manual fallback):
 #   bootstrap_begin_failed      transport/HTTP failure reaching the edge
-#   bootstrap_network_denied    source outside the management CIDR policy
+#   bootstrap_network_denied    source denied by upstream network policy
 #   bootstrap_invalid_response  malformed reply or missing session fields
 # ---------------------------------------------------------------------
+# Enrolled-credential sanity: "enrolled" requires more than an agent_id
+# and a running unit — the keypair must exist AND match (a stale/missing
+# pair crash-loops the TLS server while systemd reports the unit active
+# between restarts; seen live on the cert/key mismatch class).  When the
+# pair is absent or mismatched the installer must fall through to
+# enrollment, which reuses agent_id and reissues only key+cert.
+_creds_ok=0
+if [ -s /etc/cops-agent/agent.crt ] && [ -s /etc/cops-agent/agent.key ]; then
+    if command -v openssl >/dev/null 2>&1; then
+        _CPUB="$(openssl x509 -in /etc/cops-agent/agent.crt -noout -pubkey \
+            2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null \
+            | sha256sum | cut -d' ' -f1)"
+        _KPUB="$(openssl pkey -in /etc/cops-agent/agent.key -pubout \
+            -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
+        [ -n "$_CPUB" ] && [ "$_CPUB" = "$_KPUB" ] && _creds_ok=1
+    else
+        _creds_ok=1
+    fi
+fi
+
 if [ "$MODE" = "one_command" ]; then
     # Already enrolled + running — nothing to install, and no reason to
     # mint a session for a node that does not need one.
     if systemctl is-active --quiet cops-agent 2>/dev/null \
-            && [ -s /var/lib/cops-agent/agent_id ] && [ -z "$PIN_VER" ]; then
+            && [ -s /var/lib/cops-agent/agent_id ] && [ "$_creds_ok" = 1 ] \
+            && [ -z "$PIN_VER" ]; then
         log "already enrolled and active — nothing to do"
         exit 0
     fi
     command -v python3 >/dev/null 2>&1 \
         || { log "python3 required for bootstrap"; exit 1; }
-    _HN="$(hostname -s 2>/dev/null || hostname 2>/dev/null)"
-    _HN="$(printf '%s' "$_HN" | tr -cd 'A-Za-z0-9._-')"
     _NET_BEGIN="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"edge_ip\":\"$NET_EDGE_IP\",\"mtu\":\"$NET_MTU\",\"latency_ms\":\"$NET_LAT\",\"error\":\"${NET_ERR:-}\"}"
     log "opening bootstrap session on $SERVER"
     # -w captures the HTTP status WITHOUT -f so a policy refusal's JSON
@@ -860,7 +847,7 @@ ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
 # success when the INSTALLED build equals the requested one; a different
 # request on an enrolled node is an in-place upgrade, never a silent skip.
 if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
-        && [ -s /var/lib/cops-agent/agent_id ]; then
+        && [ -s /var/lib/cops-agent/agent_id ] && [ "$_creds_ok" = 1 ]; then
     if [ -n "$BST" ]; then
         # Bootstrap token on an already-enrolled node: the command was
         # re-run after enrollment — verify + report COMPLETED rather than
@@ -874,7 +861,7 @@ if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
         log "already installed and active — skipping"
         exit 0
     fi
-    _HAVE="$(python3 -m pip show cops-agent 2>/dev/null \
+    _HAVE="$("$VPY" -m pip show cops-agent 2>/dev/null \
         | sed -n 's/^Version: //p')"
     UPGRADE=1
     if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
@@ -918,15 +905,68 @@ if [ "$MIGRATE" = 1 ]; then
           /usr/lib/systemd/system/cops-privd.service
 fi
 
-# 1. pip bootstrap: a working pip is the only prerequisite.
-if ! python3 -m pip --version >/dev/null 2>&1; then
-    python3 -m ensurepip --upgrade >/dev/null 2>&1 || \
-        dnf install -y python3-pip >/dev/null 2>&1 || \
-        bst_die PREFLIGHT "no usable pip (install python3-pip)"
-fi
+# 1. venv bootstrap: python3 is the only prerequisite — the packages
+#    install into the per-host venv, never the system site-packages.
+#    A working venv pip is required; ensurepip normally provides it, and
+#    the system interpreter's own pip is the fallback seed.
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
     || bst_die PREFLIGHT "python3 >= 3.6 required"
-bst_stage PREFLIGHT_COMPLETE "python/pip prerequisites OK"
+if [ ! -x "$VPY" ]; then
+    rm -rf "${VENV_DIR}.tmp.$$"
+    python3 -m venv "${VENV_DIR}.tmp.$$" >/dev/null 2>&1 \
+        || python3 -m venv --without-pip "${VENV_DIR}.tmp.$$" \
+        || bst_die PREFLIGHT "python3 venv support missing (install python3-venv)"
+    mv "${VENV_DIR}.tmp.$$" "$VENV_DIR" || \
+        bst_die PREFLIGHT "cannot create $VENV_DIR"
+    log "created agent venv $VENV_DIR"
+fi
+if ! "$VPY" -m pip --version >/dev/null 2>&1; then
+    "$VPY" -m ensurepip --upgrade >/dev/null 2>&1 || :
+fi
+if ! "$VPY" -m pip --version >/dev/null 2>&1; then
+    # ensurepip can be absent (split python3-venv packages) — seed pip by
+    # copying the system interpreter's own pip package into the venv.
+    python3 -m pip --version >/dev/null 2>&1 || \
+        python3 -m ensurepip --upgrade >/dev/null 2>&1 || \
+        dnf install -y python3-pip >/dev/null 2>&1 || :
+    python3 - "$VENV_DIR" <<'PYEOF' 2>/dev/null || :
+import os, shutil, sys, sysconfig
+venv = sys.argv[1]
+dst = None
+for c in (sysconfig.get_path("purelib", vars={"base": venv,
+                                             "platbase": venv}),
+          os.path.join(venv, "lib", "python%d.%d" % sys.version_info[:2],
+                       "site-packages"),
+          os.path.join(venv, "lib64",
+                       "python%d.%d" % sys.version_info[:2],
+                       "site-packages")):
+    if c:
+        dst = c
+        break
+src = sysconfig.get_path("purelib")
+copied = False
+if dst and src and os.path.isdir(os.path.join(src, "pip")):
+    os.makedirs(dst, exist_ok=True)
+    for n in os.listdir(src):
+        if n == "pip" or n.startswith("pip-") and \
+                (n.endswith(".dist-info") or n.endswith(".egg-info")):
+            s = os.path.join(src, n)
+            if os.path.isdir(s):
+                d = os.path.join(dst, n)
+                if os.path.isdir(d):
+                    shutil.rmtree(d)
+                shutil.copytree(s, d)
+                copied = True
+    sys.exit(0 if copied else 1)
+PYEOF
+fi
+if ! "$VPY" -m pip --version >/dev/null 2>&1; then
+    # No pip and none seedable locally (ensurepip absent + no system
+    # pip) — not fatal here: the pinned wheel bootstrap after the index
+    # exports provisions pip straight off the published wheel zip.
+    log "no venv pip yet — will provision from published wheel"
+fi
+bst_stage PREFLIGHT_COMPLETE "python/venv prerequisites OK"
 
 # 2. Package install — the keyed private index only; there is no RPM
 #    fallback anywhere in this path.  When a proven edge address exists
@@ -954,6 +994,55 @@ else
     export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
     export PIP_TRUSTED_HOST="$_PHOST"
 fi
+
+# The venv must have a pip that can both run on this interpreter and
+# reach the index.  ensurepip seeds vary wildly: py3.6 gives pip 9.0.3
+# whose vendored TLS stack cannot complete the edge handshake even with
+# --trusted-host (seen live on the fleet's py3.6.8 nodes), while Debian/
+# Ubuntu minimal images ship no ensurepip at all (venv has no pip).
+# Two pinned wheels are published on our own index:
+#   pip 21.3.1 — last py3.6/3.7/3.8-compatible release
+#   pip 25.1.1 — py3.9+ target (py3.12 removed pkgutil.ImpImporter,
+#                which crashes pip <= 23's vendored pkg_resources)
+# The wheel is fetched by curl and installed either via the existing
+# pip (local file, no index needed) or — when the venv has no pip at
+# all — by running pip straight off the wheel zip via PYTHONPATH.
+_VPIP_MIN="21.3.1"; _VPIP_WHL="pip-21.3.1-py3-none-any.whl"
+"$VPY" -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3, 9) else 1)' \
+    2>/dev/null && { _VPIP_MIN="25.1.1"; _VPIP_WHL="pip-25.1.1-py3-none-any.whl"; }
+_VPIP_VER="$("$VPY" -m pip --version 2>/dev/null | awk '{print $2}')"
+_VPIP_OK=1
+if [ -n "$_VPIP_VER" ] && "$VPY" -c \
+        "import sys
+cur = [int(x) for x in '$_VPIP_VER'.split('.') if x.isdigit()]
+tgt = [int(x) for x in '$_VPIP_MIN'.split('.') if x.isdigit()]
+cur += [0] * (3 - len(cur))
+sys.exit(0 if cur >= tgt else 1)" 2>/dev/null; then
+    _VPIP_OK=0
+fi
+if [ "$_VPIP_OK" = "1" ]; then
+    # pip validates the wheel FILENAME (PEP 427) — keep the canonical
+    # basename inside a scratch dir.
+    _PIPWHL_D="$(mktemp -d /tmp/.cops-pipwhl.XXXXXX 2>/dev/null || echo /tmp)"
+    _PIPWHL="$_PIPWHL_D/$_VPIP_WHL"
+    _PKG_BASE="${PIP_INDEX_URL%/simple*}/packages"
+    if curl -fsSk --max-time 60 "${CURL_NET[@]}" \
+            "$_PKG_BASE/$_VPIP_WHL" -o "$_PIPWHL"; then
+        if [ -n "$_VPIP_VER" ]; then
+            "$VPY" -m pip install --no-index --upgrade \
+                "$_PIPWHL" >/dev/null 2>&1
+        else
+            PYTHONPATH="$_PIPWHL" "$VPY" -m pip install --no-index \
+                "$_PIPWHL" >/dev/null 2>&1
+        fi
+    fi
+    _VPIP_NOW="$("$VPY" -m pip --version 2>/dev/null | awk '{print $2}')"
+    rm -rf "$_PIPWHL_D"
+    [ -n "$_VPIP_NOW" ] || \
+        bst_die PREFLIGHT "cannot provision venv pip >= $_VPIP_MIN"
+    log "venv pip provisioned: ${_VPIP_VER:-none} -> $_VPIP_NOW"
+fi
+
 # --version pins BOTH packages: an unpinned run can exit 0 having changed
 # nothing (unreachable/untrusted index, already-satisfied resolver), which
 # is exactly the false-success the update workflow must reject.
@@ -970,7 +1059,7 @@ fi
 # the remnants, and lay the complete package down with --ignore-installed
 # instead of asking pip to uninstall a broken distribution.
 _PIP_MODE="--upgrade --force-reinstall"
-_INTEG_JSON="$(python3 - <<'PYEOF' 2>/dev/null
+_INTEG_JSON="$("$VPY" - "$VBIN" <<'PYEOF' 2>/dev/null
 import glob, json, os, re, sys
 pkg, norm = "cops_agent", "cops_agent"
 roots = [p for p in sys.path if p and os.path.isdir(p)]
@@ -1019,18 +1108,12 @@ if dis:
                     eps.append(s.split("=", 1)[0].strip())
     except OSError:
         pass
-sdirs = []
+sdirs = [sys.argv[1]] if len(sys.argv) > 1 and sys.argv[1] else []
 try:
     import sysconfig
     sdirs.append(sysconfig.get_path("scripts"))
 except Exception:
     pass
-# pip's script target is scheme/platform dependent (posix_prefix gives
-# /usr/bin on some distros, /usr/local/bin on others) — check every
-# plausible location, never just the one sysconfig reports.
-for _d in ("/usr/local/bin", "/usr/bin"):
-    if _d not in sdirs:
-        sdirs.append(_d)
 missing_eps = [n for n in eps if n and not any(
     os.path.isfile(os.path.join(d, n)) for d in sdirs)]
 imp = os.system("%s -c 'import cops_agent' >/dev/null 2>&1"
@@ -1056,8 +1139,8 @@ if [ "${_SAME_VER:-0}" = 1 ] && [ "$_INTEG_STATE" = "healthy" ]; then
     log "cops-agent $PIN_VER already installed and healthy — ALREADY_CURRENT"
     bst_stage ALREADY_CURRENT \
         "installed == desired (healthy) — no package uninstall/install"
-    cops-agent profile-reconcile >/dev/null 2>&1 || :
-    cops-agent heartbeat >/dev/null 2>&1 || :
+    "$AGENT_BIN" profile-reconcile >/dev/null 2>&1 || :
+    "$AGENT_BIN" heartbeat >/dev/null 2>&1 || :
     exit 0
 fi
 if [ "${_SAME_VER:-0}" = 1 ]; then
@@ -1107,7 +1190,7 @@ log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 # Capture pip output and echo through our own stdout — fleet wrappers
 # (xdsh ... 2>/dev/null) otherwise hide pip's stderr, which once
 # concealed TLS/connectivity failures behind "repo access denied".
-if ! PIP_OUT=$(python3 -m pip install $_PIP_MODE \
+if ! PIP_OUT=$("$VPY" -m pip install $_PIP_MODE \
         "$AGENT_SPEC" "$UPDATER_SPEC" 2>&1); then
     printf '%s\n' "$PIP_OUT" | tail -20
     bst_die PACKAGE_INSTALL "pip install failed (output above)"
@@ -1119,8 +1202,8 @@ printf '%s\n' "$PIP_OUT" | tail -3
 # run fails loudly instead of reporting success with the old code in place.
 if [ -n "$PIN_VER" ]; then
     WANT_VER="$(_norm_ver "$PIN_VER")"
-    GOT_A="$(python3 -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
-    GOT_U="$(python3 -m pip show cops-updater 2>/dev/null | sed -n 's/^Version: //p')"
+    GOT_A="$("$VPY" -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
+    GOT_U="$("$VPY" -m pip show cops-updater 2>/dev/null | sed -n 's/^Version: //p')"
     GOT_A="$(_norm_ver "$GOT_A")"; GOT_U="$(_norm_ver "$GOT_U")"
     if [ "$GOT_A" != "$WANT_VER" ] || [ "$GOT_U" != "$WANT_VER" ]; then
         bst_die VERSION_MISMATCH \
@@ -1128,6 +1211,81 @@ if [ -n "$PIN_VER" ]; then
     fi
 fi
 bst_stage PACKAGES_INSTALLED "packages installed${PIN_VER:+ ==$PIN_VER}"
+
+# SELinux: a top-level venv carries default_t — init_t cannot exec it
+# (203/EXEC "Permission denied" — rcci-sjl-dev class).  Label executables
+# bin_t and libraries lib_t, and register file-context rules when
+# semanage exists so a filesystem relabel keeps the labels.
+if command -v getenforce >/dev/null 2>&1 \
+        && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
+    chcon -R -t bin_t "$VBIN" 2>/dev/null || :
+    for _ld in "$VENV_DIR/lib" "$VENV_DIR/lib64"; do
+        [ -d "$_ld" ] && chcon -R -t lib_t "$_ld" 2>/dev/null || :
+    done
+    command -v semanage >/dev/null 2>&1 && {
+        semanage fcontext -a -t bin_t "$VBIN(/.*)?" >/dev/null 2>&1 || :
+        semanage fcontext -a -t lib_t \
+            "$VENV_DIR/lib(64)?(/.*)?" >/dev/null 2>&1 || :
+    }
+fi
+
+# Retire legacy system-site installs: pre-venv nodes kept cops_agent /
+# cops_updater in the interpreter's site-packages (on this fleet a
+# shared NFS /usr/local — one corrupt pip run damaged every node at
+# once).  The venv is now authoritative; the old package dirs, dist-infos,
+# pip orphans and console scripts are moved to a quarantine dir, never
+# deleted outright.  Idempotent — every migrated node sweeps the same
+# shared root until nothing remains.
+_LQUAR="/var/lib/cops-updater/quarantine/legacy-$(date +%s)"
+python3 - "$VENV_DIR" "$_LQUAR" <<'PYEOF' 2>/dev/null || :
+import glob, os, shutil, site, sys
+venv, quar = sys.argv[1], sys.argv[2]
+roots = set()
+for p in sys.path:
+    if p and ("site-packages" in p or "dist-packages" in p):
+        roots.add(os.path.realpath(p))
+try:
+    for p in site.getsitepackages():
+        roots.add(os.path.realpath(p))
+except Exception:
+    pass
+venv_real = os.path.realpath(venv)
+moved = 0
+def _mv(src):
+    global moved
+    try:
+        os.makedirs(quar, exist_ok=True)
+        dst = os.path.join(quar, os.path.basename(src.rstrip("/")))
+        n = 0
+        while os.path.exists(dst):
+            n += 1
+            dst = os.path.join(quar, "%s.%d" % (os.path.basename(src), n))
+        shutil.move(src, dst)
+        moved += 1
+    except OSError:
+        pass
+for r in sorted(roots):
+    if not os.path.isdir(r) or r.startswith(venv_real):
+        continue
+    try:
+        names = os.listdir(r)
+    except OSError:
+        continue
+    for n in names:
+        # Matches cops_agent, cops-agent-*.dist-info, and pip-interrupt
+        # remnants (~ops_agent, ~~ps_agent, ~ops_updater-*.dist-info).
+        if any(t in n for t in ("ops_agent", "ops_updater", "ops_exporter",
+                                "ps_agent", "ps_updater", "ps_exporter")):
+            _mv(os.path.join(r, n))
+for b in ("/usr/local/bin/cops-agent", "/usr/local/bin/cops-updater",
+          "/usr/local/bin/cops-exporter", "/usr/bin/cops-agent",
+          "/usr/bin/cops-updater", "/usr/bin/cops-exporter"):
+    if os.path.isfile(b):
+        _mv(b)
+if moved:
+    print("[cops-install] retired %d legacy system-site item(s) -> %s"
+          % (moved, quar))
+PYEOF
 
 # Record the index URL — cops-updater's staged update script and the
 # heartbeat edge-fallback both read it (survives a stale agent.yml).
@@ -1144,7 +1302,7 @@ chmod 600 /etc/cops-agent/pip-repo.conf
 #    under the new detector below (identity/profile separation, Part J).
 if [ "$UPGRADE" = 1 ]; then
     log "upgrading in place (enrollment preserved)"
-    cops-agent units || :                   # refresh unit files only
+    "$AGENT_BIN" units || :                 # refresh unit files only
     # Trust migration: refresh the management CA BEFORE restarting.  An
     # updater that predates mgmt-ca distribution (or holds a rotated-out
     # anchor) otherwise rejects the first post-upgrade management request
@@ -1161,6 +1319,32 @@ if [ "$UPGRADE" = 1 ]; then
             || { rm -f /etc/cops-agent/mgmt-ca.crt.new; \
                  log "WARN: management CA refresh failed (continuing)"; }
     fi
+    # Bind-address reconciliation: a stale `address:` on a dead fabric
+    # leaves the agent enrolled but unreachable (the class*t 196.x
+    # class) — the proven management source is the right bind target.
+    if [ -n "$NET_SRCIP" ] && [ -s /etc/cops-agent/agent.yml ]; then
+        _CUR_ADDR="$(sed -n 's/^address:[[:space:]]*//p' \
+            /etc/cops-agent/agent.yml | head -1)"
+        if [ -n "$_CUR_ADDR" ] && [ "$_CUR_ADDR" != "$NET_SRCIP" ] \
+                && [ "$_CUR_ADDR" != "0.0.0.0" ]; then
+            sed -i "s|^address:.*|address: $NET_SRCIP|" \
+                /etc/cops-agent/agent.yml
+            log "agent bind reconciled: $_CUR_ADDR -> $NET_SRCIP"
+        fi
+    fi
+    # Drop-in overrides (hand-patches like python311.conf pinning a stale
+    # interpreter path) silently defeat the refreshed unit — remove
+    # ExecStart-bearing drop-ins so the canonical unit wins.
+    for _ud in cops-agent cops-updater; do
+        for _dc in /etc/systemd/system/$_ud.service.d/*.conf \
+                   /usr/lib/systemd/system/$_ud.service.d/*.conf \
+                   /run/systemd/system/$_ud.service.d/*.conf; do
+            [ -f "$_dc" ] || continue
+            grep -q "^[[:space:]]*ExecStart" "$_dc" && {
+                rm -f "$_dc"
+                log "removed ExecStart drop-in $_dc"; }
+        done
+    done
     systemctl daemon-reload
     systemctl enable cops-updater cops-agent >/dev/null 2>&1 || :
     bst_stage SERVICES_STARTED "restarting services on new build"
@@ -1176,7 +1360,7 @@ if [ "$UPGRADE" = 1 ]; then
     # Profile lifecycle is independent of the package upgrade (Part J):
     # detection re-runs under the new detector and reconciles the
     # effective profile — identity stays untouched, no re-enrollment.
-    _PREC="$(cops-agent profile-reconcile 2>/dev/null || echo '{}')"
+    _PREC="$("$AGENT_BIN" profile-reconcile 2>/dev/null || echo '{}')"
     eval "$(printf '%s' "$_PREC" | python3 -c '
 import json, sys
 try:
@@ -1200,7 +1384,7 @@ elif [ -n "$ROLE" ]; then
     # the effective profile lives in /var/lib/cops-agent/profile-state.json.
     if [ "$ROLE" = "auto" ]; then
         bst_stage PROFILE_DETECTING "scanning machine facts"
-        _PDET="$(cops-agent profile-detect 2>/dev/null || echo '{}')"
+        _PDET="$("$AGENT_BIN" profile-detect 2>/dev/null || echo '{}')"
         eval "$(printf '%s' "$_PDET" | python3 -c '
 import json, sys
 try:
@@ -1231,7 +1415,7 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     [ -n "$ENROLL_TOKEN" ] && ENR_ARGS=(--enrollment-token "$ENROLL_TOKEN")
     if [ -z "$ENROLL_TOKEN" ]; then
         log "no enr-* token — installing packages only; enroll later with:"
-        log "  cops-agent setup $ROLE --enrollment-token <enr-*>"
+        log "  $AGENT_BIN setup $ROLE --enrollment-token <enr-*>"
     else
         log "registering agent identity"
         [ "$ROLE" = "auto" ] && log "profile mode remains auto"
@@ -1240,34 +1424,32 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     # Capture combined setup output and echo it through our own stdout —
     # fleet wrappers (xdsh ... 2>/dev/null) otherwise hide setup's stderr,
     # which once concealed a Python traceback behind this generic message.
-    if ! SETUP_OUT=$(cops-agent setup "$ROLE" --non-interactive \
+    if ! SETUP_OUT=$("$AGENT_BIN" setup "$ROLE" --non-interactive \
             --server "$SERVER" "${CA_ARGS[@]}" "${ENR_ARGS[@]}" 2>&1); then
         printf '%s\n' "$SETUP_OUT"
         bst_die ENROLLMENT "enrollment/setup refused or failed (output above)"
     fi
     printf '%s\n' "$SETUP_OUT"
     # Bind the agent listener to the selected management source address —
-    # never 0.0.0.0 — and persist the mgmt policy for future beats.
+    # never 0.0.0.0.
     if [ -n "$NET_SRCIP" ] && [ -f /etc/cops-agent/agent.yml ]; then
         grep -q "^address:" /etc/cops-agent/agent.yml \
             || printf 'address: %s\n' "$NET_SRCIP" >> /etc/cops-agent/agent.yml
-        [ -n "$MGMT_IFACES" ] && \
-            printf 'mgmt_interfaces: %s\n' "$MGMT_IFACES" \
-                >> /etc/cops-agent/agent.yml
-        [ -n "$MGMT_CIDRS" ] && \
-            printf 'mgmt_cidrs: %s\n' "$MGMT_CIDRS" \
-                >> /etc/cops-agent/agent.yml
     fi
     [ -n "$ENROLL_TOKEN" ] \
         && bst_stage CERTIFICATE_ISSUED "agent certificate issued"
     chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null
     systemctl disable --now cops-exporter 2>/dev/null
     bst_stage SERVICES_CONFIGURED "systemd units installed"
-    systemctl enable --now cops-updater cops-agent \
-        || bst_die SERVICE_START "service enable/start failed"
+    systemctl enable cops-updater cops-agent 2>/dev/null || :
+    # restart, not enable --now: a re-enroll may follow credential repair
+    # on a node whose old process is still running — enable --now leaves
+    # the stale (and possibly broken) process serving the old build.
+    systemctl restart cops-updater cops-agent \
+        || bst_die SERVICE_START "service restart failed"
     bst_stage SERVICES_STARTED "cops-agent + cops-updater active"
 else
-    log "installed; enroll with:  cops-agent setup <role>"
+    log "installed; enroll with:  $AGENT_BIN setup <role>"
     log "roles: compute cpu gpu storage management cluster-head cluster-login"
 fi
 
@@ -1302,7 +1484,12 @@ _probe_ver() {  # $1=port $2=path -> running version or ""
         # probe only proves the service answers on that address.
         # NET_SRCIP is explicit: when the selector bound the agent to the
         # management source address, that is exactly where it listens.
-        _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) $(hostname 2>/dev/null)${NET_SRCIP:+ $NET_SRCIP}"
+        _p_hosts="$(hostname -I 2>/dev/null) $(hostname -f 2>/dev/null) \
+            $(hostname 2>/dev/null) \
+            $(uname -n 2>/dev/null) \
+            $(sed -n 's/^address:[[:space:]]*//p' /etc/cops-agent/agent.yml 2>/dev/null | head -1) \
+            $(ip -o -4 addr show 2>/dev/null | awk '{sub("/.*","",$4); print $4}') \
+            ${NET_SRCIP:+ $NET_SRCIP}"
     fi
     for _h in $_p_hosts; do
         # Hosts come from live hostname/IP output — only well-formed
@@ -1319,9 +1506,9 @@ _probe_ver() {  # $1=port $2=path -> running version or ""
 if [ "$UPGRADE" = 1 ] || [ -n "$ROLE" ]; then
     bst_stage HEARTBEAT_WAITING "first heartbeat due"
     bst_stage VERIFYING "running-version probes"
-    WANT_A="$(_norm_ver "$(python3 -m pip show cops-agent 2>/dev/null \
+    WANT_A="$(_norm_ver "$("$VPY" -m pip show cops-agent 2>/dev/null \
         | sed -n 's/^Version: //p')")"
-    WANT_U="$(_norm_ver "$(python3 -m pip show cops-updater 2>/dev/null \
+    WANT_U="$(_norm_ver "$("$VPY" -m pip show cops-updater 2>/dev/null \
         | sed -n 's/^Version: //p')")"
     RUN_A=""; RUN_U=""; i=0
     while [ $i -lt 12 ]; do
@@ -1340,7 +1527,7 @@ fi
 
 # 4. Report.
 sleep 1
-VER="$(python3 -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
+VER="$("$VPY" -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
 STATE="$(systemctl is-active cops-agent 2>/dev/null)"
 bst_stage COMPLETED "cops-agent $VER agent=$STATE"
 log "done: cops-agent $VER  agent=$STATE"

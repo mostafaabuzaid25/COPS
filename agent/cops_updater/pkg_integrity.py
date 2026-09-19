@@ -47,12 +47,33 @@ def _norm_pkg(dist):
     return re.sub(r"[-_.]+", "_", dist).lower()
 
 
+def _same_dir(a, b):
+    """True when two spellings resolve to the same directory — covers
+    symlinked roots (/usr/local/lib64 -> lib) and bind mounts."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.realpath(a) == os.path.realpath(b)
+
+
+def _dedupe_dirs(paths):
+    """Drop alias duplicates (symlink/bind) preserving first-seen order."""
+    out = []
+    for p in paths:
+        if not any(_same_dir(p, q) for q in out):
+            out.append(p)
+    return out
+
+
 def site_dirs(extra=None):
     """site-package roots that may hold the distribution.
 
     ``sys.path`` covers venv + user-site installs; the fleet's root pip
     lands in /usr/local/lib*/python*/site-packages which IS on sys.path
     for the system interpreter.  ``extra`` appends additional roots.
+    Roots are deduped by identity — a symlinked lib64->lib alias must
+    not double-count the same dist-info (the retire-live-dist-info
+    regression on shared-NFS fleet nodes).
     Callers that need CONFINEMENT (fixtures, alternate prefixes) pass
     ``site_roots`` to inspect_installation() instead — see below.
     """
@@ -60,11 +81,18 @@ def site_dirs(extra=None):
     for p in list(sys.path) + list(extra or []):
         if p and os.path.isdir(p) and p not in out:
             out.append(p)
-    return out
+    return _dedupe_dirs(out)
 
 
 def _find_dist_infos(dist, roots):
-    """All <norm>-<ver>.dist-info dirs across roots, newest-mtime first."""
+    """All <norm>-<ver>.dist-info dirs across roots, newest-mtime first.
+
+    Hits are deduped by identity: on hosts where site roots alias each
+    other (/usr/local/lib64 -> lib, NFS-shared prefixes) the same
+    dist-info would otherwise appear twice and land in
+    ``extra_dist_infos`` — which DISTINFO_RECONCILING then retires,
+    self-corrupting a healthy install.
+    """
     norm = _norm_pkg(dist)
     found = []
     for root in roots:
@@ -79,6 +107,7 @@ def _find_dist_infos(dist, roots):
             return os.path.getmtime(d)
         except OSError:
             return 0.0
+    found = _dedupe_dirs(found)
     found.sort(key=_mt, reverse=True)
     return found
 
@@ -173,7 +202,7 @@ def _find_orphans(roots, package):
         for n in names:
             if _is_orphan(n, package):
                 out.append(os.path.join(root, n))
-    return sorted(out)
+    return sorted(_dedupe_dirs(out))
 
 
 def _find_package_dir(roots, package):
@@ -243,6 +272,12 @@ def _script_dirs(roots, include_sysconfig=True):
                 out.append(d)
         except Exception:
             pass
+        # The running interpreter's bin dir — the per-host venv
+        # (``/<hostname>_cops_agent/bin``) on current installs.
+        import sys
+        d = os.path.dirname(sys.executable)
+        if d and d not in out:
+            out.append(d)
         # pip's script target is scheme/platform dependent
         # (posix_prefix -> /usr/bin, posix_local -> /usr/local/bin) —
         # check both canonical locations, never just sysconfig's word.
@@ -292,7 +327,8 @@ def inspect_installation(dist="cops-agent", site_roots=None,
     if site_roots is not None:
         # Explicit roots confine inspection — a fixture/alternate prefix
         # must never see a same-named package on sys.path.
-        roots = [p for p in site_roots if p and os.path.isdir(p)]
+        roots = _dedupe_dirs(
+            [p for p in site_roots if p and os.path.isdir(p)])
     else:
         roots = site_dirs()
     pkg_dir = _find_package_dir(roots, package)
@@ -476,9 +512,12 @@ def restore_backup(backup_dir, info):
 
 def retire_dist_infos(paths, quarantine_dir):
     """A6: after a verified install, older dist-info entries move to
-    quarantine — never deleted, never touching foreign metadata."""
+    quarantine — never deleted, never touching foreign metadata.
+
+    Input is deduped by identity first: the same dist-info reachable
+    through aliased roots must move once, not twice."""
     moved = []
-    for p in paths:
+    for p in _dedupe_dirs(paths):
         if not os.path.isdir(p):
             continue
         base = os.path.basename(p)

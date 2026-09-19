@@ -655,23 +655,11 @@ cops_agent_route_endpoints <- function(asset, port = NULL) {
                        function(x) cops_or_dash(as.character(x), ""),
                        character(1), USE.NAMES = FALSE))
   ips <- ips[nzchar(ips)]
-  # Management-route policy: when COPS_MGMT_CIDRS is configured, only
-  # self-reported addresses inside an allowed CIDR are agent routes —
-  # storage/fabric addresses can never win a poll by accident.  The
-  # enrolled `routes$mgmt` route (agent's verified network selection)
-  # always leads the list when present.
+  # The enrolled `routes$mgmt` route (the agent's measured network
+  # selection) always leads the list when present.  There is no in-app
+  # CIDR policy — upstream owns network policy.
   mgmt <- routes$mgmt %||% list()
   mgmt_ip <- sub(":.*$", "", cops_or_dash(mgmt$source_ip, ""))
-  allow_c <- cops_mgmt_allowed_cidrs()
-  if (length(allow_c)) {
-    in_policy <- function(ip)
-      any(vapply(allow_c, function(c) cops_ip_in_cidr(ip, c), logical(1)))
-    ips <- Filter(in_policy, ips)
-    # The enrolled mgmt route is authoritative only while it satisfies
-    # the current CIDR policy — a route enrolled before the policy (or
-    # on a subnet the operator has since disallowed) is dropped too.
-    if (nzchar(mgmt_ip) && !in_policy(mgmt_ip)) mgmt_ip <- ""
-  }
   # Cert-covered identity names (verified) — OS hostname is what the
   # enrollment cert is issued for; FQDN is also a cert SAN.
   names_v <- unique(c(cops_registry_str(asset$os_hostname),
@@ -696,9 +684,8 @@ cops_agent_route_endpoints <- function(asset, port = NULL) {
   }
   eps <- list()
   # 0) the enrolled management route — the interface+address the agent
-  #    selected under the COPS_MGMT policy.  Verified by definition (it
-  #    came from enrollment, not display aliases).  When COPS_MGMT_CIDRS
-  #    is configured this is the ONLY address route class allowed.
+  #    measured at enrollment.  Verified by definition (it came from
+  #    enrollment, not display aliases).
   if (nzchar(mgmt_ip)) {
     eps <- c(eps, list(mk(mgmt_ip, mgmt_ip, "mgmt", TRUE)))
     for (n in names_v) {
@@ -715,40 +702,8 @@ cops_agent_route_endpoints <- function(asset, port = NULL) {
   for (ip in ips) eps <- c(eps, list(mk(ip, ip, "route", TRUE)))
   # 4) aliases via DNS — last resort; flagged unverified so a SAN
   #    mismatch here classifies as TLS_NAME_MISMATCH, not success.
-  #    Suppressed entirely when a management-CIDR policy is set — under
-  #    policy there is no fallback to unverified names.
-  if (!length(allow_c)) {
-    for (a in aliases) eps <- c(eps, list(mk(a, a, "alias", FALSE)))
-  }
+  for (a in aliases) eps <- c(eps, list(mk(a, a, "alias", FALSE)))
   Filter(Negate(is.null), eps)
-}
-
-#' Allowed management CIDRs (COPS_MGMT_CIDRS env > site mgmt_cidrs) —
-#' empty means no CIDR policy is configured.
-cops_mgmt_allowed_cidrs <- function() {
-  raw <- tryCatch(cops_site()$mgmt_cidrs, error = function(e) "")
-  raw <- cops_or_dash(raw, "")
-  if (!nzchar(raw)) raw <- Sys.getenv("COPS_MGMT_CIDRS", "")
-  trimws(strsplit(raw, ",")[[1L]][nzchar(trimws(
-    strsplit(raw, ",")[[1L]]))])
-}
-
-#' IPv4 membership test without extra packages — integer mask math.
-cops_ip_in_cidr <- function(ip, cidr) {
-  parts <- strsplit(trimws(cidr), "/", fixed = TRUE)[[1L]]
-  net <- parts[1L]; plen <- suppressWarnings(as.integer(parts[2L]))
-  if (is.na(plen)) plen <- 32L
-  to_int <- function(x) {
-    o <- as.integer(strsplit(x, ".", fixed = TRUE)[[1L]])
-    if (length(o) != 4L || any(is.na(o))) return(NA_real_)
-    sum(o * c(16777216, 65536, 256, 1))
-  }
-  a <- to_int(ip); b <- to_int(net)
-  if (is.na(a) || is.na(b)) return(FALSE)
-  if (plen <= 0) return(TRUE)
-  if (plen >= 32) return(identical(a, b))
-  shift <- 2^(32 - plen)
-  floor(a / shift) == floor(b / shift)
 }
 
 #' All candidate URLs for an asset endpoint, most-preferred first —

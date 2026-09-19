@@ -248,12 +248,11 @@ Exit codes:
   `agent/cops_agent/netselect.py` `probe_edge_path()` TCP-probe **every**
   resolved edge IP through **every** eligible local source address —
   subnet membership alone is never trusted to imply reachability.
-  ANY up, non-loopback interface is eligible by default — Ethernet,
-  `ib*`/fabric, and storage NICs alike; a routed (off-subnet) edge is
-  valid when a source-bound connect succeeds.  `COPS_MGMT_DENY_INTERFACES`
-  is the opt-in denylist; the legacy `COPS_MGMT_INTERFACES`/
-  `COPS_MGMT_CIDRS` allowlists still gate when explicitly configured and
-  `invalid_management_cidr` fails closed.
+  ANY up, non-loopback interface is eligible — Ethernet, `ib*`/fabric,
+  and storage NICs alike; a routed (off-subnet) edge is valid when a
+  source-bound connect succeeds.  There is no application-side
+  interface/CIDR policy (`COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS`/
+  `mgmt_*` retired) — upstream network ACLs own source restrictions.
 - Ranking: the proven/pinned address first (hysteresis — a working path
   never flaps on probe noise), then application-probe-verified paths,
   then lowest connect latency, then a deterministic interface/address
@@ -566,8 +565,9 @@ journalctl -u cops-hpc-ops-websockify -f
   Generate step, no role picker.  The edge sniffs each connection: TLS
   → full HTTPS routing; plaintext → a method/path allowlist
   (`GET /cops-agent.sh`, `/install.sh`, public CA fetches,
-  `POST /api/v1/bootstrap/begin`), CIDR-gated by `COPS_MGMT_CIDRS`,
-  begin rate-limited per source, everything else 404 —
+  `POST /api/v1/bootstrap/begin`), begin rate-limited per source
+  (no in-app CIDR gate — upstream owns source policy), everything
+  else 404 —
   `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables plaintext.  install.sh calls
   `begin` itself: the server binds/creates the `agent.install` job and
   mints a short-lived job-scoped `bst-*` into the response body with
@@ -651,15 +651,16 @@ journalctl -u cops-hpc-ops-websockify -f
   `detected_profile`/`detection_json`/`network_json` plus
   `profile_mode`/`profile_source`/`operational_role`/
   `detector_schema`.
-- Management-network policy: `agent/cops_agent/netselect.py` probes
-  every up non-loopback interface — any reachable path to the edge is
-  eligible (fabric/storage NICs included, routed paths valid);
-  `COPS_MGMT_DENY_INTERFACES` denies by name and the legacy
-  `COPS_MGMT_INTERFACES`/`COPS_MGMT_CIDRS` allowlists still gate when
-  configured; nothing reachable → `edge_unreachable` /
-  `no_allowed_management_network` (offline CIDR-policy path).
-  `cops_agent_route_endpoints()` applies the same CIDR filter to enrolled
-  routes and suppresses aliases under policy.
+- Management-network policy: none in-app — `agent/cops_agent/netselect.py`
+  probes every up non-loopback interface and any reachable path to the
+  edge is eligible (fabric/storage NICs included, routed paths valid);
+  nothing reachable → `edge_unreachable`.  `cops_agent_route_endpoints()`
+  returns all enrolled routes unfiltered.  Upstream network ACLs own
+  source-prefix policy.
+- Agent install root: per-host venv at `/<hostname>_cops_agent`
+  (`COPS_AGENT_VENV` override); console scripts + systemd ExecStart
+  resolve `…/bin/`; shared `/usr/local` trees are quarantined on
+  install/upgrade.
 - SNMP collector: `R/services/snmp_service.R` + `R/snmp_profiles.R` +
   `R/snmp_normalize.R`, driven by `bin/cops-snmp-poll` /
   `bin/cops-snmp-discover`; profiles in `config/snmp_profiles/*.yml`;
@@ -707,7 +708,25 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops-agent setup` writes `/etc/cops-agent/pip-repo.conf` (0600 —
   holds the keyed index URL); enrollment TLS always verifies
   (`--ca-cert` pins the agent CA / system trust otherwise — there is
-  no `--insecure` opt-out).
+  no `--insecure` opt-out).  The recorded key is NOT trusted to stay
+  valid: bootstrap keys expire ~30 min after install, so the staged
+  updater always re-keys the recorded endpoint's userinfo with the
+  fresh per-dispatch `repo_key` (`stager._rekey_index`), and `setup`
+  never downgrades a keyed URL to keyless/stale.  Nodes on pre-dev21
+  updaters lack this (dev20's stager also had the lib64/lib alias
+  self-quarantine bug) — their remote update path fails `pip failed`
+  (dead-key 401) and they need ONE node-side `install.sh`/bootstrap
+  re-run to receive the new stager (proven on compt340).  Fleet
+  `/usr/local` is a shared NFS mount with `lib64` → `lib` symlinked —
+  `pkg_integrity` dedupes site roots by realpath+inode so aliases can
+  never mark the active dist-info extra.
+- Updater self-update: `cops_svc_updater_update()` /
+  `bin/cops-collect agent-updater-update <json>` +
+  `agent-updater-update-status` dispatch `POST /api/update-updater`.
+  Rollout order is `updater.update` FIRST (lands the new stager), then
+  `agent.update`.  Updater jobs poll the node-side record +
+  `/api/version` — they never join `update_jobs` (agent-version-bound
+  completion contract).
 - Heartbeat desired-state is bounded: deterministic `desired-<version>`
   updater request id, skip while queued/running, 300s failure backoff;
   terminal job failure clears `desired_version` so the push stops.

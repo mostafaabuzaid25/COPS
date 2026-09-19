@@ -22,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from . import JOBS_DIR
@@ -134,7 +135,7 @@ JOBS=/var/lib/cops-updater/jobs
 LOG=$JOBS/$REQ.log
 REPO_KEY=""
 [ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env
-exec python3 -m cops_updater.stager "$REQ" "$PKG" "$VER" "$SERVER" \
+exec %s -m cops_updater.stager "$REQ" "$PKG" "$VER" "$SERVER" \
   --repo-key "$REPO_KEY" --jobs-dir "$JOBS" >> $LOG 2>&1
 """
 
@@ -172,7 +173,9 @@ def stage_update(request_id, package, desired_version, server, repo_key="",
         with open(envp, "w", encoding="utf-8") as f:
             f.write("REPO_KEY=%s\nEDGE_IP=%s\n" % (repo_key, edge_ip))
         os.chmod(envp, 0o600)
-    script = _write_script("update.sh", _UPDATE_SCRIPT)
+    # The transient unit runs under the SAME interpreter as this daemon —
+    # the per-host venv python, which alone can see the venv's packages.
+    script = _write_script("update.sh", _UPDATE_SCRIPT % sys.executable)
     save_job(request_id, state="queued", op=package + ".update",
              target=ver, stage="QUEUED",
              desired_version=ver, release_id=release_id or ver,
@@ -192,9 +195,11 @@ def stage_update(request_id, package, desired_version, server, repo_key="",
 
 
 def _agent_bin():
-    """Resolve the cops-agent console script (/usr/local/bin on a root
-    pip install, virtualenv bin otherwise, PATH last)."""
-    for cand in ("/usr/local/bin/cops-agent", "/usr/bin/cops-agent"):
+    """Resolve the cops-agent console script (the running interpreter's
+    bin dir = the per-host venv; legacy system locations as fallback)."""
+    for cand in (os.path.join(os.path.dirname(sys.executable),
+                              "cops-agent"),
+                 "/usr/local/bin/cops-agent", "/usr/bin/cops-agent"):
         if os.path.isfile(cand):
             return cand
     return "cops-agent"

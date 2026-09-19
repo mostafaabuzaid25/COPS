@@ -4,7 +4,7 @@
 //
 // Runs against the cops-ui-verify --setup fixture: the deployment state file
 // marks setup incomplete, so the app renders the wizard instead of the login
-// page.  The driver enters the one-time setup token, walks all ten sections,
+// page.  The driver enters the one-time setup token, walks all nine sections,
 // completes setup, and proves the wizard closes permanently (state file
 // complete:true, token hash burned, login page on reload).
 // Exits non-zero on any failed assertion, console error, or page error.
@@ -74,7 +74,7 @@ async function evalSafe(page, fn, fb, timeout, ...args) {
     const el = document.querySelector('#setup_wizard_root h3');
     return el ? el.innerText : '';
   }, '');
-  check('token unlocks step 1', /Step 1 of 10/i.test(await stepTitle()),
+  check('token unlocks step 1', /Step 1 of 9/i.test(await stepTitle()),
         await stepTitle());
 
   const fill = async (id, val) => {
@@ -93,7 +93,7 @@ async function evalSafe(page, fn, fb, timeout, ...args) {
     await page.waitForTimeout(2000);
     const t = await stepTitle();
     check(`step ${n} saves → step ${n + 1}`,
-          new RegExp(`Step ${n + 1} of 10`, 'i').test(t), t);
+          new RegExp(`Step ${n + 1} of 9`, 'i').test(t), t);
     await page.screenshot({ path: path.join(OUT, `setup-0${n}.png`), timeout: 15000 })
       .catch(() => null);
   };
@@ -108,18 +108,14 @@ async function evalSafe(page, fn, fb, timeout, ...args) {
   await fill('setup_mgmt_ip', '10.0.0.5');
   await next(2);
 
-  step('3 — Management CIDRs');
-  await fill('setup_mgmt_cidrs', '10.0.0.0/24');
-  await next(3);
-
-  step('4 — Administrator bootstrap');
+  step('3 — Administrator bootstrap');
   // Guard: Save & Continue must refuse before an administrator exists.
   // NOTE: status changes re-render the step body, wiping input values —
   // fill the username AFTER this click.
   await page.click('#setup_next', { timeout: 10000 });
   await page.waitForTimeout(800);
-  check('step 4 refuses to advance without an administrator',
-        /Step 4 of 10/i.test(await stepTitle()) &&
+  check('step 3 refuses to advance without an administrator',
+        /Step 3 of 9/i.test(await stepTitle()) &&
         /administrator/i.test(await evalSafe(page, () =>
           document.body.innerText || '', '')));
   await fill('setup_admin_user', 'root');
@@ -136,11 +132,11 @@ async function evalSafe(page, fn, fb, timeout, ...args) {
         /Temporary password: \S+/.test(adminText));
   check('forced password change at first sign-in is stated',
         /must be changed at first sign-in|forced/i.test(adminText));
-  await page.screenshot({ path: path.join(OUT, 'setup-04.png'), timeout: 15000 })
+  await page.screenshot({ path: path.join(OUT, 'setup-03.png'), timeout: 15000 })
     .catch(() => null);
-  await next(4);
+  await next(3);
 
-  step('5 — Rack inventory import');
+  step('4 — Rack inventory import');
   await fill('setup_inv_csv',
     'HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC_IP\n' +
     'wiz001,KH09,1,1,cpu,192.0.2.90\n' +
@@ -152,34 +148,34 @@ async function evalSafe(page, fn, fb, timeout, ...args) {
   check('inventory preview reports keep/repair + quarantine counts',
         /keep\/repair/i.test(invPrev) && /quarantined/i.test(invPrev),
         invPrev.slice(0, 300));
-  await next(5);
+  await next(4);
 
-  step('6 — SNMP credentials');
+  step('5 — SNMP credentials');
   await fill('setup_snmp_ref', 'fixture_ro');
   await fill('setup_snmp_secret', 'fixture-community');
-  await next(6);
+  await next(5);
 
-  step('7 — BMC credential profiles (shared component)');
+  step('6 — BMC credential profiles (shared component)');
   const bmcUi = await evalSafe(page, () =>
     !!document.getElementById('bmc_cred_add'), false);
   check('wizard embeds the shared BMC credential component', bmcUi);
-  await next(7);
+  await next(6);
 
-  step('8 — Cluster/Slurm definitions');
+  step('7 — Cluster/Slurm definitions');
   await fill('setup_slurm_cluster', 'fixture-cluster');
   await fill('setup_slurm_nodes', 'wiz[001-002]');
-  await next(8);
+  await next(7);
 
-  step('9 — Email/notifications');
+  step('8 — Email/notifications');
   await fill('setup_smtp', 'smtp.fixture.local');
   await fill('setup_alert_to', 'ops@fixture.local');
-  await next(9);
+  await next(8);
 
-  step('10 — Final validation');
+  step('9 — Final validation');
   const summary = await evalSafe(page, () => document.body.innerText || '', '');
   check('final validation summary renders',
         /UI Verify Site|cops-mgmt|assets/i.test(summary), summary.slice(0, 200));
-  await page.screenshot({ path: path.join(OUT, 'setup-10-final.png'), timeout: 15000 })
+  await page.screenshot({ path: path.join(OUT, 'setup-09-final.png'), timeout: 15000 })
     .catch(() => null);
 
   step('complete setup → wizard closes');

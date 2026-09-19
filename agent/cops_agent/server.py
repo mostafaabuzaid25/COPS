@@ -752,6 +752,8 @@ def _selfheal_identity(cfg):
         return False
     agent_bin = None
     for cand in (os.path.join(os.path.dirname(sys.argv[0]), "cops-agent"),
+                 os.path.join(os.path.dirname(sys.executable),
+                              "cops-agent"),
                  "/usr/bin/cops-agent", "/usr/local/bin/cops-agent"):
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             agent_bin = cand

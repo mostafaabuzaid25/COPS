@@ -161,8 +161,9 @@ no data-view grant receive an empty operational snapshot.
   `GET /cops-agent.sh`, `GET /install.sh`, the unauthenticated CA fetches
   (`/api/v1/agents/ca`, `/ca.crt`, `/api/v1/agents/mgmt-ca`), and
   `POST /api/v1/bootstrap/begin` — the node-initiated enrollment opener,
-  gated by `COPS_MGMT_CIDRS` source-prefix policy and a per-source rate
-  limit.  Every other plaintext route fails closed with a route-shaped
+  rate-limited per source.  Application-side CIDR policy is retired;
+  source-prefix policy belongs to upstream network ACLs.  Every other
+  plaintext route fails closed with a route-shaped
   404; `COPS_AGENT_EDGE_ALLOW_HTTP=0` disables the lane entirely.
   Heartbeats, enrollment claim, repo-key traffic, packages, telemetry,
   actions, and the read-token API are TLS/mTLS only — HTTP is never an

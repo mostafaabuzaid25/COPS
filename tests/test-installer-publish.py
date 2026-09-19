@@ -34,8 +34,6 @@ SRC = os.path.join(REPO, "packaging", "agent-repo", "install.sh")
 SITE_YML = """\
 mgmt: edge-fixture
 mgmt_priv_domain: priv.test
-mgmt_interfaces: "eno1"
-mgmt_cidrs: "192.0.2.0/24"
 """
 
 

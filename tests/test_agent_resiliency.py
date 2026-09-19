@@ -252,6 +252,41 @@ class TestPackageIntegrity(unittest.TestCase):
         self.assertIn("~ops_agent", info["orphan_dirs"])
         self.assertIn("~~ps_agent", info["orphan_dirs"])
 
+    def test_aliased_roots_never_mark_live_distinfo_extra(self):
+        # Shared-NFS fleet regression: /usr/local/lib64 -> lib means the
+        # same site root reaches inspection under two spellings.  The
+        # live dist-info must count ONCE — anything else makes
+        # DISTINFO_RECONCILING retire the live metadata (compt340).
+        site = os.path.join(self.tmp, "lib", "python3.6", "site-packages")
+        make_site(site, "1.1.0.dev20", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        alias = os.path.join(self.tmp, "lib64")
+        os.symlink(os.path.join(self.tmp, "lib"), alias)
+        roots = [site,
+                 os.path.join(alias, "python3.6", "site-packages")]
+        info = pi.inspect_installation(site_roots=roots,
+                                       import_check=False)
+        self.assertEqual(info["state"], "healthy", info)
+        self.assertEqual(info["extra_dist_infos"], [], info)
+        self.assertEqual(info["version"], "1.1.0.dev20")
+
+    def test_retire_dist_infos_dedupes_alias_paths(self):
+        # The same dist-info via two spellings moves ONCE — the second
+        # alias must not be treated as a separate stale entry.
+        site = os.path.join(self.tmp, "lib", "sp")
+        di = os.path.join(site, "cops_agent-1.1.0.dev20.dist-info")
+        os.makedirs(di)
+        alias_root = os.path.join(self.tmp, "lib64", "sp")
+        os.makedirs(os.path.dirname(alias_root))
+        os.symlink(site, alias_root)
+        q = os.path.join(self.tmp, "q")
+        moved = pi.retire_dist_infos(
+            [di, os.path.join(alias_root, os.path.basename(di))], q)
+        self.assertEqual(len(moved), 1)
+        self.assertFalse(os.path.exists(di))
+        self.assertTrue(os.path.isdir(
+            os.path.join(q, "cops_agent-1.1.0.dev20.dist-info")))
+
     def test_fresh_node_is_absent_not_corrupt(self):
         # A node with no cops-agent at all is "absent" — nothing to
         # repair; the stager takes the normal install path.
@@ -718,6 +753,60 @@ def _sha256_file(path):
     with open(path, "rb") as fh:
         h.update(fh.read())
     return h.hexdigest()
+
+
+class TestPipIndexRekey(unittest.TestCase):
+    """Part J fleet-strand fix: the recorded pip-repo.conf endpoint is
+    kept, but a fresh per-dispatch repo_key always replaces its
+    userinfo — bootstrap keys expire ~30 min after install and a
+    keyless/dead recorded key used to strand every remote update."""
+
+    def _conf(self, url):
+        d = tempfile.mkdtemp(prefix="conf-")
+        p = os.path.join(d, "pip-repo.conf")
+        with open(p, "w") as fh:
+            fh.write("# COPS private package index\nindex_url=%s\n" % url)
+        self.addCleanup(shutil.rmtree, d)
+        return p
+
+    def test_dead_key_rekeyed_with_dispatch_key(self):
+        p = self._conf("https://cops:DEAD@cops-mgmt:3836/pypi/simple")
+        out = stager._pip_index("https://cops-mgmt:3836", "repo-LIVE",
+                                conf=p)
+        self.assertEqual(out,
+                         "https://cops:repo-LIVE@cops-mgmt:3836/pypi/simple")
+
+    def test_keyless_url_gets_dispatch_key(self):
+        p = self._conf("https://cops-mgmt:3836/pypi/simple")
+        out = stager._pip_index("https://cops-mgmt:3836", "repo-LIVE",
+                                conf=p)
+        self.assertEqual(out,
+                         "https://cops:repo-LIVE@cops-mgmt:3836/pypi/simple")
+
+    def test_recorded_endpoint_preserved_over_server_arg(self):
+        # The conf's install-proven host:port wins over the dispatch
+        # server — only the credential is refreshed.
+        p = self._conf("https://cops:X@192.168.223.215:3836/pypi/simple")
+        out = stager._pip_index("https://other.example:9999", "repo-K",
+                                conf=p)
+        self.assertEqual(
+            out, "https://cops:repo-K@192.168.223.215:3836/pypi/simple")
+
+    def test_no_dispatch_key_uses_recorded_verbatim(self):
+        p = self._conf("https://cops:OLD@cops-mgmt:3836/pypi/simple")
+        out = stager._pip_index("https://cops-mgmt:3836", "", conf=p)
+        self.assertEqual(out, "https://cops:OLD@cops-mgmt:3836/pypi/simple")
+
+    def test_missing_conf_builds_from_server_and_key(self):
+        out = stager._pip_index("https://cops-mgmt:3836", "repo-K",
+                                conf="/nonexistent/pip-repo.conf")
+        self.assertEqual(
+            out, "https://cops:repo-K@cops-mgmt:3836/pypi/simple")
+
+    def test_missing_conf_no_key_returns_empty(self):
+        self.assertEqual(
+            stager._pip_index("https://cops-mgmt:3836", "",
+                              conf="/nonexistent/pip-repo.conf"), "")
 
 
 class TestUpdaterApiState(unittest.TestCase):

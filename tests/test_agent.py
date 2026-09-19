@@ -310,7 +310,18 @@ class EnrollmentTlsTests(unittest.TestCase):
         import http.server
         import ssl
         import subprocess
+        # Isolate from host state: _post_enroll honours edge_ip pins from
+        # env and the live agent config — on a host that itself runs an
+        # enrolled agent those leak into this fixture and redirect the
+        # connection to the real edge.
+        cls._env = {k: os.environ.get(k) for k in (
+            "COPS_MGMT_RESOLVE_IP", "COPS_AGENT_EDGE_IP",
+            "COPS_AGENT_CONFIG")}
+        for k in cls._env:
+            os.environ.pop(k, None)
         cls.dir = tempfile.mkdtemp(prefix="enroll-tls-")
+        os.environ["COPS_AGENT_CONFIG"] = os.path.join(
+            cls.dir, "no-such-agent.yml")
         key = os.path.join(cls.dir, "key.pem")
         crt = os.path.join(cls.dir, "crt.pem")
         subprocess.run([
@@ -349,6 +360,11 @@ class EnrollmentTlsTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        for k, v in cls._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     def _post(self, **kw):
         # CN=localhost cert — connect by name so hostname verification
@@ -503,14 +519,11 @@ class FreshNodeTests(unittest.TestCase):
         another enrollment — the single-use token would be consumed and
         the node's identity would be minted twice."""
         ca = self._stage_ca()
-        for rel, text in (
-                ("agent.key", "K"), ("agent.crt",
-                 "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----"),
-                ("ca.crt", "-----BEGIN CERTIFICATE-----\nY\n"
-                 "-----END CERTIFICATE-----")):
-            os.makedirs(self.etc, exist_ok=True)
-            with open(os.path.join(self.etc, rel), "w") as f:
-                f.write(text + "\n")
+        self._stage_keypair()
+        os.makedirs(self.etc, exist_ok=True)
+        with open(os.path.join(self.etc, "ca.crt"), "w") as f:
+            f.write("-----BEGIN CERTIFICATE-----\nY\n"
+                    "-----END CERTIFICATE-----\n")
         os.makedirs(self.lib, exist_ok=True)
         with open(os.path.join(self.lib, "agent_id"), "w") as f:
             f.write("agent-existing\n")
@@ -587,15 +600,25 @@ class FreshNodeTests(unittest.TestCase):
         self.assertEqual(st.get("detector_schema"), 2)
         self.assertEqual(st.get("mode"), "auto")
 
+    def _stage_keypair(self):
+        """Real key+cert — the reuse check compares the pair's public
+        keys, so fixtures must present parseable, matching material."""
+        import subprocess
+        key = os.path.join(self.etc, "agent.key")
+        crt = os.path.join(self.etc, "agent.crt")
+        os.makedirs(self.etc, exist_ok=True)
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-days", "1", "-subj", "/CN=fixture", "-keyout", key,
+            "-out", crt], check=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     def _stage_enrolled_identity(self):
-        for rel, text in (
-                ("agent.key", "K"), ("agent.crt",
-                 "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----"),
-                ("ca.crt", "-----BEGIN CERTIFICATE-----\nY\n"
-                 "-----END CERTIFICATE-----")):
-            os.makedirs(self.etc, exist_ok=True)
-            with open(os.path.join(self.etc, rel), "w") as f:
-                f.write(text + "\n")
+        self._stage_keypair()
+        os.makedirs(self.etc, exist_ok=True)
+        with open(os.path.join(self.etc, "ca.crt"), "w") as f:
+            f.write("-----BEGIN CERTIFICATE-----\nY\n"
+                    "-----END CERTIFICATE-----\n")
         os.makedirs(self.lib, exist_ok=True)
         with open(os.path.join(self.lib, "agent_id"), "w") as f:
             f.write("agent-existing\n")
