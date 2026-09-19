@@ -606,8 +606,10 @@ cops_agent_update_all_run <- function(group_id, version, channel, actor) {
       cops_agent_update_all_journal(
         group_id, version, actor, "running", i / total,
         sprintf(paste0("dispatching per-asset update jobs ",
-                       "(%d/%d — %d dispatched, %d skipped, %d failed)"),
-                i, total, length(dispatched), skipped, length(failed)))
+                       "(%d/%d — %d dispatched, %d current, %d in flight, ",
+                       "%d skipped, %d failed)"),
+                i, total, length(dispatched), already, inflight,
+                skipped, length(failed)))
     }
   }
   nfail <- length(failed)
