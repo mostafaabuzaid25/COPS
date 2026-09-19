@@ -490,10 +490,20 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
         identical(as.character(last$status), "running")) {
       gid <- as.character(last$id)
       if (cops_agent_update_all_alive(gid)) {
+        # Report the live run's actual target, not the requested one —
+        # a different-version click attaches to the in-flight sweep.
+        running_ver <- sub(".*->\\s*", "",
+                           as.character(last$command %||% ""))
+        if (!nzchar(running_ver)) running_ver <- gate$version
+        msg <- if (identical(running_ver, gate$version))
+                 "fleet update already dispatching"
+               else sprintf(
+                 "fleet update already dispatching (target %s)",
+                 running_ver)
         return(list(ok = TRUE, duplicate = TRUE, data = list(
-          group_id = gid, desired_version = gate$version,
+          group_id = gid, desired_version = running_ver,
           channel = channel, state = "DISPATCHING",
-          message = "fleet update already dispatching")))
+          message = msg)))
       }
       cops_agent_update_all_journal(
         gid, gate$version, actor, "failed",
@@ -674,9 +684,22 @@ cops_svc_agent_update_all_status <- function(group_id, actor = "") {
                                                "ROLLED_BACK")])
   alive <- cops_agent_update_all_alive(group_id)
   status <- cops_or_dash(jrow$status, "")
-  state <- if (identical(status, "running")) {
-    if (alive) "DISPATCHING" else "INTERRUPTED"
-  } else if (identical(status, "done")) "DONE" else "FAILED"
+  interrupted <- identical(status, "running") && !alive
+  if (interrupted) {
+    # Seal the stale running row so the Jobs tab stops claiming a dead
+    # dispatch is live.  Idempotent: a racing heartbeat would simply
+    # rewrite the row; alive() is /proc-verified so this only fires on
+    # a genuinely dead worker (e.g. service restart killed the cgroup).
+    cops_agent_update_all_journal(
+      group_id, sub(".*->\\s*", "", as.character(jrow$command %||% "")),
+      actor, "failed", as.numeric(jrow$progress %||% 0),
+      "dispatch worker exited before completing")
+    status <- "failed"
+    jrow$message <- "dispatch worker exited before completing"
+  }
+  state <- if (interrupted) "INTERRUPTED"
+           else if (identical(status, "running")) "DISPATCHING"
+           else if (identical(status, "done")) "DONE" else "FAILED"
   list(ok = TRUE, data = list(
     group_id = group_id, state = state, status = status,
     progress = as.numeric(jrow$progress %||% 0),
