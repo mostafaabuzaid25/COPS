@@ -211,6 +211,19 @@ elif [ -n "$BST" ]; then
 fi
 
 log() { echo "[cops-install] $*"; }
+
+# Open the agent/updater listener ports when firewalld owns the host
+# firewall — a live service behind a closed port reaches the edge as
+# UPDATER_UNREACHABLE (seen on the rds* storage fleet).  Ports mirror
+# the unit defaults (agent 3835, updater 3837); nodes with custom
+# ports keep their own site firewall policy.  No firewalld → no-op.
+cops_open_agent_ports() {
+    systemctl is-active --quiet firewalld 2>/dev/null || return 0
+    firewall-cmd --permanent --add-port=3835/tcp --add-port=3837/tcp \
+        >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1 \
+        && log "firewalld: opened 3835/tcp + 3837/tcp" \
+        || log "WARN: firewalld port open failed — updater may be unreachable"
+}
 log "installer build ${COPS_INSTALLER_GIT_SHA}${COPS_INSTALLER_SHA256:+ sha256:${COPS_INSTALLER_SHA256:0:12}}"
 
 # -- management-path selection -----------------------------------------
@@ -1346,6 +1359,7 @@ if [ "$UPGRADE" = 1 ]; then
         done
     done
     systemctl daemon-reload
+    cops_open_agent_ports
     systemctl enable cops-updater cops-agent >/dev/null 2>&1 || :
     bst_stage SERVICES_STARTED "restarting services on new build"
     systemctl restart cops-updater cops-agent \
@@ -1441,6 +1455,7 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null
     systemctl disable --now cops-exporter 2>/dev/null
     bst_stage SERVICES_CONFIGURED "systemd units installed"
+    cops_open_agent_ports
     systemctl enable cops-updater cops-agent 2>/dev/null || :
     # restart, not enable --now: a re-enroll may follow credential repair
     # on a node whose old process is still running — enable --now leaves

@@ -1577,9 +1577,14 @@ server <- function(input, output, session) {
     hi <- min(p * rack_page_size(), n)
     page_racks <- racks[lo:hi]
     search_query <- tolower(trimws(cops_or_dash(input$rack_search, "")))
+    # One fleet scan for the whole page — cops_render_rack would
+    # otherwise rebuild the identical name→label map per rack
+    # (rack_page_size × ~541-row fleet query per render).
+    agent_states <- if (exists("cops_agent_state_map", mode = "function"))
+      cops_agent_state_map() else list()
     rack_divs <- lapply(page_racks, function(rn) {
       cops_render_rack(data$racks[[rn]], data$nodes, rack_mode(),
-                       search = search_query)
+                       search = search_query, agent_states = agent_states)
     })
 
     # --- Type legend: rack slot background colour indicates node type ---
