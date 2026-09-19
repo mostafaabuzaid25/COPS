@@ -29,8 +29,8 @@ cops_agent_state_kind <- function(label) {
   if (s %in% c("healthy", "ok")) return("good")
   if (s %in% c("warning", "stale", "certificate expiring",
                "update available", "updating")) return("warn")
-  if (s %in% c("offline", "update failed", "incompatible",
-               "expired", "revoked")) return("bad")
+  if (s %in% c("offline", "update failed", "identity conflict",
+               "incompatible", "expired", "revoked")) return("bad")
   if (s %in% c("enrollment pending", "not enrolled", "unplaced",
                "uncommissioned")) return("neutral")
   if (s %in% c("retired / inventory present")) return("warn")

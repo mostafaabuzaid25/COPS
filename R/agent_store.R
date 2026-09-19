@@ -1128,6 +1128,10 @@ cops_agent_status_label <- function(a) {
       identical(tolower(as.character(a$lifecycle_state %||% "")),
                 "retired")) return("Retired")
   if (identical(status, "enrollment_pending")) return("Enrollment Pending")
+  # A contested identity is its own attention class — an incidental
+  # last_update_result on a conflict row must not masquerade as an
+  # update failure (the UI filter vocabulary already knows this label).
+  if (identical(status, "identity_conflict")) return("Identity Conflict")
   # Agentless stubs (racks.csv rows, Slurm-only nodes) are not pending
   # agents — they may never run an agent at all.
   if (status %in% c("inventory_only", "slurm_only"))
