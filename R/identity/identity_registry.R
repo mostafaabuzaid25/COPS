@@ -104,6 +104,14 @@ cops_registry_schema <- function() {
       capabilities_json TEXT,
       health_json TEXT,
       virt_json TEXT,
+      inventory_state TEXT,
+      identity_state TEXT,
+      desired_profile TEXT,
+      agent_bmc_ip TEXT,
+      bmc_ip_source TEXT,
+      bmc_ip_detected_at TEXT,
+      canonical_id TEXT,
+      last_reconciled_at TEXT,
       created_at TEXT,
       updated_at TEXT
     )",
@@ -244,7 +252,43 @@ cops_registry_schema <- function() {
       repo_key_hash TEXT,
       agent_id TEXT
     )",
-    "CREATE INDEX IF NOT EXISTS idx_bootstrap_job ON bootstrap_tokens(job_id)"
+    "CREATE INDEX IF NOT EXISTS idx_bootstrap_job ON bootstrap_tokens(job_id)",
+    # Identity reconciliation audit (BMC-IP canonical model): every
+    # automatic identity-field correction to racks.csv lands here —
+    # field, old/new value, source, reason.  Append-only.
+    "CREATE TABLE IF NOT EXISTS identity_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id TEXT NOT NULL,
+      changed_at TEXT NOT NULL,
+      field TEXT NOT NULL,
+      old_value TEXT,
+      new_value TEXT,
+      source TEXT,
+      reason TEXT,
+      job_id TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_identity_history_asset
+       ON identity_history(asset_id, changed_at)",
+    # Desired-vs-effective profile dispatch ledger — one row per
+    # profile-apply operation (single or batch child).  Stages follow the
+    # PROFILE_* lifecycle; group_id links a batch's children.
+    "CREATE TABLE IF NOT EXISTS profile_jobs (
+      job_id TEXT PRIMARY KEY,
+      asset_id TEXT NOT NULL,
+      requested_by TEXT,
+      desired_profile TEXT,
+      profile_mode TEXT,
+      request_id TEXT,
+      group_id TEXT,
+      state TEXT DEFAULT 'PROFILE_QUEUED',
+      detail TEXT,
+      inventory_revision TEXT,
+      created_at TEXT,
+      dispatched_at TEXT,
+      finished_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_profile_jobs_asset ON profile_jobs(asset_id)",
+    "CREATE INDEX IF NOT EXISTS idx_profile_jobs_group ON profile_jobs(group_id)"
   )
 }
 
@@ -265,7 +309,13 @@ cops_registry_schema <- function() {
 #           detector_schema, detection_json, network_json.  They were
 #           added to ASSET_COLUMNS under v6 without a bump, so a v6-stamped
 #           database skipped the additive sweep; this version re-runs it.
-COPS_REGISTRY_SCHEMA_VERSION <- 7L
+#   7 -> 8: BMC-IP canonical identity + unracked-asset model.  assets gains
+#           inventory_state/identity_state/desired_profile/agent_bmc_ip/
+#           bmc_ip_source/bmc_ip_detected_at/canonical_id/
+#           last_reconciled_at; new identity_history (audit of automatic
+#           CSV identity writes) and profile_jobs (desired-vs-effective
+#           profile dispatch ledger) tables.
+COPS_REGISTRY_SCHEMA_VERSION <- 8L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -473,6 +523,9 @@ ASSET_COLUMNS <- c(
   "detected_profile", "detector_schema", "detection_json", "network_json",
   "profile_mode", "profile_source", "profile_previous",
   "routes_json", "capabilities_json", "health_json", "virt_json",
+  "inventory_state", "identity_state", "desired_profile",
+  "agent_bmc_ip", "bmc_ip_source", "bmc_ip_detected_at",
+  "canonical_id", "last_reconciled_at",
   "created_at", "updated_at")
 
 #' Insert or update an asset record.  Only supplied (non-NULL) fields are

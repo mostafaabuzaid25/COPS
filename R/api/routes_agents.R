@@ -54,7 +54,11 @@ cops_route_agents_enroll_csr <- function(params, actor) {
     profile_mode = as.character(params$profile_mode %||% "")[1L],
     effective_profile =
       as.character(params$effective_profile %||% "")[1L],
-    detector_schema = as.character(params$detector_schema %||% "")[1L])
+    detector_schema = as.character(params$detector_schema %||% "")[1L],
+    bmc_ip = as.character(params$bmc_ip %||% "")[1L],
+    bmc_ip_source = as.character(params$bmc_ip_source %||% "")[1L],
+    bmc_ip_detected_at =
+      as.character(params$bmc_ip_detected_at %||% "")[1L])
 }
 
 cops_route_agents_user_activity <- function(params, actor) {

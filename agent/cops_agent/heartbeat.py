@@ -89,6 +89,13 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
     health = health_fn() or {}
     os_ident = ident.get("os") or {}
     asset = ident.get("asset") or {}
+    bmc = ("", "", "")
+    try:
+        from .bmc_detect import detect_bmc_ip
+        bmc = detect_bmc_ip(getattr(cfg, "state_dir", None)) or bmc
+        bmc = tuple(x or "" for x in bmc)
+    except Exception:
+        pass
     addrs = []
     for iface in ((ident.get("network") or {}).get("interfaces") or []):
         for a in iface.get("addresses") or []:
@@ -118,6 +125,11 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
                           else getattr(cfg, "network_facts", {})),
         "hostname": os_ident.get("hostname"),
         "fqdn": os_ident.get("fqdn"),
+        # BMC-IP canonical identity (local in-band detection, cached) —
+        # management reconciles agent <-> racks.csv on this key.
+        "bmc_ip": bmc[0],
+        "bmc_ip_source": bmc[1],
+        "bmc_ip_detected_at": bmc[2],
         "addresses": addrs,
         "machine_id_hash": asset.get("machine_id_hash"),
         "product_uuid": asset.get("product_uuid"),

@@ -1569,6 +1569,7 @@ def _edge_heartbeat(payload, peer_fp=""):
         version = payload.get("version")
         hostname = str(payload.get("hostname") or "").strip() or None
         fqdn = str(payload.get("fqdn") or "").strip() or None
+        bmc_in = str(payload.get("bmc_ip") or "").strip() or None
 
         # The reported certificate_fingerprint must equal the TLS peer's —
         # an agent may not claim a different identity's certificate.
@@ -1601,6 +1602,7 @@ def _edge_heartbeat(payload, peer_fp=""):
                     ("machine_id_hash", payload.get("machine_id_hash")),
                     ("product_uuid", payload.get("product_uuid")),
                     ("serial", payload.get("serial")),
+                    ("agent_bmc_ip", bmc_in),
                     ("certificate_fingerprint",
                      payload.get("certificate_fingerprint"))))
 
@@ -1672,6 +1674,16 @@ def _edge_heartbeat(payload, peer_fp=""):
                 "evidence": ev or {},
                 "operational_role":
                     payload.get("operational_role") or ""})
+
+        # BMC-IP canonical identity — the agent-reported value lands on
+        # agent_bmc_ip (the inventory-owned bmc_ip column is never
+        # overwritten by a heartbeat); a changed value queues the R
+        # reconcile via `dirty` above.
+        if bmc_in:
+            fields["agent_bmc_ip"] = bmc_in
+            for bk in ("bmc_ip_source", "bmc_ip_detected_at"):
+                if payload.get(bk) is not None:
+                    fields[bk] = str(payload[bk])
 
         if row is None:
             cols = ["asset_id", "created_at", "update_channel",

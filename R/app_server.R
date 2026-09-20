@@ -1698,6 +1698,35 @@ server <- function(input, output, session) {
 
   # --- rack commissioning --------------------------------------------------
 
+  # Single commission entry point — empty-U clicks AND unracked Assign-to-
+  # Rack both open this same modal (one shared placement form).  An
+  # unracked_id preselects the agent in the dialog's Unracked picker and
+  # fills its reported identity.
+  commission_open <- function(rack, ru, height, unracked_id = NULL) {
+    layout <- rack_layout()
+    rack_opts <- cops_rack_choices(layout)
+    unracked <- tryCatch(cops_unracked_assets(), error = function(e) NULL)
+    unracked_sel <- NULL
+    if (!is.null(unracked_id) && nzchar(unracked_id) &&
+        !is.null(unracked) && nrow(unracked) &&
+        unracked_id %in% as.character(unracked$asset_id)) {
+      unracked_sel <- as.list(unracked[
+        unracked$asset_id == unracked_id, , drop = FALSE])
+    }
+    showModal(modalDialog(
+      title = sprintf("Commission %s / U%d (%dU)", rack, ru, height),
+      size = "m",
+      easyClose = TRUE,
+      cops_commission_modal(rack, ru, height, rack_opts,
+                            unracked = unracked,
+                            unracked_selected = unracked_sel),
+      footer = tagList(
+        modalButton("Cancel"),
+        cops_action_button("commission_run", "Commission", class = "btn btn-success")
+      )
+    ))
+  }
+
   observeEvent(input$rack_commission, {
     payload <- input$rack_commission
     if (is.null(payload) || !nzchar(payload)) return()
@@ -1707,18 +1736,7 @@ server <- function(input, output, session) {
     ru <- as.integer(parts[2])
     height <- as.integer(parts[3])
     if (is.na(ru) || is.na(height)) return()
-    layout <- rack_layout()
-    rack_opts <- cops_rack_choices(layout)
-    showModal(modalDialog(
-      title = sprintf("Commission %s / U%d (%dU)", rack, ru, height),
-      size = "m",
-      easyClose = TRUE,
-      cops_commission_modal(rack, ru, height, rack_opts),
-      footer = tagList(
-        modalButton("Cancel"),
-        cops_action_button("commission_run", "Commission", class = "btn btn-success")
-      )
-    ))
+    commission_open(rack, ru, height)
   })
 
   output$commission_custom_profile <- renderUI({
@@ -1819,11 +1837,56 @@ server <- function(input, output, session) {
       inventory <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
       ssh_host <- trimws(cops_or_dash(input$commission_ssh_host, ""))
       if (!nzchar(ssh_host)) ssh_host <- base
+      bmc_in <- trimws(cops_or_dash(input$commission_bmc_ip, ""))
+      # Commissioning an unracked agent: the row's BMC IP must be that
+      # agent's canonical identity — validate it against the agent record
+      # and reject a BMC already owned by a different live asset.
+      unracked_aid <- cops_or_dash(input$commission_unracked, "")
+      if (nzchar(unracked_aid) &&
+          identical(cops_or_dash(input$commission_src, "new"), "unracked")) {
+        ua <- tryCatch(cops_registry_get_asset(unracked_aid),
+                       error = function(e) NULL)
+        if (is.null(ua)) {
+          output$commission_result <- renderUI(div(
+            class = "cops-commission-error",
+            "Selected unracked agent no longer exists."))
+          return()
+        }
+        u_bmc <- cops_bmc_ip_normalize(ua$agent_bmc_ip %||% ua$bmc_ip)
+        if (!is.na(u_bmc) && nzchar(bmc_in) &&
+            !identical(u_bmc, cops_bmc_ip_normalize(bmc_in))) {
+          output$commission_result <- renderUI(div(
+            class = "cops-commission-error",
+            sprintf("BMC IP %s does not match the agent's reported %s.",
+                    bmc_in, u_bmc)))
+          return()
+        }
+        if (!is.na(u_bmc) && !nzchar(bmc_in)) bmc_in <- u_bmc
+      }
+      if (nzchar(bmc_in)) {
+        bn <- cops_bmc_ip_normalize(bmc_in)
+        if (is.na(bn)) {
+          output$commission_result <- renderUI(div(
+            class = "cops-commission-error",
+            sprintf("'%s' is not a valid BMC IP.", bmc_in)))
+          return()
+        }
+        # One BMC IP = one active asset — uniqueness across live rows.
+        other_bmc <- vapply(inventory$bmc_ip, cops_bmc_ip_normalize,
+                            character(1))
+        if (any(!is.na(other_bmc) & other_bmc == bn)) {
+          output$commission_result <- renderUI(div(
+            class = "cops-commission-error",
+            sprintf("BMC IP %s is already assigned in inventory.", bn)))
+          return()
+        }
+        bmc_in <- bn
+      }
       row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
         height = as.character(height), cluster = cluster,
         ssh_host = ssh_host,
         profile = node_profile,
-        bmc_ip = trimws(cops_or_dash(input$commission_bmc_ip, "")),
+        bmc_ip = bmc_in,
         bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
         bmc_check = trimws(cops_or_dash(input$commission_bmc_check, "")),
         stringsAsFactors = FALSE)
@@ -1834,6 +1897,14 @@ server <- function(input, output, session) {
         output$commission_result <- renderUI(div(class = "cops-commission-error",
           "Could not update inventory."))
         return()
+      }
+      # A commissioned unracked agent binds to the row immediately —
+      # reconciliation confirms the BMC match and flips state to RACKED.
+      if (nzchar(unracked_aid) &&
+          identical(cops_or_dash(input$commission_src, "new"), "unracked") &&
+          exists("cops_reconcile_asset_identity", mode = "function")) {
+        tryCatch(cops_reconcile_asset_identity(unracked_aid),
+                 error = function(e) NULL)
       }
       layout_trigger(layout_trigger() + 1)
     }
@@ -7636,6 +7707,29 @@ server <- function(input, output, session) {
               uiOutput("cfg_inventory_result")
             )
           ),
+          tabPanel("Unracked Assets",
+            div(class = "cops-asset-panel cops-asset-panel-unracked",
+              div(class = "cops-asset-panel-head",
+                div(
+                  div(class = "cops-asset-panel-eyebrow", "Live registry"),
+                  tags$h3("Unracked assets"),
+                  tags$p(
+                    "Reporting agents with no racks.csv placement. Fully operational — metrics, updates and profile management all work; commission binds them to a rack position."
+                  )
+                ),
+                span(class = "cops-asset-panel-chip", icon("satellite-dish"), " Agent-reported identity")
+              ),
+              div(class = "cops-asset-toolbar",
+                cops_unracked_batch_bar("unracked_")
+              ),
+              div(class = "cops-asset-table-wrap",
+                  `data-batch-scope` = "unracked_",
+                  `data-check-input` = "unracked_selection",
+                  `data-assign-input` = "unracked_assign",
+                  uiOutput("cfg_unracked_table")),
+              uiOutput("cfg_unracked_result")
+            )
+          ),
           tabPanel("Retired Assets",
             div(class = "cops-asset-panel cops-asset-panel-retired",
               div(class = "cops-asset-panel-head",
@@ -8691,6 +8785,120 @@ server <- function(input, output, session) {
       tags$tbody(body_rows)
     )
   })
+
+  # --- Unracked Assets (live registry, no racks.csv row) ------------------
+
+  unracked_assets <- reactive({
+    req(session_capability_cached("inventory:view"))
+    inv_table_trigger()
+    inv_file_version()
+    invalidateLater(30000)   # live agents arrive/place between refreshes
+    df <- tryCatch(cops_unracked_assets(), error = function(e) NULL)
+    if (is.null(df) || !nrow(df)) return(df)
+    df$state_label <- vapply(seq_len(nrow(df)), function(i)
+      cops_agent_status_label(as.list(df[i, , drop = FALSE])),
+      character(1))
+    df
+  })
+
+  output$cfg_unracked_table <- renderUI({
+    req(session_capability_cached("inventory:view"))
+    assets <- unracked_assets()
+    cops_unracked_table(
+      assets,
+      can_commission = session_capability_cached("inventory:commission"),
+      can_profile = session_capability_cached("agent:profile:manage"),
+      ns_prefix = "unracked_")
+  })
+
+  # Per-row Assign to Rack — opens the SAME commission modal used by the
+  # rack empty-U flow, with this agent preselected (single shared form).
+  observeEvent(input$unracked_assign, {
+    aid <- cops_registry_str(input$unracked_assign)
+    if (is.na(aid) || !nzchar(aid)) return()
+    if (!session_capability_cached("inventory:commission")) return()
+    layout <- rack_layout()
+    commission_open("1", 1L, 1L, unracked_id = aid)
+  }, ignoreInit = TRUE)
+
+  # Batch profile apply — client reports the checked asset_ids; the shared
+  # confirm overlay previews the change, then the batch service dispatches
+  # one agent.set_profile job per asset (independent results).
+  unracked_batch_stage <- reactiveVal(NULL)
+  observeEvent(input$unracked_selection, {
+    sel <- input$unracked_selection
+    if (is.null(sel) || !is.list(sel)) return()
+    staged <- list(assets = as.character(sel$assets %||% character(0)),
+                   profile = cops_or_dash(sel$profile, "auto"),
+                   scope = cops_or_dash(sel$scope, "unracked"),
+                   nonce = cops_confirm_new_nonce())
+    unracked_batch_stage(staged)
+    if (!length(staged$assets)) return()
+    if (!session_capability_cached("agent:profile:manage")) {
+      showNotification("Not permitted: agent:profile:manage",
+                       type = "error", duration = 5)
+      return()
+    }
+    assets <- tryCatch(cops_unracked_assets(), error = function(e) NULL)
+    cur <- vapply(staged$assets, function(aid) {
+      a <- if (!is.null(assets))
+        assets[assets$asset_id == aid, , drop = FALSE] else NULL
+      if (is.null(a) || !nrow(a)) return("unknown")
+      m <- cops_or_dash(a$profile_mode[1], "auto")
+      if (identical(m, "locked"))
+        cops_or_dash(a$desired_profile[1] %||% a$profile[1], "?")
+      else "auto"
+    }, character(1))
+    cur_tab <- sort(table(cur), decreasing = TRUE)
+    mix <- paste(sprintf("%d currently %s", as.integer(cur_tab),
+                         toupper(names(cur_tab))), collapse = ", ")
+    cops_browser_confirm(session,
+      title = sprintf("Change profile on %d asset%s?",
+                      length(staged$assets),
+                      if (length(staged$assets) == 1L) "" else "s"),
+      message = paste0(
+        "This updates the desired profile in inventory and sends a ",
+        "profile reconfiguration request to each online agent."),
+      confirm_label = sprintf("Apply to %d", length(staged$assets)),
+      severity = "warning",
+      details = list(`New profile` = toupper(staged$profile),
+                     `Current` = mix),
+      confirm_id = "unracked_batch_confirm",
+      cancel_id = "unracked_batch_cancel",
+      request_id = staged$nonce)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$unracked_batch_confirm, {
+    staged <- unracked_batch_stage()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$unracked_batch_confirm, staged$nonce)) {
+      cops_confirm_reenable(session); return()
+    }
+    unracked_batch_stage(NULL)
+    res <- tryCatch(cops_svc_agent_profile_batch(
+      staged$assets, staged$profile,
+      actor = cops_or_dash(session_user(), "operator")),
+      error = function(e) list(ok = FALSE,
+                               error = list(message = conditionMessage(e))))
+    if (isTRUE(res$ok)) {
+      d <- res$data
+      showNotification(sprintf(
+        "Profile %s dispatched: %d queued, %d skipped, %d failed",
+        toupper(staged$profile),
+        length(d$dispatched %||% list()),
+        length(d$skipped %||% list()),
+        length(d$failed %||% list())), type = "message", duration = 6)
+      inv_table_trigger(inv_table_trigger() + 1L)
+    } else {
+      showNotification(sprintf("Batch profile failed: %s",
+        cops_or_dash(res$error$message, "error")),
+        type = "error", duration = 8)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$unracked_batch_cancel, {
+    unracked_batch_stage(NULL)
+  }, ignoreInit = TRUE)
 
   # Bulk rebuild: every live agent is treated as a bulk inventory input —
   # matched rows get agent-normalized hostname/profile/type, unmatched live

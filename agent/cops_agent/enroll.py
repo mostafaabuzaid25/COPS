@@ -502,6 +502,13 @@ def cmd_setup(args):
     except Exception:
         det = {}
     try:
+        from .bmc_detect import detect_bmc_ip
+        bmc = detect_bmc_ip(
+            getattr(args, "state_dir", None) or None) or ("", "", "")
+        bmc = tuple(x or "" for x in bmc)
+    except Exception:
+        bmc = ("", "", "")
+    try:
         hostport = server.split("://")[-1].split("/")[0]
         host, _, _p = hostport.rpartition(":")
         host = (host or hostport).strip("[]")
@@ -540,6 +547,11 @@ def cmd_setup(args):
         "network_facts": net_facts,
         "hostname": cn,
         "fqdn": socket.getfqdn(),
+        # BMC-IP canonical identity — local in-band detection, never a
+        # hostname-derived guess.
+        "bmc_ip": bmc[0],
+        "bmc_ip_source": bmc[1],
+        "bmc_ip_detected_at": bmc[2],
         # The build actually installed — the registry uses this as version
         # evidence, so report it even when the caller passes no --version.
         "agent_version": args.version or agent_version(),

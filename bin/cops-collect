@@ -138,7 +138,10 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
                         detection_evidence = p$detection_evidence,
                         detection_confidence = p$detection_confidence %||% "",
                         operational_role = p$operational_role %||% "",
-                        network_facts = p$network_facts)
+                        network_facts = p$network_facts,
+                        bmc_ip = p$bmc_ip %||% "",
+                        bmc_ip_source = p$bmc_ip_source %||% "",
+                        bmc_ip_detected_at = p$bmc_ip_detected_at %||% "")
     },
     "agent-enroll-token" = {
       p <- read_payload(args[2])

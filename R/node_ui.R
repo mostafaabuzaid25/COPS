@@ -1476,14 +1476,57 @@ cops_rack_choices <- function(layout) {
   racks
 }
 
-cops_commission_modal <- function(rack, ru, height, rack_choices = character(0)) {
+cops_commission_modal <- function(rack, ru, height, rack_choices = character(0),
+                                  unracked = NULL, unracked_selected = NULL) {
   # Cluster dropdown: labels are display names (e.g. "Cluster A"), values are
   # internal names (e.g. "cluster-a").  This ensures the CSV stores the
   # internal cluster name, not the display name.
   cluster_opts <- c("unassigned" = "unassigned",
                     setNames(unname(COPS_CLUSTER_NAMES), names(COPS_CLUSTER_NAMES)))
+  # Commission source — an unracked live agent's reported identity fills the
+  # form; "New Asset" keeps the manual path.  Placement (rack/RU/height)
+  # always stays operator-chosen.
+  unracked_opts <- cops_unracked_choices(unracked)
+  has_unracked <- length(unracked_opts) > 0L
+  src <- if (!is.null(unracked_selected)) "unracked" else "new"
+  sel_host <- if (!is.null(unracked_selected))
+    cops_or_dash(unracked_selected$display_name, "") else ""
+  sel_bmc <- if (!is.null(unracked_selected))
+    cops_or_dash(unracked_selected$bmc, "") else ""
+  sel_prof <- if (!is.null(unracked_selected))
+    tolower(cops_or_dash(unracked_selected$profile, "")) else ""
+  prof_sel <- if (nzchar(sel_prof) &&
+                  sel_prof %in% unlist(COPS_PROFILE_CHOICES))
+    sel_prof else "gpu"
   tagList(
     div(class = "cops-commission",
+      if (has_unracked) tagList(
+        div(class = "cops-commission-source",
+          tags$label("Commission Source"),
+          div(class = "cops-commission-src-radios",
+            tags$label(tags$input(type = "radio", name = "commission_src",
+              value = "new", checked = if (src == "new") "checked" else NULL),
+              " New Asset"),
+            tags$label(tags$input(type = "radio", name = "commission_src",
+              value = "unracked",
+              checked = if (src == "unracked") "checked" else NULL),
+              " Unracked Agent")),
+          selectInput("commission_unracked", "Unracked Agent",
+            choices = c("(choose)" = "", unracked_opts),
+            selected = if (!is.null(unracked_selected))
+              unracked_selected$asset_id else "", width = "100%")),
+        tags$script(HTML(paste0(
+          "window.__copsUnrackedPrefill=",
+          jsonlite::toJSON(unracked_prefill_map(unracked),
+                           auto_unbox = TRUE), ";",
+          "$(document).off('change.copsUnracked').on('change.copsUnracked',",
+          "'#commission_unracked',function(){",
+          "var r=(window.__copsUnrackedPrefill||{})[this.value]||{};",
+          "$('#commission_base').val(r.hostname||'').trigger('change');",
+          "$('#commission_bmc_ip').val(r.bmc_ip||'').trigger('change');",
+          "if(r.profile)$('#commission_profile').val(r.profile).trigger('change');",
+          "});")))
+      ) else NULL,
       fluidRow(
         column(4, selectInput("commission_rack", "Rack",
                  choices = rack_choices, selected = rack, width = "100%")),
@@ -1496,10 +1539,11 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
         column(6, selectInput("commission_cluster", "Cluster",
                  choices = cluster_opts, selected = "unassigned", width = "100%")),
         column(6, selectInput("commission_profile", "Profile",
-                 choices = COPS_PROFILE_CHOICES, selected = "gpu", width = "100%"))
+                 choices = COPS_PROFILE_CHOICES, selected = prof_sel,
+                 width = "100%"))
       ),
       uiOutput("commission_custom_profile"),
-      textInput("commission_base", "Hostname",
+      textInput("commission_base", "Hostname", value = sel_host,
                 placeholder = "e.g. comp333", width = "100%"),
       uiOutput("commission_names"),
       div(class = "cops-commission-note",
@@ -1508,7 +1552,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
       textInput("commission_ssh_host", "SSH Host", value = "",
                 placeholder = "defaults to hostname", width = "100%"),
       fluidRow(
-        column(4, textInput("commission_bmc_ip", "BMC IP", value = "",
+        column(4, textInput("commission_bmc_ip", "BMC IP", value = sel_bmc,
                             placeholder = "e.g. 10.0.0.1")),
         column(4, textInput("commission_bmc_user", "BMC User", value = "",
                             placeholder = "e.g. root")),

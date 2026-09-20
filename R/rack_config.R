@@ -167,15 +167,27 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
   frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS), drop = FALSE]
 }
 
-#' Inventory maintenance pass — registry-side upkeep only (extras import,
-#' reconcile).  Called by the collection/refresh cycle, never by read
-#' paths.  racks.csv is desired state and is not modified.
+#' Inventory maintenance pass — registry-side upkeep (extras import,
+#' reconcile) plus the identity reconciliation sweep: live agents are
+#' re-matched against the current racks.csv on every cycle (changed-only
+#' by default; a full pass whenever the file's content revision moved —
+#' the "on rack.csv reload" trigger).  Automatic writes are restricted to
+#' identity fields via cops_inventory_identity_commit; rack/ru/height are
+#' never touched here.
 cops_inventory_maintenance <- function(path = NULL) {
   if (is.null(path)) {
     path <- if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else ""
   }
   if (!nzchar(path)) return(invisible(FALSE))
   invisible(cops_inventory_frame(path, mutate = TRUE))
+  if (exists("cops_reconcile_fleet", mode = "function")) {
+    rev <- tryCatch(cops_inventory_revision(path), error = function(e) "")
+    full <- !identical(rev,
+                       .cops_reconcile_env$inventory_rev %||% "")
+    tryCatch(cops_reconcile_fleet(path = path, changed_only = !full),
+             error = function(e) NULL)
+    .cops_reconcile_env$inventory_rev <- rev
+  }
 }
 
 #' Populate the derived/live columns of an inventory frame.  The file only

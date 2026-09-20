@@ -524,7 +524,9 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
                               detected_profile = "", detection_evidence = NULL,
                               detection_confidence = "", operational_role = "",
                               network_facts = NULL, profile_mode = "",
-                              effective_profile = "", detector_schema = "") {
+                              effective_profile = "", detector_schema = "",
+                              bmc_ip = "", bmc_ip_source = "",
+                              bmc_ip_detected_at = "") {
   row <- cops_agent_enroll_token_consume(token)
   if (is.null(row)) {
     return(list(ok = FALSE, error = list(status = "authorization",
@@ -611,6 +613,20 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     # post-enroll heartbeat's TLS peer resolves through this value, so no
     # credential-free TOFU window exists between enrollment and binding.
     certificate_fingerprint = signed$fingerprint,
+    # BMC-IP canonical identity reported at enrollment — reconciliation
+    # matches it against racks.csv right after the upsert below.
+    agent_bmc_ip = {
+      b <- cops_bmc_ip_normalize(bmc_ip)
+      if (!is.na(b)) b else NULL
+    },
+    bmc_ip_source = {
+      s <- cops_registry_str(bmc_ip_source)
+      if (!is.na(s) && nzchar(s)) s else NULL
+    },
+    bmc_ip_detected_at = {
+      t <- cops_registry_str(bmc_ip_detected_at)
+      if (!is.na(t) && nzchar(t)) t else NULL
+    },
     status = "registered")
   # Detection + route facts — provenance for the effective profile and
   # the verified management route COPS may use for this agent.
@@ -697,6 +713,12 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   if (!is.na(bs_job) && nzchar(bs_job)) {
     tryCatch(cops_agent_bootstrap_bind(bs_job, agent_id, asset_id,
                                      hostname = hostname),
+             error = function(e) NULL)
+  }
+  # Reconcile at registration — a fresh agent binds to its racks.csv row
+  # by BMC IP immediately, or lands UNRACKED (never enrollment-pending).
+  if (exists("cops_reconcile_asset_identity", mode = "function")) {
+    tryCatch(cops_reconcile_asset_identity(asset_id, con = con),
              error = function(e) NULL)
   }
   list(ok = TRUE, data = list(
@@ -815,6 +837,21 @@ cops_agent_heartbeat <- function(payload) {
     machine_id_hash = cops_registry_str(payload$machine_id_hash),
     product_uuid = cops_registry_str(payload$product_uuid),
     serial = cops_registry_str(payload$serial),
+    # BMC-IP canonical identity — the agent-reported value lands on
+    # agent_bmc_ip (never overwriting inventory's bmc_ip); reconciliation
+    # decides whether it becomes the bound canonical_id.
+    agent_bmc_ip = {
+      b <- cops_bmc_ip_normalize(payload$bmc_ip)
+      if (!is.na(b)) b else NULL
+    },
+    bmc_ip_source = {
+      s <- cops_registry_str(payload$bmc_ip_source)
+      if (!is.na(s) && nzchar(s)) s else NULL
+    },
+    bmc_ip_detected_at = {
+      t <- cops_registry_str(payload$bmc_ip_detected_at)
+      if (!is.na(t) && nzchar(t)) t else NULL
+    },
     agent_version = cops_registry_str(payload$version),
     api_version = cops_registry_str(payload$api_version),
     schema_version = cops_registry_str(payload$schema_version),
@@ -1001,6 +1038,20 @@ cops_agent_heartbeat <- function(payload) {
       con)
   }
 
+  # BMC-IP canonical reconciliation — a changed BMC identity or hostname
+  # re-matches this agent against racks.csv (identity fields only; the
+  # controlled writer inside never touches placement).
+  bmc_now <- cops_bmc_ip_normalize(payload$bmc_ip)
+  bmc_prev <- cops_bmc_ip_normalize(
+    (prev %||% list())$agent_bmc_ip %||% (prev %||% list())$bmc_ip)
+  if (exists("cops_reconcile_asset_identity", mode = "function") &&
+      (isTRUE(hostname_changed) ||
+       !identical(is.na(bmc_now), is.na(bmc_prev)) ||
+       (!is.na(bmc_now) && !identical(bmc_now, bmc_prev)))) {
+    tryCatch(cops_reconcile_asset_identity(asset_id, con = con),
+             error = function(e) NULL)
+  }
+
   # Desired state: pending update request survives agent downtime.
   asset <- cops_registry_get_asset(asset_id, con)
   desired <- NULL
@@ -1008,6 +1059,15 @@ cops_agent_heartbeat <- function(payload) {
   iv <- cops_registry_str(asset$installed_version %||% "")
   if (!is.na(dv) && !identical(dv, iv)) {
     desired <- list(agent_version = dv)
+  }
+  # Desired profile — an operator-assigned profile the agent has not yet
+  # confirmed effective rides the heartbeat reply so a managed node can
+  # converge without a poll loop on the management side.
+  dp <- cops_registry_str(asset$desired_profile %||% NA)
+  eff <- cops_registry_str(asset$profile %||% "")
+  if (!is.na(dp) && nzchar(dp) && !identical(dp, "auto") &&
+      !identical(dp, eff)) {
+    desired$profile <- dp
   }
   # Server-advised heartbeat cadence — lets management tune fleet load
   # centrally without touching per-node config files.
