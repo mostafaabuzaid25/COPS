@@ -77,7 +77,16 @@ cops_job_store_init <- function(con) {
   for (jc in c("job_type TEXT", "stage TEXT", "progress_done INTEGER",
                "progress_total INTEGER", "worker_id TEXT",
                "lease_until TEXT", "heartbeat_at TEXT",
-               "completed_at TEXT", "asset_id TEXT")) {
+               "completed_at TEXT", "asset_id TEXT",
+               # P4 engine columns: queue time, owning worker pid, retry
+               # counters, sanitized payload/result/checkpoint blobs,
+               # cooperative cancel flag, retry lineage, delayed retry.
+               "queued_at TEXT", "worker_pid INTEGER",
+               "attempt INTEGER", "max_attempts INTEGER",
+               "payload_json TEXT", "result_json TEXT",
+               "checkpoint_json TEXT", "cancel_requested INTEGER",
+               "retry_of_job_id TEXT", "next_attempt_at TEXT",
+               "queue_wait_ms REAL", "exec_ms REAL")) {
     cname <- strsplit(jc, " ")[[1L]][1L]
     if (!(cname %in% jcols))
       DBI::dbExecute(con, sprintf("ALTER TABLE jobs ADD COLUMN %s", jc))
@@ -86,6 +95,28 @@ cops_job_store_init <- function(con) {
     ON jobs(state, created_at)")
   DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_type_created
     ON jobs(job_type, created_at)")
+  # Claim scan: oldest eligible queued job first.
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_claim
+    ON jobs(state, queued_at)")
+  # Lease reaper: running rows whose lease expired.
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_lease
+    ON jobs(state, lease_until)")
+  # Idempotency dedup: one active job per (actor, type, key).
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_idem_active
+    ON jobs(actor, job_type, idempotency_key, state)")
+  # Worker registry — a live row = one running bin/cops-jobs-worker
+  # process.  heartbeat_at freshness is the liveness signal for
+  # backpressure kicks; lease_until bounds a dead worker's claim window.
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS job_workers (
+    worker_id TEXT PRIMARY KEY,
+    pid INTEGER, host TEXT, job_id TEXT,
+    started_at TEXT, heartbeat_at TEXT, lease_until TEXT)")
+  # Bounded timing metrics — worker-side queue/exec/chunk durations.
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS job_metrics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT, metric TEXT, value REAL, created_at TEXT)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_job_metrics_job
+    ON job_metrics(job_id, id)")
   cops_job_store_import_jsonl(con)
   invisible(TRUE)
 }
@@ -222,6 +253,7 @@ cops_job_record <- function(job) {
     requested_by = as.character(job$requested_by %||% job$actor %||% ""),
     status = as.character(job$status %||% ""),
     state = as.character(job$state %||% job$status %||% ""),
+    stage = as.character(job$stage %||% ""),
     progress = as.numeric(job$progress %||% 0),
     message = cops_job_sanitize(as.character(job$message %||% "")),
     exit_code = if (is.null(job$exit_code)) "" else as.character(job$exit_code),
@@ -241,10 +273,10 @@ cops_job_row_write <- function(con, rec) {
   DBI::dbExecute(con,
     "INSERT OR REPLACE INTO jobs
        (id, job_id, parent_job_id, request_id, idempotency_key, type,
-        target, command, actor, requested_by, status, state, progress,
-        message, exit_code, error_code, log, created_at, started_at,
-        updated_at, finished_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        target, command, actor, requested_by, status, state, stage,
+        progress, message, exit_code, error_code, log, created_at,
+        started_at, updated_at, finished_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     params = unname(rec))
   invisible(TRUE)
 }
@@ -323,12 +355,31 @@ cops_job_history <- function(limit = 500L) {
 }
 
 #' Job lifecycle states.  Terminal jobs release idempotency keys and busy
-#' state; active jobs block duplicates.
+#' state; active jobs block duplicates.  The engine vocabulary (queued/
+#' running/waiting/cancelling/completed/completed_with_errors/failed/
+#' cancelled/interrupted) is stored in `state`; `status` carries the
+#' legacy spelling (done/partial/...) the existing UI renders.  Both
+#' vocabularies are covered here so active/terminal tests work on either.
 COPS_JOB_ACTIVE_STATES   <- c("queued", "dispatched", "running", "verifying",
-                              "pending")
+                              "pending", "waiting", "cancelling",
+                              "preflight", "accepted", "downloading",
+                              "installing", "restarting",
+                              "heartbeat_waiting")
 COPS_JOB_TERMINAL_STATES <- c("done", "success", "failed", "cancelled",
                               "canceled", "timeout", "unconfirmed",
-                              "rolled_back", "partial")
+                              "rolled_back", "partial", "completed",
+                              "completed_with_errors", "interrupted")
+
+#' Map the engine's canonical state onto the legacy `status` spelling the
+#' Jobs UI renders.  Unknown values pass through unchanged.
+cops_job_engine_status <- function(state) {
+  switch(tolower(as.character(state %||% "")),
+    completed              = "done",
+    completed_with_errors  = "partial",
+    waiting                = "running",
+    cancelling             = "running",
+    tolower(as.character(state %||% "")))
+}
 
 cops_job_is_active <- function(job) {
   st <- tolower(as.character(job$status %||% job$state %||% ""))

@@ -25,6 +25,10 @@ source("R/auth_mode.R")
 source("R/auth_permissions.R")
 source("R/auth_core.R")
 source("R/job_store.R")
+# Engine fixtures: the jobs engine layer is needed to seed claimable-type
+# rows (job_type set) — the detail panel gates cancel/retry on it.
+source("R/identity/identity_registry.R")
+source("R/jobs/engine.R")
 
 coll <- Sys.getenv("COPS_COLLECTION_DIR")
 dir.create(file.path(coll, "merged"), recursive = TRUE, showWarnings = FALSE)
@@ -393,6 +397,54 @@ for (i in 4:12) {
            sprintf("unr%03d", i), "AGENT UPDATE", "done",
            sprintf("child %d", i), progress = 1, parent = "job-fleet-2")
 }
+
+# --- Fixture engine jobs -----------------------------------------------------
+# Claimable-type rows exercise the detail panel's engine controls (Cancel on
+# non-terminal cancellable types, Retry on terminal rows) and the live event
+# stream wiring.  No worker ever runs in the fixture, so states are stable.
+seed_engine_job <- function(id, job_type, state, stage, progress = 0,
+                            target = "all", command = "", message = "",
+                            type = "engine") {
+  con <- cops_job_db()
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  DBI::dbExecute(con, "BEGIN IMMEDIATE")
+  ok <- tryCatch({
+    cops_engine_job_insert(con, list(
+      id = id, job_type = job_type, type = type, target = target,
+      command = command, actor = "root", message = message))
+    upd <- list(state = state, stage = stage, progress = progress,
+                status = cops_job_engine_status(state),
+                message = message)
+    if (state %in% c("running", "waiting", "cancelling") ||
+        state %in% COPS_JOB_TERMINAL_STATES)
+      upd$started_at <- cops_job_now()
+    if (state %in% COPS_JOB_TERMINAL_STATES)
+      upd$finished_at <- cops_job_now()
+    cops_engine_job_update(con, id, upd)
+    TRUE
+  }, error = function(e) { DBI::dbExecute(con, "ROLLBACK"); stop(e) })
+  DBI::dbExecute(con, "COMMIT")
+  invisible(ok)
+}
+seed_engine_job("job-eng-queued", "collection.full", "queued", "QUEUED",
+                target = "all", command = "FETCH DATA", type = "collection",
+                message = "Queued — waiting for a worker slot")
+seed_engine_job("job-eng-run", "profile.batch", "running", "RUNNING",
+                progress = 0.4, target = "12 assets", type = "profile",
+                command = "SET PROFILE gpu",
+                message = "Dispatching profile jobs (4/12)")
+seed_engine_job("job-eng-failed", "identity.reconcile", "failed", "FAILED",
+                progress = 0.7, target = "all", type = "identity",
+                command = "SYNC LIVE AGENTS",
+                message = "edge unreachable mid-sweep")
+for (i in 1:3) {
+  cops_job_event("job-eng-run", "progress", "RUNNING",
+                 sprintf("chunk %d committed", i),
+                 payload = list(done = i * 4L, total = 12L))
+}
+cops_job_event("job-eng-failed", "error", "FAILED",
+               "edge unreachable mid-sweep",
+               payload = list(code = "edge_unreachable"))
 
 # --- Fixture edge CA + cert ---------------------------------------------------
 # The install command renders --pinnedpubkey from the edge cert's SPKI,

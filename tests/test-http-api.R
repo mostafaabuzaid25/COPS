@@ -18,9 +18,14 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",
             "auth_mode.R", "auth_core.R", "identity/identity_registry.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
+            "jobs/engine.R", "jobs/chunks.R",
             "rack_config.R", "agent_store.R",
             "services/identity_reconcile.R"))
   source(file.path(repo, "R", f))
+
+# The engine's worker kick must never spawn a real process under test.
+cops_jobs_kick <- function() invisible(FALSE)
+cops_start_background <- function(command, out, err, pidfile) FALSE
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_equal <- function(actual, expected, message) {
@@ -44,11 +49,20 @@ DBI::dbExecute(acon,
   list(as.character(openssl::sha256(tok)), "ops", "test", ts, ts, exp))
 cops_auth_db_close(acon)
 
-api <- function(path, qs = "", method = "GET", token = tok, inm = "")
-  cops_http_api(list(PATH_INFO = path, REQUEST_METHOD = method,
-                     QUERY_STRING = qs, REMOTE_ADDR = "127.0.0.1",
-                     HTTP_X_COPS_SESSION = token,
-                     HTTP_IF_NONE_MATCH = inm))
+api <- function(path, qs = "", method = "GET", token = tok, inm = "",
+                body = NULL, idem_key = "") {
+  req <- list(PATH_INFO = path, REQUEST_METHOD = method,
+              QUERY_STRING = qs, REMOTE_ADDR = "127.0.0.1",
+              HTTP_X_COPS_SESSION = token,
+              HTTP_IF_NONE_MATCH = inm,
+              HTTP_IDEMPOTENCY_KEY = idem_key)
+  if (!is.null(body)) {
+    raw <- charToRaw(as.character(
+      jsonlite::toJSON(body, auto_unbox = TRUE)))
+    req$rook.input <- list(read = function() raw)
+  }
+  cops_http_api(req)
+}
 
 # --- seed assets + a job with events ------------------------------------
 con <- cops_registry_db(); cops_registry_init(con)
@@ -368,5 +382,87 @@ expect(all(created == sort(created)), "direction=asc honored")
 b <- body_of(api("/api/v1/jobs", "limit=500"))
 expect_equal(as.integer(b$page$limit), 250L,
              "limit clamps at the 250 ceiling")
+
+# --- job write surface: submit / cancel / retry / SSE stream ----------------
+# POST submit on a same-path GET route must not 405 (dispatcher scans on).
+r <- api("/api/v1/jobs", method = "POST",
+         body = list(type = "collection.full",
+                     parameters = list()),
+         idem_key = "httpapi-idem-1")
+expect_equal(r$status, 202L, "POST /jobs -> 202")
+b <- body_of(r)
+submitted_id <- b$data$job_id
+expect(nzchar(submitted_id %||% ""), "submit returns job_id")
+expect(grepl("/api/v1/jobs/", r$headers[["Location"]] %||% ""),
+       "202 carries a Location header")
+
+# Idempotent replay returns the same job_id rather than a duplicate.
+r2 <- api("/api/v1/jobs", method = "POST",
+          body = list(type = "collection.full",
+                      parameters = list()),
+          idem_key = "httpapi-idem-1")
+expect_equal(r2$status, 200L, "idempotent replay -> 200 replay")
+expect_equal(body_of(r2)$data$job_id, submitted_id,
+             "replay returns the original job_id")
+
+# Missing/unknown type -> 400; forbidden actor -> 403.
+expect_equal(api("/api/v1/jobs", method = "POST",
+                 body = list())$status, 400L,
+             "type-less submit -> 400")
+expect_equal(api("/api/v1/jobs", method = "POST",
+                 body = list(type = "collection.full"),
+                 token = "no-such-token")$status, 401L,
+             "unauthenticated submit -> 401")
+
+# Cancel a queued job, then cancel again -> terminal 409 on second attempt
+# (cancel of cancelled job is a conflict under engine rules).
+r <- api(sprintf("/api/v1/jobs/%s/cancel", submitted_id),
+         method = "POST", body = list())
+expect_equal(r$status, 200L, "cancel queued job -> 200")
+expect_equal(body_of(r)$data$state %||% body_of(r)$data$status, "cancelled",
+             "cancelled state lands")
+r <- api(sprintf("/api/v1/jobs/%s/cancel", submitted_id),
+         method = "POST", body = list())
+expect_equal(r$status, 409L, "re-cancel terminal job -> 409")
+
+# Retry a terminal job -> 202 with a fresh linked job_id.
+r <- api(sprintf("/api/v1/jobs/%s/retry", submitted_id),
+         method = "POST", body = list())
+expect_equal(r$status, 202L, "retry terminal job -> 202")
+retry_id <- body_of(r)$data$job_id
+expect(nzchar(retry_id %||% ""), "retry returns new job_id")
+expect(!identical(retry_id, submitted_id),
+       "retry creates a distinct job")
+
+# Retry on a still-queued job -> 409 (not terminal yet).
+expect_equal(api(sprintf("/api/v1/jobs/%s/retry", retry_id),
+                 method = "POST", body = list())$status,
+             409L, "retry of queued job -> 409")
+
+# Cancel/retry on unknown ids -> 404.
+expect_equal(api("/api/v1/jobs/nope/cancel", method = "POST",
+                 body = list())$status, 404L, "cancel unknown -> 404")
+expect_equal(api("/api/v1/jobs/nope/retry", method = "POST",
+                 body = list())$status, 404L, "retry unknown -> 404")
+
+# GET on a write-only path is a path match with a method miss -> 405.
+expect_equal(api(sprintf("/api/v1/jobs/%s/cancel", submitted_id))$status,
+             405L, "GET cancel path -> 405 not 404")
+# Wholly unknown path stays 404.
+expect_equal(api("/api/v1/nope/path")$status, 404L,
+             "unknown path -> 404")
+
+# SSE stream endpoint returns framed deltas with correct headers.
+r <- api(sprintf("/api/v1/jobs/%s/events/stream", submitted_id),
+         "after=0")
+expect_equal(r$status, 200L, "events/stream -> 200")
+expect(grepl("text/event-stream", r$content_type %||% "",
+             fixed = TRUE),
+       "stream Content-Type is SSE")
+expect(grepl("id:", r$content %||% ""), "stream frames carry event ids")
+expect(grepl("retry:", r$content %||% "", fixed = TRUE),
+       "stream emits a reconnect hint")
+expect_equal(api("/api/v1/jobs/nope/events/stream")$status, 404L,
+             "stream for unknown job -> 404")
 
 cat("http api tests: OK\n")

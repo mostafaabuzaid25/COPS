@@ -114,6 +114,13 @@ source("R/services/identity_reconcile.R")
 # request handler (ui(req)) so browser reads never spawn subprocesses.
 source("R/pagination.R")
 source("R/read_models.R")
+# Standardized background-job engine — submit/claim/lease/reaper/
+# rollup (workers run in bin/cops-jobs-worker; the app only submits
+# and streams events).
+source("R/jobs/engine.R")
+source("R/jobs/chunks.R")
+source("R/jobs/handlers.R")
+source("R/jobs/stream_server.R")
 source("R/http_api.R")
 source("R/services/identity_service.R")
 source("R/services/host_action_service.R")

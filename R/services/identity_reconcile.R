@@ -223,10 +223,14 @@ cops_reconcile_agent_live <- function(a) {
 #' Contested BMC identity -> IDENTITY CONFLICT, no mutation.
 #'
 #' Returns a small result list; CSV writes flow through
-#' cops_inventory_identity_commit only.
+#' cops_inventory_identity_commit only.  `return_edits` (with
+#' write_csv=FALSE) hands the pending edits/history back to the caller —
+#' the background identity job batch-commits them once per chunk instead
+#' of rewriting the file per node.
 cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
                                           path = NULL, con = NULL,
                                           write_csv = TRUE,
+                                          return_edits = FALSE,
                                           actor = "agent_reconciliation") {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
@@ -497,8 +501,13 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
         bmc_ip = agent_bmc %||% "")),
       error = function(e) NULL)
   }
-  list(state = state, bound = bind_host, bmc_ip = agent_bmc,
-       edits = length(edits))
+  out <- list(state = state, bound = bind_host, bmc_ip = agent_bmc,
+              edits = length(edits))
+  if (isTRUE(return_edits) && !isTRUE(write_csv)) {
+    out$edit_list <- edits
+    out$hist_list <- hist
+  }
+  out
 }
 
 #' Reconcile live agents against racks.csv — the refresh-cycle pass.

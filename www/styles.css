@@ -4185,6 +4185,31 @@ hr { border-color: var(--cops-border); }
   background: var(--cops-bg-2); color: var(--cops-text);
   border: 1px solid var(--cops-border); border-radius: 4px; font-size: 12px; }
 
+/* Live job event stream (detail panel) — shared theme tokens, both modes */
+.cops-job-events { max-height: 220px; overflow: auto; padding: 4px 8px;
+  background: var(--cops-bg-2); border: 1px solid var(--cops-border);
+  border-radius: 4px; font-size: 11px; font-family: var(--cops-mono);
+  display: flex; flex-direction: column; gap: 2px; }
+.cops-job-event { display: flex; gap: 8px; align-items: baseline;
+  padding: 1px 0; border-bottom: 1px solid var(--cops-border-soft, transparent); }
+.cops-job-event:last-child { border-bottom: 0; }
+.cops-job-event-ts { color: var(--cops-text-mute); white-space: nowrap;
+  min-width: 130px; }
+.cops-job-event-stage { color: var(--cops-accent); min-width: 110px;
+  font-weight: 600; }
+.cops-job-event-msg { color: var(--cops-text); flex: 1;
+  overflow-wrap: anywhere; }
+.cops-job-event-failed .cops-job-event-msg,
+.cops-job-event-error .cops-job-event-msg { color: var(--cops-bad); }
+.cops-job-event-warning .cops-job-event-msg { color: var(--cops-warn); }
+.cops-job-event-completed .cops-job-event-msg { color: var(--cops-good); }
+
+/* Live active-jobs count on the JOBS tab — hidden until non-zero */
+.cops-jobs-active-badge { display: none; margin-left: 6px; padding: 1px 7px;
+  border-radius: 9px; font-size: 10px; font-weight: 700;
+  border: 1px solid var(--cops-accent); color: var(--cops-accent); }
+.cops-jobs-active-badge.is-active { display: inline-block; }
+
 /* Snapshot badge + per-source freshness chips */
 .cops-refresh-badge.is-stuck { color: var(--cops-warn); border-color: var(--cops-warn); }
 .cops-src-fresh-row { display: inline-flex; gap: 8px; margin-left: 8px;

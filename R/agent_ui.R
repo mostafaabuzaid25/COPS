@@ -1026,10 +1026,24 @@ cops_agent_server <- function(id, actor) {
     upd_all_state <- shiny::reactiveVal(NULL)
     upd_all_group <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$upd_all_go, {
-      # Returns in <1s — the fleet loop runs in a detached cops-collect
-      # worker so this observer never holds the Shiny event loop.
-      res <- cops_svc_agent_update_all(input$upd_version,
-                                       input$upd_channel, actor = who())
+      # Standardized parent job: submits in <1s; a jobs-worker runs the
+      # chunked fleet dispatch and each per-asset update_jobs row links
+      # back via group_id.  The idempotency key makes a double-click or
+      # proxy retry attach to the same sweep instead of forking one.
+      ver <- cops_or_dash(input$upd_version, "latest")
+      ch <- cops_or_dash(input$upd_channel, "production")
+      res <- cops_job_submit("agent.update_all",
+        parameters = list(version = ver, channel = ch),
+        actor = who(),
+        idempotency_key = cops_job_idem_key("agent.update_all",
+          "fleet", paste(ver, ch)))
+      res <- if (isTRUE(res$ok))
+        list(ok = TRUE, duplicate = isTRUE(res$duplicate),
+             data = list(group_id = res$job_id, desired_version = ver,
+                         channel = ch, state = "DISPATCHING"))
+        else list(ok = FALSE,
+                  error = list(message = cops_or_dash(res$message,
+                                                      "submit failed")))
       upd_all_state(res)
       gid <- cops_or_dash(res$data$group_id, "")
       if (isTRUE(res$ok) && nzchar(gid)) upd_all_group(gid)

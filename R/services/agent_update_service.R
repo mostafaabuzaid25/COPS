@@ -682,6 +682,28 @@ cops_svc_agent_update_all_status <- function(group_id, actor = "") {
   jobs_done <- sum(counts[names(counts) %in% AGENT_UPDATE_TERMINAL])
   jobs_failed <- sum(counts[names(counts) %in% c("FAILED", "UNCONFIRMED",
                                                "ROLLED_BACK")])
+  # Engine parent rows (job_type = agent.update_all) have no dispatch
+  # pid file — liveness is the engine state itself: non-terminal rows
+  # are live (a stale running lease is reaped to interrupted by the
+  # worker engine, never reclassified here).
+  is_engine <- identical(tolower(cops_or_dash(jrow$job_type, "")),
+                         "agent.update_all")
+  if (is_engine) {
+    est <- tolower(cops_or_dash(jrow$state, jrow$status))
+    state <- if (est %in% COPS_JOB_TERMINAL_STATES) {
+      if (est %in% c("completed", "done", "success")) "DONE"
+      else if (identical(est, "interrupted")) "INTERRUPTED"
+      else "FAILED"
+    } else "DISPATCHING"
+    return(list(ok = TRUE, data = list(
+      group_id = group_id, state = state,
+      status = cops_or_dash(jrow$status, ""),
+      progress = as.numeric(jrow$progress %||% 0),
+      message = cops_or_dash(jrow$message, ""),
+      worker_alive = est %in% c("queued", "running", "cancelling"),
+      jobs_total = jobs_total, jobs_done = jobs_done,
+      jobs_failed = jobs_failed)))
+  }
   alive <- cops_agent_update_all_alive(group_id)
   status <- cops_or_dash(jrow$status, "")
   interrupted <- identical(status, "running") && !alive
@@ -1120,6 +1142,44 @@ cops_svc_agent_profile_batch <- function(asset_ids, profile, actor = "",
     dispatched = dispatched, skipped = skipped, failed = failed))
 }
 
+#' Mirror a profile_jobs transition into the jobs table so engine child
+#' rows (written by the profile.batch handler with the same prof-* id)
+#' reflect heartbeat-verified state, then refresh the engine parent.
+#' Never fails the caller.
+cops_profile_job_journal_mirror <- function(job_id, state, detail = "",
+                                            group_id = "") {
+  tryCatch({
+    if (!exists("cops_job_journal_write")) return(invisible(FALSE))
+    status <- switch(as.character(state),
+      PROFILE_COMPLETED = "done",
+      PROFILE_FAILED    = "failed",
+      PROFILE_QUEUED    = "queued",
+      "running")
+    prog <- switch(as.character(state),
+      PROFILE_COMPLETED = 1, PROFILE_FAILED = 1,
+      PROFILE_VERIFYING = 0.9, PROFILE_HEARTBEAT_WAIT = 0.8,
+      PROFILE_APPLYING = 0.5, PROFILE_DISPATCHING = 0.2, 0.1)
+    cops_job_journal_write(list(
+      id = as.character(job_id), job_id = as.character(job_id),
+      parent_job_id = cops_or_dash(group_id, ""),
+      type = "agent", command = "PROFILE APPLY",
+      status = status, progress = prog,
+      message = cops_or_dash(detail, tolower(state)),
+      finished_at = if (state %in% COPS_PROFILE_JOB_TERMINAL) Sys.time()
+                    else NULL))
+    if (exists("cops_jobs_parent_refresh", mode = "function") &&
+        nzchar(cops_or_dash(group_id, ""))) {
+      jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
+      if (!is.null(jcon)) {
+        tryCatch(cops_jobs_parent_refresh(jcon, group_id),
+                 error = function(e) NULL)
+        tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL)
+      }
+    }
+  }, error = function(e) NULL)
+  invisible(TRUE)
+}
+
 #' Reconcile open PROFILE_* jobs against heartbeat-reported effective
 #' state — runs on the rollout tick so a batch cannot sit APPLYING forever.
 #' Completion is the agent's reported effective profile matching desired
@@ -1156,6 +1216,8 @@ cops_agent_profile_jobs_reconcile <- function(max_assets = 32L,
     if (complete) {
       cops_profile_job_state(j$job_id, "PROFILE_COMPLETED",
         detail = sprintf("effective %s", eff), con = con)
+      cops_profile_job_journal_mirror(j$job_id, "PROFILE_COMPLETED",
+        sprintf("effective %s", eff), cops_registry_str(j$group_id))
       tryCatch(cops_auth_audit_log("profile_apply_success",
         actor = "profile-reconcile", result = "ok",
         metadata = list(
@@ -1164,6 +1226,10 @@ cops_agent_profile_jobs_reconcile <- function(max_assets = 32L,
       cops_profile_job_state(j$job_id, "PROFILE_FAILED",
         detail = sprintf("PROFILE_VERIFY_FAILED: effective %s != %s",
                          cops_or_dash(eff, "?"), desired), con = con)
+      cops_profile_job_journal_mirror(j$job_id, "PROFILE_FAILED",
+        sprintf("PROFILE_VERIFY_FAILED: effective %s != %s",
+                cops_or_dash(eff, "?"), desired),
+        cops_registry_str(j$group_id))
       tryCatch(cops_auth_audit_log("profile_apply_failed",
         actor = "profile-reconcile", result = "failed",
         metadata = list(
@@ -1177,9 +1243,11 @@ cops_agent_profile_jobs_reconcile <- function(max_assets = 32L,
         cops_registry_str(asset$last_seen),
         format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
       post_dispatch <- !is.na(seen) && !is.na(applied_at) && seen > applied_at
-      cops_profile_job_state(j$job_id,
-        if (post_dispatch) "PROFILE_VERIFYING" else "PROFILE_HEARTBEAT_WAIT",
-        con = con)
+      new_state <- if (post_dispatch) "PROFILE_VERIFYING"
+                   else "PROFILE_HEARTBEAT_WAIT"
+      cops_profile_job_state(j$job_id, new_state, con = con)
+      cops_profile_job_journal_mirror(j$job_id, new_state,
+        "", cops_registry_str(j$group_id))
     }
     done <- done + 1L
   }

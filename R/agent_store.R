@@ -1374,6 +1374,20 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
       started_at = job$created_at[1],
       finished_at = if (status %in% c("done", "failed")) Sys.time()
                     else NULL))
+    # Engine-parent rollup: update children dispatched under an
+    # agent.update_all job carry group_id = parent job id.  The mirror
+    # write above bypasses the engine transition path, so refresh the
+    # parent's derived progress/terminal state here — a waiting parent
+    # seals the moment its last child lands.
+    if (exists("cops_jobs_parent_refresh", mode = "function") &&
+        nzchar(gid)) {
+      jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
+      if (!is.null(jcon)) {
+        tryCatch(cops_jobs_parent_refresh(jcon, gid),
+                 error = function(e) NULL)
+        tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL)
+      }
+    }
   }, error = function(e) NULL)
   invisible(TRUE)
 }

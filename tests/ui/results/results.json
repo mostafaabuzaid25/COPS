@@ -32,12 +32,12 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":38,\"first\":\"job-hist-032\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-025\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
     "ok": true,
-    "extra": "job-fleet-2-child9 vs job-fleet-2-child9"
+    "extra": "job-eng-failed vs job-eng-failed"
   },
   {
     "name": "Jobs table shows QUEUED state",
@@ -95,6 +95,61 @@
     "extra": "Children (3)"
   },
   {
+    "name": "queued engine job shows Cancel control",
+    "ok": true,
+    "extra": "{\"cancel\":true,\"state\":\"QUEUED\",\"prog\":\"0%\"}"
+  },
+  {
+    "name": "detail live-patch state shows QUEUED",
+    "ok": true,
+    "extra": "QUEUED"
+  },
+  {
+    "name": "cancel transitions engine job",
+    "ok": true,
+    "extra": "CANCELLED"
+  },
+  {
+    "name": "failed engine job shows Retry control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "failed engine job hides Cancel control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "failed engine detail shows FAILED",
+    "ok": true,
+    "extra": "FAILED"
+  },
+  {
+    "name": "failed engine detail shows error evidence",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "running engine job live-patch targets render",
+    "ok": true,
+    "extra": "RUNNING 40%"
+  },
+  {
+    "name": "job events render seeded entries",
+    "ok": true,
+    "extra": "3 events"
+  },
+  {
+    "name": "job stream client registered",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "active jobs badge shows count",
+    "ok": true,
+    "extra": "{\"active\":true,\"text\":\"5\"}"
+  },
+  {
     "name": "no horizontal overflow (Jobs, light)",
     "ok": true,
     "extra": ""
@@ -108,11 +163,6 @@
     "name": "job stage pill readable (dark)",
     "ok": true,
     "extra": "rgb(47, 179, 68) on rgba(0, 0, 0, 0)"
-  },
-  {
-    "name": "job log readable (dark)",
-    "ok": true,
-    "extra": "rgb(244, 247, 251) on rgb(18, 25, 35)"
   },
   {
     "name": "selected job row is visually distinct (dark)",
@@ -387,7 +437,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 29s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 30s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
   },
   {
     "name": "seeded profile listed",
@@ -812,7 +862,7 @@
   {
     "name": "gen001 VNC not configured (explicit reason)",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        gen001\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-20T10:12:29"
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        gen001\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-20T14:59:04"
   },
   {
     "name": "comp342 evidence refreshed",

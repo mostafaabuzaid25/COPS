@@ -694,6 +694,159 @@ cops_api_job_events <- function(params, actor, ctx, captures) {
     next_cursor = as.character(last_id)))
 }
 
+# --- standardized job submission / lifecycle actions (P4) ---------------------
+
+#' Parse a JSON request body via the Rook input stream.  Returns list()
+#' for empty/missing bodies; malformed JSON is a 400 at the caller.
+cops_api_body <- function(req) {
+  inp <- req$rook.input
+  if (is.null(inp)) return(list())
+  raw <- tryCatch(inp$read(), error = function(e) raw(0))
+  if (!length(raw)) return(list())
+  txt <- tryCatch(rawToChar(raw), error = function(e) "")
+  if (!nzchar(txt)) return(list())
+  tryCatch(jsonlite::fromJSON(txt, simplifyVector = FALSE),
+           error = function(e)
+             structure(list(.__parse_error = conditionMessage(e)),
+                       class = "cops_bad_body"))
+}
+
+#' POST /api/v1/jobs — authenticate + authorize (per-type capability) +
+#' validate + INSERT queued + 202 + Location.  Remote I/O and target
+#' enumeration never happen here (spec §62).
+cops_api_job_submit <- function(params, actor, ctx, captures = list(),
+                                type = NULL) {
+  body <- cops_api_body(ctx$req)
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          sprintf("malformed JSON body: %s",
+                                  body$.__parse_error)))
+  jtype <- cops_or_dash(type, cops_or_dash(body$type, ""))
+  if (!nzchar(jtype))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          "job type required"))
+  spec <- cops_job_type(jtype)
+  if (is.null(spec))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          sprintf("unknown job type '%s'", jtype)))
+  if (!cops_actor_can(actor, spec$cap))
+    return(cops_api_error(ctx, 403L, "forbidden",
+                          sprintf("%s requires %s", jtype, spec$cap)))
+  idem <- cops_or_dash(ctx$req$HTTP_IDEMPOTENCY_KEY,
+                       cops_or_dash(body$idempotency_key, ""))
+  res <- cops_job_submit(
+    jtype, parameters = body$parameters %||% list(), actor = actor,
+    request_id = ctx$request_id, idempotency_key = idem,
+    asset_id = cops_or_dash(body$asset_id, ""))
+  if (!isTRUE(res$ok))
+    return(cops_api_error(ctx, 400L, cops_or_dash(res$error, "submit_failed"),
+                          cops_or_dash(res$message, "job refused")))
+  cops_api_respond(
+    list(ok = TRUE, data = list(job_id = res$job_id, state = res$state,
+                                duplicate = isTRUE(res$duplicate)),
+         meta = list(request_id = ctx$request_id)),
+    ctx, status = if (isTRUE(res$duplicate)) 200L else 202L,
+    extra_headers = list(Location = sprintf("/api/v1/jobs/%s",
+                                            res$job_id)))
+}
+
+#' Shared guard for cancel/retry: the actor must hold the capability the
+#' job's TYPE declares (viewing a job never implies mutating it).
+cops_api_job_action_guard <- function(ctx, actor, jid) {
+  con <- cops_job_db(); on.exit(cops_registry_close(con))
+  row <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT id, job_type FROM jobs WHERE id = ? OR job_id = ? LIMIT 1",
+    list(jid, jid)), error = function(e) NULL)
+  if (is.null(row) || !nrow(row))
+    return(list(err = cops_api_error(ctx, 404L, "not_found",
+                                     "unknown job")))
+  spec <- cops_job_type(row$job_type[1L])
+  if (!is.null(spec) && !cops_actor_can(actor, spec$cap))
+    return(list(err = cops_api_error(ctx, 403L, "forbidden",
+                sprintf("requires %s", spec$cap))))
+  # Legacy/mirror rows (no registered type) still allow jobs:manage.
+  if (is.null(spec) && !cops_actor_can(actor, "jobs:manage"))
+    return(list(err = cops_api_error(ctx, 403L, "forbidden",
+                                     "requires jobs:manage")))
+  list(row = row)
+}
+
+cops_api_job_cancel <- function(params, actor, ctx, captures) {
+  jid <- captures[[1L]]
+  g <- cops_api_job_action_guard(ctx, actor, jid)
+  if (!is.null(g$err)) return(g$err)
+  res <- cops_job_cancel(jid, actor = actor)
+  if (!isTRUE(res$ok))
+    return(cops_api_error(ctx, 409L, cops_or_dash(res$error, "cancel_failed"),
+                          cops_or_dash(res$message, "cancel refused")))
+  cops_api_ok(ctx, list(job_id = res$job_id, state = res$state))
+}
+
+cops_api_job_retry <- function(params, actor, ctx, captures) {
+  jid <- captures[[1L]]
+  g <- cops_api_job_action_guard(ctx, actor, jid)
+  if (!is.null(g$err)) return(g$err)
+  res <- cops_job_retry(jid, actor = actor)
+  if (!isTRUE(res$ok))
+    return(cops_api_error(ctx, 409L, cops_or_dash(res$error, "retry_failed"),
+                          cops_or_dash(res$message, "retry refused")))
+  cops_api_respond(
+    list(ok = TRUE, data = list(job_id = res$job_id, state = res$state,
+                                retry_of = jid),
+         meta = list(request_id = ctx$request_id)),
+    ctx, status = 202L,
+    extra_headers = list(Location = sprintf("/api/v1/jobs/%s", res$job_id)))
+}
+
+#' GET /api/v1/jobs/<id>/events/stream — SSE-framed event delta.  httpuv
+#' cannot keep a response open, so this returns the events since
+#' Last-Event-ID (header or ?after=) in exact text/event-stream framing;
+#' the browser client (cops-job-stream.js) applies it identically whether
+#' it arrived via this fetch or the WS push channel.  A terminal job adds
+#' a `complete` comment so clients know the stream is sealed.
+cops_api_job_events_stream <- function(params, actor, ctx, captures) {
+  jid <- captures[[1L]]
+  con <- cops_job_db(); on.exit(cops_registry_close(con))
+  j <- ctx_time("db", DBI::dbGetQuery(con,
+    "SELECT state FROM jobs WHERE job_id = ? OR id = ? LIMIT 1",
+    list(jid, jid)))
+  if (!nrow(j))
+    return(cops_api_error(ctx, 404L, "not_found", "unknown job"))
+  after <- suppressWarnings(as.integer(
+    cops_or_dash(ctx$req$HTTP_LAST_EVENT_ID,
+                 cops_or_dash(params$after, "0")))[1L])
+  if (is.na(after) || after < 0L) after <- 0L
+  ev <- ctx_time("db", cops_job_events_after(
+    jid, after = after, limit = 500L, con = con))
+  chunks <- vapply(seq_len(nrow(ev)), function(i) {
+    payload <- tryCatch(jsonlite::fromJSON(ev$payload_json[i],
+                                           simplifyVector = FALSE),
+                        error = function(e) NULL)
+    data <- list(stage = cops_or_dash(ev$stage[i], ""),
+                 message = cops_or_dash(ev$message[i], ""))
+    if (!is.null(payload)) data <- c(data, payload)
+    sprintf("id: %s\nevent: %s\ndata: %s\n\n",
+            ev$id[i], cops_or_dash(ev$event_type[i], "progress"),
+            as.character(jsonlite::toJSON(data, auto_unbox = TRUE)))
+  }, character(1))
+  terminal <- tolower(cops_or_dash(j$state[1L], "")) %in%
+    COPS_JOB_TERMINAL_STATES
+  body <- paste0(
+    ": cops job event stream\n",
+    "retry: 3000\n\n",
+    paste(chunks, collapse = ""),
+    if (terminal) ": complete\n\n" else "")
+  total_ms <- (proc.time()[["elapsed"]] - ctx$t0) * 1000
+  cops_api_metrics_note(ctx$route, total_ms, nchar(body, "bytes"), 200L)
+  shiny::httpResponse(
+    status = 200L, content_type = "text/event-stream", content = body,
+    headers = list(`Cache-Control` = "no-cache",
+                   `X-Accel-Buffering` = "no",
+                   `X-Request-Id` = ctx$request_id,
+                   `Server-Timing` = sprintf(
+                     "db;dur=%.1f, total;dur=%.1f", ctx$db_ms, total_ms)))
+}
+
 # --- profile jobs + identity history -----------------------------------------
 
 cops_api_profile_jobs <- function(params, actor, ctx, captures = list()) {
@@ -812,7 +965,49 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
 }
 
 cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
-  cops_api_ok(ctx, cops_api_metrics_snapshot())
+  snap <- cops_api_metrics_snapshot()
+  # Job-engine counters (spec §61): queue depth, live workers, attempt
+  # and timing aggregates — all indexed aggregates, no row scans.
+  jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
+  jobs <- list()
+  if (!is.null(jcon)) {
+    jobs <- ctx_time("db", tryCatch({
+      q <- function(sql, pr = list()) DBI::dbGetQuery(jcon, sql, pr)
+      term <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
+      act  <- paste0("'", COPS_JOB_ACTIVE_STATES, "'", collapse = ",")
+      cnt <- q(sprintf(paste0(
+        "SELECT SUM(COALESCE(state,status)='queued') queued, ",
+        "SUM(COALESCE(state,status)='running') running, ",
+        "SUM(COALESCE(state,status)='waiting') waiting, ",
+        "SUM(COALESCE(state,status)='cancelling') cancelling, ",
+        "SUM(lower(COALESCE(state,status)) IN (%s)) terminal, ",
+        "SUM(COALESCE(state,status)='failed') failed, ",
+        "COUNT(*) total FROM jobs WHERE job_type IS NOT NULL ",
+        "AND job_type != ''"), term))
+      wk <- q("SELECT COUNT(*) n FROM job_workers")
+      timing <- q(paste0(
+        "SELECT AVG(queue_wait_ms) q_ms, AVG(exec_ms) e_ms ",
+        "FROM jobs WHERE queue_wait_ms IS NOT NULL"))
+      ev <- q("SELECT COUNT(*) n FROM job_events")
+      list(
+        jobs_queued = as.integer(cnt$queued %||% 0L),
+        jobs_running = as.integer(cnt$running %||% 0L),
+        jobs_waiting = as.integer(cnt$waiting %||% 0L),
+        jobs_cancelling = as.integer(cnt$cancelling %||% 0L),
+        jobs_terminal = as.integer(cnt$terminal %||% 0L),
+        jobs_failed = as.integer(cnt$failed %||% 0L),
+        jobs_total_engine = as.integer(cnt$total %||% 0L),
+        worker_active = cops_workers_active(jcon),
+        worker_capacity = cops_jobs_cfg()$worker_max_jobs,
+        worker_rows = as.integer(wk$n %||% 0L),
+        queue_wait_ms_avg = round(as.numeric(timing$q_ms %||% 0), 1),
+        execution_ms_avg = round(as.numeric(timing$e_ms %||% 0), 1),
+        events_written = as.integer(ev$n %||% 0L))
+    }, error = function(e) list(error = conditionMessage(e))))
+    tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL)
+  }
+  snap$jobs <- jobs
+  cops_api_ok(ctx, snap)
 }
 
 # --- bounded server-side reads used by the paginated UI ----------------------

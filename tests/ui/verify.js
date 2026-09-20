@@ -435,6 +435,88 @@ async function waitBadge(page, re, timeout) {
     await page.click('tr.cops-job-row[data-job-id="job-sel-1"]').catch(() => null);
     await page.waitForTimeout(800);
 
+    // Engine jobs: cancel/retry controls, live-patch targets, event stream.
+    // The fixture never runs a worker, so engine states are deterministic.
+    // job-eng-queued has no started_at (NULLS LAST → page 2), so narrow
+    // via the q filter — doubles as a search-covers-job_id check.
+    step('engine job detail controls');
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = 'eng-queued'; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(1500);
+    await page.click('tr.cops-job-row[data-job-id="job-eng-queued"]')
+      .catch(() => null);
+    await page.waitForTimeout(900);
+    const engQueued = await evalSafe(page, () => ({
+      cancel: !!document.querySelector('#job_engine_cancel'),
+      state: (document.querySelector('#cops-job-detail-state') || {}).textContent || '',
+      prog: (document.querySelector('#cops-job-detail-prog') || {}).textContent || ''
+    }), {});
+    check('queued engine job shows Cancel control',
+          engQueued.cancel === true, JSON.stringify(engQueued));
+    check('detail live-patch state shows QUEUED',
+          /QUEUED/i.test(engQueued.state), engQueued.state);
+    if (engQueued.cancel) {
+      // queued -> cancelling -> cancelled resolves in-process (no worker).
+      await page.click('#job_engine_cancel').catch(() => null);
+      await page.waitForTimeout(1400);
+      const afterCancel = await evalSafe(page, () =>
+        (document.querySelector('#cops-job-detail-state') || {}).textContent || '', '');
+      check('cancel transitions engine job',
+            /CANCEL/i.test(afterCancel), afterCancel);
+    }
+
+    // Back to the unfiltered journal for the remaining engine rows.
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(1500);
+    await page.click('tr.cops-job-row[data-job-id="job-eng-failed"]')
+      .catch(() => null);
+    await page.waitForTimeout(900);
+    const engFailed = await evalSafe(page, () => ({
+      retry: !!document.querySelector('#job_engine_retry'),
+      cancel: !!document.querySelector('#job_engine_cancel'),
+      state: (document.querySelector('#cops-job-detail-state') || {}).textContent || '',
+      body: document.body.innerText
+    }), {});
+    check('failed engine job shows Retry control', engFailed.retry === true);
+    check('failed engine job hides Cancel control', engFailed.cancel === false);
+    check('failed engine detail shows FAILED', /FAILED/i.test(engFailed.state),
+          engFailed.state);
+    check('failed engine detail shows error evidence',
+          /edge unreachable|edge_unreachable/i.test(engFailed.body));
+
+    await page.click('tr.cops-job-row[data-job-id="job-eng-run"]')
+      .catch(() => null);
+    await page.waitForTimeout(900);
+    const engRun = await evalSafe(page, () => ({
+      state: (document.querySelector('#cops-job-detail-state') || {}).textContent || '',
+      prog: (document.querySelector('#cops-job-detail-prog') || {}).textContent || '',
+      events: document.querySelectorAll('.cops-job-event').length,
+      streamClient: typeof window.CopsJobStream === 'object' &&
+                    window.CopsJobStream !== null
+    }), {});
+    check('running engine job live-patch targets render',
+          /RUNNING/i.test(engRun.state) && /%/.test(engRun.prog),
+          engRun.state + ' ' + engRun.prog);
+    check('job events render seeded entries', engRun.events >= 3,
+          engRun.events + ' events');
+    check('job stream client registered', engRun.streamClient === true);
+
+    // Active-jobs badge reflects seeded active jobs (queued/running/
+    // verifying legacy + engine rows) — pushed via cops-jobs-active.
+    const badge = await evalSafe(page, () => {
+      const el = document.querySelector('#cops-jobs-active-badge');
+      return el ? { active: el.classList.contains('is-active'),
+                    text: el.textContent } : null;
+    }, null);
+    check('active jobs badge shows count',
+          !!badge && badge.active && parseInt(badge.text, 10) >= 1,
+          JSON.stringify(badge));
+
     step('screenshot job details light');
     await screenshotJobDetails(page, path.join(OUT, 'job-details-light.png'),
                                'job details light');

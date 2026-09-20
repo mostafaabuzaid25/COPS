@@ -222,10 +222,31 @@ cops_api_routes <- function() {
          cap = "inventory:view", handler = cops_api_inventory_list),
     list(pat = "^/api/v1/jobs$", method = "GET",
          cap = "jobs:view", handler = cops_api_jobs_list),
+    # Standardized submission: POST /api/v1/jobs {type, parameters} ->
+    # 202 + Location.  The per-type capability (spec §76) is checked
+    # inside the handler against the type registry — route-level auth
+    # only guarantees an authenticated operator.
+    list(pat = "^/api/v1/jobs$", method = "POST",
+         cap = "jobs:view", handler = cops_api_job_submit),
+    # NOTE: no /jobs/<type> POST alias — a single-segment verb alias
+    # would shadow GET /jobs/<id> for every lowercase id.
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})$", method = "GET",
          cap = "jobs:details", handler = cops_api_job_detail),
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/events$",
          method = "GET", cap = "jobs:details", handler = cops_api_job_events),
+    # SSE-format delta endpoint (spec §30): httpuv's request/response
+    # model cannot hold a stream open, so this returns the events after
+    # Last-Event-ID (or ?after=) framed as text/event-stream — the same
+    # wire contract a fetch-stream client parses.  Live push rides the
+    # authenticated Shiny WS channel (spec §39 option A); this endpoint +
+    # the /events JSON route are the mandated fallback (§41).
+    list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/events/stream$",
+         method = "GET", cap = "jobs:details",
+         handler = cops_api_job_events_stream),
+    list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/cancel$",
+         method = "POST", cap = "jobs:view", handler = cops_api_job_cancel),
+    list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/retry$",
+         method = "POST", cap = "jobs:view", handler = cops_api_job_retry),
     list(pat = "^/api/v1/profile-jobs$", method = "GET",
          cap = "agent:read", handler = cops_api_profile_jobs),
     list(pat = "^/api/v1/dashboard/summary$", method = "GET",
@@ -268,12 +289,14 @@ cops_http_api <- function(req) {
 cops_http_api_run <- function(req, ctx) {
   path <- sub("/+$", "", req$PATH_INFO %||% "/")
   params <- cops_query_params(req)
+  saw_path <- FALSE
   for (rt in cops_api_routes()) {
     m <- regmatches(path, regexec(rt$pat, path))[[1L]]
     if (!length(m)) next
-    if (!identical(ctx$method, rt$method))
-      return(cops_api_error(ctx, 405L, "method_not_allowed",
-                            sprintf("%s %s", ctx$method, path)))
+    # A path may be registered for several methods — keep scanning on a
+    # method mismatch so POST /jobs isn't shadowed by GET /jobs; 405 is
+    # emitted only when NO method matches (below).
+    if (!identical(ctx$method, rt$method)) { saw_path <- TRUE; next }
     actor <- cops_api_actor(req)
     if (is.null(actor))
       return(cops_api_error(ctx, 401L, "unauthenticated",
@@ -282,6 +305,7 @@ cops_http_api_run <- function(req, ctx) {
       return(cops_api_error(ctx, 403L, "forbidden",
                             sprintf("requires %s", rt$cap)))
     ctx$actor <- actor
+    ctx$req <- req
     captures <- if (length(m) > 1L) as.list(m[-1L]) else list()
     # ETag: 304 only when the route declares a seed fn and the client
     # sent a matching If-None-Match.
@@ -295,6 +319,9 @@ cops_http_api_run <- function(req, ctx) {
     ctx$etag <- rt_etag
     return(rt$handler(params, actor, ctx, captures))
   }
+  if (saw_path)
+    return(cops_api_error(ctx, 405L, "method_not_allowed",
+                          sprintf("%s %s", ctx$method, path)))
   cops_api_error(ctx, 404L, "not_found", sprintf("%s %s", ctx$method, path))
 }
 

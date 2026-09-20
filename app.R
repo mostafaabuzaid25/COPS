@@ -176,6 +176,7 @@ fluidPage(
     tags$script(src = paste0("confirm-modal.js?v=", as.integer(file.info("www/confirm-modal.js")$mtime))),
     tags$script(src = paste0("rack-interactions.js?v=", as.integer(file.info("www/rack-interactions.js")$mtime))),
     tags$script(src = paste0("cops-api-client.js?v=", as.integer(file.info("www/cops-api-client.js")$mtime))),
+    tags$script(src = paste0("cops-job-stream.js?v=", as.integer(file.info("www/cops-job-stream.js")$mtime))),
     tags$script(src = paste0("cops-paged-table.js?v=", as.integer(file.info("www/cops-paged-table.js")$mtime))),
     tags$script(src = paste0("agent-fleet.js?v=", as.integer(file.info("www/agent-fleet.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
@@ -314,7 +315,9 @@ cops_main_app_ui <- function() {
       uiOutput("reports_page")
     ),
 
-    tabPanel("JOBS", value = "Jobs",
+    tabPanel(tagList("JOBS", tags$span(id = "cops-jobs-active-badge",
+                                     class = "cops-jobs-active-badge")),
+           value = "Jobs",
       uiOutput("jobs_view")
     ),
 

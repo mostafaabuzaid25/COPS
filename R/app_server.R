@@ -15,6 +15,12 @@ server <- function(input, output, session) {
   # the backend binds the actor to THIS authenticated session instead of
   # trusting a caller-chosen header.
   session$userData$cops_session_token <- session_token
+  # Job-stream channel: browser CopsJobStream subscriptions ride the
+  # authenticated Shiny websocket (spec §39-A); REST events?after= stays
+  # the fallback (§41).  Also installs the global active-job indicator.
+  tryCatch(cops_job_stream_wire(session), error = function(e) NULL)
+  tryCatch(cops_jobs_active_indicator_wire(session),
+           error = function(e) NULL)
   session_capabilities <- reactiveVal(character(0))
   session_role   <- reactiveVal("viewer")
   auth_mode      <- reactiveVal(cops_auth_mode())
@@ -8454,33 +8460,40 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
     # --- One-button FETCH DATA --------------------------------------------
-    if (initiate_running() || cops_fetch_process_active() ||
-        !is.null(cops_job_active_find(
-          cops_job_idem_key("collection.fetch", "all")))) {
-      showNotification("FETCH DATA is already running", type = "warning")
+    # Standardized job engine path: submit returns in <1s and a worker
+    # drives the collector — the session only watches the job row.
+    # Idempotency key dedupes double-clicks/proxy retries at the store.
+    res <- tryCatch(cops_job_submit(
+      "collection.full", parameters = list(),
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("collection.fetch", "all")),
+      error = function(e) list(ok = FALSE, message = conditionMessage(e)))
+    if (!isTRUE(res$ok)) {
+      showNotification(paste("FETCH DATA could not start:",
+                             cops_or_dash(res$message, "submit failed")),
+                       type = "error", duration = 5)
       return()
     }
-    initiate_running(TRUE)
-    on.exit(initiate_running(FALSE))
-    script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
-    if (!cops_fs_exists(script)) {
-      showNotification("Fetch script not found", type = "error", duration = 5)
-      return()
-    }
-    # Bind the job to this spawn: the collector stamps request_id on every
-    # status record, so a stale status file can never complete our job.
-    request_id <- cops_collection_run_id()
-    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-    base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
-    started <- cops_start_background(sprintf("Rscript %s --all -vv --request-id %s",
-                                    shQuote(script), shQuote(request_id)),
-                                    paste0(base, ".out"), paste0(base, ".err"),
-                                    paste0(base, ".pid"))
-    if (!started) {
-      showNotification("FETCH DATA could not start", type = "error", duration = 5)
-      return()
-    }
-    cops_wait_for_fetch(request_id = request_id)
+    if (isTRUE(res$duplicate))
+      showNotification("FETCH DATA is already running",
+                       type = "warning", duration = 4)
+    cops_observe_job(session, res$job_id, on_terminal = function(job) {
+      ok <- identical(tolower(cops_or_dash(job$state, job$status)), "completed") ||
+            identical(tolower(cops_or_dash(job$status, "")), "done")
+      if (ok) {
+        info <- isolate(cops_cache_info())
+        data <- isolate(cops_cache_read())
+        if (!is.null(data)) {
+          raw_snapshot(cops_merge_optimistic(data))
+          snapshot_hash(cops_cache_content_id())
+          cache_mtime(info$mtime)
+        }
+      }
+      showNotification(
+        cops_or_dash(job$message,
+                     if (ok) "FETCH DATA complete" else "FETCH DATA failed"),
+        type = if (ok) "message" else "error", duration = 5)
+    })
   }, ignoreInit = TRUE)
 
   # --- Enroll a node -------------------------------------------------------
@@ -8758,23 +8771,34 @@ server <- function(input, output, session) {
       cops_confirm_reenable(session); return()
     }
     unracked_batch_stage(NULL)
-    res <- tryCatch(cops_svc_agent_profile_batch(
-      staged$assets, staged$profile,
-      actor = cops_or_dash(session_user(), "operator")),
+    # Standardized parent job: per-asset children + heartbeat verify run
+    # on a worker; the confirm nonce doubles as the idempotency key so a
+    # replayed confirm can never double-dispatch.
+    res <- tryCatch(cops_job_submit(
+      "profile.batch",
+      parameters = list(asset_ids = staged$assets,
+                        profile = staged$profile),
+      actor = cops_or_dash(session_user(), "operator"),
+      idempotency_key = paste0("profile.batch:", staged$nonce)),
       error = function(e) list(ok = FALSE,
                                error = list(message = conditionMessage(e))))
     if (isTRUE(res$ok)) {
-      d <- res$data
       showNotification(sprintf(
-        "Profile %s dispatched: %d queued, %d skipped, %d failed",
-        toupper(staged$profile),
-        length(d$dispatched %||% list()),
-        length(d$skipped %||% list()),
-        length(d$failed %||% list())), type = "message", duration = 6)
-      inv_table_trigger(inv_table_trigger() + 1L)
+        "Profile %s batch queued (%d asset%s) — job %s",
+        toupper(staged$profile), length(staged$assets),
+        if (length(staged$assets) == 1L) "" else "s", res$job_id),
+        type = "message", duration = 6)
+      cops_observe_job(session, res$job_id, on_terminal = function(job) {
+        st <- tolower(cops_or_dash(job$state, job$status))
+        showNotification(cops_or_dash(job$message, sprintf(
+          "profile batch %s", st)), type = if (st %in% c(
+            "completed", "done", "success")) "message" else "warning",
+          duration = 8)
+        inv_table_trigger(inv_table_trigger() + 1L)
+      })
     } else {
       showNotification(sprintf("Batch profile failed: %s",
-        cops_or_dash(res$error$message, "error")),
+        cops_or_dash(res$message %||% res$error$message, "error")),
         type = "error", duration = 8)
     }
   }, ignoreInit = TRUE)
@@ -8822,23 +8846,31 @@ server <- function(input, output, session) {
       cops_confirm_reenable(session); return()
     }
     inv_batch_stage(NULL)
-    res <- tryCatch(cops_svc_agent_profile_batch(
-      staged$assets, staged$profile,
-      actor = cops_or_dash(session_user(), "operator")),
+    res <- tryCatch(cops_job_submit(
+      "profile.batch",
+      parameters = list(asset_ids = staged$assets,
+                        profile = staged$profile),
+      actor = cops_or_dash(session_user(), "operator"),
+      idempotency_key = paste0("profile.batch:", staged$nonce)),
       error = function(e) list(ok = FALSE,
                                error = list(message = conditionMessage(e))))
     if (isTRUE(res$ok)) {
-      d <- res$data
       showNotification(sprintf(
-        "Profile %s dispatched: %d queued, %d skipped, %d failed",
-        toupper(staged$profile),
-        length(d$dispatched %||% list()),
-        length(d$skipped %||% list()),
-        length(d$failed %||% list())), type = "message", duration = 6)
-      inv_table_trigger(inv_table_trigger() + 1L)
+        "Profile %s batch queued (%d asset%s) — job %s",
+        toupper(staged$profile), length(staged$assets),
+        if (length(staged$assets) == 1L) "" else "s", res$job_id),
+        type = "message", duration = 6)
+      cops_observe_job(session, res$job_id, on_terminal = function(job) {
+        st <- tolower(cops_or_dash(job$state, job$status))
+        showNotification(cops_or_dash(job$message, sprintf(
+          "profile batch %s", st)), type = if (st %in% c(
+            "completed", "done", "success")) "message" else "warning",
+          duration = 8)
+        inv_table_trigger(inv_table_trigger() + 1L)
+      })
     } else {
       showNotification(sprintf("Batch profile failed: %s",
-        cops_or_dash(res$error$message, "error")),
+        cops_or_dash(res$message %||% res$error$message, "error")),
         type = "error", duration = 8)
     }
   }, ignoreInit = TRUE)
@@ -8860,24 +8892,34 @@ server <- function(input, output, session) {
                        duration = 5)
       return()
     }
-    # Agent sync only normalizes fields of already-correlated rows — it
-    # never adds inventory records (commissioning is explicit).
-    sjob <- cops_job_add("inventory", "all", "AGENT SYNC",
+    # Standardized job: a worker reconciles every live agent in chunks
+    # and batch-commits identity edits per chunk — this observer never
+    # holds the event loop on fleet work.
+    res <- tryCatch(cops_job_submit(
+      "identity.reconcile", parameters = list(full = TRUE),
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("inventory.agent_sync", "all"))
-    cops_inventory_frame(racks_path)
-    # Full identity reconciliation — every live agent re-matches the
-    # current CSV on canonical BMC IP (unracked agents bind when their
-    # row appears; conflicts fail closed).
-    tryCatch(cops_reconcile_fleet(path = racks_path,
-                                  changed_only = FALSE),
-             error = function(e) NULL)
-    cops_job_update(sjob, status = "done", progress = 1,
-                    message = "agent fields re-synced")
+      idempotency_key = cops_job_idem_key("inventory.agent_sync", "all")),
+      error = function(e) list(ok = FALSE, message = conditionMessage(e)))
+    if (!isTRUE(res$ok)) {
+      showNotification(paste("Agent sync could not start:",
+                             cops_or_dash(res$message, "submit failed")),
+                       type = "error", duration = 6)
+      return()
+    }
     showNotification(
-      "Agent sync complete — agent-reported fields refreshed.",
-      type = "message", duration = 6)
-    inv_table_trigger(inv_table_trigger() + 1L)
+      sprintf("Agent sync queued (job %s) — reconciling live agents in the background.",
+              res$job_id), type = "message", duration = 6)
+    cops_observe_job(session, res$job_id, on_terminal = function(job) {
+      st <- tolower(cops_or_dash(job$state, job$status))
+      showNotification(
+        cops_or_dash(job$message,
+          if (st %in% c("completed", "done", "success"))
+            "Agent sync complete — agent-reported fields refreshed."
+            else "Agent sync finished with errors"),
+        type = if (st %in% c("completed", "done", "success"))
+          "message" else "warning", duration = 6)
+      inv_table_trigger(inv_table_trigger() + 1L)
+    })
   }, ignoreInit = TRUE)
 
   # Per-row profile dropdown — manual assignment dispatches the agent
@@ -9940,6 +9982,7 @@ server <- function(input, output, session) {
   }
 
   jobs_selected <- reactiveVal(NULL)
+  jobs_selected_trigger <- reactiveVal(0)
 
   cops_jobs_table_ui <- function(jobs, selected = NULL) {
     if (length(jobs) == 0) {
@@ -10037,6 +10080,15 @@ server <- function(input, output, session) {
     log_txt <- cops_or_dash(job$log %||% job$message, "")
     if (exists("cops_job_sanitize", mode = "function"))
       log_txt <- cops_job_sanitize(log_txt)
+    # Engine job controls: cancel (cancellable types, active state) and
+    # retry (terminal state -> new linked attempt).  Both go through the
+    # engine API surface with the session actor.
+    jid <- as.character(job$id %||% job$job_id %||% "")
+    job_state <- tolower(cops_or_dash(job$state, job$status))
+    spec <- tryCatch(cops_job_type(cops_or_dash(job$job_type, "")),
+                     error = function(e) NULL)
+    active_engine <- nzchar(cops_or_dash(job$job_type, "")) &&
+      !(job_state %in% COPS_JOB_TERMINAL_STATES)
     cops_ds_card(title = paste("Job", job$id %||% job$job_id), compact = TRUE,
       cops_ds_dl(list(
         "Job ID" = job$id %||% job$job_id,
@@ -10050,8 +10102,11 @@ server <- function(input, output, session) {
         "Started" = fmt(job$started_at),
         "Finished" = fmt(job$finished_at),
         "Duration" = dur,
-        "Status" = toupper(st),
-        "Progress" = sprintf("%.0f%%", 100 * as.numeric(job$progress %||% 0)))),
+        "Status" = tags$span(id = "cops-job-detail-state", toupper(st)),
+        "Progress" = tags$span(id = "cops-job-detail-prog", {
+          pv <- suppressWarnings(as.numeric(job$progress %||% 0))
+          if (!is.finite(pv)) "—" else sprintf("%.0f%%", 100 * pv)
+        }))),
       timeline,
       if (st %in% c("failed", "timeout", "cancelled"))
         div(class = "cops-banner cops-banner-error",
@@ -10071,9 +10126,23 @@ server <- function(input, output, session) {
             icon = shiny::icon("rotate-right"),
             class = "btn btn-sm btn-warning"),
           shiny::uiOutput("jobs_install_retry_out")),
+      if (active_engine && !is.null(spec) && isTRUE(spec$cancellable) &&
+          session_capability_cached(spec$cap))
+        shiny::actionButton("job_engine_cancel", "Cancel job",
+          icon = shiny::icon("ban"), class = "btn btn-sm btn-danger"),
+      if (!active_engine && nzchar(cops_or_dash(job$job_type, "")) &&
+          job_state %in% COPS_JOB_TERMINAL_STATES &&
+          !is.null(spec) && session_capability_cached(spec$cap))
+        shiny::actionButton("job_engine_retry", "Retry — new attempt",
+          icon = shiny::icon("rotate-right"),
+          class = "btn btn-sm btn-warning"),
       if (length(kids)) tagList(
         h5(sprintf("Children (%d)", length(kids))),
         cops_jobs_table_ui(kids)),
+      # Live event stream — recent history server-rendered, deltas pushed
+      # over the authenticated WS channel (REST after= fallback client-
+      # side).  Only rendered for the open detail panel — never per-row.
+      if (nzchar(jid)) cops_job_events_ui(jid),
       if (nzchar(log_txt)) tagList(
         h5("Log"),
         tags$pre(class = "cops-job-log", log_txt),
@@ -10082,9 +10151,119 @@ server <- function(input, output, session) {
             jsonlite::toJSON(log_txt)), "Copy Log")))
   }
 
+  #' Recent events + live-stream hook for the open job detail panel.
+  #' Server renders the newest 50 rows; the browser subscribes for
+  #' deltas with last_id — reconnects resume, never reload history.
+  cops_job_events_ui <- function(jid) {
+    con <- tryCatch(cops_job_db(), error = function(e) NULL)
+    ev <- NULL; last_id <- 0L
+    if (!is.null(con)) {
+      ev <- tryCatch(DBI::dbGetQuery(con,
+        paste0("SELECT id, event_type, stage, message, created_at ",
+               "FROM job_events WHERE job_id = ? ORDER BY id DESC ",
+               "LIMIT 50"), list(jid)), error = function(e) NULL)
+      tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+    }
+    if (!is.null(ev) && nrow(ev)) {
+      ev <- ev[order(ev$id), , drop = FALSE]
+      last_id <- as.integer(ev$id[nrow(ev)])
+    }
+    esc <- function(x) gsub("<", "&lt;", gsub("&", "&amp;",
+                         as.character(x %||% ""), fixed = TRUE),
+                            fixed = TRUE)
+    rows <- if (!is.null(ev) && nrow(ev))
+      paste(vapply(seq_len(nrow(ev)), function(i) sprintf(
+        paste0('<div class="cops-job-event cops-job-event-%s" ',
+               'data-eid="%s">',
+               '<span class="cops-job-event-ts">%s</span>',
+               '<span class="cops-job-event-stage">%s</span>',
+               '<span class="cops-job-event-msg">%s</span></div>'),
+        esc(tolower(cops_or_dash(ev$event_type[i], "progress"))),
+        esc(ev$id[i]),
+        esc(sub("T", " ", sub("\\..*$", "",
+                              cops_or_dash(ev$created_at[i], "")))),
+        esc(ev$stage[i]), esc(ev$message[i])), character(1)),
+      collapse = "")
+    tagList(
+      h5("Events"),
+      tags$div(id = sprintf("cops-job-events-%s", jid),
+               class = "cops-job-events",
+               HTML(rows)),
+      tags$script(HTML(sprintf(
+        paste0("(function(){var jid=%s,last=%d;",
+               "var box=document.getElementById('cops-job-events-'+jid);",
+               "if(window._copsJobStream&&window._copsJobStream.jobId!==jid){",
+               "window._copsJobStream.close();window._copsJobStream=null;}",
+               "function add(ev){if(!box)return;var d=document.createElement(",
+               "'div');d.className='cops-job-event cops-job-event-'+",
+               "String(ev.event||'progress').toLowerCase();",
+               "d.setAttribute('data-eid',ev.id||'');",
+               "var st=ev.stage||((ev.data&&ev.data.stage)||'');",
+               "var m=ev.message||((ev.data&&ev.data.message)||'');",
+               "d.innerHTML='<span class=\"cops-job-event-ts\">'+(ev.created_at||'').replace('T',' ').replace(/\\..*$/,'')+'</span>",
+               "<span class=\"cops-job-event-stage\">'+st+'</span>",
+               "<span class=\"cops-job-event-msg\"></span>';",
+               "d.querySelector('.cops-job-event-msg').textContent=m;",
+               "box.appendChild(d);box.scrollTop=box.scrollHeight;}",
+               "if(window.CopsJobStream&&(!window._copsJobStream||",
+               "window._copsJobStream.jobId!==jid)){",
+               "window._copsJobStream=CopsJobStream.subscribe(jid,{lastId:last,",
+               "onEvent:add,onState:function(st){var el=document.getElementById(",
+               "'cops-job-detail-state');if(el)el.textContent=",
+               "(st.stage||st.state||'').toUpperCase();var p=document.",
+               "getElementById('cops-job-detail-prog');if(p&&",
+               "typeof st.progress==='number')p.textContent=Math.round(",
+               "st.progress*100)+'%%';},",
+               "onTerminal:function(){if(window.Shiny)Shiny.setInputValue(",
+               "'jobs_detail_terminal',{job_id:jid,t:Date.now()},",
+               "{priority:'event'});}});}})();"),
+        jsonlite::toJSON(jid, auto_unbox = TRUE), as.integer(last_id)))))
+  }
+
   observeEvent(input$jobs_row, {
     jobs_selected(input$jobs_row)
     jobs_retry_state(NULL)
+  }, ignoreInit = TRUE)
+
+  # Engine cancel/retry from the detail panel — server-side engine calls
+  # carry the session actor; the route equivalents enforce the same
+  # per-type capability.
+  observeEvent(input$job_engine_cancel, {
+    req(jobs_selected())
+    res <- tryCatch(cops_job_cancel(jobs_selected(),
+      actor = cops_or_dash(session_user(), "")), error = function(e)
+      list(ok = FALSE, message = conditionMessage(e)))
+    showNotification(
+      if (isTRUE(res$ok)) sprintf("Job %s — %s", res$job_id, res$state)
+        else paste("Cancel refused:", cops_or_dash(res$message, "error")),
+      type = if (isTRUE(res$ok)) "message" else "error", duration = 5)
+    jobs_selected_trigger(jobs_selected_trigger() + 1L)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$job_engine_retry, {
+    req(jobs_selected())
+    res <- tryCatch(cops_job_retry(jobs_selected(),
+      actor = cops_or_dash(session_user(), "")), error = function(e)
+      list(ok = FALSE, message = conditionMessage(e)))
+    if (isTRUE(res$ok)) {
+      showNotification(sprintf("Retry queued — new job %s", res$job_id),
+                       type = "message", duration = 5)
+      jobs_selected(res$job_id)
+    } else {
+      showNotification(paste("Retry refused:",
+                             cops_or_dash(res$message, "error")),
+                       type = "error", duration = 6)
+    }
+    jobs_selected_trigger(jobs_selected_trigger() + 1L)
+  }, ignoreInit = TRUE)
+
+  # Terminal event from the live stream — one detail re-read seals the
+  # panel (timeline, banner, buttons) without a table reload.
+  observeEvent(input$jobs_detail_terminal, {
+    p <- input$jobs_detail_terminal
+    if (is.null(p) || !identical(as.character(p$job_id),
+                                 jobs_selected())) return()
+    jobs_selected_trigger(jobs_selected_trigger() + 1L)
   }, ignoreInit = TRUE)
 
   # Install retry: same job, fresh bootstrap token, new command.
@@ -10132,8 +10311,17 @@ server <- function(input, output, session) {
       kpis <- list(Active = 0L, Failed = 0L, `Completed Today` = 0L,
                    Queued = 0L)
     }
-    types <- tryCatch(toupper(cops_job_types()), error = function(e)
-      character(0))
+    jobs_selected_trigger()  # detail re-read trigger (stream terminal /
+                             # cancel / retry) — never reloads the table
+    # Filter values cover both engine job_type names and legacy journal
+    # `type` strings — the API filter COALESCEs the two columns.
+    types <- tryCatch({
+      tv <- sort(unique(c(
+        names(cops_job_type_registry()),
+        cops_job_types(),
+        "agent.install", "agent.update")))
+      stats::setNames(tv, toupper(tv))
+    }, error = function(e) character(0))
     sel <- jobs_selected()
     sel_job <- if (!is.null(sel) && nzchar(sel))
       tryCatch(cops_job_get(sel), error = function(e) NULL) else NULL
@@ -10165,7 +10353,7 @@ server <- function(input, output, session) {
       bindFilters = list(
         list(param = "q", sel = "#jobs_search", debounce = 280L),
         list(param = "type", sel = "#jobs_type"),
-        list(param = "state", sel = "#jobs_status")))
+        list(param = "status", sel = "#jobs_status")))
     tagList(
       div(class = "cops-banner cops-banner-info",
         strong("Job history. "),
@@ -10180,8 +10368,8 @@ server <- function(input, output, session) {
         selectInput("jobs_type", NULL, choices = c("All types" = "", types)),
         selectInput("jobs_status", NULL,
           choices = c("All states" = "", "queued", "dispatched", "running",
-                      "verifying", "done", "failed", "cancelled",
-                      "timeout"))),
+                      "verifying", "done", "partial", "failed",
+                      "cancelled", "timeout", "interrupted"))),
       div(id = "jobs_api_table"),
       tags$script(HTML(sprintf(
         paste0("(function(){var el=document.getElementById(",

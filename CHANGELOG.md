@@ -13,6 +13,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Standardized background job engine (1.1.0.dev27)
+
+- **Durable job engine in `jobs.sqlite`** (`R/jobs/engine.R`,
+  `R/job_store.R`): every long-running operator action is now a
+  `queued` engine row with `job_type`, `request_id`,
+  `idempotency_key`, `payload_json`, lease fields
+  (`worker_id`/`worker_pid`/`lease_until`/`heartbeat_at`),
+  `attempt`/`max_attempts`/`next_attempt_at`, `cancel_requested`,
+  `checkpoint_json`, and `result_json`.  Legacy `jobs.jsonl` rows
+  import once and stay non-claimable (no `job_type`).
+- **Detached worker** (`bin/cops-jobs-worker`): the only executor for
+  engine handlers.  Atomic claims under `BEGIN IMMEDIATE`, per-type
+  inflight caps, lease heartbeats between chunks, stale-lease reaping,
+  resumable requeue with bounded backoff + jitter, cooperative cancel
+  (`cancel_requested`), retry as a fresh linked job, and bounded-batch
+  retention cleanup — never auto-VACUUM.
+- **Canonical states**: `queued`, `running`, `waiting`, `cancelling`,
+  `completed`, `completed_with_errors`, `failed`, `cancelled`,
+  `interrupted`, mapped onto the legacy UI `status` vocabulary.
+  `waiting` is an explicit state (parent whose children still verify)
+  that releases the lease — never a false failure.
+- **Parent/child rollups**: child transitions recompute the parent in
+  the same transaction; journal-mirrored children (profile batch,
+  per-asset updates) refresh/seal waiting engine parents via the
+  `cops_agent_update_journal`/`profile_jobs` hooks.
+- **Migrated flows**: FETCH DATA → `collection.full` (worker drives
+  `bin/cops-fetch-missing`, bridges `fetch_status.json` into
+  progress/events, verifies the generation marker before completing —
+  `SYNC → LIVE` without reload); Sync live agents →
+  `identity.reconcile` (chunked, batched racks-CSV commits pinned to
+  the inventory revision); profile batch → `profile.batch` with
+  per-asset mirror children; fleet Update All → `agent.update_all`
+  with per-asset `agent.update` children — the Shiny observer no
+  longer blocks on serial fleet work.
+- **Write-side API**: `POST /api/v1/jobs` (202 + `Location`,
+  `Idempotency-Key` dedup → 200 replay), `POST
+  /api/v1/jobs/<id>/cancel`, `POST /api/v1/jobs/<id>/retry` (terminal
+  only → 202 + new linked job), `GET /api/v1/jobs/<id>/events/stream`
+  (SSE-framed deltas).  The dispatcher now scans past path-matched
+  method misses so same-path GET/POST pairs coexist — 405 only when a
+  path matched but no method did.
+- **Live browser delivery** (`www/cops-job-stream.js` +
+  `R/jobs/stream_server.R`): job events push over the authenticated
+  Shiny WebSocket (`cops_job_stream_sub`), with REST
+  `events?after=` polling as fallback and SSE framing understood by
+  the same parser — relative `api/v1/...` paths throughout for
+  reverse-proxy sub-path deployments.  Job detail panels patch state
+  and progress in place (`cops-job-detail-state`,
+  `cops-job-detail-prog`), render the last 50 events plus live deltas,
+  and expose Cancel/Retry gated on server-side capability checks.
+  A `cops-jobs-active` message drives the Jobs-tab active-count badge.
+- **Chunk framework** (`R/jobs/chunks.R`): stable-ordered enumeration,
+  per-chunk events + checkpoints, partial-chunk resume (no
+  double-processing), cooperative cancel/heartbeat between chunks.
+
 ### API-backed browser-paginated fleet tables (1.1.0.dev26)
 
 - **Four large server-rendered tables converted to API-backed,

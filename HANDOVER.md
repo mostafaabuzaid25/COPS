@@ -1039,6 +1039,65 @@ browser), sanity 58 PASS/0 FAIL.
   `tests/ui/seed.R` seeds 54 assets + 88 jobs; `tests/ui/verify.js`
   drives all four tables in a real browser (181/181).
 
+### Standardized background job engine (2026-09-20)
+
+- **`R/jobs/engine.R` + `bin/cops-jobs-worker`**: durable engine on
+  `jobs.sqlite`.  `cops_job_submit()` validates (type spec, per-type
+  capability) and inserts `queued`; `cops_jobs_kick()` spawns the
+  detached worker — the only handler executor.  Claims are
+  `BEGIN IMMEDIATE` + per-type inflight caps
+  (`cops_job_type_registry()` — `identity.reconcile`,
+  `inventory.reconcile`, `profile.batch`, `agent.update`,
+  `agent.update_all`, `collection.full`, `collection.node`, plus
+  declared-not-implemented `snmp.*`, `report.*`, `inventory.*`).
+  Canonical states `queued/running/waiting/cancelling/completed/
+  completed_with_errors/failed/cancelled/interrupted` map onto the
+  legacy `status` column via `cops_job_engine_status()` — legacy
+  journal/mirror rows keep `job_type NULL` and are never claimed.
+- **Leases/recovery**: worker heartbeats between chunks
+  (`COPS_JOB_LEASE_SEC`/`COPS_JOB_HEARTBEAT_SEC`, same local
+  `Sys.getenv` tuning-knob convention as `R/collect.R`); stale leases
+  are reaped (`/proc` PID + lease expiry) and resumable jobs requeue
+  with bounded backoff (`attempt`/`max_attempts`/`next_attempt_at`).
+  `waiting` releases the lease; child reconciliation seals the parent.
+- **`R/jobs/chunks.R`**: generic chunked driver — stable-ordered
+  enumeration, per-chunk `jc$progress()` events, `checkpoint_json`
+  cursor, partial-chunk resume without double-processing.
+- **Migrated triggers** (`R/app_server.R`, `R/agent_ui.R`): FETCH DATA
+  → `collection.full` (worker runs `bin/cops-fetch-missing`, bridges
+  `fetch_status.json` into events, generation-marker verified before
+  completion); Sync live agents → `identity.reconcile` (CSV edits
+  batch-committed per chunk under the pinned inventory revision);
+  profile batch → `profile.batch` (per-asset children are plain
+  journal mirrors — deliberately non-claimable — reconciled via
+  `profile_jobs.group_id`); Update All → `agent.update_all` (children
+  carry `group_id`/`parent_job_id`; parent liveness is engine
+  state/lease, not a PID file).
+- **API**: `POST /api/v1/jobs` (202 + `Location`; `Idempotency-Key`
+  dedups in-flight → 200 replay), `POST .../cancel`,
+  `POST .../retry` (terminal → 202 + linked job),
+  `GET .../events/stream` (SSE-framed).  **Dispatcher fix**: route
+  scan continues past method mismatches — 405 only on path-hit/
+  method-miss, 404 on no path match (same-path GET/POST pairs now
+  work).
+- **Live UI**: `R/jobs/stream_server.R` pushes job events on the
+  authenticated Shiny WS (`cops_job_stream_sub`/`_unsub`) plus a
+  `cops-jobs-active` badge message; `www/cops-job-stream.js`
+  subscribes WS-first, falls back to `events?after=` REST polling,
+  parses SSE frames, dedups by monotonic event id, seals on terminal,
+  and uses relative `api/v1/...` paths (sub-path proxies).  Detail
+  cards live-patch `#cops-job-detail-state`/`#cops-job-detail-prog`
+  and render the event stream; Cancel/Retry buttons gate on the
+  server-side capability.
+- **Tests**: `tests/test-jobs-engine.R` (claim/lease/reaper/cancel/
+  retry/rollup/idempotency/chunk-resume); `tests/test-http-api.R`
+  extended for the write surface + SSE; `tests/ui/seed.R` seeds three
+  engine jobs; `tests/ui/verify.js` drives Cancel/Retry/live-patch/
+  event rendering + the active badge.  Job-type filter merges
+  `cops_job_type_registry()` names with DB-distinct legacy types
+  (`cops_job_types()` — do not collapse the two: the registry is a
+  spec list, the store fn returns DB strings).
+
 ## Important files
 
 | Path | Purpose |

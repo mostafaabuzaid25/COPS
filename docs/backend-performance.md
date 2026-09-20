@@ -43,8 +43,11 @@ browser ── same-origin fetch ──> Shiny ui(req)
 
 1. `ui(req)` calls `cops_http_api(req)`; non-`/api/` paths return `NULL`
    and Shiny renders the app page as before.
-2. Routes match on `PATH_INFO` regex + method. Wrong method on a matched
-   path → `405`. Unknown → `404`.
+2. Routes match on `PATH_INFO` regex + method. The dispatcher keeps
+   scanning past a path match with the wrong method, so same-path pairs
+   (`GET`/`POST /api/v1/jobs`, `GET /jobs/<id>` vs `POST
+   /jobs/<id>/cancel`) coexist. `405` only when some route matched the
+   path but none matched the method; `404` when no path matched.
 3. `X-COPS-Session` resolves the actor through `cops_session_validate()`
    (the same session the SPA keeps in `localStorage.cops_session_token`).
    Missing/expired → `401`.
@@ -92,8 +95,12 @@ and return `page{limit, has_more, next_cursor}`.
 | `GET /api/v1/identity-history` | `identity:read` | global audit feed |
 | `GET /api/v1/inventory` | `inventory:view` | `inventory_rows` read model; filters `rack`, `profile`, `cluster`, `state`, `q`; ETag |
 | `GET /api/v1/jobs` | `jobs:view` | filters `state`, `status`, `actor`, `type`, `asset_id`, `from`, `to` |
+| `POST /api/v1/jobs` | per-type `cap` | body `{type, parameters}`; `Idempotency-Key` header dedups in-flight submissions → `202` + `Location`, `200` on replay |
 | `GET /api/v1/jobs/<id>` | `jobs:view` | detail + sanitized 200-line `log_tail` |
 | `GET /api/v1/jobs/<id>/events` | `jobs:view` | `after=<id>` resume contract |
+| `GET /api/v1/jobs/<id>/events/stream` | `jobs:view` | SSE-framed deltas (`id:`/`event:`/`data:`) + `retry:` hint within the request/response model |
+| `POST /api/v1/jobs/<id>/cancel` | per-type `cap` or `jobs:manage` | cooperative cancel; `409` when already terminal |
+| `POST /api/v1/jobs/<id>/retry` | per-type `cap` or `jobs:manage` | terminal jobs only → `202` + fresh linked `job_id` |
 | `GET /api/v1/profile-jobs` | `agent:read` | `asset_id`, `state`, `desired_profile`, `group_id`, `from`, `to` |
 | `GET /api/v1/dashboard/summary` | `dashboard:view` | fleet counts, profiles, open jobs |
 | `GET /api/v1/metrics` | `config:admin` | per-route n/mean/p50/p95/p99 |
@@ -137,6 +144,46 @@ resume with `GET .../events?after=<id>` — the monotonic rowid is the
 SQL-side equivalent of `Last-Event-ID`. Shiny WebSocket push remains
 the live-progress path for the SPA; the REST endpoint serves polling
 and API clients.
+
+## Job engine (`R/jobs/`, `bin/cops-jobs-worker`)
+
+Long-running operator actions never run inside the Shiny event loop.
+`cops_job_submit()` validates + inserts a `queued` row and kicks
+`bin/cops-jobs-worker` — a detached R process that is the only executor
+for engine handlers.
+
+- **Claim**: `BEGIN IMMEDIATE` + per-type `inflight` caps
+  (`COPS_*_MAX_INFLIGHT` tuning knobs, same convention as `R/collect.R`).
+  Only rows with a registered `job_type` are claimable — legacy journal
+  and mirror rows stay invisible to the worker.
+- **Lease**: the worker owns `worker_id`/`worker_pid`/`lease_until` and
+  heartbeats between chunks (`COPS_JOB_LEASE_SEC`,
+  `COPS_JOB_HEARTBEAT_SEC`). Stale leases are reaped; resumable jobs
+  requeue with bounded backoff (`attempt`/`max_attempts`,
+  `next_attempt_at`).
+- **Canonical states**: `queued`, `running`, `waiting`, `cancelling`,
+  `completed`, `completed_with_errors`, `failed`, `cancelled`,
+  `interrupted` — mapped onto the legacy UI `status` vocabulary by
+  `cops_job_engine_status()`. `waiting` is explicit (e.g. a parent whose
+  children are still verifying), never a false failure; it releases the
+  lease until reconciliation seals the row.
+- **Parent/child**: child transitions recompute the parent rollup in the
+  same transaction; journal-mirrored children (`profile_jobs`,
+  `update_jobs`) call the parent-refresh hook so waiting parents seal
+  when their mirrors go terminal.
+- **Migrated flows**: FETCH DATA (`collection.full`), Sync live agents
+  (`identity.reconcile`, chunked + batched CSV commits),
+  profile batch (`profile.batch` → per-asset mirror children), and
+  fleet Update All (`agent.update_all` → per-asset `agent.update`
+  children) all submit through the engine.
+- **Browser delivery**: `www/cops-job-stream.js` subscribes over the
+  authenticated Shiny WebSocket first (`cops_job_stream_sub`), falls
+  back to `api/v1/jobs/<id>/events?after=` polling, and understands the
+  SSE framing of `/events/stream`. Relative `api/v1/...` paths keep
+  reverse-proxy sub-path deployments working.
+- **Retention**: bounded-batch deletes
+  (`COPS_JOBS_RETENTION_DAYS`, `COPS_JOB_EVENTS_RETENTION_DAYS`,
+  `COPS_JOB_RETENTION_BATCH`) — never an auto-VACUUM.
 
 ## Browser-paginated fleet tables (schema v10)
 
@@ -202,7 +249,12 @@ status counts, dashboard summary) answer in tens of milliseconds.
   page contract, cursor errors → 400, ETag → 304, event resume,
   dashboard/metrics, plus the P3 filter surface (assets
   scope/state/q, inventory record/agent, jobs q/state/type/parent,
-  children).
+  children) and the job write surface (submit → `202` + `Location`,
+  idempotent replay → `200`, cancel → `200`/`409`, retry → `202`,
+  SSE `/events/stream` framing).
+- `tests/test-jobs-engine.R` — submit/claim/lease/reaper/cancel/retry,
+  parent rollup from children, resumable requeue with bounded backoff,
+  in-flight idempotency dedup, chunk checkpoint resume.
 - `tests/test-p3-scale.R` — synthetic 2,000-asset/100,000-job
   benchmark: exact cursor sweeps, bounded pages, aggregate timings.
 - `tests/ui/verify.js` + `tests/ui/seed.R` — real-browser fixture:

@@ -1,0 +1,92 @@
+#!/usr/bin/env Rscript
+# cops-jobs-worker — standardized background-job worker (P4)
+#
+# Usage:
+#   cops-jobs-worker [--once] [--worker-id <id>]
+#
+# Claim loop: atomic BEGIN IMMEDIATE claim -> run handler -> heartbeat
+# between chunks -> requeue/interrupt on crash via lease expiry.  The
+# process exits after COPS_WORKER_IDLE_SEC seconds with an empty queue;
+# cops_jobs_kick() respawns workers on submit while depth > live workers.
+#
+# This is the ONLY engine executor — the Shiny process submits and never
+# runs handlers inline.
+
+args <- commandArgs(trailingOnly = TRUE)
+
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg)) {
+  sub("^--file=", "", file_arg[1])
+} else {
+  file.path(getwd(), "bin", "cops-jobs-worker")
+}
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "startup_guard.R"))
+cops_production_guard()
+source(file.path(base, "R", "auth.R"))
+source(file.path(base, "R", "retired_assets.R"))
+source(file.path(base, "R", "api_client.R"))
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "inventory.R"))
+source(file.path(base, "R", "service_catalog.R"))
+source(file.path(base, "R", "collect.R"))
+source(file.path(base, "R", "cache.R"))
+source(file.path(base, "R", "snapshot_history.R"))
+source(file.path(base, "R", "power_safety.R"))
+# Auth stack — capability checks inside service calls resolve real user
+# caps (mirrors bin/cops-collect ordering).
+source(file.path(base, "R", "auth_storage.R"))
+source(file.path(base, "R", "auth_identity.R"))
+source(file.path(base, "R", "auth_config.R"))
+source(file.path(base, "R", "auth_sessions.R"))
+source(file.path(base, "R", "auth_audit.R"))
+source(file.path(base, "R", "auth_access.R"))
+source(file.path(base, "R", "auth_password.R"))
+source(file.path(base, "R", "auth", "permissions.R"))
+source(file.path(base, "R", "auth_permissions.R"))
+source(file.path(base, "R", "identity", "identity_registry.R"))
+source(file.path(base, "R", "identity", "identity_resolver.R"))
+source(file.path(base, "R", "asset_lifecycle.R"))
+source(file.path(base, "R", "identity", "identity_correlation.R"))
+source(file.path(base, "R", "identity", "identity_discovery.R"))
+source(file.path(base, "R", "rack_config.R"))
+source(file.path(base, "R", "job_store.R"))
+source(file.path(base, "R", "agent_store.R"))
+source(file.path(base, "R", "services", "agent_service.R"))
+source(file.path(base, "R", "services", "agent_update_service.R"))
+source(file.path(base, "R", "services", "identity_service.R"))
+# Canonical validator loads before the reconcile service — identity
+# commits fail closed without it.
+source(file.path(base, "R", "inventory_validator.R"))
+source(file.path(base, "R", "services", "identity_reconcile.R"))
+source(file.path(base, "R", "auth_rate_limit.R"))
+source(file.path(base, "R", "auth_mode.R"))
+source(file.path(base, "R", "mail_discovery.R"))
+source(file.path(base, "R", "auth_email.R"))
+source(file.path(base, "R", "auth_enrollment.R"))
+source(file.path(base, "R", "auth_core.R"))
+source(file.path(base, "R", "services", "oob_service.R"))
+# Read-model refresh (inventory_rows) used by the reconcile handler.
+source(file.path(base, "R", "pagination.R"))
+source(file.path(base, "R", "read_models.R"))
+# The engine itself.
+source(file.path(base, "R", "jobs", "engine.R"))
+source(file.path(base, "R", "jobs", "chunks.R"))
+source(file.path(base, "R", "jobs", "handlers.R"))
+
+once <- "--once" %in% args
+wid <- NULL
+wi <- match("--worker-id", args)
+if (!is.na(wi) && length(args) > wi) wid <- args[[wi + 1L]]
+
+final <- tryCatch(cops_worker_main(worker_id = wid, once = once),
+                  error = function(e) {
+                    message(sprintf("[jobs-worker] fatal: %s",
+                                    conditionMessage(e)))
+                    1L
+                  })
+invisible(final)

@@ -160,6 +160,10 @@ node --check www/public-docs.js
 node --check www/sol_terminal.js
 Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
 Rscript --vanilla tests/test-identity-reconcile.R # BMC-IP canonical reconcile + unracked + batch profile jobs
+Rscript --vanilla tests/test-jobs-engine.R       # job engine: claim/lease/reaper/cancel/retry/rollup
+Rscript --vanilla tests/test-http-api.R          # in-process /api/v1 incl. job write routes + SSE
+Rscript --vanilla tests/test-pagination.R        # keyset cursor contract
+Rscript --vanilla tests/test-p3-scale.R          # 2k-asset/100k-job cursor + aggregate benchmark
 Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runtime racks.csv writes
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
 Rscript --vanilla tests/test-startup-guard.R      # production startup contamination guard
