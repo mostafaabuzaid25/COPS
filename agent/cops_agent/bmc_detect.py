@@ -43,7 +43,7 @@ def _lan_print(channel=None):
         argv.append(str(channel))
     rc, out, err = run(argv, timeout=15)
     if rc != 0 or not out:
-        return None
+        return None, None
     ip = src = None
     for line in out.splitlines():
         if ":" not in line:

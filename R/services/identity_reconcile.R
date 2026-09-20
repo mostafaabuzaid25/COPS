@@ -27,65 +27,24 @@
 # Per-process reconciliation state (last-seen inventory revision).
 .cops_reconcile_env <- new.env(parent = emptyenv())
 
-# --- BMC IP normalization ----------------------------------------------------
-
-#' Canonical form for a BMC address, or NA when the value is not a usable
-#' unique identity (malformed, unspecified 0.0.0.0/::, or loopback —
-#' none of those identify one physical BMC).
-#'
-#' IPv4: strict dotted-quad, octets 0-255, canonical no-leading-zero form.
-#' IPv6: lowercase full expansion (8 hextets, no compression) so lexical
-#' equality is exact identity equality.
-cops_bmc_ip_normalize <- function(ip) {
-  ip <- trimws(as.character(ip %||% ""))[1L]
-  if (!nzchar(ip) || is.na(ip)) return(NA_character_)
-  if (grepl(":", ip, fixed = TRUE)) {
-    # IPv6 — expand :: then strip leading zeros per hextet.
-    low <- tolower(ip)
-    if (grepl("[^0-9a-f:.]", low)) return(NA_character_)
-    if (grepl("%", low, fixed = TRUE)) low <- sub("%.*$", "", low)
-    parts <- strsplit(low, "::", fixed = TRUE)[[1L]]
-    if (length(parts) > 2L) return(NA_character_)
-    if (length(parts) == 2L) {
-      left <- if (nzchar(parts[1L])) strsplit(parts[1L], ":", fixed = TRUE)[[1L]] else character(0)
-      right <- if (nzchar(parts[2L])) strsplit(parts[2L], ":", fixed = TRUE)[[1L]] else character(0)
-      fill <- 8L - length(left) - length(right)
-      if (fill < 1L) return(NA_character_)
-      groups <- c(left, rep("0", fill), right)
-    } else {
-      groups <- strsplit(low, ":", fixed = TRUE)[[1L]]
-      # IPv4-mapped tail (::ffff:a.b.c.d) — reject: identity must be the
-      # native address, not an embed.
-      if (grepl("\\.", groups[length(groups)])) return(NA_character_)
-      if (length(groups) != 8L) return(NA_character_)
-    }
-    if (length(groups) != 8L) return(NA_character_)
-    canon <- vapply(groups, function(g) {
-      if (!nzchar(g) || nchar(g) > 4L || grepl("[^0-9a-f]", g))
-        return(NA_character_)
-      g <- sub("^0+", "", g)
-      if (nzchar(g)) g else "0"
-    }, character(1))
-    if (anyNA(canon)) return(NA_character_)
-    out <- paste(canon, collapse = ":")
-    if (out %in% c("0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:1")) return(NA_character_)
-    return(out)
-  }
-  # IPv4 — strict dotted quad, canonical integer octets.
-  if (!grepl("^[0-9.]+$", ip)) return(NA_character_)
-  oct <- strsplit(ip, ".", fixed = TRUE)[[1L]]
-  if (length(oct) != 4L) return(NA_character_)
-  nums <- suppressWarnings(as.integer(oct))
-  if (any(is.na(nums)) || any(nums < 0L | nums > 255L)) return(NA_character_)
-  if (any(nchar(oct) < 1L | nchar(oct) > 3L)) return(NA_character_)
-  canon <- paste(nums, collapse = ".")
-  # 0.0.0.0 / loopback cannot identify a physical BMC.
-  if (canon == "0.0.0.0" || startsWith(canon, "127.")) return(NA_character_)
-  canon
+#' Persistent last-seen racks.csv revision — cops-collect ticks are fresh
+#' processes, so the revision watermark lives next to the registry DB.
+cops_reconcile_revision_path <- function() {
+  file.path(dirname(cops_registry_path()), ".reconcile_racks_rev")
 }
 
-#' TRUE for a usable canonical BMC identity.
-cops_bmc_ip_ok <- function(ip) !is.na(cops_bmc_ip_normalize(ip))
+cops_reconcile_revision_get <- function() {
+  p <- cops_reconcile_revision_path()
+  if (!file.exists(p)) return("")
+  trimws(paste(readLines(p, warn = FALSE), collapse = ""))
+}
+
+cops_reconcile_revision_set <- function(rev) {
+  tryCatch(writeLines(as.character(rev %||% ""),
+                      cops_reconcile_revision_path()),
+           error = function(e) NULL)
+  invisible(rev)
+}
 
 # --- identity history (audit of automatic corrections) -----------------------
 
@@ -206,17 +165,27 @@ cops_inventory_identity_commit <- function(path, edits, actor,
                 revision = rev_before))
   }
 
+  # Validation gate: the write may never make the file MORE invalid than it
+  # already is.  Identity corrections legitimately repair invalid rows
+  # (blank hostname/BMC are themselves hard errors), so the invariant is
+  # hard_errors_after <= hard_errors_before — a regression aborts.
+  hard_count <- function(v) {
+    if (is.null(v)) return(NA_integer_)
+    sum(vapply(v$errors, function(e)
+      identical(as.character(e$severity %||% "error"), "error"),
+      logical(1)))
+  }
+  hard_before <- hard_count(tryCatch(
+    cops_inventory_validate(path), error = function(e) NULL))
+
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   write.csv(frame, tmp, row.names = FALSE, quote = FALSE, na = "")
-  # Canonical validator must pass BEFORE the rename — an invalid result
-  # aborts the write (the live file is untouched).
   val <- tryCatch(cops_inventory_validate(tmp), error = function(e) NULL)
-  if (is.null(val))
+  hard_after <- hard_count(val)
+  if (is.na(hard_after) || is.na(hard_before))
     return(list(ok = FALSE, applied = 0L, error = "validator_unavailable"))
-  hard <- sum(vapply(val$errors, function(e)
-    identical(as.character(e$severity %||% "error"), "error"), logical(1)))
-  if (hard > 0L)
+  if (hard_after > hard_before)
     return(list(ok = FALSE, applied = 0L, error = "validation_failed",
                 validation_errors = val$errors))
   if (!file.rename(tmp, path))
@@ -234,7 +203,7 @@ cops_reconcile_agent_live <- function(a) {
   if (status %in% c("enrollment_pending", "inventory_only", "slurm_only",
                     "revoked", "offline", "retired")) return(FALSE)
   last_seen <- suppressWarnings(as.POSIXct(cops_registry_str(a$last_seen),
-                                           format = "%Y-%m-%dT%H:%M:%SZ",
+                                           format = "%Y-%m-%dT%H:%M:%OSZ",
                                            tz = "UTC"))
   is.na(last_seen) ||
     as.numeric(difftime(Sys.time(), last_seen, units = "secs")) <= 3600
@@ -278,12 +247,16 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
 
   # Conflict check FIRST — another live asset claiming the same BMC
   # identity makes every mutation ambiguous (fail closed, spec §8/§46).
+  # Stored BMC fields may be unnormalized, so compare canonical forms.
   if (!is.na(agent_bmc)) {
     claimants <- cops_registry_query(con,
-      paste0("SELECT asset_id, status, last_seen, lifecycle_state ",
-             "FROM assets WHERE asset_id != ? AND ",
-             "(canonical_id = ? OR agent_bmc_ip = ? OR bmc_ip = ?)"),
-      list(asset_id, agent_bmc, agent_bmc, agent_bmc))
+      paste0("SELECT asset_id, agent_id, agent_bmc_ip, bmc_ip, ",
+             "canonical_id, status, last_seen, lifecycle_state ",
+             "FROM assets WHERE asset_id != ? AND agent_id IS NOT NULL ",
+             "AND agent_id != '' AND (",
+             "COALESCE(agent_bmc_ip,'') != '' OR ",
+             "COALESCE(canonical_id,'') != '')"),
+      list(asset_id))
     live_other <- 0L
     if (nrow(claimants)) for (i in seq_len(nrow(claimants))) {
       cl <- as.list(claimants[i, , drop = FALSE])
@@ -292,7 +265,6 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
       # = a DIFFERENT live agent claims the same BMC.
       cl_bmc <- cops_bmc_ip_normalize(cl$agent_bmc_ip %||% "")
       if (!is.na(cl_bmc) && identical(cl_bmc, agent_bmc) &&
-          !is.null(cl$agent_id) && nzchar(cops_registry_str(cl$agent_id)) &&
           cops_reconcile_agent_live(cl)) {
         live_other <- live_other + 1L
       }
@@ -379,11 +351,18 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
           !identical(row_bmc, agent_bmc)) {
         # Same hostname, different BMC: prefer the live agent when the
         # new BMC is unowned; conflict when another live asset owns it.
+        # Compare normalized — stored values may be uncanonicalized.
         owner <- cops_registry_query(con,
-          paste0("SELECT asset_id FROM assets WHERE asset_id != ? AND ",
-                 "agent_bmc_ip = ? AND agent_id IS NOT NULL AND ",
-                 "agent_id != ''"), list(asset_id, row_bmc))
-        if (nrow(owner)) {
+          paste0("SELECT asset_id, agent_bmc_ip, canonical_id, ",
+                 "status, last_seen, lifecycle_state ",
+                 "FROM assets WHERE asset_id != ? AND ",
+                 "COALESCE(agent_bmc_ip,'') != ''"), list(asset_id))
+        owned <- FALSE
+        if (nrow(owner)) for (oi in seq_len(nrow(owner))) {
+          ob <- cops_bmc_ip_normalize(owner$agent_bmc_ip[oi] %||% "")
+          if (!is.na(ob) && identical(ob, row_bmc)) { owned <- TRUE; break }
+        }
+        if (owned) {
           cops_registry_upsert_asset(list(
             asset_id = asset_id, identity_state = "conflict",
             status = "identity_conflict", last_reconciled_at = now), con)
@@ -404,6 +383,42 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
     }
   }
 
+  # One physical machine = one record (spec §23): when the bound row's
+  # hostname already resolves to a DIFFERENT asset, that asset is either a
+  # hostname-only inventory stub (safe merge into the live agent) or
+  # another live agent (contested — fail closed).
+  if (!is.null(bind_host)) {
+    dup <- tryCatch(cops_registry_alias_lookup(bind_host, con),
+                    error = function(e) NULL)
+    dup_id <- dup$asset_id %||% NULL
+    if (is.null(dup_id)) {
+      hit <- tryCatch(cops_registry_find_asset("inventory_name",
+                                               bind_host, con),
+                      error = function(e) NULL)
+      if (length(hit)) dup_id <- hit[[1]]$asset_id
+    }
+    if (!is.null(dup_id) && !identical(dup_id, asset_id)) {
+      dup_a <- cops_registry_get_asset(dup_id, con)
+      if (!is.null(dup_a)) {
+        if (nzchar(cops_registry_str(dup_a$agent_id))) {
+          # Another LIVE agent owns that hostname — contested identity.
+          cops_registry_upsert_asset(list(
+            asset_id = asset_id, identity_state = "conflict",
+            status = "identity_conflict", last_reconciled_at = now), con)
+          return(list(state = "identity_conflict",
+                      reason = "hostname_owned_by_other",
+                      bmc_ip = agent_bmc))
+        }
+        # Inventory stub — merge into the live agent asset (agent keeps
+        # its cert-bound asset_id; the stub is parked, never deleted).
+        tryCatch(cops_asset_merge(asset_id, dup_id,
+                   evidence = sprintf("bmc_ip=%s", agent_bmc %||% "match"),
+                   actor = actor, con = con),
+                 error = function(e) NULL)
+      }
+    }
+  }
+
   state <- if (!is.null(bind_host)) "racked" else "unracked"
   # Apply CSV identity edits through the single controlled writer.
   if (length(edits) && isTRUE(write_csv)) {
@@ -418,12 +433,15 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
     for (h in hist) {
       cops_identity_history_write(asset_id, h$field, h$old, h$new,
         source = "agent_reconciliation", reason = h$reason, con = con)
-      tryCatch(cops_auth_audit_log("identity_reconciled",
+      ev <- switch(h$field,
+        hostname = "hostname_corrected",
+        bmc_ip = "bmc_ip_corrected",
+        "identity_reconciled")
+      tryCatch(cops_auth_audit_log(ev,
         actor = actor, result = "ok",
-        metadata = jsonlite::toJSON(list(
+        metadata = list(
           asset_id = asset_id, field = h$field,
-          old = h$old, new = h$new, reason = h$reason),
-          auto_unbox = TRUE)), error = function(e) NULL)
+          old = h$old, new = h$new, reason = h$reason)), error = function(e) NULL)
     }
   }
 
@@ -437,23 +455,43 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
     ups$inventory_name <- bind_host
     ups$in_inventory <- 1L; ups$inventory_present <- 1L
     if (!is.na(agent_bmc)) ups$bmc_ip <- agent_bmc
+    # Placement adoption: the registry mirrors the CSV's rack/ru/height —
+    # placement is read FROM the operator's file, never written by the
+    # agent.
+    brow <- which(tolower(trimws(racks$hostname)) == tolower(bind_host) |
+                  (!is.na(agent_bmc) & !is.na(bmc_norm) &
+                   bmc_norm == agent_bmc))[1L]
+    if (!is.na(brow)) {
+      for (f in c("rack", "ru", "height")) {
+        v <- cops_registry_str(racks[[f]][brow])
+        if (!is.na(v) && nzchar(v)) ups[[f]] <- v
+      }
+    }
     if (identical(cops_registry_str(a$status), "identity_conflict"))
       ups$status <- "healthy"
   } else {
-    ups$in_inventory <- 0L
+    ups$in_inventory <- 0L; ups$inventory_present <- 0L
     if (identical(cops_registry_str(a$status), "inventory_only"))
       ups$status <- "healthy"
   }
   cops_registry_upsert_asset(ups, con)
+  if (state == "racked" &&
+      !identical(cops_registry_str(a$inventory_state), "racked")) {
+    tryCatch(cops_auth_audit_log("identity_reconciled",
+      actor = actor, result = "ok",
+      metadata = list(
+        asset_id = asset_id, bound = bind_host,
+        bmc_ip = agent_bmc %||% "", reason = "bmc_identity_match")), error = function(e) NULL)
+  }
   if (state == "unracked" &&
       !identical(cops_registry_str(a$inventory_state), "unracked")) {
     tryCatch(cops_auth_audit_log("unracked_detected",
       actor = "agent_reconciliation", result = "ok",
-      metadata = jsonlite::toJSON(list(
+      metadata = list(
         asset_id = asset_id,
         hostname = cops_registry_str(a$canonical_hostname %||%
                                      a$os_hostname),
-        bmc_ip = agent_bmc %||% ""), auto_unbox = TRUE)),
+        bmc_ip = agent_bmc %||% "")),
       error = function(e) NULL)
   }
   list(state = state, bound = bind_host, bmc_ip = agent_bmc,
@@ -527,6 +565,10 @@ cops_unracked_assets <- function(con = NULL) {
     "AND COALESCE(lifecycle_state,'active') != 'retired'"))
   if (!nrow(df)) return(df[0, , drop = FALSE])
   keep <- vapply(seq_len(nrow(df)), function(i) {
+    # Contested identities are never "unracked" — they surface as
+    # Identity Conflict and fail closed (spec: don't mix unracked/errors).
+    if (identical(cops_registry_str(df$identity_state[i]), "conflict"))
+      return(FALSE)
     st <- cops_registry_str(df$inventory_state[i])
     if (identical(st, "unracked")) return(TRUE)
     # Not yet reconciled (new column era) — a live agent with no

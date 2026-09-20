@@ -148,6 +148,18 @@ call.
 - **BMC identity**: verified asset `bmc_ip` → inventory `bmc_ip` →
   exact-key `bmc_map` binding on canonical names/aliases.  No hostname
   transforms.  IPv4-validated.
+- **BMC-IP canonical reconciliation**: the agent reports its in-band
+  `ipmitool lan print` BMC address (`bmc_ip`/`bmc_ip_source`/
+  `bmc_ip_detected_at`, cached hourly); management reconciles every live
+  agent against `racks.csv` on the normalized BMC IP —
+  `inventory_state` racked/unracked, `identity_state` conflict fails
+  closed.  `cops_inventory_identity_commit()` is the only writer allowed
+  to auto-correct `hostname`/`bmc_ip` in racks.csv (atomic, validated,
+  journaled to `identity_history`); placement stays operator-owned.
+  Unracked agents stay fully operational and commission through
+  **Config → Inventory → Unracked Assets**.  Batch profile assignment
+  uses desired-state `profile_jobs` (`PROFILE_*`) completed by
+  heartbeat-reported effective state, gated by `agent:profile:manage`.
 - **Credentials**: root-only `site$bmc_creds_file`
   (`COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`, default
   `/etc/cops-hpc/bmc_creds.json`) with `node_credentials` name→profile

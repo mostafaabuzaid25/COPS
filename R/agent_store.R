@@ -806,8 +806,14 @@ cops_agent_heartbeat <- function(payload) {
   prev <- if (length(rows)) rows[[1]] else NULL
   if (!is.null(prev)) {
     asset_id <- prev$asset_id
+    # identity_state="conflict" is set by the reconciliation service and
+    # must survive heartbeats — a heartbeat alone never clears a contested
+    # identity (only reconciliation's next pass does).
     status <- if (identical(cops_registry_str(prev$lifecycle_state),
-                            "retired")) "retired" else "healthy"
+                            "retired")) "retired"
+      else if (identical(cops_registry_str(prev$identity_state),
+                         "conflict")) "identity_conflict"
+      else "healthy"
   } else {
     asset_id <- cops_asset_new_id(agent_id)
     status <- "enrollment_pending"

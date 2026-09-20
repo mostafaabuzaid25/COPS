@@ -20,6 +20,11 @@ cops_default_permission_map <- function() {
                         "sensors:view", "inventory:view", "jobs:view",
                         "jobs:details", "node:drain", "node:resume",
                         "collection:run",
+                        # Unracked commissioning + canonical-identity
+                        # reconciliation + batch profile assignment.
+                        "inventory:commission",
+                        "inventory:identity:reconcile",
+                        "agent:profile:manage",
                         # OOB read-only surface: view, power status, SEL read,
                         # SOL session, generic BMC web + real VNC console.
                         # Mutations stay with cops-power.  The legacy
@@ -49,12 +54,15 @@ cops_default_permission_map <- function() {
     # Deployment administration: BMC credential profiles, backups, inventory
     # import — separate authority from user/auth management.
     "cops-config-admin" = c("config:admin", "bmc:creds:manage",
-                            "backup:manage", "inventory:import"),
+                            "backup:manage", "inventory:import",
+                            "inventory:view", "inventory:commission",
+                            "inventory:identity:reconcile"),
     # Target Agent platform: agent fleet, enrollment, identity, updates and
     # host lifecycle.  Kept in a dedicated group — membership in cops-admin
     # is not required and BMC power stays a separate authority.
     "cops-agent-admin" = c("agent:read", "agent:enroll", "agent:manage",
-                           "agent:update", "identity:read", "identity:manage",
+                           "agent:update", "agent:profile:manage",
+                           "identity:read", "identity:manage",
                            "user:activity:read", "host:reboot", "host:shutdown",
                            "vm:read", "vm:control"),
     "cops-agent-viewer" = c("agent:read", "identity:read", "vm:read"),

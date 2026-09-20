@@ -730,6 +730,28 @@ def _reg_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_ASSETS_COLS_CACHE = {"at": 0.0, "cols": set()}
+
+
+def _assets_columns(con):
+    """Live column set of the assets table (60s cache).
+
+    The Python hot path may run before the R-side migrator adds newer
+    columns — writes are filtered to this set so a pre-v8 registry never
+    hard-fails a heartbeat on an unknown column.
+    """
+    now = time.time()
+    if now - _ASSETS_COLS_CACHE["at"] < 60 and _ASSETS_COLS_CACHE["cols"]:
+        return _ASSETS_COLS_CACHE["cols"]
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(assets)")}
+    except Exception:
+        cols = _ASSETS_COLS_CACHE["cols"] or set()
+    _ASSETS_COLS_CACHE["at"] = now
+    _ASSETS_COLS_CACHE["cols"] = cols
+    return cols
+
+
 def _enrollment_cred_ok(cred):
     """True when the Bearer credential is a live, unspent enrollment token.
 
@@ -1587,7 +1609,17 @@ def _edge_heartbeat(payload, peer_fp=""):
             dirty = True
         else:
             asset_id = row["asset_id"]
-            status = "healthy"
+            # identity_state=conflict survives heartbeats — only the
+            # reconciliation service clears a contested identity.  The
+            # column may be absent on a pre-v8 registry — fail open to
+            # "healthy" there (reconcile marks conflicts on its pass).
+            status = ("identity_conflict"
+                      if "identity_state" in row.keys() and
+                         (row["identity_state"] or "") == "conflict"
+                      else "healthy")
+            # Compare only columns that exist — a pre-migration registry
+            # lacks the newer identity columns.
+            row_keys = set(row.keys())
             dirty = row["status"] == "enrollment_pending" or any(
                 (row[k] or None) != v for k, v in (
                     ("os_hostname", hostname),
@@ -1604,7 +1636,8 @@ def _edge_heartbeat(payload, peer_fp=""):
                     ("serial", payload.get("serial")),
                     ("agent_bmc_ip", bmc_in),
                     ("certificate_fingerprint",
-                     payload.get("certificate_fingerprint"))))
+                     payload.get("certificate_fingerprint")))
+                if k in row_keys)
 
         # routes_json: agent self-reported IPs are IP SANs on its cert — the
         # last-resort route when no registered name verifies.
@@ -1684,6 +1717,12 @@ def _edge_heartbeat(payload, peer_fp=""):
             for bk in ("bmc_ip_source", "bmc_ip_detected_at"):
                 if payload.get(bk) is not None:
                     fields[bk] = str(payload[bk])
+
+        # Drop fields for columns a pre-migration registry does not have —
+        # the heartbeat must never hard-fail on a newer write set.
+        live_cols = _assets_columns(con)
+        if live_cols:
+            fields = {k: v for k, v in fields.items() if k in live_cols}
 
         if row is None:
             cols = ["asset_id", "created_at", "update_channel",

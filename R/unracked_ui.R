@@ -15,7 +15,7 @@ COPS_UNRACKED_PROFILE_CHOICES <- c("auto", "cpu", "gpu", "storage",
 #' `ns` prefixes every id; JS delegates clicks/selection inside the
 #' `data-batch-scope` container.
 cops_unracked_batch_bar <- function(ns_prefix = "") {
-  div(class = "cops-unracked-batch", `data-batch-scope` = ns_prefix,
+  div(class = "cops-unracked-batch",
     tags$label(class = "cops-unracked-selall",
       tags$input(type = "checkbox", class = "cops-unracked-checkall",
                  `data-checkall` = ns_prefix),
@@ -51,6 +51,7 @@ cops_unracked_table <- function(assets, can_commission = FALSE,
     st_label <- cops_or_dash(a$status, "")
     det <- cops_or_dash(a$detected_profile, "")
     eff <- cops_or_dash(a$profile, "")
+    des <- tolower(cops_or_dash(a$desired_profile, ""))
     mode <- toupper(cops_or_dash(a$profile_mode, "auto"))
     istate <- cops_or_dash(a$identity_state, "clear")
     ver <- cops_or_dash(a$agent_version, "")
@@ -60,7 +61,7 @@ cops_unracked_table <- function(assets, can_commission = FALSE,
       `data-asset` = aid,
       tags$td(class = "cops-unracked-check",
         tags$input(type = "checkbox", class = "cops-unracked-check",
-                   `data-unracked-check` = aid,
+                   `data-profile-check` = aid,
                    disabled = if (!can_profile) "disabled" else NULL)),
       tags$td(class = "cops-asset-identity-cell",
         div(class = "cops-asset-identity",
@@ -76,7 +77,15 @@ cops_unracked_table <- function(assets, can_commission = FALSE,
       tags$td(span(class = "cops-asset-cell is-mono",
                    if (nzchar(det)) det else "—")),
       tags$td(span(class = "cops-asset-cell is-mono",
-                   if (nzchar(eff)) eff else "—")),
+                   if (nzchar(eff)) eff else "—",
+                   # Desired-vs-effective stays visible until the agent
+                   # confirms the applied profile (spec: mismatch is not
+                   # hidden while a profile job is in flight/failed).
+                   if (nzchar(des) && !identical(des, "auto") &&
+                       !identical(tolower(eff), des))
+                     tags$small(class = "cops-asset-discovered",
+                       title = "Desired profile — awaiting agent apply",
+                       icon("arrow-right"), " ", toupper(des)))),
       tags$td(as.character(cops_ds_pill(
         mode, if (identical(mode, "AUTO")) "info" else "neutral"))),
       tags$td(span(class = "cops-asset-cell", seen)),
@@ -115,12 +124,16 @@ unracked_prefill_map <- function(assets) {
     return(out)
   for (i in seq_len(nrow(assets))) {
     a <- as.list(assets[i, , drop = FALSE])
+    mode <- tolower(cops_or_dash(a$profile_mode, "auto"))
     prof <- tolower(cops_or_dash(a$desired_profile, ""))
     if (!nzchar(prof)) prof <- tolower(cops_or_dash(a$profile, ""))
     out[[cops_registry_str(a$asset_id)]] <- list(
       hostname = cops_or_dash(a$display_name, ""),
       bmc_ip = cops_or_dash(a$bmc, ""),
-      profile = prof)
+      # mode=auto preselects the AUTO choice so accepting the default can
+      # never write a manual lock for a merely-detected profile.
+      profile = if (identical(mode, "auto")) "auto" else prof,
+      profile_mode = mode)
   }
   out
 }

@@ -159,10 +159,29 @@ same `HardwareProvider` interface.
   inventory at any timestamp.  racks.csv is the desired CURRENT state;
   `cops_inventory_reconcile()` applies it on every load.
 - Agent-sourced values (heartbeat/enrollment/agent) are authoritative on
-  first discovery and converge identity without manual resolution —
-  there is no identity-conflict concept.  Discovered values that lose
-  precedence to a locked/authoritative field are skipped, never queued
-  for operator adjudication.
+  first discovery and converge identity without manual resolution.
+  Discovered values that lose precedence to a locked/authoritative field
+  are skipped, never queued for operator adjudication.
+- **BMC-IP canonical reconciliation** (`R/services/identity_reconcile.R`):
+  the agent detects its own BMC address in-band (`bmc_detect.py` —
+  `ipmitool -I open lan print`, cached in `state_dir/bmc-ip.json`) and
+  reports `bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` at enrollment and
+  every heartbeat.  Management stores it on `agent_bmc_ip` (never
+  overwriting the inventory `bmc_ip` column) and reconciles each live
+  agent against `racks.csv` on the **normalized BMC IP**: matched →
+  `inventory_state=racked` (operator placement mirrored into the
+  registry); unmatched → `unracked` (fully operational — metrics,
+  updates, profile management all work); two active assets claiming the
+  same normalized BMC IP → `identity_state=conflict`, fail closed — no
+  automatic mutation.  Agent-reported identity is authoritative for
+  identity fields only (hostname, bmc_ip): `cops_inventory_identity_commit()`
+  is the single controlled writer that may auto-correct those fields in
+  `racks.csv` (atomic temp→rename, validation must not regress, every
+  edit journaled to `identity_history`); `rack`/`ru`/`height` stay
+  operator-owned forever.  Unracked agents appear in
+  **Config → Inventory → Unracked Assets** and are commissioned through
+  the same rack-commission modal; the submitted BMC IP must match the
+  agent's reported value.
 - `identity_discovery.R` — agent identity pull + Slurm identity-map
   refresh; COPS-side SSH reachability selects `ssh_host`, never the agent.
 
@@ -373,6 +392,20 @@ restart a successful `agent.update` performs.
 dispatches the fixed `agent.set_profile` op — the agent validates the
 profile against its own allowlist, runs `cops-agent setup <profile>`,
 and restarts.  Use `auto` to let the agent re-detect its profile.
+
+Profile assignment is **desired-state**: the batch and single-asset
+paths write `desired_profile` on the registry asset first (intent
+survives an unreachable node), then journal a per-asset `profile_jobs`
+row through `PROFILE_QUEUED → DISPATCHING → APPLYING → VERIFYING /
+HEARTBEAT_WAIT → COMPLETED|FAILED`.  Completion is evidenced by the
+agent's heartbeat-reported effective state — a locked profile completes
+when `profile` matches desired, `auto` completes when the agent reports
+`profile_mode=auto`; a job whose post-dispatch heartbeats never converge
+fails `PROFILE_VERIFY_FAILED` after the verify deadline.  Identity-conflict
+assets are skipped — never mutated.  Batch apply (checkboxes + toolbar on
+Active Inventory and Unracked Assets, gated by `agent:profile:manage`)
+fans out per-asset jobs under one `group_id` so an offline node fails
+only itself.
 
 Rollout rings advance automatically: `cops-refresh` runs
 `cops-collect rollout-tick` each cycle, which dispatches the newest

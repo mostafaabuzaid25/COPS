@@ -1494,10 +1494,21 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0),
   sel_bmc <- if (!is.null(unracked_selected))
     cops_or_dash(unracked_selected$bmc, "") else ""
   sel_prof <- if (!is.null(unracked_selected))
-    tolower(cops_or_dash(unracked_selected$profile, "")) else ""
-  prof_sel <- if (nzchar(sel_prof) &&
-                  sel_prof %in% unlist(COPS_PROFILE_CHOICES))
-    sel_prof else "gpu"
+    tolower(cops_or_dash(unracked_selected$desired_profile %||%
+                         unracked_selected$profile, "")) else ""
+  sel_mode <- if (!is.null(unracked_selected))
+    tolower(cops_or_dash(unracked_selected$profile_mode, "auto")) else ""
+  # Commission profile dropdown gains "auto" in unracked context —
+  # accepting it keeps the agent on detector authority (never turns a
+  # detected profile into a manual lock).  A locked unracked agent
+  # preselects its manual profile.
+  prof_choices <- if (has_unracked)
+    c("Auto (agent-detected)" = "auto", COPS_PROFILE_CHOICES)
+  else COPS_PROFILE_CHOICES
+  prof_sel <- if (has_unracked && identical(sel_mode, "auto")) "auto"
+    else if (nzchar(sel_prof) && sel_prof %in% unlist(prof_choices))
+      sel_prof
+    else if (has_unracked) "auto" else "gpu"
   tagList(
     div(class = "cops-commission",
       if (has_unracked) tagList(
@@ -1539,7 +1550,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0),
         column(6, selectInput("commission_cluster", "Cluster",
                  choices = cluster_opts, selected = "unassigned", width = "100%")),
         column(6, selectInput("commission_profile", "Profile",
-                 choices = COPS_PROFILE_CHOICES, selected = prof_sel,
+                 choices = prof_choices, selected = prof_sel,
                  width = "100%"))
       ),
       uiOutput("commission_custom_profile"),

@@ -1730,6 +1730,7 @@ server <- function(input, output, session) {
   observeEvent(input$rack_commission, {
     payload <- input$rack_commission
     if (is.null(payload) || !nzchar(payload)) return()
+    if (!session_capability_cached("inventory:commission")) return()
     parts <- strsplit(payload, "|", fixed = TRUE)[[1]]
     if (length(parts) != 3) return()
     rack <- parts[1]
@@ -1789,7 +1790,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$commission_run, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
+    if (!cops_guard_capability(authenticated, session_user,
+                               "inventory:commission", session,
                                session_token)) return()
     base <- cops_or_dash(input$commission_base, "")
     if (!nzchar(base)) {
@@ -1901,10 +1903,37 @@ server <- function(input, output, session) {
       # A commissioned unracked agent binds to the row immediately —
       # reconciliation confirms the BMC match and flips state to RACKED.
       if (nzchar(unracked_aid) &&
-          identical(cops_or_dash(input$commission_src, "new"), "unracked") &&
-          exists("cops_reconcile_asset_identity", mode = "function")) {
-        tryCatch(cops_reconcile_asset_identity(unracked_aid),
-                 error = function(e) NULL)
+          identical(cops_or_dash(input$commission_src, "new"), "unracked")) {
+        ua_now <- tryCatch(cops_registry_get_asset(unracked_aid),
+                           error = function(e) NULL)
+        if (!is.null(ua_now)) {
+          # Profile semantics: "auto" keeps detector authority (desired=
+          # auto); a manual pick writes the CSV profile AND becomes the
+          # agent's desired locked profile via agent.set_profile.
+          if (identical(node_profile, "auto")) {
+            cops_registry_upsert_asset(list(
+              asset_id = unracked_aid, desired_profile = "auto"))
+          } else {
+            cops_registry_upsert_asset(list(
+              asset_id = unracked_aid, desired_profile = node_profile))
+            eff <- cops_registry_str(ua_now$profile)
+            if (!identical(tolower(eff), tolower(node_profile))) {
+              tryCatch(cops_agent_dispatch_set_profile(ua_now, node_profile),
+                       error = function(e) NULL)
+            }
+          }
+        }
+        if (exists("cops_reconcile_asset_identity", mode = "function")) {
+          tryCatch(cops_reconcile_asset_identity(unracked_aid),
+                   error = function(e) NULL)
+        }
+        tryCatch(cops_auth_audit_log("asset_commissioned",
+          actor = cops_or_dash(session_user(), "operator"), result = "ok",
+          metadata = list(
+            asset_id = unracked_aid, hostname = base,
+            rack = rack, ru = ru, height = height,
+            profile = node_profile)),
+          error = function(e) NULL)
       }
       layout_trigger(layout_trigger() + 1)
     }
@@ -7644,6 +7673,9 @@ server <- function(input, output, session) {
         tabsetPanel(id = "cfg_inventory_asset_tabs", type = "tabs",
           tabPanel("Active Inventory",
             div(class = "cops-asset-panel",
+              `data-batch-scope` = "inv_",
+              `data-check-input` = "inv_batch_selection",
+              `data-assign-input` = "inv_assign",
               div(class = "cops-asset-panel-head",
                 div(
                   div(class = "cops-asset-panel-eyebrow", "Active estate"),
@@ -7701,6 +7733,9 @@ server <- function(input, output, session) {
                     choices = c(10, 25, 50, 100), selected = 10)
                 )
               ),
+              div(class = "cops-asset-toolbar",
+                cops_unracked_batch_bar("inv_")
+              ),
               div(class = "cops-asset-table-wrap",
                   `data-profile-input` = "inv_profile_set",
                   uiOutput("cfg_inventory_table")),
@@ -7709,6 +7744,9 @@ server <- function(input, output, session) {
           ),
           tabPanel("Unracked Assets",
             div(class = "cops-asset-panel cops-asset-panel-unracked",
+              `data-batch-scope` = "unracked_",
+              `data-check-input` = "unracked_selection",
+              `data-assign-input` = "unracked_assign",
               div(class = "cops-asset-panel-head",
                 div(
                   div(class = "cops-asset-panel-eyebrow", "Live registry"),
@@ -7723,9 +7761,6 @@ server <- function(input, output, session) {
                 cops_unracked_batch_bar("unracked_")
               ),
               div(class = "cops-asset-table-wrap",
-                  `data-batch-scope` = "unracked_",
-                  `data-check-input` = "unracked_selection",
-                  `data-assign-input` = "unracked_assign",
                   uiOutput("cfg_unracked_table")),
               uiOutput("cfg_unracked_result")
             )
@@ -8626,8 +8661,23 @@ server <- function(input, output, session) {
       )
     }
 
+    # Live-agent placement counters — registry truth, not CSV guesses.
+    states <- tryCatch(cops_inventory_state_counts(),
+                       error = function(e) NULL)
+    unracked_n <- if (is.null(states)) 0L else as.integer(states$unracked)
+    conflict_n <- if (is.null(states)) 0L else as.integer(states$conflicts)
+    racked_n   <- if (is.null(states)) 0L else as.integer(states$racked)
+
     div(class = "cops-asset-kpi-grid",
       kpi("Managed assets", managed, "Active source records", "server"),
+      kpi("Racked agents", racked_n, "Bound to an inventory row",
+          "link", "good"),
+      kpi("Unracked", unracked_n,
+          "Live agents with no placement", "circle-half-stroke",
+          if (unracked_n > 0L) "warn" else "good"),
+      kpi("Identity conflicts", conflict_n,
+          "Contested BMC identity — fail closed", "shield-halved",
+          if (conflict_n > 0L) "warn" else "good"),
       kpi("Complete", complete, sprintf("%d%% record readiness", completeness),
           "circle-check", "good"),
       kpi("Needs attention", attention, "Missing required fields",
@@ -8744,6 +8794,12 @@ server <- function(input, output, session) {
         "unknown"
       }
       tags$tr(class = if (complete) "is-complete" else "needs-attention",
+        tags$td(class = "cops-asset-check",
+          tags$input(type = "checkbox", class = "cops-profile-check",
+                     `data-profile-check` = aid,
+                     disabled = if (!agent_live ||
+                       !isTRUE(session_capability_cached(
+                         "agent:profile:manage"))) "disabled" else NULL)),
         tags$td(class = "cops-asset-identity-cell",
           div(class = "cops-asset-identity",
             span(class = "cops-asset-device-icon", icon("server")),
@@ -8755,7 +8811,8 @@ server <- function(input, output, session) {
         tags$td(inventory_cell(hgt, "is-mono")),
         tags$td(
           if (agent_live && exists("cops_agent_profile_select",
-                                   mode = "function")) {
+                                   mode = "function") &&
+              isTRUE(session_capability_cached("agent:profile:manage"))) {
             # Live agent: profile dropdown — changing it dispatches
             # set-profile to the agent (re-install).
             HTML(cops_agent_profile_select(aid, page_frame$profile[i]))
@@ -8780,6 +8837,7 @@ server <- function(input, output, session) {
 
     tags$table(class = "table table-condensed cops-inv-table",
       tags$thead(do.call(tags$tr, c(
+        list(tags$th("")),
         lapply(COPS_INVENTORY_DISPLAY, tags$th),
         list(tags$th("Actions"))))),
       tags$tbody(body_rows)
@@ -8818,7 +8876,9 @@ server <- function(input, output, session) {
     if (is.na(aid) || !nzchar(aid)) return()
     if (!session_capability_cached("inventory:commission")) return()
     layout <- rack_layout()
-    commission_open("1", 1L, 1L, unracked_id = aid)
+    racks <- cops_rack_choices(layout)
+    commission_open(if (length(racks)) unname(racks[1]) else "",
+                    1L, 1L, unracked_id = aid)
   }, ignoreInit = TRUE)
 
   # Batch profile apply — client reports the checked asset_ids; the shared
@@ -8900,11 +8960,76 @@ server <- function(input, output, session) {
     unracked_batch_stage(NULL)
   }, ignoreInit = TRUE)
 
+  # Batch profile apply on the Active Inventory table — same shared
+  # confirm overlay + service as the Unracked Assets flow; selection is
+  # client-side, dispatch is per-asset.
+  inv_batch_stage <- reactiveVal(NULL)
+  observeEvent(input$inv_batch_selection, {
+    sel <- input$inv_batch_selection
+    if (is.null(sel) || !is.list(sel)) return()
+    staged <- list(assets = as.character(sel$assets %||% character(0)),
+                   profile = cops_or_dash(sel$profile, "auto"),
+                   nonce = cops_confirm_new_nonce())
+    inv_batch_stage(staged)
+    if (!length(staged$assets)) return()
+    if (!session_capability_cached("agent:profile:manage")) {
+      showNotification("Not permitted: agent:profile:manage",
+                       type = "error", duration = 5)
+      return()
+    }
+    cops_browser_confirm(session,
+      title = sprintf("Change profile on %d asset%s?",
+                      length(staged$assets),
+                      if (length(staged$assets) == 1L) "" else "s"),
+      message = paste0(
+        "This updates the desired profile in inventory and sends a ",
+        "profile reconfiguration request to each online agent."),
+      confirm_label = sprintf("Apply to %d", length(staged$assets)),
+      severity = "warning",
+      details = list(`New profile` = toupper(staged$profile)),
+      confirm_id = "inv_batch_confirm",
+      cancel_id = "inv_batch_cancel",
+      request_id = staged$nonce)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$inv_batch_confirm, {
+    staged <- inv_batch_stage()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$inv_batch_confirm, staged$nonce)) {
+      cops_confirm_reenable(session); return()
+    }
+    inv_batch_stage(NULL)
+    res <- tryCatch(cops_svc_agent_profile_batch(
+      staged$assets, staged$profile,
+      actor = cops_or_dash(session_user(), "operator")),
+      error = function(e) list(ok = FALSE,
+                               error = list(message = conditionMessage(e))))
+    if (isTRUE(res$ok)) {
+      d <- res$data
+      showNotification(sprintf(
+        "Profile %s dispatched: %d queued, %d skipped, %d failed",
+        toupper(staged$profile),
+        length(d$dispatched %||% list()),
+        length(d$skipped %||% list()),
+        length(d$failed %||% list())), type = "message", duration = 6)
+      inv_table_trigger(inv_table_trigger() + 1L)
+    } else {
+      showNotification(sprintf("Batch profile failed: %s",
+        cops_or_dash(res$error$message, "error")),
+        type = "error", duration = 8)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$inv_batch_cancel, {
+    inv_batch_stage(NULL)
+  }, ignoreInit = TRUE)
+
   # Bulk rebuild: every live agent is treated as a bulk inventory input —
   # matched rows get agent-normalized hostname/profile/type, unmatched live
   # agents self-register a new record.  Offline agents are ignored.
   observeEvent(input$cfg_inv_agent_sync, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
+    if (!cops_guard_capability(authenticated, session_user,
+                               "inventory:identity:reconcile", session,
                                session_token)) return()
     racks_path <- cops_racks_path()
     if (!cops_fs_exists(racks_path)) {
@@ -8918,6 +9043,12 @@ server <- function(input, output, session) {
       actor = cops_or_dash(session_user(), ""),
       idempotency_key = cops_job_idem_key("inventory.agent_sync", "all"))
     cops_inventory_frame(racks_path)
+    # Full identity reconciliation — every live agent re-matches the
+    # current CSV on canonical BMC IP (unracked agents bind when their
+    # row appears; conflicts fail closed).
+    tryCatch(cops_reconcile_fleet(path = racks_path,
+                                  changed_only = FALSE),
+             error = function(e) NULL)
     cops_job_update(sjob, status = "done", progress = 1,
                     message = "agent fields re-synced")
     showNotification(

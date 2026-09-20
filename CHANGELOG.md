@@ -13,6 +13,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### BMC-IP canonical identity + unracked commissioning + desired-state profiles (1.1.0.dev24)
+
+- **Agent-reported BMC identity**: `agent/cops_agent/bmc_detect.py`
+  detects the node's own BMC address in-band (`ipmitool -I open lan
+  print`, cached hourly in `state_dir/bmc-ip.json`, 60 s retry on
+  failure) and reports `bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` at
+  enrollment and every heartbeat.  Management lands it on
+  `agent_bmc_ip` — the inventory `bmc_ip` column is never overwritten.
+- **Registry schema v8**: `inventory_state`, `identity_state`,
+  `desired_profile`, `agent_bmc_ip`, `bmc_ip_source`,
+  `bmc_ip_detected_at`, `canonical_id`, `last_reconciled_at` on assets;
+  new append-only `identity_history` table plus `profile_jobs`
+  desired-vs-effective dispatch ledger.
+- **Canonical reconciliation** (`R/services/identity_reconcile.R`):
+  every live agent matches `racks.csv` on the normalized BMC IP
+  (`cops_bmc_ip_normalize()` — strict IPv4, expanded lowercase IPv6,
+  unspecified/loopback/IPv4-mapped rejected).  Match → `racked` with
+  operator placement mirrored into the registry; no match → `unracked`;
+  contested identity → `identity_state=conflict`, fail closed.
+  Reconcile runs on heartbeat/registration and changed-only fleet
+  passes; `Sync live agents` forces a full pass.
+- **Controlled identity writes**: `cops_inventory_identity_commit()` is
+  the only service permitted to auto-correct `hostname`/`bmc_ip` in
+  `racks.csv` — atomic temp→rename, post-write validation may only
+  repair (never worsen) the file, every edit journaled to
+  `identity_history` + audit (`hostname_corrected`, `bmc_ip_corrected`,
+  `identity_reconciled`, `unracked_detected`).  `rack`/`ru`/`height`
+  remain operator-owned forever.
+- **Unracked Assets workspace**: Config → Inventory tab lists live
+  agents with no CSV placement — fully operational (metrics, updates,
+  profiles).  `Assign to Rack` opens the shared commission modal
+  prefilled with the agent's hostname/BMC IP/profile; the submitted BMC
+  IP must match the agent-reported value.  Inventory KPIs now count
+  racked/unracked/conflict from registry truth.
+- **Desired-state batch profiles**: checkbox selection + shared
+  confirmation overlay on both Active Inventory and Unracked Assets
+  writes `desired_profile`, journals per-asset `profile_jobs`
+  (`PROFILE_QUEUED → DISPATCHING → APPLYING → VERIFYING /
+  HEARTBEAT_WAIT → COMPLETED|FAILED`), and dispatches
+  `agent.set_profile` per asset — offline nodes fail only themselves,
+  identity-conflicted assets are skipped.  Completion is
+  heartbeat-evidenced: locked profiles complete on effective match,
+  `auto` completes on reported `profile_mode=auto`; verify deadline
+  failure lands `PROFILE_VERIFY_FAILED`.  `desired_profile` stays
+  visible until the agent confirms.
+- **Permissions**: new generic grants `inventory.view`,
+  `inventory.commission`, `inventory.identity_reconcile`,
+  `agent.profile.manage` with capability-registry entries and legacy
+  role bridges — viewing never implies commissioning, commissioning
+  never implies profile authority.
+- **Agent fix**: `bmc_detect._lan_print()` returned `None` on ipmitool
+  failure while the caller unpacked a tuple — a node where the probe
+  fails would crash detection; now returns `(None, None)`.
+
 ### Management-network policy retirement + per-host venv install (1.1.0.dev22)
 
 - **Application-side CIDR/interface policy retired**: upstream network

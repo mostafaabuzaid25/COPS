@@ -895,9 +895,12 @@ cops_svc_updater_update_status <- function(asset, request_id,
 #' validated against the agent-side allowlist; 'auto' re-resolves at the
 #' agent on restart.
 cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage %||%
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.profile.manage %||%
+                             "agent.profile.manage") &&
+      !cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage %||%
                              "agent.manage")) {
-    return(cops_error("forbidden", "Permission denied: agent.manage"))
+    return(cops_error("forbidden",
+                    "Permission denied: agent.profile.manage"))
   }
   profile <- tolower(cops_or_dash(profile, ""))
   if (!nzchar(profile)) {
@@ -912,12 +915,22 @@ cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
   if (is.null(asset)) {
     return(cops_error("not_found", "no such asset/agent"))
   }
+  # Identity-contested assets fail closed — never mutate a disputed
+  # identity's profile.
+  if (identical(cops_registry_str(asset$identity_state), "conflict")) {
+    return(cops_error("conflict",
+      "identity conflict — resolve before changing profile"))
+  }
   d <- cops_agent_dispatch_set_profile(asset, profile)
   if (!isTRUE(d$ok)) {
     return(cops_error("command_failed", d$message))
   }
-  cops_registry_upsert_asset(list(asset_id = asset$asset_id,
-                                  profile = profile))
+  # Desired state only — profile_mode/profile_source stay agent-reported
+  # (heartbeat-owned) so the reconcile can use them as completion
+  # evidence.  desired_profile encodes intent: "auto" = clear the lock,
+  # a profile name = manual lock desired.
+  cops_registry_upsert_asset(list(
+    asset_id = asset$asset_id, desired_profile = profile))
   list(ok = TRUE, data = list(asset_id = asset$asset_id,
                               agent_id = asset$agent_id,
                               profile = profile,
@@ -961,6 +974,217 @@ cops_agent_dispatch_set_profile <- function(asset, profile) {
   list(ok = TRUE, request_id = data$request_id %||% job_id, message = "")
 }
 
+# --- Batch / desired-state profile management --------------------------------
+
+#' PROFILE_* job lifecycle (visible per-asset stages).
+COPS_PROFILE_JOB_ACTIVE <- c("PROFILE_QUEUED", "PROFILE_DISPATCHING",
+                             "PROFILE_APPLYING", "PROFILE_VERIFYING",
+                             "PROFILE_HEARTBEAT_WAIT")
+COPS_PROFILE_JOB_TERMINAL <- c("PROFILE_COMPLETED", "PROFILE_FAILED")
+
+#' Journal/update a profile_jobs row.
+cops_profile_job_write <- function(job_id, ..., con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  fields <- list(...)
+  existing <- cops_registry_query(con,
+    "SELECT job_id FROM profile_jobs WHERE job_id = ?", list(job_id))
+  fields$job_id <- job_id
+  if (!nrow(existing)) {
+    fields$created_at <- cops_registry_now()
+    cols <- names(fields)
+    cops_registry_exec(con, sprintf(
+      "INSERT INTO profile_jobs (%s) VALUES (%s)",
+      paste(cols, collapse = ", "),
+      paste(rep("?", length(cols)), collapse = ", ")),
+      lapply(cols, function(k) as.character(fields[[k]] %||% "")))
+  } else {
+    cols <- names(fields)
+    vals <- lapply(cols, function(k) as.character(fields[[k]] %||% ""))
+    sets <- paste(sprintf("%s = ?", cols), collapse = ", ")
+    cops_registry_exec(con, sprintf(
+      "UPDATE profile_jobs SET %s WHERE job_id = ?", sets),
+      c(vals, list(job_id)))
+  }
+  invisible(job_id)
+}
+
+cops_profile_job_state <- function(job_id, state, detail = "", con = NULL) {
+  fields <- list(state = state)
+  if (nzchar(detail)) fields$detail <- detail
+  if (state %in% COPS_PROFILE_JOB_TERMINAL)
+    fields$finished_at <- cops_registry_now()
+  do.call(cops_profile_job_write, c(list(job_id = job_id, con = con), fields))
+}
+
+#' Batch desired-profile assignment (checkbox toolbar) — per-asset results,
+#' never all-or-nothing: each asset gets its own profile_jobs row and
+#' set-profile dispatch; a dead/offline node fails only itself.
+#'
+#' Desired state lands on the registry FIRST (desired_profile +
+#' profile_mode), then the agent is asked to apply.  "auto" clears the
+#' manual lock — the agent re-detects and the heartbeat reports the
+#' effective value.
+cops_svc_agent_profile_batch <- function(asset_ids, profile, actor = "",
+                                         dispatch = TRUE) {
+  permitted <- cops_is_permitted(
+    actor, COPS_PERMISSIONS$agent.profile.manage %||% "agent.profile.manage") ||
+    cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage %||% "agent.manage")
+  if (!permitted)
+    return(cops_error("forbidden", "Permission denied: agent.profile.manage"))
+  profile <- tolower(trimws(cops_or_dash(profile, "")))
+  valid <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
+    c("auto", "cpu", "gpu", "smp", "storage", "cluster-login",
+      "cluster-head", "management", "headnode", "login", "vm-guest",
+      "hypervisor", "dtn", "generic")
+  if (!nzchar(profile) || !(profile %in% valid))
+    return(cops_error("invalid_request",
+                      sprintf("unknown profile '%s'", profile)))
+  asset_ids <- unique(as.character(asset_ids %||% character(0)))
+  asset_ids <- asset_ids[nzchar(asset_ids)]
+  if (!length(asset_ids))
+    return(cops_error("invalid_request", "no assets selected"))
+
+  group_id <- sprintf("prof-batch-%s-%d",
+    substr(cops_registry_sha256(paste(actor, profile, Sys.time())), 1, 8),
+    as.integer(Sys.time()))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  dispatched <- list(); skipped <- list(); failed <- list()
+  mode <- if (identical(profile, "auto")) "auto" else "locked"
+  for (aid in asset_ids) {
+    asset <- cops_registry_get_asset(aid, con)
+    if (is.null(asset)) {
+      hit <- cops_registry_alias_lookup(aid, con)
+      if (!is.null(hit)) asset <- cops_registry_get_asset(hit$asset_id, con)
+    }
+    if (is.null(asset)) { failed[[aid]] <- "not_found"; next }
+    aid <- asset$asset_id
+    if (!nzchar(cops_registry_str(asset$agent_id))) {
+      skipped[[aid]] <- "no_agent"; next
+    }
+    # Fail closed on contested identity — never mutate a disputed asset.
+    if (identical(cops_registry_str(asset$identity_state), "conflict")) {
+      skipped[[aid]] <- "identity_conflict"; next
+    }
+    jid <- sprintf("prof-%s", substr(cops_registry_sha256(
+      paste(group_id, aid)), 1L, 16L))
+    # Desired state first — survives an unreachable agent; the reconcile
+    # tick retries verification from heartbeats.  profile_mode stays
+    # agent-reported (heartbeat-owned): desired_profile carries intent.
+    cops_registry_upsert_asset(list(
+      asset_id = aid, desired_profile = profile), con)
+    cops_profile_job_write(jid, asset_id = aid, requested_by = actor,
+      desired_profile = profile, profile_mode = mode,
+      group_id = group_id, state = "PROFILE_QUEUED", con = con)
+    tryCatch(cops_auth_audit_log("profile_desired_changed",
+      actor = actor, result = "ok",
+      metadata = list(
+        asset_id = aid, desired_profile = profile, mode = mode,
+        group_id = group_id)),
+      error = function(e) NULL)
+    if (!isTRUE(dispatch)) { dispatched[[aid]] <- jid; next }
+    cops_profile_job_state(jid, "PROFILE_DISPATCHING", con = con)
+    d <- tryCatch(cops_agent_dispatch_set_profile(asset, profile),
+                  error = function(e) list(ok = FALSE,
+                                           message = conditionMessage(e)))
+    if (isTRUE(d$ok)) {
+      cops_profile_job_write(jid, state = "PROFILE_APPLYING",
+        request_id = d$request_id, dispatched_at = cops_registry_now(),
+        con = con)
+      dispatched[[aid]] <- jid
+    } else {
+      msg <- cops_or_dash(d$message, "dispatch failed")
+      code <- if (grepl("unreach|refused|timeout|offline|route", msg,
+                        ignore.case = TRUE)) "AGENT_OFFLINE"
+              else "PROFILE_APPLY_FAILED"
+      cops_profile_job_state(jid, "PROFILE_FAILED",
+        detail = sprintf("%s: %s", code, msg), con = con)
+      failed[[aid]] <- code
+      tryCatch(cops_auth_audit_log("profile_apply_failed",
+        actor = actor, result = "failed",
+        metadata = list(
+          asset_id = aid, profile = profile, code = code,
+          detail = msg)), error = function(e) NULL)
+    }
+  }
+  tryCatch(cops_auth_audit_log("profile_batch_requested",
+    actor = actor, result = "ok",
+    metadata = list(
+      group_id = group_id, profile = profile,
+      assets = length(asset_ids), dispatched = length(dispatched),
+      failed = length(failed))),
+    error = function(e) NULL)
+  list(ok = TRUE, data = list(group_id = group_id, profile = profile,
+    dispatched = dispatched, skipped = skipped, failed = failed))
+}
+
+#' Reconcile open PROFILE_* jobs against heartbeat-reported effective
+#' state — runs on the rollout tick so a batch cannot sit APPLYING forever.
+#' Completion is the agent's reported effective profile matching desired
+#' (auto completes when the agent reports profile_mode=auto).
+cops_agent_profile_jobs_reconcile <- function(max_assets = 32L,
+                                              budget_s = 60L) {
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  open <- tryCatch(cops_registry_query(con, sprintf(
+    paste0("SELECT * FROM profile_jobs WHERE state IN (%s) ",
+           "ORDER BY created_at"),
+    paste(sprintf("'%s'", COPS_PROFILE_JOB_ACTIVE), collapse = ","))),
+    error = function(e) NULL)
+  if (is.null(open) || !nrow(open)) return(invisible(0L))
+  started <- Sys.time(); done <- 0L
+  for (i in seq_len(nrow(open))) {
+    if (done >= max_assets ||
+        as.numeric(difftime(Sys.time(), started, units = "secs")) > budget_s)
+      break
+    j <- as.list(open[i, , drop = FALSE])
+    asset <- cops_registry_get_asset(j$asset_id, con)
+    if (is.null(asset)) next
+    desired <- cops_registry_str(j$desired_profile)
+    eff <- cops_registry_str(asset$profile)
+    pm <- cops_registry_str(asset$profile_mode)
+    applied_at <- suppressWarnings(as.POSIXct(
+      cops_registry_str(j$dispatched_at %||% j$created_at),
+      format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
+    age_s <- if (is.na(applied_at)) 0 else
+      as.numeric(difftime(Sys.time(), applied_at, units = "secs"))
+    complete <- if (identical(desired, "auto"))
+      identical(pm, "auto")
+    else identical(eff, desired)
+    if (complete) {
+      cops_profile_job_state(j$job_id, "PROFILE_COMPLETED",
+        detail = sprintf("effective %s", eff), con = con)
+      tryCatch(cops_auth_audit_log("profile_apply_success",
+        actor = "profile-reconcile", result = "ok",
+        metadata = list(
+          asset_id = asset$asset_id, profile = desired)), error = function(e) NULL)
+    } else if (age_s > 900) {
+      cops_profile_job_state(j$job_id, "PROFILE_FAILED",
+        detail = sprintf("PROFILE_VERIFY_FAILED: effective %s != %s",
+                         cops_or_dash(eff, "?"), desired), con = con)
+      tryCatch(cops_auth_audit_log("profile_apply_failed",
+        actor = "profile-reconcile", result = "failed",
+        metadata = list(
+          asset_id = asset$asset_id, profile = desired,
+          code = "PROFILE_VERIFY_FAILED")),
+        error = function(e) NULL)
+    } else {
+      # VERIFYING once a post-dispatch heartbeat arrived (agent alive and
+      # applying); HEARTBEAT_WAIT while nothing new has reported in.
+      seen <- suppressWarnings(as.POSIXct(
+        cops_registry_str(asset$last_seen),
+        format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
+      post_dispatch <- !is.na(seen) && !is.na(applied_at) && seen > applied_at
+      cops_profile_job_state(j$job_id,
+        if (post_dispatch) "PROFILE_VERIFYING" else "PROFILE_HEARTBEAT_WAIT",
+        con = con)
+    }
+    done <- done + 1L
+  }
+  invisible(done)
+}
 #' Verify an update job: reconnect + expected version + health + a FRESH
 #' post-dispatch heartbeat carrying the desired version.  Heartbeat is
 #' the final evidence — a pre-update beat never counts.  A disappeared

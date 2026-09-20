@@ -106,6 +106,9 @@ source("R/asset_lifecycle.R")
 source("R/agent_store.R")
 source("R/services/agent_service.R")
 source("R/services/agent_update_service.R")
+# identity_reconcile commits through the canonical validator — it must be
+# loaded before the service or every identity write fails closed.
+source("R/inventory_validator.R")
 source("R/services/identity_reconcile.R")
 source("R/services/identity_service.R")
 source("R/services/host_action_service.R")

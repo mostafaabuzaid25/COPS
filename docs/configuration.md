@@ -143,7 +143,7 @@ Important fields:
 | `hostname` | canonical COPS inventory identity (matches the agent's `os_hostname`) |
 | `rack`, `ru`, `height` | physical placement |
 | `profile` | single classification field: `cpu`, `gpu`, `smp`, `storage`, `network`, `pdu`, `rack_pdu`, `infrastructure`, `management`, `cluster-head`, `cluster-login`, `controller`, `login`, `hypervisor`, `vm-guest`, `dtn`, `oob`, `generic` |
-| `bmc_ip` | BMC address when configured |
+| `bmc_ip` | BMC address when configured — also the canonical agent↔inventory reconciliation key (normalized; the agent reports its in-band-detected BMC IP at enrollment/heartbeat and is matched against this column) |
 | `bmc_user` | username reference only; never a password |
 
 Derived columns (`cluster`, `ssh_host`) are populated at
@@ -155,6 +155,21 @@ canonical hostname as **HTTP aliases** — the names do not imply SSH is used
 for telemetry.
 
 Do not place credentials in this CSV.
+
+### Identity reconciliation writes
+
+`racks.csv` stays operator-owned for placement — `rack`, `ru`, `height`,
+and `profile` are never auto-mutated.  The single exception is the
+identity-reconciliation writer `cops_inventory_identity_commit()`
+(`R/services/identity_reconcile.R`): when a live agent's reported
+hostname or BMC IP disagrees with its matched row, that service may
+correct the **identity fields only** (`hostname`, `bmc_ip`) through an
+atomic temp→rename write — the result must validate and never makes an
+invalid file worse, and every correction is journaled to the registry
+`identity_history` table plus the audit log.  Live agents with no
+matching `bmc_ip` row surface as *unracked* (Config → Inventory →
+Unracked Assets) and are bound to a slot through the commission modal;
+contested BMC identities fail closed as `identity_state=conflict`.
 
 ## BMC map (metadata)
 

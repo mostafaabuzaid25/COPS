@@ -60,7 +60,14 @@ COPS_PERMISSIONS <- list(
   bmc.kvm.open      = "bmc.kvm.open",
   bmc.creds.manage  = "bmc.creds.manage",
   backup.manage     = "backup.manage",
-  inventory.import  = "inventory.import"
+  inventory.import  = "inventory.import",
+  # BMC-IP canonical identity + unracked commissioning (spec: separate
+  # grants — viewing unracked assets never implies commission or profile
+  # authority).
+  inventory.view             = "inventory.view",
+  inventory.commission       = "inventory.commission",
+  inventory.identity_reconcile = "inventory.identity_reconcile",
+  agent.profile.manage       = "agent.profile.manage"
 )
 
 # Default role-to-permission map.  Site-specific auth (LDAP/AD/Keycloak) may
@@ -73,12 +80,15 @@ COPS_ROLE_PERMISSIONS <- list(
                "monitoring.read", "network.read", "lifecycle.read",
                "collection.run",
                "agent.read", "identity.read", "vm.read",
+               "inventory.view", "inventory.commission",
+               "inventory.identity_reconcile", "agent.profile.manage",
                "oob.view", "oob.sel.read", "oob.sol.open",
                "oob.power.status", "oob.idrac.open", "oob.kvm.open",
                "bmc.web.open", "bmc.vnc.open", "bmc.kvm.open"),
   viewer = c("node.read", "metrics.read", "hardware.read", "slurm.read",
              "bmc.read", "sel.read", "reports.read", "monitoring.read",
              "network.read", "lifecycle.read",
+             "inventory.view",
              "agent.read", "identity.read", "oob.view")
 )
 
@@ -139,7 +149,11 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   bmc.kvm.open      = "bmc:kvm:open",
   bmc.creds.manage  = "bmc:creds:manage",
   backup.manage     = "backup:manage",
-  inventory.import  = "inventory:import"
+  inventory.import  = "inventory:import",
+  inventory.view             = "inventory:view",
+  inventory.commission       = "inventory:commission",
+  inventory.identity_reconcile = "inventory:identity:reconcile",
+  agent.profile.manage       = "agent:profile:manage"
 )
 
 # Legacy capability strings granted to existing sessions/roles still satisfy

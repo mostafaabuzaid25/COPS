@@ -146,6 +146,7 @@ node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js
 Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
+Rscript --vanilla tests/test-identity-reconcile.R # BMC-IP canonical reconcile + unracked + batch profile jobs
 Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runtime racks.csv writes
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
 Rscript --vanilla tests/test-startup-guard.R      # production startup contamination guard
@@ -162,6 +163,7 @@ python3 tests/test_edge_substitution.py          # cops-api /cops-agent.sh value
 python3 tests/test_edge_concurrency.py           # edge listener burst/stalled-sender/TLS concurrency
 python3 tests/test_edge_progress.py              # native bootstrap-progress journal path (no Rscript spawn)
 python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist + fresh-node setup tests
+python3 tests/test_agent_bmc_detect.py           # in-band BMC-IP detection parse/cache (ipmitool stubbed)
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```

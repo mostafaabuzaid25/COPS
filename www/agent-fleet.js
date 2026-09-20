@@ -41,24 +41,24 @@
   }
   function copsBatchCount(scope) {
     if (!scope) return;
-    var n = scope.querySelectorAll('[data-unracked-check]:checked').length;
+    var n = scope.querySelectorAll('[data-profile-check]:checked').length;
     var lab = scope.querySelector('[data-batch-count]');
     if (lab) lab.textContent = 'Selected: ' + n;
     var all = scope.querySelector('[data-checkall]');
-    var boxes = scope.querySelectorAll('[data-unracked-check]');
+    var boxes = scope.querySelectorAll('[data-profile-check]:not([disabled])');
     if (all) all.checked = boxes.length > 0 && n === boxes.length;
   }
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (!t) return;
-    if (t.matches && t.matches('[data-unracked-check]')) {
+    if (t.matches && t.matches('[data-profile-check]')) {
       copsBatchCount(copsBatchScope(t));
       return;
     }
     if (t.matches && t.matches('[data-checkall]')) {
       var scope = copsBatchScope(t);
       if (!scope) return;
-      scope.querySelectorAll('[data-unracked-check]').forEach(function (c) {
+      scope.querySelectorAll('[data-profile-check]:not([disabled])').forEach(function (c) {
         c.checked = t.checked;
       });
       copsBatchCount(scope);
@@ -80,9 +80,9 @@
     var scope = copsBatchScope(apply);
     if (!scope) return;
     var assets = [];
-    scope.querySelectorAll('[data-unracked-check]:checked')
+    scope.querySelectorAll('[data-profile-check]:checked')
       .forEach(function (c) {
-        assets.push(c.getAttribute('data-unracked-check'));
+        assets.push(c.getAttribute('data-profile-check'));
       });
     if (!assets.length) return;
     var input = scope.getAttribute('data-check-input');
