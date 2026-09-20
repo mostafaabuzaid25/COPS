@@ -56,8 +56,84 @@ cops_job_store_init <- function(con) {
     ON jobs(parent_job_id)")
   DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS job_meta (
     key TEXT PRIMARY KEY, value TEXT)")
+  # Append-only per-job event stream — the backing store for progress
+  # reporting (UI push + GET /api/v1/jobs/<id>/events).  One row per
+  # stage/progress beat; consumers resume with `after=<id>` (monotonic
+  # rowid) which is the SQL-side equivalent of Last-Event-ID.
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS job_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    event_type TEXT,
+    stage TEXT,
+    message TEXT,
+    payload_json TEXT,
+    created_at TEXT)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_job_events_job
+    ON job_events(job_id, id)")
+  # Lease/backpressure columns for the standardized background-job engine —
+  # additive on pre-existing jobs.sqlite files.
+  jcols <- tryCatch(DBI::dbGetQuery(con, "PRAGMA table_info(jobs)")$name,
+                    error = function(e) character(0))
+  for (jc in c("job_type TEXT", "stage TEXT", "progress_done INTEGER",
+               "progress_total INTEGER", "worker_id TEXT",
+               "lease_until TEXT", "heartbeat_at TEXT",
+               "completed_at TEXT", "asset_id TEXT")) {
+    cname <- strsplit(jc, " ")[[1L]][1L]
+    if (!(cname %in% jcols))
+      DBI::dbExecute(con, sprintf("ALTER TABLE jobs ADD COLUMN %s", jc))
+  }
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_state_created
+    ON jobs(state, created_at)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_type_created
+    ON jobs(job_type, created_at)")
   cops_job_store_import_jsonl(con)
   invisible(TRUE)
+}
+
+# --- job events --------------------------------------------------------------
+
+#' Append one event to a job's stream.  Never fails the caller — event
+#' loss must not break the job itself.  `payload` is JSON-encoded after
+#' cops_job_sanitize so streamed logs stay redaction-clean.
+cops_job_event <- function(job_id, event_type = "progress", stage = "",
+                           message = "", payload = NULL, con = NULL) {
+  if (!nzchar(job_id %||% "")) return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) {
+    con <- tryCatch(cops_job_db(), error = function(e) NULL)
+    if (is.null(con)) return(invisible(FALSE))
+    on.exit(cops_registry_close(con))
+  }
+  pj <- if (!is.null(payload))
+    cops_job_sanitize(as.character(
+      jsonlite::toJSON(payload, auto_unbox = TRUE))) else ""
+  tryCatch(DBI::dbExecute(con,
+    "INSERT INTO job_events (job_id, event_type, stage, message,
+                             payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)",
+    list(job_id, event_type, stage,
+         cops_job_sanitize(message %||% ""), pj,
+         format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"))),
+    error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' Fetch events after a monotonic id — the REST-side resume contract
+#' (Last-Event-ID equivalent).  Returns a data.frame ordered by id.
+cops_job_events_after <- function(job_id, after = 0L, limit = 200L,
+                                  con = NULL) {
+  own <- is.null(con)
+  if (own) {
+    con <- cops_job_db(); on.exit(cops_registry_close(con))
+  }
+  after <- suppressWarnings(as.integer(after %||% 0L)[1L])
+  if (is.na(after) || after < 0L) after <- 0L
+  DBI::dbGetQuery(con,
+    "SELECT id, job_id, event_type, stage, message, payload_json,
+            created_at
+       FROM job_events WHERE job_id = ? AND id > ?
+       ORDER BY id LIMIT ?",
+    list(job_id, after, min(as.integer(limit), 1000L)))
 }
 
 #' One-time import of the legacy JSONL journal.  Idempotent: the meta flag

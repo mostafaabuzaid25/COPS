@@ -330,7 +330,12 @@ cops_inventory_write <- function(frame, path) {
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   write.csv(frame, tmp, row.names = FALSE, quote = FALSE, na = "")
-  file.rename(tmp, path)
+  ok <- file.rename(tmp, path)
+  # Keep the inventory_rows read model hot on writes — guarded because
+  # read_models.R is not sourced in every collector context.
+  if (ok && exists("cops_inventory_rows_refresh", mode = "function"))
+    tryCatch(cops_inventory_rows_refresh(path), error = function(e) NULL)
+  ok
 }
 
 cops_inventory_match <- function(frame, node) {

@@ -119,7 +119,13 @@ tryCatch({
 
 # --- UI ---------------------------------------------------------------------
 
-ui <- fluidPage(
+# The page is a function of `req` so in-process API requests under
+# /api/v1/ return JSON (httpResponse) instead of the app HTML — the
+# browser stays same-origin (existing tunnel/reverse-proxy unchanged)
+# and hot reads never spawn a subprocess.  Anything else falls through
+# to the normal app page.
+cops_app_ui_page <- function() {
+fluidPage(
   title = "COPS — Cluster Operations Platform & Services",
   tags$head(
     # Prevent a light browser canvas before external styles and Shiny outputs
@@ -242,6 +248,13 @@ ui <- fluidPage(
   # --- Main app (rendered only after login) ---
   uiOutput("main_app")
 )
+}
+
+ui <- function(req) {
+  api <- tryCatch(cops_http_api(req), error = function(e) NULL)
+  if (!is.null(api)) return(api)
+  cops_app_ui_page()
+}
 
 # --- Main app UI (rendered server-side after authentication) ---------------
 cops_main_app_ui <- function() {

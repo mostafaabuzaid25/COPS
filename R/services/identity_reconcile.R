@@ -190,6 +190,9 @@ cops_inventory_identity_commit <- function(path, edits, actor,
                 validation_errors = val$errors))
   if (!file.rename(tmp, path))
     return(list(ok = FALSE, applied = 0L, error = "rename_failed"))
+  # Keep the inventory_rows read model in sync with the committed write.
+  if (exists("cops_inventory_rows_refresh", mode = "function"))
+    tryCatch(cops_inventory_rows_refresh(path), error = function(e) NULL)
   list(ok = TRUE, applied = applied, skipped = skipped,
        revision = cops_inventory_revision(path))
 }

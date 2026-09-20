@@ -966,6 +966,33 @@ browser), sanity 58 PASS/0 FAIL.
   forking.  `tests/test-agent-update-flow.R` §14 covers fast-return,
   spawn, dedup, interrupt-seal, child linkage, and terminal counts.
 
+### In-process browser read API + cursor pagination (2026-09-20, schema v9)
+
+- `app.R` now declares `ui <- function(req)`: `/api/v1/*` returns JSON
+  `httpResponse`, everything else falls through to the app page.
+  Browser reads hit SQLite in-process — no collector/Rscript subprocess
+  on the hot path — and stay same-origin behind the proxy.
+- `R/http_api.R` — routing + `X-COPS-Session` auth (`cops_session_validate`)
+  + per-route capability checks + `{ok,data,page,meta}` envelope +
+  `Server-Timing`/`X-Request-Id`/`ETag→304` + slow-request JSONL +
+  per-route p50/p95/p99 (`/api/v1/metrics`, `config:admin`).
+- `R/pagination.R` — HMAC-signed keyset cursors (values only, fail
+  closed on tamper), `NULLS LAST` both directions, null-aware keyset
+  continuation, numeric cursor values stay numeric (TEXT binding on an
+  INTEGER column corrupts ordering).
+- `R/read_models.R` — route handlers + `inventory_rows` (schema v9):
+  racks.csv's indexed SQLite projection, `source_revision`-stamped,
+  refreshed lazily on read and eagerly on CSV writes.
+- `R/job_store.R` — `job_events` append-only stream
+  (`cops_job_event`/`cops_job_events_after`, sanitize-filtered) backing
+  `GET /api/v1/jobs/<id>/events?after=`; jobs table gains
+  lease/stage/progress columns; legacy JSONL journal imported once.
+- Tests: `tests/test-pagination.R`, `tests/test-http-api.R` (auth,
+  routing, envelope, cursor errors, ETag, event resume).  Doc:
+  `docs/backend-performance.md`.  Remaining planned work: converting
+  the fleet tables to server-side pagination, chunked maintenance
+  passes, rack-scoped/lazy drawer endpoints.
+
 ## Important files
 
 | Path | Purpose |

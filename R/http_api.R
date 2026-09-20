@@ -1,0 +1,310 @@
+# =============================================================================
+# R/http_api.R — browser-facing REST surface served in-process by Shiny
+# =============================================================================
+#
+# app.R exposes `ui <- function(req)`; for requests under /api/v1/ this
+# module returns an httpResponse instead of the app page.  Reads hit SQLite
+# directly in-process — no Rscript/collector subprocess is spawned on a hot
+# read path (spec Part 20), and the browser stays same-origin with the app
+# so the existing tunnel/reverse-proxy/auth story is unchanged.
+#
+# Auth: X-COPS-Session (the same session token the app stores in
+# localStorage).  Every route declares the capability it requires —
+# authorization is server-side before a single row is read (Part 83).
+#
+# Instrumentation (Part 1): every response carries Server-Timing with
+# db/serialize/total; slow requests (COPS_API_SLOW_MS, default 500) log a
+# JSONL line; per-route counters back /api/v1/metrics.
+
+# --- instrumentation ---------------------------------------------------------
+
+.cops_api_metrics <- new.env(parent = emptyenv())
+.cops_api_metrics$routes <- new.env(parent = emptyenv())
+.cops_api_metrics$requests <- 0L
+.cops_api_metrics$slow <- 0L
+.cops_api_metrics$bytes <- 0
+.cops_api_metrics$errors <- 0L
+.cops_api_metrics$started <- Sys.time()
+
+cops_api_slow_ms <- function() {
+  v <- suppressWarnings(as.numeric(Sys.getenv("COPS_API_SLOW_MS", "500")))
+  if (is.na(v) || v < 1) 500 else v
+}
+
+cops_api_metrics_note <- function(route, ms, bytes, status) {
+  m <- .cops_api_metrics
+  m$requests <- m$requests + 1L
+  m$bytes <- m$bytes + bytes
+  if (status >= 400L) m$errors <- m$errors + 1L
+  if (ms >= cops_api_slow_ms()) m$slow <- m$slow + 1L
+  e <- if (exists(route, envir = m$routes)) get(route, envir = m$routes)
+       else list(n = 0L, total_ms = 0, durs = numeric(0))
+  e$n <- e$n + 1L
+  e$total_ms <- e$total_ms + ms
+  # Bounded ring for p50/p95/p99 — last 200 samples per route.
+  e$durs <- (c(e$durs, ms))[max(1L, length(e$durs) - 198L):length(e$durs) + 1L]
+  assign(route, e, envir = m$routes)
+  invisible(TRUE)
+}
+
+cops_api_metrics_snapshot <- function() {
+  m <- .cops_api_metrics
+  routes <- lapply(ls(m$routes), function(r) {
+    e <- get(r, envir = m$routes)
+    d <- sort(e$durs)
+    q <- function(p) if (length(d)) d[max(1L, ceiling(length(d) * p))] else 0
+    list(requests = e$n, mean_ms = round(e$total_ms / max(1, e$n), 1),
+         p50_ms = round(q(.50), 1), p95_ms = round(q(.95), 1),
+         p99_ms = round(q(.99), 1))
+  })
+  names(routes) <- ls(m$routes)
+  list(requests = m$requests, slow_requests = m$slow, errors = m$errors,
+       bytes_sent = m$bytes,
+       uptime_s = round(as.numeric(difftime(Sys.time(), m$started,
+                                            units = "secs")), 1),
+       routes = routes)
+}
+
+cops_api_slow_log <- function(entry) {
+  line <- tryCatch(as.character(
+    jsonlite::toJSON(entry, auto_unbox = TRUE)), error = function(e) NULL)
+  if (is.null(line)) return(invisible(FALSE))
+  dir <- tryCatch(dirname(cops_registry_path()), error = function(e) "")
+  if (!nzchar(dir) || !dir.exists(dir)) dir <- tempdir()
+  tryCatch(cat(line, "\n", file = file.path(dir, "api-slow.log"),
+               append = TRUE), error = function(e) NULL)
+  invisible(TRUE)
+}
+
+# --- request plumbing --------------------------------------------------------
+
+cops_request_id <- function() {
+  sprintf("req-%s", substr(cops_registry_sha256(
+    paste(runif(1L), Sys.time(), Sys.getpid())), 1L, 12L))
+}
+
+cops_query_params <- function(req) {
+  qs <- req$QUERY_STRING %||% ""
+  qs <- sub("^\\?", "", qs)
+  if (!nzchar(qs)) return(list())
+  out <- list()
+  for (pair in strsplit(qs, "&", fixed = TRUE)[[1L]]) {
+    kv <- strsplit(pair, "=", fixed = TRUE)[[1L]]
+    k <- utils::URLdecode(gsub("+", " ", kv[1L], fixed = TRUE))
+    v <- if (length(kv) > 1L)
+      utils::URLdecode(gsub("+", " ", paste(kv[-1L], collapse = "="),
+                           fixed = TRUE)) else ""
+    if (nzchar(k)) out[[k]] <- v
+  }
+  out
+}
+
+cops_api_actor <- function(req) {
+  tok <- req$HTTP_X_COPS_SESSION %||% ""
+  if (!nzchar(tok)) return(NULL)
+  row <- tryCatch(cops_session_validate(
+    tok, source_ip = req$REMOTE_ADDR %||% ""), error = function(e) NULL)
+  if (is.null(row)) return(NULL)
+  cops_registry_str(row$username[1L])
+}
+
+cops_actor_can <- function(actor, cap) {
+  if (!nzchar(actor %||% "")) return(FALSE)
+  caps <- tryCatch(cops_user_capabilities(actor), error = function(e) NULL)
+  if (is.null(caps)) return(FALSE)
+  "*" %in% caps || cap %in% caps
+}
+
+#' JSON response builder — envelope per Part 82 plus Server-Timing/ETag.
+cops_api_respond <- function(body, ctx, etag = NULL, status = 200L,
+                             extra_headers = list()) {
+  t_ser <- proc.time()[["elapsed"]]
+  txt <- as.character(jsonlite::toJSON(body, auto_unbox = TRUE,
+                                       na = "null", digits = 10))
+  ser_ms <- (proc.time()[["elapsed"]] - t_ser) * 1000
+  total_ms <- (proc.time()[["elapsed"]] - ctx$t0) * 1000
+  n_bytes <- nchar(txt, type = "bytes")
+  hdrs <- c(list(
+    `Cache-Control` = "no-store",
+    `Server-Timing` = sprintf(
+      "db;dur=%.1f, serialize;dur=%.1f, total;dur=%.1f",
+      ctx$db_ms, ser_ms, total_ms),
+    `X-Request-Id` = ctx$request_id),
+    if (!is.null(etag)) list(ETag = etag) else list(),
+    extra_headers)
+  cops_api_metrics_note(ctx$route, total_ms, n_bytes, status)
+  if (total_ms >= cops_api_slow_ms())
+    cops_api_slow_log(list(request_id = ctx$request_id, route = ctx$route,
+      method = ctx$method, duration_ms = round(total_ms, 1),
+      db_ms = round(ctx$db_ms, 1), serialize_ms = round(ser_ms, 1),
+      response_bytes = n_bytes, status = status))
+  if (n_bytes > 5 * 1024 * 1024)
+    warning("COPS API oversize response ", round(n_bytes / 1048576, 1),
+            "MB on ", ctx$route)
+  else if (n_bytes > 1 * 1024 * 1024)
+    message("COPS API large response ", round(n_bytes / 1048576, 2),
+            "MB on ", ctx$route)
+  shiny::httpResponse(status = status, content_type = "application/json",
+                      content = txt, headers = hdrs)
+}
+
+cops_api_error <- function(ctx, status, code, message) {
+  cops_api_respond(list(ok = FALSE,
+    error = list(code = code, message = message)), ctx, status = status)
+}
+
+cops_api_ok <- function(ctx, data, page = NULL, meta_extra = list()) {
+  meta <- c(list(request_id = ctx$request_id,
+                 generation_id = tryCatch(cops_snapshot_generation(),
+                                          error = function(e) ""),
+                 inventory_revision = ctx$inventory_revision),
+            meta_extra)
+  cops_api_respond(
+    c(list(ok = TRUE, data = data),
+      if (!is.null(page)) list(page = page) else list(),
+      list(meta = meta)), ctx, etag = ctx$etag)
+}
+
+#' ETag helpers — change detectors are cheap SQL/reads, never full scans.
+cops_assets_etag_seed <- function(ctx) {
+  ctx_time("db", {
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con))
+    r <- DBI::dbGetQuery(con,
+      "SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') u FROM assets")
+    sprintf("%s:%s", r$n[1], r$u[1])
+  })
+}
+
+#' Time a chunk against the request's db budget.
+ctx_time <- function(what, expr) {
+  ctx <- .cops_current_ctx
+  t <- proc.time()[["elapsed"]]
+  out <- tryCatch(expr, error = function(e)
+    stop(structure(list(message = conditionMessage(e),
+                        call = conditionCall(e)),
+                   class = unique(c(class(e), "cops_db_error",
+                                    "error", "condition")))))
+  el <- (proc.time()[["elapsed"]] - t) * 1000
+  if (!is.null(ctx)) {
+    if (identical(what, "db")) ctx$db_ms <- ctx$db_ms + el
+    else ctx$other_ms <- ctx$other_ms + el
+  }
+  out
+}
+
+.cops_current_ctx <- NULL
+
+#' ETag = sha256(route | sorted query | generation | inventory revision).
+#' If-None-Match match -> 304 with the timing headers still attached.
+cops_etag <- function(ctx, seed) {
+  sprintf("\"%s\"", substr(cops_registry_sha256(paste(
+    ctx$route, ctx$query_string, seed)), 1L, 32L))
+}
+
+# --- route table -------------------------------------------------------------
+# Each entry: list(pattern = "^/api/v1/...$" with named captures via
+# parentheses, method, capability, handler(params, actor, ctx)).
+# Capability strings use the colon form checked by cops_actor_can().
+
+cops_api_routes <- function() {
+  list(
+    list(pat = "^/api/v1/assets$", method = "GET",
+         cap = "agent:read", handler = cops_api_assets_list),
+    list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})$", method = "GET",
+         cap = "agent:read", handler = cops_api_asset_detail),
+    list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/identity-history$",
+         method = "GET", cap = "identity:read",
+         handler = cops_api_asset_identity_history),
+    list(pat = "^/api/v1/identity-history$", method = "GET",
+         cap = "identity:read", handler = cops_api_identity_history),
+    list(pat = "^/api/v1/inventory$", method = "GET",
+         cap = "inventory:view", handler = cops_api_inventory_list),
+    list(pat = "^/api/v1/jobs$", method = "GET",
+         cap = "jobs:view", handler = cops_api_jobs_list),
+    list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})$", method = "GET",
+         cap = "jobs:view", handler = cops_api_job_detail),
+    list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/events$",
+         method = "GET", cap = "jobs:view", handler = cops_api_job_events),
+    list(pat = "^/api/v1/profile-jobs$", method = "GET",
+         cap = "agent:read", handler = cops_api_profile_jobs),
+    list(pat = "^/api/v1/dashboard/summary$", method = "GET",
+         cap = "dashboard:view", handler = cops_api_dashboard_summary),
+    list(pat = "^/api/v1/metrics$", method = "GET",
+         cap = "config:admin", handler = cops_api_metrics_route)
+  )
+}
+
+#' ui(req) hook — returns an httpResponse for /api/v1/* or NULL to fall
+#' through to the app page.  Never throws: an unexpected handler error is
+#' a JSON 500 with a request id, not a broken websocket handshake.
+cops_http_api <- function(req) {
+  path <- req$PATH_INFO %||% "/"
+  if (!startsWith(path, "/api/")) return(NULL)
+  ctx <- new.env(parent = emptyenv())
+  ctx$t0 <- proc.time()[["elapsed"]]
+  ctx$request_id <- cops_request_id()
+  ctx$method <- req$REQUEST_METHOD %||% "GET"
+  ctx$route <- paste(ctx$method, path)
+  ctx$query_string <- req$QUERY_STRING %||% ""
+  ctx$db_ms <- 0; ctx$other_ms <- 0
+  ctx$inventory_revision <- ""
+  ctx$etag <- NULL
+  res <- tryCatch({
+    .cops_current_ctx <- ctx
+    cops_http_api_run(req, ctx)
+  }, error = function(e) {
+    if (inherits(e, "cops_invalid_cursor"))
+      cops_api_error(ctx, 400L, "invalid_cursor", conditionMessage(e))
+    else {
+      warning("COPS API error on ", ctx$route, ": ", conditionMessage(e))
+      cops_api_error(ctx, 500L, "internal_error",
+                     paste0("request ", ctx$request_id))
+    }
+  }, finally = { .cops_current_ctx <- NULL })
+  res
+}
+
+cops_http_api_run <- function(req, ctx) {
+  path <- sub("/+$", "", req$PATH_INFO %||% "/")
+  params <- cops_query_params(req)
+  for (rt in cops_api_routes()) {
+    m <- regmatches(path, regexec(rt$pat, path))[[1L]]
+    if (!length(m)) next
+    if (!identical(ctx$method, rt$method))
+      return(cops_api_error(ctx, 405L, "method_not_allowed",
+                            sprintf("%s %s", ctx$method, path)))
+    actor <- cops_api_actor(req)
+    if (is.null(actor))
+      return(cops_api_error(ctx, 401L, "unauthenticated",
+                            "X-COPS-Session missing or expired"))
+    if (!cops_actor_can(actor, rt$cap))
+      return(cops_api_error(ctx, 403L, "forbidden",
+                            sprintf("requires %s", rt$cap)))
+    ctx$actor <- actor
+    captures <- if (length(m) > 1L) as.list(m[-1L]) else list()
+    # ETag: 304 only when the route declares a seed fn and the client
+    # sent a matching If-None-Match.
+    rt_etag <- cops_route_etag(ctx, rt, params, captures)
+    inm <- req$HTTP_IF_NONE_MATCH %||% ""
+    if (!is.null(rt_etag) && nzchar(inm) && identical(trimws(inm), rt_etag))
+      return(cops_api_respond(
+        list(ok = TRUE, data = NULL,
+             meta = list(request_id = ctx$request_id, not_modified = TRUE)),
+        ctx, etag = rt_etag, status = 304L))
+    ctx$etag <- rt_etag
+    return(rt$handler(params, actor, ctx, captures))
+  }
+  cops_api_error(ctx, 404L, "not_found", sprintf("%s %s", ctx$method, path))
+}
+
+cops_route_etag <- function(ctx, rt, params, captures) {
+  seed_fn <- switch(sub("^GET ", "", ctx$route),
+    "/api/v1/assets" = function() cops_assets_etag_seed(ctx),
+    "/api/v1/inventory" = function()
+      paste(cops_assets_etag_seed(ctx),
+            cops_inventory_rows_revision(ctx), sep = "|"),
+    NULL)
+  if (is.null(seed_fn)) return(NULL)
+  cops_etag(ctx, tryCatch(seed_fn(), error = function(e) ""))
+}

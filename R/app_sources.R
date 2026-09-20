@@ -110,6 +110,11 @@ source("R/services/agent_update_service.R")
 # loaded before the service or every identity write fails closed.
 source("R/inventory_validator.R")
 source("R/services/identity_reconcile.R")
+# Paginated read API + instrumentation — served in-process by the Shiny
+# request handler (ui(req)) so browser reads never spawn subprocesses.
+source("R/pagination.R")
+source("R/read_models.R")
+source("R/http_api.R")
 source("R/services/identity_service.R")
 source("R/services/host_action_service.R")
 source("R/services/vm_service.R")

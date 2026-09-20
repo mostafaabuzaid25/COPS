@@ -288,7 +288,49 @@ cops_registry_schema <- function() {
       finished_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_profile_jobs_asset ON profile_jobs(asset_id)",
-    "CREATE INDEX IF NOT EXISTS idx_profile_jobs_group ON profile_jobs(group_id)"
+    "CREATE INDEX IF NOT EXISTS idx_profile_jobs_group ON profile_jobs(group_id)",
+    # --- schema v9: queryable inventory read model + hot-path indexes ---
+    # racks.csv stays the operator-authored desired state; inventory_rows
+    # is its normalized SQLite projection so UI/API pages query indexed
+    # rows instead of reparsing the CSV per request.  source_revision is
+    # the racks.csv sha256 the row was refreshed from.
+    "CREATE TABLE IF NOT EXISTS inventory_rows (
+      row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id TEXT,
+      hostname TEXT,
+      bmc_ip TEXT,
+      rack TEXT,
+      ru TEXT,
+      height TEXT,
+      profile TEXT,
+      cluster TEXT,
+      source_revision TEXT,
+      updated_at TEXT
+    )",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_rows_host
+       ON inventory_rows(hostname) WHERE hostname IS NOT NULL AND hostname != ''",
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_bmc
+       ON inventory_rows(bmc_ip)",
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_rack
+       ON inventory_rows(rack, ru)",
+    # Hot-list indexes for the paginated read APIs (Part 45).
+    "CREATE INDEX IF NOT EXISTS idx_assets_inventory_state
+       ON assets(inventory_state)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_identity_state
+       ON assets(identity_state)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_last_seen ON assets(last_seen)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_agent_bmc ON assets(agent_bmc_ip)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_desired_profile
+       ON assets(desired_profile)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_rack ON assets(rack)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_canon_host
+       ON assets(canonical_hostname)",
+    "CREATE INDEX IF NOT EXISTS idx_profile_jobs_state
+       ON profile_jobs(state, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_profile_jobs_asset_time
+       ON profile_jobs(asset_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_identity_history_time
+       ON identity_history(changed_at)"
   )
 }
 
@@ -315,7 +357,11 @@ cops_registry_schema <- function() {
 #           last_reconciled_at; new identity_history (audit of automatic
 #           CSV identity writes) and profile_jobs (desired-vs-effective
 #           profile dispatch ledger) tables.
-COPS_REGISTRY_SCHEMA_VERSION <- 8L
+#   8 -> 9: performance pass — inventory_rows read model (racks.csv stays
+#           operator-authored; the table is its indexed SQLite projection
+#           stamped with source_revision) plus hot-path indexes on
+#           assets/profile_jobs/identity_history for the paginated APIs.
+COPS_REGISTRY_SCHEMA_VERSION <- 9L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a

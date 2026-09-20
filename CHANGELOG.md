@@ -13,6 +13,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### In-process browser API + cursor pagination + inventory read model (1.1.0.dev25)
+
+- **`/api/v1/*` served in-process by Shiny**: `app.R` exposes
+  `ui <- function(req)`; requests under `/api/v1/` return
+  `shiny::httpResponse` JSON instead of the app page
+  (`R/http_api.R`).  Reads hit SQLite directly — no collector/Rscript
+  subprocess on the hot read path — and stay same-origin behind the
+  existing tunnel/reverse-proxy (no new listener, port, or auth
+  surface).  Non-API paths fall through to the normal app page.
+- **Keyset/cursor pagination** (`R/pagination.R`): wire cursors are
+  `base64url(JSON values).HMAC-SHA256` — values only, never SQL.
+  Tampered/malformed cursors fail closed as `invalid_cursor` (400).
+  Ordering is deterministic (unique tiebreaker) and NULL-safe via
+  explicit `NULLS LAST` in both directions; nullable sort columns are
+  flagged per call so NULL positions survive keyset continuation.
+  Numeric cursor values round-trip as JSON numbers (a quoted "5"
+  bound against an INTEGER column compares by type and would corrupt
+  continuation).  Page size: default 50, hard max 250.
+- **Authenticated, capability-gated routes**: `X-COPS-Session` (the
+  app's own session token) resolves the actor; every route declares
+  its capability before a row is read — 401 unauthenticated,
+  403 forbidden, 404 unknown, 405 wrong method.  Initial surface:
+  `GET /api/v1/assets[/<id>[/identity-history]]`,
+  `/api/v1/identity-history`, `/api/v1/inventory`,
+  `/api/v1/jobs[/<id>[/events]]`, `/api/v1/profile-jobs`,
+  `/api/v1/dashboard/summary`, `/api/v1/metrics`.
+- **Instrumentation**: every response carries `Server-Timing`
+  (db/serialize/total) + `X-Request-Id` + `Cache-Control: no-store`;
+  ETag/`If-None-Match` → 304 on assets and inventory; slow requests
+  (`COPS_API_SLOW_MS`, default 500) log JSONL; per-route
+  n/mean/p50/p95/p99 back `GET /api/v1/metrics`.
+- **Registry schema v9**: `inventory_rows` — racks.csv's normalized
+  SQLite projection (indexed; `source_revision` = file sha256,
+  refreshed lazily on read when the file revision moved and eagerly
+  on `cops_inventory_write`/`cops_inventory_identity_commit`) — plus
+  hot-path indexes on assets/profile_jobs/identity_history.
+- **`job_events` table** (jobs store): append-only per-job event
+  stream backing live progress — `cops_job_event()` emits
+  sanitize-filtered events; `GET /api/v1/jobs/<id>/events?after=<id>`
+  is the REST resume contract (Last-Event-ID equivalent).  The jobs
+  table gains lease/stage/progress columns for the standardized
+  background-job engine; the legacy JSONL journal is imported once
+  and renamed (never deleted).
+- **Tests**: `tests/test-pagination.R` (sweep coverage, mid-sweep
+  insert stability, NULL ordering both directions, NULL-tail
+  continuation, tampered/malformed cursors, query plans) and
+  `tests/test-http-api.R` (401/403/404/405, envelope, cursor errors,
+  ETag→304, event resume, metrics).
+
 ### BMC-IP canonical identity + unracked commissioning + desired-state profiles (1.1.0.dev24)
 
 - **Agent-reported BMC identity**: `agent/cops_agent/bmc_detect.py`
