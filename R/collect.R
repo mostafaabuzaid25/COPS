@@ -3997,6 +3997,41 @@ cops_merge_collection <- function() {
   }, error = function(e) unlink(rds_tmp))
 
   cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
+
+  # P8 dirty-set: hash each already-serialized node record and diff
+  # against the previous generation's hash map.  Persisted artifacts:
+  #   node_hashes.json — {version, hashes: {node: {hash, rack}}}
+  #   dirty.json       — {generation_id, changed_asset_ids,
+  #                       removed_asset_ids, changed_racks}
+  # A missing/corrupt hash map marks EVERYTHING dirty — the full-rebuild
+  # fallback is a property of the format, never a silent wrong answer.
+  # Both files are written before the commit marker so readers only see
+  # a dirty set belonging to a fully published generation.
+  tryCatch({
+    hash_path <- file.path(COPS_MERGED_DIR, "node_hashes.json")
+    prev <- tryCatch(jsonlite::fromJSON(hash_path, simplifyVector = FALSE),
+                     error = function(e) NULL)
+    prev_hashes <- if (is.list(prev) && is.list(prev$hashes)) prev$hashes else NULL
+    diff <- cops_dirty_diff(prev_hashes, node_jsons, all_nodes)
+    changed <- diff$changed; removed <- diff$removed
+    changed_racks <- diff$changed_racks; new_hashes <- diff$new_hashes
+    cops_write_json_atomic(
+      list(version = 1L, generation_id = generation_id, hashes = new_hashes),
+      hash_path)
+    cops_write_json_atomic(
+      list(generation_id = generation_id,
+           changed_asset_ids = changed,
+           removed_asset_ids = removed,
+           changed_racks = changed_racks,
+           node_count = length(node_jsons)),
+      file.path(COPS_MERGED_DIR, "dirty.json"))
+  }, error = function(e) {
+    # Dirty-set is a derivation aid — a failure must never block publish.
+    if (exists("cops_diag_log", mode = "function"))
+      tryCatch(cops_diag_log("dirty-set", conditionMessage(e)),
+               error = function(e2) NULL)
+  })
+
   # Commit marker last: a generation is only "published" once JSON+RDS exist.
   cops_write_json_atomic(
     list(generation_id = generation_id, generated_at = ts, sources = sources_meta),
@@ -4015,6 +4050,50 @@ cops_snapshot_generation <- function(path = file.path(COPS_MERGED_DIR, "all.json
   g <- tryCatch(jsonlite::fromJSON(gen_path, simplifyVector = FALSE),
                 error = function(e) NULL)
   cops_or_dash(g$generation_id, "")
+}
+
+#' Dirty-set diff (P8, pure/testable): compare serialized per-node records
+#' against the previous generation's {hash, rack} map.
+#' Returns list(new_hashes, changed, removed, changed_racks).  A NULL or
+#' malformed prev_hashes marks every node changed — the full-rebuild
+#' fallback is a property of the format.
+cops_dirty_diff <- function(prev_hashes, node_jsons, all_nodes) {
+  new_hashes <- lapply(names(node_jsons), function(h) list(
+    hash = digest::digest(node_jsons[[h]], algo = "xxhash64"),
+    rack = cops_or_dash(all_nodes[[h]]$rack, "")))
+  names(new_hashes) <- names(node_jsons)
+  changed <- character(0); removed <- character(0)
+  if (is.null(prev_hashes) || !is.list(prev_hashes)) {
+    changed <- names(node_jsons)
+  } else {
+    for (h in names(node_jsons)) {
+      p <- prev_hashes[[h]]
+      if (is.null(p) || !identical(as.character(p$hash),
+                                   new_hashes[[h]]$hash))
+        changed <- c(changed, h)
+    }
+    removed <- setdiff(names(prev_hashes), names(node_jsons))
+  }
+  changed_racks <- sort(unique(Filter(nzchar, c(
+    vapply(changed, function(h) new_hashes[[h]]$rack, character(1)),
+    vapply(removed, function(h)
+      cops_or_dash(prev_hashes[[h]]$rack, ""), character(1))))))
+  list(new_hashes = new_hashes, changed = changed, removed = removed,
+       changed_racks = changed_racks)
+}
+
+#' Published dirty set for the current merged generation — which
+#' assets/racks changed since the previous publish.  Returns NULL when no
+#' dirty.json exists (pre-P8 snapshot → treat as "everything dirty").
+cops_dirty_set <- function(path = file.path(COPS_MERGED_DIR, "dirty.json")) {
+  if (!cops_fs_exists(path)) return(NULL)
+  d <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
+                error = function(e) NULL)
+  if (is.null(d)) return(NULL)
+  list(generation_id = cops_or_dash(d$generation_id, ""),
+       changed_asset_ids = as.character(unlist(d$changed_asset_ids)),
+       removed_asset_ids = as.character(unlist(d$removed_asset_ids)),
+       changed_racks = as.character(unlist(d$changed_racks)))
 }
 
 #' Per-source freshness map from the published generation marker.

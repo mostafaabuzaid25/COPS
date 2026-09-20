@@ -1018,7 +1018,14 @@ server <- function(input, output, session) {
 
   rack_workspace_summary <- reactive({
     req(session_data_allowed("racks:view"))
-    cops_rack_workspace_summary(view_data())
+    data <- view_data()
+    # P8: the KPI strip is a deterministic read derivation — key it on the
+    # snapshot generation so an unchanged snapshot is served from the LRU
+    # instead of re-walking every rack/slot/node.
+    gen <- cops_or_dash(data$generation_id,
+                        cops_or_dash(data$meta$generation_id, ""))
+    cops_read_cache(paste0("rack_summary|", gen), function()
+      cops_rack_workspace_summary(data))
   })
 
   output$racks_hero_badges <- renderUI({
@@ -2341,14 +2348,88 @@ server <- function(input, output, session) {
     node_active_tab("Topology")
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
+  # --- P7 lazy drawer tabs ---------------------------------------------------
+  # Tab bodies render on FIRST activation only — opening the drawer never
+  # calculates hidden tabs, and a body is cached for the rest of the
+  # drawer session (load-once).  Output ids carry a per-open sequence so
+  # a late flush for node A can never land in node B's drawer (stale
+  # response cannot overwrite — the DOM ids simply no longer exist).
+  # The sequence is owned by node_drawer_live itself: it bumps exactly when
+  # the drawer (re)opens for a different node — in the SAME evaluation that
+  # builds the drawer — so a separate observer can never interleave a stale
+  # prefix, and re-renders for the same node (node_data refresh) keep the
+  # ids stable so already-rendered tabs repopulate instead of resetting.
+  node_lazy_rendered <- new.env(parent = emptyenv())
+  node_drawer_seq <- reactiveVal(0L)
+  node_lazy_state <- new.env(parent = emptyenv())
+  node_lazy_state$node <- "__none__"
+
   output$node_drawer_live <- renderUI({
     req(session_data_allowed("nodes:view"))
     node_name <- current_node()
     nd <- node_data()
-    if (is.null(node_name) || is.null(nd)) return(NULL)
+    if (is.null(node_name) || is.null(nd)) {
+      node_lazy_state$node <- NULL
+      return(NULL)
+    }
+    if (!identical(node_lazy_state$node, node_name)) {
+      node_lazy_state$node <- node_name
+      node_drawer_seq(isolate(node_drawer_seq()) + 1L)
+      rm(list = ls(node_lazy_rendered), envir = node_lazy_rendered)
+    }
+    seq_now <- isolate(node_drawer_seq())
+    # The selected tab renders eagerly — mark its lazy key so the tabset's
+    # initial input event doesn't build it a second time.
+    sel_slug <- cops_node_tab_slug(isolate(node_active_tab()))
+    node_lazy_rendered[[paste0("node_lazy_", seq_now, "_", sel_slug)]] <- TRUE
     cops_node_drawer(nd, topo_telemetry(), selected_tab = isolate(node_active_tab()),
-                     actor = cops_or_dash(session_user(), ""))
+                     actor = cops_or_dash(session_user(), ""), lazy = TRUE,
+                     lazy_prefix = paste0("node_lazy_", seq_now, "_"))
   })
+
+  # Fires ONLY on a real tab-selection input event — never on node_data or
+  # seq changes.  Assigning an output during the drawer-open flush would
+  # emit its value before the placeholder element exists client-side, and
+  # Shiny drops values for unbound ids (permanent skeleton).  An input
+  # event can only arrive after the tabset is bound, so the element is
+  # guaranteed present when the render lands.
+  observeEvent(input$node_tabs, {
+    tab <- input$node_tabs
+    nd <- isolate(node_data())
+    if (is.null(tab) || !nzchar(tab) || is.null(nd)) return()
+    slug <- cops_node_tab_slug(tab)
+    seq <- isolate(node_drawer_seq())
+    key <- paste0("node_lazy_", seq, "_", slug)
+    if (isTRUE(node_lazy_rendered[[key]])) return()
+    if (isTRUE(node_lazy_rendered[[key]])) return()
+    node_lazy_rendered[[key]] <- TRUE
+    retry_id <- paste0("node_tab_retry_", seq, "_", slug)
+    output[[key]] <- renderUI({
+      input[[retry_id]]   # Retry button dependency — re-runs build on click
+      nd_now <- node_data()   # refresh dep — re-runs while this drawer lives
+      if (is.null(nd_now) ||
+          !identical(isolate(node_drawer_seq()), seq)) return(NULL)
+      spec <- cops_node_tab_specs(nd_now, isolate(topo_telemetry()),
+                                  actor = cops_or_dash(session_user(), ""))
+      build <- NULL
+      for (sp in spec$tabs)
+        if (identical(sp$slug, slug)) { build <- sp$build; break }
+      if (is.null(build)) return(NULL)
+      tryCatch(build(), error = function(e) {
+        warning("COPS lazy tab '", slug, "' failed: ", conditionMessage(e))
+        div(class = "cops-node-tab-error",
+            div(class = "cops-ds-empty",
+                "This section failed to load."),
+            actionButton(retry_id, "Retry",
+                         class = "btn btn-default btn-sm"))
+      })
+    })
+    # The placeholder sits in an inactive Bootstrap pane (display:none) —
+    # Shiny would suspend the output and never deliver the render while a
+    # competing tab event re-hides it.  Opt out: a bound element receives
+    # its value whether visible or not.
+    outputOptions(output, key, suspendWhenHidden = FALSE)
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
   node_history_data <- reactive({
     req(session_data_allowed("sensors:view"))
@@ -10136,6 +10217,12 @@ server <- function(input, output, session) {
         shiny::actionButton("job_engine_retry", "Retry — new attempt",
           icon = shiny::icon("rotate-right"),
           class = "btn btn-sm btn-warning"),
+      # Record delete — terminal rows only, jobs:manage.  Journal rows for
+      # legacy (non-engine) jobs are deletable too.
+      if (job_state %in% COPS_JOB_TERMINAL_STATES &&
+          session_capability_cached("jobs:manage"))
+        shiny::actionButton("job_record_delete", "Delete record",
+          icon = shiny::icon("trash"), class = "btn btn-sm btn-danger"),
       if (length(kids)) tagList(
         h5(sprintf("Children (%d)", length(kids))),
         cops_jobs_table_ui(kids)),
@@ -10257,6 +10344,115 @@ server <- function(input, output, session) {
     jobs_selected_trigger(jobs_selected_trigger() + 1L)
   }, ignoreInit = TRUE)
 
+  # Clear all terminal records — bulk purge through the bounded-batch
+  # engine helper; confirm overlay per the shared-confirmation rule.
+  jobs_clear_pending <- reactiveVal(NULL)
+  observeEvent(input$jobs_clear_terminal, {
+    if (!cops_guard_capability(authenticated, session_user, "jobs:manage",
+                               session, session_token)) return()
+    nonce <- cops_confirm_new_nonce()
+    jobs_clear_pending(nonce)
+    cops_browser_confirm(session,
+      title = "Clear all finished job records?",
+      message = "Every terminal job record (done, failed, cancelled, timeout, interrupted) and its events are permanently deleted. Queued and running jobs are never touched.",
+      confirm_label = "Clear finished records",
+      severity = "danger",
+      confirm_id = "jobs_clear_confirm",
+      cancel_id = "jobs_clear_cancel",
+      request_id = nonce,
+      body = tags$p(tags$strong(
+        "This cannot be undone. Active jobs continue unaffected.")))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$jobs_clear_cancel, {
+    jobs_clear_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$jobs_clear_confirm, {
+    staged_nonce <- jobs_clear_pending()
+    if (is.null(staged_nonce) ||
+        !cops_confirm_ok(input$jobs_clear_confirm, staged_nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    jobs_clear_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "jobs:manage",
+                               session, session_token)) return()
+    res <- tryCatch(cops_jobs_clear_terminal(
+      actor = cops_or_dash(session_user(), "")),
+      error = function(e) list(ok = FALSE, message = conditionMessage(e)))
+    if (isTRUE(res$ok)) {
+      showNotification(sprintf("Cleared %d terminal job record rows.",
+                               res$purged), type = "message", duration = 5)
+      session$sendCustomMessage("cops:paged-refresh",
+                                list(id = "jobs_api_table"))
+      if (!is.null(jobs_selected())) {
+        sel <- tryCatch(cops_job_get(jobs_selected()),
+                        error = function(e) NULL)
+        if (is.null(sel)) jobs_selected(NULL)
+      }
+      jobs_selected_trigger(jobs_selected_trigger() + 1L)
+    } else {
+      showNotification(paste("Clear failed:",
+                             cops_or_dash(res$message, "error")),
+                       type = "error", duration = 6)
+    }
+  }, ignoreInit = TRUE)
+
+  # Single-record delete — terminal rows only, confirm overlay.
+  job_delete_pending <- reactiveVal(NULL)
+  observeEvent(input$job_record_delete, {
+    req(jobs_selected())
+    if (!cops_guard_capability(authenticated, session_user, "jobs:manage",
+                               session, session_token)) return()
+    nonce <- cops_confirm_new_nonce()
+    job_delete_pending(nonce)
+    cops_browser_confirm(session,
+      title = "Delete this job record?",
+      message = sprintf("Job %s and its events are permanently deleted. Child job rows keep their own history.",
+                        jobs_selected()),
+      confirm_label = "Delete record",
+      severity = "danger",
+      confirm_id = "job_record_delete_confirm",
+      cancel_id = "job_record_delete_cancel",
+      request_id = nonce)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$job_record_delete_cancel, {
+    job_delete_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$job_record_delete_confirm, {
+    staged_nonce <- job_delete_pending()
+    if (is.null(staged_nonce) ||
+        !cops_confirm_ok(input$job_record_delete_confirm, staged_nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    job_delete_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "jobs:manage",
+                               session, session_token)) return()
+    res <- tryCatch(cops_job_delete(jobs_selected(),
+      actor = cops_or_dash(session_user(), "")),
+      error = function(e) list(ok = FALSE, message = conditionMessage(e)))
+    if (isTRUE(res$ok)) {
+      showNotification(sprintf("Job record %s deleted.", res$job_id),
+                       type = "message", duration = 4)
+      jobs_selected(NULL)
+      session$sendCustomMessage("cops:paged-refresh",
+                                list(id = "jobs_api_table"))
+      jobs_selected_trigger(jobs_selected_trigger() + 1L)
+    } else {
+      showNotification(paste("Delete refused:",
+                             cops_or_dash(res$message, "error")),
+                       type = "error", duration = 6)
+    }
+  }, ignoreInit = TRUE)
+
   # Terminal event from the live stream — one detail re-read seals the
   # panel (timeline, banner, buttons) without a table reload.
   observeEvent(input$jobs_detail_terminal, {
@@ -10299,20 +10495,17 @@ server <- function(input, output, session) {
         "binds back to this job by hostname."))
   })
 
+  # Jobs tab shell — rendered ONCE per capability change.  It must NOT
+  # depend on cops_session_jobs(): a session-journal write used to flush
+  # this whole renderUI, which replaced #jobs_api_table, destroyed the
+  # paged-table controller, and refetched page 1 — the visible "flicker".
+  # Live regions (KPIs, detail panel) are separate outputs that re-render
+  # without touching the table DOM.
   output$jobs_view <- renderUI({
     req(authenticated())
-    cops_session_jobs()  # live session updates invalidate the view
     if (!session_capability_cached("jobs:view")) {
       return(cops_ds_alert("Not permitted: jobs:view", "warn"))
     }
-    # Whole-journal KPIs — GROUP BY aggregates, not the page rows.
-    kpis <- tryCatch(cops_job_status_counts(), error = function(e) NULL)
-    if (is.null(kpis)) {
-      kpis <- list(Active = 0L, Failed = 0L, `Completed Today` = 0L,
-                   Queued = 0L)
-    }
-    jobs_selected_trigger()  # detail re-read trigger (stream terminal /
-                             # cancel / retry) — never reloads the table
     # Filter values cover both engine job_type names and legacy journal
     # `type` strings — the API filter COALESCEs the two columns.
     types <- tryCatch({
@@ -10322,10 +10515,6 @@ server <- function(input, output, session) {
         "agent.install", "agent.update")))
       stats::setNames(tv, toupper(tv))
     }, error = function(e) character(0))
-    sel <- jobs_selected()
-    sel_job <- if (!is.null(sel) && nzchar(sel))
-      tryCatch(cops_job_get(sel), error = function(e) NULL) else NULL
-    sel_missing <- !is.null(sel) && nzchar(sel) && is.null(sel_job)
     tcfg <- list(
       kind = "jobs",
       endpoint = "api/v1/jobs",
@@ -10343,13 +10532,13 @@ server <- function(input, output, session) {
         list(key = "started", label = "Started", sort = "started"),
         list(key = "finished", label = "Finished / Updated",
              sort = "updated"),
-        list(key = "user", label = "User"),
-        list(key = "type", label = "Type"),
-        list(key = "target", label = "Target"),
-        list(key = "command", label = "Command"),
-        list(key = "status", label = "Status"),
-        list(key = "progress", label = "Progress"),
-        list(key = "message", label = "Message")),
+        list(key = "user", label = "User", sort = "user"),
+        list(key = "type", label = "Type", sort = "type"),
+        list(key = "target", label = "Target", sort = "target"),
+        list(key = "command", label = "Command", sort = "command"),
+        list(key = "status", label = "Status", sort = "status"),
+        list(key = "progress", label = "Progress", sort = "progress"),
+        list(key = "message", label = "Message", sort = "message")),
       bindFilters = list(
         list(param = "q", sel = "#jobs_search", debounce = 280L),
         list(param = "type", sel = "#jobs_type"),
@@ -10358,18 +10547,18 @@ server <- function(input, output, session) {
       div(class = "cops-banner cops-banner-info",
         strong("Job history. "),
         "Background actions are journaled and dated — records persist across sessions and restarts."),
-      div(class = "cops-kpi-row",
-        lapply(names(kpis)[names(kpis) != "total"], function(nm)
-          div(class = "cops-kpi",
-            div(class = "cops-kpi-value", kpis[[nm]]),
-            div(class = "cops-kpi-label", nm)))),
+      uiOutput("jobs_kpis"),
       div(class = "cops-jobs-filters form-inline",
         textInput("jobs_search", NULL, placeholder = "Search jobs\u2026"),
         selectInput("jobs_type", NULL, choices = c("All types" = "", types)),
         selectInput("jobs_status", NULL,
           choices = c("All states" = "", "queued", "dispatched", "running",
                       "verifying", "done", "partial", "failed",
-                      "cancelled", "timeout", "interrupted"))),
+                      "cancelled", "timeout", "interrupted")),
+        if (isTRUE(session_capability_cached("jobs:manage")))
+          actionButton("jobs_clear_terminal", "Clear finished",
+                       class = "btn btn-default btn-xs",
+                       icon = icon("trash"))),
       div(id = "jobs_api_table"),
       tags$script(HTML(sprintf(
         paste0("(function(){var el=document.getElementById(",
@@ -10377,14 +10566,46 @@ server <- function(input, output, session) {
                "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
                "})();"),
         jsonlite::toJSON(tcfg, auto_unbox = TRUE)))),
-      if (sel_missing)
-        div(class = "cops-banner cops-banner-warn",
-          "Job is no longer available in the journal.")
-      else if (!is.null(sel_job) &&
-               !isTRUE(session_capability_cached("jobs:details")))
-        div(class = "cops-note",
-          "Job details require the ", code("jobs:details"), " capability.")
-      else cops_jobs_detail_ui(sel_job))
+      uiOutput("jobs_detail_panel"))
+  })
+
+  # KPI strip — the only live region that reacts to journal writes; a
+  # sibling of the table div so re-rendering never disturbs the paged
+  # controller (the old single-renderUI layout caused the visible
+  # "ledger flicker" on every job event).
+  output$jobs_kpis <- renderUI({
+    cops_session_jobs()
+    jobs_selected_trigger()  # terminal/cancel/retry also moves counts
+    kpis <- tryCatch(cops_job_status_counts(), error = function(e) NULL)
+    if (is.null(kpis)) {
+      kpis <- list(Active = 0L, Failed = 0L, `Completed Today` = 0L,
+                   Queued = 0L)
+    }
+    div(class = "cops-kpi-row",
+      lapply(names(kpis)[names(kpis) != "total"], function(nm)
+        div(class = "cops-kpi",
+          div(class = "cops-kpi-value", kpis[[nm]]),
+          div(class = "cops-kpi-label", nm))))
+  })
+
+  # Detail panel — re-reads on selection, stream-terminal, cancel, retry,
+  # and record delete.  In-flight progress is live-patched client-side by
+  # cops-job-stream.js, so this panel deliberately does NOT subscribe to
+  # cops_session_jobs() (that would redraw the whole card per event).
+  output$jobs_detail_panel <- renderUI({
+    jobs_selected_trigger()
+    sel <- jobs_selected()
+    sel_job <- if (!is.null(sel) && nzchar(sel))
+      tryCatch(cops_job_get(sel), error = function(e) NULL) else NULL
+    sel_missing <- !is.null(sel) && nzchar(sel) && is.null(sel_job)
+    if (sel_missing)
+      return(div(class = "cops-banner cops-banner-warn",
+        "Job is no longer available in the journal."))
+    if (!is.null(sel_job) &&
+        !isTRUE(session_capability_cached("jobs:details")))
+      return(div(class = "cops-note",
+        "Job details require the ", code("jobs:details"), " capability."))
+    cops_jobs_detail_ui(sel_job)
   })
 
   output$docs_view <- renderUI({ cops_docs_ui() })

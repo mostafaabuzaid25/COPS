@@ -1098,6 +1098,48 @@ browser), sanity 58 PASS/0 FAIL.
   (`cops_job_types()` — do not collapse the two: the registry is a
   spec list, the store fn returns DB strings).
 
+### Lazy node detail + rack-scoped reads + read cache (P7–P9, 2026-09-20)
+
+- **Lazy drawer tabs** (`R/node_ui.R::cops_node_tab_specs`,
+  `R/app_server.R`): tab bodies are compute-on-select, load-once per
+  drawer session, namespaced per drawer open (`node_lazy_<seq>_<slug>`)
+  so a stale render cannot overwrite a different node's drawer; per-tab
+  error card + Retry on build failure.  `lazy = FALSE` keeps the eager
+  render for unit tests and the static retired-asset modal.
+  GOTCHAS that cost a debugging cycle: (1) the lazy observer must react
+  ONLY to `input$node_tabs` (isolate `node_data`/seq reads) — reacting to
+  drawer-open deps assigns the output before the placeholder element is
+  bound client-side and Shiny drops the value (permanent skeleton);
+  (2) each lazy output needs `outputOptions(..., suspendWhenHidden =
+  FALSE)` — the inactive Bootstrap pane is `display:none`, so a
+  suspended output never delivers while a late tab-bind re-hides it;
+  (3) the open sequence is bumped inside `node_drawer_live` itself,
+  keyed on node identity — a separate observeEvent races the renderUI
+  and double-renders every open.
+- **Domain endpoints** (`R/api/routes_node_domains.R`):
+  `/api/v1/assets/<id>/{hardware,sensors,network,storage,gpu,sel,topology,jobs,history}`
+  — route-whitelisted segment, snapshot-subtree extraction, bounded
+  indexed queries for jobs/history.
+- **Rack-scoped reads**: `/api/v1/racks` (aggregate SQL) and
+  `/api/v1/racks/<rack>` (`idx_inventory_rows_rack`) — one rack never
+  reads the datacenter.
+- **Read cache** (`R/read_cache.R`): bounded in-process LRU,
+  generation-keyed natural invalidation, env limits
+  `COPS_READ_CACHE_MAX_ENTRIES`/`COPS_READ_CACHE_MAX_BYTES`, counters on
+  `/api/v1/metrics`.
+- **ETag seeds** are per-route hooks evaluated before the handler —
+  cheap 304s (`cops_route_etag` + `rt$etag`).
+- **Dirty sets**: merge publishes `node_hashes.json` + `dirty.json`
+  before `generation.json` (`cops_dirty_diff`, `cops_dirty_set`);
+  missing hash map → everything dirty (full-rebuild fallback).
+- **Jobs ledger**: the view no longer invalidates on
+  `cops_session_jobs()` (flicker fix — table DOM is stable); all
+  columns sort via whitelisted `COPS_JOB_SORTS`; `clear-terminal` +
+  per-record `delete` endpoints are `jobs:manage` + confirm-overlay +
+  terminal-only.
+- **Scale bench**: `tests/bench-scale.R` (env-tunable; defaults
+  10k assets/100k jobs/1M events) — synthetic only.
+
 ## Important files
 
 | Path | Purpose |

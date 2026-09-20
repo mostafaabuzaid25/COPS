@@ -407,3 +407,25 @@ html[data-theme="dark"] .cops-refresh-badge.is-time-machine {
 .cops-pdu-table td, .cops-pdu-table th {
   font-family: var(--cops-ds-mono); font-size: 11px;
 }
+
+/* P7 lazy tab bodies — skeleton until the deferred renderUI fills the
+   uiOutput placeholder; the output div sits before the skeleton, so a
+   non-empty output hides it. */
+.cops-tab-loading {
+  display: flex; align-items: center; gap: 8px;
+  padding: 18px 4px; color: var(--cops-ds-text-dim);
+  font-size: 12px;
+}
+.cops-node-tab-pane > .shiny-html-output:not(:empty) + .cops-tab-loading {
+  display: none;
+}
+.cops-tab-loading .cops-spinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--cops-ds-border-2);
+  border-top-color: var(--cops-ds-accent, #2F6E8F);
+  animation: cops-tab-spin .8s linear infinite;
+}
+@keyframes cops-tab-spin { to { transform: rotate(360deg); } }
+.cops-node-tab-error {
+  padding: 18px 4px; display: flex; align-items: center; gap: 10px;
+}

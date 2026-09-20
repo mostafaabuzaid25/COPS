@@ -262,3 +262,120 @@ status counts, dashboard summary) answer in tens of milliseconds.
   updating) and 88 jobs (fleet parent + children), then drives all
   four tables — navigation, selectize-aware filters, pagination,
   selection persistence, children rendering, overflow, contrast.
+
+---
+
+# P7–P9 — Lazy Node Detail, Rack-Scoped Reads, Read Cache, Dirty Sets
+
+## P7 lazy node detail
+
+- **Drawer tabs are load-once and compute-on-select**
+  (`R/node_ui.R::cops_node_tab_specs`, `R/app_server.R`).  The drawer
+  emits a `uiOutput` placeholder + skeleton per hidden tab (the selected
+  tab renders in the initial payload); a server observer keyed ONLY on
+  `input$node_tabs` renders a body on first selection — reacting to
+  `node_data`/seq inside that observer would assign the output during
+  the drawer-open flush, before the placeholder element exists
+  client-side, and Shiny drops values sent to unbound ids.  Each lazy
+  output is registered with `suspendWhenHidden = FALSE`, otherwise the
+  inactive Bootstrap pane (display:none) suspends the render and a late
+  tab-bind event can leave a permanent skeleton.  Bodies keep a
+  `node_data()` dependency so a Refresh re-renders the visible tabs; a
+  stale-seq guard returns NULL once the drawer has moved to a different
+  node.  Hidden tabs are never calculated on open, and rendered bodies
+  are cached for the drawer session.  Output ids are namespaced per
+  drawer open (`node_lazy_<seq>_<slug>`), so a late flush for node A
+  cannot land in node B's drawer — structural stale-response protection,
+  no fetch race.  A failed tab body renders a per-tab error card with a
+  Retry button (`input$node_tab_retry_<seq>_<slug>` is the render
+  dependency); other tabs and the drawer shell stay alive.
+- **Domain endpoints** (`R/api/routes_node_domains.R`) expose one
+  telemetry domain per request for API-first consumers:
+  `GET /api/v1/assets/<id>/hardware|sensors|network|storage|gpu|sel|topology|jobs|history`.
+  The segment is route-whitelisted (unknown domains are 404s).  Snapshot
+  domains resolve the node via `cops_resolve_node`, ride the
+  generation-aware snapshot cache, and extract only the domain subtree
+  through `cops_node_domain_payload`.  `jobs`/`history` hit
+  `jobs.sqlite`/`node_history` with indexed, bounded queries.
+- **Rack-scoped reads**:
+  `GET /api/v1/racks` returns per-rack aggregates (asset count, online,
+  conflicts, used/free/total RU) from one `GROUP BY` over
+  `inventory_rows LEFT JOIN assets`; `GET /api/v1/racks/<rack>` returns
+  one rack's placement rows + light asset fields via
+  `idx_inventory_rows_rack` — never the whole datacenter.
+
+## P8 generation cache, ETag fast path, dirty sets
+
+- **Read cache** (`R/read_cache.R`): bounded in-process LRU for
+  deterministic read derivations.  Limits:
+  `COPS_READ_CACHE_MAX_ENTRIES` (default 128, cap 1024),
+  `COPS_READ_CACHE_MAX_BYTES` (default 64 MiB).  Keys carry the
+  caller's generation/revision seed (`domain:<d>|<node>|<gen>`,
+  `rack_summary|<gen>`) — natural invalidation: a publish makes old keys
+  unreachable, no global sweep.  Never caches auth decisions, mutation
+  results, or secrets.  Counters (`hit`/`miss`/`evict`/`bytes`/`entries`)
+  are exposed on `GET /api/v1/metrics` under `read_cache`.
+- **ETag hardening**: route entries may carry an `etag` seed function
+  evaluated BEFORE the handler runs (`cops_route_etag`), so a matching
+  `If-None-Match` returns 304 without building or serializing the body.
+  Seeds are cheap revision reads: the merged-generation commit marker
+  (`cops_snapshot_generation`) for snapshot-derived routes, the
+  inventory_rows `MAX(source_revision)` for rack routes, and
+  `COUNT/MAX(updated_at)` for job-scoped routes.
+- **Dirty sets**: `cops_merge_collection()` now writes
+  `merged/node_hashes.json` ({node -> {xxhash64, rack}}) and
+  `merged/dirty.json` (`changed_asset_ids`, `removed_asset_ids`,
+  `changed_racks`) before the `generation.json` commit marker — atomic
+  publication preserved; readers only ever see a dirty set belonging to
+  a fully published generation.  `cops_dirty_diff()` is the pure diff;
+  a missing/corrupt hash map marks everything dirty (full-rebuild
+  fallback is a property of the format).  `cops_dirty_set()` is the
+  reader.
+- **N+1 audit**: no read path calls `cops_registry_get_asset` per asset
+  or spawns a subprocess (`Rscript`/`curl`/`cops-collect`) on a hot
+  read.  `jobs(asset_id)`/`jobs(target)` indexes were added for the
+  per-asset jobs endpoint (UNION ALL of two indexed lookups).
+
+## P9 synthetic scale benchmark
+
+`tests/bench-scale.R` (env-tunable `BENCH_ASSETS`/`BENCH_JOBS`/
+`BENCH_EVENTS`/`BENCH_SNAP`; defaults 10k/100k/1M/2k) builds a throwaway
+registry + jobs DB under `tempdir()` and reports p50/p95/p99 latency,
+payload bytes, EXPLAIN QUERY PLAN output, RSS, read-cache counters,
+dirty-diff cost, and reader latency under a concurrent writer.  No
+production paths are touched.
+
+Representative run (10k assets / 100k jobs / 1M events, 60 racks):
+
+- Jobs page p50 ≈ 116 ms; assets page1 p50 ≈ 119 ms; inventory page1
+  p50 ≈ 100 ms (was 12.8 s — `idx_assets_os_host` added: the legacy
+  `os_hostname` join fallback was an unindexed nested scan);
+  `/racks` p50 ≈ 98 ms; `/racks/<rack>` p50 ≈ 114 ms;
+  asset detail p50 ≈ 19 ms; domain reads p50 ≈ 17–53 ms;
+  events `after=` p50 ≈ 32 ms over 1M rows.
+- ETag 304 path ≈ 3.5× cheaper than a warm body build (90 → 24 ms).
+- Read cache: hit=30 miss=2 across the warm pass; entries bounded.
+- Plans: per-asset jobs (`idx_jobs_asset`/`idx_jobs_target`), rack
+  detail (`idx_inventory_rows_rack`), events-after (`idx_job_events_job`)
+  all SEARCH; page ORDER BY uses a bounded temp b-tree (accepted —
+  pages are LIMIT-ed).
+- Reader latency stays flat while a background writer commits progress
+  (WAL): jobs page p50 113 ms during concurrent writes.
+- Dirty-set diff: ~150–170 ms full-hash pass at 2k snapshot nodes;
+  single changed node isolates to 1 changed rack.
+- RSS: 266 MB idle → 273 MB after the full 10k/100k/1M bench.
+
+## Jobs ledger fixes (same pass)
+
+- **Flicker**: `jobs_view` no longer depends on `cops_session_jobs()`;
+  the table DOM is stable, KPIs/detail are separate outputs, and live
+  updates arrive via the existing `cops:paged-refresh` same-cursor
+  refresh — no more destroy/refetch flash per job event.
+- **All columns sortable**: every visible jobs column carries a
+  whitelisted server-side sort key (`COPS_JOB_SORTS` in
+  `R/read_models.R`) with keyset pagination in both directions.
+- **Clear job records**: `POST /api/v1/jobs/clear-terminal` purges
+  terminal rows in bounded batches (`jobs:manage`, confirm overlay in
+  the UI via `jobs_clear_terminal`); `POST /api/v1/jobs/<id>/delete`
+  removes a single terminal record.  Active/queued/leased jobs are
+  refused (409).

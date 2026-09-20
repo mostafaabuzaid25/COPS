@@ -1205,6 +1205,63 @@ async function waitBadge(page, re, timeout) {
     await page.screenshot({ path: path.join(OUT, 'node-drawer-dark.png'), timeout: 15000 })
       .catch(e => check('screenshot node drawer dark', false, e.message));
 
+    // ---------- P7 lazy drawer tabs ------------------------------------
+    // Opening the drawer must render ONLY the selected tab; every other
+    // pane is a uiOutput placeholder + skeleton until first activation.
+    step('lazy drawer tabs (comp341)');
+    const lazyInfo = await evalSafe(page, () => {
+      const panes = Array.from(
+        document.querySelectorAll('.modal .cops-node-tab-pane'));
+      let skeletons = 0, filled = 0, lazyIds = 0;
+      panes.forEach(p => {
+        if (p.querySelector('.cops-tab-loading')) skeletons++;
+        const o = p.querySelector('.shiny-html-output');
+        if (o && o.children.length) filled++;
+        if (o && /^node_lazy_\d+_/.test(o.id || '')) lazyIds++;
+      });
+      return { panes: panes.length, skeletons, filled, lazyIds };
+    }, {});
+    check('drawer emits lazy tab placeholders', lazyInfo.skeletons >= 5,
+          JSON.stringify(lazyInfo));
+    check('hidden tabs are not calculated', lazyInfo.filled <= 2,
+          JSON.stringify(lazyInfo));
+    check('lazy outputs are per-open namespaced', lazyInfo.lazyIds >= 5,
+          JSON.stringify(lazyInfo));
+    // Click Services -> body lazy-renders.  Switch away and back: the SAME
+    // DOM node must persist (load-once — a re-render would drop the mark).
+    const svcTab = await page.$('.modal a[data-value="Services"]');
+    if (svcTab) {
+      await svcTab.click().catch(() => null);
+      await page.waitForFunction(() => {
+        const p = document.querySelector(
+          '.modal .tab-pane.active .shiny-html-output');
+        return p && p.children.length > 0;
+      }, { timeout: 20000, polling: 300 }).catch(() => null);
+      check('clicking a tab lazy-renders its body',
+            await evalSafe(page, () => {
+              const p = document.querySelector(
+                '.modal .tab-pane.active .shiny-html-output');
+              return !!(p && p.children.length > 0);
+            }, false));
+      await evalSafe(page, () => {
+        const p = document.querySelector(
+          '.modal .tab-pane.active .shiny-html-output');
+        if (p) p.__copsMark = 'x';
+      }, null);
+      const ovTab = await page.$('.modal a[data-value="Overview"]');
+      if (ovTab) await ovTab.click().catch(() => null);
+      await page.waitForTimeout(800);
+      const svcTab2 = await page.$('.modal a[data-value="Services"]');
+      if (svcTab2) await svcTab2.click().catch(() => null);
+      await page.waitForTimeout(800);
+      check('revisited tab reuses rendered body (load-once)',
+            await evalSafe(page, () => {
+              const p = document.querySelector(
+                '.modal .tab-pane.active .shiny-html-output');
+              return !!(p && p.__copsMark === 'x');
+            }, false));
+    }
+
     // action-busy must not swallow the Shiny click: REFRESH NODE is a real
     // cops_action_button(); proof is the SERVER-side effect — the handler
     // emits "Refresh started for comp341" and journals the job, which only

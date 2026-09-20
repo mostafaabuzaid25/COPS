@@ -13,6 +13,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Lazy node detail, rack-scoped APIs, read cache + dirty sets (P7–P9)
+
+- **Lazy node drawer tabs** (`R/node_ui.R`, `R/app_server.R`): tab
+  bodies are compute-on-select and load-once per drawer session via
+  `uiOutput` placeholders; output ids are namespaced per drawer open so
+  a stale render can never land in a different node's drawer.  Failed
+  tab bodies show a per-tab error card with Retry; the drawer shell and
+  sibling tabs stay usable.  `cops_node_drawer(lazy = FALSE)` keeps the
+  eager render for tests and the static retired-asset modal.
+- **Domain endpoints** (`R/api/routes_node_domains.R`):
+  `GET /api/v1/assets/<id>/hardware|sensors|network|storage|gpu|sel|topology`
+  (snapshot subtree, generation-cached), plus `/jobs` (indexed
+  asset/target union) and `/history` (node_history rows).
+- **Rack-scoped reads**: `GET /api/v1/racks` (aggregate SQL, never a
+  fleet walk) and `GET /api/v1/racks/<rack>` (indexed `rack = ?`
+  placement rows).
+- **Bounded read cache** (`R/read_cache.R`): in-process LRU keyed on
+  generation/revision — `COPS_READ_CACHE_MAX_ENTRIES` (128),
+  `COPS_READ_CACHE_MAX_BYTES` (64 MiB); counters exposed on
+  `/api/v1/metrics`.
+- **ETag fast path**: route entries carry per-route seed functions
+  evaluated before the handler runs — a matching `If-None-Match` is a
+  304 without body serialization (snapshot generation, inventory
+  revision, jobs `MAX(updated_at)` seeds).
+- **Dirty-set derivation** (`R/collect.R::cops_dirty_diff`): merge now
+  publishes `node_hashes.json` + `dirty.json` (changed_asset_ids /
+  removed_asset_ids / changed_racks) before the generation commit
+  marker; missing hash map = full-rebuild fallback.
+- **New indexes**: `jobs(asset_id, started_at)`, `jobs(target, started_at)`,
+  `assets(os_hostname)` — the inventory page's legacy hostname-fallback
+  join was an unindexed nested scan (12.8 s → 0.1 s at 10k assets).
+- **Drawer focus restore**: the node drawer re-renders in place when
+  node data refreshes; the DOM swap dropped the focused element, which
+  silently broke Bootstrap's Escape-to-close (its keydown handler is
+  bound on the modal element).  The drawer now emits a small script
+  that refocuses the modal container when focus landed outside it —
+  never steals focus from an in-modal input.
+- **Synthetic scale bench** (`tests/bench-scale.R`): 10k-asset /
+  100k-job / 1M-event class datasets; p50/p95/p99, payload bytes,
+  EXPLAIN QUERY PLAN, RSS, cold/warm + 304, dirty-diff cost, reader
+  latency under a concurrent writer.
+
+### Jobs ledger fixes
+
+- **Flicker**: `jobs_view` no longer re-renders on every session job
+  event — the paged-table DOM is stable; live detail/KPI updates ride
+  separate outputs and same-cursor `cops:paged-refresh`.
+- **All columns sortable** through the whitelisted server-side keyset
+  sorts (`COPS_JOB_SORTS`): Started, Finished/Updated, User, Type,
+  Target, Command, Status, Progress, Message.
+- **Clear job records**: `POST /api/v1/jobs/clear-terminal` (bounded
+  purge of terminal rows) and `POST /api/v1/jobs/<id>/delete` — both
+  `jobs:manage` + confirm overlay; active jobs refuse (409).
+
 ### Reverse-tunnel port collision + BMC console TLS policy (1.1.0.dev28)
 
 - **Tunnel remote HTTP port moved to 8388** (`config/site.yml`,

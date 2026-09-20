@@ -744,6 +744,92 @@ cops_job_retry <- function(job_id, actor = "") {
   res
 }
 
+#' Delete a single terminal job record + its events.  Active/queued rows
+#' are refused — cancel first, then delete.  Batched subselects keep the
+#' transaction short, matching the retention sweep.
+cops_job_delete <- function(job_id, actor = "") {
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con))
+    return(list(ok = FALSE, error = "store_unavailable",
+                message = "jobs database unavailable"))
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL),
+          add = TRUE)
+  row <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT id, state, status FROM jobs WHERE id = ? OR job_id = ? LIMIT 1",
+    list(job_id, job_id)), error = function(e) NULL)
+  if (is.null(row) || !nrow(row))
+    return(list(ok = FALSE, error = "not_found", message = "unknown job"))
+  jid <- as.character(row$id[1L])
+  st <- tolower(cops_or_dash(row$state[1L], row$status[1L]))
+  if (!(st %in% COPS_JOB_TERMINAL_STATES))
+    return(list(ok = FALSE, error = "invalid_state",
+                message = "only terminal job records can be deleted — cancel first"))
+  err <- tryCatch({
+    DBI::dbExecute(con, "DELETE FROM job_events WHERE job_id = ?", list(jid))
+    DBI::dbExecute(con, "DELETE FROM jobs WHERE id = ?", list(jid))
+    # Children keep their history; they only lose the parent link label.
+    DBI::dbExecute(con,
+      "UPDATE jobs SET parent_job_id = NULL WHERE parent_job_id = ?",
+      list(jid))
+    NULL
+  }, error = function(e) conditionMessage(e))
+  if (!is.null(err))
+    return(list(ok = FALSE, error = "delete_failed", message = err))
+  tryCatch(cops_audit_log("job_record_delete", target = jid,
+                          result = "ok",
+                          actor = cops_or_dash(actor, "user")),
+           error = function(e) NULL)
+  list(ok = TRUE, job_id = jid)
+}
+
+#' Clear ALL terminal ledger records (jobs + events) in bounded batches —
+#' the operator "clear job records" action.  Active and queued rows are
+#' never touched; per-batch LIMIT keeps each transaction short.
+cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con))
+    return(list(ok = FALSE, error = "store_unavailable",
+                message = "jobs database unavailable"))
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL),
+          add = TRUE)
+  cfg <- cops_jobs_cfg()
+  if (is.null(batch)) batch <- cfg$retention_batch
+  terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
+  purged <- 0L
+  repeat {
+    n <- tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM job_events WHERE job_id IN (
+         SELECT id FROM jobs WHERE lower(COALESCE(state,status)) IN (%s)
+         LIMIT %d)", terminal, batch)), error = function(e) -1L)
+    if (!isTRUE(n > 0L)) break
+    purged <- purged + n
+    if (n < batch) break
+  }
+  repeat {
+    n <- tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM jobs WHERE id IN (
+         SELECT id FROM jobs WHERE lower(COALESCE(state,status)) IN (%s)
+         LIMIT %d)", terminal, batch)), error = function(e) -1L)
+    if (!isTRUE(n > 0L)) break
+    purged <- purged + n
+    if (n < batch) break
+  }
+  repeat {
+    n <- tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM job_events WHERE id IN (
+         SELECT e.id FROM job_events e LEFT JOIN jobs j ON j.id = e.job_id
+         WHERE j.id IS NULL LIMIT %d)", batch)), error = function(e) -1L)
+    if (!isTRUE(n > 0L)) break
+    purged <- purged + n
+    if (n < batch) break
+  }
+  tryCatch(cops_audit_log("job_records_clear", target = "terminal",
+                          result = sprintf("purged %d rows", purged),
+                          actor = cops_or_dash(actor, "user")),
+           error = function(e) NULL)
+  list(ok = TRUE, purged = purged)
+}
+
 # --- retention ---------------------------------------------------------------
 
 #' Bounded retention: old TERMINAL jobs and old events are deleted in

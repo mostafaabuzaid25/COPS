@@ -1833,18 +1833,20 @@ cops_tab_services <- function(node) {
         tags$tbody(rows))))
 }
 
-#' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
+#' Stable slug for a drawer tab value — used for lazy-body output ids.
+cops_node_tab_slug <- function(value) {
+  gsub("_+", "_", tolower(gsub("[^a-z0-9]+", "_", tolower(value))))
+}
+
+#' Drawer tab descriptors (P7 lazy loading).  Computes ONLY the cheap
+#' per-node context (agent lookup + profile-driven visibility) and returns
+#' a build closure per tab — no tab body is rendered until the closure is
+#' invoked, so opening the drawer never calculates hidden tabs.
 #'
-#' The Agent surface is a normal drawer tab, not a separate drawer — the
-#' registry asset is resolved once here and shared by the Agent, Activity
-#' and Virtual Machines tabs (profile-driven visibility).
-cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
-                             retired = FALSE, retirement_record = NULL,
-                             actor = "") {
-  node_tab <- function(value, icon_name, content) {
-    tabPanel(title = tagList(icon(icon_name), span(value)), value = value,
-             div(class = "cops-node-tab-pane", content))
-  }
+#' Returns list(agent_detail = <registry asset or NULL>,
+#'             tabs = list of list(value, icon, slug, build)).
+cops_node_tab_specs <- function(node, telemetry = NULL, retired = FALSE,
+                                retirement_record = NULL, actor = "") {
   slurm_applicable <- cops_slurm_applicable(node)
   agent_detail <- if (!isTRUE(retired) &&
                       exists("cops_agent_for_node", mode = "function")) {
@@ -1858,43 +1860,104 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
   slurm_tabs <- isTRUE(slurm_applicable) && !non_slurm
   is_head <- agent_profile %in% c("cluster-head", "cluster_head",
                                   "controller")
-  tabs <- list(
-    node_tab("Overview", "gauge-high", cops_tab_overview(node, agent_detail)),
-    node_tab("Agent", "satellite-dish",
-             cops_tab_agent(node, agent_detail, actor = actor)),
+  spec <- function(value, icon_name, build)
+    list(value = value, icon = icon_name,
+         slug = cops_node_tab_slug(value), build = build)
+  tabs <- Filter(Negate(is.null), list(
+    spec("Overview", "gauge-high",
+         function() cops_tab_overview(node, agent_detail)),
+    spec("Agent", "satellite-dish",
+         function() cops_tab_agent(node, agent_detail, actor = actor)),
     if (is_head)
-      node_tab("Cluster", "layer-group",
-               cops_tab_cluster_summary(node, agent_detail))
+      spec("Cluster", "layer-group",
+           function() cops_tab_cluster_summary(node, agent_detail))
     else NULL,
     if (agent_profile %in% c("login", "cluster-login", "cluster_login"))
-      node_tab("Activity", "users", cops_tab_activity(
-        node, agent_detail,
-        permitted = cops_is_permitted(actor,
-                                      COPS_PERMISSIONS$user.activity.read)))
+      spec("Activity", "users",
+           function() cops_tab_activity(
+             node, agent_detail,
+             permitted = cops_is_permitted(
+               actor, COPS_PERMISSIONS$user.activity.read)))
     else NULL,
     if (identical(agent_profile, "hypervisor"))
-      node_tab("Virtual Machines", "layer-group", cops_tab_vms(
-        node, agent_detail,
-        permitted = cops_is_permitted(actor, COPS_PERMISSIONS$vm.read)))
+      spec("Virtual Machines", "layer-group",
+           function() cops_tab_vms(
+             node, agent_detail,
+             permitted = cops_is_permitted(actor, COPS_PERMISSIONS$vm.read)))
     else NULL,
-    if (!isTRUE(retired)) node_tab("History", "clock-rotate-left", cops_tab_history(node)) else NULL,
-    node_tab("Topology", "network-wired", cops_tab_topology(node, telemetry, read_only = retired)),
-    if (isTRUE(slurm_tabs)) node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)) else node_tab("Group", "layer-group", cops_tab_hardware_group(node)),
-    if (isTRUE(slurm_tabs)) node_tab("Jobs", "briefcase", cops_tab_jobs(node)) else NULL,
-    node_tab("Services", "gears", cops_tab_services(node)),
-    node_tab("SEL", "list", if (isTRUE(retired)) {
-      result <- cops_sel_from_node(node)
-      if (is.null(result)) div(class = "cops-empty", "No archived SEL evidence in the final snapshot.")
-      else cops_render_sel(result, node$node, read_only = TRUE)
-    } else cops_tab_sel(node)),
-    if (isTRUE(retired)) node_tab("Retirement", "archive", cops_tab_retirement(retirement_record))
-    else node_tab("Maintenance", "screwdriver-wrench",
-                  cops_tab_console(node, agent_detail, actor = actor))
-  )
-  tabs <- Filter(Negate(is.null), tabs)
+    if (!isTRUE(retired))
+      spec("History", "clock-rotate-left", function() cops_tab_history(node))
+    else NULL,
+    spec("Topology", "network-wired",
+         function() cops_tab_topology(node, telemetry, read_only = retired)),
+    if (isTRUE(slurm_tabs))
+      spec("Cluster / Groups", "layer-group", function() cops_tab_slurm(node))
+    else
+      spec("Group", "layer-group", function() cops_tab_hardware_group(node)),
+    if (isTRUE(slurm_tabs))
+      spec("Jobs", "briefcase", function() cops_tab_jobs(node))
+    else NULL,
+    spec("Services", "gears", function() cops_tab_services(node)),
+    spec("SEL", "list", function() {
+      if (isTRUE(retired)) {
+        result <- cops_sel_from_node(node)
+        if (is.null(result))
+          return(div(class = "cops-empty",
+                     "No archived SEL evidence in the final snapshot."))
+        cops_render_sel(result, node$node, read_only = TRUE)
+      } else cops_tab_sel(node)
+    }),
+    if (isTRUE(retired))
+      spec("Retirement", "archive",
+           function() cops_tab_retirement(retirement_record))
+    else
+      spec("Maintenance", "screwdriver-wrench",
+           function() cops_tab_console(node, agent_detail, actor = actor))
+  ))
+  list(agent_detail = agent_detail, tabs = tabs)
+}
+
+#' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
+#'
+#' The Agent surface is a normal drawer tab, not a separate drawer — the
+#' registry asset is resolved once here and shared by the Agent, Activity
+#' and Virtual Machines tabs (profile-driven visibility).
+#'
+#' lazy = TRUE emits an empty uiOutput + skeleton per tab instead of the
+#' rendered body; app_server fills each body on first activation
+#' (load-once per drawer session).  lazy = FALSE keeps the historical
+#' eager render used by tests and the static retired-asset modal.
+cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
+                             retired = FALSE, retirement_record = NULL,
+                             actor = "", lazy = FALSE, lazy_prefix = "node_lazy_") {
+  spec <- cops_node_tab_specs(node, telemetry, retired = retired,
+                              retirement_record = retirement_record,
+                              actor = actor)
+  node_tab <- function(sp) {
+    # lazy: the SELECTED tab renders eagerly (it is not a hidden tab);
+    # every other pane is a placeholder filled on first activation.
+    body <- if (isTRUE(lazy) && !identical(sp$value, selected_tab)) {
+      tagList(
+        uiOutput(paste0(lazy_prefix, sp$slug)),
+        div(class = "cops-tab-loading",
+            div(class = "cops-spinner"), span("Loading…")))
+    } else sp$build()
+    tabPanel(title = tagList(icon(sp$icon), span(sp$value)), value = sp$value,
+             div(class = "cops-node-tab-pane", body))
+  }
+  tabs <- lapply(spec$tabs, node_tab)
   tagList(
+    # The drawer re-renders in place on node_data updates (e.g. REFRESH
+    # completion): the swap drops whichever child held focus, and the
+    # Bootstrap modal's Escape-to-close binding lives on the modal element —
+    # unreachable once focus falls to <body>.  Refocus the modal container
+    # when focus was lost outside it (never steals focus from an in-modal
+    # input).
+    tags$script(HTML(paste0(
+      "(function(){var m=document.getElementById('shiny-modal');",
+      "if(m&&!m.contains(document.activeElement))m.focus();})();"))),
     div(class = "cops-node-workspace",
-      cops_node_header(node, retired = retired, agent = agent_detail),
+      cops_node_header(node, retired = retired, agent = spec$agent_detail),
       div(class = "cops-ds-tabs cops-node-tabs",
         do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs", selected = selected_tab), tabs))))
   )

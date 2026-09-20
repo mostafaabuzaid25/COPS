@@ -557,7 +557,43 @@ COPS_JOB_SORTS <- list(
   created = list(exprs = c("created_at", "id"),
                  dirs = c("desc", "desc"),
                  fields = c("created_at", "id"),
-                 nulls = c(TRUE, FALSE))
+                 nulls = c(TRUE, FALSE)),
+  # Text sorts COALESCE NULLs to '' so no NULLS LAST flag is needed; the
+  # emitted cursor value ('' for NULL) equals the coerced sort key.
+  # Multi-column coalesces carry a SELECT alias (c_user/c_type/c_status)
+  # so the cursor extracts the exact expression value, never a raw leg.
+  user = list(exprs = c("COALESCE(actor, requested_by, '')", "id"),
+              dirs = c("asc", "asc"),
+              fields = c("c_user", "id"),
+              nulls = c(FALSE, FALSE)),
+  # The Type column renders `type` first (job_type only when type is
+  # NULL) — the sort key must match the displayed value.
+  type = list(exprs = c("COALESCE(type, job_type, '')", "id"),
+              dirs = c("asc", "asc"),
+              fields = c("c_type", "id"),
+              nulls = c(FALSE, FALSE)),
+  target = list(exprs = c("COALESCE(target, '')", "id"),
+                dirs = c("asc", "asc"),
+                fields = c("target", "id"),
+                nulls = c(FALSE, FALSE)),
+  command = list(exprs = c("COALESCE(command, '')", "id"),
+                 dirs = c("asc", "asc"),
+                 fields = c("command", "id"),
+                 nulls = c(FALSE, FALSE)),
+  status = list(exprs = c("COALESCE(status, state, '')", "id"),
+                dirs = c("asc", "asc"),
+                fields = c("c_status", "id"),
+                nulls = c(FALSE, FALSE)),
+  # NULL progress coerces below 0 — sorts last under DESC (default),
+  # first under ASC.
+  progress = list(exprs = c("COALESCE(progress, -1)", "id"),
+                  dirs = c("desc", "desc"),
+                  fields = c("c_progress", "id"),
+                  nulls = c(FALSE, FALSE)),
+  message = list(exprs = c("COALESCE(message, '')", "id"),
+                 dirs = c("asc", "asc"),
+                 fields = c("message", "id"),
+                 nulls = c(FALSE, FALSE))
 )
 
 cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
@@ -608,9 +644,11 @@ cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
   sort_name <- cops_or_dash(params$sort, "started")
   if (!(sort_name %in% names(COPS_JOB_SORTS))) sort_name <- "started"
   se <- COPS_JOB_SORTS[[sort_name]]
-  dirs <- se$dirs
-  if (identical(tolower(cops_or_dash(params$direction, "")), "asc"))
-    dirs <- gsub("desc", "asc", dirs)
+  # Every sort spec is uniform-direction — normalize the whole chain to
+  # the requested direction (the old gsub only converted desc->asc, so
+  # asc-base sorts could never flip to desc).
+  dirs <- rep(if (identical(tolower(cops_or_dash(params$direction, "")),
+                            "asc")) "asc" else "desc", length(se$dirs))
   page <- ctx_time("db", cops_paginate(
     con,
     select = "id, job_id, parent_job_id, job_type, type, target,
@@ -618,7 +656,11 @@ cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
               progress, progress_done, progress_total, message,
               error_code, exit_code, idempotency_key,
               created_at, started_at, updated_at, finished_at,
-              completed_at",
+              completed_at,
+              COALESCE(actor, requested_by, '') AS c_user,
+              COALESCE(type, job_type, '') AS c_type,
+              COALESCE(status, state, '') AS c_status,
+              COALESCE(progress, -1) AS c_progress",
     from = "jobs",
     where = paste(wh, collapse = " AND "), params = pr,
     sort_exprs = se$exprs, dirs = dirs,
@@ -796,6 +838,35 @@ cops_api_job_retry <- function(params, actor, ctx, captures) {
          meta = list(request_id = ctx$request_id)),
     ctx, status = 202L,
     extra_headers = list(Location = sprintf("/api/v1/jobs/%s", res$job_id)))
+}
+
+#' POST /api/v1/jobs/<id>/delete — remove one terminal record (jobs +
+#' events).  jobs:manage only; active rows are refused with 409.
+cops_api_job_delete <- function(params, actor, ctx, captures) {
+  if (!cops_actor_can(actor, "jobs:manage"))
+    return(cops_api_error(ctx, 403L, "forbidden",
+                          "jobs:manage capability required"))
+  jid <- captures[[1L]]
+  res <- cops_job_delete(jid, actor = actor)
+  if (!isTRUE(res$ok)) {
+    code <- if (identical(res$error, "not_found")) 404L else 409L
+    return(cops_api_error(ctx, code, cops_or_dash(res$error, "delete_failed"),
+                          cops_or_dash(res$message, "delete refused")))
+  }
+  cops_api_ok(ctx, list(job_id = res$job_id, deleted = TRUE))
+}
+
+#' POST /api/v1/jobs/clear-terminal — purge every terminal ledger record
+#' in bounded batches.  jobs:manage only.
+cops_api_jobs_clear <- function(params, actor, ctx, captures = list()) {
+  if (!cops_actor_can(actor, "jobs:manage"))
+    return(cops_api_error(ctx, 403L, "forbidden",
+                          "jobs:manage capability required"))
+  res <- cops_jobs_clear_terminal(actor = actor)
+  if (!isTRUE(res$ok))
+    return(cops_api_error(ctx, 500L, cops_or_dash(res$error, "clear_failed"),
+                          cops_or_dash(res$message, "clear failed")))
+  cops_api_ok(ctx, list(purged = res$purged))
 }
 
 #' GET /api/v1/jobs/<id>/events/stream — SSE-framed event delta.  httpuv
@@ -1007,6 +1078,10 @@ cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
     tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL)
   }
   snap$jobs <- jobs
+  # P8 read-cache counters (hit/miss/evict/bytes) — bounded in-process LRU.
+  snap$read_cache <- if (exists("cops_read_cache_stats", mode = "function"))
+    tryCatch(cops_read_cache_stats(), error = function(e) list())
+  else list()
   cops_api_ok(ctx, snap)
 }
 

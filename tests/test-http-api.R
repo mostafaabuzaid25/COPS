@@ -19,13 +19,19 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_mode.R", "auth_core.R", "identity/identity_registry.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
             "jobs/engine.R", "jobs/chunks.R",
-            "rack_config.R", "agent_store.R",
+            "rack_config.R", "agent_store.R", "read_cache.R",
+            "api/routes_node_domains.R", "collect.R",
             "services/identity_reconcile.R"))
   source(file.path(repo, "R", f))
 
 # The engine's worker kick must never spawn a real process under test.
 cops_jobs_kick <- function() invisible(FALSE)
 cops_start_background <- function(command, out, err, pidfile) FALSE
+# Minimal node resolver for domain-route tests (api_client.R is not
+# loaded in this harness — direct-hit semantics only).
+if (!exists("cops_resolve_node"))
+  cops_resolve_node <- function(name, nodes)
+    if (!is.null(nodes[[name]])) name else NULL
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_equal <- function(actual, expected, message) {
@@ -464,5 +470,126 @@ expect(grepl("retry:", r$content %||% "", fixed = TRUE),
        "stream emits a reconnect hint")
 expect_equal(api("/api/v1/jobs/nope/events/stream")$status, 404L,
              "stream for unknown job -> 404")
+
+# --- full-column sorting: every jobs sort key pages both directions ------
+for (sk in c("user", "type", "target", "command", "status",
+             "progress", "message")) {
+  r1 <- api("/api/v1/jobs", sprintf("sort=%s&direction=asc&limit=10", sk))
+  expect_equal(r1$status, 200L, sprintf("sort=%s asc -> 200", sk))
+  r2 <- api("/api/v1/jobs", sprintf("sort=%s&direction=desc&limit=10", sk))
+  expect_equal(r2$status, 200L, sprintf("sort=%s desc -> 200", sk))
+}
+# Asc/desc actually differ for a populated text sort.
+b1 <- body_of(api("/api/v1/jobs", "sort=type&direction=asc&limit=200"))
+b2 <- body_of(api("/api/v1/jobs", "sort=type&direction=desc&limit=200"))
+if (length(b1$data) > 1L) {
+  t1 <- vapply(b1$data, function(x) x$type %||% x$job_type %||% "",
+               character(1))
+  t2 <- vapply(b2$data, function(x) x$type %||% x$job_type %||% "",
+               character(1))
+  expect(all(t1 == sort(t1)), "sort=type asc orders ascending")
+  expect(all(t2 == sort(t2, decreasing = TRUE)),
+         "sort=type desc orders descending")
+}
+
+# --- record delete / clear-terminal (jobs:manage) -------------------------
+# submitted_id is terminal (cancelled) -> single-record delete succeeds.
+r <- api(sprintf("/api/v1/jobs/%s/delete", submitted_id),
+         method = "POST", body = list())
+expect_equal(r$status, 200L, "delete terminal job -> 200")
+expect(isTRUE(body_of(r)$data$deleted), "delete returns deleted=true")
+expect_equal(api(sprintf("/api/v1/jobs/%s", submitted_id))$status, 404L,
+             "deleted job is gone")
+# A queued (non-terminal) job cannot be deleted.
+rq <- api("/api/v1/jobs", method = "POST",
+          body = list(type = "collection.full", parameters = list()),
+          idem_key = "httpapi-idem-queued")
+queued_id <- body_of(rq)$data$job_id
+expect_equal(api(sprintf("/api/v1/jobs/%s/delete", queued_id),
+                 method = "POST", body = list())$status, 409L,
+             "delete queued job -> 409")
+# Bulk clear purges terminal rows but leaves the queued one.
+r <- api("/api/v1/jobs/clear-terminal", method = "POST", body = list())
+expect_equal(r$status, 200L, "clear-terminal -> 200")
+expect(isTRUE(body_of(r)$data$purged >= 0), "clear returns purged count")
+expect_equal(api(sprintf("/api/v1/jobs/%s", queued_id))$status, 200L,
+             "queued job survives clear-terminal")
+# GET on the write-only clear path resolves as a job-detail id -> 404.
+expect_equal(api("/api/v1/jobs/clear-terminal")$status, 404L,
+             "GET clear-terminal reads as unknown job id -> 404")
+
+# --- P7 domain + rack-scoped routes ---------------------------------------
+# Domain endpoint on an unknown/absent-snapshot node is a clean 404.
+expect_equal(api("/api/v1/assets/ghost-node/hardware")$status, 404L,
+             "domain read on unknown node -> 404")
+# Domain whitelist: unknown domain segment does not match the route.
+expect_equal(api("/api/v1/assets/ghost-node/notadomain")$status, 404L,
+             "unknown domain -> 404 (route whitelist)")
+# Per-asset jobs endpoint answers even with no rows.
+rj <- api("/api/v1/assets/ghost-node/jobs")
+expect_equal(rj$status, 200L, "asset jobs endpoint -> 200")
+expect_equal(length(body_of(rj)$data), 0L, "asset jobs empty list")
+
+# Rack-scoped reads ride inventory_rows — refreshed from the fixture
+# racks.csv (COPS_RACKS_PATH assigned above) inside the handler.
+rl <- api("/api/v1/racks")
+expect_equal(rl$status, 200L, "racks list -> 200")
+racks <- body_of(rl)$data
+expect_equal(length(racks), 2L, "two racks returned")
+r1 <- Filter(function(x) identical(x$rack, "KH01"), racks)[[1L]]
+expect_equal(r1$asset_count, 2L, "KH01 asset_count = 2")
+expect_equal(as.integer(r1$used_ru), 2L, "KH01 used_ru sums device heights")
+expect_equal(r1$total_ru, 42L, "rack height defaults to 42U")
+expect_equal(as.integer(r1$free_ru), 40L, "KH01 free_ru = 42 - used")
+# Rack ETag: repeat with If-None-Match -> 304 without body rebuild.
+etag <- rl$headers$ETag %||% rl$headers$etag %||% ""
+expect(nzchar(etag), "racks list emits ETag")
+if (nzchar(etag))
+  expect_equal(api("/api/v1/racks", inm = etag)$status, 304L,
+               "racks If-None-Match -> 304")
+# Single-rack read is scoped — never the whole datacenter.
+rd <- api("/api/v1/racks/KH02")
+expect_equal(rd$status, 200L, "rack detail -> 200")
+rdb <- body_of(rd)$data
+expect_equal(length(rdb$placements), 2L, "KH02 has two placement rows")
+expect(all(vapply(rdb$placements, function(p)
+  identical(p$rack, "KH02"), logical(1))),
+  "rack detail returns only that rack's rows")
+expect_equal(api("/api/v1/racks/KH99")$status, 404L,
+             "unknown rack -> 404")
+
+# --- P8 read cache (bounded LRU, generation-keyed) --------------------------
+cops_read_cache_reset()
+k <- "contract|gen1"
+expect(is.null(cops_read_cache_get(k)), "cache miss before set")
+cops_read_cache_set(k, list(a = 1))
+expect_equal(cops_read_cache_get(k)$a, 1, "cache hit after set")
+st <- cops_read_cache_stats()
+expect(st$hit >= 1 && st$miss >= 1, "hit/miss counters advance")
+# Entry bound: flooding past the cap evicts oldest.
+lim <- cops_read_cache_limits()$max_entries
+for (i in seq_len(lim + 20L))
+  cops_read_cache_set(sprintf("flood|%d", i), i)
+expect(length(.cops_read_cache$order) <= lim,
+       "LRU bound holds under flood")
+
+# --- dirty-set diff (pure) -------------------------------------------------
+nj <- list(n1 = '{"a":1}', n2 = '{"a":2}')
+an <- list(n1 = list(rack = "KH01"), n2 = list(rack = "KH02"))
+d0 <- cops_dirty_diff(NULL, nj, an)
+expect_equal(sort(d0$changed), c("n1", "n2"),
+             "missing hash map -> full rebuild fallback")
+expect_equal(sort(d0$changed_racks), c("KH01", "KH02"),
+             "fallback marks all racks dirty")
+d1 <- cops_dirty_diff(d0$new_hashes, nj, an)
+expect_equal(length(d1$changed), 0L, "unchanged generation -> empty dirty set")
+nj$n1 <- '{"a":9}'
+d2 <- cops_dirty_diff(d0$new_hashes, nj, an)
+expect_equal(d2$changed, "n1", "only the changed node is dirty")
+expect_equal(d2$changed_racks, "KH01", "only the changed rack recomputes")
+nj2 <- nj; nj2$n1 <- NULL
+d3 <- cops_dirty_diff(d0$new_hashes, nj2, an)
+expect_equal(d3$removed, "n1", "removed node lands in removed_asset_ids")
+expect("KH01" %in% d3$changed_racks, "removed node's rack is dirty")
 
 cat("http api tests: OK\n")

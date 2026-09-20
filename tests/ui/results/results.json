@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-hist-025\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-022\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -73,11 +73,6 @@
     "name": "job stage pill readable (light)",
     "ok": true,
     "extra": "rgb(26, 127, 55) on rgba(0, 0, 0, 0)"
-  },
-  {
-    "name": "job log readable (light)",
-    "ok": true,
-    "extra": "rgb(31, 35, 40) on rgb(243, 244, 246)"
   },
   {
     "name": "selected job row is visually distinct (light)",
@@ -437,7 +432,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 30s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 32s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
   },
   {
     "name": "seeded profile listed",
@@ -610,6 +605,31 @@
     "extra": ""
   },
   {
+    "name": "drawer emits lazy tab placeholders",
+    "ok": true,
+    "extra": "{\"panes\":8,\"skeletons\":7,\"filled\":0,\"lazyIds\":7}"
+  },
+  {
+    "name": "hidden tabs are not calculated",
+    "ok": true,
+    "extra": "{\"panes\":8,\"skeletons\":7,\"filled\":0,\"lazyIds\":7}"
+  },
+  {
+    "name": "lazy outputs are per-open namespaced",
+    "ok": true,
+    "extra": "{\"panes\":8,\"skeletons\":7,\"filled\":0,\"lazyIds\":7}"
+  },
+  {
+    "name": "clicking a tab lazy-renders its body",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "revisited tab reuses rendered body (load-once)",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "node drawer exposes REFRESH NODE action button",
     "ok": true,
     "extra": ""
@@ -627,7 +647,7 @@
   {
     "name": "OOB section is always visible",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        comp341\n        \n          \n            \n            KH03 / U5\n          \n          \n          "
+    "extra": "\n  \n    \n      \n        (function(){var m=document.getElementById('shiny-modal');if(m&&!m.contains(document.activeElement))m.focus();})();\n\n  \n    \n      \n        \n      \n      \n        NODE OPERATION"
   },
   {
     "name": "OOB provider is LANplus",
@@ -862,7 +882,7 @@
   {
     "name": "gen001 VNC not configured (explicit reason)",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        gen001\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-20T14:59:04"
+    "extra": "\n  \n    \n      \n        (function(){var m=document.getElementById('shiny-modal');if(m&&!m.contains(document.activeElement))m.focus();})();\n\n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        hpe001\n        \n          \n            \n            KH03 / U6\n          \n       "
   },
   {
     "name": "comp342 evidence refreshed",

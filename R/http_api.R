@@ -216,6 +216,30 @@ cops_api_routes <- function() {
     list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/identity-history$",
          method = "GET", cap = "identity:read",
          handler = cops_api_asset_identity_history),
+    # P7 lazy domain reads — one telemetry domain per request so a drawer
+    # tab never pulls the whole node object.  The segment whitelist keeps
+    # unknown domains a clean 404 at route level.
+    list(pat = paste0("^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/",
+                      "(hardware|sensors|network|storage|gpu|sel|topology)$"),
+         method = "GET", cap = "agent:read",
+         handler = cops_api_asset_domain,
+         etag = cops_etag_seed_snapshot),
+    list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/jobs$",
+         method = "GET", cap = "jobs:view",
+         handler = cops_api_asset_jobs,
+         etag = cops_etag_seed_jobs_scope),
+    list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/history$",
+         method = "GET", cap = "agent:read",
+         handler = cops_api_asset_history,
+         etag = cops_etag_seed_snapshot),
+    # P7 rack-scoped reads — per-rack aggregates and one-rack placement
+    # rows; never a full-datacenter derivation.
+    list(pat = "^/api/v1/racks$", method = "GET",
+         cap = "inventory:view", handler = cops_api_racks_list,
+         etag = cops_inventory_rows_revision),
+    list(pat = "^/api/v1/racks/([A-Za-z0-9._:-]{1,64})$", method = "GET",
+         cap = "inventory:view", handler = cops_api_rack_detail,
+         etag = cops_inventory_rows_revision),
     list(pat = "^/api/v1/identity-history$", method = "GET",
          cap = "identity:read", handler = cops_api_identity_history),
     list(pat = "^/api/v1/inventory$", method = "GET",
@@ -247,6 +271,11 @@ cops_api_routes <- function() {
          method = "POST", cap = "jobs:view", handler = cops_api_job_cancel),
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/retry$",
          method = "POST", cap = "jobs:view", handler = cops_api_job_retry),
+    # Record deletion — jobs:manage, terminal rows only.
+    list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/delete$",
+         method = "POST", cap = "jobs:view", handler = cops_api_job_delete),
+    list(pat = "^/api/v1/jobs/clear-terminal$",
+         method = "POST", cap = "jobs:view", handler = cops_api_jobs_clear),
     list(pat = "^/api/v1/profile-jobs$", method = "GET",
          cap = "agent:read", handler = cops_api_profile_jobs),
     list(pat = "^/api/v1/dashboard/summary$", method = "GET",
@@ -326,7 +355,10 @@ cops_http_api_run <- function(req, ctx) {
 }
 
 cops_route_etag <- function(ctx, rt, params, captures) {
-  seed_fn <- switch(sub("^GET ", "", ctx$route),
+  # Per-route seed hook (P8): parameterized routes carry an `etag` fn in
+  # the route entry; the legacy exact-path switch stays for the originals.
+  seed_fn <- rt$etag
+  if (is.null(seed_fn)) seed_fn <- switch(sub("^GET ", "", ctx$route),
     "/api/v1/assets" = function() cops_assets_etag_seed(ctx),
     "/api/v1/inventory" = function()
       paste(cops_assets_etag_seed(ctx),
@@ -334,4 +366,23 @@ cops_route_etag <- function(ctx, rt, params, captures) {
     NULL)
   if (is.null(seed_fn)) return(NULL)
   cops_etag(ctx, tryCatch(seed_fn(), error = function(e) ""))
+}
+
+#' ETag seed helpers — each is a CHEAP revision read (commit marker or
+#' MAX(...) aggregate), never the response body.  A 304 decision must not
+#' serialize the payload first (spec §24).
+cops_etag_seed_snapshot <- function() {
+  # Merged-generation commit marker — a few-byte file read.  Uses the
+  # ACTIVE path (Time Machine aware) to match cops_cache_read().
+  cops_or_dash(cops_snapshot_generation(cops_cache_active_path()), "")
+}
+
+cops_etag_seed_jobs_scope <- function() {
+  ctx_time("db", {
+    con <- cops_job_db()
+    on.exit(cops_registry_close(con))
+    r <- DBI::dbGetQuery(con,
+      "SELECT COUNT(*) n, COALESCE(MAX(updated_at),'') u FROM jobs")
+    sprintf("%s:%s", r$n[1], r$u[1])
+  })
 }

@@ -91,6 +91,12 @@ cops_job_store_init <- function(con) {
     if (!(cname %in% jcols))
       DBI::dbExecute(con, sprintf("ALTER TABLE jobs ADD COLUMN %s", jc))
   }
+  # Per-asset job reads (P7 node Jobs tab / GET /assets/<id>/jobs) — the
+  # endpoint unions asset_id and target lookups; both need an index.
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_asset
+    ON jobs(asset_id, started_at)")
+  DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_target
+    ON jobs(target, started_at)")
   DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_state_created
     ON jobs(state, created_at)")
   DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_jobs_type_created

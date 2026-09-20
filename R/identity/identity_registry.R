@@ -330,6 +330,8 @@ cops_registry_schema <- function() {
     "CREATE INDEX IF NOT EXISTS idx_assets_rack ON assets(rack)",
     "CREATE INDEX IF NOT EXISTS idx_assets_canon_host
        ON assets(canonical_hostname)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_os_host
+       ON assets(os_hostname)",
     "CREATE INDEX IF NOT EXISTS idx_profile_jobs_state
        ON profile_jobs(state, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_profile_jobs_asset_time

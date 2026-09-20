@@ -29,6 +29,9 @@ source("R/auth_core.R")
 source("R/auth_ui.R")
 source("R/https_security.R")
 source("R/cache.R")
+# P8 bounded in-process read cache (LRU; generation-keyed entries
+# self-invalidate — see R/read_cache.R).
+source("R/read_cache.R")
 source("R/job_store.R")
 source("R/snapshot_history.R")
 source("R/power_safety.R")
@@ -122,6 +125,9 @@ source("R/jobs/chunks.R")
 source("R/jobs/handlers.R")
 source("R/jobs/stream_server.R")
 source("R/http_api.R")
+# P7 lazy node domains + rack-scoped reads (route table entries are added
+# in cops_api_routes(); handlers resolve at request time).
+source("R/api/routes_node_domains.R")
 source("R/services/identity_service.R")
 source("R/services/host_action_service.R")
 source("R/services/vm_service.R")
