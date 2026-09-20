@@ -390,9 +390,13 @@ cops_agent_ui <- function(id) {
                             "Enrollment Pending"))),
               shiny::column(3, shiny::selectInput(
                 ns("fleet_profile"), "Profile",
-                choices = c("All", unique(vapply(
-                  COPS_AGENT_PROFILES, cops_agent_profile_label,
-                  character(1)))))),
+                # Values are the raw profile keys the API filters on;
+                # labels stay human-facing.
+                choices = stats::setNames(
+                  c("", COPS_AGENT_PROFILES),
+                  c("All", vapply(COPS_AGENT_PROFILES,
+                                  cops_agent_profile_label,
+                                  character(1)))))),
               shiny::column(3, shiny::selectInput(
                 ns("fleet_cluster"), "Cluster", choices = "All")),
               shiny::column(3, shiny::selectInput(
@@ -400,9 +404,13 @@ cops_agent_ui <- function(id) {
                 choices = c("All", "manual", "notify", "canary",
                             "automatic", "pinned")))),
             shiny::uiOutput(ns("fleet_summary")),
+            shiny::div(class = "cops-asset-toolbar",
+              shiny::div(class = "cops-asset-search",
+                shiny::textInput(ns("fleet_search"), "Search",
+                  placeholder = "Hostname, alias, BMC IP, Slurm name, asset ID…"))),
             shiny::div(`data-update-input` = ns("row_update"),
                        `data-profile-input` = ns("profile_set"),
-                       DT::dataTableOutput(ns("fleet_table"))),
+                       shiny::uiOutput(ns("fleet_table_ui"))),
             shiny::uiOutput(ns("row_update_out")),
             shiny::br(),
             shiny::uiOutput(ns("fleet_detail")))),
@@ -757,57 +765,27 @@ cops_agent_server <- function(id, actor) {
     who <- function() cops_or_dash(if (is.reactive(actor)) actor() else actor,
                                    "admin")
 
-    fleet <- shiny::reactiveVal(data.frame())
+    # The fleet table is API-backed: the browser pages /api/v1/assets and
+    # renders visible rows only.  Nothing on the server keeps a fleet
+    # dataframe for the table — KPIs are SQL aggregates, pickers are
+    # bounded queries, and row actions/keyset navigation are keyed by
+    # asset_id.
     fleet_error <- shiny::reactiveVal(NULL)
-    fleet_detail_rows <- shiny::reactiveVal(NULL)
-    alias_map <- shiny::reactiveVal(list())
+    fleet_refresh <- shiny::reactiveVal(0L)
 
     remote <- function() nzchar(cops_agent_api_base())
     refresh_all <- function() {
-      res <- cops_agent_api(function() cops_svc_agent_list(who()),
-                            "agent-list", actor = who())
-      if (isTRUE(res$ok)) {
-        fleet(cops_rows_to_df(res$data$agents))
-        fleet_error(NULL)
-      } else {
-        fleet_error(res$error$message %||% "fleet unavailable")
-      }
-      alias_map(cops_agent_alias_map())
+      fleet_refresh(fleet_refresh() + 1L)
       refresh_repokeys()
+      cops_paged_refresh(session, session$ns("fleet_api_table"))
     }
     shiny::observeEvent(input$refresh_fleet, refresh_all(), ignoreInit = FALSE)
 
-    fleet_filtered <- shiny::reactive({
-      df <- fleet()
-      if (!nrow(df)) return(df)
-      if (!is.null(input$fleet_state) && input$fleet_state != "All") {
-        df <- df[df$state_label == input$fleet_state, , drop = FALSE]
-      }
-      if (!is.null(input$fleet_profile) && input$fleet_profile != "All") {
-        pl <- vapply(df$profile, cops_agent_profile_label, character(1))
-        df <- df[pl == input$fleet_profile, , drop = FALSE]
-      }
-      if (!is.null(input$fleet_cluster) && input$fleet_cluster != "All") {
-        df <- df[cops_or_dash_vec(df$cluster) == input$fleet_cluster,
-                 , drop = FALSE]
-      }
-      if (!is.null(input$fleet_policy) && input$fleet_policy != "All") {
-        df <- df[cops_or_dash_vec(df$update_policy) == input$fleet_policy,
-                 , drop = FALSE]
-      }
-      df
-    })
-
     shiny::observe({
-      df <- fleet()
-      clusters <- sort(unique(cops_or_dash_vec(df$cluster)))
-      clusters <- clusters[clusters != "—"]
       shiny::updateSelectInput(session, "fleet_cluster",
-                               choices = c("All", clusters))
-      # Populate asset pickers for update/policy tabs.
-      if (nrow(df)) {
-        ch <- stats::setNames(df$asset_id,
-                              cops_or_dash_vec(df$inventory_name))
+        choices = c("All", cops_asset_clusters()))
+      ch <- cops_asset_picker_choices()
+      if (length(ch)) {
         shiny::updateSelectInput(session, "upd_asset", choices = ch)
         shiny::updateSelectInput(session, "pol_asset", choices = ch)
       }
@@ -821,43 +799,91 @@ cops_agent_server <- function(id, actor) {
     })
 
     output$fleet_summary <- shiny::renderUI({
-      err <- fleet_error()
-      if (!is.null(err)) return(cops_ds_alert(err, "warn"))
-      df <- fleet()
-      if (!nrow(df)) {
+      fleet_refresh()  # refresh button re-aggregates
+      fc <- tryCatch(cops_fleet_label_counts(), error = function(e) NULL)
+      if (is.null(fc)) {
+        return(cops_ds_alert("fleet summary unavailable", "warn"))
+      }
+      if (!isTRUE(fc$total > 0)) {
         return(shiny::p(class = "cops-muted",
           "No registered agents yet. Inventory rows appear once identity ",
           "refresh runs; enrolled agents heartbeat into the fleet."))
       }
-      counts <- table(df$state_label)
+      cnt <- function(...) sum(unlist(fc$counts[c(...)] %||% list(0L)))
       tagList(
         div(class = "cops-ds-kpi-grid",
-          cops_ds_kpi("Fleet", nrow(df), kind = "neutral"),
-          cops_ds_kpi("Healthy", sum(df$state_label == "Healthy"),
-                      kind = "good"),
+          cops_ds_kpi("Fleet", fc$total, kind = "neutral"),
+          cops_ds_kpi("Healthy", cnt("Healthy"), kind = "good"),
           cops_ds_kpi("Attention",
-                      sum(df$state_label %in% c("Offline", "Update Failed",
-                                                "Identity Conflict")),
-                      kind = if (any(df$state_label %in%
-                        c("Offline", "Update Failed", "Identity Conflict")))
+                      cnt("Offline", "Update Failed", "Identity Conflict"),
+                      kind = if (cnt("Offline", "Update Failed",
+                                     "Identity Conflict") > 0)
                         "bad" else "good"),
-          cops_ds_kpi("Updates", sum(df$state_label == "Update Available"),
-                      kind = "info"),
-          cops_ds_kpi("Pending", sum(df$state_label == "Enrollment Pending"),
+          cops_ds_kpi("Updates", cnt("Update Available"), kind = "info"),
+          cops_ds_kpi("Pending", cnt("Enrollment Pending"),
                       kind = "neutral")))
     })
 
-    output$fleet_table <- DT::renderDataTable({
-      cops_agent_fleet_display(fleet_filtered(), alias_map())
-    }, escape = FALSE, selection = "single",
-       options = list(pageLength = 25, scrollX = TRUE),
-       rownames = FALSE)
+    # Server-paginated fleet table — JS fetches /api/v1/assets with the
+    # filter inputs bound client-side; cursor stack lives in the browser.
+    output$fleet_table_ui <- shiny::renderUI({
+      ns <- session$ns
+      cfg <- list(
+        kind = "agents",
+        endpoint = "api/v1/assets",
+        limit = 25L,
+        pageSizes = c(25L, 50L, 100L),
+        sort = "hostname", direction = "asc",
+        detailInput = ns("fleet_view"),
+        canProfile = TRUE,
+        profiles = as.list(COPS_AGENT_PROFILES),
+        emptyText = "No Agents match this filter.",
+        emptyHint = "Try clearing a filter or widening the search.",
+        columns = list(
+          list(key = "node", label = "Node", sort = "hostname"),
+          list(key = "role", label = "Role", sort = "profile"),
+          list(key = "state", label = "State", sort = "state"),
+          list(key = "agent", label = "Agent", sort = "agent_version"),
+          list(key = "installed", label = "Installed"),
+          list(key = "release", label = "Release"),
+          list(key = "channel", label = "Channel"),
+          list(key = "policy", label = "Policy"),
+          list(key = "seen", label = "Last Seen", sort = "last_seen"),
+          list(key = "cluster", label = "Cluster"),
+          list(key = "slurm", label = "Slurm Name"),
+          list(key = "ssh", label = "SSH Host"),
+          list(key = "cert", label = "Certificate"),
+          list(key = "update", label = "Update"),
+          list(key = "view", label = "")),
+        bindFilters = list(
+          list(param = "q", sel = paste0("#", ns("fleet_search")),
+               debounce = 280L),
+          list(param = "state", sel = paste0("#", ns("fleet_state"))),
+          list(param = "profile", sel = paste0("#", ns("fleet_profile"))),
+          list(param = "cluster", sel = paste0("#", ns("fleet_cluster"))),
+          list(param = "update_policy",
+               sel = paste0("#", ns("fleet_policy")))))
+      tagList(
+        shiny::div(id = ns("fleet_api_table"),
+                   class = "cops-asset-table-wrap"),
+        shiny::tags$script(shiny::HTML(sprintf(
+          paste0("(function(){var el=document.getElementById(%s);",
+                 "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+                 "})();"),
+          jsonlite::toJSON(ns("fleet_api_table"), auto_unbox = TRUE),
+          jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
+    })
+
+    # Lazy detail — the View button carries asset_id through the delegated
+    # data-cops-input channel; the lookup is a single registry read.
+    fleet_view_id <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$fleet_view, {
+      fleet_view_id(cops_registry_str(input$fleet_view))
+    }, ignoreInit = TRUE)
 
     output$fleet_detail <- shiny::renderUI({
-      sel <- input$fleet_table_rows_selected
-      df <- fleet_filtered()
-      if (is.null(sel) || !length(sel) || !nrow(df)) return(NULL)
-      asset_id <- df$asset_id[sel]
+      asset_id <- fleet_view_id()
+      if (is.null(asset_id) || !nzchar(asset_id)) return(NULL)
       res <- cops_agent_api(function() cops_svc_agent_get(asset_id, who()),
                             "agent-get", args = asset_id, actor = who())
       if (!isTRUE(res$ok)) {
@@ -960,11 +986,13 @@ cops_agent_server <- function(id, actor) {
     }, options = list(pageLength = 10, dom = "tip"), rownames = FALSE)
 
     output$pending_table <- DT::renderDataTable({
-      df <- fleet()
-      if (!nrow(df)) return(data.frame())
-      df <- df[df$status == "enrollment_pending", , drop = FALSE]
-      if (!nrow(df)) return(data.frame())
-      data.frame(Asset = cops_or_dash_vec(df$inventory_name),
+      df <- tryCatch(cops_pending_assets(), error = function(e) NULL)
+      if (is.null(df) || !nrow(df)) return(data.frame())
+      host <- cops_or_dash_vec(df$canonical_hostname)
+      miss <- host == "—"
+      host[miss] <- cops_or_dash_vec(df$os_hostname)[miss]
+      host[miss] <- cops_or_dash_vec(df$inventory_name)[miss]
+      data.frame(Asset = host,
                  `Asset ID` = cops_or_dash_vec(df$asset_id),
                  Cluster = cops_or_dash_vec(df$cluster),
                  `First Seen` = cops_or_dash_vec(df$created_at),
@@ -973,27 +1001,24 @@ cops_agent_server <- function(id, actor) {
 
     # --- Updates -----------------------------------------------------------
     output$rollout_summary <- shiny::renderUI({
-      df <- fleet()
-      if (!nrow(df)) {
+      fleet_refresh()
+      counts <- tryCatch(cops_rollout_channel_counts(),
+                         error = function(e) list())
+      if (!length(counts)) {
         return(shiny::p(class = "cops-muted", "No agents registered."))
       }
       rings <- c("development", "canary", "production")
       tagList(div(class = "cops-ds-kpi-grid",
         lapply(rings, function(ring) {
-          sub <- df[tolower(cops_or_dash_vec(df$update_channel)) == ring,
-                    , drop = FALSE]
-          if (!nrow(sub)) {
+          rc <- counts[[ring]]
+          if (is.null(rc) || !isTRUE(rc$n > 0)) {
             return(cops_ds_kpi(tools::toTitleCase(ring), "0 assets",
                                kind = "muted"))
           }
-          current <- sum(cops_or_dash_vec(sub$installed_version) ==
-                         cops_or_dash_vec(sub$desired_version) &
-                         cops_or_dash_vec(sub$desired_version) != "—")
           cops_ds_kpi(tools::toTitleCase(ring),
-            sprintf("%d / %d current", current, nrow(sub)),
+            sprintf("%d / %d current", rc$current %||% 0L, rc$n),
             note = sprintf("%d manual · %d pinned",
-              sum(cops_or_dash_vec(sub$update_policy) == "manual"),
-              sum(cops_or_dash_vec(sub$update_policy) == "pinned")),
+                           rc$manual %||% 0L, rc$pinned %||% 0L),
             kind = if (ring == "production") "warn" else "info")
         })))
     })
@@ -1073,11 +1098,28 @@ cops_agent_server <- function(id, actor) {
         if (nfail) "warn" else "good")
     })
 
+    # Display-name lookup for action result banners — one indexed asset
+    # read, not a fleet scan.
+    asset_display_name <- function(aid) {
+      a <- tryCatch(cops_registry_get_asset(cops_registry_str(aid)),
+                    error = function(e) NULL)
+      if (is.null(a)) return(cops_registry_str(aid))
+      cops_or_dash(a$inventory_name %||% a$canonical_hostname %||%
+                   a$os_hostname %||% a$asset_id, "agent")
+    }
+    asset_update_channel <- function(aid) {
+      a <- tryCatch(cops_registry_get_asset(cops_registry_str(aid)),
+                    error = function(e) NULL)
+      ch <- cops_or_dash(if (!is.null(a)) a$update_channel else "",
+                         "production")
+      if (ch %in% c("production", "canary", "development")) ch
+      else "production"
+    }
+
     upd_state <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$upd_go, {
-      df <- fleet()
       aid <- input$upd_asset
-      name <- cops_or_dash_vec(df$inventory_name[df$asset_id == aid])[1]
+      name <- asset_display_name(aid)
       res <- cops_svc_agent_update(aid, input$upd_version,
                                    input$upd_channel, actor = who())
       upd_state(list(res = res, name = name, version = input$upd_version,
@@ -1116,16 +1158,9 @@ cops_agent_server <- function(id, actor) {
     shiny::observeEvent(input$row_update, {
       aid <- input$row_update
       if (!nzchar(aid %||% "")) return()
-      df <- fleet()
-      row <- df[df$asset_id == aid, , drop = FALSE]
-      channel <- if (nrow(row)) {
-        ch <- cops_or_dash_vec(row$update_channel)[1]
-        if (ch %in% c("production", "canary", "development")) ch
-        else "production"
-      } else "production"
-      res <- cops_svc_agent_update(aid, "latest", channel, actor = who())
-      row_update_state(list(res = res,
-                            name = cops_or_dash_vec(row$inventory_name)[1]))
+      res <- cops_svc_agent_update(aid, "latest", asset_update_channel(aid),
+                                   actor = who())
+      row_update_state(list(res = res, name = asset_display_name(aid)))
       refresh_all()
     }, ignoreInit = TRUE)
     output$row_update_out <- shiny::renderUI({
@@ -1161,11 +1196,9 @@ cops_agent_server <- function(id, actor) {
       aid <- cops_or_dash(req_in$asset, "")
       prof <- cops_or_dash(req_in$profile, "")
       if (!nzchar(aid) || !nzchar(prof)) return()
-      df <- fleet()
-      row <- df[df$asset_id == aid, , drop = FALSE]
       res <- cops_svc_agent_set_profile(aid, prof, actor = who())
       row_update_state(list(res = res, kind = "profile", profile = prof,
-                            name = cops_or_dash_vec(row$inventory_name)[1]))
+                            name = asset_display_name(aid)))
       refresh_all()
     }, ignoreInit = TRUE)
 

@@ -50,6 +50,9 @@ cops_cursor_key <- function() {
 
 cops_b64url_encode <- function(txt) {
   b <- jsonlite::base64_enc(charToRaw(txt))
+  # base64_enc wraps at 76 columns — a cursor with several key fields
+  # embeds newlines that base64_dec rejects on the way back in.
+  b <- gsub("[\r\n]", "", b)
   gsub("=+$", "", chartr("+/", "-_", b))
 }
 cops_b64url_decode <- function(txt) {

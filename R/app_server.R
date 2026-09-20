@@ -1705,7 +1705,10 @@ server <- function(input, output, session) {
   commission_open <- function(rack, ru, height, unracked_id = NULL) {
     layout <- rack_layout()
     rack_opts <- cops_rack_choices(layout)
-    unracked <- tryCatch(cops_unracked_assets(), error = function(e) NULL)
+    # Bounded picker — a large unplaced fleet never becomes a giant
+    # <select> (spec Part 44).  Same scope WHERE as the Unracked table.
+    unracked <- tryCatch(cops_unracked_choices_db(),
+                         error = function(e) NULL)
     unracked_sel <- NULL
     if (!is.null(unracked_id) && nzchar(unracked_id) &&
         !is.null(unracked) && nrow(unracked) &&
@@ -7719,19 +7722,6 @@ server <- function(input, output, session) {
                                           "All records" = "all"),
                               selected = "complete_first")
                 ),
-                div(class = "cops-asset-page-controls",
-                  div(class = "cops-inv-pager",
-                    actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
-                                 class = "btn btn-xs btn-default",
-                                 title = "Previous page"),
-                    uiOutput("cfg_inv_page_label"),
-                    actionButton("cfg_inv_next", "", icon = icon("chevron-right"),
-                                 class = "btn btn-xs btn-default",
-                                 title = "Next page")
-                  ),
-                  selectInput("cfg_inv_page_size", "Rows",
-                    choices = c(10, 25, 50, 100), selected = 10)
-                )
               ),
               div(class = "cops-asset-toolbar",
                 cops_unracked_batch_bar("inv_")
@@ -7756,6 +7746,19 @@ server <- function(input, output, session) {
                   )
                 ),
                 span(class = "cops-asset-panel-chip", icon("satellite-dish"), " Agent-reported identity")
+              ),
+              div(class = "cops-asset-filters",
+                div(class = "cops-asset-search",
+                  textInput("unracked_search", "Find asset", value = "",
+                            placeholder = "Hostname, BMC IP, agent id…")),
+                selectInput("unracked_profile", "Profile",
+                  choices = c("All profiles" = "", COPS_PROFILE_CHOICES)),
+                selectInput("unracked_identity", "Identity",
+                  choices = c("All" = "", "Clear" = "clear",
+                              "Pending" = "pending")),
+                selectInput("unracked_online", "Reachability",
+                  choices = c("All" = "", "Seen <1h" = "1",
+                              "Not seen <1h" = "0"))
               ),
               div(class = "cops-asset-toolbar",
                 cops_unracked_batch_bar("unracked_")
@@ -8529,126 +8532,12 @@ server <- function(input, output, session) {
     }
   )
 
-  # Pagination state for inventory table
-  inv_page <- reactiveVal(1)
-  inv_page_size <- reactiveVal(10)
-
-  # Read racks.csv into a data frame for table display
-  inv_frame <- reactive({
-    req(session_capability_cached("inventory:view"))
-    inv_table_trigger()
-    layout_trigger()
-    inv_file_version()
-    racks_path <- cops_racks_path()
-    if (!cops_fs_exists(racks_path)) return(NULL)
-
-    # Enrichment: use the merged snapshot nodes (already in memory via
-    # raw_snapshot) instead of reading 575 individual JSON files from
-    # <COPS_COLLECTION_DIR>/nodes/. The snapshot contains the same
-    # ssh_host, ipmi_ip, bmc_user, bmc_check fields.
-    snap <- isolate(raw_snapshot())
-    node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
-
-    bmc_path <- cops_bmc_map_path()
-    bmc_map <- list()
-    if (cops_fs_exists(bmc_path)) {
-      for (bl in readLines(bmc_path, warn = FALSE)) {
-        bt <- trimws(bl)
-        if (!nzchar(bt) || startsWith(bt, "#")) next
-        bp <- strsplit(bt, ":")[[1]]
-        if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
-      }
-    }
-    # Read through the deriving frame so cluster/routes/profile come live
-    # from the agent registry, not the on-disk file.
-    parsed <- cops_inventory_frame(racks_path)
-    if (is.null(parsed) || nrow(parsed) == 0) return(NULL)
-    parsed[is.na(parsed)] <- ""
-
-    rows <- list()
-    for (i in seq_len(nrow(parsed))) {
-      hostname <- trimws(parsed$hostname[i])
-      if (is.na(hostname) || !nzchar(hostname)) next
-      rack <- trimws(parsed$rack[i])
-      # Missing/invalid RU renders as needs-attention instead of silently
-      # dropping the record — self-registered agents land here until an
-      # operator assigns physical placement.
-      ru <- suppressWarnings(as.integer(parsed$ru[i]))
-
-      kind <- cops_kind_from_profile(parsed$profile[i], hostname)
-      height <- suppressWarnings(as.integer(parsed$height[i]))
-      cluster <- trimws(parsed$cluster[i])
-      ssh_host <- trimws(parsed$ssh_host[i])
-
-      # Resolve routes and BMC metadata from the snapshot record by real
-      # names/aliases only — no naming-convention transform.
-      host_rec <- node_hosts[[hostname]]
-      if (is.null(host_rec) && exists("cops_asset_name_candidates")) {
-        for (key in tryCatch(cops_asset_name_candidates(hostname),
-                             error = function(e) hostname)) {
-          if (!is.null(node_hosts[[key]])) { host_rec <- node_hosts[[key]]; break }
-        }
-      }
-      if (!is.null(host_rec)) {
-        if (!nzchar(ssh_host)) ssh_host <- as.character(host_rec$ssh_host)[1]
-        if (!nzchar(parsed$bmc_ip[i]))   parsed$bmc_ip[i]   <- as.character(host_rec$ipmi_ip)[1]
-        if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- as.character(host_rec$bmc_user)[1]
-        if (!nzchar(parsed$bmc_check[i])) parsed$bmc_check[i] <- as.character(host_rec$bmc_check)[1]
-      }
-      if (!nzchar(parsed$bmc_ip[i])) {
-        keys <- hostname
-        if (exists("cops_asset_name_candidates"))
-          keys <- tryCatch(cops_asset_name_candidates(hostname),
-                           error = function(e) hostname)
-        for (key in unique(c(keys, sub("^drac-", "", keys, ignore.case = TRUE)))) {
-          if (!is.null(bmc_map[[tolower(key)]])) { parsed$bmc_ip[i] <- bmc_map[[tolower(key)]]; break }
-        }
-      }
-      # Complete = physical placement + role (profile).  BMC fields are
-      # optional metadata for operator reference/future OOB providers —
-      # COPS never opens a BMC session, so they do not gate completeness.
-      # Cluster/routes are agent-populated and do not gate record health.
-      complete <- isTRUE(nzchar(rack) && !is.na(ru) &&
-                  nzchar(parsed$profile[i]))
-
-      rows[[length(rows) + 1]] <- data.frame(
-        hostname = hostname,
-        rack = rack,
-        ru = if (is.na(ru)) "" else as.character(ru),
-        height = if (is.na(height) || height < 1) "" else as.character(height),
-        agent_id = cops_or_dash(parsed$agent_id[i], ""),
-        agent_asset_id = cops_or_dash(parsed$agent_asset_id[i], ""),
-        agent_state = cops_or_dash(parsed$agent_state[i], ""),
-        cluster = cops_cluster_display(cluster),
-        ssh_host = ssh_host,
-        profile = trimws(parsed$profile[i]),
-        bmc_ip = parsed$bmc_ip[i],
-        bmc_user = parsed$bmc_user[i],
-        bmc_check = parsed$bmc_check[i],
-        complete = complete,
-        stringsAsFactors = FALSE, check.names = FALSE)
-    }
-    if (length(rows) == 0) return(NULL)
-    frame <- do.call(rbind, rows)
-    frame[order(cops_natural_key(frame$hostname)), , drop = FALSE]
-  })
-
   # Compact estate summary for Config > Inventory. This is intentionally a
   # separate output so live CSV refreshes do not rebuild the enclosing tabset
   # or move the operator between Active Inventory and Retired Assets.
   output$cfg_inventory_kpis <- renderUI({
     req(session_capability_cached("inventory:view"))
-    frame <- inv_frame()
     retired <- retired_inventory_frame()
-    managed <- if (is.null(frame)) 0L else nrow(frame)
-    complete <- if (is.null(frame)) 0L else sum(frame$complete, na.rm = TRUE)
-    attention <- max(0L, managed - complete)
-    rack_count <- if (is.null(frame)) 0L else
-      length(unique(frame$rack[nzchar(trimws(frame$rack))]))
-    cluster_count <- if (is.null(frame)) 0L else
-      length(unique(frame$cluster[nzchar(trimws(frame$cluster)) & frame$cluster != "—"]))
-    retired_count <- if (is.null(retired)) 0L else nrow(retired)
-    completeness <- if (managed > 0L) round(100 * complete / managed) else 0L
 
     kpi <- function(label, value, note, icon_name, tone = "accent") {
       div(class = paste("cops-asset-kpi", paste0("is-", tone)),
@@ -8661,6 +8550,16 @@ server <- function(input, output, session) {
       )
     }
 
+    # Whole-estate aggregates — SQL COUNTs on the read models, never the
+    # current table page (spec Part 40).
+    inv <- tryCatch(cops_inventory_counts(), error = function(e) NULL)
+    managed <- if (is.null(inv)) 0L else as.integer(inv$managed)
+    complete <- if (is.null(inv)) 0L else as.integer(inv$complete)
+    attention <- if (is.null(inv)) 0L else as.integer(inv$attention)
+    rack_count <- if (is.null(inv)) 0L else as.integer(inv$racks)
+    cluster_count <- if (is.null(inv)) 0L else as.integer(inv$clusters)
+    retired_count <- if (is.null(retired)) 0L else nrow(retired)
+    completeness <- if (managed > 0L) round(100 * complete / managed) else 0L
     # Live-agent placement counters — registry truth, not CSV guesses.
     states <- tryCatch(cops_inventory_state_counts(),
                        error = function(e) NULL)
@@ -8688,185 +8587,106 @@ server <- function(input, output, session) {
     )
   })
 
-  # Render the inventory table with Edit/Remove buttons per row
+  # Render the inventory table — API-backed paged container.  The browser
+  # fetches /api/v1/inventory pages (SQL filters + keyset cursors); the
+  # server keeps no full frame for display.  Edit/Remove carry the row's
+  # HOSTNAME through the data-cops-input channel — stable identity, not a
+  # page position.
   output$cfg_inventory_table <- renderUI({
     req(session_capability_cached("inventory:view"))
     inv_table_trigger()
-    inv_page()
-    inv_page_size()
-    frame <- inv_frame()
-    if (is.null(frame) || nrow(frame) == 0) {
-      return(div(class = "cops-asset-empty",
-        div(class = "cops-asset-empty-icon", icon("server")),
-        tags$strong("No active inventory records"),
-        tags$p("Add an asset or use bulk edit to load your rack-layout source of truth.")))
-    }
-
-    # Filter and sort based on user controls.
-    display_idx <- seq_len(nrow(frame))
-
-    q <- tolower(input$cfg_inv_search)
-    if (!is.null(q) && nzchar(q)) {
-      keep <- vapply(seq_len(nrow(frame)), function(i) {
-        any(vapply(frame[i, , drop = FALSE], function(x) {
-          grepl(q, tolower(as.character(x)), fixed = TRUE)
-        }, logical(1)))
-      }, logical(1))
-      display_idx <- display_idx[keep[display_idx]]
-    }
-
-    status <- input$cfg_inv_record_status
-    if (identical(status, "complete_only")) {
-      display_idx <- display_idx[frame$complete[display_idx]]
-    } else if (identical(status, "incomplete_only")) {
-      display_idx <- display_idx[!frame$complete[display_idx]]
-    }
-
-    # Complete records first (default), then by hostname.
-    if (identical(status, "complete_first") || identical(status, "complete_only")) {
-      ord <- order(!frame$complete[display_idx], cops_natural_key(frame$hostname[display_idx]))
-    } else {
-      ord <- order(cops_natural_key(frame$hostname[display_idx]))
-    }
-    display_idx <- display_idx[ord]
-
-    # Pagination: slice the sorted/filtered index to the current page
-    ps <- inv_page_size()
-    n <- length(display_idx)
-    if (n == 0L) {
-      return(div(class = "cops-asset-empty is-filtered",
-        div(class = "cops-asset-empty-icon", icon("magnifying-glass")),
-        tags$strong("No assets match these filters"),
-        tags$p("Try a different search term or record-health filter.")))
-    }
-    total_pages <- ceiling(n / ps)
-    p <- min(inv_page(), total_pages)
-    if (p < 1) p <- 1
-    lo <- (p - 1) * ps + 1
-    hi <- min(p * ps, n)
-    page_idx <- display_idx[lo:hi]
-    page_frame <- frame[page_idx, , drop = FALSE]
-
-    # Build table rows with Edit/Remove buttons for the current page only.
-    # Button IDs use the GLOBAL row index (lo + i - 1) so the edit/remove
-    # handlers can find the right device name in the full frame.
-    inventory_cell <- function(value, extra_class = NULL,
-                               discovered = NULL) {
-      value <- trimws(as.character(value)[1L])
-      missing <- !nzchar(value) || identical(value, "—")
-      span(
-        class = paste(c("cops-asset-cell", extra_class,
-                        if (missing) "is-missing" else NULL), collapse = " "),
-        title = if (missing) "Not set" else value,
-        if (missing) "—" else value,
-        if (missing && !is.null(discovered) &&
-            nzchar(cops_or_dash(discovered, "")))
-          tags$small(class = "cops-asset-discovered",
-            title = "Discovered by Target Agent",
-            icon("satellite-dish"), " ", discovered)
-        else NULL
-      )
-    }
-
-    body_rows <- lapply(seq_len(nrow(page_frame)), function(i) {
-      global_i <- page_idx[i]
-      dev      <- cops_or_dash(page_frame$hostname[i])
-      rack     <- cops_or_dash(page_frame$rack[i])
-      ru       <- cops_or_dash(page_frame$ru[i])
-      hgt      <- cops_or_dash(page_frame$height[i])
-      prof     <- cops_or_dash(page_frame$profile[i])
-      bmcip    <- cops_or_dash(page_frame$bmc_ip[i])
-      bmcuser  <- cops_or_dash(page_frame$bmc_user[i])
-      bmc_check <- cops_or_dash(page_frame$bmc_check[i])
-      aid      <- cops_or_dash(page_frame$agent_asset_id[i], "")
-      astate   <- cops_or_dash(page_frame$agent_state[i], "")
-      agent_live <- nzchar(aid) && !identical(astate, "Offline")
-      complete <- isTRUE(page_frame$complete[i])
-      bmc_state <- if (identical(bmc_check, "—")) {
-        "missing"
-      } else if (grepl("fail|unreach|error|down|timeout|denied|closed|unavail|unsupported|offline|missing|not_supported|not_configured|command_failed",
-                       bmc_check, ignore.case = TRUE)) {
-        "bad"
-      } else if (grepl("ok|pass|reach|up|on|inband|os_native", bmc_check,
-                       ignore.case = TRUE)) {
-        "good"
-      } else {
-        "unknown"
-      }
-      tags$tr(class = if (complete) "is-complete" else "needs-attention",
-        tags$td(class = "cops-asset-check",
-          tags$input(type = "checkbox", class = "cops-profile-check",
-                     `data-profile-check` = aid,
-                     disabled = if (!agent_live ||
-                       !isTRUE(session_capability_cached(
-                         "agent:profile:manage"))) "disabled" else NULL)),
-        tags$td(class = "cops-asset-identity-cell",
-          div(class = "cops-asset-identity",
-            span(class = "cops-asset-device-icon", icon("server")),
-            div(tags$strong(HTML(cops_cluster_node_link(dev))),
-                if (nzchar(aid)) cops_agent_pill(astate) else NULL)
-          )),
-        tags$td(inventory_cell(rack, "is-mono")),
-        tags$td(inventory_cell(ru, "is-mono")),
-        tags$td(inventory_cell(hgt, "is-mono")),
-        tags$td(
-          if (agent_live && exists("cops_agent_profile_select",
-                                   mode = "function") &&
-              isTRUE(session_capability_cached("agent:profile:manage"))) {
-            # Live agent: profile dropdown — changing it dispatches
-            # set-profile to the agent (re-install).
-            HTML(cops_agent_profile_select(aid, page_frame$profile[i]))
-          } else {
-            inventory_cell(prof, "is-mono")
-          }),
-        tags$td(inventory_cell(bmcip, "is-mono")),
-        tags$td(inventory_cell(bmcuser, "is-mono")),
-        tags$td(
-          span(class = paste("cops-asset-bmc", paste0("is-", bmc_state)),
-            span(class = "cops-asset-bmc-dot"), bmc_check)),
-        tags$td(class = "cops-asset-row-actions",
-          div(class = "cops-asset-action-buttons",
-          actionButton(paste0("inv_edit_", global_i), "Edit",
-                       class = "btn btn-xs btn-default", icon = icon("pen")),
-          actionButton(paste0("inv_del_", global_i), "Remove",
-                       class = "btn btn-xs btn-danger", icon = icon("trash"))
-          )
-        )
-      )
-    })
-
-    tags$table(class = "table table-condensed cops-inv-table",
-      tags$thead(do.call(tags$tr, c(
-        list(tags$th("")),
-        lapply(COPS_INVENTORY_DISPLAY, tags$th),
-        list(tags$th("Actions"))))),
-      tags$tbody(body_rows)
-    )
+    cfg <- list(
+      kind = "inventory",
+      endpoint = "api/v1/inventory",
+      limit = 25L,
+      pageSizes = c(25L, 50L, 100L),
+      sort = "", direction = "",
+      tableClass = "cops-inv-table",
+      selectable = TRUE,
+      canProfile = isTRUE(session_capability_cached("agent:profile:manage")),
+      profiles = as.list(COPS_AGENT_PROFILES),
+      editInput = "inv_edit_row",
+      delInput = "inv_del_row",
+      emptyText = "No active inventory records",
+      emptyHint = "Add an asset or use bulk edit to load your rack-layout source of truth.",
+      columns = list(
+        list(key = "check", label = ""),
+        list(key = "host", label = "HOSTNAME", sort = "hostname"),
+        list(key = "rack", label = "RACK", sort = "rack"),
+        list(key = "ru", label = "RU", sort = "ru"),
+        list(key = "height", label = "HEIGHT"),
+        list(key = "profile", label = "PROFILE", sort = "profile"),
+        list(key = "bmc_ip", label = "BMC IP"),
+        list(key = "bmc_user", label = "BMC USER"),
+        list(key = "bmc_check", label = "BMC Check"),
+        list(key = "cluster", label = "CLUSTER", sort = "cluster"),
+        list(key = "actions", label = "Actions")),
+      bindFilters = list(
+        list(param = "q", sel = "#cfg_inv_search", debounce = 280L),
+        list(param = "record", sel = "#cfg_inv_record_status")))
+    tagList(
+      div(id = "cfg_inventory_api_table", class = "cops-asset-table-wrap"),
+      tags$script(HTML(sprintf(
+        paste0("(function(){var el=document.getElementById(",
+               "'cfg_inventory_api_table');",
+               "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+               "})();"),
+        jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
   })
+
 
   # --- Unracked Assets (live registry, no racks.csv row) ------------------
 
-  unracked_assets <- reactive({
+  # Unracked Assets — API-backed paged container.  The browser pages
+  # /api/v1/assets?scope=unracked; selection lives client-side as an
+  # asset_id Set (survives page changes), and the batch bar stays
+  # current-page-scoped (Select all = this page only).
+  output$cfg_unracked_table <- renderUI({
     req(session_capability_cached("inventory:view"))
     inv_table_trigger()
     inv_file_version()
-    invalidateLater(30000)   # live agents arrive/place between refreshes
-    df <- tryCatch(cops_unracked_assets(), error = function(e) NULL)
-    if (is.null(df) || !nrow(df)) return(df)
-    df$state_label <- vapply(seq_len(nrow(df)), function(i)
-      cops_agent_status_label(as.list(df[i, , drop = FALSE])),
-      character(1))
-    df
-  })
-
-  output$cfg_unracked_table <- renderUI({
-    req(session_capability_cached("inventory:view"))
-    assets <- unracked_assets()
-    cops_unracked_table(
-      assets,
-      can_commission = session_capability_cached("inventory:commission"),
-      can_profile = session_capability_cached("agent:profile:manage"),
-      ns_prefix = "unracked_")
+    cfg <- list(
+      kind = "unracked",
+      endpoint = "api/v1/assets",
+      params = list(scope = "unracked"),
+      limit = 25L,
+      pageSizes = c(25L, 50L, 100L),
+      sort = "hostname", direction = "asc",
+      tableClass = "cops-inv-table cops-unracked-table",
+      selectable = TRUE,
+      canCommission = isTRUE(session_capability_cached(
+        "inventory:commission")),
+      canProfile = isTRUE(session_capability_cached("agent:profile:manage")),
+      emptyText = "No unracked assets",
+      emptyHint = "Every reporting agent currently has an inventory placement.",
+      emptyIcon = "circle-check",
+      columns = list(
+        list(key = "check", label = ""),
+        list(key = "host", label = "HOSTNAME", sort = "hostname"),
+        list(key = "bmc", label = "BMC IP"),
+        list(key = "status", label = "AGENT STATUS", sort = "state"),
+        list(key = "detected", label = "DETECTED",
+             sort = "detected_profile"),
+        list(key = "effective", label = "EFFECTIVE", sort = "profile"),
+        list(key = "mode", label = "MODE", sort = "profile_mode"),
+        list(key = "seen", label = "LAST SEEN", sort = "last_seen"),
+        list(key = "version", label = "VERSION", sort = "agent_version"),
+        list(key = "identity", label = "IDENTITY",
+             sort = "identity_state"),
+        list(key = "action", label = "ACTION")),
+      bindFilters = list(
+        list(param = "q", sel = "#unracked_search", debounce = 280L),
+        list(param = "profile", sel = "#unracked_profile"),
+        list(param = "identity_state", sel = "#unracked_identity"),
+        list(param = "online", sel = "#unracked_online")))
+    tagList(
+      div(id = "cfg_unracked_api_table", class = "cops-asset-table-wrap"),
+      tags$script(HTML(sprintf(
+        paste0("(function(){var el=document.getElementById(",
+               "'cfg_unracked_api_table');",
+               "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+               "})();"),
+        jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
   })
 
   # Per-row Assign to Rack — opens the SAME commission modal used by the
@@ -8899,7 +8719,10 @@ server <- function(input, output, session) {
                        type = "error", duration = 5)
       return()
     }
-    assets <- tryCatch(cops_unracked_assets(), error = function(e) NULL)
+    # "currently X" preview — one bounded IN() lookup on the SELECTED
+    # asset_ids, not a full unracked scan.
+    assets <- tryCatch(cops_assets_profile_state(staged$assets),
+                       error = function(e) NULL)
     cur <- vapply(staged$assets, function(aid) {
       a <- if (!is.null(assets))
         assets[assets$asset_id == aid, , drop = FALSE] else NULL
@@ -9184,6 +9007,14 @@ server <- function(input, output, session) {
     ))
   })
 
+  # Every inventory mutation bumps inv_table_trigger — one observer fans
+  # that out to the browser tables so the CURRENT page revalidates
+  # (cursor position + selection preserved).
+  observeEvent(inv_table_trigger(), {
+    cops_paged_refresh(session, c("cfg_inventory_api_table",
+                                  "cfg_unracked_api_table"))
+  }, ignoreInit = TRUE)
+
   # Refresh button
   observeEvent(input$cfg_inv_refresh, {
     if (!session_capability_cached("inventory:view")) return()
@@ -9221,80 +9052,6 @@ server <- function(input, output, session) {
     cops_wait_for_fetch(request_id = request_id)
   })
 
-
-  # Page size selector
-  observeEvent(input$cfg_inv_page_size, {
-    ps <- input$cfg_inv_page_size
-    if (!is.null(ps) && ps > 0) {
-      inv_page_size(as.integer(ps))
-      inv_page(1)  # reset to first page
-    }
-  })
-
-  # Previous / Next page buttons
-  observeEvent(input$cfg_inv_prev, {
-    p <- inv_page()
-    if (p > 1) inv_page(p - 1)
-  })
-  observeEvent(input$cfg_inv_next, {
-    p <- inv_page()
-    frame <- inv_frame()
-    if (is.null(frame)) return()
-    idx <- seq_len(nrow(frame))
-    q <- tolower(input$cfg_inv_search)
-    if (!is.null(q) && nzchar(q)) {
-      keep <- vapply(seq_len(nrow(frame)), function(i) {
-        any(vapply(frame[i, , drop = FALSE], function(x) {
-          grepl(q, tolower(as.character(x)), fixed = TRUE)
-        }, logical(1)))
-      }, logical(1))
-      idx <- idx[keep]
-    }
-    status <- input$cfg_inv_record_status
-    if (identical(status, "complete_only")) {
-      idx <- idx[frame$complete[idx]]
-    } else if (identical(status, "incomplete_only")) {
-      idx <- idx[!frame$complete[idx]]
-    }
-    total_pages <- max(1L, ceiling(length(idx) / inv_page_size()))
-    if (p < total_pages) inv_page(p + 1)
-  })
-
-  # Reset to page 1 when search or record filter changes.
-  observeEvent(input$cfg_inv_search, { inv_page(1) }, ignoreNULL = TRUE, ignoreInit = TRUE)
-  observeEvent(input$cfg_inv_record_status, { inv_page(1) }, ignoreNULL = TRUE, ignoreInit = TRUE)
-
-  # Page label (shows current page / total pages)
-  output$cfg_inv_page_label <- renderUI({
-    inv_table_trigger()
-    frame <- inv_frame()
-    if (is.null(frame)) return(span("0 / 0"))
-    n <- nrow(frame)
-    idx <- seq_len(n)
-
-    q <- tolower(input$cfg_inv_search)
-    if (!is.null(q) && nzchar(q)) {
-      keep <- vapply(seq_len(n), function(i) {
-        any(vapply(frame[i, , drop = FALSE], function(x) {
-          grepl(q, tolower(as.character(x)), fixed = TRUE)
-        }, logical(1)))
-      }, logical(1))
-      idx <- idx[keep]
-    }
-
-    status <- input$cfg_inv_record_status
-    if (identical(status, "complete_only")) {
-      idx <- idx[frame$complete[idx]]
-    } else if (identical(status, "incomplete_only")) {
-      idx <- idx[!frame$complete[idx]]
-    }
-
-    total_pages <- ceiling(length(idx) / inv_page_size())
-    if (total_pages < 1) total_pages <- 1
-    p <- min(inv_page(), total_pages)
-    span(class = "cops-inv-page-label", sprintf("Page %d / %d  (%d entries)",
-         p, total_pages, length(idx)))
-  })
 
   # Save from Add/Edit modal (single row)
   observeEvent(input$inv_save, {
@@ -9449,63 +9206,65 @@ server <- function(input, output, session) {
                      type = "message", duration = 3)
   })
 
-  # Per-row Edit buttons (dynamic) — register for all rows in the full frame,
-  # not just the current page, so buttons work after page navigation.
-  observe({
-    frame <- inv_frame()
-    if (is.null(frame)) return()
-    for (i in seq_len(nrow(frame))) {
-      local({
-        idx <- i
-        dev_name <- frame$hostname[idx]
-        rack_val   <- frame$rack[idx]
-        ru_val     <- frame$ru[idx]
-        hgt_val    <- frame$height[idx]
-        prof_val   <- frame$profile[idx]
-        bmc_ip_val <- frame$bmc_ip[idx]
-        bmc_user_val <- frame$bmc_user[idx]
-        bmc_check_val <- frame$bmc_check[idx]
-        observeEvent(input[[paste0("inv_edit_", idx)]], {
-          if (!cops_guard_capability(authenticated, session_user, "*", session,
-                                     session_token)) return()
-          inv_edit_idx(dev_name)
-          inv_form_ru_init(as.character(ru_val))
-          showModal(modalDialog(
-            title = sprintf("Edit %s", dev_name),
-            size = "m",
-            easyClose = TRUE,
-            footer = tagList(
-              modalButton("Cancel"),
-              actionButton("inv_save", "Save", class = "btn btn-success")
-            ),
-            textInput("inv_form_hostname", "Hostname", value = dev_name),
-            textInput("inv_form_rack", "Rack", value = as.character(rack_val)),
-            uiOutput("inv_form_ru_ui"),
-            textInput("inv_form_height", "Height (U)", value = as.character(hgt_val)),
-            textInput("inv_form_profile", "Profile", value = as.character(prof_val)),
-            textInput("inv_form_bmc_ip", "BMC IP", value = as.character(bmc_ip_val)),
-            textInput("inv_form_bmc_user", "BMC User", value = as.character(bmc_user_val)),
-            textInput("inv_form_bmc_check", "BMC Check", value = as.character(bmc_check_val))
-          ))
-        })
-        observeEvent(input[[paste0("inv_del_", idx)]], {
-          if (!cops_guard_capability(authenticated, session_user, "*", session,
-                                     session_token)) return()
-          nonce <- cops_confirm_new_nonce()
-          inv_del_pending(list(name = dev_name, nonce = nonce))
-          cops_browser_confirm(session,
-            title = sprintf("Remove %s?", dev_name),
-            message = "This will delete the entry from the inventory (racks.csv).",
-            confirm_label = "Remove",
-            severity = "danger",
-            confirm_id = "inv_del_confirm",
-            cancel_id = "inv_del_cancel",
-            request_id = nonce,
-            details = list(Asset = dev_name))
-        })
-      })
+  # Per-row Edit/Remove — delegated data-cops-input events carrying the
+  # row's HOSTNAME.  The modal fields resolve server-side from the
+  # inventory_rows read model; the browser never asserts row values.
+  observeEvent(input$inv_edit_row, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    dev_name <- cops_or_dash(as.character(input$inv_edit_row)[1L], "")
+    if (!nzchar(dev_name)) return()
+    row <- tryCatch(cops_inventory_row_by_hostname(dev_name),
+                    error = function(e) NULL)
+    if (is.null(row)) {
+      showNotification(sprintf("Inventory row for %s not found.", dev_name),
+                       type = "error", duration = 4)
+      return()
     }
-  })
+    inv_edit_idx(dev_name)
+    inv_form_ru_init(cops_or_dash(row$ru, ""))
+    showModal(modalDialog(
+      title = sprintf("Edit %s", dev_name),
+      size = "m",
+      easyClose = TRUE,
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("inv_save", "Save", class = "btn btn-success")
+      ),
+      textInput("inv_form_hostname", "Hostname", value = dev_name),
+      textInput("inv_form_rack", "Rack",
+                value = cops_or_dash(row$rack, "")),
+      uiOutput("inv_form_ru_ui"),
+      textInput("inv_form_height", "Height (U)",
+                value = cops_or_dash(row$height, "")),
+      textInput("inv_form_profile", "Profile",
+                value = cops_or_dash(row$profile, "")),
+      textInput("inv_form_bmc_ip", "BMC IP",
+                value = cops_or_dash(row$bmc_ip, "")),
+      textInput("inv_form_bmc_user", "BMC User",
+                value = cops_or_dash(row$bmc_user, "")),
+      textInput("inv_form_bmc_check", "BMC Check",
+                value = cops_or_dash(row$bmc_check, ""))
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$inv_del_row, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    dev_name <- cops_or_dash(as.character(input$inv_del_row)[1L], "")
+    if (!nzchar(dev_name)) return()
+    nonce <- cops_confirm_new_nonce()
+    inv_del_pending(list(name = dev_name, nonce = nonce))
+    cops_browser_confirm(session,
+      title = sprintf("Remove %s?", dev_name),
+      message = "This will delete the entry from the inventory (racks.csv).",
+      confirm_label = "Remove",
+      severity = "danger",
+      confirm_id = "inv_del_confirm",
+      cancel_id = "inv_del_cancel",
+      request_id = nonce,
+      details = list(Asset = dev_name))
+  }, ignoreInit = TRUE)
 
   observeEvent(input$inv_del_cancel, {
     inv_del_pending(NULL)
@@ -10215,7 +9974,8 @@ server <- function(input, output, session) {
         tags$td(cops_or_dash(j$message, ""))
       )
     })
-    tags$table(class = "table table-striped table-condensed cops-jobs-table",
+    tags$table(class = paste("table table-striped table-condensed",
+                             "cops-job-children-table"),
       tags$thead(tags$tr(
         tags$th("Started"),
         tags$th("Finished / Updated"),
@@ -10231,7 +9991,7 @@ server <- function(input, output, session) {
     )
   }
 
-  cops_jobs_detail_ui <- function(job, all_jobs) {
+  cops_jobs_detail_ui <- function(job) {
     if (is.null(job)) return(NULL)
     st <- tolower(cops_or_dash(job$status %||% job$state, "unknown"))
     fmt <- function(x) {
@@ -10272,7 +10032,7 @@ server <- function(input, output, session) {
           else "pending"
         tags$span(class = paste("cops-job-stage", cls), toupper(stages[i]))
       }))
-    kids <- cops_jobs_children(job$id %||% job$job_id, all_jobs)
+    kids <- cops_jobs_children_db(job$id %||% job$job_id)
     parent <- job$parent_job_id
     log_txt <- cops_or_dash(job$log %||% job$message, "")
     if (exists("cops_job_sanitize", mode = "function"))
@@ -10363,59 +10123,80 @@ server <- function(input, output, session) {
   output$jobs_view <- renderUI({
     req(authenticated())
     cops_session_jobs()  # live session updates invalidate the view
-    all_jobs <- cops_job_history(500L)
-    st <- vapply(all_jobs, function(j) tolower(cops_or_dash(j$status, "")), "")
-    today <- vapply(all_jobs, function(j)
-      grepl(format(Sys.Date(), "%Y-%m-%d"),
-            as.character(j$finished_at %||% j$updated_at %||% "")), logical(1))
-    kpis <- list(
-      Active = sum(st %in% COPS_JOB_ACTIVE_STATES),
-      Failed = sum(st == "failed"),
-      `Completed Today` = sum(st == "done" & today),
-      Queued = sum(st == "queued"))
-    q <- tolower(trimws(input$jobs_search %||% ""))
-    ftype <- input$jobs_type %||% ""
-    fstatus <- input$jobs_status %||% ""
-    shown <- Filter(function(j) {
-      if (nzchar(q)) {
-        hay <- tolower(paste(j$target, j$command, j$message,
-                             j$actor, j$id, collapse = " "))
-        if (!grepl(q, hay, fixed = TRUE)) return(FALSE)
-      }
-      if (nzchar(ftype) && !identical(tolower(j$type), tolower(ftype)))
-        return(FALSE)
-      if (nzchar(fstatus) &&
-          !identical(tolower(j$status), tolower(fstatus))) return(FALSE)
-      TRUE
-    }, all_jobs)
-    types <- sort(unique(toupper(vapply(all_jobs, function(j)
-      cops_or_dash(j$type, "job"), ""))))
+    if (!session_capability_cached("jobs:view")) {
+      return(cops_ds_alert("Not permitted: jobs:view", "warn"))
+    }
+    # Whole-journal KPIs — GROUP BY aggregates, not the page rows.
+    kpis <- tryCatch(cops_job_status_counts(), error = function(e) NULL)
+    if (is.null(kpis)) {
+      kpis <- list(Active = 0L, Failed = 0L, `Completed Today` = 0L,
+                   Queued = 0L)
+    }
+    types <- tryCatch(toupper(cops_job_types()), error = function(e)
+      character(0))
     sel <- jobs_selected()
-    sel_matches <- if (!is.null(sel))
-      Filter(function(j) identical(as.character(j$id %||% j$job_id), sel),
-             all_jobs) else list()
-    sel_job <- if (length(sel_matches)) sel_matches[[1]] else NULL
-    sel_missing <- !is.null(sel) && !length(sel_matches)
+    sel_job <- if (!is.null(sel) && nzchar(sel))
+      tryCatch(cops_job_get(sel), error = function(e) NULL) else NULL
+    sel_missing <- !is.null(sel) && nzchar(sel) && is.null(sel_job)
+    tcfg <- list(
+      kind = "jobs",
+      endpoint = "api/v1/jobs",
+      limit = 50L,
+      pageSizes = c(25L, 50L, 100L),
+      sort = "started", direction = "desc",
+      tableClass = "table-striped cops-jobs-table",
+      detailInput = "jobs_row",
+      pollMs = 4000L,
+      activeStates = as.list(tolower(COPS_JOB_ACTIVE_STATES)),
+      emptyText = "No jobs match this filter.",
+      emptyHint = "Try clearing the search or widening the state filter.",
+      emptyIcon = "clock-rotate-left",
+      columns = list(
+        list(key = "started", label = "Started", sort = "started"),
+        list(key = "finished", label = "Finished / Updated",
+             sort = "updated"),
+        list(key = "user", label = "User"),
+        list(key = "type", label = "Type"),
+        list(key = "target", label = "Target"),
+        list(key = "command", label = "Command"),
+        list(key = "status", label = "Status"),
+        list(key = "progress", label = "Progress"),
+        list(key = "message", label = "Message")),
+      bindFilters = list(
+        list(param = "q", sel = "#jobs_search", debounce = 280L),
+        list(param = "type", sel = "#jobs_type"),
+        list(param = "state", sel = "#jobs_status")))
     tagList(
       div(class = "cops-banner cops-banner-info",
         strong("Job history. "),
         "Background actions are journaled and dated — records persist across sessions and restarts."),
       div(class = "cops-kpi-row",
-        lapply(names(kpis), function(nm)
+        lapply(names(kpis)[names(kpis) != "total"], function(nm)
           div(class = "cops-kpi",
             div(class = "cops-kpi-value", kpis[[nm]]),
             div(class = "cops-kpi-label", nm)))),
       div(class = "cops-jobs-filters form-inline",
-        textInput("jobs_search", NULL, placeholder = "Search jobs…"),
+        textInput("jobs_search", NULL, placeholder = "Search jobs\u2026"),
         selectInput("jobs_type", NULL, choices = c("All types" = "", types)),
         selectInput("jobs_status", NULL,
           choices = c("All states" = "", "queued", "dispatched", "running",
-                      "verifying", "done", "failed", "cancelled", "timeout"))),
-      cops_jobs_table_ui(shown, selected = sel),
+                      "verifying", "done", "failed", "cancelled",
+                      "timeout"))),
+      div(id = "jobs_api_table"),
+      tags$script(HTML(sprintf(
+        paste0("(function(){var el=document.getElementById(",
+               "'jobs_api_table');",
+               "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+               "})();"),
+        jsonlite::toJSON(tcfg, auto_unbox = TRUE)))),
       if (sel_missing)
         div(class = "cops-banner cops-banner-warn",
-          "Job is no longer available in the current history window.")
-      else cops_jobs_detail_ui(sel_job, all_jobs))
+          "Job is no longer available in the journal.")
+      else if (!is.null(sel_job) &&
+               !isTRUE(session_capability_cached("jobs:details")))
+        div(class = "cops-note",
+          "Job details require the ", code("jobs:details"), " capability.")
+      else cops_jobs_detail_ui(sel_job))
   })
 
   output$docs_view <- renderUI({ cops_docs_ui() })

@@ -18,7 +18,8 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",
             "auth_mode.R", "auth_core.R", "identity/identity_registry.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
-            "rack_config.R", "services/identity_reconcile.R"))
+            "rack_config.R", "agent_store.R",
+            "services/identity_reconcile.R"))
   source(file.path(repo, "R", f))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
@@ -55,10 +56,55 @@ for (i in seq_len(60L))
   cops_registry_upsert_asset(list(
     asset_id = sprintf("asset-%03d", i),
     canonical_hostname = sprintf("node%03d", i),
+    agent_id = sprintf("agent-%03d", i),
+    profile = if (i %% 5L == 0L) "gpu" else "cpu",
+    cluster = if (i %% 3L == 0L) "research" else "ui-test",
+    update_policy = if (i %% 6L == 0L) "pinned" else "manual",
     inventory_state = if (i %% 4L == 0L) "unracked" else "racked",
     last_seen = if (i %% 7L == 0L) NA_character_ else ts,
     status = "healthy"), con)
+# P3 fixtures: a contested identity (fail-closed unracked exclusion), a
+# retired asset, an updating asset, and a fat-payload asset proving the
+# list endpoint stays a summary projection.
+# Conflict asset is offline on purpose: a LIVE unplaced conflict row is
+# relabeled "Unplaced" by the fleet overlay (identity-conflict is not a
+# protected label — mirrors cops_agent_fleet()), so the Identity Conflict
+# filter only hits when the row is not live.
+cops_registry_upsert_asset(list(
+  asset_id = "asset-conflict", canonical_hostname = "conflict-a",
+  agent_id = "agent-conflict", status = "identity_conflict",
+  identity_state = "conflict", inventory_state = "unracked",
+  last_seen = format(Sys.time() - 90000, "%Y-%m-%dT%H:%M:%OSZ",
+                     tz = "UTC")), con)
+cops_registry_upsert_asset(list(
+  asset_id = "asset-retired", canonical_hostname = "retired01",
+  agent_id = "agent-retired", status = "retired",
+  lifecycle_state = "retired", inventory_state = "unracked",
+  last_seen = ts), con)
+cops_registry_upsert_asset(list(
+  asset_id = "asset-updating", canonical_hostname = "upd01",
+  agent_id = "agent-upd01", status = "healthy",
+  inventory_state = "unracked", last_seen = ts,
+  last_update_result = "INSTALLING"), con)
+cops_registry_upsert_asset(list(
+  asset_id = "asset-fat", canonical_hostname = "fat01",
+  agent_id = "agent-fat01", status = "healthy",
+  inventory_state = "racked", last_seen = ts,
+  detection_json = paste(rep("x", 40000), collapse = ""),
+  network_json = paste(rep("y", 40000), collapse = ""),
+  routes_json = paste(rep("z", 40000), collapse = "")), con)
 cops_registry_close(con)
+
+# Fixture racks.csv -> inventory_rows read model.  COPS_RACKS_PATH is a
+# collect.R global; the test assigns it directly (same pattern as
+# test-inventory-sync.R).
+racks_csv <- file.path(tmp, "racks.csv")
+writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+             "node001,KH01,10,1,cpu,198.51.100.1,root,ok",
+             "node002,KH01,11,1,cpu,198.51.100.2,root,",
+             "node003,KH02,5,1,gpu,,,",
+             "node004,KH02,,1,,,,"), racks_csv)
+assign("COPS_RACKS_PATH", racks_csv, envir = .GlobalEnv)
 
 jcon <- cops_job_db()
 DBI::dbExecute(jcon,
@@ -110,7 +156,7 @@ repeat {
   cur <- utils::URLencode(bb$page$next_cursor, reserved = TRUE)
   expect(n < 10L, "asset sweep must terminate")
 }
-expect_equal(length(unique(seen)), 60L, "full sweep yields every row once")
+expect_equal(length(unique(seen)), 64L, "full sweep yields every row once")
 
 # --- cursor failures -> 400 invalid_cursor, never 500 ---------------------
 expect_equal(api("/api/v1/assets", "cursor=garbage!!")$status, 400L,
@@ -137,7 +183,8 @@ expect_equal(api("/api/v1/assets/does-not-exist")$status, 404L,
              "missing asset -> 404")
 r <- api("/api/v1/assets", "inventory_state=unracked&limit=100")
 b <- body_of(r)
-expect_equal(length(b$data), 15L, "unracked filter (60/4)")
+expect_equal(length(b$data), 18L,
+             "unracked filter (15 loop + conflict/retired/updating)")
 expect(all(vapply(b$data, function(x)
   identical(x$inventory_state, "unracked"), logical(1))),
   "filter applies to every row")
@@ -172,10 +219,154 @@ expect_equal(api("/api/v1/jobs/no-such-job/events")$status, 404L,
 # --- dashboard + metrics ---------------------------------------------------
 r <- api("/api/v1/dashboard/summary")
 expect_equal(r$status, 200L, "dashboard summary 200")
-expect_equal(body_of(r)$data$assets$total, 60L, "summary asset total")
+expect_equal(body_of(r)$data$assets$total, 63L,
+             "summary asset total excludes retired lifecycle")
 
 r <- api("/api/v1/metrics")
 expect_equal(r$status, 200L, "metrics 200 for admin")
 expect(body_of(r)$data$requests > 0, "metrics count requests")
+
+# ===========================================================================
+# P3: paginated table surfaces — filters, label SQL, fail-closed scope,
+# bounded payloads, inventory read model, jobs q/type/parent.
+# ===========================================================================
+
+# --- scope=unracked fails closed on conflict + retired ---------------------
+b <- body_of(api("/api/v1/assets", "scope=unracked&limit=250"))
+unracked_ids <- vapply(b$data, function(x) x$asset_id, character(1))
+expect(!("asset-conflict" %in% unracked_ids),
+       "conflict asset must fail closed out of unracked scope")
+expect(!("asset-retired" %in% unracked_ids),
+       "retired asset must not list as unracked")
+expect("asset-updating" %in% unracked_ids,
+       "live unracked asset lists under scope=unracked")
+expect_equal(length(unracked_ids), 16L,
+             "unracked scope = 15 loop rows + asset-updating")
+
+# --- state filter speaks the UI label vocabulary ---------------------------
+b <- body_of(api("/api/v1/assets",
+                 paste0("state=", utils::URLencode("Updating",
+                                                   reserved = TRUE))))
+expect_equal(length(b$data), 1L, "state=Updating matches INSTALLING row")
+expect_equal(b$data[[1]]$asset_id, "asset-updating",
+             "state filter hits the right row")
+b <- body_of(api("/api/v1/assets",
+                 paste0("state=", utils::URLencode("Identity Conflict",
+                                                   reserved = TRUE))))
+expect_equal(length(b$data), 1L, "state=Identity Conflict matches")
+expect_equal(b$data[[1]]$state_label, "Identity Conflict",
+             "row carries the same label the filter used")
+
+# --- profile / q filters -----------------------------------------------------
+b <- body_of(api("/api/v1/assets", "profile=gpu&limit=250"))
+expect_equal(length(b$data), 12L, "profile=gpu filter (60/5)")
+b <- body_of(api("/api/v1/assets", "q=upd01"))
+expect_equal(length(b$data), 1L, "q matches canonical_hostname")
+expect_equal(b$data[[1]]$asset_id, "asset-updating", "q hit")
+
+# --- bounded list payload: fat JSON columns never leave the server ---------
+r <- api("/api/v1/assets", "q=fat01")
+expect_equal(r$status, 200L, "fat-asset query 200")
+expect(nchar(r$content) < 20000L,
+       "list rows are a summary projection — detection_json stays server-side")
+expect(is.null(body_of(r)$data[[1]]$detection_json),
+       "detection_json is not a list column")
+
+# --- sort=state uses the materialized label --------------------------------
+b <- body_of(api("/api/v1/assets", "sort=state&direction=asc&limit=250"))
+labels <- vapply(b$data, function(x) x$state_label %||% "", character(1))
+expect(all(labels == sort(labels)), "sort=state orders by the label")
+
+# --- inventory list: record health / q / sort -------------------------------
+b <- body_of(api("/api/v1/inventory", "limit=100"))
+expect_equal(length(b$data), 4L, "inventory rows from fixture racks.csv")
+b <- body_of(api("/api/v1/inventory", "record=complete_only"))
+expect_equal(length(b$data), 3L,
+             "complete_only keeps rack+ru+profile rows")
+expect(all(vapply(b$data, function(x) isTRUE(x$complete), logical(1))),
+       "complete flag materializes on rows")
+b <- body_of(api("/api/v1/inventory", "record=incomplete_only"))
+expect_equal(length(b$data), 1L, "incomplete_only keeps node004")
+expect_equal(b$data[[1]]$hostname, "node004", "incomplete row is node004")
+b <- body_of(api("/api/v1/inventory", "record=all"))
+hosts <- vapply(b$data, function(x) x$hostname, character(1))
+expect_equal(hosts, sort(hosts), "record=all sorts pure natural hostname")
+b <- body_of(api("/api/v1/inventory", "q=KH01"))
+expect_equal(length(b$data), 2L, "q=KH01 matches rack column")
+b <- body_of(api("/api/v1/inventory", "sort=rack&direction=desc"))
+expect_equal(b$data[[1]]$rack, "KH02", "sort=rack desc")
+
+# --- inventory KPIs are whole-estate SQL aggregates ------------------------
+cnt <- cops_inventory_counts()
+expect_equal(cnt$managed, 4L, "KPI managed = all inventory rows")
+expect_equal(cnt$complete, 3L, "KPI complete = rack+ru+profile")
+expect_equal(cnt$attention, 1L, "KPI attention = managed - complete")
+expect_equal(cnt$racks, 2L, "KPI racks")
+
+# --- jobs: q matches job_type, parent filter, children on detail -----------
+jcon <- cops_job_db()
+jt <- function(off) format(Sys.time() + off, "%Y-%m-%dT%H:%M:%OSZ",
+                           tz = "UTC")
+DBI::dbExecute(jcon,
+  paste0("INSERT INTO jobs (id, job_id, job_type, type, state, stage, ",
+         "target, actor, created_at, started_at, updated_at) ",
+         "VALUES (?,?,?,?,?,?,?,?,?,?,?)"),
+  list("jp", "job-parent", "fleet.update", "update", "DONE", "COMPLETE",
+       "fleet", "ops", jt(-100), jt(-90), jt(-80)))
+DBI::dbExecute(jcon,
+  paste0("INSERT INTO jobs (id, job_id, job_type, state, target, ",
+         "parent_job_id, created_at, started_at, updated_at) ",
+         "VALUES (?,?,?,?,?,?,?,?,?)"),
+  list("jc1", "job-child-1", "update", "DONE", "node001", "job-parent",
+       jt(-95), jt(-85), jt(-75)))
+DBI::dbExecute(jcon,
+  paste0("INSERT INTO jobs (id, job_id, job_type, state, target, ",
+         "parent_job_id, created_at, started_at, updated_at) ",
+         "VALUES (?,?,?,?,?,?,?,?,?)"),
+  list("jc2", "job-child-2", "update", "RUNNING", "node002", "job-parent",
+       jt(-94), jt(-84), jt(-74)))
+DBI::dbExecute(jcon,
+  paste0("INSERT INTO jobs (id, job_id, job_type, type, state, stage, ",
+         "target, actor, created_at, started_at, updated_at) ",
+         "VALUES (?,?,?,?,?,?,?,?,?,?,?)"),
+  list("ji", "job-install", "agent.install", "install", "DONE", "COMPLETE",
+       "node003", "ops", jt(-70), jt(-60), jt(-50)))
+cops_registry_close(jcon)
+
+b <- body_of(api("/api/v1/jobs", "q=agent.install"))
+expect_equal(length(b$data), 1L, "q=agent.install matches job_type")
+expect_equal(b$data[[1]]$job_id, "job-install", "q hit is the install job")
+
+b <- body_of(api("/api/v1/jobs", "type=update"))
+expect_equal(length(b$data), 2L,
+             "type=update matches COALESCE(job_type,type) — children only")
+
+b <- body_of(api("/api/v1/jobs", "parent_job_id=job-parent"))
+expect_equal(length(b$data), 2L, "parent_job_id filter")
+
+b <- body_of(api("/api/v1/jobs", "state=RUNNING"))
+expect(all(vapply(b$data, function(x)
+  identical(x$state, "RUNNING"), logical(1))), "state filter")
+
+r <- api("/api/v1/jobs/job-parent")
+expect_equal(r$status, 200L, "parent detail 200")
+expect_equal(length(body_of(r)$data$children), 2L,
+             "detail carries indexed children")
+expect_equal(api("/api/v1/jobs/nope")$status, 404L,
+             "unknown job detail -> 404")
+
+# --- jobs sort=created is a keyset chain ------------------------------------
+b <- body_of(api("/api/v1/jobs", "sort=created&limit=100"))
+created <- vapply(b$data, function(x) x$created_at %||% "", character(1))
+expect(all(created == sort(created, decreasing = TRUE)),
+       "sort=created desc by default")
+b <- body_of(api("/api/v1/jobs", "sort=created&direction=asc&limit=100"))
+created <- vapply(b$data, function(x) x$created_at %||% "", character(1))
+expect(all(created == sort(created)), "direction=asc honored")
+
+# --- bounded sweep: 250-row cap enforced even under fat jobs ----------------
+b <- body_of(api("/api/v1/jobs", "limit=500"))
+expect_equal(as.integer(b$page$limit), 250L,
+             "limit clamps at the 250 ceiling")
 
 cat("http api tests: OK\n")

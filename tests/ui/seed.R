@@ -244,6 +244,156 @@ for (i in 1:3) {
            parent = "job-fleet-1")
 }
 
+# --- Fixture agent registry ---------------------------------------------------
+# P3 pagination fixtures: a real registry with racked agents, unracked live
+# agents, an identity-conflict pair, a retired row, an enrollment-pending
+# row, and enough volume to exercise keyset pages (limit 25 -> page 2+).
+source("R/identity/identity_registry.R")
+reg_con <- cops_registry_db()
+cops_registry_init(reg_con)
+seed_asset <- function(asset_id, agent_id = "", host = "", status = "healthy",
+                       last_seen = now_fixture, profile = "cpu",
+                       desired_profile = "", profile_mode = "auto",
+                       detected_profile = "", cluster = "ui-test",
+                       inventory_state = "", identity_state = "clear",
+                       in_inventory = 0L, inventory_present = 0L,
+                       rack = "", ru = "", height = "",
+                       bmc_ip = "", agent_bmc_ip = "",
+                       lifecycle_state = "active",
+                       agent_version = "1.1.0.dev23",
+                       installed_version = "1.1.0.dev23",
+                       desired_version = "", update_channel = "production",
+                       update_policy = "manual", last_update_result = "",
+                       cert_days = 120) {
+  exp <- if (is.finite(cert_days))
+    format(Sys.time() + cert_days * 86400, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    else ""
+  DBI::dbExecute(reg_con, paste0(
+    "INSERT OR REPLACE INTO assets (asset_id, agent_id, ",
+    "canonical_hostname, os_hostname, fqdn, ssh_host, cluster, ",
+    "slurm_name, profile, profile_mode, desired_profile, ",
+    "detected_profile, agent_version, status, last_seen, ",
+    "desired_version, installed_version, update_channel, ",
+    "update_policy, last_update_result, rack, ru, height, bmc_ip, ",
+    "agent_bmc_ip, lifecycle_state, in_inventory, inventory_present, ",
+    "inventory_state, identity_state, certificate_expiry, ",
+    "certificate_serial, created_at, updated_at) ",
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,",
+    "?,?,?,?,?,?,?,?)"), params = list(
+    asset_id, agent_id, host, host, paste0(host, ".ui.test"), host,
+    cluster, host, profile, profile_mode, desired_profile,
+    detected_profile, agent_version, status, last_seen,
+    desired_version, installed_version, update_channel, update_policy,
+    last_update_result, rack, ru, height, bmc_ip, agent_bmc_ip,
+    lifecycle_state, in_inventory, inventory_present, inventory_state,
+    identity_state, exp, paste0("SER-", asset_id), now_fixture,
+    now_fixture))
+}
+now_s <- Sys.time()
+ago <- function(s) format(now_s - s, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+# Racked live agents bound to real racks.csv rows (comp340/341/342 +
+# hpe001 + gen001 exist in the fixture CSV with bmc_ip configured).
+seed_asset("as-comp340", "agent-comp340", "comp340", status = "healthy",
+           last_seen = ago(60), inventory_state = "racked",
+           in_inventory = 1L, inventory_present = 1L,
+           rack = "KH03", ru = "4", height = "1",
+           bmc_ip = "192.0.2.40", agent_bmc_ip = "192.0.2.40",
+           detected_profile = "cpu")
+seed_asset("as-comp341", "agent-comp341", "comp341", status = "healthy",
+           last_seen = ago(120), inventory_state = "racked",
+           in_inventory = 1L, inventory_present = 1L,
+           rack = "KH03", ru = "5", height = "1",
+           bmc_ip = "192.0.2.41", agent_bmc_ip = "192.0.2.41",
+           detected_profile = "cpu", desired_version = "latest")
+seed_asset("as-comp342", "agent-comp342", "comp342", status = "healthy",
+           last_seen = ago(90), inventory_state = "racked",
+           in_inventory = 1L, inventory_present = 1L,
+           rack = "KH03", ru = "8", height = "1",
+           bmc_ip = "192.0.2.42", agent_bmc_ip = "192.0.2.42",
+           detected_profile = "cpu", update_channel = "canary",
+           update_policy = "notify")
+seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
+           last_seen = ago(45), inventory_state = "racked",
+           in_inventory = 1L, inventory_present = 1L,
+           rack = "KH03", ru = "6", height = "1",
+           bmc_ip = "192.0.2.50", agent_bmc_ip = "192.0.2.50",
+           detected_profile = "cpu")
+# Unracked live agents — enough rows that limit=25 produces >= 2 pages.
+for (i in seq_len(40)) {
+  h <- sprintf("unr%03d", i)
+  st <- if (i %% 7 == 0) "healthy" else "healthy"
+  seed_asset(sprintf("as-%s", h), sprintf("agent-%s", h), h,
+             status = st, last_seen = ago(30 + i * 20),
+             inventory_state = "unracked",
+             detected_profile = if (i %% 3 == 0) "gpu" else "cpu",
+             profile = if (i %% 3 == 0) "gpu" else "cpu",
+             agent_bmc_ip = sprintf("198.51.100.%d", i))
+}
+# A locked-profile unracked agent (desired != detected).
+seed_asset("as-unr900", "agent-unr900", "unr900", status = "healthy",
+           last_seen = ago(50), inventory_state = "unracked",
+           detected_profile = "gpu", profile = "gpu",
+           desired_profile = "gpu", profile_mode = "locked",
+           agent_bmc_ip = "198.51.100.200")
+# Identity-conflict pair — excluded from the unracked scope (fail closed).
+seed_asset("as-conflict1", "agent-conflict1", "conflict-a",
+           status = "identity_conflict", last_seen = ago(30),
+           inventory_state = "unracked", identity_state = "conflict",
+           detected_profile = "cpu", agent_bmc_ip = "198.51.100.210")
+seed_asset("as-conflict2", "agent-conflict2", "conflict-b",
+           status = "identity_conflict", last_seen = ago(40),
+           inventory_state = "unracked", identity_state = "conflict",
+           detected_profile = "cpu", agent_bmc_ip = "198.51.100.211")
+# Lifecycle variety for the Agents table filters.
+seed_asset("as-stale01", "agent-stale01", "stale01", status = "healthy",
+           last_seen = ago(1500), inventory_state = "unracked",
+           detected_profile = "cpu", agent_bmc_ip = "198.51.100.60")
+seed_asset("as-offline01", "agent-offline01", "offline01",
+           status = "healthy", last_seen = ago(20000),
+           inventory_state = "unracked", detected_profile = "cpu",
+           agent_bmc_ip = "198.51.100.61")
+seed_asset("as-upd01", "agent-upd01", "upd01", status = "healthy",
+           last_seen = ago(30), inventory_state = "unracked",
+           detected_profile = "cpu", agent_bmc_ip = "198.51.100.62",
+           last_update_result = "INSTALLING")
+seed_asset("as-updfail01", "agent-updfail01", "updfail01",
+           status = "healthy", last_seen = ago(80),
+           inventory_state = "unracked", detected_profile = "cpu",
+           agent_bmc_ip = "198.51.100.63", last_update_result = "FAILED")
+seed_asset("as-pending01", "", "pending01", status = "enrollment_pending",
+           last_seen = "", inventory_state = "")
+seed_asset("as-retired01", "agent-retired01", "retired01",
+           status = "retired", last_seen = ago(50000),
+           lifecycle_state = "retired", inventory_state = "unracked",
+           agent_bmc_ip = "198.51.100.70")
+seed_asset("as-certexp01", "agent-certexp01", "certexp01",
+           status = "healthy", last_seen = ago(70),
+           inventory_state = "unracked", detected_profile = "cpu",
+           agent_bmc_ip = "198.51.100.71", cert_days = 10)
+cops_registry_close(reg_con)
+
+# --- Extra Jobs pages ---------------------------------------------------------
+# Enough rows that the default limit=50 shows page 2; one active parent
+# keeps the poll-refresh path busy, and its children exercise the lazy
+# detail expansion.
+for (i in seq_len(70)) {
+  seed_job(sprintf("job-hist-%03d", i), "collection",
+           sprintf("comp%03d", 100 + (i %% 40)),
+           if (i %% 4 == 0) "FETCH DATA" else "REFRESH NODE",
+           if (i %% 9 == 0) "failed" else "done",
+           sprintf("history row %d", i), progress = 1)
+}
+# A second fleet parent keeps job-fleet-1 at exactly 3 children (the
+# existing driver asserts "Children (3)") while still proving the lazy
+# children payload is not capped at the original fixture size.
+seed_job("job-fleet-2", "update", "fleet", "FLEET UPDATE", "done",
+         "Second fleet wave", progress = 1)
+for (i in 4:12) {
+  seed_job(sprintf("job-fleet-2-child%d", i), "update",
+           sprintf("unr%03d", i), "AGENT UPDATE", "done",
+           sprintf("child %d", i), progress = 1, parent = "job-fleet-2")
+}
+
 # --- Fixture edge CA + cert ---------------------------------------------------
 # The install command renders --pinnedpubkey from the edge cert's SPKI,
 # --cacert carrying the CA PEM (base64) so the served leaf+CA chain

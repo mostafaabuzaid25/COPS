@@ -298,7 +298,10 @@ cops_registry_schema <- function() {
       row_id INTEGER PRIMARY KEY AUTOINCREMENT,
       asset_id TEXT,
       hostname TEXT,
+      hostname_nat TEXT,
       bmc_ip TEXT,
+      bmc_user TEXT,
+      bmc_check TEXT,
       rack TEXT,
       ru TEXT,
       height TEXT,
@@ -313,6 +316,8 @@ cops_registry_schema <- function() {
        ON inventory_rows(bmc_ip)",
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_rack
        ON inventory_rows(rack, ru)",
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_nat
+       ON inventory_rows(hostname_nat)",
     # Hot-list indexes for the paginated read APIs (Part 45).
     "CREATE INDEX IF NOT EXISTS idx_assets_inventory_state
        ON assets(inventory_state)",
@@ -361,7 +366,11 @@ cops_registry_schema <- function() {
 #           operator-authored; the table is its indexed SQLite projection
 #           stamped with source_revision) plus hot-path indexes on
 #           assets/profile_jobs/identity_history for the paginated APIs.
-COPS_REGISTRY_SCHEMA_VERSION <- 9L
+#   9 -> 10: inventory_rows gains hostname_nat (natural-order sort key),
+#           bmc_user/bmc_check (displayed columns that were dropped by the
+#           v9 projection), and idx_inventory_rows_nat for the paginated
+#           Active Inventory query.
+COPS_REGISTRY_SCHEMA_VERSION <- 10L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -464,6 +473,18 @@ cops_registry_init <- function(con = NULL) {
   DBI::dbExecute(con,
     "UPDATE aliases SET last_seen = created_at WHERE last_seen IS NULL")
 
+  # Same additive pattern for inventory_rows (v10): the natural-sort key
+  # and the BMC metadata columns the Active Inventory table renders.
+  icols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(inventory_rows)")$name,
+    error = function(e) character(0))
+  for (ic in c("hostname_nat TEXT", "bmc_user TEXT", "bmc_check TEXT")) {
+    cname <- strsplit(ic, " ")[[1L]][1L]
+    if (!(cname %in% icols)) {
+      DBI::dbExecute(con, sprintf(
+        "ALTER TABLE inventory_rows ADD COLUMN %s", ic))
+    }
+  }
   # Same additive pattern for update_jobs (attempt lineage + structured
   # errors, schema v4) and releases (AVAILABLE deployability gate).
   ucols <- tryCatch(DBI::dbGetQuery(

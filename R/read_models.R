@@ -57,17 +57,48 @@ cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
       }
       DBI::dbExecute(con,
         "INSERT INTO inventory_rows
-           (hostname, bmc_ip, rack, ru, height, profile, cluster,
+           (hostname, hostname_nat, bmc_ip, bmc_user, bmc_check,
+            rack, ru, height, profile, cluster,
             asset_id, source_revision, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params = list(
-          colv("hostname"), colv("bmc_ip"), colv("rack"), colv("ru"),
+          colv("hostname"),
+          cops_natural_key(colv("hostname")),
+          colv("bmc_ip"), colv("bmc_user"), colv("bmc_check"),
+          colv("rack"), colv("ru"),
           colv("height"), colv("profile"), colv("cluster"),
           colv("agent_asset_id"),
           rep(rev, nrow(frame)), rep(now, nrow(frame))))
     }
   })
   invisible(rev)
+}
+
+#' Active Inventory KPI aggregates — the header counters represent the
+#' whole estate (spec Part 40), computed as one grouped scan over the
+#' inventory_rows read model instead of the full CSV frame.
+cops_inventory_counts <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  tryCatch(cops_inventory_rows_refresh(con = con), error = function(e) NULL)
+  r <- tryCatch(DBI::dbGetQuery(con, paste0(
+    "SELECT COUNT(*) managed, ",
+    "SUM(CASE WHEN COALESCE(rack,'') != '' AND COALESCE(ru,'') != '' ",
+    "         AND COALESCE(profile,'') != '' THEN 1 ELSE 0 END) complete, ",
+    "COUNT(DISTINCT CASE WHEN COALESCE(rack,'') != '' THEN rack END) racks, ",
+    "COUNT(DISTINCT CASE WHEN COALESCE(cluster,'') != '' ",
+    "      AND cluster != '—' THEN cluster END) clusters ",
+    "FROM inventory_rows")), error = function(e) NULL)
+  if (is.null(r) || !nrow(r))
+    return(list(managed = 0L, complete = 0L, attention = 0L,
+                racks = 0L, clusters = 0L))
+  managed <- as.integer(r$managed[1] %||% 0L)
+  complete <- as.integer(r$complete[1] %||% 0L)
+  list(managed = managed, complete = complete,
+       attention = max(0L, managed - complete),
+       racks = as.integer(r$racks[1] %||% 0L),
+       clusters = as.integer(r$clusters[1] %||% 0L))
 }
 
 cops_inventory_rows_revision <- function(ctx = NULL) {
@@ -84,6 +115,98 @@ cops_inventory_rows_revision <- function(ctx = NULL) {
 
 # --- assets list -------------------------------------------------------------
 
+#' SQL literal quoting for the state-label CASE — the CASE embeds config
+#' values (thresholds, resolved "latest") as literals because it is reused
+#' across SELECT, WHERE and GROUP BY positions where one bound-param set
+#' cannot be shared.  Values are deployment-controlled, never client input.
+.cops_sql_quote <- function(x) {
+  v <- cops_or_dash(as.character(x %||% ""), "")
+  sprintf("'%s'", gsub("'", "''", v))
+}
+
+#' SQL port of cops_agent_status_label() + the cops_agent_fleet() scope
+#' overlays ("Unplaced", "Retired / Inventory Present").  `col` maps a
+#' logical column name to its SQL expression — for plain assets queries it
+#' is the identity, for join queries it can emit COALESCE(a.x, a2.x).
+#' The CASE precedence must mirror the R function EXACTLY — the JS table
+#' filter sends these same label strings.
+cops_state_label_case <- function(col = function(n) n) {
+  th <- cops_agent_thresholds()
+  fmt_cut <- function(s) .cops_sql_quote(
+    format(Sys.time() - s, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+  stale_cut <- fmt_cut(th$stale_sec)
+  off_cut <- fmt_cut(th$offline_sec)
+  cert_horizon <- .cops_sql_quote(format(Sys.time() + 30 * 86400,
+    "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+  latest <- .cops_sql_quote(tryCatch(cops_agent_latest_published(),
+                                     error = function(e) ""))
+  st <- col("status"); ls <- col("lifecycle_state")
+  upd <- col("last_update_result"); cert <- col("certificate_expiry")
+  seen <- col("last_seen"); dv <- col("desired_version")
+  iv <- col("installed_version"); inv <- col("in_inventory")
+  invp <- col("inventory_present")
+  label <- paste0(
+    "CASE",
+    " WHEN ", st, " = 'retired' OR lower(COALESCE(", ls,
+    ", 'active')) = 'retired'   THEN 'Retired'",
+    " WHEN ", st, " = 'enrollment_pending' THEN 'Enrollment Pending'",
+    " WHEN ", st, " = 'identity_conflict' THEN 'Identity Conflict'",
+    " WHEN ", st, " IN ('inventory_only','slurm_only') THEN 'No Agent'",
+    " WHEN COALESCE(", upd, ", '') IN",
+    "   ('QUEUED','DISPATCHED','ACCEPTED','DOWNLOADING','INSTALLING',",
+    "    'RESTARTING','VERIFYING') THEN 'Updating'",
+    " WHEN COALESCE(", upd, ", '') IN ('FAILED','UNCONFIRMED','ROLLED_BACK')",
+    "   THEN 'Update Failed'",
+    " WHEN ", cert, " IS NOT NULL AND ", cert, " != '' AND ",
+    cert, " < ", cert_horizon, " THEN 'Certificate Expiring'",
+    " WHEN ", seen, " IS NOT NULL AND ", seen, " != '' AND ",
+    seen, " < ", off_cut, " THEN 'Offline'",
+    " WHEN ", seen, " IS NOT NULL AND ", seen, " != '' AND ",
+    seen, " < ", stale_cut, " THEN 'Stale'",
+    # desired_version 'latest' resolves against the published wheel set —
+    # when nothing is published the want string is empty and the row is
+    # never "Update Available" (matches cops_agent_status_label).
+    " WHEN COALESCE(", dv, ", '') != ''",
+    "   AND CASE WHEN ", dv, " = 'latest' THEN ", latest,
+    "            ELSE 'x' END != ''",
+    "   AND REPLACE(CASE WHEN ", dv, " = 'latest' THEN ", latest,
+    "                    ELSE ", dv, " END, '-0.', '.')",
+    "       != REPLACE(COALESCE(", iv, ", ''), '-0.', '.')",
+    "   THEN 'Update Available'",
+    " WHEN ", st, " = 'healthy' OR (", seen, " IS NOT NULL AND ",
+    seen, " != '' AND ", seen, " >= ", stale_cut, ") THEN 'Healthy'",
+    " ELSE 'Stale' END")
+  live <- paste0("(", seen, " IS NOT NULL AND ", seen, " != '' AND ",
+                 seen, " >= ", off_cut, ")")
+  unplaced <- paste0(live, " AND COALESCE(", inv, ", 0) != 1")
+  paste0(
+    "CASE",
+    " WHEN ", unplaced, " AND (", label, ") NOT IN",
+    "   ('Retired','Enrollment Pending','No Agent','Updating',",
+    "    'Update Failed','Offline') THEN 'Unplaced'",
+    # RIP checks lifecycle_state directly (not the label) — a status-only
+    # 'retired' row does not qualify; mirrors cops_agent_fleet().
+    " WHEN lower(COALESCE(", ls, ", '')) = 'retired'",
+    "   AND COALESCE(", invp, ", 0) = 1",
+    "   THEN 'Retired / Inventory Present'",
+    " ELSE ", label, " END")
+}
+
+#' Fleet state-label counts — the aggregate behind the Agents KPI row.
+#' One grouped scan over the label CASE; no per-row hydration.
+cops_fleet_label_counts <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  lbl <- cops_state_label_case()
+  df <- tryCatch(DBI::dbGetQuery(con, sprintf(
+    "SELECT %s AS lbl, COUNT(*) AS n FROM assets GROUP BY lbl", lbl)),
+    error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(list(total = 0L, counts = list()))
+  list(total = sum(df$n),
+       counts = as.list(stats::setNames(df$n, df$lbl)))
+}
+
 # Sort whitelist (Part 9): client-facing name -> materialized sort
 # expression built on base columns.  Cursor values come back via the
 # materialized _k aliases so COALESCE ordering stays consistent.
@@ -99,24 +222,63 @@ COPS_ASSET_SORTS <- list(
   inventory_state = list(expr = "inventory_state", nullable = TRUE),
   identity_state = list(expr = "identity_state", nullable = TRUE),
   profile = list(expr = "profile", nullable = TRUE),
+  detected_profile = list(expr = "detected_profile", nullable = TRUE),
+  profile_mode = list(expr = "profile_mode", nullable = TRUE),
+  agent_version = list(expr = "agent_version", nullable = TRUE),
   rack = list(expr = "rack", nullable = TRUE),
   ru = list(expr = "CAST(ru AS INTEGER)", nullable = TRUE),
-  lifecycle_state = list(expr = "lifecycle_state", nullable = TRUE)
+  lifecycle_state = list(expr = "lifecycle_state", nullable = TRUE),
+  state = list(expr = "_state_label", nullable = FALSE)
 )
 
+#' Base-table WHERE for /api/v1/assets.  `scope=unracked` carries the exact
+#' cops_unracked_assets() semantics so the Unracked table and any other
+#' consumer share one contract: contested identities fail CLOSED (never a
+#' normal actionable row), retired lifecycle is excluded, and a live agent
+#' with no reconciliation state still lists.
 cops_assets_where <- function(params) {
   wh <- character(0); pr <- list()
   add <- function(clause, ...) {
     vals <- list(...)
     wh <<- c(wh, clause); pr <<- c(pr, vals)
   }
-  for (f in c("inventory_state", "identity_state", "profile",
+  scope <- tolower(cops_or_dash(params$scope, ""))
+  if (identical(scope, "unracked")) {
+    add(paste0("agent_id IS NOT NULL AND agent_id != '' ",
+               "AND COALESCE(lifecycle_state,'active') != 'retired' ",
+               "AND COALESCE(identity_state,'') != 'conflict' ",
+               "AND (COALESCE(inventory_state,'') = 'unracked' ",
+               "OR (COALESCE(inventory_state,'') = '' ",
+               "AND COALESCE(inventory_present,0) != 1 ",
+               "AND COALESCE(in_inventory,0) != 1))"))
+  } else if (identical(scope, "agents")) {
+    add("agent_id IS NOT NULL AND agent_id != ''")
+  }
+  for (f in c("inventory_state", "profile",
               "desired_profile", "profile_mode", "lifecycle_state",
+              "detected_profile", "update_policy", "update_channel",
               "rack", "cluster")) {
     v <- params[[f]]
     if (!is.null(v) && nzchar(v))
       add(sprintf("COALESCE(%s,'') = ?", f), as.character(v)[1L])
   }
+  # identity_state: the UI's vocabulary is clear/pending — "pending"
+  # means never-reconciled (NULL/''), not a stored literal.
+  ist <- params$identity_state
+  if (!is.null(ist) && nzchar(ist)) {
+    if (identical(tolower(as.character(ist)[1L]), "pending"))
+      add("COALESCE(identity_state,'') = ''")
+    else
+      add("COALESCE(identity_state,'') = ?",
+          tolower(as.character(ist)[1L]))
+  }
+  if (!is.null(params$installed_version) &&
+      nzchar(params$installed_version))
+    add("COALESCE(installed_version,'') = ?",
+        as.character(params$installed_version)[1L])
+  if (!is.null(params$desired_version) && nzchar(params$desired_version))
+    add("COALESCE(desired_version,'') = ?",
+        as.character(params$desired_version)[1L])
   if (!is.null(params$online)) {
     on <- tolower(as.character(params$online)[1L])
     cutoff <- format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
@@ -125,14 +287,22 @@ cops_assets_where <- function(params) {
     else if (on %in% c("0", "false", "no"))
       add("(last_seen IS NULL OR last_seen <= ?)", cutoff)
   }
-  if (!is.null(params$q) && nzchar(params$q)) {
-    like <- paste0("%", gsub("([%_])", "\\\\\\1", params$q), "%")
+  q <- trimws(cops_or_dash(params$q, ""))
+  if (nzchar(q)) {
+    like <- paste0("%", gsub("([%_])", "\\\\\\1", q), "%")
     add(paste0("(canonical_hostname LIKE ? ESCAPE '\\' OR ",
                "os_hostname LIKE ? ESCAPE '\\' OR ",
                "inventory_name LIKE ? ESCAPE '\\' OR ",
+               "fqdn LIKE ? ESCAPE '\\' OR ",
+               "slurm_name LIKE ? ESCAPE '\\' OR ",
+               "ssh_host LIKE ? ESCAPE '\\' OR ",
+               "agent_id LIKE ? ESCAPE '\\' OR ",
+               "asset_id LIKE ? ESCAPE '\\' OR ",
                "bmc_ip LIKE ? ESCAPE '\\' OR ",
-               "agent_bmc_ip LIKE ? ESCAPE '\\')"),
-        like, like, like, like, like)
+               "agent_bmc_ip LIKE ? ESCAPE '\\' OR ",
+               "asset_id IN (SELECT asset_id FROM aliases ",
+               "  WHERE alias LIKE ? ESCAPE '\\'))"),
+        like, like, like, like, like, like, like, like, like, like, like)
   }
   list(clause = paste(wh, collapse = " AND "), params = pr)
 }
@@ -142,35 +312,59 @@ cops_api_assets_list <- function(params, actor, ctx, captures = list()) {
   on.exit(cops_registry_close(con))
   ctx_time("db", cops_inventory_rows_refresh(con = con))
   w <- cops_assets_where(params)
+  # The state filter matches the UI's label vocabulary — the SQL label
+  # CASE is materialized in the inner query so display, filter and sort
+  # all read the SAME computed value.
+  state <- cops_or_dash(params$state %||% params$state_label, "")
   sort_name <- cops_or_dash(params$sort, "hostname")
   if (!(sort_name %in% names(COPS_ASSET_SORTS)))
     sort_name <- "hostname"
   dir <- if (identical(tolower(cops_or_dash(params$direction, "asc")),
                      "desc")) "desc" else "asc"
+  lbl_case <- cops_state_label_case()
   inner_where <- if (nzchar(w$clause)) paste0(" WHERE ", w$clause) else ""
-  inner <- sprintf(
-    paste0("SELECT asset_id, canonical_hostname, os_hostname, ",
-           "inventory_name, bmc_ip, agent_bmc_ip, inventory_state, ",
-           "identity_state, profile, desired_profile, profile_mode, ",
-           "status AS agent_state, lifecycle_state, agent_version, ",
-           "rack, ru, height, last_seen, last_reconciled_at, ",
-           "%s AS _k1 FROM assets%s"),
-    COPS_ASSET_SORTS[[sort_name]]$expr, inner_where)
+  inner1 <- sprintf(
+    paste0("SELECT asset_id, agent_id, canonical_hostname, os_hostname, ",
+           "inventory_name, fqdn, slurm_name, ssh_host, cluster, ",
+           "bmc_ip, agent_bmc_ip, bmc_ip_source, inventory_state, ",
+           "identity_state, profile, detected_profile, desired_profile, ",
+           "profile_mode, profile_source, status AS agent_state, ",
+           "lifecycle_state, agent_version, installed_version, ",
+           "desired_version, update_channel, update_policy, ",
+           "last_update_result, last_update_job, certificate_expiry, ",
+           "certificate_serial, migration_state, in_inventory, ",
+           "inventory_present, rack, ru, height, last_seen, ",
+           "last_reconciled_at, canonical_id, created_at, updated_at, ",
+           "%s AS _state_label FROM assets%s"),
+    lbl_case, inner_where)
+  outer_where <- ""; outer_params <- list()
+  if (nzchar(state)) {
+    outer_where <- "_state_label = ?"
+    outer_params <- list(state)
+  }
+  sort_entry <- COPS_ASSET_SORTS[[sort_name]]
+  inner2 <- sprintf("SELECT *, %s AS _k1 FROM (%s)",
+                    sort_entry$expr, inner1)
   page <- ctx_time("db", cops_paginate(
-    con, select = "*", from = sprintf("(%s)", inner),
-    where = "", params = w$params,
+    con, select = "*", from = sprintf("(%s)", inner2),
+    where = outer_where, params = c(w$params, outer_params),
     sort_exprs = c("_k1", "asset_id"), dirs = c(dir, "asc"),
     cursor_fields = c("_k1", "asset_id"),
     cursor = params$cursor, limit = params$limit,
-    null_sentinels = c(COPS_ASSET_SORTS[[sort_name]]$nullable, FALSE)))
+    null_sentinels = c(sort_entry$nullable, FALSE)))
   rows <- lapply(seq_len(nrow(page$rows)), function(i) {
     r <- as.list(page$rows[i, , drop = FALSE])
     r$`_k1` <- NULL
+    r$state_label <- r$`_state_label`
+    r$`_state_label` <- NULL
     lapply(r, function(v) if (length(v) == 0L || all(is.na(v))) NA else v)
   })
   cops_api_ok(ctx, rows, page = list(
     limit = page$limit, has_more = page$has_more,
-    next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor))
+    next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor),
+    meta_extra = list(
+      latest_published = tryCatch(cops_agent_latest_published(),
+                                  error = function(e) "")))
 }
 
 cops_api_asset_detail <- function(params, actor, ctx, captures) {
@@ -199,6 +393,22 @@ cops_api_asset_detail <- function(params, actor, ctx, captures) {
 
 # --- inventory ---------------------------------------------------------------
 
+# Inventory sort whitelist — natural-hostname order comes from the stored
+# hostname_nat key (zero-padded digit runs, written at refresh time) so SQL
+# ORDER BY matches the historical UI order comp2 < comp10.
+COPS_INVENTORY_SORTS <- list(
+  hostname = list(expr = "hostname_nat", cursor = "hostname_nat",
+                  nullable = FALSE),
+  rack = list(expr = "rack", cursor = "rack", nullable = TRUE),
+  ru = list(expr = "_ru_int", cursor = "_ru_int", nullable = TRUE),
+  profile = list(expr = "profile", cursor = "profile", nullable = TRUE),
+  cluster = list(expr = "cluster", cursor = "cluster", nullable = TRUE),
+  agent_state = list(expr = "agent_state", cursor = "agent_state",
+                     nullable = TRUE),
+  updated_at = list(expr = "updated_at", cursor = "updated_at",
+                    nullable = TRUE)
+)
+
 cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
@@ -214,41 +424,147 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
   }
   if (!is.null(params$state) && nzchar(params$state)) {
     st <- as.character(params$state)[1L]
-    if (identical(st, "conflict"))
-      wh <- c(wh, paste0("hostname IN (SELECT canonical_hostname FROM ",
-                         "assets WHERE identity_state='conflict')"))
-    # other states are registry-side; inventory_rows stays desired-state
+    if (identical(st, "conflict")) {
+      wh <- c(wh, "COALESCE(identity_state,'') = 'conflict'")
+    } else {
+      wh <- c(wh, "COALESCE(identity_state,'') = ?")
+      pr <- c(pr, list(st))
+    }
   }
-  if (!is.null(params$q) && nzchar(params$q)) {
-    like <- paste0("%", gsub("([%_])", "\\\\\\1", params$q), "%")
-    wh <- c(wh, "(hostname LIKE ? ESCAPE '\\' OR bmc_ip LIKE ? ESCAPE '\\')")
-    pr <- c(pr, list(like, like))
+  if (!is.null(params$identity_state) && nzchar(params$identity_state)) {
+    wh <- c(wh, "COALESCE(identity_state,'') = ?")
+    pr <- c(pr, list(as.character(params$identity_state)[1L]))
+  }
+  # Record-health filter — the Active Inventory "Record health" select.
+  # complete = physical placement + role (mirrors inv_frame semantics:
+  # rack non-empty, ru present, profile non-empty).  BMC fields are
+  # optional metadata and never gate completeness.
+  rec <- cops_or_dash(params$record, "")
+  if (identical(rec, "complete_only"))
+    wh <- c(wh, "_complete = 1")
+  else if (identical(rec, "incomplete_only"))
+    wh <- c(wh, "_complete = 0")
+  q <- trimws(cops_or_dash(params$q, ""))
+  if (nzchar(q)) {
+    like <- paste0("%", gsub("([%_])", "\\\\\\1", q), "%")
+    wh <- c(wh, paste0("(hostname LIKE ? ESCAPE '\\' OR ",
+                       "bmc_ip LIKE ? ESCAPE '\\' OR ",
+                       "rack LIKE ? ESCAPE '\\' OR ",
+                       "cluster LIKE ? ESCAPE '\\' OR ",
+                       "profile LIKE ? ESCAPE '\\' OR ",
+                       "agent_bmc_ip LIKE ? ESCAPE '\\')"))
+    pr <- c(pr, list(like, like, like, like, like, like))
+  }
+  # inventory_rows joins the live registry for agent state/identity:
+  # asset_id link first, canonical/os hostname fallback for legacy rows.
+  inner <- paste0(
+    "SELECT i.row_id, i.hostname, i.hostname_nat, i.bmc_ip, i.bmc_user, ",
+    "i.bmc_check, i.rack, i.ru, CAST(NULLIF(i.ru,'') AS REAL) AS _ru_int, ",
+    "i.height, i.profile, i.cluster, ",
+    "i.source_revision, i.updated_at, ",
+    "COALESCE(a.asset_id, a2.asset_id, i.asset_id) AS asset_id, ",
+    "COALESCE(a.status, a2.status) AS agent_state, ",
+    "COALESCE(a.agent_id, a2.agent_id) AS agent_id, ",
+    "COALESCE(a.agent_version, a2.agent_version) AS agent_version, ",
+    "COALESCE(a.last_seen, a2.last_seen) AS agent_last_seen, ",
+    "COALESCE(a.identity_state, a2.identity_state) AS identity_state, ",
+    "COALESCE(a.inventory_state, a2.inventory_state) AS inventory_state, ",
+    "COALESCE(a.agent_bmc_ip, a2.bmc_ip) AS agent_bmc_ip, ",
+    "COALESCE(a.profile, a2.profile) AS agent_profile, ",
+    "(CASE WHEN COALESCE(i.rack,'') != '' AND COALESCE(i.ru,'') != '' ",
+    "      AND COALESCE(i.profile,'') != '' THEN 1 ELSE 0 END) ",
+    "  AS _complete ",
+    "FROM inventory_rows i ",
+    "LEFT JOIN assets a ON a.asset_id = i.asset_id ",
+    "  AND i.asset_id IS NOT NULL AND i.asset_id != '' ",
+    "LEFT JOIN assets a2 ON a.asset_id IS NULL ",
+    "  AND (a2.canonical_hostname = i.hostname ",
+    "       OR a2.os_hostname = i.hostname)")
+  # Explicit sort param wins; without one the table's default order is
+  # complete-records-first then natural hostname (the UI's "complete
+  # first" record-health view).  record=all is the exception — the old
+  # UI sorted that view on pure natural hostname.
+  sort_name <- cops_or_dash(params$sort, "")
+  if (nzchar(sort_name) && sort_name %in% names(COPS_INVENTORY_SORTS)) {
+    se <- COPS_INVENTORY_SORTS[[sort_name]]
+    dir <- if (identical(tolower(cops_or_dash(params$direction, "asc")),
+                       "desc")) "desc" else "asc"
+    sort_exprs <- c(se$expr, "hostname_nat", "row_id")
+    dirs <- c(dir, "asc", "asc")
+    cursor_fields <- c(se$cursor, "hostname_nat", "row_id")
+    nulls <- c(se$nullable, FALSE, FALSE)
+  } else if (identical(rec, "all")) {
+    sort_exprs <- c("hostname_nat", "row_id")
+    dirs <- c("asc", "asc")
+    cursor_fields <- c("hostname_nat", "row_id")
+    nulls <- c(FALSE, FALSE)
+  } else {
+    sort_exprs <- c("_complete", "hostname_nat", "row_id")
+    dirs <- c("desc", "asc", "asc")
+    cursor_fields <- c("_complete", "hostname_nat", "row_id")
+    nulls <- c(FALSE, FALSE, FALSE)
   }
   page <- ctx_time("db", cops_paginate(
-    con,
-    select = "row_id, asset_id, hostname, bmc_ip, rack, ru, height,
-              profile, cluster, source_revision, updated_at",
-    from = "inventory_rows",
+    con, select = "*", from = sprintf("(%s)", inner),
     where = paste(wh, collapse = " AND "), params = pr,
-    sort_exprs = c("hostname", "row_id"), dirs = c("asc", "asc"),
-    cursor_fields = c("hostname", "row_id"),
+    sort_exprs = sort_exprs, dirs = dirs,
+    cursor_fields = cursor_fields,
     cursor = params$cursor, limit = params$limit,
-    null_sentinels = c(TRUE, FALSE)))
-  rows <- lapply(seq_len(nrow(page$rows)), function(i)
-    lapply(as.list(page$rows[i, , drop = FALSE]), function(v)
-      if (length(v) == 0L || all(is.na(v))) NA else v))
+    null_sentinels = nulls))
+  rows <- lapply(seq_len(nrow(page$rows)), function(i) {
+    r <- as.list(page$rows[i, , drop = FALSE])
+    r$complete <- isTRUE(as.numeric(r$`_complete` %||% 0) == 1)
+    r$`_complete` <- NULL; r$`_ru_int` <- NULL
+    lapply(r, function(v) if (length(v) == 0L || all(is.na(v))) NA else v)
+  })
   cops_api_ok(ctx, rows, page = list(
     limit = page$limit, has_more = page$has_more,
     next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor))
 }
 
+#' One inventory row by hostname — the edit modal resolves the operator's
+#' pick server-side rather than trusting row values posted from the
+#' browser.
+cops_inventory_row_by_hostname <- function(hostname, con = NULL) {
+  hostname <- cops_or_dash(as.character(hostname %||% "")[1L], "")
+  if (!nzchar(hostname)) return(NULL)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_inventory_rows_refresh(con = con)
+  df <- tryCatch(cops_registry_query(con,
+    paste0("SELECT hostname, rack, ru, height, profile, bmc_ip, ",
+           "bmc_user, bmc_check FROM inventory_rows WHERE hostname = ? ",
+           "LIMIT 1"), params = list(hostname)), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(NULL)
+  as.list(df[1L, , drop = FALSE])
+}
+
 # --- jobs --------------------------------------------------------------------
+
+# Job sort whitelist — the Jobs UI offers Started / Updated / Created.
+# Each maps to a primary column plus a deterministic fallback chain ending
+# at the rowid tiebreaker so equal timestamps never reorder between pages.
+COPS_JOB_SORTS <- list(
+  started = list(exprs = c("started_at", "updated_at", "id"),
+                 dirs = c("desc", "desc", "desc"),
+                 fields = c("started_at", "updated_at", "id"),
+                 nulls = c(TRUE, TRUE, FALSE)),
+  updated = list(exprs = c("updated_at", "id"),
+                 dirs = c("desc", "desc"),
+                 fields = c("updated_at", "id"),
+                 nulls = c(TRUE, FALSE)),
+  created = list(exprs = c("created_at", "id"),
+                 dirs = c("desc", "desc"),
+                 fields = c("created_at", "id"),
+                 nulls = c(TRUE, FALSE))
+)
 
 cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
   con <- cops_job_db()
   on.exit(cops_registry_close(con))
   wh <- character(0); pr <- list()
-  for (f in c("state", "status", "actor")) {
+  for (f in c("state", "status", "actor", "stage")) {
     v <- params[[f]]
     if (!is.null(v) && nzchar(v)) {
       wh <- c(wh, sprintf("COALESCE(%s,'') = ?", f))
@@ -264,6 +580,10 @@ cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
     wh <- c(wh, "COALESCE(asset_id, target, '') = ?")
     pr <- c(pr, list(as.character(params$asset_id)[1L]))
   }
+  if (!is.null(params$parent_job_id) && nzchar(params$parent_job_id)) {
+    wh <- c(wh, "COALESCE(parent_job_id,'') = ?")
+    pr <- c(pr, list(as.character(params$parent_job_id)[1L]))
+  }
   if (!is.null(params$from) && nzchar(params$from)) {
     wh <- c(wh, "COALESCE(created_at,'') >= ?")
     pr <- c(pr, list(as.character(params$from)[1L]))
@@ -272,19 +592,39 @@ cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
     wh <- c(wh, "COALESCE(created_at,'') <= ?")
     pr <- c(pr, list(as.character(params$to)[1L]))
   }
+  q <- trimws(cops_or_dash(params$q, ""))
+  if (nzchar(q)) {
+    like <- paste0("%", gsub("([%_])", "\\\\\\1", q), "%")
+    wh <- c(wh, paste0("(COALESCE(target,'') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(command,'') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(message,'') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(actor,'') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(job_type, type, '') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(stage,'') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(job_id,'') LIKE ? ESCAPE '\\' OR ",
+                       "COALESCE(id,'') LIKE ? ESCAPE '\\')"))
+    pr <- c(pr, list(like, like, like, like, like, like, like, like))
+  }
+  sort_name <- cops_or_dash(params$sort, "started")
+  if (!(sort_name %in% names(COPS_JOB_SORTS))) sort_name <- "started"
+  se <- COPS_JOB_SORTS[[sort_name]]
+  dirs <- se$dirs
+  if (identical(tolower(cops_or_dash(params$direction, "")), "asc"))
+    dirs <- gsub("desc", "asc", dirs)
   page <- ctx_time("db", cops_paginate(
     con,
     select = "id, job_id, parent_job_id, job_type, type, target,
-              asset_id, actor, status, state, stage, progress,
-              progress_done, progress_total, message, error_code,
+              asset_id, actor, requested_by, status, state, stage,
+              progress, progress_done, progress_total, message,
+              error_code, exit_code, idempotency_key,
               created_at, started_at, updated_at, finished_at,
               completed_at",
     from = "jobs",
     where = paste(wh, collapse = " AND "), params = pr,
-    sort_exprs = c("created_at", "id"), dirs = c("desc", "desc"),
-    cursor_fields = c("created_at", "id"),
+    sort_exprs = se$exprs, dirs = dirs,
+    cursor_fields = se$fields,
     cursor = params$cursor, limit = params$limit,
-    null_sentinels = c(TRUE, FALSE)))
+    null_sentinels = se$nulls))
   rows <- lapply(seq_len(nrow(page$rows)), function(i)
     lapply(as.list(page$rows[i, , drop = FALSE]), function(v)
       if (length(v) == 0L || all(is.na(v))) NA else v))
@@ -303,6 +643,19 @@ cops_api_job_detail <- function(params, actor, ctx, captures) {
     return(cops_api_error(ctx, 404L, "not_found", "unknown job"))
   out <- lapply(as.list(j[1, , drop = FALSE]), function(v)
     if (length(v) == 0L || all(is.na(v))) NA else v)
+  # Child jobs ride the detail payload — one indexed query on
+  # parent_job_id instead of the old full-history scan.
+  kids <- ctx_time("db", DBI::dbGetQuery(con,
+    paste0("SELECT id, job_id, type, job_type, target, asset_id, actor, ",
+           "status, state, stage, progress, message, created_at, ",
+           "started_at, updated_at, finished_at FROM jobs ",
+           "WHERE parent_job_id = ? OR parent_job_id = ? ",
+           "ORDER BY started_at DESC, updated_at DESC LIMIT 250"),
+    list(jid, jid)))
+  out$children <- lapply(seq_len(nrow(kids)), function(i)
+    lapply(as.list(kids[i, , drop = FALSE]), function(v)
+      if (length(v) == 0L || all(is.na(v))) NA else v))
+  if (!length(out$children)) out$children <- list()
   # Sanitized log tail only — the full log is never bulk-sent.
   if (!is.null(out$log)) {
     lg <- cops_job_sanitize(as.character(out$log))
@@ -460,4 +813,126 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
 
 cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
   cops_api_ok(ctx, cops_api_metrics_snapshot())
+}
+
+# --- bounded server-side reads used by the paginated UI ----------------------
+
+#' Bounded unracked picker rows for the commission modal — the same scope
+#' WHERE as /api/v1/assets?scope=unracked, capped so the dialog's <select>
+#' never embeds the whole fleet.  Returns the df shape cops_unracked_choices
+#' and unracked_prefill_map consume.
+cops_unracked_choices_db <- function(limit = 500L) {
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
+  df <- tryCatch(cops_registry_query(con, sprintf(paste0(
+    "SELECT asset_id, canonical_hostname, os_hostname, fqdn, agent_id, ",
+    "COALESCE(agent_bmc_ip, bmc_ip) AS bmc, ",
+    "profile, desired_profile, profile_mode FROM assets ",
+    "WHERE agent_id IS NOT NULL AND agent_id != '' ",
+    "AND COALESCE(lifecycle_state,'active') != 'retired' ",
+    "AND COALESCE(identity_state,'') != 'conflict' ",
+    "AND (COALESCE(inventory_state,'') = 'unracked' ",
+    "  OR (COALESCE(inventory_state,'') = '' ",
+    "      AND COALESCE(inventory_present,0) != 1 ",
+    "      AND COALESCE(in_inventory,0) != 1)) ",
+    "ORDER BY COALESCE(canonical_hostname, os_hostname, agent_id) ",
+    "LIMIT %d"), lim)), error = function(e) NULL)
+  if (is.null(df)) return(NULL)
+  if (nrow(df)) {
+    df$display_name <- vapply(seq_len(nrow(df)), function(i) {
+      for (c in c("canonical_hostname", "os_hostname", "fqdn",
+                  "agent_id", "asset_id")) {
+        v <- cops_registry_str(df[[c]][i])
+        if (!is.na(v) && nzchar(v)) return(v)
+      }
+      "unknown"
+    }, character(1))
+  }
+  df
+}
+
+#' Current profile state for a bounded set of asset_ids — the batch-apply
+#' preview's "currently X" counts.  An indexed IN lookup replaces the old
+#' full unracked-table scan.
+cops_assets_profile_state <- function(asset_ids, con = NULL) {
+  ids <- unique(as.character(asset_ids %||% character(0)))
+  ids <- ids[nzchar(ids)]
+  if (!length(ids)) return(NULL)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  ph <- paste(rep("?", length(ids)), collapse = ",")
+  tryCatch(cops_registry_query(con, sprintf(paste0(
+    "SELECT asset_id, profile, desired_profile, profile_mode FROM assets ",
+    "WHERE asset_id IN (%s)"), ph), params = as.list(ids)),
+    error = function(e) NULL)
+}
+
+#' Cluster choices for the Agents filter — one DISTINCT scan.
+cops_asset_clusters <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- tryCatch(cops_registry_query(con,
+    "SELECT DISTINCT cluster FROM assets
+      WHERE cluster IS NOT NULL AND cluster != '' ORDER BY cluster"),
+    error = function(e) NULL)
+  if (is.null(df)) character(0) else as.character(df$cluster)
+}
+
+#' Pending-enrollment rows for the Enrollment tab — bounded query, not a
+#' fleet scan.  (This table is not one of the four hot surfaces; it is a
+#' small status list by construction.)
+cops_pending_assets <- function(limit = 250L, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
+  tryCatch(cops_registry_query(con, sprintf(paste0(
+    "SELECT asset_id, canonical_hostname, os_hostname, inventory_name, ",
+    "cluster, created_at FROM assets ",
+    "WHERE status = 'enrollment_pending' ORDER BY created_at DESC ",
+    "LIMIT %d"), lim)), error = function(e) NULL)
+}
+
+#' Release-rollout aggregates per update channel — one grouped scan.
+#' "current" keeps the historical literal installed==desired comparison
+#' (a 'latest' desire is never counted current until the agent reports
+#' the resolved version as installed).
+cops_rollout_channel_counts <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- tryCatch(cops_registry_query(con, paste0(
+    "SELECT lower(COALESCE(update_channel,'')) ch, COUNT(*) n, ",
+    "SUM(CASE WHEN COALESCE(desired_version,'') != '' ",
+    "         AND COALESCE(installed_version,'') = desired_version ",
+    "         THEN 1 ELSE 0 END) current, ",
+    "SUM(CASE WHEN COALESCE(update_policy,'') = 'manual' ",
+    "         THEN 1 ELSE 0 END) manual, ",
+    "SUM(CASE WHEN COALESCE(update_policy,'') = 'pinned' ",
+    "         THEN 1 ELSE 0 END) pinned ",
+    "FROM assets GROUP BY ch")), error = function(e) NULL)
+  if (is.null(df)) return(list())
+  stats::setNames(lapply(seq_len(nrow(df)), function(i)
+    list(n = as.integer(df$n[i]), current = as.integer(df$current[i]),
+         manual = as.integer(df$manual[i]),
+         pinned = as.integer(df$pinned[i]))), df$ch)
+}
+
+#' Bounded asset picker choices for the Updates/Policy tabs —
+#' "<host> — <asset_id>" labels keyed by asset_id.  The full fleet never
+#' loads just to fill a dropdown.
+cops_asset_picker_choices <- function(limit = 500L, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
+  df <- tryCatch(cops_registry_query(con, sprintf(paste0(
+    "SELECT asset_id, COALESCE(canonical_hostname, os_hostname, ",
+    "inventory_name, agent_id, asset_id) AS nm FROM assets ",
+    "ORDER BY nm LIMIT %d"), lim)), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(character(0))
+  stats::setNames(as.character(df$asset_id), as.character(df$nm))
 }

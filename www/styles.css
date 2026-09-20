@@ -2067,10 +2067,16 @@ hr { border-color: var(--cops-border); }
 /* --- Asset inventory workspace (Config > Inventory) --------------------- */
 .cops-asset-shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 2px 0 18px;
   color: var(--cops-text);
 }
+
+/* Grid items keep min-width:auto (min-content floor) — a wide table inside
+   any shell child would otherwise stretch the track past the viewport.
+   min-width:0 lets children shrink; .cops-paged-wrap scrolls instead. */
+.cops-asset-shell > * { min-width: 0; }
 
 .cops-asset-hero {
   position: relative;
@@ -4149,13 +4155,22 @@ hr { border-color: var(--cops-border); }
    onto the shared tokens.  Specificity ladder: the stripe rules must beat
    Bootstrap's .table-striped>tbody>tr:nth-of-type(odd) (0,2,2) yet still
    lose to hover/selected, so hover and selection are raised alongside. */
-.cops-jobs-table.table-striped > tbody > tr:nth-of-type(odd) { background: var(--cops-bg-2); }
-.cops-jobs-table.table-striped > tbody > tr:nth-of-type(even) { background: transparent; }
+/* The detail panel's children table shares the same striping contract —
+   .cops-job-children-table rides the same rules so both render identically. */
+.cops-jobs-table.table-striped > tbody > tr:nth-of-type(odd),
+.cops-job-children-table.table-striped > tbody > tr:nth-of-type(odd) { background: var(--cops-bg-2); }
+.cops-jobs-table.table-striped > tbody > tr:nth-of-type(even),
+.cops-job-children-table.table-striped > tbody > tr:nth-of-type(even) { background: transparent; }
 .cops-jobs-table.table > thead > tr > th,
-.cops-jobs-table.table > tbody > tr > td { border-color: var(--cops-border); }
-.cops-jobs-table.table-striped > tbody > tr.cops-job-row:hover { background: var(--cops-bg-2); }
-.cops-jobs-table tr.cops-job-row:focus-visible { outline: 2px solid var(--cops-focus); outline-offset: -2px; }
-.cops-jobs-table.table-striped > tbody > tr.cops-job-row.cops-job-selected {
+.cops-jobs-table.table > tbody > tr > td,
+.cops-job-children-table.table > thead > tr > th,
+.cops-job-children-table.table > tbody > tr > td { border-color: var(--cops-border); }
+.cops-jobs-table.table-striped > tbody > tr.cops-job-row:hover,
+.cops-job-children-table.table-striped > tbody > tr.cops-job-row:hover { background: var(--cops-bg-2); }
+.cops-jobs-table tr.cops-job-row:focus-visible,
+.cops-job-children-table tr.cops-job-row:focus-visible { outline: 2px solid var(--cops-focus); outline-offset: -2px; }
+.cops-jobs-table.table-striped > tbody > tr.cops-job-row.cops-job-selected,
+.cops-job-children-table.table-striped > tbody > tr.cops-job-row.cops-job-selected {
   background: color-mix(in srgb, var(--cops-accent) 10%, var(--cops-surface));
   border-left-color: var(--cops-accent);
 }
@@ -4182,3 +4197,70 @@ hr { border-color: var(--cops-border); }
 .cops-src-fresh.is-stale { color: var(--cops-warn); border-color: var(--cops-warn); }
 .cops-src-fresh.is-bad { color: var(--cops-bad); border-color: var(--cops-bad); }
 .cops-src-fresh.is-muted { color: var(--cops-text-mute); }
+
+/* --- Server-paginated tables (P3) ---------------------------------------- */
+/* Shared chrome for the API-backed tables (Agents / Active Inventory /
+   Unracked / Jobs).  All colors ride the theme tokens — light and dark
+   themes both work without a second palette. */
+.cops-paged { position: relative; max-width: 100%; }
+.cops-paged-wrap { position: relative; min-height: 120px; overflow-x: auto; }
+.cops-paged-table { margin-bottom: 0; }
+.cops-paged-table th.cops-paged-sort {
+  cursor: pointer; user-select: none; white-space: nowrap;
+}
+.cops-paged-table th.cops-paged-sort::after {
+  content: ' ⇅'; color: var(--cops-text-mute); font-size: 9px;
+}
+.cops-paged-table th.cops-paged-sort.is-sorted::after {
+  content: ' ↑'; color: var(--cops-accent);
+}
+.cops-paged-table th.cops-paged-sort.is-sorted[data-dir="desc"]::after {
+  content: ' ↓'; color: var(--cops-accent);
+}
+.cops-paged-veil {
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--cops-bg-1) 62%, transparent);
+  color: var(--cops-text-dim);
+  font-family: var(--cops-mono); font-size: 11px; letter-spacing: .06em;
+}
+.cops-paged-veil[hidden] { display: none; }
+.cops-paged-veil-spin {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--cops-border-2);
+  border-top-color: var(--cops-accent);
+  animation: cops-paged-spin .7s linear infinite;
+}
+@keyframes cops-paged-spin { to { transform: rotate(360deg); } }
+.cops-paged.is-loading .cops-paged-table tbody { opacity: .45; }
+.cops-paged-status { margin: 0 0 8px; }
+.cops-paged-foot {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 4px 0;
+  color: var(--cops-text-dim);
+  font-size: 11px;
+}
+.cops-paged-page {
+  min-width: 64px; text-align: center;
+  font-family: var(--cops-mono); font-size: 11px; font-weight: 700;
+  color: var(--cops-text);
+}
+.cops-paged-showing { font-family: var(--cops-mono); font-size: 10px; }
+.cops-paged-size { margin-left: auto; display: inline-flex;
+  align-items: center; gap: 6px;
+  color: var(--cops-text-mute);
+  font-family: var(--cops-mono); font-size: 9px; font-weight: 800;
+  letter-spacing: .07em; text-transform: uppercase; }
+.cops-paged-size select {
+  min-height: 26px; padding: 0 4px;
+  border: 1px solid var(--cops-border-2); border-radius: 4px;
+  background: var(--cops-bg-1); color: var(--cops-text); font-size: 11px;
+}
+.cops-paged-selected {
+  font-family: var(--cops-mono); font-size: 10px; font-weight: 700;
+  color: var(--cops-accent);
+}
+.cops-paged-empty td { border: none !important; padding: 0 !important; }
+.cops-paged-empty .cops-asset-empty { margin: 18px 0; }
+.cops-paged .cops-jobs-table tbody tr.cops-job-row { cursor: pointer; }

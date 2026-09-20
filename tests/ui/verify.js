@@ -51,6 +51,22 @@ async function evalSafe(page, fn, fallback, ms, arg) {
   ]);
 }
 
+// Shiny selectInput() renders a selectize control: the hidden <select> only
+// carries the CURRENT option in the DOM, so value=/selectOption cannot pick
+// another option.  Drive it like a real selection instead — selectize's
+// setValue() updates the select and fires a bubbling 'change', which the
+// paged-table controller's delegated filter listener consumes.
+function setSelectize(page, id, value) {
+  return evalSafe(page, a => {
+    const sel = document.getElementById(a.id);
+    if (!sel) return 'no-el';
+    if (sel.selectize) { sel.selectize.setValue(a.v); return 'selectize'; }
+    sel.value = a.v;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'native';
+  }, 'err', 10000, { id, v: value });
+}
+
 // Page-context probe: computed colors of a plain STRIPED (odd) job row that
 // is neither hovered nor selected, plus the thead.  Bootstrap's
 // .table-striped paints odd rows a fixed #f9f9f9 — the shared theme tokens
@@ -246,14 +262,65 @@ async function waitBadge(page, re, timeout) {
   const rowCount = await page.$$eval(rowSel, els => els.length).catch(() => 0);
   check('Jobs table has rows', rowCount > 0, rowCount + ' rows');
 
+  // P3: the journal is keyset-paginated — the seeded ~90 jobs exceed the
+  // default 50-row page, so the footer must offer Next, and page 2 must
+  // render a disjoint row set.
+  const jobsFoot = await evalSafe(page, () => {
+    const f = document.querySelector('#jobs_api_table .cops-paged-foot');
+    const next = document.querySelector('#jobs_api_table .cops-paged-next');
+    const pg = document.querySelector('#jobs_api_table .cops-paged-page');
+    return { foot: !!f, nextOn: next ? !next.disabled : false,
+             page: pg ? pg.textContent : '' };
+  }, { foot: false, nextOn: false, page: '' });
+  check('Jobs pager renders (Page 1 + Next enabled)',
+        jobsFoot.foot && jobsFoot.nextOn && /Page 1/.test(jobsFoot.page),
+        JSON.stringify(jobsFoot));
+  if (jobsFoot.nextOn) {
+    const p1First = await evalSafe(page, () => {
+      const r = document.querySelector('tr.cops-job-row');
+      return r ? r.getAttribute('data-job-id') : '';
+    }, '');
+    await page.click('#jobs_api_table .cops-paged-next').catch(() => null);
+    await page.waitForTimeout(1200);
+    const p2 = await evalSafe(page, () => {
+      const rows = Array.from(document.querySelectorAll('tr.cops-job-row'));
+      const pg = document.querySelector('#jobs_api_table .cops-paged-page');
+      return { n: rows.length, first: rows[0] ? rows[0].getAttribute('data-job-id') : '',
+               page: pg ? pg.textContent : '' };
+    }, { n: 0, first: '', page: '' });
+    check('Jobs page 2 renders disjoint rows',
+          p2.n > 0 && p2.first !== p1First && /Page 2/.test(p2.page),
+          JSON.stringify(p2));
+    await page.click('#jobs_api_table .cops-paged-prev').catch(() => null);
+    await page.waitForTimeout(1200);
+    const backFirst = await evalSafe(page, () => {
+      const r = document.querySelector('tr.cops-job-row');
+      return r ? r.getAttribute('data-job-id') : '';
+    }, '');
+    check('Jobs Prev returns to the same first row',
+          backFirst === p1First, backFirst + ' vs ' + p1First);
+  }
+
   // Seeded fixtures cover the full status vocabulary including queued and
-  // verifying — assert the pills actually render.
-  const jobsText = await evalSafe(page, () => {
-    const t = document.querySelector('.cops-jobs-table');
+  // verifying.  The journal is keyset-paginated — the seeded rows may sit on
+  // a later page — so scope deterministically through the state filter (this
+  // also exercises the selectize-driven server-side filter end to end).
+  const jobsTableText = () => evalSafe(page, () => {
+    const t = document.querySelector('#jobs_api_table .cops-jobs-table');
     return t ? t.innerText : '';
   }, '');
-  check('Jobs table shows QUEUED state', /QUEUED/.test(jobsText));
-  check('Jobs table shows VERIFYING state', /VERIFYING/.test(jobsText));
+  await setSelectize(page, 'jobs_status', 'queued');
+  await page.waitForTimeout(1600);
+  const queuedText = await jobsTableText();
+  check('Jobs table shows QUEUED state', /QUEUED/.test(queuedText),
+        queuedText.slice(0, 60));
+  await setSelectize(page, 'jobs_status', 'verifying');
+  await page.waitForTimeout(1600);
+  const verifyingText = await jobsTableText();
+  check('Jobs table shows VERIFYING state', /VERIFYING/.test(verifyingText),
+        verifyingText.slice(0, 60));
+  await setSelectize(page, 'jobs_status', '');
+  await page.waitForTimeout(1600);
 
   // A plain striped row must be readable — this is the gap that let the
   // dark-mode #f9f9f9-stripe bug through (hover/selected rows override the
@@ -337,14 +404,34 @@ async function waitBadge(page, re, timeout) {
             'sel=' + jobDetailContrast.selBg + ' border=' + jobDetailContrast.selBorder);
     }
 
-    // Parent job exposes its children in the details panel.
+    // Parent job exposes its children in the details panel.  The seeded
+    // journal now spans multiple pages (P3 cursor pagination), so narrow
+    // via the search filter — this doubles as a q-filter check.
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = 'fleet'; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(1500);
+    const fleetFiltered = await evalSafe(page, () => {
+      const t = document.querySelector('.cops-jobs-table');
+      return t ? t.innerText : '';
+    }, '');
+    check('jobs search filter narrows to fleet rows',
+          /fleet/i.test(fleetFiltered) && !/job-sel-1|SEL CLEAR/i.test(fleetFiltered),
+          fleetFiltered.slice(0, 80));
     await page.click('tr.cops-job-row[data-job-id="job-fleet-1"]').catch(() => null);
     await page.waitForTimeout(800);
     const kidsText = await evalSafe(page, () =>
       document.body.innerText, '');
     check('parent job shows children', /Children \(3\)/.test(kidsText),
           (kidsText.match(/Children \(\d+\)/) || ['none'])[0]);
-    // Re-open the failed job so the screenshots show timeline + log.
+    // Back to the full journal, then re-open the failed job so the
+    // screenshots show timeline + log.
+    await page.evaluate(() => {
+      const i = document.querySelector('#jobs_search');
+      if (i) { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(1500);
     await page.click('tr.cops-job-row[data-job-id="job-sel-1"]').catch(() => null);
     await page.waitForTimeout(800);
 
@@ -445,6 +532,47 @@ async function waitBadge(page, re, timeout) {
   const agentsText = await evalSafe(page, () =>
     document.body.innerText || '', '', 15000);
   check('Agent Management renders', /Agent Management/i.test(agentsText));
+
+  // ---------- Agents fleet table (P3 API-backed) --------------------------
+  // The fleet table is browser-paginated against /api/v1/assets — rows
+  // carry stable data-asset keys, the footer offers cursor navigation,
+  // and the state filter drives a server-side label match.
+  step('Agents fleet table (API-backed)');
+  await page.click('a[data-value="Fleet"]', { timeout: 5000 }).catch(() => null);
+  await page.waitForSelector('#agent_mgmt-fleet_api_table tr[data-asset], #agent_mgmt-fleet_api_table .cops-paged-empty',
+    { timeout: 20000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  const fleetInfo = await evalSafe(page, () => {
+    const el = document.getElementById('agent_mgmt-fleet_api_table');
+    const rows = el ? el.querySelectorAll('tr[data-asset]') : [];
+    const foot = el ? el.querySelector('.cops-paged-foot') : null;
+    const pg = el ? el.querySelector('.cops-paged-page') : null;
+    const next = el ? el.querySelector('.cops-paged-next') : null;
+    return { rows: rows.length, foot: !!foot,
+             page: pg ? pg.textContent : '',
+             nextOn: next ? !next.disabled : false };
+  }, { rows: 0, foot: false, page: '', nextOn: false });
+  check('Agents fleet table renders API rows', fleetInfo.rows > 0,
+        JSON.stringify(fleetInfo));
+  check('Agents fleet pager renders',
+        fleetInfo.foot && /Page 1/.test(fleetInfo.page),
+        fleetInfo.page);
+  // State filter: the seeded "Updating" row (last_update_result=INSTALLING)
+  // must surface through the SQL label filter.
+  const updFound = await setSelectize(page, 'agent_mgmt-fleet_state', 'Updating');
+  if (updFound !== 'err' && updFound !== 'no-el') {
+    await page.waitForTimeout(1500);
+    const updRows = await evalSafe(page, () => {
+      const el = document.getElementById('agent_mgmt-fleet_api_table');
+      return el ? Array.from(el.querySelectorAll('tr[data-asset]'))
+        .map(r => r.innerText).join('\n') : '';
+    }, '');
+    check('Agents state filter matches Updating label',
+          /UPDATING|Updating/.test(updRows) && /upd01/.test(updRows),
+          updRows.slice(0, 100));
+    await setSelectize(page, 'agent_mgmt-fleet_state', '');
+    await page.waitForTimeout(1000);
+  }
   check('no cops-agent-deploy anywhere', !/cops-agent-deploy/i.test(agentsText));
   check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText) &&
         !/fleet deploy(?! tool)/i.test(agentsText));
@@ -519,6 +647,109 @@ async function waitBadge(page, re, timeout) {
   }, '', 10000);
   check('copy button carries the real command',
         /cops-agent\.sh/.test(copyPayload) && !/bst-/.test(copyPayload));
+
+  // ---------- CONFIG → Infrastructure → Inventory (P3 tables) ------------
+  // Active Inventory + Unracked Assets are browser-paginated API tables.
+  step('Config → Infrastructure → Inventory');
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(1000);
+  await page.click('.cops-config-root a[data-value="Infrastructure"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  await page.click('.cops-config-root a[data-value="Inventory"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#cfg_inventory_api_table tr[data-asset], #cfg_inventory_api_table tr[data-host], #cfg_inventory_api_table .cops-paged-empty',
+    { timeout: 20000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  const invInfo = await evalSafe(page, () => {
+    const el = document.getElementById('cfg_inventory_api_table');
+    const rows = el ? el.querySelectorAll('tbody tr') : [];
+    const txt = el ? el.innerText : '';
+    return { rows: rows.length, hasComp340: /comp340/.test(txt),
+             foot: !!(el && el.querySelector('.cops-paged-foot')),
+             text: txt.slice(0, 200) };
+  }, { rows: 0, hasComp340: false, foot: false, text: '' });
+  check('Active Inventory renders API rows', invInfo.rows > 0,
+        JSON.stringify({ rows: invInfo.rows, foot: invInfo.foot }));
+  check('Active Inventory shows seeded comp340', invInfo.hasComp340,
+        invInfo.text.slice(0, 80));
+  check('Active Inventory pager renders', invInfo.foot);
+  check('no horizontal overflow (Inventory)',
+        await noHorizontalOverflow(page));
+
+  // Record-health filter: "Needs attention only" narrows server-side —
+  // complete fixture rows (comp340) must leave while incomplete rows
+  // (pdu-kh03-b has no RU) stay.
+  await setSelectize(page, 'cfg_inv_record_status', 'incomplete_only');
+  await page.waitForTimeout(1500);
+  const invFiltered = await evalSafe(page, () => {
+    const el = document.getElementById('cfg_inventory_api_table');
+    return el ? el.innerText : '';
+  }, '');
+  check('Inventory record filter narrows server-side',
+        /pdu-kh03-b/.test(invFiltered) && !/comp340/.test(invFiltered),
+        invFiltered.slice(0, 120));
+  await setSelectize(page, 'cfg_inv_record_status', 'complete_first');
+  await page.waitForTimeout(800);
+
+  // Unracked Assets tab — live registry rows, batch bar, assign action.
+  step('Inventory → Unracked Assets tab');
+  await page.click('a[data-value="Unracked Assets"]', { timeout: 10000 })
+    .catch(() => null);
+  await page.waitForSelector('#cfg_unracked_api_table tr[data-asset], #cfg_unracked_api_table .cops-paged-empty',
+    { timeout: 20000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  const unrInfo = await evalSafe(page, () => {
+    const el = document.getElementById('cfg_unracked_api_table');
+    const rows = el ? el.querySelectorAll('tr[data-asset]') : [];
+    const txt = el ? el.innerText : '';
+    const checks = el ? el.querySelectorAll('[data-profile-check]') : [];
+    const assign = el ? el.querySelectorAll('[data-unracked-assign]') : [];
+    const bar = document.querySelector('[data-batch-scope="unracked_"]');
+    const count = bar ? bar.querySelector('[data-batch-count]') : null;
+    return { rows: rows.length, hasUnr: /unr0\d\d/.test(txt),
+             boxes: checks.length, assign: assign.length,
+             batchBar: !!bar, count: count ? count.textContent : '',
+             // conflict rows must never appear in the unracked scope
+             conflictFree: !/conflict-a|conflict-b/.test(txt),
+             retiredFree: !/retired01/.test(txt) };
+  }, { rows: 0 });
+  check('Unracked table renders API rows', unrInfo.rows > 0,
+        JSON.stringify(unrInfo));
+  check('Unracked shows seeded unr* agents', !!unrInfo.hasUnr);
+  check('Unracked fails closed: no conflict rows', !!unrInfo.conflictFree);
+  check('Unracked excludes retired lifecycle', !!unrInfo.retiredFree);
+  check('Unracked batch bar + row checkboxes render',
+        unrInfo.batchBar && unrInfo.boxes > 0,
+        JSON.stringify({ bar: unrInfo.batchBar, boxes: unrInfo.boxes }));
+  check('Unracked assign-to-rack action renders', unrInfo.assign > 0);
+  // Page-scoped select-all: only fetched rows enter the selection Set.
+  if (unrInfo.boxes > 0) {
+    await page.evaluate(() => {
+      const bar = document.querySelector('[data-batch-scope="unracked_"]');
+      const all = bar && bar.querySelector('[data-checkall]');
+      if (all) { all.checked = true;
+                 all.dispatchEvent(new Event('change', { bubbles: true })); }
+    }).catch(() => null);
+    await page.waitForTimeout(600);
+    const selCount = await evalSafe(page, () => {
+      const bar = document.querySelector('[data-batch-scope="unracked_"]');
+      const c = bar && bar.querySelector('[data-batch-count]');
+      const on = document.querySelectorAll(
+        '#cfg_unracked_api_table [data-profile-check]:checked');
+      return { label: c ? c.textContent : '', checked: on.length };
+    }, { label: '', checked: 0 });
+    check('Unracked select-all selects current page only',
+          selCount.checked > 0 && /Selected: [1-9]/.test(selCount.label),
+          JSON.stringify(selCount));
+    await page.evaluate(() => {
+      const bar = document.querySelector('[data-batch-scope="unracked_"]');
+      const clr = bar && bar.querySelector('[data-batch-clear]');
+      if (clr) clr.click();
+    }).catch(() => null);
+    await page.waitForTimeout(400);
+  }
+  check('no horizontal overflow (Unracked)', await noHorizontalOverflow(page));
 
   // --- Jobs journal: node-side begin registers the install job --------
   // No Generate step means no UI-minted job — the row appears when the

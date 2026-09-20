@@ -27,7 +27,19 @@ that touches real infrastructure.
 
 - **Never reboot any server or VM.**
 - **Never shut down or power-cycle any server or VM.**
-- Use **`comp340`** for real node testing.
+- Approved live canary nodes: **`compt340`, `compt344`, `compt349`**
+  — in that order, one at a time (a compt340 failure stops
+  progression).  All other production nodes are OUT OF SCOPE: no
+  wildcard `compt*`, no pdsh/xdsh/dsh, no broad probes, no
+  fleet-wide rollout or update-all against production.
+- Live node work is **functional canary validation only** — never
+  SSH/restart/reinstall/reprofile/update automatically; never
+  combine change+restart+verify into one live command.  When a
+  real-node check is required: STOP, report
+  `MANUAL LIVE TEST REQUIRED`, name exactly ONE canary.
+- Load/scale testing is **synthetic fixtures only** (500/2,000/
+  10,000 nodes, 100k jobs, 1M job events) — the fleet is never the
+  load generator.
 - Do not run infrastructure-changing tests on other nodes unless
   explicitly approved.
 
@@ -84,7 +96,8 @@ affected SVG architecture diagrams.
 
 ### Testing
 
-`unit test → mock API → local/dev test → read-only integration → comp340`.
+`unit test → mock API → local/dev test → read-only integration →
+compt340 → compt344 → compt349` (sequential canary, manual gate).
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
 ### Core rule
@@ -181,6 +194,25 @@ Exit codes:
 | `0` | Overall PASS |
 | `1` | Overall WARN (no FAIL) |
 | `2` | Overall FAIL |
+
+### Canary validation protocol
+
+Live checks run **only** on `compt340 → compt344 → compt349`,
+sequentially, and only when manually authorized (`MANUAL LIVE TEST
+REQUIRED` gate — name exactly one node, never combine
+change+restart+verify in one command).  Per canary verify: asset
+resolution, canonical identity, BMC-IP reconciliation, inventory
+state, live agent status/version, detected/effective/desired profile
++ profile mode, heartbeat freshness, agent detail endpoint, paginated
+table row, lazy detail fetch, per-node jobs, no duplicate asset, no
+stale identity/profile.  CPU nodes must not flip to GPU on
+Matrox/ASPEED/BMC graphics alone.  Live observations stay lightweight
+(latency, response size, job transition timing) — no floods, no
+concurrency benchmarks.  A canary passes only when identity +
+inventory + profile + agent + backend row + detail endpoint are all
+correct with no duplicates and no new errors.  Success on the canary
+set does **not** authorize fleet rollout — that requires separate
+approval.
 
 ## Configuration (single source of truth)
 
@@ -317,6 +349,29 @@ Exit codes:
   lease validation, no R startup), `bin/cops-collect collection-status`
   (aggregate lease view), `./bin/cops-ui-verify` (mock Playwright harness;
   `--live` is explicit-only, strictly read-only).
+
+## In-process browser API + paged tables
+
+- `app.R` exposes `ui <- function(req)`: `/api/v1/*` returns JSON
+  `httpResponse` from `cops_http_api()` (`R/http_api.R` — session auth,
+  capability gates, `{ok,data,page,meta}` envelope, ETag, `Server-Timing`,
+  `/api/v1/metrics`); other paths render the app page.  Reads hit SQLite
+  in-process — no collector subprocess on the hot path.
+- **`shinyApp()` defaults `uiPattern = "^/$"`** — without
+  `uiPattern = "(?:/api.*|/)"` in `app.R`, `/api/v1/*` never reaches
+  `ui(req)` and httpuv answers 404.  In-process tests mask this; only
+  real HTTP exercises it.
+- Cursor pagination lives in `R/pagination.R` (HMAC-signed keyset
+  cursors, `NULLS LAST`, numeric type preservation); read models in
+  `R/read_models.R` (`inventory_rows` projection, schema v10 with
+  `hostname_nat` natural-sort key).  Full doc:
+  `docs/backend-performance.md`.
+- Agents/Inventory/Unracked/Jobs tables fetch bounded pages via
+  `www/cops-api-client.js` + `www/cops-paged-table.js` (cursor stack,
+  selection across pages, same-cursor polling of active jobs).
+  External filter inputs bind via **jQuery-delegated** document
+  handlers — selectize `selectInput` changes are jQuery-only
+  `trigger('change')` events a native listener never sees.
 
 ## Services
 

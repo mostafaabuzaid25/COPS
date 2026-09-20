@@ -22,17 +22,32 @@
   {
     "name": "Jobs table has rows",
     "ok": true,
-    "extra": "8 rows"
+    "extra": "50 rows"
+  },
+  {
+    "name": "Jobs pager renders (Page 1 + Next enabled)",
+    "ok": true,
+    "extra": "{\"foot\":true,\"nextOn\":true,\"page\":\"Page 1\"}"
+  },
+  {
+    "name": "Jobs page 2 renders disjoint rows",
+    "ok": true,
+    "extra": "{\"n\":38,\"first\":\"job-hist-032\",\"page\":\"Page 2\"}"
+  },
+  {
+    "name": "Jobs Prev returns to the same first row",
+    "ok": true,
+    "extra": "job-fleet-2-child9 vs job-fleet-2-child9"
   },
   {
     "name": "Jobs table shows QUEUED state",
     "ok": true,
-    "extra": ""
+    "extra": "Started\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tP"
   },
   {
     "name": "Jobs table shows VERIFYING state",
     "ok": true,
-    "extra": ""
+    "extra": "Started\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tP"
   },
   {
     "name": "odd job row readable (light)",
@@ -68,6 +83,11 @@
     "name": "selected job row is visually distinct (light)",
     "ok": true,
     "extra": "sel=color(srgb 0.903529 0.941176 0.98549) border=rgb(9, 105, 218)"
+  },
+  {
+    "name": "jobs search filter narrows to fleet rows",
+    "ok": true,
+    "extra": "Started\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tProgress\tMessage\n2026"
   },
   {
     "name": "parent job shows children",
@@ -118,6 +138,21 @@
     "name": "Agent Management renders",
     "ok": true,
     "extra": ""
+  },
+  {
+    "name": "Agents fleet table renders API rows",
+    "ok": true,
+    "extra": "{\"rows\":25,\"foot\":true,\"page\":\"Page 1\",\"nextOn\":true}"
+  },
+  {
+    "name": "Agents fleet pager renders",
+    "ok": true,
+    "extra": "Page 1"
+  },
+  {
+    "name": "Agents state filter matches Updating label",
+    "ok": true,
+    "extra": "upd01\nAGENT UPDATING\n\t\nAuto\nCPU\nGPU\nSMP\nStorage\nManagement\nCluster Head\nCluster Login\nLogin\nControll"
   },
   {
     "name": "no cops-agent-deploy anywhere",
@@ -235,6 +270,71 @@
     "extra": ""
   },
   {
+    "name": "Active Inventory renders API rows",
+    "ok": true,
+    "extra": "{\"rows\":25,\"foot\":true}"
+  },
+  {
+    "name": "Active Inventory shows seeded comp340",
+    "ok": true,
+    "extra": "\tHOSTNAME\tRACK\tRU\tHEIGHT\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\ncom"
+  },
+  {
+    "name": "Active Inventory pager renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no horizontal overflow (Inventory)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Inventory record filter narrows server-side",
+    "ok": true,
+    "extra": "\tHOSTNAME\tRACK\tRU\tHEIGHT\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\npdu-kh03-b\n\tKH03\t—\t0\tpdu\t—\t—\t—\t—\t\n EDIT\n RE"
+  },
+  {
+    "name": "Unracked table renders API rows",
+    "ok": true,
+    "extra": "{\"rows\":25,\"hasUnr\":true,\"boxes\":25,\"assign\":25,\"batchBar\":true,\"count\":\"Selected: 0\",\"conflictFree\":true,\"retiredFree\":true}"
+  },
+  {
+    "name": "Unracked shows seeded unr* agents",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Unracked fails closed: no conflict rows",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Unracked excludes retired lifecycle",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Unracked batch bar + row checkboxes render",
+    "ok": true,
+    "extra": "{\"bar\":true,\"boxes\":25}"
+  },
+  {
+    "name": "Unracked assign-to-rack action renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Unracked select-all selects current page only",
+    "ok": true,
+    "extra": "{\"label\":\"Selected: 25\",\"checked\":25}"
+  },
+  {
+    "name": "no horizontal overflow (Unracked)",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "install job appears in Jobs",
     "ok": true,
     "extra": ""
@@ -287,7 +387,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 27s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 29s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
   },
   {
     "name": "seeded profile listed",
@@ -712,7 +812,7 @@
   {
     "name": "gen001 VNC not configured (explicit reason)",
     "ok": true,
-    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        gen001\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-18T02:48:28"
+    "extra": "\n  \n    \n      \n        \n  \n    \n      \n        \n      \n      \n        NODE OPERATIONS WORKSPACE\n        gen001\n        \n          \n            \n            KH03 / U7\n          \n          \n            \n            CPU\n          \n          \n            \n            freshest source 2026-09-20T10:12:29"
   },
   {
     "name": "comp342 evidence refreshed",

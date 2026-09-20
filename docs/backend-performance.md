@@ -30,6 +30,15 @@ browser ── same-origin fetch ──> Shiny ui(req)
 - The agent edge (`bin/cops-api` :3836) is untouched — it serves
   enrollment/heartbeat/installer to nodes, not browsers.
 
+> **Routing requirement — `uiPattern`**: `shinyApp()` defaults to
+> `uiPattern = "^/$"`, meaning `ui(req)` is only invoked for the exact
+> root path — every `/api/v1/*` request would fall through to httpuv's
+> 404 (in-process tests mask this because they call `cops_http_api()`
+> directly). `app.R` therefore passes
+> `uiPattern = "(?:/api.*|/)"`. Session, static-resource, and WebSocket
+> handlers run earlier in `joinHandlers`, so widening the pattern only
+> affects paths that would otherwise 404.
+
 ## Request lifecycle (`R/http_api.R`)
 
 1. `ui(req)` calls `cops_http_api(req)`; non-`/api/` paths return `NULL`
@@ -129,6 +138,61 @@ SQL-side equivalent of `Last-Event-ID`. Shiny WebSocket push remains
 the live-progress path for the SPA; the REST endpoint serves polling
 and API clients.
 
+## Browser-paginated fleet tables (schema v10)
+
+The four largest surfaces — Agents fleet, Active Inventory, Unracked
+Assets, and Jobs history — are browser-paginated against this API.
+The server emits a container plus a JS config (`renderUI`); the
+browser owns pagination.
+
+- `www/cops-api-client.js` — session header
+  (`X-COPS-Session` from `localStorage.cops_session_token`), query
+  serialization, `{ok,data,page,meta}` unwrap, `AbortController`
+  generation guard (a superseded fetch can never overwrite newer
+  page state), `ETag`/`If-None-Match` → 304 reuse.
+- `www/cops-paged-table.js` — shared controller: cursor stack with
+  Prev/Next, footer (row count + page indicator), loading/error
+  chrome, per-table row renderers, selection that survives page
+  navigation and same-cursor revalidation, and same-cursor polling
+  while visible job rows are in active states.
+- **Filter binding**: external Shiny filter inputs bind through
+  **jQuery-delegated** handlers on `document`. Two reasons:
+  selectize (`selectInput`) drives changes via
+  `$input.trigger('change')` — a jQuery-only event that a native
+  `addEventListener` never observes — and delegation keeps working
+  when `renderUI` replaces the input element.
+- **Server-side surface** (`R/read_models.R`, `R/job_store.R`):
+  - `assets`: `scope=all|unracked`, `state` (SQL port of
+    `cops_agent_status_label` precedence including the Unplaced/RIP
+    overlays — the label is materialized in a subquery so `state`
+    both filters and sorts), `profile`, `q`, `identity`, `update`,
+    `rack`, whitelisted sorts.
+  - `inventory`: `record=all|incomplete_only|complete_first`,
+    `profile`, `q`, `agent`, whitelisted sorts; natural-hostname
+    ordering uses the materialized `hostname_nat` key column
+    (zero-padded digit runs, written at refresh; registry schema
+    v10 adds `hostname_nat`/`bmc_user`/`bmc_check` +
+    `idx_inventory_rows_nat`).
+  - `jobs`: `q` (id/type/stage/message), `state`, `type`,
+    `parent`, whitelisted sorts; children resolve through an
+    indexed `parent_job_id` query (bounded); detail and event
+    routes require `jobs:details`.
+  - KPI strips are SQL aggregates (`GROUP BY`/`COUNT`) — never
+    page-derived counts.
+- **Bounded lookups**: commission picker, batch-apply preview, and
+  pending-asset helpers use indexed `IN ()`/LIMIT queries instead
+  of fleet-frame scans.
+- **Layout containment**: `.cops-asset-shell` is a
+  `minmax(0, 1fr)` grid with `min-width: 0` on grid/tab children —
+  the intentionally wide table scrolls inside `.cops-paged-wrap`
+  (`overflow-x: auto`) without inflating the page. Job children use
+  the distinct `cops-job-children-table` class.
+
+Scale fixture (`tests/test-p3-scale.R`): 2,000 assets + 100,000
+jobs — full keyset sweeps return exactly the seeded sets, page
+payloads stay bounded, and fleet aggregates (label counts, job
+status counts, dashboard summary) answer in tens of milliseconds.
+
 ## Testing
 
 - `tests/test-pagination.R` — sweep coverage, mid-sweep insert
@@ -136,4 +200,13 @@ and API clients.
   malformed/tampered cursors, EXPLAIN QUERY PLAN index checks.
 - `tests/test-http-api.R` — fall-through, 401/403/404/405, envelope and
   page contract, cursor errors → 400, ETag → 304, event resume,
-  dashboard/metrics.
+  dashboard/metrics, plus the P3 filter surface (assets
+  scope/state/q, inventory record/agent, jobs q/state/type/parent,
+  children).
+- `tests/test-p3-scale.R` — synthetic 2,000-asset/100,000-job
+  benchmark: exact cursor sweeps, bounded pages, aggregate timings.
+- `tests/ui/verify.js` + `tests/ui/seed.R` — real-browser fixture:
+  seeds 54 registry assets (unracked/conflict/retired/cert-expiring/
+  updating) and 88 jobs (fleet parent + children), then drives all
+  four tables — navigation, selectize-aware filters, pagination,
+  selection persistence, children rendering, overflow, contrast.

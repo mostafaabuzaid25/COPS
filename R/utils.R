@@ -209,3 +209,32 @@ cops_redact_secrets <- function(x) {
   }
   x
 }
+
+#' Natural-order sort key: zero-pads digit runs so hostname ordering is
+#' comp2 < comp10 instead of the lexicographic comp10 < comp2.  Shared by
+#' the server-rendered tables and the inventory_rows read-model column
+#' (hostname_nat) so SQL ORDER BY matches the historical UI order.
+cops_natural_key <- function(x) {
+  x <- as.character(x)
+  sapply(strsplit(x, "(?<=[0-9])(?=[^0-9])|(?<=[^0-9])(?=[0-9])",
+                  perl = TRUE),
+         function(ch) {
+           ch <- trimws(ch)
+           is_num <- grepl("^[0-9]+$", ch)
+           ch[is_num] <- sprintf("%010d",
+                                 suppressWarnings(as.numeric(ch[is_num])))
+           paste(ch, collapse = "")
+         }, USE.NAMES = FALSE)
+}
+
+#' Ask a browser-side paged table to re-read its CURRENT page — used after
+#' mutations (row update, profile set, inventory write) so the visible rows
+#' revalidate without resetting cursor position or selection.
+cops_paged_refresh <- function(session, ids) {
+  for (id in as.character(ids)) {
+    tryCatch(session$sendCustomMessage("cops:paged-refresh",
+                                       list(id = id)),
+             error = function(e) NULL)
+  }
+  invisible(TRUE)
+}

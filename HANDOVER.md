@@ -989,9 +989,55 @@ browser), sanity 58 PASS/0 FAIL.
   lease/stage/progress columns; legacy JSONL journal imported once.
 - Tests: `tests/test-pagination.R`, `tests/test-http-api.R` (auth,
   routing, envelope, cursor errors, ETag, event resume).  Doc:
-  `docs/backend-performance.md`.  Remaining planned work: converting
-  the fleet tables to server-side pagination, chunked maintenance
-  passes, rack-scoped/lazy drawer endpoints.
+  `docs/backend-performance.md`.  Remaining planned work: chunked
+  maintenance passes, rack-scoped/lazy drawer endpoints.
+
+### API-backed browser-paginated fleet tables (2026-09-20, schema v10)
+
+- **Real-HTTP routing**: `shinyApp()` defaults `uiPattern` to `^/$`
+  — only the exact root path ever reached `ui(req)`, so every
+  `/api/v1/*` request fell through to httpuv's 404 and the API only
+  worked when invoked in-process (tests masked this).  `app.R` now
+  uses `uiPattern = "(?:/api.*|/)"`: API paths reach `ui(req)`
+  (which already dispatches `/api/` to `cops_http_api`) while the
+  app page, static resources, and session/WebSocket handlers run
+  earlier in `joinHandlers` and are unaffected.
+- **Agents, Active Inventory, Unracked Assets, and Jobs history**
+  are browser-paginated: `www/cops-api-client.js` (session header,
+  envelope, AbortController generation guard, ETag/304) +
+  `www/cops-paged-table.js` (cursor stack, footer, loading/error
+  chrome, per-table renderers, selection across pages, same-cursor
+  polling for visible active jobs).  Containers are emitted by
+  `renderUI` configs (`agent_ui.R`, `app_server.R`) — no full-table
+  server renders, no full-history client loads.
+- **Filter binding gotcha**: external Shiny filter inputs bind via
+  jQuery-delegated handlers on `document`.  Selectize drives
+  `selectInput` changes through `$input.trigger('change')` — a
+  jQuery-only event invisible to native `addEventListener` — and
+  delegation survives `renderUI` element replacement.
+- **Server-side surface**: assets `scope=unracked` + `state`
+  (SQL port of `cops_agent_status_label` precedence incl.
+  Unplaced/RIP overlays), `profile`, `q`, `identity`, `update`,
+  `rack`, sort whitelist; inventory `record`
+  (all/incomplete_only/complete_first), `profile`, `q`, `agent`,
+  natural-hostname sort via materialized `hostname_nat` (registry
+  schema v10: `inventory_rows` + `hostname_nat`/`bmc_user`/
+  `bmc_check`, `idx_inventory_rows_nat`); jobs `q`, `state`,
+  `type`, `parent`, sort whitelist; job children via indexed
+  `parent_job_id` (bounded); detail/events gated on
+  `jobs:details`.  KPI strips are SQL aggregates.
+- **Bounded lookups**: commission picker, batch-apply preview, and
+  pending-asset helpers use indexed `IN ()`/LIMIT queries rather
+  than fleet-frame scans.
+- **Layout**: `.cops-asset-shell` grid is `minmax(0, 1fr)` with
+  `min-width: 0` children — wide tables scroll inside
+  `.cops-paged-wrap` without page-level overflow.  Job children use
+  `cops-job-children-table` (distinct from `cops-jobs-table`).
+- **Tests**: `tests/test-p3-scale.R` (2,000 assets + 100,000 jobs —
+  exact cursor sweeps, bounded pages, fast aggregates);
+  `tests/test-http-api.R` extended for the new filters; fixture
+  `tests/ui/seed.R` seeds 54 assets + 88 jobs; `tests/ui/verify.js`
+  drives all four tables in a real browser (181/181).
 
 ## Important files
 

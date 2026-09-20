@@ -432,3 +432,87 @@ cops_job_idem_key <- function(action, target = "global", qualifier = NULL) {
     key <- paste0(key, ":", as.character(qualifier))
   key
 }
+
+#' Single journal job by id/job_id — the paginated Jobs table's lazy
+#' detail lookup.  Returns the normalized record (same shape as
+#' cops_job_history rows) or NULL.
+cops_job_get <- function(job_id) {
+  jid <- as.character(job_id %||% "")[1L]
+  if (!nzchar(jid)) return(NULL)
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con)) return(NULL)
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  df <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT * FROM jobs WHERE job_id = ? OR id = ? LIMIT 1",
+    params = list(jid, jid)), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(NULL)
+  rec <- as.list(df[1, , drop = FALSE])
+  rec <- lapply(rec, function(v) if (is.na(v)) "" else v)
+  rec$progress <- as.numeric(rec$progress)
+  rec
+}
+
+#' Direct children of a parent job — indexed query on parent_job_id
+#' instead of scanning the 500-row history window the old UI held.
+#' Bounded: a fleet-wide fan-out can have thousands of children; the
+#' detail panel shows the newest `limit`.
+cops_jobs_children_db <- function(parent_job_id, limit = 250L) {
+  pid <- as.character(parent_job_id %||% "")[1L]
+  if (!nzchar(pid)) return(list())
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con)) return(list())
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  df <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT * FROM jobs WHERE parent_job_id = ?
+     ORDER BY started_at DESC, updated_at DESC LIMIT ?",
+    params = list(pid, as.integer(limit))), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(list())
+  lapply(seq_len(nrow(df)), function(i) {
+    rec <- as.list(df[i, , drop = FALSE])
+    rec <- lapply(rec, function(v) if (is.na(v)) "" else v)
+    rec$progress <- as.numeric(rec$progress)
+    rec
+  })
+}
+
+#' Jobs KPI aggregates — GROUP BY counts + a bounded completed-today
+#' count, so the Jobs header never needs the history rows themselves.
+cops_job_status_counts <- function() {
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con))
+    return(list(Active = 0L, Failed = 0L, `Completed Today` = 0L,
+                Queued = 0L, total = 0L))
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  grp <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT lower(COALESCE(status,'')) s, COUNT(*) n FROM jobs
+     GROUP BY s"), error = function(e) NULL)
+  today <- format(Sys.Date(), "%Y-%m-%d")
+  done_today <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT COUNT(*) n FROM jobs WHERE lower(COALESCE(status,'')) = 'done'
+      AND (COALESCE(finished_at,'') LIKE ? OR COALESCE(updated_at,'') LIKE ?)",
+    params = list(paste0(today, "%"), paste0(today, "%")))$n[1L],
+    error = function(e) 0L)
+  n_by <- function(states) {
+    if (is.null(grp) || !nrow(grp)) return(0L)
+    sum(grp$n[grp$s %in% states])
+  }
+  list(
+    Active = n_by(tolower(COPS_JOB_ACTIVE_STATES)),
+    Failed = n_by("failed"),
+    `Completed Today` = as.integer(done_today %||% 0L),
+    Queued = n_by("queued"),
+    total = if (is.null(grp)) 0L else sum(grp$n))
+}
+
+#' Distinct job types for the Jobs filter select — one index scan, not a
+#' full-history load.
+cops_job_types <- function() {
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con)) return(character(0))
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  df <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT DISTINCT COALESCE(job_type, type, 'job') t FROM jobs
+     WHERE COALESCE(job_type, type, '') != '' ORDER BY t"),
+    error = function(e) NULL)
+  if (is.null(df)) character(0) else as.character(df$t)
+}

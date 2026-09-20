@@ -13,6 +13,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### API-backed browser-paginated fleet tables (1.1.0.dev26)
+
+- **Four large server-rendered tables converted to API-backed,
+  browser-paginated surfaces**: Agents fleet, Active Inventory,
+  Unracked Assets, and Jobs history now fetch bounded keyset pages
+  from `/api/v1/assets`, `/api/v1/inventory`, and `/api/v1/jobs`
+  instead of receiving full-table server renders.  Page size 25,
+  cursor-stack Prev/Next, server-side filters/sorts, and SQL-side
+  aggregates keep every request bounded at fleet scale (verified
+  against 2,000 assets / 100,000 jobs — `tests/test-p3-scale.R`).
+- **`www/cops-api-client.js`**: shared fetch layer — session header
+  (`X-COPS-Session` from `localStorage.cops_session_token`), query
+  serialization, `{ok,data,page,meta}` envelope unwrap,
+  `AbortController` generation guard (a superseded fetch can never
+  overwrite newer page state), and `ETag`/`If-None-Match` → 304
+  cache reuse.
+- **`www/cops-paged-table.js`**: shared controller — cursor stack,
+  footer (row count/Page N/Prev/Next), loading+error chrome,
+  per-table renderers (agents/inventory/unracked/jobs), selection
+  that survives page navigation and same-cursor revalidation,
+  same-cursor polling for visible active job rows, and external
+  Shiny filter binding.  Filter events are bound via **jQuery
+  delegation on `document`** because selectize drives `selectInput`
+  changes through `$input.trigger('change')` — a jQuery-only event
+  a native `addEventListener` never sees — and because delegation
+  survives `renderUI` element replacement.
+- **Real-HTTP routing fix**: `shinyApp()` defaults `uiPattern` to
+  `^/$`, so `/api/v1/*` requests previously fell through to
+  httpuv's 404 — the in-process API only worked when called
+  in-process.  `app.R` now passes
+  `uiPattern = "(?:/api.*|/)"`; API paths reach `ui(req)` (which
+  already dispatched `/api/` to `cops_http_api`) while the app page,
+  static assets, and session/WebSocket handlers are untouched.
+- **Server-side filter/sort surface**: assets gains `scope`
+  (all/unracked), `state` (SQL port of `cops_agent_status_label`
+  precedence incl. Unplaced/RIP overlays), `profile`, `q`,
+  `identity`, `update`, `rack`, and a sort whitelist; inventory
+  gains `record` (all/incomplete_only/complete_first), `profile`,
+  `q`, `agent`, and natural-hostname ordering via a materialized
+  `hostname_nat` key column (schema v10); jobs gains `q`, `state`,
+  `type`, `parent`, and sort whitelist.  KPI strips read SQL
+  aggregates — never page-derived counts.
+- **Bounded lookups**: commission picker, batch-apply preview, and
+  pending-asset helpers use indexed `IN ()`/LIMIT queries instead
+  of scanning the fleet frame; job children resolve through an
+  indexed `parent_job_id` query (bounded), and job detail/events
+  are gated on `jobs:details`.
+- **Layout containment**: `.cops-asset-shell` grid uses
+  `minmax(0, 1fr)` with `min-width: 0` on grid/tab children — the
+  intentional wide-table scroll stays inside `.cops-paged-wrap`
+  (`overflow-x: auto`) and can no longer blow out the page.
+  Job-children detail table uses a distinct `cops-job-children-table`
+  class (no selector collision with the paginated table).
+- **Fixture coverage**: `tests/ui/seed.R` seeds 54 registry assets
+  (unracked, conflict, retired, cert-expiring, updating) and 88
+  jobs (fleet parent + children); `tests/ui/verify.js` drives all
+  four tables through a real browser — navigation, selectize-aware
+  filter drivers, pagination, selection persistence, children
+  rendering, overflow, and light/dark contrast. 181/181 PASS.
+
 ### In-process browser API + cursor pagination + inventory read model (1.1.0.dev25)
 
 - **`/api/v1/*` served in-process by Shiny**: `app.R` exposes

@@ -12,16 +12,22 @@ COPS_UNRACKED_PROFILE_CHOICES <- c("auto", "cpu", "gpu", "storage",
   "hypervisor", "dtn", "compute", "generic")
 
 #' Batch toolbar: selected counter + profile picker + apply button.
-#' `ns` prefixes every id; JS delegates clicks/selection inside the
-#' `data-batch-scope` container.
+#' `ns` prefixes every id; the cops-paged-table controller owns selection
+#' state (a persistent asset_id Set) inside the `data-batch-scope`
+#' container.  Select-all applies to the CURRENT PAGE ONLY — unloaded
+#' matching rows are never silently selected.
 cops_unracked_batch_bar <- function(ns_prefix = "") {
   div(class = "cops-unracked-batch",
     tags$label(class = "cops-unracked-selall",
       tags$input(type = "checkbox", class = "cops-unracked-checkall",
-                 `data-checkall` = ns_prefix),
-      " Select all"),
+                 `data-checkall` = ns_prefix,
+                 title = "Select all on this page only"),
+      " Select all (this page)"),
     span(class = "cops-unracked-count", `data-batch-count` = ns_prefix,
          "Selected: 0"),
+    tags$button(type = "button", class = "btn btn-sm btn-default",
+                `data-batch-clear` = ns_prefix,
+                icon("xmark"), " Clear selection"),
     selectInput(paste0(ns_prefix, "batch_profile"), "Profile",
                 choices = COPS_UNRACKED_PROFILE_CHOICES,
                 selected = "auto", width = "160px"),
@@ -31,90 +37,13 @@ cops_unracked_batch_bar <- function(ns_prefix = "") {
   )
 }
 
-#' The Unracked Assets table — one row per live unplaced agent.
-#' Columns per spec: checkbox, hostname, BMC IP, agent status, detected
-#' profile, effective profile, profile mode, last seen, version, identity
-#' state, action (ASSIGN TO RACK).
-cops_unracked_table <- function(assets, can_commission = FALSE,
-                                can_profile = FALSE, ns_prefix = "") {
-  if (is.null(assets) || !is.data.frame(assets) || !nrow(assets)) {
-    return(div(class = "cops-asset-empty",
-      div(class = "cops-asset-empty-icon", icon("circle-check")),
-      tags$strong("No unracked assets"),
-      tags$p("Every reporting agent currently has an inventory placement.")))
-  }
-  rows <- lapply(seq_len(nrow(assets)), function(i) {
-    a <- as.list(assets[i, , drop = FALSE])
-    aid <- cops_registry_str(a$asset_id)
-    host <- cops_or_dash(a$display_name, "unknown")
-    bmc <- cops_or_dash(a$bmc, "")
-    st_label <- cops_or_dash(a$status, "")
-    det <- cops_or_dash(a$detected_profile, "")
-    eff <- cops_or_dash(a$profile, "")
-    des <- tolower(cops_or_dash(a$desired_profile, ""))
-    mode <- toupper(cops_or_dash(a$profile_mode, "auto"))
-    istate <- cops_or_dash(a$identity_state, "clear")
-    ver <- cops_or_dash(a$agent_version, "")
-    seen <- cops_agent_seen_age(a$last_seen)
-    conflict <- identical(istate, "conflict")
-    tags$tr(class = if (conflict) "needs-attention" else NULL,
-      `data-asset` = aid,
-      tags$td(class = "cops-unracked-check",
-        tags$input(type = "checkbox", class = "cops-unracked-check",
-                   `data-profile-check` = aid,
-                   disabled = if (!can_profile) "disabled" else NULL)),
-      tags$td(class = "cops-asset-identity-cell",
-        div(class = "cops-asset-identity",
-          span(class = "cops-asset-device-icon", icon("server")),
-          div(tags$strong(HTML(cops_cluster_node_link(host))),
-              cops_agent_pill(st_label)))),
-      tags$td(span(class = "cops-asset-cell is-mono",
-                   if (nzchar(bmc)) bmc else "—")),
-      tags$td(as.character(cops_ds_pill(
-        cops_or_dash(a$state_label %||% st_label, ""),
-        cops_agent_state_kind(cops_or_dash(a$state_label %||%
-                                           st_label, ""))))),
-      tags$td(span(class = "cops-asset-cell is-mono",
-                   if (nzchar(det)) det else "—")),
-      tags$td(span(class = "cops-asset-cell is-mono",
-                   if (nzchar(eff)) eff else "—",
-                   # Desired-vs-effective stays visible until the agent
-                   # confirms the applied profile (spec: mismatch is not
-                   # hidden while a profile job is in flight/failed).
-                   if (nzchar(des) && !identical(des, "auto") &&
-                       !identical(tolower(eff), des))
-                     tags$small(class = "cops-asset-discovered",
-                       title = "Desired profile — awaiting agent apply",
-                       icon("arrow-right"), " ", toupper(des)))),
-      tags$td(as.character(cops_ds_pill(
-        mode, if (identical(mode, "AUTO")) "info" else "neutral"))),
-      tags$td(span(class = "cops-asset-cell", seen)),
-      tags$td(span(class = "cops-asset-cell is-mono",
-                   if (nzchar(ver)) ver else "—")),
-      tags$td(as.character(cops_ds_pill(
-        if (conflict) "Identity Conflict" else "Clear",
-        if (conflict) "bad" else "good"))),
-      tags$td(class = "cops-asset-row-actions",
-        if (can_commission) {
-          tags$button(type = "button",
-            class = "btn btn-xs btn-success",
-            `data-unracked-assign` = aid,
-            icon("plus"), " Assign to Rack")
-        } else {
-          span(class = "cops-muted", "—")
-        })
-    )
-  })
-  tagList(
-    tags$table(class = "table table-condensed cops-inv-table cops-unracked-table",
-      tags$thead(tags$tr(
-        tags$th(""),
-        tags$th("HOSTNAME"), tags$th("BMC IP"), tags$th("AGENT STATUS"),
-        tags$th("DETECTED"), tags$th("EFFECTIVE"), tags$th("MODE"),
-        tags$th("LAST SEEN"), tags$th("VERSION"), tags$th("IDENTITY"),
-        tags$th("ACTION"))),
-      tags$tbody(rows)))
-}
+#' The Unracked Assets table is rendered by the cops-paged-table browser
+#' controller (kind="unracked" in www/cops-paged-table.js) against
+#' /api/v1/assets?scope=unracked — no R-side row renderer exists anymore.
+#' Columns: checkbox, hostname, BMC IP, agent status, detected profile,
+#' effective profile, profile mode, last seen, version, identity state,
+#' action (ASSIGN TO RACK).
+.cops_unracked_table_removed <- function() NULL
 
 #' asset_id -> {hostname, bmc_ip, profile} map for the commission modal's
 #' client-side prefill (selection fills the form without a round trip).

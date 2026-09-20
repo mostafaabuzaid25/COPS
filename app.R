@@ -175,6 +175,8 @@ fluidPage(
     tags$script(src = paste0("action-busy.js?v=", as.integer(file.info("www/action-busy.js")$mtime))),
     tags$script(src = paste0("confirm-modal.js?v=", as.integer(file.info("www/confirm-modal.js")$mtime))),
     tags$script(src = paste0("rack-interactions.js?v=", as.integer(file.info("www/rack-interactions.js")$mtime))),
+    tags$script(src = paste0("cops-api-client.js?v=", as.integer(file.info("www/cops-api-client.js")$mtime))),
+    tags$script(src = paste0("cops-paged-table.js?v=", as.integer(file.info("www/cops-paged-table.js")$mtime))),
     tags$script(src = paste0("agent-fleet.js?v=", as.integer(file.info("www/agent-fleet.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
     tags$script(src = paste0("issues.js?v=", as.integer(file.info("www/issues.js")$mtime))),
@@ -368,4 +370,4 @@ if (!is.null(COPS_PUBLIC_REPORTS_ROOT) && dir.exists(COPS_PUBLIC_REPORTS_ROOT)) 
 addResourcePath("documentation-assets",
                 normalizePath(file.path(getwd(), "docs", "infographics"), mustWork = TRUE))
 
-shinyApp(ui, server)
+shinyApp(ui, server, uiPattern = "(?:/api.*|/)")
