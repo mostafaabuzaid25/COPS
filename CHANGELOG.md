@@ -13,6 +13,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Reverse-tunnel port collision + BMC console TLS policy (1.1.0.dev28)
+
+- **Tunnel remote HTTP port moved to 8388** (`config/site.yml`,
+  `deploy/systemd/cops.env`, `deploy/nginx/cops-ssl.conf`): on frontend
+  hosts that are also managed nodes, `cops-updater` holds
+  `0.0.0.0:3837`, so the reverse forward `-R 127.0.0.1:3837` always
+  failed (`remote port forwarding failed` → crash-loop, 502 via nginx).
+  `COPS_TUNNEL_HTTP_REMOTE_PORT=8388` and the nginx upstream
+  `proxy_pass http://127.0.0.1:8388;` restore the path.
+- **`COPS_TUNNEL_KEY` defaults to `/root/.ssh/id_rsa`** in the env
+  template (the deployed `id_ed25519` path did not exist; ssh fell back
+  to `id_rsa` anyway — now explicit).
+- **`bmc_console_insecure_tls: "true"` site policy** (`config/site.yml`):
+  BMC web consoles present self-signed certificates that kiosk-mode
+  Chromium cannot click through; the opt-in flag emits
+  `--ignore-certificate-errors --allow-insecure-localhost` on every
+  `bmc_web` session launch and is recorded in the audit log.
+
 ### Standardized background job engine (1.1.0.dev27)
 
 - **Durable job engine in `jobs.sqlite`** (`R/jobs/engine.R`,

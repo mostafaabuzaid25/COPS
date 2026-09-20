@@ -7,7 +7,9 @@ fnd: "192.168.216.44"
 fnd_port: 443
 shiny_port: 3838
 websockify_port: 6080
-tunnel_port: 3837
+# Remote (frontend) loopback port for the reverse tunnel. 3837 collides with
+# the cops-updater listener on the frontend host, so the tunnel binds 8388.
+tunnel_port: 8388
 admin_email: "admin@example.edu"
 institutional_domain: "example.edu"
 from_name: "COPS Cluster Operations"
@@ -28,6 +30,10 @@ cache_dir: "/var/cache/cops-hpc-ops"
 collection_dir: "/etc/cops-hpc-ops/collection"
 collection_merged_file: "/etc/cops-hpc-ops/collection/merged/all.json"
 log_dir: "/var/log/cops-hpc-ops"
+# BMC web consoles (iDRAC etc.) present self-signed certificates the kiosk
+# Chromium cannot click through interactively. Site policy: accept them —
+# the flag is emitted on every bmc_web session and recorded in the audit log.
+bmc_console_insecure_tls: "true"
 console_token_file: "/etc/cops-hpc-ops/console-tokens"
 console_ttl: 3600
 console_log_dir: "/var/log/cops-hpc-ops"
