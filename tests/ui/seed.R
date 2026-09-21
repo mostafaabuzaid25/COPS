@@ -66,7 +66,12 @@ rack_rows <- c(
   # a stale merged node entry, but no SNMP asset -> not-configured drawer.
   # hpcc-pdu-KH07 has an SNMP asset row but no snapshot -> first-poll state.
   "hpcc-pdu-KH06,KH06,1.1,1,pdu,10.0.239.27,,unknown",
-  "hpcc-pdu-KH07,KH07,1.1,1,pdu,10.0.239.28,,unknown"
+  "hpcc-pdu-KH07,KH07,1.1,1,pdu,10.0.239.28,,unknown",
+  # R26 alias case: the INVENTORY name is comp345 but the snapshot/registry
+  # canonical form is compt345 — the compNNN<->comptNNN divergence the live
+  # fleet carries.  Resolution must ride the registry alias, never a name
+  # transform; the node's draw lands in KH05 and it is NOT unracked.
+  "comp345,KH05,30,1,cpu,,,"
 )
 for (rk in 4:12) {
   for (d in 1:3) {
@@ -159,7 +164,8 @@ now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 # aggregate and /api/v1/racks read) and the modes$power wrapper the slot
 # overview/draw mode renders.  NULL -> explicit not_collected envelope:
 # missing telemetry is never a fake zero.
-node <- function(h, power = "on", manufacturer = "", power_w = NULL) {
+node <- function(h, power = "on", manufacturer = "", power_w = NULL,
+                 rack = "KH03", ru = "4") {
   power_env <- if (is.null(power_w)) {
     list(value = NULL, status = "not_collected", unit = "W",
          source = "ipmi_sdr", collected_at = now)
@@ -169,7 +175,7 @@ node <- function(h, power = "on", manufacturer = "", power_w = NULL) {
          collected_at = now)
   }
   list(
-    hostname = h, node = h, rack = "KH03", ru = "4", profile = "CPU",
+    hostname = h, node = h, rack = rack, ru = ru, profile = "CPU",
     cluster = "ui-test", power = power,
     # The drawer reads node$ssh$status — a bare ssh_status string would
     # partial-match node$ssh and crash the overview tab.  Production nodes
@@ -205,7 +211,11 @@ nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc.",
                              power_w = 250),
               comp341 = node("comp341", "off", manufacturer = "Dell Inc."),
               hpe001 = node("hpe001", manufacturer = "HPE", power_w = 300),
-              gen001 = node("gen001", power_w = 220))
+              gen001 = node("gen001", power_w = 220),
+              # Snapshot key uses the canonical compt345 form while racks.csv
+              # says comp345 — the registry alias bridges them (seeded below).
+              compt345 = node("compt345", manufacturer = "Dell Inc.",
+                              power_w = 310, rack = "KH05", ru = "30"))
 # comp342 — DRAINED + zero jobs + fresh Slurm evidence + bound credential:
 # the only fixture node that passes the power safety interlock, used to
 # prove the shared confirmation modal stages OOB power correctly.
@@ -347,6 +357,18 @@ seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
            rack = "KH03", ru = "6", height = "1",
            bmc_ip = "192.0.2.50", agent_bmc_ip = "192.0.2.50",
            detected_profile = "cpu")
+# compt345: the canonical asset whose inventory row says comp345 — the
+# registry alias is the ONLY bridge, matching the live compNNN/comptNNN
+# name-form divergence.  No naming-rule fallback exists by design.
+seed_asset("as-compt345", "agent-compt345", "compt345", status = "healthy",
+           last_seen = ago(75), inventory_state = "racked",
+           in_inventory = 1L, inventory_present = 1L,
+           rack = "KH05", ru = "30", height = "1",
+           detected_profile = "cpu")
+cops_registry_add_alias("as-compt345", "comp345", "fixture", "authoritative",
+                        reg_con)
+cops_registry_add_alias("as-compt345", "compt345", "fixture", "authoritative",
+                        reg_con)
 # Unracked live agents — enough rows that limit=25 produces >= 2 pages.
 for (i in seq_len(40)) {
   h <- sprintf("unr%03d", i)

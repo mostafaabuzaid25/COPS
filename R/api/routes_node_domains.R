@@ -190,9 +190,15 @@ cops_api_rack_context <- function(con) {
   idx <- cops_api_rack_node_index(nodes, con)
   path <- if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else ""
   layout <- tryCatch(cops_load_local_racks(path), error = function(e) NULL)
+  resolve_key <- function(nm, nodes) {
+    k <- tolower(as.character(nm)[1L])
+    if (length(k) == 0L || is.na(k) || !nzchar(k)) return(NULL)
+    idx[[k]]
+  }
   list(
     nodes = nodes,
     resolve = cops_api_rack_resolver(nodes, idx),
+    resolve_key = resolve_key,
     layout = layout,
     pdu_config = tryCatch(cops_load_rack_pdu_config(), error = function(e) NULL),
     default_h = if (exists("RACK_DEFAULT_HEIGHT")) RACK_DEFAULT_HEIGHT else 42L)
@@ -204,7 +210,7 @@ cops_api_rack_context <- function(con) {
 #' Missing is explicit: power_w/coverage/capacity are NA -> null, never 0.
 cops_api_rack_power_block <- function(rack_name, entry, rcx) {
   devices <- if (!is.null(entry)) entry$devices else list()
-  power <- cops_rack_power_aggregate(devices, rcx$resolve)
+  power <- cops_rack_power_aggregate(devices, rcx$nodes, rcx$resolve_key)
   capacity <- NA_real_
   if (!is.null(entry) && exists("cops_rack_pdu_slots") &&
       exists("cops_rack_pdu_capacity_w")) {

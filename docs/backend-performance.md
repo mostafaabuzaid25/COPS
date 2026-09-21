@@ -307,7 +307,9 @@ status counts, dashboard summary) answer in tens of milliseconds.
   uses, run over the layout's device list (one record per inventory
   row, so multi-U devices count once and quarantined placements never
   reach it) resolved against the active snapshot via a bulk node index
-  (no per-row `cops_resolve_node` registry walk).
+  (`resolve_key`, no per-row `cops_resolve_node` registry walk).
+  Aggregation dedupes on the resolved snapshot key, so duplicate
+  inventory rows claiming one physical server contribute once.
   `GET /api/v1/racks/<rack>` returns one rack's placement rows + light
   asset fields via `idx_inventory_rows_rack` — never the whole
   datacenter — with per-row power provenance (`power_w`,

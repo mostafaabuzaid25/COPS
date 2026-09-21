@@ -306,4 +306,195 @@ for (pdf_theme in list(COPS_PDF_THEME_COLOR, COPS_PDF_THEME_BW)) {
   unlink(rendered_pdf)
 }
 
+# --- R26 power contributor trace + sparse coverage --------------------------
+# Live-data mapping audit: the global "N / M servers reporting" KPI sums the
+# same per-rack aggregates the headers render, so every contributor must be
+# traceable to exactly one rack, and every unracked reporter must be
+# reported — never silently dropped.
+
+# cops_power_contributors on the mreg fixture: pw01/pw03 report (400+300),
+# pw02/pw04/pw06 resolve but lack valid readings, pw05 has no snapshot node,
+# sw01 is a switch (never a power row).
+contrib <- cops_power_contributors(mreg, mreg_layout)
+by_host <- vapply(contrib, function(r) r$hostname, "")
+expect(identical(length(contrib), 6L),
+       "contributor trace emits one row per server device + unracked reporters")
+expect(identical(by_host[1:6], c("pw01", "pw02", "pw03", "pw04", "pw05", "pw06")),
+       "contributor rows sort by rack RU desc (U10,U9,U8,U6,U3,U2)")
+st <- stats::setNames(vapply(contrib, function(r) r$resolution_status, ""), by_host)
+expect(identical(st[["pw01"]], "OK") && identical(st[["pw03"]], "OK"),
+       "finite ok-status readings classify OK")
+expect(identical(st[["pw02"]], "INVALID_POWER") &&
+       identical(st[["pw04"]], "INVALID_POWER") &&
+       identical(st[["pw06"]], "INVALID_POWER"),
+       "resolved nodes without a valid reading classify INVALID_POWER")
+expect(identical(st[["pw05"]], "ALIAS_NOT_RESOLVED"),
+       "an inventory device with no snapshot node classifies ALIAS_NOT_RESOLVED")
+expect(!"sw01" %in% by_host,
+       "non-server kinds never appear in the contributor trace")
+# sum(contributor power) == rack aggregate == KPI total — one number, three views.
+ok_w <- vapply(contrib, function(r) if (identical(r$resolution_status, "OK")) r$power_w else NA_real_, 0)
+expect(identical(sum(ok_w[is.finite(ok_w)]), mreg$racks$RA$power_w),
+       "contributor watts sum to the rack aggregate exactly")
+expect(identical(cops_rack_workspace_summary(mreg)$power_w, mreg$racks$RA$power_w),
+       "workspace KPI equals the rack aggregate sum")
+
+# UNRACKED reporter: a snapshot node with power that no device claims.
+mreg2_nodes <- mreg_nodes
+mreg2_nodes$loose01 <- list(bmc = list(power_state = "on",
+            power_w = list(value = 99, status = "ok", unit = "W")))
+mreg2 <- cops_merge_local_racks(list(nodes = mreg2_nodes), mreg_layout)
+contrib2 <- cops_power_contributors(mreg2, mreg_layout)
+st2 <- stats::setNames(vapply(contrib2, function(r) r$resolution_status, ""),
+                       vapply(contrib2, function(r) r$hostname, ""))
+expect(identical(st2[["loose01"]], "UNRACKED") && "loose01" %in% mreg2$unracked,
+       "a reporting node outside the layout is UNRACKED, not lost")
+expect(identical(mreg2$racks$RA$power_w, 700) &&
+       identical(cops_rack_workspace_summary(mreg2)$power_w, 700),
+       "LIVE RACK POWER counts physically racked reporters only")
+
+# Sparse coverage fixture (spec CASE A/B): five racks, reporters only in KH03.
+sparse_csv <- tempfile(fileext = ".csv")
+writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+             "r1a,KH01,10,1,cpu,,,", "r1b,KH01,11,1,cpu,,,",
+             "r3a,KH03,20,1,cpu,,,", "r3b,KH03,21,1,cpu,,,",
+             "r5a,KH05,30,1,cpu,,,", "r5b,KH05,31,1,cpu,,,",
+             "r7a,KH07,10,1,cpu,,,", "r9a,KH09,10,1,cpu,,,"), sparse_csv)
+sparse_layout <- cops_load_local_racks(sparse_csv)
+sparse_nodes <- list(
+  r3a = list(hostname = "r3a", bmc = list(power_state = "on",
+             power_w = list(value = 1900, status = "ok", unit = "W"))),
+  r3b = list(hostname = "r3b", bmc = list(power_state = "on",
+             power_w = list(value = 1900, status = "ok", unit = "W"))),
+  # A resolved-but-not-reporting node keeps INVALID_POWER honest.
+  r5a = list(hostname = "r5a", bmc = list(power_state = "on", power_w = NA_real_)))
+sparse <- cops_merge_local_racks(list(nodes = sparse_nodes), sparse_layout)
+sparse_sum <- cops_rack_workspace_summary(sparse)
+expect(identical(sparse_sum$power_w, 3800) &&
+       identical(as.integer(sparse_sum$power_reporting), 2L) &&
+       identical(as.integer(sparse_sum$power_expected), 8L),
+       "sparse fixture KPI totals only KH03's two reporters over 8 racked servers")
+# Structural per-rack check (spec 7): every rack's power_w/reporting/missing
+# recomputes from its own device list — never inherited, never averaged.
+for (rn in names(sparse$racks)) {
+  rk <- sparse$racks[[rn]]
+  expect(identical(rk$power_w, cops_rack_power_aggregate(
+    sparse_layout$racks[[rn]]$devices, sparse$nodes, cops_resolve_node
+  )$power_w), sprintf("rack %s power_w must equal its own device aggregate", rn))
+}
+expect(is.null(sparse$racks$KH01$power_w) && is.null(sparse$racks$KH09$power_w),
+       "zero-reporter racks carry NULL draw (sparse coverage is not a bug)")
+expect(grepl("3.80 kW", as.character(cops_rack_power_header_ui(sparse$racks$KH03)),
+             fixed = TRUE),
+       "the one reporting rack renders its numeric draw")
+for (rn in c("KH01", "KH05", "KH07", "KH09")) {
+  html <- as.character(cops_rack_power_header_ui(sparse$racks[[rn]]))
+  exp_n <- sparse$racks[[rn]]$power_servers_missing +
+           sparse$racks[[rn]]$power_servers_reporting
+  expect(grepl("DRAW", html, fixed = TRUE) &&
+         grepl(sprintf("0/%d reporting", exp_n), html, fixed = TRUE),
+         sprintf("zero-reporter rack %s must label DRAW — with 0/N coverage", rn))
+}
+expect(grepl("power: no data (0/2 reporting)",
+             cops_rack_summary_text(sparse$racks$KH01), fixed = TRUE),
+       "rack subtitle exposes 0/N coverage when draw is unavailable")
+unlink(sparse_csv)
+
+# Alias resolution (spec 4/5): inventory comp340 <-> snapshot compt340 through
+# the REAL registry — the same name-form divergence the live fleet carries.
+# identity_registry.R sits under R/identity/ (not in the flat source loop).
+if (file.exists("R/identity/identity_registry.R"))
+  source("R/identity/identity_registry.R")
+if (exists("cops_registry_init", mode = "function")) {
+  reg_tmp <- tempfile("cops-power-alias-")
+  dir.create(reg_tmp, recursive = TRUE)
+  old_reg <- Sys.getenv("COPS_AGENT_REGISTRY", unset = NA)
+  Sys.setenv(COPS_AGENT_REGISTRY = file.path(reg_tmp, "agent-registry.sqlite"))
+  acon <- cops_registry_db()
+  cops_registry_init(acon)
+  cops_registry_upsert_asset(list(asset_id = "node-alias340",
+                                  inventory_name = "comp340",
+                                  os_hostname = "compt340",
+                                  slurm_name = "compt340",
+                                  fqdn = "compt340.example.test"), acon)
+  cops_registry_add_alias("node-alias340", "comp340", "test", "authoritative", acon)
+  cops_registry_add_alias("node-alias340", "compt340", "test", "authoritative", acon)
+  alias_csv <- tempfile(fileext = ".csv")
+  writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+               "comp340,KX1,10,1,cpu,,,",
+               "comp341,KX1,11,1,cpu,,,"), alias_csv)
+  alias_layout <- cops_load_local_racks(alias_csv)
+  alias_nodes <- list(
+    compt340 = list(hostname = "compt340", bmc = list(power_state = "on",
+                    power_w = list(value = 412, status = "ok", unit = "W"))),
+    compt341 = list(hostname = "compt341", bmc = list(power_state = "on",
+                    power_w = list(value = 385, status = "ok", unit = "W"))))
+  cops_registry_upsert_asset(list(asset_id = "node-alias341",
+                                  inventory_name = "comp341",
+                                  os_hostname = "compt341"), acon)
+  cops_registry_add_alias("node-alias341", "comp341", "test", "authoritative", acon)
+  amerge <- cops_merge_local_racks(list(nodes = alias_nodes), alias_layout)
+  expect(identical(amerge$racks$KX1$power_w, 797),
+         "rack aggregate resolves inventory compNNN to snapshot comptNNN via registry")
+  expect(identical(amerge$nodes$compt340$location$rack, "KX1") &&
+         identical(amerge$nodes$compt340$location$rack_unit, 10L),
+         "alias-resolved node gets its rack location, not location=NULL")
+  expect(!"compt340" %in% amerge$unracked && !"compt341" %in% amerge$unracked,
+         "alias-resolved nodes must not be reported unracked while racked")
+  ac <- cops_power_contributors(amerge, alias_layout)
+  ast <- stats::setNames(vapply(ac, function(r) r$resolution_status, ""),
+                         vapply(ac, function(r) r$hostname, ""))
+  expect(identical(ast[["comp340"]], "OK") && identical(ast[["comp341"]], "OK"),
+         "contributor trace resolves the alias pair to OK")
+  ac340 <- ac[[which(vapply(ac, function(r) r$hostname, "") == "comp340")]]
+  expect(identical(ac340$resolved_as, "os_hostname") &&
+         identical(ac340$node_key, "compt340") &&
+         identical(ac340$asset_id, "node-alias340") &&
+         identical(ac340$inventory_name, "comp340") &&
+         identical(ac340$os_hostname, "compt340") &&
+         identical(ac340$slurm_name, "compt340") &&
+         identical(ac340$fqdn, "compt340.example.test"),
+         "contributor row names the canonical field that resolved the alias")
+  tbl <- cops_power_contributors_table(ac)
+  expect(grepl("comp340", tbl, fixed = TRUE) &&
+         grepl("412", tbl, fixed = TRUE) && grepl("OK", tbl, fixed = TRUE),
+         "contributor table renders the deterministic audit row")
+
+  # DUPLICATE_IDENTITY: a second inventory row that resolves to an already-
+  # claimed snapshot key must be flagged, never double-counted.
+  cops_registry_add_alias("node-alias340", "alt340", "test", "authoritative", acon)
+  dup_csv <- tempfile(fileext = ".csv")
+  writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+               "comp340,KX1,10,1,cpu,,,",
+               "alt340,KX1,11,1,cpu,,,"), dup_csv)
+  dup_layout <- cops_load_local_racks(dup_csv)
+  dup_merge <- cops_merge_local_racks(
+    list(nodes = list(compt340 = alias_nodes$compt340)), dup_layout)
+  expect(identical(dup_merge$racks$KX1$power_w, 412),
+         "two inventory rows resolving to one node still contribute once")
+  dc <- cops_power_contributors(dup_merge, dup_layout)
+  dst <- vapply(dc, function(r) r$resolution_status, "")
+  expect(identical(sum(dst == "DUPLICATE_IDENTITY"), 1L) &&
+         identical(sum(dst == "OK"), 1L),
+         "exactly one row claims compt340; the other is DUPLICATE_IDENTITY")
+  unlink(dup_csv)
+
+  # RACK_NOT_FOUND: a reporter whose claimed rack is absent from the layout.
+  wr_data <- cops_merge_local_racks(list(nodes = list(
+    stray = list(hostname = "stray", rack = "KH99",
+                 bmc = list(power_state = "on",
+                            power_w = list(value = 50, status = "ok"))))),
+    alias_layout)
+  wr <- cops_power_contributors(wr_data, alias_layout)
+  wrst <- stats::setNames(vapply(wr, function(r) r$resolution_status, ""),
+                          vapply(wr, function(r) r$hostname, ""))
+  expect(identical(wrst[["stray"]], "RACK_NOT_FOUND"),
+         "a reporter claiming a rack outside the layout is RACK_NOT_FOUND")
+
+  cops_registry_close(acon)
+  if (!is.na(old_reg)) Sys.setenv(COPS_AGENT_REGISTRY = old_reg)
+  else Sys.unsetenv("COPS_AGENT_REGISTRY")
+  unlink(alias_csv); unlink(reg_tmp, recursive = TRUE)
+}
+
 cat("rack workspace UI tests: OK\n")

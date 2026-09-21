@@ -556,8 +556,15 @@ cops_rack_power_header_ui <- function(rack) {
   missing <- as.integer(cops_safe_num(rack$power_servers_missing, 0))
   expected <- reporting + missing
   if (!is.finite(draw) || reporting < 1L) {
+    # Keep the coverage denominator visible even with zero reporters —
+    # "DRAW — · 0/8" distinguishes sparse telemetry (no sensors reporting)
+    # from a rack that carries no servers at all (0/0 hidden: the dash alone
+    # already says there is nothing to report).
     return(div(class = "cops-rack-power-summary is-unavailable",
-               span(class = "cops-rack-power-label", "DRAW —")))
+               span(class = "cops-rack-power-label", "DRAW —"),
+               if (expected > 0L)
+                 span(class = "cops-rack-power-coverage",
+                      sprintf("0/%d reporting", expected))))
   }
 
   rated <- cops_rack_pdu_capacity_w(rack)
@@ -604,7 +611,11 @@ cops_rack_summary_text <- function(rack) {
     }
     parts <- c(parts, txt)
   } else {
-    parts <- c(parts, "power: no data")
+    expected <- as.integer(cops_safe_num(rack$power_servers_reporting, 0)) +
+      as.integer(cops_safe_num(rack$power_servers_missing, 0))
+    parts <- c(parts, if (expected > 0L)
+      sprintf("power: no data (0/%d reporting)", expected)
+      else "power: no data")
   }
   paste(parts, collapse = "  \u00b7  ")
 }

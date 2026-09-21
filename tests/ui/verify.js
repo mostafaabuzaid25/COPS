@@ -1038,15 +1038,16 @@ async function waitBadge(page, re, timeout) {
   // must also survive mode switches, search, paging, and drawer toggles —
   // the production regression blanked it on any re-render.
   step('Racks → rack power contract');
-  const kh03PowerText = () => evalSafe(page, () => {
+  const rackPowerText = (rn) => evalSafe(page, (name) => {
     const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
       .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
-        .trim() === 'KH03');
+        .trim() === name);
     if (!wrap) return '';
     const g = s => ((wrap.querySelector(s) || {}).innerText || '').trim();
     return [g('.cops-rack-power-label'), g('.cops-rack-power-value'),
             g('.cops-rack-power-coverage')].join('|');
-  }, '', 10000);
+  }, '', 10000, rn);
+  const kh03PowerText = () => rackPowerText('KH03');
   const kh03Power = await kh03PowerText();
   check('rack header carries numeric draw (0.95 kW)',
         /0\.95 kW/.test(kh03Power), kh03Power || 'no header');
@@ -1066,6 +1067,31 @@ async function waitBadge(page, re, timeout) {
   }, '', 10000);
   check('zero-reporting rack shows DRAW —, not 0.00 kW',
         /DRAW —/.test(kh01Power) && !/0\.00 kW/.test(kh01Power), kh01Power);
+  check('zero-reporting rack labels coverage 0/1 reporting',
+        /0\/1 reporting/.test(kh01Power), kh01Power);
+  // Sparse coverage (spec CASE A): the filler racks carry servers but no
+  // readings — DRAW — must still carry its 0/N denominator so an operator
+  // can tell "no telemetry" from "no servers".
+  const kh04Power = await rackPowerText('KH04');
+  check('zero-reporter filler rack shows DRAW — with 0/3 reporting',
+        /DRAW —/.test(kh04Power) && /0\/3 reporting/.test(kh04Power),
+        kh04Power || 'no header');
+  // Alias case (spec CASE B): racks.csv says comp345 while the snapshot key
+  // and registry canonical form are compt345 — resolution must ride the
+  // registry alias, land the draw in KH05, and show 310 W of 4 servers.
+  const kh05Power = await rackPowerText('KH05');
+  check('alias-resolved rack KH05 carries numeric draw (0.31 kW, 1/4)',
+        /0\.31 kW/.test(kh05Power) && /1\/4/.test(kh05Power),
+        kh05Power || 'no header');
+  // Global KPI must equal the sum of rack reporting counts: 4 KH03
+  // reporters + 1 KH05 alias reporter over 34 racked server rows.
+  const kpiCoverage = await evalSafe(page, () => {
+    const kpi = Array.from(document.querySelectorAll('.cops-ds-kpi'))
+      .find(k => /servers reporting/.test(k.innerText || ''));
+    return kpi ? (kpi.innerText || '').replace(/\s+/g, ' ').trim() : '';
+  }, '', 10000);
+  check('global KPI reconciles: 5 / 34 servers reporting',
+        /5\s*\/\s*34\s*servers reporting/.test(kpiCoverage), kpiCoverage);
 
   // Drawer open/close must not blank the header.  Close reliably — Escape
   // can race the drawer, and a lingering .modal/.modal-backdrop swallows

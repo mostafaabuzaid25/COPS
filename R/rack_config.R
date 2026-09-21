@@ -801,26 +801,33 @@ cops_build_local_rack_slots <- function(rack_entry) {
 #' `devices` holds ONE record per inventory row (the layout loader drops
 #' quarantined/invalid placements before they reach the list), so a multi-U
 #' device contributes exactly once — unlike per-RU slots there is no origin
-#' bookkeeping here.  `resolve` maps a device name to its snapshot node
-#' record or NULL: the merge path passes cops_resolve_node() resolution, the
-#' API path passes a bulk snapshot index so /racks stays a single pass.
+#' bookkeeping here.  `resolve_key(nm, nodes)` maps a device name to its
+#' snapshot KEY or NULL: the merge path passes cops_resolve_node(), the API
+#' path passes its bulk index lookup — both already dedupe by key, so two
+#' inventory rows that resolve to the same physical server contribute once
+#' and count once in the denominator.
 #'
 #' Only finite, ok-status readings add watts (cops_power_draw_w); a missing
 #' node, absent envelope, non-ok status, or NA/NaN/Inf value counts as
 #' missing — never zero, and a bad reading can never poison the total.
 #' Returns the exact fields the rack view/header consume.
-cops_rack_power_aggregate <- function(devices, resolve) {
+cops_rack_power_aggregate <- function(devices, nodes, resolve_key) {
   # Doubles, not integers: the merged rack object has always carried
   # numeric (non-integer) counts and tests/UI read them through
   # as.integer()/cops_safe_num() — keep the published shape stable.
   total <- 0
   reporting <- 0
   missing <- 0
+  seen <- new.env(parent = emptyenv())
   for (dev in devices %||% list()) {
     if (!isTRUE(dev$is_server)) next
     if (!nzchar(cops_or_dash(dev$device, ""))) next
-    node <- resolve(dev$device)
-    pw <- cops_power_draw_w(node)
+    key <- resolve_key(dev$device, nodes)
+    if (!is.null(key)) {
+      if (!is.null(seen[[key]])) next   # one physical server, one contribution
+      seen[[key]] <- TRUE
+    }
+    pw <- cops_power_draw_w(if (is.null(key)) NULL else nodes[[key]])
     if (is.finite(pw)) {
       total <- total + pw
       reporting <- reporting + 1
@@ -831,6 +838,168 @@ cops_rack_power_aggregate <- function(devices, resolve) {
   list(power_w = if (reporting > 0) total else NULL,
        power_servers_reporting = reporting,
        power_servers_missing = missing)
+}
+
+#' Diagnostic power-contributor trace — one record per physical server
+#' inventory row, plus one per power-reporting snapshot node that no rack
+#' device claims.  Used by tests and headless audits to reconcile the rack
+#' KPI ("N / M servers reporting") against per-rack aggregates and to name
+#' exactly which identity step drops a reading.
+#'
+#' Records carry: node_key (snapshot key or ""), asset_id, hostname (the
+#' inventory device name or the snapshot key for unclaimed nodes),
+#' os_hostname, inventory_name, slurm_name, fqdn, bmc_ip, rack, ru,
+#' power_w, power_status (the envelope's own status via
+#' cops_power_draw_status), resolved_as (which canonical name form
+#' matched), and resolution_status:
+#'   OK                  - device resolved; finite ok-status reading
+#'   INVALID_POWER       - device resolved; reading absent/non-finite/non-ok
+#'   ALIAS_NOT_RESOLVED  - inventory device maps to no snapshot node
+#'   DUPLICATE_IDENTITY  - a later device row resolves to an already-claimed
+#'                         snapshot key (one physical server, two rows)
+#'   UNRACKED            - snapshot node reports power, no rack device claims
+#'                         it (member of data$unracked, or unracked-equivalent)
+#'   NO_INVENTORY_ROW    - unclaimed reporter when data$unracked is absent
+#'   RACK_NOT_FOUND      - reporter claims a rack name absent from the layout
+#' Sort order is deterministic: rack, then RU (desc), then hostname — the
+#' same presentation order the rack view uses.
+#'
+#' Best-effort registry enrichment for the trace — resolves any alias form
+#' to its asset row.  Guarded so headless test rigs that skip
+#' identity_registry.R still emit the core columns.
+cops_power_contributor_asset <- function(name) {
+  if (!exists("cops_registry_alias_lookup", mode = "function") ||
+      !exists("cops_registry_get_asset", mode = "function")) return(NULL)
+  tryCatch({
+    al <- cops_registry_alias_lookup(tolower(cops_registry_str(name) %||% ""))
+    if (is.null(al)) return(NULL)
+    cops_registry_get_asset(al$asset_id)
+  }, error = function(e) NULL)
+}
+
+#' Which canonical name form produced a resolution.  "node_key" when the
+#' inventory name is itself a snapshot key; otherwise the assets-table field
+#' whose value equals the resolved key (inventory_name/os_hostname/
+#' slurm_name/fqdn), "agent_route" for a route-only alias, or "alias" when
+#' the registry is unavailable and only cops_resolve_node() knows.
+cops_power_contributor_source <- function(device, key, asset) {
+  if (is.null(key)) return("unresolved")
+  if (identical(device, key)) return("node_key")
+  if (is.list(asset)) {
+    for (f in c("inventory_name", "os_hostname", "slurm_name", "fqdn")) {
+      v <- cops_registry_str(asset[[f]] %||% "")
+      if (!is.na(v) && nzchar(v) && identical(tolower(v), tolower(key)))
+        return(f)
+    }
+    return("agent_route")
+  }
+  "alias"
+}
+
+cops_power_contributors <- function(data, local_layout) {
+  nodes <- if (is.list(data) && is.list(data$nodes)) data$nodes else list()
+  layout_racks <- names(local_layout$racks %||% list())
+  claimed <- new.env(parent = emptyenv())
+  rows <- list()
+  add_row <- function(...) rows[[length(rows) + 1L]] <<- list(...)
+
+  for (rack_name in layout_racks) {
+    entry <- local_layout$racks[[rack_name]]
+    for (dev in entry$devices %||% list()) {
+      if (!isTRUE(dev$is_server)) next
+      device <- cops_or_dash(dev$device, "")
+      if (!nzchar(device)) next
+      key <- cops_resolve_node(device, nodes)
+      node <- if (!is.null(key)) nodes[[key]] else NULL
+      pw <- cops_power_draw_w(node)
+      res <- if (is.null(key)) "ALIAS_NOT_RESOLVED"
+        else if (!is.null(claimed[[key]])) "DUPLICATE_IDENTITY"
+        else if (is.finite(pw)) "OK"
+        else "INVALID_POWER"
+      if (!is.null(key) && is.null(claimed[[key]])) claimed[[key]] <- TRUE
+      asset <- cops_power_contributor_asset(device)
+      add_row(node_key = cops_or_dash(key, ""),
+              asset_id = cops_or_dash(
+                if (!is.null(asset)) asset$asset_id
+                else if (!is.null(node)) node$asset_id else "", ""),
+              hostname = device,
+              os_hostname = cops_or_dash(asset$os_hostname %||%
+                (if (!is.null(node)) node$os_hostname else ""), ""),
+              inventory_name = cops_or_dash(asset$inventory_name, ""),
+              slurm_name = cops_or_dash(asset$slurm_name %||%
+                (if (!is.null(node)) node$slurm_name else ""), ""),
+              fqdn = cops_or_dash(asset$fqdn %||%
+                (if (!is.null(node)) node$fqdn else ""), ""),
+              bmc_ip = cops_or_dash(
+                if (!is.null(node)) node$bmc_ip %||% node$ipmi_ip else
+                  dev$bmc_ip, ""),
+              rack = rack_name,
+              ru = cops_safe_num(dev$ru, NA_integer_),
+              power_w = pw, power_status = cops_power_draw_status(node),
+              resolved_as = cops_power_contributor_source(device, key, asset),
+              resolution_status = res)
+    }
+  }
+
+  # Reverse pass: reporting snapshot nodes no racked device claimed.  These
+  # are intentionally absent from the LIVE RACK POWER total (racked assets
+  # only) but must be visible — a reporter that resolves nowhere is the
+  # signature of a rack-mapping or alias gap.
+  unracked <- as.character(data$unracked %||% character(0))
+  for (key in names(nodes)) {
+    node <- nodes[[key]]
+    pw <- cops_power_draw_w(node)
+    if (!is.finite(pw) || !is.null(claimed[[key]])) next
+    node_rack <- cops_or_dash(node$location$rack %||% node$rack, "")
+    res <- if (nzchar(node_rack) && !node_rack %in% layout_racks)
+      "RACK_NOT_FOUND"
+    else if (length(unracked) && key %in% unracked) "UNRACKED"
+    else "NO_INVENTORY_ROW"
+    asset <- cops_power_contributor_asset(key)
+    add_row(node_key = key,
+            asset_id = cops_or_dash(
+              if (!is.null(asset)) asset$asset_id else node$asset_id, ""),
+            hostname = cops_or_dash(node$hostname, key),
+            os_hostname = cops_or_dash(asset$os_hostname %||%
+              node$os_hostname, ""),
+            inventory_name = cops_or_dash(asset$inventory_name, ""),
+            slurm_name = cops_or_dash(asset$slurm_name %||%
+              node$slurm_name, ""),
+            fqdn = cops_or_dash(asset$fqdn %||% node$fqdn, ""),
+            bmc_ip = cops_or_dash(node$bmc_ip %||% node$ipmi_ip, ""),
+            rack = node_rack, ru = cops_safe_num(
+              node$location$rack_unit %||% node$ru, NA_integer_),
+            power_w = pw, power_status = cops_power_draw_status(node),
+            resolved_as = "node_key",
+            resolution_status = res)
+  }
+
+  if (length(rows)) {
+    ord <- order(vapply(rows, function(r) cops_or_dash(r$rack, "\xff"), ""),
+                 vapply(rows, function(r) -cops_safe_num(r$ru, 0), 0),
+                 vapply(rows, function(r) tolower(r$hostname), ""))
+    rows[ord]
+  } else rows
+}
+
+#' Render the contributor trace as the deterministic audit table from the
+#' live-data mapping spec: one line per row, fixed columns, no secrets.
+cops_power_contributors_table <- function(rows) {
+  hdr <- sprintf("%-12s %-8s %-6s %-18s %-6s %s",
+                 "node", "power_w", "rack", "resolved_as",
+                 "status", "asset_id")
+  sep <- paste(rep("-", 72), collapse = "")
+  lines <- c(hdr, sep)
+  for (r in rows) {
+    lines <- c(lines, sprintf("%-12s %-8s %-6s %-18s %-6s %s",
+        substr(cops_or_dash(r$hostname, "?"), 1, 12),
+        if (is.finite(r$power_w)) as.character(round(r$power_w)) else "-",
+        if (nzchar(cops_or_dash(r$rack, ""))) r$rack else "-",
+        substr(cops_or_dash(r$resolved_as, "?"), 1, 18),
+        cops_or_dash(r$resolution_status, "?"),
+        cops_or_dash(r$asset_id, "-")))
+  }
+  paste(lines, collapse = "\n")
 }
 
 #' Merge local rack layout into the backend's cluster snapshot.
@@ -845,7 +1014,6 @@ cops_merge_local_racks <- function(data, local_layout) {
 
   # Snapshot keys and racks.csv hostnames are both canonical names; alias
   # resolution (registry) covers any divergence — no name transforms.
-  slurm_to_legacy <- list()
 
   # Build rack view objects with slots
   rack_views <- list()
@@ -862,10 +1030,8 @@ cops_merge_local_racks <- function(data, local_layout) {
     # all.rds even though JSON nulls them out) count as missing — the old
     # is.numeric() gate let them sum the rack total into NA, which is what
     # blanked the DRAW header (regression).
-    power <- cops_rack_power_aggregate(entry$devices, function(nm) {
-      key <- cops_resolve_node(nm, data$nodes)
-      if (is.null(key)) NULL else data$nodes[[key]]
-    })
+    power <- cops_rack_power_aggregate(entry$devices, data$nodes,
+                                       cops_resolve_node)
 
     # Vertical PDUs whose bay is unverified hold no slot — the view names
     # them so the UI can prompt for an explicit 1.1-1.4 assignment.
@@ -907,14 +1073,20 @@ cops_merge_local_racks <- function(data, local_layout) {
     data$racks <- data$racks[ord]
   }
 
-  # Add location and apply node_class override to each node
+  # Add location and apply node_class override to each node.  device_rack
+  # is keyed by the INVENTORY device name while node_name is the SNAPSHOT
+  # key — the same name-form divergence the power aggregate absorbs through
+  # cops_resolve_node.  Resolve every device once so location/unracked use
+  # the identical identity mapping: an alias-mapped node must not show as
+  # unracked while its draw already counts in the rack total.
+  resolved_location <- new.env(parent = emptyenv())
+  for (dev_name in names(local_layout$device_rack)) {
+    key <- cops_resolve_node(dev_name, data$nodes)
+    if (!is.null(key) && is.null(resolved_location[[key]]))
+      resolved_location[[key]] <- local_layout$device_rack[[dev_name]]
+  }
   for (node_name in names(data$nodes)) {
-    # Try both Slurm name and legacy name in the rack layout
-    loc <- local_layout$device_rack[[node_name]]
-    if (is.null(loc)) {
-      legacy <- slurm_to_legacy[[node_name]]
-      if (!is.null(legacy)) loc <- local_layout$device_rack[[legacy]]
-    }
+    loc <- resolved_location[[node_name]]
     if (!is.null(loc)) {
       data$nodes[[node_name]]$location <- list(
         rack = loc$rack, rack_unit = loc$ru, height = loc$height)
@@ -940,14 +1112,11 @@ cops_merge_local_racks <- function(data, local_layout) {
     }
   }
 
-  # Compute unracked list (Slurm nodes not in rack layout).
-  # The layout is keyed by legacy names, so compare on the legacy form.
-  racked <- names(local_layout$device_rack)
-  data$unracked <- Filter(function(node_name) {
-    legacy <- slurm_to_legacy[[node_name]]
-    if (is.null(legacy)) legacy <- node_name
-    !(node_name %in% racked) && !(legacy %in% racked)
-  }, names(data$nodes))
+  # Compute unracked list (snapshot nodes with no rack placement).  Uses the
+  # resolved map above, so a node claimed through a registry alias is racked
+  # here exactly as it is in the power aggregate.
+  data$unracked <- Filter(function(node_name)
+    is.null(resolved_location[[node_name]]), names(data$nodes))
 
   # Update meta
   data$meta$layout_configured <- TRUE

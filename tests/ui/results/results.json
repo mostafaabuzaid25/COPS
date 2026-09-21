@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-hist-035\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-025\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -437,7 +437,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 32s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 34s\n☾\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORT"
   },
   {
     "name": "seeded profile listed",
@@ -522,7 +522,27 @@
   {
     "name": "zero-reporting rack shows DRAW —, not 0.00 kW",
     "ok": true,
-    "extra": "DRAW —"
+    "extra": "DRAW — 0/1 reporting"
+  },
+  {
+    "name": "zero-reporting rack labels coverage 0/1 reporting",
+    "ok": true,
+    "extra": "DRAW — 0/1 reporting"
+  },
+  {
+    "name": "zero-reporter filler rack shows DRAW — with 0/3 reporting",
+    "ok": true,
+    "extra": "DRAW —||0/3 reporting"
+  },
+  {
+    "name": "alias-resolved rack KH05 carries numeric draw (0.31 kW, 1/4)",
+    "ok": true,
+    "extra": "DRAW|0.31 kW|1/4"
+  },
+  {
+    "name": "global KPI reconciles: 5 / 34 servers reporting",
+    "ok": true,
+    "extra": "POWER COVERAGE 14.7% 5 / 34 servers reporting"
   },
   {
     "name": "rack power survives drawer open/close",

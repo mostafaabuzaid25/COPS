@@ -94,6 +94,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   header across mode/search/paging/drawer, in-place 0.95→1.21 kW
   refresh on republish).
 
+### Rack power live-data mapping pass
+
+- **`cops_power_contributors()`** (`R/rack_config.R`) — diagnostic
+  trace emitting one record per physical-server inventory row plus
+  one per reporting snapshot node no device claims: node_key,
+  asset_id, hostname, os_hostname, inventory_name, slurm_name, fqdn,
+  bmc_ip, rack, ru, power_w, power_status, `resolved_as` (which
+  canonical name form matched), and `resolution_status` — `OK`,
+  `INVALID_POWER`, `ALIAS_NOT_RESOLVED`, `DUPLICATE_IDENTITY`,
+  `UNRACKED`, `NO_INVENTORY_ROW`, `RACK_NOT_FOUND`.  Registry
+  enrichment is best-effort (`cops_power_contributor_asset()`);
+  `cops_power_contributors_table()` renders the deterministic audit
+  table.  Test/diagnostic only — never on a UI path.
+- **Alias-resolved nodes are no longer falsely unracked**: the
+  merge's location/unracked pass now resolves `device_rack`
+  inventory names through `cops_resolve_node()` — the same registry
+  mapping the power aggregate uses — replacing a dead
+  `slurm_to_legacy` lookup that assumed snapshot keys equal
+  inventory names.  An inventory `compNNN` ↔ snapshot `comptNNN`
+  divergence now gets `location` and stays out of `unracked`.
+- **Duplicate identity claims count once**:
+  `cops_rack_power_aggregate()` now takes `(devices, nodes,
+  resolve_key)` and dedupes on the resolved snapshot key — two
+  inventory rows resolving to one physical server contribute once
+  and count once in the expected denominator.  The merge passes
+  `cops_resolve_node`; `/api/v1/racks` passes its bulk index
+  (`rcx$resolve_key`), so UI and API dedupe identically.
+- **Zero-coverage racks are self-diagnosing**: a rack with zero
+  reporters renders `DRAW —` **plus** `0/N reporting` (header) and
+  `power: no data (0/N reporting)` (subtitle) — sparse coverage is
+  visibly distinct from a broken aggregate, never a fake `0.00 kW`.
+- **`LIVE RACK POWER` semantics documented**: the KPI sums
+  physically racked reporters only; unracked reporters surface in
+  the contributor trace as `UNRACKED`/`NO_INVENTORY_ROW` and are
+  intentionally absent from both the numerator and the `N/M`
+  denominator (racked server placements only — switches, PDUs, and
+  infrastructure rows are excluded).
+- **Browser fixture** (`tests/ui/seed.R` + `verify.js`):
+  registry-seeded `comp345` → `compt345` alias case — KH05 renders
+  `0.31 kW` `1/4`; zero-reporter filler racks render `DRAW —`
+  `0/3 reporting`; the global KPI is captured and reconciled
+  (`5 / 34 servers reporting`).
+
 ### Node drawer lifecycle hardening
 
 - **Stale drawer no longer lands in the next open**: while the modal

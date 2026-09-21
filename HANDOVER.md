@@ -1196,6 +1196,50 @@ browser), sanity 58 PASS/0 FAIL.
   change already marks the rack dirty via `all_nodes[[h]]$rack`.
   Regression covered in `tests/test-http-api.R`.
 
+### Rack power live-data mapping audit (2026-09-21)
+
+Live symptom under audit: global `LIVE RACK POWER 3.8 kW`, `17 / 430
+servers reporting`, while every visible rack header showed `DRAW —`.
+Conclusion: **expected sparse coverage** — the KPI and the rack
+headers consume the same `view_data()` merged snapshot
+(`rack_workspace_summary` sums `rack$power_*`; `cops_render_rack`
+headers render those same fields), so a rack containing a reporter
+cannot show `DRAW —` unless a scoped viewer stripped it (which would
+zero the KPI too).  The reporters simply resolved to racks outside
+the visible page.
+
+Audit tooling added:
+
+- `cops_power_contributors(data, local_layout)` +
+  `cops_power_contributors_table(rows)` (`R/rack_config.R`) — one
+  record per physical-server inventory row plus unclaimed reporters,
+  with identity fields (asset_id/os_hostname/inventory_name/
+  slurm_name/fqdn/bmc_ip), `resolved_as` (which canonical name form
+  matched), and `resolution_status` ∈ `OK`, `INVALID_POWER`,
+  `ALIAS_NOT_RESOLVED`, `DUPLICATE_IDENTITY`, `UNRACKED`,
+  `NO_INVENTORY_ROW`, `RACK_NOT_FOUND`.  Diagnostic/test only.
+- `LIVE RACK POWER` counts **physically racked reporters only**;
+  unracked reporters are excluded from numerator and denominator but
+  surface in the trace.  `N/M` denominator = racked server placements
+  (`is_server` kinds; switches/PDUs/infrastructure excluded).
+
+Two real bugs found and fixed:
+
+- The merge's location/unracked pass resolved `device_rack` names by
+  direct lookup with a dead `slurm_to_legacy` map — a node whose
+  snapshot key differed from its inventory name was counted in the
+  rack's draw AND listed unracked.  It now resolves through
+  `cops_resolve_node()` like the aggregate does.
+- `cops_rack_power_aggregate()` had no key-level dedup — two
+  inventory rows resolving to one snapshot node double-counted.
+  Signature is now `(devices, nodes, resolve_key)`; merge passes
+  `cops_resolve_node`, the rack API passes its bulk index
+  (`rcx$resolve_key`), so dedup is identical on both paths.
+
+Header contract: `DRAW —` now always carries `0/N reporting` (and the
+subtitle prints `power: no data (0/N reporting)`) so sparse coverage
+is distinguishable from a broken aggregate.
+
 ## Important files
 
 | Path | Purpose |
