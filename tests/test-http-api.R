@@ -12,14 +12,18 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_CACHE_DIR = tmp,
            COPS_AUTH_DB = file.path(tmp, "auth.sqlite"),
            COPS_SUPERUSERS = "ops",
-           COPS_JOB_DB = file.path(tmp, "jobs.sqlite"))
+           COPS_JOB_DB = file.path(tmp, "jobs.sqlite"),
+           COPS_COLLECTION_DIR = file.path(tmp, "collection"),
+           COPS_COLLECTION_FILE = file.path(tmp, "collection", "merged",
+                                            "all.json"))
 
 for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",
             "auth_mode.R", "auth_core.R", "identity/identity_registry.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
             "jobs/engine.R", "jobs/chunks.R",
-            "rack_config.R", "agent_store.R", "read_cache.R",
+            "rack_pdu.R", "rack_config.R", "agent_store.R", "cache.R",
+            "read_cache.R",
             "api/routes_node_domains.R", "collect.R",
             "services/identity_reconcile.R"))
   source(file.path(repo, "R", f))
@@ -125,6 +129,41 @@ writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
              "node003,KH02,5,1,gpu,,,",
              "node004,KH02,,1,,,,"), racks_csv)
 assign("COPS_RACKS_PATH", racks_csv, envir = .GlobalEnv)
+
+# Merged-snapshot fixture for the rack power contract.  node001 reports an
+# ok envelope; node002 carries a NON-FINITE plain reading — all.rds keeps
+# NA_real_ alive even though the JSON copy serializes it as null (the P8
+# RDS-first read path is what exposed this); node003 reports ok; node004
+# reports watts but its blank ru keeps it quarantined out of the rack's
+# placed device list, so it may appear on a placement row yet must never
+# leak into the rack total.
+write_power_snap <- function(gen, w1 = 245, w3 = 500) {
+  now_iso <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  nodes <- list(
+    node001 = list(hostname = "node001", rack = "KH01", power = "on",
+                   bmc = list(status = "ok", power_state = "on",
+                     power_w = list(value = w1, status = "ok", unit = "W",
+                                    source = "ipmi_sdr",
+                                    collected_at = now_iso))),
+    node002 = list(hostname = "node002", rack = "KH01", power = "on",
+                   bmc = list(status = "ok", power_state = "on",
+                              power_w = NA_real_)),
+    node003 = list(hostname = "node003", rack = "KH02", power = "on",
+                   bmc = list(status = "ok", power_state = "on",
+                     power_w = list(value = w3, status = "ok", unit = "W"))),
+    node004 = list(hostname = "node004", rack = "KH02", power = "on",
+                   bmc = list(status = "ok", power_state = "on",
+                     power_w = list(value = 700, status = "ok", unit = "W"))))
+  snap <- list(nodes = nodes, generation_id = gen,
+               meta = list(generation_id = gen))
+  cops_write_json_atomic(snap, file.path(COPS_MERGED_DIR, "all.json"))
+  saveRDS(snap, file.path(COPS_MERGED_DIR, "all.rds"))
+  cops_write_json_atomic(list(generation_id = gen),
+                         file.path(COPS_MERGED_DIR, "generation.json"))
+  invisible(TRUE)
+}
+dir.create(COPS_MERGED_DIR, recursive = TRUE, showWarnings = FALSE)
+write_power_snap("gen-api-1")
 
 jcon <- cops_job_db()
 DBI::dbExecute(jcon,
@@ -541,12 +580,50 @@ expect_equal(r1$asset_count, 2L, "KH01 asset_count = 2")
 expect_equal(as.integer(r1$used_ru), 2L, "KH01 used_ru sums device heights")
 expect_equal(r1$total_ru, 42L, "rack height defaults to 42U")
 expect_equal(as.integer(r1$free_ru), 40L, "KH01 free_ru = 42 - used")
+
+# --- rack power contract --------------------------------------------------
+# The API must carry the SAME normalized draw the merged Rack View shows:
+# watts from snapshot node envelopes, explicit missing counts, coverage, and
+# never a fake zero.  node002's NA survives all.rds — it must count as
+# missing, not poison the total (regression: is.numeric() passed NA through).
+expect_equal(as.numeric(r1$power_w), 245, "KH01 power_w = node001's ok envelope only")
+expect_equal(as.integer(r1$power_servers_reporting), 1L,
+             "KH01 reporting = one ok reading")
+expect_equal(as.integer(r1$power_servers_missing), 1L,
+             "non-finite power_w counts as missing, never poisons the total")
+expect_equal(as.numeric(r1$power_coverage), 50, "KH01 coverage = 1/2")
+r2k <- Filter(function(x) identical(x$rack, "KH02"), racks)[[1L]]
+expect_equal(as.numeric(r2k$power_w), 500, "KH02 power_w = node003 only")
+expect_equal(as.integer(r2k$power_servers_reporting), 1L,
+             "KH02 reporting = node003")
+expect_equal(as.integer(r2k$power_servers_missing), 0L,
+             "quarantined node004 is not a rack member — not missing")
+expect_equal(as.numeric(r2k$power_coverage), 100, "KH02 coverage = 1/1")
+expect(is.na(r2k$power_capacity_w) || is.null(r2k$power_capacity_w),
+       "no configured PDU rating -> null capacity, never 0")
+
+# Parity: the API's numbers must be identical to cops_merge_local_racks()
+# on the same fixture — one interpretation of power everywhere.
+local_layout <- cops_load_local_racks(racks_csv)
+merged_view <- cops_merge_local_racks(cops_cache_read(), local_layout)
+expect_equal(as.numeric(r1$power_w), merged_view$racks$KH01$power_w,
+             "API power_w identical to merged rack view (KH01)")
+expect_equal(as.numeric(r2k$power_w), merged_view$racks$KH02$power_w,
+             "API power_w identical to merged rack view (KH02)")
+expect_equal(as.integer(r1$power_servers_reporting),
+             as.integer(merged_view$racks$KH01$power_servers_reporting),
+             "API reporting identical to merged view")
+expect_equal(as.integer(r1$power_servers_missing),
+             as.integer(merged_view$racks$KH01$power_servers_missing),
+             "API missing identical to merged view")
+
 # Rack ETag: repeat with If-None-Match -> 304 without body rebuild.
 etag <- rl$headers$ETag %||% rl$headers$etag %||% ""
 expect(nzchar(etag), "racks list emits ETag")
 if (nzchar(etag))
   expect_equal(api("/api/v1/racks", inm = etag)$status, 304L,
                "racks If-None-Match -> 304")
+
 # Single-rack read is scoped — never the whole datacenter.
 rd <- api("/api/v1/racks/KH02")
 expect_equal(rd$status, 200L, "rack detail -> 200")
@@ -555,8 +632,40 @@ expect_equal(length(rdb$placements), 2L, "KH02 has two placement rows")
 expect(all(vapply(rdb$placements, function(p)
   identical(p$rack, "KH02"), logical(1))),
   "rack detail returns only that rack's rows")
+# Rack-level power block matches the list row exactly.
+expect_equal(as.numeric(rdb$power_w), 500, "detail rack power = node003")
+expect_equal(as.integer(rdb$power_servers_reporting), 1L,
+             "detail reporting count")
+expect_equal(as.integer(rdb$power_servers_missing), 0L,
+             "detail missing count")
+# Per-placement provenance: watts + state + status per row.
+p3 <- Filter(function(p) identical(p$hostname, "node003"),
+             rdb$placements)[[1L]]
+expect(isTRUE(p3$is_server), "node003 is a server placement")
+expect_equal(as.numeric(p3$power_w), 500, "placement carries node watts")
+expect_equal(p3$power_state, "on", "placement carries node power state")
+expect_equal(p3$power_status, "ok", "placement carries envelope status")
+p4 <- Filter(function(p) identical(p$hostname, "node004"),
+             rdb$placements)[[1L]]
+expect(isTRUE(p4$is_server), "node004 classifies as a server row")
+expect_equal(as.numeric(p4$power_w), 700,
+             "quarantined row still surfaces its own node watts")
+expect_equal(p4$power_state, "on", "quarantined row still reports state")
 expect_equal(api("/api/v1/racks/KH99")$status, 404L,
              "unknown rack -> 404")
+
+# --- power-only publish invalidates the rack ETag --------------------------
+# racks.csv unchanged, new merged generation -> the tag MUST move (the old
+# inventory-revision-only seed would have wrongly answered 304).
+write_power_snap("gen-api-2", w1 = 512)
+r_after <- api("/api/v1/racks", inm = etag)
+expect_equal(r_after$status, 200L,
+             "power-only publish must not 304 on the rack list")
+expect(!identical(r_after$headers$ETag, etag),
+       "rack ETag tracks the merged generation, not just racks.csv")
+r1b <- Filter(function(x) identical(x$rack, "KH01"),
+              body_of(r_after)$data)[[1L]]
+expect_equal(as.numeric(r1b$power_w), 512, "republished watts reach the rack list")
 
 # --- P8 read cache (bounded LRU, generation-keyed) --------------------------
 cops_read_cache_reset()

@@ -1030,6 +1030,142 @@ async function waitBadge(page, re, timeout) {
         /pdu-kh03-a/.test(verifiedPdu) && !/pdu-kh03-b/.test(verifiedPdu),
         verifiedPdu || 'no rail devices');
 
+  // ---------- RACK POWER CONTRACT ----------------------------------------
+  // The rack header must carry normalized snapshot watts plus honest
+  // coverage: KH03 draws 250+300+180+220 = 950 W over 4 reporting of 5
+  // servers — comp341 is OFF with an explicit not_collected envelope, so
+  // the header shows "0.95 kW" and "4/5", never a fake zero.  The header
+  // must also survive mode switches, search, paging, and drawer toggles —
+  // the production regression blanked it on any re-render.
+  step('Racks → rack power contract');
+  const kh03PowerText = () => evalSafe(page, () => {
+    const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+      .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+        .trim() === 'KH03');
+    if (!wrap) return '';
+    const g = s => ((wrap.querySelector(s) || {}).innerText || '').trim();
+    return [g('.cops-rack-power-label'), g('.cops-rack-power-value'),
+            g('.cops-rack-power-coverage')].join('|');
+  }, '', 10000);
+  const kh03Power = await kh03PowerText();
+  check('rack header carries numeric draw (0.95 kW)',
+        /0\.95 kW/.test(kh03Power), kh03Power || 'no header');
+  check('rack header shows reporting coverage 4/5',
+        /4\/5/.test(kh03Power), kh03Power || 'no coverage');
+  check('rack header never falls back to fake zero',
+        !/DRAW —|0\.00 kW/.test(kh03Power), kh03Power);
+  // KH01 has only gpu001 (no snapshot node): zero reporting must show the
+  // honest unavailable state, not a fabricated 0.00 kW.
+  const kh01Power = await evalSafe(page, () => {
+    const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+      .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+        .trim() === 'KH01');
+    if (!wrap) return '';
+    return ((wrap.querySelector('.cops-rack-power-summary') || {})
+      .innerText || '').replace(/\s+/g, ' ').trim();
+  }, '', 10000);
+  check('zero-reporting rack shows DRAW —, not 0.00 kW',
+        /DRAW —/.test(kh01Power) && !/0\.00 kW/.test(kh01Power), kh01Power);
+
+  // Drawer open/close must not blank the header.  Close reliably — Escape
+  // can race the drawer, and a lingering .modal/.modal-backdrop swallows
+  // every subsequent click (the mode buttons sit under it).
+  await page.click('.cops-slot[data-cops-value="comp340"]').catch(() => null);
+  await page.waitForSelector('.modal-dialog', { timeout: 15000 })
+    .catch(() => null);
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
+    .catch(() => null);
+  await page.click('.modal .close, .modal .btn-close, .modal-footer .btn')
+    .catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
+    .catch(() => null);
+  await page.waitForTimeout(400);
+  check('rack power survives drawer open/close',
+        /0\.95 kW/.test(await kh03PowerText()), '');
+
+  // Mode/paging/search assertions wait ON THE RENDERED DOM — fixture Shiny
+  // round-trips lag fixed sleeps, and sampling early reads the previous
+  // mode's slots (false negatives on an otherwise-correct transition).
+  const kh03Slots = () => evalSafe(page, () => {
+    const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+      .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+        .trim() === 'KH03');
+    if (!wrap) return [];
+    return Array.from(wrap.querySelectorAll('.cops-slot'))
+      .map(s => (s.innerText || '').replace(/\s+/g, ' ').trim());
+  }, [], 10000);
+  const waitKh03Slot = (re, want = true) => page.waitForFunction(
+    (args) => {
+      const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+        .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+          .trim() === 'KH03');
+      if (!wrap) return !args.want;
+      const hit = Array.from(wrap.querySelectorAll('.cops-slot'))
+        .some(s => new RegExp(args.re).test(s.innerText || ''));
+      return args.want ? hit : !hit;
+    }, { re: re.source, want }, { timeout: 20000, polling: 300 })
+    .then(() => true).catch(() => false);
+  const waitKh03Visible = (want = true) => page.waitForFunction(
+    (w2) => {
+      const found = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+        .some(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+          .trim() === 'KH03');
+      return w2 ? found : !found;
+    }, want, { timeout: 20000, polling: 300 })
+    .then(() => true).catch(() => false);
+
+  // Power draw mode: per-node watts; the OFF node stays unavailable —
+  // it must never render a fake "0 W".
+  await page.click('#mode_power').catch(() => null);
+  const drawUp = await waitKh03Slot(/comp340[\s\S]*250 W/);
+  const drawSlots = await kh03Slots();
+  check('Power draw mode shows per-node watts',
+        drawUp &&
+        drawSlots.some(t => /comp340/.test(t) && /250 W/.test(t)) &&
+        drawSlots.some(t => /hpe001/.test(t) && /300 W/.test(t)),
+        drawSlots.join(' | '));
+  check('Power draw mode keeps OFF node unavailable (no 0 W)',
+        drawSlots.some(t => /comp341/.test(t) && !/\d+ W/.test(t)),
+        drawSlots.join(' | '));
+  check('draw header survives switch to Power draw mode',
+        /0\.95 kW/.test(await kh03PowerText()), '');
+
+  // Thermal round-trip — wait for each render to land before asserting.
+  await page.click('#mode_temperature').catch(() => null);
+  await waitKh03Slot(/comp340[\s\S]*250 W/, false);
+  await page.click('#mode_power').catch(() => null);
+  await waitKh03Slot(/comp340[\s\S]*250 W/);
+  check('rack power survives Thermal→Draw round-trip',
+        /0\.95 kW/.test(await kh03PowerText()), '');
+  await page.click('#mode_overview').catch(() => null);
+  const ovUp = await waitKh03Slot(/comp340[\s\S]*250W/);
+  const ovSlots = await kh03Slots();
+  check('Overview badge shows per-node watts (250W)',
+        ovUp && ovSlots.some(t => /comp340/.test(t) && /250W/.test(t)),
+        ovSlots.join(' | '));
+
+  // Search: wait for the filtered set before asserting.
+  await page.fill('#rack_search', 'KH03').catch(() => null);
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.cops-rack-wrap').length === 1,
+    null, { timeout: 15000, polling: 300 }).catch(() => null);
+  check('rack power survives search filter',
+        /0\.95 kW/.test(await kh03PowerText()), '');
+  await page.fill('#rack_search', '').catch(() => null);
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.cops-rack-wrap').length > 1,
+    null, { timeout: 15000, polling: 300 }).catch(() => null);
+
+  // Paging: KH03 must be back on page 1 before the next section — the PDU
+  // drawer checks below query its rail buttons.
+  await page.click('#rack_next').catch(() => null);
+  await waitKh03Visible(false);
+  await page.click('#rack_prev').catch(() => null);
+  const backOnP1 = await waitKh03Visible(true);
+  check('rack power survives paging round-trip',
+        backOnP1 && /0\.95 kW/.test(await kh03PowerText()), '');
+
   // ---------- PDU DRAWER: dedicated infrastructure drawer ---------------
   step('Racks → open PDU drawer (pdu-kh03-a)');
   // The vertical rail button fires rack_pdu_slot_click; a bound SNMP asset
@@ -1819,6 +1955,32 @@ async function waitBadge(page, re, timeout) {
   await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
     .catch(() => null);
   await page.waitForTimeout(400);
+
+  // ---------- rack power refresh on a new generation ----------------------
+  // comp340 250→512 W lifts KH03 to 1212 W.  The header must update in
+  // place — same invalidation path as the OFF→ON flip — no reload, no
+  // "DRAW —" flicker.  Runs here (drawer closed, grid settled) so the
+  // generation bump cannot race a mid-open drawer re-render.
+  step('republish power change, header updates without reload');
+  republish(j => {
+    const n = j.nodes && j.nodes.comp340;
+    if (n && n.bmc && n.bmc.power_w) n.bmc.power_w.value = 512;
+    if (n && n.modes && n.modes.power) n.modes.power.value = 512;
+  });
+  let powerAfter = '';
+  try {
+    await page.waitForFunction(() => {
+      const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+        .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+          .trim() === 'KH03');
+      if (!wrap) return false;
+      return /1\.21 kW/.test(
+        (wrap.querySelector('.cops-rack-power-value') || {}).innerText || '');
+    }, null, { timeout: 20000, polling: 400 });
+    powerAfter = await kh03PowerText();
+  } catch (e) { powerAfter = await kh03PowerText(); }
+  check('republished power reaches header (0.95→1.21 kW, no reload)',
+        /1\.21 kW/.test(powerAfter), powerAfter || 'no header');
 
   // Light-theme drawer screenshot for the pair.
   step('theme toggle → light; reopen drawer');

@@ -113,6 +113,68 @@ cops_safe_num <- function(x, default = NA_real_) {
   if (length(v) == 0L || is.na(v) || !is.finite(v)) default else v
 }
 
+#' Envelope-aware numeric extraction shared by every metric read path.
+#'
+#' A `{value,status,...}` metric wrapper is honoured: a reading whose status
+#' is not "ok" is NA — never silently zero and never "last known".  Plain
+#' numerics and numeric strings pass through; missing, NA, NaN, and
+#' non-finite values are all NA.  cops_metric_value() (node_ui.R) delegates
+#' here — there is exactly one interpretation of a metric reading.
+cops_metric_finite <- function(m) {
+  if (is.null(m)) return(NA_real_)
+  if (is.list(m)) {
+    st <- m$status
+    if (!is.null(st) && length(st) &&
+        !identical(as.character(st)[1L], "ok")) return(NA_real_)
+    m <- m$value
+  }
+  v <- suppressWarnings(as.numeric(m)[1L])
+  if (!length(v) || !is.finite(v)) NA_real_ else v
+}
+
+#' Chassis power draw (watts) from a snapshot node record — the single
+#' interpretation of node power for rack aggregation (cops_merge_local_racks)
+#' and the rack API.  Reads node$bmc$power_w, which may be a plain number or
+#' a metric envelope.  A node without a finite, ok-status reading is NA so
+#' callers count it as missing — a missing/failed reading is never zero and
+#' a non-finite value can never poison a rack total.
+cops_power_draw_w <- function(node) {
+  if (is.null(node) || !is.list(node)) return(NA_real_)
+  cops_metric_finite(node$bmc$power_w)
+}
+
+#' Telemetry status of the chassis power reading: the envelope's own status
+#' ("ok", "not_collected", "stale", "error", ...), "ok" for a plain finite
+#' number, or "not_collected" when the node/field is absent.  Aggregation
+#' keys off cops_power_draw_w(); this exists for per-row provenance.
+cops_power_draw_status <- function(node) {
+  if (is.null(node) || !is.list(node)) return("not_collected")
+  m <- node$bmc$power_w
+  if (is.list(m)) {
+    st <- cops_or_dash(m$status, "")
+    if (nzchar(st)) return(st)
+    m <- m$value
+  }
+  v <- suppressWarnings(as.numeric(m)[1L])
+  if (length(v) && is.finite(v)) "ok" else "not_collected"
+}
+
+#' Safely extract one scalar from a rack snapshot field.
+#'
+#' Collection metrics may be plain scalars or `{value,status,unit}` wrappers.
+#' Consumers must never coerce a status/list wrapper into text or a number —
+#' one malformed node would otherwise abort the whole page/read.
+cops_rack_scalar <- function(value, default = "") {
+  if (is.null(value) || length(value) == 0L) return(as.character(default))
+  if (is.list(value)) {
+    value <- value[["value", exact = TRUE]]
+    if (is.null(value)) return(as.character(default))
+  }
+  if (is.list(value) || length(value) == 0L) return(as.character(default))
+  scalar <- as.character(value[[1L]])
+  if (is.na(scalar) || !nzchar(trimws(scalar))) as.character(default) else trimws(scalar)
+}
+
 # ---------------------------------------------------------------------------
 # SQLite
 # ---------------------------------------------------------------------------

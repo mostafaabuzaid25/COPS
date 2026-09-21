@@ -59,6 +59,71 @@ expect(grepl("cops-rack-power-summary", rack_markup, fixed = TRUE) &&
        !grepl("cops-rack-meta", rack_markup, fixed = TRUE),
        "rack power must be visible beside the rack name without a hover control")
 
+# --- R25 rack power aggregation regression ----------------------------------
+# The P8 snapshot reader prefers all.rds, which keeps NA_real_/NaN/Inf alive
+# where the JSON path serialized them to null.  The old is.numeric() gate in
+# cops_merge_local_racks let those through and summed the rack total into NA
+# (header showed "DRAW —", summary "NA kW" — power disappeared).  Every
+# non-finite or non-ok reading must now count as MISSING via the shared
+# cops_rack_power_aggregate() helper — the same path /api/v1/racks uses.
+mreg_csv <- tempfile(fileext = ".csv")
+writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+             "pw01,RA,10,1,cpu,,,",
+             "pw02,RA,9,1,cpu,,,",
+             "pw03,RA,8,2,cpu,,,",
+             "pw04,RA,6,1,cpu,,,",
+             "pw05,RA,3,1,cpu,,,",
+             "pw06,RA,2,1,cpu,,,",
+             "sw01,RA,4,1,network,,,"), mreg_csv)
+mreg_layout <- cops_load_local_racks(mreg_csv)
+expect(isTRUE(mreg_layout$configured), "power regression layout must load")
+mreg_nodes <- list(
+  pw01 = list(bmc = list(power_state = "on",
+                power_w = list(value = 400, status = "ok", unit = "W"))),
+  pw02 = list(bmc = list(power_state = "on", power_w = NA_real_)),
+  pw03 = list(bmc = list(power_state = "on", power_w = 300)),
+  pw04 = list(bmc = list(power_state = "on",
+                power_w = list(value = NULL, status = "not_collected"))),
+  pw06 = list(bmc = list(power_state = "on",
+                power_w = list(value = Inf, status = "ok"))))
+mreg <- cops_merge_local_racks(list(nodes = mreg_nodes), mreg_layout)
+mr <- mreg$racks$RA
+expect(identical(mr$power_w, 700),
+       "rack total = 400 (ok envelope) + 300 (plain numeric multi-U once)")
+expect(identical(mr$power_servers_reporting, 2),
+       "only finite ok-status readings report")
+expect(identical(mr$power_servers_missing, 4),
+       "NA, not_collected envelope, Inf, and missing node all count missing")
+mr_html <- as.character(cops_rack_power_header_ui(mr))
+expect(grepl("0.70 kW", mr_html, fixed = TRUE) &&
+       grepl("2/6", mr_html, fixed = TRUE),
+       "header shows real draw + coverage instead of DRAW — or NA kW")
+# A rack where NOTHING reports emits NULL/NA-safe fields, not 0 or NA kW.
+mreg_nodes_none <- list(
+  pw01 = list(bmc = list(power_state = "on", power_w = NA_real_)),
+  pw03 = list(bmc = list(power_state = "on", power_w = NaN)))
+mreg_none <- cops_merge_local_racks(list(nodes = mreg_nodes_none),
+                                    mreg_layout)
+expect(is.null(mreg_none$racks$RA$power_w),
+       "no valid readings -> NULL draw, never 0 W")
+expect(grepl("DRAW", as.character(cops_rack_power_header_ui(mreg_none$racks$RA)),
+             fixed = TRUE),
+       "header degrades to DRAW — rather than NA kW or 0.00 kW")
+expect(!grepl("NA kW", as.character(cops_rack_summary_text(mreg_none$racks$RA)),
+              fixed = TRUE),
+       "summary never prints NA kW")
+unlink(mreg_csv)
+
+# Scoped viewers: the capability filter intentionally withholds the rack
+# draw total, but the generation marker MUST survive the scope so the P8
+# read-cache key (rack_summary|<gen>) still rotates on every publish.
+scoped <- cops_filter_snapshot_for_capabilities(
+  modifyList(fixture, list(generation_id = "gen-scope-1")),
+  c("cluster:pioneer:view"))
+expect(identical(cops_or_dash(scoped$generation_id, ""), "gen-scope-1") &&
+       identical(cops_or_dash(scoped$meta$generation_id, ""), "gen-scope-1"),
+       "scoped snapshot must keep generation_id for read-cache keys")
+
 # Scheduler labels must use the canonical node observation when an older or
 # transitional snapshot lacks the derived modes$slurm wrapper.  A valid state
 # must not disappear from the Rack Scheduler view during cache transitions.

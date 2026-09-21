@@ -155,20 +155,40 @@ jsonlite::write_json(pdu_snap, file.path(coll, "snmp", "pdu-kh03-a.json"),
 
 # --- Fixture merged snapshot + generation marker -----------------------------
 now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-node <- function(h, power = "on", manufacturer = "") list(
-  hostname = h, node = h, rack = "KH03", ru = "4", profile = "CPU",
-  cluster = "ui-test", power = power,
-  # The drawer reads node$ssh$status — a bare ssh_status string would
-  # partial-match node$ssh and crash the overview tab.  Production nodes
-  # carry both the structured ssh object and the flat ssh_status field.
-  ssh = list(state = "collected", status = "reachable", collected_at = now),
-  ssh_status = "reachable", state = "collected",
-  hardware = if (nzchar(manufacturer)) list(manufacturer = manufacturer) else NULL,
-  collected_at = now,
-  sources = list(
-    ipmi = list(state = "collected", collected_at = now),
-    ssh = list(state = "collected", collected_at = now),
-    slurm = list(state = "collected", collected_at = now)))
+# power_w feeds BOTH the chassis envelope (bmc$power_w — what the rack
+# aggregate and /api/v1/racks read) and the modes$power wrapper the slot
+# overview/draw mode renders.  NULL -> explicit not_collected envelope:
+# missing telemetry is never a fake zero.
+node <- function(h, power = "on", manufacturer = "", power_w = NULL) {
+  power_env <- if (is.null(power_w)) {
+    list(value = NULL, status = "not_collected", unit = "W",
+         source = "ipmi_sdr", collected_at = now)
+  } else {
+    list(value = power_w, status = "ok", unit = "W",
+         label = sprintf("%g W", power_w), source = "ipmi_sdr",
+         collected_at = now)
+  }
+  list(
+    hostname = h, node = h, rack = "KH03", ru = "4", profile = "CPU",
+    cluster = "ui-test", power = power,
+    # The drawer reads node$ssh$status — a bare ssh_status string would
+    # partial-match node$ssh and crash the overview tab.  Production nodes
+    # carry both the structured ssh object and the flat ssh_status field.
+    ssh = list(state = "collected", status = "reachable", collected_at = now),
+    ssh_status = "reachable", state = "collected",
+    hardware = if (nzchar(manufacturer)) list(manufacturer = manufacturer) else NULL,
+    collected_at = now,
+    sources = list(
+      ipmi = list(state = "collected", collected_at = now),
+      ssh = list(state = "collected", collected_at = now),
+      slurm = list(state = "collected", collected_at = now)),
+    bmc = list(status = "ok", power_state = power, power_w = power_env,
+               collected_at = now),
+    modes = list(
+      power = power_env,
+      power_state = list(value = NULL, status = "ok", label = power,
+                         source = "ipmi", collected_at = now)))
+}
 gen <- "gen-ui-fixture-0001"
 # comp340: Dell + verified BMC + bound credential (with VNC) -> full OOB
 #          surface incl. VNC CONSOLE.
@@ -177,15 +197,20 @@ gen <- "gen-ui-fixture-0001"
 # hpe001:  HPE vendor — proves OPEN BMC is not a Dell/iDRAC product lock.
 # gen001:  no vendor metadata -> vendor 'unknown'; OPEN BMC still renders
 #          but VNC must show 'credential missing' (no profile, not hidden).
-nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc."),
+# Rack-power fixture (R25): KH03's five servers draw 250+300+180+220 = 950 W
+# over 4 reporting nodes — comp341 is OFF with no collected reading, so the
+# header shows "0.95 kW" with 4/5 coverage, never "0.95 kW" over a wrong
+# denominator and never a fake zero.
+nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc.",
+                             power_w = 250),
               comp341 = node("comp341", "off", manufacturer = "Dell Inc."),
-              hpe001 = node("hpe001", manufacturer = "HPE"),
-              gen001 = node("gen001"))
+              hpe001 = node("hpe001", manufacturer = "HPE", power_w = 300),
+              gen001 = node("gen001", power_w = 220))
 # comp342 — DRAINED + zero jobs + fresh Slurm evidence + bound credential:
 # the only fixture node that passes the power safety interlock, used to
 # prove the shared confirmation modal stages OOB power correctly.
 nodes[["comp342"]] <- modifyList(
-  node("comp342", manufacturer = "Dell Inc."),
+  node("comp342", manufacturer = "Dell Inc.", power_w = 180),
   list(slurm = list(status = "collected", collected_at = now,
                     source_state = "collected",
                     active_jobs = 0, safe_for_maintenance = TRUE,

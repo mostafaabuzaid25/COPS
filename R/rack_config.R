@@ -795,6 +795,44 @@ cops_build_local_rack_slots <- function(rack_entry) {
   slots
 }
 
+#' Rack power aggregate over a rack's physical device list — the single
+#' aggregation used by both the merged rack view and the rack API.
+#'
+#' `devices` holds ONE record per inventory row (the layout loader drops
+#' quarantined/invalid placements before they reach the list), so a multi-U
+#' device contributes exactly once — unlike per-RU slots there is no origin
+#' bookkeeping here.  `resolve` maps a device name to its snapshot node
+#' record or NULL: the merge path passes cops_resolve_node() resolution, the
+#' API path passes a bulk snapshot index so /racks stays a single pass.
+#'
+#' Only finite, ok-status readings add watts (cops_power_draw_w); a missing
+#' node, absent envelope, non-ok status, or NA/NaN/Inf value counts as
+#' missing — never zero, and a bad reading can never poison the total.
+#' Returns the exact fields the rack view/header consume.
+cops_rack_power_aggregate <- function(devices, resolve) {
+  # Doubles, not integers: the merged rack object has always carried
+  # numeric (non-integer) counts and tests/UI read them through
+  # as.integer()/cops_safe_num() — keep the published shape stable.
+  total <- 0
+  reporting <- 0
+  missing <- 0
+  for (dev in devices %||% list()) {
+    if (!isTRUE(dev$is_server)) next
+    if (!nzchar(cops_or_dash(dev$device, ""))) next
+    node <- resolve(dev$device)
+    pw <- cops_power_draw_w(node)
+    if (is.finite(pw)) {
+      total <- total + pw
+      reporting <- reporting + 1
+    } else {
+      missing <- missing + 1
+    }
+  }
+  list(power_w = if (reporting > 0) total else NULL,
+       power_servers_reporting = reporting,
+       power_servers_missing = missing)
+}
+
 #' Merge local rack layout into the backend's cluster snapshot.
 #'
 #' This adds/overwrites:
@@ -817,31 +855,17 @@ cops_merge_local_racks <- function(data, local_layout) {
     slots <- cops_build_local_rack_slots(entry)
     pdu_slots <- cops_rack_pdu_slots(rack_name, entry$devices, pdu_config)
 
-    # Compute rack power from node data
-    power_w <- 0
-    power_known <- 0
-    power_missing <- 0
-    for (slot in slots) {
-      # A multi-U device occupies one slot record per RU. Only its origin is a
-      # physical server, otherwise rack totals multiply its draw by height.
-      if (slot$is_server && isTRUE(slot$is_origin) && !is.null(slot$device)) {
-        resolved <- cops_resolve_node(slot$device, data$nodes)
-        node <- if (!is.null(resolved)) data$nodes[[resolved]] else NULL
-        if (!is.null(node)) {
-          pw <- node$bmc$power_w
-          # power_w may be a structured object {value, status} or a plain number
-          if (is.list(pw)) pw <- pw$value
-          if (!is.null(pw) && is.numeric(pw)) {
-            power_w <- power_w + pw
-            power_known <- power_known + 1
-          } else {
-            power_missing <- power_missing + 1
-          }
-        } else {
-          power_missing <- power_missing + 1
-        }
-      }
-    }
+    # Rack draw = one finite ok-status reading per physical server.  The
+    # device list holds one record per inventory row, so a multi-U device is
+    # counted exactly once — the old per-RU slot walk relied on is_origin to
+    # avoid multiplying by height.  Non-finite/NA readings (which survive in
+    # all.rds even though JSON nulls them out) count as missing — the old
+    # is.numeric() gate let them sum the rack total into NA, which is what
+    # blanked the DRAW header (regression).
+    power <- cops_rack_power_aggregate(entry$devices, function(nm) {
+      key <- cops_resolve_node(nm, data$nodes)
+      if (is.null(key)) NULL else data$nodes[[key]]
+    })
 
     # Vertical PDUs whose bay is unverified hold no slot — the view names
     # them so the UI can prompt for an explicit 1.1-1.4 assignment.
@@ -870,9 +894,9 @@ cops_merge_local_racks <- function(data, local_layout) {
       pdu_bay_conflicts = pdu_bay_conflicts[nzchar(pdu_bay_conflicts)],
       server_count = entry$server_count,
       free_units = entry$free_units,
-      power_w = if (power_known > 0) power_w else NULL,
-      power_servers_reporting = power_known,
-      power_servers_missing = power_missing
+      power_w = power$power_w,
+      power_servers_reporting = power$power_servers_reporting,
+      power_servers_missing = power$power_servers_missing
     )
   }
   data$racks <- rack_views

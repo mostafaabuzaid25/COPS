@@ -158,21 +158,8 @@ cops_slurm_abbreviate <- function(state) {
 
 # Health colours are now in R/color_scheme.R
 
-#' Safely extract one scalar from a rack snapshot field.
-#'
-#' Collection metrics may be plain scalars or `{value,status,unit}` wrappers.
-#' Rack rendering must never coerce a status/list wrapper into text or a
-#' number because one malformed node otherwise aborts the complete rack page.
-cops_rack_scalar <- function(value, default = "") {
-  if (is.null(value) || length(value) == 0L) return(as.character(default))
-  if (is.list(value)) {
-    value <- value[["value", exact = TRUE]]
-    if (is.null(value)) return(as.character(default))
-  }
-  if (is.list(value) || length(value) == 0L) return(as.character(default))
-  scalar <- as.character(value[[1L]])
-  if (is.na(scalar) || !nzchar(trimws(scalar))) as.character(default) else trimws(scalar)
-}
+# cops_rack_scalar() lives in utils.R — it is shared with the rack API and
+# PDU-capacity reads, which load before this UI file.
 
 #' Resolve the physical operating state used by every Rack View mode.
 #'
@@ -559,25 +546,8 @@ cops_render_rack <- function(rack, nodes, mode = "overview", search = "",
   )
 }
 
-#' Sum configured PDU apparent-power ratings for a rack.
-#'
-#' A rating is used only when current, voltage, and phase are all explicit.
-#' Missing electrical evidence is never silently filled with a site default.
-cops_rack_pdu_capacity_w <- function(rack) {
-  slots <- rack$pdu_slots %||% list()
-  if (!length(slots)) return(NA_real_)
-  ratings <- vapply(slots, function(pdu) {
-    amps <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$amps, "")))
-    volts <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$voltage, "")))
-    phase <- cops_rack_scalar(pdu$phase, "")
-    if (!is.finite(amps) || !is.finite(volts) || !(phase %in% c("1", "3"))) {
-      return(NA_real_)
-    }
-    amps * volts * if (identical(phase, "3")) sqrt(3) else 1
-  }, numeric(1))
-  ratings <- ratings[is.finite(ratings) & ratings > 0]
-  if (!length(ratings)) NA_real_ else sum(ratings)
-}
+# cops_rack_pdu_capacity_w() lives in rack_pdu.R — the rack API computes the
+# same configured-rating figure without loading this UI file.
 
 #' Always-visible rack-header draw summary (replaces the former info hover).
 cops_rack_power_header_ui <- function(rack) {

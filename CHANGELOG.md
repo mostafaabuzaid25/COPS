@@ -55,6 +55,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EXPLAIN QUERY PLAN, RSS, cold/warm + 304, dirty-diff cost, reader
   latency under a concurrent writer.
 
+### Rack power regression hardening
+
+- **Non-finite draw no longer poisons rack totals**: the P8 snapshot
+  reader prefers `all.rds`, which keeps `NA`/`NaN`/`Inf` alive where
+  `all.json` serialized them as `null`.  The merge's `is.numeric()`
+  gate passed them through and summed the rack into `NA` — the header
+  rendered `DRAW —` while nodes reported watts.  `cops_metric_finite()`
+  (`R/utils.R`) is now the single envelope-aware numeric read —
+  non-`ok` status, missing, and non-finite values are all `NA` —
+  shared by `cops_metric_value()` (`R/node_ui.R`) and
+  `cops_power_draw_w()`.
+- **One aggregation for UI and API**: `cops_rack_power_aggregate()`
+  (`R/rack_config.R`) walks the layout's device list — one record per
+  inventory row, so multi-U servers count once and quarantined rows
+  never reach it.  `cops_merge_local_racks()` and `/api/v1/racks` +
+  `/api/v1/racks/<rack>` produce identical `power_w` /
+  `power_servers_reporting` / `power_servers_missing`; the API adds
+  `power_coverage` and `power_capacity_w` plus per-placement
+  `power_w`/`power_state`/`power_status` provenance.
+- **Rack ETag tracks both inputs**: `cops_etag_seed_racks()`
+  (`R/http_api.R`) seeds `inventory revision | merged generation` —
+  a power-only publish (same racks.csv, new generation) no longer
+  answers 304.  Rack list/detail derivations ride the read cache under
+  `racks:list|<rev>|<gen>` / `racks:detail|<rack>|<rev>|<gen>`.
+- **Scoped viewers keep the generation marker**:
+  `cops_filter_snapshot_for_capabilities()` now propagates
+  `generation_id` (top-level + `meta`), so the `rack_summary|<gen>`
+  cache key rotates for cluster-scoped sessions instead of pinning to
+  a stale empty-generation entry.
+- **`cops_rack_scalar()` → `R/utils.R`, `cops_rack_pdu_capacity_w()` →
+  `R/rack_pdu.R`**: shared helpers moved out of the UI file so the rack
+  API computes identical figures without loading render code.
+- **Coverage**: `tests/test-racks-workspace-ui.R` (NA/NaN/Inf merge
+  regression, scoped generation), `tests/test-http-api.R` (power
+  contract, API↔merge parity, power-only-publish ETag move),
+  `tests/ui/seed.R` + `tests/ui/verify.js` (0.95 kW / 4-5 coverage
+  header across mode/search/paging/drawer, in-place 0.95→1.21 kW
+  refresh on republish).
+
+### Node drawer lifecycle hardening
+
+- **Stale drawer no longer lands in the next open**: while the modal
+  was closed, `uiOutput("node_drawer_live")` was suspended — renders
+  computed between opens were held, and the next bind replayed the
+  client's cached value (the *previous* node's drawer) before the
+  fresh render swapped it in mid-interaction.  Element handles went
+  stale mid-click and DOM state was dropped.  Three coordinated fixes:
+  `output$node_drawer_live` now sets `suspendWhenHidden = FALSE` so
+  every render streams to the client's output cache immediately; both
+  drawer-open paths defer `showModal()` to `session$onFlushed(once =
+  TRUE)` so the fresh render is pushed before the modal binds; and a
+  `hidden.bs.modal` listener emits `cops_node_drawer_dismissed` with
+  the dismissed node's identity, letting the server clear
+  `node_data`/`current_node`/`sel_data` — guarded so a late dismissal
+  from a replaced modal cannot blank the drawer that follows it.
+- **Telemetry poll stops on dismiss**: clearing `node_data` cannot
+  reach `observeEvent(node_data())` (it ignores NULL), so the dismiss
+  observer now calls `cops_telemetry_stop()` + `topo_telemetry(NULL)`
+  directly instead of leaving the child to its 10 s self-kill guard.
+- **Telemetry no longer re-renders the drawer shell**:
+  `output$node_drawer_live` reads `topo_telemetry()` under `isolate()`
+  — the 1 s poll used to swap the whole drawer DOM every cycle,
+  resetting the tabset.  Live topology still streams through
+  `output$cops_topology_main`, which depends on the telemetry value
+  itself.
+- **Coverage**: `tests/ui/verify.js` lazy-tab block (per-open
+  namespaced output ids, hidden tabs not calculated, lazy render on
+  activation, load-once reuse across tab round-trips) now passes
+  deterministically across repeated drawer opens for different nodes.
+
 ### Jobs ledger fixes
 
 - **Flicker**: `jobs_view` no longer re-renders on every session job

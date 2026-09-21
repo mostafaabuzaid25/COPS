@@ -152,3 +152,25 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
   }
   slots
 }
+
+#' Sum configured PDU apparent-power ratings for a rack.
+#'
+#' A rating is used only when current, voltage, and phase are all explicit.
+#' Missing electrical evidence is never silently filled with a site default.
+#' Lives here (not rack_ui.R) so the rack API computes the identical figure
+#' without loading UI code.
+cops_rack_pdu_capacity_w <- function(rack) {
+  slots <- rack$pdu_slots %||% list()
+  if (!length(slots)) return(NA_real_)
+  ratings <- vapply(slots, function(pdu) {
+    amps <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$amps, "")))
+    volts <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$voltage, "")))
+    phase <- cops_rack_scalar(pdu$phase, "")
+    if (!is.finite(amps) || !is.finite(volts) || !(phase %in% c("1", "3"))) {
+      return(NA_real_)
+    }
+    amps * volts * if (identical(phase, "3")) sqrt(3) else 1
+  }, numeric(1))
+  ratings <- ratings[is.finite(ratings) & ratings > 0]
+  if (!length(ratings)) NA_real_ else sum(ratings)
+}

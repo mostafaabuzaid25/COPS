@@ -2321,6 +2321,33 @@ server <- function(input, output, session) {
     if (!is.null(tab) && nzchar(tab)) node_active_tab(tab)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
+  # Drawer dismissed (Escape/backdrop/footer Close — reported by the
+  # hidden.bs.modal listener emitted by cops_node_drawer).  Clearing the
+  # drawer's session state makes output$node_drawer_live re-render NULL, so
+  # the NEXT open's fresh uiOutput bind never receives this drawer's stale
+  # cached render (which used to land first, then get swapped mid-click —
+  # detaching element handles and dropping DOM state).  node_data(NULL)
+  # also stops the telemetry poll through the node_data() observers below.
+  observeEvent(input$cops_node_drawer_dismissed, {
+    d <- input$cops_node_drawer_dismissed
+    dismissed_node <- if (is.list(d)) cops_or_dash(d$node, "") else ""
+    # A newer drawer may already be open for a different node (or the same
+    # node reopened) — only clear when the dismissed drawer is still the
+    # current one, so a late hidden.bs.modal can't blank the live drawer.
+    if (!identical(dismissed_node, isolate(current_node()))) return()
+    isolate({
+      current_node(NULL)
+      node_data(NULL)
+      sel_data(NULL)
+    })
+    # node_data(NULL) cannot reach the observeEvent(node_data()) teardown
+    # below (ignoreNULL), so stop the in-flight telemetry child and clear the
+    # last sample here — otherwise the poll lingers up to the self-kill
+    # guard on a drawer that is already closed.
+    cops_telemetry_stop()
+    topo_telemetry(NULL)
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+
   # Per-node data: snapshot the node data at the moment the drawer is opened.
   # The drawer does NOT re-render on every cache poll — it renders once when
   # a node is clicked and stays stable until the user closes/reopens it.
@@ -2382,10 +2409,25 @@ server <- function(input, output, session) {
     # initial input event doesn't build it a second time.
     sel_slug <- cops_node_tab_slug(isolate(node_active_tab()))
     node_lazy_rendered[[paste0("node_lazy_", seq_now, "_", sel_slug)]] <- TRUE
-    cops_node_drawer(nd, topo_telemetry(), selected_tab = isolate(node_active_tab()),
+    # topo_telemetry() is isolated: it refreshes on the 1s telemetry poll and
+    # must NOT re-render the drawer shell — a renderUI swap detaches every
+    # element (tab anchors lose clicks mid-flight, DOM state/marks drop) and
+    # resets the tabset to selected_tab.  Live telemetry still reaches the
+    # Topology canvas via output$cops_topology_main, which depends on
+    # topo_telemetry() itself; lazy bodies read the latest sample at
+    # activation via their own isolated read.
+    cops_node_drawer(nd, isolate(topo_telemetry()), selected_tab = isolate(node_active_tab()),
                      actor = cops_or_dash(session_user(), ""), lazy = TRUE,
                      lazy_prefix = paste0("node_lazy_", seq_now, "_"))
   })
+  # The drawer element is unbound while the modal is closed — by default
+  # Shiny suspends it, so renders computed between opens are HELD and the
+  # next bind replays the client's stale stored value (previous node's
+  # drawer), swapped out mid-interaction by the late delivery.  Keep it
+  # active: values stream to the client's output cache immediately, so a
+  # fresh bind always replays the latest render (empty after dismiss, the
+  # new node's drawer after open).
+  outputOptions(output, "node_drawer_live", suspendWhenHidden = FALSE)
 
   # Fires ONLY on a real tab-selection input event — never on node_data or
   # seq changes.  Assigning an output during the drawer-open flush would
@@ -2400,7 +2442,6 @@ server <- function(input, output, session) {
     slug <- cops_node_tab_slug(tab)
     seq <- isolate(node_drawer_seq())
     key <- paste0("node_lazy_", seq, "_", slug)
-    if (isTRUE(node_lazy_rendered[[key]])) return()
     if (isTRUE(node_lazy_rendered[[key]])) return()
     node_lazy_rendered[[key]] <- TRUE
     retry_id <- paste0("node_tab_retry_", seq, "_", slug)
@@ -3050,11 +3091,18 @@ server <- function(input, output, session) {
       node_data_hash(digest::digest(nd, algo = "xxhash64"))
       sel_data(cops_sel_from_node(nd))
     })
-    showModal(modalDialog(
-      title = NULL, size = "xl", easyClose = TRUE, footer = modalButton("Close"),
-      uiOutput("node_drawer_live"),
-      uiOutput("node_history_zoom_ui")
-    ))
+    # Defer the modal until after this flush: node_drawer_live re-renders
+    # with the new node's data first, so the modal's fresh uiOutput bind
+    # receives THIS node's render — never the previous drawer's stale
+    # cached value (which used to land first and get swapped mid-click).
+    session$onFlushed(function() {
+      showModal(modalDialog(
+        title = NULL, size = "xl", easyClose = TRUE, footer = modalButton("Close"),
+        div(`data-cops-drawer-node` = resolved_name,
+            uiOutput("node_drawer_live"),
+            uiOutput("node_history_zoom_ui"))
+      ))
+    }, once = TRUE)
   })
 
   # --- SEL on-demand loading -----------------------------------------------
@@ -3821,9 +3869,15 @@ server <- function(input, output, session) {
         node_data_hash(digest::digest(nd, algo = "xxhash64"))
         sel_data(cops_sel_from_node(nd))
       })
-      showModal(modalDialog(title = node_name, size = "xl", easyClose = TRUE,
-        footer = modalButton("Close"), uiOutput("node_drawer_live"),
-        uiOutput("node_history_zoom_ui")))
+      # Defer to post-flush like the rack-slot open path — the uiOutput bind
+      # must only ever see this node's render, not the stale cached drawer.
+      session$onFlushed(function() {
+        showModal(modalDialog(title = node_name, size = "xl", easyClose = TRUE,
+          footer = modalButton("Close"),
+          div(`data-cops-drawer-node` = node_name,
+              uiOutput("node_drawer_live"),
+              uiOutput("node_history_zoom_ui"))))
+      }, once = TRUE)
     } else {
       slot <- find_node_rack_slot(data, node_name)
       isolate({

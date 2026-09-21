@@ -345,7 +345,9 @@ cops_filter_snapshot_for_capabilities <- function(data, capabilities) {
   meta <- list(
     generated_at = data$meta$generated_at %||% data$generated_at %||% NULL,
     node_count = length(scoped_nodes),
-    capability_scope = if (length(allowed_clusters)) allowed_clusters else "none"
+    capability_scope = if (length(allowed_clusters)) allowed_clusters else "none",
+    generation_id = cops_or_dash(data$generation_id,
+                                 cops_or_dash(data$meta$generation_id, ""))
   )
   scoped <- list(
     nodes = scoped_nodes,
@@ -353,6 +355,7 @@ cops_filter_snapshot_for_capabilities <- function(data, capabilities) {
     unracked = intersect(as.character(data$unracked %||% character(0)), names(scoped_nodes)),
     issues = list(),
     generated_at = data$generated_at %||% meta$generated_at,
+    generation_id = meta$generation_id,
     meta = meta
   )
   cops_redact_snapshot_fields(scoped, capabilities)

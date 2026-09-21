@@ -300,9 +300,20 @@ status counts, dashboard summary) answer in tens of milliseconds.
 - **Rack-scoped reads**:
   `GET /api/v1/racks` returns per-rack aggregates (asset count, online,
   conflicts, used/free/total RU) from one `GROUP BY` over
-  `inventory_rows LEFT JOIN assets`; `GET /api/v1/racks/<rack>` returns
-  one rack's placement rows + light asset fields via
-  `idx_inventory_rows_rack` — never the whole datacenter.
+  `inventory_rows LEFT JOIN assets`, plus normalized draw totals
+  (`power_w`, `power_servers_reporting`, `power_servers_missing`,
+  `power_coverage`, `power_capacity_w`) computed by
+  `cops_rack_power_aggregate()` — the SAME helper the merged Rack View
+  uses, run over the layout's device list (one record per inventory
+  row, so multi-U devices count once and quarantined placements never
+  reach it) resolved against the active snapshot via a bulk node index
+  (no per-row `cops_resolve_node` registry walk).
+  `GET /api/v1/racks/<rack>` returns one rack's placement rows + light
+  asset fields via `idx_inventory_rows_rack` — never the whole
+  datacenter — with per-row power provenance (`power_w`,
+  `power_state`, `power_status`).  Both derivations sit behind the
+  generation-keyed read cache (`racks:list|<rev>|<gen>`,
+  `racks:detail|<rack>|<rev>|<gen>`).
 
 ## P8 generation cache, ETag fast path, dirty sets
 
@@ -319,8 +330,10 @@ status counts, dashboard summary) answer in tens of milliseconds.
   evaluated BEFORE the handler runs (`cops_route_etag`), so a matching
   `If-None-Match` returns 304 without building or serializing the body.
   Seeds are cheap revision reads: the merged-generation commit marker
-  (`cops_snapshot_generation`) for snapshot-derived routes, the
-  inventory_rows `MAX(source_revision)` for rack routes, and
+  (`cops_snapshot_generation`) for snapshot-derived routes, a combined
+  inventory revision + merged generation (`cops_etag_seed_racks`) for
+  rack routes — placement comes from `inventory_rows` while draw comes
+  from the snapshot, so a power-only publish MUST move the tag — and
   `COUNT/MAX(updated_at)` for job-scoped routes.
 - **Dirty sets**: `cops_merge_collection()` now writes
   `merged/node_hashes.json` ({node -> {xxhash64, rack}}) and
@@ -350,10 +363,12 @@ Representative run (10k assets / 100k jobs / 1M events, 60 racks):
 - Jobs page p50 ≈ 116 ms; assets page1 p50 ≈ 119 ms; inventory page1
   p50 ≈ 100 ms (was 12.8 s — `idx_assets_os_host` added: the legacy
   `os_hostname` join fallback was an unindexed nested scan);
-  `/racks` p50 ≈ 98 ms; `/racks/<rack>` p50 ≈ 114 ms;
+  `/racks` p50 ≈ 77 ms warm (≈ 7 s cold on the FIRST request — the
+  shared snapshot parse, amortized by the generation-keyed read cache);
+  `/racks/<rack>` p50 ≈ 108 ms;
   asset detail p50 ≈ 19 ms; domain reads p50 ≈ 17–53 ms;
   events `after=` p50 ≈ 32 ms over 1M rows.
-- ETag 304 path ≈ 3.5× cheaper than a warm body build (90 → 24 ms).
+- ETag 304 path ≈ 3.3× cheaper than a warm body build (87 → 26 ms).
 - Read cache: hit=30 miss=2 across the warm pass; entries bounded.
 - Plans: per-asset jobs (`idx_jobs_asset`/`idx_jobs_target`), rack
   detail (`idx_inventory_rows_rack`), events-after (`idx_job_events_job`)

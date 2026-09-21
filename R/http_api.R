@@ -236,10 +236,10 @@ cops_api_routes <- function() {
     # rows; never a full-datacenter derivation.
     list(pat = "^/api/v1/racks$", method = "GET",
          cap = "inventory:view", handler = cops_api_racks_list,
-         etag = cops_inventory_rows_revision),
+         etag = cops_etag_seed_racks),
     list(pat = "^/api/v1/racks/([A-Za-z0-9._:-]{1,64})$", method = "GET",
          cap = "inventory:view", handler = cops_api_rack_detail,
-         etag = cops_inventory_rows_revision),
+         etag = cops_etag_seed_racks),
     list(pat = "^/api/v1/identity-history$", method = "GET",
          cap = "identity:read", handler = cops_api_identity_history),
     list(pat = "^/api/v1/inventory$", method = "GET",
@@ -375,6 +375,17 @@ cops_etag_seed_snapshot <- function() {
   # Merged-generation commit marker — a few-byte file read.  Uses the
   # ACTIVE path (Time Machine aware) to match cops_cache_read().
   cops_or_dash(cops_snapshot_generation(cops_cache_active_path()), "")
+}
+
+#' Rack reads join inventory_rows placement to snapshot-normalized power, so
+#' BOTH inputs must invalidate the tag: seed = inventory revision + merged
+#' generation.  The refresh runs first so a racks.csv rewrite is seen even
+#' when this request is the first to notice it — a bare MAX() read could
+#' otherwise answer 304 against a stale revision.
+cops_etag_seed_racks <- function() {
+  rev <- tryCatch(ctx_time("db", cops_inventory_rows_refresh()),
+                  error = function(e) cops_inventory_rows_revision())
+  paste(rev, cops_etag_seed_snapshot(), sep = "|")
 }
 
 cops_etag_seed_jobs_scope <- function() {

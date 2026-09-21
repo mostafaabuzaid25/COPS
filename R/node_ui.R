@@ -96,15 +96,9 @@ cops_fmt_num <- function(value, unit = NULL, digits = 1) {
 
 # Extract a numeric value without turning missing/error metric envelopes into
 # zeroes.  The visual meters below are therefore only drawn for real readings.
-cops_metric_value <- function(m) {
-  if (is.null(m)) return(NA_real_)
-  if (is.list(m)) {
-    if (!is.null(m$status) && !m$status %in% c("ok")) return(NA_real_)
-    m <- m$value
-  }
-  value <- suppressWarnings(as.numeric(m)[1])
-  if (!length(value) || !is.finite(value)) NA_real_ else value
-}
+# Delegates to cops_metric_finite() (utils.R) — the single interpretation of a
+# metric envelope shared with rack power aggregation and the rack API.
+cops_metric_value <- function(m) cops_metric_finite(m)
 
 # Horizontal meter for bounded quantities.  Text remains visible so the
 # interface never relies on colour or bar length alone.
@@ -1956,6 +1950,22 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
     tags$script(HTML(paste0(
       "(function(){var m=document.getElementById('shiny-modal');",
       "if(m&&!m.contains(document.activeElement))m.focus();})();"))),
+    # Report drawer dismissal once: without it, server-side drawer state
+    # (node_data/current_node) survives close, the uiOutput keeps the
+    # stale render cached, and the NEXT open's bind receives the old
+    # node's DOM — replaced by the fresh render mid-interaction (eaten
+    # clicks, dropped element state).
+    tags$script(HTML(paste0(
+      "(function(){if(window.__copsNodeDrawerDismissBound)return;",
+      "window.__copsNodeDrawerDismissBound=true;",
+      "if(!window.jQuery||!window.Shiny)return;",
+      "jQuery(document).on('hidden.bs.modal',function(e){",
+      "var m=e.target;",
+      "if(!(m&&m.querySelector&&m.querySelector('#node_drawer_live')))return;",
+      "var w=m.querySelector('[data-cops-drawer-node]');",
+      "Shiny.setInputValue('cops_node_drawer_dismissed',",
+      "{node:w?w.getAttribute('data-cops-drawer-node'):'',nonce:Math.random()},",
+      "{priority:'event'});});})();"))),
     div(class = "cops-node-workspace",
       cops_node_header(node, retired = retired, agent = spec$agent_detail),
       div(class = "cops-ds-tabs cops-node-tabs",

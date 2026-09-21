@@ -1115,7 +1115,22 @@ browser), sanity 58 PASS/0 FAIL.
   suspended output never delivers while a late tab-bind re-hides it;
   (3) the open sequence is bumped inside `node_drawer_live` itself,
   keyed on node identity — a separate observeEvent races the renderUI
-  and double-renders every open.
+  and double-renders every open.  Drawer-lifecycle additions
+  (2026-09-21): (4) `node_drawer_live` itself also needs
+  `suspendWhenHidden = FALSE` — while the modal is closed the output
+  is unbound/suspended, so the NEXT open's bind replayed the client's
+  cached value (previous node's drawer) until the fresh render swapped
+  it mid-click (eaten clicks, dropped DOM state); (5) both open paths
+  defer `showModal()` via `session$onFlushed(once = TRUE)` so the new
+  `node_data` render is pushed before the modal binds; (6) a
+  `hidden.bs.modal` listener emits `cops_node_drawer_dismissed` tagged
+  with `data-cops-drawer-node` — the server clears
+  `node_data`/`current_node`/`sel_data` only when the dismissed node
+  still matches `current_node()`, and also stops the telemetry child
+  (NULL cannot reach `observeEvent(node_data())` under `ignoreNULL`);
+  (7) `topo_telemetry()` is isolated in `node_drawer_live` — a live
+  node's 1 s poll must not swap the drawer DOM; live topology rides
+  `output$cops_topology_main` which depends on the value itself.
 - **Domain endpoints** (`R/api/routes_node_domains.R`):
   `/api/v1/assets/<id>/{hardware,sensors,network,storage,gpu,sel,topology,jobs,history}`
   — route-whitelisted segment, snapshot-subtree extraction, bounded
@@ -1139,6 +1154,47 @@ browser), sanity 58 PASS/0 FAIL.
   terminal-only.
 - **Scale bench**: `tests/bench-scale.R` (env-tunable; defaults
   10k assets/100k jobs/1M events) — synthetic only.
+
+### Rack power regression pass (P7–P9 follow-up, 2026-09-20)
+
+- **Root cause of the disappearing Rack View draw**: the P8 reader
+  prefers `all.rds`, which preserves `NA`/`NaN`/`Inf` where `all.json`
+  serialized them as `null`.  `cops_merge_local_racks()`'s
+  `is.numeric()` gate let a non-finite `bmc$power_w` through and the
+  rack total became `NA` — header `DRAW —`, summary `NA kW`.  The bug
+  predates P8; JSON round-tripping used to mask it.
+- **`cops_metric_finite()` (`R/utils.R`) is the single metric read**:
+  `{value,status}` envelopes honoured (non-`ok` → NA), plain numerics
+  and numeric strings pass, NA/NaN/Inf/missing all NA.
+  `cops_metric_value()` (node_ui.R) delegates; `cops_power_draw_w()` /
+  `cops_power_draw_status()` sit on top for chassis draw.
+- **`cops_rack_power_aggregate()` (`R/rack_config.R`)** iterates the
+  layout's `entry$devices` — one record per inventory row, so multi-U
+  servers count once WITHOUT `is_origin` bookkeeping, and quarantined
+  placements never reach it.  Both `cops_merge_local_racks()` and the
+  rack API consume it — UI/API parity is structural, not coincidental.
+- **Rack API carries power now**: `/api/v1/racks` rows and
+  `/api/v1/racks/<rack>` include `power_w`, `power_servers_reporting`,
+  `power_servers_missing`, `power_coverage`, `power_capacity_w`
+  (explicit configured-PDU rating only — never site defaults); detail
+  placements add per-node `power_w`/`power_state`/`power_status`.
+  Missing is `null`, never `0`.
+- **Rack ETag seeds BOTH inputs** (`cops_etag_seed_racks`): inventory
+  revision + merged generation — a power-only publish must not 304.
+  Derivations ride `cops_read_cache` under `racks:list|<rev>|<gen>` /
+  `racks:detail|<rack>|<rev>|<gen>`; the snapshot node index is a bulk
+  alias query (no per-row `cops_resolve_node` N+1).
+- **Scoped snapshot keeps `generation_id`**
+  (`cops_filter_snapshot_for_capabilities`): without it the
+  `rack_summary|<gen>` read-cache key collapsed to a constant for
+  cluster-scoped sessions — stale rack summaries until restart.
+- **Helper moves**: `cops_rack_scalar()` → utils.R,
+  `cops_rack_pdu_capacity_w()` → rack_pdu.R (API computes the same
+  configured rating without loading UI code).
+- **Dirty-set unchanged on purpose**: `cops_dirty_diff` hashes the
+  serialized node record — `power_w` is inside the hash — so a draw
+  change already marks the rack dirty via `all_nodes[[h]]$rack`.
+  Regression covered in `tests/test-http-api.R`.
 
 ## Important files
 
