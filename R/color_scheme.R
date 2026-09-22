@@ -39,42 +39,21 @@ COPS_HEALTH_DEFAULTS <- c(
   UNKNOWN = "#6F7D90"
 )
 
-# Keyed by profile value — profile is the single asset classification.
-COPS_TYPE_DEFAULTS <- c(
-  gpu            = "#009E73",
-  cpu            = "#0072B2",
-  compute        = "#0072B2",
-  smp            = "#0072B2",
-  `vm-guest`     = "#0072B2",
-  hypervisor     = "#0072B2",
-  generic        = "#0072B2",
-  auto           = "#0072B2",
-  headnode       = "#D55E00",
-  management     = "#D55E00",
-  `cluster-head` = "#D55E00",
-  `cluster-login`= "#D55E00",
-  login          = "#D55E00",
-  controller     = "#D55E00",
-  dtn            = "#D55E00",
-  storage        = "#CC79A7",
-  rds            = "#CC79A7",
-  infrastructure = "#999999",
-  oob            = "#999999",
-  network        = "#56B4E9",
-  switch         = "#E69F00",
-  pdu            = "#F0E442",
-  rack_pdu       = "#F0E442",
-  custom         = "#999999",
-  unknown        = "#6F7D90"
-)
+# Profile defaults live in R/profile_registry.R (COPS_PROFILE_DEFAULTS —
+# canonical keys only).  `profile` is the single asset classification; the
+# colour section is `profiles`, with `node_types` / legacy `colors$hardware`
+# accepted on read only (see .agents/skills/cops-theme-persistence).
 
 # --- Configuration key aliases -----------------------------------------------
 
-COPS_COLOR_SECTION_KEY <- list(
-  slurm      = "slurm",
-  health     = "health",
-  node_types = "hardware"   # legacy key used in older `colors$hardware`
-)
+# Canonical section names.  `profiles` replaced `node_types`; both read
+# through COPS_COLOR_PROFILE_READ_KEYS below and always WRITE `profiles`.
+COPS_COLOR_SECTIONS <- c("slurm", "health", "profiles")
+
+#' Read-compat key order for the profiles section: canonical first, then
+#' the interim `color_scheme$node_types`, then the legacy flat
+#' `colors$hardware` map (handled by the caller, not this list).
+COPS_COLOR_PROFILE_READ_KEYS <- c("profiles", "node_types")
 
 COPS_METRIC_MODES <- c("cpu", "gpu", "temperature", "power")
 
@@ -144,8 +123,8 @@ cops_default_color_scheme <- function() {
     slurm = list(theme = "cops_default", colors = as.list(COPS_SLURM_DEFAULTS)),
     health = list(theme = "semantic_dark",
                   colors = as.list(cops_categorical_palette("health", "semantic_dark", NULL))),
-    node_types = list(theme = "dark3",
-                      colors = as.list(cops_node_type_palette("dark3", NULL))),
+    profiles = list(theme = "dark3",
+                    colors = as.list(cops_profile_palette("dark3", NULL))),
     metrics = list(
       cpu         = list(theme = "green_red", colors = list()),
       gpu         = list(theme = "green_red", colors = list()),
@@ -158,10 +137,12 @@ cops_default_color_scheme <- function() {
 # --- Section defaults --------------------------------------------------------
 
 cops_section_defaults <- function(section) {
+  # `node_types` is the retired section key — reads map to `profiles`.
+  if (identical(section, "node_types")) section <- "profiles"
   switch(section,
-         slurm      = COPS_SLURM_DEFAULTS,
-         health     = COPS_HEALTH_DEFAULTS,
-         node_types = COPS_TYPE_DEFAULTS,
+         slurm    = COPS_SLURM_DEFAULTS,
+         health   = COPS_HEALTH_DEFAULTS,
+         profiles = COPS_PROFILE_DEFAULTS,
              stop("Unknown color section: ", section))
 }
 
@@ -251,14 +232,18 @@ COPS_CATEGORICAL_THEME_PARAMS <- list(
   )
 )
 
-# Map the user-visible theme keys to colorspace qualitative palette names.
-COPS_NODE_TYPE_COLORSPACE_PALS <- c(
-  dark3   = "Dark 3",
-  harmonic= "Harmonic",
-  dynamic = "Dynamic",
-  vivid   = "Set 3",
-  muted   = "Set 2"
-)
+#' Deterministic per-profile hue in [0, 360).  A djb2-style hash of the
+#' canonical key keeps each profile's colour stable across palette themes
+#' AND across registry additions/removals — generated palettes are
+#' name-anchored, so a stored preset never degrades to "custom" because a
+#' new profile shifted positional indices.  Names that hash to the same
+#' hue share a colour (same behaviour as the default palette, where all
+#' server-kind profiles share one colour).
+.cops_profile_hue <- function(key) {
+  h <- 5381
+  for (b in as.integer(utf8ToInt(key))) h <- (h * 33 + b) %% 360
+  h
+}
 
 # --- Build a semantic family palette -----------------------------------------
 
@@ -308,10 +293,10 @@ cops_semantic_family_palette <- function(theme) {
 
 cops_categorical_palette <- function(section, theme, current = NULL) {
   defaults <- cops_section_defaults(section)
-  # Node types have their own palette engine (qualitative HCL) and must not
+  # Profiles have their own palette engine (per-name HCL hues) and must not
   # be routed through the semantic family expansion meant for Slurm/Health.
-  if (identical(section, "node_types")) {
-    return(cops_node_type_palette(theme, current))
+  if (section %in% c("profiles", "node_types")) {
+    return(cops_profile_palette(theme, current))
   }
   if (identical(theme, "cops_default")) return(defaults)
   if (identical(theme, "custom")) {
@@ -338,42 +323,89 @@ cops_categorical_palette <- function(section, theme, current = NULL) {
   res
 }
 
-# --- Node type palette -------------------------------------------------------
+# --- Profile palette ----------------------------------------------------------
 
-cops_node_type_palette <- function(theme, current = NULL) {
-  defaults <- COPS_TYPE_DEFAULTS
+#' Generate the full profile colour map for a categorical theme.
+#'
+#' `cops_default` returns the registry defaults.  `custom` merges `current`
+#' (normalized to canonical names) over the defaults.  Every other theme
+#' assigns each canonical profile a colour from its name-anchored hue under
+#' the theme's chroma/luminance params — deterministic per profile name, so
+#' a stored preset byte-for-byte regenerates after save/reload even when the
+#' profile registry grew.
+cops_profile_palette <- function(theme, current = NULL) {
+  defaults <- COPS_PROFILE_DEFAULTS
   if (identical(theme, "cops_default")) return(defaults)
   if (identical(theme, "custom")) {
+    res <- defaults
     if (!is.null(current) && length(current) > 0) {
-      res <- defaults
+      current <- cops_profile_colors_normalize(current)
       for (nm in names(current)) res[[nm]] <- current[[nm]]
-      return(res)
     }
+    return(res)
+  }
+
+  params <- COPS_CATEGORICAL_THEME_PARAMS[[theme]]
+  if (is.null(params)) {
+    # Unknown theme key — behave like cops_default so a stale config never
+    # renders black; the loader reclassifies it (custom vs default) by
+    # comparing the stored palette.
     return(defaults)
   }
-
-  n <- length(defaults)
-  pal <- COPS_NODE_TYPE_COLORSPACE_PALS[theme]
-  if (!is.na(pal) && !is.null(pal)) {
-    cols <- tryCatch(
-      qualitative_hcl(n, palette = as.character(pal)),
-      error = function(e) qualitative_hcl(n, h = seq(0, 240, length.out = n), c = 60, l = 60)
-    )
-  } else if (identical(theme, "semantic_dark")) {
-    cols <- qualitative_hcl(n, palette = "Dark 3", l = 40)
-  } else if (identical(theme, "colorblind_safe")) {
-    cols <- qualitative_hcl(n, h = c(25, 60, 120, 180, 240, 270, 330, 30),
-                            c = 60, l = 65)
-  } else if (identical(theme, "high_contrast")) {
-    cols <- qualitative_hcl(n, c = 90, l = 60,
-                            h = c(10, 40, 90, 150, 210, 250, 300, 340))
-  } else {
-    cols <- defaults
-  }
-
+  keys <- names(defaults)
+  # Themes with a curated hue wheel (colorblind_safe, high_contrast) pick
+  # from it by name hash; plain themes hash the name directly to a hue.
+  curated <- params$h
+  hashes <- vapply(keys, .cops_profile_hue, numeric(1))
+  hues <- if (!is.null(curated)) {
+    wheel <- unname(curated)
+    wheel[(hashes %% length(wheel)) + 1L]
+  } else hashes
+  # Achromatic profiles stay neutral under every theme — infrastructure/oob
+  # read as gray regardless of palette mood.
+  neutral <- vapply(keys, function(k) {
+    identical(COPS_PROFILES[[k]]$kind, "infrastructure")
+  }, logical(1))
+  c <- params$c; l <- params$l
+  if (length(c) > 1) c <- mean(c, na.rm = TRUE)
+  if (length(l) > 1) l <- mean(l, na.rm = TRUE)
+  c <- if (is.na(c)) 60 else c
+  l <- if (is.na(l)) 60 else l
+  hues[neutral] <- 0
+  cc <- rep(c, length(keys)); ll <- rep(l, length(keys))
+  cc[neutral] <- 0; ll[neutral] <- 55
+  cols <- tryCatch(
+    hex(as(polarLUV(L = ll, C = cc, H = hues), "sRGB"), fixup = TRUE),
+    error = function(e) defaults)
+  if (length(cols) != length(keys)) cols <- defaults
   res <- defaults
-  for (i in seq_along(defaults)) res[[i]] <- cols[i]
+  for (i in seq_along(keys)) res[[i]] <- cols[i]
   res
+}
+
+#' @deprecated Use cops_profile_palette().
+cops_node_type_palette <- function(theme, current = NULL) {
+  cops_profile_palette(theme, current)
+}
+
+#' Normalize a stored colour map's KEYS to canonical profiles — legacy
+#' aliases fold onto their canonical key (a stored `compute` colour becomes
+#' `cpu`), non-profile keys (auto/custom/unknown) drop, and values are
+#' upper-cased hex.  Used on every read so comparisons and writes are
+#' always canonical-shaped.
+cops_profile_colors_normalize <- function(colors) {
+  if (is.null(colors) || !length(colors)) return(list())
+  out <- list()
+  for (nm in names(colors)) {
+    key <- cops_profile_normalize(nm)
+    if (!nzchar(key) || identical(key, "auto") ||
+        !(key %in% names(COPS_PROFILE_DEFAULTS))) next
+    v <- toupper(trimws(as.character(colors[[nm]])[1] %||% ""))
+    if (!nzchar(v)) next
+    # Canonical key wins over an alias of the same profile.
+    if (is.null(out[[key]]) || identical(nm, key)) out[[key]] <- v
+  }
+  out
 }
 
 # --- Metric palettes ---------------------------------------------------------
@@ -518,7 +550,15 @@ cops_colors_as_vector <- function(x) {
   setNames(vals, nms)
 }
 
-#' Load the full color scheme.  Migrates old `colors$slurm/health/hardware`.
+#' Load the full color scheme.
+#'
+#' Read-compat chain for the profiles section:
+#' `color_scheme$profiles` -> `color_scheme$node_types` ->
+#' `colors$hardware` -> defaults.  Writes always emit `profiles` (the
+#' compat keys are stripped on load so downstream saves stay canonical).
+#' Palette comparison normalizes key names (aliases fold to canonical
+#' profiles), hex case, and list shape before comparing — a stored preset
+#' never degrades to "custom" over serialization noise.
 cops_load_color_scheme <- function(cfg) {
   defaults <- cops_default_color_scheme()
   if (is.null(cfg) || !is.list(cfg)) return(defaults)
@@ -526,45 +566,70 @@ cops_load_color_scheme <- function(cfg) {
   scheme <- cfg$color_scheme
   if (is.null(scheme)) scheme <- list()
 
-  # Categorical sections
-  for (sec in c("slurm", "health", "node_types")) {
+  for (sec in COPS_COLOR_SECTIONS) {
     def <- defaults[[sec]]
-    old_colors <- cfg$colors[[if (identical(sec, "node_types")) "hardware" else sec]]
     sec_scheme <- scheme[[sec]]
+    legacy_colors <- cfg$colors[[sec]]
+    if (identical(sec, "profiles")) {
+      if (is.null(sec_scheme)) sec_scheme <- scheme$node_types
+      legacy_colors <- cfg$colors$hardware
+    }
     if (is.null(sec_scheme)) {
       sec_scheme <- list(theme = def$theme, colors = def$colors)
+      # A legacy flat palette (colors$hardware / colors$<sec>) fills the
+      # section when no section key exists at all — the comparison below
+      # then classifies it as a preset match or custom.
+      if (!is.null(legacy_colors) && length(legacy_colors) > 0)
+        sec_scheme <- list(theme = "custom", colors = legacy_colors)
     }
     if (is.null(sec_scheme$theme) || !nzchar(as.character(sec_scheme$theme))) {
       sec_scheme$theme <- def$theme
     }
     if (is.null(sec_scheme$colors) || length(sec_scheme$colors) == 0) {
-      if (!is.null(old_colors) && length(old_colors) > 0) {
-        sec_scheme$colors <- old_colors
-      } else {
-        sec_scheme$colors <- def$colors
-      }
+      sec_scheme$colors <- if (!is.null(legacy_colors) &&
+                               length(legacy_colors) > 0)
+        legacy_colors else def$colors
+    }
+    # Canonical shape: profile color keys normalize through the registry
+    # (aliases fold onto their canonical profile); other sections just
+    # upper-case hex values.
+    if (identical(sec, "profiles")) {
+      sec_scheme$colors <- cops_profile_colors_normalize(sec_scheme$colors)
+    } else {
+      sec_scheme$colors <- lapply(sec_scheme$colors, function(v)
+        toupper(trimws(as.character(v)[1] %||% "")))
     }
     # Ensure every default state has a value.
     full <- as.list(cops_section_defaults(sec))
     for (nm in names(full)) {
-      if (is.null(sec_scheme$colors[[nm]])) sec_scheme$colors[[nm]] <- full[[nm]]
+      if (is.null(sec_scheme$colors[[nm]]) ||
+          !nzchar(cops_or_dash(sec_scheme$colors[[nm]], ""))) {
+        sec_scheme$colors[[nm]] <- full[[nm]]
+      }
     }
 
-    # Detect whether the saved colours are still the exact preset; if not,
-    # mark the section as Custom.
-    preset <- if (identical(sec, "node_types")) {
-      cops_node_type_palette(sec_scheme$theme, sec_scheme$colors)
-    } else {
-      cops_categorical_palette(sec, sec_scheme$theme, sec_scheme$colors)
-    }
+    # Detect whether the stored colours are still the exact preset; if not,
+    # mark the section as Custom.  Comparison runs over the generated
+    # palette's canonical names with normalized hex — order/shape/case and
+    # alias keys cannot flip a preset to custom.
+    preset <- cops_categorical_palette(sec, sec_scheme$theme,
+                                       sec_scheme$colors)
     preset_vec <- cops_colors_as_vector(preset)
     current_vec <- cops_colors_as_vector(sec_scheme$colors)
-    if (!identical(current_vec[names(preset_vec)], preset_vec)) {
+    if (!identical(toupper(current_vec[names(preset_vec)]),
+                   toupper(preset_vec))) {
+      sec_scheme$theme <- "custom"
+    }
+    # An unrecognized theme key can never re-emerge as a preset label —
+    # its palette is preserved, reported as custom.
+    if (!sec_scheme$theme %in% unname(COPS_CATEGORICAL_THEME_CHOICES)) {
       sec_scheme$theme <- "custom"
     }
 
     scheme[[sec]] <- sec_scheme
   }
+  # The interim key is read-compat only — never carried forward.
+  scheme$node_types <- NULL
 
   # Metric sections
   if (is.null(scheme$metrics)) scheme$metrics <- defaults$metrics
@@ -585,23 +650,35 @@ cops_load_color_scheme <- function(cfg) {
 }
 
 #' Merge user overrides into the default colour vector.
+#' `section` accepts "profiles" plus the retired aliases "node_types" /
+#' "hardware" — all resolve through the same read-compat chain and return
+#' canonically-named colours.
 cops_load_named_colors <- function(section, defaults, cfg = COPS_CLUSTERS_CFG) {
+  if (identical(section, "hardware")) section <- "profiles"
   if (!is.null(cfg$color_scheme)) {
-    key <- if (identical(section, "hardware")) "node_types" else section
-    stored <- tryCatch(cfg$color_scheme[[key]]$colors, error = function(e) NULL)
-    if (!is.null(stored) && length(stored) > 0) {
-      res <- defaults
-      for (nm in names(stored)) {
-        v <- as.character(stored[[nm]])[1]
-        if (is.character(v) && nzchar(v)) res[[nm]] <- v
+    for (key in if (identical(section, "profiles"))
+                COPS_COLOR_PROFILE_READ_KEYS else section) {
+      stored <- tryCatch(cfg$color_scheme[[key]]$colors,
+                         error = function(e) NULL)
+      if (!is.null(stored) && length(stored) > 0) {
+        if (identical(section, "profiles"))
+          stored <- cops_profile_colors_normalize(stored)
+        res <- defaults
+        for (nm in names(stored)) {
+          v <- as.character(stored[[nm]])[1]
+          if (is.character(v) && nzchar(v)) res[[nm]] <- v
+        }
+        return(res)
       }
-      return(res)
     }
   }
 
   # Legacy fallback for configs without color_scheme.
-  legacy <- if (identical(section, "hardware")) cfg$colors$hardware else cfg$colors[[section]]
+  legacy <- if (identical(section, "profiles"))
+    cfg$colors$hardware else cfg$colors[[section]]
   if (!is.null(legacy) && length(legacy) > 0) {
+    if (identical(section, "profiles"))
+      legacy <- cops_profile_colors_normalize(legacy)
     res <- defaults
     for (nm in names(legacy)) {
       v <- as.character(legacy[[nm]])[1]
@@ -612,10 +689,24 @@ cops_load_named_colors <- function(section, defaults, cfg = COPS_CLUSTERS_CFG) {
   defaults
 }
 
-#' Save the color scheme into the cluster config.  Keeps old keys out of the
-#' way by moving all colour data into `cfg$color_scheme`.
+#' Save the color scheme into the cluster config.  Writes the canonical
+#' `color_scheme$profiles` key only — legacy `node_types`/`colors$hardware`
+#' are stripped so the new structure is the single source.
 cops_save_color_scheme <- function(cfg, scheme) {
   if (is.null(cfg) || !is.list(cfg)) cfg <- list()
+  if (is.list(scheme)) {
+    # Canonicalize a caller-supplied scheme: profiles colors normalize and
+    # the retired section key never persists.
+    if (is.list(scheme$profiles)) {
+      scheme$profiles$colors <- cops_profile_colors_normalize(
+        scheme$profiles$colors)
+      for (nm in names(COPS_PROFILE_DEFAULTS)) {
+        if (is.null(scheme$profiles$colors[[nm]]))
+          scheme$profiles$colors[[nm]] <- COPS_PROFILE_DEFAULTS[[nm]]
+      }
+    }
+    scheme$node_types <- NULL
+  }
   cfg$color_scheme <- scheme
   # Remove the old flat keys so the new structure is the single source.
   if (!is.null(cfg$colors)) {
@@ -632,7 +723,8 @@ cops_refresh_color_globals <- function(cfg) {
   COPS_COLOR_SCHEME <<- scheme
   COPS_SLURM_COLOURS    <<- cops_load_named_colors("slurm", COPS_SLURM_DEFAULTS, cfg)
   COPS_HEALTH_COLOURS   <<- cops_load_named_colors("health", COPS_HEALTH_DEFAULTS, cfg)
-  COPS_TYPE_COLOURS     <<- cops_load_named_colors("hardware", COPS_TYPE_DEFAULTS, cfg)
+  COPS_PROFILE_COLOURS  <<- cops_load_named_colors("profiles", COPS_PROFILE_DEFAULTS, cfg)
+  COPS_TYPE_COLOURS     <<- COPS_PROFILE_COLOURS
   COPS_METRIC_THEMES    <<- scheme$metrics
   # clear the metric cache so palette changes take effect immediately
   rm(list = ls(envir = COPS_METRIC_PALETTE_CACHE), envir = COPS_METRIC_PALETTE_CACHE)
@@ -655,5 +747,27 @@ cops_theme_log <- function(...) {
 COPS_COLOR_SCHEME <- cops_load_color_scheme(COPS_CLUSTERS_CFG)
 COPS_SLURM_COLOURS    <- cops_load_named_colors("slurm", COPS_SLURM_DEFAULTS, COPS_CLUSTERS_CFG)
 COPS_HEALTH_COLOURS   <- cops_load_named_colors("health", COPS_HEALTH_DEFAULTS, COPS_CLUSTERS_CFG)
-COPS_TYPE_COLOURS     <- cops_load_named_colors("hardware", COPS_TYPE_DEFAULTS, COPS_CLUSTERS_CFG)
+COPS_PROFILE_COLOURS  <- cops_load_named_colors("profiles", COPS_PROFILE_DEFAULTS, COPS_CLUSTERS_CFG)
+#' @deprecated Use COPS_PROFILE_COLOURS.
+COPS_TYPE_COLOURS     <- COPS_PROFILE_COLOURS
 COPS_METRIC_THEMES    <- COPS_COLOR_SCHEME$metrics
+
+#' Colour for an asset profile (gpu, cpu, network, ...).  The value is
+#' normalized first so legacy aliases (`compute`, `vm_guest`, `rack-pdu`)
+#' resolve onto their canonical colour; unmapped profiles fall back to the
+#' neutral unknown colour.  Used for rack slot borders, the rack legend and
+#' PDF export.
+cops_profile_color <- function(profile) {
+  t <- cops_profile_normalize(profile)
+  if (!nzchar(t) || identical(t, "auto") ||
+      !(t %in% names(COPS_PROFILE_COLOURS))) {
+    return(COPS_PROFILE_UNKNOWN_COLOR)
+  }
+  COPS_PROFILE_COLOURS[[t]]
+}
+
+#' @deprecated Use cops_profile_color().
+cops_type_color <- function(node_type) cops_profile_color(node_type)
+
+#' The full active profile palette (canonical names only).
+cops_profile_palette_active <- function() COPS_PROFILE_COLOURS

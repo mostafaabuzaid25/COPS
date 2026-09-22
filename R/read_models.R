@@ -12,67 +12,10 @@
 # SEL, topology, aliases stay on detail endpoints.
 
 # --- inventory read model ----------------------------------------------------
-
-#' Cheap revision probe: mtime+size first, sha256 only when those moved.
-#' Keeps the per-request freshness check subprocess-free; identical
-#' content rewrites reuse the cached revision.
-.cops_inv_rev_cache <- new.env(parent = emptyenv())
-
-cops_inventory_revision_fast <- function(path) {
-  fi <- if (nzchar(path %||% "") && file.exists(path))
-    file.info(path) else NULL
-  stamp <- if (is.null(fi)) "missing" else
-    sprintf("%s:%s", fi$mtime, fi$size)
-  c <- .cops_inv_rev_cache
-  if (identical(c$stamp, stamp) && !is.null(c$rev)) return(c$rev)
-  rev <- cops_inventory_revision(path)
-  c$stamp <- stamp; c$rev <- rev
-  rev
-}
-
-#' Rebuild inventory_rows from racks.csv inside one short transaction.
-#' Safe to call on every write; a refresh that sees an unchanged revision
-#' is a no-op.  Returns the stored revision.
-cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
-                                        force = FALSE) {
-  path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
-  rev <- cops_inventory_revision_fast(path)
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  cur <- tryCatch(DBI::dbGetQuery(con,
-    "SELECT COALESCE(MAX(source_revision),'') r FROM inventory_rows")$r[1],
-    error = function(e) "")
-  if (!force && nzchar(rev) && identical(rev, cur)) return(invisible(rev))
-  frame <- tryCatch(cops_inventory_frame(path), error = function(e) NULL)
-  DBI::dbWithTransaction(con, {
-    DBI::dbExecute(con, "DELETE FROM inventory_rows")
-    if (!is.null(frame) && nrow(frame)) {
-      # Batch insert — one prepared statement, column-wise params
-      # (single implicit execute-many), not per-row commits.
-      now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
-      colv <- function(nm) {
-        v <- frame[[nm]]
-        if (is.null(v)) rep("", nrow(frame)) else as.character(v)
-      }
-      DBI::dbExecute(con,
-        "INSERT INTO inventory_rows
-           (hostname, hostname_nat, bmc_ip, bmc_user, bmc_check,
-            rack, ru, height, profile, cluster,
-            asset_id, source_revision, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        params = list(
-          colv("hostname"),
-          cops_natural_key(colv("hostname")),
-          colv("bmc_ip"), colv("bmc_user"), colv("bmc_check"),
-          colv("rack"), colv("ru"),
-          colv("height"), colv("profile"), colv("cluster"),
-          colv("agent_asset_id"),
-          rep(rev, nrow(frame)), rep(now, nrow(frame))))
-    }
-  })
-  invisible(rev)
-}
+# cops_inventory_revision / cops_inventory_revision_fast /
+# cops_inventory_rows_refresh live in R/identity/identity_registry.R —
+# the inventory_rows schema owner, sourced before every consumer
+# (reconcile, read paths, API routes, headless collectors).
 
 #' Active Inventory KPI aggregates — the header counters represent the
 #' whole estate (spec Part 40), computed as one grouped scan over the
@@ -235,7 +178,10 @@ COPS_ASSET_SORTS <- list(
 #' cops_unracked_assets() semantics so the Unracked table and any other
 #' consumer share one contract: contested identities fail CLOSED (never a
 #' normal actionable row), retired lifecycle is excluded, and a live agent
-#' with no reconciliation state still lists.
+#' with no reconciliation state still lists.  Placement is DERIVED from the
+#' authoritative inventory_rows predicate (cops_placement_exists_sql) — a
+#' stale assets.inventory_state can neither hide a placed asset here nor
+#' unrack one (see .agents/skills/cops-placement-truth).
 cops_assets_where <- function(params) {
   wh <- character(0); pr <- list()
   add <- function(clause, ...) {
@@ -247,10 +193,7 @@ cops_assets_where <- function(params) {
     add(paste0("agent_id IS NOT NULL AND agent_id != '' ",
                "AND COALESCE(lifecycle_state,'active') != 'retired' ",
                "AND COALESCE(identity_state,'') != 'conflict' ",
-               "AND (COALESCE(inventory_state,'') = 'unracked' ",
-               "OR (COALESCE(inventory_state,'') = '' ",
-               "AND COALESCE(inventory_present,0) != 1 ",
-               "AND COALESCE(in_inventory,0) != 1))"))
+               "AND NOT ", cops_placement_exists_sql("assets")))
   } else if (identical(scope, "agents")) {
     add("agent_id IS NOT NULL AND agent_id != ''")
   }
@@ -335,6 +278,11 @@ cops_api_assets_list <- function(params, actor, ctx, captures = list()) {
            "certificate_serial, migration_state, in_inventory, ",
            "inventory_present, rack, ru, height, last_seen, ",
            "last_reconciled_at, canonical_id, created_at, updated_at, ",
+           "(SELECT i.rack || ' / U' || i.ru FROM inventory_rows i ",
+           "WHERE i.asset_id = assets.asset_id ",
+           "AND COALESCE(TRIM(i.rack),'') != '' ",
+           "AND COALESCE(TRIM(i.ru),'') != '' ",
+           "ORDER BY i.row_id LIMIT 1) AS _inv_loc, ",
            "%s AS _state_label FROM assets%s"),
     lbl_case, inner_where)
   outer_where <- ""; outer_params <- list()
@@ -357,6 +305,15 @@ cops_api_assets_list <- function(params, actor, ctx, captures = list()) {
     r$`_k1` <- NULL
     r$state_label <- r$`_state_label`
     r$`_state_label` <- NULL
+    # One resolved LOCATION value (cops-ui-data-contract): the
+    # authoritative inventory_rows placement wins, then the mirror;
+    # no valid rack+RU renders "Unracked".
+    inv_loc <- cops_registry_str(r$`_inv_loc`)
+    rk <- cops_registry_str(r$rack); ru <- cops_registry_str(r$ru)
+    r$location <- if (!is.na(inv_loc) && nzchar(inv_loc)) inv_loc
+      else if (!is.na(rk) && nzchar(rk) && !is.na(ru) && nzchar(ru))
+        sprintf("%s / U%s", rk, ru) else "Unracked"
+    r$`_inv_loc` <- NULL
     lapply(r, function(v) if (length(v) == 0L || all(is.na(v))) NA else v)
   })
   cops_api_ok(ctx, rows, page = list(
@@ -1087,13 +1044,20 @@ cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
 
 # --- bounded server-side reads used by the paginated UI ----------------------
 
-#' Bounded unracked picker rows for the commission modal — the same scope
-#' WHERE as /api/v1/assets?scope=unracked, capped so the dialog's <select>
-#' never embeds the whole fleet.  Returns the df shape cops_unracked_choices
-#' and unracked_prefill_map consume.
+#' Bounded unracked picker rows for the commission modal — the same
+#' authoritative placement predicate as /api/v1/assets?scope=unracked
+#' (NOT EXISTS valid inventory_rows placement), capped so the dialog's
+#' <select> never embeds the whole fleet.  A placed asset is never
+#' offered for ASSIGN even when its derivative inventory_state is stale.
+#' Returns the df shape cops_unracked_choices and unracked_prefill_map
+#' consume.
 cops_unracked_choices_db <- function(limit = 500L) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
+  # Refresh the projection — the picker's predicate must read the same
+  # truth as the Unracked table/API, never a stale one.
+  tryCatch(cops_inventory_rows_refresh(con = con),
+           error = function(e) NULL)
   lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
   df <- tryCatch(cops_registry_query(con, sprintf(paste0(
     "SELECT asset_id, canonical_hostname, os_hostname, fqdn, agent_id, ",
@@ -1102,10 +1066,7 @@ cops_unracked_choices_db <- function(limit = 500L) {
     "WHERE agent_id IS NOT NULL AND agent_id != '' ",
     "AND COALESCE(lifecycle_state,'active') != 'retired' ",
     "AND COALESCE(identity_state,'') != 'conflict' ",
-    "AND (COALESCE(inventory_state,'') = 'unracked' ",
-    "  OR (COALESCE(inventory_state,'') = '' ",
-    "      AND COALESCE(inventory_present,0) != 1 ",
-    "      AND COALESCE(in_inventory,0) != 1)) ",
+    "AND NOT ", cops_placement_exists_sql("assets"), " ",
     "ORDER BY COALESCE(canonical_hostname, os_hostname, agent_id) ",
     "LIMIT %d"), lim)), error = function(e) NULL)
   if (is.null(df)) return(NULL)

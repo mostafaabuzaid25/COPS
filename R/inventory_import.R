@@ -42,22 +42,17 @@ cops_import_profile <- function(v) {
   v <- gsub("[[:space:]_]+", "-", v)
   if (!nzchar(v)) return(list(value = "", repaired = nzchar(trimws(orig)),
                              ambiguous = FALSE))
-  synonyms <- c(
-    compute = "cpu", server = "cpu", node = "cpu", cpunode = "cpu",
-    gpucompute = "gpu", gpunode = "gpu",
-    `head` = "cluster-head", `head-node` = "cluster-head",
-    headnode = "cluster-head", `clusterhead` = "cluster-head",
-    `login-node` = "cluster-login", loginnode = "cluster-login",
-    mgmt = "management", `mgmt-node` = "management",
-    store = "storage", net = "network", netdevice = "network",
-    `rack-pdu` = "rack_pdu", rackpdu = "rack_pdu",
-    vm = "vm-guest", vmguest = "vm-guest", guest = "vm-guest")
-  if (v %in% names(synonyms)) {
-    return(list(value = unname(synonyms[[v]]), repaired = TRUE,
-                ambiguous = FALSE))
+  # Loose operator spellings live in the registry's import-tolerance
+  # table (COPS_PROFILE_IMPORT_SYNONYMS); canonical keys resolve through
+  # the ONE normalizer — no second alias map here.
+  if (v %in% names(COPS_PROFILE_IMPORT_SYNONYMS)) {
+    return(list(value = unname(COPS_PROFILE_IMPORT_SYNONYMS[[v]]),
+                repaired = TRUE, ambiguous = FALSE))
   }
-  if (v %in% COPS_INVENTORY_PROFILES) {
-    return(list(value = v, repaired = !identical(v, orig), ambiguous = FALSE))
+  canon <- cops_profile_normalize(v)
+  if (canon %in% COPS_PROFILE_KEYS || identical(canon, "auto")) {
+    return(list(value = canon, repaired = !identical(canon, orig),
+                ambiguous = FALSE))
   }
   # Unknown non-empty profile — ambiguous; never silently reclassify.
   list(value = orig, repaired = FALSE, ambiguous = TRUE)

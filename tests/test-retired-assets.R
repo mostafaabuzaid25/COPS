@@ -18,6 +18,7 @@ Sys.setenv(
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "rack_config.R"))
 source(file.path(repo, "R", "retired_assets.R"))
 

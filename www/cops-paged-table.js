@@ -648,6 +648,8 @@
         '<td>' + (enrolled && ctl.cfg.canProfile
                   ? profileSelect(aid, r.profile, ctl.cfg.profiles)
                   : esc(profileLabel(r.profile))) + '</td>' +
+        '<td><span class="cops-asset-cell">' +
+          esc(s(r.location, 'Unracked')) + '</span></td>' +
         '<td>' + pill(s(r.state_label || st), agentStateKind(s(r.state_label || st))) + '</td>' +
         '<td>' + esc(s(r.agent_version)) + '</td>' +
         '<td>' + esc(s(r.installed_version)) + '</td>' +
@@ -724,10 +726,8 @@
       var host = s(r.canonical_hostname || r.os_hostname || r.fqdn ||
                    r.agent_id || r.asset_id, 'unknown');
       var bmc = s(r.agent_bmc_ip || r.bmc_ip, '');
-      var det = s(r.detected_profile, '');
       var eff = s(r.profile, '');
       var des = String(r.desired_profile || '').toLowerCase();
-      var mode = String(r.profile_mode || 'auto').toUpperCase();
       var istate = s(r.identity_state, 'clear');
       var conflict = istate === 'conflict';
       var ver = s(r.agent_version, '');
@@ -746,16 +746,13 @@
           (bmc ? esc(bmc) : '—') + '</span></td>' +
         '<td>' + pill(label, agentStateKind(label)) + '</td>' +
         '<td><span class="cops-asset-cell is-mono">' +
-          (det ? esc(det) : '—') + '</span></td>' +
-        '<td><span class="cops-asset-cell is-mono">' +
-          (eff ? esc(eff) : '—') +
+          (eff ? esc(profileLabel(eff)) : '—') +
           (des && des !== 'auto' && eff.toLowerCase() !== des
             ? ' <small class="cops-asset-discovered" ' +
               'title="Desired profile — awaiting agent apply">' +
               '<i class="fa fa-arrow-right"></i> ' + esc(des.toUpperCase()) +
               '</small>' : '') +
           '</span></td>' +
-        '<td>' + pill(mode, mode === 'AUTO' ? 'info' : 'neutral') + '</td>' +
         '<td><span class="cops-asset-cell">' + esc(seenAge(r.last_seen)) +
           '</span></td>' +
         '<td><span class="cops-asset-cell is-mono">' +

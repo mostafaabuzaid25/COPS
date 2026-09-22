@@ -25,14 +25,9 @@ COPS_INVENTORY_VALIDATOR_DISPLAY <- c(
   "BMC IP", "BMC USER", "BMC CHECK"
 )
 
-# Valid profile values — the single classification field covering both
-# agent roles and device roles.
-COPS_INVENTORY_PROFILES <- c(
-  "cpu", "compute", "gpu", "smp", "storage", "rds", "management",
-  "headnode", "cluster-head", "cluster-login", "login", "controller",
-  "dtn", "oob", "network", "switch", "pdu", "rack_pdu", "infrastructure",
-  "vm-guest", "hypervisor", "generic", "auto"
-)
+# Valid profile values come from the registry: canonical keys resolve
+# through cops_profile_normalize(); `auto` is a policy token, not a
+# profile (accepted in the column, never a classification).
 
 # BMC CHECK is a provenance/availability label, not a transport choice.
 # Active values describe in-band/OS-native agent collection; retired
@@ -129,34 +124,32 @@ cops_inventory_header_kind <- function(line) {
 
 # --- low-level helpers -------------------------------------------------------
 
+#' Agent-managed compute-ish asset (server/headnode/storage kinds +
+#' `auto`) — resolved through the registry, never a parallel list.
 cops_inventory_is_managed <- function(profile) {
-  p <- tolower(trimws(as.character(profile)))
-  p %in% c("cpu", "compute", "gpu", "smp", "headnode", "management",
-           "cluster-head", "cluster-login", "login", "controller", "dtn",
-           "rds", "storage", "vm-guest", "hypervisor", "generic", "auto")
+  cops_profile_is_managed(profile)
 }
 
+#' Infrastructure device class — resolved through the registry `infra`
+#' attribute.
 cops_inventory_is_infra <- function(profile) {
-  normalized <- tolower(gsub("[[:space:]-]+", "_", trimws(as.character(profile))))
-  normalized %in% c("switch", "network", "pdu", "rack_pdu", "infrastructure",
-                    "oob")
+  cops_profile_is_infra(profile)
 }
 
 #' Normalize readable/legacy spellings to the canonical profile name.
+#' Loose file spellings resolve through the registry's import-tolerance
+#' table (both stripped and hyphenated token forms); everything else
+#' goes through the single normalizer.
 cops_inventory_profile_normalize <- function(profile) {
   if (is.null(profile) || !length(profile) || is.na(profile[[1L]])) return("")
   value <- tolower(trimws(as.character(profile[[1L]])))
-  token <- gsub("[[:space:]_-]+", "", value)
-  if (token %in% c("rackpdu", "rackmountpdu", "rackmountedpdu",
-                   "horizontalpdu")) {
-    return("rack_pdu")
+  for (token in c(gsub("[[:space:]_-]+", "", value),
+                  gsub("[[:space:]_]+", "-", value))) {
+    if (token %in% names(COPS_PROFILE_IMPORT_SYNONYMS)) {
+      return(unname(COPS_PROFILE_IMPORT_SYNONYMS[[token]]))
+    }
   }
-  if (token == "verticalpdu") return("pdu")
-  if (token %in% c("switch", "sw")) return("network")
-  if (token == "compute") return("cpu")
-  if (token == "infra") return("infrastructure")
-  if (token == "rds") return("storage")
-  value
+  cops_profile_normalize(value)
 }
 
 cops_validate_ipv4 <- function(ip) {
@@ -547,7 +540,8 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       issues <- cops_issue(issues, "error", row$line_no, hostname, "profile",
                           "missing PROFILE")
       profile <- ""
-    } else if (!(profile %in% COPS_INVENTORY_PROFILES)) {
+    } else if (!cops_profile_is_known(profile) &&
+               !identical(profile, "auto")) {
       issues <- cops_issue(issues, "warning", row$line_no, hostname, "profile",
                           sprintf("unknown PROFILE '%s'", row$profile))
     }

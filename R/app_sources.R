@@ -36,6 +36,9 @@ source("R/job_store.R")
 source("R/snapshot_history.R")
 source("R/power_safety.R")
 source("R/observability.R")
+# The ONE asset classification registry — every profile/kind/color/label
+# lookup derives from it; must load before color_scheme.R + rack_config.R.
+source("R/profile_registry.R")
 source("R/color_scheme.R")
 source("R/ui_components.R")
 source("R/security_config.R")

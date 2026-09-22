@@ -980,3 +980,169 @@ cops_registry_time <- function(x) {
                    "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")),
     error = function(e) as.POSIXct(NA)))
 }
+
+
+# --- Placement truth ----------------------------------------------------------
+#
+# The ONE placement predicate for the whole system
+# (.agents/skills/cops-placement-truth).  Placement authority is the
+# normalized `inventory_rows` read model — the racks.csv projection.
+# `assets.inventory_state`/`in_inventory`/`inventory_present`/`rack`/`ru`
+# are cached derivatives written by reconciliation; readers must never
+# treat them as authoritative.
+
+#' Content revision of an inventory file (sha256 of bytes), "" when absent.
+cops_inventory_revision <- function(path) {
+  if (!nzchar(path %||% "") || !cops_fs_exists(path)) return("")
+  tryCatch({
+    out <- system2("sha256sum", shQuote(path), stdout = TRUE, stderr = FALSE)
+    sub("\\s+.*$", "", out[1L])
+  }, error = function(e) "")
+}
+
+#' Keeps the per-request freshness check subprocess-free; identical
+#' content rewrites reuse the cached revision.
+.cops_inv_rev_cache <- new.env(parent = emptyenv())
+
+cops_inventory_revision_fast <- function(path) {
+  fi <- if (nzchar(path %||% "") && file.exists(path))
+    file.info(path) else NULL
+  stamp <- if (is.null(fi)) "missing" else
+    sprintf("%s:%s", fi$mtime, fi$size)
+  c <- .cops_inv_rev_cache
+  if (identical(c$stamp, stamp) && !is.null(c$rev)) return(c$rev)
+  rev <- cops_inventory_revision(path)
+  c$stamp <- stamp; c$rev <- rev
+  rev
+}
+
+#' Rebuild inventory_rows from racks.csv inside one short transaction.
+#' Safe to call on every write; a refresh that sees an unchanged revision
+#' is a no-op.  Returns the stored revision.
+cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
+                                        force = FALSE) {
+  path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
+  rev <- cops_inventory_revision_fast(path)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cur <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT COALESCE(MAX(source_revision),'') r FROM inventory_rows")$r[1],
+    error = function(e) "")
+  if (!force && nzchar(rev) && identical(rev, cur)) return(invisible(rev))
+  # Never wipe the projection when the frame builder is unavailable or
+  # errors — a headless context without rack_config.R must degrade to the
+  # last-good rows, not an empty table.
+  frame <- if (exists("cops_inventory_frame", mode = "function"))
+    tryCatch(cops_inventory_frame(path), error = function(e) NULL)
+  else NULL
+  if (is.null(frame) && nzchar(rev)) return(invisible(cur))
+  DBI::dbWithTransaction(con, {
+    DBI::dbExecute(con, "DELETE FROM inventory_rows")
+    if (!is.null(frame) && nrow(frame)) {
+      # Batch insert — one prepared statement, column-wise params
+      # (single implicit execute-many), not per-row commits.
+      now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
+      colv <- function(nm) {
+        v <- frame[[nm]]
+        if (is.null(v)) rep("", nrow(frame)) else as.character(v)
+      }
+      DBI::dbExecute(con,
+        "INSERT INTO inventory_rows
+           (hostname, hostname_nat, bmc_ip, bmc_user, bmc_check,
+            rack, ru, height, profile, cluster,
+            asset_id, source_revision, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params = list(
+          colv("hostname"),
+          cops_natural_key(colv("hostname")),
+          colv("bmc_ip"), colv("bmc_user"), colv("bmc_check"),
+          colv("rack"), colv("ru"),
+          colv("height"), colv("profile"), colv("cluster"),
+          colv("agent_asset_id"),
+          rep(rev, nrow(frame)), rep(now, nrow(frame))))
+    }
+  })
+  invisible(rev)
+}
+
+#' SQL EXISTS fragment — TRUE when the aliased `assets` row has a valid
+#' active placement in `inventory_rows`: non-empty rack AND non-empty ru,
+#' bound through controlled identity only — inventory_rows.asset_id, a
+#' case-insensitive hostname match on the asset's canonical/os/inventory/
+#' slurm/fqdn names, or an active aliases row.  No fuzzy matching.
+cops_placement_exists_sql <- function(a = "a") {
+  name_eq <- function(col) sprintf(
+    paste0("(COALESCE(%1$s.%2$s,'') != '' AND ",
+           "LOWER(TRIM(i.hostname)) = LOWER(TRIM(%1$s.%2$s)))"), a, col)
+  sprintf(paste0(
+    "EXISTS (SELECT 1 FROM inventory_rows i ",
+    "WHERE COALESCE(TRIM(i.rack),'') != '' ",
+    "AND COALESCE(TRIM(i.ru),'') != '' ",
+    "AND (i.asset_id = %1$s.asset_id OR %2$s OR %3$s OR %4$s OR %5$s ",
+    "OR %6$s OR %7$s))"),
+    a,
+    name_eq("canonical_hostname"), name_eq("os_hostname"),
+    name_eq("inventory_name"), name_eq("slurm_name"),
+    name_eq("fqdn"),
+    sprintf(paste0("LOWER(TRIM(i.hostname)) IN (SELECT LOWER(alias) ",
+                   "FROM aliases WHERE aliases.asset_id = %s.asset_id ",
+                   "AND aliases.active = 1)"), a))
+}
+
+#' Authoritative placement read for one asset: the first valid
+#' inventory_rows placement bound through controlled identity (asset_id,
+#' canonical/os/inventory/slurm/fqdn name, or active alias).  Returns
+#' list(rack, ru, height, hostname, row_id, bound_by) or NULL — never
+#' invents rack/RU; an incomplete row is not a placement.
+cops_asset_placement <- function(asset_id, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  asset_id <- cops_registry_str(asset_id)
+  if (is.na(asset_id) || !nzchar(asset_id)) return(NULL)
+  a <- cops_registry_get_asset(asset_id, con)
+  if (is.null(a)) return(NULL)
+  valid <- paste0("COALESCE(TRIM(rack),'') != '' ",
+                  "AND COALESCE(TRIM(ru),'') != ''")
+  row <- tryCatch(cops_registry_query(con, sprintf(paste0(
+    "SELECT row_id, hostname, rack, ru, height FROM inventory_rows ",
+    "WHERE asset_id = ? AND %s ORDER BY row_id LIMIT 1"), valid),
+    params = list(asset_id)), error = function(e) NULL)
+  bound_by <- "asset_id"
+  if (is.null(row) || !nrow(row)) {
+    names <- unique(tolower(c(cops_registry_str(a$canonical_hostname),
+                              cops_registry_str(a$os_hostname),
+                              cops_registry_str(a$inventory_name),
+                              cops_registry_str(a$slurm_name),
+                              cops_registry_str(a$fqdn))))
+    als <- tryCatch(cops_registry_query(con,
+      "SELECT alias FROM aliases WHERE asset_id = ? AND active = 1",
+      params = list(asset_id)), error = function(e) NULL)
+    if (!is.null(als) && nrow(als))
+      names <- c(names, tolower(as.character(als$alias)))
+    names <- unique(names[!is.na(names) & nzchar(names)])
+    if (length(names)) {
+      ph <- paste(rep("?", length(names)), collapse = ",")
+      row <- tryCatch(cops_registry_query(con, sprintf(paste0(
+        "SELECT row_id, hostname, rack, ru, height FROM inventory_rows ",
+        "WHERE LOWER(TRIM(hostname)) IN (%s) AND %s ",
+        "ORDER BY row_id LIMIT 1"), ph, valid),
+        params = as.list(names)), error = function(e) NULL)
+      bound_by <- "identity"
+    }
+  }
+  if (is.null(row) || !nrow(row)) return(NULL)
+  list(rack = cops_registry_str(row$rack[1]),
+       ru = cops_registry_str(row$ru[1]),
+       height = cops_registry_str(row$height[1]),
+       hostname = cops_registry_str(row$hostname[1]),
+       row_id = as.integer(row$row_id[1]),
+       bound_by = bound_by)
+}
+
+#' The placement predicate: TRUE when the asset has a valid active
+#' inventory placement (see cops_asset_placement).
+cops_asset_is_racked <- function(asset_id, con = NULL) {
+  !is.null(cops_asset_placement(asset_id, con))
+}

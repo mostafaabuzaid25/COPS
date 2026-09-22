@@ -32,6 +32,7 @@ writeLines(csv_lines, csv)
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "api_client.R"))
+source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "rack_config.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "asset_lifecycle.R"))
@@ -394,6 +395,103 @@ expect_equal(jobs$state[1], "PROFILE_FAILED",
 expect(grepl("PROFILE_VERIFY_FAILED", jobs$detail[1]),
        "failure detail names the verify stage")
 expect("profile_apply_failed" %in% audit_events(), "verify failure audited")
+
+# =============================================================================
+# §placement-truth — Unracked derives from inventory_rows, not stale
+# assets.inventory_state (.agents/skills/cops-placement-truth)
+# =============================================================================
+
+# (a) Alias-named placement: the binder cannot claim the row by hostname
+# (asset knows no name "comp602-alt") but the controlled aliases table
+# binds it — inventory_rows.asset_id is authoritative, repair is audited.
+cops_registry_upsert_asset(live_agent(
+  "node-comp602", "agent-comp602", "comp602", ""), con)
+cops_registry_exec(con,
+  paste0("INSERT INTO aliases (alias, asset_id, kind, source, ",
+         "confidence, verified, active, first_seen, last_seen) ",
+         "VALUES (?, ?, 'dns', 'test', 'verified', 1, 1, ?, ?)"),
+  list("comp602-alt", "node-comp602",
+       cops_registry_now(), cops_registry_now()))
+writeLines(c(csv_lines,
+  "comp602-alt,KH09,10,1,cpu,,root,open"), csv)
+res <- cops_reconcile_asset_identity("node-comp602", path = csv, con = con)
+expect_equal(res$state, "racked",
+             "alias-bound row repairs stale unracked state")
+a <- cops_registry_get_asset("node-comp602", con)
+expect_equal(cops_registry_str(a$inventory_state), "racked",
+             "derivative inventory_state repaired to racked")
+expect_equal(cops_registry_str(a$rack), "KH09", "rack mirrored")
+expect_equal(cops_registry_str(a$ru), "10", "RU mirrored")
+expect("inventory_state_repaired" %in% audit_events(),
+       "placement repair audited")
+expect_true(cops_asset_is_racked("node-comp602", con),
+            "alias-bound placement is racked")
+u <- cops_unracked_assets(con)
+expect(!("node-comp602" %in% u$asset_id),
+       "alias-bound placed asset absent from Unracked")
+
+# (b) True unracked: healthy live agent with no row at all.
+cops_registry_upsert_asset(live_agent(
+  "node-comp603", "agent-comp603", "comp603", ""), con)
+res <- cops_reconcile_asset_identity("node-comp603", path = csv, con = con)
+expect_equal(res$state, "unracked", "no inventory placement -> unracked")
+u <- cops_unracked_assets(con)
+expect("node-comp603" %in% u$asset_id, "true unracked asset lists")
+expect_true(!cops_asset_is_racked("node-comp603", con),
+            "no placement -> not racked")
+
+# (c) Bound-but-incomplete row (BMC-bound, rack only, no RU): inventory
+# membership, not a placement — the asset stays unracked and no stale
+# mirror survives.
+cops_registry_upsert_asset(live_agent(
+  "node-comp604", "agent-comp604", "comp604", "10.0.223.90"), con)
+writeLines(c(csv_lines,
+  "comp602-alt,KH09,10,1,cpu,,root,open",
+  "comp604,KH09,,1,cpu,10.0.223.90,root,open"), csv)
+res <- cops_reconcile_asset_identity("node-comp604", path = csv, con = con)
+expect_equal(res$state, "unracked",
+             "row without RU is not a valid placement")
+a <- cops_registry_get_asset("node-comp604", con)
+expect(isTRUE(as.integer(a$in_inventory) == 1L),
+       "bound row still counts as inventory membership")
+expect_equal(cops_registry_str(a$rack), "KH09",
+             "partial placement mirrors the row honestly")
+expect_equal(cops_registry_str(a$ru), "",
+             "missing RU mirrors blank, never invented")
+u <- cops_unracked_assets(con)
+expect("node-comp604" %in% u$asset_id,
+       "incomplete placement lists as unracked")
+
+# (d) Stale mirror clearing: a placed asset whose row is removed must
+# drop rack/ru/height derivatives, not keep looking racked.
+writeLines(c(csv_lines,
+  "comp602-alt,KH09,10,1,cpu,,root,open",
+  "comp604,KH09,,1,cpu,10.0.223.90,root,open",
+  "comp605,KH09,11,1,cpu,10.0.223.80,root,open"), csv)
+cops_registry_upsert_asset(live_agent(
+  "node-comp605", "agent-comp605", "comp605", "10.0.223.80"), con)
+res <- cops_reconcile_asset_identity("node-comp605", path = csv, con = con)
+expect_equal(res$state, "racked", "comp605 binds and racks")
+writeLines(c(csv_lines,
+  "comp602-alt,KH09,10,1,cpu,,root,open",
+  "comp604,KH09,,1,cpu,10.0.223.90,root,open"), csv)   # comp605 row removed
+res <- cops_reconcile_asset_identity("node-comp605", path = csv, con = con)
+expect_equal(res$state, "unracked", "removed row -> honestly unracked")
+a <- cops_registry_get_asset("node-comp605", con)
+expect_equal(cops_registry_str(a$rack), "", "stale rack cleared")
+expect_equal(cops_registry_str(a$ru), "", "stale ru cleared")
+expect(isTRUE(as.integer(a$in_inventory) == 0L),
+       "inventory flags cleared")
+
+# (e) Retired assets never list as unracked.
+cops_registry_upsert_asset(c(live_agent(
+  "node-comp606", "agent-comp606", "comp606", ""),
+  list(lifecycle_state = "retired")), con)
+u <- cops_unracked_assets(con)
+expect(!("node-comp606" %in% u$asset_id), "retired asset never unracked")
+
+# Restore the base fixture for any later sections.
+writeLines(csv_lines, csv)
 
 cops_registry_close(con)
 cat("identity reconciliation tests: OK\n")

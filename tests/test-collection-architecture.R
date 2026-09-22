@@ -153,6 +153,7 @@ writeLines(character(0), Sys.getenv("COPS_BMC_MAP_FILE"))
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))
 source(file.path(repo, "R", "rack_config.R"))

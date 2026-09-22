@@ -1,6 +1,7 @@
 # tests/test-rule-engine.R — Rule-Based Notification Creator tests
 
 source("R/utils.R")
+source("R/profile_registry.R")
 source("R/site.R")
 Sys.setenv(COPS_ENV = "development")
 Sys.unsetenv("COPS_DEV_SEND_EMAIL")

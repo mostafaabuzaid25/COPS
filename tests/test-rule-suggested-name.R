@@ -3,6 +3,7 @@
 
 suppressPackageStartupMessages(library(shiny))
 source("R/utils.R")
+source("R/profile_registry.R")
 source("R/site.R")
 source("R/notification_config.R")
 source("R/metric_registry.R")

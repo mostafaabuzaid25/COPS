@@ -639,6 +639,24 @@ async function waitBadge(page, re, timeout) {
   check('Agents fleet pager renders',
         fleetInfo.foot && /Page 1/.test(fleetInfo.page),
         fleetInfo.page);
+  // Single PROFILE contract: one final Profile column + Location; the
+  // Detected/Effective/Mode trio never renders as table columns.
+  const fleetCols = await evalSafe(page, () => {
+    const el = document.getElementById('agent_mgmt-fleet_api_table');
+    const ths = el ? Array.from(el.querySelectorAll('th'))
+      .map(t => (t.innerText || '').trim()) : [];
+    const first = el ? el.querySelector('tr[data-asset]') : null;
+    return { cols: ths, firstRow: first ? first.innerText : '' };
+  }, { cols: [], firstRow: '' });
+  check('fleet table shows PROFILE column',
+        fleetCols.cols.some(c => /profile/i.test(c)),
+        fleetCols.cols.join('|'));
+  check('fleet table shows LOCATION column',
+        fleetCols.cols.some(c => /location/i.test(c)),
+        fleetCols.cols.join('|'));
+  check('fleet table has no Detected/Effective/Mode columns',
+        !fleetCols.cols.some(c => /detected|effective|\bmode\b/i.test(c)),
+        fleetCols.cols.join('|'));
   // State filter: the seeded "Updating" row (last_update_result=INSTALLING)
   // must surface through the SQL label filter.
   const updFound = await setSelectize(page, 'agent_mgmt-fleet_state', 'Updating');
@@ -789,18 +807,30 @@ async function waitBadge(page, re, timeout) {
     const assign = el ? el.querySelectorAll('[data-unracked-assign]') : [];
     const bar = document.querySelector('[data-batch-scope="unracked_"]');
     const count = bar ? bar.querySelector('[data-batch-count]') : null;
+    const ths = el ? Array.from(el.querySelectorAll('th'))
+      .map(t => (t.innerText || '').trim()) : [];
     return { rows: rows.length, hasUnr: /unr0\d\d/.test(txt),
              boxes: checks.length, assign: assign.length,
              batchBar: !!bar, count: count ? count.textContent : '',
+             cols: ths,
              // conflict rows must never appear in the unracked scope
              conflictFree: !/conflict-a|conflict-b/.test(txt),
-             retiredFree: !/retired01/.test(txt) };
+             retiredFree: !/retired01/.test(txt),
+             // placement truth: comp341's derivative says 'unracked' but
+             // its valid inventory placement must keep it out
+             comp341Free: !/comp341/.test(txt) };
   }, { rows: 0 });
   check('Unracked table renders API rows', unrInfo.rows > 0,
         JSON.stringify(unrInfo));
   check('Unracked shows seeded unr* agents', !!unrInfo.hasUnr);
+  check('Unracked has single PROFILE column',
+        (unrInfo.cols || []).some(c => /profile/i.test(c)) &&
+        !(unrInfo.cols || []).some(c => /detected|effective|\bmode\b/i.test(c)),
+        (unrInfo.cols || []).join('|'));
   check('Unracked fails closed: no conflict rows', !!unrInfo.conflictFree);
   check('Unracked excludes retired lifecycle', !!unrInfo.retiredFree);
+  check('Unracked excludes stale-state placed asset (comp341)',
+        !!unrInfo.comp341Free);
   check('Unracked batch bar + row checkboxes render',
         unrInfo.batchBar && unrInfo.boxes > 0,
         JSON.stringify({ bar: unrInfo.batchBar, boxes: unrInfo.boxes }));
@@ -832,6 +862,76 @@ async function waitBadge(page, re, timeout) {
     await page.waitForTimeout(400);
   }
   check('no horizontal overflow (Unracked)', await noHorizontalOverflow(page));
+
+  // ---------- Config → Color Scheme → Profiles (theme persistence) ------
+  // select preset -> preview changes immediately -> Save -> reload ->
+  // preset still selected, palette unchanged (cops-theme-persistence).
+  step('Config → Color Scheme → Profiles persistence');
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  await page.click('.cops-config-root a[data-value="Color Scheme"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#cfg_theme_profiles', { timeout: 15000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  const csState = await evalSafe(page, () => {
+    const heads = Array.from(document.querySelectorAll('.cops-color-section h4'))
+      .map(h => (h.innerText || '').trim());
+    const sel = document.getElementById('cfg_theme_profiles');
+    const gpu = document.getElementById('cfg_color_profiles_gpu');
+    const cpu = document.getElementById('cfg_color_profiles_cpu');
+    return { heads, theme: sel ? sel.value : '',
+             gpu: gpu ? gpu.value : '', cpu: cpu ? cpu.value : '' };
+  }, { heads: [], theme: '', gpu: '', cpu: '' });
+  check('color editor shows Profiles section',
+        csState.heads.some(h => /profiles/i.test(h)),
+        csState.heads.join('|'));
+  check('color editor has no Node Types section',
+        !csState.heads.some(h => /node type/i.test(h)),
+        csState.heads.join('|'));
+  if (csState.theme) {
+    // Pick a different preset and verify the preview inputs repaint
+    // (the server re-renders the whole editor panel — poll for the new
+    // palette rather than assuming a fixed latency).
+    const nextTheme = csState.theme === 'vivid' ? 'harmonic' : 'vivid';
+    await setSelectize(page, 'cfg_theme_profiles', nextTheme);
+    let after = { theme: '', gpu: '', cpu: '' };
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(500);
+      after = await evalSafe(page, () => {
+        const sel = document.getElementById('cfg_theme_profiles');
+        const gpu = document.getElementById('cfg_color_profiles_gpu');
+        const cpu = document.getElementById('cfg_color_profiles_cpu');
+        return { theme: sel ? sel.value : '',
+                 gpu: gpu ? gpu.value : '', cpu: cpu ? cpu.value : '' };
+      }, { theme: '', gpu: '', cpu: '' });
+      if (after.gpu !== csState.gpu || after.cpu !== csState.cpu) break;
+    }
+    check('preset switch selects new theme',
+          after.theme === nextTheme, after.theme);
+    check('preset switch changes preview colors immediately',
+          after.gpu !== csState.gpu || after.cpu !== csState.cpu,
+          `${csState.gpu}/${csState.cpu} -> ${after.gpu}/${after.cpu}`);
+    // Save, reload, verify the preset survives.
+    await page.click('#cfg_color_save', { timeout: 8000 }).catch(() => null);
+    await page.waitForTimeout(1500);
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
+    await page.waitForTimeout(2500);
+    await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+    await page.waitForTimeout(800);
+    await page.click('.cops-config-root a[data-value="Color Scheme"]',
+                     { timeout: 10000 }).catch(() => null);
+    await page.waitForSelector('#cfg_theme_profiles', { timeout: 15000 }).catch(() => null);
+    await page.waitForTimeout(800);
+    const reloaded = await evalSafe(page, () => {
+      const sel = document.getElementById('cfg_theme_profiles');
+      const gpu = document.getElementById('cfg_color_profiles_gpu');
+      return { theme: sel ? sel.value : '', gpu: gpu ? gpu.value : '' };
+    }, { theme: '', gpu: '' });
+    check('saved preset survives reload (not Custom)',
+          reloaded.theme === nextTheme, reloaded.theme);
+    check('reloaded palette matches preset', reloaded.gpu === after.gpu,
+          `${after.gpu} vs ${reloaded.gpu}`);
+  }
 
   // --- Jobs journal: node-side begin registers the install job --------
   // No Generate step means no UI-minted job — the row appears when the
@@ -891,15 +991,21 @@ async function waitBadge(page, re, timeout) {
 
   // Cluster "Add Group" modal: no SSH username, no naming-convention fields.
   // (The install-job flow above navigated to Jobs — return to Config first.)
+  // The Collection link lives in the Infrastructure sub-nav strip, which is
+  // hidden while a sibling tab (e.g. Color Scheme) is active — open
+  // Infrastructure first or the click can never become actionable.
   await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
   await page.waitForSelector('.cops-config-root, .cops-config-infrastructure',
                              { timeout: 30000 }).catch(() => null);
   await page.waitForTimeout(1500);
+  await page.click('.cops-config-root a[data-value="Infrastructure"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(800);
   await page.click('.cops-config-root a[data-value="Collection"]', { timeout: 10000 })
     .catch(() => page.click('a[data-value="Collection"]').catch(() => null));
-  await page.waitForTimeout(1500);
-  await page.click('#cfg_add_cluster', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('.modal-dialog', { timeout: 15000 }).catch(() => null);
+  await page.waitForSelector('#cfg_add_cluster', { timeout: 30000 }).catch(() => null);
+  await page.click('#cfg_add_cluster', { timeout: 15000 }).catch(() => null);
+  await page.waitForSelector('.modal-dialog', { timeout: 20000 }).catch(() => null);
   const modalText = await evalSafe(page, () => {
     const m = document.querySelector('.modal-dialog');
     return m ? (m.innerText || '') : '';

@@ -369,6 +369,13 @@ cops_registry_add_alias("as-compt345", "comp345", "fixture", "authoritative",
                         reg_con)
 cops_registry_add_alias("as-compt345", "compt345", "fixture", "authoritative",
                         reg_con)
+# False-unracked regression (cops-placement-truth): a stale
+# inventory_state='unracked' derivative on an asset whose comp341
+# inventory row carries valid rack+RU must NOT list under Unracked —
+# placement truth outranks the derivative.
+seed_asset("as-comp341", "agent-comp341", "comp341", status = "healthy",
+           last_seen = ago(65), inventory_state = "unracked",
+           detected_profile = "cpu", agent_bmc_ip = "192.0.2.41")
 # Unracked live agents — enough rows that limit=25 produces >= 2 pages.
 for (i in seq_len(40)) {
   h <- sprintf("unr%03d", i)

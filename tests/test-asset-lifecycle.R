@@ -21,6 +21,7 @@ writeLines(c(
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "collect.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))

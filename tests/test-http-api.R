@@ -22,7 +22,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_mode.R", "auth_core.R", "identity/identity_registry.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
             "jobs/engine.R", "jobs/chunks.R",
-            "rack_pdu.R", "rack_config.R", "agent_store.R", "cache.R",
+            "rack_pdu.R", "profile_registry.R", "rack_config.R", "agent_store.R", "cache.R",
             "read_cache.R",
             "api/routes_node_domains.R", "collect.R",
             "services/identity_reconcile.R"))
@@ -299,8 +299,17 @@ expect(!("asset-retired" %in% unracked_ids),
        "retired asset must not list as unracked")
 expect("asset-updating" %in% unracked_ids,
        "live unracked asset lists under scope=unracked")
-expect_equal(length(unracked_ids), 16L,
-             "unracked scope = 15 loop rows + asset-updating")
+# Placement truth: unracked derives from inventory_rows, never the stale
+# inventory_state derivative — assets bound to valid rack+RU rows are
+# excluded even when their derivative says otherwise.
+expect(!("asset-001" %in% unracked_ids) &&
+       !("asset-002" %in% unracked_ids) &&
+       !("asset-003" %in% unracked_ids),
+       "placed assets (valid inventory_rows rack+RU) excluded")
+expect("asset-004" %in% unracked_ids,
+       "blank-RU row is not a placement — asset stays unracked")
+expect_equal(length(unracked_ids), 59L,
+             "unracked scope = 60 loop + updating + fat - 3 placed")
 
 # --- state filter speaks the UI label vocabulary ---------------------------
 b <- body_of(api("/api/v1/assets",

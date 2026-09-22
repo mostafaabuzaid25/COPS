@@ -23,6 +23,7 @@ writeLines(c(
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "auth.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))

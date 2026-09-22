@@ -25,6 +25,7 @@ Sys.setenv(COPS_BASE = base)
 
 source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "profile_registry.R"))
 source(file.path(base, "R", "ssh.R"))   # exec_local_bash — the local exec helper
 source(file.path(base, "R", "snmp_profiles.R"))
 source(file.path(base, "R", "snmp_normalize.R"))

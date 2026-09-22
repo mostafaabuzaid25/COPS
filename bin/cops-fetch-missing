@@ -35,6 +35,7 @@ source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "identity", "identity_registry.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "service_catalog.R"))
+source(file.path(base, "R", "profile_registry.R"))
 source(file.path(base, "R", "rack_config.R"))
 source(file.path(base, "R", "collect.R"))
 

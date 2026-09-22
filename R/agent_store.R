@@ -505,7 +505,7 @@ cops_agent_inventory_profile <- function(names) {
       m <- match(names, tolower(cops_registry_str(inv$hostname)))
       hit <- which(!is.na(m))
       if (length(hit)) {
-        prof <- tolower(trimws(cops_registry_str(inv$profile[m[hit[1L]]])))
+        prof <- cops_profile_normalize(inv$profile[m[hit[1L]]])
         if (nzchar(prof) && !identical(prof, "unknown")) return(prof)
       }
     }
@@ -564,8 +564,9 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   # here is the REQUESTED setup mode — "auto" or an explicit lock —
   # never a resolved hardware class.  The registry `profile` column
   # records the EFFECTIVE profile the node actually runs.
-  req_profile <- if (nzchar(profile)) profile else
-    cops_registry_str(row$profile) %||% "auto"
+  req_profile <- if (nzchar(profile))
+    cops_profile_normalize(profile) else
+    cops_profile_normalize(cops_registry_str(row$profile) %||% "auto")
   mode <- tolower(cops_or_dash(profile_mode, ""))
   if (!nzchar(mode)) {
     # Only an explicit operator role is a lock — "auto"/"generic"/"" are
@@ -574,8 +575,10 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     mode <- if (req_profile %in% c("auto", "generic", ""))
       "auto" else "locked"
   }
-  det <- tolower(cops_or_dash(as.character(detected_profile), ""))
-  eff <- tolower(cops_or_dash(effective_profile, ""))
+  # Boundary normalization — legacy agent tokens (compute, vm_guest,
+  # rack-pdu, cluster_head) land canonical in the registry.
+  det <- cops_profile_normalize(cops_or_dash(as.character(detected_profile), ""))
+  eff <- cops_profile_normalize(cops_or_dash(effective_profile, ""))
   if (identical(mode, "auto")) {
     # Auto: effective = reported effective > detected > inventory > generic.
     if (!nzchar(eff) || identical(eff, "auto")) {
@@ -880,16 +883,18 @@ cops_agent_heartbeat <- function(payload) {
     # follows the agent-reported value — never left stale after the
     # agent reconciled.  LOCKED mode records the operator pin only.
     detected_profile = {
-      d <- cops_registry_str(payload$detected_profile)
-      if (!is.na(d) && nzchar(d)) d else NULL
+      d <- cops_profile_normalize(
+        cops_registry_str(payload$detected_profile) %||% "")
+      if (nzchar(d)) d else NULL
     },
     detector_schema = {
       s <- cops_registry_str(payload$detector_schema)
       if (!is.na(s) && nzchar(s)) s else NULL
     },
     physical_profile = {
-      d <- cops_registry_str(payload$detected_profile)
-      if (!is.na(d) && nzchar(d)) d else NULL
+      d <- cops_profile_normalize(
+        cops_registry_str(payload$detected_profile) %||% "")
+      if (nzchar(d)) d else NULL
     },
     profile_mode = {
       m <- tolower(cops_registry_str(payload$profile_mode))
@@ -909,10 +914,11 @@ cops_agent_heartbeat <- function(payload) {
       # registry mirrors it).  Locked/absent mode leaves the operator's
       # profile untouched.
       mode <- tolower(cops_registry_str(payload$profile_mode))
-      eff <- cops_registry_str(payload$profile_effective %||%
-                               payload$profile)
+      eff <- cops_profile_normalize(
+        cops_registry_str(payload$profile_effective %||%
+                          payload$profile) %||% "")
       if (!is.na(mode) && identical(mode, "auto") &&
-          !is.na(eff) && nzchar(eff)) eff else NULL
+          nzchar(eff)) eff else NULL
     },
     detection_json = if (!is.null(payload$detection_evidence))
       jsonlite::toJSON(list(

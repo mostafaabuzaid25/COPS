@@ -14,6 +14,7 @@ writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))
 source(file.path(repo, "R", "inventory.R"))

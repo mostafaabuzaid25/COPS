@@ -83,15 +83,9 @@ cops_identity_history <- function(asset_id = NULL, limit = 200L,
 }
 
 # --- controlled racks.csv identity writes ------------------------------------
-
-#' Content revision of an inventory file (sha256 of bytes), "" when absent.
-cops_inventory_revision <- function(path) {
-  if (!nzchar(path %||% "") || !cops_fs_exists(path)) return("")
-  tryCatch({
-    out <- system2("sha256sum", shQuote(path), stdout = TRUE, stderr = FALSE)
-    sub("\\s+.*$", "", out[1L])
-  }, error = function(e) "")
-}
+# cops_inventory_revision / cops_inventory_rows_refresh live in
+# R/identity/identity_registry.R — the schema owner, sourced before every
+# consumer (including headless contexts without read_models.R).
 
 #' Apply identity-field edits to racks.csv under a lock with revision
 #' checking and canonical validation — the ONLY automatic writer.
@@ -426,7 +420,45 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
     }
   }
 
-  state <- if (!is.null(bind_host)) "racked" else "unracked"
+  # A bound row is only a PLACEMENT when it carries rack+RU — an
+  # incomplete row is inventory membership, not a location.
+  brow <- NA_integer_
+  if (!is.null(bind_host)) {
+    brow <- which(tolower(trimws(racks$hostname)) == tolower(bind_host) |
+                  (!is.na(agent_bmc) & !is.na(bmc_norm) &
+                   bmc_norm == agent_bmc))[1L]
+  }
+  bind_placed <- !is.na(brow) &&
+    !is.na(cops_registry_str(racks$rack[brow])) &&
+    nzchar(cops_registry_str(racks$rack[brow])) &&
+    !is.na(cops_registry_str(racks$ru[brow])) &&
+    nzchar(cops_registry_str(racks$ru[brow]))
+
+  # Placement truth repair (.agents/skills/cops-placement-truth): a valid
+  # inventory_rows placement bound to this asset through controlled
+  # identity wins over a missed/incomplete binder match (alias-named rows
+  # the BMC/hostname matcher cannot claim).  The read model refreshes
+  # first — a no-op when the revision is current — so the repair reads the
+  # same truth the Unracked surfaces derive.
+  placed_row <- NULL
+  if (!bind_placed) {
+    if (exists("cops_inventory_rows_refresh", mode = "function"))
+      tryCatch(cops_inventory_rows_refresh(path, con),
+               error = function(e) NULL)
+    placed_row <- tryCatch(cops_asset_placement(asset_id, con),
+                           error = function(e) NULL)
+    if (!is.null(placed_row)) {
+      tryCatch(cops_auth_audit_log("inventory_state_repaired",
+        actor = actor, result = "ok",
+        metadata = list(asset_id = asset_id,
+                        bound = placed_row$hostname,
+                        rack = placed_row$rack, ru = placed_row$ru,
+                        bound_by = placed_row$bound_by,
+                        reason = "placement_truth")),
+        error = function(e) NULL)
+    }
+  }
+  state <- if (bind_placed || !is.null(placed_row)) "racked" else "unracked"
   # Apply CSV identity edits through the single controlled writer.
   if (length(edits) && isTRUE(write_csv)) {
     res <- cops_inventory_identity_commit(path, edits, actor = actor)
@@ -458,26 +490,36 @@ cops_reconcile_asset_identity <- function(asset_id, racks = NULL,
     identity_state = "clear",
     last_reconciled_at = now,
     canonical_id = if (!is.na(agent_bmc)) agent_bmc else NULL)
-  if (!is.null(bind_host)) {
-    ups$inventory_name <- bind_host
+  if (!is.null(bind_host) || !is.null(placed_row)) {
+    # In inventory: an identity-bound row (complete or not) or a
+    # placement-truth row binds this asset.
+    ups$inventory_name <- bind_host %||% placed_row$hostname
     ups$in_inventory <- 1L; ups$inventory_present <- 1L
-    if (!is.na(agent_bmc)) ups$bmc_ip <- agent_bmc
-    # Placement adoption: the registry mirrors the CSV's rack/ru/height —
-    # placement is read FROM the operator's file, never written by the
-    # agent.
-    brow <- which(tolower(trimws(racks$hostname)) == tolower(bind_host) |
-                  (!is.na(agent_bmc) & !is.na(bmc_norm) &
-                   bmc_norm == agent_bmc))[1L]
-    if (!is.na(brow)) {
-      for (f in c("rack", "ru", "height")) {
-        v <- cops_registry_str(racks[[f]][brow])
-        if (!is.na(v) && nzchar(v)) ups[[f]] <- v
-      }
+    if (!is.na(agent_bmc) && !is.null(bind_host)) ups$bmc_ip <- agent_bmc
+    # Placement adoption: the registry mirrors the authoritative
+    # rack/ru/height — read FROM the operator's file (or its
+    # inventory_rows projection), never written by the agent.  Missing
+    # cells clear stale mirrors honestly.
+    if (!is.null(placed_row)) {
+      src <- placed_row
+    } else {
+      src <- if (!is.na(brow)) list(
+        rack = cops_registry_str(racks$rack[brow]),
+        ru = cops_registry_str(racks$ru[brow]),
+        height = cops_registry_str(racks$height[brow])) else
+          list(rack = NA, ru = NA, height = NA)
+    }
+    for (f in c("rack", "ru", "height")) {
+      v <- src[[f]]
+      ups[[f]] <- if (!is.na(v) && nzchar(v)) v else ""
     }
     if (identical(cops_registry_str(a$status), "identity_conflict"))
       ups$status <- "healthy"
   } else {
     ups$in_inventory <- 0L; ups$inventory_present <- 0L
+    # Honest unrack: stale mirrored placement fields clear so a removed
+    # row can not keep the asset looking racked.
+    ups$rack <- ""; ups$ru <- ""; ups$height <- ""
     if (identical(cops_registry_str(a$status), "inventory_only"))
       ups$status <- "healthy"
   }
@@ -561,12 +603,20 @@ cops_reconcile_fleet <- function(path = NULL, write_csv = TRUE,
 
 # --- unracked listing (UI) ----------------------------------------------------
 
-#' Live agents with no racks.csv placement — the Unracked Assets table.
-#' Registry state only; no fake rows are ever created for display.
+#' Live agents with no valid racks.csv placement — the Unracked Assets
+#' table.  Placement is DERIVED through cops_placement_exists_sql() (the
+#' same authoritative predicate as /api/v1/assets?scope=unracked): a
+#' stale assets.inventory_state can neither hide a placed asset nor
+#' unrack one.  No fake rows are ever created for display.
 cops_unracked_assets <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
+  # Read truth, not stale projection — refresh is a no-op when the
+  # racks.csv revision is current.
+  if (exists("cops_inventory_rows_refresh", mode = "function"))
+    tryCatch(cops_inventory_rows_refresh(con = con),
+             error = function(e) NULL)
   df <- cops_registry_query(con, paste0(
     "SELECT asset_id, agent_id, canonical_hostname, os_hostname, fqdn, ",
     "agent_bmc_ip, bmc_ip, status, profile, detected_profile, ",
@@ -574,24 +624,10 @@ cops_unracked_assets <- function(con = NULL) {
     "identity_state, inventory_state, last_reconciled_at, ",
     "in_inventory, inventory_present ",
     "FROM assets WHERE agent_id IS NOT NULL AND agent_id != '' ",
-    "AND COALESCE(lifecycle_state,'active') != 'retired'"))
+    "AND COALESCE(lifecycle_state,'active') != 'retired' ",
+    "AND COALESCE(identity_state,'') != 'conflict' ",
+    "AND NOT ", cops_placement_exists_sql("assets")))
   if (!nrow(df)) return(df[0, , drop = FALSE])
-  keep <- vapply(seq_len(nrow(df)), function(i) {
-    # Contested identities are never "unracked" — they surface as
-    # Identity Conflict and fail closed (spec: don't mix unracked/errors).
-    if (identical(cops_registry_str(df$identity_state[i]), "conflict"))
-      return(FALSE)
-    st <- cops_registry_str(df$inventory_state[i])
-    if (identical(st, "unracked")) return(TRUE)
-    # Not yet reconciled (new column era) — a live agent with no
-    # inventory flag still lists as unracked.
-    if (!nzchar(st) || is.na(st)) {
-      return(!isTRUE(as.integer(df$inventory_present[i] %||% 0L) == 1L) &&
-             !isTRUE(as.integer(df$in_inventory[i] %||% 0L) == 1L))
-    }
-    FALSE
-  }, logical(1))
-  df <- df[keep, , drop = FALSE]
   if (nrow(df)) {
     df$display_name <- vapply(seq_len(nrow(df)), function(i) {
       for (c in c("canonical_hostname", "os_hostname", "fqdn",
@@ -608,14 +644,22 @@ cops_unracked_assets <- function(con = NULL) {
   df
 }
 
-#' Fleet inventory-state counts for the header counters.
+#' Fleet inventory-state counts for the header counters.  `racked` and
+#' `unracked` follow the authoritative placement predicate (a stale
+#' derivative can not inflate either side); `conflicts` and `retired`
+#' still report the stored states.
 cops_inventory_state_counts <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
+  if (exists("cops_inventory_rows_refresh", mode = "function"))
+    tryCatch(cops_inventory_rows_refresh(con = con),
+             error = function(e) NULL)
   df <- tryCatch(cops_registry_query(con, paste0(
     "SELECT COALESCE(inventory_state,'') s, ",
-    "COALESCE(identity_state,'') i, COUNT(*) n FROM assets ",
+    "COALESCE(identity_state,'') i, COUNT(*) n, ",
+    "SUM(CASE WHEN ", cops_placement_exists_sql("assets"),
+    " THEN 1 ELSE 0 END) placed FROM assets ",
     "WHERE agent_id IS NOT NULL AND agent_id != '' ",
     "AND COALESCE(lifecycle_state,'active') != 'retired' ",
     "GROUP BY s, i")), error = function(e) NULL)
@@ -623,10 +667,13 @@ cops_inventory_state_counts <- function(con = NULL) {
   if (is.null(df) || !nrow(df)) return(out)
   for (i in seq_len(nrow(df))) {
     n <- as.integer(df$n[i])
-    if (identical(df$i[i], "conflict")) out$conflicts <- out$conflicts + n
-    if (identical(df$s[i], "racked")) out$racked <- out$racked + n
-    if (identical(df$s[i], "unracked")) out$unracked <- out$unracked + n
-    if (identical(df$s[i], "retired")) out$retired <- out$retired + n
+    placed <- as.integer(df$placed[i] %||% 0L)
+    if (identical(df$i[i], "conflict")) {
+      out$conflicts <- out$conflicts + n
+      next
+    }
+    out$racked <- out$racked + placed
+    out$unracked <- out$unracked + (n - placed)
   }
   out
 }

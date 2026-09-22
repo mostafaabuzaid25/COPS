@@ -85,16 +85,8 @@ cops_cluster_color <- function(cluster_name, cfg = NULL) {
   COPS_CLUSTER_PALETTE[(sum(utf8ToInt(id)) %% length(COPS_CLUSTER_PALETTE)) + 1L]
 }
 
-#' Get the color for a node type (gpu, cpu, headnode, storage, etc.).
-#' Used for the left border bar on rack slots.
-cops_type_color <- function(node_type) {
-  if (is.null(node_type) || length(node_type) == 0) return(COPS_TYPE_COLOURS[["unknown"]])
-  node_type <- as.character(node_type[1])
-  if (is.na(node_type) || !nzchar(node_type)) return(COPS_TYPE_COLOURS[["unknown"]])
-  t <- tolower(node_type)
-  if (t %in% names(COPS_TYPE_COLOURS)) return(COPS_TYPE_COLOURS[[t]])
-  COPS_TYPE_COLOURS[["unknown"]]
-}
+#' Profile colours resolve through cops_profile_color() (R/color_scheme.R)
+#' — the ONE profile->colour lookup; aliases normalize before lookup.
 
 #' Darken a hex colour by multiplying each channel by factor (0..1).
 cops_darken_color <- function(col, factor = 0.7) {
@@ -660,7 +652,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
            style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
            cluster_disp)
     } else NULL
-    type_colour <- cops_type_color(slot$kind)
+    type_colour <- cops_profile_color(slot$kind)
     # Infrastructure type is shown by a coloured left border and a coloured
     # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
@@ -703,7 +695,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
        cluster_disp)
   node_profile <- if (!is.null(node) && !is.null(node$profile)) node$profile else
     if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
-  type_colour <- cops_type_color(node_profile)
+  type_colour <- cops_profile_color(node_profile)
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
   name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
 

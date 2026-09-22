@@ -206,8 +206,9 @@ sequentially, and only when manually authorized (`MANUAL LIVE TEST
 REQUIRED` gate — name exactly one node, never combine
 change+restart+verify in one command).  Per canary verify: asset
 resolution, canonical identity, BMC-IP reconciliation, inventory
-state, live agent status/version, detected/effective/desired profile
-+ profile mode, heartbeat freshness, agent detail endpoint, paginated
+state, live agent status/version, resolved profile + profile mode
+(detection evidence stays in diagnostics/provenance), heartbeat
+freshness, agent detail endpoint, paginated
 table row, lazy detail fetch, per-node jobs, no duplicate asset, no
 stale identity/profile.  CPU nodes must not flip to GPU on
 Matrox/ASPEED/BMC graphics alone.  Live observations stay lightweight
@@ -246,6 +247,41 @@ approval.
   as detached background jobs (`cops_start_background()` + poll helpers in
   `R/api_client.R`); never block the Shiny event loop on agent HTTP or
   ipmitool.
+
+## Profile, placement and theme invariants
+
+- **Profile is the single classification concept.** `R/profile_registry.R`
+  owns `COPS_PROFILES` (key/label/rack-kind/agent-capability/color) and
+  `cops_profile_normalize()` — the only alias resolver.  Normalize at every
+  boundary (enroll, heartbeat, set-profile, batch jobs, commission,
+  inventory import).  `auto` is a policy/mode, never a profile; `compute`
+  is never an operator-facing choice.  Hostname patterns never infer a
+  profile — blank falls back to `generic`.  The UI shows ONE Profile
+  column; detected/effective/mode live in the Identity card's
+  PROFILE DIAGNOSTICS group only (see `.agents/skills/cops-profile-contract`).
+  ALL profile token tables live in the registry — the membership
+  predicates (`cops_profile_is_known/is_managed/is_infra`), the
+  inventory-file tolerance spellings (`COPS_PROFILE_IMPORT_SYNONYMS` —
+  never honored at service boundaries), and every derived vector
+  (`COPS_PROFILE_KIND`, `COPS_RUNTIME_PHYSICAL`, `COPS_INFRA_CLASS_MAP`,
+  `COPS_TYPE_PROFILE`); no second `synonyms`/token map may exist in an
+  importer or validator (`tests/test-profile-contract.R` greps this).
+- **Placement truth is `inventory_rows`.** `cops_asset_is_racked()` /
+  `cops_asset_placement()` (`R/identity/identity_registry.R`) are the one
+  authoritative predicate: a bound `inventory_rows` row with non-empty
+  rack+RU, bound through controlled identity (asset_id or name/alias).
+  `assets.inventory_state` and mirrored `assets.rack/ru` are cache, never
+  truth — unracked scope, commission picker, state counts and reconcile
+  all use the predicate; reconcile repairs stale mirrors.  Rack/RU/height
+  are operator-owned (see `.agents/skills/cops-placement-truth`).
+- **Theme persistence.** `color_scheme$profiles` is the canonical
+  categorical section; reads migrate `profiles → node_types →
+  colors$hardware`, writes emit `profiles` only.  Palette hues are
+  name-anchored (registry additions never shift stored colors); preset
+  comparison normalizes aliases/case/order.  `cops_profile_color()` is
+  canonical; `cops_type_color()` is a deprecated alias.  Preset changes
+  must repaint the editor preview immediately and refresh runtime globals
+  via `cops_refresh_color_globals()` (see `.agents/skills/cops-theme-persistence`).
 
 ## Shared confirmation overlay
 

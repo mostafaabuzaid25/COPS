@@ -2,14 +2,16 @@
 # R/unracked_ui.R — Unracked Assets table + batch profile toolbar
 # =============================================================================
 #
-# Live registry state only — an unracked row IS the registry asset (agent
-# reporting, identity known, no racks.csv placement).  Nothing here creates
-# fake CSV rows for display.
+# Derived state only — an unracked row IS a live managed asset with no
+# valid rack/RU placement in the authoritative inventory_rows read model
+# (NOT EXISTS placement predicate; assets.inventory_state is a cached
+# derivative, never the authority).  Nothing here creates fake CSV rows
+# for display.
 
-#' Profile choices for manual assignment — "auto" clears a manual lock.
-COPS_UNRACKED_PROFILE_CHOICES <- c("auto", "cpu", "gpu", "storage",
-  "cluster-login", "cluster-head", "management", "vm-guest",
-  "hypervisor", "dtn", "compute", "generic")
+#' Profile choices for manual assignment — canonical agent profiles from
+#' the registry (no aliases like `compute`), "auto" clears a manual lock
+#' (policy, not a profile).
+COPS_UNRACKED_PROFILE_CHOICES <- COPS_AGENT_PROFILES
 
 #' Batch toolbar: selected counter + profile picker + apply button.
 #' `ns` prefixes every id; the cops-paged-table controller owns selection
@@ -29,7 +31,10 @@ cops_unracked_batch_bar <- function(ns_prefix = "") {
                 `data-batch-clear` = ns_prefix,
                 icon("xmark"), " Clear selection"),
     selectInput(paste0(ns_prefix, "batch_profile"), "Profile",
-                choices = COPS_UNRACKED_PROFILE_CHOICES,
+                choices = stats::setNames(
+                  COPS_UNRACKED_PROFILE_CHOICES,
+                  vapply(COPS_UNRACKED_PROFILE_CHOICES,
+                         cops_profile_label, character(1))),
                 selected = "auto", width = "160px"),
     tags$button(type = "button", class = "btn btn-sm btn-primary",
                 `data-batch-apply` = ns_prefix,
@@ -40,9 +45,9 @@ cops_unracked_batch_bar <- function(ns_prefix = "") {
 #' The Unracked Assets table is rendered by the cops-paged-table browser
 #' controller (kind="unracked" in www/cops-paged-table.js) against
 #' /api/v1/assets?scope=unracked — no R-side row renderer exists anymore.
-#' Columns: checkbox, hostname, BMC IP, agent status, detected profile,
-#' effective profile, profile mode, last seen, version, identity state,
-#' action (ASSIGN TO RACK).
+#' Columns: checkbox, hostname, BMC IP, agent status, profile, last seen,
+#' version, identity state, action (ASSIGN TO RACK).  Detected/effective/
+#' mode provenance is internal — never parallel table columns.
 .cops_unracked_table_removed <- function() NULL
 
 #' asset_id -> {hostname, bmc_ip, profile} map for the commission modal's

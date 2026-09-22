@@ -304,6 +304,11 @@ cops_save_clusters <- function(cfg) {
   if (!nzchar(path)) return(FALSE)
   json <- jsonlite::toJSON(cfg, auto_unbox = TRUE, pretty = TRUE)
   writeLines(json, path)
+  # Bust the mtime cache BEFORE re-reading: a write landing inside the same
+  # mtime tick must not return the pre-write config (theme saves reverted
+  # on reload when it did).
+  if (identical(COPS_CLUSTERS_CACHE$path, path))
+    COPS_CLUSTERS_CACHE$mtime <<- NULL
   # Reload into the global
   COPS_CLUSTERS_CFG <<- cops_load_clusters()
   cops_refresh_color_globals(COPS_CLUSTERS_CFG)

@@ -58,47 +58,29 @@ COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state",
 # Reduced format: secondary fields fold into their primary cell (type under
 # the asset name, RU/height into location, all three routes stacked, BMC
 # user/check under the BMC address) so the table stays compact.
-#' Profile -> rack kind.  `profile` is the single classification column —
-#' it covers both agent roles and device roles (network, pdu, rack_pdu,
-#' infrastructure) so every asset kind has a profile.
-COPS_PROFILE_KIND <- c(cpu = "server", compute = "server", gpu = "server",
-                       smp = "server", `vm-guest` = "server",
-                       hypervisor = "server", generic = "server",
-                       auto = "server", headnode = "headnode",
-                       `cluster-head` = "headnode", `cluster-login` = "headnode",
-                       management = "headnode", dtn = "headnode",
-                       controller = "headnode", login = "headnode",
-                       storage = "storage", rds = "storage",
-                       network = "switch", switch = "switch",
-                       pdu = "pdu", rack_pdu = "rack_pdu",
-                       oob = "infrastructure", infrastructure = "infrastructure")
-
+#' Profile -> rack kind (`COPS_PROFILE_KIND`), agent runtime roles that
+#' may update the file's physical `profile` cell
+#' (`COPS_RUNTIME_PHYSICAL`), and profile -> SNMP device class
+#' (`COPS_INFRA_CLASS_MAP`) all live in R/profile_registry.R — `profile`
+#' is the single classification column covering agent roles and device
+#' roles alike.
 #' Agent runtime roles that describe a physical machine kind and may
 #' therefore update the file's physical `profile` cell.  Runtime-only
-#' fabric roles (`oob`, and the device aliases that resolve onto it) are
-#' agent deployment roles, not a rack class — they surface on
-#' `agent_profile` only and can never overwrite physical placement.
-COPS_RUNTIME_PHYSICAL <- names(COPS_PROFILE_KIND)[
-  unname(COPS_PROFILE_KIND) %in% c("server", "headnode", "storage")]
-
-#' Physical inventory profile -> SNMP device class.  A PDU is a PDU even
-#' when no SNMP row exists yet — classification follows the physical
-#' profile, never the presence (or absence) of a node-snapshot entry.
-COPS_INFRA_CLASS_MAP <- c(
-  pdu = "pdu", rack_pdu = "pdu", network = "switch", switch = "switch",
-  router = "router", fabric = "fabric", ups = "ups",
-  environmental = "environmental", env = "environmental",
-  cooling = "cooling", rack_sensor = "rack_sensor",
-  infrastructure = "other_snmp", oob = "other_snmp",
-  other_snmp = "other_snmp")
+#' COPS_RUNTIME_PHYSICAL and COPS_INFRA_CLASS_MAP live in
+#' R/profile_registry.R — canonical keys only for the runtime-physical
+#' set (never `auto` policy or alias tokens), infra classes derived from
+#' each profile's `infra` attribute.
 
 #' Legacy `type` column -> profile, used when a file still carries type and
-#' the profile cell is blank (one-time migration fill).
-COPS_TYPE_PROFILE <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
-                       storage = "storage", rds = "storage",
-                       headnode = "management", switch = "network",
-                       pdu = "pdu", rack_pdu = "rack_pdu",
-                       infrastructure = "infrastructure", server = "cpu")
+#' the profile cell is blank (one-time migration fill).  Derived from the
+#' profile registry — canonical keys pass through first (headnode stays
+#' headnode, switch stays switch), then aliases and import-tolerance
+#' spellings; duplicate names share one target.
+COPS_TYPE_PROFILE <- local({
+  m <- c(setNames(COPS_PROFILE_KEYS, COPS_PROFILE_KEYS),
+         COPS_PROFILE_ALIASES, COPS_PROFILE_IMPORT_SYNONYMS)
+  m[!duplicated(names(m))]
+})
 
 COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT",
                             "PROFILE", "BMC IP", "BMC USER", "BMC Check")
@@ -206,15 +188,24 @@ cops_inventory_derive <- function(frame) {
   }
   frame[is.na(frame)] <- ""
 
-  # Registry lookup keyed by every name a live agent claims.
+  # Registry lookup keyed by every name a live agent claims — including
+  # the controlled `aliases` table so an alias-named CSV row still binds
+  # `agent_asset_id` (the inventory_rows projection needs it for the
+  # authoritative placement predicate).
   amap <- list()
   assets <- tryCatch(
     if (exists("cops_registry_db", mode = "function")) {
       con <- cops_registry_db()
       on.exit(cops_registry_close(con))
       cops_registry_init(con)
-      cops_registry_list_assets(con = con)
+      assets_df <- cops_registry_list_assets(con = con)
+      als <- tryCatch(cops_registry_query(con,
+        "SELECT alias, asset_id FROM aliases WHERE active = 1"),
+        error = function(e) NULL)
+      attr(assets_df, "active_aliases") <- als
+      assets_df
     } else NULL, error = function(e) NULL)
+  active_aliases <- attr(assets, "active_aliases")
   if (!is.null(assets) && nrow(assets)) {
     live <- !is.na(assets$agent_id) & nzchar(assets$agent_id %||% "")
     assets <- assets[live, , drop = FALSE]
@@ -227,6 +218,19 @@ cops_inventory_derive <- function(frame) {
                                 cops_registry_str(a$slurm_name),
                                 cops_registry_str(a$fqdn))))) {
         if (!is.na(nm) && nzchar(nm)) amap[[nm]] <- a
+      }
+    }
+    # Controlled alias names bind the same way the direct names do —
+    # never fuzzy matching, only the registry's identity map.
+    if (!is.null(active_aliases) && nrow(active_aliases)) {
+      by_id <- stats::setNames(seq_len(nrow(assets)),
+                               as.character(assets$asset_id))
+      for (i in seq_len(nrow(active_aliases))) {
+        nm <- tolower(cops_registry_str(active_aliases$alias[i]))
+        aid <- cops_registry_str(active_aliases$asset_id[i])
+        j <- if (!is.na(aid)) by_id[aid] else NA_integer_
+        if (!is.na(j) && !is.na(nm) && nzchar(nm) && is.null(amap[[nm]]))
+          amap[[nm]] <- as.list(assets[j, , drop = FALSE])
       }
     }
   }
@@ -266,10 +270,10 @@ cops_inventory_derive <- function(frame) {
       # only physical machine roles may overwrite the file's `profile`
       # cell — `oob`/fabric roles are deployment roles, not a rack class,
       # and must never turn a row into RU-consuming "infrastructure".
-      # `compute` normalizes to `cpu` — the operator-facing role name.
+      # `auto` is policy, never a physical cell value.
       prof <- tolower(cops_registry_str(a$profile) %||% "")
       if (!is.na(prof) && nzchar(prof)) frame$agent_profile[i] <- prof
-      if (identical(prof, "compute")) prof <- "cpu"
+      prof <- cops_profile_normalize(prof)
       if (!is.na(prof) && nzchar(prof) && prof != "generic" &&
           prof %in% COPS_RUNTIME_PHYSICAL) {
         frame$profile[i] <- prof
@@ -285,22 +289,18 @@ cops_inventory_derive <- function(frame) {
     }
     # `profile` is the single classification field.  A legacy file's `type`
     # column can still seed a blank profile (one-time migration fill);
-    # a hostname-derived kind is the last resort.
+    # anything else unclassified stays `generic` — hostname patterns never
+    # infer a profile (cops-profile-contract rule 10).
     legacy_type <- if ("type" %in% names(frame))
       tolower(trimws(frame$type[i])) else ""
     if (is.na(legacy_type)) legacy_type <- ""
     if (!nzchar(trimws(frame$profile[i]))) {
       frame$profile[i] <- if (nzchar(legacy_type) &&
-                              legacy_type %in% names(COPS_TYPE_PROFILE)) {
-        COPS_TYPE_PROFILE[[legacy_type]]
-      } else {
-        kind <- cops_kind_from_profile("", hn)
-        if (kind %in% names(COPS_TYPE_PROFILE))
-          COPS_TYPE_PROFILE[[kind]] else "cpu"
-      }
+                              legacy_type %in% names(COPS_TYPE_PROFILE))
+        COPS_TYPE_PROFILE[[legacy_type]] else "generic"
     }
-    if (identical(tolower(trimws(frame$profile[i])), "compute"))
-      frame$profile[i] <- "cpu"
+    frame$profile[i] <- cops_profile_normalize(frame$profile[i])
+    if (!nzchar(frame$profile[i])) frame$profile[i] <- "generic"
     # No fabricated SSH name: ssh_host is a verified route populated by
     # the registry (agent enrollment / reachability check), never a
     # naming-convention guess.
@@ -344,23 +344,24 @@ cops_inventory_match <- function(frame, node) {
 }
 
 #' Derive the internal rack kind from the asset profile and hostname.
-#' Accepts canonical profile names plus legacy display/type tokens.
+#' Profile tokens resolve through the registry (import-tolerance
+#' spellings first, then the canonical kind); the hostname heuristics
+#' below only ever pick a slot GEOMETRY for un-agented rows — never a
+#' stored profile.
 cops_kind_from_profile <- function(profile, device) {
   dev <- tolower(trimws(as.character(device[1])))
   tp  <- tolower(trimws(as.character(profile[1])))
   if (is.na(dev)) dev <- ""
   if (is.na(tp))  tp  <- ""
-  token <- gsub("[[:space:]_-]+", "", tp)
-  if (token %in% c("rackpdu", "rackmountpdu", "rackmountedpdu",
-                   "horizontalpdu", "verticalpdu"))
-    return(if (token == "verticalpdu") "pdu" else "rack_pdu")
-  if (tp == "infra") return("infrastructure")
-  kind_names <- gsub("_", "", names(COPS_PROFILE_KIND))
-  hit <- which(kind_names == token)[1]
-  if (!is.na(hit)) {
-    kind <- unname(COPS_PROFILE_KIND[[hit]])
-    if (kind != "server") return(kind)
+  for (cand in c(gsub("[[:space:]_-]+", "", tp), tp)) {
+    if (cand %in% names(COPS_PROFILE_IMPORT_SYNONYMS)) {
+      kind <- cops_profile_kind(
+        unname(COPS_PROFILE_IMPORT_SYNONYMS[[cand]]))
+      if (kind != "server") return(kind)
+    }
   }
+  kind <- cops_profile_kind(tp)
+  if (kind != "server") return(kind)
   if (grepl("cable-management|ipkvm|(^|-)300d($|-)|(^|-)600e($|-)", dev))
     return("infrastructure")
   if (grepl("pdu", dev)) return("pdu")

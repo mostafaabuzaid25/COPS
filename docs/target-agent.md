@@ -142,8 +142,10 @@ same `HardwareProvider` interface.
 - `identity_registry.R` — SQLite registry: `asset_id`, kinded aliases
   (a partial unique index gives each active alias exactly one owner),
   provenance, versioned fail-closed migrations.  `assets.profile` is the
-  agent runtime role; `assets.physical_profile` is the inventory
-  classification — the two never overwrite each other.
+  agent runtime profile (canonical key from `R/profile_registry.R` —
+  `cops_profile_normalize()` resolves every legacy alias at the ingest
+  boundary); `assets.physical_profile` is the inventory classification —
+  the two never overwrite each other.
 - `identity_resolver.R` — `cops_resolve_asset()`, plus field resolvers
   (`slurm_name`, `ssh_host`, `cluster`).  Only **active** aliases
   resolve.
@@ -173,7 +175,13 @@ same `HardwareProvider` interface.
   registry); unmatched → `unracked` (fully operational — metrics,
   updates, profile management all work); two active assets claiming the
   same normalized BMC IP → `identity_state=conflict`, fail closed — no
-  automatic mutation.  Agent-reported identity is authoritative for
+  automatic mutation.  `inventory_state` is a reconcile cache, never the
+  truth: placement is decided by `cops_asset_is_racked()` /
+  `cops_asset_placement()` — a bound `inventory_rows` row with non-empty
+  rack+RU, bound via `asset_id` or any controlled name/alias — and every
+  unracked surface (API `scope=unracked`, commission picker, state
+  counts) uses that predicate while reconcile repairs the stale cache.
+  Agent-reported identity is authoritative for
   identity fields only (hostname, bmc_ip): `cops_inventory_identity_commit()`
   is the single controlled writer that may auto-correct those fields in
   `racks.csv` (atomic temp→rename, validation must not regress, every

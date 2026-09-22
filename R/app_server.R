@@ -1600,7 +1600,7 @@ server <- function(input, output, session) {
                        search = search_query, agent_states = agent_states)
     })
 
-    # --- Type legend: rack slot background colour indicates node type ---
+    # --- Profile legend: rack slot background colour indicates profile ---
     type_items <- list(
       list(type = "gpu",            label = "GPU"),
       list(type = "cpu",            label = "CPU"),
@@ -1617,7 +1617,7 @@ server <- function(input, output, session) {
       lapply(type_items, function(item) {
         div(class = "cops-type-legend-item",
           span(class = "cops-type-legend-swatch",
-               style = sprintf("background:%s;", cops_type_color(item$type))),
+               style = sprintf("background:%s;", cops_profile_color(item$type))),
           span(class = "cops-rack-key-label", item$label))
       })
     )
@@ -1829,6 +1829,11 @@ server <- function(input, output, session) {
         return()
       }
     }
+
+    # Canonical key — a custom entry or legacy token normalizes through
+    # the registry before it reaches racks.csv / desired_profile.
+    if (!identical(node_profile, "auto"))
+      node_profile <- cops_profile_normalize(node_profile)
 
     if (!nzchar(rack) || is.na(ru) || ru < 1 ||
         is.na(height) || height < 1 || (ru - height + 1) < 1) {
@@ -7437,9 +7442,9 @@ server <- function(input, output, session) {
     }
 
     cat_sections <- list(
-      list(name = "slurm",      label = "Slurm states"),
-      list(name = "health",     label = "Health states"),
-      list(name = "node_types", label = "Node types")
+      list(name = "slurm",    label = "Slurm states"),
+      list(name = "health",   label = "Health states"),
+      list(name = "profiles", label = "Profiles")
     )
 
     metric_sections <- list(
@@ -7547,7 +7552,7 @@ server <- function(input, output, session) {
   # --- Theme / Reset observers -------------------------------------------------
 
   # Categorical sections: theme dropdown sets the live preview.
-  lapply(c("slurm", "health", "node_types"), function(section) {
+  lapply(c("slurm", "health", "profiles"), function(section) {
     local({
       sec <- section
       observeEvent(input[[cops_cfg_theme_input_id(sec)]], {
@@ -7610,13 +7615,13 @@ server <- function(input, output, session) {
   })
 
   # Per-section reset buttons.
-  lapply(c("slurm", "health", "node_types"), function(section) {
+  lapply(c("slurm", "health", "profiles"), function(section) {
     local({
       sec <- section
       default_theme <- switch(sec,
-                              slurm      = "cops_default",
-                              health     = "semantic_dark",
-                              node_types = "dark3")
+                              slurm    = "cops_default",
+                              health   = "semantic_dark",
+                              profiles = "dark3")
       defaults <- cops_section_defaults(sec)
       observeEvent(input[[cops_cfg_reset_section_id(sec)]], {
         if (!cops_guard_capability(authenticated, session_user, "*", session,
@@ -7653,9 +7658,9 @@ server <- function(input, output, session) {
                                session_token)) return()
 
     defaults <- list(
-      slurm      = COPS_SLURM_DEFAULTS,
-      health     = COPS_HEALTH_DEFAULTS,
-      node_types = COPS_TYPE_DEFAULTS
+      slurm    = COPS_SLURM_DEFAULTS,
+      health   = COPS_HEALTH_DEFAULTS,
+      profiles = COPS_PROFILE_DEFAULTS
     )
 
     # Merge the current UI values into the live state.
@@ -7694,10 +7699,10 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     defaults <- cops_default_color_scheme()
-    cfg_color_state$slurm      <- defaults$slurm
-    cfg_color_state$health     <- defaults$health
-    cfg_color_state$node_types <- defaults$node_types
-    cfg_color_state$metrics    <- defaults$metrics
+    cfg_color_state$slurm    <- defaults$slurm
+    cfg_color_state$health   <- defaults$health
+    cfg_color_state$profiles <- defaults$profiles
+    cfg_color_state$metrics  <- defaults$metrics
     cops_theme_log("global reset to default color scheme")
     cops_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
     cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
@@ -7883,7 +7888,7 @@ server <- function(input, output, session) {
                   div(class = "cops-asset-panel-eyebrow", "Live registry"),
                   tags$h3("Unracked assets"),
                   tags$p(
-                    "Reporting agents with no racks.csv placement. Fully operational — metrics, updates and profile management all work; commission binds them to a rack position."
+                    "Reporting managed assets with no current rack/RU placement. Fully operational — metrics, updates and profile management all work; commission binds them to a rack position."
                   )
                 ),
                 span(class = "cops-asset-panel-chip", icon("satellite-dish"), " Agent-reported identity")
@@ -8808,15 +8813,14 @@ server <- function(input, output, session) {
       emptyText = "No unracked assets",
       emptyHint = "Every reporting agent currently has an inventory placement.",
       emptyIcon = "circle-check",
+      # ONE Profile column — detected/effective/mode are internal
+      # provenance, never parallel table columns (cops-ui-data-contract).
       columns = list(
         list(key = "check", label = ""),
         list(key = "host", label = "HOSTNAME", sort = "hostname"),
         list(key = "bmc", label = "BMC IP"),
         list(key = "status", label = "AGENT STATUS", sort = "state"),
-        list(key = "detected", label = "DETECTED",
-             sort = "detected_profile"),
-        list(key = "effective", label = "EFFECTIVE", sort = "profile"),
-        list(key = "mode", label = "MODE", sort = "profile_mode"),
+        list(key = "profile", label = "PROFILE", sort = "profile"),
         list(key = "seen", label = "LAST SEEN", sort = "last_seen"),
         list(key = "version", label = "VERSION", sort = "agent_version"),
         list(key = "identity", label = "IDENTITY",

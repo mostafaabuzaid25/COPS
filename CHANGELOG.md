@@ -13,6 +13,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Single-profile contract, placement truth + theme persistence
+
+- **Canonical profile registry** (`R/profile_registry.R`):
+  `COPS_PROFILES` is the single asset-classification table —
+  key/label/rack-kind/agent-capability/default-color per profile —
+  plus `cops_profile_normalize()` (the only alias resolver:
+  `compute→cpu`, `vm_guest→vm-guest`, `rack-pdu→rack_pdu`,
+  `cluster_head→cluster-head`, …), `cops_profile_label()`,
+  `cops_profile_is_known()`/`cops_profile_is_managed()`/
+  `cops_profile_is_infra()` (the only membership predicates),
+  `COPS_AGENT_PROFILES` (agent-capable keys + the `auto` policy token),
+  `COPS_PROFILE_IMPORT_SYNONYMS` (loose file-boundary spellings —
+  `server`/`node`/`store`/`sw`/`verticalpdu`/`horizontalpdu` —
+  accepted only in inventory files, never at service boundaries) and
+  `COPS_PROFILE_DEFAULTS`/`COPS_PROFILE_COLOR_KEYS`/
+  `COPS_PROFILE_KIND`/`COPS_RUNTIME_PHYSICAL`/`COPS_INFRA_CLASS_MAP`
+  (all derived from the registry).  `auto` is policy/mode, never a
+  profile; `compute` is never an operator-facing choice.
+  Normalization is applied at the enrollment, heartbeat, set-profile,
+  batch-job, commission and inventory-import boundaries.
+- **Registry centralization**: every shadow token table was folded into
+  the registry — `inventory_import.R`'s `synonyms` map,
+  `inventory_validator.R`'s `COPS_INVENTORY_PROFILES`,
+  `cops_inventory_is_managed`/`cops_inventory_is_infra` lists and
+  `cops_inventory_profile_normalize` spellings, and `rack_config.R`'s
+  `COPS_TYPE_PROFILE`/`COPS_PROFILE_KIND`/`COPS_RUNTIME_PHYSICAL`/
+  `COPS_INFRA_CLASS_MAP` literals are now derived delegates.
+  Canonical keys always pass through (`headnode` stays `headnode`,
+  `switch` stays `switch` — previously some paths coerced them to
+  `cluster-head`/`network`/`management`), and `auto` can no longer
+  overwrite a physical `profile` cell via the runtime-physical check.
+  The nine standalone `bin/` inventory/collection scripts and
+  `bin/cops-validate-inventory` source `profile_registry.R`.
+- **One Profile in the UI**: the Agents fleet table shows `Profile` +
+  `Location` (was `Role`), the Unracked table shows a single `PROFILE`
+  column, and the agent detail card shows `Profile` (+ optional
+  `Profile source`) — the `Detected`/`Effective`/`Mode` trio moved to
+  the Identity card's `PROFILE DIAGNOSTICS` group.  A reconciliation
+  failure is now named `PROFILE APPLY FAILED`.  Profile filters and
+  batch/profile dropdowns read from the registry.
+- **Placement truth** (`R/identity/identity_registry.R`):
+  `cops_placement_exists_sql()` / `cops_asset_placement()` /
+  `cops_asset_is_racked()` define ONE authoritative predicate — a valid
+  `inventory_rows` row with non-empty rack+RU bound through controlled
+  identity (asset_id, canonical/os/inventory/slurm/fqdn name, or an
+  active alias).  `scope=unracked`, `cops_unracked_assets()`,
+  `cops_unracked_choices_db()` (commission picker) and
+  `cops_inventory_state_counts()` all use it — a stale
+  `assets.inventory_state` can neither hide nor fabricate placement.
+  `cops_inventory_rows_refresh()` moved to the schema owner so
+  reconcile/read paths always query a current projection.
+- **Stale-state repair** (`R/services/identity_reconcile.R`): reconcile
+  repairs a stale `inventory_state=unracked` to `racked` when placement
+  truth binds (audited `inventory_state_repaired`), mirrors
+  rack/ru/height from the authoritative row, and clears mirrored
+  placement + inventory flags when the row is gone.  A bound row
+  without rack+RU is inventory membership, not a location.
+  `cops_inventory_derive()` now binds `agent_asset_id` through the
+  controlled `aliases` table so alias-named rows carry placement.
+- **Location**: `GET /api/v1/assets` rows carry `location`
+  (`KH03 / U05` from the bound `inventory_rows` row, else the registry
+  mirror, else `Unracked`).
+- **Profile color themes** (`R/color_scheme.R`): the categorical
+  section is `color_scheme$profiles` — reads migrate
+  `profiles → node_types → colors$hardware → defaults`, writes emit
+  `profiles` only.  Preset comparison normalizes alias keys, hex case
+  and list order so a saved preset never degrades to `custom`; palette
+  hues are name-anchored (stable across registry additions) and
+  achromatic profiles stay neutral.  Fixed the same-mtime
+  `cops_load_clusters()` cache returning a stale config immediately
+  after `cops_save_clusters()` — the cause of saved themes reverting
+  on reload.  `cops_profile_color()` / `cops_profile_palette()` are the
+  canonical helpers (`cops_type_color()` / `cops_node_type_palette()`
+  remain as deprecated aliases).  `custom`/`unknown` remain editable
+  fallback colors; `auto` is never a color row.
+- **UI labels**: Color Scheme section is `Profiles`; rule scope
+  selectors read `Profile` (`node_type`/`node_profile`/`profile` scope
+  keys accepted); Unracked copy reads "no current rack/RU placement";
+  rack legend renders from `profile`.
+- **Blank-profile fill**: unclassified inventory rows default to
+  `generic` — hostname patterns never infer a profile (rule 10 of
+  `.agents/skills/cops-profile-contract`).
+- **Project skills** (`.agents/skills/`): `cops-profile-contract`,
+  `cops-placement-truth`, `cops-theme-persistence`,
+  `cops-ui-data-contract` document the invariants, anti-patterns,
+  files-to-inspect and required tests so the consolidated model is not
+  reintroduced.
+
 ### Lazy node detail, rack-scoped APIs, read cache + dirty sets (P7–P9)
 
 - **Lazy node drawer tabs** (`R/node_ui.R`, `R/app_server.R`): tab

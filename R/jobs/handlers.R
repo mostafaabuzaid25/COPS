@@ -153,16 +153,16 @@ cops_job_run_inventory_reconcile <- function(jc) {
 # profile_jobs ledger id so the rollout-tick reconcile seals them.
 
 cops_job_run_profile_batch <- function(jc) {
-  profile <- tolower(cops_or_dash(jc$parameters$profile, ""))
+  # Canonical profile key — aliases (compute, vm_guest, rack-pdu)
+  # normalize at the job boundary; validation is against the registry.
+  profile <- cops_profile_normalize(
+    cops_or_dash(jc$parameters$profile, ""))
   asset_ids <- unique(as.character(jc$parameters$asset_ids %||% character(0)))
   asset_ids <- asset_ids[nzchar(asset_ids)]
   if (!nzchar(profile) || !length(asset_ids))
     return(list(state = "failed", error_code = "INVALID_REQUEST",
                 message = "profile and asset_ids are required"))
-  valid <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
-    c("auto", "cpu", "gpu", "smp", "storage", "cluster-login",
-      "cluster-head", "management", "headnode", "login", "vm-guest",
-      "hypervisor", "dtn", "generic")
+  valid <- COPS_AGENT_PROFILES
   if (!(profile %in% valid))
     return(list(state = "failed", error_code = "INVALID_PROFILE",
                 message = sprintf("unknown profile '%s'", profile)))

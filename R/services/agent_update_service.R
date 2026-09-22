@@ -924,9 +924,16 @@ cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
     return(cops_error("forbidden",
                     "Permission denied: agent.profile.manage"))
   }
-  profile <- tolower(cops_or_dash(profile, ""))
+  # Canonical key at the write boundary — compute/vm_guest/rack-pdu
+  # aliases normalize; unknown tokens are PROFILE_INVALID, never
+  # dispatched to the node.
+  profile <- cops_profile_normalize(profile)
   if (!nzchar(profile)) {
     return(cops_error("invalid_request", "profile required"))
+  }
+  if (!(profile %in% COPS_AGENT_PROFILES)) {
+    return(cops_error("invalid_request",
+                      sprintf("unknown profile '%s'", profile)))
   }
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset) || !nzchar(cops_registry_str(asset$agent_id))) {

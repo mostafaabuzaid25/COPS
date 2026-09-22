@@ -312,7 +312,7 @@ cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
     return(tolower(as.character(node$cluster)) %in% targets)
   }
   if (identical(st, "rack")) return(tolower(as.character(node$rack)) == tolower(sv))
-  if (st %in% c("node_type", "node_profile"))
+  if (st %in% c("node_type", "node_profile", "profile"))
     return(tolower(as.character(node$profile %||% node$type)) == tolower(sv))
   if (identical(st, "has_gpu")) return(isTRUE(node$has_gpu))
   if (identical(st, "cpu_nodes"))
@@ -1593,13 +1593,18 @@ cops_rule_validate <- function(rule, con = NULL) {
   }
 
   st <- cops_or_dash(rule$scope_type, "all")
-  valid_scope_types <- c("all", "all_infrastructure", "node", "nodes", "cluster", "clusters",
-                         "rack", "node_type", "has_gpu", "cpu_nodes", "gpu_nodes")
+  # `profile`/`node_profile` are the canonical names; `node_type` is the
+  # legacy compatibility key kept for existing rules.
+  valid_scope_types <- c("all", "all_infrastructure", "node", "nodes",
+                         "cluster", "clusters", "rack", "node_type",
+                         "node_profile", "profile",
+                         "has_gpu", "cpu_nodes", "gpu_nodes")
   if (!nzchar(st)) errors <- c(errors, "Scope type is required")
   if (nzchar(st) && !(st %in% valid_scope_types)) {
     errors <- c(errors, paste0("Scope type is not valid: ", st))
   }
-  needs_scope <- st %in% c("node", "nodes", "cluster", "clusters", "rack", "node_type")
+  needs_scope <- st %in% c("node", "nodes", "cluster", "clusters", "rack",
+                           "node_type", "node_profile", "profile")
   sv <- cops_or_dash(rule$scope_value, "")
   if (needs_scope && !nzchar(sv)) {
     errors <- c(errors, "Scope value is required for the selected scope")
@@ -1772,11 +1777,13 @@ cops_rule_synthetic_node <- function(rule) {
   }
 
   if (identical(st, "gpu_nodes") || identical(st, "has_gpu") ||
-      (identical(st, "node_type") && tolower(first) == "gpu")) {
+      (st %in% c("node_type", "node_profile", "profile") &&
+       tolower(first) == "gpu")) {
     ntype   <- "GPU"
     has_gpu <- TRUE
   }
-  if (identical(st, "node_type") && tolower(first) == "cpu") {
+  if (st %in% c("node_type", "node_profile", "profile") &&
+      tolower(first) == "cpu") {
     ntype <- "CPU"
     has_gpu <- FALSE
   }
@@ -2197,7 +2204,9 @@ cops_rule_scope_label <- function(rule) {
     cluster = paste("Cluster", scope_value),
     clusters = paste("Clusters", scope_value),
     rack = paste("Rack", scope_value),
-    node_type = paste("Type", scope_value),
+    node_type = paste("Profile", scope_value),
+    node_profile = paste("Profile", scope_value),
+    profile = paste("Profile", scope_value),
     cpu_nodes = "CPU nodes",
     gpu_nodes = "GPU nodes",
     has_gpu = "GPU-capable nodes",

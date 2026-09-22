@@ -1240,6 +1240,74 @@ Header contract: `DRAW —` now always carries `0/N reporting` (and the
 subtitle prints `power: no data (0/N reporting)`) so sparse coverage
 is distinguishable from a broken aggregate.
 
+### Single-profile contract + placement truth + theme persistence (2026-09-21)
+
+Consolidated three drifted concepts into one contract each, documented
+as repository skills under `.agents/skills/` (`cops-profile-contract`,
+`cops-placement-truth`, `cops-theme-persistence`,
+`cops-ui-data-contract`).
+
+- **Profile registry** (`R/profile_registry.R`): `COPS_PROFILES` is the
+  single classification table; `cops_profile_normalize()` is the only
+  alias resolver (`compute→cpu`, `vm_guest→vm-guest`,
+  `rack-pdu→rack_pdu`, `cluster_head→cluster-head`, …).  `auto` is a
+  policy/mode token in `COPS_AGENT_PROFILES`, never a profile;
+  `compute`/`custom` are never operator-facing choices.  Unknown
+  non-blank values are preserved (never silently rewritten to
+  `generic`) so newer agents survive a downgrade.  Normalization happens
+  at enroll/heartbeat ingest, `agent.set_profile`, batch jobs,
+  commission and inventory import.  Hostname patterns never infer a
+  profile — blank becomes `generic`.
+- **UI contract**: Agents fleet table = Node | Profile | Location |
+  State | Agent | …; Unracked table has ONE PROFILE column;
+  detected/effective/mode moved to the Identity card's
+  `PROFILE DIAGNOSTICS` group.  Rule scope labels read "Profile"
+  (`node_type`/`node_profile`/`profile` scope keys all accepted).
+- **Placement truth** (`R/identity/identity_registry.R`):
+  `cops_placement_exists_sql()`/`cops_asset_is_racked()` — a valid
+  placement is a bound `inventory_rows` row with non-empty rack+RU,
+  bound via asset_id or any controlled name (canonical/os/inventory/
+  slurm/fqdn) or an active alias.  `assets.inventory_state` is a stale
+  cache — unracked scope, `cops_unracked_assets`, the commission picker
+  and `cops_inventory_state_counts` all use the predicate.  Reconcile
+  repairs `inventory_state=unracked`→`racked` when truth binds
+  (`inventory_state_repaired` audit), mirrors rack/ru/height, clears
+  mirrors when the row vanishes; a bound row without rack+RU is
+  inventory membership, not a location.  `cops_inventory_derive` binds
+  `agent_asset_id` through the `aliases` table so alias-named CSV rows
+  carry placement.
+- **Theme persistence** (`R/color_scheme.R`): canonical section
+  `color_scheme$profiles`; load migrates `profiles → node_types →
+  colors$hardware → defaults`, save emits `profiles` only.  Palette
+  hues are name-anchored per key (registry additions never shift stored
+  colors); preset comparison normalizes alias keys/hex case/list order
+  so a saved preset never degrades to `custom`.  Fixed the same-mtime
+  `cops_load_clusters()` cache returning the pre-save config
+  (`cops_save_clusters` bumps `.cops_clusters_cache_mtime`), which had
+  reverted saved themes on reload.  `custom`/`unknown` remain editable
+  fallback colors; `auto` is never a color row.  `cops_profile_color()`
+  / `cops_profile_palette()` are canonical; `cops_type_color()` /
+  `cops_node_type_palette()` remain deprecated aliases.
+- **Location**: `/api/v1/assets` rows carry a server-resolved
+  `location` (`KH03 / U05` from the bound inventory row, else mirror,
+  else `Unracked`) rendered as the Location column.
+- **Registry centralization**: all profile token tables live in the
+  registry — `COPS_PROFILE_IMPORT_SYNONYMS` (loose inventory-file
+  spellings like `server`/`node`/`sw`/`verticalpdu`, never honored at
+  service boundaries), `cops_profile_is_managed()` (server/headnode/
+  storage kinds + `auto`), `cops_profile_is_infra()` (non-NA `infra`),
+  and the derived vectors (`COPS_PROFILE_KIND`, `COPS_RUNTIME_PHYSICAL`,
+  `COPS_INFRA_CLASS_MAP`, `COPS_TYPE_PROFILE`).  The importer's
+  `synonyms` map, the validator's `COPS_INVENTORY_PROFILES`/
+  `is_managed`/`is_infra` lists, `cops_inventory_profile_normalize`'s
+  spellings and `rack_config.R`'s four literals were deleted in favour
+  of registry delegates; `tests/test-profile-contract.R` greps for
+  re-declared token maps.  Canonical keys always pass through
+  (`headnode`→`headnode`, `switch`→`switch`), and `auto` can no longer
+  overwrite a physical `profile` cell through `COPS_RUNTIME_PHYSICAL`.
+  The nine standalone `bin/` collection/inventory scripts and
+  `bin/cops-validate-inventory` source `profile_registry.R`.
+
 ## Important files
 
 | Path | Purpose |

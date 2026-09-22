@@ -195,7 +195,7 @@ cops_pdf_draw_legend <- function(x, y, w, mode, theme = COPS_PDF_THEME_COLOR) {
   type_labels <- c('GPU', 'CPU', 'SMP', 'Head Node', 'Storage', 'Network',
                    'Switch', 'Vertical PDU', 'Rack PDU', 'Infra')
   type_colours <- lapply(type_ids, function(id) {
-    if (is_bw) '#333333' else cops_type_color(id)
+    if (is_bw) '#333333' else cops_profile_color(id)
   })
   cops_pdf_draw_marker_row(x + 0.13, y + 0.235, w - 0.26, 'TYPE',
                            type_labels, type_colours, theme)
@@ -378,7 +378,7 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode, theme = COPS_PDF_T
     node_type <- if (!is.null(node))
       cops_rack_scalar(node$profile %||% node$type, slot$node_class) else
       cops_rack_scalar(slot$node_class, kind)
-    type_color <- if (is_bw) '#222222' else cops_type_color(node_type)
+    type_color <- if (is_bw) '#222222' else cops_profile_color(node_type)
     slot_fill <- if (is_server) {
       state <- cops_rack_node_operating_state(node)
       if (state %in% c('off', 'offline')) theme$unknown_bg else theme$infra_bg

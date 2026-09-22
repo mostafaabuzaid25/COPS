@@ -12,16 +12,12 @@
 
 #' Canonical profiles — mirrors PROFILES in agent/cops_agent/config.py.
 #' `profile` is the single inventory classification field: it covers agent
-#' roles and device roles (network/pdu/rack_pdu/infrastructure) alike.
+#' COPS_AGENT_PROFILES lives in R/profile_registry.R — the canonical
+#' registry (supports_agent=TRUE entries plus the `auto` policy token).
 #' "compute" is intentionally absent — CPU is the operator-facing name and
 #' the UI normalizes compute -> cpu on display and persist.
-#' "auto" lets the agent re-resolve its own profile on restart.
-COPS_AGENT_PROFILES <- c("auto", "cpu", "gpu", "smp", "storage",
-                         "management", "cluster-head", "cluster-login",
-                         "login", "controller", "vm-guest", "hypervisor",
-                         "generic", "oob", "dtn",
-                         "network", "pdu", "rack_pdu", "infrastructure",
-                         "headnode")
+#' "auto" lets the agent re-resolve its own profile on restart (a policy,
+#' never a resolved asset profile).
 
 #' Map a fleet state label to a cops_ds_* kind.
 cops_agent_state_kind <- function(label) {
@@ -51,22 +47,10 @@ cops_agent_pill <- function(label, prefix = "AGENT") {
 }
 
 #' Profile display label.
+#' Operator-facing label for a profile key — delegates to the canonical
+#' registry labels (cops-profile-contract rule 8).
 cops_agent_profile_label <- function(profile) {
-  p <- tolower(cops_or_dash(profile, "generic"))
-  if (!nzchar(p)) p <- "generic"
-  switch(p,
-    "compute" = "CPU", "login" = "Login", "controller" = "Controller",
-    "network" = "Network", "pdu" = "PDU", "rack_pdu" = "Rack PDU",
-    "rack-pdu" = "Rack PDU", "infrastructure" = "Infrastructure",
-    "headnode" = "Headnode",
-    "vm_guest" = "VM Guest", "vm-guest" = "VM Guest",
-    "hypervisor" = "Hypervisor", "generic" = "Generic",
-    "management" = "Management", "cluster-head" = "Cluster Head",
-    "cluster_head" = "Cluster Head",
-    "cluster-login" = "Cluster Login", "cluster_login" = "Cluster Login",
-    "cpu" = "CPU", "gpu" = "GPU", "smp" = "SMP",
-    "storage" = "Storage", "oob" = "OOB", "dtn" = "DTN",
-    "auto" = "Auto", tools::toTitleCase(gsub("[-_]", " ", p)))
+  cops_profile_label(profile)
 }
 
 #' Per-row profile <select> HTML.  The wrapping container carries
@@ -75,12 +59,9 @@ cops_agent_profile_label <- function(profile) {
 #' value calls cops_svc_agent_set_profile -> agent actions/set-profile ->
 #' cops-agent setup <profile> + restart (re-install on change).
 cops_agent_profile_select <- function(asset_id, current = "") {
-  cur <- tolower(cops_or_dash(current, ""))
-  cur <- gsub("_", "-", cur)
-  # `compute` is the legacy collector profile name — the operator-facing
-  # role is CPU.
-  if (identical(cur, "compute")) cur <- "cpu"
-  if (identical(cur, "rack-pdu")) cur <- "rack_pdu"
+  # One canonical normalization — compute/vm_guest/rack-pdu aliases all
+  # resolve through the registry (cops-profile-contract).
+  cur <- cops_profile_normalize(current)
   opts <- COPS_AGENT_PROFILES
   if (nzchar(cur) && !(cur %in% opts)) opts <- c(opts, cur)
   options_html <- character(0)
@@ -550,7 +531,7 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
     tryCatch(cops_migration_class_map(), error = function(e) list()) else list()
   out <- data.frame(
     Node = node_names,
-    Role = vapply(seq_len(nrow(agents)), function(i) {
+    Profile = vapply(seq_len(nrow(agents)), function(i) {
       # Enrolled agents get a profile dropdown — changing it dispatches
       # set-profile (agent re-installs with the new profile).  Pending /
       # route-less rows keep the plain label.
@@ -562,6 +543,12 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
                                          colv("profile")[i]))
       }
       cops_agent_profile_label(colv("profile")[i])
+    }, character(1)),
+    Location = vapply(seq_len(nrow(agents)), function(i) {
+      rk <- cops_registry_str(colv("rack")[i] %||% NA)
+      ru <- cops_registry_str(colv("ru")[i] %||% NA)
+      if (!is.na(rk) && nzchar(rk) && !is.na(ru) && nzchar(ru))
+        sprintf("%s / U%s", rk, ru) else "Unracked"
     }, character(1)),
     State = vapply(seq_len(nrow(agents)), function(i) {
       as.character(cops_ds_pill(colv("state_label")[i],
@@ -841,7 +828,8 @@ cops_agent_server <- function(id, actor) {
         emptyHint = "Try clearing a filter or widening the search.",
         columns = list(
           list(key = "node", label = "Node", sort = "hostname"),
-          list(key = "role", label = "Role", sort = "profile"),
+          list(key = "profile", label = "Profile", sort = "profile"),
+          list(key = "location", label = "Location"),
           list(key = "state", label = "State", sort = "state"),
           list(key = "agent", label = "Agent", sort = "agent_version"),
           list(key = "installed", label = "Installed"),
@@ -1317,9 +1305,10 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
   pmode <- tolower(cops_or_dash(a$profile_mode, ""))
   pdet <- cops_or_dash(a$detected_profile, "")
   peff <- cops_or_dash(a$profile, "")
-  # E1: in AUTO mode detected!=effective is a REAL unresolved failure —
-  # badge it as such; never a cosmetic warning.
-  recon_failed <- identical(pmode, "auto") && nzchar(pdet) &&
+  # Profile apply failure: under AUTO policy the agent's final profile
+  # should equal its detection result; a mismatch is a REAL unresolved
+  # failure — badge it as such, named by the actual failure (spec Part 8).
+  apply_failed <- identical(pmode, "auto") && nzchar(pdet) &&
     nzchar(peff) && pdet != peff
   version_dl <- cops_ds_dl(
     cops_ds_kv("Agent status",
@@ -1329,15 +1318,9 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       cops_ds_kv("Build SHA", cops_or_dash(a$build_sha)) else NULL,
     cops_ds_kv("API version", cops_or_dash(a$api_version)),
     cops_ds_kv("Schema version", cops_or_dash(a$schema_version)),
-    cops_ds_kv("Effective", cops_agent_profile_label(a$profile)),
-    if (nzchar(pmode))
-      cops_ds_kv("Profile mode", toupper(pmode)) else NULL,
-    if (nzchar(pdet))
-      cops_ds_kv("Detected", cops_agent_profile_label(pdet)) else NULL,
-    if (nzchar(cops_or_dash(a$detector_schema, "")))
-      cops_ds_kv("Detector version",
-                 cops_or_dash(a$detector_schema, ""))
-    else NULL,
+    # ONE final classification — detected/mode provenance lives in the
+    # identity card's diagnostics group, never parallel columns.
+    cops_ds_kv("Profile", cops_agent_profile_label(a$profile)),
     if (nzchar(cops_or_dash(a$profile_source, "")))
       cops_ds_kv("Profile source",
                  gsub("_", " ", cops_or_dash(a$profile_source, "")))
@@ -1346,9 +1329,9 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       cops_ds_kv("Previous profile",
                  cops_agent_profile_label(a$profile_previous))
     else NULL,
-    if (recon_failed)
+    if (apply_failed)
       cops_ds_kv("Reconciliation",
-                 cops_ds_pill("PROFILE RECONCILIATION FAILED", "bad"))
+                 cops_ds_pill("PROFILE APPLY FAILED", "bad"))
     else NULL,
     cops_ds_kv("Last heartbeat", cops_agent_seen_age(a$last_seen)),
     cops_ds_kv("Last identity refresh",
@@ -1510,10 +1493,32 @@ cops_agent_identity_card <- function(asset, provenance = NULL,
     cops_agent_identity_kv("Slurm NodeAddr", a$slurm_addr,
                            fp("slurm_addr"))))
 
+  # Profile diagnostics — detection evidence and policy provenance.
+  # Diagnostic metadata only; never a second classification (the operator
+  # answer is the single `Profile` field, spec Part 7).
+  pmode <- tolower(cops_or_dash(a$profile_mode, ""))
+  pdet <- cops_or_dash(a$detected_profile, "")
+  pdet_schema <- cops_or_dash(a$detector_schema, "")
+  diag_rows <- list(
+    if (nzchar(pdet))
+      cops_agent_identity_kv("Detector result",
+                             cops_agent_profile_label(pdet),
+                             fp("detected_profile")) else NULL,
+    if (nzchar(pmode))
+      cops_agent_identity_kv("Profile policy", toupper(pmode),
+                             fp("profile_mode")) else NULL,
+    if (nzchar(pdet_schema))
+      cops_agent_identity_kv("Detector schema", pdet_schema) else NULL)
+  diag_rows <- Filter(Negate(is.null), diag_rows)
+  diag <- if (length(diag_rows)) cops_ds_dl(diag_rows) else NULL
+
   cops_ds_card(title = "Identity", compact = TRUE,
     tags$h5(class = "cops-identity-group", "IDENTITY"), ident,
     tags$h5(class = "cops-identity-group", "PHYSICAL"), physical,
-    tags$h5(class = "cops-identity-group", "SCHEDULER"), scheduler)
+    tags$h5(class = "cops-identity-group", "SCHEDULER"), scheduler,
+    if (!is.null(diag))
+      tagList(tags$h5(class = "cops-identity-group",
+                      "PROFILE DIAGNOSTICS"), diag) else NULL)
 }
 
 cops_agent_actions_ui <- function(asset) {

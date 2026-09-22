@@ -251,7 +251,7 @@ cops_rule_editor_modal <- function() {
                     choices = c("All infrastructure" = "all", "Specific cluster" = "cluster",
                                 "Multiple clusters" = "clusters", "Specific node" = "node",
                                 "Multiple nodes" = "nodes", "Rack" = "rack",
-                                "Node type" = "node_type", "CPU nodes" = "cpu_nodes",
+                                "Profile" = "node_type", "CPU nodes" = "cpu_nodes",
                                 "GPU nodes" = "gpu_nodes", "Has GPU" = "has_gpu"),
                     width = "220px"),
         textInput("rule_scope_value", "Scope value", value = "", width = "320px",

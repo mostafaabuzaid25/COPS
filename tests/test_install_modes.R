@@ -32,6 +32,7 @@ Sys.setenv(COPS_BASE = base)
 
 source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "profile_registry.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "agent_store.R"))
 

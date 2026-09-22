@@ -13,6 +13,7 @@ base <- Sys.getenv("COPS_BASE", getwd())
 suppressPackageStartupMessages(source(file.path(base, "R", "utils.R")))
 suppressPackageStartupMessages(source(file.path(base, "R", "site.R")))
 suppressPackageStartupMessages(source(file.path(base, "R", "rack_pdu.R")))
+suppressPackageStartupMessages(source(file.path(base, "R", "profile_registry.R")))
 suppressPackageStartupMessages(source(file.path(base, "R", "rack_config.R")))
 
 path <- if (length(args) >= 1) args[1] else {
