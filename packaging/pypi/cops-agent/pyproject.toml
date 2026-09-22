@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cops-agent"
-version = "1.1.0.dev23"
+version = "1.1.0.dev24"
 description = "COPS Target Agent — telemetry, identity, and lifecycle API"
 requires-python = ">=3.6"
 
