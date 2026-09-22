@@ -274,6 +274,18 @@ approval.
   truth — unracked scope, commission picker, state counts and reconcile
   all use the predicate; reconcile repairs stale mirrors.  Rack/RU/height
   are operator-owned (see `.agents/skills/cops-placement-truth`).
+- **Auto-detection is hardware-evidence only (detector v3).**
+  `agent/cops_agent/profile_detect.py` resolves `gpu` from independent
+  local providers — numeric sysfs PCI (primary), numeric `lspci -Dn`,
+  `nvidia-smi -L`/query, `/proc/driver/nvidia/gpus`, NVIDIA DGX/HGX DMI
+  platform — deduped by normalized PCI bus ID.  Vendor ID alone is not
+  evidence (NVSwitch/bridge/NIC excluded); Matrox/ASPEED stay display
+  inventory; a broken/absent driver never demotes PCI hardware; total
+  probe failure drops confidence to low (hysteresis protects known GPUs).
+  Verified accelerators outrank bay-occupancy storage.  Bump
+  `DETECTOR_SCHEMA_VERSION` whenever detection rules materially change —
+  stale schemas invalidate persisted detection at startup and re-run it
+  (see `.agents/skills/cops-profile-contract` AUTO-DETECTION).
 - **Theme persistence.** `color_scheme$profiles` is the canonical
   categorical section; reads migrate `profiles → node_types →
   colors$hardware`, writes emit `profiles` only.  Palette hues are

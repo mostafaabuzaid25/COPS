@@ -5,6 +5,7 @@ Facts are injected synthetically — no live probes run.
 Run: python3 tests/test_agent_profile.py
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -266,6 +267,11 @@ class TestOverrideAndEvidence(unittest.TestCase):
         from cops_agent import config
         env = dict(env)
         env["COPS_AGENT_RUNTIME_DIR"] = tempfile.mkdtemp()
+        # Hermetic: the host's real /etc/cops-agent/agent.yml must never
+        # leak into tests (a locked profile_mode on this machine would
+        # break auto-mode assertions).
+        env["COPS_AGENT_CONFIG"] = os.path.join(
+            env["COPS_AGENT_RUNTIME_DIR"], "agent.yml")
         saved = os.environ.copy()
         os.environ.update(env)
         try:
@@ -325,9 +331,8 @@ class TestOverrideAndEvidence(unittest.TestCase):
 
     def test_evidence_recorded(self):
         # 15: detection evidence + candidates persist in the report.
-        # Part I.6: storage AND gpu are BOTH physical candidates; the
-        # deterministic precedence (vm-guest > hypervisor > storage >
-        # gpu > cpu > generic) picks storage.
+        # Detector v3: a VERIFIED compute accelerator outranks bay
+        # occupancy — a GPU server full of NVMe is gpu, not storage.
         f = facts(block={"physical_disk_count": 10,
                          "total_raw_capacity_tb": 86.4, "disks": []},
                   disk_bays=bays(12, 10),
@@ -340,7 +345,7 @@ class TestOverrideAndEvidence(unittest.TestCase):
         self.assertIn("candidates", r)
         self.assertIn("storage", r["candidates"])
         self.assertIn("gpu", r["candidates"])
-        self.assertEqual(r["detected_profile"], "storage")
+        self.assertEqual(r["detected_profile"], "gpu")
 
     def test_machine_mark_login(self):
         f = facts()
@@ -414,7 +419,7 @@ class TestBmcGraphicsNotGpu(unittest.TestCase):
             facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
         self.assertEqual(r["detected_profile"], "cpu")
         self.assertNotIn("gpu", r["candidates"])
-        self.assertEqual(r["detector_schema"], 2)
+        self.assertEqual(r["detector_schema"], 3)
         ev_dd = r["evidence"]["display_devices"][0]
         self.assertEqual(ev_dd["vendor_name"], "Matrox")
         self.assertEqual(ev_dd["purpose"], "server_console_graphics")
@@ -524,6 +529,317 @@ class TestBmcGraphicsNotGpu(unittest.TestCase):
             "[AMD/ATI] MI210 (rev 01)\n")
         g = pd.gpu_facts(sys_root=root)
         self.assertEqual(g["count"], 1)
+
+
+class TestGpuEvidenceV3(unittest.TestCase):
+    """Detector v3: multi-provider GPU evidence — H100/H200/DGX/HGX must
+    resolve gpu from hardware facts alone; probe failure != cpu."""
+
+    def _sysfs(self, devices, dmi=None):
+        """Fixture sysroot: [(slot, class, vendor)] + optional DMI."""
+        root = tempfile.mkdtemp(prefix="pci-v3-")
+        for slot, cls, vendor in devices:
+            d = os.path.join(root, "sys/bus/pci/devices", slot)
+            os.makedirs(d)
+            for fname, val in (("class", cls), ("vendor", vendor)):
+                with open(os.path.join(d, fname), "w") as fh:
+                    fh.write(val + "\n")
+        if dmi:
+            ddir = os.path.join(root, "sys/class/dmi/id")
+            os.makedirs(ddir)
+            for fname, val in dmi.items():
+                with open(os.path.join(ddir, fname), "w") as fh:
+                    fh.write(val + "\n")
+        return root
+
+    def _runner(self, outputs):
+        """outputs: {argv-tuple-prefix-string: (rc, stdout)} — first
+        matching prefix wins; default is command-not-found."""
+        def run(argv, timeout=5):
+            key = " ".join(argv)
+            for prefix, res in outputs.items():
+                if key.startswith(prefix):
+                    return res
+            return 127, ""
+        return run
+
+    def _dead(self):
+        """Every external probe fails."""
+        return self._runner({})
+
+    def _cpu_worker(self, gpu_fact):
+        return facts(
+            gpu=gpu_fact,
+            slurm={"slurmctld_active": False, "slurmd_present": True,
+                   "slurm_conf": True},
+            disk_bays=bays(10, 5))
+
+    def _detect(self, root, run=None):
+        f = self._cpu_worker(pd.gpu_facts(
+            sys_root=root, runner=run or self._dead()))
+        return pd.detect_hardware_profile(facts=f, environ={},
+                                          marker="/nonexistent")
+
+    def test_h200_sysfs(self):
+        # H200 SXM: NVIDIA 0x10de, 3D-controller class 0x030200.
+        root = self._sysfs([("0000:65:00.0", "0x030200", "0x10de")])
+        r = self._detect(root)
+        self.assertEqual(r["detected_profile"], "gpu")
+        self.assertEqual(r["gpu"]["count"], 1)
+        self.assertIn("sysfs_pci", r["gpu"]["sources"])
+        self.assertEqual(r["winning_rule"], "gpu")
+
+    def test_h100_sysfs(self):
+        # H100: same class/vendor — model string never needed.
+        root = self._sysfs([("0000:4d:00.0", "0x030200", "0x10de")])
+        r = self._detect(root)
+        self.assertEqual(r["detected_profile"], "gpu")
+        self.assertEqual(r["gpu"]["count"], 1)
+
+    def test_dgx_h200_platform(self):
+        # DGX H200: 8 NVIDIA GPUs + DMI platform + high NVMe occupancy
+        # + slurmd -> gpu, never cpu/storage.
+        devs = [("0000:%02x:00.0" % (0x20 + i), "0x030200", "0x10de")
+                for i in range(8)]
+        devs.append(("0000:18:00.0", "0x030000", "0x1a03"))  # ASPEED BMC
+        root = self._sysfs(devs, dmi={"sys_vendor": "NVIDIA",
+                                      "product_name": "DGX H200",
+                                      "product_version": ""})
+        f = facts(
+            gpu=pd.gpu_facts(sys_root=root, runner=self._dead()),
+            slurm={"slurmctld_active": False, "slurmd_present": True,
+                   "slurm_conf": True},
+            disk_bays=bays(10, 8))   # 80% occupied — storage candidate
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+        self.assertEqual(r["gpu"]["count"], 8)
+        self.assertTrue(r["gpu"]["gpu_platform"])
+        self.assertEqual(r["gpu"]["platform_model"], "DGX H200")
+        self.assertIn("storage", r["candidates"])  # evidence kept
+        self.assertFalse(r["gpu"]["pci_inventory_unavailable"])
+
+    def test_dgx_h100_platform(self):
+        devs = [("0000:%02x:00.0" % (0x30 + i), "0x030200", "0x10de")
+                for i in range(8)]
+        root = self._sysfs(devs, dmi={"sys_vendor": "NVIDIA",
+                                      "product_name": "DGX H100",
+                                      "product_version": ""})
+        r = self._detect(root)
+        self.assertEqual(r["detected_profile"], "gpu")
+        self.assertEqual(r["gpu"]["count"], 8)
+        self.assertTrue(r["gpu"]["gpu_platform"])
+
+    def test_dgx_platform_only_no_pci(self):
+        # DGX DMI but PCI enumeration produced nothing: still gpu via
+        # platform evidence, and the missing inventory is REPORTED.
+        root = self._sysfs([], dmi={"sys_vendor": "NVIDIA",
+                                    "product_name": "DGX H200",
+                                    "product_version": ""})
+        r = self._detect(root)
+        self.assertEqual(r["detected_profile"], "gpu")
+        self.assertTrue(r["gpu"]["gpu_platform"])
+        self.assertTrue(r["gpu"]["pci_inventory_unavailable"])
+
+    def test_nvidia_smi_only(self):
+        # The reported defect: sysfs unreadable + lspci unavailable,
+        # but nvidia-smi enumerates two H200s -> gpu.
+        root = tempfile.mkdtemp(prefix="pci-none-")
+        # no sys/bus/pci/devices at all -> sysfs probe fails
+        run = self._runner({
+            "nvidia-smi -L": (0,
+                "GPU 0: NVIDIA H200 141GB (UUID: GPU-aaaa)\n"
+                "GPU 1: NVIDIA H200 141GB (UUID: GPU-bbbb)\n"),
+            "nvidia-smi --query-gpu": (0,
+                "0, NVIDIA H200 141GB, 00000000:65:00.0, GPU-aaaa\n"
+                "1, NVIDIA H200 141GB, 00000000:9b:00.0, GPU-bbbb\n")})
+        g = pd.gpu_facts(sys_root=root, runner=run)
+        self.assertEqual(g["count"], 2)
+        self.assertIn("nvidia_smi", g["evidence_sources"])
+        self.assertEqual(g["models"], ["NVIDIA H200 141GB"])
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_sysfs_broken_driver_still_gpu(self):
+        # PCI hardware present, nvidia-smi errors: driver health never
+        # demotes physical hardware.
+        root = self._sysfs([("0000:65:00.0", "0x030200", "0x10de")])
+        run = self._runner({"nvidia-smi": (9, "NVIDIA-SMI has failed")})
+        g = pd.gpu_facts(sys_root=root, runner=run)
+        self.assertEqual(g["count"], 1)
+        self.assertFalse(g["sources"]["nvidia_smi"]["ok"])
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_no_driver_no_smi_still_gpu(self):
+        root = self._sysfs([("0000:65:00.0", "0x030200", "0x10de")])
+        r = self._detect(root)
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_lspci_numeric_fallback(self):
+        # sysfs empty but `lspci -Dn` enumerates: 0302 + 10de -> gpu
+        # without any product-name recognition.
+        root = self._sysfs([])
+        run = self._runner({
+            "lspci -Dn": (0, '0000:65:00.0 "0302" "10de" "2330"\n')})
+        g = pd.gpu_facts(sys_root=root, runner=run)
+        self.assertEqual(g["count"], 1)
+        self.assertIn("lspci_numeric", g["evidence_sources"])
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_dedup_across_providers(self):
+        # One H200 seen via sysfs + lspci -Dn + nvidia-smi + /proc =
+        # ONE GPU, not four.
+        root = self._sysfs([("0000:65:00.0", "0x030200", "0x10de")])
+        proc = os.path.join(root, "proc/driver/nvidia/gpus",
+                            "0000:65:00.0")
+        os.makedirs(proc)
+        with open(os.path.join(proc, "information"), "w") as fh:
+            fh.write("Model: NVIDIA H200 141GB\n")
+        run = self._runner({
+            "lspci -Dn": (0, '0000:65:00.0 "0302" "10de" "2330"\n'),
+            "nvidia-smi -L": (0,
+                "GPU 0: NVIDIA H200 141GB (UUID: GPU-aaaa)\n"),
+            "nvidia-smi --query-gpu": (0,
+                "0, NVIDIA H200 141GB, 00000000:65:00.0, GPU-aaaa\n")})
+        g = pd.gpu_facts(sys_root=root, runner=run)
+        self.assertEqual(g["count"], 1)
+        d = g["gpu_devices"][0]
+        self.assertIn("lspci_numeric", d.get("also_via", []))
+        self.assertIn("nvidia_smi", d.get("also_via", []))
+        self.assertIn("nvidia_proc", d.get("also_via", []))
+        self.assertEqual(sorted(g["evidence_sources"]),
+                         ["lspci_numeric", "nvidia_proc", "nvidia_smi",
+                          "sysfs_pci"])
+
+    def test_norm_pci_bus_forms(self):
+        self.assertEqual(pd.norm_pci_bus("0000:65:00.0"), "0000:65:00.0")
+        self.assertEqual(pd.norm_pci_bus("65:00.0"), "0000:65:00.0")
+        self.assertEqual(pd.norm_pci_bus("00000000:65:00.0"),
+                         "0000:65:00.0")
+        self.assertEqual(pd.norm_pci_bus(""), "")
+        self.assertEqual(pd.norm_pci_bus("not-pci"), "")
+
+    def test_nvidia_nvswitch_not_gpu(self):
+        # NVIDIA vendor alone is NOT evidence: bridge/NVSwitch/network
+        # class devices never classify gpu.
+        root = self._sysfs([
+            ("0000:05:00.0", "0x068000", "0x10de"),  # NVSwitch bridge
+            ("0000:06:00.0", "0x020700", "0x10de"),  # NIC
+            ("0000:07:00.0", "0x060400", "0x10de"),  # PCIe bridge
+        ])
+        g = pd.gpu_facts(sys_root=root, runner=self._dead())
+        self.assertEqual(g["count"], 0)
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertNotIn("gpu", r["candidates"])
+        self.assertEqual(r["detected_profile"], "cpu")
+
+    def test_gpu_beats_storage(self):
+        # 8x H200 + 80% bay occupancy + slurmd -> gpu, not storage.
+        devs = [("0000:%02x:00.0" % (0x40 + i), "0x030200", "0x10de")
+                for i in range(8)]
+        root = self._sysfs(devs)
+        f = facts(
+            gpu=pd.gpu_facts(sys_root=root, runner=self._dead()),
+            slurm={"slurmctld_active": False, "slurmd_present": True,
+                   "slurm_conf": True},
+            disk_bays=bays(10, 8))
+        r = pd.detect_hardware_profile(facts=f, environ={},
+                                       marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "gpu")
+
+    def test_probe_failure_not_cpu_demotion(self):
+        # All GPU providers failed -> cpu result is LOW confidence, so
+        # hysteresis keeps a known-gpu node gpu for 3 matching cycles.
+        g = {"gpu_devices": [], "count": 0, "display_devices": [],
+             "models": [], "sources": {"sysfs": {"ok": False}},
+             "evidence_sources": [], "probe_failed": True,
+             "probe_failures": ["sysfs"], "nvidia_smi_present": False}
+        r = pd.detect_hardware_profile(
+            facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
+        self.assertEqual(r["detected_profile"], "cpu")
+        self.assertEqual(r["confidence"], "low")
+        self.assertTrue(r["evidence"]["gpu_probe_failed"])
+
+    def test_transient_failure_keeps_gpu(self):
+        # Cycle 1 gpu, cycle 2 all-probe-fail cpu(low) — hysteresis
+        # refuses the demotion; cycle 3+ clean zero-GPU scans demote
+        # only after PROFILE_HYSTERESIS_COUNT consecutive matches.
+        from cops_agent import config
+        env = {"COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp()}
+        env["COPS_AGENT_CONFIG"] = os.path.join(
+            env["COPS_AGENT_RUNTIME_DIR"], "agent.yml")
+        saved = os.environ.copy()
+        os.environ.update(env)
+        try:
+            cfg = config.AgentConfig()
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        good = facts(gpu={"gpu_devices": [{"pci": "x",
+                                           "class": "0x030200",
+                                           "vendor": "0x10de"}],
+                          "count": 1, "nvidia_smi_present": False},
+                     slurm={"slurmctld_active": False,
+                            "slurmd_present": True, "slurm_conf": True})
+        cfg.refresh_profile(facts=good)
+        self.assertEqual(cfg.profile, "gpu")
+        broken = facts(gpu={"gpu_devices": [], "count": 0,
+                            "display_devices": [], "models": [],
+                            "sources": {}, "evidence_sources": [],
+                            "probe_failed": True,
+                            "probe_failures": ["sysfs"],
+                            "nvidia_smi_present": False},
+                       slurm={"slurmctld_active": False,
+                              "slurmd_present": True,
+                              "slurm_conf": True})
+        for _ in range(2):  # transient failures never demote
+            cfg.refresh_profile(facts=broken)
+            self.assertEqual(cfg.profile, "gpu")
+        clean = facts(slurm={"slurmctld_active": False,
+                             "slurmd_present": True,
+                             "slurm_conf": True})
+        for _ in range(cfg.PROFILE_HYSTERESIS_COUNT):
+            cfg.refresh_profile(facts=clean)
+        self.assertEqual(cfg.profile, "cpu")
+
+    def test_schema_v3_invalidates_v2_state(self):
+        # Persisted v2 detected/effective values are dropped on startup;
+        # live detection re-runs — stale cpu on an H200 cannot survive.
+        from cops_agent import config
+        state_dir = tempfile.mkdtemp()
+        with open(os.path.join(state_dir, "profile-state.json"),
+                  "w") as fh:
+            json.dump({"detector_schema": 2, "detected": "cpu",
+                       "effective": "cpu", "previous": "generic",
+                       "previous_configured_profile": "management"}, fh)
+        env = {"COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp(),
+               "COPS_AGENT_STATE_DIR": state_dir}
+        env["COPS_AGENT_CONFIG"] = os.path.join(
+            env["COPS_AGENT_RUNTIME_DIR"], "agent.yml")
+        saved = os.environ.copy()
+        os.environ.update(env)
+        try:
+            cfg = config.AgentConfig()
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        self.assertEqual(cfg.detector_schema, 3)
+        st = cfg._load_profile_state()
+        self.assertEqual(st.get("schema_reset_reason"),
+                         "detector_v3_gpu_evidence_h200_dgx")
+        # v2's persisted "detected"/"effective" were discarded; the
+        # values now present come from the fresh v3 detection cycle.
+        self.assertEqual(st["detected"], cfg.detected_profile)
+        self.assertEqual(st["effective"], cfg.profile)
+        # identity/history survives the invalidation
+        self.assertEqual(st.get("previous_configured_profile"),
+                         "management")
 
 
 if __name__ == "__main__":

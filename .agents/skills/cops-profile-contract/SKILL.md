@@ -102,6 +102,43 @@ provenance.
 - `switch` in agent profile selectors — it is an inventory-only profile
   (no Target Agent support; `network` is the agent-capable fabric role).
 
+## AUTO-DETECTION (detector v3)
+
+- Hardware facts, never hostnames — `profile_detect.py` reads sysfs,
+  lspci, nvidia-smi, /proc/driver/nvidia, DMI, block devices and
+  process marks; a node named `gpu01` is `gpu` only when accelerator
+  hardware is actually present.
+- NVIDIA H100/H200/DGX/HGX must resolve `gpu` from real evidence —
+  no device-ID allowlists, no model-string rules.
+- Evidence hierarchy: numeric sysfs PCI (primary) → numeric
+  `lspci -Dn` → `nvidia-smi -L` + query → `/proc/driver/nvidia/gpus` →
+  NVIDIA DGX/HGX DMI platform → textual lspci fallback.
+- GPU PCI class gate: NVIDIA `0x10de` / AMD `0x1002` vendor AND
+  display/3D/processing-accelerator class (`0x03xxxx`, `0x12xxxx`).
+  Vendor alone is never evidence — NVSwitch/bridge/NIC devices are
+  excluded. Matrox `0x102b` / ASPEED `0x1a03` are
+  `display_devices` inventory, never GPU candidates.
+- `nvidia-smi -L` output that enumerates `GPU n:` records is strong
+  evidence; a binary that exists but errors is NOT evidence.
+- Dedup: one physical GPU seen via several providers is one device —
+  keyed by normalized PCI bus ID (`norm_pci_bus`), then UUID.
+- A verified NVIDIA DGX/HGX platform classifies `gpu` even when PCI
+  enumeration is unavailable — `gpu_pci_inventory_unavailable` reports
+  the missing evidence rather than hiding it.
+- GPU outranks storage in auto precedence: a DGX with occupied NVMe
+  bays is `gpu`, not `storage`. (Operator-locked storage is unaffected
+  — locks bypass detection entirely.)
+- Driver failure cannot demote physical hardware — sysfs PCI evidence
+  alone classifies `gpu`.
+- Transient probe failure is NOT a negative result: when every GPU
+  provider fails, confidence drops to `low` and hysteresis
+  (`PROFILE_HYSTERESIS_COUNT`) keeps a known-GPU node `gpu`.
+- `DETECTOR_SCHEMA_VERSION` (currently 3,
+  `detector_v3_gpu_evidence_h200_dgx`) must bump whenever detection
+  rules materially change — stale schema invalidates persisted
+  detected/effective state at startup, preserves identity + operator
+  locks, and re-runs live detection.
+
 ## Files to inspect when touching classification
 
 - `R/profile_registry.R` — registry + normalize + label

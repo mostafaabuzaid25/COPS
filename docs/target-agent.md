@@ -615,12 +615,31 @@ install.sh), or legacy `--enrollment-token`.
 
 **Auto-detection.**  `auto` (the default) defers to
 `agent/cops_agent/profile_detect.py` — a deterministic, evidence-based
-rules engine.  It collects machine facts (VM/hypervisor signatures,
-local `slurmctld`, explicit `/etc/cops-agent/profile` marker, physical
-block-device capacity, accelerator PCI hardware, Slurm worker facts),
-evaluates every rule, records candidates + evidence, then applies fixed
-precedence `generic < cpu < gpu < storage < management < cluster-login <
+rules engine (detector schema v3).  It collects machine facts
+(VM/hypervisor signatures, local `slurmctld`, explicit
+`/etc/cops-agent/profile` marker, physical disk-bay occupancy,
+accelerator hardware, Slurm worker facts), evaluates every rule,
+records candidates + evidence, then applies fixed precedence
+`generic < cpu < storage < gpu < management < cluster-login <
 cluster-head < hypervisor < vm-guest`.  Hostnames are never a signal.
+
+GPU evidence combines independent local providers — numeric sysfs PCI
+(vendor + class, primary), numeric `lspci -Dn`, `nvidia-smi -L` +
+`--query-gpu` enumeration, `/proc/driver/nvidia/gpus`, and NVIDIA
+DGX/HGX DMI platform identity — deduplicated by normalized PCI bus ID
+so one H200 seen four ways is still one GPU.  Compute class is required
+(NVIDIA `0x10de` / AMD `0x1002` in `0x03xxxx`/`0x12xxxx`); NVSwitch,
+bridges and NICs from the same vendor never classify, and
+Matrox/ASPEED BMC graphics stay `display_devices` inventory.  Driver
+health never demotes physical hardware — `nvidia-smi` is supplemental
+evidence, not a gate.  A verified NVIDIA DGX platform classifies `gpu`
+even when PCI enumeration fails, with `gpu_pci_inventory_unavailable`
+reported instead of silently degrading to `cpu`.  When every GPU probe
+fails, confidence drops to `low` and hysteresis protects a known-GPU
+node across transient outages; a verified accelerator outranks
+disk-bay occupancy (a full-NVMe DGX is `gpu`, not `storage`).
+`DETECTOR_SCHEMA_VERSION` bumps invalidate persisted detection state —
+stale results re-detect from live hardware, operator locks survive.
 The VM-guest sysfs fact requires a **populated** `/sys/hypervisor`
 (attribute files such as `type`/`uuid`/`version`) — Xen-aware kernels
 leave an empty kset directory on bare metal, which must not read as a

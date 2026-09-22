@@ -1308,6 +1308,36 @@ as repository skills under `.agents/skills/` (`cops-profile-contract`,
   The nine standalone `bin/` collection/inventory scripts and
   `bin/cops-validate-inventory` source `profile_registry.R`.
 
+### GPU auto-detection hardening — detector v3 (2026-09-22)
+
+`agent/cops_agent/profile_detect.py` was treating `nvidia-smi` as a
+boolean presence flag only — when sysfs PCI or lspci evidence was
+unavailable/incomplete on H100/H200/DGX systems, the GPU candidate set
+could collapse to `cpu`.  Detector v3 makes GPU evidence
+multi-provider:
+
+- **Providers** (priority): numeric sysfs PCI → numeric `lspci -Dn` →
+  `nvidia-smi -L` + `--query-gpu` CSV → `/proc/driver/nvidia/gpus` →
+  NVIDIA DGX/HGX DMI platform → textual lspci fallback.  Dedup by
+  normalized PCI bus ID (`norm_pci_bus`: `65:00.0`, `0000:65:00.0` and
+  `00000000:65:00.0` are one address), then UUID.
+- **Gate**: compute vendor (NVIDIA `0x10de`, AMD `0x1002`) AND
+  display/3D/processing-accelerator PCI class — vendor alone is never
+  evidence (NVSwitch/bridges/NICs excluded); Matrox/ASPEED remain
+  `display_devices`.  A DGX platform classifies `gpu` even without PCI
+  inventory and reports `gpu_pci_inventory_unavailable`.
+- **Failure semantics**: all-providers-failed ⇒ `probe_failed` +
+  confidence `low` (hysteresis protects a known-GPU node); broken or
+  absent driver never demotes PCI hardware.
+- **Precedence**: `gpu` now outranks `storage` — an 8×H200 DGX with
+  full NVMe bays is `gpu`.
+- **Migration**: `DETECTOR_SCHEMA_VERSION = 3`
+  (`detector_v3_gpu_evidence_h200_dgx`) — persisted v2 detected/
+  effective/candidate state is invalidated at startup, identity and
+  operator locks survive, live detection re-runs; no manual profile
+  action needed.  `profile-detect --json` now reports `winning_rule`
+  and a `gpu` evidence summary (count/models/sources/probe failures).
+
 ## Important files
 
 | Path | Purpose |

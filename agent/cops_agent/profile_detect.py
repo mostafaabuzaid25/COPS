@@ -29,8 +29,8 @@ Detection precedence (highest wins):
     cluster-head                 slurmctld runs locally
     cluster-login                explicit machine mark
     management                   explicit machine mark
-    storage                      local raw block capacity over threshold
-    gpu                          accelerator PCI hardware present
+    gpu                          verified compute accelerator hardware
+    storage                      disk-bay occupancy over threshold
     cpu                          bare-metal Slurm worker, nothing stronger
     generic                      no rule produced sufficient evidence
 """
@@ -50,7 +50,10 @@ DEFAULT_STORAGE_MIN_TB = 15.0
 DEFAULT_STORAGE_BAY_OCCUPANCY_PCT = 70.0
 
 # Detection precedence — index IS the rank (higher index wins).
-PRECEDENCE = ("generic", "cpu", "gpu", "storage", "management",
+# gpu ranks ABOVE storage: a verified compute accelerator defines the
+# machine — a DGX/HGX node with highly occupied local NVMe bays is a
+# GPU server that happens to carry drives, not a storage box.
+PRECEDENCE = ("generic", "cpu", "storage", "gpu", "management",
               "cluster-login", "cluster-head", "hypervisor", "vm-guest")
 
 # /sys/block device basenames that are never physical local disks.
@@ -61,12 +64,13 @@ _NON_PHYSICAL_BLOCK = re.compile(
 # Detector schema — bumped whenever detection logic materially changes.
 # Stored in profile-state.json; a stale schema invalidates persisted
 # detected/effective/candidate state so old false classifications (the
-# Matrox-VGA-as-GPU generation) can never survive a detector fix.
-DETECTOR_SCHEMA_VERSION = 2
-# Machine reason surfaced in rollout jobs / UI when v2 state replaces a
+# Matrox-VGA-as-GPU generation, the H200/DGX-falls-to-CPU generation)
+# can never survive a detector fix.
+DETECTOR_SCHEMA_VERSION = 3
+# Machine reason surfaced in rollout jobs / UI when v3 state replaces a
 # stale persisted profile (kept as a constant so the updater can read
 # it without importing the patient package).
-SCHEMA_CHANGE_REASON = "detector_v2_false_bmc_graphics_fix"
+SCHEMA_CHANGE_REASON = "detector_v3_gpu_evidence_h200_dgx"
 
 # PCI class codes that mark an accelerator/GPU: 0x03xxxx is the whole
 # display controller class; 0x12xxxx covers processing accelerators
@@ -423,21 +427,59 @@ def _lspci_compute_vendor(low):
     return "nvidia" in low or "amd" in low
 
 
-def gpu_facts(sys_root="/"):
-    """Compute-accelerator PCI hardware — driver availability NOT required.
+# --- GPU evidence helpers ---------------------------------------------------
 
-    Returns ``gpu_devices`` (compute accelerators: NVIDIA/AMD in display
-    or processing-accelerator PCI classes) and ``display_devices``
-    (non-compute graphics — Matrox/ASPEED server-console VGA and other
-    display controllers — recorded for inventory, never profile input).
+_PCI_BUS_RE = re.compile(
+    r"^\s*(?:([0-9a-fA-F]{1,8}):)?([0-9a-fA-F]{1,2}):"
+    r"([0-9a-fA-F]{1,2})\.([0-7])\s*$")
+
+
+def norm_pci_bus(value):
+    """Canonical PCI address ``dddd:bb:dd.f`` for deduplication.
+
+    Accepts ``0000:65:00.0``, ``65:00.0``, ``00000000:65:00.0`` and
+    nvidia-smi's ``00000000:65:00.0`` form.  Returns "" when the value
+    is not a PCI bus address.
     """
-    devices = []
-    displays = []
+    m = _PCI_BUS_RE.match(value or "")
+    if not m:
+        return ""
+    dom = int(m.group(1) or "0", 16)
+    return "%04x:%02x:%02x.%x" % (dom, int(m.group(2), 16),
+                                int(m.group(3), 16), int(m.group(4), 16))
+
+
+def _gpu_add(devices, key, rec):
+    """Dedup insert: one physical GPU may surface via sysfs, lspci,
+    nvidia-smi and /proc — key it by normalized PCI bus ID."""
+    if key in devices:
+        seen = devices[key].setdefault("also_via", [])
+        src = rec.get("source", "")
+        if src and src not in seen and src != devices[key].get("source"):
+            seen.append(src)
+        for k in ("model", "uuid", "device"):
+            if rec.get(k) and not devices[key].get(k):
+                devices[key][k] = rec[k]
+        return devices[key]
+    rec = dict(rec)
+    rec["compute_gpu"] = True
+    devices[key] = rec
+    return rec
+
+
+_LSPCI_NUM_RE = re.compile(
+    r'^\s*(\S+)\s+"?([0-9a-fA-F]{4})"?\s+"?([0-9a-fA-F]{4})"?'
+    r'\s+"?([0-9a-fA-F]{4})?')
+
+
+def _gpu_sysfs(sys_root, devices, displays):
+    """Primary provider: numeric sysfs PCI vendor+class evidence."""
     pci = os.path.join(sys_root, "sys/bus/pci/devices")
     try:
         names = sorted(os.listdir(pci))
-    except OSError:
-        names = []
+    except OSError as e:
+        return {"ok": False, "found": 0, "error": "unreadable: %s" % e}
+    found = 0
     for name in names:
         dev = os.path.join(pci, name)
         cls = _read(os.path.join(dev, "class")).lower()
@@ -445,8 +487,15 @@ def gpu_facts(sys_root="/"):
         if cls[:4] not in _PCI_GPU_CLASSES:
             continue
         if vendor in _PCI_GPU_VENDORS:
-            devices.append({"pci": name, "class": cls, "vendor": vendor,
-                            "compute_gpu": True})
+            _gpu_add(devices, norm_pci_bus(name) or name, {
+                "pci": name, "class": cls, "vendor": vendor,
+                "device": _read(os.path.join(dev, "device")).lower(),
+                "subsystem_vendor": _read(
+                    os.path.join(dev, "subsystem_vendor")).lower(),
+                "subsystem_device": _read(
+                    os.path.join(dev, "subsystem_device")).lower(),
+                "source": "sysfs_pci"})
+            found += 1
         elif cls[:4] == "0x03":
             # Display-class device from a non-compute vendor — console/
             # management graphics, recorded as inventory only.
@@ -458,38 +507,267 @@ def gpu_facts(sys_root="/"):
                 "compute_gpu": False})
         # 0x12 (processing accelerator) from an unknown vendor: unknown
         # compute capability — not classified as GPU, not a display.
-    # lspci / nvidia-smi supplement the sysfs evidence but a missing or
-    # broken driver never demotes the hardware fact.  The fallback
-    # requires compute-vendor evidence — a generic "3D controller"
-    # string alone never promotes a node to gpu.
-    rc, out = _run(["lspci"], timeout=5)
+    return {"ok": True, "found": found}
+
+
+def _gpu_lspci_numeric(run, devices, displays):
+    """Numeric lspci fallback — vendor/device IDs, never product names."""
+    rc, out = run(["lspci", "-Dn"], timeout=5)
+    if rc != 0 or not out.strip():
+        return {"ok": False, "found": 0, "error": "rc=%d" % rc}
+    found = 0
+    for line in out.splitlines():
+        m = _LSPCI_NUM_RE.match(line)
+        if not m:
+            continue
+        slot, cls4, vendor4, dev4 = m.groups()
+        cls_base = (cls4 or "")[:2]
+        if cls_base not in ("03", "12"):
+            continue
+        key = norm_pci_bus(slot)
+        if vendor4.lower() in ("10de", "1002"):
+            _gpu_add(devices, key or slot, {
+                "pci": slot, "class": "0x" + cls4.lower(),
+                "vendor": "0x" + vendor4.lower(),
+                "device": ("0x" + dev4.lower()) if dev4 else "",
+                "source": "lspci_numeric"})
+            found += 1
+        elif cls_base == "03":
+            if any(norm_pci_bus(d.get("pci", "")) == key and key
+                   for d in displays):
+                continue
+            displays.append({
+                "pci": slot, "class": "0x" + cls4.lower(),
+                "vendor": "0x" + vendor4.lower(),
+                "vendor_name": _display_vendor_name("0x" + vendor4.lower()),
+                "purpose": "server_console_graphics"
+                if ("0x" + vendor4.lower()) in _PCI_DISPLAY_VENDORS
+                else "display_controller",
+                "compute_gpu": False, "source": "lspci_numeric"})
+    return {"ok": True, "found": found}
+
+
+def _gpu_lspci_text(run, devices, displays):
+    """Human-readable lspci fallback — last resort, still vendor-gated."""
+    rc, out = run(["lspci"], timeout=5)
+    if rc != 0:
+        return {"ok": False, "found": 0, "error": "rc=%d" % rc}
+    found = 0
+    seen = set(k for k in devices if k)
+    for d in displays:
+        k = norm_pci_bus(d.get("pci", ""))
+        if k:
+            seen.add(k)
+    for line in out.splitlines():
+        low = line.lower()
+        slot = line.split(None, 1)[0] if line else ""
+        if norm_pci_bus(slot) in seen:
+            continue
+        is_display_class = ("vga" in low or "3d controller" in low or
+                            "display" in low or "accel" in low)
+        if not is_display_class:
+            continue
+        if _lspci_compute_vendor(low):
+            _gpu_add(devices, norm_pci_bus(slot) or slot, {
+                "pci": slot, "class": "", "vendor": "",
+                "source": "lspci_text"})
+            found += 1
+        elif "vga" in low:
+            displays.append({
+                "pci": slot, "class": "", "vendor": "",
+                "vendor_name": _display_vendor_name("", low),
+                "purpose": "server_console_graphics"
+                if ("matrox" in low or "aspeed" in low)
+                else "display_controller",
+                "compute_gpu": False, "source": "lspci_text"})
+    return {"ok": True, "found": found}
+
+
+_SMI_LIST_RE = re.compile(
+    r"^\s*GPU\s+(\d+)\s*:\s*(.+?)\s*(?:\(UUID:\s*([^)]+)\))?\s*$")
+
+
+def _gpu_nvidia_smi(run, devices):
+    """nvidia-smi is REAL evidence only when it enumerates GPUs.
+
+    ``nvidia-smi -L`` proves driver-visible GPUs; the CSV query maps
+    them to PCI bus IDs / UUIDs for dedup.  A binary that errors is not
+    evidence — a broken driver cannot demote PCI hardware anyway.
+    """
+    rc, out = run(["nvidia-smi", "-L"], timeout=10)
+    if rc != 0 or not out.strip():
+        return {"ok": False, "found": 0, "error": "rc=%d" % rc}
+    listed = []
+    for line in out.splitlines():
+        m = _SMI_LIST_RE.match(line)
+        if m:
+            listed.append({"index": int(m.group(1)),
+                           "model": m.group(2).strip(),
+                           "uuid": (m.group(3) or "").strip()})
+    if not listed:
+        return {"ok": True, "found": 0}
+    # Bus IDs/UUIDs come from the query interface — parse it when it
+    # works so smi devices dedup against PCI-sourced records.
+    qmap = {}
+    rc, out = run(["nvidia-smi",
+                   "--query-gpu=index,name,pci.bus_id,uuid",
+                   "--format=csv,noheader"], timeout=10)
     if rc == 0:
         for line in out.splitlines():
-            low = line.lower()
-            slot = line.split(None, 1)[0] if line else ""
-            # lspci prints short slots (03:00.0) where sysfs uses the
-            # domain form (0000:03:00.0) — dedupe on the slot suffix.
-            if any(d["pci"] in line or
-                   (slot and d["pci"].endswith(slot))
-                   for d in devices + displays):
-                continue
-            is_display_class = ("vga" in low or "3d controller" in low or
-                                "display" in low or "accel" in low)
-            if not is_display_class:
-                continue
-            if _lspci_compute_vendor(low):
-                devices.append({"pci": slot, "class": "", "vendor": "",
-                                "source": "lspci", "compute_gpu": True})
-            elif "vga" in low:
-                displays.append({
-                    "pci": slot, "class": "", "vendor": "",
-                    "vendor_name": _display_vendor_name("", low),
-                    "purpose": "server_console_graphics"
-                    if ("matrox" in low or "aspeed" in low)
-                    else "display_controller",
-                    "compute_gpu": False, "source": "lspci"})
-    return {"gpu_devices": devices, "count": len(devices),
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 4 and parts[0].isdigit():
+                qmap[int(parts[0])] = {"bus": norm_pci_bus(parts[2]),
+                                       "uuid": parts[3]}
+    found = 0
+    for rec in listed:
+        q = qmap.get(rec["index"], {})
+        bus = q.get("bus") or ""
+        key = bus or ("smi:%s" % (q.get("uuid") or rec["uuid"] or
+                                  rec["index"]))
+        if bus and bus in devices:
+            _gpu_add(devices, bus, {"source": "nvidia_smi",
+                                    "model": rec["model"],
+                                    "uuid": q.get("uuid") or rec["uuid"]})
+            continue
+        if not bus and any(d.get("source") != "nvidia_smi"
+                           for d in devices.values()):
+            # No bus ID to dedup on and PCI enumeration already found
+            # devices — assume overlap rather than double-count; the
+            # record stays in sources.nvidia_smi.found.
+            continue
+        _gpu_add(devices, key, {
+            "pci": bus, "model": rec["model"],
+            "uuid": q.get("uuid") or rec["uuid"],
+            "source": "nvidia_smi"})
+        found += 1
+    return {"ok": True, "found": max(found, len(listed))}
+
+
+def _gpu_nvidia_proc(sys_root, devices):
+    """/proc/driver/nvidia/gpus — driver-level GPU inventory."""
+    root = os.path.join(sys_root, "proc/driver/nvidia/gpus")
+    try:
+        ents = sorted(os.listdir(root))
+    except OSError:
+        return {"ok": False, "found": 0, "error": "absent"}
+    found = 0
+    for ent in ents:
+        info = os.path.join(root, ent, "information")
+        if not os.path.isfile(info):
+            continue
+        body = _read(info)
+        model = ""
+        for line in body.splitlines():
+            if line.lower().startswith("model:"):
+                model = line.split(":", 1)[1].strip()
+        key = norm_pci_bus(ent) or ("proc:%s" % ent)
+        _gpu_add(devices, key, {"pci": norm_pci_bus(ent), "model": model,
+                                "source": "nvidia_proc"})
+        found += 1
+    return {"ok": True, "found": found}
+
+
+def _gpu_dmi_platform(sys_root):
+    """NVIDIA DGX/HGX platform identity from DMI — real hardware fact,
+    never hostname inference.  OEM-integrated HGX still needs PCI/
+    driver evidence; only NVIDIA-branded platforms qualify here."""
+    dmi = os.path.join(sys_root, "sys/class/dmi/id")
+    vendor = _read(os.path.join(dmi, "sys_vendor"))
+    product = _read(os.path.join(dmi, "product_name"))
+    version = _read(os.path.join(dmi, "product_version"))
+    blob = "%s %s" % (product.lower(), version.lower())
+    platform = "nvidia" in vendor.lower() and \
+        any(t in blob for t in ("dgx", "hgx"))
+    return {"ok": True, "found": 1 if platform else 0,
+            "gpu_platform": platform,
+            "platform_vendor": vendor, "platform_model": product}
+
+
+def gpu_facts(sys_root="/", runner=None):
+    """Compute-accelerator evidence from independent LOCAL providers.
+
+    Providers (priority order): numeric sysfs PCI, numeric ``lspci -Dn``,
+    ``nvidia-smi -L`` + query, ``/proc/driver/nvidia/gpus``, NVIDIA
+    DGX/HGX DMI platform, textual lspci fallback.  A physical GPU seen
+    through several providers is ONE device — dedup is by normalized
+    PCI bus ID, then UUID.  Driver health never decides the physical
+    profile; provider health is reported so a total probe failure is
+    distinguishable from a proven zero-GPU scan.
+    """
+    run = runner or _run
+    devices = {}
+    displays = []
+    sources = {}
+    evidence_sources = []
+
+    src = _gpu_sysfs(sys_root, devices, displays)
+    sources["sysfs"] = src
+    if src["ok"] and src["found"]:
+        evidence_sources.append("sysfs_pci")
+    src = _gpu_lspci_numeric(run, devices, displays)
+    sources["lspci_numeric"] = src
+    if src["ok"] and src["found"]:
+        evidence_sources.append("lspci_numeric")
+    src = _gpu_nvidia_smi(run, devices)
+    sources["nvidia_smi"] = src
+    if src["ok"] and src["found"]:
+        evidence_sources.append("nvidia_smi")
+    src = _gpu_nvidia_proc(sys_root, devices)
+    sources["nvidia_proc"] = src
+    if src["ok"] and src["found"]:
+        evidence_sources.append("nvidia_proc")
+    src = _gpu_dmi_platform(sys_root)
+    sources["dmi_platform"] = src
+    platform = bool(src.get("gpu_platform"))
+    if platform:
+        evidence_sources.append("dmi_platform")
+    src = _gpu_lspci_text(run, devices, displays)
+    sources["lspci_text"] = src
+    if src["ok"] and src["found"]:
+        evidence_sources.append("lspci_text")
+
+    # PCI enumeration = sysfs or lspci numeric actually listed the
+    # devices.  A DGX platform with zero PCI-visible GPUs still
+    # classifies gpu — but the missing inventory is reported, not
+    # hidden.
+    pci_seen = any(d.get("source") in ("sysfs_pci", "lspci_numeric")
+                   for d in devices.values())
+    if platform and not pci_seen:
+        _gpu_add(devices, "platform:dgx", {
+            "pci": "", "model": sources["dmi_platform"].get(
+                "platform_model", ""),
+            "source": "dmi_platform", "platform_only": True})
+    inventory_unavailable = platform and not pci_seen
+
+    # Probe health: enumeration failed ONLY when every provider that can
+    # enumerate hardware failed — a missing driver on a readable sysfs
+    # node is not a probe failure.
+    enum_ok = (sources["sysfs"]["ok"] or sources["lspci_numeric"]["ok"] or
+               sources["lspci_text"]["ok"] or sources["nvidia_smi"]["ok"] or
+               sources["nvidia_proc"]["ok"])
+    probe_failed = not enum_ok
+    probe_failures = [k for k, v in sources.items() if not v.get("ok")]
+
+    models = []
+    for d in devices.values():
+        m = d.get("model")
+        if m and m not in models:
+            models.append(m)
+
+    dev_list = [devices[k] for k in sorted(devices)]
+    return {"gpu_devices": dev_list, "count": len(dev_list),
             "display_devices": displays,
+            "models": models,
+            "sources": sources,
+            "evidence_sources": evidence_sources,
+            "probe_failed": probe_failed,
+            "probe_failures": probe_failures,
+            "gpu_platform": platform,
+            "platform_vendor": sources["dmi_platform"].get(
+                "platform_vendor", ""),
+            "platform_model": sources["dmi_platform"].get(
+                "platform_model", ""),
+            "gpu_pci_inventory_unavailable": inventory_unavailable,
             "nvidia_smi_present": _have("nvidia-smi")}
 
 
@@ -539,7 +817,7 @@ def detect_hardware_profile(facts=None, environ=None,
     f.setdefault("virt", virt_facts(sys_root, runner))
     f.setdefault("hypervisor", hypervisor_facts(sys_root, runner))
     f.setdefault("block", block_facts(sys_root))
-    f.setdefault("gpu", gpu_facts(sys_root))
+    f.setdefault("gpu", gpu_facts(sys_root, runner))
     f.setdefault("slurm", slurm_facts(sys_root, runner))
     f.setdefault("disk_bays", disk_bay_facts(sys_root, runner, env))
     mark, mark_source = machine_mark(marker, env)
@@ -592,7 +870,9 @@ def detect_hardware_profile(facts=None, environ=None,
                       "occupancy_pct": bays["occupancy_pct"],
                       "provider": bays.get("source", "")}}
     if f["gpu"].get("count", 0) > 0:
-        candidates["gpu"] = {"source": "pci", "facts": f["gpu"]}
+        candidates["gpu"] = {"source": "+".join(
+            f["gpu"].get("evidence_sources") or ["pci"]),
+            "facts": f["gpu"]}
     if f["slurm"].get("slurmd_present") or f["slurm"].get("slurm_conf"):
         candidates["cpu"] = {"source": "slurmd", "facts": f["slurm"]}
 
@@ -608,11 +888,31 @@ def detect_hardware_profile(facts=None, environ=None,
         confidence = "medium"
     else:
         confidence = "low"
+    # Detection failure is not a negative GPU result.  When EVERY GPU
+    # enumeration provider failed, the evidence is incomplete — the
+    # classification drops to low confidence so hysteresis (3 matching
+    # cycles) protects a previously-detected GPU node from a single
+    # transient probe outage demoting it to cpu.
+    if confidence != "low" and f["gpu"].get("probe_failed") and \
+            f["gpu"].get("count", 0) == 0:
+        confidence = "low"
+        evidence["gpu_probe_failed"] = True
 
+    gf = f["gpu"]
     return {"detected_profile": detected,
+            "winning_rule": detected,
             "confidence": confidence,
             "operational_role": mark or "",
             "detector_schema": DETECTOR_SCHEMA_VERSION,
+            "gpu": {"count": gf.get("count", 0),
+                    "models": gf.get("models") or [],
+                    "sources": gf.get("evidence_sources") or [],
+                    "probe_failed": bool(gf.get("probe_failed")),
+                    "probe_failures": gf.get("probe_failures") or [],
+                    "gpu_platform": bool(gf.get("gpu_platform")),
+                    "platform_model": gf.get("platform_model") or "",
+                    "pci_inventory_unavailable": bool(
+                        gf.get("gpu_pci_inventory_unavailable"))},
             "evidence": evidence,
             "candidates": candidates}
 

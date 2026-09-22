@@ -101,6 +101,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files-to-inspect and required tests so the consolidated model is not
   reintroduced.
 
+### GPU auto-detection hardening (detector v3)
+
+- **Multi-provider GPU evidence** (`agent/cops_agent/profile_detect.py`):
+  `gpu_facts()` now combines independent local providers — numeric
+  sysfs PCI (primary), numeric `lspci -Dn`, `nvidia-smi -L` +
+  `--query-gpu` enumeration, `/proc/driver/nvidia/gpus`, NVIDIA
+  DGX/HGX DMI platform identity, textual lspci fallback — deduplicated
+  by normalized PCI bus ID (`norm_pci_bus`, then UUID) so one H200
+  seen through four providers is one GPU.  This fixes H200/DGX nodes
+  falling through to `cpu` when sysfs/lspci evidence was incomplete:
+  a successful `nvidia-smi -L` is now real positive evidence.
+- **Vendor-class gate**: NVIDIA `0x10de` / AMD `0x1002` must also carry
+  a display/3D/processing-accelerator class — NVSwitch, bridges and
+  NICs from the same vendor never classify.  Matrox `0x102b` /
+  ASPEED `0x1a03` remain `display_devices` inventory.
+- **DGX/HGX platform evidence**: DMI `sys_vendor=NVIDIA` + a DGX/HGX
+  product name classifies `gpu` even when PCI enumeration is
+  unavailable — `gpu_pci_inventory_unavailable` reports the missing
+  inventory instead of hiding it.
+- **Precedence**: `gpu` now outranks `storage` — a DGX/H200 with
+  highly-occupied NVMe bays is `gpu`, not `storage`.
+- **Probe health**: `sources`/`probe_failed`/`probe_failures` are
+  reported per provider; when every GPU enumeration provider fails the
+  result is `low` confidence (hysteresis protects a known-GPU node from
+  transient probe outages) rather than a false "no GPU" reading.
+- **Schema v3** (`detector_v3_gpu_evidence_h200_dgx`): persisted v2
+  detected/effective/candidate state is invalidated at startup,
+  identity + operator locks survive, live detection re-runs.
+- **Diagnostics**: `profile-detect --json` reports `winning_rule` and a
+  `gpu` summary (count, models, sources, probe failures, platform).
+
 ### Lazy node detail, rack-scoped APIs, read cache + dirty sets (P7–P9)
 
 - **Lazy node drawer tabs** (`R/node_ui.R`, `R/app_server.R`): tab
