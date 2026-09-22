@@ -931,6 +931,61 @@ async function waitBadge(page, re, timeout) {
           reloaded.theme === nextTheme, reloaded.theme);
     check('reloaded palette matches preset', reloaded.gpu === after.gpu,
           `${after.gpu} vs ${reloaded.gpu}`);
+
+    // Manual edit -> custom -> save -> reload (regression: paired
+    // color/hex inputs used to recurse and leave the section on the
+    // preset, so save wrote the preset palette and edits reverted).
+    const manual = '#A1B2C3';
+    await page.evaluate(v => {
+      const c = document.getElementById('cfg_color_profiles_cpu');
+      if (c) { c.value = v; c.dispatchEvent(new Event('input', { bubbles: true })); }
+    }, manual.toLowerCase());
+    let edited = { theme: '', cpu: '', hex: '' };
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(500);
+      edited = await evalSafe(page, () => {
+        const sel = document.getElementById('cfg_theme_profiles');
+        const cpu = document.getElementById('cfg_color_profiles_cpu');
+        const hex = document.getElementById('cfg_color_profiles_cpu_hex');
+        return { theme: sel ? sel.value : '',
+                 cpu: cpu ? cpu.value : '',
+                 hex: hex ? hex.value : '' };
+      }, { theme: '', cpu: '', hex: '' });
+      if (edited.theme === 'custom' &&
+          edited.cpu.toUpperCase() === manual &&
+          edited.hex.toUpperCase() === manual) break;
+    }
+    check('manual edit switches section to Custom',
+          edited.theme === 'custom', edited.theme);
+    check('manual edit keeps edited value after custom repaint',
+          edited.cpu.toUpperCase() === manual, edited.cpu);
+    check('hex input stays synchronized',
+          edited.hex.toUpperCase() === manual, edited.hex);
+    await page.click('#cfg_color_save', { timeout: 8000 }).catch(() => null);
+    await page.waitForTimeout(1500);
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
+    await page.waitForTimeout(2500);
+    await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+    await page.waitForTimeout(800);
+    await page.click('.cops-config-root a[data-value="Color Scheme"]',
+                     { timeout: 10000 }).catch(() => null);
+    await page.waitForSelector('#cfg_theme_profiles', { timeout: 15000 }).catch(() => null);
+    await page.waitForTimeout(800);
+    const persisted = await evalSafe(page, () => {
+      const sel = document.getElementById('cfg_theme_profiles');
+      const cpu = document.getElementById('cfg_color_profiles_cpu');
+      return { theme: sel ? sel.value : '', cpu: cpu ? cpu.value : '' };
+    }, { theme: '', cpu: '' });
+    check('saved manual color survives reload',
+          persisted.theme === 'custom' &&
+          persisted.cpu.toUpperCase() === manual,
+          `${persisted.theme}/${persisted.cpu}`);
+
+    // Restore a preset so subsequent checks start from a clean state.
+    await setSelectize(page, 'cfg_theme_profiles', 'vivid');
+    await page.waitForTimeout(2500);
+    await page.click('#cfg_color_save', { timeout: 8000 }).catch(() => null);
+    await page.waitForTimeout(1500);
   }
 
   // --- Jobs journal: node-side begin registers the install job --------

@@ -40,8 +40,36 @@ plus `metrics$<mode>` for continuous palettes.
    not reshuffle unrelated colors.
 9. The editor writes `color_scheme$profiles` only — never `node_types`
    or `colors$hardware`.
+10. Paired color/hex inputs sync client-side with equality guards —
+    handlers must never trigger `input`/`change` on the counterpart
+    whose value already matches (synchronous ping-pong overflows the
+    call stack before the custom-flip code runs).
+11. A manual edit ships the whole visible palette to the server as
+    `cfg_color_pending_<section>` BEFORE flipping the theme to
+    `custom`; `cops_cfg_pending_colors()` prefers that payload over
+    `input$` reads because debounced `_hex` text inputs can still be
+    in flight when the immediate select `change` arrives.
 
-## Root cause this skill prevents
+## Root causes this skill prevents
+
+### Stale mtime cache
+
+`cops_save_clusters` wrote the config then called
+`cops_load_clusters()`, whose mtime cache could return the PRE-WRITE
+JSON when the write landed inside the same mtime tick. The stale read
+refreshed `COPS_CLUSTERS_CFG` and the color globals from the old scheme:
+theme appeared saved but reverted on reload. The cache is now busted
+before re-read.
+
+### Input ping-pong recursion
+
+The native `type="color"` input and its paired `_hex` text input each
+triggered `input`/`change` on the other unconditionally — synchronous
+recursion (`Maximum call stack size exceeded`) aborted the handler
+before the theme flipped to `custom`, so save wrote the preset palette
+and manual edits reverted. Handlers now bail when the counterpart
+already holds the target value, and the flip sends the pending palette
+explicitly so the server never depends on stale debounced inputs.
 
 `cops_save_clusters` wrote the config then called
 `cops_load_clusters()`, whose mtime cache could return the PRE-WRITE

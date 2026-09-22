@@ -7426,6 +7426,25 @@ server <- function(input, output, session) {
     as.list(vals)
   }
 
+  # Prefer the palette the JS edit handler ships with each qualifying edit
+  # (cfg_color_pending_<sec>): it is a DOM snapshot keyed by canonical
+  # state name, immune to Shiny's debounced hex-input delivery.  Fall back
+  # to input$ reads when no payload exists (e.g. explicit Custom pick).
+  cops_cfg_pending_colors <- function(section, defaults) {
+    pending <- input[[paste0("cfg_color_pending_", section)]]
+    if (is.list(pending) && length(pending)) {
+      res <- defaults
+      for (nm in names(pending)) {
+        if (nm %in% names(res)) {
+          v <- toupper(trimws(as.character(pending[[nm]])[1] %||% ""))
+          if (grepl("^#[0-9A-F]{6}$", v)) res[[nm]] <- v
+        }
+      }
+      return(res)
+    }
+    cops_cfg_color_values(section, defaults)
+  }
+
   cops_cfg_metric_preview_style <- function(mode, theme) {
     stops <- cops_metric_palette(mode, theme, n = 12)
     grad <- paste(stops, collapse = ", ")
@@ -7456,22 +7475,50 @@ server <- function(input, output, session) {
 
     tagList(
       tags$script(HTML(paste0(
+        # A manual edit flips the section theme to Custom and ships the
+        # visible palette with the flip — the debounced hex inputs can
+        # still be in flight when the theme change reaches the server, so
+        # the server must not re-read input$ at flip time.
+        "function copsColorFlipCustom(el){",
+        "  var s=el.getAttribute('data-section'); if(!s) return;",
+        "  var sec=$(el).closest('.cops-color-section');",
+        "  var pal={};",
+        "  sec.find('.cops-color-hex').each(function(){",
+        "    var n=this.getAttribute('data-name'); if(n) pal[n]=this.value;",
+        "  });",
+        "  if(window.Shiny&&Shiny.setInputValue){",
+        "    Shiny.setInputValue('cfg_color_pending_'+s,pal,{priority:'event'});",
+        "  }",
+        "  var t=$('#cfg_theme_'+s);",
+        "  if(t.val()!=='custom'){t.val('custom'); t.trigger('change');}",
+        "}",
+        "$(document).on('change','.cops-color-section select[id^=cfg_theme_]',function(){",
+        "  if(this.value!=='custom')return;",
+        "  var sec=$(this).closest('.cops-color-section');",
+        "  var pal={};",
+        "  sec.find('.cops-color-hex').each(function(){",
+        "    var n=this.getAttribute('data-name'); if(n) pal[n]=this.value;",
+        "  });",
+        "  if(window.Shiny&&Shiny.setInputValue){",
+        "    Shiny.setInputValue('cfg_color_pending_'+this.id.replace(/^cfg_theme_/,''),pal,{priority:'event'});",
+        "  }",
+        "});",
         "$(document).on('input','.cops-color-input',function(){",
-        "  var h=this.id+'_hex'; var v=this.value.toUpperCase();",
-        "  $('#'+h).val(v).trigger('input').trigger('change');",
+        "  var v=this.value.toUpperCase();",
+        "  var h=$('#'+this.id+'_hex');",
+        "  if((h.val()||'').toUpperCase()!==v){h.val(v).trigger('input').trigger('change');}",
         "  $(this).closest('.cops-color-row').find('.cops-color-swatch').css('background',v);",
         "  var p=this.getAttribute('data-preset');",
-        "  if(p && v!==p){var s=this.getAttribute('data-section'); if(s){var t=$('#cfg_theme_'+s); if(t.val()!=='custom'){t.val('custom'); t.trigger('change');}}}",
+        "  if(p&&v!==p){copsColorFlipCustom(this);}",
         "});",
         "$(document).on('input','.cops-color-hex',function(){",
-        "  var c=this.id.replace(/_hex$/,'');",
-        "  if(/^#[0-9A-Fa-f]{6}$/.test(this.value)){",
-        "    var v=this.value.toUpperCase();",
-        "    $('#'+c).val(v).trigger('input').trigger('change');",
-        "    $('#'+c).closest('.cops-color-row').find('.cops-color-swatch').css('background',v);",
-        "    var p=$('#'+c).attr('data-preset');",
-        "    if(p && v!==p){var s=$('#'+c).attr('data-section'); if(s){var t=$('#cfg_theme_'+s); if(t.val()!=='custom'){t.val('custom'); t.trigger('change');}}}",
-        "  }",
+        "  if(!/^#[0-9A-Fa-f]{6}$/.test(this.value))return;",
+        "  var v=this.value.toUpperCase();",
+        "  var c=$('#'+this.id.replace(/_hex$/,''));",
+        "  if((c.val()||'').toUpperCase()!==v){c.val(v).trigger('input').trigger('change');}",
+        "  $(this).closest('.cops-color-row').find('.cops-color-swatch').css('background',v);",
+        "  var p=this.getAttribute('data-preset');",
+        "  if(p&&v!==p){copsColorFlipCustom(this);}",
         "});"
       ))),
 
@@ -7511,6 +7558,7 @@ server <- function(input, output, session) {
                       tags$input(id = paste0(id, "_hex"), type = "text", value = val,
                                  class = "shiny-input-text cops-color-hex form-control",
                                  `data-section` = sec$name,
+                                 `data-name`    = state,
                                  `data-preset`  = preset_val,
                                  style = "width:90px;display:inline-block;font-family:var(--cops-mono);font-size:11px;margin-left:6px;")
                   )
@@ -7570,11 +7618,13 @@ server <- function(input, output, session) {
         defaults <- as.list(cops_section_defaults(sec))
         if (identical(theme, "custom")) {
           # Custom means "keep the currently displayed UI colours".
-          # This is reached either when the user picks Custom explicitly or
-          # when the JavaScript colour-input handler switches the dropdown to
-          # Custom after a manual edit.
+          # Reached when the user picks Custom explicitly or when the JS
+          # colour-input handler flips the dropdown after a manual edit.
+          # Prefer the palette shipped with the flip (cfg_color_pending_*)
+          # — debounced hex inputs can still be in flight when this change
+          # arrives, so input$ reads here can be stale.
           cfg_color_state[[sec]]$theme <- "custom"
-          cfg_color_state[[sec]]$colors <- cops_cfg_color_values(sec, defaults)
+          cfg_color_state[[sec]]$colors <- cops_cfg_pending_colors(sec, defaults)
           cops_theme_log("set section ", sec, " to Custom from inputs")
         } else {
           # Apply a predefined preset.  Saved colours are intentionally ignored
@@ -7671,7 +7721,7 @@ server <- function(input, output, session) {
       current_theme <- isolate(cfg_color_state[[sec]]$theme)
       cfg_color_state[[sec]]$theme <- current_theme
       cfg_color_state[[sec]]$colors <- if (identical(current_theme, "custom")) {
-        cops_cfg_color_values(sec, defaults[[sec]])
+        cops_cfg_pending_colors(sec, defaults[[sec]])
       } else {
         as.list(isolate(cfg_color_state[[sec]]$colors))
       }
