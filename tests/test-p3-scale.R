@@ -25,7 +25,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
             "profile_registry.R", "rack_config.R", "agent_store.R", "read_cache.R",
             "api/routes_node_domains.R",
-            "services/identity_reconcile.R"))
+            "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)

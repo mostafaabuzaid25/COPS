@@ -24,18 +24,18 @@ expect(grepl('observeEvent(input$node_click, {\n    if (!session_data_allowed("n
 expect(grepl('observeEvent(input$network_subnet_click, {\n    if (!session_data_allowed("nodes:view")) return()',
              app, fixed = TRUE),
        "direct network-detail injection is capability guarded")
-expect(grepl('output$reports_page <- renderUI({\n    req(session_capability_cached("inventory:view"))',
+expect(grepl('output$reports_page <- renderUI({\n    req(input$main_nav == "Reports")\n    req(session_capability_cached("inventory:view"))',
              app, fixed = TRUE),
-       "report center requires its read capability")
+       "report center requires its read capability and is lazy to its tab")
 expect(grepl('session_data_allowed_fresh <- function', app, fixed = TRUE) &&
        grepl('session_capability_cached("sensors:view")', app, fixed = TRUE),
        "read-only polling uses session-cached capabilities with a separate fresh guard")
 expect(grepl('), session_capability_cached, logical(1)))\n    req(can_open_config)',
              app, fixed = TRUE),
        "config shell rendering uses the validated session capability cache")
-expect(grepl('cops_notify_config_server(input, output, session, notify_ui_trigger,\n                            authenticated, session_user, session_token,\n                            session_capability_cached)',
+expect(grepl('cops_notify_config_server(input, output, session, notify_ui_trigger,\n                              authenticated, session_user, session_token,\n                              session_capability_cached)',
              app, fixed = TRUE) &&
-       grepl('cops_rule_server(input, output, session, rules_trigger, view_data, session_role,\n                   authenticated, session_user, session_token,\n                   session_capability_cached)',
+       grepl('cops_rule_server(input, output, session, rules_trigger, view_data, session_role,\n                     authenticated, session_user, session_token,\n                     session_capability_cached)',
              app, fixed = TRUE),
        "notification presentation modules receive the cached authorization gate")
 expect(count_fixed('if (!session_capability_cached("sensors:view"))') >= 1L &&

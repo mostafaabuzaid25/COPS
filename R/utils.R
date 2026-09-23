@@ -300,3 +300,57 @@ cops_paged_refresh <- function(session, ids) {
   }
   invisible(TRUE)
 }
+
+#' IPv4-mapped embeds rejected (identity must be the native address).
+cops_bmc_ip_normalize <- function(ip) {
+  ip <- trimws(as.character(ip %||% ""))[1L]
+  if (!nzchar(ip) || is.na(ip)) return(NA_character_)
+  # Strip URL-style brackets — [fe80::1] and fe80::1 are one identity.
+  if (startsWith(ip, "[") && endsWith(ip, "]"))
+    ip <- substr(ip, 2L, nchar(ip) - 1L)
+  if (grepl(":", ip, fixed = TRUE)) {
+    # IPv6 — expand :: then strip leading zeros per hextet.
+    low <- tolower(ip)
+    if (grepl("[^0-9a-f:.]", low)) return(NA_character_)
+    if (grepl("%", low, fixed = TRUE)) low <- sub("%.*$", "", low)
+    parts <- strsplit(low, "::", fixed = TRUE)[[1L]]
+    if (length(parts) > 2L) return(NA_character_)
+    if (length(parts) == 2L) {
+      left <- if (nzchar(parts[1L])) strsplit(parts[1L], ":", fixed = TRUE)[[1L]] else character(0)
+      right <- if (nzchar(parts[2L])) strsplit(parts[2L], ":", fixed = TRUE)[[1L]] else character(0)
+      fill <- 8L - length(left) - length(right)
+      if (fill < 1L) return(NA_character_)
+      groups <- c(left, rep("0", fill), right)
+    } else {
+      groups <- strsplit(low, ":", fixed = TRUE)[[1L]]
+      # IPv4-mapped tail (::ffff:a.b.c.d) — reject: identity must be the
+      # native address, not an embed.
+      if (grepl("\\.", groups[length(groups)])) return(NA_character_)
+      if (length(groups) != 8L) return(NA_character_)
+    }
+    if (length(groups) != 8L) return(NA_character_)
+    canon <- vapply(groups, function(g) {
+      if (!nzchar(g) || nchar(g) > 4L || grepl("[^0-9a-f]", g))
+        return(NA_character_)
+      g <- sub("^0+", "", g)
+      if (nzchar(g)) g else "0"
+    }, character(1))
+    if (anyNA(canon)) return(NA_character_)
+    out <- paste(canon, collapse = ":")
+    if (out %in% c("0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:1")) return(NA_character_)
+    return(out)
+  }
+  # IPv4 — strict dotted quad, canonical integer octets.
+  if (!grepl("^[0-9.]+$", ip)) return(NA_character_)
+  oct <- strsplit(ip, ".", fixed = TRUE)[[1L]]
+  if (length(oct) != 4L) return(NA_character_)
+  nums <- suppressWarnings(as.integer(oct))
+  if (any(is.na(nums)) || any(nums < 0L | nums > 255L)) return(NA_character_)
+  if (any(nchar(oct) < 1L | nchar(oct) > 3L)) return(NA_character_)
+  canon <- paste(nums, collapse = ".")
+  # 0.0.0.0 / loopback cannot identify a physical BMC.
+  if (canon == "0.0.0.0" || startsWith(canon, "127.")) return(NA_character_)
+  canon
+}
+
+#' TRUE for a usable canonical BMC identity.

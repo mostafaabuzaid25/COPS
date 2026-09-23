@@ -171,8 +171,7 @@ for engine handlers.
   same transaction; journal-mirrored children (`profile_jobs`,
   `update_jobs`) call the parent-refresh hook so waiting parents seal
   when their mirrors go terminal.
-- **Migrated flows**: FETCH DATA (`collection.full`), Sync live agents
-  (`identity.reconcile`, chunked + batched CSV commits),
+- **Migrated flows**: FETCH DATA (`collection.full`),
   profile batch (`profile.batch` → per-asset mirror children), and
   fleet Update All (`agent.update_all` → per-asset `agent.update`
   children) all submit through the engine.
@@ -187,8 +186,8 @@ for engine handlers.
 
 ## Browser-paginated fleet tables (schema v10)
 
-The four largest surfaces — Agents fleet, Active Inventory, Unracked
-Assets, and Jobs history — are browser-paginated against this API.
+The three largest surfaces — Agents fleet, Active Inventory,
+and Jobs history — are browser-paginated against this API.
 The server emits a container plus a JS config (`renderUI`); the
 browser owns pagination.
 
@@ -258,7 +257,7 @@ status counts, dashboard summary) answer in tens of milliseconds.
 - `tests/test-p3-scale.R` — synthetic 2,000-asset/100,000-job
   benchmark: exact cursor sweeps, bounded pages, aggregate timings.
 - `tests/ui/verify.js` + `tests/ui/seed.R` — real-browser fixture:
-  seeds 54 registry assets (unracked/conflict/retired/cert-expiring/
+  seeds 54 registry assets (unplaced/retired/cert-expiring/
   updating) and 88 jobs (fleet parent + children), then drives all
   four tables — navigation, selectize-aware filters, pagination,
   selection persistence, children rendering, overflow, contrast.
@@ -396,3 +395,84 @@ Representative run (10k assets / 100k jobs / 1M events, 60 racks):
   the UI via `jobs_clear_terminal`); `POST /api/v1/jobs/<id>/delete`
   removes a single terminal record.  Active/queued/leased jobs are
   refused (409).
+
+## Sign-in + landing fast path (P10)
+
+The anonymous → authenticated → first-rack flow is engineered so nothing
+heavy runs before it is needed.  Targets: login first paint < 300 ms after
+Shiny connect (warm process), non-hash auth work < 150 ms, shell→useful
+landing < 500 ms, shell→first rack page < 1 s warm, and the full ~50 MB
+fleet snapshot is never on the critical path.
+
+### Static asset versioning
+
+`cops_asset_version(path)` (`R/cache.R`) returns a stable
+`mtime:size` token (content-length fallback).  Asset URLs change only
+when the file changes — the previous `format(Sys.time(), "%s")`
+cache-bust made every reload re-download every asset.
+
+### Minimal login bundle + deferred loader
+
+`app.R` HEAD ships only what the login card needs
+(`design-system.css`, `styles.css`, `theme.js`, `cops-assets.js`).
+`www/cops-assets.js` reads `window.COPS_ASSET_MANIFEST`
+(`cops_asset_manifest()`): the `common` bundle (app CSS + core JS)
+injects after `shiny:sessioninitialized` for authenticated sessions,
+tab-scoped bundles (network-topology.js, docs.js, report-center.js,
+config.css, …) lazy-load on `tabshown` and idle-preload afterwards.
+Anonymous sessions never download the authenticated bundles.
+
+### Auth context — one identity pass
+
+`cops_auth_user_context()` / `cops_auth_session_context()` /
+`cops_auth_login_ctx()` (`R/auth_core.R`) consolidate Linux existence
+(`getent`), groups (`id -nG`), access state and capability expansion into
+a single resolution per login/restore: one `getent`, one `id`, one
+auth-DB open shared by `cops_user_access_state()` (conn-aware) and
+`cops_password_verify_rows()` (row-aware).  Login previously forked
+`getent`/`id` twice and opened the auth DB ~5 times.  `cops_auth_login()`
+keeps its legacy signature for compatibility.
+
+### Shell-first authenticated rendering
+
+`authenticated(TRUE)` is set only after the resolved context (username,
+capabilities, role, session token) is attached; `session$onFlushed`
+emits `cops:ui-ready {authenticated:TRUE}` on the first shell flush so
+the splash marks `cops_authenticated_shell` and drops immediately.
+Job-stream wiring, the agent-fleet module (`agent_mgmt_ready`), retired
+polling, and the network model (`network_structure_id` starts `""`) are
+all post-auth/lazy.
+
+### Lazy tab bodies
+
+Hidden `tabPanel` bodies render as `uiOutput()` placeholders
+(`vms_body`, `slurm_body`, `network_body`, `docs_body`, `config_body`,
+`agents_body`, `issues_body`, `jobs_body`) whose renderers `req()` the
+matching `input$main_nav` — a hidden tab constructs nothing.
+`config_body` also `req()`s `config:view`; notification admin and the
+Reports center keep their capability gates behind the same nav gate.
+
+### Lightweight Racks landing
+
+`GET /api/v1/landing` (`cops_landing_summary()`, `R/read_models.R`)
+aggregates registry `inventory_rows`/`assets` + job counts and reads
+power/staleness via `cops_cache_read_cached()` — a cache-hit-only path
+that never parses the snapshot file.  The Racks KPI strip renders from
+it while `output$rack_view` shows `cops-racks-skeleton` until
+`raw_snapshot` hydrates via the deferred authenticated poll; the first
+hydrated paint sends `cops:first-rack-paint` (browser marks
+`cops_first_rack_paint`).
+
+### Measurement surface
+
+Browser `performance.mark`s: `cops_html_loaded`, `cops_shiny_connected`,
+`cops_login_visible`, `cops_login_submit`, `cops_authenticated_shell`,
+`cops_interactive`, `cops_first_rack_paint` (see `www/login-marks.js` /
+`www/cops-assets.js`).  Harness: `bin/cops-ui-verify --login` +
+`tests/ui/login-landing.js` (Playwright; asserts pending submit state,
+shell swap, RACKS active, skeleton→cards, session restore, request
+waterfall, console/page errors; writes `login-landing-perf.json` /
+`login-landing-waterfall.json`).  Architectural invariants + a 100-login
+fixture benchmark live in `tests/test-login-landing-performance.R`;
+10k-asset landing latency is in `tests/bench-scale.R`
+(`GET /api/v1/landing`).

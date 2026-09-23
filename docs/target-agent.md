@@ -164,32 +164,32 @@ same `HardwareProvider` interface.
   first discovery and converge identity without manual resolution.
   Discovered values that lose precedence to a locked/authoritative field
   are skipped, never queued for operator adjudication.
-- **BMC-IP canonical reconciliation** (`R/services/identity_reconcile.R`):
+- **BMC-IP live inventory synchronization** (`R/inventory_live_sync.R`):
   the agent detects its own BMC address in-band (`bmc_detect.py` —
   `ipmitool -I open lan print`, cached in `state_dir/bmc-ip.json`) and
   reports `bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` at enrollment and
   every heartbeat.  Management stores it on `agent_bmc_ip` (never
-  overwriting the inventory `bmc_ip` column) and reconciles each live
-  agent against `racks.csv` on the **normalized BMC IP**: matched →
-  `inventory_state=racked` (operator placement mirrored into the
-  registry); unmatched → `unracked` (fully operational — metrics,
-  updates, profile management all work); two active assets claiming the
-  same normalized BMC IP → `identity_state=conflict`, fail closed — no
-  automatic mutation.  `inventory_state` is a reconcile cache, never the
-  truth: placement is decided by `cops_asset_is_racked()` /
-  `cops_asset_placement()` — a bound `inventory_rows` row with non-empty
-  rack+RU, bound via `asset_id` or any controlled name/alias — and every
-  unracked surface (API `scope=unracked`, commission picker, state
-  counts) uses that predicate while reconcile repairs the stale cache.
-  Agent-reported identity is authoritative for
-  identity fields only (hostname, bmc_ip): `cops_inventory_identity_commit()`
-  is the single controlled writer that may auto-correct those fields in
-  `racks.csv` (atomic temp→rename, validation must not regress, every
-  edit journaled to `identity_history`); `rack`/`ru`/`height` stay
-  operator-owned forever.  Unracked agents appear in
-  **Config → Inventory → Unracked Assets** and are commissioned through
-  the same rack-commission modal; the submitted BMC IP must match the
-  agent's reported value.
+  overwriting the inventory `bmc_ip` column) and binds each live agent
+  to `racks.csv` rows on the **normalized BMC IP** — the sole
+  live-binding key (never hostname/alias): matched rows keep operator
+  placement while hostname/profile update to live truth; unmatched live
+  agents are appended as unplaced rows (fully operational — metrics,
+  updates, profile management all work); two live agents claiming the
+  same normalized BMC IP → freshest heartbeat wins, collision audited.
+  `assets.inventory_state` is a stale cache, never the truth: placement
+  is decided by `cops_asset_is_racked()` / `cops_asset_placement()` —
+  a bound `inventory_rows` row with non-empty rack+RU, bound via
+  `inventory_rows.asset_id` or normalized BMC equality — and every
+  unracked surface (API `scope=unracked`, commission search, state
+  counts) uses that predicate while sync repairs the stale cache.
+  Sync writes only through `cops_inventory_write()` (atomic,
+  validated, `.prev` backup, every edit journaled to
+  `identity_history`), coalesced via dirty-mark +
+  `COPS_INV_SYNC_MIN_INTERVAL` so unchanged cycles never touch the
+  file.  `rack`/`ru`/`height`/`bmc_user`/`bmc_check` stay
+  operator-owned forever.  Unplaced agents appear in Active Inventory
+  with a **Not placed** location and are commissioned through the
+  commission modal's bounded row search.
 - `identity_discovery.R` — agent identity pull + Slurm identity-map
   refresh; COPS-side SSH reachability selects `ssh_host`, never the agent.
 
@@ -411,7 +411,7 @@ when `profile` matches desired, `auto` completes when the agent reports
 `profile_mode=auto`; a job whose post-dispatch heartbeats never converge
 fails `PROFILE_VERIFY_FAILED` after the verify deadline.  Identity-conflict
 assets are skipped — never mutated.  Batch apply (checkboxes + toolbar on
-Active Inventory and Unracked Assets, gated by `agent:profile:manage`)
+Active Inventory, gated by `agent:profile:manage`)
 fans out per-asset jobs under one `group_id` so an offline node fails
 only itself.
 

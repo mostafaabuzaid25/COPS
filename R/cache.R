@@ -59,6 +59,58 @@ cops_cache_file_id <- function(path, info = NULL) {
   )
 }
 
+#' Stable static-asset version for cache-busted URLs.
+#'
+#' The version changes ONLY when the file content changes (mtime+size, with
+#' an optional build/version component) — never on wall-clock time.  Results
+#' are memoized per process so a page render does not re-stat every asset.
+#' Usage: paste0("styles.css?v=", cops_asset_version("www/styles.css")).
+COPS_ASSET_VERSION_CACHE <- new.env(parent = emptyenv())
+
+cops_asset_version <- function(path) {
+  if (!is.character(path) || length(path) != 1L || !nzchar(path)) return("0")
+  # Re-stat every call (cheap) so a live asset edit busts the URL; only the
+  # formatted version string is memoized, keyed by the file identity itself.
+  info <- file.info(path)
+  if (is.null(info) || is.na(info$mtime)) {
+    # Missing file: fall back to the app build so the URL is still stable
+    # within a release and changes on upgrade.
+    return(if (exists("COPS_VERSION")) paste0("b", COPS_VERSION) else "0")
+  }
+  key <- paste(normalizePath(path, winslash = "/", mustWork = FALSE),
+               as.numeric(info$mtime), as.numeric(info$size), sep = "|")
+  hit <- COPS_ASSET_VERSION_CACHE[[key]]
+  if (!is.null(hit)) return(hit)
+  v <- sprintf("%x-%x", as.integer(info$mtime), as.integer(info$size) %% 16777216L)
+  if (length(ls(COPS_ASSET_VERSION_CACHE)) < 512L)
+    COPS_ASSET_VERSION_CACHE[[key]] <- v
+  v
+}
+
+#' Deferred static-asset manifest consumed by www/cops-assets.js.
+#'
+#' `common` loads immediately after the authenticated shell first paints;
+#' `tabs` entries load once, on first activation of the named main_nav tab.
+#' All URLs carry stable cops_asset_version() fingerprints.
+cops_asset_manifest <- function() {
+  v <- function(p) as.list(paste0(p, "?v=", cops_asset_version(file.path("www", p))))
+  list(
+    common = list(
+      css = v(c("racks.css", "node-drawer.css")),
+      js  = v(c("sol_terminal.js", "action-busy.js", "confirm-modal.js",
+                "rack-interactions.js", "cops-api-client.js",
+                "cops-job-stream.js", "cops-paged-table.js"))),
+    tabs = list(
+      "Slurm" = list(css = v("clusters.css"), js = list()),
+      "Hardware Issues" = list(css = v("issues.css"), js = v("issues.js")),
+      "Network Topology" = list(
+        css = v(c("topology.css", "network-topology.css")),
+        js  = v("network-topology.js")),
+      "Reports" = list(css = v("reports.css"), js = list()),
+      "Documentation" = list(css = v("docs.css"), js = v("docs.js")),
+      "Config" = list(css = list(), js = v("agent-fleet.js"))))
+}
+
 cops_snapshot_cache_key <- function(path) {
   normalizePath(path, winslash = "/", mustWork = FALSE)
 }
@@ -226,6 +278,23 @@ cops_cache_content_id <- function(path = cops_cache_active_path()) {
     entry <- COPS_SNAPSHOT_CACHE[[key]]
   }
   if (is.null(entry$content_id)) "" else as.character(entry$content_id)
+}
+
+#' Cache-hit-only snapshot read — returns the already-parsed snapshot for
+#' the CURRENT file generation, or NULL when it has never been parsed in
+#' this process.  Never pays the parse cost: the landing path uses this so
+#' a first paint cannot be blocked by a 50MB RDS/JSON decode.
+cops_cache_read_cached <- function() {
+  path <- cops_cache_active_path()
+  if (!is.character(path) || !nzchar(path) || !file.exists(path)) return(NULL)
+  info <- file.info(path)
+  file_id <- cops_cache_file_id(path, info)
+  key <- cops_snapshot_cache_key(path)
+  entry <- if (exists(key, envir = COPS_SNAPSHOT_CACHE, inherits = FALSE)) {
+    COPS_SNAPSHOT_CACHE[[key]]
+  } else NULL
+  if (is.null(entry) || !identical(entry$file_id, file_id)) return(NULL)
+  entry$data
 }
 
 #' Read the observation selected for display (live or Time Machine).

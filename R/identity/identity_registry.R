@@ -571,58 +571,6 @@ cops_asset_new_id <- function(seed = NULL) {
 #' IPv4: strict dotted-quad, octets 0-255, canonical no-leading-zero form.
 #' IPv6: lowercase full expansion (8 hextets, no compression) so lexical
 #' equality is exact identity equality; brackets and zone ids stripped;
-#' IPv4-mapped embeds rejected (identity must be the native address).
-cops_bmc_ip_normalize <- function(ip) {
-  ip <- trimws(as.character(ip %||% ""))[1L]
-  if (!nzchar(ip) || is.na(ip)) return(NA_character_)
-  # Strip URL-style brackets — [fe80::1] and fe80::1 are one identity.
-  if (startsWith(ip, "[") && endsWith(ip, "]"))
-    ip <- substr(ip, 2L, nchar(ip) - 1L)
-  if (grepl(":", ip, fixed = TRUE)) {
-    # IPv6 — expand :: then strip leading zeros per hextet.
-    low <- tolower(ip)
-    if (grepl("[^0-9a-f:.]", low)) return(NA_character_)
-    if (grepl("%", low, fixed = TRUE)) low <- sub("%.*$", "", low)
-    parts <- strsplit(low, "::", fixed = TRUE)[[1L]]
-    if (length(parts) > 2L) return(NA_character_)
-    if (length(parts) == 2L) {
-      left <- if (nzchar(parts[1L])) strsplit(parts[1L], ":", fixed = TRUE)[[1L]] else character(0)
-      right <- if (nzchar(parts[2L])) strsplit(parts[2L], ":", fixed = TRUE)[[1L]] else character(0)
-      fill <- 8L - length(left) - length(right)
-      if (fill < 1L) return(NA_character_)
-      groups <- c(left, rep("0", fill), right)
-    } else {
-      groups <- strsplit(low, ":", fixed = TRUE)[[1L]]
-      # IPv4-mapped tail (::ffff:a.b.c.d) — reject: identity must be the
-      # native address, not an embed.
-      if (grepl("\\.", groups[length(groups)])) return(NA_character_)
-      if (length(groups) != 8L) return(NA_character_)
-    }
-    if (length(groups) != 8L) return(NA_character_)
-    canon <- vapply(groups, function(g) {
-      if (!nzchar(g) || nchar(g) > 4L || grepl("[^0-9a-f]", g))
-        return(NA_character_)
-      g <- sub("^0+", "", g)
-      if (nzchar(g)) g else "0"
-    }, character(1))
-    if (anyNA(canon)) return(NA_character_)
-    out <- paste(canon, collapse = ":")
-    if (out %in% c("0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:1")) return(NA_character_)
-    return(out)
-  }
-  # IPv4 — strict dotted quad, canonical integer octets.
-  if (!grepl("^[0-9.]+$", ip)) return(NA_character_)
-  oct <- strsplit(ip, ".", fixed = TRUE)[[1L]]
-  if (length(oct) != 4L) return(NA_character_)
-  nums <- suppressWarnings(as.integer(oct))
-  if (any(is.na(nums)) || any(nums < 0L | nums > 255L)) return(NA_character_)
-  if (any(nchar(oct) < 1L | nchar(oct) > 3L)) return(NA_character_)
-  canon <- paste(nums, collapse = ".")
-  # 0.0.0.0 / loopback cannot identify a physical BMC.
-  if (canon == "0.0.0.0" || startsWith(canon, "127.")) return(NA_character_)
-  canon
-}
-
 #' TRUE for a usable canonical BMC identity.
 cops_bmc_ip_ok <- function(ip) !is.na(cops_bmc_ip_normalize(ip))
 
@@ -700,6 +648,13 @@ cops_registry_upsert_asset <- function(fields, con = NULL) {
                      paste(sprintf("%s = ?", cols), collapse = ", "))
       cops_registry_exec(con, sql, c(vals, list(asset_id)))
     }
+  }
+  # Live-truth trigger: identity fields an agent owns in racks.csv changed —
+  # mark the canonical file dirty (coalesced by cops_inventory_live_sync).
+  if (exists("cops_inventory_live_dirty", mode = "function") &&
+      any(c("agent_bmc_ip", "os_hostname", "profile", "status") %in%
+          intersect(names(fields), ASSET_COLUMNS))) {
+    tryCatch(cops_inventory_live_dirty(), error = function(e) NULL)
   }
   invisible(asset_id)
 }
@@ -1056,7 +1011,13 @@ cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
         params = list(
           colv("hostname"),
           cops_natural_key(colv("hostname")),
-          colv("bmc_ip"), colv("bmc_user"), colv("bmc_check"),
+          # Canonical BMC key — stored normalized so it joins exactly to
+          # assets.agent_bmc_ip (already normalized at the store boundary).
+          vapply(colv("bmc_ip"), function(x) {
+            n <- cops_bmc_ip_normalize(x)
+            if (is.na(n)) "" else n
+          }, character(1)),
+          colv("bmc_user"), colv("bmc_check"),
           colv("rack"), colv("ru"),
           colv("height"), colv("profile"), colv("cluster"),
           colv("agent_asset_id"),
@@ -1068,31 +1029,24 @@ cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
 
 #' SQL EXISTS fragment — TRUE when the aliased `assets` row has a valid
 #' active placement in `inventory_rows`: non-empty rack AND non-empty ru,
-#' bound through controlled identity only — inventory_rows.asset_id, a
-#' case-insensitive hostname match on the asset's canonical/os/inventory/
-#' slurm/fqdn names, or an active aliases row.  No fuzzy matching.
+#' bound through the canonical BMC inventory key — the projected
+#' inventory_rows.asset_id (itself BMC-derived) or an exact normalized
+#' bmc_ip equality against the asset's in-band agent_bmc_ip.  No
+#' hostname/alias matching anywhere in inventory placement.
 cops_placement_exists_sql <- function(a = "a") {
-  name_eq <- function(col) sprintf(
-    paste0("(COALESCE(%1$s.%2$s,'') != '' AND ",
-           "LOWER(TRIM(i.hostname)) = LOWER(TRIM(%1$s.%2$s)))"), a, col)
   sprintf(paste0(
     "EXISTS (SELECT 1 FROM inventory_rows i ",
     "WHERE COALESCE(TRIM(i.rack),'') != '' ",
     "AND COALESCE(TRIM(i.ru),'') != '' ",
-    "AND (i.asset_id = %1$s.asset_id OR %2$s OR %3$s OR %4$s OR %5$s ",
-    "OR %6$s OR %7$s))"),
-    a,
-    name_eq("canonical_hostname"), name_eq("os_hostname"),
-    name_eq("inventory_name"), name_eq("slurm_name"),
-    name_eq("fqdn"),
-    sprintf(paste0("LOWER(TRIM(i.hostname)) IN (SELECT LOWER(alias) ",
-                   "FROM aliases WHERE aliases.asset_id = %s.asset_id ",
-                   "AND aliases.active = 1)"), a))
+    "AND (i.asset_id = %1$s.asset_id ",
+    "OR (COALESCE(TRIM(i.bmc_ip),'') != '' AND ",
+    "    COALESCE(TRIM(%1$s.agent_bmc_ip),'') != '' AND ",
+    "    i.bmc_ip = %1$s.agent_bmc_ip)))"), a)
 }
 
 #' Authoritative placement read for one asset: the first valid
-#' inventory_rows placement bound through controlled identity (asset_id,
-#' canonical/os/inventory/slurm/fqdn name, or active alias).  Returns
+#' inventory_rows placement bound through the canonical BMC key
+#' (projected asset_id or normalized bmc_ip equality).  Returns
 #' list(rack, ru, height, hostname, row_id, bound_by) or NULL — never
 #' invents rack/RU; an incomplete row is not a placement.
 cops_asset_placement <- function(asset_id, con = NULL) {
@@ -1111,25 +1065,13 @@ cops_asset_placement <- function(asset_id, con = NULL) {
     params = list(asset_id)), error = function(e) NULL)
   bound_by <- "asset_id"
   if (is.null(row) || !nrow(row)) {
-    names <- unique(tolower(c(cops_registry_str(a$canonical_hostname),
-                              cops_registry_str(a$os_hostname),
-                              cops_registry_str(a$inventory_name),
-                              cops_registry_str(a$slurm_name),
-                              cops_registry_str(a$fqdn))))
-    als <- tryCatch(cops_registry_query(con,
-      "SELECT alias FROM aliases WHERE asset_id = ? AND active = 1",
-      params = list(asset_id)), error = function(e) NULL)
-    if (!is.null(als) && nrow(als))
-      names <- c(names, tolower(as.character(als$alias)))
-    names <- unique(names[!is.na(names) & nzchar(names)])
-    if (length(names)) {
-      ph <- paste(rep("?", length(names)), collapse = ",")
+    nb <- cops_bmc_ip_normalize(a$agent_bmc_ip)
+    if (!is.na(nb)) {
       row <- tryCatch(cops_registry_query(con, sprintf(paste0(
         "SELECT row_id, hostname, rack, ru, height FROM inventory_rows ",
-        "WHERE LOWER(TRIM(hostname)) IN (%s) AND %s ",
-        "ORDER BY row_id LIMIT 1"), ph, valid),
-        params = as.list(names)), error = function(e) NULL)
-      bound_by <- "identity"
+        "WHERE bmc_ip = ? AND %s ORDER BY row_id LIMIT 1"), valid),
+        params = list(nb)), error = function(e) NULL)
+      bound_by <- "bmc_ip"
     }
   }
   if (is.null(row) || !nrow(row)) return(NULL)
@@ -1145,4 +1087,41 @@ cops_asset_placement <- function(asset_id, con = NULL) {
 #' inventory placement (see cops_asset_placement).
 cops_asset_is_racked <- function(asset_id, con = NULL) {
   !is.null(cops_asset_placement(asset_id, con))
+}
+
+# --- identity history (audit of automatic corrections) -----------------------
+
+#' Append an identity-correction row.  Automatic racks.csv identity
+#' mutations (live-truth hydration) land here — never silently mutate
+#' identity.
+cops_identity_history_write <- function(asset_id, field, old_value,
+                                        new_value, source, reason,
+                                        job_id = "", con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_registry_exec(con,
+    paste0("INSERT INTO identity_history (asset_id, changed_at, field, ",
+           "old_value, new_value, source, reason, job_id) ",
+           "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+    list(asset_id, cops_registry_now(), as.character(field),
+         as.character(old_value %||% ""), as.character(new_value %||% ""),
+         as.character(source), as.character(reason), as.character(job_id)))
+  invisible(TRUE)
+}
+
+#' Recent identity-history rows for an asset (newest first).
+cops_identity_history <- function(asset_id = NULL, limit = 200L,
+                                  con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  if (!is.null(asset_id)) {
+    return(cops_registry_query(con,
+      paste0("SELECT * FROM identity_history WHERE asset_id = ? ",
+             "ORDER BY id DESC LIMIT ?"), list(asset_id, as.integer(limit))))
+  }
+  cops_registry_query(con,
+    "SELECT * FROM identity_history ORDER BY id DESC LIMIT ?",
+    list(as.integer(limit)))
 }

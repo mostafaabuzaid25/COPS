@@ -74,8 +74,10 @@ expect(grepl("jobs_all_frame", app, fixed = TRUE) &&
        "job placements must follow the shared cluster selection")
 expect(grepl('source("R/clusters_ui.R")', sources, fixed = TRUE),
        "the cluster workspace module must load in source order")
-expect(grepl("clusters.css?v=", app, fixed = TRUE),
-       "the theme-aware cluster stylesheet must load with cache busting")
+cache_src <- paste(readLines("R/cache.R", warn = FALSE), collapse = "\n")
+expect(grepl("clusters.css?v=", app, fixed = TRUE) ||
+       grepl('"clusters.css"', cache_src, fixed = TRUE),
+       "the theme-aware cluster stylesheet must load with cache busting (deferred manifest ok)")
 expect(grepl("var(--cops-surface)", css, fixed = TRUE) &&
        grepl("cops-cluster-card-grid", css, fixed = TRUE),
        "cluster styling must use theme tokens and responsive cards")

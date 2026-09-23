@@ -1,0 +1,521 @@
+{
+  "marks": [
+    {
+      "name": "cops_html_loaded",
+      "t": 62
+    },
+    {
+      "name": "cops_shiny_connected",
+      "t": 213
+    },
+    {
+      "name": "cops_authenticated_shell",
+      "t": 11583
+    },
+    {
+      "name": "cops_interactive",
+      "t": 11601
+    },
+    {
+      "name": "cops_first_rack_paint",
+      "t": 11832
+    }
+  ],
+  "waterfall": [
+    {
+      "url": "http://127.0.0.1:43838/",
+      "t": 1790125596137,
+      "status": 200,
+      "ms": 105
+    },
+    {
+      "url": "http://127.0.0.1:43838/jquery-3.7.1/jquery.min.js",
+      "t": 1790125596251,
+      "status": 200,
+      "ms": 44
+    },
+    {
+      "url": "http://127.0.0.1:43838/shiny-css-1.14.0/shiny.min.css",
+      "t": 1790125596252,
+      "status": 200,
+      "ms": 5
+    },
+    {
+      "url": "http://127.0.0.1:43838/shiny-busy-indicators-1.14.0/busy-indicators.css",
+      "t": 1790125596252,
+      "status": 200,
+      "ms": 5
+    },
+    {
+      "url": "http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js",
+      "t": 1790125596252,
+      "status": 200,
+      "ms": 64
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/css/bootstrap.min.css",
+      "t": 1790125596254,
+      "status": 200,
+      "ms": 3
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/accessibility/css/bootstrap-accessibility.min.css",
+      "t": 1790125596254,
+      "status": 200,
+      "ms": 3
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/js/bootstrap.min.js",
+      "t": 1790125596254,
+      "status": 200,
+      "ms": 61
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/accessibility/js/bootstrap-accessibility.min.js",
+      "t": 1790125596254,
+      "status": 200,
+      "ms": 79
+    },
+    {
+      "url": "http://127.0.0.1:43838/design-system.css?v=6ab31fd3-5454",
+      "t": 1790125596254,
+      "status": 200,
+      "ms": 9
+    },
+    {
+      "url": "http://127.0.0.1:43838/styles.css?v=6ab31fd3-1ff67",
+      "t": 1790125596255,
+      "status": 200,
+      "ms": 8
+    },
+    {
+      "url": "http://127.0.0.1:43838/brand/cops-brand.css?v=6ab31fd3-2883",
+      "t": 1790125596255,
+      "status": 200,
+      "ms": 8
+    },
+    {
+      "url": "http://127.0.0.1:43838/theme.css?v=6ab31fd3-31e2",
+      "t": 1790125596255,
+      "status": 200,
+      "ms": 11
+    },
+    {
+      "url": "http://127.0.0.1:43838/theme.js?v=6ab31fd3-7fe",
+      "t": 1790125596255,
+      "status": 200,
+      "ms": 91
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-assets.js?v=6ab3212b-108e",
+      "t": 1790125596255,
+      "status": 200,
+      "ms": 91
+    },
+    {
+      "url": "http://127.0.0.1:43838/brand/logos/svg/cops-mark-animated.svg?v=6ab31fd3-75c",
+      "t": 1790125596255,
+      "status": 200,
+      "ms": 60
+    },
+    {
+      "url": "http://127.0.0.1:43838/brand/logos/svg/cops-mark-light.svg?v=6ab31fd3-2cd",
+      "t": 1790125598844,
+      "status": 200,
+      "ms": 3
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/css/all.min.css",
+      "t": 1790125602298,
+      "status": 200,
+      "ms": 4
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/css/v4-shims.min.css",
+      "t": 1790125602298,
+      "status": 200,
+      "ms": 5
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/webfonts/fa-solid-900.woff2",
+      "t": 1790125602329,
+      "status": 200,
+      "ms": 56
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/webfonts/fa-regular-400.woff2",
+      "t": 1790125602329,
+      "status": 200,
+      "ms": 44
+    },
+    {
+      "url": "http://127.0.0.1:43838/racks.css?v=0",
+      "t": 1790125602333,
+      "status": 200,
+      "ms": 7
+    },
+    {
+      "url": "http://127.0.0.1:43838/node-drawer.css?v=0",
+      "t": 1790125602333,
+      "status": 200,
+      "ms": 7
+    },
+    {
+      "url": "http://127.0.0.1:43838/sol_terminal.js?v=0",
+      "t": 1790125602333,
+      "status": 200,
+      "ms": 8
+    },
+    {
+      "url": "http://127.0.0.1:43838/action-busy.js?v=0",
+      "t": 1790125602342,
+      "status": 200,
+      "ms": 43
+    },
+    {
+      "url": "http://127.0.0.1:43838/confirm-modal.js?v=0",
+      "t": 1790125602386,
+      "status": 200,
+      "ms": 42
+    },
+    {
+      "url": "http://127.0.0.1:43838/rack-interactions.js?v=0",
+      "t": 1790125602429,
+      "status": 200,
+      "ms": 43
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-api-client.js?v=0",
+      "t": 1790125602472,
+      "status": 200,
+      "ms": 43
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-job-stream.js?v=0",
+      "t": 1790125602515,
+      "status": 200,
+      "ms": 43
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-paged-table.js?v=0",
+      "t": 1790125602558,
+      "status": 200,
+      "ms": 45
+    },
+    {
+      "url": "http://127.0.0.1:43838/clusters.css?v=6ab31fd3-2a78",
+      "t": 1790125602605,
+      "status": 200,
+      "ms": 7
+    },
+    {
+      "url": "http://127.0.0.1:43838/issues.css?v=6ab31fd3-315b",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 7
+    },
+    {
+      "url": "http://127.0.0.1:43838/topology.css?v=0",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 7
+    },
+    {
+      "url": "http://127.0.0.1:43838/network-topology.css?v=0",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 7
+    },
+    {
+      "url": "http://127.0.0.1:43838/reports.css?v=6ab31fd3-16f3",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 8
+    },
+    {
+      "url": "http://127.0.0.1:43838/docs.css?v=6ab31fd3-44a4",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 8
+    },
+    {
+      "url": "http://127.0.0.1:43838/issues.js?v=6ab31fd3-63e",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 55
+    },
+    {
+      "url": "http://127.0.0.1:43838/network-topology.js?v=6ab31fd3-9380",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 55
+    },
+    {
+      "url": "http://127.0.0.1:43838/docs.js?v=6ab31fd3-1865",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 57
+    },
+    {
+      "url": "http://127.0.0.1:43838/agent-fleet.js?v=6ab31fd3-a28",
+      "t": 1790125602606,
+      "status": 200,
+      "ms": 56
+    },
+    {
+      "url": "http://127.0.0.1:43838/",
+      "t": 1790125606823,
+      "status": 200,
+      "ms": 28
+    },
+    {
+      "url": "http://127.0.0.1:43838/jquery-3.7.1/jquery.min.js",
+      "t": 1790125606865,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/shiny-css-1.14.0/shiny.min.css",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/shiny-busy-indicators-1.14.0/busy-indicators.css",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/css/bootstrap.min.css",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/accessibility/css/bootstrap-accessibility.min.css",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/js/bootstrap.min.js",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/bootstrap-3.4.1/accessibility/js/bootstrap-accessibility.min.js",
+      "t": 1790125606868,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/design-system.css?v=6ab31fd3-5454",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/styles.css?v=6ab31fd3-1ff67",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/brand/cops-brand.css?v=6ab31fd3-2883",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/theme.css?v=6ab31fd3-31e2",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/theme.js?v=6ab31fd3-7fe",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-assets.js?v=6ab3212b-108e",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/brand/logos/svg/cops-mark-animated.svg?v=6ab31fd3-75c",
+      "t": 1790125606869,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/css/all.min.css",
+      "t": 1790125618394,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/css/v4-shims.min.css",
+      "t": 1790125618395,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/brand/logos/svg/cops-mark-light.svg?v=6ab31fd3-2cd",
+      "t": 1790125618395,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/webfonts/fa-regular-400.woff2",
+      "t": 1790125618402,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/font-awesome-6.5.2/webfonts/fa-solid-900.woff2",
+      "t": 1790125618402,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/racks.css?v=0",
+      "t": 1790125618405,
+      "status": 200,
+      "ms": 1
+    },
+    {
+      "url": "http://127.0.0.1:43838/node-drawer.css?v=0",
+      "t": 1790125618406,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/sol_terminal.js?v=0",
+      "t": 1790125618406,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/action-busy.js?v=0",
+      "t": 1790125618416,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/confirm-modal.js?v=0",
+      "t": 1790125618418,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/rack-interactions.js?v=0",
+      "t": 1790125618420,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-api-client.js?v=0",
+      "t": 1790125618421,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-job-stream.js?v=0",
+      "t": 1790125618421,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/cops-paged-table.js?v=0",
+      "t": 1790125618422,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/clusters.css?v=6ab31fd3-2a78",
+      "t": 1790125618427,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/issues.css?v=6ab31fd3-315b",
+      "t": 1790125618429,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/topology.css?v=0",
+      "t": 1790125618429,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/network-topology.css?v=0",
+      "t": 1790125618429,
+      "status": 200,
+      "ms": 1
+    },
+    {
+      "url": "http://127.0.0.1:43838/reports.css?v=6ab31fd3-16f3",
+      "t": 1790125618430,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/docs.css?v=6ab31fd3-44a4",
+      "t": 1790125618430,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/issues.js?v=6ab31fd3-63e",
+      "t": 1790125618430,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/network-topology.js?v=6ab31fd3-9380",
+      "t": 1790125618430,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/docs.js?v=6ab31fd3-1865",
+      "t": 1790125618430,
+      "status": 200,
+      "ms": 0
+    },
+    {
+      "url": "http://127.0.0.1:43838/agent-fleet.js?v=6ab31fd3-a28",
+      "t": 1790125618430,
+      "status": 200,
+      "ms": 0
+    }
+  ],
+  "errors": [],
+  "quirks": [
+    "[shiny] Error on client while running Shiny app - Shiny server has sent a progress message for rack_view,\n            but the output is in an unexpected state of: running",
+    "Error: Shiny server has sent a progress message for rack_view,\n            but the output is in an unexpected state of: running\n    at _n.Pr (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:442:205)\n    at _n.updateStateFromMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7287)\n    at On.dispatchMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:8957)\n    at http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:4925\n    at On.startActionQueueLoop (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:5211)",
+    "[shiny] Error on client while running Shiny app - Shiny server sent a message that the output 'rack_view' is recalculating,\n            but the output is in an unexpected state of: 'idle'.",
+    "Error: Shiny server sent a message that the output 'rack_view' is recalculating,\n            but the output is in an unexpected state of: 'idle'.\n    at _n.Hr (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7517)\n    at _n.updateStateFromMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7221)\n    at On.dispatchMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:8957)\n    at http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:4925\n    at On.startActionQueueLoop (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:5211)",
+    "[shiny] Error on client while running Shiny app - Shiny server sent a message that the output 'rack_view' has been recalculated,\n            but the output is in an unexpected state of: 'idle'.",
+    "Error: Shiny server sent a message that the output 'rack_view' has been recalculated,\n            but the output is in an unexpected state of: 'idle'.\n    at _n.Hr (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:439:167)\n    at _n.updateStateFromMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7221)\n    at On.dispatchMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:8957)\n    at http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:4925\n    at On.startActionQueueLoop (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:5211)",
+    "[shiny] Error on client while running Shiny app - Shiny server has sent a progress message for rack_view,\n            but the output is in an unexpected state of: running",
+    "Error: Shiny server has sent a progress message for rack_view,\n            but the output is in an unexpected state of: running\n    at _n.Pr (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:442:205)\n    at _n.updateStateFromMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7287)\n    at On.dispatchMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:8957)\n    at http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:4925\n    at On.startActionQueueLoop (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:5211)",
+    "[shiny] Error on client while running Shiny app - Shiny server sent a message that the output 'rack_view' is recalculating,\n            but the output is in an unexpected state of: 'idle'.",
+    "Error: Shiny server sent a message that the output 'rack_view' is recalculating,\n            but the output is in an unexpected state of: 'idle'.\n    at _n.Hr (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7517)\n    at _n.updateStateFromMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7221)\n    at On.dispatchMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:8957)\n    at http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:4925\n    at On.startActionQueueLoop (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:5211)",
+    "[shiny] Error on client while running Shiny app - Shiny server sent a message that the output 'rack_view' has been recalculated,\n            but the output is in an unexpected state of: 'idle'.",
+    "Error: Shiny server sent a message that the output 'rack_view' has been recalculated,\n            but the output is in an unexpected state of: 'idle'.\n    at _n.Hr (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:439:167)\n    at _n.updateStateFromMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:438:7221)\n    at On.dispatchMessage (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:8957)\n    at http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:4925\n    at On.startActionQueueLoop (http://127.0.0.1:43838/shiny-javascript-1.14.0/shiny.min.js:444:5211)"
+  ]
+}

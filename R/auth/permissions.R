@@ -66,7 +66,6 @@ COPS_PERMISSIONS <- list(
   # authority).
   inventory.view             = "inventory.view",
   inventory.commission       = "inventory.commission",
-  inventory.identity_reconcile = "inventory.identity_reconcile",
   agent.profile.manage       = "agent.profile.manage"
 )
 
@@ -81,7 +80,7 @@ COPS_ROLE_PERMISSIONS <- list(
                "collection.run",
                "agent.read", "identity.read", "vm.read",
                "inventory.view", "inventory.commission",
-               "inventory.identity_reconcile", "agent.profile.manage",
+               "agent.profile.manage",
                "oob.view", "oob.sel.read", "oob.sol.open",
                "oob.power.status", "oob.idrac.open", "oob.kvm.open",
                "bmc.web.open", "bmc.vnc.open", "bmc.kvm.open"),
@@ -152,7 +151,6 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   inventory.import  = "inventory:import",
   inventory.view             = "inventory:view",
   inventory.commission       = "inventory:commission",
-  inventory.identity_reconcile = "inventory:identity:reconcile",
   agent.profile.manage       = "agent:profile:manage"
 )
 

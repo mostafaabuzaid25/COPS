@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-hist-035\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-032\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -73,11 +73,6 @@
     "name": "job stage pill readable (light)",
     "ok": true,
     "extra": "rgb(26, 127, 55) on rgba(0, 0, 0, 0)"
-  },
-  {
-    "name": "job log readable (light)",
-    "ok": true,
-    "extra": "rgb(31, 35, 40) on rgb(243, 244, 246)"
   },
   {
     "name": "selected job row is visually distinct (light)",
@@ -342,7 +337,7 @@
   {
     "name": "Active Inventory shows seeded comp340",
     "ok": true,
-    "extra": "\tHOSTNAME\tRACK\tRU\tHEIGHT\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\ncom"
+    "extra": "\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\ncomp340\nA"
   },
   {
     "name": "Active Inventory pager renders",
@@ -357,55 +352,55 @@
   {
     "name": "Inventory record filter narrows server-side",
     "ok": true,
-    "extra": "\tHOSTNAME\tRACK\tRU\tHEIGHT\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\npdu-kh03-b\n\tKH03\t—\t0\tpdu\t—\t—\t—\t—\t\n EDIT\n RE"
+    "extra": "\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\ncertexp01\nAGENT OK\n\tNOT PLACED\t\nAuto\nGPU\nCPU\nSMP\n"
   },
   {
-    "name": "Unracked table renders API rows",
+    "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":25,\"hasUnr\":true,\"boxes\":25,\"assign\":25,\"batchBar\":true,\"count\":\"Selected: 0\",\"cols\":[\"\",\"HOSTNAME\",\"BMC IP\",\"AGENT STATUS\",\"PROFILE\",\"LAST SEEN\",\"VERSION\",\"IDENTITY\",\"ACTION\"],\"conflictFree\":true,\"retiredFree\":true,\"comp341Free\":true}"
+    "extra": "{\"rows\":25,\"hasComp340\":true,\"foot\":true,\"text\":\"\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\ncomp340\\nAGENT OK\\n\\tKH03 / U4 1U\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nVM Guest\\nHypervisor\\nGeneric\\nHeadnode\\nManagement\\nCluster Head\\nCluster Login\\nLogin\"}"
   },
   {
-    "name": "Unracked shows seeded unr* agents",
+    "name": "Active Inventory has LOCATION column",
     "ok": true,
-    "extra": ""
+    "extra": "|HOSTNAME|LOCATION|PROFILE|BMC IP|BMC USER|BMC CHECK|CLUSTER|ACTIONS"
   },
   {
-    "name": "Unracked has single PROFILE column",
+    "name": "Active Inventory has single PROFILE column",
     "ok": true,
-    "extra": "|HOSTNAME|BMC IP|AGENT STATUS|PROFILE|LAST SEEN|VERSION|IDENTITY|ACTION"
+    "extra": "|HOSTNAME|LOCATION|PROFILE|BMC IP|BMC USER|BMC CHECK|CLUSTER|ACTIONS"
   },
   {
-    "name": "Unracked fails closed: no conflict rows",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "Unracked excludes retired lifecycle",
+    "name": "Active Inventory shows placed locations",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "Unracked excludes stale-state placed asset (comp341)",
+    "name": "Active Inventory excludes retired lifecycle",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "Unracked batch bar + row checkboxes render",
-    "ok": true,
-    "extra": "{\"bar\":true,\"boxes\":25}"
-  },
-  {
-    "name": "Unracked assign-to-rack action renders",
+    "name": "Unracked tab + table removed",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "Unracked select-all selects current page only",
+    "name": "Not placed filter lists only unplaced rows",
     "ok": true,
-    "extra": "{\"label\":\"Selected: 25\",\"checked\":25}"
+    "extra": "{\"rows\":25,\"noPlaced\":true,\"hasNotPlaced\":true,\"hasUnr\":true}"
   },
   {
-    "name": "no horizontal overflow (Unracked)",
+    "name": "Live-appended unr* rows are Not placed",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "Placed filter lists only racked rows",
+    "ok": true,
+    "extra": "{\"rows\":25,\"allPlaced\":true}"
+  },
+  {
+    "name": "no horizontal overflow (Active Inventory)",
     "ok": true,
     "extra": ""
   },
@@ -427,7 +422,7 @@
   {
     "name": "preset switch changes preview colors immediately",
     "ok": true,
-    "extra": "#009b87/#009854 -> #00b096/#00ab49"
+    "extra": "#009b87/#8981f3 -> #00b096/#00ab49"
   },
   {
     "name": "saved preset survives reload (not Custom)",
@@ -512,7 +507,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 2m\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORTS"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 3m\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORTS"
   },
   {
     "name": "seeded profile listed",

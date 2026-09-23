@@ -44,6 +44,26 @@ cops_inventory_counts <- function(con = NULL) {
        clusters = as.integer(r$clusters[1] %||% 0L))
 }
 
+#' Canonical placement counters — row properties on inventory_rows:
+#' racked = rack+RU both set, unracked = canonical row awaiting
+#' placement.  `conflicts` kept for header compatibility (always 0 —
+#' identity conflicts no longer exist under the BMC-key model).
+cops_inventory_state_counts <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  tryCatch(cops_inventory_rows_refresh(con = con), error = function(e) NULL)
+  r <- tryCatch(DBI::dbGetQuery(con, paste0(
+    "SELECT SUM(CASE WHEN COALESCE(rack,'') != '' ",
+    "                  AND COALESCE(ru,'') != '' THEN 1 ELSE 0 END) racked, ",
+    "SUM(CASE WHEN COALESCE(rack,'') = '' ",
+    "          OR COALESCE(ru,'') = '' THEN 1 ELSE 0 END) unracked ",
+    "FROM inventory_rows")), error = function(e) NULL)
+  list(racked = as.integer(r$racked[1] %||% 0L),
+       unracked = as.integer(r$unracked[1] %||% 0L),
+       conflicts = 0L)
+}
+
 cops_inventory_rows_revision <- function(ctx = NULL) {
   rev <- ctx_time("db", {
     con <- cops_registry_db(); cops_registry_init(con)
@@ -175,12 +195,10 @@ COPS_ASSET_SORTS <- list(
 )
 
 #' Base-table WHERE for /api/v1/assets.  `scope=unracked` carries the exact
-#' cops_unracked_assets() semantics so the Unracked table and any other
-#' consumer share one contract: contested identities fail CLOSED (never a
-#' normal actionable row), retired lifecycle is excluded, and a live agent
-#' with no reconciliation state still lists.  Placement is DERIVED from the
-#' authoritative inventory_rows predicate (cops_placement_exists_sql) — a
-#' stale assets.inventory_state can neither hide a placed asset here nor
+#' scope=unracked semantics: a live agent (agent_id set) that is not
+#' retired and has NO valid inventory_rows placement per the one
+#' authoritative predicate (cops_placement_exists_sql) — a stale
+#' assets.inventory_state can neither hide a placed asset here nor
 #' unrack one (see .agents/skills/cops-placement-truth).
 cops_assets_where <- function(params) {
   wh <- character(0); pr <- list()
@@ -192,7 +210,6 @@ cops_assets_where <- function(params) {
   if (identical(scope, "unracked")) {
     add(paste0("agent_id IS NOT NULL AND agent_id != '' ",
                "AND COALESCE(lifecycle_state,'active') != 'retired' ",
-               "AND COALESCE(identity_state,'') != 'conflict' ",
                "AND NOT ", cops_placement_exists_sql("assets")))
   } else if (identical(scope, "agents")) {
     add("agent_id IS NOT NULL AND agent_id != ''")
@@ -401,6 +418,13 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     wh <- c(wh, "_complete = 1")
   else if (identical(rec, "incomplete_only"))
     wh <- c(wh, "_complete = 0")
+  # Placement filter — canonical row property (rack+RU both set), the
+  # same definition the KPIs and placement predicate use.
+  plc <- cops_or_dash(params$placement, "")
+  if (identical(plc, "placed"))
+    wh <- c(wh, "COALESCE(rack,'') != '' AND COALESCE(ru,'') != ''")
+  else if (identical(plc, "not_placed"))
+    wh <- c(wh, "COALESCE(rack,'') = '' OR COALESCE(ru,'') = ''")
   q <- trimws(cops_or_dash(params$q, ""))
   if (nzchar(q)) {
     like <- paste0("%", gsub("([%_])", "\\\\\\1", q), "%")
@@ -412,31 +436,28 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
                        "agent_bmc_ip LIKE ? ESCAPE '\\')"))
     pr <- c(pr, list(like, like, like, like, like, like))
   }
-  # inventory_rows joins the live registry for agent state/identity:
-  # asset_id link first, canonical/os hostname fallback for legacy rows.
+  # inventory_rows joins the live registry on the projected asset_id —
+  # itself BMC-derived at refresh; no hostname/alias fallback anywhere.
   inner <- paste0(
     "SELECT i.row_id, i.hostname, i.hostname_nat, i.bmc_ip, i.bmc_user, ",
     "i.bmc_check, i.rack, i.ru, CAST(NULLIF(i.ru,'') AS REAL) AS _ru_int, ",
     "i.height, i.profile, i.cluster, ",
     "i.source_revision, i.updated_at, ",
-    "COALESCE(a.asset_id, a2.asset_id, i.asset_id) AS asset_id, ",
-    "COALESCE(a.status, a2.status) AS agent_state, ",
-    "COALESCE(a.agent_id, a2.agent_id) AS agent_id, ",
-    "COALESCE(a.agent_version, a2.agent_version) AS agent_version, ",
-    "COALESCE(a.last_seen, a2.last_seen) AS agent_last_seen, ",
-    "COALESCE(a.identity_state, a2.identity_state) AS identity_state, ",
-    "COALESCE(a.inventory_state, a2.inventory_state) AS inventory_state, ",
-    "COALESCE(a.agent_bmc_ip, a2.bmc_ip) AS agent_bmc_ip, ",
-    "COALESCE(a.profile, a2.profile) AS agent_profile, ",
+    "COALESCE(a.asset_id, i.asset_id) AS asset_id, ",
+    "a.status AS agent_state, ",
+    "a.agent_id AS agent_id, ",
+    "a.agent_version AS agent_version, ",
+    "a.last_seen AS agent_last_seen, ",
+    "a.identity_state AS identity_state, ",
+    "a.inventory_state AS inventory_state, ",
+    "COALESCE(a.agent_bmc_ip, a.bmc_ip) AS agent_bmc_ip, ",
+    "a.profile AS agent_profile, ",
     "(CASE WHEN COALESCE(i.rack,'') != '' AND COALESCE(i.ru,'') != '' ",
     "      AND COALESCE(i.profile,'') != '' THEN 1 ELSE 0 END) ",
     "  AS _complete ",
     "FROM inventory_rows i ",
     "LEFT JOIN assets a ON a.asset_id = i.asset_id ",
-    "  AND i.asset_id IS NOT NULL AND i.asset_id != '' ",
-    "LEFT JOIN assets a2 ON a.asset_id IS NULL ",
-    "  AND (a2.canonical_hostname = i.hostname ",
-    "       OR a2.os_hostname = i.hostname)")
+    "  AND i.asset_id IS NOT NULL AND i.asset_id != ''")
   # Explicit sort param wins; without one the table's default order is
   # complete-records-first then natural hostname (the UI's "complete
   # first" record-health view).  record=all is the exception — the old
@@ -948,10 +969,13 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
   ctx_time("db", cops_inventory_rows_refresh(con = con))
   s <- ctx_time("db", {
     cutoff <- format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
-    inv <- DBI::dbGetQuery(con,
-      "SELECT COALESCE(inventory_state,'') s, COUNT(*) n
+    inv <- DBI::dbGetQuery(con, paste0(
+      "SELECT CASE WHEN ", cops_placement_exists_sql("assets"),
+      " THEN 'racked'",
+      " WHEN agent_id IS NOT NULL AND agent_id != '' THEN 'unracked'",
+      " ELSE 'unbound' END s, COUNT(*) n
          FROM assets WHERE COALESCE(lifecycle_state,'active') != 'retired'
-         GROUP BY s")
+         GROUP BY s"))
     idc <- DBI::dbGetQuery(con,
       "SELECT COUNT(*) n FROM assets
         WHERE identity_state = 'conflict'")$n[1]
@@ -1044,45 +1068,6 @@ cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
 
 # --- bounded server-side reads used by the paginated UI ----------------------
 
-#' Bounded unracked picker rows for the commission modal — the same
-#' authoritative placement predicate as /api/v1/assets?scope=unracked
-#' (NOT EXISTS valid inventory_rows placement), capped so the dialog's
-#' <select> never embeds the whole fleet.  A placed asset is never
-#' offered for ASSIGN even when its derivative inventory_state is stale.
-#' Returns the df shape cops_unracked_choices and unracked_prefill_map
-#' consume.
-cops_unracked_choices_db <- function(limit = 500L) {
-  con <- cops_registry_db(); cops_registry_init(con)
-  on.exit(cops_registry_close(con))
-  # Refresh the projection — the picker's predicate must read the same
-  # truth as the Unracked table/API, never a stale one.
-  tryCatch(cops_inventory_rows_refresh(con = con),
-           error = function(e) NULL)
-  lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
-  df <- tryCatch(cops_registry_query(con, sprintf(paste0(
-    "SELECT asset_id, canonical_hostname, os_hostname, fqdn, agent_id, ",
-    "COALESCE(agent_bmc_ip, bmc_ip) AS bmc, ",
-    "profile, desired_profile, profile_mode FROM assets ",
-    "WHERE agent_id IS NOT NULL AND agent_id != '' ",
-    "AND COALESCE(lifecycle_state,'active') != 'retired' ",
-    "AND COALESCE(identity_state,'') != 'conflict' ",
-    "AND NOT ", cops_placement_exists_sql("assets"), " ",
-    "ORDER BY COALESCE(canonical_hostname, os_hostname, agent_id) ",
-    "LIMIT %d"), lim)), error = function(e) NULL)
-  if (is.null(df)) return(NULL)
-  if (nrow(df)) {
-    df$display_name <- vapply(seq_len(nrow(df)), function(i) {
-      for (c in c("canonical_hostname", "os_hostname", "fqdn",
-                  "agent_id", "asset_id")) {
-        v <- cops_registry_str(df[[c]][i])
-        if (!is.na(v) && nzchar(v)) return(v)
-      }
-      "unknown"
-    }, character(1))
-  }
-  df
-}
-
 #' Current profile state for a bounded set of asset_ids — the batch-apply
 #' preview's "currently X" counts.  An indexed IN lookup replaces the old
 #' full unracked-table scan.
@@ -1166,4 +1151,83 @@ cops_asset_picker_choices <- function(limit = 500L, con = NULL) {
     "ORDER BY nm LIMIT %d"), lim)), error = function(e) NULL)
   if (is.null(df) || !nrow(df)) return(character(0))
   stats::setNames(as.character(df$asset_id), as.character(df$nm))
+}
+
+#' Lightweight authenticated-landing summary — the Racks landing page's
+#' first data.  Registry aggregates + jobs + snapshot METADATA only; the
+#' full fleet snapshot is never parsed here (power fields are populated
+#' only when the process already holds a parsed snapshot for the current
+#' generation — cops_cache_read_cached, never cops_cache_read).
+cops_landing_summary <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+
+  agg <- cops_registry_query(con, paste0(
+    "SELECT COUNT(*) racks, SUM(n) assets, SUM(used_ru) used_ru, ",
+    "SUM(top_ru) total_ru FROM (",
+    " SELECT i.rack rack, COUNT(*) n,",
+    "  SUM(CASE WHEN CAST(COALESCE(i.height,'0') AS INTEGER) > 0",
+    "    THEN CAST(i.height AS INTEGER) ELSE 1 END) used_ru,",
+    "  MAX(CAST(COALESCE(NULLIF(i.ru,''),'0') AS INTEGER) +",
+    "    CASE WHEN CAST(COALESCE(i.height,'0') AS INTEGER) > 0",
+    "    THEN CAST(i.height AS INTEGER) ELSE 1 END - 1) top_ru",
+    " FROM inventory_rows i WHERE COALESCE(i.rack,'') != '' GROUP BY i.rack)"),
+    list())
+  unracked <- cops_registry_query(con, paste0(
+    "SELECT COUNT(*) n FROM assets WHERE COALESCE(lifecycle_state,'active')",
+    " != 'retired' AND agent_id IS NOT NULL AND agent_id != ''",
+    " AND NOT ", cops_placement_exists_sql("assets")), list())$n[1]
+  installed <- cops_registry_query(con, paste0(
+    "SELECT COUNT(*) n FROM assets WHERE COALESCE(lifecycle_state,'active')",
+    " != 'retired'"), list())$n[1]
+  jobs_active <- tryCatch({
+    jc <- cops_job_db(); on.exit(cops_registry_close(jc), add = TRUE)
+    DBI::dbGetQuery(jc, paste0(
+      "SELECT COUNT(*) n FROM jobs WHERE COALESCE(state,status,'') IN",
+      " ('queued','running','waiting','RUNNING','QUEUED','cancelling')"))$n[1]
+  }, error = function(e) NA_integer_)
+
+  info <- cops_cache_info()
+  snap <- cops_cache_read_cached()
+  power_w <- NA_real_; power_reporting <- NA_integer_
+  powered_on <- NA_integer_; powered_off <- NA_integer_
+  if (!is.null(snap) && is.list(snap$nodes)) {
+    # Snapshot already parsed for this generation — scalar power totals are
+    # a cheap walk of the shared object, no new parse.
+    pw <- 0; rep <- 0L; on_ct <- 0L; off_ct <- 0L
+    for (nd in snap$nodes) {
+      w <- suppressWarnings(as.numeric(cops_or_dash(
+        nd$power_w %||% nd$power$watts %||% nd$power, NA_real_)))
+      if (is.finite(w) && w > 0) { pw <- pw + w; rep <- rep + 1L }
+      st <- tolower(cops_or_dash(nd$bmc$power_state %||% nd$power_state, ""))
+      if (st %in% c("on","powered_on","running")) on_ct <- on_ct + 1L
+      else if (st %in% c("off","powered_off")) off_ct <- off_ct + 1L
+    }
+    power_w <- pw; power_reporting <- rep
+    powered_on <- on_ct; powered_off <- off_ct
+  }
+
+  total_ru <- suppressWarnings(as.integer(agg$total_ru[1])); if (is.na(total_ru)) total_ru <- 0L
+  used_ru  <- suppressWarnings(as.integer(agg$used_ru[1]));  if (is.na(used_ru)) used_ru <- 0L
+  list(
+    generation_id = cops_or_dash(info$generation, ""),
+    snapshot_mtime = if (!is.null(info)) format(info$mtime, "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC") else "",
+    snapshot_cached = !is.null(snap),
+    racks = suppressWarnings(as.integer(agg$racks[1])) %||% 0L,
+    assets = as.integer(installed %||% 0L),
+    used_ru = used_ru, total_ru = total_ru, free_ru = max(0L, total_ru - used_ru),
+    unracked = as.integer(unracked %||% 0L),
+    jobs_active = as.integer(jobs_active %||% 0L),
+    power_w = power_w, power_reporting = power_reporting,
+    powered_on = powered_on, powered_off = powered_off
+  )
+}
+
+#' GET /api/v1/landing — bounded landing payload; capability-checked at the
+#' route layer like every other read model.
+cops_api_landing <- function(params, actor, ctx, captures = list()) {
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  cops_api_ok(ctx, cops_landing_summary(con))
 }

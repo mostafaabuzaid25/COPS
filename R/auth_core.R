@@ -52,8 +52,56 @@ cops_auth_init <- function() {
   TRUE
 }
 
-#' Full login flow: returns session token or a character error message.
-cops_auth_login <- function(username, password, source_ip = "", user_agent = "") {
+#' Consolidated per-user auth context — request-scoped, never cached.
+#'
+#' One getent (exists), one `id` (groups) and ONE auth-DB open resolve
+#' access state, both credential rows and the effective capability set.
+#' Callers reuse the result through the whole login/restore transaction
+#' instead of each helper re-forking getent and reopening SQLite.
+#' Authorization changes still take effect via the 15s session
+#' revalidation timer — nothing here outlives the request.
+cops_auth_user_context <- function(username) {
+  u <- cops_validate_username(username)
+  ctx <- list(ok = FALSE, username = u, linux_exists = FALSE,
+              access_state = "NO_LINUX", password_state = "NOT_SET",
+              groups = character(0), capabilities = character(0),
+              password_cred = NULL, temp_cred = NULL)
+  if (is.null(u)) return(ctx)
+  ctx$linux_exists <- isTRUE(cops_server_user_exists(u))
+  if (!ctx$linux_exists) return(ctx)
+  ctx$groups <- cops_get_server_groups(u)
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+  ctx$access_state <- cops_user_access_state_read(u, con, linux_exists = TRUE)
+  ctx$password_cred <- cops_password_credential(u, con = con)
+  ctx$temp_cred <- cops_password_temporary_credential(u, con = con)
+  ctx$password_state <- cops_password_state_rows(ctx$password_cred, ctx$temp_cred)
+  ctx$capabilities <- cops_user_capabilities(u, groups = ctx$groups, con = con)
+  ctx$ok <- TRUE
+  ctx
+}
+
+#' Validate a raw session token and resolve the user context in one pass —
+#' the restored-session fast path.  Returns list(ok, reason, row, ctx).
+cops_auth_session_context <- function(raw_token, source_ip = "") {
+  row <- cops_session_validate(raw_token, source_ip = source_ip)
+  if (is.null(row)) return(list(ok = FALSE, reason = "invalid_session"))
+  u <- as.character(row$username[1])
+  ctx <- cops_auth_user_context(u)
+  if (!identical(ctx$access_state, "ALLOWED") ||
+      !identical(ctx$password_state, "ACTIVE") ||
+      cops_auth_mode() %in% c("LOCKDOWN", "MAINTENANCE")) {
+    return(list(ok = FALSE, reason = "policy_check", row = row, ctx = ctx))
+  }
+  list(ok = TRUE, row = row, ctx = ctx)
+}
+
+#' Login fast path: one user context for the whole transaction.
+#' Returns the raw session token on success, a
+#' password_change_required list, or a character error message —
+#' identical contract to cops_auth_login(); `$ctx` rides along on the
+#' list form for callers that keep the resolved capabilities.
+cops_auth_login_ctx <- function(username, password, source_ip = "", user_agent = "") {
   u <- cops_validate_username(username)
 
   # 1. Global mode
@@ -69,29 +117,25 @@ cops_auth_login <- function(username, password, source_ip = "", user_agent = "")
   if (!isTRUE(rl$allowed)) return("Too many attempts; try again later")
   if (is.null(u)) return("Authentication failed")
 
-  # 2. Linux user exists?
-  if (!cops_server_user_exists(u)) {
+  # 2+3+5. Linux identity, access state, groups and capabilities resolve in
+  # one context pass: one getent, one id, one auth-DB open.
+  ctx <- cops_auth_user_context(u)
+  if (!isTRUE(ctx$linux_exists)) {
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "no_linux_user",
                        source_ip = source_ip)
     return("Authentication failed")
   }
-
-  # 3. COPS access state
-  state <- cops_user_access_state(u)
-  if (state == "BANNED") {
-    cops_auth_audit_log("USER_ACCESS_DENIED", target_user = u, result = "banned",
-                       source_ip = source_ip)
-    return("Authentication failed")
-  }
+  state <- ctx$access_state
   if (state != "ALLOWED") {
-    cops_auth_audit_log("USER_ACCESS_DENIED", target_user = u, result = state,
+    cops_auth_audit_log("USER_ACCESS_DENIED", target_user = u,
+                       result = if (state == "BANNED") "banned" else state,
                        source_ip = source_ip)
     return("Authentication failed")
   }
 
   # 4. Password credential. Temporary passwords can only open the mandatory
   # password-change screen; they never create an application session.
-  verified <- cops_password_verify_user(u, password)
+  verified <- cops_password_verify_rows(ctx$password_cred, ctx$temp_cred, password)
   if (!isTRUE(verified$ok)) {
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u,
                        result = paste0("password_", cops_or_dash(verified$reason, "invalid")),
@@ -108,8 +152,7 @@ cops_auth_login <- function(username, password, source_ip = "", user_agent = "")
                 change_token = change_token))
   }
 
-  # 5. Groups / capabilities
-  if (length(cops_user_capabilities(u)) == 0) {
+  if (length(ctx$capabilities) == 0) {
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "no_capabilities",
                        source_ip = source_ip)
     return("Authentication failed")
@@ -122,7 +165,15 @@ cops_auth_login <- function(username, password, source_ip = "", user_agent = "")
   cops_auth_audit_log("LOGIN_SUCCESS", target_user = u, result = "success",
                      source_ip = source_ip,
                      session_id = cops_session_audit_id(raw))
-  raw
+  structure(raw, cops_auth_ctx = ctx)
+}
+
+#' Full login flow: returns session token or a character error message.
+cops_auth_login <- function(username, password, source_ip = "", user_agent = "") {
+  res <- cops_auth_login_ctx(username, password, source_ip = source_ip,
+                             user_agent = user_agent)
+  if (is.character(res)) return(unclass(res))
+  res
 }
 
 #' Resolve the session role string (viewer/operator/admin) from capabilities.

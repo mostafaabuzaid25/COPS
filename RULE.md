@@ -58,11 +58,21 @@
 ## Inventory
 
 - `config/racks.csv` is version-controlled manual desired state — the
-  authoritative physical inventory.  Runtime processes MUST NOT write to
-  it; runtime/discovered facts live in the registry, snapshots and
-  provenance.  Explicit operator actions (commission, edit, retire,
-  migration) are the only writers.
-- Unknown agents stay UNPLACED — they never append inventory rows.
+  authoritative physical inventory.  Placement (`rack`/`ru`/`height`)
+  and credential fields (`bmc_user`/`bmc_check`) are operator-owned and
+  are never auto-mutated.
+- The only runtime writers are explicit operator actions (commission,
+  edit, retire, import) and `cops_inventory_live_sync()`
+  (R/inventory_live_sync.R), which binds live agents to rows by exact
+  normalized in-band BMC IP — never hostname/alias — updates live-truth
+  identity fields (hostname, profile), and appends unplaced rows for
+  live agents with no BMC match.  Sync writes only through
+  `cops_inventory_write()` (atomic, validated, `.prev` backup,
+  `identity_history` + audit journal), coalesced via dirty-mark +
+  `COPS_INV_SYNC_MIN_INTERVAL` — unchanged cycles never touch the file.
+- Unknown/discovered devices that are not live agents stay UNPLACED —
+  they never append inventory rows.  Live agents appended by sync carry
+  blank placement and cannot self-commission.
 
 ## UI completeness
 

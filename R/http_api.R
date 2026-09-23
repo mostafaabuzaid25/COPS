@@ -234,6 +234,11 @@ cops_api_routes <- function() {
          etag = cops_etag_seed_snapshot),
     # P7 rack-scoped reads — per-rack aggregates and one-rack placement
     # rows; never a full-datacenter derivation.
+    # Authenticated landing: small registry/job/cache-meta aggregate for the
+    # first Racks paint — never parses the fleet snapshot.
+    list(pat = "^/api/v1/landing$", method = "GET",
+         cap = "inventory:view", handler = cops_api_landing,
+         etag = cops_etag_seed_racks),
     list(pat = "^/api/v1/racks$", method = "GET",
          cap = "inventory:view", handler = cops_api_racks_list,
          etag = cops_etag_seed_racks),

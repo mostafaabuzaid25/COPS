@@ -25,12 +25,14 @@ PORT="${COPS_UI_PORT:-43838}"
 KEEP=0
 LIVE=0
 SETUP=0
+LOGIN=0
 LIVE_URL="${COPS_UI_LIVE_URL:-http://127.0.0.1:3838}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) KEEP=1 ;;
     --live) LIVE=1 ;;
     --setup) SETUP=1 ;;
+    --login) LOGIN=1 ;;
     --url) LIVE_URL="$2"; shift ;;
     --port) PORT="$2"; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -240,6 +242,11 @@ if [ "$SETUP" = 1 ]; then
   echo "[verify] running Playwright driver (setup wizard)"
   NODE_PATH="$PW_PATH" \
     node tests/ui/setup.js "http://127.0.0.1:$PORT" "$SETUP_TOKEN" "$RESULTS" "$WORK"
+  RC=$?
+elif [ "$LOGIN" = 1 ]; then
+  echo "[verify] running Playwright driver (login + landing fast path)"
+  NODE_PATH="$PW_PATH" \
+    node tests/ui/login-landing.js "http://127.0.0.1:$PORT" "$RESULTS"
   RC=$?
 else
   echo "[verify] running Playwright driver"
