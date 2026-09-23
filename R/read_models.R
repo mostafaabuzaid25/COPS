@@ -45,9 +45,9 @@ cops_inventory_counts <- function(con = NULL) {
 }
 
 #' Canonical placement counters — row properties on inventory_rows:
-#' racked = rack+RU both set, unracked = canonical row awaiting
-#' placement.  `conflicts` kept for header compatibility (always 0 —
-#' identity conflicts no longer exist under the BMC-key model).
+#' placed = rack+RU both set, not_placed = canonical row awaiting
+#' placement.  There is no identity-conflict counter — identity
+#' conflicts do not exist under the BMC-key model.
 cops_inventory_state_counts <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
@@ -55,13 +55,12 @@ cops_inventory_state_counts <- function(con = NULL) {
   tryCatch(cops_inventory_rows_refresh(con = con), error = function(e) NULL)
   r <- tryCatch(DBI::dbGetQuery(con, paste0(
     "SELECT SUM(CASE WHEN COALESCE(rack,'') != '' ",
-    "                  AND COALESCE(ru,'') != '' THEN 1 ELSE 0 END) racked, ",
+    "                  AND COALESCE(ru,'') != '' THEN 1 ELSE 0 END) placed, ",
     "SUM(CASE WHEN COALESCE(rack,'') = '' ",
-    "          OR COALESCE(ru,'') = '' THEN 1 ELSE 0 END) unracked ",
+    "          OR COALESCE(ru,'') = '' THEN 1 ELSE 0 END) not_placed ",
     "FROM inventory_rows")), error = function(e) NULL)
-  list(racked = as.integer(r$racked[1] %||% 0L),
-       unracked = as.integer(r$unracked[1] %||% 0L),
-       conflicts = 0L)
+  list(placed = as.integer(r$placed[1] %||% 0L),
+       not_placed = as.integer(r$not_placed[1] %||% 0L))
 }
 
 cops_inventory_rows_revision <- function(ctx = NULL) {
@@ -113,7 +112,6 @@ cops_state_label_case <- function(col = function(n) n) {
     " WHEN ", st, " = 'retired' OR lower(COALESCE(", ls,
     ", 'active')) = 'retired'   THEN 'Retired'",
     " WHEN ", st, " = 'enrollment_pending' THEN 'Enrollment Pending'",
-    " WHEN ", st, " = 'identity_conflict' THEN 'Identity Conflict'",
     " WHEN ", st, " IN ('inventory_only','slurm_only') THEN 'No Agent'",
     " WHEN COALESCE(", upd, ", '') IN",
     "   ('QUEUED','DISPATCHED','ACCEPTED','DOWNLOADING','INSTALLING',",
@@ -182,8 +180,6 @@ COPS_ASSET_SORTS <- list(
                                    inventory_name, asset_id)",
                   nullable = FALSE),
   last_seen = list(expr = "last_seen", nullable = TRUE),
-  inventory_state = list(expr = "inventory_state", nullable = TRUE),
-  identity_state = list(expr = "identity_state", nullable = TRUE),
   profile = list(expr = "profile", nullable = TRUE),
   detected_profile = list(expr = "detected_profile", nullable = TRUE),
   profile_mode = list(expr = "profile_mode", nullable = TRUE),

@@ -392,9 +392,8 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
   if (!dir.create(archive_lock, showWarnings = FALSE)) stop("Another retirement is in progress")
   on.exit(unlink(archive_lock, recursive = TRUE), add = TRUE)
 
-  inventory_lock <- paste0(inventory_path, ".update.lock")
-  if (!dir.create(inventory_lock, showWarnings = FALSE)) stop("Inventory is being updated; retry retirement in a moment")
-  on.exit(unlink(inventory_lock, recursive = TRUE), add = TRUE)
+  # The inventory write goes through cops_inventory_mutate — the one
+  # serialized path (lock + live overlay + backup + atomic write).
 
   records <- cops_retired_records(root)
   if (cops_retired_is(node, records)) stop("Asset is already retired: ", node)
@@ -450,8 +449,25 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
   committed <- FALSE
   on.exit(if (!committed && file.exists(path)) unlink(path), add = TRUE)
   if (length(matched)) {
-    active <- inventory[-matched, , drop = FALSE]
-    if (!cops_inventory_write(active, inventory_path)) stop("Could not remove asset from active inventory")
+    drop_hosts <- vapply(rows, function(r) cops_retired_text(r$hostname),
+                         character(1))
+    drop_bmc <- vapply(rows, function(r) cops_retired_text(r$bmc_ip),
+                       character(1))
+    if (exists("cops_inventory_mutate", mode = "function")) {
+      res <- cops_inventory_mutate(inventory_path, function(f) {
+        nb <- vapply(f$bmc_ip, cops_bmc_ip_normalize, character(1))
+        keep <- !(f$hostname %in% drop_hosts |
+                  (!is.na(nb) & nb %in% drop_bmc))
+        f[keep, , drop = FALSE]
+      }, actor = cops_retired_text(actor, "unknown"), op = "inventory_retire")
+      if (!isTRUE(res$ok)) stop("Could not remove asset from active inventory")
+    } else {
+      # Context without inventory_live_sync.R (one-shot CLIs) — the
+      # canonical writer still applies the atomic write + refresh.
+      active <- inventory[-matched, , drop = FALSE]
+      if (!cops_inventory_write(active, inventory_path))
+        stop("Could not remove asset from active inventory")
+    }
   }
   committed <- TRUE
   list(ok = TRUE, record = cops_retired_redact(record), path = path,

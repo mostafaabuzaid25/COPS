@@ -310,10 +310,14 @@ cops_registry_schema <- function() {
       source_revision TEXT,
       updated_at TEXT
     )",
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_rows_host
+    # v12: hostname is NOT an identity key — a duplicate hostname is a
+    # display property and must never fail the projection.  The canonical
+    # agent binding key is normalized bmc_ip, which IS unique among
+    # BMC-bound rows.
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_host
        ON inventory_rows(hostname) WHERE hostname IS NOT NULL AND hostname != ''",
-    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_bmc
-       ON inventory_rows(bmc_ip)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_rows_bmc
+       ON inventory_rows(bmc_ip) WHERE bmc_ip IS NOT NULL AND bmc_ip != ''",
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_rack
        ON inventory_rows(rack, ru)",
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_nat
@@ -378,7 +382,13 @@ cops_registry_schema <- function() {
 #           "Identity Conflict" forever and stay excluded from unracked
 #           scope.  Clear the marker once; live BMC collisions are now
 #           audited sync diagnostics, not asset state.
-COPS_REGISTRY_SCHEMA_VERSION <- 11L
+#  11 -> 12: hostname uniqueness removed — inventory_rows.hostname drops
+#           its UNIQUE index (duplicate hostnames are display data, never
+#           a projection failure); normalized bmc_ip gains a partial
+#           UNIQUE index as the canonical agent-bound inventory key.
+#           Duplicate bmc_ip rows in a pre-v12 projection are collapsed
+#           (first row wins) before the constraint is applied.
+COPS_REGISTRY_SCHEMA_VERSION <- 12L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -531,6 +541,33 @@ cops_registry_init <- function(con = NULL) {
   DBI::dbExecute(con,
     "UPDATE assets SET status = 'healthy'
        WHERE COALESCE(status,'') = 'identity_conflict'")
+
+  # v12: swap the hostname UNIQUE index for a plain index and enforce
+  # normalized-BMC uniqueness instead.  inventory_rows is a projection —
+  # duplicate-BMC leftovers are collapsed (lowest row_id survives) before
+  # the constraint is applied so the migration can never fail on
+  # pre-existing data.  Drops precede the schema index sweep, which
+  # recreates both indexes in their v12 form.
+  if (cur < 12L) {
+    DBI::dbWithTransaction(con, {
+      DBI::dbExecute(con, "DROP INDEX IF EXISTS idx_inventory_rows_host")
+      DBI::dbExecute(con, "DROP INDEX IF EXISTS idx_inventory_rows_bmc")
+      DBI::dbExecute(con,
+        "DELETE FROM inventory_rows WHERE row_id NOT IN (
+           SELECT MIN(row_id) FROM inventory_rows
+            WHERE bmc_ip IS NOT NULL AND bmc_ip != ''
+            GROUP BY bmc_ip)
+           AND bmc_ip IS NOT NULL AND bmc_ip != ''")
+      DBI::dbExecute(con,
+        "CREATE INDEX IF NOT EXISTS idx_inventory_rows_host
+           ON inventory_rows(hostname)
+           WHERE hostname IS NOT NULL AND hostname != ''")
+      DBI::dbExecute(con,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_rows_bmc
+           ON inventory_rows(bmc_ip)
+           WHERE bmc_ip IS NOT NULL AND bmc_ip != ''")
+    })
+  }
 
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
   # additive column migrations: on a pre-v4 database update_jobs has no
@@ -1009,6 +1046,15 @@ cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
     tryCatch(cops_inventory_frame(path), error = function(e) NULL)
   else NULL
   if (is.null(frame) && nzchar(rev)) return(invisible(cur))
+  if (!is.null(frame) && nrow(frame)) {
+    # v12: normalized bmc_ip is a UNIQUE key in the projection.  A CSV
+    # with duplicate BMC IPs must degrade to first-row-wins — never a
+    # 500 on every inventory read.  Duplicate hostnames are legal data.
+    nb <- vapply(frame$bmc_ip, function(x) {
+      n <- cops_bmc_ip_normalize(x); if (is.na(n)) "" else n
+    }, character(1))
+    frame <- frame[!(nzchar(nb) & duplicated(nb)), , drop = FALSE]
+  }
   DBI::dbWithTransaction(con, {
     DBI::dbExecute(con, "DELETE FROM inventory_rows")
     if (!is.null(frame) && nrow(frame)) {

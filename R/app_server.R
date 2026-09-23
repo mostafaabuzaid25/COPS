@@ -1273,16 +1273,21 @@ server <- function(input, output, session) {
       return()
     }
 
-    for (column in COPS_INVENTORY_COLUMNS)
-      if (!column %in% names(inventory)) inventory[[column]] <- ""
-    placeholder <- as.list(setNames(rep("", length(COPS_INVENTORY_COLUMNS)),
-                                    COPS_INVENTORY_COLUMNS))
+    placeholder <- as.list(setNames(rep("", length(COPS_INVENTORY_FILE_COLUMNS)),
+                                    COPS_INVENTORY_FILE_COLUMNS))
     placeholder$rack <- name
     placeholder$ru <- as.character(height)
     placeholder$height <- as.character(height)
-    inventory <- rbind(inventory[, COPS_INVENTORY_COLUMNS, drop = FALSE],
-                       as.data.frame(placeholder, stringsAsFactors = FALSE))
-    cops_inventory_write(inventory, rack_file)
+    res <- cops_inventory_mutate(rack_file, function(frame)
+      rbind(frame, as.data.frame(placeholder, stringsAsFactors = FALSE)),
+      actor = cops_or_dash(session_user(), "operator"),
+      op = "inventory_rack_add")
+    if (!isTRUE(res$ok)) {
+      output$add_rack_result <- renderUI(
+        div(class = "cops-commission-error",
+            cops_or_dash(res$error, "Inventory write failed.")))
+      return()
+    }
     layout_trigger(layout_trigger() + 1)
     removeModal()
     showNotification(sprintf("Added rack %s (%dU)", name, height),
@@ -1344,12 +1349,17 @@ server <- function(input, output, session) {
       return()
     }
     cops_confirm_dismiss(session)
-    remove <- !is.na(inventory$rack) & inventory$rack == rack_name
-    removed_count <- sum(remove)
-    inventory <- inventory[!remove, , drop = FALSE]
-    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(rack_file))
-    write.csv(inventory, tmp, row.names = FALSE, quote = FALSE, na = "")
-    file.rename(tmp, rack_file)
+    removed_count <- sum(!is.na(inventory$rack) & inventory$rack == rack_name)
+    res <- cops_inventory_mutate(rack_file, function(f) {
+      keep <- !(!is.na(f$rack) & f$rack == rack_name)
+      f[keep, , drop = FALSE]
+    }, actor = cops_or_dash(session_user(), "operator"),
+       op = "inventory_rack_remove")
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                       type = "error")
+      return()
+    }
     layout_trigger(layout_trigger() + 1)
     showNotification(
       sprintf("Removed rack %s (%d device%s deleted)", rack_name,
@@ -1975,63 +1985,47 @@ server <- function(input, output, session) {
       idempotency_key = cops_job_idem_key("asset.commission", base))
     rack_file <- COPS_CONFIG$racks_file
     if (nzchar(rack_file)) {
-      inventory <- cops_inventory_frame(rack_file)
-      if (is.null(inventory)) {
-        output$commission_result <- renderUI(div(class = "cops-commission-error",
-          "Inventory CSV is malformed."))
-        return()
-      }
-      # Placing an existing canonical row: carry its stored facts (BMC IP,
-      # creds, profile) into the new positioned row — live identity fields
-      # are re-hydrated by the sync pass right after the write anyway.
-      prev <- inventory[cops_inventory_match(inventory, base), , drop = FALSE]
-      inventory <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
-      ssh_host <- trimws(cops_or_dash(input$commission_ssh_host, ""))
-      if (!nzchar(ssh_host)) ssh_host <- base
       bmc_in <- trimws(cops_or_dash(input$commission_bmc_ip, ""))
-      if (!nzchar(bmc_in) && nrow(prev))
-        bmc_in <- cops_or_dash(prev$bmc_ip[1], "")
-      if (nzchar(bmc_in)) {
-        bn <- cops_bmc_ip_normalize(bmc_in)
-        if (is.na(bn)) {
-          output$commission_result <- renderUI(div(
-            class = "cops-commission-error",
-            sprintf("'%s' is not a valid BMC IP.", bmc_in)))
-          return()
+      res <- cops_inventory_mutate(rack_file, function(inventory) {
+        # Placing an existing canonical row: carry its stored facts (BMC
+        # IP, creds, profile) into the new positioned row — live identity
+        # fields are re-applied by the mutation overlay anyway.
+        prev <- inventory[cops_inventory_match(inventory, base), , drop = FALSE]
+        keep <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
+        bmc_val <- bmc_in
+        if (!nzchar(bmc_val) && nrow(prev))
+          bmc_val <- cops_or_dash(prev$bmc_ip[1], "")
+        bn <- NA_character_
+        if (nzchar(bmc_val)) bn <- cops_bmc_ip_normalize(bmc_val)
+        if (nzchar(bmc_val) && is.na(bn))
+          stop(sprintf("'%s' is not a valid BMC IP.", bmc_val))
+        if (!is.na(bn)) {
+          other_bmc <- vapply(keep$bmc_ip, cops_bmc_ip_normalize,
+                              character(1))
+          if (any(!is.na(other_bmc) & other_bmc == bn))
+            stop(sprintf("BMC IP %s is already assigned in inventory.", bn))
+          bmc_val <- bn
         }
-        # One BMC IP = one active asset — uniqueness across live rows.
-        other_bmc <- vapply(inventory$bmc_ip, cops_bmc_ip_normalize,
-                            character(1))
-        if (any(!is.na(other_bmc) & other_bmc == bn)) {
-          output$commission_result <- renderUI(div(
-            class = "cops-commission-error",
-            sprintf("BMC IP %s is already assigned in inventory.", bn)))
-          return()
-        }
-        bmc_in <- bn
-      }
-      row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
-        height = as.character(height), cluster = cluster,
-        ssh_host = ssh_host,
-        profile = node_profile,
-        bmc_ip = bmc_in,
-        bmc_user = { bu <- trimws(cops_or_dash(input$commission_bmc_user, ""))
-                     if (nzchar(bu) || !nrow(prev)) bu else cops_or_dash(prev$bmc_user[1], "") },
-        bmc_check = { bc <- trimws(cops_or_dash(input$commission_bmc_check, ""))
-                      if (nzchar(bc) || !nrow(prev)) bc else cops_or_dash(prev$bmc_check[1], "") },
-        stringsAsFactors = FALSE)
-      inventory <- rbind(inventory, row)
-      if (!cops_inventory_write(inventory, rack_file)) {
+        row <- data.frame(hostname = base, rack = rack,
+          ru = as.character(ru), height = as.character(height),
+          profile = node_profile, bmc_ip = bmc_val,
+          bmc_user = { bu <- trimws(cops_or_dash(input$commission_bmc_user, ""))
+                       if (nzchar(bu) || !nrow(prev)) bu else cops_or_dash(prev$bmc_user[1], "") },
+          bmc_check = { bc <- trimws(cops_or_dash(input$commission_bmc_check, ""))
+                        if (nzchar(bc) || !nrow(prev)) bc else cops_or_dash(prev$bmc_check[1], "") },
+          stringsAsFactors = FALSE)
+        for (col in COPS_INVENTORY_FILE_COLUMNS)
+          if (!col %in% names(row)) row[[col]] <- ""
+        rbind(keep, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
+      }, actor = cops_or_dash(session_user(), "operator"),
+         op = "inventory_commission")
+      if (!isTRUE(res$ok)) {
         cops_job_update(cjob, status = "failed", progress = 1,
                         message = "could not write inventory")
         output$commission_result <- renderUI(div(class = "cops-commission-error",
-          "Could not update inventory."))
+          cops_or_dash(res$error, "Could not update inventory.")))
         return()
       }
-      # Re-apply live agent truth by BMC key — the row's hostname/profile/
-      # bmc_ip hydrate from the live agent if one claims this BMC, so a
-      # manual edit can never freeze stale identity over a live row.
-      tryCatch(cops_inventory_live_sync(rack_file), error = function(e) NULL)
       layout_trigger(layout_trigger() + 1)
     }
 
@@ -2206,35 +2200,29 @@ server <- function(input, output, session) {
     # if the reactive hasn't refreshed yet.
     old_name <- node
 
-    inventory <- cops_inventory_frame(rack_file)
-    if (is.null(inventory)) {
+    res <- cops_inventory_mutate(rack_file, function(inventory) {
+      matched <- which(cops_inventory_match(inventory, old_name) |
+                       cops_inventory_match(inventory, new_name))
+      existing <- if (length(matched)) inventory[matched[1], , drop = FALSE] else NULL
+      if (length(matched)) inventory <- inventory[-matched, , drop = FALSE]
+      row <- data.frame(hostname = new_name, rack = new_rack,
+        ru = as.character(new_ru),
+        height = as.character(new_height),
+        profile = tolower(new_profile),
+        bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
+        bmc_user = if (!is.null(existing)) existing$bmc_user else "",
+        bmc_check = if (!is.null(existing)) existing$bmc_check else "",
+        stringsAsFactors = FALSE)
+      for (col in COPS_INVENTORY_FILE_COLUMNS)
+        if (!col %in% names(row)) row[[col]] <- ""
+      rbind(inventory, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
+    }, actor = cops_or_dash(session_user(), "operator"),
+       op = "inventory_edit_ru")
+    if (!isTRUE(res$ok)) {
       output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
-        "Inventory CSV is malformed."))
+        cops_or_dash(res$error, "Could not update inventory.")))
       return()
     }
-    matched <- which(cops_inventory_match(inventory, old_name) |
-                     cops_inventory_match(inventory, new_name))
-    existing <- if (length(matched)) inventory[matched[1], , drop = FALSE] else NULL
-    if (length(matched)) inventory <- inventory[-matched, , drop = FALSE]
-    new_cluster <- cops_or_dash(input$edit_ru_cluster, "unassigned")
-    if (!nzchar(new_cluster)) new_cluster <- "unassigned"
-    row <- data.frame(hostname = new_name, rack = new_rack,
-      ru = as.character(new_ru),
-      height = as.character(new_height), cluster = new_cluster,
-      ssh_host = if (!is.null(existing) && identical(new_name, old_name)) existing$ssh_host else "",
-      profile = tolower(new_profile),
-      bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
-      bmc_user = if (!is.null(existing)) existing$bmc_user else "",
-      bmc_check = if (!is.null(existing)) existing$bmc_check else "",
-      stringsAsFactors = FALSE)
-    inventory <- rbind(inventory, row)
-    if (!cops_inventory_write(inventory, rack_file)) {
-      output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
-        "Could not update inventory."))
-      return()
-    }
-    # Placement/operator edits stand; live-owned identity re-applies.
-    tryCatch(cops_inventory_live_sync(rack_file), error = function(e) NULL)
     layout_trigger(layout_trigger() + 1)
     removeModal()
     loc <- if (is_pdu) sprintf("bay %s", new_ru) else sprintf("U%d", new_ru)
@@ -8184,8 +8172,13 @@ server <- function(input, output, session) {
                                "inventory:import", session,
                                session_token)) return()
     path <- tryCatch(cops_racks_path(), error = function(e) "")
-    ok <- tryCatch(cops_inventory_write(res$frame, path),
-                   error = function(e) FALSE)
+    # One mutation path: lock + live overlay + backup + atomic write +
+    # inventory_rows refresh + audit — imported rows bound to live agents
+    # get live identity re-applied inside the same write.
+    res_mut <- cops_inventory_mutate(path, function(f) res$frame,
+      actor = cops_or_dash(session_user(), "user"),
+      op = "inventory_csv_import")
+    ok <- isTRUE(res_mut$ok)
     rep <- res$report
     q <- rep[rep$action == "QUARANTINE", , drop = FALSE]
     if (nrow(q)) {
@@ -8194,9 +8187,6 @@ server <- function(input, output, session) {
     }
     removeModal()
     if (isTRUE(ok)) {
-      # Imported rows bound to live agents get live identity re-applied
-      # immediately — the file never lags live truth.
-      tryCatch(cops_inventory_live_sync(path), error = function(e) NULL)
       showNotification(sprintf(
         "Imported %d rows (%d quarantined — see %s.quarantined.csv)",
         nrow(res$frame), nrow(q), path), type = "message", duration = 8)
@@ -8980,6 +8970,7 @@ server <- function(input, output, session) {
   # Track which inventory row is being edited
   inv_edit_idx <- reactiveVal(NULL)
   inv_del_pending <- reactiveVal(NULL)
+  bulk_live_rows <- reactiveVal(NULL)   # live-bound rows open in Bulk Edit
   inv_form_ru_init <- reactiveVal("")
 
   # RU control swaps to a bay selector for vertical zero-U PDUs — the only
@@ -9038,22 +9029,59 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     inv_edit_idx(NULL)
-    # Load current inventory as text
     racks_path <- cops_racks_path()
-    current_text <- ""
-    if (cops_fs_exists(racks_path)) {
-      inventory <- tryCatch(read.csv(racks_path, stringsAsFactors = FALSE,
-                                     colClasses = "character", check.names = FALSE),
-                            error = function(e) NULL)
-      if (!is.null(inventory) && nrow(inventory) > 0) {
-        if (!"hostname" %in% names(inventory) && "device" %in% names(inventory))
-          inventory$hostname <- inventory$device
-        for (column in COPS_INVENTORY_FILE_COLUMNS)
-          if (!column %in% names(inventory)) inventory[[column]] <- ""
-        inventory <- inventory[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
-        data_lines <- apply(inventory, 1, function(row) paste(row, collapse = ","))
-        current_text <- paste(data_lines, collapse = "\n")
-      }
+    # The editor must show canonical truth — force a LOCAL live sync
+    # (registry + file only, never a network call) before reading.
+    tryCatch(cops_inventory_live_sync_maybe(racks_path, force = TRUE),
+             error = function(e) NULL)
+    frame <- cops_inventory_csv_read(racks_path)
+    if (is.null(frame)) frame <- as.data.frame(setNames(
+      replicate(length(COPS_INVENTORY_FILE_COLUMNS), character(0),
+                simplify = FALSE),
+      COPS_INVENTORY_FILE_COLUMNS), stringsAsFactors = FALSE)
+    # Live-bound rows: identity fields are read-only live values — the
+    # agent owns hostname/bmc_ip/profile.  Only placement (rack/RU/
+    # height) and BMC credential metadata stay editable, per row.
+    live_keys <- cops_inventory_live_keys()
+    row_bmc <- if (nrow(frame))
+      vapply(frame$bmc_ip, cops_bmc_ip_normalize, character(1))
+    else character(0)
+    is_live <- !is.na(row_bmc) & row_bmc %in% live_keys
+    live_rows <- frame[is_live, , drop = FALSE]
+    edit_rows <- frame[!is_live, , drop = FALSE]
+    bulk_live_rows(live_rows)
+    current_text <- if (nrow(edit_rows))
+      paste(apply(edit_rows, 1, function(row) paste(row, collapse = ",")),
+            collapse = "\n") else ""
+    live_ui <- NULL
+    if (nrow(live_rows)) {
+      live_ui <- tagList(
+        div(class = "cops-muted",
+            sprintf("%d LIVE row(s) — hostname, BMC IP and profile are ",
+                    nrow(live_rows)),
+            "read-only agent truth; only RACK / RU / HEIGHT / BMC USER / ",
+            "BMC CHECK are editable here."),
+        div(class = "cops-bulk-live",
+          style = "max-height: 300px; overflow-y: auto;",
+          lapply(seq_len(nrow(live_rows)), function(i) {
+            div(class = "cops-bulk-live-row",
+              style = "display:flex; gap:6px; align-items:center; margin:2px 0;",
+              tags$code(style = "min-width:16em;", live_rows$hostname[i]),
+              tags$code(style = "min-width:10em;", live_rows$bmc_ip[i]),
+              span(class = "cops-pill cops-pill-neutral",
+                   live_rows$profile[i]),
+              textInput(paste0("bulk_live_rack_", i), NULL,
+                        value = live_rows$rack[i], width = "7em"),
+              textInput(paste0("bulk_live_ru_", i), NULL,
+                        value = live_rows$ru[i], width = "5em"),
+              textInput(paste0("bulk_live_height_", i), NULL,
+                        value = live_rows$height[i], width = "5em"),
+              textInput(paste0("bulk_live_bmc_user_", i), NULL,
+                        value = live_rows$bmc_user[i], width = "8em"),
+              textInput(paste0("bulk_live_bmc_check_", i), NULL,
+                        value = live_rows$bmc_check[i], width = "8em"))
+          })),
+        hr())
     }
     showModal(modalDialog(
       title = "Bulk Edit Inventory",
@@ -9061,28 +9089,15 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("inv_bulk_save", "Replace All", class = "btn btn-success")
+        actionButton("inv_bulk_save", "Save", class = "btn btn-success")
       ),
+      live_ui,
       div(class = "cops-muted",
-          "Edit all inventory rows below. This REPLACES the entire inventory."),
-      br(),
-      div(class = "cops-inventory-headers",
-        "HOSTNAME | RACK | RU | HEIGHT | PROFILE | BMC IP | BMC USER | BMC Check"),
-      div(class = "cops-inventory-example",
-        "node01,RACK-01,24,1,cpu,10.0.0.1,root,ipmi_inband"),
-      br(),
-      div(class = "cops-muted",
-          "Fields are comma-separated. HOSTNAME, RACK and RU are required. ",
-          "CLUSTER, HIGH-BW, LOW-BW and SSH-HOST are no longer stored here — ",
-          "the enrolled agent populates them live and overwrites legacy values."),
-      div(class = "cops-muted",
-          "Rows bound to a live agent (BMC IP match) are LIVE: hostname, ",
-          "BMC IP and profile edits are re-applied from the agent on save. ",
-          "Only rack/RU/height/BMC credentials take effect for live rows."),
-      br(),
+          "Edit all offline/manual rows below — one CSV row per line. ",
+          "HOSTNAME | RACK | RU | HEIGHT | PROFILE | BMC IP | BMC USER | BMC Check"),
       textAreaInput("inv_bulk_text", NULL,
-        value = current_text, rows = 20, width = "100%",
-        placeholder = "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,ipmi_inband")
+        value = current_text, rows = 16, width = "100%",
+        placeholder = "node01,RACK-01,24,1,cpu,10.0.0.1,root,ipmi_inband")
     ))
   })
 
@@ -9144,6 +9159,24 @@ server <- function(input, output, session) {
     bmc_ip    <- trimws(input$inv_form_bmc_ip)
     bmc_user  <- trimws(input$inv_form_bmc_user)
     bmc_check <- trimws(input$inv_form_bmc_check)
+    # Live-bound edit: the modal renders no identity inputs — take the
+    # stored row's hostname/profile/bmc_ip for validation and write.
+    live_bound <- FALSE
+    stored_row <- NULL
+    edit_idx <- inv_edit_idx()
+    if (!is.null(edit_idx)) {
+      stored_row <- tryCatch(
+        cops_inventory_row_by_hostname(edit_idx), error = function(e) NULL)
+      if (!is.null(stored_row)) {
+        en <- cops_bmc_ip_normalize(cops_or_dash(stored_row$bmc_ip, ""))
+        if (!is.na(en) && en %in% cops_inventory_live_keys()) {
+          live_bound <- TRUE
+          hostname <- stored_row$hostname
+          profile  <- cops_or_dash(stored_row$profile, "generic")
+          bmc_ip   <- cops_or_dash(stored_row$bmc_ip, "")
+        }
+      }
+    }
     if (!nzchar(hostname)) {
       showNotification("Hostname is required", type = "error")
       return()
@@ -9172,34 +9205,24 @@ server <- function(input, output, session) {
     if (identical(kind, "pdu")) height <- 0L
 
     racks_path <- cops_racks_path()
-    lines <- if (cops_fs_exists(racks_path)) readLines(racks_path, warn = FALSE) else character(0)
-    out <- COPS_INVENTORY_HEADER
-    edit_idx <- inv_edit_idx()
-
-    for (line in lines) {
-      trimmed <- trimws(line)
-      if (!nzchar(trimmed) || startsWith(trimmed, "#") ||
-          startsWith(trimmed, "rack,") ||
-          startsWith(trimmed, "hostname,")) next
-      fields <- strsplit(trimmed, ",")[[1]]
-      # Skip the row being edited (overwrite)
-      if (!is.null(edit_idx) && length(fields) >= 1 && trimws(fields[1]) == edit_idx) next
-      # Migrate legacy rows carrying the removed `type` column (position 5).
-      if (length(fields) == length(COPS_INVENTORY_FILE_COLUMNS) + 1L)
-        fields <- fields[-5L]
-      out <- c(out, paste(trimws(fields), collapse = ","))
+    res <- cops_inventory_mutate(racks_path, function(inventory) {
+      if (!is.null(edit_idx))
+        inventory <- inventory[trimws(inventory$hostname) != edit_idx, ,
+                               drop = FALSE]
+      row <- data.frame(hostname = hostname, rack = rack,
+        ru = ru, height = as.character(as.integer(height)),
+        profile = profile, bmc_ip = bmc_ip, bmc_user = bmc_user,
+        bmc_check = bmc_check, stringsAsFactors = FALSE)
+      for (col in COPS_INVENTORY_FILE_COLUMNS)
+        if (!col %in% names(row)) row[[col]] <- ""
+      rbind(inventory, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
+    }, actor = cops_or_dash(session_user(), "operator"),
+       op = "inventory_row_save")
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                       type = "error")
+      return()
     }
-    # Add the new/edited row in canonical file order — identity columns are
-    # derived live from the agent registry, never persisted here.  `ru` is
-    # character data (a PDU bay "1.N" or an integer string).
-    out <- c(out, paste(
-      c(hostname, rack, ru, as.integer(height),
-        profile, bmc_ip, bmc_user, bmc_check),
-      collapse = ","))
-    writeLines(out, racks_path)
-    # Live truth re-applies — a live-bound row's identity fields come
-    # from the agent, not this form.
-    tryCatch(cops_inventory_live_sync(racks_path), error = function(e) NULL)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
@@ -9209,36 +9232,28 @@ server <- function(input, output, session) {
                      type = "message", duration = 3)
   })
 
-  # Save from Bulk Edit modal (replace all)
+  # Save from Bulk Edit modal — offline rows from the text area plus the
+  # live rows' editable placement/credential fields; live identity fields
+  # (hostname/bmc_ip/profile) are never taken from the form — the stored
+  # BMC-key row keeps its key and the live overlay re-asserts the rest.
   observeEvent(input$inv_bulk_save, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
-    text <- input$inv_bulk_text
+    text <- cops_or_dash(input$inv_bulk_text, "")
     racks_path <- cops_racks_path()
-    header <- COPS_INVENTORY_HEADER
-    if (is.null(text) || !nzchar(trimws(text))) {
-      # Empty = clear inventory
-      writeLines(header, racks_path)
-      layout_trigger(layout_trigger() + 1)
-      inv_table_trigger(inv_table_trigger() + 1)
-      removeModal()
-      showNotification("Inventory cleared", type = "message", duration = 3)
-      return()
-    }
-    lines <- strsplit(trimws(text), "\n")[[1]]
+    live_rows <- bulk_live_rows()
+    if (is.null(live_rows)) live_rows <- data.frame(
+      hostname = character(0), stringsAsFactors = FALSE)
+    lines <- strsplit(trimws(text), "\n", fixed = TRUE)[[1]]
     lines <- trimws(lines)
     # Drop comment lines, blank lines, and a pasted header
     lines <- lines[nzchar(lines) &
                    !startsWith(lines, "#") &
                    !startsWith(lines, "rack,") &
                    !startsWith(lines, "hostname,")]
-    if (length(lines) == 0) {
-      showNotification("No valid rows found", type = "error")
-      return()
-    }
     n_cols <- length(COPS_INVENTORY_FILE_COLUMNS)
     errors <- character(0)
-    valid <- character(0)
+    parsed_rows <- list()
     for (i in seq_along(lines)) {
       parsed <- tryCatch(read.csv(text = lines[i], header = FALSE,
                                   stringsAsFactors = FALSE, colClasses = "character",
@@ -9264,7 +9279,7 @@ server <- function(input, output, session) {
       # Placement sanity through the central parser: blank RU is allowed
       # (unplaced inventory); a non-blank value must parse for its kind —
       # vertical PDUs take bays 1.1-1.4, other kinds an integer RU.
-      if (nzchar(fields[3L]) && exists("cops_parse_placement", mode = "function")) {
+      if (nzchar(fields[3L])) {
         fkind <- cops_kind_from_profile(tolower(fields[5L]), fields[1L])
         fplace <- cops_parse_placement(fields[3L], fkind)
         if (!isTRUE(fplace$ok)) {
@@ -9272,29 +9287,68 @@ server <- function(input, output, session) {
           next
         }
       }
-      valid <- c(valid, paste(fields, collapse = ","))
+      parsed_rows[[length(parsed_rows) + 1L]] <- as.list(
+        setNames(fields, COPS_INVENTORY_FILE_COLUMNS))
+    }
+    # Live rows: read the editable placement/credential inputs; identity
+    # columns stay the stored live values (the form never carried them).
+    live_out <- list()
+    for (i in seq_len(nrow(live_rows))) {
+      live_out[[length(live_out) + 1L]] <- list(
+        hostname = live_rows$hostname[i],
+        rack = trimws(cops_or_dash(input[[paste0("bulk_live_rack_", i)]],
+                                   live_rows$rack[i])),
+        ru = trimws(cops_or_dash(input[[paste0("bulk_live_ru_", i)]],
+                                 live_rows$ru[i])),
+        height = trimws(cops_or_dash(input[[paste0("bulk_live_height_", i)]],
+                                     live_rows$height[i])),
+        profile = live_rows$profile[i],
+        bmc_ip = live_rows$bmc_ip[i],
+        bmc_user = trimws(cops_or_dash(input[[paste0("bulk_live_bmc_user_", i)]],
+                                       live_rows$bmc_user[i])),
+        bmc_check = trimws(cops_or_dash(input[[paste0("bulk_live_bmc_check_", i)]],
+                                        live_rows$bmc_check[i])))
     }
     if (length(errors) > 0) {
       showNotification(sprintf("%d error(s) found", length(errors)), type = "error")
       return()
     }
-    out <- c(header, valid)
-    writeLines(out, racks_path)
-    # Re-apply live truth — edits to live-bound rows' identity fields are
-    # replaced by the agent's reported values (live rows are read-only).
-    live_rep <- tryCatch(cops_inventory_live_sync(racks_path),
-                         error = function(e) NULL)
+    if (!length(parsed_rows) && !length(live_out)) {
+      # Empty = clear inventory
+      res <- cops_inventory_mutate(racks_path, function(f)
+        f[0, , drop = FALSE],
+        actor = cops_or_dash(session_user(), "operator"),
+        op = "inventory_bulk_clear")
+      if (!isTRUE(res$ok)) {
+        showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                         type = "error")
+        return()
+      }
+      layout_trigger(layout_trigger() + 1)
+      inv_table_trigger(inv_table_trigger() + 1)
+      removeModal()
+      showNotification("Inventory cleared", type = "message", duration = 3)
+      return()
+    }
+    all_rows <- c(parsed_rows, live_out)
+    res <- cops_inventory_mutate(racks_path, function(f) {
+      out <- do.call(rbind, lapply(all_rows, function(r)
+        as.data.frame(r, stringsAsFactors = FALSE)))
+      for (col in COPS_INVENTORY_FILE_COLUMNS)
+        if (!col %in% names(out)) out[[col]] <- ""
+      out[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
+    }, actor = cops_or_dash(session_user(), "operator"),
+       op = "inventory_bulk_save")
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                       type = "error")
+      return()
+    }
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
-    live_note <- if (!is.null(live_rep) &&
-                     (live_rep$hostname_updated + live_rep$profile_updated +
-                      live_rep$appended) > 0L)
-      sprintf(" — %d live row(s) re-applied from agents",
-              live_rep$hostname_updated + live_rep$profile_updated +
-              live_rep$appended) else ""
-    showNotification(sprintf("Replaced inventory with %d entries%s",
-                             length(valid), live_note),
+    showNotification(sprintf("Saved inventory: %d rows (%d live)",
+                             length(all_rows), length(live_out)),
                      type = "message", duration = 4)
   })
 
@@ -9315,6 +9369,14 @@ server <- function(input, output, session) {
     }
     inv_edit_idx(dev_name)
     inv_form_ru_init(cops_or_dash(row$ru, ""))
+    # Live-bound row: hostname/profile/BMC IP are read-only live truth —
+    # only placement and BMC credential metadata are editable.  A typo
+    # can never replace a live agent's BMC identity.
+    row_nbmc <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
+    live_bound <- !is.na(row_nbmc) && row_nbmc %in% cops_inventory_live_keys()
+    id_field <- function(lbl, val) div(class = "cops-commission-row",
+      style = "display:flex; justify-content:space-between; padding:2px 0;",
+      span(class = "cops-muted", lbl), tags$code(val))
     showModal(modalDialog(
       title = sprintf("Edit %s", dev_name),
       size = "m",
@@ -9323,16 +9385,25 @@ server <- function(input, output, session) {
         modalButton("Cancel"),
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
-      textInput("inv_form_hostname", "Hostname", value = dev_name),
+      if (live_bound) tagList(
+        div(class = "cops-pill cops-pill-good", "LIVE AGENT"),
+        id_field("Hostname", dev_name),
+        id_field("Profile", cops_or_dash(row$profile, "")),
+        id_field("BMC IP", cops_or_dash(row$bmc_ip, "")),
+        div(class = "cops-muted", "Identity fields are agent-owned (read-only)."))
+      else
+        textInput("inv_form_hostname", "Hostname", value = dev_name),
       textInput("inv_form_rack", "Rack",
                 value = cops_or_dash(row$rack, "")),
       uiOutput("inv_form_ru_ui"),
       textInput("inv_form_height", "Height (U)",
                 value = cops_or_dash(row$height, "")),
-      textInput("inv_form_profile", "Profile",
-                value = cops_or_dash(row$profile, "")),
-      textInput("inv_form_bmc_ip", "BMC IP",
-                value = cops_or_dash(row$bmc_ip, "")),
+      if (!live_bound)
+        textInput("inv_form_profile", "Profile",
+                  value = cops_or_dash(row$profile, "")),
+      if (!live_bound)
+        textInput("inv_form_bmc_ip", "BMC IP",
+                  value = cops_or_dash(row$bmc_ip, "")),
       textInput("inv_form_bmc_user", "BMC User",
                 value = cops_or_dash(row$bmc_user, "")),
       textInput("inv_form_bmc_check", "BMC Check",
@@ -9382,18 +9453,15 @@ server <- function(input, output, session) {
                        duration = 4)
       return()
     }
-    lines <- readLines(racks_path, warn = FALSE)
-    out <- COPS_INVENTORY_HEADER
-    for (line in lines) {
-      trimmed <- trimws(line)
-      if (!nzchar(trimmed) || startsWith(trimmed, "#") ||
-          startsWith(trimmed, "rack,") ||
-          startsWith(trimmed, "hostname,")) next
-      fields <- strsplit(trimmed, ",")[[1]]
-      if (length(fields) >= 1 && trimws(fields[1]) == dev_name) next
-      out <- c(out, trimmed)
+    res <- cops_inventory_mutate(racks_path, function(inventory)
+      inventory[trimws(inventory$hostname) != dev_name, , drop = FALSE],
+      actor = cops_or_dash(session_user(), "operator"),
+      op = "inventory_row_delete")
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                       type = "error")
+      return()
     }
-    writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     showNotification(sprintf("Removed %s from inventory", dev_name),
@@ -9497,11 +9565,17 @@ server <- function(input, output, session) {
                        type = "error")
       return()
     }
-    # No issues — replace the live racks file.
-    file.rename(tmp, racks_path)
-    on.exit(NULL, add = TRUE)  # cancel tmp unlink now that it is the live file
-    # Live truth re-applies over pasted rows bound to live agents.
-    tryCatch(cops_inventory_live_sync(racks_path), error = function(e) NULL)
+    # No issues — replace the live racks file through the one mutation
+    # path (lock + live-truth overlay + backup + atomic write + refresh).
+    new_frame <- cops_inventory_csv_read(tmp)
+    res <- cops_inventory_mutate(racks_path, function(f) new_frame,
+      actor = cops_or_dash(session_user(), "operator"),
+      op = "inventory_paste_apply")
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                       type = "error")
+      return()
+    }
     # Update BMC map with new entries (merge with existing)
     bmc_path <- cops_bmc_map_path()
     if (length(bmc_entries) > 0) {
@@ -9573,7 +9647,15 @@ server <- function(input, output, session) {
                                session_token)) return()
     racks_path <- cops_racks_path()
     # Wipe the rack CSV completely — canonical header only, no devices
-    writeLines(COPS_INVENTORY_HEADER, racks_path)
+    res <- cops_inventory_mutate(racks_path, function(f)
+      f[0, , drop = FALSE],
+      actor = cops_or_dash(session_user(), "operator"),
+      op = "inventory_clear")
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "Inventory write failed"),
+                       type = "error")
+      return()
+    }
     # Clear the BMC map too
     bmc_path <- cops_bmc_map_path()
     if (cops_fs_exists(bmc_path)) writeLines(character(0), bmc_path)

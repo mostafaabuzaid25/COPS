@@ -126,7 +126,7 @@ rows <- csv_rows()
 expect_true("comp401-renamed" %in% rows$hostname, "CSV follows live hostname")
 
 # =============================================================================
-# Duplicate live BMC claims -> freshest wins, collision reported
+# Duplicate live BMC claims -> FAIL SAFE: no winner, no mutation
 # =============================================================================
 new_t <- cops_registry_now()
 old_t <- format(as.POSIXct(new_t, tz = "UTC",
@@ -140,8 +140,26 @@ cops_registry_upsert_asset(live_agent(
   last_seen = new_t), con)
 live <- cops_inventory_live_by_bmc()
 expect_true(!is.null(live$collisions), "BMC collision detected")
-expect_equal(live$collisions$kept, "node-dup-new",
-             "freshest heartbeat wins the BMC key")
+expect_equal(live$collisions$bmc_ip, "10.0.230.9",
+             "collision reports the contended key")
+expect_equal(live$collided_keys, 1L, "one collided key")
+expect_true(is.null(live$map[["10.0.230.9"]]),
+            "collided key has NO live mapping — neither claimant mutates")
+# The canonical CSV row for a collided key must not oscillate.
+writeLines(c(COPS_INVENTORY_HEADER,
+  "dup-anchor,KH01,30,1,cpu,10.0.230.9,root,open"),
+  file.path(tmp, "racks-collide.csv"))
+collide_rep <- cops_inventory_live_sync(file.path(tmp, "racks-collide.csv"))
+crows <- read.csv(file.path(tmp, "racks-collide.csv"),
+                  stringsAsFactors = FALSE)
+expect_true(!any(crows$hostname %in% c("dup-old", "dup-new")),
+            "neither colliding claimant is appended")
+expect_true("dup-anchor" %in% crows$hostname,
+            "canonical row retained under collision")
+crow <- crows[crows$hostname == "dup-anchor", ]
+expect_equal(crow$hostname, "dup-anchor",
+             "collided key's canonical row keeps its hostname")
+expect_equal(crow$rack, "KH01", "collided row keeps its placement")
 
 # =============================================================================
 # Dirty-mark coalescing
@@ -224,11 +242,38 @@ dup_assets <- do.call(rbind, lapply(list(
   live_agent("node-cobind01", "agent-cobind01", "cobind01",
              "10.0.0.50", profile = "cpu")), as.data.frame,
   stringsAsFactors = FALSE))
-repd2 <- cops_inventory_live_sync(dupcsv, assets = dup_assets)
-expect_equal(sort(repd2$dup_merged), sort(c("rdsski01", "hpctransfer1")),
-             "both dup hostnames merged")
-expect_equal(repd2$hostname_bound, "cobind01",
-             "blank-BMC singleton row bound by hostname")
+# Runtime sync is pure BMC-key: it must NOT merge duplicate hostnames
+# and must NOT hostname-bind — it appends a canonical Not-placed row for
+# an unmatched live agent even when a same-named blank-BMC row exists.
+rep_sync <- cops_inventory_live_sync(dupcsv, assets = dup_assets)
+expect_true(is.null(rep_sync$dup_merged), "runtime sync never merges")
+expect_true(is.null(rep_sync$hostname_bound),
+            "runtime sync never hostname-binds")
+srows <- read.csv(dupcsv, stringsAsFactors = FALSE, colClasses = "character",
+                  check.names = FALSE)
+expect_equal(sum(tolower(srows$hostname) == "rdsski01"), 2L,
+             "runtime sync leaves the duplicate hostname in place")
+expect_true(any(srows$hostname == "cobind01" & srows$bmc_ip == "10.0.0.50" &
+                srows$rack == ""),
+            "unmatched live agent appended Not placed despite name twin")
+# Projection still succeeds — hostname is not UNIQUE (schema v12).
+cops_inventory_rows_refresh(dupcsv, con = con, force = TRUE)
+# And the offline same-name row is byte-identical: matching hostname is
+# irrelevant without a BMC key.
+op <- srows[srows$hostname == "rdsski01" & srows$bmc_ip == "", ]
+expect_equal(nrow(op), 1L, "offline blank-BMC row preserved")
+expect_equal(op$rack, "KH22", "offline placement untouched by sync")
+
+# The one-time migration is the only path that reconciles duplicates.
+repd2 <- cops_inventory_migrate_bmc_keys(dupcsv, dry_run = TRUE,
+                                         assets = dup_assets)
+expect_true(repd2$changed, "migration dry_run reports pending changes")
+before_txt <- paste(readLines(dupcsv, warn = FALSE), collapse = "\n")
+repd2 <- cops_inventory_migrate_bmc_keys(dupcsv, dry_run = FALSE,
+                                         assets = dup_assets)
+expect_equal(sort(repd2$dup_merged),
+             sort(c("rdsski01", "hpctransfer1", "cobind01")),
+             "migration merges all dup hostnames")
 expect_equal(nrow(drows_all <- read.csv(dupcsv, stringsAsFactors = FALSE,
              colClasses = "character", check.names = FALSE)), 6L,
              "two dup rows dropped, all singletons preserved")
@@ -255,9 +300,42 @@ expect_equal(hb$bmc_ip, "192.168.191.206",
 expect_equal(hb$rack, "KH10", "operator rack preserved on dup merge")
 expect_equal(hb$ru, "26", "operator RU preserved on dup merge")
 cb <- drows[drows$hostname == "cobind01", ]
-expect_equal(cb$bmc_ip, "10.0.0.50", "hostname-bind writes live BMC")
-expect_equal(cb$rack, "KH30", "hostname-bind keeps operator placement")
-# Projection must succeed — a surviving dup would trip the UNIQUE index.
+expect_equal(cb$bmc_ip, "10.0.0.50", "merge survivor keeps live BMC")
+expect_equal(cb$rack, "KH30", "merge survivor inherits operator placement")
+
+# Pure migration hostname-bind: a blank-BMC row named like a live agent
+# (no appended twin) takes the live BMC key — migration-only behavior.
+bindcsv <- file.path(tmp, "racks-bind.csv")
+writeLines(c(
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+  "sole01,KH40,08,2,cpu,,root,ipmi"), bindcsv)
+bind_assets <- as.data.frame(live_agent(
+  "node-sole01", "agent-sole01", "sole01", "10.0.0.60",
+  profile = "cpu"), stringsAsFactors = FALSE)
+repb <- cops_inventory_migrate_bmc_keys(bindcsv, dry_run = FALSE,
+                                        assets = bind_assets)
+expect_equal(repb$hostname_bound, "sole01",
+             "migration binds blank-BMC row by hostname")
+brows <- read.csv(bindcsv, stringsAsFactors = FALSE,
+                  colClasses = "character", check.names = FALSE)
+expect_equal(brows$bmc_ip[1], "10.0.0.60", "bind writes live BMC key")
+expect_equal(brows$rack[1], "KH40", "bind keeps operator placement")
+expect_equal(brows$ru[1], "08", "bind keeps operator RU")
+# And runtime sync alone would NOT have bound it.
+bindcsv2 <- file.path(tmp, "racks-bind2.csv")
+writeLines(c(
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+  "sole02,KH40,09,2,cpu,,root,ipmi"), bindcsv2)
+bind_assets2 <- as.data.frame(live_agent(
+  "node-sole02", "agent-sole02", "sole02", "10.0.0.61",
+  profile = "cpu"), stringsAsFactors = FALSE)
+cops_inventory_live_sync(bindcsv2, assets = bind_assets2)
+b2 <- read.csv(bindcsv2, stringsAsFactors = FALSE,
+               colClasses = "character", check.names = FALSE)
+expect_equal(b2$bmc_ip[b2$hostname == "sole02" & b2$rack == "KH40"], "",
+             "runtime sync leaves blank-BMC same-name row untouched")
+expect_equal(sum(b2$hostname == "sole02"), 2L,
+             "runtime sync appends instead of hostname-binding")
 cops_inventory_rows_refresh(dupcsv, con = con, force = TRUE)
 
 # =============================================================================
