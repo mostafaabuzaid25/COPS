@@ -107,3 +107,769 @@
   merely for testing.
 - Production racks.csv must not be automatically repaired.
 - Unknown agents cannot self-commission.
+
+==================================================
+MANDATORY SOFTWARE-WIDE CHANGE VERIFICATION RULE
+==================================================
+
+THIS RULE APPLIES TO EVERY COPS CHANGE.
+
+A change is NOT complete merely because:
+
+    the edited module parses
+    its unit test passes
+    its local API handler works
+    the function returns the expected value
+
+MODULE-ONLY VERIFICATION IS INSUFFICIENT.
+
+Every code change must prove that the change is correctly WIRED into the
+whole COPS application and does not break software outside the edited module.
+
+==================================================
+CORE RULE
+==================================================
+
+CHANGE
+    ↓
+TRACE ALL CONSUMERS
+    ↓
+VERIFY WIRING
+    ↓
+VERIFY INTEGRATION
+    ↓
+VERIFY UI IF USER-VISIBLE
+    ↓
+VERIFY SOFTWARE-WIDE REGRESSION
+    ↓
+PROVIDE EVIDENCE
+    ↓
+ONLY THEN CALL IT COMPLETE
+
+No evidence:
+
+    NOT VERIFIED
+
+Module test only:
+
+    NOT COMPLETE
+
+==================================================
+1. SOFTWARE-WIDE IMPACT ANALYSIS IS REQUIRED
+==================================================
+
+Before editing, search the whole repository for:
+
+    function name
+    API route
+    event/input ID
+    output ID
+    database field
+    config key
+    state name
+    job type
+    capability
+    CSS class
+    JS event
+    source/import registration
+    documentation references
+    tests
+
+Identify:
+
+    producers
+    consumers
+    UI consumers
+    API consumers
+    database consumers
+    background jobs
+    caches/read models
+    reports
+    exports
+    documentation
+    compatibility paths
+
+Do not assume a function is isolated because it lives in one file.
+
+==================================================
+2. VERIFY SOURCE / LOAD WIRING
+==================================================
+
+For every new file or moved function prove that it is actually loaded.
+
+Check:
+
+    R/app_sources.R
+    app.R
+    source(...)
+    package/module imports
+    JS/CSS includes
+    worker bootstrap
+    CLI bootstrap
+    API router registration
+
+A new function existing on disk is NOT evidence that COPS uses it.
+
+Required proof:
+
+    file is sourced
+    dependency order is correct
+    runtime consumer resolves the function
+
+==================================================
+3. VERIFY BACKEND → API → UI WIRING
+==================================================
+
+For every user-facing change trace the entire path.
+
+Example:
+
+    UI control
+        ↓
+    browser event
+        ↓
+    Shiny input / JS request
+        ↓
+    server observer/API route
+        ↓
+    service/helper
+        ↓
+    database/file/runtime action
+        ↓
+    response
+        ↓
+    UI refresh
+        ↓
+    rendered final state
+
+Every link must be verified.
+
+Do not stop at:
+
+    backend function works
+
+or:
+
+    button exists
+
+==================================================
+4. UI CONTROLS MUST BE PROVEN WIRED
+==================================================
+
+Whenever a UI control is added, renamed, removed, or behavior changes,
+verify:
+
+    element exists in rendered DOM
+    expected ID is correct
+    event listener is registered
+    Shiny input reaches server
+    server observer actually fires
+    authorization gate passes/fails correctly
+    backend operation executes
+    success/error response returns
+    UI updates after result
+    state remains correct after refresh/reload
+
+For JS-driven controls also verify:
+
+    no stale selector
+    no duplicate handler
+    no recursive event loop
+    no uncaught Promise
+    no console error
+
+==================================================
+5. UI CHANGE REQUIRES REAL BROWSER EVIDENCE
+==================================================
+
+Static source inspection is NOT sufficient for user-visible behavior.
+
+Use the isolated COPS browser fixture / Playwright verification.
+
+Verify the actual click path.
+
+Example:
+
+    open page
+    locate control
+    click/change value
+    observe request/input
+    observe backend effect
+    observe rendered result
+
+Screens existing in source code do not count as wired.
+
+==================================================
+6. BACKEND CHANGE STILL REQUIRES UI-CONSUMER AUDIT
+==================================================
+
+Even if the task is "backend only":
+
+search for every UI/API consumer of the changed contract.
+
+Example:
+
+changing:
+
+    field name
+    state value
+    profile representation
+    job state
+    inventory representation
+
+requires checking:
+
+    table renderers
+    filters
+    badges
+    drawers
+    reports
+    exports
+    API responses
+    JavaScript
+    browser tests
+
+If there genuinely is no UI impact, prove that by repository-wide search
+and state it explicitly.
+
+==================================================
+7. SHARED CONTRACT CHANGE = TEST ALL CONSUMERS
+==================================================
+
+If a shared contract changes, testing only the owning module is prohibited.
+
+Shared contracts include:
+
+    asset/profile fields
+    racks.csv
+    jobs schema/state
+    Agent heartbeat
+    inventory_rows
+    permissions
+    API response envelopes
+    cache generation
+    notification state
+    rack/node telemetry
+    route/session contracts
+
+Required:
+
+    enumerate affected consumers
+    update them
+    test them
+
+==================================================
+8. DATABASE / FILE CHANGE VERIFICATION
+==================================================
+
+For schema or persistence changes verify:
+
+    writer
+    reader
+    migration
+    existing data compatibility
+    cache/read-model refresh
+    reload behavior
+    export behavior
+    API behavior
+    UI rendering
+
+A successful INSERT/UPDATE is not enough.
+
+Test:
+
+    write
+        ↓
+    close/reopen/reload
+        ↓
+    read
+        ↓
+    render/use
+
+==================================================
+9. SAVE/PERSISTENCE CHANGES REQUIRE ROUND-TRIP TEST
+==================================================
+
+For configuration changes:
+
+    change
+    save
+    reload process/session
+    read again
+    verify same value
+    verify runtime behavior
+
+Never declare a persistence bug fixed from an in-memory state test alone.
+
+==================================================
+10. DELETE / REFACTOR REQUIRES ZERO-REFERENCE EVIDENCE
+==================================================
+
+When removing:
+
+    file
+    function
+    input ID
+    state
+    endpoint
+    job type
+    compatibility path
+
+perform a repository-wide stale-reference scan.
+
+Classify remaining hits:
+
+    active
+    compatibility
+    test fixture
+    historical documentation
+
+No unexplained active references may remain.
+
+==================================================
+11. UI REMOVAL REQUIRES BROWSER PROOF
+==================================================
+
+If removing a feature such as:
+
+    tab
+    dropdown
+    button
+    warning
+    filter
+
+verify BOTH:
+
+    old UI no longer exists
+
+AND:
+
+    replacement workflow actually works
+
+Example:
+
+    "Unracked tab removed"
+
+is insufficient.
+
+Also prove:
+
+    Not placed asset appears in Active Inventory
+    operator can edit its rack/RU
+    save persists
+    rack view updates
+
+==================================================
+12. VERIFY BOTH DIRECTIONS OF A DATA CONTRACT
+==================================================
+
+Do not test only:
+
+    backend → UI
+
+Also test:
+
+    UI → backend
+
+Example:
+
+    backend returns profile correctly
+
+PLUS:
+
+    changing profile in UI reaches correct service
+    service changes state
+    UI reflects final profile
+
+==================================================
+13. FULL APPLICATION REGRESSION IS REQUIRED
+==================================================
+
+After targeted tests pass, run software-wide regression.
+
+Minimum:
+
+    syntax/parse
+    directly affected unit tests
+    related subsystem tests
+    API/integration tests
+    browser fixture/full-click verification
+    cops-sanity-check
+
+Use the existing COPS comprehensive browser suite.
+
+A module's own tests being green is not sufficient.
+
+==================================================
+14. TEST SOMETHING OUTSIDE THE CHANGED MODULE
+==================================================
+
+Every nontrivial change must include at least one regression test from a
+different subsystem that consumes or interacts with it.
+
+Examples:
+
+Inventory change:
+
+    inventory unit tests
+    +
+    Rack View/browser test
+    +
+    export/API test
+
+Job engine change:
+
+    jobs-engine unit tests
+    +
+    Jobs UI browser test
+    +
+    API test
+
+Profile change:
+
+    Agent detector test
+    +
+    inventory/rack renderer
+    +
+    browser Profile display
+
+This proves integration rather than isolated correctness.
+
+==================================================
+15. SOFTWARE-WIDE EVIDENCE MATRIX
+==================================================
+
+For every completed task produce:
+
+SOURCE
+    files changed
+    source/load wiring
+
+CONTRACT
+    data/API/config contract affected
+
+CONSUMERS
+    repository-wide consumer list
+
+BACKEND
+    targeted tests
+
+API
+    request/response verification
+
+PERSISTENCE
+    save/reload verification if applicable
+
+UI
+    rendered/browser verification if applicable
+
+CROSS-MODULE
+    at least one external consumer regression
+
+FULL REGRESSION
+    broader suite results
+
+STALE REFERENCES
+    search result
+
+DOCS
+    relevant documentation updated
+
+==================================================
+16. EVIDENCE MUST BE ACTUAL EVIDENCE
+==================================================
+
+Do not write:
+
+    "should work"
+    "appears wired"
+    "likely fixed"
+    "module test passed so UI should work"
+
+Instead report actual evidence:
+
+    test name
+    assertion count
+    browser result
+    API status/result
+    repository search result
+    rendered DOM observation
+    save/reload result
+    query/result count
+
+Example:
+
+BAD:
+
+    Inventory UI should now work.
+
+GOOD:
+
+    tests/test-inventory-live-truth.R: PASS
+    tests/test-http-api.R: PASS
+    Playwright: 231/231
+    clicked Active Inventory → Bulk Edit → changed rack → Save →
+    reload → same rack persisted
+    browser console errors: 0
+    stale `unracked_assign` references: 0 active hits
+
+==================================================
+17. NO PASS CLAIM AFTER PARTIAL VERIFICATION
+==================================================
+
+If required integration/full-app verification cannot run:
+
+report:
+
+    PARTIALLY VERIFIED
+
+or:
+
+    VERIFICATION INCOMPLETE
+
+Do NOT report:
+
+    DONE
+    COMPLETE
+    FIXED
+    PRODUCTION READY
+
+==================================================
+18. FIXTURE-FIRST
+==================================================
+
+All automated software-wide verification uses:
+
+    isolated worktree
+    fixture config
+    temporary DB
+    temporary racks.csv
+    mock Agents
+    synthetic fleet
+    Playwright fixture
+
+Never use production as the integration test.
+
+==================================================
+19. LIVE TESTS ARE NOT A SUBSTITUTE
+==================================================
+
+A successful live observation does NOT replace automated regression.
+
+Required order:
+
+    unit
+        ↓
+    integration/API
+        ↓
+    browser fixture
+        ↓
+    software-wide regression
+        ↓
+    manual canary if required
+
+==================================================
+20. NEVER MODIFY LIVE WHILE VERIFYING SOURCE
+==================================================
+
+If the production service sources the repository/worktree directly:
+
+STOP editing that checkout.
+
+Use isolated development worktree.
+
+Do not let a refresh process accidentally execute unfinished source.
+
+==================================================
+21. UI WIRING REGRESSION TESTS MUST REMAIN
+==================================================
+
+When a real wiring bug is discovered, add a permanent test for it.
+
+Examples:
+
+    button existed but observer missing
+    observer used wrong input ID
+    JS selector stale after rename
+    output created but never included in UI
+    endpoint existed but frontend never called it
+    state saved but UI reloaded old value
+    hidden module never initialized
+
+Do not fix these without adding regression coverage.
+
+==================================================
+22. CHANGE COMPLETION GATE
+==================================================
+
+Before declaring ANY nontrivial change complete, answer YES with evidence:
+
+    [ ] Is the new/changed source actually loaded?
+    [ ] Are all direct consumers updated?
+    [ ] Are indirect/shared-contract consumers checked?
+    [ ] Is the API contract verified?
+    [ ] Is persistence verified after reload if applicable?
+    [ ] Is the UI actually wired?
+    [ ] Was the real browser workflow exercised?
+    [ ] Was at least one cross-module consumer tested?
+    [ ] Was a broader software-wide regression run?
+    [ ] Were stale references searched?
+    [ ] Were docs/rules updated?
+    [ ] Were there zero unexplained console/page errors?
+
+If any required item is NO:
+
+    TASK IS NOT COMPLETE.
+
+==================================================
+23. REQUIRED COMPLETION REPORT FORMAT
+==================================================
+
+Every implementation report must include:
+
+SOFTWARE-WIDE IMPACT
+
+    affected contracts
+    affected consumers
+
+WIRING EVIDENCE
+
+    source registration
+    UI → backend
+    backend → UI
+
+TARGETED TESTS
+
+    results
+
+CROSS-MODULE TESTS
+
+    results
+
+BROWSER EVIDENCE
+
+    exact workflow
+    assertions
+    console/page errors
+
+STALE-REFERENCE AUDIT
+
+    search terms
+    remaining active references
+
+FULL REGRESSION
+
+    result
+
+UNVERIFIED
+
+    anything not tested
+
+Do not hide skipped verification.
+
+==================================================
+24. PERMANENT CORE STATEMENT
+==================================================
+
+MODULE GREEN ≠ COPS GREEN.
+
+A COPS change is complete only when there is evidence that:
+
+    the source is loaded,
+    the feature is wired,
+    its consumers agree,
+    the browser uses it,
+    persistence survives reload where relevant,
+    and the wider application remains green.
+
+==================================================
+25. APPLY THIS RULE TO THE CURRENT INVENTORY REFACTOR
+==================================================
+
+Before calling the current BMC-key/racks.csv refactor complete, explicitly
+prove software-wide wiring.
+
+At minimum verify:
+
+    Agent heartbeat
+        ↓
+    inventory dirty marker
+        ↓
+    coalesced live sync
+        ↓
+    racks.csv write
+        ↓
+    inventory_rows refresh
+        ↓
+    Active Inventory API
+        ↓
+    Active Inventory browser table
+        ↓
+    Bulk Edit
+        ↓
+    save
+        ↓
+    racks.csv
+        ↓
+    Rack View
+
+And verify:
+
+    export CSV reads synchronized racks.csv
+
+    profile changes reach racks.csv
+
+    offline rows remain unchanged
+
+    new Agent becomes Not placed
+
+    placing that Agent in Bulk Edit causes it to appear in Rack View
+
+    removed Unracked/identity-conflict UI has zero active wiring
+
+Do NOT accept only:
+
+    test-inventory-live-truth.R
+
+as completion evidence.
+
+==================================================
+FILES TO UPDATE
+==================================================
+
+Add this permanent rule to:
+
+    RULE.md
+
+Mirror the short version into:
+
+    global_rules.md
+    AGENTS.md
+
+Create:
+
+    .agents/skills/cops-change-verification/SKILL.md
+
+The skill must contain:
+
+    software-wide impact analysis
+    wiring checklist
+    cross-module verification
+    browser verification
+    persistence round-trip requirements
+    stale-reference audit
+    completion evidence format
+
+Add to the session-start required skill list in AGENTS.md.
+
+==================================================
+END RULE WITH
+==================================================
+
+NO MODULE-ONLY COMPLETION CLAIMS
+UI WIRING REQUIRES BROWSER EVIDENCE
+SHARED CONTRACTS REQUIRE ALL-CONSUMER REVIEW
+PERSISTENCE REQUIRES SAVE-RELOAD EVIDENCE
+REMOVALS REQUIRE SOFTWARE-WIDE STALE-REFERENCE AUDIT
+EVERY NONTRIVIAL CHANGE REQUIRES CROSS-MODULE REGRESSION
+COPS GREEN REQUIRES SOFTWARE-WIDE EVIDENCE
