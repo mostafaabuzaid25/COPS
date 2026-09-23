@@ -240,4 +240,60 @@ expect(!isTRUE(ex$ok) && identical(ex$error$status, "bootstrap_expired"),
 expect(grepl("REDACTED", cops_job_sanitize("token: bst-abc123def456")),
        "journal sanitizer redacts bst-* material")
 
+# --- stale-job sweep ---------------------------------------------------------
+# Node-driven install rows carry no worker lease, and legacy journal rows
+# can be stuck 'running' with lease_until NULL — the engine lease reaper's
+# `lease_until != ''` predicate never matches either class.  The sweep
+# seals them honestly; fresh rows and queued non-install rows survive.
+jcon <- cops_job_db()
+old <- format(Sys.time() - 3 * 3600, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+fresh <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+
+# stale WAITING_FOR_NODE install job (registered, node never began)
+# -> TOKEN_EXPIRED
+bw <- cops_agent_install_begin(role = "auto", hostname = "stale-node-01",
+                               actor = "tester")
+cops_registry_exec(jcon, "UPDATE jobs SET updated_at = ? WHERE job_id = ?",
+                   list(old, bw$data$job_id))
+# stale mid-stage install row -> INSTALL_TIMEOUT
+cops_registry_exec(jcon, paste0(
+  "INSERT INTO jobs (job_id, type, status, state, created_at, ",
+  "started_at, updated_at) VALUES ('inst-stale-mid', 'agent.install', ",
+  "'running', 'PACKAGES_INSTALLING', ?, ?, ?)"), list(old, old, old))
+# stale leaseless legacy running row -> STALE_JOB
+cops_registry_exec(jcon, paste0(
+  "INSERT INTO jobs (job_id, type, status, state, created_at, ",
+  "started_at, updated_at) VALUES ('legacy-stale-1', 'agent', ",
+  "'running', 'running', ?, ?, ?)"), list(old, old, old))
+# fresh running leaseless row must survive
+cops_registry_exec(jcon, paste0(
+  "INSERT INTO jobs (job_id, type, status, state, created_at, ",
+  "started_at, updated_at) VALUES ('legacy-live-1', 'agent', ",
+  "'running', 'running', ?, ?, ?)"), list(fresh, fresh, fresh))
+# queued non-install row must survive — waiting is honest
+cops_registry_exec(jcon, paste0(
+  "INSERT INTO jobs (job_id, type, status, state, created_at, ",
+  "updated_at) VALUES ('queued-1', 'collection', 'queued', 'queued', ",
+  "?, ?)"), list(old, old))
+
+sealed <- cops_stale_jobs_reap(jcon)
+expect(sealed >= 3L, "sweep seals stale install + leaseless rows")
+j6 <- job_for(bw$data$job_id)
+expect_equal(j6$status, "failed", "stale waiting job sealed failed")
+expect_equal(j6$error_code, "TOKEN_EXPIRED", "stale waiting = TOKEN_EXPIRED")
+mid <- DBI::dbGetQuery(jcon, "SELECT status, error_code FROM jobs
+                             WHERE job_id = 'inst-stale-mid'")
+expect_equal(mid$status, "failed", "stale mid-stage sealed failed")
+expect_equal(mid$error_code, "INSTALL_TIMEOUT", "mid-stage = INSTALL_TIMEOUT")
+leg <- DBI::dbGetQuery(jcon, "SELECT status, error_code FROM jobs
+                             WHERE job_id = 'legacy-stale-1'")
+expect_equal(leg$error_code, "STALE_JOB", "leaseless running = STALE_JOB")
+live <- DBI::dbGetQuery(jcon, "SELECT status FROM jobs
+                              WHERE job_id = 'legacy-live-1'")
+expect_equal(live$status, "running", "fresh running row survives")
+q <- DBI::dbGetQuery(jcon, "SELECT status FROM jobs
+                           WHERE job_id = 'queued-1'")
+expect_equal(q$status, "queued", "queued non-install row survives")
+DBI::dbDisconnect(jcon)
+
 cat("agent bootstrap session tests: OK\n")

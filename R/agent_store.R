@@ -1683,6 +1683,74 @@ cops_agent_install_job_stage <- function(job_id, stage, message = "",
   isTRUE(cops_job_journal_write(job)$ok)
 }
 
+#' Stale-job sweep for rows the engine lease reaper cannot see.
+#' agent.install rows are NODE-DRIVEN — they carry a stage in `state`
+#' and no worker lease; a node that dies mid-install leaves the journal
+#' 'running' forever.  Legacy journal rows of other types can likewise
+#' be stuck 'running' with lease_until NULL/empty — the lease reaper's
+#' `lease_until != ''` predicate can never match those.  This sweep
+#' seals rows whose last update is older than the timeout: install
+#' stages become failed/INSTALL_TIMEOUT, a stale WAITING_FOR_NODE
+#' becomes failed/TOKEN_EXPIRED (its bootstrap token expired
+#' unclaimed), other leaseless running rows become failed/STALE_JOB.
+#' Queued non-install rows are untouched — waiting is honest.
+#' Returns the number of rows sealed.
+cops_stale_jobs_reap <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_job_db()
+  on.exit(if (own) DBI::dbDisconnect(con))
+  stale_sec <- suppressWarnings(as.integer(
+    Sys.getenv("COPS_AGENT_INSTALL_STALE_SEC", "7200")))
+  if (!is.finite(stale_sec) || stale_sec < 300) stale_sec <- 7200L
+  wait_sec <- suppressWarnings(as.integer(
+    Sys.getenv("COPS_AGENT_INSTALL_WAIT_SEC", "1800")))
+  if (!is.finite(wait_sec) || wait_sec < 300) wait_sec <- 1800L
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cutoff_run <- format(Sys.time() - stale_sec,
+                       "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cutoff_wait <- format(Sys.time() - wait_sec,
+                        "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  # Two stale classes: (a) node-driven agent.install stage rows — no
+  # worker lease by design; (b) legacy journal rows of ANY type stuck
+  # 'running' with no lease_until — the engine lease reaper's predicate
+  # can never match a NULL lease, so a dead writer leaves them forever.
+  # Queued non-install rows are left alone: waiting is honest, not dead.
+  stale <- cops_registry_query(con, paste0(
+    "SELECT job_id, type, state, substr(updated_at,1,19) AS upd FROM jobs ",
+    "WHERE status IN ('queued','running') AND (",
+    "  (type = 'agent.install' AND (",
+    "    (state = 'WAITING_FOR_NODE' AND substr(updated_at,1,19) < ?) OR",
+    "    (state != 'WAITING_FOR_NODE' AND substr(updated_at,1,19) < ?))) OR",
+    "  (status = 'running' AND (lease_until IS NULL OR lease_until = '') ",
+    "   AND substr(updated_at,1,19) < ?))"),
+    list(cutoff_wait, cutoff_run, cutoff_run))
+  if (is.null(stale) || !nrow(stale)) return(0L)
+  n <- 0L
+  for (i in seq_len(nrow(stale))) {
+    jid <- cops_registry_str(stale$job_id[i])
+    stg <- cops_registry_str(stale$state[i])
+    install <- identical(cops_registry_str(stale$type[i]), "agent.install")
+    waiting <- install && identical(stg, "WAITING_FOR_NODE")
+    msg <- if (waiting)
+      "bootstrap token expired unclaimed — generate a new command"
+    else if (install)
+      sprintf("no stage update for >%ds — install presumed dead at %s",
+              stale_sec, stg)
+    else sprintf("no lease and no update for >%ds — job presumed dead",
+                 stale_sec)
+    err <- if (waiting) "TOKEN_EXPIRED"
+           else if (install) "INSTALL_TIMEOUT" else "STALE_JOB"
+    ok <- tryCatch(cops_registry_exec(con, paste0(
+      "UPDATE jobs SET status = 'failed', state = 'FAILED', ",
+      "message = ?, error_code = ?, updated_at = ?, finished_at = ?, ",
+      "log = COALESCE(log,'') || ? WHERE job_id = ? AND status != 'failed'"),
+      list(msg, err, now, now, paste0("\n", now, " FAILED — ", msg), jid)),
+      error = function(e) FALSE)
+    if (isTRUE(ok > 0)) n <- n + 1L
+  }
+  n
+}
+
 #' Redeem a bootstrap token for install credentials (edge claim call).
 #' Mints a short-lived repo key + a single-use enr-* scoped to this job.
 #' Re-claim while still unconsumed returns fresh creds (operator re-ran

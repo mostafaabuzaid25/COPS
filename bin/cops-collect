@@ -274,6 +274,9 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       # profile is the completion evidence.
       reconciled <- reconciled + tryCatch(
         cops_agent_profile_jobs_reconcile(), error = function(e) 0L)
+      # Seal stale journal rows the lease reaper can't see: node-driven
+      # agent.install stages and legacy 'running' rows with no lease.
+      tryCatch(cops_stale_jobs_reap(), error = function(e) 0L)
       # Identity reconciliation: full pass when the racks.csv revision
       # changed (reload trigger — an unracked agent auto-binds when its
       # row appears); changed-only otherwise.
