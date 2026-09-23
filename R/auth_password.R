@@ -77,30 +77,40 @@ cops_password_generate_temporary <- function() {
   paste(substring(hex, c(1L, 9L, 17L, 25L), c(8L, 16L, 24L, 32L)), collapse = "-")
 }
 
-cops_password_credential <- function(username) {
+cops_password_credential <- function(username, con = NULL) {
   u <- cops_validate_username(username)
   if (is.null(u)) return(NULL)
-  con <- cops_auth_db()
-  on.exit(cops_auth_db_close(con))
+  own <- is.null(con)
+  if (own) con <- cops_auth_db()
+  on.exit(if (own) cops_auth_db_close(con))
   row <- DBI::dbGetQuery(con,
     "SELECT * FROM password_credentials WHERE username = :u LIMIT 1",
     list(u = u))
   if (nrow(row) != 1L) NULL else row
 }
 
-cops_password_temporary_credential <- function(username) {
+cops_password_temporary_credential <- function(username, con = NULL) {
   u <- cops_validate_username(username)
   if (is.null(u)) return(NULL)
-  con <- cops_auth_db()
-  on.exit(cops_auth_db_close(con))
+  own <- is.null(con)
+  if (own) con <- cops_auth_db()
+  on.exit(if (own) cops_auth_db_close(con))
   row <- DBI::dbGetQuery(con,
     "SELECT * FROM temporary_password_credentials WHERE username = :u LIMIT 1",
     list(u = u))
   if (nrow(row) != 1L) NULL else row
 }
 
-cops_password_temporary_state <- function(username, now = as.numeric(Sys.time())) {
-  row <- cops_password_temporary_credential(username)
+#' Pure password-state resolver on already-fetched credential rows — used
+#' by the consolidated auth context so one login opens the DB once.
+cops_password_state_rows <- function(cred_row, temp_row, now = as.numeric(Sys.time())) {
+  if (!is.null(cred_row) && identical(toupper(as.character(cred_row$status[1L])), "ACTIVE")) {
+    return("ACTIVE")
+  }
+  cops_password_temporary_state_row(temp_row, now)
+}
+
+cops_password_temporary_state_row <- function(row, now = as.numeric(Sys.time())) {
   if (is.null(row)) return("NOT_SET")
   status <- toupper(as.character(row$status[1L]))
   if (identical(status, "TEMPORARY")) {
@@ -111,32 +121,41 @@ cops_password_temporary_state <- function(username, now = as.numeric(Sys.time())
   status
 }
 
-cops_password_state <- function(username, now = as.numeric(Sys.time())) {
-  row <- cops_password_credential(username)
-  if (!is.null(row) && identical(toupper(as.character(row$status[1L])), "ACTIVE")) {
-    return("ACTIVE")
-  }
-  cops_password_temporary_state(username, now)
+cops_password_temporary_state <- function(username, now = as.numeric(Sys.time()), con = NULL) {
+  cops_password_temporary_state_row(
+    cops_password_temporary_credential(username, con = con), now)
 }
 
-cops_password_is_active <- function(username) {
-  identical(cops_password_state(username), "ACTIVE")
+cops_password_state <- function(username, now = as.numeric(Sys.time()), con = NULL) {
+  cops_password_state_rows(cops_password_credential(username, con = con),
+                           cops_password_temporary_credential(username, con = con),
+                           now)
 }
 
-cops_password_verify_user <- function(username, password) {
-  row <- cops_password_credential(username)
+cops_password_is_active <- function(username, con = NULL) {
+  identical(cops_password_state(username, con = con), "ACTIVE")
+}
+
+#' Pure row-based credential verification — the consolidated auth context
+#' fetches both rows in its single DB open and verifies without reopening.
+cops_password_verify_rows <- function(row, temporary, password) {
   if (!is.null(row) && identical(toupper(as.character(row$status[1L])), "ACTIVE") &&
       cops_password_hash_verify(as.character(row$password_hash[1L]), password)) {
     return(list(ok = TRUE, must_change = FALSE, reason = "success"))
   }
-  temporary <- cops_password_temporary_credential(username)
-  temporary_state <- cops_password_temporary_state(username)
+  temporary_state <- cops_password_temporary_state_row(temporary)
   if (!is.null(temporary) && identical(temporary_state, "TEMPORARY") &&
       cops_password_hash_verify(as.character(temporary$password_hash[1L]), password)) {
     return(list(ok = TRUE, must_change = TRUE, reason = "success"))
   }
   reason <- if (is.null(row) && is.null(temporary)) "not_configured" else "invalid"
   list(ok = FALSE, must_change = FALSE, reason = reason)
+}
+
+cops_password_verify_user <- function(username, password, con = NULL) {
+  cops_password_verify_rows(cops_password_credential(username, con = con),
+                            cops_password_temporary_credential(username, con = con),
+                            password)
 }
 
 cops_password_store_temporary <- function(username, password, purpose = "initial",

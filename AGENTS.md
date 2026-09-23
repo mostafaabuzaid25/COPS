@@ -159,7 +159,7 @@ node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js
 Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
-Rscript --vanilla tests/test-identity-reconcile.R # BMC-IP canonical reconcile + unracked + batch profile jobs
+Rscript --vanilla tests/test-inventory-live-truth.R # live BMC-key inventory sync + placement preservation
 Rscript --vanilla tests/test-jobs-engine.R       # job engine: claim/lease/reaper/cancel/retry/rollup
 Rscript --vanilla tests/test-http-api.R          # in-process /api/v1 incl. job write routes + SSE
 Rscript --vanilla tests/test-pagination.R        # keyset cursor contract
@@ -269,10 +269,11 @@ approval.
 - **Placement truth is `inventory_rows`.** `cops_asset_is_racked()` /
   `cops_asset_placement()` (`R/identity/identity_registry.R`) are the one
   authoritative predicate: a bound `inventory_rows` row with non-empty
-  rack+RU, bound through controlled identity (asset_id or name/alias).
+  rack+RU, bound through `inventory_rows.asset_id` or exact normalized
+  BMC-IP equality with `assets.agent_bmc_ip` — never hostname/alias.
   `assets.inventory_state` and mirrored `assets.rack/ru` are cache, never
-  truth — unracked scope, commission picker, state counts and reconcile
-  all use the predicate; reconcile repairs stale mirrors.  Rack/RU/height
+  truth — unplaced scope, commission picker and state counts all use the
+  predicate; live sync repairs stale mirrors.  Rack/RU/height
   are operator-owned (see `.agents/skills/cops-placement-truth`).
 - **Auto-detection is hardware-evidence only (detector v3).**
   `agent/cops_agent/profile_detect.py` resolves `gpu` from independent
@@ -418,7 +419,7 @@ approval.
   `R/read_models.R` (`inventory_rows` projection, schema v10 with
   `hostname_nat` natural-sort key).  Full doc:
   `docs/backend-performance.md`.
-- Agents/Inventory/Unracked/Jobs tables fetch bounded pages via
+- Agents/Inventory/Jobs tables fetch bounded pages via
   `www/cops-api-client.js` + `www/cops-paged-table.js` (cursor stack,
   selection across pages, same-cursor polling of active jobs).
   External filter inputs bind via **jQuery-delegated** document
@@ -875,15 +876,22 @@ journalctl -u cops-hpc-ops-websockify -f
   No identity-conflict concept anywhere: agent-sourced merges are
   authoritative; losing discovered values are skipped, never queued for
   operator adjudication.
-- Agent→inventory reconciliation: `cops_inventory_frame()` (R/rack_config.R)
-  reconciles live agents against the committed inventory for REGISTRY
-  facts only — `cops_inventory_runtime_facts()` (R/collect.R, called from
-  `cops_merge_collection()`) records agent-reported BMC facts as registry
-  asset fields/provenance, and `cops_inventory_frame()` derives the
+- Agent→inventory synchronization: `cops_inventory_live_sync()`
+  (R/inventory_live_sync.R) binds live agents to committed inventory
+  rows by exact normalized in-band BMC IP — never hostname/alias.
+  `cops_inventory_runtime_facts()` (R/collect.R, called from
+  `cops_merge_collection()`) records agent-reported BMC facts as
+  registry asset fields/provenance, and `cops_inventory_frame()`
+  (R/rack_config.R) derives the
   `agent_id`/`agent_asset_id`/`agent_state` linkage columns
-  (`COPS_INVENTORY_AGENT_COLS`, in-memory only).  It
-  NEVER writes `racks.csv`: the file is operator-owned desired state.
-  A live agent whose names match no row stays UNPLACED in the registry;
+  (`COPS_INVENTORY_AGENT_COLS`, in-memory only).  Sync writes
+  `racks.csv` only through `cops_inventory_write()` when content
+  changed: operator placement (rack/RU/height, bmc_user/bmc_check) is
+  preserved, offline rows untouched, and live agents with no matching
+  row are appended unplaced.  Heartbeat/enroll/profile updates mark
+  the sync dirty and a coalesced maintenance tick
+  (`COPS_INV_SYNC_MIN_INTERVAL`) batches the write.
+  A live agent whose BMC IP matches no row stays UNPLACED;
   commissioning is an explicit operator action (`commission_run` /
   `cops_inventory_apply_row`).  The committed repo `racks.csv` IS the
   production physical inventory — validate it with

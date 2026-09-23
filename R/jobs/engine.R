@@ -54,16 +54,8 @@ cops_jobs_cfg <- function() {
 cops_job_type_registry <- function() {
   cfg <- cops_jobs_cfg()
   list(
-    "identity.reconcile" = list(
-      cap = "inventory:identity:reconcile", resumable = TRUE,
-      cancellable = TRUE, chunk_size = 100L, max_attempts = 2L,
-      inflight = 1L, implemented = TRUE,
-      handler = "cops_job_run_identity_reconcile"),
-    "inventory.reconcile" = list(
-      cap = "inventory:identity:reconcile", resumable = TRUE,
-      cancellable = TRUE, chunk_size = 100L, max_attempts = 2L,
-      inflight = 1L, implemented = TRUE,
-      handler = "cops_job_run_inventory_reconcile"),
+    # Live-agent inventory sync is local + coalesced (see
+    # R/inventory_live_sync.R) — there is no identity.reconcile job.
     "profile.batch" = list(
       cap = "agent:profile:manage", resumable = TRUE,
       cancellable = TRUE, chunk_size = 15L, max_attempts = 1L,

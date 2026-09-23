@@ -53,7 +53,6 @@ source("R/racks_workspace_ui.R")
 source("R/rack_pdf.R")
 source("R/inventory.R")
 source("R/browser_confirm.R")
-source("R/unracked_ui.R")
 source("R/node_ui.R")
 source("R/node_history_ui.R")
 source("R/clusters_ui.R")
@@ -112,10 +111,12 @@ source("R/asset_lifecycle.R")
 source("R/agent_store.R")
 source("R/services/agent_service.R")
 source("R/services/agent_update_service.R")
-# identity_reconcile commits through the canonical validator — it must be
-# loaded before the service or every identity write fails closed.
+# Canonical inventory writer validation — loaded before any write path.
 source("R/inventory_validator.R")
-source("R/services/identity_reconcile.R")
+# racks.csv live-truth sync: normalized in-band BMC IP is the only
+# agent-inventory key; live hostname/profile hydrate the canonical CSV,
+# placement stays operator-owned, offline rows are preserved.
+source("R/inventory_live_sync.R")
 # Paginated read API + instrumentation — served in-process by the Shiny
 # request handler (ui(req)) so browser reads never spawn subprocesses.
 source("R/pagination.R")

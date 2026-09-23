@@ -44,7 +44,7 @@ expect(all(names(COPS_PROFILE_DEFAULTS) %in% COPS_PROFILE_COLOR_KEYS),
 
 ui_files <- c(
   file.path(repo, "R", "agent_ui.R"),
-  file.path(repo, "R", "unracked_ui.R"),
+  file.path(repo, "R", "node_ui.R"),
   file.path(repo, "R", "app_server.R"),
   file.path(repo, "www", "cops-paged-table.js")
 )

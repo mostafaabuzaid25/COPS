@@ -178,7 +178,8 @@ expect(!grepl("rack_rows", workspace, fixed = TRUE) &&
        grepl("Balanced in 2 rows", workspace, fixed = TRUE),
        "rack layout must offer 2/4/6/8 page sizes and no row toggle")
 
-app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE),
+               readLines("R/cache.R", warn = FALSE)), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/racks.css", warn = FALSE), collapse = "\n")
 base_css <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
@@ -186,8 +187,9 @@ expect(grepl('tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui())', ap
        "the main Racks tab must render the physical operations workspace")
 expect(grepl('source("R/racks_workspace_ui.R")', sources, fixed = TRUE),
        "the rack workspace module must load in explicit source order")
-expect(grepl("racks.css?v=", app, fixed = TRUE),
-       "the rack workspace stylesheet must load with cache busting")
+expect(grepl('"racks.css"', app, fixed = TRUE) &&
+       grepl("cops_asset_version", app, fixed = TRUE),
+       "the rack workspace stylesheet ships in the deferred manifest with a stable content fingerprint")
 expect(grepl("#racks_kpis", css, fixed = TRUE) && grepl("cops-rack-view-tab-groups", css, fixed = TRUE),
        "rack styling must cover the Shiny KPI wrapper and grouped view tabs")
 expect(grepl('rack_page_size <- reactiveVal(8L)', app, fixed = TRUE) &&

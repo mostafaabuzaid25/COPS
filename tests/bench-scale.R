@@ -66,7 +66,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "jobs/engine.R", "jobs/chunks.R",
             "profile_registry.R", "rack_config.R", "agent_store.R", "read_cache.R", "cache.R",
             "api/routes_node_domains.R", "collect.R",
-            "services/identity_reconcile.R"))
+            "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
 
 cops_jobs_kick <- function() invisible(FALSE)
@@ -248,6 +248,7 @@ bench("GET /inventory page1",       "/api/v1/inventory", "limit=50")
 bench("GET /jobs page1",            "/api/v1/jobs", "limit=50")
 bench("GET /jobs sort=type asc",    "/api/v1/jobs",
       "limit=50&sort=type&direction=asc")
+bench("GET /landing",               "/api/v1/landing")
 bench("GET /racks",                 "/api/v1/racks")
 bench("GET /racks/BR07",            "/api/v1/racks/BR07")
 bench("GET /assets/<id> detail",    "/api/v1/assets/a00042")

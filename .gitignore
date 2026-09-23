@@ -65,3 +65,7 @@ SHA256SUMS
 # under the repo)
 *.jsonl
 *.jsonl.imported
+
+# Live-sync dirty stamp + write backup (runtime state beside racks.csv)
+*.live-dirty
+racks.csv.prev

@@ -718,11 +718,11 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
                                      hostname = hostname),
              error = function(e) NULL)
   }
-  # Reconcile at registration — a fresh agent binds to its racks.csv row
-  # by BMC IP immediately, or lands UNRACKED (never enrollment-pending).
-  if (exists("cops_reconcile_asset_identity", mode = "function")) {
-    tryCatch(cops_reconcile_asset_identity(asset_id, con = con),
-             error = function(e) NULL)
+  # A fresh enrollment may introduce a new live BMC key — mark inventory
+  # dirty; the coalesced sync appends/binds the row.  No identity
+  # reconciliation pass exists anymore.
+  if (exists("cops_inventory_live_dirty", mode = "function")) {
+    tryCatch(cops_inventory_live_dirty(), error = function(e) NULL)
   }
   list(ok = TRUE, data = list(
     agent_id = agent_id, asset_id = asset_id,
@@ -809,13 +809,10 @@ cops_agent_heartbeat <- function(payload) {
   prev <- if (length(rows)) rows[[1]] else NULL
   if (!is.null(prev)) {
     asset_id <- prev$asset_id
-    # identity_state="conflict" is set by the reconciliation service and
-    # must survive heartbeats — a heartbeat alone never clears a contested
-    # identity (only reconciliation's next pass does).
+    # No identity-conflict state exists anymore — identity is the BMC
+    # key; collisions are sync-integrity diagnostics, not asset state.
     status <- if (identical(cops_registry_str(prev$lifecycle_state),
                             "retired")) "retired"
-      else if (identical(cops_registry_str(prev$identity_state),
-                         "conflict")) "identity_conflict"
       else "healthy"
   } else {
     asset_id <- cops_asset_new_id(agent_id)
@@ -1050,18 +1047,18 @@ cops_agent_heartbeat <- function(payload) {
       con)
   }
 
-  # BMC-IP canonical reconciliation — a changed BMC identity or hostname
-  # re-matches this agent against racks.csv (identity fields only; the
-  # controlled writer inside never touches placement).
+  # Inventory live-truth: a changed BMC identity, hostname or profile marks
+  # racks.csv dirty — the coalesced cops_inventory_live_sync pass upserts
+  # this agent's canonical row by normalized BMC key (one write per sweep,
+  # never one per heartbeat).
   bmc_now <- cops_bmc_ip_normalize(payload$bmc_ip)
   bmc_prev <- cops_bmc_ip_normalize(
     (prev %||% list())$agent_bmc_ip %||% (prev %||% list())$bmc_ip)
-  if (exists("cops_reconcile_asset_identity", mode = "function") &&
+  if (exists("cops_inventory_live_dirty", mode = "function") &&
       (isTRUE(hostname_changed) ||
        !identical(is.na(bmc_now), is.na(bmc_prev)) ||
        (!is.na(bmc_now) && !identical(bmc_now, bmc_prev)))) {
-    tryCatch(cops_reconcile_asset_identity(asset_id, con = con),
-             error = function(e) NULL)
+    tryCatch(cops_inventory_live_dirty(), error = function(e) NULL)
   }
 
   # Desired state: pending update request survives agent downtime.

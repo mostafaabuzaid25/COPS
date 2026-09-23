@@ -91,7 +91,8 @@ assert(is.null(cops_docs_resolve_link("docs/user-guide.md", "../../etc/passwd", 
 
 css <- paste(readLines("www/docs.css", warn = FALSE), collapse = "\n")
 js <- paste(readLines("www/docs.js", warn = FALSE), collapse = "\n")
-app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE),
+               readLines("R/cache.R", warn = FALSE)), collapse = "\n")
 for (needle in c("var(--cops-bg)", "var(--cops-text)", "data-theme=\"light\"",
                  "@media print", "@media (max-width")) {
   assert(grepl(needle, css, fixed = TRUE), paste("documentation CSS missing", needle))

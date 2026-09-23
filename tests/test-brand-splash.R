@@ -2,6 +2,7 @@
 
 suppressPackageStartupMessages(library(shiny))
 source("R/auth_identity.R")
+source("R/cache.R")   # cops_asset_version() — stable asset fingerprints
 source("R/auth_ui.R")
 
 html <- htmltools::renderTags(cops_login_ui())$html

@@ -367,7 +367,7 @@ cops_agent_ui <- function(id) {
                 ns("fleet_state"), "Status",
                 choices = c("All", "Healthy", "Offline", "Stale",
                             "Update Available", "Updating", "Update Failed",
-                            "Identity Conflict", "Certificate Expiring",
+                            "Certificate Expiring",
                             "Enrollment Pending"))),
               shiny::column(3, shiny::selectInput(
                 ns("fleet_profile"), "Profile",
@@ -802,9 +802,8 @@ cops_agent_server <- function(id, actor) {
           cops_ds_kpi("Fleet", fc$total, kind = "neutral"),
           cops_ds_kpi("Healthy", cnt("Healthy"), kind = "good"),
           cops_ds_kpi("Attention",
-                      cnt("Offline", "Update Failed", "Identity Conflict"),
-                      kind = if (cnt("Offline", "Update Failed",
-                                     "Identity Conflict") > 0)
+                      cnt("Offline", "Update Failed"),
+                      kind = if (cnt("Offline", "Update Failed") > 0)
                         "bad" else "good"),
           cops_ds_kpi("Updates", cnt("Update Available"), kind = "info"),
           cops_ds_kpi("Pending", cnt("Enrollment Pending"),

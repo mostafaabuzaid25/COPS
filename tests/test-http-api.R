@@ -25,7 +25,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "rack_pdu.R", "profile_registry.R", "rack_config.R", "agent_store.R", "cache.R",
             "read_cache.R",
             "api/routes_node_domains.R", "collect.R",
-            "services/identity_reconcile.R"))
+            "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
 
 # The engine's worker kick must never spawn a real process under test.
@@ -85,6 +85,9 @@ for (i in seq_len(60L))
     cluster = if (i %% 3L == 0L) "research" else "ui-test",
     update_policy = if (i %% 6L == 0L) "pinned" else "manual",
     inventory_state = if (i %% 4L == 0L) "unracked" else "racked",
+    # BMC-key placement: assets 1-3 bind fixture inventory rows by
+    # normalized in-band BMC IP (the only inventory identity).
+    agent_bmc_ip = if (i %in% 1:4) sprintf("198.51.100.%d", i) else "",
     last_seen = if (i %% 7L == 0L) NA_character_ else ts,
     status = "healthy"), con)
 # P3 fixtures: a contested identity (fail-closed unracked exclusion), a
@@ -126,8 +129,8 @@ racks_csv <- file.path(tmp, "racks.csv")
 writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
              "node001,KH01,10,1,cpu,198.51.100.1,root,ok",
              "node002,KH01,11,1,cpu,198.51.100.2,root,",
-             "node003,KH02,5,1,gpu,,,",
-             "node004,KH02,,1,,,,"), racks_csv)
+             "node003,KH02,5,1,gpu,198.51.100.3,,",
+             "node004,KH02,,1,,198.51.100.4,,"), racks_csv)
 assign("COPS_RACKS_PATH", racks_csv, envir = .GlobalEnv)
 
 # Merged-snapshot fixture for the rack power contract.  node001 reports an
@@ -290,11 +293,13 @@ expect(body_of(r)$data$requests > 0, "metrics count requests")
 # bounded payloads, inventory read model, jobs q/type/parent.
 # ===========================================================================
 
-# --- scope=unracked fails closed on conflict + retired ---------------------
+# --- scope=unracked: retired excluded; no identity-conflict gating ---------
+# Identity conflicts no longer exist (BMC-key model) — a "conflict"-stamped
+# row is just a diagnostic label, never a scope gate.
 b <- body_of(api("/api/v1/assets", "scope=unracked&limit=250"))
 unracked_ids <- vapply(b$data, function(x) x$asset_id, character(1))
-expect(!("asset-conflict" %in% unracked_ids),
-       "conflict asset must fail closed out of unracked scope")
+expect("asset-conflict" %in% unracked_ids,
+       "conflict-labeled asset has no gate — lists as unracked")
 expect(!("asset-retired" %in% unracked_ids),
        "retired asset must not list as unracked")
 expect("asset-updating" %in% unracked_ids,
@@ -308,8 +313,8 @@ expect(!("asset-001" %in% unracked_ids) &&
        "placed assets (valid inventory_rows rack+RU) excluded")
 expect("asset-004" %in% unracked_ids,
        "blank-RU row is not a placement — asset stays unracked")
-expect_equal(length(unracked_ids), 59L,
-             "unracked scope = 60 loop + updating + fat - 3 placed")
+expect_equal(length(unracked_ids), 60L,
+             "unracked scope = 60 loop + conflict + updating + fat - 3 placed")
 
 # --- state filter speaks the UI label vocabulary ---------------------------
 b <- body_of(api("/api/v1/assets",

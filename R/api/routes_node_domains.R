@@ -260,7 +260,9 @@ cops_api_racks_list <- function(params, actor, ctx, captures = list()) {
       "LEFT JOIN assets a ON (a.asset_id = i.asset_id AND ",
       "  COALESCE(i.asset_id,'') != '') OR ",
       "  (COALESCE(i.asset_id,'') = '' AND ",
-      "   a.canonical_hostname = i.hostname) ",
+      "   COALESCE(i.bmc_ip,'') != '' AND ",
+      "   COALESCE(a.agent_bmc_ip,'') != '' AND ",
+      "   i.bmc_ip = a.agent_bmc_ip) ",
       "WHERE COALESCE(i.rack,'') != '' ",
       "GROUP BY i.rack ORDER BY i.rack")))
     rcx <- cops_api_rack_context(con)
@@ -308,7 +310,9 @@ cops_api_rack_detail <- function(params, actor, ctx, captures) {
            "LEFT JOIN assets a ON (a.asset_id = i.asset_id AND ",
            "  COALESCE(i.asset_id,'') != '') OR ",
            "  (COALESCE(i.asset_id,'') = '' AND ",
-           "   a.canonical_hostname = i.hostname) ",
+           "   COALESCE(i.bmc_ip,'') != '' AND ",
+           "   COALESCE(a.agent_bmc_ip,'') != '' AND ",
+           "   i.bmc_ip = a.agent_bmc_ip) ",
            "WHERE i.rack = ? ",
            "ORDER BY CAST(i.ru AS INTEGER)"), list(rk)))
   if (!nrow(rows))

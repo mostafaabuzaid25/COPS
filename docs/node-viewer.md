@@ -19,7 +19,7 @@ The drawer header shows:
 
 - **Node name** (Slurm form)
 - **Cluster badge** — colored border with the cluster's display name
-- **Location** — rack / RU (or "unracked")
+- **Location** — rack / RU (or "Not placed")
 - **Status pills** — power state, health, Slurm state, SSH status, active job count
 - **Edit layout** button (admin) — opens the RU editor modal
 - **Retire Asset** button (admin) — archives the final node record and removes

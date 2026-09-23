@@ -204,7 +204,7 @@
 
   Paged.prototype.queryParams = function (cursor) {
     var p = {};
-    // cfg.params accepts a static map (e.g. {scope:"unracked"}) or a
+    // cfg.params accepts a static map (e.g. {scope:"unracked"} ) or a
     // function returning one — R serializes list() to a plain object.
     var base = (typeof this.cfg.params === 'function')
       ? this.cfg.params() : (this.cfg.params || {});
@@ -687,9 +687,15 @@
              '<small class="cops-asset-discovered" title="Discovered — not configured">' +
              esc(bmcDisc) + '</small>'
            : dashCell(''));
+      var rack = s(r.rack, ''), ru = s(r.ru, '');
+      var locCell = (rack && ru)
+        ? '<span class="cops-asset-cell is-mono">' + esc(rack) + ' / U' +
+          esc(ru) + '</span>' + (s(r.height,'')
+            ? ' <small class="cops-muted">' + esc(s(r.height)) + 'U</small>' : '')
+        : pill('Not placed', 'muted');
       return '<tr data-asset="' + esc(aid) + '" data-host="' + esc(host) + '">' +
-        '<td class="cops-unracked-check">' +
-          '<input type="checkbox" class="cops-unracked-check" ' +
+        '<td class="cops-inv-check">' +
+          '<input type="checkbox" class="cops-inv-check" ' +
           'data-profile-check="' + esc(aid || host) + '"' +
           (canProfile ? '' : ' disabled') + '></td>' +
         '<td class="cops-asset-identity-cell"><div class="cops-asset-identity">' +
@@ -697,9 +703,7 @@
           '<div><strong>' + nodeLink(host) + '</strong>' +
           (agentLive ? agentPill(s(r.agent_state)) : '') +
           '</div></div></td>' +
-        '<td>' + dashCell(r.rack, true) + '</td>' +
-        '<td>' + dashCell(r.ru, true) + '</td>' +
-        '<td>' + dashCell(r.height, true) + '</td>' +
+        '<td>' + locCell + '</td>' +
         '<td>' + (canProfile
                   ? profileSelect(aid, r.agent_profile || r.profile,
                                   ctl.cfg.profiles)
@@ -718,53 +722,6 @@
             'data-cops-value="' + esc(host) + '">' +
             '<i class="fa fa-trash"></i> Remove</button>' +
         '</div></td>' +
-      '</tr>';
-    },
-
-    unracked: function (r, ctl) {
-      var aid = s(r.asset_id, '');
-      var host = s(r.canonical_hostname || r.os_hostname || r.fqdn ||
-                   r.agent_id || r.asset_id, 'unknown');
-      var bmc = s(r.agent_bmc_ip || r.bmc_ip, '');
-      var eff = s(r.profile, '');
-      var des = String(r.desired_profile || '').toLowerCase();
-      var istate = s(r.identity_state, 'clear');
-      var conflict = istate === 'conflict';
-      var ver = s(r.agent_version, '');
-      var label = s(r.state_label || r.agent_state, '');
-      return '<tr data-asset="' + esc(aid) + '"' +
-          (conflict ? ' class="needs-attention"' : '') + '>' +
-        '<td class="cops-unracked-check">' +
-          '<input type="checkbox" class="cops-unracked-check" ' +
-          'data-profile-check="' + esc(aid) + '"' +
-          (ctl.cfg.canProfile && !conflict ? '' : ' disabled') + '></td>' +
-        '<td class="cops-asset-identity-cell"><div class="cops-asset-identity">' +
-          '<span class="cops-asset-device-icon"><i class="fa fa-server"></i></span>' +
-          '<div><strong>' + nodeLink(host) + '</strong>' +
-          agentPill(s(r.agent_state)) + '</div></div></td>' +
-        '<td><span class="cops-asset-cell is-mono">' +
-          (bmc ? esc(bmc) : '—') + '</span></td>' +
-        '<td>' + pill(label, agentStateKind(label)) + '</td>' +
-        '<td><span class="cops-asset-cell is-mono">' +
-          (eff ? esc(profileLabel(eff)) : '—') +
-          (des && des !== 'auto' && eff.toLowerCase() !== des
-            ? ' <small class="cops-asset-discovered" ' +
-              'title="Desired profile — awaiting agent apply">' +
-              '<i class="fa fa-arrow-right"></i> ' + esc(des.toUpperCase()) +
-              '</small>' : '') +
-          '</span></td>' +
-        '<td><span class="cops-asset-cell">' + esc(seenAge(r.last_seen)) +
-          '</span></td>' +
-        '<td><span class="cops-asset-cell is-mono">' +
-          (ver ? esc(ver) : '—') + '</span></td>' +
-        '<td>' + pill(conflict ? 'Identity Conflict' : 'Clear',
-                      conflict ? 'bad' : 'good') + '</td>' +
-        '<td class="cops-asset-row-actions">' +
-          (ctl.cfg.canCommission
-            ? '<button type="button" class="btn btn-xs btn-success" ' +
-              'data-unracked-assign="' + esc(aid) + '">' +
-              '<i class="fa fa-plus"></i> Assign to Rack</button>'
-            : '<span class="cops-muted">—</span>') + '</td>' +
       '</tr>';
     },
 

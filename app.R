@@ -132,23 +132,23 @@ fluidPage(
     # arrive. The static splash below is present in the first HTML response.
     tags$style(HTML("html,body{margin:0;background:#0b1017;color:#f4f7fb}html[data-theme=\"light\"],html[data-theme=\"light\"] body{background:#f6f8fa;color:#1f2328}")),
     tags$script(HTML("document.documentElement.setAttribute('data-theme','light');")),
-    tags$link(rel = "icon", type = "image/svg+xml", href = paste0("brand/favicon/favicon.svg?v=", as.integer(file.info("www/brand/favicon/favicon.svg")$mtime))),
+    tags$link(rel = "icon", type = "image/svg+xml", href = paste0("brand/favicon/favicon.svg?v=", cops_asset_version("www/brand/favicon/favicon.svg"))),
     tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", format(Sys.time(), "%s"))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
-
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("clusters.css?v=", as.integer(file.info("www/clusters.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("racks.css?v=", as.integer(file.info("www/racks.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("node-drawer.css?v=", as.integer(file.info("www/node-drawer.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("issues.css?v=", as.integer(file.info("www/issues.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("reports.css?v=", as.integer(file.info("www/reports.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("docs.css?v=", as.integer(file.info("www/docs.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", as.integer(file.info("www/theme.css")$mtime))),
-    tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime), "-", format(Sys.time(), "%s"))),
+    # --- Minimal login bundle -------------------------------------------------
+    # Only what the unauthenticated login shell needs.  Feature CSS/JS
+    # (topology, issues, docs, reports, agent admin) loads after
+    # authentication via the COPS_ASSET_MANIFEST + cops-assets.js loader —
+    # the login page must not wait on feature bundles it never runs.
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", cops_asset_version("www/design-system.css"))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", cops_asset_version("www/styles.css"))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", cops_asset_version("www/brand/cops-brand.css"))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", cops_asset_version("www/theme.css"))),
+    tags$script(src = paste0("theme.js?v=", cops_asset_version("www/theme.js"))),
+    # Asset versions are content-derived (mtime+size); the URL changes only
+    # when the file changes, so browsers/upstream proxies cache them strongly.
+    tags$script(HTML(sprintf("window.COPS_ASSET_MANIFEST = %s;",
+      jsonlite::toJSON(cops_asset_manifest(), auto_unbox = TRUE)))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(HTML("
       // Native color input binding so palette edits are reported to Shiny.
@@ -171,18 +171,7 @@ fluidPage(
         navigator.clipboard.writeText(message.text).catch(function() {});
       });
     ")),
-    tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
-    tags$script(src = paste0("action-busy.js?v=", as.integer(file.info("www/action-busy.js")$mtime))),
-    tags$script(src = paste0("confirm-modal.js?v=", as.integer(file.info("www/confirm-modal.js")$mtime))),
-    tags$script(src = paste0("rack-interactions.js?v=", as.integer(file.info("www/rack-interactions.js")$mtime))),
-    tags$script(src = paste0("cops-api-client.js?v=", as.integer(file.info("www/cops-api-client.js")$mtime))),
-    tags$script(src = paste0("cops-job-stream.js?v=", as.integer(file.info("www/cops-job-stream.js")$mtime))),
-    tags$script(src = paste0("cops-paged-table.js?v=", as.integer(file.info("www/cops-paged-table.js")$mtime))),
-    tags$script(src = paste0("agent-fleet.js?v=", as.integer(file.info("www/agent-fleet.js")$mtime))),
-    tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
-    tags$script(src = paste0("issues.js?v=", as.integer(file.info("www/issues.js")$mtime))),
-
-    tags$script(src = paste0("docs.js?v=", as.integer(file.info("www/docs.js")$mtime), "-", format(Sys.time(), "%s")))
+    tags$script(src = paste0("cops-assets.js?v=", cops_asset_version("www/cops-assets.js")))
   ),
 
   # First-paint splash: covers the browser while Shiny establishes its initial
@@ -196,7 +185,7 @@ fluidPage(
     # load or the browser has a stale cached version without the active class.
     div(class = "cops-brand-splash cops-brand-splash-active", style = "opacity:1",
       tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
-                             as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
+                             cops_asset_version("www/brand/logos/svg/cops-mark-animated.svg")),
                class = "cops-brand-splash-mark", alt = ""),
       div(class = "cops-brand-splash-title", "COPS"),
       div(class = "cops-brand-splash-sub", "Cluster Operations Platform & Services")
@@ -227,6 +216,9 @@ fluidPage(
 
       if (typeof Shiny !== 'undefined' && Shiny.addCustomMessageHandler) {
         Shiny.addCustomMessageHandler('cops:ui-ready', function(msg) {
+          // Authenticated-asset loader hook (cops-assets.js) — loads the
+          // common bundle + marks cops_authenticated_shell.
+          if (window.CopsAssets && CopsAssets.onUiReady) CopsAssets.onUiReady(msg || {});
           if (finished) return;
           if (msg && msg.authenticated) {
             if (debounce) { window.clearTimeout(debounce); debounce = null; }
@@ -264,7 +256,7 @@ cops_main_app_ui <- function() {
   tagList(
     div(class = "cops-appbar",
       div(class = "cops-appbar-title cops-appbar-brand",
-        tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=", as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
+        tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=", cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
                  class = "cops-appbar-logo", alt = "COPS"),
         div(class = "cops-appbar-brand-copy",
           strong("COPS"),
@@ -294,21 +286,22 @@ cops_main_app_ui <- function() {
     div(class = "cops-main-navigation",
       tabsetPanel(id = "main_nav", type = "tabs",
 
-    # Racks is the default operational view (rule 52).
+    # Racks is the default operational view (rule 52).  Its shell is static
+    # and cheap — it renders with KPI/card skeletons before data arrives.
     tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui()),
 
-    tabPanel("VMs", value = "VMs", cops_vms_workspace_ui()),
+    # Hidden tabs are uiOutput shells: bodies build on first activation,
+    # never during the authenticated first paint.
+    tabPanel("VMs", value = "VMs", uiOutput("vms_body")),
 
-    tabPanel("CLUSTERS", value = "Slurm",
-      cops_clusters_workspace_ui()
-    ),
+    tabPanel("CLUSTERS", value = "Slurm", uiOutput("slurm_body")),
 
     tabPanel("Hardware Issues",
       uiOutput("issues_view")
     ),
 
-    tabPanel("Network Topology",
-      cops_network_tab()
+    tabPanel("Network Topology", value = "Network Topology",
+      uiOutput("network_body")
     ),
 
     tabPanel("REPORTS", value = "Reports",

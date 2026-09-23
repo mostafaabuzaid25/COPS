@@ -148,18 +148,23 @@ call.
 - **BMC identity**: verified asset `bmc_ip` → inventory `bmc_ip` →
   exact-key `bmc_map` binding on canonical names/aliases.  No hostname
   transforms.  IPv4-validated.
-- **BMC-IP canonical reconciliation**: the agent reports its in-band
-  `ipmitool lan print` BMC address (`bmc_ip`/`bmc_ip_source`/
-  `bmc_ip_detected_at`, cached hourly); management reconciles every live
-  agent against `racks.csv` on the normalized BMC IP —
-  `inventory_state` racked/unracked, `identity_state` conflict fails
-  closed.  `cops_inventory_identity_commit()` is the only writer allowed
-  to auto-correct `hostname`/`bmc_ip` in racks.csv (atomic, validated,
-  journaled to `identity_history`); placement stays operator-owned.
-  Unracked agents stay fully operational and commission through
-  **Config → Inventory → Unracked Assets**.  Batch profile assignment
-  uses desired-state `profile_jobs` (`PROFILE_*`) completed by
-  heartbeat-reported effective state, gated by `agent:profile:manage`.
+- **BMC-IP live inventory synchronization**: the agent reports its
+  in-band `ipmitool lan print` BMC address (`bmc_ip`/`bmc_ip_source`/
+  `bmc_ip_detected_at`, cached hourly);
+  `cops_inventory_live_sync()` (R/inventory_live_sync.R) binds every
+  live agent to committed inventory rows on the normalized BMC IP —
+  the sole live-binding key (never hostname/alias).  Sync preserves
+  operator-owned rack/RU/height and bmc credentials, updates
+  hostname/profile to live truth, leaves offline rows untouched, and
+  appends unplaced rows for live agents with no match.  It runs
+  coalesced (dirty-mark + `COPS_INV_SYNC_MIN_INTERVAL`), writes via
+  `cops_inventory_write()` only on real changes, journals automatic
+  identity edits, and audits BMC collisions.  Unplaced agents appear
+  in Active Inventory with a **Not placed** LOCATION and commission
+  through the commission modal's bounded row search.  Batch profile
+  assignment uses desired-state `profile_jobs` (`PROFILE_*`)
+  completed by heartbeat-reported effective state, gated by
+  `agent:profile:manage`.
 - **Credentials**: root-only `site$bmc_creds_file`
   (`COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`, default
   `/etc/cops-hpc/bmc_creds.json`) with `node_credentials` name→profile
@@ -1002,7 +1007,7 @@ browser), sanity 58 PASS/0 FAIL.
   (which already dispatches `/api/` to `cops_http_api`) while the
   app page, static resources, and session/WebSocket handlers run
   earlier in `joinHandlers` and are unaffected.
-- **Agents, Active Inventory, Unracked Assets, and Jobs history**
+- **Agents, Active Inventory, and Jobs history**
   are browser-paginated: `www/cops-api-client.js` (session header,
   envelope, AbortController generation guard, ETag/304) +
   `www/cops-paged-table.js` (cursor stack, footer, loading/error
@@ -1046,8 +1051,8 @@ browser), sanity 58 PASS/0 FAIL.
   capability) and inserts `queued`; `cops_jobs_kick()` spawns the
   detached worker — the only handler executor.  Claims are
   `BEGIN IMMEDIATE` + per-type inflight caps
-  (`cops_job_type_registry()` — `identity.reconcile`,
-  `inventory.reconcile`, `profile.batch`, `agent.update`,
+  (`cops_job_type_registry()` — `inventory.reconcile`,
+  `profile.batch`, `agent.update`,
   `agent.update_all`, `collection.full`, `collection.node`, plus
   declared-not-implemented `snmp.*`, `report.*`, `inventory.*`).
   Canonical states `queued/running/waiting/cancelling/completed/
@@ -1066,9 +1071,7 @@ browser), sanity 58 PASS/0 FAIL.
 - **Migrated triggers** (`R/app_server.R`, `R/agent_ui.R`): FETCH DATA
   → `collection.full` (worker runs `bin/cops-fetch-missing`, bridges
   `fetch_status.json` into events, generation-marker verified before
-  completion); Sync live agents → `identity.reconcile` (CSV edits
-  batch-committed per chunk under the pinned inventory revision);
-  profile batch → `profile.batch` (per-asset children are plain
+  completion); profile batch → `profile.batch` (per-asset children are plain
   journal mirrors — deliberately non-claimable — reconciled via
   `profile_jobs.group_id`); Update All → `agent.update_all` (children
   carry `group_id`/`parent_job_id`; parent liveness is engine
@@ -1259,23 +1262,25 @@ as repository skills under `.agents/skills/` (`cops-profile-contract`,
   commission and inventory import.  Hostname patterns never infer a
   profile — blank becomes `generic`.
 - **UI contract**: Agents fleet table = Node | Profile | Location |
-  State | Agent | …; Unracked table has ONE PROFILE column;
+  State | Agent | …; Active Inventory carries ONE PROFILE column and
+  a LOCATION column (`RACK / URu`, `Not placed` when unplaced) with
+  live-agent identity badges — there is no separate Unracked surface;
   detected/effective/mode moved to the Identity card's
   `PROFILE DIAGNOSTICS` group.  Rule scope labels read "Profile"
   (`node_type`/`node_profile`/`profile` scope keys all accepted).
 - **Placement truth** (`R/identity/identity_registry.R`):
   `cops_placement_exists_sql()`/`cops_asset_is_racked()` — a valid
   placement is a bound `inventory_rows` row with non-empty rack+RU,
-  bound via asset_id or any controlled name (canonical/os/inventory/
-  slurm/fqdn) or an active alias.  `assets.inventory_state` is a stale
-  cache — unracked scope, `cops_unracked_assets`, the commission picker
-  and `cops_inventory_state_counts` all use the predicate.  Reconcile
-  repairs `inventory_state=unracked`→`racked` when truth binds
-  (`inventory_state_repaired` audit), mirrors rack/ru/height, clears
-  mirrors when the row vanishes; a bound row without rack+RU is
-  inventory membership, not a location.  `cops_inventory_derive` binds
-  `agent_asset_id` through the `aliases` table so alias-named CSV rows
-  carry placement.
+  bound via `inventory_rows.asset_id` or exact normalized BMC-IP
+  equality with `assets.agent_bmc_ip` — never hostname/alias.
+  `assets.inventory_state` is a stale cache — unracked scope, the
+  commission search and `cops_inventory_state_counts` all use the
+  predicate.  Live sync (`cops_inventory_live_sync()`) refreshes
+  `inventory_rows` after each committed write, mirrors rack/ru/height
+  onto bound assets, and repairs stale `inventory_state` mirrors; a
+  bound row without rack+RU is inventory membership, not a location.
+  `cops_inventory_derive` binds `agent_asset_id` by the same
+  normalized BMC key.
 - **Theme persistence** (`R/color_scheme.R`): canonical section
   `color_scheme$profiles`; load migrates `profiles → node_types →
   colors$hardware → defaults`, save emits `profiles` only.  Palette
@@ -1289,8 +1294,8 @@ as repository skills under `.agents/skills/` (`cops-profile-contract`,
   / `cops_profile_palette()` are canonical; `cops_type_color()` /
   `cops_node_type_palette()` remain deprecated aliases.
 - **Location**: `/api/v1/assets` rows carry a server-resolved
-  `location` (`KH03 / U05` from the bound inventory row, else mirror,
-  else `Unracked`) rendered as the Location column.
+  `location` (`KH03 / U05` from the bound inventory row, else `Not placed`)
+  rendered as the Location column.
 - **Registry centralization**: all profile token tables live in the
   registry — `COPS_PROFILE_IMPORT_SYNONYMS` (loose inventory-file
   spellings like `server`/`node`/`sw`/`verticalpdu`, never honored at
@@ -1337,6 +1342,74 @@ multi-provider:
   operator locks survive, live detection re-runs; no manual profile
   action needed.  `profile-detect --json` now reports `winning_rule`
   and a `gpu` evidence summary (count/models/sources/probe failures).
+
+### Sign-in + landing fast path (P10, 2026-09-23)
+
+- **Auth context**: `cops_auth_user_context()` /
+  `cops_auth_session_context()` / `cops_auth_login_ctx()` in
+  `R/auth_core.R` do one `getent`, one `id -nG`, one shared auth-DB
+  open per login/restore (was 2+2+~5).  `cops_user_access_state()` takes
+  a `con` arg; `cops_password_verify_rows()` verifies from a fetched
+  row.  `cops_auth_login()` signature unchanged — the context is an
+  attribute on the returned token.
+- **Stable asset versions**: `cops_asset_version()` (`R/cache.R`) =
+  `mtime:size` — no more per-second `?v=` busts.
+- **Minimal login bundle**: HEAD ships design-system/styles/theme +
+  `cops-assets.js` only; `window.COPS_ASSET_MANIFEST` drives the
+  post-auth common bundle and `tabshown`-lazy feature bundles
+  (network-topology.js, docs.js, report-center.js, config.css …).
+- **Shell-first render**: `authenticated(TRUE)` after ctx attach;
+  `session$onFlushed` sends `cops:ui-ready{authenticated:TRUE}` →
+  splash marks `cops_authenticated_shell` and drops.  Job-stream wire,
+  `cops_agent_server("agent_mgmt")` (behind `agent_mgmt_ready`),
+  retired polling, and the network model
+  (`network_structure_id = ""` until the tab opens) are all deferred.
+- **Lazy tabs**: hidden `tabPanel` bodies are `uiOutput` placeholders
+  `req()`-gated on `input$main_nav` (Config also on `config:view`).
+- **Landing**: `GET /api/v1/landing` = `cops_landing_summary()` —
+  registry aggregates + `cops_cache_read_cached()` (cache-hit-only,
+  never parses `all.json`).  `rack_view` shows `cops-racks-skeleton`
+  until deferred hydration, then `cops:first-rack-paint` marks the
+  browser timeline.  Full ~50 MB snapshot is off the landing path.
+- **Verify**: `tests/test-login-landing-performance.R` (invariants +
+  100-login bench with getent/id counters),
+  `bin/cops-ui-verify --login` → `tests/ui/login-landing.js`
+  (Playwright; 9 checks incl. session restore), `GET /api/v1/landing`
+  in `tests/bench-scale.R`.
+
+### BMC-key live inventory synchronization (2026-09-22)
+
+Retired the hostname/alias-based identity-reconciliation service
+(`R/services/identity_reconcile.R` deleted; `identity.reconcile` job
+type and its handlers removed) and the separate Unracked Assets
+surface (`R/unracked_ui.R` deleted).  Live agent→inventory binding is
+now a single mechanism:
+
+- `cops_inventory_live_sync()` (`R/inventory_live_sync.R`) binds every
+  live agent to `racks.csv` rows by exact normalized in-band BMC IP
+  (`cops_bmc_ip_normalize()`, moved to `R/utils.R`).  Operator-owned
+  fields (rack/RU/height, `bmc_user`/`bmc_check`) are never mutated;
+  hostname/profile update to live truth; offline/manual rows are
+  untouched; live agents with no BMC match are appended unplaced.
+  Sync is dirty-marked by heartbeat/enroll/profile writes and runs
+  coalesced on the maintenance tick
+  (`COPS_INV_SYNC_MIN_INTERVAL` = 30s); it writes only via
+  `cops_inventory_write()` on real content change (`.prev` backup,
+  `identity_history` + audit journal), and audits BMC collisions
+  (freshest heartbeat wins).
+- Placement truth stays `inventory_rows`: `cops_placement_exists_sql()`
+  / `cops_asset_placement()` bind via `inventory_rows.asset_id` or
+  normalized BMC equality — never names.  `assets.inventory_state`
+  remains a stale cache; every unplaced reader (API `scope=unracked`,
+  landing/dashboard counts, commission search) uses the predicate.
+- Active Inventory is the single inventory table: LOCATION column
+  (`RACK / URu`, `Not placed`), one PROFILE column, live-agent badges,
+  placed/not-placed filter.  Commission uses a bounded row search
+  (`cops_inventory_unplaced_search`) instead of an embedded picker;
+  placed assets are never offered.
+- `tests/test-inventory-live-truth.R` covers upsert-by-BMC, placement
+  preservation, offline rows, appends, no-change no-write, collisions;
+  `tests/ui/verify.js` verifies the new surface end-to-end (227/227).
 
 ## Important files
 

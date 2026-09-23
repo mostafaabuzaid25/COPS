@@ -162,13 +162,11 @@ cops_inventory_maintenance <- function(path = NULL) {
   }
   if (!nzchar(path)) return(invisible(FALSE))
   invisible(cops_inventory_frame(path, mutate = TRUE))
-  if (exists("cops_reconcile_fleet", mode = "function")) {
-    rev <- tryCatch(cops_inventory_revision(path), error = function(e) "")
-    full <- !identical(rev,
-                       .cops_reconcile_env$inventory_rev %||% "")
-    tryCatch(cops_reconcile_fleet(path = path, changed_only = !full),
-             error = function(e) NULL)
-    .cops_reconcile_env$inventory_rev <- rev
+  # racks.csv live-truth sync: coalesced BMC-key upsert of live agent
+  # hostname/profile.  Replaces the identity reconciliation sweep — one
+  # local pass per dirty mark + interval, never a fleet job.
+  if (exists("cops_inventory_live_sync_maybe", mode = "function")) {
+    tryCatch(cops_inventory_live_sync_maybe(path), error = function(e) NULL)
   }
 }
 
@@ -188,24 +186,18 @@ cops_inventory_derive <- function(frame) {
   }
   frame[is.na(frame)] <- ""
 
-  # Registry lookup keyed by every name a live agent claims — including
-  # the controlled `aliases` table so an alias-named CSV row still binds
-  # `agent_asset_id` (the inventory_rows projection needs it for the
-  # authoritative placement predicate).
-  amap <- list()
+  # Registry lookup keyed by normalized in-band BMC IP ONLY — the one
+  # inventory identity.  Hostname/alias/fqdn/slurm matching is gone: a
+  # CSV row binds a live agent exactly when its normalized bmc_ip equals
+  # the agent's discovered agent_bmc_ip.
+  bmap <- list()
   assets <- tryCatch(
     if (exists("cops_registry_db", mode = "function")) {
       con <- cops_registry_db()
       on.exit(cops_registry_close(con))
       cops_registry_init(con)
-      assets_df <- cops_registry_list_assets(con = con)
-      als <- tryCatch(cops_registry_query(con,
-        "SELECT alias, asset_id FROM aliases WHERE active = 1"),
-        error = function(e) NULL)
-      attr(assets_df, "active_aliases") <- als
-      assets_df
+      cops_registry_list_assets(con = con)
     } else NULL, error = function(e) NULL)
-  active_aliases <- attr(assets, "active_aliases")
   if (!is.null(assets) && nrow(assets)) {
     live <- !is.na(assets$agent_id) & nzchar(assets$agent_id %||% "")
     assets <- assets[live, , drop = FALSE]
@@ -213,25 +205,8 @@ cops_inventory_derive <- function(frame) {
   if (!is.null(assets) && nrow(assets)) {
     for (i in seq_len(nrow(assets))) {
       a <- as.list(assets[i, , drop = FALSE])
-      for (nm in unique(tolower(c(cops_registry_str(a$inventory_name),
-                                cops_registry_str(a$os_hostname),
-                                cops_registry_str(a$slurm_name),
-                                cops_registry_str(a$fqdn))))) {
-        if (!is.na(nm) && nzchar(nm)) amap[[nm]] <- a
-      }
-    }
-    # Controlled alias names bind the same way the direct names do —
-    # never fuzzy matching, only the registry's identity map.
-    if (!is.null(active_aliases) && nrow(active_aliases)) {
-      by_id <- stats::setNames(seq_len(nrow(assets)),
-                               as.character(assets$asset_id))
-      for (i in seq_len(nrow(active_aliases))) {
-        nm <- tolower(cops_registry_str(active_aliases$alias[i]))
-        aid <- cops_registry_str(active_aliases$asset_id[i])
-        j <- if (!is.na(aid)) by_id[aid] else NA_integer_
-        if (!is.na(j) && !is.na(nm) && nzchar(nm) && is.null(amap[[nm]]))
-          amap[[nm]] <- as.list(assets[j, , drop = FALSE])
-      }
+      nb <- cops_bmc_ip_normalize(a$agent_bmc_ip)
+      if (!is.na(nb) && is.null(bmap[[nb]])) bmap[[nb]] <- a
     }
   }
 
@@ -244,7 +219,8 @@ cops_inventory_derive <- function(frame) {
   matched_assets <- character(0)
   for (i in seq_len(nrow(frame))) {
     hn <- tolower(trimws(frame$hostname[i]))
-    a <- amap[[hn]]
+    nb <- cops_bmc_ip_normalize(frame$bmc_ip[i])
+    a <- if (!is.na(nb)) bmap[[nb]] else NULL
     if (!is.null(a)) {
       live <- cops_inventory_agent_live(a)
       matched_assets <- unique(c(matched_assets,
@@ -256,8 +232,8 @@ cops_inventory_derive <- function(frame) {
           tryCatch(cops_agent_status_label(a), error = function(e)
             cops_registry_str(a$status))
         } else cops_registry_str(a$status)
-      # The inventory hostname must match the agent's own hostname — a row
-      # matched only via an alias (Slurm/fabric name) is normalized.
+      # The inventory hostname is the agent's own hostname — the BMC-key
+      # match already proved this row is that agent's canonical row.
       os_hn <- cops_registry_str(a$os_hostname)
       if (is.na(os_hn) || !nzchar(os_hn))
         os_hn <- cops_registry_str(a$inventory_name)
@@ -308,8 +284,9 @@ cops_inventory_derive <- function(frame) {
   attr(frame, "agent_set") <- agent_set
   # `type` is fully removed — `profile` is the single classification field.
   frame$type <- NULL
-  # Agents matching no row stay UNPLACED in the registry — the sync step
-  # never appends them to racks.csv (operator commissions explicitly).
+  # Agents matching no row are appended to racks.csv by
+  # cops_inventory_live_sync() — display frames simply show the canonical
+  # file; "Not placed" is blank rack/RU, never a separate state.
   frame
 }
 

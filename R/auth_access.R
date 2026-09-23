@@ -4,14 +4,30 @@
 
 library(DBI)
 
+#' Read the access row on a caller-owned connection (no ensure write).
+#' Returns the state string, the default when no row exists, or "NO_LINUX"
+#' when linux_exists is explicitly FALSE.  Pass linux_exists = TRUE to skip
+#' a second getent when the caller already resolved identity.
+cops_user_access_state_read <- function(username, con, linux_exists = NULL) {
+  u <- cops_validate_username(username)
+  if (is.null(u)) return("NO_LINUX")
+  if (is.null(linux_exists)) linux_exists <- cops_server_user_exists(u)
+  if (!isTRUE(linux_exists)) return("NO_LINUX")
+  row <- dbGetQuery(con, "SELECT * FROM user_access WHERE username = :u", list(u = u))
+  if (nrow(row) == 0) return(cops_default_access_state())
+  as.character(row$state[1])
+}
+
 #' Get the COPS access state for a user, creating the row if necessary.
 #' Returns one of: PENDING, ALLOWED, BANNED, or "NO_LINUX" if no Linux user.
-cops_user_access_state <- function(username, actor = "system", ensure = TRUE) {
+#' linux_exists may be pre-resolved by the caller to skip a second getent.
+cops_user_access_state <- function(username, actor = "system", ensure = TRUE,
+                                   linux_exists = NULL) {
   u <- cops_validate_username(username)
   if (is.null(u)) return("NO_LINUX")
 
-  exists <- cops_server_user_exists(u)
-  if (!isTRUE(exists)) return("NO_LINUX")
+  if (is.null(linux_exists)) linux_exists <- cops_server_user_exists(u)
+  if (!isTRUE(linux_exists)) return("NO_LINUX")
 
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))

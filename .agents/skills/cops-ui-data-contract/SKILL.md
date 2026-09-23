@@ -16,20 +16,30 @@ Certificate | Update | View
   column. Enrolled rows render the change-profile `<select>`; `auto`
   exists there as a policy action ("Auto"), never as a displayed result.
 - `Location` — `RACK / U<ru>` when a valid placement exists, else
-  `Unracked`. Server-resolved on the API row (`location` field): the
-  authoritative `inventory_rows` placement wins, then the reconciled
-  `assets.rack`/`ru` mirror — consistent with the placement-truth
-  predicate.
+  `Not placed`. Server-resolved on the API row (`location` field): the
+  authoritative `inventory_rows` placement wins, then the mirrored
+  `assets.rack`/`ru` — consistent with the placement-truth predicate.
 
-## Unracked table
+## Active Inventory table
+
+Single inventory surface — there is no separate Unracked table/tab:
 
 ```text
-[check] | HOSTNAME | BMC IP | AGENT STATUS | PROFILE | LAST SEEN |
-VERSION | IDENTITY | ACTION (Assign to Rack)
+[check] | HOSTNAME | LOCATION | PROFILE | BMC IP | BMC USER |
+BMC CHECK | CLUSTER | ACTIONS
 ```
 
-Same single `PROFILE` column. `Assign to Rack` appears only on assets
-with no valid placement (see cops-placement-truth).
+- `LOCATION` — `RACK / U<ru>` (+ optional height) or a `Not placed`
+  pill for blank/partial placement. Placed/Not-placed filtering is a
+  server-side `placement` filter on `/api/v1/inventory`.
+- Live-agent rows carry identity badges (agent state); profile selects
+  render only when the agent is live. One PROFILE column.
+- Live agents with no canonical row are appended to racks.csv by
+  `cops_inventory_live_sync()` with blank placement — they appear here
+  as `Not placed`, not in a separate table.
+- Commission binds an unplaced row to a slot through the modal's
+  bounded row search (`cops_inventory_unplaced_search`) — never an
+  embedded fleet picker, and placed assets are never offered.
 
 ## Detail card
 
@@ -42,19 +52,20 @@ A reconciliation failure badges `PROFILE APPLY FAILED`.
 ## Labels
 
 UI says `Profile`, `Profiles`, `Profile Colors`, `Location`,
-`Unracked`. It never says `Node Type`, `Node Types`, `Hardware Type`,
-`Detected`, `Effective`, `Profile Mode` in operator surfaces.
-
-Unracked description: "Reporting managed assets with no current rack/RU
-placement."
+`Not placed`. It never says `Node Type`, `Node Types`, `Hardware Type`,
+`Detected`, `Effective`, `Profile Mode`, or `Identity Conflict` in
+operator surfaces (the conflict concept is retired — BMC collisions
+are audited sync diagnostics).
 
 ## API contract
 
-`/api/v1/assets` rows expose `profile` as the canonical classification.
-`detected_profile`, `profile_mode`, `profile_source`, `desired_profile`
-remain in the payload for API consumers and diagnostics but are never
-rendered as competing answers. Filters: `profile=` only (no `type=` /
-`detected=` filters).
+`/api/v1/assets` rows expose `profile` as the canonical classification
+and `location` as the resolved placement. `detected_profile`,
+`profile_mode`, `profile_source`, `desired_profile` remain in the
+payload for API consumers and diagnostics but are never rendered as
+competing answers. Filters: `profile=` only (no `type=` / `detected=`
+filters); `scope=unracked` returns live managed assets with no valid
+placement (fail closed — retired assets excluded).
 
 ## Invariants
 
@@ -62,25 +73,28 @@ rendered as competing answers. Filters: `profile=` only (no `type=` /
 2. `cops_profile_label()` is the only display-label helper.
 3. Profile filters read canonical keys from `COPS_PROFILE_KEYS` (+`auto`
    only where a policy choice is legitimate).
-4. Any UI showing a location must agree with the unracked predicate —
-   a displayed `RACK / U<ru>` implies the asset is not unracked.
+4. Any UI showing a location must agree with the placement predicate —
+   a displayed `RACK / U<ru>` implies the asset is placed.
 5. No UI element may present `detected_profile` and `profile` as
    alternatives of the same question.
+6. Unplaced reads "Not placed" — the separate Unracked surface is
+   retired; do not re-add it.
 
 ## Files to inspect
 
-- `www/cops-paged-table.js` — `agents`/`unracked` renderers
-- `R/agent_ui.R` — `output$fleet_table_ui` column config, detail card
-- `R/app_server.R` — `output$cfg_unracked_table` columns, batch bar
-- `R/read_models.R` — `/api/v1/assets` field list, `COPS_ASSET_SORTS`
-- `R/unracked_ui.R` — picker labels/prefill
+- `www/cops-paged-table.js` — `agents`/`inventory` renderers
+- `R/agent_ui.R` — fleet table column config, detail card, filters
+- `R/app_server.R` — Active Inventory panel, batch bar, placement filter
+- `R/read_models.R` — `/api/v1/assets` + `/api/v1/inventory` field
+  lists, `COPS_ASSET_SORTS`, placement predicate usage
+- `R/inventory_live_sync.R` — live sync + unplaced search
 - `R/node_ui.R` — commission modal
 
 ## Required tests
 
 - `tests/ui/verify.js` — asserts PROFILE column exists and
-  DETECTED/EFFECTIVE/MODE do not; LOCATION rendering; unracked action
-  gating.
+  DETECTED/EFFECTIVE/MODE do not; LOCATION rendering; Not-placed
+  filtering; Unracked tab absence.
 - `tests/test-http-api.R` — payload fields.
 - grep-guard in `tests/test-profile-contract.R` — no `Node Type` /
   `Detected`/`Effective` labels in normal UI renderers.

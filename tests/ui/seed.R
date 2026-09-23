@@ -28,6 +28,10 @@ source("R/job_store.R")
 # Engine fixtures: the jobs engine layer is needed to seed claimable-type
 # rows (job_type set) — the detail panel gates cancel/retry on it.
 source("R/identity/identity_registry.R")
+source("R/profile_registry.R")
+source("R/rack_config.R")
+source("R/inventory_validator.R")
+source("R/inventory_live_sync.R")
 source("R/jobs/engine.R")
 
 coll <- Sys.getenv("COPS_COLLECTION_DIR")
@@ -430,6 +434,12 @@ seed_asset("as-certexp01", "agent-certexp01", "certexp01",
            agent_bmc_ip = "198.51.100.71", cert_days = 10)
 cops_registry_close(reg_con)
 
+# Live-truth materialization — the same pass the app's maintenance tick
+# runs: live agents upsert into racks.csv by normalized BMC key (unracked
+# agents land as Not-placed rows; offline/retired agents are ignored).
+tryCatch(cops_inventory_live_sync(Sys.getenv("COPS_RACKS")),
+         error = function(e) NULL)
+
 # --- Extra Jobs pages ---------------------------------------------------------
 # Enough rows that the default limit=50 shows page 2; one active parent
 # keeps the poll-refresh path busy, and its children exercise the lazy
@@ -487,10 +497,10 @@ seed_engine_job("job-eng-run", "profile.batch", "running", "RUNNING",
                 progress = 0.4, target = "12 assets", type = "profile",
                 command = "SET PROFILE gpu",
                 message = "Dispatching profile jobs (4/12)")
-seed_engine_job("job-eng-failed", "identity.reconcile", "failed", "FAILED",
-                progress = 0.7, target = "all", type = "identity",
-                command = "SYNC LIVE AGENTS",
-                message = "edge unreachable mid-sweep")
+seed_engine_job("job-eng-failed", "profile.batch", "failed", "FAILED",
+                progress = 0.7, target = "8 assets", type = "profile",
+                command = "SET PROFILE cpu",
+                message = "edge unreachable mid-dispatch")
 for (i in 1:3) {
   cops_job_event("job-eng-run", "progress", "RUNNING",
                  sprintf("chunk %d committed", i),

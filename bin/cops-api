@@ -1609,10 +1609,10 @@ def _edge_heartbeat(payload, peer_fp=""):
             dirty = True
         else:
             asset_id = row["asset_id"]
-            # identity_state=conflict survives heartbeats — only the
-            # reconciliation service clears a contested identity.  The
-            # column may be absent on a pre-v8 registry — fail open to
-            # "healthy" there (reconcile marks conflicts on its pass).
+            # Legacy guard: schema v11 clears identity_state='conflict'
+            # and no current writer produces it — a pre-v11 registry may
+            # still surface the value until migrated.  The column may be
+            # absent on a pre-v8 registry — fail open to "healthy" there.
             status = ("identity_conflict"
                       if "identity_state" in row.keys() and
                          (row["identity_state"] or "") == "conflict"

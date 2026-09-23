@@ -23,7 +23,6 @@ cops_default_permission_map <- function() {
                         # Unracked commissioning + canonical-identity
                         # reconciliation + batch profile assignment.
                         "inventory:commission",
-                        "inventory:identity:reconcile",
                         "agent:profile:manage",
                         # OOB read-only surface: view, power status, SEL read,
                         # SOL session, generic BMC web + real VNC console.
@@ -55,8 +54,7 @@ cops_default_permission_map <- function() {
     # import — separate authority from user/auth management.
     "cops-config-admin" = c("config:admin", "bmc:creds:manage",
                             "backup:manage", "inventory:import",
-                            "inventory:view", "inventory:commission",
-                            "inventory:identity:reconcile"),
+                            "inventory:view", "inventory:commission"),
     # Target Agent platform: agent fleet, enrollment, identity, updates and
     # host lifecycle.  Kept in a dedicated group — membership in cops-admin
     # is not required and BMC power stays a separate authority.
@@ -409,7 +407,7 @@ cops_user_roles <- function(username) {
   "viewer"
 }
 
-cops_user_capabilities <- function(username) {
+cops_user_capabilities <- function(username, groups = NULL, con = NULL) {
   # Service principals are not Linux accounts — resolve their configured
   # capability set before username validation would reject the prefix.
   if (cops_is_service_principal(username)) {
@@ -421,9 +419,12 @@ cops_user_capabilities <- function(username) {
   # Per-user superuser override
   if (u %in% cops_superusers()) return("*")
 
-  groups <- cops_get_server_groups(u)
-  con <- cops_auth_db()
-  on.exit(cops_auth_db_close(con))
+  # groups/con may be pre-resolved by the consolidated auth context so one
+  # login performs a single `id` lookup and a single DB open.
+  if (is.null(groups)) groups <- cops_get_server_groups(u)
+  own <- is.null(con)
+  if (own) con <- cops_auth_db()
+  on.exit(if (own) cops_auth_db_close(con))
 
   extra <- cops_user_extra_capabilities(u, con)
 

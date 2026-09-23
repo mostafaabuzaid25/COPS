@@ -159,17 +159,21 @@ Do not place credentials in this CSV.
 ### Identity reconciliation writes
 
 `racks.csv` stays operator-owned for placement — `rack`, `ru`, `height`,
-and `profile` are never auto-mutated.  The single exception is the
-identity-reconciliation writer `cops_inventory_identity_commit()`
-(`R/services/identity_reconcile.R`): when a live agent's reported
-hostname or BMC IP disagrees with its matched row, that service may
-correct the **identity fields only** (`hostname`, `bmc_ip`) through an
-atomic temp→rename write — the result must validate and never makes an
-invalid file worse, and every correction is journaled to the registry
-`identity_history` table plus the audit log.  Live agents with no
-matching `bmc_ip` row surface as *unracked* (Config → Inventory →
-Unracked Assets) and are bound to a slot through the commission modal;
-contested BMC identities fail closed as `identity_state=conflict`.
+`bmc_user`, and `bmc_check` are never auto-mutated.  The controlled
+exception is `cops_inventory_live_sync()` (`R/inventory_live_sync.R`):
+live agents are bound to rows by exact normalized in-band BMC IP
+(never hostname/alias); sync may update the live-truth identity fields
+(`hostname`, `profile`) and append new unplaced rows, always through
+`cops_inventory_write()` (atomic, validated, `.prev` backup) with every
+correction journaled to `identity_history` plus the audit log.  Writes
+are coalesced — heartbeat/enroll updates mark the file dirty and a
+maintenance tick (`COPS_INV_SYNC_MIN_INTERVAL`) batches the commit, so
+no-change cycles never touch mtime.  Live agents with no matching
+`bmc_ip` row are appended unplaced and surface in Active Inventory
+with a **Not placed** location; commissioning binds them to a slot
+through the commission modal's row search.  When two live agents claim
+one normalized BMC IP the freshest heartbeat wins and the collision is
+audited — no silent double-binding.
 
 ## BMC map (metadata)
 

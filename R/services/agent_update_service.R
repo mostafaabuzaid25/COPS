@@ -944,12 +944,6 @@ cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
   if (is.null(asset)) {
     return(cops_error("not_found", "no such asset/agent"))
   }
-  # Identity-contested assets fail closed — never mutate a disputed
-  # identity's profile.
-  if (identical(cops_registry_str(asset$identity_state), "conflict")) {
-    return(cops_error("conflict",
-      "identity conflict — resolve before changing profile"))
-  }
   d <- cops_agent_dispatch_set_profile(asset, profile)
   if (!isTRUE(d$ok)) {
     return(cops_error("command_failed", d$message))
@@ -1092,10 +1086,6 @@ cops_svc_agent_profile_batch <- function(asset_ids, profile, actor = "",
     aid <- asset$asset_id
     if (!nzchar(cops_registry_str(asset$agent_id))) {
       skipped[[aid]] <- "no_agent"; next
-    }
-    # Fail closed on contested identity — never mutate a disputed asset.
-    if (identical(cops_registry_str(asset$identity_state), "conflict")) {
-      skipped[[aid]] <- "identity_conflict"; next
     }
     jid <- sprintf("prof-%s", substr(cops_registry_sha256(
       paste(group_id, aid)), 1L, 16L))

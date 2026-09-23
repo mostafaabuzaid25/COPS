@@ -174,6 +174,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EXPLAIN QUERY PLAN, RSS, cold/warm + 304, dirty-diff cost, reader
   latency under a concurrent writer.
 
+### Sign-in + landing fast path (P10)
+
+- **Stable asset versioning** (`cops_asset_version()`, `R/cache.R`):
+  `mtime:size` tokens replace wall-clock `?v=` busts — unchanged assets
+  stay cacheable across reloads; feature JS moved out of the anonymous
+  HEAD entirely.
+- **Minimal login bundle + deferred loader**
+  (`cops_asset_manifest()` + `www/cops-assets.js`): the anonymous page
+  ships only login-critical CSS/JS; authenticated bundles inject after
+  `shiny:sessioninitialized`, tab-scoped bundles lazy-load on
+  `tabshown` and idle-preload.  The loader piggybacks the existing
+  `cops:ui-ready` handler rather than registering a second one (Shiny
+  keeps a single handler per message type).
+- **Auth context consolidation** (`cops_auth_user_context()`,
+  `cops_auth_session_context()`, `cops_auth_login_ctx()`,
+  `R/auth_core.R`): one `getent`, one `id -nG`, and one shared auth-DB
+  connection per login/session-restore — previously two Linux lookups
+  each plus ~5 DB opens.  `cops_user_access_state()` accepts a shared
+  connection; `cops_password_verify_rows()` verifies from an already
+  fetched credential row.  `cops_auth_login()` is unchanged for
+  compatibility; the context rides along as an attribute.
+- **Shell-first authenticated render**: `authenticated(TRUE)` flips only
+  after the resolved context is attached, and `session$onFlushed`
+  emits `cops:ui-ready` on the first shell flush so the splash marks
+  `cops_authenticated_shell` and drops immediately.  Job-stream wiring,
+  the agent-fleet module, retired polling and the network model are
+  deferred (network stays cold until its tab opens).
+- **Lazy tab bodies**: hidden `tabPanel` bodies are `uiOutput`
+  placeholders gated on `input$main_nav` (+ `config:view` for Config),
+  so unopened tabs construct no renderers, no network model, and no
+  module servers.
+- **Lightweight Racks landing**: `GET /api/v1/landing`
+  (`cops_landing_summary()`) serves registry aggregates plus
+  cache-hit-only snapshot state (`cops_cache_read_cached()` — never
+  parses the file); the KPI strip uses it while `rack_view` shows a
+  skeleton until deferred snapshot hydration, then emits
+  `cops:first-rack-paint`.  The full ~50 MB snapshot is off the landing
+  critical path.
+- **Login UX**: submit disables immediately after the Shiny click event
+  (double-submit safe), restores idle on response/error, and the
+  browser timeline is marked (`cops_login_visible`,
+  `cops_login_submit`, `cops_authenticated_shell`,
+  `cops_first_rack_paint`).
+- **Verification**: `tests/test-login-landing-performance.R`
+  (architectural invariants + 100-login/100-restore fixture benchmark
+  with per-transaction `getent`/`id` counters),
+  `tests/ui/login-landing.js` + `bin/cops-ui-verify --login`
+  (Playwright: pending state, shell swap, RACKS active, skeleton→cards,
+  session restore, waterfall, console/page errors), and
+  `GET /api/v1/landing` added to `tests/bench-scale.R`.
+
 ### Rack power regression hardening
 
 - **Non-finite draw no longer poisons rack totals**: the P8 snapshot
