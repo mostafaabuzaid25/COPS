@@ -305,7 +305,8 @@ cops_paged_refresh <- function(session, ids) {
 cops_bmc_ip_normalize <- function(ip) {
   ip <- trimws(as.character(ip %||% ""))[1L]
   if (!nzchar(ip) || is.na(ip)) return(NA_character_)
-  # Strip URL-style brackets — [fe80::1] and fe80::1 are one identity.
+  # Strip URL-style brackets — bracketed and bare link-local spellings
+  # are one identity.
   if (startsWith(ip, "[") && endsWith(ip, "]"))
     ip <- substr(ip, 2L, nchar(ip) - 1L)
   if (grepl(":", ip, fixed = TRUE)) {

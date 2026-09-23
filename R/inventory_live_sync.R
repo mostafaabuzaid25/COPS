@@ -20,9 +20,38 @@
 .cops_inv_sync$last_run <- as.POSIXct(0, origin = "1970-01-01", tz = "UTC")
 COPS_INV_SYNC_MIN_INTERVAL <- 30  # seconds between real sync passes
 
+#' Dirty marks must survive process boundaries: production heartbeats are
+#' applied by the Python edge hot path and drained in a different
+#' cops-collect process than the one running cops_inventory_maintenance.
+#' The durable mark is a stamp file beside racks.csv whose mtime is
+#' compared with the canonical file — a mark covered by a later write
+#' is already satisfied; a failed pass keeps the mark for retry.
+cops_inv_dirty_path <- function(path = NULL) {
+  path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
+  if (!nzchar(path)) "" else paste0(path, ".live-dirty")
+}
+
 #' Mark inventory dirty — cheap, idempotent.  Called by heartbeat/enroll/
 #' profile-change paths; the maintenance tick folds it into one write.
-cops_inventory_live_dirty <- function() .cops_inv_sync$dirty <- TRUE
+cops_inventory_live_dirty <- function(path = NULL) {
+  .cops_inv_sync$dirty <- TRUE
+  dp <- cops_inv_dirty_path(path)
+  if (nzchar(dp)) tryCatch({
+    if (!file.exists(dp)) file.create(dp) else Sys.setFileTime(dp, Sys.time())
+  }, error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' TRUE when a durable dirty mark is pending — the stamp exists and is
+#' newer than (or same-second as) the canonical file's last write.
+cops_inventory_live_dirty_pending <- function(path = NULL) {
+  dp <- cops_inv_dirty_path(path)
+  if (!nzchar(dp) || !file.exists(dp)) return(FALSE)
+  path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
+  d <- suppressWarnings(file.mtime(dp))
+  c <- suppressWarnings(file.mtime(path))
+  is.finite(d) && (is.na(c) || d >= c)
+}
 
 #' Live agents keyed by normalized BMC IP.
 #'
@@ -237,18 +266,27 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
 #' Coalesced sync entry point — call freely from heartbeat/enroll/tick
 #' paths.  Runs at most one real pass per COPS_INV_SYNC_MIN_INTERVAL and
 #' only while dirty (or when forced, e.g. Bulk Edit open / export).
+#' Dirty state is durable (stamp file) so marks survive across the
+#' collector processes; a failed pass keeps both marks for retry.
 cops_inventory_live_sync_maybe <- function(path = NULL, force = FALSE,
                                            min_interval = COPS_INV_SYNC_MIN_INTERVAL) {
-  if (!force && !isTRUE(.cops_inv_sync$dirty)) return(invisible(FALSE))
+  file_dirty <- cops_inventory_live_dirty_pending(path)
+  mem_dirty <- isTRUE(.cops_inv_sync$dirty)
+  if (!force && !mem_dirty && !file_dirty) return(invisible(FALSE))
   now <- Sys.time()
-  if (!force &&
+  # The in-memory throttle applies to same-process bursts; a durable
+  # mark from another process is always honoured (one pass per caller).
+  if (!force && mem_dirty && !file_dirty &&
       as.numeric(difftime(now, .cops_inv_sync$last_run, units = "secs")) <
       min_interval)
     return(invisible(FALSE))
+  res <- tryCatch(cops_inventory_live_sync(path), error = function(e) NULL)
+  if (is.null(res)) return(invisible(FALSE))   # keep marks for retry
   .cops_inv_sync$last_run <- now
   .cops_inv_sync$dirty <- FALSE
-  res <- tryCatch(cops_inventory_live_sync(path), error = function(e) NULL)
-  invisible(!is.null(res) && isTRUE(res$changed))
+  dp <- cops_inv_dirty_path(path)
+  if (nzchar(dp)) tryCatch(unlink(dp), error = function(e) NULL)
+  invisible(isTRUE(res$changed))
 }
 
 #' Bounded server-side search of canonical rows that are Not placed —

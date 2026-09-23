@@ -204,7 +204,7 @@
 
   Paged.prototype.queryParams = function (cursor) {
     var p = {};
-    // cfg.params accepts a static map (e.g. {scope:"unracked"}) or a
+    // cfg.params accepts a static map (e.g. {scope:"unracked"} ) or a
     // function returning one — R serializes list() to a plain object.
     var base = (typeof this.cfg.params === 'function')
       ? this.cfg.params() : (this.cfg.params || {});
@@ -694,8 +694,8 @@
             ? ' <small class="cops-muted">' + esc(s(r.height)) + 'U</small>' : '')
         : pill('Not placed', 'muted');
       return '<tr data-asset="' + esc(aid) + '" data-host="' + esc(host) + '">' +
-        '<td class="cops-unracked-check">' +
-          '<input type="checkbox" class="cops-unracked-check" ' +
+        '<td class="cops-inv-check">' +
+          '<input type="checkbox" class="cops-inv-check" ' +
           'data-profile-check="' + esc(aid || host) + '"' +
           (canProfile ? '' : ' disabled') + '></td>' +
         '<td class="cops-asset-identity-cell"><div class="cops-asset-identity">' +

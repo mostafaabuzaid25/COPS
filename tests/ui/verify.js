@@ -29,6 +29,22 @@ function check(name, ok, extra) {
   results.push({ name, ok: !!ok, extra: extra || '' });
   console.log((ok ? '  PASS ' : '  FAIL ') + name + (extra ? '  — ' + extra : ''));
 }
+async function navToColorScheme(page) {
+  // Post-reload navigation must wait for full hydration — the badge is the
+  // app-ready marker (a raw domcontentloaded fires while Shiny is still
+  // sourcing ~130 R files and the nav links are not yet bound).
+  await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
+  await page.waitForSelector('.cops-refresh-badge', { timeout: 90000 }).catch(() => null);
+  await page.waitForSelector('a[data-value="Config"]', { timeout: 20000 }).catch(() => null);
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('.cops-config-root a[data-value="Color Scheme"]',
+                             { timeout: 20000 }).catch(() => null);
+  await page.click('.cops-config-root a[data-value="Color Scheme"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#cfg_theme_profiles', { timeout: 20000 }).catch(() => null);
+  await page.waitForTimeout(800);
+}
+
 function step(msg) { console.log('[step ' + new Date().toISOString().substr(11, 8) + '] ' + msg); }
 
 function luminance(cssColor) {
@@ -914,14 +930,7 @@ async function waitBadge(page, re, timeout) {
     // Save, reload, verify the preset survives.
     await page.click('#cfg_color_save', { timeout: 8000 }).catch(() => null);
     await page.waitForTimeout(1500);
-    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
-    await page.waitForTimeout(2500);
-    await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-    await page.waitForTimeout(800);
-    await page.click('.cops-config-root a[data-value="Color Scheme"]',
-                     { timeout: 10000 }).catch(() => null);
-    await page.waitForSelector('#cfg_theme_profiles', { timeout: 15000 }).catch(() => null);
-    await page.waitForTimeout(800);
+    await navToColorScheme(page);
     const reloaded = await evalSafe(page, () => {
       const sel = document.getElementById('cfg_theme_profiles');
       const gpu = document.getElementById('cfg_color_profiles_gpu');
@@ -963,14 +972,7 @@ async function waitBadge(page, re, timeout) {
           edited.hex.toUpperCase() === manual, edited.hex);
     await page.click('#cfg_color_save', { timeout: 8000 }).catch(() => null);
     await page.waitForTimeout(1500);
-    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
-    await page.waitForTimeout(2500);
-    await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-    await page.waitForTimeout(800);
-    await page.click('.cops-config-root a[data-value="Color Scheme"]',
-                     { timeout: 10000 }).catch(() => null);
-    await page.waitForSelector('#cfg_theme_profiles', { timeout: 15000 }).catch(() => null);
-    await page.waitForTimeout(800);
+    await navToColorScheme(page);
     const persisted = await evalSafe(page, () => {
       const sel = document.getElementById('cfg_theme_profiles');
       const cpu = document.getElementById('cfg_color_profiles_cpu');

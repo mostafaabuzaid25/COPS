@@ -7954,7 +7954,6 @@ server <- function(input, output, session) {
             div(class = "cops-asset-panel",
               `data-batch-scope` = "inv_",
               `data-check-input` = "inv_batch_selection",
-              `data-assign-input` = "inv_assign",
               div(class = "cops-asset-panel-head",
                 div(
                   div(class = "cops-asset-panel-eyebrow", "Active estate"),

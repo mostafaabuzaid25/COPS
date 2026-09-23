@@ -372,7 +372,13 @@ cops_registry_schema <- function() {
 #           bmc_user/bmc_check (displayed columns that were dropped by the
 #           v9 projection), and idx_inventory_rows_nat for the paginated
 #           Active Inventory query.
-COPS_REGISTRY_SCHEMA_VERSION <- 10L
+#  10 -> 11: identity-conflict retirement — the reconcile service is gone
+#           and nothing writes identity_state='conflict' anymore; rows
+#           stamped by the retired service would otherwise display
+#           "Identity Conflict" forever and stay excluded from unracked
+#           scope.  Clear the marker once; live BMC collisions are now
+#           audited sync diagnostics, not asset state.
+COPS_REGISTRY_SCHEMA_VERSION <- 11L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -514,6 +520,17 @@ cops_registry_init <- function(con = NULL) {
     DBI::dbExecute(con,
       "UPDATE releases SET state = 'AVAILABLE' WHERE state IS NULL")
   }
+
+  # v11: retire persisted identity-conflict markers — no writer remains;
+  # a stale 'conflict' would pin the asset in a dead state forever.
+  if ("identity_state" %in% cols) {
+    DBI::dbExecute(con,
+      "UPDATE assets SET identity_state = ''
+         WHERE COALESCE(identity_state,'') = 'conflict'")
+  }
+  DBI::dbExecute(con,
+    "UPDATE assets SET status = 'healthy'
+       WHERE COALESCE(status,'') = 'identity_conflict'")
 
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
   # additive column migrations: on a pre-v4 database update_jobs has no

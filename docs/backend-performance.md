@@ -264,7 +264,7 @@ status counts, dashboard summary) answer in tens of milliseconds.
 
 ---
 
-# P7–P9 — Lazy Node Detail, Rack-Scoped Reads, Read Cache, Dirty Sets
+## P7–P9 — Lazy Node Detail, Rack-Scoped Reads, Read Cache, Dirty Sets
 
 ## P7 lazy node detail
 

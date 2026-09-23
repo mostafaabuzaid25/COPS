@@ -148,6 +148,7 @@ expect_equal(live$collisions$kept, "node-dup-new",
 # =============================================================================
 .cops_inv_sync$dirty <- FALSE
 .cops_inv_sync$last_run <- as.POSIXct(0, origin = "1970-01-01", tz = "UTC")
+unlink(paste0(csv, ".live-dirty"), force = TRUE)   # earlier upserts mark dirty
 expect_true(!isTRUE(cops_inventory_live_sync_maybe(csv)),
             "maybe() skips a clean registry")
 cops_inventory_live_dirty()
@@ -158,6 +159,37 @@ rows <- csv_rows()
 expect_true("comp777" %in% rows$hostname,
             "dirty mark + tick materializes the new live row")
 expect_true(!isTRUE(.cops_inv_sync$dirty), "dirty cleared after pass")
+
+# Cross-process durability: the dirty mark must survive into a fresh
+# process image (production heartbeats are marked by the edge hot path
+# and drained by a different cops-collect process than the maintenance
+# tick).  Simulate the boundary by wiping the in-memory state — the
+# stamp file beside racks.csv must still drive the pass.
+cops_registry_upsert_asset(live_agent(
+  "node-comp888", "agent-comp888", "comp888", "10.0.237.88"), con)
+cops_inventory_live_dirty(csv)
+.cops_inv_sync$dirty <- FALSE            # new process image
+.cops_inv_sync$last_run <- as.POSIXct(0, origin = "1970-01-01", tz = "UTC")
+expect_true(cops_inventory_live_dirty_pending(csv),
+            "durable dirty mark pending without memory state")
+expect_true(isTRUE(cops_inventory_live_sync_maybe(csv)),
+            "cross-process dirty mark drives the sync pass")
+rows <- csv_rows()
+expect_true("comp888" %in% rows$hostname,
+            "cross-process mark materialized the new live row")
+expect_true(!file.exists(paste0(csv, ".live-dirty")),
+            "dirty stamp removed after a successful pass")
+
+# A failed pass keeps the durable mark for retry (simulate by pointing
+# maybe() at a path whose directory cannot be written is hard in a
+# fixture — instead prove a clean stamp + unchanged content clears the
+# mark so a stale stamp cannot loop forever).
+cops_inventory_live_dirty(csv)
+.cops_inv_sync$dirty <- FALSE
+expect_true(!isTRUE(cops_inventory_live_sync_maybe(csv)),
+            "unchanged content reports no write")
+expect_true(!file.exists(paste0(csv, ".live-dirty")),
+            "no-change pass also clears the stamp")
 
 # =============================================================================
 # Placement predicate — BMC-bound inventory_rows placement only
