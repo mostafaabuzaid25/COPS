@@ -54,15 +54,13 @@ timed("asset seed (2,000 rows)", {
   DBI::dbWithTransaction(con, {
     DBI::dbExecute(con, paste0(
       "INSERT INTO assets (asset_id, agent_id, canonical_hostname, ",
-      "cluster, profile, status, last_seen, inventory_state, ",
-      "identity_state, lifecycle_state, agent_version, in_inventory, ",
-      "created_at, updated_at) ",
+      "cluster, profile, status, last_seen, lifecycle_state, ",
+      "agent_version, in_inventory, created_at, updated_at) ",
       "SELECT printf('asset-%05d', x), printf('agent-%05d', x), ",
       "printf('node%05d', x), ",
       "CASE x % 3 WHEN 0 THEN 'research' ELSE 'ui-test' END, ",
       "CASE x % 5 WHEN 0 THEN 'gpu' ELSE 'cpu' END, 'healthy', ?, ",
-      "CASE WHEN x % 4 = 0 THEN 'unracked' ELSE 'racked' END, ",
-      "'clear', 'active', '1.1.0.dev23', x % 2, ?, ? ",
+      "'active', '1.1.0.dev23', x % 2, ?, ? ",
       "FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 ",
       "FROM c WHERE x < ?) SELECT x FROM c)"),
       list(ts, ts, ts, N_ASSETS))
@@ -132,11 +130,11 @@ expect(nchar(r$content) < 120000L,
        "assets page stays a bounded summary payload")
 expect(isTRUE(b$page$has_more), "has_more at 2k assets")
 
-timed("GET /assets?scope=unracked page 1", {
-  r <- api("/api/v1/assets", "scope=unracked&limit=50")
-  expect_equal(r$status, 200L, "unracked 200")
+timed("GET /assets?placement=not_placed page 1", {
+  r <- api("/api/v1/assets", "placement=not_placed&limit=50")
+  expect_equal(r$status, 200L, "not_placed 200")
   b <- body_of(r)
-  expect_equal(length(b$data), 50L, "unracked page")
+  expect_equal(length(b$data), 50L, "not_placed page")
 }, 2)
 
 timed("GET /assets state=Healthy", {

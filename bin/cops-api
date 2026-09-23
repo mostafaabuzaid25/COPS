@@ -1609,14 +1609,9 @@ def _edge_heartbeat(payload, peer_fp=""):
             dirty = True
         else:
             asset_id = row["asset_id"]
-            # Legacy guard: schema v11 clears identity_state='conflict'
-            # and no current writer produces it — a pre-v11 registry may
-            # still surface the value until migrated.  The column may be
-            # absent on a pre-v8 registry — fail open to "healthy" there.
-            status = ("identity_conflict"
-                      if "identity_state" in row.keys() and
-                         (row["identity_state"] or "") == "conflict"
-                      else "healthy")
+            # Schema v11+ cleared the retired identity_state column; the
+            # stored status is the truth (no conflict vocabulary exists).
+            status = row["status"] or "healthy"
             # Compare only columns that exist — a pre-migration registry
             # lacks the newer identity columns.
             row_keys = set(row.keys())

@@ -29,6 +29,10 @@ source("R/app_sources.R")
 # Fail closed on test contamination: no production boot with fixture/mock
 # seams in the environment (explicit dev instances set COPS_DEV_INSTANCE=1).
 cops_production_guard()
+# Reverse direction: a declared dev/fixture instance must never resolve a
+# writable path into production territory (/etc/cops*, /var/lib/cops*, the
+# deployed racks.csv/registry).  No-op on real production services.
+cops_fixture_guard()
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.

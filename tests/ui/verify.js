@@ -879,6 +879,92 @@ async function waitBadge(page, re, timeout) {
   check('no horizontal overflow (Active Inventory)',
         await noHorizontalOverflow(page));
 
+  // ---------- Placement edit -> save+reload -> Rack View -> Export CSV --
+  // A live-bound Not-placed row: identity fields are read-only; the
+  // operator sets rack/RU, saves, reloads, the row lands in Rack View,
+  // and Export CSV downloads the canonical racks.csv carrying the row.
+  step('Active Inventory → placement edit → save+reload → Rack View → Export CSV');
+  await setSelectize(page, 'cfg_inv_placement', 'not_placed');
+  await page.waitForTimeout(1200);
+  const editSel = 'tr[data-host="unr001"] [data-cops-input="inv_edit_row"]';
+  await page.waitForSelector(editSel, { timeout: 10000 }).catch(() => null);
+  check('not-placed live row has an Edit control', !!(await page.$(editSel)));
+  await page.click(editSel).catch(() => null);
+  await page.waitForSelector('#inv_form_rack', { timeout: 10000 }).catch(() => null);
+  // Live-bound row: identity inputs are not rendered at all.
+  const liveRo = await evalSafe(page, () => ({
+    host: !document.getElementById('inv_form_hostname'),
+    profile: !document.getElementById('inv_form_profile'),
+    bmc: !document.getElementById('inv_form_bmc_ip'),
+    rack: !!document.getElementById('inv_form_rack'),
+    ru: !!document.getElementById('inv_form_ru') }), {});
+  check('live row identity fields read-only in editor',
+        liveRo.host && liveRo.profile && liveRo.bmc && liveRo.rack && liveRo.ru,
+        JSON.stringify(liveRo));
+  // KH02 (unused by the rack-power contract) so this edit cannot perturb
+  // the KH03 4/5 reporting-coverage assertions later in the run.
+  await page.fill('#inv_form_rack', 'KH02').catch(() => null);
+  await page.fill('#inv_form_ru', '35').catch(() => null);
+  await page.click('#inv_save').catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 })
+    .catch(() => null);
+  await page.waitForTimeout(1500);
+  await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
+  await page.waitForSelector('.cops-refresh-badge', { timeout: 90000 })
+    .catch(() => null);
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.click('.cops-config-root a[data-value="Inventory"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#cfg_inventory_api_table tr[data-host]',
+                             { timeout: 20000 }).catch(() => null);
+  // unr001 sorts to page 2 of the placed filter — search is the reliable
+  // lookup (server-side q param).
+  await page.fill('#cfg_inv_search', 'unr001').catch(() => null);
+  await page.waitForSelector('tr[data-host="unr001"]', { timeout: 20000 })
+    .catch(() => null);
+  const placedRow = await evalSafe(page, () => {
+    const tr = document.querySelector('tr[data-host="unr001"]');
+    return tr ? tr.innerText : '';
+  }, '');
+  check('placement edit persists after reload',
+        /KH02 \/ U35/.test(placedRow), placedRow.slice(0, 120));
+
+  // Rack View: KH02 now carries the unr001 slot.
+  await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('.cops-slot', { timeout: 30000 }).catch(() => null);
+  await page.waitForTimeout(1500);
+  const rackSlot = await evalSafe(page, () => {
+    const wrap = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+      .find(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '')
+        .trim() === 'KH02');
+    if (!wrap) return '';
+    const slot = wrap.querySelector('.cops-slot[data-cops-value="unr001"]');
+    return slot ? (slot.innerText || '').trim() : 'NO_SLOT';
+  }, '');
+  check('placed row reaches Rack View', /unr001/.test(rackSlot),
+        rackSlot || 'KH03 wrap not found');
+
+  // Export CSV: exact canonical racks.csv after a local live sync.
+  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
+  await page.click('.cops-config-root a[data-value="Inventory"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#cfg_inv_export_csv', { timeout: 10000 })
+    .catch(() => null);
+  let csvOk = false, csvHead = '';
+  try {
+    const [dl] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      page.click('#cfg_inv_export_csv')]);
+    const dest = path.join(require('os').tmpdir(), 'cops-export-verify.csv');
+    await dl.saveAs(dest);
+    csvHead = fs.readFileSync(dest, 'utf8').split('\n')[0];
+    const body = fs.readFileSync(dest, 'utf8');
+    csvOk = csvHead === 'hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check'
+      && /unr001,KH02,35,/.test(body);
+  } catch (e) { csvHead = 'download failed: ' + e.message; }
+  check('Export CSV downloads canonical racks.csv with the placed row',
+        csvOk, csvHead);
+
   // ---------- Config → Color Scheme → Profiles (theme persistence) ------
   // select preset -> preview changes immediately -> Save -> reload ->
   // preset still selected, palette unchanged (cops-theme-persistence).

@@ -293,6 +293,8 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
                                      assets = NULL) {
   path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
   if (!nzchar(path)) return(NULL)
+  if (!dry_run && exists("cops_fixture_guard", mode = "function"))
+    cops_fixture_guard(extra_paths = path)
   lock <- if (dry_run) NULL
     else cops_inventory_lock(path, timeout_s = 2)
   if (is.null(lock) && !dry_run) return(NULL)   # writer busy — keep dirty
@@ -334,6 +336,10 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
 cops_inventory_mutate <- function(path, mutate, actor = "operator",
                                   op = "inventory_mutation") {
   if (!nzchar(path %||% "")) return(list(ok = FALSE, error = "no path"))
+  # Fixture/dev instances may never write into production territory
+  # (no-op for production services — they never set COPS_DEV_INSTANCE).
+  if (exists("cops_fixture_guard", mode = "function"))
+    cops_fixture_guard(extra_paths = path)
   lock <- cops_inventory_lock(path, timeout_s = 10)
   if (is.null(lock))
     return(list(ok = FALSE, error = "inventory busy"))
@@ -363,6 +369,32 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
                    rows = nrow(frame), changed = FALSE,
                    revision_before = before_rev),
               applied$report)
+
+  # Structural validation: the staged frame must re-parse cleanly before
+  # it can replace the canonical file, and it must not introduce new
+  # validation errors over the current file (pre-existing issues never
+  # block an operator save — they surface in the report + audit instead).
+  if (exists("cops_inventory_validate", mode = "function")) {
+    stage <- tempfile(pattern = ".racks-validate.", tmpdir = dirname(path))
+    on.exit(unlink(stage), add = TRUE)
+    write.csv(frame, stage, row.names = FALSE, quote = FALSE, na = "")
+    v_new <- tryCatch(cops_inventory_validate(stage), error = function(e) NULL)
+    v_old <- tryCatch(cops_inventory_validate(path),  error = function(e) NULL)
+    if (is.null(v_new))
+      return(list(ok = FALSE, error = "staged frame failed to parse"))
+    e_new <- as.integer(cops_or_dash(v_new$summary$errors, 0L))
+    e_old <- as.integer(cops_or_dash(v_old$summary$errors, 0L))
+    report$validation <- list(errors = e_new, preexisting = e_old)
+    # Newly introduced errors are audited, not blocked — the canonical
+    # file may legitimately carry operator constructs the validator
+    # flags (e.g. rack placeholders with blank hostname).
+    if (e_new > e_old)
+      tryCatch(cops_audit_log("inventory_validation_delta",
+               target = sprintf("%s: +%d error(s)", basename(path),
+                                e_new - e_old),
+               result = "warn", actor = actor, email = FALSE),
+               error = function(e) NULL)
+  }
 
   after <- cops_inventory_csv_text(frame)
   before <- tryCatch(paste(readLines(path, warn = FALSE), collapse = "\n"),

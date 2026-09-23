@@ -32,6 +32,12 @@ cops_registry_path <- function() {
 }
 
 cops_registry_db <- function() {
+  # Fixture isolation: a declared dev instance must never even OPEN the
+  # production registry (reads included) — site.yml can pin an absolute
+  # production path that loose env scoping fails to override.
+  if (identical(Sys.getenv("COPS_DEV_INSTANCE"), "1") &&
+      exists("cops_fixture_guard", mode = "function"))
+    cops_fixture_guard(extra_paths = cops_registry_path())
   dir.create(dirname(cops_registry_path()), recursive = TRUE,
              showWarnings = FALSE, mode = "0750")
   # WAL migration + per-connection pragmas live in cops_sqlite_open(); the
@@ -318,6 +324,11 @@ cops_registry_schema <- function() {
        ON inventory_rows(hostname) WHERE hostname IS NOT NULL AND hostname != ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_rows_bmc
        ON inventory_rows(bmc_ip) WHERE bmc_ip IS NOT NULL AND bmc_ip != ''",
+    # Lookup companion: SQLite cannot imply the partial `!= ''` predicate
+    # above from an equality query, so plain bmc_ip lookups need their own
+    # index or they degrade to a table scan.
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_bmc_lookup
+       ON inventory_rows(bmc_ip)",
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_rack
        ON inventory_rows(rack, ru)",
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_nat
@@ -362,7 +373,7 @@ cops_registry_schema <- function() {
 #           detector_schema, detection_json, network_json.  They were
 #           added to ASSET_COLUMNS under v6 without a bump, so a v6-stamped
 #           database skipped the additive sweep; this version re-runs it.
-#   7 -> 8: BMC-IP canonical identity + unracked-asset model.  assets gains
+#   7 -> 8: BMC-IP canonical identity + not-placed-asset model.  assets gains
 #           inventory_state/identity_state/desired_profile/agent_bmc_ip/
 #           bmc_ip_source/bmc_ip_detected_at/canonical_id/
 #           last_reconciled_at; new identity_history (audit of automatic
@@ -379,7 +390,7 @@ cops_registry_schema <- function() {
 #  10 -> 11: identity-conflict retirement — the reconcile service is gone
 #           and nothing writes identity_state='conflict' anymore; rows
 #           stamped by the retired service would otherwise display
-#           "Identity Conflict" forever and stay excluded from unracked
+#           "Identity Conflict" forever and stay excluded from not-placed
 #           scope.  Clear the marker once; live BMC collisions are now
 #           audited sync diagnostics, not asset state.
 #  11 -> 12: hostname uniqueness removed — inventory_rows.hostname drops
@@ -566,6 +577,9 @@ cops_registry_init <- function(con = NULL) {
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_rows_bmc
            ON inventory_rows(bmc_ip)
            WHERE bmc_ip IS NOT NULL AND bmc_ip != ''")
+      DBI::dbExecute(con,
+        "CREATE INDEX IF NOT EXISTS idx_inventory_rows_bmc_lookup
+           ON inventory_rows(bmc_ip)")
     })
   }
 

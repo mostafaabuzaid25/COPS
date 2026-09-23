@@ -96,5 +96,43 @@ check(entry_has_guard("bin/cops-refresh", "COPS_SNMP_MOCK_DIR"),
 check(entry_has_guard("bin/cops-api", "_FORBIDDEN_TEST_ENV"),
       "5. cops-api checks forbidden env")
 
+# -- 6. Fixture guard: dev instances must not resolve writable paths into
+#    production territory --------------------------------------------------
+# Not a fixture — passes silently.
+check(isTRUE(cops_fixture_guard(env = mk_env(), app_dir = base)),
+      "6. non-dev process passes the fixture guard")
+# A fixture pointing COPS_RACKS at the deployed CSV refuses.
+fx <- mk_env(COPS_DEV_INSTANCE = "1",
+             COPS_RACKS = "/etc/cops-hpc-ops/racks.csv")
+msg <- refused(cops_fixture_guard(env = fx, app_dir = base))
+check(grepl("COPS_RACKS", msg) && grepl("production", msg),
+      "6. fixture COPS_RACKS -> /etc/cops-hpc-ops refuses")
+# Production registry DB path refuses.
+fx <- mk_env(COPS_DEV_INSTANCE = "1",
+             COPS_AGENT_REGISTRY = "/var/lib/cops/agent-registry.sqlite")
+msg <- refused(cops_fixture_guard(env = fx, app_dir = base))
+check(grepl("COPS_AGENT_REGISTRY", msg),
+      "6. fixture registry -> /var/lib/cops refuses")
+# Repo config dir (the served tree's production state) refuses.
+fx <- mk_env(COPS_DEV_INSTANCE = "1",
+             COPS_SITE_CONFIG = file.path(base, "config", "site.yml"))
+msg <- refused(cops_fixture_guard(env = fx, app_dir = base))
+check(grepl("COPS_SITE_CONFIG", msg),
+      "6. fixture site config -> repo config refuses")
+# A fully isolated fixture passes.
+fx <- mk_env(COPS_DEV_INSTANCE = "1",
+             COPS_RACKS = file.path(tempdir(), "fx", "racks.csv"),
+             COPS_AGENT_REGISTRY = file.path(tempdir(), "fx", "reg.sqlite"),
+             COPS_AUDIT_LOG = file.path(tempdir(), "fx", "audit.log"))
+check(isTRUE(cops_fixture_guard(env = fx, app_dir = base)),
+      "6. isolated fixture workspace passes")
+# extra_paths check: a direct writable path under /etc/cops* refuses even
+# when the env var is unset (write-service call path).
+fx <- mk_env(COPS_DEV_INSTANCE = "1")
+msg <- refused(cops_fixture_guard(env = fx, app_dir = base,
+                                  extra_paths = "/etc/cops-hpc-ops/racks.csv"))
+check(grepl("production territory", msg),
+      "6. extra_paths catches a production write target")
+
 cat(sprintf("\nStartup guard tests: %d passed, %d failed\n", PASS, FAIL))
 quit(status = if (FAIL) 1 else 0)

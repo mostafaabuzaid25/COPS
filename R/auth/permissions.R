@@ -61,8 +61,8 @@ COPS_PERMISSIONS <- list(
   bmc.creds.manage  = "bmc.creds.manage",
   backup.manage     = "backup.manage",
   inventory.import  = "inventory.import",
-  # BMC-IP canonical identity + unracked commissioning (spec: separate
-  # grants — viewing unracked assets never implies commission or profile
+  # BMC-IP canonical identity + not-placed commissioning (spec: separate
+  # grants — viewing not-placed assets never implies commission or profile
   # authority).
   inventory.view             = "inventory.view",
   inventory.commission       = "inventory.commission",

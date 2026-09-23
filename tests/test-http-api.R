@@ -84,39 +84,34 @@ for (i in seq_len(60L))
     profile = if (i %% 5L == 0L) "gpu" else "cpu",
     cluster = if (i %% 3L == 0L) "research" else "ui-test",
     update_policy = if (i %% 6L == 0L) "pinned" else "manual",
-    inventory_state = if (i %% 4L == 0L) "unracked" else "racked",
     # BMC-key placement: assets 1-3 bind fixture inventory rows by
     # normalized in-band BMC IP (the only inventory identity).
     agent_bmc_ip = if (i %in% 1:4) sprintf("198.51.100.%d", i) else "",
     last_seen = if (i %% 7L == 0L) NA_character_ else ts,
     status = "healthy"), con)
-# P3 fixtures: a contested identity (fail-closed unracked exclusion), a
+# P3 fixtures: a not-placed offline asset (the old conflict-stamped row —
+# identity conflict does not exist; it is just another unplaced agent), a
 # retired asset, an updating asset, and a fat-payload asset proving the
 # list endpoint stays a summary projection.
-# Conflict asset is offline on purpose: a LIVE unplaced conflict row is
-# relabeled "Unplaced" by the fleet overlay (identity-conflict is not a
-# protected label — mirrors cops_agent_fleet()), so the Identity Conflict
-# filter only hits when the row is not live.
 cops_registry_upsert_asset(list(
   asset_id = "asset-conflict", canonical_hostname = "conflict-a",
-  agent_id = "agent-conflict", status = "identity_conflict",
-  identity_state = "conflict", inventory_state = "unracked",
+  agent_id = "agent-conflict", status = "healthy",
   last_seen = format(Sys.time() - 90000, "%Y-%m-%dT%H:%M:%OSZ",
                      tz = "UTC")), con)
 cops_registry_upsert_asset(list(
   asset_id = "asset-retired", canonical_hostname = "retired01",
   agent_id = "agent-retired", status = "retired",
-  lifecycle_state = "retired", inventory_state = "unracked",
+  lifecycle_state = "retired",
   last_seen = ts), con)
 cops_registry_upsert_asset(list(
   asset_id = "asset-updating", canonical_hostname = "upd01",
   agent_id = "agent-upd01", status = "healthy",
-  inventory_state = "unracked", last_seen = ts,
+  last_seen = ts,
   last_update_result = "INSTALLING"), con)
 cops_registry_upsert_asset(list(
   asset_id = "asset-fat", canonical_hostname = "fat01",
   agent_id = "agent-fat01", status = "healthy",
-  inventory_state = "racked", last_seen = ts,
+  last_seen = ts,
   detection_json = paste(rep("x", 40000), collapse = ""),
   network_json = paste(rep("y", 40000), collapse = ""),
   routes_json = paste(rep("z", 40000), collapse = "")), con)
@@ -243,13 +238,13 @@ expect_equal(r$status, 200L, "asset detail 200")
 expect_equal(body_of(r)$data$asset_id, "asset-001", "detail payload")
 expect_equal(api("/api/v1/assets/does-not-exist")$status, 404L,
              "missing asset -> 404")
-r <- api("/api/v1/assets", "inventory_state=unracked&limit=100")
+r <- api("/api/v1/assets", "placement=not_placed&limit=100")
 b <- body_of(r)
-expect_equal(length(b$data), 18L,
-             "unracked filter (15 loop + conflict/retired/updating)")
-expect(all(vapply(b$data, function(x)
-  identical(x$inventory_state, "unracked"), logical(1))),
-  "filter applies to every row")
+np_ids <- vapply(b$data, function(x) x$asset_id, character(1))
+expect_equal(length(b$data), 60L,
+             "not-placed filter (60 loop - 3 placed + conflict/updating/fat)")
+expect(!("asset-001" %in% np_ids) && ("asset-004" %in% np_ids),
+       "placement derives from inventory_rows, not a stored flag")
 
 # --- ETag / If-None-Match --------------------------------------------------
 r1 <- api("/api/v1/assets", "limit=5")
@@ -293,28 +288,27 @@ expect(body_of(r)$data$requests > 0, "metrics count requests")
 # bounded payloads, inventory read model, jobs q/type/parent.
 # ===========================================================================
 
-# --- scope=unracked: retired excluded; no identity-conflict gating ---------
+# --- scope=not-placed: retired excluded; no identity-conflict gating ---------
 # Identity conflicts no longer exist (BMC-key model) — a "conflict"-stamped
 # row is just a diagnostic label, never a scope gate.
-b <- body_of(api("/api/v1/assets", "scope=unracked&limit=250"))
-unracked_ids <- vapply(b$data, function(x) x$asset_id, character(1))
-expect("asset-conflict" %in% unracked_ids,
-       "conflict-labeled asset has no gate — lists as unracked")
-expect(!("asset-retired" %in% unracked_ids),
-       "retired asset must not list as unracked")
-expect("asset-updating" %in% unracked_ids,
-       "live unracked asset lists under scope=unracked")
-# Placement truth: unracked derives from inventory_rows, never the stale
-# inventory_state derivative — assets bound to valid rack+RU rows are
-# excluded even when their derivative says otherwise.
-expect(!("asset-001" %in% unracked_ids) &&
-       !("asset-002" %in% unracked_ids) &&
-       !("asset-003" %in% unracked_ids),
+b <- body_of(api("/api/v1/assets", "placement=not_placed&limit=250"))
+np_scope <- vapply(b$data, function(x) x$asset_id, character(1))
+expect("asset-conflict" %in% np_scope,
+       "legacy-labeled asset has no gate — lists as not placed")
+expect(!("asset-retired" %in% np_scope),
+       "retired asset must not list as not placed")
+expect("asset-updating" %in% np_scope,
+       "live unplaced asset lists under placement=not_placed")
+# Placement truth: not-placed derives from inventory_rows, never a stored
+# flag — assets bound to valid rack+RU rows are excluded.
+expect(!("asset-001" %in% np_scope) &&
+       !("asset-002" %in% np_scope) &&
+       !("asset-003" %in% np_scope),
        "placed assets (valid inventory_rows rack+RU) excluded")
-expect("asset-004" %in% unracked_ids,
-       "blank-RU row is not a placement — asset stays unracked")
-expect_equal(length(unracked_ids), 60L,
-             "unracked scope = 60 loop + conflict + updating + fat - 3 placed")
+expect("asset-004" %in% np_scope,
+       "blank-RU row is not a placement — asset stays not placed")
+expect_equal(length(np_scope), 60L,
+             "not-placed = 60 loop + conflict + updating + fat - 3 placed")
 
 # --- state filter speaks the UI label vocabulary ---------------------------
 b <- body_of(api("/api/v1/assets",
@@ -323,12 +317,13 @@ b <- body_of(api("/api/v1/assets",
 expect_equal(length(b$data), 1L, "state=Updating matches INSTALLING row")
 expect_equal(b$data[[1]]$asset_id, "asset-updating",
              "state filter hits the right row")
+# "Identity Conflict" is a retired label — the filter returns zero rows
+# (the label can never be produced), never an error.
 b <- body_of(api("/api/v1/assets",
                  paste0("state=", utils::URLencode("Identity Conflict",
                                                    reserved = TRUE))))
-expect_equal(length(b$data), 1L, "state=Identity Conflict matches")
-expect_equal(b$data[[1]]$state_label, "Identity Conflict",
-             "row carries the same label the filter used")
+expect_equal(length(b$data), 0L,
+             "retired Identity Conflict label matches nothing")
 
 # --- profile / q filters -----------------------------------------------------
 b <- body_of(api("/api/v1/assets", "profile=gpu&limit=250"))

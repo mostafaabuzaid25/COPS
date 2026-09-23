@@ -64,7 +64,7 @@ expect_equal(result$retired_written, 0L, "import wrote no retired records")
 expect_equal(result$retired_skipped, 0L, "import skipped no retired records")
 
 # A backup of the active CSV should exist
-backups <- list.files(dirname(inventory_path), pattern = "^racks.csv.backup-")
+backups <- list.files(dirname(inventory_path), pattern = "^racks.csv.prev")
 expect(length(backups) >= 1L, "import backed up existing inventory")
 
 # Import from a parsed list into a fresh path

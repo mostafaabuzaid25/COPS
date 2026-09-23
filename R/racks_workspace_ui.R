@@ -19,7 +19,7 @@ cops_rack_filtered_names <- function(data, search = "") {
 cops_rack_workspace_summary <- function(data) {
   empty <- list(
     racks = 0L, assets = 0L, servers = 0L, used_ru = 0L, free_ru = 0L,
-    total_ru = 0L, capacity_percent = NA_real_, unracked = 0L,
+    total_ru = 0L, capacity_percent = NA_real_, not_placed = 0L,
     power_w = 0, power_reporting = 0L, power_expected = 0L,
     power_coverage = NA_real_, powered_on = 0L, powered_off = 0L, offline = 0L,
     active_placements = 0L, pdu_bays = 0L, pdu_configured = 0L, pdu_rated = 0L
@@ -96,7 +96,7 @@ cops_rack_workspace_summary <- function(data) {
     racks = length(racks), assets = assets, servers = servers,
     used_ru = used_ru, free_ru = free_ru, total_ru = total_ru,
     capacity_percent = if (total_ru > 0) 100 * used_ru / total_ru else NA_real_,
-    unracked = length(data$unracked %||% list()),
+    not_placed = length(data$not_placed %||% list()),
     power_w = power_w, power_reporting = power_reporting,
     power_expected = power_expected,
     power_coverage = if (power_expected > 0) 100 * power_reporting / power_expected else NA_real_,

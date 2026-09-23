@@ -204,7 +204,7 @@
 
   Paged.prototype.queryParams = function (cursor) {
     var p = {};
-    // cfg.params accepts a static map (e.g. {scope:"unracked"} ) or a
+    // cfg.params accepts a static map (e.g. {placement:"not_placed"} ) or a
     // function returning one — R serializes list() to a plain object.
     var base = (typeof this.cfg.params === 'function')
       ? this.cfg.params() : (this.cfg.params || {});

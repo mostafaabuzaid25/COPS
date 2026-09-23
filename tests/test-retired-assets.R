@@ -12,7 +12,14 @@ inventory_path <- file.path(tmp, "racks.csv")
 
 Sys.setenv(
   COPS_APP_DIR = repo,
+  COPS_DEV_INSTANCE = "1",
   COPS_LIB_DIR = file.path(tmp, "lib"),
+  # site.yml pins an absolute production registry path — a fixture must
+  # override it explicitly or reads leak into production state.
+  COPS_AGENT_REGISTRY = file.path(tmp, "lib", "agent-registry.sqlite"),
+  COPS_AUDIT_LOG = file.path(tmp, "audit.log"),
+  COPS_RACKS = inventory_path,
+  COPS_SITE_CONFIG = file.path(tmp, "site.yml"),
   COPS_RETIRED_ASSETS_DIR = archive
 )
 
@@ -20,6 +27,8 @@ source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "rack_config.R"))
+source(file.path(repo, "R", "identity", "identity_registry.R"))
+source(file.path(repo, "R", "inventory_live_sync.R"))
 source(file.path(repo, "R", "retired_assets.R"))
 
 expect <- function(value, message) if (!isTRUE(value)) stop(message, call. = FALSE)

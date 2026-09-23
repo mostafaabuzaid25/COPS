@@ -89,9 +89,14 @@ cops_setup_inventory_apply <- function(import_result) {
   }
   path <- tryCatch(cops_site()$racks_file, error = function(e) "")
   if (!nzchar(cops_or_dash(path, ""))) path <- file.path("config", "racks.csv")
-  ok <- tryCatch(cops_inventory_write(import_result$frame, path),
-                 error = function(e) FALSE)
-  if (!isTRUE(ok)) return(cops_error("io_error", "cannot write inventory"))
+  res <- tryCatch(cops_inventory_mutate(path,
+                    function(f) import_result$frame,
+                    actor = "setup-wizard", op = "inventory_import"),
+                  error = function(e) list(ok = FALSE,
+                                           error = conditionMessage(e)))
+  if (!isTRUE(res$ok))
+    return(cops_error("io_error",
+                      cops_or_dash(res$error, "cannot write inventory")))
   rep <- import_result$report
   quarantined <- rep[rep$action == "QUARANTINE", , drop = FALSE]
   if (nrow(quarantined)) {

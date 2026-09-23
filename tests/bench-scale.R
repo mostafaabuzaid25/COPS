@@ -153,7 +153,7 @@ DBI::dbWithTransaction(con, {
       "INSERT INTO assets (asset_id, agent_id, canonical_hostname, ",
       " os_hostname, fqdn, cluster, profile, status, last_seen, ",
       " rack, ru, height, bmc_ip, lifecycle_state, in_inventory, ",
-      " inventory_present, inventory_state, identity_state, ",
+      " inventory_present, ",
       " canonical_id, created_at, updated_at) ",
       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       params = list(
@@ -242,8 +242,8 @@ cat(sprintf("idle RSS: %.0f MB\n\n", rss_mb()))
 # --- latency benchmarks -----------------------------------------------------
 cat("--- endpoint latency (warm, n=15) ---\n")
 bench("GET /assets page1",          "/api/v1/assets", "limit=50")
-bench("GET /assets scope=unracked", "/api/v1/assets",
-      "limit=50&scope=unracked")
+bench("GET /assets placement=not_placed", "/api/v1/assets",
+      "limit=50&placement=not_placed")
 bench("GET /inventory page1",       "/api/v1/inventory", "limit=50")
 bench("GET /jobs page1",            "/api/v1/jobs", "limit=50")
 bench("GET /jobs sort=type asc",    "/api/v1/jobs",

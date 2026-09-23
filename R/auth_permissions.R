@@ -350,7 +350,7 @@ cops_filter_snapshot_for_capabilities <- function(data, capabilities) {
   scoped <- list(
     nodes = scoped_nodes,
     racks = racks,
-    unracked = intersect(as.character(data$unracked %||% character(0)), names(scoped_nodes)),
+    not_placed = intersect(as.character(data$not_placed %||% character(0)), names(scoped_nodes)),
     issues = list(),
     generated_at = data$generated_at %||% meta$generated_at,
     generation_id = meta$generation_id,

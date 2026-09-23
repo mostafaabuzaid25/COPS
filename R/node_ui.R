@@ -284,7 +284,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   health <- if (is.null(node$health)) list(state = "UNKNOWN", reasons = list()) else node$health
   sources <- if (is.null(node$sources)) list(ipmi = list(state = "missing"), ssh = list(state = "missing"), slurm = list(state = "missing")) else node$sources
   loc <- if (is.null(node$location) || is.null(node$location$rack)) {
-    "unracked"
+    "not placed"
   } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)
 
   slurm_applicable <- cops_slurm_applicable(node) &&
@@ -1642,7 +1642,7 @@ cops_power_label <- function(node) {
 
 cops_node_header <- function(node, retired = FALSE, agent = NULL) {
   loc_info <- if (is.null(node$location)) list(rack = NULL, rack_unit = NULL) else node$location
-  loc <- if (is.null(loc_info$rack)) "unracked"
+  loc <- if (is.null(loc_info$rack)) "not placed"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
   cluster <- cops_cluster_display(cops_or_dash(node$cluster, ""))
   cluster_raw <- cops_or_dash(node$cluster, "")

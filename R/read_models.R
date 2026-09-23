@@ -48,7 +48,7 @@ cops_inventory_counts <- function(con = NULL) {
 #' placed = rack+RU both set, not_placed = canonical row awaiting
 #' placement.  There is no identity-conflict counter — identity
 #' conflicts do not exist under the BMC-key model.
-cops_inventory_state_counts <- function(con = NULL) {
+cops_inventory_placement_counts <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
@@ -190,12 +190,11 @@ COPS_ASSET_SORTS <- list(
   state = list(expr = "_state_label", nullable = FALSE)
 )
 
-#' Base-table WHERE for /api/v1/assets.  `scope=unracked` carries the exact
-#' scope=unracked semantics: a live agent (agent_id set) that is not
-#' retired and has NO valid inventory_rows placement per the one
-#' authoritative predicate (cops_placement_exists_sql) — a stale
-#' assets.inventory_state can neither hide a placed asset here nor
-#' unrack one (see .agents/skills/cops-placement-truth).
+#' Base-table WHERE for /api/v1/assets.  Placement vocabulary is
+#' `placement=placed|not_placed`: a live agent (agent_id set) that is not
+#' retired and has (or lacks) a valid inventory_rows placement per the
+#' one authoritative predicate (cops_placement_exists_sql) — there is no
+#' inventory_state/identity_state filter anymore.
 cops_assets_where <- function(params) {
   wh <- character(0); pr <- list()
   add <- function(clause, ...) {
@@ -203,30 +202,26 @@ cops_assets_where <- function(params) {
     wh <<- c(wh, clause); pr <<- c(pr, vals)
   }
   scope <- tolower(cops_or_dash(params$scope, ""))
-  if (identical(scope, "unracked")) {
+  if (identical(scope, "agents")) {
+    add("agent_id IS NOT NULL AND agent_id != ''")
+  }
+  plc <- tolower(cops_or_dash(params$placement, ""))
+  if (identical(plc, "not_placed")) {
     add(paste0("agent_id IS NOT NULL AND agent_id != '' ",
                "AND COALESCE(lifecycle_state,'active') != 'retired' ",
                "AND NOT ", cops_placement_exists_sql("assets")))
-  } else if (identical(scope, "agents")) {
-    add("agent_id IS NOT NULL AND agent_id != ''")
+  } else if (identical(plc, "placed")) {
+    add(paste0("agent_id IS NOT NULL AND agent_id != '' ",
+               "AND COALESCE(lifecycle_state,'active') != 'retired' ",
+               "AND ", cops_placement_exists_sql("assets")))
   }
-  for (f in c("inventory_state", "profile",
+  for (f in c("profile",
               "desired_profile", "profile_mode", "lifecycle_state",
               "detected_profile", "update_policy", "update_channel",
               "rack", "cluster")) {
     v <- params[[f]]
     if (!is.null(v) && nzchar(v))
       add(sprintf("COALESCE(%s,'') = ?", f), as.character(v)[1L])
-  }
-  # identity_state: the UI's vocabulary is clear/pending — "pending"
-  # means never-reconciled (NULL/''), not a stored literal.
-  ist <- params$identity_state
-  if (!is.null(ist) && nzchar(ist)) {
-    if (identical(tolower(as.character(ist)[1L]), "pending"))
-      add("COALESCE(identity_state,'') = ''")
-    else
-      add("COALESCE(identity_state,'') = ?",
-          tolower(as.character(ist)[1L]))
   }
   if (!is.null(params$installed_version) &&
       nzchar(params$installed_version))
@@ -282,8 +277,8 @@ cops_api_assets_list <- function(params, actor, ctx, captures = list()) {
   inner1 <- sprintf(
     paste0("SELECT asset_id, agent_id, canonical_hostname, os_hostname, ",
            "inventory_name, fqdn, slurm_name, ssh_host, cluster, ",
-           "bmc_ip, agent_bmc_ip, bmc_ip_source, inventory_state, ",
-           "identity_state, profile, detected_profile, desired_profile, ",
+           "bmc_ip, agent_bmc_ip, bmc_ip_source, ",
+           "profile, detected_profile, desired_profile, ",
            "profile_mode, profile_source, status AS agent_state, ",
            "lifecycle_state, agent_version, installed_version, ",
            "desired_version, update_channel, update_policy, ",
@@ -348,7 +343,7 @@ cops_api_asset_detail <- function(params, actor, ctx, captures) {
     cols <- intersect(names(a), c(
       "asset_id", "agent_id", "canonical_hostname", "os_hostname", "fqdn",
       "inventory_name", "bmc_ip", "agent_bmc_ip", "bmc_ip_source",
-      "bmc_ip_detected_at", "inventory_state", "identity_state", "profile",
+      "bmc_ip_detected_at", "profile",
       "detected_profile", "desired_profile", "profile_mode",
       "profile_source", "status", "lifecycle_state", "agent_version",
       "rack", "ru", "height", "cluster", "last_seen", "created_at",
@@ -392,18 +387,15 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
       pr <- c(pr, list(as.character(v)[1L]))
     }
   }
+  # `state`/`identity_state` filters are retired — there is no identity
+  # state machine under the BMC-key model.  `state` now accepts only the
+  # placement vocabulary for backward callers mapping to `placement`.
   if (!is.null(params$state) && nzchar(params$state)) {
-    st <- as.character(params$state)[1L]
-    if (identical(st, "conflict")) {
-      wh <- c(wh, "COALESCE(identity_state,'') = 'conflict'")
-    } else {
-      wh <- c(wh, "COALESCE(identity_state,'') = ?")
-      pr <- c(pr, list(st))
-    }
-  }
-  if (!is.null(params$identity_state) && nzchar(params$identity_state)) {
-    wh <- c(wh, "COALESCE(identity_state,'') = ?")
-    pr <- c(pr, list(as.character(params$identity_state)[1L]))
+    st <- tolower(as.character(params$state)[1L])
+    if (identical(st, "placed"))
+      wh <- c(wh, "COALESCE(rack,'') != '' AND COALESCE(ru,'') != ''")
+    else if (identical(st, "not_placed"))
+      wh <- c(wh, "COALESCE(rack,'') = '' OR COALESCE(ru,'') = ''")
   }
   # Record-health filter — the Active Inventory "Record health" select.
   # complete = physical placement + role (mirrors inv_frame semantics:
@@ -444,8 +436,6 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     "a.agent_id AS agent_id, ",
     "a.agent_version AS agent_version, ",
     "a.last_seen AS agent_last_seen, ",
-    "a.identity_state AS identity_state, ",
-    "a.inventory_state AS inventory_state, ",
     "COALESCE(a.agent_bmc_ip, a.bmc_ip) AS agent_bmc_ip, ",
     "a.profile AS agent_profile, ",
     "(CASE WHEN COALESCE(i.rack,'') != '' AND COALESCE(i.ru,'') != '' ",
@@ -967,14 +957,11 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
     cutoff <- format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
     inv <- DBI::dbGetQuery(con, paste0(
       "SELECT CASE WHEN ", cops_placement_exists_sql("assets"),
-      " THEN 'racked'",
-      " WHEN agent_id IS NOT NULL AND agent_id != '' THEN 'unracked'",
+      " THEN 'placed'",
+      " WHEN agent_id IS NOT NULL AND agent_id != '' THEN 'not_placed'",
       " ELSE 'unbound' END s, COUNT(*) n
          FROM assets WHERE COALESCE(lifecycle_state,'active') != 'retired'
          GROUP BY s"))
-    idc <- DBI::dbGetQuery(con,
-      "SELECT COUNT(*) n FROM assets
-        WHERE identity_state = 'conflict'")$n[1]
     online <- DBI::dbGetQuery(con, sprintf(
       "SELECT COUNT(*) n FROM assets
         WHERE last_seen IS NOT NULL AND last_seen > '%s'
@@ -985,8 +972,8 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
         WHERE COALESCE(lifecycle_state,'active') != 'retired'
         GROUP BY p")
     total <- sum(inv$n)
-    racked <- sum(inv$n[inv$s == "racked"])
-    unracked <- sum(inv$n[inv$s == "unracked"])
+    racked <- sum(inv$n[inv$s == "placed"])
+    not_placed <- sum(inv$n[inv$s == "not_placed"])
     jobs <- tryCatch({
       jc <- cops_job_db(); on.exit(cops_registry_close(jc), add = TRUE)
       DBI::dbGetQuery(jc,
@@ -1002,8 +989,7 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
     list(
       assets = list(
         total = total, online = online, offline = max(0, total - online),
-        racked = racked, unracked = unracked,
-        identity_conflict = as.integer(idc)),
+        placed = racked, not_placed = not_placed),
       profiles = as.list(stats::setNames(profs$n, profs$p)),
       jobs = list(
         active = if (is.null(jobs)) 0L else sum(jobs$n),
@@ -1066,7 +1052,7 @@ cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
 
 #' Current profile state for a bounded set of asset_ids — the batch-apply
 #' preview's "currently X" counts.  An indexed IN lookup replaces the old
-#' full unracked-table scan.
+#' full not-placed-table scan.
 cops_assets_profile_state <- function(asset_ids, con = NULL) {
   ids <- unique(as.character(asset_ids %||% character(0)))
   ids <- ids[nzchar(ids)]
@@ -1170,7 +1156,7 @@ cops_landing_summary <- function(con = NULL) {
     "    THEN CAST(i.height AS INTEGER) ELSE 1 END - 1) top_ru",
     " FROM inventory_rows i WHERE COALESCE(i.rack,'') != '' GROUP BY i.rack)"),
     list())
-  unracked <- cops_registry_query(con, paste0(
+  not_placed <- cops_registry_query(con, paste0(
     "SELECT COUNT(*) n FROM assets WHERE COALESCE(lifecycle_state,'active')",
     " != 'retired' AND agent_id IS NOT NULL AND agent_id != ''",
     " AND NOT ", cops_placement_exists_sql("assets")), list())$n[1]
@@ -1213,7 +1199,7 @@ cops_landing_summary <- function(con = NULL) {
     racks = suppressWarnings(as.integer(agg$racks[1])) %||% 0L,
     assets = as.integer(installed %||% 0L),
     used_ru = used_ru, total_ru = total_ru, free_ru = max(0L, total_ru - used_ru),
-    unracked = as.integer(unracked %||% 0L),
+    not_placed = as.integer(not_placed %||% 0L),
     jobs_active = as.integer(jobs_active %||% 0L),
     power_w = power_w, power_reporting = power_reporting,
     powered_on = powered_on, powered_off = powered_off

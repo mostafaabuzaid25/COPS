@@ -301,6 +301,10 @@ cops_inventory_derive <- function(frame) {
 
 cops_inventory_write <- function(frame, path) {
   if (is.null(frame)) return(FALSE)
+  # Fixture isolation: a declared dev instance must never write into
+  # production territory (no-op for production services).
+  if (exists("cops_fixture_guard", mode = "function"))
+    cops_fixture_guard(extra_paths = path)
   frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
   for (col in COPS_INVENTORY_FILE_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
   frame <- frame[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
@@ -523,7 +527,7 @@ cops_load_local_racks <- function(path) {
 
     # Rows without a rack/RU are unplaced inventory (self-registered agents,
     # not-yet-racked records) — not layout errors.  They render under the
-    # unracked list instead of invalidating the whole view.  A `pdu` row
+    # not-placed list instead of invalidating the whole view.  A `pdu` row
     # with a rack but blank ru is NOT unplaced: it is an unverified bay
     # assignment (PDU_BAY_REQUIRED) and renders in the rack pending an
     # explicit operator choice.
@@ -835,9 +839,9 @@ cops_rack_power_aggregate <- function(devices, nodes, resolve_key) {
 #'   ALIAS_NOT_RESOLVED  - inventory device maps to no snapshot node
 #'   DUPLICATE_IDENTITY  - a later device row resolves to an already-claimed
 #'                         snapshot key (one physical server, two rows)
-#'   UNRACKED            - snapshot node reports power, no rack device claims
-#'                         it (member of data$unracked, or unracked-equivalent)
-#'   NO_INVENTORY_ROW    - unclaimed reporter when data$unracked is absent
+#'   NOT_PLACED            - snapshot node reports power, no rack device claims
+#'                         it (member of data$not_placed, or not-placed-equivalent)
+#'   NO_INVENTORY_ROW    - unclaimed reporter when data$not_placed is absent
 #'   RACK_NOT_FOUND      - reporter claims a rack name absent from the layout
 #' Sort order is deterministic: rack, then RU (desc), then hostname — the
 #' same presentation order the rack view uses.
@@ -923,7 +927,7 @@ cops_power_contributors <- function(data, local_layout) {
   # are intentionally absent from the LIVE RACK POWER total (racked assets
   # only) but must be visible — a reporter that resolves nowhere is the
   # signature of a rack-mapping or alias gap.
-  unracked <- as.character(data$unracked %||% character(0))
+  not_placed <- as.character(data$not_placed %||% character(0))
   for (key in names(nodes)) {
     node <- nodes[[key]]
     pw <- cops_power_draw_w(node)
@@ -931,7 +935,7 @@ cops_power_contributors <- function(data, local_layout) {
     node_rack <- cops_or_dash(node$location$rack %||% node$rack, "")
     res <- if (nzchar(node_rack) && !node_rack %in% layout_racks)
       "RACK_NOT_FOUND"
-    else if (length(unracked) && key %in% unracked) "UNRACKED"
+    else if (length(not_placed) && key %in% not_placed) "NOT_PLACED"
     else "NO_INVENTORY_ROW"
     asset <- cops_power_contributor_asset(key)
     add_row(node_key = key,
@@ -984,7 +988,7 @@ cops_power_contributors_table <- function(rows) {
 #'
 #' This adds/overwrites:
 #'   data$racks      - rack objects with slots, ready for cops_render_rack
-#'   data$unracked   - node names not in the rack layout
+#'   data$not_placed   - node names not in the rack layout
 #'   data$meta$layout_configured, layout_path
 #'   node$location   - for each racked node
 cops_merge_local_racks <- function(data, local_layout) {
@@ -1054,9 +1058,9 @@ cops_merge_local_racks <- function(data, local_layout) {
   # Add location and apply node_class override to each node.  device_rack
   # is keyed by the INVENTORY device name while node_name is the SNAPSHOT
   # key — the same name-form divergence the power aggregate absorbs through
-  # cops_resolve_node.  Resolve every device once so location/unracked use
+  # cops_resolve_node.  Resolve every device once so location/not-placed use
   # the identical identity mapping: an alias-mapped node must not show as
-  # unracked while its draw already counts in the rack total.
+  # not-placed while its draw already counts in the rack total.
   resolved_location <- new.env(parent = emptyenv())
   for (dev_name in names(local_layout$device_rack)) {
     key <- cops_resolve_node(dev_name, data$nodes)
@@ -1090,10 +1094,10 @@ cops_merge_local_racks <- function(data, local_layout) {
     }
   }
 
-  # Compute unracked list (snapshot nodes with no rack placement).  Uses the
+  # Compute not-placed list (snapshot nodes with no rack placement).  Uses the
   # resolved map above, so a node claimed through a registry alias is racked
   # here exactly as it is in the power aggregate.
-  data$unracked <- Filter(function(node_name)
+  data$not_placed <- Filter(function(node_name)
     is.null(resolved_location[[node_name]]), names(data$nodes))
 
   # Update meta

@@ -1532,6 +1532,23 @@ hr { border-color: var(--cops-border); }
   color: var(--cops-text-dim);
   margin: 8px 0;
 }
+.cops-commission-pick {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--cops-bg);
+  border: 1px solid var(--cops-border);
+  border-radius: 3px;
+  padding: 4px 8px;
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--cops-text);
+  cursor: pointer;
+}
+.cops-commission-pick:hover {
+  border-color: var(--cops-accent);
+  background: var(--cops-bg-2);
+}
 .cops-commission-error {
   color: #f3a0a0;
   font-size: 12px;

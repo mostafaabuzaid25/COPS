@@ -13,7 +13,8 @@ At the start of every session, refresh memory before acting: read
 `global_rules.md` (user rules) + this file + `HANDOVER.md`, and scan the
 skill index (`.devin/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` —
 especially `cops-ops`, `r-code`, `tdd-workflow`, `session-guard`,
-`ai-debt-detector`, `visual-edit-precision`). Re-read after context
+`ai-debt-detector`, `visual-edit-precision`, `cops-inventory-live-truth`,
+`cops-change-verification`). Re-read after context
 compaction; do not trust memory for rules or prior decisions.
 
 ## Rules (mirrored from global_rules.md — keep in sync)

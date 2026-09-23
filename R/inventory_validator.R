@@ -466,7 +466,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     if (!nzchar(rack)) {
       if (ru_blank) {
         # Blank rack AND ru = explicitly unplaced inventory (not-yet-racked
-        # assets, VM guests) — the rack view renders them in the unracked
+        # assets, VM guests) — the rack view renders them in the not-placed
         # list.  A warning keeps them visible in the report without
         # blocking validation.
         issues <- cops_issue(issues, "warning", row$line_no, hostname,

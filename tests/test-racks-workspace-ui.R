@@ -33,7 +33,7 @@ fixture <- list(
     node02 = list(bmc = list(power_state = "off"), slurm = list(active_jobs = 0)),
     node03 = list(bmc = list(power_state = "on"), slurm = list(active_jobs = 1))
   ),
-  unracked = c("node04", "node05")
+  not_placed = c("node04", "node05")
 )
 
 summary <- cops_rack_workspace_summary(fixture)
@@ -311,7 +311,7 @@ for (pdf_theme in list(COPS_PDF_THEME_COLOR, COPS_PDF_THEME_BW)) {
 # --- R26 power contributor trace + sparse coverage --------------------------
 # Live-data mapping audit: the global "N / M servers reporting" KPI sums the
 # same per-rack aggregates the headers render, so every contributor must be
-# traceable to exactly one rack, and every unracked reporter must be
+# traceable to exactly one rack, and every not-placed reporter must be
 # reported — never silently dropped.
 
 # cops_power_contributors on the mreg fixture: pw01/pw03 report (400+300),
@@ -320,7 +320,7 @@ for (pdf_theme in list(COPS_PDF_THEME_COLOR, COPS_PDF_THEME_BW)) {
 contrib <- cops_power_contributors(mreg, mreg_layout)
 by_host <- vapply(contrib, function(r) r$hostname, "")
 expect(identical(length(contrib), 6L),
-       "contributor trace emits one row per server device + unracked reporters")
+       "contributor trace emits one row per server device + not-placed reporters")
 expect(identical(by_host[1:6], c("pw01", "pw02", "pw03", "pw04", "pw05", "pw06")),
        "contributor rows sort by rack RU desc (U10,U9,U8,U6,U3,U2)")
 st <- stats::setNames(vapply(contrib, function(r) r$resolution_status, ""), by_host)
@@ -341,7 +341,7 @@ expect(identical(sum(ok_w[is.finite(ok_w)]), mreg$racks$RA$power_w),
 expect(identical(cops_rack_workspace_summary(mreg)$power_w, mreg$racks$RA$power_w),
        "workspace KPI equals the rack aggregate sum")
 
-# UNRACKED reporter: a snapshot node with power that no device claims.
+# NOT_PLACED reporter: a snapshot node with power that no device claims.
 mreg2_nodes <- mreg_nodes
 mreg2_nodes$loose01 <- list(bmc = list(power_state = "on",
             power_w = list(value = 99, status = "ok", unit = "W")))
@@ -349,8 +349,8 @@ mreg2 <- cops_merge_local_racks(list(nodes = mreg2_nodes), mreg_layout)
 contrib2 <- cops_power_contributors(mreg2, mreg_layout)
 st2 <- stats::setNames(vapply(contrib2, function(r) r$resolution_status, ""),
                        vapply(contrib2, function(r) r$hostname, ""))
-expect(identical(st2[["loose01"]], "UNRACKED") && "loose01" %in% mreg2$unracked,
-       "a reporting node outside the layout is UNRACKED, not lost")
+expect(identical(st2[["loose01"]], "NOT_PLACED") && "loose01" %in% mreg2$not_placed,
+       "a reporting node outside the layout is NOT_PLACED, not lost")
 expect(identical(mreg2$racks$RA$power_w, 700) &&
        identical(cops_rack_workspace_summary(mreg2)$power_w, 700),
        "LIVE RACK POWER counts physically racked reporters only")
@@ -441,8 +441,8 @@ if (exists("cops_registry_init", mode = "function")) {
   expect(identical(amerge$nodes$compt340$location$rack, "KX1") &&
          identical(amerge$nodes$compt340$location$rack_unit, 10L),
          "alias-resolved node gets its rack location, not location=NULL")
-  expect(!"compt340" %in% amerge$unracked && !"compt341" %in% amerge$unracked,
-         "alias-resolved nodes must not be reported unracked while racked")
+  expect(!"compt340" %in% amerge$not_placed && !"compt341" %in% amerge$not_placed,
+         "alias-resolved nodes must not be reported not-placed while racked")
   ac <- cops_power_contributors(amerge, alias_layout)
   ast <- stats::setNames(vapply(ac, function(r) r$resolution_status, ""),
                          vapply(ac, function(r) r$hostname, ""))

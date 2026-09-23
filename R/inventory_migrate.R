@@ -71,13 +71,12 @@ cops_inventory_import_bundle <- function(bundle, actor = "unknown") {
     df$profile[tolower(trimws(df$profile)) == "compute"] <- "cpu"
 
     dest <- COPS_RACKS_PATH
-    if (file.exists(dest)) {
-      backup <- paste0(dest, ".backup-", format(Sys.time(), "%Y%m%d%H%M%S"))
-      if (!file.copy(dest, backup, overwrite = FALSE))
-        stop("Could not back up existing active inventory: ", dest)
-    }
-    if (!cops_inventory_write(df, dest))
-      stop("Could not write active inventory to: ", dest)
+    res <- cops_inventory_mutate(dest, function(f) df,
+                                 actor = "inventory-migrate",
+                                 op = "inventory_migrate_import")
+    if (!isTRUE(res$ok))
+      stop("Could not write active inventory to: ", dest,
+           " (", cops_or_dash(res$error, "write failed"), ")")
     active_written <- nrow(df)
   }
 

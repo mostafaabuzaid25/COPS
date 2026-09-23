@@ -21,7 +21,7 @@
 
 #' Resolve an asset/node identifier to its snapshot node record.
 #' Returns list(record, node_key) or NULL — NULL means the snapshot has no
-#' matching node (offline/unracked are 404, not errors).
+#' matching node (offline/not-placed are 404, not errors).
 cops_api_node_lookup <- function(id, data = NULL) {
   id <- as.character(id %||% "")[1L]
   if (!nzchar(id)) return(NULL)
@@ -113,7 +113,7 @@ cops_api_asset_jobs <- function(params, actor, ctx, captures) {
 
 #' GET /api/v1/assets/<id>/history — snapshot-history trend rows for one
 #' node (metric series for the live-history tab).  Bounded by ?hours= and
-#' ?limit=; an unracked/offline node still returns its recorded history.
+#' ?limit=; an not-placed/offline node still returns its recorded history.
 cops_api_asset_history <- function(params, actor, ctx, captures) {
   aid <- captures[[1L]]
   found <- cops_api_node_lookup(aid)
@@ -241,18 +241,15 @@ cops_api_racks_list <- function(params, actor, ctx, captures = list()) {
   gen <- cops_etag_seed_snapshot()
   key <- sprintf("racks:list|%s|%s", rev, gen)
   rows <- cops_read_cache(key, function() {
-    # One aggregate query: placement rows LEFT JOIN asset state on asset_id,
-    # falling back to canonical_hostname when the row is not yet correlated.
-    # Online = live agent status; issues = identity/inventory conflicts.
+    # One aggregate query: placement rows LEFT JOIN asset state on the
+    # canonical BMC-derived key.  Online = live agent status; there is no
+    # identity-conflict aggregation — that state machine is retired.
     agg <- ctx_time("db", DBI::dbGetQuery(con, paste0(
       "SELECT i.rack rack, COUNT(*) n, ",
       " SUM(CASE WHEN CAST(COALESCE(i.height,'0') AS INTEGER) > 0 ",
       "   THEN CAST(i.height AS INTEGER) ELSE 1 END) used_ru, ",
       " SUM(CASE WHEN COALESCE(a.status,'') IN ('active','healthy','online')",
       "   THEN 1 ELSE 0 END) online, ",
-      " SUM(CASE WHEN COALESCE(a.identity_state,'') = 'conflict' OR ",
-      "   COALESCE(a.inventory_state,'') = 'conflict' ",
-      "   THEN 1 ELSE 0 END) conflicts, ",
       " MAX(CAST(COALESCE(NULLIF(i.ru,''),'0') AS INTEGER) + ",
       "   CASE WHEN CAST(COALESCE(i.height,'0') AS INTEGER) > 0 ",
       "   THEN CAST(i.height AS INTEGER) ELSE 1 END - 1) top_ru ",
@@ -276,7 +273,6 @@ cops_api_racks_list <- function(params, actor, ctx, captures = list()) {
       used_ru <- suppressWarnings(as.integer(a$used_ru))
       if (is.na(used_ru)) used_ru <- 0L
       c(list(rack = rk, asset_count = a$n, online = a$online,
-             conflicts = a$conflicts,
              total_ru = h, used_ru = used_ru,
              free_ru = max(0L, h - used_ru)),
         cops_api_rack_power_block(rk, entry, rcx))
@@ -304,7 +300,7 @@ cops_api_rack_detail <- function(params, actor, ctx, captures) {
   rows <- ctx_time("db", DBI::dbGetQuery(con,
     paste0("SELECT i.asset_id, i.hostname, i.profile, i.rack, i.ru, ",
            "i.height, i.bmc_ip, i.cluster, i.updated_at, ",
-           "a.status agent_status, a.identity_state, a.inventory_state, ",
+           "a.status agent_status, ",
            "a.last_seen, a.agent_version ",
            "FROM inventory_rows i ",
            "LEFT JOIN assets a ON (a.asset_id = i.asset_id AND ",

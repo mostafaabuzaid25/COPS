@@ -405,6 +405,31 @@
     "extra": ""
   },
   {
+    "name": "not-placed live row has an Edit control",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "live row identity fields read-only in editor",
+    "ok": true,
+    "extra": "{\"host\":true,\"profile\":true,\"bmc\":true,\"rack\":true,\"ru\":true}"
+  },
+  {
+    "name": "placement edit persists after reload",
+    "ok": true,
+    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nHeadnode\nManagement\nCluster Head\nCluster "
+  },
+  {
+    "name": "placed row reaches Rack View",
+    "ok": true,
+    "extra": "unr001 \nOFF\nUNASSIGNED"
+  },
+  {
+    "name": "Export CSV downloads canonical racks.csv with the placed row",
+    "ok": true,
+    "extra": "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
+  },
+  {
     "name": "color editor shows Profiles section",
     "ok": true,
     "extra": "SLURM STATES|HEALTH STATES|PROFILES|CPU UTILIZATION|GPU UTILIZATION|TEMPERATURE|POWER"
@@ -572,7 +597,7 @@
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
     "ok": true,
-    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH06|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH07|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
+    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH06|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH07|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
   },
   {
     "name": "rack header carries numeric draw (0.95 kW)",

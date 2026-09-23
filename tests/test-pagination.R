@@ -33,8 +33,6 @@ for (i in seq_len(137L)) {
     agent_id = sprintf("agent-%04d", i),
     canonical_hostname = sprintf("node%03d", i %% 60L),  # dup names exist
     os_hostname = sprintf("node%03d", i %% 60L),
-    inventory_state = if (i %% 5L == 0L) "unracked" else "racked",
-    identity_state = if (i %% 37L == 0L) "conflict" else "clear",
     profile = c("cpu", "gpu", "storage")[i %% 3L + 1L],
     last_seen = format(Sys.time() - i, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"),
     status = "healthy"), con)
@@ -42,7 +40,7 @@ for (i in seq_len(137L)) {
 
 page_of <- function(cursor = NULL, limit = NULL, where = "", params = list()) {
   cops_paginate(con, "asset_id, canonical_hostname, _k1",
-    from = "(SELECT asset_id, canonical_hostname, inventory_state,
+    from = "(SELECT asset_id, canonical_hostname, profile,
              COALESCE(canonical_hostname, os_hostname, asset_id) AS _k1
             FROM assets)", where = where, params = params,
     sort_exprs = c("_k1", "asset_id"), dirs = c("asc", "asc"),
@@ -90,33 +88,33 @@ expect(inherits(bad2, "cops_invalid_cursor"),
        "tampered cursor signature rejected")
 
 # --- filtered pagination + concurrent insert ---------------------------
-w <- cops_assets_where(list(inventory_state = "unracked"))
+w <- cops_assets_where(list(profile = "cpu"))
 p1 <- cops_paginate(con, "asset_id",
-  from = "(SELECT asset_id, inventory_state,
+  from = "(SELECT asset_id, profile,
             COALESCE(canonical_hostname, os_hostname, asset_id) AS _k1
            FROM assets)",
   where = w$clause, params = w$params,
   sort_exprs = c("_k1", "asset_id"), dirs = c("asc", "asc"),
   cursor_fields = c("_k1", "asset_id"), limit = 10L,
   null_sentinels = c(FALSE, FALSE))
-unracked_n <- DBI::dbGetQuery(con,
-  "SELECT COUNT(*) n FROM assets WHERE inventory_state='unracked'")$n[1]
-expect_equal(nrow(p1$rows), min(10L, unracked_n), "filtered first page")
+filtered_n <- DBI::dbGetQuery(con,
+  "SELECT COUNT(*) n FROM assets WHERE profile='cpu'")$n[1]
+expect_equal(nrow(p1$rows), min(10L, filtered_n), "filtered first page")
 
 # Insert a row that sorts before the cursor mid-sweep: keyset cursors are
 # stable — the new row simply doesn't appear in this in-flight sweep.
 cops_registry_upsert_asset(list(
   asset_id = "asset-0000-new", canonical_hostname = "aaa-new",
-  inventory_state = "racked", status = "healthy"), con)
+  status = "healthy"), con)
 p_next <- page_of(cursor = p1$next_cursor, limit = 50L,
                   where = w$clause, params = w$params)
 expect(!("asset-0000-new" %in% p_next$rows$asset_id),
        "mid-sweep insert cannot duplicate or displace rows")
 
 # --- empty page ----------------------------------------------------------
-w2 <- cops_assets_where(list(inventory_state = "nonexistent-state"))
+w2 <- cops_assets_where(list(profile = "nonexistent-profile"))
 p_empty <- cops_paginate(con, "asset_id",
-  from = "(SELECT asset_id, inventory_state,
+  from = "(SELECT asset_id, profile,
             COALESCE(canonical_hostname,'') _k1 FROM assets)",
   where = w2$clause, params = w2$params,
   sort_exprs = c("_k1", "asset_id"), dirs = c("asc", "asc"),
@@ -125,13 +123,14 @@ expect_equal(nrow(p_empty$rows), 0L, "empty page")
 expect(!p_empty$has_more, "empty page has_more=false")
 expect(is.na(p_empty$next_cursor), "empty page no cursor")
 
-# --- query plans (Part 73): filtered page uses the state index -----------
+# --- query plans (Part 73): the placement predicate resolves through the
+# BMC/asset binding indexes on inventory_rows ------------------------------
 plan <- DBI::dbGetQuery(con, paste0(
-  "EXPLAIN QUERY PLAN SELECT asset_id FROM assets ",
-  "WHERE inventory_state = 'unracked' ORDER BY canonical_hostname"))
+  "EXPLAIN QUERY PLAN SELECT row_id FROM inventory_rows ",
+  "WHERE bmc_ip = '198.51.100.1'"))
 plan_txt <- paste(plan$detail, collapse = " | ")
-expect(grepl("idx_assets_inventory_state", plan_txt),
-       paste("unracked filter must use index, got:", plan_txt))
+expect(grepl("idx_inventory_rows_bmc", plan_txt),
+       paste("BMC-key lookup must use the BMC index, got:", plan_txt))
 
 plan2 <- DBI::dbGetQuery(con,
   "EXPLAIN QUERY PLAN SELECT * FROM identity_history

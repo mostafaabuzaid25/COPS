@@ -881,7 +881,7 @@ server <- function(input, output, session) {
             layout_path = local_layout$path
           ),
           issues = list(),
-          unracked = list()
+          not_placed = list()
         )
         data <- cops_merge_local_racks(data, local_layout)
       }
@@ -1110,7 +1110,7 @@ server <- function(input, output, session) {
         racks = num(ld$racks), assets = num(ld$assets), servers = num(ld$assets),
         used_ru = num(ld$used_ru), total_ru = num(ld$total_ru), free_ru = num(ld$free_ru),
         capacity_percent = if (num(ld$total_ru) > 0) 100 * num(ld$used_ru) / num(ld$total_ru) else NA_real_,
-        unracked = num(ld$unracked),
+        not_placed = num(ld$not_placed),
         power_reporting = num(ld$power_reporting),
         power_w = ld$power_w, power_coverage = NA_real_,
         power_expected = num(ld$assets),
@@ -1154,8 +1154,8 @@ server <- function(input, output, session) {
       cops_ds_kpi("Free rack units", format(summary$free_ru, big.mark = ","),
                   sprintf("%s total RU", format(summary$total_ru, big.mark = ",")),
                   if (summary$free_ru > 0L) "good" else "warn"),
-      cops_ds_kpi("Unracked nodes", format(summary$unracked, big.mark = ","),
-                  "Snapshot nodes without placement", if (summary$unracked > 0L) "warn" else "good"),
+      cops_ds_kpi("Not placed", format(summary$not_placed, big.mark = ","),
+                  "Nodes without rack placement", if (summary$not_placed > 0L) "warn" else "good"),
       cops_ds_kpi("Live rack power",
                   if (summary$power_reporting > 0L) sprintf("%.1f kW", summary$power_w / 1000) else "—",
                   "Sum of reporting server sensors", if (summary$power_reporting > 0L) "info" else "neutral"),
@@ -1862,18 +1862,21 @@ server <- function(input, output, session) {
     if (is.null(rows) || !nrow(rows)) {
       return(div(class = "cops-commission-note", "No matching Not-placed rows."))
     }
-    choices <- stats::setNames(as.character(rows$hostname),
-      vapply(seq_len(nrow(rows)), function(i)
-        sprintf("%s — %s", rows$hostname[i],
-                if (nzchar(rows$bmc_ip[i])) rows$bmc_ip[i] else "no BMC"),
-        character(1)))
+    # Search results are clickable rows, not an identity dropdown — the
+    # operator picks a canonical inventory record and its hostname
+    # prefills the placement form.
     tagList(
-      selectInput("commission_row_sel", NULL, choices = c("(new manual row)" = "", choices),
-                  width = "100%"),
+      lapply(seq_len(nrow(rows)), function(i) {
+        hn <- rows$hostname[i]
+        tags$button(type = "button", class = "cops-commission-pick",
+          `data-host` = hn,
+          sprintf("%s — %s", hn,
+                  if (nzchar(rows$bmc_ip[i])) rows$bmc_ip[i] else "no BMC"))
+      }),
       tags$script(HTML(paste0(
-        "$(document).off('change.copsRowSel').on('change.copsRowSel',",
-        "'#commission_row_sel',function(){",
-        "if(this.value)$('#commission_base').val(this.value).trigger('change');",
+        "$(document).off('click.copsRowPick').on('click.copsRowPick',",
+        "'.cops-commission-pick',function(){",
+        "$('#commission_base').val(this.dataset.host).trigger('change');",
         "});"))))
   })
 
@@ -3552,7 +3555,7 @@ server <- function(input, output, session) {
     req(session_data_allowed("inventory:view"))
     data <- view_data()
     if (is.null(data)) return(div(class = "cops-empty", "No inventory data. Apply inventory in the Config tab."))
-    unracked <- if (is.null(data$unracked)) 0 else length(data$unracked)
+    not_placed <- if (is.null(data$not_placed)) 0 else length(data$not_placed)
     # node_count arrives as a JSON number; coerce explicitly.
     total <- suppressWarnings(as.integer(data$meta$node_count))
     if (length(total) == 0 || is.na(total)) total <- length(data$nodes)
@@ -3561,13 +3564,13 @@ server <- function(input, output, session) {
     tagList(
       div(class = "cops-legend",
         span(sprintf("%d nodes", total)),
-        span(sprintf("%d racked", max(0, total - unracked))),
+        span(sprintf("%d racked", max(0, total - not_placed))),
         span(sprintf("%d shown", shown)),
-        span(sprintf("%d not in rack layout", unracked))),
-      if (unracked > 0)
+        span(sprintf("%d not in rack layout", not_placed))),
+      if (not_placed > 0)
         div(class = "cops-note",
           sprintf("%d node(s) exist in Slurm but are absent from the rack layout. ",
-                  unracked),
+                  not_placed),
           "They are listed here rather than hidden.")
       else NULL)
   })
@@ -6353,80 +6356,6 @@ server <- function(input, output, session) {
 
   # --- config page ----------------------------------------------------------
 
-  # Build inventory export text from current racks.csv + bmc_map.txt + snapshot
-  inventory_export_text <- reactive({
-    if (!session_capability_cached("inventory:view")) return("")
-    config_reload()  # refresh when config changes
-    layout_trigger()  # refresh when rack layout changes
-    racks_path <- cops_racks_path()
-    if (!cops_fs_exists(racks_path)) return("")
-    # Use the merged snapshot nodes (already in memory) instead of reading
-    # individual per-node JSON files from disk.
-    snap <- isolate(raw_snapshot())
-    node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
-    # Load BMC map
-    bmc_path <- cops_bmc_map_path()
-    bmc_map <- list()
-    if (cops_fs_exists(bmc_path)) {
-      for (bl in readLines(bmc_path, warn = FALSE)) {
-        bt <- trimws(bl)
-        if (!nzchar(bt) || startsWith(bt, "#")) next
-        bp <- strsplit(bt, ":")[[1]]
-        if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
-      }
-    }
-    # Canonical frame: hostname,rack,ru,height,profile + live-derived
-    # cluster/routes — `type` is gone, profile is the single classification.
-    inv <- cops_inventory_frame(racks_path)
-    if (is.null(inv)) return("")
-    header <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,CLUSTER,SSH-HOST,BMC IP,BMC USER,BMC Check"
-    exported <- c(exported, header)
-    for (i in seq_len(nrow(inv))) {
-      device <- trimws(inv$hostname[i])
-      if (!nzchar(device)) next
-      rack <- trimws(inv$rack[i])
-      ru <- trimws(inv$ru[i])
-      height <- trimws(inv$height[i])
-      profile <- trimws(inv$profile[i])
-      cluster <- trimws(inv$cluster[i])
-      ssh_host <- trimws(inv$ssh_host[i])
-      ipmi_ip <- trimws(inv$bmc_ip[i])
-      bmc_user <- trimws(inv$bmc_user[i])
-      bmc_check <- trimws(inv$bmc_check[i])
-      # Resolve the snapshot record by real names/aliases only — no
-      # naming-convention transform may guess a node identity.
-      host_rec <- node_hosts[[device]]
-      if (is.null(host_rec) && exists("cops_asset_name_candidates")) {
-        for (key in tryCatch(cops_asset_name_candidates(device),
-                             error = function(e) device)) {
-          if (!is.null(node_hosts[[key]])) { host_rec <- node_hosts[[key]]; break }
-        }
-      }
-      if (!is.null(host_rec)) {
-        if (!nzchar(ssh_host))
-          ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else ""
-        if (!nzchar(ipmi_ip)) ipmi_ip <- host_rec$ipmi_ip
-        if (!nzchar(bmc_user) && !is.null(host_rec$bmc_user))
-          bmc_user <- as.character(host_rec$bmc_user)
-        if (!nzchar(bmc_check) && !is.null(host_rec$bmc_check))
-          bmc_check <- as.character(host_rec$bmc_check)
-      }
-      # IPMI IP: prefer node_hosts, then BMC map by exact/alias name
-      if (!nzchar(ipmi_ip)) {
-        keys <- device
-        if (exists("cops_asset_name_candidates"))
-          keys <- tryCatch(cops_asset_name_candidates(device),
-                           error = function(e) device)
-        for (key in unique(c(keys, sub("^drac-", "", keys, ignore.case = TRUE)))) {
-          if (!is.null(bmc_map[[tolower(key)]])) { ipmi_ip <- bmc_map[[tolower(key)]]; break }
-        }
-      }
-      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
-        device, rack, ru, height, profile, cluster, ssh_host,
-        ipmi_ip, bmc_user, bmc_check))
-    }
-    paste(exported, collapse = "\n")
-  })
 
   # Config page shell is rendered once.  Dynamic subsections are separate
   # uiOutputs with their own reactive dependencies so the active tab, open
@@ -7960,7 +7889,10 @@ server <- function(input, output, session) {
                                class = "btn btn-sm btn-default", icon = icon("table-list")),
                   actionButton("cfg_inv_refresh", "Refresh data",
                                class = "btn btn-sm btn-default", icon = icon("sync")),
-                  downloadButton("cfg_inv_export", "Export",
+                  downloadButton("cfg_inv_export_csv", "Export CSV",
+                                 class = "btn btn-sm btn-default",
+                                 icon = icon("file-csv")),
+                  downloadButton("cfg_inv_export", "Export Bundle",
                                  class = "btn btn-sm btn-default",
                                  icon = icon("download")),
                   actionButton("cfg_inv_import_show", "Import",
@@ -8022,6 +7954,25 @@ server <- function(input, output, session) {
   })
 
   # --- Config: inventory export / import -----------------------------------
+
+  # Canonical CSV export — exactly racks.csv content after a LOCAL live
+  # sync (registry + file only, never a network call).
+  output$cfg_inv_export_csv <- downloadHandler(
+    filename = function() {
+      paste0("cops-inventory-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".csv")
+    },
+    content = function(file) {
+      if (!session_capability_allowed("inventory:view")) return()
+      racks_path <- tryCatch(cops_racks_path(), error = function(e) NULL)
+      tryCatch(cops_inventory_live_sync(racks_path),
+               error = function(e) NULL)
+      frame <- tryCatch(cops_inventory_csv_read(racks_path),
+                        error = function(e) NULL)
+      if (is.null(frame)) { writeLines(COPS_INVENTORY_HEADER, file); return() }
+      write.csv(frame, file, row.names = FALSE, quote = FALSE, na = "")
+    },
+    contentType = "text/csv"
+  )
 
   output$cfg_inv_export <- downloadHandler(
     filename = function() {
@@ -8802,10 +8753,10 @@ server <- function(input, output, session) {
     retired_count <- if (is.null(retired)) 0L else nrow(retired)
     completeness <- if (managed > 0L) round(100 * complete / managed) else 0L
     # Placement counters — canonical rows: placed = rack+RU both set.
-    states <- tryCatch(cops_inventory_state_counts(),
+    states <- tryCatch(cops_inventory_placement_counts(),
                        error = function(e) NULL)
-    unplaced_n <- if (is.null(states)) 0L else as.integer(states$unracked)
-    racked_n   <- if (is.null(states)) 0L else as.integer(states$racked)
+    unplaced_n <- if (is.null(states)) 0L else as.integer(states$not_placed)
+    racked_n   <- if (is.null(states)) 0L else as.integer(states$placed)
 
     div(class = "cops-asset-kpi-grid",
       kpi("Managed assets", managed, "Active source records", "server"),
@@ -9181,6 +9132,17 @@ server <- function(input, output, session) {
       showNotification("Hostname is required", type = "error")
       return()
     }
+    # An offline/manual row can never claim a live agent's BMC key —
+    # that identity belongs to the live row (BMC is the binding key).
+    if (!live_bound) {
+      nb <- cops_bmc_ip_normalize(bmc_ip)
+      if (!is.na(nb) && nb %in% cops_inventory_live_keys()) {
+        showNotification(
+          "That BMC IP belongs to a live agent row — edit that row instead.",
+          type = "error", duration = 6)
+        return()
+      }
+    }
     if (!nzchar(rack)) {
       showNotification("Rack is required", type = "error")
       return()
@@ -9287,6 +9249,15 @@ server <- function(input, output, session) {
           next
         }
       }
+      # A typed line can never claim a live agent's BMC key — those rows
+      # are only editable through the read-only-identity grid above.
+      nb <- cops_bmc_ip_normalize(fields[6L])
+      if (!is.na(nb) && nb %in% cops_inventory_live_keys()) {
+        errors <- c(errors, sprintf(
+          "Line %d: BMC IP %s belongs to a live agent row — use the grid above",
+          i, fields[6L]))
+        next
+      }
       parsed_rows[[length(parsed_rows) + 1L]] <- as.list(
         setNames(fields, COPS_INVENTORY_FILE_COLUMNS))
     }
@@ -9310,8 +9281,22 @@ server <- function(input, output, session) {
                                         live_rows$bmc_check[i])))
     }
     if (length(errors) > 0) {
-      showNotification(sprintf("%d error(s) found", length(errors)), type = "error")
+      showNotification(sprintf("%d error(s) found", length(errors)),
+                       type = "error", duration = 8)
       return()
+    }
+    # BMC-key uniqueness across the whole write: no two output rows may
+    # share a normalized BMC IP.
+    if (length(parsed_rows) || length(live_out)) {
+      all_bmc <- vapply(c(parsed_rows, live_out), function(r)
+        cops_bmc_ip_normalize(cops_or_dash(r$bmc_ip, "")), character(1))
+      dup_bmc <- unique(all_bmc[!is.na(all_bmc) & duplicated(all_bmc)])
+      if (length(dup_bmc)) {
+        showNotification(sprintf("Duplicate BMC IP(s): %s",
+                                 paste(dup_bmc, collapse = ", ")),
+                         type = "error", duration = 8)
+        return()
+      }
     }
     if (!length(parsed_rows) && !length(live_out)) {
       # Empty = clear inventory

@@ -74,7 +74,7 @@ rack_rows <- c(
   # R26 alias case: the INVENTORY name is comp345 but the snapshot/registry
   # canonical form is compt345 — the compNNN<->comptNNN divergence the live
   # fleet carries.  Resolution must ride the registry alias, never a name
-  # transform; the node's draw lands in KH05 and it is NOT unracked.
+  # transform; the node's draw lands in KH05 and it is NOT unplaced.
   "comp345,KH05,30,1,cpu,,,"
 )
 for (rk in 4:12) {
@@ -288,9 +288,9 @@ for (i in 1:3) {
 }
 
 # --- Fixture agent registry ---------------------------------------------------
-# P3 pagination fixtures: a real registry with racked agents, unracked live
-# agents, an identity-conflict pair, a retired row, an enrollment-pending
-# row, and enough volume to exercise keyset pages (limit 25 -> page 2+).
+# P3 pagination fixtures: a real registry with racked agents, not-placed
+# live agents, a retired row, an enrollment-pending row, and enough
+# volume to exercise keyset pages (limit 25 -> page 2+).
 source("R/identity/identity_registry.R")
 reg_con <- cops_registry_db()
 cops_registry_init(reg_con)
@@ -337,26 +337,26 @@ ago <- function(s) format(now_s - s, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 # Racked live agents bound to real racks.csv rows (comp340/341/342 +
 # hpe001 + gen001 exist in the fixture CSV with bmc_ip configured).
 seed_asset("as-comp340", "agent-comp340", "comp340", status = "healthy",
-           last_seen = ago(60), inventory_state = "racked",
+           last_seen = ago(60),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "4", height = "1",
            bmc_ip = "192.0.2.40", agent_bmc_ip = "192.0.2.40",
            detected_profile = "cpu")
 seed_asset("as-comp341", "agent-comp341", "comp341", status = "healthy",
-           last_seen = ago(120), inventory_state = "racked",
+           last_seen = ago(120),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "5", height = "1",
            bmc_ip = "192.0.2.41", agent_bmc_ip = "192.0.2.41",
            detected_profile = "cpu", desired_version = "latest")
 seed_asset("as-comp342", "agent-comp342", "comp342", status = "healthy",
-           last_seen = ago(90), inventory_state = "racked",
+           last_seen = ago(90),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "8", height = "1",
            bmc_ip = "192.0.2.42", agent_bmc_ip = "192.0.2.42",
            detected_profile = "cpu", update_channel = "canary",
            update_policy = "notify")
 seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
-           last_seen = ago(45), inventory_state = "racked",
+           last_seen = ago(45),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "6", height = "1",
            bmc_ip = "192.0.2.50", agent_bmc_ip = "192.0.2.50",
@@ -365,7 +365,7 @@ seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
 # registry alias is the ONLY bridge, matching the live compNNN/comptNNN
 # name-form divergence.  No naming-rule fallback exists by design.
 seed_asset("as-compt345", "agent-compt345", "compt345", status = "healthy",
-           last_seen = ago(75), inventory_state = "racked",
+           last_seen = ago(75),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH05", ru = "30", height = "1",
            detected_profile = "cpu")
@@ -373,69 +373,65 @@ cops_registry_add_alias("as-compt345", "comp345", "fixture", "authoritative",
                         reg_con)
 cops_registry_add_alias("as-compt345", "compt345", "fixture", "authoritative",
                         reg_con)
-# False-unracked regression (cops-placement-truth): a stale
-# inventory_state='unracked' derivative on an asset whose comp341
-# inventory row carries valid rack+RU must NOT list under Unracked —
-# placement truth outranks the derivative.
+# Stale-derivative regression (cops-placement-truth): a stale
+# inventory_state flag on an asset whose comp341 inventory row carries
+# valid rack+RU must NOT list as Not placed — placement truth outranks
+# the retired derivative column.
 seed_asset("as-comp341", "agent-comp341", "comp341", status = "healthy",
            last_seen = ago(65), inventory_state = "unracked",
            detected_profile = "cpu", agent_bmc_ip = "192.0.2.41")
-# Unracked live agents — enough rows that limit=25 produces >= 2 pages.
+# Not-placed live agents — enough rows that limit=25 produces >= 2 pages.
 for (i in seq_len(40)) {
   h <- sprintf("unr%03d", i)
-  st <- if (i %% 7 == 0) "healthy" else "healthy"
   seed_asset(sprintf("as-%s", h), sprintf("agent-%s", h), h,
-             status = st, last_seen = ago(30 + i * 20),
-             inventory_state = "unracked",
+             status = "healthy", last_seen = ago(30 + i * 20),
              detected_profile = if (i %% 3 == 0) "gpu" else "cpu",
              profile = if (i %% 3 == 0) "gpu" else "cpu",
              agent_bmc_ip = sprintf("198.51.100.%d", i))
 }
-# A locked-profile unracked agent (desired != detected).
+# A locked-profile not-placed agent (desired != detected).
 seed_asset("as-unr900", "agent-unr900", "unr900", status = "healthy",
-           last_seen = ago(50), inventory_state = "unracked",
+           last_seen = ago(50),
            detected_profile = "gpu", profile = "gpu",
            desired_profile = "gpu", profile_mode = "locked",
            agent_bmc_ip = "198.51.100.200")
-# Identity-conflict pair — excluded from the unracked scope (fail closed).
+# Extra not-placed agents (the old "identity conflict" pair — conflict
+# state does not exist; they are ordinary unplaced agents now).
 seed_asset("as-conflict1", "agent-conflict1", "conflict-a",
-           status = "identity_conflict", last_seen = ago(30),
-           inventory_state = "unracked", identity_state = "conflict",
+           status = "healthy", last_seen = ago(30),
            detected_profile = "cpu", agent_bmc_ip = "198.51.100.210")
 seed_asset("as-conflict2", "agent-conflict2", "conflict-b",
-           status = "identity_conflict", last_seen = ago(40),
-           inventory_state = "unracked", identity_state = "conflict",
+           status = "healthy", last_seen = ago(40),
            detected_profile = "cpu", agent_bmc_ip = "198.51.100.211")
 # Lifecycle variety for the Agents table filters.
 seed_asset("as-stale01", "agent-stale01", "stale01", status = "healthy",
-           last_seen = ago(1500), inventory_state = "unracked",
+           last_seen = ago(1500),
            detected_profile = "cpu", agent_bmc_ip = "198.51.100.60")
 seed_asset("as-offline01", "agent-offline01", "offline01",
            status = "healthy", last_seen = ago(20000),
-           inventory_state = "unracked", detected_profile = "cpu",
-           agent_bmc_ip = "198.51.100.61")
+           detected_profile = "cpu", agent_bmc_ip = "198.51.100.61")
 seed_asset("as-upd01", "agent-upd01", "upd01", status = "healthy",
-           last_seen = ago(30), inventory_state = "unracked",
+           last_seen = ago(30),
            detected_profile = "cpu", agent_bmc_ip = "198.51.100.62",
            last_update_result = "INSTALLING")
 seed_asset("as-updfail01", "agent-updfail01", "updfail01",
            status = "healthy", last_seen = ago(80),
-           inventory_state = "unracked", detected_profile = "cpu",
+           detected_profile = "cpu",
            agent_bmc_ip = "198.51.100.63", last_update_result = "FAILED")
 seed_asset("as-pending01", "", "pending01", status = "enrollment_pending",
-           last_seen = "", inventory_state = "")
+           last_seen = "")
 seed_asset("as-retired01", "agent-retired01", "retired01",
            status = "retired", last_seen = ago(50000),
-           lifecycle_state = "retired", inventory_state = "unracked",
+           lifecycle_state = "retired",
            agent_bmc_ip = "198.51.100.70")
 seed_asset("as-certexp01", "agent-certexp01", "certexp01",
            status = "healthy", last_seen = ago(70),
-           inventory_state = "unracked", detected_profile = "cpu",
+           detected_profile = "cpu",
            agent_bmc_ip = "198.51.100.71", cert_days = 10)
 cops_registry_close(reg_con)
 
 # Live-truth materialization — the same pass the app's maintenance tick
-# runs: live agents upsert into racks.csv by normalized BMC key (unracked
+# runs: live agents upsert into racks.csv by normalized BMC key (unplaced
 # agents land as Not-placed rows; offline/retired agents are ignored).
 tryCatch(cops_inventory_live_sync(Sys.getenv("COPS_RACKS")),
          error = function(e) NULL)

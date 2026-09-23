@@ -64,13 +64,16 @@ expect(grepl("issues_action_buttons", empty_html, fixed = TRUE),
 
 js <- paste(readLines("www/issues.js", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/issues.css", warn = FALSE), collapse = "\n")
-app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE),
+               # Asset wiring lives in cops_asset_manifest() (R/cache.R).
+               readLines("R/cache.R", warn = FALSE)), collapse = "\n")
 expect(grepl("issues_refresh_btn", app, fixed = TRUE), "live refresh action ID must remain stable")
 expect(grepl("issues_clear_btn", app, fixed = TRUE), "clear-all action ID must remain stable")
 expect(grepl("copsIssueFilterTable", js, fixed = TRUE), "issue filtering must be implemented client-side")
 expect(grepl("row.hidden", js, fixed = TRUE), "issue filtering must hide nonmatching grouped rows")
 expect(grepl("cops-hardware-table th", css, fixed = TRUE), "issue table must use theme-aware styling")
-expect(grepl("issues.css?v=", app, fixed = TRUE) && grepl("issues.js?v=", app, fixed = TRUE),
+expect(grepl('"issues.css"', app, fixed = TRUE) && grepl('"issues.js"', app, fixed = TRUE) &&
+       grepl("?v=", app, fixed = TRUE),
        "issue workspace assets must be loaded by the application")
 expect(grepl("Live SEL collection running", app, fixed = TRUE),
        "a running live collection must expose visible progress")

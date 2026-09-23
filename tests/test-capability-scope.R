@@ -39,7 +39,7 @@ fixture <- list(
                 pdu_slots = list(list(label = "PDU-A")), power_w = 999,
                 server_count = 2L),
     KH02 = list(rack = "KH02", slots = list(slot("m01", "markov3", 1L)))),
-  unracked = c("p02", "m01"),
+  not_placed = c("p02", "m01"),
   issues = list("global issue containing another cluster"),
   unexpected = list(secret = "future top-level data"))
 
@@ -70,7 +70,7 @@ expect(is.null(pioneer$racks$KH01$slots[[2]]$device),
        "unauthorized rack slots are redacted")
 expect(length(pioneer$racks$KH01$pdu_slots) == 0L && is.null(pioneer$racks$KH01$power_w),
        "shared facilities details are removed from cluster scope")
-expect(identical(pioneer$unracked, "p02"), "unracked node list is cluster scoped")
+expect(identical(pioneer$not_placed, "p02"), "not_placed node list is cluster scoped")
 expect(length(pioneer$issues) == 0L && is.null(pioneer$unexpected) &&
        is.null(pioneer$meta$secret_future_field),
        "global and future fields fail closed")
