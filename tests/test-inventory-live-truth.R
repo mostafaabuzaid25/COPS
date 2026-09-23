@@ -192,6 +192,75 @@ expect_true(!file.exists(paste0(csv, ".live-dirty")),
             "no-change pass also clears the stamp")
 
 # =============================================================================
+# Duplicate-hostname heal — blank-BMC operator row + stale appended row
+# sharing one hostname would break the inventory_rows UNIQUE index.
+# =============================================================================
+dupcsv <- file.path(tmp, "racks-dup.csv")
+writeLines(c(
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+  "rdsski01,KH22,16,4,storage,,root,ipmi",
+  "unrelated-a,KH01,01,1,cpu,10.0.0.1,root,ipmi",
+  "rdsski01,,,,hypervisor,192.168.191.136,,",
+  "unrelated-b,KH02,02,1,cpu,10.0.0.2,root,ipmi",
+  "hpctransfer1,KH10,26,1,dtn,,root,ipmi",
+  "hpctransfer1,,,,hypervisor,192.168.191.206,,",
+  "unrelated-c,KH03,03,1,cpu,10.0.0.3,root,ipmi",
+  "cobind01,KH30,05,2,cpu,,root,ipmi"), dupcsv)
+cops_registry_upsert_asset(live_agent(
+  "node-rdsski01", "agent-rdsski01", "rdsski01", "192.168.191.136",
+  profile = "storage"), con)
+cops_registry_upsert_asset(live_agent(
+  "node-hpctransfer1", "agent-hpctransfer1", "hpctransfer1",
+  "192.168.191.206", profile = "hypervisor"), con)
+cops_registry_upsert_asset(live_agent(
+  "node-cobind01", "agent-cobind01", "cobind01", "10.0.0.50",
+  profile = "cpu"), con)
+# Scoped asset set — earlier registry agents must not leak into appends.
+dup_assets <- do.call(rbind, lapply(list(
+  live_agent("node-rdsski01", "agent-rdsski01", "rdsski01",
+             "192.168.191.136", profile = "storage"),
+  live_agent("node-hpctransfer1", "agent-hpctransfer1", "hpctransfer1",
+             "192.168.191.206", profile = "hypervisor"),
+  live_agent("node-cobind01", "agent-cobind01", "cobind01",
+             "10.0.0.50", profile = "cpu")), as.data.frame,
+  stringsAsFactors = FALSE))
+repd2 <- cops_inventory_live_sync(dupcsv, assets = dup_assets)
+expect_equal(sort(repd2$dup_merged), sort(c("rdsski01", "hpctransfer1")),
+             "both dup hostnames merged")
+expect_equal(repd2$hostname_bound, "cobind01",
+             "blank-BMC singleton row bound by hostname")
+expect_equal(nrow(drows_all <- read.csv(dupcsv, stringsAsFactors = FALSE,
+             colClasses = "character", check.names = FALSE)), 6L,
+             "two dup rows dropped, all singletons preserved")
+# Unrelated rows must be byte-identical — a shrinking frame must never
+# shift later merge indices onto the wrong rows.
+for (u in c("unrelated-a", "unrelated-b", "unrelated-c")) {
+  r <- drows_all[drows_all$hostname == u, ]
+  expect_equal(nrow(r), 1L, paste(u, "row preserved"))
+}
+expect_equal(drows_all$bmc_ip[drows_all$hostname == "unrelated-a"],
+             "10.0.0.1", "unrelated-a bmc untouched")
+drows <- read.csv(dupcsv, stringsAsFactors = FALSE, colClasses = "character",
+                  check.names = FALSE)
+expect_equal(sum(tolower(drows$hostname) == "rdsski01"), 1L,
+             "one rdsski01 row remains")
+surv <- drows[drows$hostname == "rdsski01", ]
+expect_equal(surv$rack, "KH22", "placement carried onto live survivor")
+expect_equal(surv$ru, "16", "RU carried onto live survivor")
+expect_equal(surv$bmc_ip, "192.168.191.136", "survivor keeps live BMC key")
+hb <- drows[drows$hostname == "hpctransfer1", ]
+expect_equal(nrow(hb), 1L, "no duplicate hpctransfer1 row")
+expect_equal(hb$bmc_ip, "192.168.191.206",
+             "live BMC written into operator row")
+expect_equal(hb$rack, "KH10", "operator rack preserved on dup merge")
+expect_equal(hb$ru, "26", "operator RU preserved on dup merge")
+cb <- drows[drows$hostname == "cobind01", ]
+expect_equal(cb$bmc_ip, "10.0.0.50", "hostname-bind writes live BMC")
+expect_equal(cb$rack, "KH30", "hostname-bind keeps operator placement")
+# Projection must succeed — a surviving dup would trip the UNIQUE index.
+cops_inventory_rows_refresh(dupcsv, con = con, force = TRUE)
+
+# =============================================================================
 # Placement predicate — BMC-bound inventory_rows placement only
 # =============================================================================
 cops_inventory_rows_refresh(csv, con = con, force = TRUE)

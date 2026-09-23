@@ -161,6 +161,9 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
     matched = 0L, hostname_updated = 0L, profile_updated = 0L,
     bmc_normalized = 0L, appended = 0L, offline_preserved = 0L,
     collisions = live$collisions,
+    hostname_bound = character(0),
+    dup_merged = character(0),
+    append_skipped = character(0),
     appended_hosts = character(0),
     changed_rows = character(0),
     changed = FALSE)
@@ -208,6 +211,76 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
 
   # Live agents with no canonical row: append, natural hostname order.
   unmatched <- setdiff(ls(live_by), ls(consumed))
+
+  # Hostname bind: an unmatched live agent whose hostname equals a row
+  # with a blank bmc_ip owns that row's live identity — write the agent's
+  # normalized BMC into it (live truth owns bmc_ip/hostname/profile;
+  # rack/ru/height/bmc_user/bmc_check stay operator-owned).  Without this
+  # the append below would create a duplicate hostname, which the
+  # inventory_rows UNIQUE index rejects — breaking every refresh.
+  if (length(unmatched) && nrow(frame)) {
+    keep <- character(0)
+    for (nbmc in unmatched) {
+      a <- live_by[[nbmc]]
+      hn <- cops_registry_str(a$os_hostname)
+      if (is.na(hn) || !nzchar(hn)) hn <- cops_registry_str(a$inventory_name)
+      if (is.na(hn) || !nzchar(hn)) { keep <- c(keep, nbmc); next }
+      lchost <- tolower(trimws(frame$hostname))
+      hit <- which(!nzchar(trimws(frame$bmc_ip)) & lchost == tolower(hn))
+      if (!length(hit)) { keep <- c(keep, nbmc); next }
+      i <- hit[1L]
+      frame$hostname[i] <- hn
+      frame$bmc_ip[i]   <- nbmc
+      prof <- cops_profile_normalize(cops_registry_str(a$profile))
+      if (!is.na(prof) && nzchar(prof) && prof != "auto" &&
+          !identical(tolower(frame$profile[i]), prof)) {
+        frame$profile[i] <- prof
+        report$profile_updated <- report$profile_updated + 1L
+      }
+      consumed[[nbmc]] <- TRUE
+      report$matched <- report$matched + 1L
+      report$hostname_bound <- c(report$hostname_bound, hn)
+      report$changed_rows <- c(report$changed_rows, hn)
+    }
+    unmatched <- keep
+  }
+
+  # Duplicate-hostname heal: earlier sync runs (or hand edits) can leave
+  # two rows sharing a hostname — the projection's UNIQUE index on
+  # inventory_rows.hostname would then fail every refresh.  Survivor
+  # preference: a live-bound row (consumed above), else a row with a
+  # non-empty bmc_ip, else the first row.  Operator fields are carried
+  # over from a dropped duplicate only where the survivor is blank —
+  # placement is never lost.  Audited per merge.
+  if (nrow(frame)) {
+    repeat {
+      lchost <- tolower(trimws(frame$hostname))
+      dup <- lchost[nzchar(lchost) & duplicated(lchost)]
+      if (!length(dup)) break
+      # One merge per iteration — indices are recomputed after every drop
+      # so a shrinking frame can never shift later matches.
+      for (d in dup[1L]) {
+        idx <- which(lchost == d)
+        live_i <- idx[vapply(idx, function(i) {
+          b <- cops_bmc_ip_normalize(frame$bmc_ip[i])
+          !is.na(b) && isTRUE(consumed[[b]])
+        }, logical(1))]
+        bmc_i <- idx[nzchar(trimws(frame$bmc_ip[idx]))]
+        surv <- if (length(live_i)) live_i[1L]
+                else if (length(bmc_i)) bmc_i[1L] else idx[1L]
+        drop <- setdiff(idx, surv)
+        for (f in c("rack", "ru", "height", "bmc_user", "bmc_check")) {
+          if (!nzchar(trimws(frame[[f]][surv]))) {
+            donor <- drop[nzchar(trimws(frame[[f]][drop]))]
+            if (length(donor)) frame[[f]][surv] <- frame[[f]][donor[1L]]
+          }
+        }
+        frame <- frame[-drop, , drop = FALSE]
+        report$dup_merged <- c(report$dup_merged, d)
+      }
+    }
+  }
+
   if (length(unmatched)) {
     rows <- lapply(unmatched, function(nbmc) {
       a <- live_by[[nbmc]]
@@ -222,6 +295,13 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
     ord <- order(cops_natural_key(vapply(rows, function(r) r$hostname,
                                          character(1))))
     for (r in rows[ord]) {
+      # Never emit a duplicate hostname — the inventory_rows UNIQUE index
+      # makes it fatal to every refresh.  Skip and audit instead.
+      if (nzchar(r$hostname) &&
+          tolower(r$hostname) %in% tolower(trimws(frame$hostname))) {
+        report$append_skipped <- c(report$append_skipped, r$hostname)
+        next
+      }
       frame <- rbind(frame, as.data.frame(r, stringsAsFactors = FALSE))
       report$appended <- report$appended + 1L
       report$appended_hosts <- c(report$appended_hosts, r$hostname)
@@ -254,6 +334,21 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
     tryCatch(cops_audit_log("inventory_live_profile_updated",
              target = sprintf("%d rows", report$profile_updated),
              result = "ok", actor = "inventory-sync", email = FALSE),
+             error = function(e) NULL)
+  if (length(report$hostname_bound))
+    tryCatch(cops_audit_log("inventory_live_hostname_bound",
+             target = paste(report$hostname_bound, collapse = ","),
+             result = "ok", actor = "inventory-sync", email = FALSE),
+             error = function(e) NULL)
+  if (length(report$dup_merged))
+    tryCatch(cops_audit_log("inventory_live_dup_merged",
+             target = paste(report$dup_merged, collapse = ","),
+             result = "integrity", actor = "inventory-sync", email = FALSE),
+             error = function(e) NULL)
+  if (length(report$append_skipped))
+    tryCatch(cops_audit_log("inventory_live_append_skipped",
+             target = paste(report$append_skipped, collapse = ","),
+             result = "integrity", actor = "inventory-sync", email = FALSE),
              error = function(e) NULL)
   if (!is.null(report$collisions))
     tryCatch(cops_audit_log("inventory_live_bmc_collision",

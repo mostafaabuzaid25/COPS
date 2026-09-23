@@ -36,6 +36,13 @@ name and wildcard transforms are NEVER live-binding keys.
 automatic writer: operator fields (rack/RU/height/bmc_user/bmc_check)
 are never mutated; hostname/profile update to live truth; offline rows
 are preserved; live agents with no BMC match are appended unplaced.
+Before appending, an unmatched agent whose hostname equals a row with a
+blank `bmc_ip` binds that row (live truth writes `bmc_ip`/`hostname`/
+`profile`; placement stays operator-owned) — `inventory_rows.hostname`
+has a UNIQUE index, so duplicate hostnames are fatal to every refresh.
+Residual duplicate-hostname rows are healed in the same pass: the
+live-bound row survives and inherits operator fields from the dropped
+duplicate; a still-colliding append is skipped and audited.
 Sync is dirty-marked (durable stamp `racks.csv.live-dirty` — it must
 survive across collector processes), coalesced
 (`COPS_INV_SYNC_MIN_INTERVAL`), writes only via
