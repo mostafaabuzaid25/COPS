@@ -11,7 +11,7 @@ websockify_port: 6080
 # the cops-updater listener on the frontend host, so the tunnel binds 8388.
 tunnel_port: 8388
 admin_email: "admin@example.edu"
-institutional_domain: "example.edu"
+institutional_domain: "case.edu"
 from_name: "COPS Cluster Operations"
 from_address: "cops@example.edu"
 superusers: "root,admin"
