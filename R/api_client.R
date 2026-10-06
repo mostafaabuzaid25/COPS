@@ -1920,44 +1920,60 @@ cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
   }
 
   timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
-  handle <- tryCatch({
-    h <- curl::new_handle(timeout = max(5, timeout_s))
-    curl::handle_setheaders(h, .list = headers)
-    # Fresh handle per call — connection reuse guards (forbid_reuse /
-    # fresh_connect) are rejected by libcurl inside the Shiny runtime, so
-    # they are not set here; the request is a plain POST + Content-Length.
-    curl::handle_setopt(h,
-                        post = TRUE,
-                        postfields = charToRaw(as.character(body)),
-                        connecttimeout = 10L)
-    h
-  }, error = function(e) e)
-  if (inherits(handle, "error")) {
+  # The R `curl` package fails inside the Shiny process on this host's
+  # libcurl with "An unknown option was passed in to libcurl" (same quirk
+  # documented at cops_curl_get_json); the system curl binary is the
+  # reliable transport.  Headers carry the session/service secrets, so they
+  # are passed via a -K config file — never on the command line — and the
+  # JSON body via a --data-binary @file.
+  bin <- Sys.which("curl")
+  if (!nzchar(bin)) {
     return(list(lines = character(0), status = -1L,
-                message = paste("curl handle setup failed:",
-                                conditionMessage(handle))))
+                message = "curl command not found"))
   }
-  resp <- tryCatch(
-    curl::curl_fetch_memory(url, handle = handle),
-    error = function(e) e)
-  if (inherits(resp, "error")) {
-    msg <- conditionMessage(resp)
+  cfg_file <- tempfile("cops_curlcfg_")
+  body_file <- tempfile("cops_body_")
+  on.exit(unlink(c(cfg_file, body_file)), add = TRUE)
+  writeLines(sprintf('header = "%s"',
+                     gsub('"', "", paste0(names(headers), ": ", headers))),
+           cfg_file)
+  Sys.chmod(cfg_file, "0600")
+  writeBin(charToRaw(as.character(body)), body_file)
+  Sys.chmod(body_file, "0600")
+  args <- c("-s", "-S", "-m", as.character(max(5, timeout_s)),
+            "--connect-timeout", "10",
+            "-K", shQuote(cfg_file),
+            "-X", "POST",
+            "--data-binary", shQuote(paste0("@", body_file)),
+            "-w", shQuote("\n%{http_code}"),
+            url)
+  out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
+  rc <- attr(out, "status")
+  if (!is.null(rc) && !identical(as.integer(rc), 0L)) {
+    msg <- cops_or_dash(paste(out, collapse = " "), "curl failed")
     if (nzchar(Sys.getenv("COPS_API_DEBUG_TRANSPORT", ""))) {
-      cat("[cops_transport_http]", url, "ERR:", msg,
-          "call:", paste(deparse(conditionCall(resp)), collapse = " "), "\n",
-          file = stderr())
+      cat("[cops_transport_http]", url, "ERR:", msg, "\n", file = stderr())
     }
-    status <- if (grepl("timed? ?out", msg, ignore.case = TRUE)) 124L else -1L
+    # curl exit 28 is the operation timeout — map to the collector's 124.
+    status <- if (as.integer(rc) == 28L ||
+                  grepl("timed? ?out", msg, ignore.case = TRUE)) 124L else -1L
     return(list(lines = character(0), status = status, message = msg))
   }
-  text <- rawToChar(resp$content)
-  Encoding(text) <- "UTF-8"
-  body_lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  n <- length(out)
+  http_code <- suppressWarnings(as.integer(trimws(out[n])))
+  body_lines <- if (n > 1L) out[-n] else character(0)
+  if (is.na(http_code)) {
+    # -w line missing: keep the body but mark the transport failed.
+    body_lines <- out
+    http_code <- -1L
+    return(list(lines = character(0), status = -1L,
+                message = "curl returned no HTTP status"))
+  }
   # Frame the envelope so cops_extract_json() recognises it.  HTTP status is
   # passed through: non-2xx with a valid envelope still surfaces the backend's
   # normalized error, while a missing envelope maps to backend_unreachable.
   list(lines = c(JSON_BEGIN, body_lines, JSON_END),
-       status = as.integer(resp$status_code))
+       status = http_code)
 }
 
 # --- public API -------------------------------------------------------------

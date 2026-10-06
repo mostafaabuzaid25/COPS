@@ -105,17 +105,15 @@ cops_service_exporter_collect <- function(hosts, services, fanout = 32L,
     url <- cops_agent_url_for_host(host, sprintf(
       "/api/v1/services?names=%s", names_param), port)
     ca <- cops_agent_ca()
-    handle <- curl::new_handle(timeout = command_timeout,
-                               connecttimeout = connect_timeout,
-                               cainfo = if (!is.null(ca)) ca else NULL)
-    resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                     error = function(e) e)
-    if (inherits(resp, "error") || resp$status_code != 200L) {
-      msg <- if (inherits(resp, "error")) conditionMessage(resp) else
-        sprintf("HTTP %d", resp$status_code)
+    # System curl binary: the R curl handle can fail with "unknown option"
+    # on this host's libcurl.
+    resp <- cops_curl_get_text(url, timeout = command_timeout, ca = ca)
+    if (!isTRUE(resp$ok) || !identical(as.integer(resp$http_status), 200L)) {
+      msg <- if (!isTRUE(resp$ok)) cops_or_dash(resp$output, "curl failed") else
+        sprintf("HTTP %d", resp$http_status)
       return(list(host = host, err = msg))
     }
-    parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content),
+    parsed <- tryCatch(jsonlite::fromJSON(resp$text,
                                           simplifyVector = FALSE),
                        error = function(e) NULL)
     if (is.null(parsed) || !isTRUE(parsed$ok)) {

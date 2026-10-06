@@ -293,3 +293,48 @@ cops_send_access_approved_email <- function(username) {
   cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
+#' SHA-256 fingerprint of a PEM certificate via the openssl binary.
+cops_cert_fingerprint <- function(path) {
+  out <- tryCatch(
+    system2("openssl",
+            c("x509", "-in", shQuote(path), "-noout", "-fingerprint", "-sha256"),
+            stdout = TRUE, stderr = TRUE),
+    error = function(e) character(0))
+  sub(".*=", "", trimws(paste(out, collapse = " ")))
+}
+
+#' Re-send the COPS management CA certificate to an allowed user's
+#' institutional email so their browser/agent can trust the HTTPS endpoints.
+#' Attaches mgmt-ca/ca.crt when present; audits delivery either way.
+cops_send_https_ca_email <- function(username, reason = "self_service",
+                                     source_ip = "") {
+  email <- cops_institutional_email_for(username)
+  if (is.null(email)) return(FALSE)
+  ca <- tryCatch(cops_mgmt_ca_paths()$ca_crt, error = function(e) "")
+  attachments <- if (nzchar(ca) && file.exists(ca)) ca else character(0)
+  fingerprint <- if (length(attachments)) cops_cert_fingerprint(attachments) else ""
+  host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "")
+  if (!nzchar(host)) host <- "the COPS server"
+  subject <- "COPS Management CA Certificate"
+  ca_block <- if (length(attachments)) paste0(
+    "\nThe COPS management CA certificate is attached (",
+    basename(attachments), ").\n",
+    if (nzchar(fingerprint)) paste0("SHA-256 fingerprint: ", fingerprint, "\n") else "",
+    "Import it into your browser/OS trust store to trust https://", host,
+    " without warnings.\n") else
+    "\nNo CA certificate is currently configured on the server; contact the administrator.\n"
+  body <- paste0(
+    "Hello ", username, ",\n\n",
+    "Here is the COPS management CA certificate you requested.", ca_block,
+    "\nCOPS Cluster Operations\n")
+  audit <- function(result)
+    tryCatch(cops_auth_audit_log("HTTPS_CA_DELIVERY", actor = username,
+                                 target_user = username, result = result,
+                                 reason = reason, source_ip = source_ip),
+             error = function(e) NULL)
+  sent <- cops_send_email(email, subject, body,
+                          attachments = if (length(attachments)) attachments else NULL)
+  audit(if (sent) "accepted_by_sendmail" else "transport_failed")
+  sent
+}
+

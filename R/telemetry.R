@@ -104,13 +104,13 @@ cops_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15
   tls <- cops_agent_tls(asset)
   if (is.null(tls$ca) || is.null(tls$cert) || is.null(tls$key)) return(NULL)
   url <- cops_agent_url_for_host(target, "/telemetry", cops_agent_port())
-  handle <- curl::new_handle(timeout = timeout, connecttimeout = 5,
-                             cainfo = tls$ca,
-                             sslcert = tls$cert, sslkey = tls$key)
-  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                   error = function(e) NULL)
-  if (is.null(resp) || resp$status_code != 200L) return(NULL)
-  text <- rawToChar(resp$content)
+  # System curl binary: the R curl handle fails with "unknown option" on
+  # this host's libcurl (same quirk as cops_transport_http).
+  resp <- cops_curl_get_text(url, timeout = timeout,
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  if (!isTRUE(resp$ok) || !identical(as.integer(resp$http_status), 200L))
+    return(NULL)
+  text <- resp$text
   Encoding(text) <- "UTF-8"
   text
 }
