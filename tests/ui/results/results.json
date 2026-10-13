@@ -32,12 +32,12 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":43,\"first\":\"job-hist-024\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-fleet-2-child5\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
     "ok": true,
-    "extra": "job-2-20261013142628.848 vs job-2-20261013142628.848"
+    "extra": "job-eng-failed vs job-eng-failed"
   },
   {
     "name": "Jobs table shows QUEUED state",
@@ -91,12 +91,17 @@
   },
   {
     "name": "queued engine job shows Cancel control",
-    "ok": false,
-    "extra": "{\"cancel\":false,\"state\":\"CANCELLED\",\"prog\":\"0%\"}"
+    "ok": true,
+    "extra": "{\"cancel\":true,\"state\":\"QUEUED\",\"prog\":\"0%\"}"
   },
   {
     "name": "detail live-patch state shows QUEUED",
-    "ok": false,
+    "ok": true,
+    "extra": "QUEUED"
+  },
+  {
+    "name": "cancel transitions engine job",
+    "ok": true,
     "extra": "CANCELLED"
   },
   {
@@ -136,8 +141,8 @@
   },
   {
     "name": "active jobs badge shows count",
-    "ok": false,
-    "extra": "{\"active\":false,\"text\":\"\"}"
+    "ok": true,
+    "extra": "{\"active\":true,\"text\":\"5\"}"
   },
   {
     "name": "no horizontal overflow (Jobs, light)",
@@ -401,13 +406,13 @@
   },
   {
     "name": "not-placed live row has an Edit control",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
     "name": "live row identity fields read-only in editor",
-    "ok": false,
-    "extra": "{\"host\":true,\"profile\":true,\"bmc\":true,\"rack\":false,\"ru\":false}"
+    "ok": true,
+    "extra": "{\"host\":true,\"profile\":true,\"bmc\":true,\"rack\":true,\"ru\":true}"
   },
   {
     "name": "placement edit persists after reload",
@@ -437,22 +442,22 @@
   {
     "name": "preset switch selects new theme",
     "ok": true,
-    "extra": "harmonic"
+    "extra": "vivid"
   },
   {
     "name": "preset switch changes preview colors immediately",
     "ok": true,
-    "extra": "#00b096/#00ab49 -> #00c3af/#4ac07d"
+    "extra": "#009b87/#009854 -> #00b096/#00ab49"
   },
   {
     "name": "saved preset survives reload (not Custom)",
     "ok": true,
-    "extra": "harmonic"
+    "extra": "vivid"
   },
   {
     "name": "reloaded palette matches preset",
     "ok": true,
-    "extra": "#00c3af vs #00c3af"
+    "extra": "#00b096 vs #00b096"
   },
   {
     "name": "manual edit switches section to Custom",
@@ -476,7 +481,7 @@
   },
   {
     "name": "install job appears in Jobs",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -491,7 +496,7 @@
   },
   {
     "name": "job stage visibly advances in Jobs",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -501,7 +506,7 @@
   },
   {
     "name": "install job completes in Jobs",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -527,7 +532,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 86m\n01:13 PM\nCAPTURE\nRESTORE\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUE"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORTS"
   },
   {
     "name": "seeded profile listed",
@@ -756,7 +761,7 @@
   },
   {
     "name": "badge SYNC for interactive lease (no reload)",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -766,8 +771,8 @@
   },
   {
     "name": "republished generation reaches the view (comp341 OFF→ON, no reload)",
-    "ok": false,
-    "extra": "OFF"
+    "ok": true,
+    "extra": "ON"
   },
   {
     "name": "rack slot exposes delegated node binding",
@@ -1021,7 +1026,7 @@
   },
   {
     "name": "CLEAR SEL sent exactly one confirmed request",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -1081,37 +1086,37 @@
   },
   {
     "name": "comp342 CYCLE enabled",
-    "ok": false,
-    "extra": "{\"present\":true,\"disabled\":true}"
+    "ok": true,
+    "extra": "{\"present\":true,\"disabled\":false}"
   },
   {
     "name": "power cycle stages overlay modal",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
     "name": "power overlay stacks over drawer (drawer stays)",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
     "name": "power modal is danger severity",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
     "name": "power modal shows node + plane detail",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
     "name": "power cancel executes nothing",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
     "name": "power cycle sent exactly one confirmed request",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -1141,8 +1146,8 @@
   },
   {
     "name": "republished power reaches header (0.95→1.21 kW, no reload)",
-    "ok": false,
-    "extra": "DRAW|0.95 kW|4/5"
+    "ok": true,
+    "extra": "DRAW|1.21 kW|4/5"
   },
   {
     "name": "no horizontal overflow (Racks)",
