@@ -1411,6 +1411,63 @@ now a single mechanism:
   preservation, offline rows, appends, no-change no-write, collisions;
   `tests/ui/verify.js` verifies the new surface end-to-end (227/227).
 
+### Canonical profile registry cleanup (2026-01-24)
+
+Final consolidation of the profile contract: 20 canonical profiles
+(`auto` policy + 19 stored keys), one registry
+(`R/profile_registry.R`), one vocabulary everywhere.
+
+- **Registry**: `COPS_PROFILES` gains `ups`, `environmental`,
+  `cooling`; drops canonical `login`/`headnode`/`switch`/
+  `infrastructure`.  Exact operator-facing labels (`pdu` = "Vertical
+  PDU", `rack_pdu` = "Rack PDU").  `auto` stays a detection policy —
+  never stored; custom/commission/edit paths reject it as a resolved
+  profile.  `agent` capability is explicit per profile — infra keys
+  (`network`, `pdu`, `rack_pdu`, `ups`, `environmental`, `cooling`,
+  `oob` telemetry) never appear in the Target Agent install selector.
+- **Boundary aliases** (`COPS_PROFILE_ALIASES`):
+  `login→cluster-login`, `headnode→cluster-head`, `switch→network`,
+  `compute→cpu`, `verticalpdu→pdu`, `horizontalpdu`/`rack-pdu→rack_pdu`,
+  plus `cluster_head`/`cluster_login`/`vm_guest` spelling variants.
+  Honored at import/enroll/set-profile/migrate only — never operator
+  selectors.  `infrastructure`/`infra`/`auto` are deliberately
+  unresolvable (`COPS_PROFILE_UNRESOLVABLE`) — imports flag them, the
+  migrate tool resolves them from evidence.
+- **Geometry kinds renamed**: `RACK_KINDS`/`COPS_RACK_KINDS` now
+  `server/head/storage/network/device/pdu/rack_pdu` — derived from
+  profile via `cops_kind_from_profile`, never a second vocabulary.
+- **Frontend**: `www/cops-paged-table.js` dropped its local
+  profile-label map; labels come from the server (`profileLabels =
+  cops_profile_label_map()` in both paged-table configs) with a
+  title-case fallback for forward-compat tokens only.
+- **Agent**: `PROFILES` = canonical set; `PROFILE_ALIASES` normalizes
+  legacy `agent.yml` values at load; `setup` default and self-heal
+  re-enroll use `auto`; `agent.set_profile` validates against the
+  canonical set + aliases; `ROLE_PROFILE` collector names (`compute`,
+  `login`, …) are internal plumbing, not profile keys.
+- **Inventory migration**: `bin/cops-inventory-migrate profiles
+  [--check|--apply]` → `cops_inventory_migrate_profiles()`
+  (`R/inventory_migrate.R`) — runs through `cops_inventory_mutate()`
+  (lock + live-truth overlay + validation + timestamped backup +
+  atomic write + audit), idempotent, preserves row count/placement,
+  groups old→new counts.  Legacy `infrastructure` rows resolve by
+  evidence order: `snmp_assets.csv` class → `rack_pdus.csv` bay →
+  registry `physical_profile` → bay-shaped RU → else preserved +
+  flagged for operator review.  `--apply` refuses non-canonical
+  inventory paths (write path refreshes the production
+  `inventory_rows` projection).
+- **Reports/theme**: report classification and rack/PDF legends are
+  registry-derived; stored palette keys migrated
+  (`headnode→cluster-head`, `rds→storage`, `switch→network`,
+  `infrastructure→` successor hues `ups`/`oob`) — hues preserved.
+- Tests: `test-profile-contract.R` (canonical set/order/labels,
+  auto-policy, alias table, no shadow maps, no stored `auto`),
+  `test-inventory-profile-migrate.R` (aliases, evidence resolution,
+  review flagging, idempotency, fixture isolation), plus rack-PDU and
+  live-truth suites.  `config/racks.csv` (311 rows) was already
+  canonical — `config/racks.csv*.bak` files are historical artifacts,
+  intentionally untouched.
+
 ## Important files
 
 | Path | Purpose |

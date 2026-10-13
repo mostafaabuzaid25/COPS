@@ -350,7 +350,7 @@ class ZeroNetworkTransportProofTest(unittest.TestCase):
 class ProfileGatingTest(unittest.TestCase):
     def test_hardware_endpoints_gated_by_collector(self):
         cfg = cfg_mod.AgentConfig.__new__(cfg_mod.AgentConfig)
-        cfg.profile = "compute"
+        cfg.profile = "cpu"
         self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware"))
         self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware/power"))
         # vm-guest keeps the os-native hardware collector (it degrades
@@ -362,7 +362,7 @@ class ProfileGatingTest(unittest.TestCase):
 
     def test_capabilities_advertise_hardware(self):
         cfg = cfg_mod.AgentConfig.__new__(cfg_mod.AgentConfig)
-        cfg.profile = "compute"
+        cfg.profile = "cpu"
         caps = cfg.capabilities()
         self.assertIn("hardware.read", caps)
         self.assertIn("hardware.sel", caps)

@@ -57,8 +57,9 @@
 #   enr-*   authorizes enrollment/certificate issuance — enrollment ONLY,
 #           cannot see or download packages.
 # ROLE is optional; when given WITH an enr-* token the node enrolls
-# immediately via `cops-agent setup <role>` (compute|management|
-# cluster-head|cluster-login|cpu|gpu|storage|generic).  Otherwise install
+# immediately via `cops-agent setup <role>` (auto|cpu|gpu|smp|vm-guest|
+# hypervisor|generic|cluster-head|cluster-login|management|controller|
+# dtn|storage|oob).  Otherwise install
 # the packages now and run
 #   cops-agent setup <role> --enrollment-token <enr-*>
 # yourself later.

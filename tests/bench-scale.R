@@ -161,7 +161,7 @@ DBI::dbWithTransaction(con, {
         sprintf("bn%05d", idx), sprintf("bn%05d", idx),
         sprintf("bn%05d.example", idx),
         sprintf("c%d", idx %% 4L),
-        rep("compute", length(idx)), rep("active", length(idx)),
+        rep("cpu", length(idx)), rep("active", length(idx)),
         rep(now, length(idx)),
         racks[(idx - 1L) %% N_RACKS + 1L],
         as.character((idx %% 40L) + 1L), rep("1", length(idx)),
