@@ -328,8 +328,11 @@ server <- function(input, output, session) {
   # create a local COPS session, then strip the ticket from the browser URL
   # so it never persists in history, referers or copied links.
   cas_ticket <- local({
-    q <- tryCatch(as.character(session$clientData$url_search %||% "")[1L],
-                  error = function(e) "")
+    # clientData members are reactive values — a non-reactive read at server
+    # start must go through isolate() or it throws and the ticket is lost.
+    q <- tryCatch(
+      isolate(as.character(session$clientData$url_search %||% "")[1L]),
+      error = function(e) "")
     if (is.null(q) || is.na(q) || !nzchar(q)) "" else {
       m <- regmatches(q, regexpr("(^|[?&])ticket=([^&]+)", q, perl = TRUE))
       if (length(m)) utils::URLdecode(sub("(^|[?&])ticket=", "", m)) else ""
@@ -337,7 +340,7 @@ server <- function(input, output, session) {
   })
   if (nzchar(cas_ticket) && isTRUE(COPS_AUTH_STARTUP_READY)) {
     session$sendCustomMessage("cops_clean_url", list())
-    service <- cops_cas_service_url(session$clientData)
+    service <- isolate(cops_cas_service_url(session$clientData))
     cas_res <- tryCatch(
       cops_cas_complete_login(cas_ticket, service,
                               source_ip = request_source_ip,
