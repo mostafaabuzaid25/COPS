@@ -257,7 +257,14 @@ cops_cas_complete_login <- function(ticket, service, source_ip = "",
     return("Authentication failed")
   }
 
-  rl <- cops_rate_limit_login("cas", source_ip)
+  # Per-IP bound only — the username is unknown until the ticket validates,
+  # and a shared "cas" username key would cap ALL CAS logins globally at the
+  # normal per-user budget (10/5min): a class of students signing in
+  # together would lock the provider out.
+  rl_cfg <- cops_auth_cfg("rate_limit")
+  rl <- cops_rate_limit_check(paste0("cas:ip:", substr(source_ip, 1L, 64L)),
+                              max_attempts = as.numeric(rl_cfg$login_max_attempts %||% 10) * 3,
+                              window_seconds = as.numeric(rl_cfg$login_window_seconds %||% 300))
   if (!isTRUE(rl$allowed)) return("Too many attempts; try again later")
 
   validated <- cops_cas_validate_ticket(ticket, service, transport = transport)
@@ -356,7 +363,10 @@ cops_cas_transfer_redeem <- function(code, source_ip = "", user_agent = "",
   if (!is.character(code) || length(code) != 1L ||
       !grepl("^[a-f0-9]{48}$", code)) return(NULL)
   if (!isTRUE(cops_cas_enabled())) return(NULL)
-  rl <- cops_rate_limit_login("cas-transfer", source_ip)
+  rl_cfg <- cops_auth_cfg("rate_limit")
+  rl <- cops_rate_limit_check(paste0("cas-transfer:ip:", substr(source_ip, 1L, 64L)),
+                              max_attempts = as.numeric(rl_cfg$login_max_attempts %||% 10) * 3,
+                              window_seconds = as.numeric(rl_cfg$login_window_seconds %||% 300))
   if (!isTRUE(rl$allowed)) return(NULL)
 
   con <- cops_auth_runtime_db()

@@ -365,10 +365,9 @@ server <- function(input, output, session) {
                               user_agent = cops_request_value(session$request, "HTTP_USER_AGENT", ""),
                               transfer = nzchar(cas_return)),
       error = function(e) {
-        message("[cas-debug] complete_login threw: ", conditionMessage(e))
-        calls <- sys.calls()
-        for (i in seq_len(min(8L, length(calls))))
-          message("[cas-debug]   at ", deparse(calls[[i]], nlines = 1))
+        # Diagnostic only — the message is an R error string and never
+        # contains the ticket (it lives only inside the tryCatch inputs).
+        message("[auth] CAS complete_login error: ", conditionMessage(e))
         "Authentication failed"
       })
     if (is.list(cas_res) && isTRUE(cas_res$ok) && nzchar(cas_res$transfer_code)) {
