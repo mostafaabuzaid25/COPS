@@ -343,6 +343,23 @@ server <- function(input, output, session) {
     list(ticket = grab("ticket"), cb = grab("cb", decode = FALSE),
          xfer = grab("cops_auth"))
   })
+  # [proxy-debug] enumerate which forwarded headers the chain delivers —
+  # names + presence only, values never logged (except secret match flag).
+  tryCatch({
+    hn <- names(session$request)
+    ident <- hn[grepl("^HTTP_(X_.*USER|X_FORWARDED|X_COPS|REMOTE|AUTH|OIDC|SSL_CLIENT)", hn)]
+    secret_ok <- tryCatch(isTRUE(cops_request_proxy_authenticated(session$request)),
+                          error = function(e) FALSE)
+    message("[proxy-debug] remote=", cops_request_value(session$request, "REMOTE_ADDR", "?"),
+            " | secret_ok=", secret_ok,
+            " | headers=", paste(sort(ident), collapse = ","))
+    for (h in ident) {
+      v <- cops_request_value(session$request, h, "")
+      message("[proxy-debug]   ", h, " = ",
+              if (grepl("SECRET", h)) paste0("<", nchar(v), " chars>") else v)
+    }
+  }, error = function(e) NULL)
+
   cas_cb_raw <- cas_query$cb
   cas_return <- local({
     if (!nzchar(cas_cb_raw)) return("")

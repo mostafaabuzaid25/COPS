@@ -18,7 +18,7 @@ default:
       # service. Explicit value wins over request-derived URLs; ephemeral
       # entry paths (e.g. OnDemand /rnode/<node>/<port>/) can never receive
       # service tickets, so they must not become the service URL.
-      service_url: "https://cops.case.edu/"
+      service_url: "https://cops.priv.cwru.edu/"
 
       username_attribute: "user"
       username_case: "lower"
