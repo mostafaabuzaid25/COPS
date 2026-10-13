@@ -110,7 +110,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
     )
   ),
   sel_alert = list(
-    subject = "[COPS][{{severity}}][SEL] {{hostname}} — {{sel_event}}",
+    subject = "[COPS][{{severity}}][SEL] {{hostname}} — {{component}}",
     text = paste(
       "COPS SEL Event",
       "",

@@ -1,14 +1,15 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Power control action</h1>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">Power control action</h1>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">A power control command was issued to a managed node.</p>
 
-<div class="email-section email-alert-warning" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #FFD43B; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">{{summary}}</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Hostname:</strong> {{hostname}}<br>
-  <strong style="color:#F4F7FB;">Cluster:</strong> {{cluster}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Previous state:</strong> <span class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600;">{{previous_value}}</span><br>
-  <strong style="color:#F4F7FB;">Target state:</strong> <span class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600;">{{current_value}}</span></p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Output:</strong> {{details}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Recommendation:</strong> {{recommendation}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0; font-size:12px;">Timestamp: {{snapshot_timestamp}}</p>
+<div class="email-section email-alert-warning" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #d97706; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">{{summary}}</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Hostname:</strong> {{hostname}}<br>
+  <strong style="color:#0f172a;">Cluster:</strong> {{cluster}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Previous state:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{previous_value}}</span><br>
+  <strong style="color:#0f172a;">Target state:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{current_value}}</span></p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Output:</strong> {{details}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Recommendation:</strong> {{recommendation}}</p>
+  <p class="email-p" style="color:#475569; margin:0; font-size:12px;">Timestamp: {{snapshot_timestamp}}</p>
 </div>
 
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155EEF; text-decoration:underline;">COPS dashboard</a> to review the node.</p>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> to review the node.</p>

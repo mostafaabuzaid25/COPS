@@ -1,13 +1,16 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Slurm state change</h1>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">Slurm state change</h1>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">A managed node changed scheduler state.</p>
 
-<div class="email-section email-alert-warning" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #FFD43B; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">{{hostname}} entered {{current_value}}</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Cluster:</strong> {{cluster}}<br>
-  <strong style="color:#F4F7FB;">Partitions:</strong> {{partitions}}<br>
-  <strong style="color:#F4F7FB;">Previous state:</strong> {{previous_value}}<br>
-  <strong style="color:#F4F7FB;">Drain/down reason:</strong> {{details}}<br>
-  <strong style="color:#F4F7FB;">Timestamp:</strong> {{first_seen}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">CPU allocation:</strong> {{cpu_allocated}} / {{cpu_total}}<br>
-  <strong style="color:#F4F7FB;">Memory allocation:</strong> {{memory_allocated}} / {{memory_total}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Recommendation:</strong> {{recommendation}}</p>
+<div class="email-section email-alert-warning" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #d97706; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">{{hostname}} entered {{current_value}}</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Cluster:</strong> {{cluster}}<br>
+  <strong style="color:#0f172a;">Partitions:</strong> {{partitions}}<br>
+  <strong style="color:#0f172a;">Previous state:</strong> {{previous_value}}<br>
+  <strong style="color:#0f172a;">Drain/down reason:</strong> {{details}}<br>
+  <strong style="color:#0f172a;">Timestamp:</strong> {{first_seen}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">CPU allocation:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{cpu_allocated}} / {{cpu_total}}</span><br>
+  <strong style="color:#0f172a;">Memory allocation:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{memory_allocated}} / {{memory_total}}</span></p>
+  <p class="email-p" style="color:#475569; margin:0;"><strong style="color:#0f172a;">Recommendation:</strong> {{recommendation}}</p>
 </div>
+
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> to review the node.</p>

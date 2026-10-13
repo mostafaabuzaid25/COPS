@@ -1,12 +1,14 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Issue recovered</h1>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">Issue recovered</h1>
 
-<div class="email-section email-alert-good" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #2FB344; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">{{hostname}}</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Component:</strong> {{component}}<br>
-  <strong style="color:#F4F7FB;">Original condition:</strong> {{original_summary}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">First detected:</strong> {{first_seen}}<br>
-  <strong style="color:#F4F7FB;">Recovered:</strong> {{resolved_at}}<br>
-  <strong style="color:#F4F7FB;">Duration:</strong> <span class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600;">{{duration}}</span><br>
-  <strong style="color:#F4F7FB;">Occurrences:</strong> {{occurrence_count}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0;"><strong style="color:#F4F7FB;">Current status:</strong> Healthy</p>
+<div class="email-section email-alert-good" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #15803d; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">{{hostname}}</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Component:</strong> {{component}}<br>
+  <strong style="color:#0f172a;">Original condition:</strong> {{original_summary}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">First detected:</strong> {{first_seen}}<br>
+  <strong style="color:#0f172a;">Recovered:</strong> {{resolved_at}}<br>
+  <strong style="color:#0f172a;">Duration:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{duration}}</span><br>
+  <strong style="color:#0f172a;">Occurrences:</strong> {{occurrence_count}}</p>
+  <p class="email-p" style="color:#475569; margin:0;"><strong style="color:#0f172a;">Current status:</strong> <span style="color:#15803d; font-weight:700;">Healthy</span></p>
 </div>
+
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> to confirm the node's current state.</p>

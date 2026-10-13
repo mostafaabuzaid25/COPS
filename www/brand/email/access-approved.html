@@ -1,15 +1,17 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Your COPS access is approved</h1>
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Hello <strong style="color:#F4F7FB;">{{username}}</strong>, your COPS access request has been approved by an administrator.</p>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">COPS access approved</h1>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Hello <strong style="color:#0f172a;">{{username}}</strong>, your COPS access has been approved.</p>
 
-<div class="email-section email-alert-good" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #2FB344; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">What happens next</h2>
-  <ol class="email-list" style="color:#9AA9BC; margin:0; padding-left:20px;">
-    <li>Verify the attached <strong style="color:#F4F7FB;">{{ca_filename}}</strong> fingerprint: <code style="overflow-wrap:anywhere;">{{ca_fingerprint}}</code>.</li>
-    <li>Install it in your operating system's Trusted Root Certification Authorities store. The CA expires {{ca_expires}}.</li>
-    <li>Close and reopen your browser, then visit <a href="{{cops_url}}" style="color:#79A7FF;">{{cops_url}}</a>.</li>
-    <li>Select <em>First-time password setup</em>, enter your Linux username, and use the temporary password delivered to your institutional email.</li>
-  </ol>
+<div class="email-section email-alert-good" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #15803d; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">Sign in to get started</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> and sign in with your Linux username. If you do not have a password yet, use <em>Request temporary password</em> on the sign-in page.</p>
 </div>
 
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">The attachment is a public server-trust CA only. COPS does not request or issue a browser client certificate.</p>
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">If you did not request this access, contact a COPS administrator immediately.</p>
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">Browser HTTPS trust</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;">COPS serves the dashboard over a private CA. If your browser shows a certificate warning, verify the attached <strong style="color:#0f172a;">{{ca_filename}}</strong> fingerprint matches the value below, then install it as a trusted root.</p>
+  <p class="email-p" style="color:#475569; margin:0 0 8px;">SHA-256 fingerprint</p>
+  <div class="email-code" style="background:#eef4ff; border:1px solid #155eef; border-radius:6px; color:#0f172a; font-family:Consolas,'Liberation Mono',Menlo,monospace; font-size:12px; line-height:1.6; overflow-wrap:anywhere; padding:12px;">{{ca_fingerprint}}</div>
+  <p class="email-p" style="color:#475569; margin:12px 0 0;">Root CA expiration: <strong style="color:#0f172a;">{{ca_expires}}</strong></p>
+</div>
+
+<p class="email-p" style="color:#475569; margin:0 0 14px;">If you did not request COPS access, contact a COPS administrator.</p>

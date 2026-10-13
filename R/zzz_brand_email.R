@@ -42,7 +42,8 @@ COPS_BRAND_EMAIL_TEMPLATES <- c(
   "access_approved", "access_pending", "temporary_password",
   "password_changed", "critical_alert", "recovery",
   "sel_alert", "slurm_alert", "maintenance_alert",
-  "power_alert", "audit_alert", "daily_digest", "weekly_digest"
+  "power_alert", "audit_alert", "daily_digest", "weekly_digest",
+  "https_ca_onboarding"
 )
 
 if (exists("COPS_NOTIFICATION_TEMPLATES")) {
@@ -59,7 +60,8 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
     power_alert = "COPS power control action",
     audit_alert = "COPS audit event",
     daily_digest = "COPS daily digest",
-    weekly_digest = "COPS weekly digest"
+    weekly_digest = "COPS weekly digest",
+    https_ca_onboarding = "COPS HTTPS root CA — verify the fingerprint before installing"
   )
   for (name in COPS_BRAND_EMAIL_TEMPLATES) {
     file_name <- gsub("_", "-", name)
@@ -91,16 +93,16 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
   }
 
   if (is.null(COPS_NOTIFICATION_TEMPLATES[["daily_digest"]]$subject)) {
-    COPS_NOTIFICATION_TEMPLATES[["daily_digest"]]$subject <- "COPS Daily Digest"
+    COPS_NOTIFICATION_TEMPLATES[["daily_digest"]]$subject <- "[COPS] Daily Operations Summary — {{date}}"
     COPS_NOTIFICATION_TEMPLATES[["daily_digest"]]$text <- paste(
-      "COPS Daily Digest — {{generated_at}}",
+      "COPS Daily Operations Summary — {{date}}",
       "",
-      "Total nodes: {{nodes_total}}",
-      "Healthy: {{nodes_healthy}}",
-      "Down / critical: {{nodes_down}}",
-      "Open alerts: {{alerts_count}}",
+      "Total nodes: {{nodes_total}} (healthy {{nodes_healthy}}, down/critical {{nodes_down}})",
+      "New critical: {{new_critical}} · New high: {{new_high}} · New warnings: {{new_warning}}",
+      "Open critical: {{open_critical}} · Open high: {{open_high}} · Open warnings: {{open_warning}}",
+      "Resolved in the past 24 hours: {{alerts_resolved}}",
       "",
-      "Notable events: {{daily_summary}}",
+      "{{daily_summary}}",
       "",
       "Open {{cops_url}} for full details.",
       "",
@@ -110,20 +112,50 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
   }
 
   if (is.null(COPS_NOTIFICATION_TEMPLATES[["weekly_digest"]]$subject)) {
-    COPS_NOTIFICATION_TEMPLATES[["weekly_digest"]]$subject <- "COPS Weekly Digest"
+    COPS_NOTIFICATION_TEMPLATES[["weekly_digest"]]$subject <- "[COPS] Weekly Operations Report — {{week_start}} to {{week_end}}"
     COPS_NOTIFICATION_TEMPLATES[["weekly_digest"]]$text <- paste(
-      "COPS Weekly Digest — {{week_start}} to {{week_end}}",
+      "COPS Weekly Data Center Operations Report",
+      "Period: {{week_start}} through {{week_end}}",
       "",
-      "Total nodes: {{nodes_total}}",
-      "Healthy: {{nodes_healthy}}",
-      "Down / critical: {{nodes_down}}",
-      "Alerts opened: {{alerts_opened}}",
-      "Alerts resolved: {{alerts_resolved}}",
+      "Total nodes: {{nodes_total}} (healthy {{nodes_healthy}}, down/critical {{nodes_down}})",
+      "Alerts opened: {{alerts_opened}} · Alerts resolved: {{alerts_resolved}}",
+      "Open critical: {{open_critical}} · Open high: {{open_high}} · Open warnings: {{open_warning}}",
       "",
-      "Highlights: {{weekly_summary}}",
-      "Clusters: {{clusters_summary}}",
+      "{{weekly_summary}}",
       "",
+      "{{clusters_summary}}",
+      "",
+      "Open counts include incidents that began before this reporting period.",
       "Open {{cops_url}} for full details.",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  }
+
+  if (is.null(COPS_NOTIFICATION_TEMPLATES[["https_ca_onboarding"]]$subject)) {
+    COPS_NOTIFICATION_TEMPLATES[["https_ca_onboarding"]]$subject <- "COPS HTTPS root CA"
+    COPS_NOTIFICATION_TEMPLATES[["https_ca_onboarding"]]$text <- paste(
+      "Hello {{username}},",
+      "",
+      "The attached {{ca_filename}} allows your browser to verify the private",
+      "COPS HTTPS server. Verify the SHA-256 fingerprint before installing:",
+      "",
+      "{{ca_fingerprint}}",
+      "",
+      "Root CA expiration: {{ca_expires}}",
+      "",
+      "Installation:",
+      "- Windows: open the attachment, Install Certificate, Local Machine,",
+      "  Trusted Root Certification Authorities.",
+      "- macOS: add it to the System keychain in Keychain Access, Always Trust.",
+      "- RHEL/Fedora: copy to /etc/pki/ca-trust/source/anchors/, then",
+      "  sudo update-ca-trust.",
+      "- Ubuntu/Debian: copy to /usr/local/share/ca-certificates/, then",
+      "  sudo update-ca-certificates.",
+      "",
+      "Then reopen your browser and sign in at {{cops_url}}.",
+      "This is a public trust certificate only — it does not authorize access.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

@@ -337,6 +337,15 @@ cops_send_https_ca_email <- function(username, reason = "self_service",
   fingerprint <- if (length(attachments)) cops_cert_fingerprint(attachments) else ""
   host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "")
   if (!nzchar(host)) host <- "the COPS server"
+  data <- list(
+    username = username,
+    ca_filename = if (length(attachments)) basename(attachments) else "(no CA attached — request it from the administrator)",
+    ca_fingerprint = if (nzchar(fingerprint)) fingerprint else "—",
+    ca_expires = if (length(attachments)) cops_cert_expiry(attachments) else "—"
+  )
+  rendered <- tryCatch(
+    cops_notification_render("https_ca_onboarding", data, html = TRUE),
+    error = function(e) NULL)
   subject <- "COPS Management CA Certificate"
   ca_block <- if (length(attachments)) paste0(
     "\nThe COPS management CA certificate is attached (",
@@ -345,7 +354,7 @@ cops_send_https_ca_email <- function(username, reason = "self_service",
     "Import it into your browser/OS trust store to trust https://", host,
     " without warnings.\n") else
     "\nNo CA certificate is currently configured on the server; contact the administrator.\n"
-  body <- paste0(
+  body <- if (!is.null(rendered)) rendered$text else paste0(
     "Hello ", username, ",\n\n",
     "Here is the COPS management CA certificate you requested.", ca_block,
     "\nCOPS Cluster Operations\n")
@@ -354,7 +363,7 @@ cops_send_https_ca_email <- function(username, reason = "self_service",
                                  target_user = username, result = result,
                                  reason = reason, source_ip = source_ip),
              error = function(e) NULL)
-  sent <- cops_send_email(email, subject, body,
+  sent <- cops_send_email(email, subject, body, body_html = rendered$html,
                           attachments = if (length(attachments)) attachments else NULL)
   audit(if (sent) "accepted_by_sendmail" else "transport_failed")
   sent

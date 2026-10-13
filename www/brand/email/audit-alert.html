@@ -1,14 +1,15 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Audit event</h1>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">Audit event</h1>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">A security-relevant action was recorded in the COPS audit log.</p>
 
-<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">{{summary}}</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Action:</strong> {{event_type}}<br>
-  <strong style="color:#F4F7FB;">Actor:</strong> {{source}}<br>
-  <strong style="color:#F4F7FB;">Target:</strong> {{hostname}}<br>
-  <strong style="color:#F4F7FB;">Cluster:</strong> {{cluster}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Result:</strong> {{details}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Reason:</strong> {{recommendation}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0; font-size:12px;">Timestamp: {{snapshot_timestamp}}</p>
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">{{summary}}</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Action:</strong> {{event_type}}<br>
+  <strong style="color:#0f172a;">Actor:</strong> {{source}}<br>
+  <strong style="color:#0f172a;">Target:</strong> {{hostname}}<br>
+  <strong style="color:#0f172a;">Cluster:</strong> {{cluster}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Result:</strong> {{details}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Reason:</strong> {{recommendation}}</p>
+  <p class="email-p" style="color:#475569; margin:0; font-size:12px;">Timestamp: {{snapshot_timestamp}}</p>
 </div>
 
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155EEF; text-decoration:underline;">COPS dashboard</a> for details.</p>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> for details.</p>

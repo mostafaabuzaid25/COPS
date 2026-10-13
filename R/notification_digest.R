@@ -5,21 +5,24 @@
 # have an explicit incident record. Test transitions are excluded throughout.
 cops_notify_report_events <- function(con) {
   events <- DBI::dbGetQuery(con,
-    "SELECT event_id AS incident_id, category, severity, status, first_seen, resolved_at
+    "SELECT event_id AS incident_id, category, severity, status, first_seen, resolved_at,
+            hostname, summary
      FROM events")
   incidents <- DBI::dbGetQuery(con,
     "SELECT i.incident_id, CASE WHEN i.condition_type='service_availability'
         THEN 'SERVICE' ELSE 'RULE' END AS category, r.severity,
        CASE WHEN i.state='RESOLVED' THEN 'RECOVERED'
             WHEN i.state='SUPPRESSED' THEN 'SUPPRESSED' ELSE 'OPEN' END AS status,
-       i.opened_at AS first_seen, i.resolved_at
+       i.opened_at AS first_seen, i.resolved_at,
+       NULL AS hostname, NULL AS summary
      FROM notification_incidents i JOIN notification_rules r ON r.rule_id=i.rule_id")
   legacy <- DBI::dbGetQuery(con,
     "SELECT t.incident_id, 'RULE' AS category, r.severity,
        CASE WHEN max(CASE WHEN t.transition='RECOVERED' THEN 1 ELSE 0 END)=1
          THEN 'RECOVERED' ELSE 'OPEN' END AS status,
        min(t.observed_at) AS first_seen,
-       max(CASE WHEN t.transition='RECOVERED' THEN t.observed_at END) AS resolved_at
+       max(CASE WHEN t.transition='RECOVERED' THEN t.observed_at END) AS resolved_at,
+       NULL AS hostname, NULL AS summary
      FROM notification_rule_transitions t
        JOIN notification_rules r ON r.rule_id=t.rule_id
      WHERE t.test_mode=0 AND t.incident_id IS NOT NULL AND t.incident_id!=''
@@ -57,8 +60,44 @@ cops_notify_report_recipients <- function(report_type) {
   character()
 }
 
+# Fleet health counts for digests, read defensively from the live merged
+# snapshot so a missing cache degrades to "—" rather than a failed report.
+cops_notify_digest_node_counts <- function() {
+  snap <- tryCatch(
+    if (exists("cops_cache_read_live", mode = "function")) cops_cache_read_live() else NULL,
+    error = function(e) NULL)
+  nodes <- if (is.list(snap) && length(snap$nodes)) snap$nodes else list()
+  total <- length(nodes)
+  if (!total) return(list(total = "—", healthy = "—", down = "—"))
+  healthy <- sum(vapply(nodes, function(n) {
+    identical(toupper(as.character(n$health$state %||% "")), "HEALTHY")
+  }, logical(1)))
+  list(total = total, healthy = healthy, down = total - healthy)
+}
+
+# One line per currently-open incident with a populated summary, most
+# severe first — the "Notable events" section of digest templates.
+cops_notify_digest_notable <- function(activity, limit = 5L) {
+  events <- activity$events
+  ok <- activity$open & !is.na(events$summary) & nzchar(events$summary)
+  idx <- which(ok)
+  if (!length(idx)) return("No open incidents.")
+  sev <- c(CRITICAL = 1L, HIGH = 2L, WARNING = 3L, INFO = 4L)
+  rank <- sev[toupper(as.character(events$severity[idx]))]
+  rank[is.na(rank)] <- 5L
+  idx <- idx[order(rank, events$first_seen[idx],
+                  decreasing = c(FALSE, TRUE), method = "radix")]
+  idx <- utils::head(idx, limit)
+  paste(vapply(idx, function(i) {
+    host <- as.character(events$hostname[i])
+    if (is.na(host) || !nzchar(host)) host <- "fleet"
+    paste0("- [", events$severity[i], "] ", host, " — ", events$summary[i])
+  }, character(1)), collapse = "\n")
+}
+
 cops_notify_report_queue <- function(report_type, date, subject, body, con,
-                                     now = Sys.time(), dispatch = TRUE) {
+                                     now = Sys.time(), dispatch = TRUE,
+                                     body_html = NULL) {
   if (!cops_notify_enabled()) return(character())
   recipients <- cops_notify_report_recipients(report_type)
   if (!length(recipients)) return(character())
@@ -78,9 +117,12 @@ cops_notify_report_queue <- function(report_type, date, subject, body, con,
   ids <- character()
   if (claimed == 1L) {
     ids <- vapply(recipients, function(recipient) {
-      content <- paste0("<h1 style='font-size:24px'>", cops_escape_html(subject), "</h1>",
-        "<div style='white-space:pre-wrap;line-height:1.7'>", cops_escape_html(body), "</div>")
-      html <- cops_email_html_wrap(content, max_width = 680L, preheader = subject)
+      html <- body_html
+      if (is.null(html) || !nzchar(as.character(html)[1L])) {
+        content <- paste0("<h1 style='font-size:24px'>", cops_escape_html(subject), "</h1>",
+          "<div style='white-space:pre-wrap;line-height:1.7'>", cops_escape_html(body), "</div>")
+        html <- cops_email_html_wrap(content, max_width = 680L, preheader = subject)
+      }
       cops_notify_queue(recipient, report_type, subject, body, body_html = html,
         dedupe_key = paste(run_id, recipient, sep = "|"), con = con)
     }, "")
@@ -113,23 +155,46 @@ cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time()
     sel_critical = count(activity$opened & events$category == "SEL" & events$severity == "CRITICAL"),
     top_recommendations = "Review unresolved Critical and High incidents.")
   if (isTRUE(send)) {
-    body <- paste("COPS Weekly Data Center Operations Report",
+    nodes <- cops_notify_digest_node_counts()
+    notable <- cops_notify_digest_notable(activity)
+    weekly_summary <- paste0(
+      "Opened this week: ", count(activity$opened),
+      " · Recovered: ", weekly$recovered, "\n",
+      "Still open: ", weekly$critical, " critical / ",
+      weekly$high, " high / ", weekly$warning, " warnings\n", notable)
+    clusters_summary <- paste(
+      paste0("New SSH failures: ", weekly$ssh_failures),
+      paste0("New BMC failures: ", weekly$bmc_failures),
+      paste0("New Slurm incidents: ", weekly$slurm_changes),
+      paste0("New critical SEL events: ", weekly$sel_critical),
+      sep = "\n")
+    data <- list(week_start = weekly$week_start, week_end = weekly$week_end,
+      nodes_total = nodes$total, nodes_healthy = nodes$healthy,
+      nodes_down = nodes$down,
+      alerts_opened = count(activity$opened),
+      alerts_resolved = weekly$recovered,
+      open_critical = weekly$critical, open_high = weekly$high,
+      open_warning = weekly$warning,
+      weekly_summary = weekly_summary, clusters_summary = clusters_summary)
+    rendered <- tryCatch(
+      cops_notification_render("weekly_digest", data, html = TRUE),
+      error = function(e) NULL)
+    tag <- cops_notify_dev_tag()
+    subject <- if (!is.null(rendered)) rendered$subject else
+      paste0("[COPS] Weekly Operations Report - ", weekly$week_start, " to ", weekly$week_end)
+    subject <- paste0(tag, if (nzchar(tag)) " " else "", subject)
+    body <- if (!is.null(rendered)) rendered$text else paste(
+      "COPS Weekly Data Center Operations Report",
       paste0("Period: ", weekly$week_start, " through ", format(now, "%Y-%m-%d %H:%M %Z")), "",
       paste0("Critical open alerts: ", weekly$critical),
       paste0("High open alerts: ", weekly$high),
       paste0("Warnings open: ", weekly$warning),
       paste0("Recovered incidents in period: ", weekly$recovered),
-      paste0("New SSH failures: ", weekly$ssh_failures),
-      paste0("New BMC failures: ", weekly$bmc_failures),
-      paste0("New Slurm incidents: ", weekly$slurm_changes),
-      paste0("New Critical SEL incidents: ", weekly$sel_critical), "",
+      clusters_summary, "",
       "Open counts include incidents that began before this reporting period.",
       "COPS Cluster Operations", sep = "\n")
-    tag <- cops_notify_dev_tag()
-    subject <- paste0(tag, if (nzchar(tag)) " " else "",
-      "[COPS] Weekly Operations Report - ", weekly$week_start, " to ", weekly$week_end)
     weekly$message_ids <- cops_notify_report_queue("weekly_report", weekly$week_end,
-      subject, body, con, now, dispatch)
+      subject, body, con, now, dispatch, body_html = rendered$html)
   }
   invisible(weekly)
 }
@@ -153,19 +218,33 @@ cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(),
     open_warning = count(activity$open & events$severity == "WARNING"),
     recovered = count(activity$recovered))
   if (isTRUE(send)) {
-    body <- paste("COPS Daily Operations Summary", paste0("Date: ", digest$date), "",
-      paste0("New Critical/High in the past 24 hours: ", digest$new_critical + digest$new_high),
-      paste0("New warnings in the past 24 hours: ", digest$new_warning),
-      paste0("Unresolved Critical: ", digest$open_critical),
-      paste0("Unresolved High: ", digest$open_high),
-      paste0("Unresolved warnings: ", digest$open_warning),
-      paste0("Recovered in the past 24 hours: ", digest$recovered), "",
+    nodes <- cops_notify_digest_node_counts()
+    daily_summary <- cops_notify_digest_notable(activity)
+    data <- list(date = today,
+      generated_at = format(now, "%Y-%m-%d %H:%M %Z"),
+      nodes_total = nodes$total, nodes_healthy = nodes$healthy,
+      nodes_down = nodes$down,
+      alerts_count = count(activity$open),
+      alerts_resolved = digest$recovered,
+      new_critical = digest$new_critical, new_high = digest$new_high,
+      new_warning = digest$new_warning,
+      open_critical = digest$open_critical, open_high = digest$open_high,
+      open_warning = digest$open_warning,
+      daily_summary = daily_summary)
+    rendered <- tryCatch(
+      cops_notification_render("daily_digest", data, html = TRUE),
+      error = function(e) NULL)
+    tag <- cops_notify_dev_tag()
+    subject <- if (!is.null(rendered)) rendered$subject else
+      paste0("[COPS] Daily Operations Summary - ", today)
+    subject <- paste0(tag, if (nzchar(tag)) " " else "", subject)
+    body <- if (!is.null(rendered)) rendered$text else paste(
+      "COPS Daily Operations Summary", paste0("Date: ", digest$date), "",
+      daily_summary, "",
       "Open counts include incidents that began before today.",
       "COPS Cluster Operations", sep = "\n")
-    tag <- cops_notify_dev_tag()
-    subject <- paste0(tag, if (nzchar(tag)) " " else "", "[COPS] Daily Operations Summary - ", today)
     digest$message_ids <- cops_notify_report_queue("daily_digest", today,
-      subject, body, con, now, dispatch)
+      subject, body, con, now, dispatch, body_html = rendered$html)
   }
   invisible(digest)
 }

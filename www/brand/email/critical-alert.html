@@ -1,15 +1,17 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Infrastructure alert</h1>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">Infrastructure alert</h1>
 
-<div class="email-section email-alert-critical" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #F03E3E; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">[{{severity}}] {{hostname}}</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Status:</strong> {{status}}<br>
-  <strong style="color:#F4F7FB;">Cluster:</strong> {{cluster}}<br>
-  <strong style="color:#F4F7FB;">Rack:</strong> {{rack}}<br>
-  <strong style="color:#F4F7FB;">Component:</strong> {{component}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Alert:</strong> {{summary}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Details:</strong> {{details}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Previous value:</strong> <span class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600;">{{previous_value}}</span><br>
-  <strong style="color:#F4F7FB;">Current value:</strong> <span class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600;">{{current_value}}</span></p>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Recommended action:</strong> {{recommendation}}</p>
-  <p class="email-p" style="color:#9AA9BC; margin:0; font-size:12px;">First detected: {{first_seen}} &middot; Last observed: {{last_seen}} &middot; Event ID: {{event_id}}</p>
+<div class="email-section email-alert-critical" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #dc2626; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">[{{severity}}] {{hostname}}</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Status:</strong> {{status}}<br>
+  <strong style="color:#0f172a;">Cluster:</strong> {{cluster}}<br>
+  <strong style="color:#0f172a;">Rack:</strong> {{rack}}<br>
+  <strong style="color:#0f172a;">Component:</strong> {{component}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Alert:</strong> {{summary}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Details:</strong> {{details}}</p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Previous value:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{previous_value}}</span><br>
+  <strong style="color:#0f172a;">Current value:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{current_value}}</span></p>
+  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Recommended action:</strong> {{recommendation}}</p>
+  <p class="email-p" style="color:#475569; margin:0; font-size:12px;">First detected: {{first_seen}} &middot; Last observed: {{last_seen}} &middot; Event ID: {{event_id}}</p>
 </div>
+
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> for the full incident history.</p>

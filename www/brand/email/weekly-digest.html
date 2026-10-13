@@ -1,40 +1,40 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">COPS Weekly Digest</h1>
-<p class="email-subtitle" style="font-size:14px; color:#9AA9BC; margin:0 0 24px;">Week of {{week_start}} to {{week_end}}</p>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">COPS Weekly Digest</h1>
+<p class="email-subtitle" style="font-size:14px; color:#64748b; margin:0 0 24px;">Week of {{week_start}} to {{week_end}}</p>
 
-<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">7-day summary</h2>
-  <table width="100%" cellpadding="0" cellspacing="0" border="0" style="color:#9AA9BC;">
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">7-day summary</h2>
+  <table width="100%" cellpadding="0" cellspacing="0" border="0" style="color:#475569;">
     <tr>
       <td style="padding:6px 0;">Total nodes</td>
-      <td class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600; text-align:right;">{{nodes_total}}</td>
+      <td class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600; text-align:right;">{{nodes_total}}</td>
     </tr>
     <tr>
       <td style="padding:6px 0;">Healthy</td>
-      <td class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#2FB344; font-weight:600; text-align:right;">{{nodes_healthy}}</td>
+      <td class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#15803d; font-weight:600; text-align:right;">{{nodes_healthy}}</td>
     </tr>
     <tr>
       <td style="padding:6px 0;">Down / critical</td>
-      <td class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F03E3E; font-weight:600; text-align:right;">{{nodes_down}}</td>
+      <td class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#dc2626; font-weight:600; text-align:right;">{{nodes_down}}</td>
     </tr>
     <tr>
       <td style="padding:6px 0;">Alerts opened</td>
-      <td class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600; text-align:right;">{{alerts_opened}}</td>
+      <td class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600; text-align:right;">{{alerts_opened}}</td>
     </tr>
     <tr>
       <td style="padding:6px 0;">Alerts resolved</td>
-      <td class="email-metric" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, 'Courier New', monospace; color:#F4F7FB; font-weight:600; text-align:right;">{{alerts_resolved}}</td>
+      <td class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#15803d; font-weight:600; text-align:right;">{{alerts_resolved}}</td>
     </tr>
   </table>
 </div>
 
-<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">This week's highlights</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">{{weekly_summary}}</p>
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">This week's highlights</h2>
+  <p class="email-p" style="color:#475569; margin:0; white-space:pre-line;">{{weekly_summary}}</p>
 </div>
 
-<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">Clusters</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">{{clusters_summary}}</p>
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">By category</h2>
+  <p class="email-p" style="color:#475569; margin:0; white-space:pre-line;">{{clusters_summary}}</p>
 </div>
 
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155EEF; text-decoration:underline;">COPS dashboard</a> for full details and historical trends.</p>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> for full details and historical trends.</p>

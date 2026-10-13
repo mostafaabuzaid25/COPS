@@ -1,23 +1,23 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">COPS HTTPS root CA</h1>
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Hello <strong style="color:#F4F7FB;">{{username}}</strong>. The attached <strong style="color:#F4F7FB;">{{ca_filename}}</strong> allows your browser to verify the private COPS HTTPS server.</p>
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">COPS HTTPS root CA</h1>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Hello <strong style="color:#0f172a;">{{username}}</strong>. The attached <strong style="color:#0f172a;">{{ca_filename}}</strong> allows your browser to verify the private COPS HTTPS server.</p>
 
-<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #155EEF; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">Verify before installation</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 8px;">SHA-256 fingerprint</p>
-  <div class="email-code" style="background:#0B1017; border:1px solid #155EEF; border-radius:6px; color:#F4F7FB; font-family:Consolas,'Liberation Mono',Menlo,monospace; font-size:12px; line-height:1.6; overflow-wrap:anywhere; padding:12px;">{{ca_fingerprint}}</div>
-  <p class="email-p" style="color:#9AA9BC; margin:12px 0 0;">Root CA expiration: <strong style="color:#F4F7FB;">{{ca_expires}}</strong></p>
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #155eef; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">Verify before installation</h2>
+  <p class="email-p" style="color:#475569; margin:0 0 8px;">SHA-256 fingerprint</p>
+  <div class="email-code" style="background:#eef4ff; border:1px solid #155eef; border-radius:6px; color:#0f172a; font-family:Consolas,'Liberation Mono',Menlo,monospace; font-size:12px; line-height:1.6; overflow-wrap:anywhere; padding:12px;">{{ca_fingerprint}}</div>
+  <p class="email-p" style="color:#475569; margin:12px 0 0;">Root CA expiration: <strong style="color:#0f172a;">{{ca_expires}}</strong></p>
 </div>
 
-<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">Installation</h2>
-  <ol class="email-list" style="color:#9AA9BC; margin:0; padding-left:20px;">
-    <li><strong style="color:#F4F7FB;">Windows:</strong> open the attachment, select <em>Install Certificate</em>, choose <em>Local Machine</em>, and place it in <em>Trusted Root Certification Authorities</em>.</li>
-    <li><strong style="color:#F4F7FB;">macOS:</strong> add the attachment to the System keychain in Keychain Access and set it to <em>Always Trust</em>.</li>
-    <li><strong style="color:#F4F7FB;">RHEL/Fedora:</strong> copy it to <code>/etc/pki/ca-trust/source/anchors/</code>, then run <code>sudo update-ca-trust</code>.</li>
-    <li><strong style="color:#F4F7FB;">Ubuntu/Debian:</strong> copy it to <code>/usr/local/share/ca-certificates/</code>, then run <code>sudo update-ca-certificates</code>.</li>
+<div class="email-section" style="background:#f8fafc; border:1px solid #dbe3ee; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">Installation</h2>
+  <ol class="email-list" style="color:#475569; margin:0; padding-left:20px;">
+    <li><strong style="color:#0f172a;">Windows:</strong> open the attachment, select <em>Install Certificate</em>, choose <em>Local Machine</em>, and place it in <em>Trusted Root Certification Authorities</em>.</li>
+    <li><strong style="color:#0f172a;">macOS:</strong> add the attachment to the System keychain in Keychain Access and set it to <em>Always Trust</em>.</li>
+    <li><strong style="color:#0f172a;">RHEL/Fedora:</strong> copy it to <code>/etc/pki/ca-trust/source/anchors/</code>, then run <code>sudo update-ca-trust</code>.</li>
+    <li><strong style="color:#0f172a;">Ubuntu/Debian:</strong> copy it to <code>/usr/local/share/ca-certificates/</code>, then run <code>sudo update-ca-certificates</code>.</li>
   </ol>
 </div>
 
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Close and reopen your browser, visit <a href="{{cops_url}}" style="color:#79A7FF;">{{cops_url}}</a>, and sign in with your Linux username and COPS password.</p>
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">The root CA establishes browser trust only. It does not unlock or authorize COPS access.</p>
-<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Important:</strong> this is a public trust certificate only. COPS will never ask you to provide a certificate private key or install a browser client certificate.</p>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">Close and reopen your browser, visit <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">{{cops_url}}</a>, and sign in with your Linux username and COPS password.</p>
+<p class="email-p" style="color:#475569; margin:0 0 14px;">The root CA establishes browser trust only. It does not unlock or authorize COPS access.</p>
+<p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Important:</strong> this is a public trust certificate only. COPS will never ask you to provide a certificate private key or install a browser client certificate.</p>
