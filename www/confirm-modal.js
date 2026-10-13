@@ -165,6 +165,16 @@
     ov.addEventListener('mousedown', function (ev) {
       if (ev.target === ov) sendCancel();
     });
+    // The node drawer is a Bootstrap modal, whose focusin.bs.modal guard
+    // redirects focus back into .modal whenever anything outside it gains
+    // focus.  This overlay lives on document.body — outside .modal — so
+    // inputs inside it (e.g. the retire reason textarea) could never hold
+    // focus.  Keep focusin events from reaching Bootstrap's document-level
+    // handler; focus is already contained to the topmost overlay, which is
+    // exactly what the guard is trying to enforce anyway.
+    ov.addEventListener('focusin', function (ev) {
+      ev.stopPropagation();
+    });
     ov.appendChild(dlg);
     return ov;
   }
