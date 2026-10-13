@@ -1355,6 +1355,7 @@ cops_collect_nodes <- function(racks = NULL) {
   started_known <- character(0)
   missing_known <- character(0)
   processed_hosts <- character(0)
+  ok_hosts <- character(0)
   timed_out <- FALSE
   job_result <- NULL
   repeat {
@@ -1395,6 +1396,7 @@ cops_collect_nodes <- function(racks = NULL) {
         cops_fetch_progress_update(node = res$host, state = res$state,
                                   message = res$message)
         processed_hosts <- unique(c(processed_hosts, cops_clean_scalar(res$host)))
+        ok_hosts <- unique(c(ok_hosts, cops_clean_scalar(res$host)))
         file.remove(f)
         json_known <- c(json_known, f)
       }
@@ -1462,6 +1464,7 @@ cops_collect_nodes <- function(racks = NULL) {
     cops_fetch_progress_update(node = res$host, state = res$state,
                               message = res$message)
     processed_hosts <- unique(c(processed_hosts, cops_clean_scalar(res$host)))
+    ok_hosts <- unique(c(ok_hosts, cops_clean_scalar(res$host)))
     file.remove(f)
     json_known <- c(json_known, f)
   }
@@ -1536,11 +1539,19 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   cops_fetch_progress_write(force = TRUE)
 
-  final_state <- if (timed_out || length(missing_hosts) > 0L) "partial" else "done"
+  unreachable_hosts <- setdiff(processed_hosts, ok_hosts)
+  # Zero collected records means the sweep produced only failure evidence —
+  # report partial so cops_source_needs_refresh() retries promptly instead
+  # of waiting out the full refresh cadence on a dead generation.
+  final_state <- if (timed_out || length(missing_hosts) > 0L ||
+                     (length(ok_hosts) == 0L && total > 0L)) "partial" else "done"
   final_message <- if (identical(final_state, "done")) {
-    "agent sweep complete"
+    sprintf("agent sweep complete: %d collected, %d unreachable",
+            length(ok_hosts), length(unreachable_hosts))
   } else {
-    sprintf("incomplete generation: %d/%d agents produced records", length(processed_hosts), total)
+    sprintf("incomplete generation: %d collected, %d unreachable, %d/%d agents produced records",
+            length(ok_hosts), length(unreachable_hosts),
+            length(processed_hosts), total)
   }
   # state/agent.json is the sweep marker — cops-refresh cadence and
   # cops_source_needs_refresh("agent") key off it.  The ipmi/ssh domain

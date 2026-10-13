@@ -262,7 +262,11 @@ def main():
     ok = sum(1 for _, (status, _) in results.items() if status == "ok")
     failed_count = len(results) - ok
     sys.stderr.write("cops-collect-http: ok=%d failed=%d\n" % (ok, failed_count))
-    sys.exit(0 if failed_count == 0 else 1)
+    # A completed sweep exits 0 even when some agents are unreachable —
+    # per-node failures are data (.missing records the parent processes),
+    # not collector process failure.  Nonzero exits are reserved for usage
+    # errors (2) and fail-closed trust-material aborts (1) above.
+    sys.exit(0)
 
 
 if __name__ == "__main__":

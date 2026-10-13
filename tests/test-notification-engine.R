@@ -173,7 +173,10 @@ main <- function() {
       COPS_COLLECTION_FILE = file.path(root, "missing-snapshot.json"),
       COPS_NOTIFY_WORKER_LOCK = file.path(root, "worker.lock"),
       COPS_SENDMAIL_PATH = fake_sendmail), error_on_status = FALSE, timeout = 15000)
-  stopifnot(worker$status == 2L, grepl("DEGRADED", worker$stdout, fixed = TRUE),
+  # A completed tick exits 0 even when evaluation is DEGRADED — degradation
+  # is persisted worker_status, not a process execution failure; exit 2 is
+  # reserved for the outer error handler in bin/cops-notify.
+  stopifnot(worker$status == 0L, grepl("DEGRADED", worker$stdout, fixed = TRUE),
     DBI::dbGetQuery(con, "SELECT status FROM outbox WHERE message_id=?", params = list(queued))$status == "SENT",
     !dir.exists(file.path(root, "worker.lock")))
   cat("OK\n")

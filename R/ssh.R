@@ -214,10 +214,19 @@ exec_local <- function(command, args = character(0), timeout = NULL,
     out <- do.call(system2, call_args)
     if (!wait) return(out)
     status <- attr(out, "status")
+    captured <- paste(out, collapse = "\n")
     list(
       status = if (is.null(status)) 0L else as.integer(status),
-      stdout = if (isTRUE(stdout)) paste(out, collapse = "\n") else "",
-      stderr = if (identical(stderr, TRUE)) "" else ""
+      stdout = if (isTRUE(stdout)) captured else "",
+      # stderr=TRUE merges stderr into the captured stream, so the
+      # captured text is the only observable stderr evidence.  A file-path
+      # stderr destination is read back so callers still get the text.
+      stderr = if (isTRUE(stderr)) {
+        captured
+      } else if (is.character(stderr) && length(stderr) == 1L &&
+                 nzchar(stderr) && file.exists(stderr)) {
+        paste(readLines(stderr, warn = FALSE), collapse = "\n")
+      } else ""
     )
   }, error = function(e) {
     list(status = 1L, stdout = "", stderr = conditionMessage(e))

@@ -68,7 +68,9 @@ expect(grepl(".missing", agent_collector, fixed = TRUE),
 expect(grepl("cops_collection_lock_acquire", refresh_node, fixed = TRUE), "node refresh shares writer lock")
 expect(grepl("COLLECTION_LOCK", sel_live, fixed = TRUE), "SEL publisher shares writer lock")
 expect(grepl("--kill-after=15s", collector, fixed = TRUE), "fleet subprocess tree has a hard timeout")
-expect(grepl('final_state <- if (timed_out || length(missing_hosts) > 0L) "partial" else "done"',
+expect(grepl('final_state <- if (timed_out || length(missing_hosts) > 0L ||',
              collector, fixed = TRUE), "incomplete generations cannot report done")
+expect(grepl('length(ok_hosts) == 0L && total > 0L', collector, fixed = TRUE),
+       "a sweep with zero collected records reports partial, not done")
 
 cat("collection generation safety tests: OK\n")

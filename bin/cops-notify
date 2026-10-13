@@ -172,7 +172,12 @@ status <- tryCatch({
                                     rules = nrow(rules), queued = new_queued, sent = new_sent)
     cat("Worker:", worker_state, " Rules evaluated:", nrow(rules),
         " Queued:", new_queued, " Accepted:", new_sent, "\n", worker_detail, "\n")
-    if (length(eval_errors)) 2 else 0
+    # A completed tick exits 0 even when rule evaluation is DEGRADED —
+    # degradation is per-rule evidence persisted to worker_status for the
+    # UI and journal, not a worker execution failure.  Exit 2 is reserved
+    # for the outer error handler below so systemd failure means the
+    # process itself failed, not that a rule had no current metric data.
+    0
   } else if (cmd == "events") {
     n <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM events")[[1]])
     cat("Total events:", n, "\n")
