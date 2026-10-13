@@ -107,6 +107,9 @@ export COPS_CONSOLE_LOG_DIR="$WORK/log"
 export COPS_REFRESH_LOG="$WORK/refresh.log"
 export COPS_REPORTS_DIR="$WORK/reports"
 export COPS_NOTIFY_SNAPSHOT="$WORK/notify-prev-snapshot.rds"
+# notifications.yml honors COPS_NOTIFICATIONS_CONFIG over COPS_CONFIG_DIR —
+# deploy/systemd/cops.env points it at /etc, so pin it inside $WORK too.
+export COPS_NOTIFICATIONS_CONFIG="$WORK/config/notifications.yml"
 export COPS_IPMI_CYCLE_FILE="$WORK/collection/cycle_min"
 export COPS_AGENT_CA_DIR="$WORK/agent-ca"
 # Deterministic management IP for the No-DNS install-mode check — the
