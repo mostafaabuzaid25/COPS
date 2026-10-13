@@ -153,6 +153,10 @@ expect(nrow(historical) == 2L, "historically observed services remain in the cat
 expect(historical$currently_observed[historical$hostname == "node01"] == 0L,
        "catalog distinguishes a historical unit from a currently observed unit")
 cops_cache_read <- function() list(nodes = catalog_nodes, meta = list())
+# The full-tier seam resolves site$collection_merged_file (the real fleet
+# snapshot) in test envs — bind it to the fixture nodes as well so rule
+# validation never reads production data.
+cops_cache_read_full <- cops_cache_read
 
 rule <- cops_rule_default()
 rule$condition_type <- "service_availability"

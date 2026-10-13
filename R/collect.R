@@ -4026,6 +4026,7 @@ cops_merge_collection <- function() {
   # JSON.  The app reads the RDS first; writing it before all.json means the
   # reactive poller never sees a fresh JSON paired with a stale/missing RDS and
   # falls back to the multi-second jsonlite::fromJSON parse that caused 502s.
+  # Uncompressed: gzip cost ~25% of read time for negligible disk savings.
   rds_path <- file.path(COPS_MERGED_DIR, "all.rds")
   rds_tmp <- paste0(rds_path, ".tmp")
   tryCatch({
@@ -4034,9 +4035,24 @@ cops_merge_collection <- function() {
                  generated_at = ts,
                  generation_id = generation_id,
                  meta = meta),
-            rds_tmp)
+            rds_tmp, compress = FALSE)
     file.rename(rds_tmp, rds_path)
   }, error = function(e) unlink(rds_tmp))
+
+  # Hot-path projection: node records minus the heavyweight detail subtrees
+  # that only lazy domain endpoints and detail drawers consume. The app
+  # hydrates this for the fleet views (~5x smaller object graph than the
+  # full snapshot); detail reads go through cops_cache_read_full().
+  live_tmp <- paste0(file.path(COPS_MERGED_DIR, "live.rds"), ".tmp")
+  tryCatch({
+    saveRDS(list(nodes = cops_live_project_nodes(all_nodes),
+                 infrastructure = infrastructure,
+                 generated_at = ts,
+                 generation_id = generation_id,
+                 meta = meta),
+            live_tmp, compress = FALSE)
+    file.rename(live_tmp, file.path(COPS_MERGED_DIR, "live.rds"))
+  }, error = function(e) unlink(live_tmp))
 
   cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
 
@@ -4099,9 +4115,44 @@ cops_snapshot_generation <- function(path = file.path(COPS_MERGED_DIR, "all.json
 #' Returns list(new_hashes, changed, removed, changed_racks).  A NULL or
 #' malformed prev_hashes marks every node changed — the full-rebuild
 #' fallback is a property of the format.
+#' Fields carried only for lazy domain endpoints / detail drawers — the
+#' fleet hot path never reads them.  Keep in sync with
+#' cops_node_domain_payload() (routes_node_domains.R): any subtree served
+#' by a domain route or detail drawer belongs here, never duplicated.
+COPS_LIVE_STRIP_FIELDS <- c("sensors", "sdr", "sel", "filesystems",
+  "node_telemetry", "fru", "mc_info", "dcmi_power", "psu", "topology",
+  "storage", "hardware", "os", "services", "inventory", "network")
+
+#' Per-node live projection — drops the heavyweight detail subtrees from a
+#' merged node record.  Unknown fields are preserved (denylist, not
+#' allowlist) so new display fields ride the hot path automatically.
+cops_live_project_node <- function(nd) {
+  if (!is.list(nd)) return(nd)
+  nd[setdiff(names(nd), COPS_LIVE_STRIP_FIELDS)]
+}
+
+cops_live_project_nodes <- function(all_nodes) {
+  if (!is.list(all_nodes)) return(all_nodes)
+  lapply(all_nodes, cops_live_project_node)
+}
+
+#' Timestamp/provenance keys that change on every publish even when no real
+#' telemetry changed — hashing them makes every node permanently "dirty".
+COPS_DIRTY_VOLATILE_KEYS <- c("collected_at", "generated_at", "observed_at",
+  "recorded_at", "fetched_at", "updated_at", "timestamp", "run_id",
+  "generation_id")
+
+#' Recursively strip volatile keys so the dirty hash reflects semantic
+#' content.  Bounded depth keeps the walk cheap on deep records.
+cops_dirty_clean <- function(x, depth = 0L) {
+  if (!is.list(x) || depth > 6L) return(x)
+  x <- x[setdiff(names(x), COPS_DIRTY_VOLATILE_KEYS)]
+  lapply(x, cops_dirty_clean, depth = depth + 1L)
+}
+
 cops_dirty_diff <- function(prev_hashes, node_jsons, all_nodes) {
   new_hashes <- lapply(names(node_jsons), function(h) list(
-    hash = digest::digest(node_jsons[[h]], algo = "xxhash64"),
+    hash = digest::digest(cops_dirty_clean(all_nodes[[h]]), algo = "xxhash64"),
     rack = cops_or_dash(all_nodes[[h]]$rack, "")))
   names(new_hashes) <- names(node_jsons)
   changed <- character(0); removed <- character(0)

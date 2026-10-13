@@ -1031,7 +1031,9 @@ server <- function(input, output, session) {
 
   network_model <- reactive({
     req(nzchar(network_structure_id()))
-    cops_network_build(view_data())
+    # Fleet-wide interface/inventory model needs the complete snapshot —
+    # the live projection strips network/inventory detail subtrees.
+    cops_network_build(cops_cache_read_full() %||% view_data())
   }) |>
     bindCache(network_structure_id(), cache = NETWORK_MODEL_CACHE)
 
@@ -3252,7 +3254,7 @@ server <- function(input, output, session) {
       }
       return()
     }
-    nd <- data$nodes[[resolved_name]]
+    nd <- cops_node_detail_enrich(data$nodes[[resolved_name]], resolved_name)
     # Set current_node and node_data in a single batch — use isolate to
     # prevent intermediate re-renders.  The drawer renders once from this
     # snapshot and stays stable until the user closes/reopens it.
@@ -3378,7 +3380,7 @@ server <- function(input, output, session) {
     } else if (isTRUE(check$done)) {
       data <- view_data()
       nd <- if (!is.null(data) && !is.null(data$nodes[[job$node]])) data$nodes[[job$node]] else NULL
-      if (!is.null(nd)) node_data(nd)
+      if (!is.null(nd)) node_data(cops_node_detail_enrich(nd, job$node))
       showNotification(sprintf("%s refreshed", job$node), type = "message", duration = 3)
     }
     unlink(c(job$out, job$err, job$pidfile))
@@ -4031,7 +4033,7 @@ server <- function(input, output, session) {
     sel_loading(FALSE)
     data <- view_data()
     if (!is.null(data) && !is.null(data$nodes[[node_name]])) {
-      nd <- data$nodes[[node_name]]
+      nd <- cops_node_detail_enrich(data$nodes[[node_name]], node_name)
       # Batch all reactiveVal updates inside isolate to prevent intermediate
       # re-renders that cause visible flickering.
       isolate({

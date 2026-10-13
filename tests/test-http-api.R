@@ -56,7 +56,7 @@ DBI::dbExecute(acon,
      (session_id_hash, username, auth_method, created_at,
       last_activity_at, expires_at, status)
    VALUES (?,?,?,?,?,?,'ACTIVE')",
-  list(as.character(openssl::sha256(tok)), "ops", "test", ts, ts, exp))
+  list(as.character(openssl::sha256(tok)), "ops", "cas", ts, ts, exp))
 cops_auth_db_close(acon)
 
 api <- function(path, qs = "", method = "GET", token = tok, inm = "",
@@ -701,7 +701,14 @@ expect_equal(sort(d0$changed_racks), c("KH01", "KH02"),
              "fallback marks all racks dirty")
 d1 <- cops_dirty_diff(d0$new_hashes, nj, an)
 expect_equal(length(d1$changed), 0L, "unchanged generation -> empty dirty set")
-nj$n1 <- '{"a":9}'
+an_ts <- an
+an_ts$n1$collected_at <- "2030-01-01T00:00:00Z"
+an_ts$n1$observed_at <- 1893456000
+an_ts$n1$generation_id <- "gen-test"
+d_ts <- cops_dirty_diff(d0$new_hashes, nj, an_ts)
+expect_equal(length(d_ts$changed), 0L,
+             "timestamp-only rewrite must not dirty a node")
+an$n1$metric <- 9L
 d2 <- cops_dirty_diff(d0$new_hashes, nj, an)
 expect_equal(d2$changed, "n1", "only the changed node is dirty")
 expect_equal(d2$changed_racks, "KH01", "only the changed rack recomputes")

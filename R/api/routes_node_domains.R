@@ -25,7 +25,7 @@
 cops_api_node_lookup <- function(id, data = NULL) {
   id <- as.character(id %||% "")[1L]
   if (!nzchar(id)) return(NULL)
-  if (is.null(data)) data <- tryCatch(cops_cache_read(), error = function(e) NULL)
+  if (is.null(data)) data <- tryCatch(cops_cache_read_full(), error = function(e) NULL)
   nodes <- if (is.list(data)) data$nodes else NULL
   if (is.null(nodes)) return(NULL)
   key <- cops_resolve_node(id, nodes)

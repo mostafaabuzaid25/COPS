@@ -132,7 +132,7 @@ status <- tryCatch({
     snapshot <- NULL
     if (cops_notify_enabled()) {
       tryCatch({
-        snapshot <- cops_cache_read()
+        snapshot <- cops_cache_read_full()
         if (is.null(snapshot) || is.null(snapshot$nodes)) stop("No readable COPS snapshot is available")
         # Snapshot events and incident rules queue transactionally; transport
         # runs after evaluation and remains available if collection is broken.

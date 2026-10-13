@@ -1529,9 +1529,13 @@ cops_rule_validate <- function(rule, con = NULL) {
   if (identical(condition_type, "metric_threshold") && !nzchar(metric)) {
     errors <- c(errors, "Metric is required")
   }
-  snapshot <- if (exists("cops_cache_read", mode = "function")) {
-    tryCatch(cops_cache_read(), error = function(e) NULL)
+  snapshot <- if (exists("cops_cache_read_full", mode = "function")) {
+    tryCatch(cops_cache_read_full(), error = function(e) NULL)
   } else NULL
+  if (is.null(snapshot) && exists("cops_cache_read", mode = "function")) {
+    # Fixture/tests may stub only cops_cache_read — honour that seam.
+    snapshot <- tryCatch(cops_cache_read(), error = function(e) NULL)
+  }
   registry <- if (!is.null(snapshot) && !is.null(snapshot$nodes)) {
     tryCatch(cops_metric_registry(snapshot), error = function(e) COPS_RULE_METRICS)
   } else COPS_RULE_METRICS

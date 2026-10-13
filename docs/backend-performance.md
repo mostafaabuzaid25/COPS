@@ -476,3 +476,65 @@ waterfall, console/page errors; writes `login-landing-perf.json` /
 fixture benchmark live in `tests/test-login-landing-performance.R`;
 10k-asset landing latency is in `tests/bench-scale.R`
 (`GET /api/v1/landing`).
+
+## Two-tier snapshot (live projection + full record)
+
+The merged snapshot ships in two tiers, both written before the
+`generation.json` commit marker so readers never see a partial publish:
+
+- `merged/all.rds` / `merged/all.json` — the **complete** record. Read
+  via `cops_cache_read_full()` (domain endpoints, rule/metric registry,
+  service catalog evaluation, notification worker, Time Machine,
+  mutations, the fleet-wide network model).
+- `merged/live.rds` — the **hot-path projection**: each node minus the
+  detail subtrees (`COPS_LIVE_STRIP_FIELDS` in `R/collect.R` — sensors,
+  sdr, sel, filesystems, node_telemetry, fru, mc_info, dcmi_power, psu,
+  topology, storage, hardware, os, services, inventory, network — the
+  same set `cops_node_domain_payload()` and the node drawer serve).
+  `cops_cache_read()` ("auto" tier) returns this for the merged path;
+  every other path (Time Machine, restored snapshots) stays full-tier.
+  A missing `live.rds` (pre-upgrade snapshot) falls back to the full
+  companion so the app keeps working.
+
+Measured on the 433-node fleet: full hydrate ≈1.4 s / ~244 MB object
+graph vs live ≈0.09 s / ~26 MB — a ~15× cheaper hot-path hydrate and
+~90% less per-session snapshot memory.  `all.rds` is written
+uncompressed (`compress = FALSE`): gzip saved ~0.3 s of disk time but
+the object-graph rebuild dominates.
+
+Detail consumers get heavyweight fields back on demand:
+
+- `cops_node_detail_enrich(node, name)` merges the stripped subtrees
+  into a live node from the cached full read — used at the drawer
+  `node_data` write sites so drawer tabs (services, SEL, sensors,
+  inventory, hardware, network) render complete records while fleet
+  views stay slim.
+- `cops_api_node_lookup()` and the domain routes read the full tier
+  directly; `bin/cops-notify` evaluates rules/service catalog against
+  the full record (metric registry sees `sensors`/`filesystems` etc.).
+- `network_model` builds the topology from `cops_cache_read_full()`
+  once per generation, lazily — pages that never open Network pay
+  nothing.
+
+Cache keys are tier-aware (`<path-key>|<tier>`): a live entry can never
+satisfy a full request, and `cops_cache_read_cached()`/`content_id` are
+tier-parameterized.
+
+### Semantic dirty set
+
+`cops_dirty_diff()` now hashes `cops_dirty_clean()` output — the node
+record minus `COPS_DIRTY_VOLATILE_KEYS` (collected_at, generated_at,
+observed_at, recorded_at, fetched_at, updated_at, timestamp, run_id,
+generation_id).  Previously the hash covered the serialized record
+including timestamps, so every node was dirty every generation.
+Timestamp-only publishes now produce an empty dirty set (verified:
+433 → 0); a real field change marks exactly that node.
+
+### Config precedence fix
+
+`COPS_COLLECTION_FILE` resolution now honors `COPS_COLLECTION_FILE`
+env before `site$collection_merged_file` — the documented
+`site.yml < COPS_* env` order.  Test fixtures redirect the merged path
+through env and can no longer hydrate the production snapshot
+(previously a test-time `read_full` could pull real fleet data into
+rule validation).

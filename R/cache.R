@@ -19,7 +19,11 @@
 site <- if (exists("cops_site")) cops_site() else list()
 COPS_CACHE_DIR <- if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else Sys.getenv("COPS_CACHE_DIR", "/var/cache/cops-hpc-ops")
 COPS_CACHE_FILE <- file.path(COPS_CACHE_DIR, "snapshot.json")
-COPS_COLLECTION_FILE <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else Sys.getenv("COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json")
+# COPS_* env outranks site.yml (documented cops_site() precedence) — test
+# fixtures redirect the merged path through the env and must never hydrate
+# the production snapshot.
+.cops_env_collection_file <- Sys.getenv("COPS_COLLECTION_FILE", "")
+COPS_COLLECTION_FILE <- if (nzchar(.cops_env_collection_file)) .cops_env_collection_file else if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/cops-hpc-ops/collection/merged/all.json"
 
 # In-memory cache keyed on path, mtime, and size to avoid re-parsing the same
 # JSON. Keep a small number of entries so the live and mounted Time Machine
@@ -148,13 +152,28 @@ cops_cache_init <- function() {
   }, error = function(e) NULL)
 }
 
+#' TRUE when `path` is the collector's current merged snapshot — the only
+#' file that gets a hot-path live.rds companion.
+.cops_cache_is_merged_path <- function(path) {
+  identical(normalizePath(path, winslash = "/", mustWork = FALSE),
+            normalizePath(COPS_COLLECTION_FILE, winslash = "/", mustWork = FALSE))
+}
+
 #' Parse one explicit snapshot path. This never selects a Time Machine path.
-cops_cache_read_path <- function(path) {
+#' tier = "live" reads the slim projection (merged file only), "full" reads
+#' the complete snapshot, "auto" picks live for the merged file and full
+#' for everything else.  Cache entries are tier-keyed: a live projection
+#' must never satisfy a full-detail request.
+cops_cache_read_path <- function(path, tier = c("auto", "live", "full")) {
   tryCatch({
+    tier <- match.arg(tier)
     if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) return(NULL)
     info <- file.info(path)
     file_id <- cops_cache_file_id(path, info)
-    key <- cops_snapshot_cache_key(path)
+    if (identical(tier, "auto")) {
+      tier <- if (.cops_cache_is_merged_path(path)) "live" else "full"
+    }
+    key <- paste0(cops_snapshot_cache_key(path), "|", tier)
     if (exists(key, envir = COPS_SNAPSHOT_CACHE, inherits = FALSE)) {
       cached <- COPS_SNAPSHOT_CACHE[[key]]
       if (identical(cached$file_id, file_id) && !is.null(cached$data)) {
@@ -170,8 +189,19 @@ cops_cache_read_path <- function(path) {
     # Prefer a native RDS snapshot when available: it is parsed in a fraction
     # of the time needed for a large JSON file and eliminates the multi-second
     # UI freeze that causes the reverse proxy to 502 during a full refresh.
-    rds_path <- paste0(tools::file_path_sans_ext(path), ".rds")
+    # Live tier reads the slim live.rds projection published beside all.rds;
+    # a missing projection falls back to the full companion so the app keeps
+    # working on snapshots written before this feature existed.
+    rds_path <- if (identical(tier, "live")) {
+      file.path(dirname(path), "live.rds")
+    } else {
+      paste0(tools::file_path_sans_ext(path), ".rds")
+    }
     rds_info <- if (file.exists(rds_path)) file.info(rds_path) else NULL
+    if (is.null(rds_info) && identical(tier, "live")) {
+      rds_path <- paste0(tools::file_path_sans_ext(path), ".rds")
+      rds_info <- if (file.exists(rds_path)) file.info(rds_path) else NULL
+    }
     if (!is.null(rds_info)) {
       # RDS companion exists; only accept it when it is at least as fresh as the
       # JSON.  If it is still being written by the collector, return NULL so the
@@ -284,12 +314,16 @@ cops_cache_content_id <- function(path = cops_cache_active_path()) {
 #' the CURRENT file generation, or NULL when it has never been parsed in
 #' this process.  Never pays the parse cost: the landing path uses this so
 #' a first paint cannot be blocked by a 50MB RDS/JSON decode.
-cops_cache_read_cached <- function() {
+cops_cache_read_cached <- function(tier = c("auto", "live", "full")) {
+  tier <- match.arg(tier)
   path <- cops_cache_active_path()
   if (!is.character(path) || !nzchar(path) || !file.exists(path)) return(NULL)
   info <- file.info(path)
   file_id <- cops_cache_file_id(path, info)
-  key <- cops_snapshot_cache_key(path)
+  if (identical(tier, "auto")) {
+    tier <- if (.cops_cache_is_merged_path(path)) "live" else "full"
+  }
+  key <- paste0(cops_snapshot_cache_key(path), "|", tier)
   entry <- if (exists(key, envir = COPS_SNAPSHOT_CACHE, inherits = FALSE)) {
     COPS_SNAPSHOT_CACHE[[key]]
   } else NULL
@@ -298,17 +332,65 @@ cops_cache_read_cached <- function() {
 }
 
 #' Read the observation selected for display (live or Time Machine).
+#' For the merged collection file this is the slim live projection — the
+#' heavyweight detail subtrees stay in the full companion read.
 cops_cache_read <- function() {
-  cops_cache_read_path(cops_cache_active_path())
+  cops_cache_read_path(cops_cache_active_path(), tier = "auto")
 }
 
-#' Read only the collector's current merged snapshot.
+#' Read the COMPLETE snapshot (every detail subtree) for the observation
+#' selected for display.  Use for domain endpoints, detail drawers, rule
+#' evaluation, and any path that needs fields stripped from the live
+#' projection.
+cops_cache_read_full <- function() {
+  cops_cache_read_path(cops_cache_active_path(), tier = "full")
+}
+
+#' Read only the collector's current merged snapshot (complete record).
 #'
 #' State-changing operations must use this function, never cops_cache_read(),
 #' because the latter intentionally follows the global Time Machine pointer.
+#' Returns the full record — mutations and evaluations need every subtree.
 cops_cache_read_live <- function() {
   if (!file.exists(COPS_COLLECTION_FILE)) return(NULL)
-  cops_cache_read_path(COPS_COLLECTION_FILE)
+  cops_cache_read_path(COPS_COLLECTION_FILE, tier = "full")
+}
+
+#' Merge the heavyweight detail subtrees back into one live-projection
+#' node.  The fleet views run on the slim live tier; a detail drawer still
+#' needs the complete record, so copy the stripped fields from the cached
+#' full-tier read (one hydrate per generation, shared with the network
+#' page and domain endpoints).  A missing full snapshot or node returns
+#' the input unchanged — drawer fields render their normal "—" fallback.
+cops_node_detail_enrich <- function(node, name = NULL, full = NULL) {
+  if (!is.list(node)) return(node)
+  strip <- if (exists("COPS_LIVE_STRIP_FIELDS", inherits = TRUE)) {
+    get("COPS_LIVE_STRIP_FIELDS", inherits = TRUE)
+  } else character(0)
+  missing <- setdiff(strip, names(node))
+  if (!length(missing)) return(node)
+  if (is.null(full)) {
+    full <- tryCatch(cops_cache_read_full(), error = function(e) NULL)
+  }
+  nodes <- if (is.list(full) && is.list(full$nodes)) full$nodes else NULL
+  src <- NULL
+  if (!is.null(nodes)) {
+    key <- name %||% node$id %||% node$hostname
+    if (!is.null(key) && nzchar(as.character(key)[1L])) {
+      src <- nodes[[as.character(key)[1L]]]
+    }
+    if (is.null(src) && !is.null(node$hostname)) {
+      hit <- which(vapply(nodes, function(n) {
+        identical(as.character(n$hostname %||% ""), as.character(node$hostname))
+      }, logical(1)))
+      if (length(hit)) src <- nodes[[hit[1L]]]
+    }
+  }
+  if (is.null(src)) return(node)
+  for (f in missing) {
+    if (!is.null(src[[f]])) node[[f]] <- src[[f]]
+  }
+  node
 }
 
 cops_cache_time_machine_active <- function() {

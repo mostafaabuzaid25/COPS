@@ -106,6 +106,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     rule$scope_type <- cops_or_dash(input$rule_scope_type, rule$scope_type)
     rule$scope_value <- cops_or_dash(input$rule_scope_value, rule$scope_value)
     base_metric <- !is.null(cops_rule_metric_def(rule$metric, COPS_RULE_METRICS))
+    data <- tryCatch(cops_cache_read_full(), error = function(e) NULL) %||% data
     registry <- if (base_metric) COPS_RULE_METRICS else cops_metric_registry(data)
     health <- cops_rule_metric_health(rule, data, registry)
     cls <- if (isTRUE(health$valid)) "cops-rule-metric-health" else "cops-rule-metric-health-warn"
