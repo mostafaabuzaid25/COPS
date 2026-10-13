@@ -7919,6 +7919,12 @@ server <- function(input, output, session) {
     for (rule in names(new_cfg$rules)) {
       val <- input[[paste0("cfg_notify_rule_", rule)]]
       if (!is.null(val)) new_cfg$rules[[rule]]$enabled <- isTRUE(val)
+      for (field in c("repeat_days", "repeat_hours", "repeat_minutes")) {
+        pick <- input[[paste0("cfg_notify_rule_", rule, "_", field)]]
+        if (!is.null(pick)) {
+          new_cfg$rules[[rule]][[field]] <- suppressWarnings(as.integer(pick)[1])
+        }
+      }
     }
 
     for (group in names(new_cfg$groups)) {

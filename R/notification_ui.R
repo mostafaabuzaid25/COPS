@@ -266,13 +266,32 @@ cops_notify_settings_panel <- function() {
     audit_alerts = "Audited operational and security actions.",
     daily_digest = "Scheduled daily activity summary.",
     weekly_report = "Scheduled weekly incident report.")
+  feed_pick <- function(nm, field, choices, rule) {
+    value <- suppressWarnings(as.integer(rule[[field]] %||% 0L))[1]
+    if (is.na(value) || !value %in% choices) value <- 0L
+    selectInput(paste0("cfg_notify_rule_", nm, "_", field), NULL,
+      choices = stats::setNames(choices, choices), selected = value,
+      selectize = FALSE, width = "100%")
+  }
   rule_items <- lapply(names(COPS_NOTIFICATION_CFG$rules), function(nm) {
     rule <- COPS_NOTIFICATION_CFG$rules[[nm]]
     description <- unname(feed_descriptions[nm])
+    is_report <- nm %in% c("daily_digest", "weekly_report")
     div(class = "cops-notify-feed",
       checkboxInput(paste0("cfg_notify_rule_", nm),
         gsub("_", " ", nm, fixed = TRUE), value = isTRUE(rule$enabled)),
-      if (length(description) && !is.na(description)) p(class = "cops-muted", description))
+      if (length(description) && !is.na(description)) p(class = "cops-muted", description),
+      div(class = "cops-notify-feed-interval",
+        span(class = "cops-notify-feed-interval-label", "Repeat every"),
+        div(class = "cops-notify-feed-interval-field",
+          feed_pick(nm, "repeat_days", 0:30, rule), tags$span("dd")),
+        div(class = "cops-notify-feed-interval-field",
+          feed_pick(nm, "repeat_hours", 0:23, rule), tags$span("hh")),
+        div(class = "cops-notify-feed-interval-field",
+          feed_pick(nm, "repeat_minutes", 0:59, rule), tags$span("mm"))),
+      p(class = "cops-notify-feed-interval-hint cops-muted",
+        if (is_report) "0 dd / 0 hh / 0 mm keeps the built-in clock schedule."
+        else "0 dd / 0 hh / 0 mm sends each event immediately."))
   })
 
   tagList(

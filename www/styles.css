@@ -3162,6 +3162,47 @@ hr { border-color: var(--cops-border); }
   line-height: 1.5;
 }
 
+.cops-notify-feed-interval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+
+.cops-notify-feed-interval-label {
+  font-size: 11px;
+  color: var(--cops-text-muted, #6b7280);
+  margin-right: 2px;
+  padding-bottom: 4px;
+}
+
+.cops-notify-feed-interval-field {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cops-notify-feed-interval-field .form-group {
+  width: 56px;
+  margin-bottom: 0;
+}
+
+.cops-notify-feed-interval-field select {
+  height: 26px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+
+.cops-notify-feed-interval-field > span {
+  font-size: 11px;
+  color: var(--cops-text-muted, #6b7280);
+}
+
+.cops-notify-feed-interval-hint {
+  margin-top: 4px;
+}
+
 .cops-notify-delivery-table {
   table-layout: auto;
   min-width: 980px;

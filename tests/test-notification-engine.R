@@ -154,6 +154,42 @@ main <- function() {
   stopifnot(nrow(report_rows) == 2L, all(nzchar(report_rows$body_html)))
   cat("OK\n")
 
+  cat("per-feed repetition interval digests: ")
+  stopifnot(cops_notify_rule_interval_s(list()) == 0,
+    cops_notify_rule_interval_s(list(repeat_days = 1L, repeat_hours = 2L, repeat_minutes = 30L)) == 95400,
+    cops_notify_rule_interval_s(list(repeat_minutes = "5")) == 300)
+  bad <- cfg; bad$rules$sel_alerts$repeat_hours <- 24
+  stopifnot(!suppressWarnings(cops_save_notification_config(bad)))
+  DBI::dbExecute(con, "DELETE FROM events")
+  DBI::dbExecute(con, "DELETE FROM report_runs")
+  now2 <- as.POSIXct("2026-09-07 12:00:00", tz = "UTC")
+  # Interval mode demotes an immediate feed to digest — live dispatch path
+  # returns non-immediate so cops_notify_queue_event only stores the event.
+  COPS_NOTIFICATION_CFG$rules$sel_alerts$repeat_minutes <<- 5L
+  ev2 <- cops_notify_event("SEL_CRIT2", "SEL", "CRITICAL", "OPEN", "PSU fault", hostname = "node10")
+  match2 <- cops_notify_rule_match(ev2, con)
+  stopifnot(!is.null(match2), !isTRUE(match2$immediate),
+    is.null(cops_notify_queue_event(ev2, con)))
+  # Backdate the stored copy into the first digest window.
+  stored_id <- DBI::dbGetQuery(con, "SELECT event_id FROM events WHERE fingerprint=?",
+    params = list(ev2$fingerprint))$event_id
+  stopifnot(length(stored_id) == 1L)
+  DBI::dbExecute(con, "UPDATE events SET first_seen=?, last_seen=? WHERE event_id=?",
+    params = list(format(now2 - 60, "%Y-%m-%dT%H:%M:%S%z"),
+                  format(now2 - 60, "%Y-%m-%dT%H:%M:%S%z"), stored_id))
+  reports2 <- cops_notify_schedule_reports(con, now2)
+  stopifnot("sel_alerts" %in% names(reports2),
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM report_runs WHERE report_type='sel_alerts'")$n == 1L,
+    DBI::dbGetQuery(con,
+      "SELECT count(*) n FROM outbox WHERE template='sel_alerts' AND body_text LIKE '%PSU fault%'")$n >= 1L)
+  # Same tick: no re-run. One minute early: still not due. Next interval: due
+  # again but there is nothing new to report.
+  stopifnot(length(cops_notify_schedule_reports(con, now2)) == 0L,
+    !"sel_alerts" %in% names(cops_notify_schedule_reports(con, now2 + 299)),
+    !length(unlist(cops_notify_schedule_reports(con, now2 + 300))))
+  COPS_NOTIFICATION_CFG$rules$sel_alerts$repeat_minutes <<- NULL
+  cat("OK\n")
+
   cat("CLI drains existing mail when collection is missing: ")
   worker_cfg <- cfg
   for (name in names(worker_cfg$groups)) worker_cfg$groups[[name]] <- list(enabled = FALSE, recipients = list())
