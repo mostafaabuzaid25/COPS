@@ -81,6 +81,14 @@ cops_auth_runtime_schema <- function() {
       ts REAL NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS idx_rate_key_ts ON rate_limit_events(key, ts)",
+    "CREATE TABLE IF NOT EXISTS cas_transfers (
+      code_hash TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      source_ip TEXT,
+      created_at REAL NOT NULL,
+      expires_at REAL NOT NULL,
+      used_at REAL
+    )",
     "CREATE TABLE IF NOT EXISTS cas_tickets (
       ticket_hash TEXT PRIMARY KEY,
       username TEXT,

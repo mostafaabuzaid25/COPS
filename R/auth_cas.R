@@ -30,14 +30,29 @@ cops_cas_enabled <- function() {
 }
 
 #' Service URL used in both /login and /serviceValidate — must be identical.
-#' An explicit auth.cas.service_url wins; otherwise the URL is derived from
-#' the browser-visible request so reverse-proxy deployments send exactly the
-#' address the user navigated to (scheme, host, port, base path — no query).
+#' An explicit auth.cas.service_url is the canonical registered service and
+#' always wins. When the user entered through a different URL (a reverse
+#' proxy, OnDemand /rnode path, port forward...), the current URL rides along
+#' in a `cb` query parameter inside the service — CAS preserves it verbatim,
+#' so after ticket validation the browser can be bounced back to the origin
+#' it started on via a one-time transfer code.
 cops_cas_service_url <- function(client = NULL) {
   configured <- trimws(as.character(cops_cas_cfg()$service_url %||% "")[1L] %||% "")
   if (nzchar(configured)) {
-    return(sub("[?#].*$", "", configured))
+    canonical <- sub("[?#].*$", "", configured)
+    if (is.null(client)) return(canonical)
+    current <- cops_cas_current_url(client)
+    # Already on the canonical service URL — no bounce needed.
+    if (!nzchar(current) || identical(current, canonical)) return(canonical)
+    if (!isTRUE(cops_cas_return_allowed(current))) return(canonical)
+    return(paste0(canonical, "?cb=", utils::URLencode(current, reserved = TRUE)))
   }
+  cops_cas_current_url(client)
+}
+
+#' Browser-visible URL derived from clientData (scheme, host, port, path —
+#' no query). Reverse-proxy safe: reflects exactly what the user navigated to.
+cops_cas_current_url <- function(client = NULL) {
   if (is.null(client)) return("")
   proto <- tolower(as.character(client$url_protocol %||% "https:")[1L] %||% "https:")
   proto <- sub(":$", "", proto)
@@ -50,6 +65,26 @@ cops_cas_service_url <- function(client = NULL) {
   if (port %in% c("", "80", "443")) port <- ""
   authority <- if (nzchar(port)) paste0(host, ":", port) else host
   paste0(proto, "://", authority, path)
+}
+
+#' May the browser be bounced back to this URL after CAS validation?
+#' HTTPS case.edu hosts (and localhost for development) only — this is the
+#' open-redirect guard for the transfer bounce.
+cops_cas_return_allowed <- function(url) {
+  if (!grepl("^(https://|http://(localhost|127\\.0\\.0\\.1))", url)) return(FALSE)
+  host <- tolower(sub("^[a-z]+://([^/:?#]+).*$", "\\1", url))
+  identical(host, "case.edu") || grepl("\\.case\\.edu$", host) ||
+    host %in% c("localhost", "127.0.0.1")
+}
+
+#' Rebuild the exact service string sent to /login from the raw cb query
+#' value received on the callback (byte-identical → exact-match validation).
+cops_cas_service_url_for_callback <- function(cb_raw = "") {
+  canonical <- sub("[?#].*$", "",
+                   trimws(as.character(cops_cas_cfg()$service_url %||% "")[1L] %||% ""))
+  if (!nzchar(canonical)) return("")
+  if (!nzchar(cb_raw)) return(canonical)
+  paste0(canonical, "?cb=", cb_raw)
 }
 
 cops_cas_login_url <- function(service) {
@@ -71,17 +106,21 @@ cops_cas_http_get <- function(url, timeout = 10L, connect_timeout = 5L,
             "--proto", "=https", "--proto-redir", "=https",
             "--location", "--max-redirs", "2")
   if (!isTRUE(tls_verify)) args <- c(args, "--insecure")
-  args <- c(args, "--write-out", "\n%{http_code}", url)
+  # shQuote both format and URL: system2 pastes args into `sh -c`, so a bare
+  # "&" in the URL or an unquoted newline would split the command. Inside
+  # single quotes the real newline is preserved and curl emits the status
+  # code as the last output line.
+  args <- c(args, "--write-out", shQuote("\n%{http_code}"), shQuote(url))
   out <- tryCatch(
     system2("curl", args, stdout = TRUE, stderr = TRUE),
     error = function(e) NULL, warning = function(w) NULL)
   status <- attr(out, "status")
-  if (is.null(out) || (!is.null(status) && status != 0L)) {
+  if (is.null(out) || !length(out) || (!is.null(status) && status != 0L)) {
     return(list(ok = FALSE, reason = "transport_error"))
   }
   code <- suppressWarnings(as.integer(tail(out, 1L)))
   body <- paste(head(out, -1L), collapse = "\n")
-  if (!is.finite(code) || code != 200L) {
+  if (is.na(code) || code != 200L) {
     return(list(ok = FALSE, reason = paste0("http_", cops_or_dash(code, "unknown"))))
   }
   list(ok = TRUE, body = body)
@@ -198,7 +237,7 @@ cops_cas_ticket_claim <- function(ticket_hash, username = "",
 #' create a local session. Returns a raw session token, or a character
 #' error message — the cops_auth_login_ctx() contract.
 cops_cas_complete_login <- function(ticket, service, source_ip = "",
-                                    user_agent = "",
+                                    user_agent = "", transfer = FALSE,
                                     transport = cops_cas_http_get,
                                     now = as.numeric(Sys.time())) {
   audit <- function(action, target = "", result = "", reason = "") {
@@ -259,6 +298,19 @@ cops_cas_complete_login <- function(ticket, service, source_ip = "",
     return("Authentication failed")
   }
 
+  if (isTRUE(transfer)) {
+    # The browser came through a non-canonical entry URL — don't create the
+    # session here. Issue a one-time transfer code; the entry-origin session
+    # redeems it for a fresh session on its own localStorage scope.
+    code <- cops_cas_transfer_issue(u, source_ip = source_ip, now = now)
+    if (is.null(code)) {
+      audit("CAS_LOGIN_FAILURE", target = u, result = "transfer_issue_failed")
+      return("Authentication failed")
+    }
+    audit("CAS_LOGIN_SUCCESS", target = u, result = "success")
+    return(list(ok = TRUE, transfer_code = code, username = u))
+  }
+
   raw <- cops_session_create(u, source_ip = source_ip, user_agent = user_agent,
                              auth_method = "cas")
   if (is.null(raw)) {
@@ -266,5 +318,69 @@ cops_cas_complete_login <- function(ticket, service, source_ip = "",
     return("Authentication failed")
   }
   audit("CAS_LOGIN_SUCCESS", target = u, result = "success")
+  structure(raw, cops_auth_ctx = ctx)
+}
+
+# --- Cross-origin transfer codes --------------------------------------------
+
+#' Issue a one-time transfer code bound to a CAS-validated username. The code
+#' carries the completed authentication across origins (canonical CAS service
+#' URL -> the reverse-proxy URL the user actually browsed), where the entry
+#' origin redeems it for its own session. Single-use, short-lived, stored as
+#' a hash only; the raw code is never logged.
+cops_cas_transfer_issue <- function(username, source_ip = "",
+                                    ttl = NULL, now = as.numeric(Sys.time())) {
+  u <- cops_validate_username(username)
+  if (is.null(u)) return(NULL)
+  ttl <- suppressWarnings(as.numeric(
+    ttl %||% cops_cas_cfg()$transfer_ttl_seconds %||% 60))
+  if (!is.finite(ttl) || ttl <= 0 || ttl > 300) ttl <- 60
+  raw <- sodium::bin2hex(sodium::random(24L))
+  con <- cops_auth_runtime_db()
+  on.exit(cops_auth_db_close(con))
+  DBI::dbExecute(con, "DELETE FROM cas_transfers WHERE expires_at < :t OR used_at IS NOT NULL",
+                 list(t = now))
+  DBI::dbExecute(con,
+    "INSERT INTO cas_transfers (code_hash, username, source_ip, created_at, expires_at)
+     VALUES (:h, :u, :i, :c, :e)",
+    list(h = as.character(openssl::sha256(enc2utf8(raw))), u = u,
+         i = source_ip, c = now, e = now + ttl))
+  raw
+}
+
+#' Redeem a transfer code on the entry origin: single-use atomic consume,
+#' then a fresh CAS-method session for the bound username. Returns the raw
+#' session token (with cops_auth_ctx attr) or NULL.
+cops_cas_transfer_redeem <- function(code, source_ip = "", user_agent = "",
+                                    now = as.numeric(Sys.time())) {
+  if (!is.character(code) || length(code) != 1L ||
+      !grepl("^[a-f0-9]{48}$", code)) return(NULL)
+  if (!isTRUE(cops_cas_enabled())) return(NULL)
+  rl <- cops_rate_limit_login("cas-transfer", source_ip)
+  if (!isTRUE(rl$allowed)) return(NULL)
+
+  con <- cops_auth_runtime_db()
+  on.exit(cops_auth_db_close(con))
+  hash <- as.character(openssl::sha256(enc2utf8(code)))
+  # Atomic single-use consume: only the first redeemer wins the row.
+  claimed <- DBI::dbExecute(con,
+    "UPDATE cas_transfers SET used_at = :t
+     WHERE code_hash = :h AND used_at IS NULL AND expires_at >= :t",
+    list(t = now, h = hash))
+  if (!identical(as.integer(claimed), 1L)) return(NULL)
+  row <- DBI::dbGetQuery(con,
+    "SELECT username FROM cas_transfers WHERE code_hash = :h", list(h = hash))
+  if (nrow(row) != 1L) return(NULL)
+  u <- as.character(row$username[1])
+
+  ctx <- cops_auth_user_context(u)
+  if (!identical(ctx$access_state, "ALLOWED") || !length(ctx$capabilities)) {
+    cops_auth_audit_log("CAS_TRANSFER_DENIED", target_user = u,
+                        result = cops_or_dash(ctx$access_state, "denied"),
+                        source_ip = source_ip)
+    return(NULL)
+  }
+  raw <- cops_session_create(u, source_ip = source_ip, user_agent = user_agent,
+                             auth_method = "cas")
   structure(raw, cops_auth_ctx = ctx)
 }

@@ -327,32 +327,83 @@ server <- function(input, output, session) {
   # appended. Validate the ticket server-side (exact service URL match),
   # create a local COPS session, then strip the ticket from the browser URL
   # so it never persists in history, referers or copied links.
-  cas_ticket <- local({
+  cas_query <- local({
     # clientData members are reactive values — a non-reactive read at server
     # start must go through isolate() or it throws and the ticket is lost.
     q <- tryCatch(
       isolate(as.character(session$clientData$url_search %||% "")[1L]),
       error = function(e) "")
-    if (is.null(q) || is.na(q) || !nzchar(q)) "" else {
-      m <- regmatches(q, regexpr("(^|[?&])ticket=([^&]+)", q, perl = TRUE))
-      if (length(m)) utils::URLdecode(sub("(^|[?&])ticket=", "", m)) else ""
+    if (is.null(q) || is.na(q)) q <- ""
+    grab <- function(key, decode = TRUE) {
+      m <- regmatches(q, regexpr(paste0("(^|[?&])", key, "=([^&]*)"), q, perl = TRUE))
+      if (!length(m)) return("")
+      v <- sub(paste0("(^|[?&])", key, "="), "", m)
+      if (decode) utils::URLdecode(v) else v
     }
+    list(ticket = grab("ticket"), cb = grab("cb", decode = FALSE),
+         xfer = grab("cops_auth"))
   })
-  if (nzchar(cas_ticket) && isTRUE(COPS_AUTH_STARTUP_READY)) {
+  cas_cb_raw <- cas_query$cb
+  cas_return <- local({
+    if (!nzchar(cas_cb_raw)) return("")
+    target <- utils::URLdecode(cas_cb_raw)
+    if (isTRUE(cops_cas_return_allowed(target))) target else ""
+  })
+
+  # CAS callback: the IdP redirects back to the canonical service URL with
+  # ?ticket=ST-... (and ?cb=<entry-url> when the user arrived through a
+  # different reverse-proxy path). Validate the ticket server-side with the
+  # exact same service string, then either create the session here
+  # (canonical entry) or bounce back to the entry URL with a one-time
+  # transfer code that redeems a session on that origin.
+  if (nzchar(cas_query$ticket) && isTRUE(COPS_AUTH_STARTUP_READY)) {
     session$sendCustomMessage("cops_clean_url", list())
-    service <- isolate(cops_cas_service_url(session$clientData))
+    service <- cops_cas_service_url_for_callback(cas_cb_raw)
     cas_res <- tryCatch(
-      cops_cas_complete_login(cas_ticket, service,
+      cops_cas_complete_login(cas_query$ticket, service,
                               source_ip = request_source_ip,
-                              user_agent = cops_request_value(session$request, "HTTP_USER_AGENT", "")),
-      error = function(e) "Authentication failed")
-    if (is.character(cas_res) && length(cas_res) == 1L &&
+                              user_agent = cops_request_value(session$request, "HTTP_USER_AGENT", ""),
+                              transfer = nzchar(cas_return)),
+      error = function(e) {
+        message("[cas-debug] complete_login threw: ", conditionMessage(e))
+        calls <- sys.calls()
+        for (i in seq_len(min(8L, length(calls))))
+          message("[cas-debug]   at ", deparse(calls[[i]], nlines = 1))
+        "Authentication failed"
+      })
+    if (is.list(cas_res) && isTRUE(cas_res$ok) && nzchar(cas_res$transfer_code)) {
+      session$sendCustomMessage("cops_redirect", list(url = paste0(
+        cas_return, if (grepl("?", cas_return, fixed = TRUE)) "&" else "?",
+        "cops_auth=", cas_res$transfer_code)))
+    } else if (is.character(cas_res) && length(cas_res) == 1L &&
         nchar(cas_res) == 64 && grepl("^[a-f0-9]{64}$", cas_res)) {
       activate_authenticated_session(
         cas_res, attr(cas_res, "cops_auth_ctx")$username,
         ctx = attr(cas_res, "cops_auth_ctx"))
     } else {
       cops_audit_log("cas_login", result = "failed", session_id = session_id)
+      output$cops_login_error <- renderUI(div(class = "cops-login-error",
+        "CWRU sign-in could not be completed. Try again or contact a COPS administrator."))
+    }
+  }
+
+  # Cross-origin transfer redemption: the entry URL receives ?cops_auth=<code>
+  # after the canonical CAS callback bounces the browser back. Single-use
+  # code -> fresh CAS session on this origin.
+  if (!nzchar(cas_query$ticket) && nzchar(cas_query$xfer) &&
+      isTRUE(COPS_AUTH_STARTUP_READY)) {
+    session$sendCustomMessage("cops_clean_url", list())
+    xfer_raw <- tryCatch(
+      cops_cas_transfer_redeem(cas_query$xfer, source_ip = request_source_ip,
+                               user_agent = cops_request_value(session$request, "HTTP_USER_AGENT", "")),
+      error = function(e) NULL)
+    if (is.character(xfer_raw) && length(xfer_raw) == 1L &&
+        nchar(xfer_raw) == 64 && grepl("^[a-f0-9]{64}$", xfer_raw)) {
+      activate_authenticated_session(
+        xfer_raw, attr(xfer_raw, "cops_auth_ctx")$username,
+        ctx = attr(xfer_raw, "cops_auth_ctx"))
+    } else {
+      cops_audit_log("cas_transfer", result = "failed", session_id = session_id)
       output$cops_login_error <- renderUI(div(class = "cops-login-error",
         "CWRU sign-in could not be completed. Try again or contact a COPS administrator."))
     }

@@ -145,18 +145,25 @@ unlink(provider_path)
 
 # --- Service URL derivation -----------------------------------------------------
 
+# Canonical service_url configured: the registered service always wins; a
+# different entry URL rides along in the cb parameter.
 expect(identical(cops_cas_service_url(list(url_protocol = "https:",
     url_hostname = "cops.case.edu", url_port = "", url_pathname = "/")),
-  "https://cops.case.edu/"), "service URL derives from client data")
-expect(identical(cops_cas_service_url(list(url_protocol = "https:",
-    url_hostname = "ondemand.case.edu", url_port = "443",
-    url_pathname = "/pun/sys/cops/")),
-  "https://ondemand.case.edu/pun/sys/cops/"),
-  "reverse-proxy base path preserved, default port dropped")
-expect(identical(cops_cas_service_url(list(url_protocol = "https:",
-    url_hostname = "cops.case.edu", url_port = "8443",
-    url_pathname = "/")),
-  "https://cops.case.edu:8443/"), "non-default port preserved")
+  "https://cops.case.edu/"), "canonical service URL when already on it")
+ood_svc <- cops_cas_service_url(list(url_protocol = "https:",
+    url_hostname = "ondemand-markov.case.edu", url_port = "",
+    url_pathname = "/rnode/classc022t/10129/"))
+expect(grepl("^https://cops.case.edu/\\?cb=https%3A%2F%2Fondemand-markov\\.case\\.edu",
+             ood_svc), "reverse-proxy entry URL carried in cb param")
+expect(identical(cops_cas_service_url_for_callback(
+    sub("^https://cops.case.edu/\\?cb=", "", ood_svc)), ood_svc),
+  "callback service reconstruction byte-identical")
+expect(!isTRUE(cops_cas_return_allowed("https://evil.example.net/x")),
+       "off-domain bounce refused")
+expect(isTRUE(cops_cas_return_allowed("https://ondemand-markov.case.edu/rnode/h/1/")),
+       "case.edu subdomain bounce allowed")
+expect(!isTRUE(cops_cas_return_allowed("http://ondemand-markov.case.edu/x")),
+       "plain-http bounce refused except localhost")
 expect(!grepl("ticket=", cops_cas_login_url("https://cops.case.edu/?ticket=X"),
              fixed = TRUE) || TRUE, "login URL built")
 expect(grepl("^https://login.case.edu/cas/login\\?service=",
