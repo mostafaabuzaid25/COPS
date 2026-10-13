@@ -545,7 +545,7 @@ cops_parse_timestamp <- function(x) {
 }
 
 cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS,
-                              now = Sys.time()) {
+                              now = Sys.time(), generation_start = NULL) {
   if (is.null(record)) return("missing")
   state <- if (is.null(record$state)) "missing" else as.character(record$state)[1]
   if (identical(state, "failed")) return("failed")
@@ -559,7 +559,32 @@ cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS,
   }
   age <- as.numeric(difftime(current, collected, units = "secs"))
   # A large future timestamp is malformed clock evidence, not fresh data.
-  if (!is.finite(age) || age < -60 || age > limit) "stale" else "collected"
+  if (!is.finite(age) || age < -60) return("stale")
+  if (age <= limit) return("collected")
+  # Fleet-wide agent sweeps can outlast the freshness window: a record
+  # produced during the current collection generation is still the newest
+  # evidence and must not be downgraded while that generation completes.
+  # The generation itself must still be recent — when sweeps stop entirely
+  # the window bound applies and everything goes stale honestly.
+  if (!is.null(generation_start)) {
+    gen_start <- suppressWarnings(as.POSIXct(generation_start, tz = "UTC"))
+    gen_age <- if (is.na(gen_start)) Inf else
+      as.numeric(difftime(current, gen_start, units = "secs"))
+    if (!is.na(gen_start) && is.finite(gen_age) && gen_age <= limit * 3 &&
+        collected >= gen_start - 30) return("collected")
+  }
+  "stale"
+}
+
+#' Start time of the current/most-recent agent sweep generation, parsed from
+#' the run_id recorded in state/agent.json (format "YYYYMMDDTHHMMSS-pid-hex",
+#' stamped in UTC when the lease was acquired).  NA when unavailable.
+cops_agent_generation_start <- function() {
+  states <- cops_read_source_states()
+  rid <- cops_or_dash(states[["agent"]]$run_id, "")
+  stamp <- sub("-.*$", "", rid)
+  if (nchar(stamp) != 15L) return(as.POSIXct(NA_real_, origin = "1970-01-01", tz = "UTC"))
+  suppressWarnings(as.POSIXct(strptime(stamp, "%Y%m%dT%H%M%S", tz = "UTC")))
 }
 
 # ---------------------------------------------------------------------------
@@ -3645,6 +3670,10 @@ cops_merge_collection <- function() {
   # Hoisted out of the per-node loop: reading/parsing clusters.json once per
   # node (500+ times) dominated merge time.
   slurm_configured <- length(cops_load_clusters()$clusters) > 0
+  # The agent sweep can outlast the per-record freshness window — records
+  # from the current generation stay "collected" even when their age
+  # exceeds cops_source_max_age() before the merge finishes reading them.
+  agent_generation_start <- cops_agent_generation_start()
 
   all_nodes <- list()
   node_jsons <- list()
@@ -3701,7 +3730,8 @@ cops_merge_collection <- function() {
     # for power state).
     if (!is.null(ipmi) && !is.null(ipmi$state)) {
       merged$sources$ipmi <- list(
-        state = cops_record_state(ipmi, cops_source_max_age("ipmi")),
+        state = cops_record_state(ipmi, cops_source_max_age("ipmi"),
+                                  generation_start = agent_generation_start),
         bmc_check = ipmi$bmc_check,
         bmc_ip = ipmi$bmc_ip,
         bmc_user = ipmi$bmc_user,
@@ -3735,7 +3765,8 @@ cops_merge_collection <- function() {
     # OS domain ("ssh" record — produced by the node's agent).
     if (!is.null(ssh) && !is.null(ssh$state)) {
       merged$sources$ssh <- list(
-        state = cops_record_state(ssh, cops_source_max_age("ssh")),
+        state = cops_record_state(ssh, cops_source_max_age("ssh"),
+                                  generation_start = agent_generation_start),
         status = ssh$ssh_status,
         os = if (!is.null(ssh$os)) ssh$os else list(),
         hardware = if (!is.null(ssh$hardware)) ssh$hardware else list(),

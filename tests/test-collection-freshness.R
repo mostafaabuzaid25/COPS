@@ -30,6 +30,33 @@ expect_equal(cops_record_state(list(state = "collected"), 120, now),
 expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(61)), 120, now),
              "stale", "large future timestamp fails closed")
 
+# Generation membership: a fleet-wide agent sweep can outlast the per-record
+# freshness window.  Records produced inside the current generation stay
+# "collected" while that generation is recent; everything else is honest
+# stale evidence.
+sweep_age <- 1200
+gen_start <- now - 1500
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-1300)),
+                               sweep_age, now, generation_start = gen_start),
+             "collected", "current-generation record beyond max_age stays collected")
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-1600)),
+                               sweep_age, now, generation_start = gen_start),
+             "stale", "record predating the generation start is stale")
+newer_gen <- now - 60
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-1300)),
+                               sweep_age, now, generation_start = newer_gen),
+             "stale", "a newer sweep's start demotes older records")
+dead_gen <- now - 3700
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-3600)),
+                               sweep_age, now, generation_start = dead_gen),
+             "stale", "records from an abandoned generation still go stale")
+expect_equal(cops_record_state(list(state = "failed", collected_at = stamp(-1300)),
+                               sweep_age, now, generation_start = gen_start),
+             "failed", "generation membership never resurrects failed evidence")
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(120)),
+                               sweep_age, now, generation_start = gen_start),
+             "stale", "future timestamp stays closed inside a generation")
+
 node <- list(
   sources = list(ipmi = list(state = "stale")),
   bmc = list(cpu_temp_max_c = list(value = 99, unit = "C", status = "ok"))
