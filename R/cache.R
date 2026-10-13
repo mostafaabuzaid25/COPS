@@ -299,7 +299,11 @@ cops_cache_content_id <- function(path = cops_cache_active_path()) {
   if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) return("")
   info <- file.info(path)
   file_id <- cops_cache_file_id(path, info)
-  key <- cops_snapshot_cache_key(path)
+  # Same tier resolution as cops_cache_read_path("auto") — entries are
+  # stored under the tier-suffixed key, so an un-suffixed lookup always
+  # misses and hot callers would see a permanent "" (blank snapshot_hash).
+  tier <- if (.cops_cache_is_merged_path(path)) "live" else "full"
+  key <- paste0(cops_snapshot_cache_key(path), "|", tier)
   entry <- if (exists(key, envir = COPS_SNAPSHOT_CACHE, inherits = FALSE)) {
     COPS_SNAPSHOT_CACHE[[key]]
   } else NULL
