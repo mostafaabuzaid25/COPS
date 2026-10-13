@@ -1,11 +1,13 @@
 # R/notification_rules.R — notification rule matcher and routing
 
-cops_notify_rule_match <- function(ev, con = NULL) {
+#' Map an event to its built-in feed. Pure function of the stored event
+#' fields (status/event_type/category/severity) so both live dispatch and
+#' the scheduled feed digests classify events identically.
+cops_notify_feed_for_event <- function(ev) {
   if (is.null(ev)) return(NULL)
-  if (!cops_notify_enabled()) return(NULL)
-
   recovered <- identical(ev$status, "RECOVERED") || identical(ev$event_type, "RECOVERY")
-  rule_name <- if (recovered) "recovery_alerts" else switch(ev$category,
+  if (recovered) return("recovery_alerts")
+  switch(ev$category,
     "AUTH"      = "security_alerts",
     "SECURITY"  = "security_alerts",
     "SSH"       = "hardware_alerts",
@@ -26,6 +28,14 @@ cops_notify_rule_match <- function(ev, con = NULL) {
     switch(ev$severity, CRITICAL = "critical_alerts", HIGH = "high_alerts",
            WARNING = "warning_digest", "collection_alerts")
   )
+}
+
+cops_notify_rule_match <- function(ev, con = NULL) {
+  if (is.null(ev)) return(NULL)
+  if (!cops_notify_enabled()) return(NULL)
+
+  recovered <- identical(ev$status, "RECOVERED") || identical(ev$event_type, "RECOVERY")
+  rule_name <- cops_notify_feed_for_event(ev)
   if (is.null(rule_name)) return(NULL)
 
   rule <- cops_notify_rule(rule_name)
@@ -37,7 +47,9 @@ cops_notify_rule_match <- function(ev, con = NULL) {
     severity_rule <- switch(ev$severity, HIGH = "high_alerts", CRITICAL = "critical_alerts", NULL)
     if (!is.null(severity_rule) && !isTRUE(cops_notify_rule(severity_rule)$enabled)) return(NULL)
   }
-  immediate <- isTRUE(rule$immediate)
+  # A configured repeat interval turns the feed into a scheduled digest —
+  # events are still stored but never dispatched per occurrence.
+  immediate <- isTRUE(rule$immediate) && cops_notify_rule_interval_s(rule) == 0
 
   # Suppression check. Recovery mail always bypasses it — an open event's
   # cooldown window must never swallow the "resolved" notification.

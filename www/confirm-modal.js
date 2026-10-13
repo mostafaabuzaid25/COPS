@@ -13,6 +13,7 @@
 // validation check rejects the request (so the operator can retry).
 (function () {
   var overlay = null;
+  var suspendedModal = null;
 
   var ICONS = {
     info: 'fa-circle-info',
@@ -52,10 +53,36 @@
     }
   }
 
+  // Bootstrap's modal enforceFocus binds focusin.bs.modal on document in
+  // the jQuery capture shim, which runs before any handler inside this
+  // overlay — it forcibly refocuses the drawer modal, so inputs here could
+  // never be typed in.  Suspend it for the overlay's lifetime and restore
+  // it on dismiss so the drawer keeps its normal focus trap afterwards.
+  function suspendModalFocusGuard() {
+    suspendedModal = null;
+    if (!window.jQuery) return;
+    var modals = window.jQuery('.modal').filter(function () {
+      var inst = window.jQuery(this).data('bs.modal');
+      return inst && inst.isShown;
+    });
+    if (!modals.length) return;
+    suspendedModal = modals.last().data('bs.modal');
+    window.jQuery(document).off('focusin.bs.modal');
+  }
+
+  function restoreModalFocusGuard() {
+    var inst = suspendedModal;
+    suspendedModal = null;
+    if (inst && inst.isShown && typeof inst.enforceFocus === 'function') {
+      try { inst.enforceFocus(); } catch (e) { /* modal already gone */ }
+    }
+  }
+
   function dismiss() {
     if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
     overlay = null;
     document.removeEventListener('keydown', onKey, true);
+    restoreModalFocusGuard();
   }
 
   function onKey(ev) {
@@ -167,11 +194,11 @@
     });
     // The node drawer is a Bootstrap modal, whose focusin.bs.modal guard
     // redirects focus back into .modal whenever anything outside it gains
-    // focus.  This overlay lives on document.body — outside .modal — so
-    // inputs inside it (e.g. the retire reason textarea) could never hold
-    // focus.  Keep focusin events from reaching Bootstrap's document-level
-    // handler; focus is already contained to the topmost overlay, which is
-    // exactly what the guard is trying to enforce anyway.
+    // focus.  jQuery binds that guard on document in the CAPTURE phase,
+    // so it sees the event before it descends to this overlay — a
+    // bubble-phase stopPropagation inside the overlay can never block it.
+    // Suspend the guard while the overlay is open (see cops_confirm
+    // handler) and restore it on dismiss.
     ov.addEventListener('focusin', function (ev) {
       ev.stopPropagation();
     });
@@ -183,6 +210,7 @@
     dismiss();
     overlay = build(spec);
     document.body.appendChild(overlay);
+    suspendModalFocusGuard();
     document.addEventListener('keydown', onKey, true);
     var yes = overlay.querySelector('.cops-confirm-yes');
     if (yes) yes.focus();

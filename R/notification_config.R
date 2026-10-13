@@ -183,8 +183,10 @@ cops_validate_notification_config <- function(cfg) {
       add(paste("invalid built-in feed:", name)); next
     }
     if (!is.null(rule$immediate) && !boolean(rule$immediate)) add(paste(name, "immediate must be true or false"))
-    for (field in c("hour", "minute", "dow")) {
-      if (!is.null(rule[[field]]) && !number(rule[[field]], 0, switch(field, hour = 23, minute = 59, dow = 6), TRUE)) {
+    for (field in c("hour", "minute", "dow", "repeat_days", "repeat_hours", "repeat_minutes")) {
+      upper <- switch(field, hour = 23, minute = 59, dow = 6,
+        repeat_days = 365, repeat_hours = 23, repeat_minutes = 59)
+      if (!is.null(rule[[field]]) && !number(rule[[field]], 0, upper, TRUE)) {
         add(paste(name, "has invalid", field))
       }
     }
@@ -344,6 +346,22 @@ cops_notify_rule <- function(name) {
   cops_notify_config_refresh()
   r <- COPS_NOTIFICATION_CFG$rules[[name]]
   if (is.null(r)) list(enabled = FALSE, immediate = FALSE) else r
+}
+
+#' Repetition interval for a built-in feed in seconds. `repeat_days` /
+#' `repeat_hours` / `repeat_minutes` are optional per-rule fields; a total of
+#' zero keeps the feed's native behavior (immediate dispatch for event feeds,
+#' the built-in clock schedule for daily_digest/weekly_report). A positive
+#' total turns the feed into a scheduled digest flushed by the worker.
+cops_notify_rule_interval_s <- function(rule) {
+  if (!is.list(rule)) return(0)
+  d <- suppressWarnings(as.integer(rule$repeat_days %||% 0L))[1]
+  h <- suppressWarnings(as.integer(rule$repeat_hours %||% 0L))[1]
+  m <- suppressWarnings(as.integer(rule$repeat_minutes %||% 0L))[1]
+  parts <- c(d, h, m)
+  parts[is.na(parts)] <- 0L
+  total <- parts[1] * 86400 + parts[2] * 3600 + parts[3] * 60
+  if (!is.finite(total) || total < 0) 0 else total
 }
 
 cops_notify_threshold <- function(name) {

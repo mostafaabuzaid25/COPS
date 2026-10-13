@@ -47,6 +47,11 @@ cops_notify_report_activity <- function(con, start, now = Sys.time()) {
 }
 
 cops_notify_report_recipients <- function(report_type) {
+  # Interval-driven feed digests route exactly like their live counterparts.
+  if (!report_type %in% c("daily_digest", "weekly_report") &&
+      report_type %in% names(COPS_NOTIFICATION_CFG$rules)) {
+    return(cops_notify_recipient_groups(NULL, report_type))
+  }
   groups <- if (identical(report_type, "weekly_report")) "weekly_reports" else c("operators", "administrators")
   for (name in groups) {
     group <- cops_notify_group(name)
@@ -133,7 +138,8 @@ cops_notify_report_queue <- function(report_type, date, subject, body, con,
   ids
 }
 
-cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time(), dispatch = TRUE) {
+cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time(), dispatch = TRUE,
+                                      run_label = NULL) {
   close_con <- is.null(con)
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -193,13 +199,14 @@ cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time()
       clusters_summary, "",
       "Open counts include incidents that began before this reporting period.",
       "COPS Cluster Operations", sep = "\n")
-    weekly$message_ids <- cops_notify_report_queue("weekly_report", weekly$week_end,
+    weekly$message_ids <- cops_notify_report_queue("weekly_report", run_label %||% weekly$week_end,
       subject, body, con, now, dispatch, body_html = rendered$html)
   }
   invisible(weekly)
 }
 
-cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(), dispatch = TRUE) {
+cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(), dispatch = TRUE,
+                                     run_label = NULL) {
   close_con <- is.null(con)
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -243,10 +250,70 @@ cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(),
       daily_summary, "",
       "Open counts include incidents that began before today.",
       "COPS Cluster Operations", sep = "\n")
-    digest$message_ids <- cops_notify_report_queue("daily_digest", today,
+    digest$message_ids <- cops_notify_report_queue("daily_digest", run_label %||% today,
       subject, body, con, now, dispatch, body_html = rendered$html)
   }
   invisible(digest)
+}
+
+# Events belonging to a feed inside a digest window. Recovery digests use the
+# incident's resolved_at; every other feed uses first_seen — matching the
+# moment the event would have dispatched had it been immediate.
+cops_notify_feed_events <- function(con, feed, window_start, now = Sys.time()) {
+  bound <- format(window_start, "%Y-%m-%dT%H:%M:%S%z")
+  until <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  rows <- DBI::dbGetQuery(con,
+    "SELECT event_id, event_type, category, severity, status, hostname,
+            summary, first_seen, resolved_at
+       FROM events WHERE first_seen >= ? OR resolved_at >= ?",
+    params = list(bound, bound))
+  if (!nrow(rows)) return(rows[0, , drop = FALSE])
+  keep <- vapply(seq_len(nrow(rows)), function(i) {
+    ev <- list(status = rows$status[i], event_type = rows$event_type[i],
+               category = rows$category[i], severity = rows$severity[i])
+    if (!identical(cops_notify_feed_for_event(ev), feed)) return(FALSE)
+    stamp <- cops_notify_parse_time(
+      if (identical(feed, "recovery_alerts")) rows$resolved_at[i] else rows$first_seen[i])
+    !is.na(stamp) && stamp >= window_start && stamp <= now
+  }, logical(1))
+  rows[keep, , drop = FALSE]
+}
+
+cops_notify_feed_digest <- function(feed, con, now = Sys.time(),
+                                    window_start, dispatch = TRUE) {
+  events <- cops_notify_feed_events(con, feed, window_start, now)
+  if (!nrow(events)) return(invisible(character()))
+  label <- gsub("_", " ", feed, fixed = TRUE)
+  sev_rank <- c(CRITICAL = 1L, HIGH = 2L, WARNING = 3L, INFO = 4L)
+  rank <- sev_rank[toupper(as.character(events$severity))]
+  rank[is.na(rank)] <- 5L
+  events <- events[order(rank, events$first_seen, method = "radix"), , drop = FALSE]
+  fmt <- function(x) format(cops_notify_parse_time(x), "%Y-%m-%d %H:%M %Z")
+  shown <- utils::head(events, 50L)
+  lines <- vapply(seq_len(nrow(shown)), function(i) {
+    host <- cops_or_dash(shown$hostname[i], "fleet")
+    resolved <- cops_notify_parse_time(cops_or_dash(shown$resolved_at[i], ""))
+    stamp <- if (identical(feed, "recovery_alerts") && !is.na(resolved)) {
+      format(resolved, "%Y-%m-%d %H:%M %Z")
+    } else fmt(shown$first_seen[i])
+    paste0("- [", toupper(shown$severity[i]), "] ", host, " — ",
+           cops_or_dash(shown$summary[i], shown$event_type[i]), " (", stamp, ")")
+  }, character(1))
+  if (nrow(events) > nrow(shown)) {
+    lines <- c(lines, paste0("… and ", nrow(events) - nrow(shown), " more."))
+  }
+  period <- paste0(format(window_start, "%Y-%m-%d %H:%M %Z"), " — ",
+                   format(now, "%Y-%m-%d %H:%M %Z"))
+  tag <- cops_notify_dev_tag()
+  subject <- paste0(tag, if (nzchar(tag)) " " else "",
+    "[COPS] ", tools::toTitleCase(label), " digest — ", nrow(events),
+    " event(s), ", period)
+  body <- paste0("COPS ", tools::toTitleCase(label), " Digest\n",
+    "Period: ", period, "\n\n",
+    paste(lines, collapse = "\n"), "\n\n",
+    "COPS Cluster Operations\n")
+  cops_notify_report_queue(feed, format(now, "%Y%m%d%H%M"), subject, body,
+                           con, now, dispatch)
 }
 
 # Called by the worker after evaluation. Due checks use the worker's local
@@ -259,22 +326,46 @@ cops_notify_schedule_reports <- function(con = NULL, now = Sys.time()) {
   cops_notify_init_db(con)
   local <- as.POSIXlt(now)
   results <- list()
-  for (type in c("daily_digest", "weekly_report")) {
-    config <- COPS_NOTIFICATION_CFG$rules[[type]]
+  last_run <- function(type) {
+    row <- DBI::dbGetQuery(con,
+      "SELECT max(generated_at) AS g FROM report_runs WHERE report_type = ?",
+      params = list(type))
+    cops_notify_parse_time(row$g[1])
+  }
+  for (name in names(COPS_NOTIFICATION_CFG$rules)) {
+    config <- COPS_NOTIFICATION_CFG$rules[[name]]
     if (!isTRUE(config$enabled)) next
+    interval <- cops_notify_rule_interval_s(config)
+    if (interval > 0) {
+      # Repetition cadence: due once the previous run is at least one interval
+      # old. The first run covers only the last interval — never full history.
+      last <- last_run(name)
+      if (!is.na(last) && as.numeric(difftime(now, last, units = "secs")) < interval) next
+      window_start <- if (is.na(last)) now - interval else last
+      label <- format(now, "%Y%m%d%H%M")
+      results[[name]] <- if (name == "weekly_report") {
+        cops_notify_weekly_report(TRUE, con, now, dispatch = FALSE, run_label = label)
+      } else if (name == "daily_digest") {
+        cops_notify_daily_digest(TRUE, con, now, dispatch = FALSE, run_label = label)
+      } else {
+        cops_notify_feed_digest(name, con, now, window_start, dispatch = FALSE)
+      }
+      next
+    }
+    if (!name %in% c("daily_digest", "weekly_report")) next
     hour <- suppressWarnings(as.integer(config$hour %||% 0L))
     minute <- suppressWarnings(as.integer(config$minute %||% 0L))
     if (length(hour) != 1L || is.na(hour) || hour < 0L || hour > 23L ||
         length(minute) != 1L || is.na(minute) || minute < 0L || minute > 59L) next
     if (local$hour * 60L + local$min < hour * 60L + minute) next
-    if (type == "weekly_report") {
+    if (name == "weekly_report") {
       dow <- suppressWarnings(as.integer(config$dow %||% 1L))
       if (length(dow) != 1L || is.na(dow) || dow < 0L || dow > 6L || dow != local$wday) next
     }
-    run_id <- paste(type, format(now, "%Y-%m-%d"), sep = ":")
+    run_id <- paste(name, format(now, "%Y-%m-%d"), sep = ":")
     if (nrow(DBI::dbGetQuery(con, "SELECT run_id FROM report_runs WHERE run_id=?",
                           params = list(run_id)))) next
-    results[[type]] <- if (type == "weekly_report") {
+    results[[name]] <- if (name == "weekly_report") {
       cops_notify_weekly_report(TRUE, con, now, dispatch = FALSE)
     } else cops_notify_daily_digest(TRUE, con, now, dispatch = FALSE)
   }
