@@ -13,6 +13,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Frontend audit fixes + verification harness hardening
+
+- **`rack_view` hydration race**: `output$racks_view` read
+  `rack_paint_marked()` and then wrote it in the same render — the
+  reactive self-invalidation queued a second render that collided with
+  the in-flight one, producing client-side "unexpected state" errors.
+  The read is now `isolate()`d (`R/app_server.R`), preserving the
+  once-only paint message without re-queuing.
+- **UI verifier stale-fixture trap**: `bin/cops-ui-verify` defaulted to
+  fixed port `43838`; a leftover fixture holding that port made the
+  readiness loop accept the stale instance and drove mutated state
+  (cancelled jobs, cleared SEL markers) as phantom test failures.  The
+  harness now binds an ephemeral port by default and asserts the
+  spawned PID is alive before accepting readiness.
+- **Responsive overflow**: every `.shiny-input-container` carried
+  Bootstrap's fixed `300px`; grid/flex tracks (`1fr`, implicit `auto`)
+  used the control's max-content as their minimum, so toolbar rows
+  blew past the viewport at ≤1024px.  Global shrink cap plus
+  `minmax(0,1fr)`/`flex-wrap` on racks, slurm, network, jobs, config
+  toolbars and the admin appbar — responsive sweep `81/81` across
+  eight widths with zero console errors.
+- **Paged-table listener leak**: re-rendered tables left document
+  listeners attached.  Handlers are now namespaced per instance
+  (`Paged._nsSeq`) and self-remove when their table is detached
+  (`www/cops-paged-table.js`); confirm-modal `focusin` propagation no
+  longer steals input focus inside Bootstrap modal contexts
+  (`www/confirm-modal.js`).
+- **Audit deliverables**: `docs/review/{frontend,backend,agent-rollout}-audit.md`,
+  `docs/review/verification-matrix.md`, and closing sections in
+  `docs/review/baseline-inventory.md` + the UI-harness trap note in
+  `docs/troubleshooting.md`.
+
 ### Single-profile contract, placement truth + theme persistence
 
 - **Canonical profile registry** (`R/profile_registry.R`):

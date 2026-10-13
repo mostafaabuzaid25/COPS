@@ -285,6 +285,24 @@ Check notification outbox/attempt state and the host mail logs.
 
 Expected behavior. Historical view is display-only and cannot authorize live power, scheduler, SEL-clear, or console mutation. Return to LIVE/current evidence and retry after normal authorization/safety checks pass.
 
+## UI verification harness misbehaves
+
+`bin/cops-ui-verify` spins a seeded fixture on an ephemeral port and
+drives it with Playwright. Two failure modes that look like app bugs
+but aren't:
+
+- **A stale fixture already holds the requested `--port`.** The spawned
+  app exits on bind failure; the readiness loop now checks the spawned
+  PID is alive and aborts with "a stale instance is holding it" — kill
+  the leftover `shiny::runApp` process (`pgrep -fa 43838` or the port
+  shown) and re-run.
+- **State-mutating checks leave residue.** A run that was interrupted
+  mid-way can leave cancelled engine jobs, cleared SEL markers, retired
+  assets, or interactive collection leases in its `$WORK` dir; pointing
+  the driver at that instance again reproduces phantom failures.
+  Always let the harness create a fresh fixture rather than reusing a
+  kept one for assertion runs.
+
 ## Useful focused tests
 
 ```bash

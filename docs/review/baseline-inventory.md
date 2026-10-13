@@ -112,3 +112,18 @@ fleet label counts 8 ms, dashboard summary 101 ms.
   machine (QUEUED→…→VERIFYING→COMPLETED), retry chains, fleet update-all
   (gated `COPS_AGENT_UPDATE_ALL`), rollout plan endpoint. Phase 4 audits
   depth, not greenfield.
+
+## Follow-on phases — where the evidence lives
+
+- **Phase 2 frontend**: `docs/review/frontend-audit.md` — five real
+  defects fixed (rack_view hydration race, verify-harness port
+  collision, paged-table listener leak, 300px-input/grid overflow,
+  admin appbar wrap) + responsive sweep `81/81` + full suite `232/232`.
+- **Phase 3 backend**: `docs/review/backend-audit.md` — authz,
+  pagination, concurrency, error paths audited clean; limitations
+  itemized.
+- **Phase 4 agent lifecycle**: `docs/review/agent-rollout-audit.md` —
+  update state machine, ring rollout, reconcile and resilience
+  verified end-to-end.
+- **Cross-cutting**: `docs/review/verification-matrix.md` — every
+  issue's severity/root-cause/fix/regression/status.
