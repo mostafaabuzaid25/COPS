@@ -4645,7 +4645,7 @@ server <- function(input, output, session) {
     issues_clear_pending(nonce)
     cops_browser_confirm(session,
       title = "Clear all reachable SEL logs?",
-      message = "COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI; the unified service may use one audited LANplus fallback when an agent cannot execute), verify each result, and publish a fresh snapshot.",
+      message = "COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI; the unified out-of-band service may use one audited LANplus fallback when an agent cannot execute), verify each result, and publish a fresh snapshot.",
       confirm_label = "Archive and Clear SEL",
       severity = "danger",
       confirm_id = "issues_clear_confirm",

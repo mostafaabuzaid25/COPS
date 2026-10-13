@@ -107,7 +107,7 @@ DBI::dbExecute(acon,
      (session_id_hash, username, auth_method, created_at,
       last_activity_at, expires_at, status)
    VALUES (?,?,?,?,?,?,'ACTIVE')",
-  list(as.character(openssl::sha256(tok)), "ops", "test", ts, ts, exp))
+  list(as.character(openssl::sha256(tok)), "ops", "cas", ts, ts, exp))
 cops_auth_db_close(acon)
 
 api <- function(path, qs = "")

@@ -9,7 +9,7 @@ expect_lt <- function(actual, bound, message) {
   if (!isTRUE(actual < bound)) stop(message, ": got ", actual, ", expected < ", bound, call. = FALSE)
 }
 
-snapshot <- cops_cache_read()
+snapshot <- cops_cache_read_full()  # full tier: flow/tree analysis needs network+inventory subtrees
 if (is.null(snapshot) || is.null(snapshot$nodes) || length(snapshot$nodes) == 0L) {
   cat("SKIP: no merged snapshot available\n")
   q("no", 0, FALSE)

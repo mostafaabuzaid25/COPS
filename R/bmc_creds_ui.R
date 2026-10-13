@@ -25,7 +25,7 @@ cops_bmc_creds_ui <- function(wrap = TRUE) {
     ),
     cops_config_panel(
       "Asset bindings",
-      subtitle = "Map an asset/hostname (or alias) to a credential profile. LANplus Power/SEL/SOL resolve the profile through this map.",
+      subtitle = "Map an asset/hostname (or alias) to a credential profile. Out-of-band LANplus Power/SEL/SOL actions resolve the profile through this map.",
       icon_name = "link",
       div(class = "cops-config-datatable", uiOutput("bmc_cred_bindings")),
       div(class = "cops-config-control-grid",

@@ -120,6 +120,21 @@ Sys.setenv(COPS_AUTH_DB = file.path(root, "auth.sqlite"),
            COPS_AUTH_MODE_FILE = file.path(root, "auth-mode.json"),
            COPS_SUPERUSERS = "")
 writeLines('{"version":1,"mode":"NORMAL"}', Sys.getenv("COPS_AUTH_MODE_FILE"))
+# Fixture auth config: root-only local login is the production default, so
+# the perf user must be an explicit allowed local principal.  cops_auth_cfg()
+# re-reads config/auth.yml relative to cwd — point it at the fixture root.
+dir.create(file.path(root, "config"), recursive = TRUE, showWarnings = FALSE)
+writeLines(c(
+  "default:",
+  "  auth:",
+  "    mode: cas",
+  "    local:",
+  "      enabled: true",
+  "      allowed_users:",
+  "        - perfuser"),
+  file.path(root, "config", "auth.yml"))
+perf_wd <- setwd(root)
+on.exit(setwd(perf_wd), add = TRUE)
 cops_auth_init_db()
 
 # Mock Linux/SSSD provider with call counters — one login must not fork
@@ -202,6 +217,7 @@ ok_n <- sum(vapply(tokens, function(tk)
 expect(ok_n == 100L, "100 minted sessions all restore")
 cat(sprintf("  [bench] 100 session restores: %.2fs total\n",
             as.numeric(difftime(Sys.time(), t1, units = "secs"))))
+setwd(perf_wd)  # repo-relative readLines resume below; on.exit still guards
 
 # --- 7. Landing summary: no snapshot parse ----------------------------------
 expect(grepl("cops_landing_summary", paste(readLines("R/read_models.R",

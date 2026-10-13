@@ -346,6 +346,7 @@ cops_bmc_creds_test <- function(actor, asset, runner = NULL,
   res <- cops_oob_exec(ep, "power.status", timeout = timeout, runner = runner)
   status <- if (isTRUE(res$ok)) "reachable" else switch(
     cops_or_dash(res$error_code, "ipmi_command_failed"),
+    # out-of-band transport error codes
     lanplus_authentication_failed = "authentication_failed",
     lanplus_unreachable = "unreachable",
     operation_timeout = "timeout",

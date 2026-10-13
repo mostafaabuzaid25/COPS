@@ -17,7 +17,7 @@ expect_lt <- function(actual, bound, message) {
 }
 
 # Only run the live-snapshot checks when a merged snapshot exists.
-snapshot <- cops_cache_read()
+snapshot <- cops_cache_read_full()  # full tier: flow/tree analysis needs network+inventory subtrees
 if (is.null(snapshot) || is.null(snapshot$nodes) || length(snapshot$nodes) == 0) {
   cat("SKIP: no merged snapshot available\n")
   q("no", 0, FALSE)
