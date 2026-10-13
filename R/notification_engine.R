@@ -91,12 +91,15 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
           paste0(nm, " SSH reachable"), con)
         if (!is.null(rec)) events <- c(events, list(rec))
       } else if (ssh_now %in% c("unreachable", "timeout", "failed", "error", "offline") && ssh_prev == "reachable") {
-        events <- c(events, list(cops_notify_event(
+        ev <- cops_notify_event(
           event_type = "SSH_UNREACHABLE", category = "SSH", severity = "HIGH", status = "OPEN",
           summary = paste0(nm, " is SSH unreachable"),
-          details = ssh_now, hostname = nm, current_value = ssh_now,
+          details = ssh_now, hostname = nm, cluster = n$cluster, rack = n$rack,
+          current_value = ssh_now,
           previous_value = ssh_prev, recommendation = "Check SSH reachability and node power."
-        )))
+        )
+        ev$component <- "ssh"
+        events <- c(events, list(ev))
       }
     }
 
@@ -109,12 +112,15 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
           paste0(nm, " BMC recovered"), con)
         if (!is.null(rec)) events <- c(events, list(rec))
       } else if (tolower(bmc_now) %in% c("unreachable", "timeout", "failed", "error", "offline") && bmc_prev %in% c("ok","OK")) {
-        events <- c(events, list(cops_notify_event(
+        ev <- cops_notify_event(
           event_type = "BMC_UNREACHABLE", category = "BMC", severity = "HIGH", status = "OPEN",
           summary = paste0(nm, " is BMC unreachable"),
-          details = bmc_now, hostname = nm, current_value = bmc_now,
+          details = bmc_now, hostname = nm, cluster = n$cluster, rack = n$rack,
+          current_value = bmc_now,
           previous_value = bmc_prev, recommendation = "Check BMC network and power."
-        )))
+        )
+        ev$component <- "bmc"
+        events <- c(events, list(ev))
       }
     }
 
@@ -130,13 +136,28 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
         next
       }
       if (sl_now %in% c("", "unknown")) next
-      events <- c(events, list(cops_notify_event(
+      ev <- cops_notify_event(
         event_type = "SLURM_NODE_STATE", category = "SLURM", severity = sev, status = "OPEN",
         summary = paste0(nm, " entered ", toupper(sl_now)),
         details = n$slurm$reason %||% "", hostname = nm,
+        cluster = n$cluster, rack = n$rack,
         current_value = toupper(sl_now), previous_value = toupper(sl_prev),
         recommendation = "Review Slurm state and drain reason."
-      )))
+      )
+      # Component is display/DB evidence only — it is assigned after the
+      # constructor so the event fingerprint stays component-free and
+      # recovery matching is unaffected.
+      ev$component <- "slurm"
+      ev$cpu_allocated <- cops_or_dash(n$slurm$cpu_allocated, "")
+      ev$cpu_total <- cops_or_dash(n$slurm$cpu_total, "")
+      mem_mb <- function(v) {
+        v <- cops_or_dash(v, "")
+        if (nzchar(v)) paste0(v, " MB") else ""
+      }
+      ev$memory_allocated <- mem_mb(n$slurm$memory_allocated_mb)
+      ev$memory_total <- mem_mb(n$slurm$memory_total_mb)
+      ev$partitions <- cops_or_dash(n$slurm$partitions, "")
+      events <- c(events, list(ev))
     }
   }
 
@@ -166,14 +187,16 @@ cops_notify_diff_infra <- function(curr, prev, con) {
       if (!is.null(rec)) events <- c(events, list(rec))
     } else if (q_now %in% c("unavailable", "unreachable") &&
                q_prev %in% c("good", "stale")) {
-      events <- c(events, list(cops_notify_event(
+      ev <- cops_notify_event(
         event_type = "SNMP_UNREACHABLE", category = "SNMP",
         severity = "HIGH", status = "OPEN", source = "snmp",
         summary = paste0(nm, " (", cls, ") is SNMP unreachable"),
-        details = q_now, hostname = nm, current_value = q_now,
+        details = q_now, hostname = nm, rack = a$rack, current_value = q_now,
         previous_value = q_prev,
         recommendation = paste0("Check management network and the ",
-                                cls, " SNMP agent/credential."))))
+                                cls, " SNMP agent/credential."))
+      ev$component <- "snmp"
+      events <- c(events, list(ev))
     }
     # Device-normalized events (threshold/alarm records the profile
     # emitted) enter the same event pipeline — dedupe keys on

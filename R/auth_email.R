@@ -288,9 +288,31 @@ cops_send_access_pending_email <- function(username) {
 cops_send_access_approved_email <- function(username) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("access_approved",
-                                       list(username = username), html = TRUE)
-  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
+  # The approval mail walks the user through trusting the server CA, so the
+  # certificate is attached and its identity fields rendered — when no CA is
+  # configured the mail still sends with an explicit "not attached" note.
+  ca <- tryCatch(cops_mgmt_ca_paths()$ca_crt, error = function(e) "")
+  have_ca <- nzchar(ca) && file.exists(ca)
+  data <- list(
+    username = username,
+    ca_filename = if (have_ca) basename(ca) else "(no CA attached — request it from the administrator)",
+    ca_fingerprint = if (have_ca) cops_cert_fingerprint(ca) else "—",
+    ca_expires = if (have_ca) cops_cert_expiry(ca) else "—"
+  )
+  rendered <- cops_notification_render("access_approved", data, html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html,
+                  attachments = if (have_ca) ca else NULL)
+}
+
+#' Expiry date ("Oct 13 00:00:00 2030 GMT") of a PEM certificate via the
+#' openssl binary — display evidence for CA-attachment mails.
+cops_cert_expiry <- function(path) {
+  out <- tryCatch(
+    system2("openssl",
+            c("x509", "-in", shQuote(path), "-noout", "-enddate"),
+            stdout = TRUE, stderr = TRUE),
+    error = function(e) character(0))
+  sub("^notAfter=", "", trimws(paste(out, collapse = " ")))
 }
 
 #' SHA-256 fingerprint of a PEM certificate via the openssl binary.

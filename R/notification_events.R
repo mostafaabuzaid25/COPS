@@ -58,6 +58,11 @@ cops_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
     params = list(fingerprint))
   if (nrow(ev) == 0) return(NULL)
 
+  opened <- cops_notify_parse_time(ev$first_seen[1])
+  resolved <- cops_notify_parse_time(now)
+  duration_secs <- if (!is.na(opened) && !is.na(resolved))
+    as.numeric(difftime(resolved, opened, units = "secs")) else NA_real_
+
   list(
     event_id = ev$event_id[1],
     event_type = "RECOVERY",
@@ -71,6 +76,8 @@ cops_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
     source = ev$source[1],
     summary = summary,
     details = paste("Condition cleared. Original:", ev$summary[1]),
+    original_summary = ev$summary[1],
+    duration = cops_notify_duration_text(duration_secs),
     first_seen = ev$first_seen[1],
     last_seen = ev$last_seen[1],
     resolved_at = now,
@@ -82,4 +89,18 @@ cops_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
     snapshot_timestamp = now,
     metadata = list()
   )
+}
+
+#' Human-readable incident duration ("2d 4h", "3h 12m", "45m") — empty when
+#' the interval is unknown or malformed.
+cops_notify_duration_text <- function(secs) {
+  s <- suppressWarnings(as.numeric(secs)[1])
+  if (!is.finite(s) || s < 0) return("")
+  d <- floor(s / 86400)
+  h <- floor((s %% 86400) / 3600)
+  m <- floor((s %% 3600) / 60)
+  if (d > 0) sprintf("%dd %dh", d, h)
+  else if (h > 0) sprintf("%dh %dm", h, m)
+  else if (m > 0) sprintf("%dm", m)
+  else sprintf("%ds", floor(s))
 }

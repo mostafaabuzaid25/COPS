@@ -1,12 +1,13 @@
 <h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Slurm state change</h1>
 
 <div class="email-section email-alert-warning" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #FFD43B; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">{{hostname}} entered {{current_state}}</h2>
+  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">{{hostname}} entered {{current_value}}</h2>
   <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Cluster:</strong> {{cluster}}<br>
-  <strong style="color:#F4F7FB;">Previous state:</strong> {{previous_state}}<br>
-  <strong style="color:#F4F7FB;">Drain/down reason:</strong> {{reason}}<br>
-  <strong style="color:#F4F7FB;">Timestamp:</strong> {{timestamp}}</p>
+  <strong style="color:#F4F7FB;">Partitions:</strong> {{partitions}}<br>
+  <strong style="color:#F4F7FB;">Previous state:</strong> {{previous_value}}<br>
+  <strong style="color:#F4F7FB;">Drain/down reason:</strong> {{details}}<br>
+  <strong style="color:#F4F7FB;">Timestamp:</strong> {{first_seen}}</p>
   <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">CPU allocation:</strong> {{cpu_allocated}} / {{cpu_total}}<br>
-  <strong style="color:#F4F7FB;">Memory allocation:</strong> {{memory_allocated}}</p>
+  <strong style="color:#F4F7FB;">Memory allocation:</strong> {{memory_allocated}} / {{memory_total}}</p>
   <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Recommendation:</strong> {{recommendation}}</p>
 </div>

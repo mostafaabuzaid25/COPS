@@ -46,6 +46,21 @@ COPS_BRAND_EMAIL_TEMPLATES <- c(
 )
 
 if (exists("COPS_NOTIFICATION_TEMPLATES")) {
+  COPS_BRAND_EMAIL_PREHEADERS <- c(
+    access_approved = "Your COPS access request was approved",
+    access_pending = "Your COPS access request is pending review",
+    temporary_password = "A temporary COPS password was issued",
+    password_changed = "Your COPS password was changed",
+    critical_alert = "COPS infrastructure alert",
+    recovery = "A COPS incident has recovered",
+    sel_alert = "COPS hardware event log alert",
+    slurm_alert = "A node changed Slurm state",
+    maintenance_alert = "COPS maintenance action",
+    power_alert = "COPS power control action",
+    audit_alert = "COPS audit event",
+    daily_digest = "COPS daily digest",
+    weekly_digest = "COPS weekly digest"
+  )
   for (name in COPS_BRAND_EMAIL_TEMPLATES) {
     file_name <- gsub("_", "-", name)
     body <- cops_email_template_body(file_name)
@@ -53,7 +68,9 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       if (is.null(COPS_NOTIFICATION_TEMPLATES[[name]])) {
         COPS_NOTIFICATION_TEMPLATES[[name]] <- list()
       }
-      COPS_NOTIFICATION_TEMPLATES[[name]]$html <- cops_email_html_wrap(body)
+      COPS_NOTIFICATION_TEMPLATES[[name]]$html <- cops_email_html_wrap(
+        body, preheader = cops_or_dash(COPS_BRAND_EMAIL_PREHEADERS[[name]],
+                                     "COPS operational notification"))
     }
   }
 
