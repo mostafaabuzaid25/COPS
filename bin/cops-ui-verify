@@ -26,6 +26,7 @@ KEEP=0
 LIVE=0
 SETUP=0
 LOGIN=0
+DRIVER="${COPS_UI_DRIVER:-verify.js}"
 LIVE_URL="${COPS_UI_LIVE_URL:-http://127.0.0.1:3838}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -33,6 +34,7 @@ while [ $# -gt 0 ]; do
     --live) LIVE=1 ;;
     --setup) SETUP=1 ;;
     --login) LOGIN=1 ;;
+    --driver) DRIVER="$2"; shift ;;
     --url) LIVE_URL="$2"; shift ;;
     --port) PORT="$2"; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -261,9 +263,9 @@ elif [ "$LOGIN" = 1 ]; then
     node tests/ui/login-landing.js "http://127.0.0.1:$PORT" "$RESULTS"
   RC=$?
 else
-  echo "[verify] running Playwright driver"
+  echo "[verify] running Playwright driver ($DRIVER)"
   NODE_PATH="$PW_PATH" \
-    node tests/ui/verify.js "http://127.0.0.1:$PORT" "$TOKEN" "$RESULTS" "$WORK"
+    node "tests/ui/$DRIVER" "http://127.0.0.1:$PORT" "$TOKEN" "$RESULTS" "$WORK"
   RC=$?
 fi
 

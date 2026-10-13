@@ -13,6 +13,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Per-feed repeat intervals (dd/hh/mm) for built-in event feeds
+
+- Every built-in feed under **Config > Notifications > Settings & Routing >
+  Built-in Event Feeds** now carries `Repeat every` day/hour/minute
+  dropdowns.  `0/0/0` keeps native behavior (event feeds dispatch each
+  event immediately; `daily_digest`/`weekly_report` keep their clock
+  schedule).  A positive interval converts the feed into a scheduled
+  digest: matching events accumulate and the worker sends one batched
+  summary per interval, deduplicated via `report_runs` and routed to the
+  feed's normal recipient groups (`R/notification_digest.R`,
+  `cops_notify_feed_digest`).  For the two report feeds a positive
+  interval replaces the clock schedule without changing report content.
+- Engine: the event→feed category mapping is extracted into
+  `cops_notify_feed_for_event()` so live dispatch and digest windows
+  classify events identically; `cops_notify_rule_match()` returns
+  non-immediate when a feed has an interval configured.
+- Validation: `repeat_days` (0–365), `repeat_hours` (0–23),
+  `repeat_minutes` (0–59) are validated per rule in
+  `cops_validate_notification_config`.
+- `bin/cops-ui-verify` gains `--driver <file>` so focused drivers
+  (`tests/ui/notify-feeds.js`) reuse the isolated fixture.
+
 ### Frontend audit fixes + verification harness hardening
 
 - **`rack_view` hydration race**: `output$racks_view` read

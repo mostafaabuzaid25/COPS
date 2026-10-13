@@ -1,0 +1,87 @@
+[
+  {
+    "name": "critical_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "high_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "warning_digest dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "recovery_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "sel_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "slurm_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "maintenance_actions dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "power_actions dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "hardware_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "security_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "collection_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "audit_alerts dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "daily_digest dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "weekly_report dd/hh/mm selects",
+    "ok": true,
+    "extra": "found 3/3"
+  },
+  {
+    "name": "sel_alerts repeat_minutes persisted",
+    "ok": true,
+    "extra": "value=5"
+  },
+  {
+    "name": "notifications.yml persisted repeat_minutes: 5",
+    "ok": true,
+    "extra": "/tmp/cops-ui-verify.dulQMR/config/notifications.yml"
+  },
+  {
+    "name": "zero console/page errors",
+    "ok": true,
+    "extra": ""
+  }
+]

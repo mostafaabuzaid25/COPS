@@ -64,6 +64,24 @@ notification and respect per-recipient hourly/pending caps. The `audit_alerts`
 rule is fired from `cops_audit_log()` and deliberately excludes login/logout,
 rule triggers, and mail transport events to avoid noise.
 
+### Repeat interval (dd/hh/mm)
+
+Every feed row carries **Repeat every** `dd`/`hh`/`mm` dropdowns that turn the
+feed into a scheduled digest flushed by the notification worker:
+
+- `0 dd / 0 hh / 0 mm` keeps the feed's native behavior — event feeds dispatch
+  each event immediately, while `daily_digest` and `weekly_report` keep their
+  built-in clock schedule (hour/minute, and day-of-week for the weekly).
+- Any positive interval makes the feed a digest: matching events accumulate in
+  the event store and the worker emails one batched summary each interval.
+  The window covers events since the previous run (or the last interval on the
+  first run — enabling a feed never mails historical backlog).
+- For `daily_digest` and `weekly_report`, a positive interval replaces the
+  clock schedule; the report content itself is unchanged.
+
+Feed digests use the feed's normal recipient routing and respect the same
+flood limits as every other notification.
+
 Rule names are not user-entered. COPS derives each name from the executable
 condition and scope, for example `CPU Temperature (max) | All infrastructure |
 >= 85` or `slurmd.service | Cluster Pioneer | not running`. Generated
@@ -284,7 +302,10 @@ while preserving delivery results. Paused notifications skip evaluation and
 remote custom-rule execution.
 
 Daily and weekly reports are scheduled by the worker using the host timezone,
-after their configured time (Sunday is `dow: 0`). The `report_runs` period claim
+after their configured time (Sunday is `dow: 0`) — or by their `dd`/`hh`/`mm`
+repeat interval when one is configured, measured from the previous run.
+Every built-in feed can also opt into interval digests the same way (see
+"Repeat interval" above). The `report_runs` period claim
 and queued messages commit together, so repeated timer runs cannot create the
 same report twice. Reports count incident identities across built-in and custom
 metric/service rules, exclude synthetic tests, and include unresolved incidents
