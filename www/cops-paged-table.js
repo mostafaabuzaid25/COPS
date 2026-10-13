@@ -339,6 +339,7 @@
   // working across re-renders.  jQuery delegation is preferred because
   // selectize drives selectInput changes via $input.trigger('change') —
   // a jQuery-only event a native addEventListener never sees.
+  Paged._nsSeq = 0;
   Paged.prototype.bindFilter = function (param, selector, opts) {
     opts = opts || {};
     var self = this, debT = null;
@@ -355,14 +356,28 @@
       } else apply(el);
     };
     if (window.jQuery) {
-      window.jQuery(document).on(evt, selector, function () {
+      // Namespaced so a detached (re-rendered) table can unsubscribe its own
+      // handler without clobbering listeners other instances registered on
+      // the same event/selector.
+      var ns = evt + '.copsPaged' + (++Paged._nsSeq);
+      var jqFn = function () {
+        if (!document.documentElement.contains(self.el)) {
+          window.jQuery(document).off(ns);   // table gone — self-clean
+          return;
+        }
         handler(this);
-      });
+      };
+      window.jQuery(document).on(ns, selector, jqFn);
     } else {
-      document.addEventListener(evt, function (e) {
+      var fn = function (e) {
+        if (!document.documentElement.contains(self.el)) {
+          document.removeEventListener(evt, fn);
+          return;
+        }
         var el = e.target;
         if (el && el.matches && el.matches(selector)) handler(el);
-      });
+      };
+      document.addEventListener(evt, fn);
     }
   };
 

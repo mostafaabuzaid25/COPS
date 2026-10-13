@@ -83,6 +83,7 @@ body {
   top: 0;
   z-index: 1000;
   display: flex;
+  flex-wrap: wrap;
   min-height: 64px;
   align-items: center;
   gap: 18px;
@@ -124,7 +125,9 @@ body {
 }
 .cops-appbar-meta {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 9px;
   margin-left: auto;
@@ -132,6 +135,10 @@ body {
   font-family: var(--cops-mono);
   font-size: 11px;
 }
+/* Admin time-machine strip: date (150px) + snapshot select (210px) + two
+   buttons must wrap inside the meta row instead of forcing the appbar past
+   the viewport on narrow screens. */
+.cops-appbar-time-machine { flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .cops-appbar-status {
   display: flex;
   min-height: 36px;
@@ -251,8 +258,18 @@ body {
   .cops-main-navigation > .tabbable > .nav-tabs { padding-inline: 10px; }
 }
 
+@media (max-width: 1024px) {
+  /* Only an admin session renders the time-machine strip, and only then can
+     the wrapped appbar grow past the nav's hardcoded 64px sticky offset.
+     In that case unstick the appbar and pin the tab bar to the top — the
+     same contract the compact layout already uses.  Non-admin appbars fit
+     one row and keep their sticky header. */
+  .cops-appbar:has(.cops-appbar-time-machine) { position: relative; }
+  .cops-appbar:has(.cops-appbar-time-machine) ~ .cops-main-navigation > .tabbable > .nav-tabs { top: 0; }
+}
+
 @media (max-width: 680px) {
-  .cops-appbar { position: relative; flex-wrap: wrap; }
+  .cops-appbar { position: relative; }
   .cops-appbar-meta { width: 100%; justify-content: space-between; margin-left: 0; }
   .cops-appbar-actions { min-width: 0; overflow-x: auto; }
   .cops-main-navigation > .tabbable > .nav-tabs { top: 0; }
@@ -1421,6 +1438,13 @@ table.dataTable thead .sorting_desc:after {
 /* Wider node drawer modals (Shiny size = xl -> modal-xl). */
 .modal-xl, .modal-lg { width: 92vw; max-width: 1400px; }
 .modal-xl .modal-body, .modal-lg .modal-body { max-height: 85vh; }
+/* shiny.min.css fixes every .shiny-input-container at width:300px — inside
+   narrow toolbars/cards that fixed width overflows the viewport.  Cap the
+   wrapper at its container (max-width) and let flex/grid tracks shrink it
+   (min-width:0 overrides the auto minimum that otherwise pins the track to
+   300px) so inputs compress instead of forcing page-level horizontal
+   scroll on small viewports. */
+.shiny-input-container { max-width: 100%; min-width: 0; }
 .form-control, .selectize-input {
   background: var(--cops-bg-3) !important; color: var(--cops-text) !important;
   border: 1px solid var(--cops-border-2) !important;
@@ -2339,7 +2363,7 @@ hr { border-color: var(--cops-border); }
 
 .cops-asset-toolbar {
   display: grid;
-  grid-template-columns: auto minmax(360px, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: end;
   gap: 14px;
   margin: 0 0 14px;
@@ -2357,7 +2381,7 @@ hr { border-color: var(--cops-border); }
   align-items: center;
 }
 
-.cops-asset-actions { gap: 7px; }
+.cops-asset-actions { gap: 7px; flex-wrap: wrap; }
 .cops-asset-filters { justify-content: flex-end; gap: 9px; }
 .cops-asset-page-controls { justify-content: flex-end; gap: 9px; }
 .cops-inv-pager { gap: 4px; margin: 0; min-height: 34px; }
@@ -2636,7 +2660,7 @@ hr { border-color: var(--cops-border); }
 
 @media (max-width: 1320px) {
   .cops-asset-kpi-grid { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
-  .cops-asset-toolbar { grid-template-columns: 1fr 1fr; }
+  .cops-asset-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .cops-asset-actions { grid-column: 1 / -1; }
   .cops-asset-filters { justify-content: flex-start; }
 }
@@ -2646,7 +2670,7 @@ hr { border-color: var(--cops-border); }
   .cops-asset-panel-head { align-items: flex-start; flex-direction: column; }
   .cops-asset-hero-tags { justify-content: flex-start; }
   .cops-asset-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cops-asset-toolbar { grid-template-columns: 1fr; }
+  .cops-asset-toolbar { grid-template-columns: minmax(0, 1fr); }
   .cops-asset-actions,
   .cops-asset-filters,
   .cops-asset-page-controls { align-items: stretch; flex-direction: column; }
@@ -4164,7 +4188,9 @@ hr { border-color: var(--cops-border); }
 .cops-kpi-value { font-size: 22px; font-weight: 600; color: var(--cops-text); }
 .cops-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
   color: var(--cops-text-mute); }
-.cops-jobs-filters { display: flex; gap: 10px; margin: 8px 0 12px; align-items: center; }
+.cops-jobs-filters { display: flex; gap: 10px; margin: 8px 0 12px;
+  align-items: center; flex-wrap: wrap; }
+.cops-jobs-filters .form-group { min-width: 0; margin-bottom: 0; }
 .cops-jobs-filters .form-control { max-width: 220px; }
 .cops-jobs-table tr.cops-job-row { cursor: pointer; border-left: 2px solid transparent; }
 /* Bootstrap's .table-striped paints odd rows a fixed #f9f9f9 — near-white
@@ -4279,6 +4305,7 @@ hr { border-color: var(--cops-border); }
 .cops-paged-status { margin: 0 0 8px; }
 .cops-paged-foot {
   display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap;
   padding: 8px 4px 0;
   color: var(--cops-text-dim);
   font-size: 11px;

@@ -1200,7 +1200,7 @@
 
 .cops-network-filter-grid {
   display: grid;
-  grid-template-columns: minmax(170px, 1.12fr) repeat(3, minmax(145px, 1fr));
+  grid-template-columns: minmax(0, 1.12fr) repeat(3, minmax(0, 1fr));
   align-items: end;
   gap: 9px;
   min-width: 0;
@@ -1725,7 +1725,7 @@
   .cops-network-hero { align-items: flex-start; min-height: 0; }
   .cops-network-hero .cops-config-hero-side { display: none; }
   .cops-network-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cops-network-filter-grid { grid-template-columns: 1fr; }
+  .cops-network-filter-grid { grid-template-columns: minmax(0, 1fr); }
   .cops-network-export-actions { flex-wrap: wrap; }
   .cops-network-tabs > .tabbable > .nav-tabs > li > a { padding: 8px 9px; font-size: 9px; }
   .cops-network-panel-head { align-items: flex-start; }

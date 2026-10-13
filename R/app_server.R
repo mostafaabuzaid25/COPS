@@ -1790,7 +1790,10 @@ server <- function(input, output, session) {
       return(div(class = "cops-empty cops-racks-skeleton", role = "status",
                  "Loading current rack state\u2026"))
     }
-    if (!isTRUE(rack_paint_marked()) && !is.null(raw_snapshot())) {
+    # isolate(): a reactive read+write of rack_paint_marked inside this
+    # render would self-invalidate and queue a second render that can
+    # collide with the in-flight one (client logs "unexpected state").
+    if (!isTRUE(isolate(rack_paint_marked())) && !is.null(raw_snapshot())) {
       rack_paint_marked(TRUE)
       session$sendCustomMessage("cops:first-rack-paint", list())
     }

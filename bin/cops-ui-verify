@@ -21,7 +21,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_DIR"
 
-PORT="${COPS_UI_PORT:-43838}"
+PORT="${COPS_UI_PORT:-}"
 KEEP=0
 LIVE=0
 SETUP=0
@@ -39,6 +39,13 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# Ephemeral fixture port by default: a fixed default collides with any
+# leftover fixture instance, and the readiness probe below cannot tell a
+# stale listener from the instance we just spawned (the seeded state then
+# silently belongs to the stale instance and every stateful check fails).
+if [ -z "$PORT" ]; then
+  PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+fi
 
 RESULTS="$APP_DIR/tests/ui/results"
 mkdir -p "$RESULTS"
@@ -233,6 +240,11 @@ if [ "$SETUP" = 1 ]; then
 fi
 
 for i in $(seq 1 60); do
+  if ! kill -0 "$APP_PID" 2>/dev/null; then
+    echo "fixture app exited before serving :$PORT — if the port answers," \
+         "a stale instance is holding it" >&2
+    tail -20 "$WORK/app.log"; exit 2
+  fi
   curl -sf "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break
   sleep 1
   [ "$i" = 60 ] && { echo "app did not start"; tail -20 "$WORK/app.log"; exit 2; }
