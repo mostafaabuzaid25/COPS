@@ -1,14 +1,16 @@
 """Agent configuration: environment variables + /etc/cops-agent/agent.yml.
 
 One binary, one RPM — the *profile* selects which collectors and endpoints
-are enabled.  Profiles:
+are enabled.  ``profile`` is the single canonical classification — the
+same vocabulary as ``COPS_PROFILES`` in R/profile_registry.R on the
+management side.  Legacy tokens (``compute``, ``login``, ``headnode``,
+``switch``, ``infrastructure``…) resolve through ``PROFILE_ALIASES`` at
+this config boundary, so an old ``agent.yml`` keeps working and stores
+canonical values.
 
-    compute      telemetry + identity + local Slurm node identity
-    login        compute + privacy-bounded user activity
-    controller   compute + authoritative Slurm identity-map APIs
-    vm-guest     compute minus in-band IPMI assumptions + guest facts
-    hypervisor   compute + VM inventory through the virt provider
-    generic      minimal telemetry + identity only
+Collector sets are internal plumbing (``compute``/``login``/``controller``/
+``oob``/… in ``PROFILE_COLLECTORS``) — several canonical profiles share a
+collector set through ``ROLE_PROFILE``.
 
 The YAML reader accepts the small ``key: value`` subset we write ourselves;
 JSON is also accepted so configuration-management can emit either.
@@ -20,27 +22,56 @@ import os
 import socket
 import time
 
-PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor",
-            "generic",
-            # Operator-facing node roles (map onto the same collector sets)
-            "management", "cluster-head", "cluster-login",
-            "cpu", "gpu", "storage", "smp", "oob", "dtn",
-            # Device roles — inventory classification merged into profile
-            # (switches, PDUs and rack infrastructure can carry an agent).
-            "network", "pdu", "rack_pdu", "infrastructure", "headnode")
+# Canonical profile vocabulary — mirrors COPS_PROFILES in
+# R/profile_registry.R.  `auto` is a policy, never a stored profile.
+PROFILES = ("gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+            "cluster-head", "cluster-login", "management", "controller",
+            "dtn", "storage",
+            # Infrastructure/SNMP classifications — valid canonical
+            # values a locked config may carry; they run the out-of-band
+            # collector surface and are never offered by management-side
+            # agent install selectors.
+            "network", "pdu", "rack_pdu", "ups", "oob",
+            "environmental", "cooling")
 
-# Role name -> collector profile (setup accepts either form; the stored
-# profile is the role name so the fleet UI shows the operator's intent).
+# Retired tokens -> canonical profile, applied once at the config-file
+# boundary (mirrors COPS_PROFILE_ALIASES on the management side).  These
+# are load-time compatibility shims, not selectable profiles.
+PROFILE_ALIASES = {
+    "compute": "cpu",
+    "login": "cluster-login",
+    "headnode": "cluster-head",
+    "switch": "network",
+    "cluster_head": "cluster-head",
+    "cluster_login": "cluster-login",
+    "vm_guest": "vm-guest",
+    "rack-pdu": "rack_pdu",
+    "rackpdu": "rack_pdu",
+    "rackmountpdu": "rack_pdu",
+    "rackmountedpdu": "rack_pdu",
+    "horizontalpdu": "rack_pdu",
+    "verticalpdu": "pdu",
+    "rds": "storage",
+    # The device-era "infrastructure"/"infra" role ran the out-of-band
+    # collector surface — fold it onto canonical ``oob`` so the agent
+    # keeps serving exactly what it served.
+    "infrastructure": "oob",
+    "infra": "oob",
+}
+
+# Canonical profile -> collector profile.  The stored profile is the
+# canonical name so the fleet UI shows the operator's intent; collectors
+# come from the mapped set below.
 ROLE_PROFILE = {
     "management": "generic",
     "cluster-head": "controller",
     "cluster-login": "login",
     "cpu": "compute", "gpu": "compute", "storage": "compute",
     "smp": "compute", "auto": "generic",
-    # Device roles run the out-of-band collector surface (host health +
-    # SEL only — no workload/scheduler data).
+    # Infrastructure classifications run the out-of-band collector
+    # surface (host health + SEL only — no workload/scheduler data).
     "network": "oob", "pdu": "oob", "rack_pdu": "oob",
-    "infrastructure": "oob", "headnode": "controller",
+    "ups": "oob", "environmental": "oob", "cooling": "oob",
 }
 
 # Collectors each profile enables.  "base" is implicit for all profiles.
@@ -227,7 +258,12 @@ class AgentConfig(object):
             or "auto").lower()
         if self.profile_mode not in ("auto", "locked"):
             self.profile_mode = "auto"
-        profile = pick(["COPS_AGENT_PROFILE"], ["profile"], "auto")
+        profile = str(pick(["COPS_AGENT_PROFILE"], ["profile"], "auto")
+                      or "").strip().lower()
+        # Config-file boundary normalization: a legacy token written by
+        # an older installer/config-management resolves to its canonical
+        # key before validation.
+        profile = PROFILE_ALIASES.get(profile, profile)
         if profile not in PROFILES and profile != "auto":
             profile = "generic"
         self.configured_profile = "" if profile == "auto" else profile

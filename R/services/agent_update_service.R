@@ -1058,9 +1058,9 @@ cops_svc_agent_profile_batch <- function(asset_ids, profile, actor = "",
     return(cops_error("forbidden", "Permission denied: agent.profile.manage"))
   profile <- tolower(trimws(cops_or_dash(profile, "")))
   valid <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
-    c("auto", "cpu", "gpu", "smp", "storage", "cluster-login",
-      "cluster-head", "management", "headnode", "login", "vm-guest",
-      "hypervisor", "dtn", "generic")
+    c("auto", "gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+      "cluster-head", "cluster-login", "management", "controller",
+      "dtn", "storage", "oob")
   if (!nzchar(profile) || !(profile %in% valid))
     return(cops_error("invalid_request",
                       sprintf("unknown profile '%s'", profile)))

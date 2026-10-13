@@ -30,7 +30,7 @@ COPS_PDF_THEME_COLOR <- list(
   network_accent  = '#56B4E9',
   storage_accent  = '#CC79A7',
   infra_accent    = '#7A8797',
-  headnode_accent = '#D55E00',
+  head_accent = '#D55E00',
   unknown_bg  = '#C5CDD7',
   slot_border = '#C6D0DB',
   badge_text  = '#FFFFFF'
@@ -56,7 +56,7 @@ COPS_PDF_THEME_BW <- list(
   network_accent  = NA,
   storage_accent  = NA,
   infra_accent    = NA,
-  headnode_accent = NA,
+  head_accent = NA,
   unknown_bg  = NA,
   slot_border = '#888888',
   badge_text  = '#000000'
@@ -190,10 +190,9 @@ cops_pdf_draw_legend <- function(x, y, w, mode, theme = COPS_PDF_THEME_COLOR) {
     just = c('left', 'centre'),
     gp = gpar(fontfamily = 'mono', fontsize = 4.2, col = theme$text_dim))
 
-  type_ids <- c('gpu', 'cpu', 'smp', 'headnode', 'storage', 'network',
-                'switch', 'vertical_pdu', 'rack_pdu', 'infra')
-  type_labels <- c('GPU', 'CPU', 'SMP', 'Head Node', 'Storage', 'Network',
-                   'Switch', 'Vertical PDU', 'Rack PDU', 'Infra')
+  # Legend is registry-derived: canonical keys + labels, one vocabulary.
+  type_ids <- COPS_PROFILE_KEYS
+  type_labels <- vapply(type_ids, cops_profile_label, '')
   type_colours <- lapply(type_ids, function(id) {
     if (is_bw) '#333333' else cops_profile_color(id)
   })

@@ -142,7 +142,7 @@ Important fields:
 |---|---|
 | `hostname` | canonical COPS inventory identity (matches the agent's `os_hostname`) |
 | `rack`, `ru`, `height` | physical placement |
-| `profile` | single classification field: `cpu`, `gpu`, `smp`, `storage`, `network`, `pdu`, `rack_pdu`, `infrastructure`, `management`, `cluster-head`, `cluster-login`, `controller`, `login`, `hypervisor`, `vm-guest`, `dtn`, `oob`, `generic` |
+| `profile` | single classification field — canonical keys only: `gpu`, `cpu`, `smp`, `vm-guest`, `hypervisor`, `generic`, `cluster-head`, `cluster-login`, `management`, `controller`, `dtn`, `storage`, `network`, `pdu` (vertical), `rack_pdu`, `ups`, `oob`, `environmental`, `cooling` |
 | `bmc_ip` | BMC address when configured — also the canonical agent↔inventory reconciliation key (normalized; the agent reports its in-band-detected BMC IP at enrollment/heartbeat and is matched against this column) |
 | `bmc_user` | username reference only; never a password |
 

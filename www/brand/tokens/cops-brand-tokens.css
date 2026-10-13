@@ -29,12 +29,12 @@
   --cops-status-not-collected: #AAB4C2;
   --cops-hardware-gpu: #009E73;
   --cops-hardware-cpu: #0072B2;
-  --cops-hardware-head-node: #D55E00;
+  --cops-hardware-cluster-head: #D55E00;
   --cops-hardware-storage: #CC79A7;
   --cops-hardware-network: #56B4E9;
-  --cops-hardware-switch: #E69F00;
+  --cops-hardware-ups: #E69F00;
   --cops-hardware-pdu: #F0E442;
-  --cops-hardware-infra: #999999;
+  --cops-hardware-oob: #999999;
   --cops-clusters-pioneer: #A6C8FF;
   --cops-clusters-markov03: #FFD19A;
   --cops-clusters-markov02: #D7A9E3;
@@ -58,12 +58,12 @@
   /* Hardware colors - Okabe-Ito derived qualitative set */
   --cops-hardware-gpu: #009E73;
   --cops-hardware-cpu: #0072B2;
-  --cops-hardware-head-node: #D55E00;
+  --cops-hardware-cluster-head: #D55E00;
   --cops-hardware-storage: #CC79A7;
   --cops-hardware-network: #56B4E9;
-  --cops-hardware-switch: #E69F00;
+  --cops-hardware-ups: #E69F00;
   --cops-hardware-pdu: #F0E442;
-  --cops-hardware-infra: #999999;
+  --cops-hardware-oob: #999999;
 
   /* Cluster identity - intentionally soft */
   --cops-cluster-pioneer: #A6C8FF;

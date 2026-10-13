@@ -322,7 +322,7 @@ cops_api_rack_detail <- function(params, actor, ctx, captures) {
         if (length(v) == 0L || all(is.na(v))) NA else as.character(v))
       node <- rcx$resolve(row$hostname)
       kind <- cops_kind_from_profile(row$profile, row$hostname)
-      row$is_server <- kind %in% c("server", "headnode", "storage")
+      row$is_server <- kind %in% c("server", "head", "storage")
       row$power_state <- cops_or_dash(
         if (!is.null(node)) node$bmc$power_state %||% node$power else NULL,
         "unknown")

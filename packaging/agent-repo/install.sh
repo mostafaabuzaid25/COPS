@@ -118,7 +118,9 @@ BST="${COPS_BOOTSTRAP_TOKEN:-}"
 UPGRADE=0
 MIGRATE=0
 PIN_VER=""
-ROLES="compute management cluster-head cluster-login cpu gpu storage smp oob dtn login controller vm-guest hypervisor generic auto"
+# Canonical profile vocabulary (agent-capable) + `auto` policy + legacy
+# alias spellings accepted for boundary compatibility only.
+ROLES="auto cpu gpu smp vm-guest hypervisor generic cluster-head cluster-login management controller dtn storage oob compute login headnode"
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
 
@@ -1465,7 +1467,7 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     bst_stage SERVICES_STARTED "cops-agent + cops-updater active"
 else
     log "installed; enroll with:  $AGENT_BIN setup <role>"
-    log "roles: compute cpu gpu storage management cluster-head cluster-login"
+    log "roles: auto cpu gpu smp storage management cluster-head cluster-login controller dtn vm-guest hypervisor generic oob"
 fi
 
 # Persist the proven edge address — the agent pins heartbeats, mgmt-CA

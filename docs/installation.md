@@ -343,6 +343,18 @@ First-time and lifecycle operations are handled by root-only tools under
   repaired (`REPAIR`), already-canonical rows are `KEEP`, ambiguous rows
   are preserved in a quarantine report — unknown hardware identity or
   placement is never guessed.
+- **`bin/cops-inventory-migrate profiles`** — one-time canonical profile
+  migration for `racks.csv`.  `--check` prints a dry-run report;
+  `--apply` normalizes legacy tokens (`login`→`cluster-login`,
+  `headnode`→`cluster-head`, `switch`→`network`, `compute`→`cpu`,
+  `verticalpdu`→`pdu`, `rack-pdu`→`rack_pdu`, …) through the registry and
+  resolves legacy `infrastructure` rows from authoritative evidence
+  (`snmp_assets.csv` device class, `rack_pdus.csv` bay bindings, registry
+  `physical_profile`, bay-shaped RU).  Ambiguous rows are preserved and
+  flagged for operator review — never guessed, never dropped.  Runs
+  through the locked/atomic `cops_inventory_mutate()` path, is
+  idempotent, and refuses to apply to anything but the canonical
+  inventory file.
 - **`bin/cops-reachability-snapshot`** — captures registry/SNMP evidence
   and writes a reachable-only desired-state inventory plus an excluded
   asset report for unreachable or ambiguous assets.

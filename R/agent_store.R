@@ -14,7 +14,7 @@ if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
 #' Create an enrollment token.  The raw token is returned once and only its
 #' SHA-256 is stored.  `max_uses` = 1 keeps the classic one-time semantics;
 #' >1 mints a bulk token for parallel installs (still TTL-bound).
-cops_agent_enroll_token_create <- function(profile = "compute",
+cops_agent_enroll_token_create <- function(profile = "auto",
                                            created_by = "",
                                            ttl_sec = 86400L,
                                            note = "",
@@ -2097,9 +2097,9 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
       status = "invalid_hostname", message = "bad hostname")))
   }
   profiles <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
-    c("auto", "cpu", "gpu", "smp", "storage", "dtn", "login",
+    c("auto", "gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
       "cluster-head", "cluster-login", "management", "controller",
-      "vm-guest", "hypervisor", "oob", "generic")
+      "dtn", "storage", "oob")
   if (!(role %in% profiles)) role <- "auto"
   version <- cops_agent_install_version()
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")

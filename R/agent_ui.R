@@ -10,12 +10,12 @@
 # Shared helpers (used by the Agent Management page AND the node drawer)
 # ---------------------------------------------------------------------------
 
-#' Canonical profiles — mirrors PROFILES in agent/cops_agent/config.py.
-#' `profile` is the single inventory classification field: it covers agent
-#' COPS_AGENT_PROFILES lives in R/profile_registry.R — the canonical
-#' registry (supports_agent=TRUE entries plus the `auto` policy token).
+#' Canonical profiles live in R/profile_registry.R — COPS_AGENT_PROFILES
+#' (agent=TRUE entries plus the `auto` policy token) is the one selector
+#' vocabulary, mirroring PROFILES in agent/cops_agent/config.py.
 #' "compute" is intentionally absent — CPU is the operator-facing name and
-#' the UI normalizes compute -> cpu on display and persist.
+#' the registry normalizes legacy tokens (compute -> cpu,
+#' login -> cluster-login, headnode -> cluster-head) at every boundary.
 #' "auto" lets the agent re-resolve its own profile on restart (a policy,
 #' never a resolved asset profile).
 
@@ -823,6 +823,7 @@ cops_agent_server <- function(id, actor) {
         detailInput = ns("fleet_view"),
         canProfile = TRUE,
         profiles = as.list(COPS_AGENT_PROFILES),
+        profileLabels = as.list(cops_profile_label_map()),
         emptyText = "No Agents match this filter.",
         emptyHint = "Try clearing a filter or widening the search.",
         columns = list(
@@ -1544,14 +1545,14 @@ cops_tab_agent <- function(node, detail = NULL, actor = "") {
         " No Target Agent registered for this node. ",
         "Enroll it from Config > Infrastructure > Agents.")))
   }
-  profile <- tolower(cops_or_dash(detail$asset$profile, ""))
+  profile <- cops_profile_normalize(cops_or_dash(detail$asset$profile, ""))
   tagList(
     cops_agent_detail_ui(detail, show_actions = TRUE),
-    if (profile %in% c("vm_guest", "vm-guest"))
+    if (identical(profile, "vm-guest"))
       cops_vm_guest_card(detail$asset) else NULL)
 }
 
-#' Login-profile Activity tab content — privacy-bounded.
+#' Cluster-login Activity tab content — privacy-bounded.
 cops_tab_activity <- function(node, detail = NULL, activity = NULL,
                               permitted = FALSE) {
   if (is.null(detail)) {

@@ -4,7 +4,7 @@ Bootstrap flow (the pip install itself carries no enrollment):
 
     pip install --index-url https://cops:<repo-key>@<mgmt>:3836/pypi/simple \
         cops-agent cops-updater
-    cops-agent setup --profile compute --server https://<mgmt>:3836
+    cops-agent setup auto --server https://<mgmt>:3836
 
 The agent generates a private key + CSR locally (key never leaves the host),
 posts the CSR with an enrollment token (separate from the repo key — a
@@ -27,19 +27,28 @@ import subprocess
 import sys
 import urllib.request
 
-from .config import PROFILES, DEFAULT_CONFIG_PATH
+from .config import PROFILES, PROFILE_ALIASES, DEFAULT_CONFIG_PATH
 
 CONFIG_DIR = "/etc/cops-agent"
 
+# Canonical vocabulary only — legacy tokens are accepted through
+# PROFILE_ALIASES but never offered.  `auto` (hardware detection) is the
+# recommended default.
 PROFILE_MENU = [
-    ("1", "compute", "Compute Node"),
+    ("1", "auto", "Auto (hardware detection — recommended)"),
     ("2", "cpu", "CPU Node"),
     ("3", "gpu", "GPU Node"),
-    ("4", "storage", "Storage Node"),
-    ("5", "management", "Management Node"),
-    ("6", "cluster-head", "Cluster Head / Slurm Controller"),
-    ("7", "cluster-login", "Cluster Login Node"),
-    ("8", "generic", "Generic Linux"),
+    ("4", "smp", "SMP Node"),
+    ("5", "storage", "Storage Node"),
+    ("6", "management", "Management Node"),
+    ("7", "cluster-head", "Cluster Head / Slurm Controller"),
+    ("8", "cluster-login", "Cluster Login Node"),
+    ("9", "controller", "Controller"),
+    ("10", "dtn", "Data Transfer Node"),
+    ("11", "vm-guest", "VM Guest"),
+    ("12", "hypervisor", "Hypervisor"),
+    ("13", "oob", "Out-of-Band / Infrastructure"),
+    ("14", "generic", "Generic Linux"),
 ]
 
 def _repo_key_file():
@@ -346,7 +355,7 @@ def _interactive_profile():
         try:
             choice = input("\nProfile [1]: ").strip() or "1"
         except EOFError:
-            return "compute"
+            return "auto"
         for num, key, _ in PROFILE_MENU:
             if choice in (num, key):
                 return key
@@ -380,7 +389,10 @@ def cmd_setup(args):
             except EOFError:
                 token = ""
     if not profile:
-        profile = "compute"
+        profile = "auto"
+    # CLI boundary normalization — a legacy token (compute, login,
+    # headnode, …) resolves to its canonical key before it is written.
+    profile = PROFILE_ALIASES.get(profile, profile)
     if profile not in PROFILES and profile != "auto":
         sys.stderr.write("error: unknown profile %r (choose from %s)\n"
                          % (profile, ", ".join(PROFILES)))

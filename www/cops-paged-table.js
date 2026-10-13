@@ -71,19 +71,12 @@
     })[txt.toLowerCase()] || txt.toUpperCase();
     return pill('AGENT ' + short, agentStateKind(txt));
   }
-  function profileLabel(p) {
+  // Profile labels come from the server-rendered cfg.profileLabels map —
+  // the canonical registry is the single label source; JS keeps only a
+  // title-case fallback for forward-compatible unknown tokens.
+  function profileLabel(p, labels) {
     var t = String(p || 'generic').toLowerCase() || 'generic';
-    var map = { compute: 'CPU', cpu: 'CPU', gpu: 'GPU', smp: 'SMP',
-      login: 'Login', controller: 'Controller', network: 'Network',
-      pdu: 'PDU', rack_pdu: 'Rack PDU', 'rack-pdu': 'Rack PDU',
-      infrastructure: 'Infrastructure', headnode: 'Headnode',
-      vm_guest: 'VM Guest', 'vm-guest': 'VM Guest',
-      hypervisor: 'Hypervisor', generic: 'Generic',
-      management: 'Management', 'cluster-head': 'Cluster Head',
-      cluster_head: 'Cluster Head', 'cluster-login': 'Cluster Login',
-      cluster_login: 'Cluster Login', storage: 'Storage', oob: 'OOB',
-      dtn: 'DTN', auto: 'Auto' };
-    if (map[t]) return map[t];
+    if (labels && labels[t]) return labels[t];
     return t.replace(/[-_]/g, ' ').replace(/\b\w/g, function (c) {
       return c.toUpperCase(); });
   }
@@ -127,10 +120,9 @@
   }
   // cops_agent_profile_select() port — per-row profile dropdown that the
   // delegated data-agent-profile change handler forwards to Shiny.
-  function profileSelect(assetId, current, profiles) {
-    var cur = String(current || '').toLowerCase().replace(/_/g, '-');
-    if (cur === 'compute') cur = 'cpu';
-    if (cur === 'rack-pdu') cur = 'rack_pdu';
+  // `current` arrives pre-normalized server-side (canonical key).
+  function profileSelect(assetId, current, profiles, labels) {
+    var cur = String(current || '').toLowerCase();
     var opts = profiles.slice();
     if (cur && opts.indexOf(cur) < 0) opts.push(cur);
     var html = '';
@@ -139,7 +131,7 @@
     opts.forEach(function (p) {
       html += '<option value="' + esc(p) + '"' +
         (p === cur ? ' selected' : '') + '>' +
-        esc(profileLabel(p)) + '</option>';
+        esc(profileLabel(p, labels)) + '</option>';
     });
     return '<select class="cops-profile-select" data-agent-profile="' +
       esc(assetId) + '" title="Assign agent profile — installs on the node">' +
@@ -661,8 +653,10 @@
           (hasAgent ? agentPill(s(r.state_label || st)) : '') +
           '</div></div></td>' +
         '<td>' + (enrolled && ctl.cfg.canProfile
-                  ? profileSelect(aid, r.profile, ctl.cfg.profiles)
-                  : esc(profileLabel(r.profile))) + '</td>' +
+                  ? profileSelect(aid, r.profile, ctl.cfg.profiles,
+                                  ctl.cfg.profileLabels)
+                  : esc(profileLabel(r.profile,
+                                     ctl.cfg.profileLabels))) + '</td>' +
         '<td><span class="cops-asset-cell">' +
           esc(s(r.location, 'Unracked')) + '</span></td>' +
         '<td>' + pill(s(r.state_label || st), agentStateKind(s(r.state_label || st))) + '</td>' +
@@ -721,8 +715,10 @@
         '<td>' + locCell + '</td>' +
         '<td>' + (canProfile
                   ? profileSelect(aid, r.agent_profile || r.profile,
-                                  ctl.cfg.profiles)
-                  : dashCell(r.profile, true)) + '</td>' +
+                                  ctl.cfg.profiles, ctl.cfg.profileLabels)
+                  : dashCell(profileLabel(r.profile,
+                                          ctl.cfg.profileLabels),
+                             true)) + '</td>' +
         '<td>' + bmcCell + '</td>' +
         '<td>' + dashCell(r.bmc_user, true) + '</td>' +
         '<td>' + dashCell(r.bmc_check, true) + '</td>' +

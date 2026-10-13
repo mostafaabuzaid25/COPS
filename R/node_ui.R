@@ -288,8 +288,9 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)
 
   slurm_applicable <- cops_slurm_applicable(node) &&
-    !(tolower(cops_or_dash(agent_detail$asset$profile, "")) %in%
-        c("storage", "management", "vm-guest", "vm_guest", "hypervisor"))
+    !(cops_profile_normalize(
+        cops_or_dash(agent_detail$asset$profile, "")) %in%
+        c("storage", "management", "vm-guest", "hypervisor"))
 
   has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
 
@@ -1227,10 +1228,10 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   # OOB control plane: explicit capabilities, never inferred from names.
   oob <- tryCatch(cops_oob_capabilities(node, actor = actor),
                   error = function(e) NULL)
-  oob_profile <- tolower(cops_or_dash(
+  oob_profile <- cops_profile_normalize(cops_or_dash(
     agent_detail$asset$profile, cops_or_dash(node$profile, "")))
   # Physical server classes can carry a BMC; PDUs and VM guests cannot.
-  oob_eligible <- !(oob_profile %in% c("pdu", "vm-guest", "vm_guest"))
+  oob_eligible <- !(oob_profile %in% c("pdu", "rack_pdu", "vm-guest"))
   # oob.view gates the whole section (viewer role holds it); empty/NULL
   # actor is the test-harness path and stays visible.
   oob_view <- is.null(actor) || !nzchar(actor) ||
@@ -1448,19 +1449,15 @@ cops_node_power_control_allowed <- function(node) {
   isTRUE(cops_power_interlock(node)$allowed)
 }
 
-# Shared profile choices for commission and edit modals.  `profile` is the
-# single asset classification field — it covers agent roles and device
-# roles (network, pdu, rack_pdu, infrastructure) alike.
+# Shared profile choices for commission and edit modals — derived from the
+# canonical registry (COPS_PROFILE_KEYS order IS the selector order; no
+# categories, no `auto` — auto is a policy, never a stored profile).
+# "Other (custom)" is the documented free-text escape for devices outside
+# the canonical set; unknown tokens are preserved, never reclassified.
 COPS_PROFILE_CHOICES <- c(
-  "GPU" = "gpu",
-  "CPU" = "cpu",
-  "SMP" = "smp",
-  "Management / Headnode" = "management",
-  "Network / Switch" = "network",
-  "Vertical PDU (0U)" = "pdu",
-  "Rack-mounted PDU" = "rack_pdu",
-  "Storage" = "storage",
-  "Infrastructure" = "infrastructure",
+  stats::setNames(COPS_PROFILE_KEYS,
+                  vapply(COPS_PROFILE_KEYS, cops_profile_label,
+                         character(1))),
   "Other (custom)" = "custom")
 
 # Build rack name choices from the loaded layout.
@@ -1524,21 +1521,13 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
 
 cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster = "", node_class = "",
                               rack_choices = character(0)) {
-  # Map kind+node_class (the stored profile) to a dropdown selection
-  prof_val <- if (nzchar(node_class) && node_class %in% unlist(COPS_PROFILE_CHOICES)) {
-    node_class
-  } else if (identical(kind, "headnode")) {
-    "management"
-  } else if (identical(kind, "switch") || identical(kind, "network")) {
-    "network"
-  } else if (identical(kind, "pdu")) {
-    "pdu"
-  } else if (identical(kind, "rack_pdu")) {
-    "rack_pdu"
-  } else if (identical(kind, "storage")) {
-    "storage"
-  } else if (identical(kind, "infrastructure")) {
-    "infrastructure"
+  # Map the stored profile (node_class) to a dropdown selection — resolve
+  # legacy tokens through the one normalizer; unknown values get the
+  # "custom" free-text escape, never a silent reclassification.
+  prof_norm <- cops_profile_normalize(node_class)
+  prof_val <- if (nzchar(prof_norm) &&
+                  prof_norm %in% unlist(COPS_PROFILE_CHOICES)) {
+    prof_norm
   } else if (nzchar(node_class)) {
     "custom"
   } else {
@@ -1799,14 +1788,14 @@ cops_node_tab_specs <- function(node, telemetry = NULL, retired = FALSE,
                       exists("cops_agent_for_node", mode = "function")) {
     tryCatch(cops_agent_for_node(node$node), error = function(e) NULL)
   } else NULL
-  agent_profile <- tolower(cops_or_dash(agent_detail$asset$profile, ""))
+  agent_profile <- cops_profile_normalize(
+    cops_or_dash(agent_detail$asset$profile, ""))
   # Profile-driven surfaces: non-scheduler roles never get Slurm tabs;
   # head/controller nodes get the cluster summary instead.
   non_slurm <- agent_profile %in% c("storage", "management", "vm-guest",
-                                    "vm_guest", "hypervisor", "oob", "dtn")
+                                    "hypervisor", "oob", "dtn")
   slurm_tabs <- isTRUE(slurm_applicable) && !non_slurm
-  is_head <- agent_profile %in% c("cluster-head", "cluster_head",
-                                  "controller")
+  is_head <- agent_profile %in% c("cluster-head", "controller")
   spec <- function(value, icon_name, build)
     list(value = value, icon = icon_name,
          slug = cops_node_tab_slug(value), build = build)
@@ -1819,7 +1808,7 @@ cops_node_tab_specs <- function(node, telemetry = NULL, retired = FALSE,
       spec("Cluster", "layer-group",
            function() cops_tab_cluster_summary(node, agent_detail))
     else NULL,
-    if (agent_profile %in% c("login", "cluster-login", "cluster_login"))
+    if (identical(agent_profile, "cluster-login"))
       spec("Activity", "users",
            function() cops_tab_activity(
              node, agent_detail,

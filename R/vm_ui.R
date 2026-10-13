@@ -21,11 +21,12 @@ cops_vms_board <- function(fleet) {
     return(div(class = "cops-ds-empty",
                "No agents registered — enroll a vm-guest or hypervisor agent."))
   }
-  prof <- tolower(cops_or_dash_vec(fleet$profile))
+  prof <- vapply(tolower(cops_or_dash_vec(fleet$profile)),
+                 cops_profile_normalize, character(1))
   virt <- lapply(fleet$virt_json %||% rep("{}", nrow(fleet)), function(v)
     tryCatch(jsonlite::fromJSON(cops_or_dash(v, "{}")),
              error = function(e) list()))
-  is_vm <- prof %in% c("vm-guest", "vm_guest") |
+  is_vm <- prof %in% "vm-guest" |
     vapply(virt, function(v) {
       t <- tolower(cops_or_dash(v$type %||% v$hypervisor_type %||% "", ""))
       nzchar(t) && !(t %in% c("baremetal", "none", "physical", "host"))

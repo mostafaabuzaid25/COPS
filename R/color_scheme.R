@@ -361,10 +361,11 @@ cops_profile_palette <- function(theme, current = NULL) {
     wheel <- unname(curated)
     wheel[(hashes %% length(wheel)) + 1L]
   } else hashes
-  # Achromatic profiles stay neutral under every theme — infrastructure/oob
-  # read as gray regardless of palette mood.
+  # Achromatic profiles stay neutral under every theme — device-kind
+  # infrastructure (ups/oob/environmental/cooling) reads as gray
+  # regardless of palette mood.
   neutral <- vapply(keys, function(k) {
-    identical(COPS_PROFILES[[k]]$kind, "infrastructure")
+    identical(COPS_PROFILES[[k]]$kind, "device")
   }, logical(1))
   c <- params$c; l <- params$l
   if (length(c) > 1) c <- mean(c, na.rm = TRUE)

@@ -1696,10 +1696,10 @@ cops_inventory_servers <- function(df, require_bmc = TRUE) {
   if (is.null(df)) return(character(0))
   profile <- if ("profile" %in% names(df)) tolower(df$profile) else ""
   bmc <- if ("bmc_ip" %in% names(df)) vapply(df$bmc_ip, cops_clean_scalar, "") else rep("", nrow(df))
-  managed <- profile %in% c("cpu", "compute", "gpu", "smp", "headnode",
-                            "management", "cluster-head", "cluster-login",
-                            "login", "controller", "dtn", "storage", "rds",
-                            "hypervisor", "vm-guest", "generic", "auto")
+  # Managed = registry predicate (server/head/storage kinds + the `auto`
+  # policy).  Legacy spellings resolve through cops_profile_normalize;
+  # infrastructure profiles are never collected as servers.
+  managed <- vapply(profile, cops_profile_is_managed, logical(1))
   # The canonical BMC map remains an accepted address source. Requiring the
   # denormalized racks.csv field alone silently removed previously monitored
   # controllers from collection whenever that field was blank or malformed.
@@ -3688,13 +3688,13 @@ cops_merge_collection <- function() {
     # agent record exists.  They are collected into `infrastructure` and
     # resolved through cops_infra_resolve_asset()/SNMP instead.
     infra_class <- unname(COPS_INFRA_CLASS_MAP[
-      tolower(cops_clean_scalar(
+      cops_profile_normalize(cops_clean_scalar(
         if ("profile" %in% names(racks)) racks$profile[i] else ""))])
     if (length(infra_class) && nzchar(cops_or_dash(infra_class, ""))) {
       infra_rows[[hostname]] <- list(
         asset_id = hostname, hostname = hostname,
         device_class = infra_class,
-        physical_profile = tolower(cops_clean_scalar(
+        physical_profile = cops_profile_normalize(cops_clean_scalar(
           if ("profile" %in% names(racks)) racks$profile[i] else "")),
         rack = if ("rack" %in% names(racks)) cops_clean_scalar(racks$rack[i]) else "",
         ru = if ("ru" %in% names(racks)) cops_clean_scalar(racks$ru[i]) else "",

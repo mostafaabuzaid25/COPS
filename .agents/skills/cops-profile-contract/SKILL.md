@@ -19,24 +19,57 @@ Never render `Detected = GPU` next to `Effective = GPU` next to
 
 ## Canonical registry
 
-`R/profile_registry.R` is the single source of truth:
+`R/profile_registry.R` is the single source of truth.
+
+Canonical keys, in contract order (this is also the operator selector
+order, after the `auto` policy entry):
+
+```text
+gpu cpu smp vm-guest hypervisor generic cluster-head cluster-login
+management controller dtn storage network pdu rack_pdu ups oob
+environmental cooling
+```
+
+Display labels come from the registry only — `gpu`→GPU, `cpu`→CPU,
+`smp`→SMP, `vm-guest`→VM Guest, `hypervisor`→Hypervisor,
+`generic`→Generic, `cluster-head`→Cluster Head,
+`cluster-login`→Cluster Login, `management`→Management,
+`controller`→Controller, `dtn`→DTN, `storage`→Storage,
+`network`→Network, `pdu`→Vertical PDU, `rack_pdu`→Rack PDU,
+`ups`→UPS, `oob`→OOB, `environmental`→Environmental,
+`cooling`→Cooling. No file may keep a second profile→label map —
+the frontend receives `profileLabels` from `cops_profile_label_map()`.
 
 - `COPS_PROFILES` — named list keyed by canonical profile; each entry
   carries `label`, `kind` (rack slot geometry class), `agent`
   (supports the Target Agent), `color` (default theme color), and
   `infra` (SNMP device class or NA).
 - `COPS_PROFILE_KEYS` — canonical keys only (no `auto`, no aliases).
+- `COPS_PROFILE_SELECTOR` — `auto` first, then canonical order, for
+  surfaces where `auto` is a valid policy choice.
+- `COPS_AGENT_PROFILES` — `auto` + agent=TRUE profiles only.
+  Infrastructure profiles (`network`, `pdu`, `rack_pdu`, `ups`,
+  `environmental`, `cooling`) are SNMP assets and never appear in
+  agent install selectors.
 - `COPS_PROFILE_ALIASES` — legacy token -> canonical key
-  (`compute` -> `cpu`, `vm_guest` -> `vm-guest`, `cluster_head` ->
-  `cluster-head`, `cluster_login` -> `cluster-login`, `rack-pdu` ->
-  `rack_pdu`, `rds` -> `storage`, `infra` -> `infrastructure`).
+  (`compute` -> `cpu`, `login` -> `cluster-login`,
+  `headnode` -> `cluster-head`, `switch` -> `network`,
+  `vm_guest` -> `vm-guest`, `cluster_head` -> `cluster-head`,
+  `cluster_login` -> `cluster-login`, `rack-pdu` -> `rack_pdu`,
+  `rackpdu`/`rackmountpdu`/`rackmountedpdu`/`horizontalpdu` ->
+  `rack_pdu`, `verticalpdu` -> `pdu`, `rds` -> `storage`).
+- `COPS_PROFILE_UNRESOLVABLE` — `infrastructure`/`infra`/`auto` are
+  deliberately NOT aliased: infrastructure rows resolve by evidence
+  (`bin/cops-inventory-migrate profiles`) or operator review, never by
+  spelling.
 - `cops_profile_normalize(x)` — the ONE boundary normalizer. Apply it at
   every ingest/read boundary (heartbeat, enrollment, inventory import,
-  API params, color lookup). Never scatter inline `gsub`/`switch` alias
-  fixes through UI code.
-- `cops_profile_label(x)` — the ONE display label helper.
+  API params, color lookup). Never scatter inline `gsub`/alias fixes
+  through UI code.
+- `cops_profile_label(x)` / `cops_profile_label_map()` — the ONE
+  display-label helper and the key->label payload served to JS/API.
 - `cops_profile_is_known(x)`, `cops_profile_is_managed(x)` (server/
-  headnode/storage kinds + `auto`), `cops_profile_is_infra(x)` (non-NA
+  head/storage kinds + `auto`), `cops_profile_is_infra(x)` (non-NA
   `infra` class) — the ONE membership predicates. Inventory validation
   delegates to these; never re-list profile tokens in a validator.
 - `COPS_PROFILE_IMPORT_SYNONYMS` — loose operator spellings accepted
@@ -46,9 +79,25 @@ Never render `Detected = GPU` next to `Effective = GPU` next to
 - `COPS_TYPE_PROFILE` (`R/rack_config.R`) — legacy `type`-column fold
   derived FROM the registry (keys passthrough + aliases + import
   synonyms); read-compat only, never hand-edited.
-- `COPS_PROFILE_KIND`, `COPS_PROFILE_DEFAULTS`, `COPS_INFRA_CLASS_MAP` —
-  derived vectors; rebuild from `COPS_PROFILES`, never maintain separate
-  hand-written maps.
+- `COPS_PROFILE_KIND`, `COPS_PROFILE_DEFAULTS`, `COPS_INFRA_CLASS_MAP`,
+  `COPS_RUNTIME_PHYSICAL` — derived vectors; rebuild from
+  `COPS_PROFILES`, never maintain separate hand-written maps.
+- `RACK_KINDS` (`R/rack_config.R`) — alias for `COPS_RACK_KINDS`, the
+  rack-slot GEOMETRY vocabulary (server/head/storage/network/device/
+  pdu/rack_pdu/empty/unknown). A kind is derived FROM a profile, never
+  a second classification.
+
+## Vertical PDU vs Rack PDU
+
+They are different physical profiles — never merge them:
+
+- `pdu` / kind `pdu` — zero-U vertical PDU. `ru` is a side bay
+  `1.1`-`1.4`, never auto-assigned; blank bay loads as
+  `PDU_BAY_REQUIRED`. Consumes no rack RU.
+- `rack_pdu` / kind `rack_pdu` — RU-mounted PDU. Normal integer RU,
+  consumes rack capacity, participates in overlap validation.
+- Both may share the SNMP PDU telemetry provider (`infra = "pdu"`) —
+  the physical inventory profile stays distinct.
 
 ## `auto` is policy, not a profile
 
@@ -95,12 +144,16 @@ provenance.
 - Per-caller alias tables that can disagree with `COPS_PROFILE_ALIASES`
   — including a second `synonyms`/spellings map inside an importer or
   validator. All token tables live in `R/profile_registry.R`.
-- A canonical KEY resolving to a different key (e.g. mapping literal
-  `headnode`/`switch` to `cluster-head`/`network`) — canonical tokens
+- Treating `login`/`headnode`/`switch`/`infrastructure` as canonical —
+  they are retired values that survive only as aliases/migration input.
+- A canonical KEY resolving to a different key — canonical tokens
   always pass through unchanged.
 - `Profile = AUTO` on a resolved asset.
-- `switch` in agent profile selectors — it is an inventory-only profile
-  (no Target Agent support; `network` is the agent-capable fabric role).
+- `infrastructure` as a final classification — evidence resolves it to
+  `network`/`pdu`/`rack_pdu`/`ups`/`oob`/`environmental`/`cooling`/
+  `generic`, or the row is flagged for operator review.
+- Infrastructure profiles in Target Agent selectors — they are SNMP
+  assets.
 
 ## AUTO-DETECTION (detector v3)
 
@@ -150,14 +203,21 @@ provenance.
   only)
 - `R/inventory_validator.R`, `R/inventory_import.R` — file-boundary
   normalization; delegates to registry tables, owns no token maps
+- `R/inventory_migrate.R` + `bin/cops-inventory-migrate` —
+  `cops_inventory_migrate_profiles()` + `profiles [--check|--apply]`,
+  the evidence-based one-time profile migration
 - `R/services/identity_reconcile.R` — profile reconciliation
 - `agent/cops_agent/config.py` — agent-side `PROFILES`/`ROLE_PROFILE`
 - `www/cops-paged-table.js` — fleet/unracked row renderers
 
 ## Required tests
 
-- `tests/test-profile-contract.R` — normalize aliases, registry shape,
-  label coverage, `auto` handling.
+- `tests/test-profile-contract.R` — canonical set/order, exact labels,
+  normalize aliases, registry shape, `auto` handling, agent-vs-infra
+  capability, evidence resolver.
+- `tests/test-inventory-profile-migrate.R` — migration: alias folds,
+  evidence-based infrastructure resolution, ambiguous flagging, `auto`
+  clearing, idempotency, row preservation.
 - `tests/test-identity-reconcile.R` — profile apply/reconcile outcomes.
 - `tests/test-http-api.R` — canonical `profile` in list payload.
 - `tests/ui/verify.js` — one PROFILE column; no Detected/Effective/Mode.

@@ -37,12 +37,12 @@
   "hardware": {
     "GPU": "#009E73",
     "CPU": "#0072B2",
-    "Head Node": "#D55E00",
+    "Cluster Head": "#D55E00",
     "Storage": "#CC79A7",
     "Network": "#56B4E9",
-    "Switch": "#E69F00",
-    "PDU": "#F0E442",
-    "Infra": "#999999"
+    "UPS": "#E69F00",
+    "Vertical PDU": "#F0E442",
+    "OOB": "#999999"
   },
   "clusters": {
     "Cluster A": "#A6C8FF",

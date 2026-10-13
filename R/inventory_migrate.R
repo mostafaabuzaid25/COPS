@@ -68,7 +68,9 @@ cops_inventory_import_bundle <- function(bundle, actor = "unknown") {
     }
     for (col in COPS_INVENTORY_COLUMNS) if (!(col %in% names(df))) df[[col]] <- ""
     df <- df[, COPS_INVENTORY_COLUMNS, drop = FALSE]
-    df$profile[tolower(trimws(df$profile)) == "compute"] <- "cpu"
+    # Boundary normalization — legacy tokens (compute/login/headnode/
+    # switch/rack-pdu/…) fold through the one registry resolver.
+    df$profile <- vapply(df$profile, cops_profile_normalize, character(1))
 
     dest <- COPS_RACKS_PATH
     res <- cops_inventory_mutate(dest, function(f) df,
@@ -98,4 +100,288 @@ cops_inventory_import_bundle <- function(bundle, actor = "unknown") {
 
   list(active = active_written, retired_written = retired_written,
        retired_skipped = retired_skipped)
+}
+
+# ---------------------------------------------------------------------------
+# One-time canonical profile migration for racks.csv
+# ---------------------------------------------------------------------------
+#
+# Runs through cops_inventory_mutate() — the single locked/atomic inventory
+# write path — and is fully idempotent: a second run converts nothing and
+# reports zero changes.  Legacy tokens fold through cops_profile_normalize()
+# (login -> cluster-login, headnode -> cluster-head, switch -> network,
+# compute -> cpu, rack-pdu -> rack_pdu, verticalpdu -> pdu, …).
+#
+# `infrastructure` is deliberately NOT a blind fold: each row is resolved
+# from authoritative evidence, in priority order —
+#   1. config/snmp_assets.csv device_class (exact hostname/asset_id match)
+#   2. config/rack_pdus.csv bay binding (device match -> vertical pdu)
+#   3. identity registry physical_profile/profile (canonical infra value)
+#   4. a bay-shaped ru cell ("1.N" -> vertical pdu)
+# Unresolvable rows are preserved verbatim and flagged in the report —
+# never silently reclassified, never dropped.
+#
+# `auto` is policy, never a stored profile: an `auto` cell is cleared to
+# blank (unclassified) and flagged for review.
+
+#' Evidence bundle for infrastructure-row resolution — gathered once from
+#' the authoritative sources, then consulted per row.
+cops_migrate_infra_evidence <- function(inv_path = "") {
+  ev <- list(snmp = NULL, bays = NULL, registry = NULL)
+
+  if (exists("cops_snmp_load_assets", mode = "function")) {
+    ev$snmp <- tryCatch(cops_snmp_load_assets(), error = function(e) NULL)
+  }
+
+  if (exists("cops_load_rack_pdu_config", mode = "function")) {
+    ev$bays <- tryCatch(cops_load_rack_pdu_config(),
+                        error = function(e) NULL)
+  }
+
+  if (exists("cops_registry_list_assets", mode = "function") &&
+      exists("cops_registry_db", mode = "function")) {
+    ev$registry <- tryCatch({
+      con <- cops_registry_db()
+      on.exit(cops_registry_close(con))
+      cops_registry_init(con)
+      cops_registry_list_assets(con = con)
+    }, error = function(e) NULL)
+  }
+  ev
+}
+
+#' Resolve a legacy `infrastructure`/`infra` row to the most specific
+#' canonical profile from authoritative evidence.  Returns
+#' list(profile = <canonical|NULL>, evidence = <what proved it>,
+#'      reason = <why unresolved>).
+#' Never guesses — NULL + reason means "flag for operator review".
+cops_migrate_resolve_infra <- function(row, ev) {
+  host <- tolower(trimws(cops_or_dash(row$hostname, "")))
+  ru   <- trimws(cops_or_dash(row$ru, ""))
+  hit <- function(prof, evidence)
+    list(profile = prof, evidence = evidence, reason = "")
+  flag <- function(reason)
+    list(profile = NULL, evidence = "", reason = reason)
+
+  # 1. SNMP device class — the authoritative infrastructure classifier.
+  if (!is.null(ev$snmp) && nrow(ev$snmp) && nzchar(host) &&
+      "device_class" %in% names(ev$snmp)) {
+    s <- ev$snmp
+    for (nm in names(s)) if (is.factor(s[[nm]])) s[[nm]] <- as.character(s[[nm]])
+    m <- which(
+      (if ("asset_id" %in% names(s))
+        tolower(trimws(s$asset_id)) == host else FALSE) |
+      (if ("hostname" %in% names(s))
+        tolower(trimws(s$hostname)) == host else FALSE))
+    if (length(m)) {
+      cls <- tolower(trimws(cops_or_dash(s$device_class[m[1]], "")))
+      bay <- if ("bay" %in% names(s))
+        trimws(cops_or_dash(s$bay[m[1]], "")) else ""
+      if (cls %in% c("switch", "router", "fabric"))
+        return(hit("network", sprintf("snmp device_class=%s", cls)))
+      if (cls == "ups")
+        return(hit("ups", "snmp device_class=ups"))
+      if (cls %in% c("environmental", "env", "rack_sensor"))
+        return(hit("environmental", sprintf("snmp device_class=%s", cls)))
+      if (cls == "cooling")
+        return(hit("cooling", "snmp device_class=cooling"))
+      if (cls == "oob")
+        return(hit("oob", "snmp device_class=oob"))
+      if (cls == "pdu") {
+        # A PDU class alone does not pick the mount — geometry decides.
+        if (grepl("^1\\.[1-4]$", bay) || grepl("^1\\.[1-4]$", ru))
+          return(hit("pdu", "snmp device_class=pdu + vertical bay"))
+        if (grepl("^[0-9]+$", ru))
+          return(hit("rack_pdu", "snmp device_class=pdu + RU mount"))
+        return(flag("snmp device_class=pdu but no bay/RU geometry — cannot choose pdu vs rack_pdu"))
+      }
+      # other_snmp / unknown class — recognized SNMP device, but the
+      # class says nothing specific.
+      return(flag(sprintf("snmp device_class=%s is not specific", cls)))
+    }
+  }
+
+  # 2. Explicit vertical-PDU bay binding (rack_pdus.csv `device`).
+  if (!is.null(ev$bays) && nrow(ev$bays) && nzchar(host) &&
+      "device" %in% names(ev$bays)) {
+    m <- which(tolower(trimws(ev$bays$device)) == host)
+    if (length(m))
+      return(hit("pdu", sprintf("rack_pdus bay binding %s",
+                                cops_or_dash(ev$bays$slot[m[1]], ""))))
+  }
+
+  # 3. Registry physical_profile — a canonical infra value already on
+  #    the asset record.
+  if (!is.null(ev$registry) && nrow(ev$registry) && nzchar(host)) {
+    r <- ev$registry
+    for (nm in names(r)) if (is.factor(r[[nm]])) r[[nm]] <- as.character(r[[nm]])
+    m <- which(
+      (if ("inventory_name" %in% names(r))
+        tolower(trimws(r$inventory_name)) == host else FALSE) |
+      (if ("asset_id" %in% names(r))
+        tolower(trimws(r$asset_id)) == host else FALSE))
+    if (length(m)) {
+      p <- cops_profile_normalize(cops_or_dash(
+        if ("physical_profile" %in% names(r)) r$physical_profile[m[1]]
+        else r$profile[m[1]], ""))
+      if (nzchar(p) && p %in% COPS_PROFILE_KEYS &&
+          cops_profile_is_infra(p))
+        return(hit(p, sprintf("registry physical_profile=%s", p)))
+    }
+  }
+
+  # 4. Bay-shaped ru ("1.N") is itself vertical-PDU placement evidence.
+  if (grepl("^[0-9]+\\.[0-9]+$", ru))
+    return(hit("pdu", sprintf("bay-shaped ru '%s'", ru)))
+
+  flag("no authoritative evidence (snmp/bay/registry/placement)")
+}
+
+#' Canonical profile migration for a racks.csv — normalize every profile
+#' cell; resolve `infrastructure` rows from evidence; flag what cannot be
+#' safely resolved.  Idempotent; never changes row count or drops assets.
+#'
+#' @param path     Inventory CSV (defaults to the canonical racks file).
+#' @param dry_run  TRUE = compute the report only, no write.
+#' @param actor    Actor recorded in the mutation audit trail.
+#' @return list(ok, changed, report) — report carries `conversions`
+#'         (per-row old -> new), `conversion_counts` (grouped),
+#'         `review` (rows needing an operator decision) and `validation`.
+cops_inventory_migrate_profiles <- function(path = NULL, dry_run = FALSE,
+                                            actor = "inventory-migrate") {
+  canonical <- if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else ""
+  if (!nzchar(cops_or_dash(canonical, "")))
+    canonical <- tryCatch(cops_site()$racks_file, error = function(e) "")
+  if (!nzchar(cops_or_dash(canonical, "")))
+    canonical <- tryCatch(cops_config_file("racks.csv"),
+                          error = function(e) "")
+  if (is.null(path)) path <- canonical
+  if (!nzchar(cops_or_dash(path, "")) || !file.exists(path))
+    return(list(ok = FALSE, error = sprintf("inventory not found: %s",
+                                            cops_or_dash(path, ""))))
+
+  # Apply-mode writes funnel through cops_inventory_mutate() -> the live
+  # truth overlay + inventory_rows projection refresh — that machinery is
+  # only meaningful for THE canonical inventory.  Refuse to write a
+  # foreign path; tests isolate by overriding COPS_RACKS_PATH (and
+  # COPS_AGENT_REGISTRY) instead.
+  if (!isTRUE(dry_run) && nzchar(cops_or_dash(canonical, "")) &&
+      !identical(normalizePath(path, mustWork = FALSE),
+                 normalizePath(canonical, mustWork = FALSE)))
+    return(list(ok = FALSE,
+                error = sprintf(
+                  "profile migration writes only the canonical inventory (%s) — refusing %s",
+                  canonical, path)))
+
+  ev <- cops_migrate_infra_evidence(path)
+  state <- new.env()
+  state$conversions <- list()
+  state$review <- list()
+
+  migrate_frame <- function(frame) {
+    for (col in COPS_INVENTORY_FILE_COLUMNS)
+      if (!col %in% names(frame)) frame[[col]] <- ""
+    state$rows_total <- nrow(frame)
+    frame[is.na(frame)] <- ""
+    for (col in COPS_INVENTORY_FILE_COLUMNS)
+      frame[[col]] <- as.character(frame[[col]])
+    if (!nrow(frame)) return(frame[, COPS_INVENTORY_FILE_COLUMNS,
+                                 drop = FALSE])
+
+    for (i in seq_len(nrow(frame))) {
+      raw <- as.character(frame$profile[i])
+      tok <- tolower(trimws(raw))
+      host <- cops_or_dash(frame$hostname[i], "")
+      if (!nzchar(tok)) next   # unclassified stays blank — never invented
+
+      norm <- cops_profile_normalize(raw)
+
+      if (nzchar(norm) && norm %in% COPS_PROFILE_KEYS) {
+        if (!identical(norm, tok)) {
+          frame$profile[i] <- norm
+          state$conversions[[length(state$conversions) + 1L]] <- list(
+            hostname = host, from = tok, to = norm,
+            evidence = "canonical alias")
+        } else if (!identical(raw, norm)) {
+          # Spelling-only fix (case/whitespace) — still a write.
+          frame$profile[i] <- norm
+          state$conversions[[length(state$conversions) + 1L]] <- list(
+            hostname = host, from = raw, to = norm,
+            evidence = "canonical spelling")
+        }
+        next
+      }
+
+      if (identical(norm, "auto")) {
+        # `auto` is policy — never a resolved/stored asset profile.
+        frame$profile[i] <- ""
+        state$review[[length(state$review) + 1L]] <- list(
+          hostname = host, from = tok, to = "",
+          reason = "auto is a detection policy, not an asset profile — cleared; operator should assign a canonical profile")
+        next
+      }
+
+      if (tok %in% COPS_PROFILE_UNRESOLVABLE) {
+        res <- cops_migrate_resolve_infra(
+          as.list(frame[i, , drop = FALSE]), ev)
+        if (!is.null(res$profile)) {
+          frame$profile[i] <- res$profile
+          state$conversions[[length(state$conversions) + 1L]] <- list(
+            hostname = host, from = tok, to = res$profile,
+            evidence = res$evidence)
+        } else {
+          # Preserve the row + the raw value — flag for review.
+          state$review[[length(state$review) + 1L]] <- list(
+            hostname = host, from = tok, to = tok,
+            reason = res$reason)
+        }
+        next
+      }
+
+      # Unknown non-canonical token — preserved verbatim (forward-compat),
+      # surfaced for review.
+      state$review[[length(state$review) + 1L]] <- list(
+        hostname = host, from = tok, to = tok,
+        reason = "unrecognized profile — not canonical, no alias")
+    }
+    frame[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
+  }
+
+  mut_res <- NULL
+  if (isTRUE(dry_run)) {
+    frame <- tryCatch(cops_inventory_csv_read(path),
+                      error = function(e) NULL)
+    if (is.null(frame)) {
+      frame <- tryCatch(
+        read.csv(path, stringsAsFactors = FALSE, colClasses = "character",
+                 check.names = FALSE, strip.white = TRUE),
+        error = function(e) NULL)
+    }
+    if (is.null(frame))
+      return(list(ok = FALSE, error = "unreadable inventory"))
+    invisible(migrate_frame(frame))
+  } else {
+    mut_res <- cops_inventory_mutate(path, migrate_frame, actor = actor,
+                                     op = "inventory_profile_migrate")
+    if (!isTRUE(mut_res$ok))
+      return(list(ok = FALSE,
+                  error = cops_or_dash(mut_res$error, "migrate failed"),
+                  report = mut_res$report %||% list()))
+  }
+
+  conversions <- state$conversions
+  grp <- table(vapply(conversions, function(c)
+    sprintf("%s -> %s", c$from, c$to), character(1)))
+  report <- list(
+    path = path,
+    rows_total = state$rows_total %||% 0L,
+    dry_run = isTRUE(dry_run),
+    conversions = conversions,
+    conversion_counts = as.list(grp),
+    review = state$review,
+    validation = mut_res$report$validation %||% NULL)
+  list(ok = TRUE,
+       changed = if (!isTRUE(dry_run)) isTRUE(mut_res$changed) else
+         length(conversions) > 0L,
+       report = report)
 }

@@ -56,7 +56,7 @@ cops_snmp_resolve_cred <- function(asset, store = NULL) {
 }
 
 #' TRUE when the asset is an infrastructure class COPS may poll over SNMP.
-#' Server profiles (compute/cpu/gpu/storage/login/…) are NEVER eligible —
+#' Server profiles (cpu/gpu/storage/cluster-login/…) are NEVER eligible —
 #' the collector refuses them outright.
 cops_snmp_asset_ok <- function(asset) {
   cls <- tolower(trimws(cops_or_dash(
@@ -115,7 +115,8 @@ cops_infra_resolve_asset <- function(name) {
     }
   }
   phys_class <- if (!is.null(rack_row))
-    COPS_INFRA_CLASS_MAP[tolower(cops_or_dash(rack_row$profile, ""))]
+    COPS_INFRA_CLASS_MAP[cops_profile_normalize(
+      cops_or_dash(rack_row$profile, ""))]
   else NA_character_
   if (!is.null(rack_row) && (is.na(phys_class) || !nzchar(phys_class)))
     rack_row <- NULL   # a rack row exists but its class is not infra
@@ -145,10 +146,11 @@ cops_infra_resolve_asset <- function(name) {
           m <- m | tolower(trimws(tbl$os_hostname)) == want
         hit <- tbl[m, , drop = FALSE]
         phys <- vapply(seq_len(nrow(hit)), function(i) {
-          p <- tolower(cops_or_dash(
+          p <- cops_profile_normalize(cops_or_dash(
             if ("physical_profile" %in% names(hit))
               hit$physical_profile[i] else "", ""))
-          if (!nzchar(p)) p <- tolower(cops_or_dash(hit$profile[i], ""))
+          if (!nzchar(p)) p <- cops_profile_normalize(
+            cops_or_dash(hit$profile[i], ""))
           p
         }, character(1))
         hit <- hit[phys %in% names(COPS_INFRA_CLASS_MAP), , drop = FALSE]
@@ -167,8 +169,8 @@ cops_infra_resolve_asset <- function(name) {
   asset$hostname <- cops_or_dash(asset$hostname,
     cops_or_dash(rack_row$hostname, cops_or_dash(bay_row$device,
       cops_or_dash(reg_row$inventory_name, name))))
-  asset$physical_profile <- tolower(cops_or_dash(rack_row$profile,
-    cops_or_dash(reg_row$physical_profile, "")))
+  asset$physical_profile <- cops_profile_normalize(cops_or_dash(
+    rack_row$profile, cops_or_dash(reg_row$physical_profile, "")))
   asset$device_class <- tolower(cops_or_dash(asset$device_class,
     unname(cops_or_dash(phys_class,
       if (!is.null(bay_row)) "pdu" else

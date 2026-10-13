@@ -19,7 +19,7 @@ cops_route_agents_get <- function(params, actor) {
 
 cops_route_agents_enroll <- function(params, actor) {
   cops_svc_agent_enroll_token(
-    profile = as.character(params$profile %||% "compute")[1L],
+    profile = as.character(params$profile %||% "auto")[1L],
     actor = actor,
     note = as.character(params$note %||% "")[1L])
 }

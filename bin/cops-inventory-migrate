@@ -1,14 +1,25 @@
 #!/usr/bin/env Rscript
 # ---------------------------------------------------------------------------
-# cops-inventory-migrate — export / import active and retired COPS inventory
+# cops-inventory-migrate — export / import active and retired COPS inventory,
+# plus the one-time canonical profile migration for racks.csv
 #
-#   export:  bin/cops-inventory-migrate export <file.json>
-#   import:  bin/cops-inventory-migrate import <file.json>
+#   export:    bin/cops-inventory-migrate export <file.json>
+#   import:    bin/cops-inventory-migrate import <file.json>
+#   profiles:  bin/cops-inventory-migrate profiles [--check] [--apply] [racks.csv]
 #
 # The bundle is a single JSON object:
 #   { "export_at": "...",
 #     "active": [ { hostname, rack, ru, ... }, ... ],
 #     "retired": [ { asset_name, retirement, ... }, ... ] }
+#
+# `profiles` normalizes every inventory `profile` cell to the canonical
+# registry (R/profile_registry.R), resolving legacy infrastructure rows
+# from authoritative evidence (snmp_assets.csv device class, rack_pdus.csv
+# bay bindings, registry physical_profile, bay-shaped RU).  Unresolvable
+# rows are preserved and flagged for operator review — never guessed,
+# never dropped.  Runs through cops_inventory_mutate() (lock + backup +
+# atomic write); idempotent.  Default is --check (report only); --apply
+# writes.
 # ---------------------------------------------------------------------------
 
 # Resolve the COPS repo root whether the script is run from bin/ or repo root.
@@ -22,17 +33,73 @@ source(file.path(base, "R", "app_sources.R"))
 
 usage <- function() {
   cat("Usage: bin/cops-inventory-migrate [export|import] <bundle.json>\n")
+  cat("       bin/cops-inventory-migrate profiles [--check] [--apply] [racks.csv]\n")
   cat("\nExamples:\n")
   cat("  bin/cops-inventory-migrate export /tmp/cops-inventory.json\n")
   cat("  bin/cops-inventory-migrate import /tmp/cops-inventory.json\n")
+  cat("  bin/cops-inventory-migrate profiles --check\n")
+  cat("  bin/cops-inventory-migrate profiles --apply\n")
 }
 
 ta <- commandArgs(trailingOnly = TRUE)
-if (length(ta) < 2L) {
+if (length(ta) < 1L) {
   usage()
   quit(save = "no", status = 1)
 }
 cmd <- ta[1]
+
+if (identical(cmd, "profiles")) {
+  opts <- ta[-1]
+  apply <- "--apply" %in% opts
+  if ("--check" %in% opts && apply) {
+    cat("Choose only one of --check or --apply\n")
+    quit(save = "no", status = 1)
+  }
+  dry_run <- !apply
+  inv <- setdiff(opts, c("--check", "--apply"))
+  path <- if (length(inv)) inv[1] else NULL
+
+  res <- cops_inventory_migrate_profiles(path, dry_run = dry_run)
+  if (!isTRUE(res$ok)) {
+    cat("Profile migration failed:", cops_or_dash(res$error, "unknown"), "\n")
+    quit(save = "no", status = 1)
+  }
+  rep <- res$report
+  cat(sprintf("Profile migration %s — %s\n",
+              if (dry_run) "(dry run)" else "applied",
+              cops_or_dash(rep$path, "")))
+  cat(sprintf("Rows scanned: %d\n", as.integer(rep$rows_total %||% 0L)))
+  conv <- rep$conversions
+  if (length(conv)) {
+    cat("Conversions:\n")
+    for (c in conv)
+      cat(sprintf("  %-24s %s -> %s  (%s)\n",
+                  cops_or_dash(c$hostname, "?"), c$from, c$to,
+                  cops_or_dash(c$evidence, "")))
+    cat("Grouped counts:\n")
+    for (nm in names(rep$conversion_counts))
+      cat(sprintf("  %s : %d\n", nm, rep$conversion_counts[[nm]]))
+  } else {
+    cat("Conversions: none — inventory already canonical\n")
+  }
+  rev <- rep$review
+  if (length(rev)) {
+    cat("Rows needing operator review:\n")
+    for (r in rev)
+      cat(sprintf("  %-24s profile '%s' -> %s  [%s]\n",
+                  cops_or_dash(r$hostname, "?"), r$from,
+                  if (nzchar(cops_or_dash(r$to, ""))) r$to else "(blank)",
+                  cops_or_dash(r$reason, "")))
+  }
+  if (dry_run && length(conv))
+    cat("Dry run — re-run with --apply to write.\n")
+  quit(save = "no", status = 0)
+}
+
+if (length(ta) < 2L) {
+  usage()
+  quit(save = "no", status = 1)
+}
 bundle <- ta[2]
 
 if (identical(cmd, "export")) {

@@ -135,9 +135,10 @@ cops_flatten_node <- function(hostname, node) {
   processor <- cops_rd_processor_summary(inventory, hardware)
   gpu <- cops_rd_gpu_summary(node)
   type <- toupper(cops_rd_first_text(node$profile %||% node$type, "UNKNOWN"))
-  server_types <- c("CPU", "GPU", "SMP", "STORAGE",
-                    "MANAGEMENT", "CLUSTER-HEAD", "CLUSTER-LOGIN", "LOGIN",
-                    "CONTROLLER", "DTN", "HYPERVISOR", "VM-GUEST")
+  # Server-class scope is the registry predicate — server/head/storage
+  # kinds are agent-managed; infrastructure devices are not.
+  is_server_class <- cops_profile_is_managed(
+    cops_or_dash(node$profile %||% node$type, ""))
   cluster_raw <- cops_rd_text(node$cluster)
   ssh_status <- tolower(cops_rd_first_text(node[["ssh_status"]], ssh$status, "unknown"))
   bmc_status <- tolower(cops_rd_first_text(bmc$status, "missing"))
@@ -162,8 +163,8 @@ cops_flatten_node <- function(hostname, node) {
     ru = cops_rd_num(node$ru),
     height = cops_rd_num(node$height),
     profile = type,
-    asset_scope = if (type %in% server_types) "Server" else "Infrastructure",
-    retirement_eligible = type %in% server_types,
+    asset_scope = if (is_server_class) "Server" else "Infrastructure",
+    retirement_eligible = is_server_class,
     cluster = if (is.na(cluster_raw)) "Not assigned" else cluster_raw,
     cluster_assigned = !is.na(cluster_raw),
     ssh_host = cops_rd_text(node$ssh_host),

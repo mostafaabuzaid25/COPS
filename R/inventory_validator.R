@@ -124,7 +124,7 @@ cops_inventory_header_kind <- function(line) {
 
 # --- low-level helpers -------------------------------------------------------
 
-#' Agent-managed compute-ish asset (server/headnode/storage kinds +
+#' Agent-managed compute-ish asset (server/head/storage kinds +
 #' `auto`) — resolved through the registry, never a parallel list.
 cops_inventory_is_managed <- function(profile) {
   cops_profile_is_managed(profile)

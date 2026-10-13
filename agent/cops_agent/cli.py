@@ -14,7 +14,7 @@ import json
 import sys
 
 from . import SCHEMA_VERSION, __version__
-from .config import AgentConfig, PROFILES
+from .config import AgentConfig, PROFILES, PROFILE_ALIASES
 from .scheduler import Scheduler
 
 
@@ -95,11 +95,13 @@ def cmd_serve(args):
     if args.address:
         cfg.address = args.address
     if args.profile:
-        cfg.profile = args.profile
+        # CLI boundary normalization — legacy tokens resolve to their
+        # canonical key before they reach the effective profile.
+        cfg.profile = PROFILE_ALIASES.get(args.profile, args.profile)
         cfg.profile_detected = False
         # CLI override = operator lock for this process — auto reconcile
         # must not silently replace it on the next heartbeat.
-        cfg.configured_profile = args.profile
+        cfg.configured_profile = cfg.profile
         cfg.profile_mode = "locked"
         cfg.profile_source = "operator_lock"
 
@@ -193,7 +195,7 @@ def _apply_desired_state(cfg, state, desired):
 def cmd_identity(args):
     cfg = AgentConfig(path=args.config)
     if args.profile:
-        cfg.profile = args.profile
+        cfg.profile = PROFILE_ALIASES.get(args.profile, args.profile)
         cfg.profile_detected = False
     from .collectors.identity import collect_identity
     print(json.dumps(collect_identity(cfg), indent=2, sort_keys=True))
@@ -225,19 +227,23 @@ def main(argv=None):
     parser.add_argument("--config", help="agent.yml path")
     sub = parser.add_subparsers(dest="cmd")
 
+    _profile_choices = list(PROFILES) + list(PROFILE_ALIASES)
+
     p = sub.add_parser("serve", help="run the agent API")
     p.add_argument("--port", type=int, help="listen port (default 3835)")
     p.add_argument("--address", help="listen address")
-    p.add_argument("--profile", choices=PROFILES, help="override profile")
+    p.add_argument("--profile", choices=_profile_choices,
+                   help="override profile")
     p.add_argument("--config", help="agent.yml path")
 
     p = sub.add_parser("setup", help="profile + enrollment bootstrap")
-    p.add_argument("role", nargs="?", choices=list(PROFILES) + ["auto"],
-                   help="node role: compute, management, cluster-head, "
-                        "cluster-login, cpu, gpu, storage, smp, oob, "
-                        "vm-guest, hypervisor, or 'auto' for "
+    p.add_argument("role", nargs="?",
+                   choices=_profile_choices + ["auto"],
+                   help="node role: cpu, gpu, smp, management, "
+                        "cluster-head, cluster-login, storage, oob, dtn, "
+                        "vm-guest, hypervisor, generic, or 'auto' for "
                         "hardware-authoritative detection (default)")
-    p.add_argument("--profile", choices=PROFILES)
+    p.add_argument("--profile", choices=_profile_choices)
     p.add_argument("--lock", action="store_true",
                    help="explicitly lock the chosen profile — the only "
                         "way an operator pins a profile on the node "
@@ -261,7 +267,7 @@ def main(argv=None):
     p.add_argument("--version")
 
     p = sub.add_parser("identity", help="print discovered identity JSON")
-    p.add_argument("--profile", choices=PROFILES)
+    p.add_argument("--profile", choices=_profile_choices)
     p.add_argument("--config")
 
     p = sub.add_parser("heartbeat", help="send a single heartbeat")

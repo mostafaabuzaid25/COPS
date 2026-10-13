@@ -12,8 +12,10 @@
 # CPU, GPU, Slurm, health).  This file only handles physical placement: which
 # RU, which rack, device kind, and height.
 
-RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
-                "switch", "pdu", "rack_pdu", "empty", "unknown")
+# Rack slot geometry classes — the registry's COPS_RACK_KINDS vocabulary
+# (server/head/storage/network/device/pdu/rack_pdu/empty/unknown), not a
+# second classification: kind is always derived FROM a canonical profile.
+RACK_KINDS <- COPS_RACK_KINDS
 RACK_DEFAULT_HEIGHT <- 42
 
 #' Sort key that orders rack names by the first numeric run (low to high).
@@ -73,9 +75,10 @@ COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state",
 
 #' Legacy `type` column -> profile, used when a file still carries type and
 #' the profile cell is blank (one-time migration fill).  Derived from the
-#' profile registry — canonical keys pass through first (headnode stays
-#' headnode, switch stays switch), then aliases and import-tolerance
-#' spellings; duplicate names share one target.
+#' profile registry — canonical keys pass through first, then legacy
+#' aliases (login -> cluster-login, headnode -> cluster-head,
+#' switch -> network) and import-tolerance spellings; duplicate names
+#' share one target.
 COPS_TYPE_PROFILE <- local({
   m <- c(setNames(COPS_PROFILE_KEYS, COPS_PROFILE_KEYS),
          COPS_PROFILE_ALIASES, COPS_PROFILE_IMPORT_SYNONYMS)
@@ -176,8 +179,8 @@ cops_inventory_maintenance <- function(path = NULL) {
 #' profile and supply routes.  Only assets with a real agent_id count —
 #' phantom enrollment-pending placeholders must not drive classification.
 #' Rows with no agent keep the file type/profile, falling back to
-#' name-based classification so switches, PDUs and rack infrastructure are
-#' never mistaken for managed nodes.
+#' name-based slot-geometry hints so network devices, PDUs and rack
+#' devices are never mistaken for managed nodes.
 cops_inventory_derive <- function(frame) {
   if (is.null(frame) || !nrow(frame)) return(frame)
   for (col in c(COPS_INVENTORY_DERIVED, "profile",
@@ -245,7 +248,7 @@ cops_inventory_derive <- function(frame) {
       # The agent's RUNTIME role is always exposed on `agent_profile`, but
       # only physical machine roles may overwrite the file's `profile`
       # cell — `oob`/fabric roles are deployment roles, not a rack class,
-      # and must never turn a row into RU-consuming "infrastructure".
+      # and must never turn a row into an RU-consuming device.
       # `auto` is policy, never a physical cell value.
       prof <- tolower(cops_registry_str(a$profile) %||% "")
       if (!is.na(prof) && nzchar(prof)) frame$agent_profile[i] <- prof
@@ -276,6 +279,8 @@ cops_inventory_derive <- function(frame) {
         COPS_TYPE_PROFILE[[legacy_type]] else "generic"
     }
     frame$profile[i] <- cops_profile_normalize(frame$profile[i])
+    # `auto` is a policy token — a resolved asset never displays it.
+    if (identical(frame$profile[i], "auto")) frame$profile[i] <- ""
     if (!nzchar(frame$profile[i])) frame$profile[i] <- "generic"
     # No fabricated SSH name: ssh_host is a verified route populated by
     # the registry (agent enrollment / reachability check), never a
@@ -344,10 +349,10 @@ cops_kind_from_profile <- function(profile, device) {
   kind <- cops_profile_kind(tp)
   if (kind != "server") return(kind)
   if (grepl("cable-management|ipkvm|(^|-)300d($|-)|(^|-)600e($|-)", dev))
-    return("infrastructure")
+    return("device")
   if (grepl("pdu", dev)) return("pdu")
-  if (grepl("sw|switch|leaf|s3048|ibsw", dev)) return("switch")
-  if (grepl("head|hpcmaster|markov0|master", dev)) return("headnode")
+  if (grepl("sw|switch|leaf|s3048|ibsw", dev)) return("network")
+  if (grepl("head|hpcmaster|markov0|master", dev)) return("head")
   if (grepl("storage|rds|isilon|netapp", dev)) return("storage")
   "server"
 }
@@ -558,7 +563,7 @@ cops_load_local_racks <- function(path) {
       next
     }
 
-    is_server <- kind %in% c("server", "headnode", "storage")
+    is_server <- kind %in% c("server", "head", "storage")
     is_zero_u <- identical(kind, "pdu")
 
     # Central placement parse: integer RU for RU-consuming kinds,

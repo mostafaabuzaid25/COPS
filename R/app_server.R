@@ -1825,18 +1825,9 @@ server <- function(input, output, session) {
     })
 
     # --- Profile legend: rack slot background colour indicates profile ---
-    type_items <- list(
-      list(type = "gpu",            label = "GPU"),
-      list(type = "cpu",            label = "CPU"),
-      list(type = "smp",            label = "SMP"),
-      list(type = "headnode",       label = "Head Node"),
-      list(type = "storage",        label = "Storage"),
-      list(type = "network",        label = "Network"),
-      list(type = "switch",         label = "Switch"),
-      list(type = "pdu",            label = "Vertical PDU"),
-      list(type = "rack_pdu",       label = "Rack PDU"),
-      list(type = "infrastructure", label = "Infra")
-    )
+    # Registry-derived — one canonical profile vocabulary everywhere.
+    type_items <- lapply(COPS_PROFILE_KEYS, function(k)
+      list(type = k, label = cops_profile_label(k)))
     type_legend <- div(class = "cops-type-legend",
       lapply(type_items, function(item) {
         div(class = "cops-type-legend-item",
@@ -1998,14 +1989,14 @@ server <- function(input, output, session) {
   output$commission_custom_profile <- renderUI({
     if (identical(input$commission_profile, "custom"))
       textInput("commission_profile_custom", "Custom profile",
-                placeholder = "e.g. storage, network, infrastructure", width = "180px")
+                placeholder = "e.g. storage, network, ups", width = "180px")
     else NULL
   })
 
   output$edit_ru_custom_profile <- renderUI({
     if (identical(input$edit_ru_profile, "custom"))
       textInput("edit_ru_profile_custom", "Custom profile",
-                placeholder = "e.g. storage, network, infrastructure", width = "180px")
+                placeholder = "e.g. storage, network, ups", width = "180px")
     else NULL
   })
 
@@ -2070,9 +2061,14 @@ server <- function(input, output, session) {
     }
 
     # Canonical key — a custom entry or legacy token normalizes through
-    # the registry before it reaches racks.csv / desired_profile.
-    if (!identical(node_profile, "auto"))
-      node_profile <- cops_profile_normalize(node_profile)
+    # the registry before it reaches racks.csv / desired_profile.  `auto`
+    # is a detection policy, never a stored asset profile.
+    node_profile <- cops_profile_normalize(node_profile)
+    if (identical(node_profile, "auto")) {
+      output$commission_result <- renderUI(div(class = "cops-commission-error",
+        "'auto' is a detection policy, not an asset profile — pick a canonical profile."))
+      return()
+    }
 
     if (!nzchar(rack) || is.na(ru) || ru < 1 ||
         is.na(height) || height < 1 || (ru - height + 1) < 1) {
@@ -2216,16 +2212,14 @@ server <- function(input, output, session) {
       edit_ru_u_init(as.character(
         if (nzchar(cops_or_dash(slot$bay, ""))) slot$bay else slot$ru))
       updateNumericInput(session, "edit_ru_height", value = slot$height)
-      prof_val <- if (nzchar(slot$node_class) && slot$node_class %in% unlist(COPS_PROFILE_CHOICES)) {
-        slot$node_class
-      } else if (identical(slot$kind, "headnode")) "management"
-      else if (identical(slot$kind, "switch")) "network"
-      else if (identical(slot$kind, "pdu")) "pdu"
-      else if (identical(slot$kind, "rack_pdu")) "rack_pdu"
-      else if (identical(slot$kind, "network")) "network"
-      else if (identical(slot$kind, "storage")) "storage"
-      else if (identical(slot$kind, "infrastructure")) "infrastructure"
-      else if (nzchar(slot$node_class)) "custom"
+      # Normalize the stored profile once — legacy tokens resolve to their
+      # canonical key; unknown non-canonical values fall back to the
+      # "custom" free-text escape so nothing is silently reclassified.
+      prof_norm <- cops_profile_normalize(slot$node_class)
+      prof_val <- if (nzchar(prof_norm) &&
+                      prof_norm %in% unlist(COPS_PROFILE_CHOICES)) {
+        prof_norm
+      } else if (nzchar(slot$node_class)) "custom"
       else "gpu"
       updateSelectInput(session, "edit_ru_profile",
                         choices = COPS_PROFILE_CHOICES, selected = prof_val)
@@ -2254,7 +2248,13 @@ server <- function(input, output, session) {
         return()
       }
     }
-    edit_kind <- cops_kind_from_profile(tolower(new_profile), new_name)
+    new_profile <- cops_profile_normalize(new_profile)
+    if (identical(new_profile, "auto")) {
+      output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
+        "'auto' is a detection policy, not an asset profile — pick a canonical profile."))
+      return()
+    }
+    edit_kind <- cops_kind_from_profile(new_profile, new_name)
     is_pdu <- identical(edit_kind, "pdu")
     if (is_pdu) {
       place <- cops_parse_placement(cops_or_dash(input$edit_ru_u, ""), "pdu")
@@ -8901,6 +8901,7 @@ server <- function(input, output, session) {
       selectable = TRUE,
       canProfile = isTRUE(session_capability_cached("agent:profile:manage")),
       profiles = as.list(COPS_AGENT_PROFILES),
+      profileLabels = as.list(cops_profile_label_map()),
       editInput = "inv_edit_row",
       delInput = "inv_del_row",
       emptyText = "No active inventory records",
@@ -9213,8 +9214,13 @@ server <- function(input, output, session) {
     rack      <- trimws(input$inv_form_rack)
     ru_raw    <- trimws(cops_or_dash(input$inv_form_ru, ""))
     height    <- suppressWarnings(as.integer(trimws(input$inv_form_height)))
-    profile   <- tolower(trimws(input$inv_form_profile %||% ""))
-    if (identical(profile, "compute")) profile <- "cpu"
+    profile   <- cops_profile_normalize(input$inv_form_profile)
+    if (identical(profile, "auto")) {
+      showNotification(
+        "'auto' is a detection policy, not an asset profile — pick a canonical profile.",
+        type = "error", duration = 5)
+      return()
+    }
     bmc_ip    <- trimws(input$inv_form_bmc_ip)
     bmc_user  <- trimws(input$inv_form_bmc_user)
     bmc_check <- trimws(input$inv_form_bmc_check)
@@ -9608,8 +9614,13 @@ server <- function(input, output, session) {
       }
       height <- suppressWarnings(as.integer(fields[4]))
       if (is.na(height) || height < 1) height <- 1
-      profile <- tolower(fields[5])
-      if (identical(profile, "compute")) profile <- "cpu"
+      profile <- cops_profile_normalize(fields[5])
+      if (identical(profile, "auto")) {
+        errors <- c(errors, sprintf(
+          "Line %d: 'auto' is a detection policy, not an asset profile (%s)",
+          i, device))
+        next
+      }
       ipmi_ip <- trimws(fields[6])
       ipmi_user <- trimws(fields[7])
       rows[[length(rows) + 1]] <- list(

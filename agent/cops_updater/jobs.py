@@ -226,8 +226,19 @@ def run_operation(operation, request_id, params=None):
     argv, detached = spec
     if operation == "agent.set_profile":
         profile = str((params or {}).get("profile") or "")
-        if not re.match(r"^[a-z0-9\-]{1,32}$", profile):
+        if not re.match(r"^[a-z0-9_\-]{1,32}$", profile):
             return {"ok": False, "error": "invalid profile"}
+        # Canonical-vocabulary check — the updater must not pass an
+        # arbitrary token to `setup` even when the shape is legal.
+        try:
+            from cops_agent.config import PROFILES, PROFILE_ALIASES
+            canon = PROFILE_ALIASES.get(profile, profile)
+            if canon not in PROFILES and canon != "auto":
+                return {"ok": False,
+                        "error": "unknown profile %r" % profile}
+            profile = canon
+        except ImportError:
+            pass
         argv = argv + ["setup", profile]
     argv = [str(a) for a in argv]
     save_job(request_id, state="running", op=operation)

@@ -225,7 +225,7 @@ expect_equal(os$name, "rhel", "OS ID parser must find non-leading ID")
 expect_equal(os$version, "8.10", "OS version parser must find non-leading VERSION_ID")
 source(file.path(repo, "R", "rack_config.R"))
 expect_equal(cops_kind_from_profile("cpu", "cable-management-kh10-u39"),
-             "infrastructure", "rack furniture classification")
+             "device", "rack furniture classification")
 helper_path <- file.path(tmp, "inventory-helper.csv")
 helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
   profile = "cpu",

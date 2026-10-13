@@ -3,87 +3,138 @@
 # =============================================================================
 #
 # `profile` is the single asset classification across COPS — agent roles and
-# device roles (network/pdu/rack_pdu/infrastructure) alike.  There is no
-# "node type", "hardware type", or competing detected/effective answer:
-# the registry value IS the final resolved classification.  Detection is an
+# infrastructure/SNMP device profiles alike.  There is no "node type",
+# "hardware type", "category", or competing detected/effective answer: the
+# registry value IS the final resolved classification.  Detection is an
 # internal mechanism; provenance fields (detected_profile, profile_mode,
 # profile_source, profile_previous, desired_profile) ride along for audit
 # but are never parallel classifications.  See
 # .agents/skills/cops-profile-contract/SKILL.md.
 #
+# There is NO category system — the UI model is simply
+#   PROFILE KEY -> DISPLAY LABEL
+# with no category field, grouped dropdown, or category logic.
+#
+# `auto` is a profile-selection/detection POLICY, never a stored or
+# resolved asset profile: it lives in COPS_AGENT_PROFILES (selector) and
+# passes through cops_profile_normalize(), but it is NOT in
+# COPS_PROFILE_KEYS and must never land in an inventory `profile` cell.
+#
 # Every entry in COPS_PROFILES carries:
-#   label  — operator-facing display label
-#   kind   — rack slot geometry class (server/headnode/storage/switch/pdu/
-#            rack_pdu/infrastructure)
-#   agent  — TRUE when the profile may run the Target Agent
+#   label  — operator-facing display label (exact contract wording)
+#   kind   — rack slot geometry class: server (RU, BMC-carrying),
+#            head (RU server with head-node styling), storage (RU,
+#            BMC-carrying), network (RU device), device (RU
+#            infrastructure), pdu (zero-U vertical side bay),
+#            rack_pdu (RU-mounted PDU)
+#   agent  — TRUE when the profile may be offered to the Target Agent
+#            (server-class roles); infrastructure profiles are SNMP
+#            assets and never appear in agent install selectors
 #   color  — default theme color (cop-default palette)
-#   infra  — SNMP device class for non-server assets, NA otherwise
+#   infra  — SNMP device class for infrastructure assets, NA otherwise
+#
+# Canonical keys, in contract order:
+#   gpu cpu smp vm-guest hypervisor generic cluster-head cluster-login
+#   management controller dtn storage network pdu rack_pdu ups oob
+#   environmental cooling
 
 COPS_PROFILES <- list(
-  gpu            = list(label = "GPU",            kind = "server",
+  gpu            = list(label = "GPU",           kind = "server",
                         agent = TRUE,  color = "#009E73", infra = NA),
-  cpu            = list(label = "CPU",            kind = "server",
+  cpu            = list(label = "CPU",           kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
-  smp            = list(label = "SMP",            kind = "server",
+  smp            = list(label = "SMP",           kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
-  `vm-guest`     = list(label = "VM Guest",       kind = "server",
+  `vm-guest`     = list(label = "VM Guest",      kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
-  hypervisor     = list(label = "Hypervisor",     kind = "server",
+  hypervisor     = list(label = "Hypervisor",    kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
-  generic        = list(label = "Generic",        kind = "server",
+  generic        = list(label = "Generic",       kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
-  headnode       = list(label = "Headnode",       kind = "headnode",
+  `cluster-head` = list(label = "Cluster Head",  kind = "head",
                         agent = TRUE,  color = "#D55E00", infra = NA),
-  management     = list(label = "Management",     kind = "headnode",
+  `cluster-login`= list(label = "Cluster Login", kind = "head",
                         agent = TRUE,  color = "#D55E00", infra = NA),
-  `cluster-head` = list(label = "Cluster Head",   kind = "headnode",
+  management     = list(label = "Management",    kind = "head",
                         agent = TRUE,  color = "#D55E00", infra = NA),
-  `cluster-login`= list(label = "Cluster Login",  kind = "headnode",
+  controller     = list(label = "Controller",    kind = "head",
                         agent = TRUE,  color = "#D55E00", infra = NA),
-  login          = list(label = "Login",          kind = "headnode",
+  dtn            = list(label = "DTN",           kind = "head",
                         agent = TRUE,  color = "#D55E00", infra = NA),
-  controller     = list(label = "Controller",     kind = "headnode",
-                        agent = TRUE,  color = "#D55E00", infra = NA),
-  dtn            = list(label = "DTN",            kind = "headnode",
-                        agent = TRUE,  color = "#D55E00", infra = NA),
-  storage        = list(label = "Storage",        kind = "storage",
+  storage        = list(label = "Storage",       kind = "storage",
                         agent = TRUE,  color = "#CC79A7", infra = NA),
-  infrastructure = list(label = "Infrastructure", kind = "infrastructure",
+  network        = list(label = "Network",       kind = "network",
+                        agent = FALSE, color = "#56B4E9", infra = "switch"),
+  pdu            = list(label = "Vertical PDU",  kind = "pdu",
+                        agent = FALSE, color = "#F0E442", infra = "pdu"),
+  rack_pdu       = list(label = "Rack PDU",      kind = "rack_pdu",
+                        agent = FALSE, color = "#F0E442", infra = "pdu"),
+  ups            = list(label = "UPS",           kind = "device",
+                        agent = FALSE, color = "#E69F00", infra = "ups"),
+  oob            = list(label = "OOB",           kind = "device",
                         agent = TRUE,  color = "#999999", infra = "other_snmp"),
-  oob            = list(label = "OOB",            kind = "infrastructure",
-                        agent = TRUE,  color = "#999999", infra = "other_snmp"),
-  network        = list(label = "Network",        kind = "switch",
-                        agent = TRUE,  color = "#56B4E9", infra = "switch"),
-  switch         = list(label = "Switch",         kind = "switch",
-                        agent = FALSE, color = "#E69F00", infra = "switch"),
-  pdu            = list(label = "PDU",            kind = "pdu",
-                        agent = TRUE,  color = "#F0E442", infra = "pdu"),
-  rack_pdu       = list(label = "Rack PDU",       kind = "rack_pdu",
-                        agent = TRUE,  color = "#F0E442", infra = "pdu")
+  environmental  = list(label = "Environmental", kind = "device",
+                        agent = FALSE, color = "#999999", infra = "environmental"),
+  cooling        = list(label = "Cooling",       kind = "device",
+                        agent = FALSE, color = "#999999", infra = "cooling")
 )
 
 #' Canonical profile keys — no aliases, no `auto` (auto is policy, not a
-#' profile).
+#' profile).  Order here IS the operator-facing selector order.
 COPS_PROFILE_KEYS <- names(COPS_PROFILES)
 
+#' Rack slot geometry classes understood by the layout/parsers — an
+#' internal geometry vocabulary, not a second classification: every kind
+#' is produced from a canonical profile through cops_profile_kind() (or a
+#' documented hostname rendering hint when no profile is stored).
+COPS_RACK_KINDS <- c("server", "head", "storage", "network", "device",
+                     "pdu", "rack_pdu", "empty", "unknown")
+
 #' Agent-capable profiles plus the `auto` install/apply policy — the only
-#' values a profile selector may offer an agent.
+#' values a profile selector may offer an agent.  Infrastructure profiles
+#' (network/pdu/rack_pdu/ups/environmental/cooling) are SNMP assets and
+#' never appear here; `auto` is first, then canonical order.
 COPS_AGENT_PROFILES <- c("auto", COPS_PROFILE_KEYS[
   vapply(COPS_PROFILES, function(p) isTRUE(p$agent), logical(1))])
 
+#' Full operator-facing selector order including the `auto` policy —
+#' "Auto" first, then every canonical profile in contract order.  Use for
+#' surfaces where `auto` is a valid choice (agent assignment); inventory
+#' placement selectors use COPS_PROFILE_KEYS (+ the "custom" escape).
+COPS_PROFILE_SELECTOR <- c("auto", COPS_PROFILE_KEYS)
+
 #' Legacy/alias token -> canonical profile key.  The ONLY alias table —
 #' applied through cops_profile_normalize() at every boundary.
+#'
+#' Retired canonical profiles survive here ONLY as aliases so old
+#' inventory/agent tokens keep resolving: login -> cluster-login,
+#' headnode -> cluster-head, switch -> network.  `infrastructure`,
+#' `infra` and `auto` are deliberately NOT aliased — they are policy
+#' tokens / ambiguous legacy classifications that must be resolved by
+#' evidence (bin/cops-inventory-migrate) or flagged for review, never
+#' silently reclassified.
 COPS_PROFILE_ALIASES <- c(
   compute        = "cpu",
+  login          = "cluster-login",
+  headnode       = "cluster-head",
+  switch         = "network",
   vm_guest       = "vm-guest",
   cluster_head   = "cluster-head",
   cluster_login  = "cluster-login",
   `rack-pdu`     = "rack_pdu",
   rackpdu        = "rack_pdu",
+  rackmountpdu   = "rack_pdu",
+  rackmountedpdu = "rack_pdu",
   `rackmount pdu`= "rack_pdu",
   `rack-mounted pdu` = "rack_pdu",
-  rds            = "storage",
-  infra          = "infrastructure"
+  `rackmount_pdu`= "rack_pdu",
+  horizontalpdu  = "rack_pdu",
+  `horizontal-pdu` = "rack_pdu",
+  horizontal_pdu = "rack_pdu",
+  verticalpdu    = "pdu",
+  `vertical-pdu` = "pdu",
+  vertical_pdu   = "pdu",
+  rds            = "storage"
 )
 
 #' Import-tolerance spellings — loose operator vocabulary accepted ONLY at
@@ -93,19 +144,30 @@ COPS_PROFILE_ALIASES <- c(
 #' and never see this table.
 COPS_PROFILE_IMPORT_SYNONYMS <- c(
   server         = "cpu",          node           = "cpu",
-  cpunode        = "cpu",          compute        = "cpu",
-  gpucompute     = "gpu",          gpunode        = "gpu",
+  cpunode        = "cpu",          gpucompute     = "gpu",
+  gpunode        = "gpu",
   `head`         = "cluster-head", `head-node`    = "cluster-head",
   clusterhead    = "cluster-head",
   `login-node`   = "cluster-login", loginnode     = "cluster-login",
   mgmt           = "management",   `mgmt-node`    = "management",
   store          = "storage",      net            = "network",
   netdevice      = "network",      sw             = "network",
+  router         = "network",      fabric         = "network",
   `rack-pdu`     = "rack_pdu",     rackpdu        = "rack_pdu",
   rackmountpdu   = "rack_pdu",     rackmountedpdu = "rack_pdu",
   horizontalpdu  = "rack_pdu",     verticalpdu    = "pdu",
+  ups            = "ups",          power          = "ups",
+  env            = "environmental", `env-sensor`  = "environmental",
+  sensor         = "environmental", rack_sensor   = "environmental",
+  `rack-sensor`  = "environmental",
   vm             = "vm-guest",     vmguest        = "vm-guest",
   guest          = "vm-guest")
+
+#' Legacy tokens that are explicitly NOT resolvable to a canonical profile
+#' by spelling alone: `infrastructure`/`infra`/`auto` need evidence
+#' (migration) or operator review — listing them here documents the
+#' deliberate gap and gives the migrate tool one place to consult.
+COPS_PROFILE_UNRESOLVABLE <- c("infrastructure", "infra", "auto")
 
 #' Fallback colour for profiles outside the registry (forward-compatible
 #' unknown tokens) — never an editable row.
@@ -142,18 +204,19 @@ cops_profile_is_known <- function(x) {
 }
 
 #' TRUE when the profile names an agent-managed asset — compute-ish kinds
-#' (server/headnode/storage) that carry BMC fields — plus the `auto`
-#' policy.  Infrastructure device classes are never "managed".
+#' (server/head/storage) that carry BMC fields — plus the `auto` policy.
+#' Infrastructure device classes are never "managed".
 cops_profile_is_managed <- function(x) {
   p <- cops_profile_normalize(x)
   if (!nzchar(p)) return(FALSE)
   if (identical(p, "auto")) return(TRUE)
   meta <- COPS_PROFILES[[p]]
-  !is.null(meta) && meta$kind %in% c("server", "headnode", "storage")
+  !is.null(meta) && meta$kind %in% c("server", "head", "storage")
 }
 
 #' TRUE when the profile names an infrastructure device class — anything
-#' carrying an SNMP `infra` class (switch/pdu/rack_pdu/infrastructure/oob).
+#' carrying an SNMP `infra` class (network/pdu/rack_pdu/ups/oob/
+#' environmental/cooling).
 cops_profile_is_infra <- function(x) {
   meta <- COPS_PROFILES[[cops_profile_normalize(x)]]
   !is.null(meta) && !is.na(meta$infra)
@@ -170,13 +233,22 @@ cops_profile_label <- function(x) {
   tools::toTitleCase(gsub("[-_]", " ", p))
 }
 
-#' Rack slot geometry class for a profile (server/headnode/storage/switch/
-#' pdu/rack_pdu/infrastructure).  Unknown/auto resolve to "server" — the
-#' geometry of an ordinary rack-mounted node.
+#' Rack slot geometry class for a profile — one of COPS_RACK_KINDS.
+#' Unknown/auto resolve to "server" — the geometry of an ordinary
+#' rack-mounted node.
 cops_profile_kind <- function(x) {
   p <- cops_profile_normalize(x)
   meta <- COPS_PROFILES[[p]]
   if (is.null(meta)) "server" else meta$kind
+}
+
+#' key -> label map for API/JS payloads — canonical keys plus `auto`
+#' (policy label), so the frontend never maintains its own profile map.
+cops_profile_label_map <- function() {
+  stats::setNames(
+    c("Auto", vapply(COPS_PROFILE_KEYS, cops_profile_label,
+                     character(1))),
+    c("auto", COPS_PROFILE_KEYS))
 }
 
 # --- Derived lookup vectors (built from the registry — no parallel maps) ------
@@ -188,27 +260,30 @@ COPS_PROFILE_KIND <- {
   vapply(keys, function(k) cops_profile_kind(k), character(1))
 }
 
-#' profile -> SNMP device class.  Registry `infra` entries plus legacy
-#' device-class tokens that appear in inventory but are not agent
-#' profiles (router/ups/environmental/cooling/rack_sensor/fabric).
+#' profile/device-class token -> SNMP device class.  Registry `infra`
+#' entries plus SNMP-only classes that appear in snmp_assets.csv but are
+#' not profiles (router/fabric/rack_sensor/other_snmp) and a few legacy
+#' profile spellings kept ONLY so the infra resolver can still read an
+#' un-migrated racks.csv (switch/infrastructure rows resolve to their
+#' SNMP class until bin/cops-inventory-migrate rewrites them).
 COPS_INFRA_CLASS_MAP <- c(
   vapply(COPS_PROFILE_KEYS, function(k) {
     v <- COPS_PROFILES[[k]]$infra
     if (is.na(v)) "" else v
   }, character(1)),
-  c(router = "router", fabric = "fabric", ups = "ups",
-    environmental = "environmental", env = "environmental",
-    cooling = "cooling", rack_sensor = "rack_sensor",
-    other_snmp = "other_snmp"))
+  c(router = "router", fabric = "fabric", env = "environmental",
+    rack_sensor = "rack_sensor", other_snmp = "other_snmp",
+    # Legacy file tolerance — not canonical profiles.
+    switch = "switch", infrastructure = "other_snmp"))
 COPS_INFRA_CLASS_MAP <- COPS_INFRA_CLASS_MAP[nzchar(COPS_INFRA_CLASS_MAP)]
 
 #' Agent runtime roles that describe a physical machine kind and may
-#' therefore update the file's `profile` cell — fabric/deployment roles
-#' (oob, network, pdu, rack_pdu, infrastructure, switch) never overwrite
+#' therefore update the file's `profile` cell — infrastructure profiles
+#' (network/pdu/rack_pdu/ups/oob/environmental/cooling) never overwrite
 #' physical placement classification.
 COPS_RUNTIME_PHYSICAL <- COPS_PROFILE_KEYS[
   vapply(COPS_PROFILES, function(p) p$kind, character(1)) %in%
-    c("server", "headnode", "storage")]
+    c("server", "head", "storage")]
 
 #' Default profile colours — canonical keys only (no `auto`/alias rows)
 #' plus the two unclassified fallbacks operators can colour: `custom`

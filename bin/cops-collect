@@ -153,7 +153,7 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
     },
     "agent-enroll-token" = {
       p <- read_payload(args[2])
-      cops_svc_agent_enroll_token(profile = p$profile %||% "compute",
+      cops_svc_agent_enroll_token(profile = p$profile %||% "auto",
                                   actor = actor, note = p$note %||% "",
                                   max_uses = p$max_uses %||% 1L,
                                   ttl_sec = p$ttl_sec %||% 86400L)

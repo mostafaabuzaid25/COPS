@@ -768,7 +768,7 @@ def _selfheal_identity(cfg):
         cand = cand.rstrip("/")
         if cand and cand not in servers:
             servers.append(cand)
-    profile = getattr(cfg, "profile", "") or "compute"
+    profile = getattr(cfg, "profile", "") or "auto"
     for server in servers:
         try:
             rc = subprocess.call(

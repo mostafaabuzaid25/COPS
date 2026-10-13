@@ -74,7 +74,7 @@ cops_migration_reachability <- function(inv, now = Sys.time()) {
   keep <- rep(TRUE, nrow(inv))
   for (i in seq_len(nrow(inv))) {
     host <- inv$hostname[i]
-    prof <- tolower(cops_or_dash(inv$profile[i], ""))
+    prof <- cops_profile_normalize(cops_or_dash(inv$profile[i], ""))
     klass <- cops_or_dash(unname(COPS_INFRA_CLASS_MAP[prof]), "")
     is_infra <- nzchar(klass)
 

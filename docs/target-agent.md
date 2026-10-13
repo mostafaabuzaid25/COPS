@@ -102,14 +102,20 @@ Physical reset runs on the node through local in-band IPMI (allowlisted agent ac
 One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 `/etc/cops-agent/agent.yml` (default `auto`):
 
-| Profile | Adds |
+| Profile | Collector surface |
 |---|---|
-| `compute` | full telemetry, GPU, IPMI/SEL, local Slurm identity |
-| `login` | + `user_activity` (sessions, per-user CPU/RAM, auth events) |
-| `controller` | + Slurm API surface incl. `/api/v1/slurm/identity-map` |
+| `cpu`, `gpu`, `smp`, `storage` | full telemetry, GPU, IPMI/SEL, local Slurm identity (`compute` set) |
+| `cluster-login` | + `user_activity` (sessions, per-user CPU/RAM, auth events) |
+| `cluster-head`, `controller` | + Slurm API surface incl. `/api/v1/slurm/identity-map` |
 | `vm-guest` | + guest discovery; **never** `vm.reset` |
 | `hypervisor` | + `virt_host` provider, `vm.read`/`vm.control` capabilities |
-| `generic` | exporter-parity floor (unconfigured nodes keep working) |
+| `dtn` | network/storage-heavy surface, no scheduler or user-activity tracking |
+| `management`, `generic` | exporter-parity floor (unconfigured nodes keep working) |
+| `oob`, `network`, `pdu`, `rack_pdu`, `ups`, `environmental`, `cooling` | out-of-band surface only: host health + SEL (infrastructure classifications — normally SNMP assets, not agent installs) |
+
+Legacy tokens in an old `agent.yml` (`compute`, `login`, `headnode`,
+`switch`, `infrastructure`, …) resolve through `PROFILE_ALIASES` at the
+config boundary — the stored profile is always canonical.
 
 ### Hardware API
 
@@ -607,9 +613,11 @@ enrolled node is idempotent: an existing key+cert+CA+agent_id identity is
 reused, `--version` on an installed node compares before skipping (a
 different request becomes an in-place upgrade).
 
-Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
-`cluster-head`, `cluster-login` (+ legacy `login`, `controller`,
-`vm-guest`, `hypervisor`, `generic`).  The credential resolves from
+Roles: `auto` (default), `cpu`, `gpu`, `smp`, `vm-guest`, `hypervisor`,
+`generic`, `cluster-head`, `cluster-login`, `management`, `controller`,
+`dtn`, `storage`, `oob` (legacy spellings like `compute`/`login`/
+`headnode` resolve through `PROFILE_ALIASES`).  The credential resolves
+from
 `--key`, `COPS_REPO_KEY`, `/etc/cops-agent/repo.key` (staged by
 install.sh), or legacy `--enrollment-token`.
 

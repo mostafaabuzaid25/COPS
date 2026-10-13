@@ -59,7 +59,7 @@ cops_svc_agent_get <- function(asset_id, actor = "") {
 
 #' Issue an enrollment token + bootstrap instructions.  `max_uses` > 1
 #' mints a bulk token for parallel installs (TTL still applies).
-cops_svc_agent_enroll_token <- function(profile = "compute", actor = "",
+cops_svc_agent_enroll_token <- function(profile = "auto", actor = "",
                                         note = "", max_uses = 1L,
                                         ttl_sec = 86400L) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
