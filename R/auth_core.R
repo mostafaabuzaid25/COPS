@@ -68,8 +68,15 @@ cops_auth_user_context <- function(username) {
               password_cred = NULL, temp_cred = NULL)
   if (is.null(u)) return(ctx)
   ctx$linux_exists <- isTRUE(cops_server_user_exists(u))
-  if (!ctx$linux_exists) return(ctx)
-  ctx$groups <- cops_get_server_groups(u)
+  if (!ctx$linux_exists) {
+    # Local recovery principals may be configured to authenticate without a
+    # Linux account (root_requires_linux_identity: false). Their groups are
+    # empty but capability grants must still resolve.
+    exempt <- cops_auth_is_local_user(u) &&
+      !isTRUE(cops_auth_cfg("local", "root_requires_linux_identity"))
+    if (!exempt) return(ctx)
+  }
+  ctx$groups <- if (ctx$linux_exists) cops_get_server_groups(u) else character(0)
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
   ctx$access_state <- cops_user_access_state_read(u, con, linux_exists = TRUE)
@@ -88,12 +95,38 @@ cops_auth_session_context <- function(raw_token, source_ip = "") {
   if (is.null(row)) return(list(ok = FALSE, reason = "invalid_session"))
   u <- as.character(row$username[1])
   ctx <- cops_auth_user_context(u)
+  # Provider-aware policy: a password session needs an active credential for
+  # a permitted local principal; a CAS session needs the CAS provider. Other
+  # methods fail closed. (cops_session_validate already revoked the token on
+  # provider mismatch — this is defense in depth.)
+  method <- tolower(as.character(row$auth_method[1] %||% "password"))
+  method_ok <- switch(method,
+    password = isTRUE(cops_auth_password_permitted(u)) &&
+      identical(ctx$password_state, "ACTIVE"),
+    cas = identical(cops_auth_provider(), "cas"),
+    FALSE)
   if (!identical(ctx$access_state, "ALLOWED") ||
-      !identical(ctx$password_state, "ACTIVE") ||
-      cops_auth_mode() %in% c("LOCKDOWN", "MAINTENANCE")) {
+      !isTRUE(method_ok) ||
+      !identical(cops_auth_mode(), "NORMAL")) {
     return(list(ok = FALSE, reason = "policy_check", row = row, ctx = ctx))
   }
   list(ok = TRUE, row = row, ctx = ctx)
+}
+
+#' May this user hold/restore a session under the active provider?
+#' Provider-aware replacement for the old password-state check: CAS users
+#' never need a local password, while in local mode only local principals
+#' with an active credential qualify.
+cops_auth_user_sessionable <- function(username) {
+  u <- cops_validate_username(username)
+  if (is.null(u)) return(FALSE)
+  if (identical(cops_auth_provider(), "cas")) {
+    return(isTRUE(cops_server_user_exists(u)) &&
+           identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED"))
+  }
+  isTRUE(cops_auth_is_local_user(u)) &&
+    isTRUE(cops_password_is_active(u)) &&
+    identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED")
 }
 
 #' Login fast path: one user context for the whole transaction.
@@ -113,20 +146,44 @@ cops_auth_login_ctx <- function(username, password, source_ip = "", user_agent =
 
   # Apply both source-IP and username rate limits before any Linux/SSSD lookup.
   rate_user <- if (is.null(u)) "invalid" else u
-  rl <- cops_rate_limit_login(rate_user, source_ip)
+  local_principal <- !is.null(u) && isTRUE(cops_auth_is_local_user(u))
+  # Root lockout counts FAILED attempts only (auth.root.max_failed_attempts
+  # inside lockout_minutes); failures record via the fail() closure below.
+  # Ordinary usernames consume the normal login budget on every attempt.
+  rl <- if (local_principal)
+    cops_rate_limit_root_login(rate_user, source_ip, record = FALSE) else
+    cops_rate_limit_login(rate_user, source_ip)
   if (!isTRUE(rl$allowed)) return("Too many attempts; try again later")
   if (is.null(u)) return("Authentication failed")
+  fail <- function() if (local_principal) {
+    tryCatch(cops_rate_limit_root_record(u, source_ip), error = function(e) NULL)
+  }
+
+  # Local password login is restricted to configured local principals
+  # (root recovery). Ordinary users authenticate through CAS regardless of
+  # the active provider — a CAS outage never enables passwords.
+  if (!isTRUE(cops_auth_password_permitted(u))) {
+    fail()
+    cops_auth_audit_log("LOGIN_FAILURE", target_user = u,
+                       result = "password_login_disabled",
+                       source_ip = source_ip)
+    return("Authentication failed")
+  }
 
   # 2+3+5. Linux identity, access state, groups and capabilities resolve in
   # one context pass: one getent, one id, one auth-DB open.
   ctx <- cops_auth_user_context(u)
-  if (!isTRUE(ctx$linux_exists)) {
+  if (!isTRUE(ctx$linux_exists) &&
+      !(cops_auth_is_local_user(u) &&
+        !isTRUE(cops_auth_cfg("local", "root_requires_linux_identity")))) {
+    fail()
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "no_linux_user",
                        source_ip = source_ip)
     return("Authentication failed")
   }
   state <- ctx$access_state
   if (state != "ALLOWED") {
+    fail()
     cops_auth_audit_log("USER_ACCESS_DENIED", target_user = u,
                        result = if (state == "BANNED") "banned" else state,
                        source_ip = source_ip)
@@ -136,7 +193,15 @@ cops_auth_login_ctx <- function(username, password, source_ip = "", user_agent =
   # 4. Password credential. Temporary passwords can only open the mandatory
   # password-change screen; they never create an application session.
   verified <- cops_password_verify_rows(ctx$password_cred, ctx$temp_cred, password)
+  # Local principals may also authenticate against the optional root-owned
+  # verifier file (auth.local.root_password_hash_file) when their database
+  # credential does not match.
+  if (!isTRUE(verified$ok) && cops_auth_is_local_user(u) &&
+      isTRUE(cops_local_file_verify(u, password))) {
+    verified <- list(ok = TRUE, must_change = FALSE)
+  }
   if (!isTRUE(verified$ok)) {
+    fail()
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u,
                        result = paste0("password_", cops_or_dash(verified$reason, "invalid")),
                        source_ip = source_ip)
@@ -194,10 +259,7 @@ cops_is_authorized <- function(username, capability) {
     caps <- cops_service_principal_caps(username)
     return(identical(caps, "*") || capability %in% caps)
   }
-  state <- cops_user_access_state(username)
-  if (state != "ALLOWED") return(FALSE)
-  if (!cops_server_user_exists(username)) return(FALSE)
-  if (!cops_password_is_active(username)) return(FALSE)  # redundant if session validated
+  if (!isTRUE(cops_auth_user_sessionable(username))) return(FALSE)
   cops_authorize(username, capability)
 }
 
@@ -226,6 +288,20 @@ cops_auth_request_temporary_password <- function(username, purpose = "initial", 
 
   state <- cops_user_access_state(u, actor = u, ensure = TRUE)
 
+  # Password enrollment/reset is a local-principal facility only. Ordinary
+  # users authenticate via CAS and never receive COPS passwords — requests
+  # from them are silently accepted without issuing anything (no account
+  # disclosure), except that an unapproved initial request still records a
+  # PENDING access request below.
+  local_user <- isTRUE(cops_auth_is_local_user(u))
+  if (!local_user) {
+    if (identical(purpose, "reset") ||
+        !isTRUE(cops_auth_cfg("local", "password_enrollment_enabled")) &&
+        identical(state, "ALLOWED")) {
+      return(public_result)
+    }
+  }
+
   if (state == "BANNED") {
     cops_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
                        result = "denied", reason = "banned", source_ip = source_ip)
@@ -247,6 +323,15 @@ cops_auth_request_temporary_password <- function(username, purpose = "initial", 
     tryCatch(cops_send_access_pending_email(u), error = function(e) FALSE)
     return(public_result)
   }
+
+  # The self-service enrollment/reset channels are configuration-gated for
+  # ALL users — including local principals. With both flags off (the secure
+  # default) a crafted request can never displace the root credential;
+  # recovery is the out-of-band cops-authctl create-breakglass path.
+  channel_enabled <- if (identical(purpose, "reset"))
+    isTRUE(cops_auth_cfg("local", "password_reset_enabled")) else
+    isTRUE(cops_auth_cfg("local", "password_enrollment_enabled"))
+  if (!channel_enabled) return(public_result)
 
   # The temporary password is always delivered out of band and never returned
   # to the unauthenticated browser.
@@ -272,6 +357,7 @@ cops_auth_complete_password_change <- function(change_token, new_password, confi
   u <- cops_password_complete_change(change_token, new_password, confirmation,
                                      source_ip = source_ip)
   if (!is.character(u) || length(u) != 1L || is.null(cops_validate_username(u))) return(u)
+  if (!isTRUE(cops_auth_password_permitted(u))) return("Authentication failed")
   if (!identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED") ||
       length(cops_user_capabilities(u)) == 0L) return("Authentication failed")
   cops_session_create(u, source_ip = source_ip, user_agent = user_agent,

@@ -19,19 +19,30 @@ set -euo pipefail
 MODE_FILE="${COPS_AUTH_MODE_FILE:-/var/lib/cops-auth/control/auth-mode.json}"
 MODE_DIR="$(dirname "$MODE_FILE")"
 
+PROVIDER_FILE="${COPS_AUTH_PROVIDER_FILE:-$(dirname "$MODE_FILE")/auth-provider.json}"
+PROVIDER_DIR="$(dirname "$PROVIDER_FILE")"
+
 usage() {
   cat <<EOF
-Usage: $0 {status|maintenance|normal|create-breakglass} [options]
+Usage: $0 {status|maintenance|normal|provider|create-breakglass} [options]
 
-  status               Show current auth mode.
+  status               Show current auth mode and provider.
   maintenance --reason TEXT [--expires-in DURATION]
                        Set MAINTENANCE mode.
   normal --reason TEXT Set NORMAL mode.
+  provider cas|local --reason TEXT
+                       Switch the authentication provider. CAS outage never
+                       automatically enables local passwords — switching is
+                       an explicit root decision. "local" permits only the
+                       configured root recovery principal; ordinary user
+                       accounts and permissions are fully preserved.
   create-breakglass    Generate a break-glass secret (root sets env).
 
 Examples:
   $0 maintenance --reason "SSSD maintenance" --expires-in 60m
   $0 normal --reason "Maintenance completed"
+  $0 provider local --reason "CAS IdP outage - root recovery only"
+  $0 provider cas --reason "CAS service restored"
 EOF
   exit 1
 }
@@ -96,16 +107,70 @@ EOF
   logger -t cops-authctl "Auth mode $mode: $reason"
 }
 
+write_provider() {
+  local provider="$1" reason="$2"
+  require_root
+  if [[ ! -d "$PROVIDER_DIR" ]]; then
+    mkdir -p "$PROVIDER_DIR"
+    chmod 0750 "$PROVIDER_DIR"
+    chown root:root "$PROVIDER_DIR"
+  fi
+  local tmp="${PROVIDER_FILE}.tmp.$$"
+  cat >"$tmp" <<EOF
+{
+  "version": 1,
+  "provider": "$provider",
+  "changed_at": "$(iso_now)",
+  "changed_by": "root",
+  "reason": $(printf '%s' "$reason" | jq -R -s '.' 2>/dev/null || printf '%s' "$reason" | python3 -c 'import json,sys; sys.stdout.write(json.dumps(sys.stdin.read()))')
+}
+EOF
+  chmod 0640 "$tmp"
+  chown root:root "$tmp"
+  mv -f "$tmp" "$PROVIDER_FILE"
+  chmod 0640 "$PROVIDER_FILE"
+  echo "Auth provider set to $provider"
+  logger -t cops-authctl "Auth provider $provider: $reason"
+}
+
 cmd_status() {
   if [[ ! -f "$MODE_FILE" ]]; then
     echo "Auth mode: NORMAL (no control file)"
+  else
+    if command -v jq >/dev/null; then
+      jq . "$MODE_FILE"
+    else
+      cat "$MODE_FILE"
+    fi
+  fi
+  if [[ ! -f "$PROVIDER_FILE" ]]; then
+    echo "Auth provider: configured default (no provider file)"
     return 0
   fi
   if command -v jq >/dev/null; then
-    jq . "$MODE_FILE"
+    jq . "$PROVIDER_FILE"
   else
-    cat "$MODE_FILE"
+    cat "$PROVIDER_FILE"
   fi
+}
+
+cmd_provider() {
+  require_root
+  local provider="" reason=""
+  [[ $# -ge 1 ]] || usage
+  provider="$1"; shift
+  case "$provider" in
+    cas|local) ;;
+    *) die "provider must be 'cas' or 'local'" ;;
+  esac
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --reason) reason="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$reason" ]] || die "--reason is required"
+  write_provider "$provider" "$reason"
 }
 
 cmd_maintenance() {
@@ -150,6 +215,7 @@ case "$1" in
   status)        shift; cmd_status "$@" ;;
   maintenance)   shift; cmd_maintenance "$@" ;;
   normal)        shift; cmd_normal "$@" ;;
+  provider)      shift; cmd_provider "$@" ;;
   create-breakglass) shift; cmd_create_breakglass "$@" ;;
   *) usage ;;
 esac

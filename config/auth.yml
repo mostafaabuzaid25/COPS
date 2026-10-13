@@ -1,5 +1,94 @@
 default:
   auth:
+    # Authentication provider: "cas" (CWRU CAS, default) or "local"
+    # (root-only local recovery). The runtime provider may be switched by
+    # root via cops-authctl; this value is the static default. There is no
+    # automatic fallback from CAS to local passwords.
+    mode: cas
+
+    cas:
+      enabled: true
+      protocol: "3.0"
+      base_url: "https://login.case.edu/cas"
+      login_path: "/login"
+      validation_path: "/p3/serviceValidate"
+      logout_path: "/logout"
+
+      # Public HTTPS URL of this deployment. Leave empty to derive the
+      # service URL from the incoming request (reverse-proxy safe: the
+      # browser-visible scheme/host/base-path is used, so CAS sees exactly
+      # the URL the user navigated to).
+      service_url: ""
+
+      username_attribute: "user"
+      username_case: "lower"
+      require_linux_identity: true
+      require_cops_approval: true
+      auto_provision_access: false
+
+      tls_verify: true
+      connect_timeout_seconds: 5
+      request_timeout_seconds: 10
+      clock_skew_seconds: 30
+
+    # Local password login is exclusively for the root recovery principal.
+    local:
+      enabled: true
+      allowed_users:
+        - root
+      password_login_for_other_users: false
+      password_enrollment_enabled: false
+      password_reset_enabled: false
+      # Optional root-owned file holding a libsodium password verifier for
+      # the root principal. When absent, the auth-database credential is used.
+      root_password_hash_file: "/etc/cops/auth/root-password"
+      root_requires_linux_identity: false
+
+    # Provider switching policy (root-only, via cops-authctl).
+    mode_switch:
+      enabled: true
+      allowed_actor: root
+      require_root_reauthentication: true
+      audit_changes: true
+      preserve_user_permissions: true
+      preserve_user_access_states: true
+      revoke_sessions_on_switch: true
+      fallback_on_cas_failure: false
+
+    # Authorization is independent of the login provider.
+    authorization:
+      require_approved_user: true
+      default_access_state: PENDING
+      require_linux_identity_for_cas: true
+      preserve_role_assignments: true
+      preserve_group_mappings: true
+      preserve_individual_grants: true
+      deny_banned_users: true
+      deny_users_without_capabilities: true
+
+    # Root recovery security.
+    root:
+      enabled: true
+      username: root
+      login_path: "/auth/root"
+      require_explicit_login: true
+      max_failed_attempts: 5
+      lockout_minutes: 15
+      session_idle_timeout_minutes: 15
+      session_absolute_timeout_hours: 2
+      log_all_authentication_events: true
+
+    # Audit controls. Ticket/password redaction is enforced regardless.
+    audit:
+      enabled: true
+      log_login_success: true
+      log_login_failures: true
+      log_mode_changes: true
+      log_permission_denials: true
+      redact_cas_tickets: true
+      redact_session_tokens: true
+      redact_passwords: true
+
     access_policy:
       mode: approval_required
       default_state: PENDING
@@ -20,6 +109,16 @@ default:
     session:
       idle_timeout_minutes: 30
       absolute_timeout_hours: 8
+      revalidate_every_seconds: 15
+      rotate_on_login: true
+      revoke_on_user_ban: true
+      revoke_on_mode_change: true
+      # Cookie flags apply to any future cookie session transport; the
+      # current transport is the localStorage token channel and these
+      # flags are inert until that transport exists.
+      secure_cookies: true
+      http_only_cookies: true
+      same_site: Lax
 
     mail:
       sendmail_path: /usr/sbin/sendmail

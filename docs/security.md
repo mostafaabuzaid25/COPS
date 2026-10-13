@@ -45,17 +45,32 @@ proxy-secret headers.
 ## Identity and authentication
 
 - Linux/SSSD establishes whether a username exists and is eligible.
+- CWRU CAS 3.0 is the default identity provider. Service tickets are
+  validated server-side over HTTPS with exact service-URL matching, a
+  single-use replay cache, an XXE-free response parser (all `<!...`
+  declarations rejected before extraction), and no ticket or token
+  material in logs or storage.
+- Local password login is restricted to configured local principals (root
+  recovery) in every provider mode. Ordinary users never hold COPS
+  passwords; a CAS outage never enables password authentication —
+  `fallback_on_cas_failure` is rejected by configuration validation.
+- The runtime provider is a root-owned control file written only by
+  `bin/cops-authctl`; switching preserves all access states, group
+  mappings, and capability grants while revoking sessions that no longer
+  satisfy provider policy.
 - Application access can be pending, allowed, disabled, or banned without
-  changing the Linux account.
+  changing the Linux account — independently of the login provider.
 - First-time setup and reset deliver a cryptographically random, expiring
   temporary password to the institutional address with generic public responses
-  and rate limits.
+  and rate limits (local principals only).
 - Passwords are stored only as salted, memory-hard libsodium verifiers. A
   temporary credential must be changed before an application session exists.
-- Sessions have idle/absolute expiry and server-side revocation semantics.
+- Sessions record the authentication method, have idle/absolute expiry and
+  server-side revocation semantics. Root recovery sessions use tighter
+  `auth.root.*` limits.
 - Access state and capabilities are rechecked; logout revokes server state.
 - Maintenance and lockdown modes are controlled operational states, not browser
-  bypasses.
+  bypasses, and are separate from provider selection.
 
 ## Authorization
 

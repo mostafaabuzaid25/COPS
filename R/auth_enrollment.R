@@ -33,20 +33,18 @@ cops_validate_group_name <- function(group) {
   g
 }
 
-#' Create a user invitation. Allows the user, delivers a temporary password,
-#' and records the administrative invitation.
+#' Create a user invitation. Allows the user, sends the access-approved
+#' notice, and records the administrative invitation. Invitations are an
+#' access action only — no COPS-local credential is ever issued; CAS users
+#' authenticate through the IdP and root recovery uses cops-authctl.
 cops_invitation_create_user <- function(username, actor = "", reason = "invitation") {
   u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
   if (!cops_server_user_exists(u)) stop("Linux user does not exist")
-  if (isTRUE(cops_password_is_active(u))) {
-    stop("Password is already configured; use the reset workflow")
-  }
 
   cops_user_allow(u, actor = actor, reason = reason)
   cops_send_access_approved_email(u)
 
-  cops_password_issue_temporary(u, purpose = "invitation", actor = actor)
   token <- cops_invitation_code_format(openssl::rand_bytes(16))
 
   role <- cops_capabilities_to_role(cops_user_capabilities(u))
@@ -163,7 +161,8 @@ cops_invitation_revoke <- function(invitation_id, actor = "") {
   TRUE
 }
 #' Redeem an invitation code for a Linux user.
-#' Issues a temporary password out of band on success, or returns FALSE.
+#' Grants access approval on success, or returns FALSE. No COPS-local
+#' credential is issued — approval is the whole effect of an invitation.
 cops_invitation_redeem <- function(username, code, actor = "") {
   u <- cops_validate_username(username)
   if (is.null(u)) {
@@ -175,12 +174,6 @@ cops_invitation_redeem <- function(username, code, actor = "") {
   if (!cops_server_user_exists(u)) {
     cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = u,
                        result = "no_linux_user", reason = "redeem")
-    return(FALSE)
-  }
-
-  if (isTRUE(cops_password_is_active(u))) {
-    cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = u,
-                        result = "already_configured", reason = "redeem")
     return(FALSE)
   }
 
@@ -255,18 +248,8 @@ cops_invitation_redeem <- function(username, code, actor = "") {
     cops_send_access_approved_email(u)
   }
 
-  issued <- tryCatch(
-    cops_password_issue_temporary(u, purpose = "invitation", actor = actor),
-    error = function(e) e
-  )
-  if (inherits(issued, "error") || !isTRUE(issued)) {
-    cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = u,
-                       result = "token_failed",
-                       reason = if (inherits(issued, "error")) conditionMessage(issued) else "not_issued",
-                       metadata = list(invitation_id = as.character(row$invitation_id[1]),
-                                      type = type))
-    return(FALSE)
-  }
+  # Invitations are an allow action only — access approval above is the
+  # whole effect. No temporary password is issued for any user.
 
   new_status <- if (uses >= max_uses) "USED" else "ACTIVE"
   dbExecute(con,

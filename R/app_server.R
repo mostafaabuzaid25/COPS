@@ -286,8 +286,7 @@ server <- function(input, output, session) {
         valid <- !is.null(row) && is.character(user_now) && nzchar(user_now) &&
           identical(as.character(row$username[1]), user_now) &&
           identical(cops_user_access_state(user_now, ensure = FALSE), "ALLOWED") &&
-          isTRUE(cops_server_user_exists(user_now)) &&
-          isTRUE(cops_password_is_active(user_now)) &&
+          isTRUE(cops_auth_user_sessionable(user_now)) &&
           !mode_now %in% c("LOCKDOWN", "MAINTENANCE")
         if (valid) {
           caps <- cops_user_capabilities(user_now)
@@ -321,6 +320,51 @@ server <- function(input, output, session) {
     cops_audit_log("login", result = "success", actor = username, session_id = session_id)
     invisible(TRUE)
   }
+
+  # --- CWRU CAS flow --------------------------------------------------------
+
+  # CAS callback: the IdP redirects back to the app URL with ?ticket=ST-...
+  # appended. Validate the ticket server-side (exact service URL match),
+  # create a local COPS session, then strip the ticket from the browser URL
+  # so it never persists in history, referers or copied links.
+  cas_ticket <- local({
+    q <- tryCatch(as.character(session$clientData$url_search %||% "")[1L],
+                  error = function(e) "")
+    if (is.null(q) || is.na(q) || !nzchar(q)) "" else {
+      m <- regmatches(q, regexpr("(^|[?&])ticket=([^&]+)", q, perl = TRUE))
+      if (length(m)) utils::URLdecode(sub("(^|[?&])ticket=", "", m)) else ""
+    }
+  })
+  if (nzchar(cas_ticket) && isTRUE(COPS_AUTH_STARTUP_READY)) {
+    session$sendCustomMessage("cops_clean_url", list())
+    service <- cops_cas_service_url(session$clientData)
+    cas_res <- tryCatch(
+      cops_cas_complete_login(cas_ticket, service,
+                              source_ip = request_source_ip,
+                              user_agent = cops_request_value(session$request, "HTTP_USER_AGENT", "")),
+      error = function(e) "Authentication failed")
+    if (is.character(cas_res) && length(cas_res) == 1L &&
+        nchar(cas_res) == 64 && grepl("^[a-f0-9]{64}$", cas_res)) {
+      activate_authenticated_session(
+        cas_res, attr(cas_res, "cops_auth_ctx")$username,
+        ctx = attr(cas_res, "cops_auth_ctx"))
+    } else {
+      cops_audit_log("cas_login", result = "failed", session_id = session_id)
+      output$cops_login_error <- renderUI(div(class = "cops-login-error",
+        "CWRU sign-in could not be completed. Try again or contact a COPS administrator."))
+    }
+  }
+
+  observeEvent(input$cops_cas_login_btn, {
+    service <- cops_cas_service_url(session$clientData)
+    if (!nzchar(service)) {
+      output$cops_login_error <- renderUI(div(class = "cops-login-error",
+        "CAS service URL could not be determined for this deployment."))
+      return()
+    }
+    session$sendCustomMessage("cops_redirect",
+                              list(url = cops_cas_login_url(service)))
+  }, ignoreInit = TRUE)
 
   observeEvent(input$cops_login_btn, {
     u <- cops_validate_username(input$cops_login_username)

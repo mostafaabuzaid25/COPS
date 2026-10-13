@@ -1,12 +1,16 @@
 digraph G {
-  graph [rankdir=TB, bgcolor="#0d1117", fontname="system-ui", fontsize=14, margin=0, nodesep=0.5, ranksep=0.8, size="8,4!", ratio=fill];
+  graph [rankdir=TB, bgcolor="#0d1117", fontname="system-ui", fontsize=14, margin=0, nodesep=0.5, ranksep=0.6, size="8,4!", ratio=fill];
   node [shape=box, style="filled,rounded", fillcolor="#161b22", color="#8b949e", fontcolor="#c9d1d9", fontname="system-ui", fontsize=13, penwidth=1.2];
   edge [color="#8b949e", fontcolor="#8b949e", fontname="system-ui", fontsize=11, penwidth=1.5];
 
+  CAS [label="CWRU CAS 3.0\nlogin.case.edu /p3/serviceValidate\n(auth_method = cas)"];
+  LOC [label="Root local credential\nlibsodium verifier\n(auth_method = password)"];
+  G [label="Provider gate\nroot-owned auth-provider.json\ncas | local"];
   L [label="Linux / SSSD identity eligibility"];
   A [label="COPS access state\npending / allowed / disabled / banned"];
-  P [label="COPS password credential"];
-  C [label="Server-side capabilities"];
+  C [label="Server-side capabilities\n(group mappings + individual grants)"];
 
-  L -> A -> P -> C;
+  CAS -> G [label="ordinary users"];
+  LOC -> G [label="root recovery only"];
+  G -> L -> A -> C;
 }

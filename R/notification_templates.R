@@ -11,8 +11,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "",
       "Your COPS access request has been approved.",
       "",
-      "Go to the COPS login page, click \"First-time password setup\" and enter your username to receive a temporary password.",
-      "No invitation code is needed.",
+      "Open the COPS dashboard and choose \"Sign In with CWRU CAS\" — your CWRU network ID is your COPS identity. COPS never issues a separate password.",
       "",
       "COPS Cluster Operations",
       sep = "\n"
@@ -47,7 +46,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "",
       "Your COPS password was changed on {{timestamp}}.",
       "",
-      "If you did not perform this action, request a temporary password immediately and contact a COPS administrator.",
+      "If you did not perform this action, contact a COPS administrator immediately — local credential recovery is root-managed via cops-authctl.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

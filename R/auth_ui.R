@@ -37,6 +37,18 @@ cops_auth_token_ui <- function() {
         Shiny.addCustomMessageHandler('cops_reload', function(message) {
           window.location.reload();
         });
+        // Full-page navigation (CAS login initiation) and URL cleanup after
+        // a CAS callback (strips the ?ticket= parameter so service tickets
+        // never persist in history, referers, or copied links).
+        Shiny.addCustomMessageHandler('cops_redirect', function(message) {
+          if (message && message.url) window.location.href = message.url;
+        });
+        Shiny.addCustomMessageHandler('cops_clean_url', function(message) {
+          try {
+            var url = window.location.pathname + window.location.hash;
+            window.history.replaceState({}, document.title, url);
+          } catch (e) {}
+        });
         var setLoginSubmitState = function(pending) {
           var button = document.getElementById('cops_login_btn');
           if (!button) return;
@@ -97,36 +109,75 @@ cops_auth_unavailable_ui <- function() {
   )
 }
 
-#' Login page UI.
-#' The optional username is a display convenience only; it never changes
-#' authentication or authorization requirements.
-cops_login_ui <- function(prefill_username = "") {
+#' Local-principal (root recovery) credential form. Shared by the CAS login
+#' page's emergency section and the local-provider page.
+cops_local_login_form <- function(prefill_username = "") {
+  tagList(
+    textInput("cops_login_username", "Username", value = prefill_username,
+              placeholder = "root"),
+    passwordInput("cops_login_password", "Password", placeholder = "COPS password"),
+    actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
+    uiOutput("cops_login_error")
+  )
+}
+
+#' Login page UI — provider-aware.
+#' CAS mode: the primary action is CWRU single sign-on; a collapsed section
+#' offers the root recovery credential only. Local mode: root recovery is
+#' the only channel. Ordinary users never see password enrollment or reset
+#' links in either mode — the server-side handlers independently enforce
+#' the same restriction.
+cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()) {
   prefill_username <- cops_validate_username(prefill_username)
   if (is.null(prefill_username)) prefill_username <- ""
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
-    div(class = "cops-login-card",
-      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
-                             cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
-               class = "cops-login-logo", alt = "COPS"),
-      div(class = "cops-login-title", "COPS"),
-      div(class = "cops-login-sub", "Sign in with your Linux username and COPS password"),
-      div(class = "cops-login-form",
-        textInput("cops_login_username", "Username", value = prefill_username,
-                  placeholder = "Linux username"),
-        passwordInput("cops_login_password", "Password", placeholder = "COPS password"),
-        actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
-        uiOutput("cops_login_error"),
-        br(),
-        tags$a(href = "/documentation/", target = "_blank",
-               rel = "noopener noreferrer", class = "cops-login-public-docs",
-               "Public documentation"),
-        br(),
-        actionLink("cops_enroll_start", "First-time password setup"),
-        br(),
-        actionLink("cops_reset_start", "Forgot password? Email temporary password")
+  docs_link <- tags$a(href = "/documentation/", target = "_blank",
+                      rel = "noopener noreferrer", class = "cops-login-public-docs",
+                      "Public documentation")
+
+  if (identical(provider, "cas")) {
+    div(class = "cops-login-overlay", style = "background:#ffffff;",
+      div(class = "cops-login-card",
+        tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
+                               cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
+                 class = "cops-login-logo", alt = "COPS"),
+        div(class = "cops-login-title", "COPS"),
+        div(class = "cops-login-sub", "Sign in with your CWRU network ID"),
+        div(class = "cops-login-form",
+          actionButton("cops_cas_login_btn", "Sign In with CWRU CAS",
+                       class = "btn btn-primary btn-block"),
+          uiOutput("cops_login_error"),
+          br(),
+          docs_link,
+          tags$details(class = "cops-login-emergency", style = "margin-top:18px;",
+            tags$summary(style = "cursor:pointer; color:#64748b; font-size:12px;",
+                         "Emergency root recovery"),
+            div(style = "margin-top:12px;",
+              p(style = "color:#64748b; font-size:12px; margin:0 0 10px;",
+                "Local password sign-in is restricted to the COPS root principal."),
+              cops_local_login_form(prefill_username)
+            )
+          )
+        )
       )
     )
-  )
+  } else {
+    div(class = "cops-login-overlay", style = "background:#ffffff;",
+      div(class = "cops-login-card",
+        tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
+                               cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
+                 class = "cops-login-logo", alt = "COPS"),
+        div(class = "cops-login-title", "COPS"),
+        div(class = "cops-login-sub", "Local recovery mode — root sign-in only"),
+        div(class = "cops-login-form",
+          p(style = "color:#64748b; font-size:13px; margin:0 0 12px;",
+            "Ordinary user accounts are preserved but cannot sign in while local mode is active."),
+          cops_local_login_form(prefill_username),
+          br(),
+          docs_link
+        )
+      )
+    )
+  }
 }
 
 #' First-time password request UI.

@@ -12,6 +12,19 @@ cops_session_token <- function() {
   sodium::bin2hex(sodium::random(32))
 }
 
+#' Session expiry policy for a user+method. Root recovery principals get
+#' the tighter auth.root.* limits; everyone else uses auth.session.*.
+cops_session_timeouts <- function(username, auth_method = "password") {
+  if (identical(auth_method, "password") && cops_auth_is_local_user(username)) {
+    idle <- max(60, as.numeric(cops_auth_cfg("root", "session_idle_timeout_minutes") %||% 15) * 60)
+    abs  <- max(idle, as.numeric(cops_auth_cfg("root", "session_absolute_timeout_hours") %||% 2) * 3600)
+    return(list(idle = idle, absolute = abs))
+  }
+  idle <- max(60, as.numeric(cops_auth_cfg("session", "idle_timeout_minutes") %||% 30) * 60)
+  abs  <- max(idle, as.numeric(cops_auth_cfg("session", "absolute_timeout_hours") %||% 8) * 3600)
+  list(idle = idle, absolute = abs)
+}
+
 #' Create a session for an authenticated user.
 cops_session_create <- function(username, source_ip = "", user_agent = "", auth_method = "password",
                                 now = as.numeric(Sys.time())) {
@@ -20,14 +33,18 @@ cops_session_create <- function(username, source_ip = "", user_agent = "", auth_
 
   username <- cops_validate_username(username)
   if (is.null(username)) return(NULL)
+  # Sessions outside the active provider policy must never be created —
+  # e.g. a password session for a non-local user, or a CAS session while
+  # the provider is local.
+  if (!isTRUE(cops_auth_method_permitted(auth_method, username))) return(NULL)
   source_ip <- if (is.character(source_ip) && length(source_ip) == 1) source_ip else ""
   user_agent <- if (is.character(user_agent) && length(user_agent) == 1) user_agent else ""
 
   raw <- cops_session_token()
   hash <- openssl::sha256(raw)
 
-  idle <- max(60, as.numeric(cops_auth_cfg("session", "idle_timeout_minutes") %||% 30) * 60)
-  abs  <- max(idle, as.numeric(cops_auth_cfg("session", "absolute_timeout_hours") %||% 8) * 3600)
+  to <- cops_session_timeouts(username, auth_method)
+  idle <- to$idle; abs <- to$absolute
   now  <- as.numeric(now)
   exp  <- now + pmin(idle, abs)
 
@@ -57,12 +74,22 @@ cops_session_validate <- function(raw_token, source_ip = "",
   )
   if (nrow(row) == 0) return(NULL)
 
+  # Provider revalidation: a session created under a different provider
+  # policy no longer satisfies it and is revoked, not merely ignored.
+  if (!isTRUE(cops_auth_method_permitted(row$auth_method[1], row$username[1]))) {
+    dbExecute(con,
+      "UPDATE auth_sessions SET status = 'REVOKED', revoked_at = :t, revoked_reason = 'provider_switch' WHERE session_id_hash = :h AND status = 'ACTIVE'",
+      list(t = cops_ts(now), h = hash))
+    return(NULL)
+  }
+
   parse_ts <- function(x) as.numeric(as.POSIXct(
     x, format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
   created <- parse_ts(row$created_at[1])
   last <- parse_ts(row$last_activity_at[1])
-  idle <- max(60, as.numeric(cops_auth_cfg("session", "idle_timeout_minutes") %||% 30) * 60)
-  absolute <- max(idle, as.numeric(cops_auth_cfg("session", "absolute_timeout_hours") %||% 8) * 3600)
+  to <- cops_session_timeouts(row$username[1], row$auth_method[1])
+  idle <- to$idle
+  absolute <- to$absolute
   idle_deadline <- last + idle
   absolute_deadline <- created + absolute
   next_deadline <- min(idle_deadline, absolute_deadline)

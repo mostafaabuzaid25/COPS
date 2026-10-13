@@ -87,14 +87,19 @@ cops_send_password_changed_email <- function(...) TRUE
 
 invite_result <- cops_invitation_create_user("root", actor = "test-admin")
 expect(identical(invite_result, TRUE), "user invitation returns only generic success")
+expect(identical(cops_password_state("root"), "NOT_SET"),
+       "invitations grant access only and never issue a credential")
+
+# Root recovery credentials are issued through the protected issuer (the
+# same call cops-authctl create-breakglass uses), never via invitations.
+stopifnot(cops_password_issue_temporary("root", purpose = "initial", actor = "test-admin"))
 expect(nzchar(mailed_password), "temporary password is delivered to mocked out-of-band mail")
-expect(!identical(invite_result, mailed_password), "plaintext password is never returned to admin")
 
 temp_login <- cops_auth_login("root", mailed_password)
 permanent <- "hardening test permanent password"
 cops_auth_complete_password_change(temp_login$change_token, permanent, permanent)
-expect_error(cops_invitation_create_user("root", actor = "test-admin"),
-             "already configured", "invitation cannot overwrite an existing password")
+expect(identical(cops_invitation_create_user("root", actor = "test-admin"), TRUE),
+       "re-inviting an allowed principal is idempotent and touches no credential")
 expect(!cops_password_issue_temporary("root", purpose = "initial", actor = "test-admin"),
        "first-time setup cannot overwrite an existing password")
 
@@ -106,14 +111,26 @@ expect_equal(cops_sanitize_audit_session_id(token), audit_id,
              "raw-token-shaped audit value is automatically sanitized")
 
 # Sliding idle expiry remains bounded by the absolute session lifetime.
+# Generic sessions use auth.session.* (30m idle / 8h absolute); CAS-method
+# sessions are the ordinary-user channel under the CAS provider.
 created <- 100000
-session_token_value <- cops_session_create("root", now = created)
+session_token_value <- cops_session_create("alice", auth_method = "cas", now = created)
 expect(!is.null(cops_session_validate(session_token_value, now = created + 1700)),
        "active session touches before idle timeout")
 expect(!is.null(cops_session_validate(session_token_value, now = created + 3400)),
        "idle deadline slides after activity")
 expect(is.null(cops_session_validate(session_token_value, now = created + 8 * 3600)),
        "absolute lifetime cannot slide")
+
+# Root recovery sessions use the tighter auth.root.* window (15m idle / 2h
+# absolute) — a stale root session must not linger at generic timeouts.
+root_token_value <- cops_session_create("root", now = created)
+expect(!is.null(cops_session_validate(root_token_value, now = created + 800)),
+       "root session valid inside the 15-minute idle window")
+expect(is.null(cops_session_validate(root_token_value, now = created + 1700)),
+       "root idle expires at 15 minutes, before the generic 30")
+expect(is.null(cops_session_validate(root_token_value, now = created + 2 * 3600)),
+       "root absolute lifetime is 2 hours")
 
 # Exact guard binds mode, token owner, and requested user.
 cops_auth_mode <- function() "NORMAL"

@@ -71,6 +71,20 @@ cops_password_hash_verify <- function(hash, password) {
   ))
 }
 
+#' Verify a password against the optional root-owned verifier file
+#' (auth.local.root_password_hash_file). Restricted to local principals —
+#' the file is an extra root recovery credential, never a general store.
+cops_local_file_verify <- function(username, password) {
+  if (!cops_auth_is_local_user(username)) return(FALSE)
+  path <- as.character(cops_auth_cfg("local", "root_password_hash_file") %||% "")[1L] %||% ""
+  if (!nzchar(path) || !file.exists(path)) return(FALSE)
+  hash <- tryCatch(trimws(readLines(path, n = 1L, warn = FALSE)[1L]),
+                   error = function(e) "")
+  if (!nzchar(hash) || !is.character(hash) || is.na(hash)) return(FALSE)
+  isTRUE(tryCatch(cops_password_hash_verify(hash, password),
+                  error = function(e) FALSE))
+}
+
 cops_password_generate_temporary <- function() {
   # 128 bits of entropy, formatted for reliable copy/paste from email.
   hex <- toupper(sodium::bin2hex(sodium::random(16L)))

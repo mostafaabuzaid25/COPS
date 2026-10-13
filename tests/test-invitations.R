@@ -69,7 +69,11 @@ code2 <- cops_invitation_create_group(test_group, role = "viewer", max_uses = 1,
                                       expiry_minutes = 60, actor = "tester")
 
 issued <- cops_invitation_redeem(test_user, code2, actor = test_user)
-stopifnot(isTRUE(issued), identical(cops_password_state(test_user), "TEMPORARY"))
+# Invitations are an allow action only: access becomes ALLOWED and no
+# COPS-local credential is created.
+stopifnot(isTRUE(issued),
+          identical(cops_user_access_state(test_user, ensure = FALSE), "ALLOWED"),
+          identical(cops_password_state(test_user), "NOT_SET"))
 
 df <- cops_invitation_list()
 row <- df[df$invitation_id == df$invitation_id[1], ]
