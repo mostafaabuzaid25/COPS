@@ -1,3 +1,5 @@
 {
-    "r.lsp.promptToInstall": false
+    "r.lsp.promptToInstall": false,
+    "accessibility.accessibleView.closeOnKeyPress": false,
+    "workbench.editor.restoreViewState": false
 }
