@@ -414,14 +414,14 @@ cops_render_vertical_pdu_rail <- function(pdu_slots, side, rack_height) {
 #' @param rack   Backend rack object (slots, height, power_w, ...).
 #' @param nodes  Named list of normalized node objects.
 #' @param mode   Active rack mode.
-cops_overview_badges <- function(node) {
+cops_overview_badges <- function(node, state = NULL) {
   off_result <- list(
     badges = list(list(text = "OFF", colour = "#1a1d24", kind = "power-state")),
     colour = "#1a1d24")
   if (is.null(node) || !is.list(node)) {
     return(off_result)
   }
-  operating_state <- cops_rack_node_operating_state(node)
+  operating_state <- if (is.null(state)) cops_rack_node_operating_state(node) else state
   if (!identical(operating_state, "on")) return(off_result)
 
   badges <- list(list(text = "ON", colour = "#2E7D4F", kind = "power-state"))
@@ -700,7 +700,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
   name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
 
   if (identical(mode, "overview")) {
-    overview <- cops_overview_badges(node)
+    overview <- cops_overview_badges(node, operating_state)
     classes <- c("cops-slot", "cops-slot-server", "cops-slot-overview")
     if (identical(slot$kind, "head")) classes <- c(classes, "cops-slot-headnode")
     if (operating_state %in% c("off", "offline")) classes <- c(classes, "cops-slot-nodata")
@@ -713,6 +713,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
            style = sprintf("color:#fff;background:%s;border:1px solid %s;", b$colour, b$colour),
            b$text)
     })
+    tooltip <- cops_slot_tooltip(device_name, node, NULL, operating_state)
 
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
@@ -721,8 +722,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
         style = slot_style,
         role = "button",
         tabindex = "0",
-        `aria-label` = cops_slot_tooltip(device_name, node, NULL),
-        title = cops_slot_tooltip(device_name, node, NULL),
+        `aria-label` = tooltip,
+        title = tooltip,
         `data-cops-input` = "node_click",
         `data-cops-value` = device_name,
         div(class = "cops-slot-name cops-slot-hostname", title = device_name,
@@ -756,6 +757,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
   if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
   if (slot_busy)                classes <- c(classes, "cops-slot-busy")
   if (cops_rack_search_hit(device_name, search)) classes <- c(classes, "cops-slot-search-hit")
+  tooltip <- cops_slot_tooltip(device_name, node, mode_value, operating_state)
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
@@ -764,8 +766,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
       style = slot_style,
       role = "button",
       tabindex = "0",
-      `aria-label` = cops_slot_tooltip(device_name, node, mode_value),
-      title = cops_slot_tooltip(device_name, node, mode_value),
+      `aria-label` = tooltip,
+      title = tooltip,
       `data-cops-input` = "node_click",
       `data-cops-value` = device_name,
       div(class = "cops-slot-name cops-slot-hostname", title = device_name,
@@ -817,10 +819,10 @@ cops_slot_subtitle <- function(node, mode) {
 }
 
 #' Hover tooltip: value provenance and timestamp (rule 44).
-cops_slot_tooltip <- function(device, node, mode_value) {
+cops_slot_tooltip <- function(device, node, mode_value, state = NULL) {
   if (is.null(node)) return(sprintf("%s — OFF (no current telemetry)", device))
   bits <- c(device)
-  rack_state <- cops_rack_node_operating_state(node)
+  rack_state <- if (is.null(state)) cops_rack_node_operating_state(node) else state
   if (identical(rack_state, "off")) bits <- c(bits, "power: OFF (BMC)")
   if (identical(rack_state, "offline")) {
     bits <- c(bits, "power: OFF (offline; no positive BMC, SSH, or scheduler evidence)")

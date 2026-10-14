@@ -50,6 +50,13 @@ cops_auth_db_dir <- function() {
 cops_auth_runtime_db_path <- function() {
   env <- Sys.getenv("COPS_AUTH_RUNTIME_DB", "")
   if (nzchar(env)) return(env)
+  # A process env-pinned auth DB is the standard fixture/test scoping
+  # mechanism; the runtime store (ephemeral sessions + rate-limit events)
+  # must follow it or fixture logins silently write to the production
+  # path.  An explicit site.yml auth_runtime_db still wins for real
+  # deployments that pin the two stores to different volumes.
+  auth_env <- Sys.getenv("COPS_AUTH_DB", "")
+  if (nzchar(auth_env)) return(file.path(dirname(auth_env), "runtime.sqlite"))
   if (exists("cops_site")) {
     site <- cops_site()
     if (!is.null(site$auth_runtime_db) &&

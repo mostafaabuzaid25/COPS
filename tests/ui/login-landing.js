@@ -18,6 +18,17 @@ const USER = process.argv[4] || process.env.COPS_TEST_USER || 'root';
 const PASS = process.argv[5] || process.env.COPS_TEST_PASSWORD || 'UiVerify!23456';
 const BROWSER = process.env.COPS_UI_BROWSER || '/usr/bin/chromium-browser';
 
+// Performance budgets — regression ceilings, not aspirational targets.
+// Generous enough for slow CI machines but tight enough to catch the
+// stuck-loading/blank-screen class of bug (e.g. the session-restore
+// byte-compile stall that pushed cops_authenticated_shell past 11s).
+// Scaled runs (COPS_SEED_NODES) can relax them via env.
+const BUDGET = {
+  shell_ms: parseInt(process.env.COPS_UI_BUDGET_SHELL_MS || '10000', 10),
+  rack_ms: parseInt(process.env.COPS_UI_BUDGET_RACK_MS || '15000', 10),
+  restore_ms: parseInt(process.env.COPS_UI_BUDGET_RESTORE_MS || '15000', 10)
+};
+
 const results = [];
 const errors = [];
 const waterfall = [];
@@ -107,6 +118,7 @@ function step(msg) { console.log('[step] ' + msg); }
   // --- 3b. Session restore: reload must skip the login form ---------------
   step('reload — session restore fast path');
   await page.evaluate(() => performance.mark('cops_restore_nav'));
+  const restoreT0 = Date.now();
   const restored = await Promise.race([
     page.reload({ waitUntil: 'domcontentloaded' }).then(() => 'nav'),
     new Promise(r => setTimeout(() => r('timeout'), 30000))
@@ -114,10 +126,13 @@ function step(msg) { console.log('[step] ' + msg); }
   if (restored !== 'nav') throw new Error('reload did not complete');
   await page.waitForSelector('.cops-appbar, #cops_appbar, header, #cops_login_username',
                              { timeout: 30000 });
+  const restoreMs = Date.now() - restoreT0;
   const landedOn = await page.evaluate(() =>
     document.getElementById('cops_login_username') ? 'login' : 'shell');
   check('restored session lands on shell (no login form)', landedOn === 'shell',
         `landed=${landedOn}`);
+  check('restored shell within budget', restoreMs <= BUDGET.restore_ms,
+        `${restoreMs}ms vs ${BUDGET.restore_ms}ms`);
   await page.waitForSelector('.cops-rack-wrap, .cops-rack, .cops-racks-skeleton, .cops-racks-kpi-strip *',
                              { timeout: 60000 });
   check('restored session rehydrates racks landing', true);
@@ -135,6 +150,16 @@ function step(msg) { console.log('[step] ' + msg); }
   console.log(`[perf] ${waterfall.length} requests, ${assetReqs.length} static assets`);
   fs.writeFileSync(path.join(OUT, 'login-landing-waterfall.json'),
                    JSON.stringify(waterfall, null, 2));
+
+  // Budget regressions — the marks are relative to the SECOND navigation
+  // (restore), which is the slow path that used to stall past 11s.
+  const markAt = n => { const m = marks.find(x => x.name === n); return m ? m.t : -1; };
+  const shellAt = markAt('cops_authenticated_shell');
+  const rackAt = markAt('cops_first_rack_paint');
+  check('authenticated shell within budget', shellAt > 0 && shellAt <= BUDGET.shell_ms,
+        `${shellAt}ms vs ${BUDGET.shell_ms}ms`);
+  check('first rack paint within budget', rackAt > 0 && rackAt <= BUDGET.rack_ms,
+        `${rackAt}ms vs ${BUDGET.rack_ms}ms`);
 
   check('no console/page errors', errors.length === 0,
         errors.slice(0, 3).join(' | '));

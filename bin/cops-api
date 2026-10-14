@@ -230,11 +230,16 @@ MGMT_NAME = (os.environ.get("COPS_MGMT", "").strip()
 MGMT_PRIV_DOMAIN = (os.environ.get("COPS_MGMT_PRIV_DOMAIN", "").strip()
                     or _site_conf("mgmt_priv_domain", ""))
 
-# Resolve the runtime session DB: COPS_AUTH_RUNTIME_DB > site.yml
-# auth_runtime_db > default path (mirrors cops_auth_runtime_db_path()).
+# Resolve the runtime session DB: COPS_AUTH_RUNTIME_DB > COPS_AUTH_DB env
+# scope (fixture/test isolation) > site.yml auth_runtime_db > default path
+# (mirrors cops_auth_runtime_db_path()).
 if not AUTH_SESSION_DB:
-    AUTH_SESSION_DB = (_site_conf("auth_runtime_db", "").strip()
-                       or "/var/lib/cops-auth/runtime.sqlite")
+    if os.environ.get("COPS_AUTH_DB"):
+        AUTH_SESSION_DB = os.path.join(
+            os.path.dirname(AUTH_DB), "runtime.sqlite")
+    else:
+        AUTH_SESSION_DB = (_site_conf("auth_runtime_db", "").strip()
+                           or "/var/lib/cops-auth/runtime.sqlite")
 
 
 def _installer_sync_status():

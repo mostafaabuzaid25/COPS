@@ -10,13 +10,18 @@ cops_auth_token_ui <- function() {
     div(style = "display:none;", textInput("cops_session_token", "", value = "")),
     tags$script(HTML("
       (function() {
-        var setToken = function(t) {
+        var setToken = function(t, force) {
           // Use an explicit sentinel for an empty localStorage result. The
           // hidden input also starts empty, so another empty string can be
           // coalesced and leave the server waiting for its fallback timer.
           var value = t || '__COPS_NO_SESSION__';
           if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
-            Shiny.setInputValue('cops_session_token', value, {priority: 'event'});
+            // Normal priority dedups against the last-sent value — safe for
+            // the sessioninitialized fallback where the token usually already
+            // rode the init message.  Handlers pass force to re-fire on
+            // identical values (e.g. re-login with the same token).
+            if (force) Shiny.setInputValue('cops_session_token', value, {priority: 'event'});
+            else Shiny.setInputValue('cops_session_token', value);
           } else {
             $('#cops_session_token').val(value).trigger('input');
           }
@@ -24,12 +29,12 @@ cops_auth_token_ui <- function() {
         Shiny.addCustomMessageHandler('cops_auth_token', function(message) {
           if (message && message.token) {
             localStorage.setItem('cops_session_token', message.token);
-            setToken(message.token);
+            setToken(message.token, true);
           }
         });
         Shiny.addCustomMessageHandler('cops_auth_clear', function(message) {
           localStorage.removeItem('cops_session_token');
-          setToken('');
+          setToken('', true);
         });
         // Full page reload (e.g. after the setup wizard completes so the
         // login flow starts cleanly).  Relative-safe: reload() reuses the
@@ -73,6 +78,13 @@ cops_auth_token_ui <- function() {
         (function() {
           var t = '';
           try { t = localStorage.getItem('cops_session_token') || ''; } catch (e) {}
+          // Fast path: write the token into the hidden input's DOM value
+          // before Shiny binds inputs, so it rides the websocket init message
+          // instead of a second round trip after shiny:sessioninitialized.
+          // The sessioninitialized call below stays as a fallback — deduped
+          // so it is a no-op when the value already arrived with init.
+          var el = document.getElementById('cops_session_token');
+          if (el) el.value = t || '__COPS_NO_SESSION__';
           if (typeof Shiny !== 'undefined') {
             $(document).one('shiny:sessioninitialized', function() { setToken(t); });
           } else {

@@ -229,7 +229,8 @@ cops_docs_build_public_site <- function(root = cops_docs_public_root(), version 
   # The whole directory is mapped as a public static route, so its on-disk
   # contents must match the catalog exactly. Remove stale articles and other
   # direct children left by an older build only after both dedicated roots have
-  # passed the link/directory checks above.
+  # passed the link/directory checks above.  The build manifest is the only
+  # non-article file allowed at the root besides index.html.
   expected_articles <- paste0(ids, ".html")
   article_entries <- list.files(articles_dir, all.files = TRUE, no.. = TRUE,
                                 full.names = TRUE)
@@ -240,22 +241,74 @@ cops_docs_build_public_site <- function(root = cops_docs_public_root(), version 
     }
   }
   root_entries <- list.files(root, all.files = TRUE, no.. = TRUE, full.names = TRUE)
-  stale_root <- root_entries[!(basename(root_entries) %in% c("articles", "index.html"))]
+  stale_root <- root_entries[!(basename(root_entries) %in%
+                                 c("articles", "index.html", ".build-manifest.json"))]
   for (entry in stale_root) {
     if (cops_docs_public_direct_child(entry, root)) {
       unlink(entry, recursive = TRUE, force = TRUE)
     }
   }
 
-  for (doc in docs) {
-    cops_docs_public_atomic_write(
-      cops_docs_public_article(doc),
-      file.path(articles_dir, paste0(doc$id, ".html"))
-    )
+  # Incremental build: markdown -> HTML rendering + sanitization is the single
+  # biggest cost of process startup (~20s measured).  Skip articles whose
+  # source content, metadata and version are unchanged since the last build —
+  # the manifest is content-keyed so doc edits and upgrades always rebuild.
+  manifest_path <- file.path(root, ".build-manifest.json")
+  manifest <- tryCatch({
+    m <- if (file.exists(manifest_path)) {
+      jsonlite::fromJSON(paste(readLines(manifest_path, warn = FALSE),
+                               collapse = "\n"),
+                         simplifyVector = FALSE)
+    }
+    if (is.list(m)) m else list()
+  }, error = function(e) list())
+  articles_meta <- if (is.list(manifest$articles)) manifest$articles else list()
+  stamp_doc <- function(doc) {
+    digest::digest(list(
+      id = doc$id, title = doc$title, category = doc$category,
+      audience = doc$audience, summary = doc$summary,
+      keywords = doc$keywords, featured = isTRUE(doc$featured),
+      version = version,
+      src = digest::digest(doc$path, file = TRUE, algo = "xxhash64")
+    ), algo = "xxhash64")
   }
-  cops_docs_public_atomic_write(
-    cops_docs_public_index(docs, version),
-    file.path(root, "index.html")
-  )
+
+  built <- 0L
+  for (doc in docs) {
+    stamp <- stamp_doc(doc)
+    out <- file.path(articles_dir, paste0(doc$id, ".html"))
+    if (identical(as.character(articles_meta[[doc$id]]), stamp) &&
+        file.exists(out)) next
+    cops_docs_public_atomic_write(cops_docs_public_article(doc), out)
+    articles_meta[[doc$id]] <- stamp
+    built <- built + 1L
+  }
+
+  # The index embeds the catalog; rebuild it only when the catalog signature
+  # or version changed (its "Generated" timestamp then reflects the last real
+  # documentation change rather than every process restart).
+  index_sig <- digest::digest(list(
+    version = version,
+    catalog = lapply(docs, function(d) c(d$id, d$title, d$category, d$audience,
+                                         d$summary, d$keywords,
+                                         isTRUE(d$featured))),
+    stamps = unname(unlist(articles_meta[ids]))
+  ), algo = "xxhash64")
+  index_path <- file.path(root, "index.html")
+  if (!identical(as.character(manifest$index), index_sig) ||
+      !file.exists(index_path)) {
+    cops_docs_public_atomic_write(cops_docs_public_index(docs, version),
+                                  index_path)
+  }
+
+  manifest <- list(version = 1L, index = index_sig,
+                   articles = articles_meta[ids])
+  tryCatch(
+    cops_docs_public_atomic_write(
+      jsonlite::toJSON(manifest, auto_unbox = TRUE, null = "null"),
+      manifest_path),
+    error = function(e) NULL)
+  if (built > 0L)
+    message(sprintf("[cops] public docs: %d article(s) rebuilt", built))
   root
 }

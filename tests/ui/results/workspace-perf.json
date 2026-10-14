@@ -1,0 +1,49 @@
+{
+  "timings": [
+    {
+      "workspace": "hardware_issues",
+      "nav": "Hardware Issues",
+      "ms": 903,
+      "rows": 250
+    },
+    {
+      "workspace": "clusters",
+      "nav": "Slurm",
+      "ms": 1531,
+      "rows": 50
+    },
+    {
+      "workspace": "network_topology",
+      "nav": "Network Topology",
+      "ms": 1430,
+      "rows": 0
+    },
+    {
+      "workspace": "reports",
+      "nav": "Reports",
+      "ms": 358,
+      "rows": 0
+    },
+    {
+      "workspace": "jobs",
+      "nav": "Jobs",
+      "ms": 190,
+      "rows": 0
+    },
+    {
+      "workspace": "racks_revisit",
+      "nav": "Racks",
+      "ms": 223,
+      "rows": 0
+    }
+  ],
+  "longTasks": [
+    84,
+    134,
+    92,
+    72,
+    91
+  ],
+  "errors": [],
+  "quirks": []
+}

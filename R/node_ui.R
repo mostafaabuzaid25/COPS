@@ -238,24 +238,44 @@ cops_pill <- function(text, kind = "neutral", color = NULL) {
        text)
 }
 
+#' Vectorized pill HTML for large table cells.
+#'
+#' Produces the same markup as `as.character(cops_pill(text, kind))` for
+#' unstyled pills without building an htmltools tag object per cell —
+#' important when rendering thousands of DT cells.
+cops_pill_html <- function(text, kind = "neutral") {
+  kind <- ifelse(is.na(kind) | !nzchar(kind), "neutral", as.character(kind))
+  paste0('<span class="cops-pill cops-pill-', kind, '">',
+         htmltools::htmlEscape(as.character(text)), '</span>')
+}
+
+COPS_STATUS_KIND <- c(
+  "ok" = "good", "collected" = "good", "COLLECTED" = "good",
+  "reachable" = "good", "REACHABLE" = "good", "HEALTHY" = "good",
+  "WARNING" = "warn",
+  "DRAIN" = "warn", "DRAINING" = "warn", "DRAINED" = "warn",
+  "CRITICAL" = "bad", "DOWN" = "bad", "FAIL" = "bad",
+  "MIXED" = "good", "ALLOCATED" = "good", "IDLE" = "good",
+  "OFF" = "muted",
+  "unsupported" = "muted", "not_collected" = "muted",
+  "powered_off" = "muted",
+  "not_attempted_powered_off" = "muted",
+  "not_attempted_power_unknown" = "muted",
+  "bmc_unreachable" = "warn",
+  "ssh_unreachable" = "warn", "timeout" = "warn",
+  "authentication_failed" = "warn")
+
+cops_status_kind_vec <- function(status) {
+  s <- as.character(status)
+  out <- unname(COPS_STATUS_KIND[s])
+  out[is.na(s) | !nzchar(s)] <- "muted"
+  out[is.na(out)] <- "bad"
+  out
+}
+
 cops_status_kind <- function(status) {
   if (is.null(status) || length(status) == 0 || is.na(status)) return("muted")
-  switch(as.character(status),
-    "ok" = "good", "collected" = "good", "COLLECTED" = "good",
-    "reachable" = "good", "REACHABLE" = "good", "HEALTHY" = "good",
-    "WARNING" = "warn",
-    "DRAIN" = "warn", "DRAINING" = "warn", "DRAINED" = "warn",
-    "CRITICAL" = "bad", "DOWN" = "bad", "FAIL" = "bad",
-    "MIXED" = "good", "ALLOCATED" = "good", "IDLE" = "good",
-    "OFF" = "muted",
-    "unsupported" = "muted", "not_collected" = "muted",
-    "powered_off" = "muted",
-    "not_attempted_powered_off" = "muted",
-    "not_attempted_power_unknown" = "muted",
-    "bmc_unreachable" = "warn",
-    "ssh_unreachable" = "warn", "timeout" = "warn",
-    "authentication_failed" = "warn",
-    "bad")
+  cops_status_kind_vec(as.character(status)[1L])
 }
 
 #' Compact source status used by the inventory table.

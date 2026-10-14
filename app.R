@@ -63,28 +63,37 @@ VIEW_DATA_CACHE <- cachem::cache_mem(
   evict = "lru"
 )
 
-source("R/recommendations.R")
-source("R/report.R")
-source("R/network_report.R")
-source("R/report_ui.R")
-source("R/notification_config.R")
-source("R/notification_store.R")
-source("R/notification_events.R")
-source("R/notification_rules.R")
-source("R/notification_templates.R")
-source("R/zzz_brand_email.R")
-source("R/notification_delivery.R")
-source("R/notification_engine.R")
-source("R/notification_digest.R")
-source("R/notification_ui.R")
-source("R/metric_registry.R")
-source("R/rule_engine.R")
-source("R/incident_engine.R")
-source("R/rule_ui.R")
-source("R/rule_server.R")
-source("R/rule_custom.R")
-source("R/rule_custom_ui.R")
-source("R/rule_custom_server.R")
+COPS_R_SOURCES_LATE <- c(
+  "R/recommendations.R",
+  "R/report.R",
+  "R/network_report.R",
+  "R/report_ui.R",
+  "R/notification_config.R",
+  "R/notification_store.R",
+  "R/notification_events.R",
+  "R/notification_rules.R",
+  "R/notification_templates.R",
+  "R/zzz_brand_email.R",
+  "R/notification_delivery.R",
+  "R/notification_engine.R",
+  "R/notification_digest.R",
+  "R/notification_ui.R",
+  "R/metric_registry.R",
+  "R/rule_engine.R",
+  "R/incident_engine.R",
+  "R/rule_ui.R",
+  "R/rule_server.R",
+  "R/rule_custom.R",
+  "R/rule_custom_ui.R",
+  "R/rule_custom_server.R",
+  "R/app_server.R"
+)
+# app_server.R sources local=TRUE (application environment) — handled below.
+cops_rbc_warm(COPS_R_SOURCES_LATE)
+for (.cops_src in COPS_R_SOURCES_LATE[COPS_R_SOURCES_LATE != "R/app_server.R"]) {
+  cops_source(.cops_src)
+}
+rm(.cops_src)
 
 # Initialize authentication schema and key material once per Shiny process.
 # Re-running CREATE TABLE/INDEX statements for every browser session creates
@@ -336,7 +345,7 @@ cops_main_app_ui <- function() {
 
 # The server() function lives in R/app_server.R and is sourced last so it is
 # evaluated in the same environment as the COPS_* constants defined above.
-source("R/app_server.R", local = TRUE)
+cops_source("R/app_server.R", local = TRUE)
 
 
 #' Text-only metric rendering for data tables.

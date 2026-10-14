@@ -235,6 +235,14 @@ approval.
   wildcard bind spec like `0.0.0.0:3836` is never advertised),
   `cops_registry_path()` in `R/identity/identity_registry.R`
   (`COPS_AGENT_REGISTRY` > `site$lib_dir/agent-registry.sqlite`).
+- Auth store pairing: `cops_auth_db_path()` (`COPS_AUTH_DB` > site
+  `auth_db`) holds authorization state; `cops_auth_runtime_db_path()`
+  (`COPS_AUTH_RUNTIME_DB` > **env-`COPS_AUTH_DB`-adjacent** > site
+  `auth_runtime_db` > `dirname(auth_db)/runtime.sqlite`) holds sessions +
+  rate-limit events.  Any harness that env-pins `COPS_AUTH_DB` must either
+  set `COPS_AUTH_RUNTIME_DB` or accept the adjacent default — otherwise
+  session writes escape to the production runtime DB.  `bin/cops-api`
+  mirrors the same precedence.
 - `bin/cops-api` reads the same `config/site.yml` with a minimal flat parser
   (`_site_conf`) for `mgmt`, `mgmt_priv_domain`; `COPS_MGMT`,
   `COPS_MGMT_PRIV_DOMAIN`, `COPS_SITE_YML` override.  `packaging/agent-repo/install.sh`

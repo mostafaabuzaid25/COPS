@@ -18,6 +18,33 @@ cops_cluster_node_link <- function(node) {
   ))
 }
 
+#' Vectorized node-link buttons for large tables.
+#'
+#' Emits the same markup and click contract as `cops_cluster_node_link()`
+#' (class `cops-cluster-node-link`, `node_click` input event) without
+#' building an htmltools tag object per row.
+cops_cluster_node_links <- function(nodes) {
+  nodes <- vapply(nodes, cops_or_dash, character(1), dash = "\u2014")
+  is_dash <- nodes == "\u2014" | is.na(nodes)
+  onclick <- sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'});",
+                     cops_js_string(nodes))
+  out <- paste0(
+    '<button type="button" class="cops-cluster-node-link" onclick="',
+    htmltools::htmlEscape(onclick, attribute = TRUE),
+    '"><i class="fas fa-server" role="presentation" aria-label="server icon"></i>',
+    htmltools::htmlEscape(nodes), '</button>')
+  out[is_dash] <- nodes[is_dash]
+  out
+}
+
+#' Vectorized cluster badge cells for cluster tables.
+cops_cluster_badge_html <- function(name, color) {
+  color_esc <- htmltools::htmlEscape(color, attribute = TRUE)
+  paste0('<span class="cops-table-cluster-badge" style="background:', color_esc,
+         ';border-color:', color_esc, '">',
+         htmltools::htmlEscape(as.character(name)), '</span>')
+}
+
 cops_cluster_capacity <- function(frame) {
   column_total <- function(name) {
     if (is.null(frame) || !nrow(frame) || !(name %in% names(frame))) return(0)

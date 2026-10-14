@@ -2,23 +2,31 @@
 # issues_ui.R — data-center hardware issue aggregation and workspace UI
 # =============================================================================
 
+cops_issue_severity_vec <- function(value) {
+  v <- tolower(trimws(as.character(value)))
+  v[is.na(v) | !nzchar(v)] <- "info"
+  v[v %in% c("informational", "information")] <- "info"
+  v[!v %in% c("critical", "warning", "recovered", "info")] <- "other"
+  v
+}
+
+COPS_ISSUE_SEVERITY_LABEL <- c(critical = "Critical", warning = "Warning",
+                               recovered = "Recovered", info = "Info",
+                               other = "Other")
+COPS_ISSUE_SEVERITY_KIND <- c(critical = "bad", warning = "warn",
+                              recovered = "good", info = "neutral",
+                              other = "muted")
+
 cops_issue_severity <- function(value) {
-  value <- tolower(trimws(cops_or_dash(value, "info")))
-  if (value %in% c("informational", "information")) value <- "info"
-  if (!value %in% c("critical", "warning", "recovered", "info")) value <- "other"
-  value
+  cops_issue_severity_vec(value)[1L]
 }
 
 cops_issue_display_severity <- function(value) {
-  switch(cops_issue_severity(value),
-    critical = "Critical", warning = "Warning", recovered = "Recovered",
-    info = "Info", "Other")
+  unname(COPS_ISSUE_SEVERITY_LABEL[cops_issue_severity(value)])
 }
 
 cops_issue_kind <- function(value) {
-  switch(cops_issue_severity(value),
-    critical = "bad", warning = "warn", recovered = "good",
-    info = "neutral", "muted")
+  unname(COPS_ISSUE_SEVERITY_KIND[cops_issue_severity(value)])
 }
 
 #' Parse the machine-readable completion line emitted by bin/cops-sel-live.
@@ -227,6 +235,52 @@ cops_hardware_issue_row_ui <- function(record) {
   )
 }
 
+#' Vectorized row HTML for the hardware-issues table.
+#'
+#' Emits the same markup contract as `cops_hardware_issue_row_ui()`
+#' (row classes, `data-severity`, `data-search`, `node_click` buttons)
+#' without building an htmltools tag tree per row — the issues table can
+#' carry hundreds of grouped records and this keeps render time flat.
+cops_hardware_issue_rows_html <- function(records) {
+  if (!length(records)) return(character(0))
+  field <- function(name) vapply(records, function(r) cops_or_dash(r[[name]], ""), character(1))
+  severity <- cops_issue_severity_vec(field("severity"))
+  node <- field("node")
+  sensor <- field("sensor")
+  description <- field("description")
+  first_ts <- field("first_ts")
+  last_ts <- field("last_ts")
+  count <- suppressWarnings(as.numeric(vapply(records, function(r) r$count %||% 1, numeric(1))))
+  count[!is.finite(count)] <- 1
+  dash <- "\u2014"
+  search <- tolower(paste(node, sensor, description, first_ts, last_ts))
+  onclick <- sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'});",
+                     cops_js_string(node))
+  first_disp <- ifelse(nzchar(first_ts) & !is.na(first_ts), first_ts, dash)
+  last_disp <- ifelse(count > 1 & nzchar(last_ts) & !is.na(last_ts), last_ts, dash)
+  sensor_disp <- ifelse(nzchar(sensor) & !is.na(sensor), sensor, dash)
+  desc_disp <- ifelse(nzchar(description) & !is.na(description), description, dash)
+  icon <- '<i class="fas fa-server" role="presentation" aria-label="server icon"></i>'
+  paste0(
+    '<tr class="cops-hardware-row is-', severity, '" data-severity="',
+    htmltools::htmlEscape(severity, attribute = TRUE), '" data-search="',
+    htmltools::htmlEscape(search, attribute = TRUE), '">',
+    '<td class="cops-hardware-severity">',
+    cops_pill_html(unname(COPS_ISSUE_SEVERITY_LABEL[severity]),
+                   unname(COPS_ISSUE_SEVERITY_KIND[severity])), '</td>',
+    '<td class="cops-hardware-time">', htmltools::htmlEscape(first_disp), '</td>',
+    '<td class="cops-hardware-time">', htmltools::htmlEscape(last_disp), '</td>',
+    '<td class="cops-hardware-node"><button type="button" class="cops-hardware-node-link" onclick="',
+    htmltools::htmlEscape(onclick, attribute = TRUE), '">', icon,
+    htmltools::htmlEscape(node), '</button></td>',
+    '<td class="cops-hardware-sensor">', htmltools::htmlEscape(sensor_disp), '</td>',
+    '<td class="cops-hardware-description">', htmltools::htmlEscape(desc_disp), '</td>',
+    '<td class="cops-hardware-repeat"><span',
+    ifelse(count > 1, ' class="is-repeated"', ''), '>',
+    format(count, big.mark = ",", scientific = FALSE), '</span></td>',
+    '</tr>')
+}
+
 #' Render the complete Hardware Issues workspace while preserving action IDs.
 cops_hardware_issues_ui <- function(summary) {
   summary <- summary %||% cops_hardware_issues_summary(NULL)
@@ -241,7 +295,7 @@ cops_hardware_issues_ui <- function(summary) {
   health_text <- if (critical > 0L) "Critical attention" else if (warning > 0L) "Warnings present" else "No active faults"
   health_kind <- if (critical > 0L) "bad" else if (warning > 0L) "warn" else "good"
 
-  rows <- lapply(records, cops_hardware_issue_row_ui)
+  rows <- cops_hardware_issue_rows_html(records)
   table_ui <- if (!length(rows)) {
     div(class = "cops-hardware-empty",
       span(class = "cops-hardware-empty-icon", shiny::icon("check-circle")),
@@ -271,7 +325,7 @@ cops_hardware_issues_ui <- function(summary) {
             tags$th(class = "cops-hardware-description", "Description"),
             tags$th(class = "cops-hardware-repeat", "Occurrences")
           )),
-          do.call(tags$tbody, rows)
+          tags$tbody(HTML(paste0(rows, collapse = "\n")))
         )
       ),
       div(id = "cops_issues_filter_empty", class = "cops-hardware-filter-empty", hidden = "hidden",

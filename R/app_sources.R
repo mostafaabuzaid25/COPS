@@ -6,143 +6,165 @@
 # references.
 
 # Load site topology first so every supporting R/ file can use cops_site().
+# (plain source: the compiled loader needs cops_site() to resolve the cache
+# directory, and startup_guard must run before anything else anyway)
 source("R/site.R")
 source("R/startup_guard.R")
 
-source("R/api_client.R")
-source("R/auth.R")
-source("R/auth_storage.R")
-source("R/auth_identity.R")
-source("R/auth_config.R")
-source("R/auth_sessions.R")
-source("R/auth_audit.R")
-source("R/utils.R")
-source("R/auth_access.R")
-source("R/auth_password.R")
-source("R/auth_permissions.R")
-source("R/mail_discovery.R")
-source("R/auth_email.R")
-source("R/auth_enrollment.R")
-source("R/auth_rate_limit.R")
-source("R/auth_mode.R")
-source("R/auth_core.R")
-source("R/auth_cas.R")
-source("R/auth_ui.R")
-source("R/https_security.R")
-source("R/cache.R")
+# --- Compiled-source loader ---------------------------------------------------
+# Sourcing ~140 R files leaves every function uncompiled; R's JIT then
+# byte-compiles them lazily inside the first sessions' reactive flushes —
+# measured as a multi-second stall between session restore and first paint.
+# The loader (R/source_loader.R) precompiles into a bytecode cache and
+# loadcmp()s: code arrives compiled, sessions never pay the JIT tax, and
+# later process starts skip the parse+compile entirely.  Any failure falls
+# back to plain sys.source() — a missing/unwritable cache must never break
+# the app.
+source("R/source_loader.R")
+
+COPS_R_SOURCES <- c(
+"R/api_client.R",
+"R/auth.R",
+"R/auth_storage.R",
+"R/auth_identity.R",
+"R/auth_config.R",
+"R/auth_sessions.R",
+"R/auth_audit.R",
+"R/utils.R",
+"R/auth_access.R",
+"R/auth_password.R",
+"R/auth_permissions.R",
+"R/mail_discovery.R",
+"R/auth_email.R",
+"R/auth_enrollment.R",
+"R/auth_rate_limit.R",
+"R/auth_mode.R",
+"R/auth_core.R",
+"R/auth_cas.R",
+"R/auth_ui.R",
+"R/https_security.R",
+"R/cache.R",
 # P8 bounded in-process read cache (LRU; generation-keyed entries
 # self-invalidate — see R/read_cache.R).
-source("R/read_cache.R")
-source("R/job_store.R")
-source("R/snapshot_history.R")
-source("R/power_safety.R")
-source("R/observability.R")
+"R/read_cache.R",
+"R/job_store.R",
+"R/snapshot_history.R",
+"R/power_safety.R",
+"R/observability.R",
 # The ONE asset classification registry — every profile/kind/color/label
 # lookup derives from it; must load before color_scheme.R + rack_config.R.
-source("R/profile_registry.R")
-source("R/color_scheme.R")
-source("R/ui_components.R")
-source("R/security_config.R")
-source("R/rack_pdu.R")
-source("R/rack_config.R")
-source("R/retired_assets.R")
-source("R/snmp_profiles.R")
-source("R/snmp_normalize.R")
-source("R/rack_ui.R")
-source("R/pdu_ui.R")
-source("R/racks_workspace_ui.R")
-source("R/rack_pdf.R")
-source("R/inventory.R")
-source("R/browser_confirm.R")
-source("R/node_ui.R")
-source("R/node_history_ui.R")
-source("R/clusters_ui.R")
-source("R/issues_ui.R")
-source("R/topology.R")
-source("R/topology_detail.R")
-source("R/ssh.R")
-source("R/service_catalog.R")
-source("R/service_monitor.R")
-source("R/collect.R")
-source("R/inventory_migrate.R")
-source("R/inventory_import.R")
-source("R/migration_reachability.R")
-source("R/setup_state.R")
-source("R/setup_wizard.R")
-source("R/zz_console.R")
-source("R/telemetry.R")
-source("R/network.R")
-source("R/network_ui.R")
-source("R/network_tree.R")
-source("R/docs_ui.R")
-source("R/docs_public.R")
+"R/profile_registry.R",
+"R/color_scheme.R",
+"R/ui_components.R",
+"R/security_config.R",
+"R/rack_pdu.R",
+"R/rack_config.R",
+"R/retired_assets.R",
+"R/snmp_profiles.R",
+"R/snmp_normalize.R",
+"R/rack_ui.R",
+"R/pdu_ui.R",
+"R/racks_workspace_ui.R",
+"R/rack_pdf.R",
+"R/inventory.R",
+"R/browser_confirm.R",
+"R/node_ui.R",
+"R/node_history_ui.R",
+"R/clusters_ui.R",
+"R/issues_ui.R",
+"R/topology.R",
+"R/topology_detail.R",
+"R/ssh.R",
+"R/service_catalog.R",
+"R/service_monitor.R",
+"R/collect.R",
+"R/inventory_migrate.R",
+"R/inventory_import.R",
+"R/migration_reachability.R",
+"R/setup_state.R",
+"R/setup_wizard.R",
+"R/zz_console.R",
+"R/telemetry.R",
+"R/network.R",
+"R/network_ui.R",
+"R/network_tree.R",
+"R/docs_ui.R",
+"R/docs_public.R",
 
 # --- API-first architecture modules -----------------------------------------
 # These modules implement the target architecture: auth, audit, service, and
 # API route layers.  They are loaded after the existing modules so the shared
 # helpers (cops_or_dash, cops_error, etc.) are already defined.
-source("R/auth/permissions.R")
-source("R/capability_registry.R")
-source("R/audit/audit_logger.R")
-source("R/services/monitoring_service.R")
-source("R/services/slurm_service.R")
-source("R/services/bmc_service.R")
-source("R/services/oob_service.R")
-source("R/services/sel_service.R")
-source("R/services/bmc_creds_service.R")
-source("R/services/snmp_service.R")
-source("R/services/console_service.R")
-source("R/api/api_server.R")
-source("R/api/routes_nodes.R")
-source("R/api/routes_metrics.R")
-source("R/api/routes_slurm.R")
-source("R/api/routes_bmc.R")
-source("R/api/routes_console.R")
+"R/auth/permissions.R",
+"R/capability_registry.R",
+"R/audit/audit_logger.R",
+"R/services/monitoring_service.R",
+"R/services/slurm_service.R",
+"R/services/bmc_service.R",
+"R/services/oob_service.R",
+"R/services/sel_service.R",
+"R/services/bmc_creds_service.R",
+"R/services/snmp_service.R",
+"R/services/console_service.R",
+"R/api/api_server.R",
+"R/api/routes_nodes.R",
+"R/api/routes_metrics.R",
+"R/api/routes_slurm.R",
+"R/api/routes_bmc.R",
+"R/api/routes_console.R",
 
 # --- Target Agent platform --------------------------------------------------
 # Agent/Asset Registry (SQLite), Identity Resolver, discovery/correlation,
 # agent store + service/route layers.  Loaded after auth/permissions so the
 # service wrappers can use cops_is_permitted() and cops_error().
-source("R/identity/identity_registry.R")
-source("R/identity/identity_resolver.R")
-source("R/identity/identity_correlation.R")
-source("R/identity/identity_discovery.R")
-source("R/identity/migration_report.R")
-source("R/asset_lifecycle.R")
-source("R/agent_store.R")
-source("R/services/agent_service.R")
-source("R/services/agent_update_service.R")
+"R/identity/identity_registry.R",
+"R/identity/identity_resolver.R",
+"R/identity/identity_correlation.R",
+"R/identity/identity_discovery.R",
+"R/identity/migration_report.R",
+"R/asset_lifecycle.R",
+"R/agent_store.R",
+"R/services/agent_service.R",
+"R/services/agent_update_service.R",
 # Canonical inventory writer validation — loaded before any write path.
-source("R/inventory_validator.R")
+"R/inventory_validator.R",
 # racks.csv live-truth sync: normalized in-band BMC IP is the only
 # agent-inventory key; live hostname/profile hydrate the canonical CSV,
 # placement stays operator-owned, offline rows are preserved.
-source("R/inventory_live_sync.R")
+"R/inventory_live_sync.R",
 # Paginated read API + instrumentation — served in-process by the Shiny
 # request handler (ui(req)) so browser reads never spawn subprocesses.
-source("R/pagination.R")
-source("R/read_models.R")
+"R/pagination.R",
+"R/read_models.R",
 # Standardized background-job engine — submit/claim/lease/reaper/
 # rollup (workers run in bin/cops-jobs-worker; the app only submits
 # and streams events).
-source("R/jobs/engine.R")
-source("R/jobs/chunks.R")
-source("R/jobs/handlers.R")
-source("R/jobs/stream_server.R")
-source("R/http_api.R")
+"R/jobs/engine.R",
+"R/jobs/chunks.R",
+"R/jobs/handlers.R",
+"R/jobs/stream_server.R",
+"R/http_api.R",
 # P7 lazy node domains + rack-scoped reads (route table entries are added
 # in cops_api_routes(); handlers resolve at request time).
-source("R/api/routes_node_domains.R")
-source("R/services/identity_service.R")
-source("R/services/host_action_service.R")
-source("R/services/vm_service.R")
-source("R/api/routes_agents.R")
-source("R/api/routes_agent_updates.R")
-source("R/api/routes_identity.R")
-source("R/api/routes_host_actions.R")
-source("R/api/routes_vm.R")
-source("R/agent_ui.R")
-source("R/vm_ui.R")
-source("R/bmc_creds_ui.R")
-source("R/backup_ui.R")
-source("R/monitoring_integration.R")
+"R/api/routes_node_domains.R",
+"R/services/identity_service.R",
+"R/services/host_action_service.R",
+"R/services/vm_service.R",
+"R/api/routes_agents.R",
+"R/api/routes_agent_updates.R",
+"R/api/routes_identity.R",
+"R/api/routes_host_actions.R",
+"R/api/routes_vm.R",
+"R/agent_ui.R",
+"R/vm_ui.R",
+"R/bmc_creds_ui.R",
+"R/backup_ui.R",
+"R/monitoring_integration.R"
+)
+
+# Compile everything in parallel on a cold cache (no-op when warm), then
+# evaluate in the declared order — byte-compiled code reaches sessions
+# without a first-use JIT storm.
+cops_rbc_warm(COPS_R_SOURCES)
+for (.cops_src in COPS_R_SOURCES) cops_source(.cops_src)
+rm(.cops_src)

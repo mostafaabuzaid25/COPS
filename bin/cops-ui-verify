@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # cops-ui-verify — deterministic UI verification harness.
 #
-#   bin/cops-ui-verify [--keep] [--port N]
+#   bin/cops-ui-verify [--keep] [--port N] [--nodes N]
 #   bin/cops-ui-verify --live [--url URL]
+#
+# --nodes N seeds N additional filler nodes (COPS_SEED_NODES) across FS##
+# racks so perf runs can exercise production-scale snapshots, dense rack
+# layouts and large issue tables.
 #
 # Mock mode (default): spins up a dedicated Shiny instance against fixture
 # state (mock collection dir, mock racks.csv, scratch auth DB), seeds an
@@ -37,6 +41,7 @@ while [ $# -gt 0 ]; do
     --driver) DRIVER="$2"; shift ;;
     --url) LIVE_URL="$2"; shift ;;
     --port) PORT="$2"; shift ;;
+    --nodes) COPS_SEED_NODES="$2"; export COPS_SEED_NODES; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -78,6 +83,10 @@ export COPS_CACHE_DIR="$WORK/cache"
 export COPS_LIB_DIR="$WORK/lib"
 export COPS_RACKS="$WORK/racks.csv"
 export COPS_AUTH_DB="$WORK/auth.sqlite"
+# Sessions/rate-limit events live in the runtime auth DB — without this the
+# site default (/var/lib/cops-auth/runtime.sqlite) leaks fixture logins into
+# production state.
+export COPS_AUTH_RUNTIME_DB="$WORK/runtime.sqlite"
 export COPS_AUTH_MODE_FILE="$WORK/auth_mode"
 export COPS_AGENT_REGISTRY="$WORK/agent-registry.sqlite"
 export COPS_FETCH_STATUS_FILE="$WORK/fetch_status.json"

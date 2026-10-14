@@ -67,8 +67,8 @@ expect(grepl("time_machine_banner", app, fixed = TRUE) && grepl("time_machine_re
        "historical mode must be globally visible, reversible, and selectable from the app bar")
 expect(grepl("snapshot_time_machine_activate", app, fixed = TRUE),
        "Time Machine activation must be audit logged")
-expect(grepl('source("R/snapshot_history.R")', sources, fixed = TRUE) &&
-       grepl('source("R/node_history_ui.R")', sources, fixed = TRUE),
+expect(grepl('"R/snapshot_history.R"', sources, fixed = TRUE) &&
+       grepl('"R/node_history_ui.R"', sources, fixed = TRUE),
        "history modules must load in application source order")
 expect(grepl("var(--cops-ds-surface)", css, fixed = TRUE) &&
        grepl("cops-node-time-machine-grid", css, fixed = TRUE) &&

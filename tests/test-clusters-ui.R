@@ -72,7 +72,7 @@ expect(!grepl('tabPanel("Jobs"', app, fixed = TRUE),
 expect(grepl("jobs_all_frame", app, fixed = TRUE) &&
        grepl('frame$Cluster == selected', app, fixed = TRUE),
        "job placements must follow the shared cluster selection")
-expect(grepl('source("R/clusters_ui.R")', sources, fixed = TRUE),
+expect(grepl('"R/clusters_ui.R"', sources, fixed = TRUE),
        "the cluster workspace module must load in source order")
 cache_src <- paste(readLines("R/cache.R", warn = FALSE), collapse = "\n")
 expect(grepl("clusters.css?v=", app, fixed = TRUE) ||

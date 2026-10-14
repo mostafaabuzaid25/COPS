@@ -24,6 +24,18 @@ server <- function(input, output, session) {
   auth_mode      <- reactiveVal(cops_auth_mode())
   session_id     <- paste0("s", as.integer(abs(round(rnorm(1) * 1e9)) %% .Machine$integer.max))
 
+  # Session-phase timings land in the diagnostics log so slow startups
+  # (auth restore, module wiring, snapshot hydration, first flush) are
+  # measurable on real deployments — not only in fixtures.
+  session_t0 <- proc.time()[[3L]]
+  session_perf <- function(event, details = list()) {
+    cops_diag_log("session-perf", event, event, details = c(
+      list(sid = session_id,
+           ms = round(unname(proc.time()[[3L]] - session_t0) * 1000)),
+      details))
+  }
+  session_perf("session_enter")
+
   login_page_state <- reactiveVal("login")
   password_change_user_rv <- reactiveVal(NULL)
   password_change_token_rv <- reactiveVal(NULL)
@@ -136,6 +148,7 @@ server <- function(input, output, session) {
       "password_change" = cops_password_change_ui(password_change_user_rv()),
       cops_login_ui()
     )
+    session_perf("login_render", list(page = page))
     session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
     ui
   })
@@ -143,11 +156,15 @@ server <- function(input, output, session) {
   output$main_app <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (!isTRUE(authenticated())) return(NULL)
+    shell_t0 <- proc.time()[[3L]]
     ui <- cops_main_app_ui()
+    session_perf("shell_render",
+                 list(render_ms = round(unname(proc.time()[[3L]] - shell_t0) * 1000)))
     # ui-ready fires when the shell has actually flushed to the browser —
     # it means "app bar + nav + Racks skeleton are on screen", not "every
     # data-heavy output finished".  The splash clears at first real paint.
     session$onFlushed(function() {
+      session_perf("shell_flushed")
       session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
     }, once = TRUE)
     ui
@@ -163,6 +180,9 @@ server <- function(input, output, session) {
   })
   output$slurm_body <- renderUI({
     req(input$main_nav == "Slurm")
+    t0 <- proc.time()[[3L]]
+    on.exit(session_perf("render_slurm",
+      list(render_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     cops_clusters_workspace_ui()
   })
   output$network_body <- renderUI({
@@ -172,18 +192,30 @@ server <- function(input, output, session) {
 
   # One-time post-auth wiring: the login page never opens the job stream,
   # and a Racks-only session never initializes the admin subsystems.
+  # Deferred past the shell flush: these register tab-scoped outputs and
+  # poll subscriptions that the landing DOM does not bind, so running them
+  # inline only delays first paint (measured ~0.8s on fixture).
   auth_init_done <- reactiveVal(FALSE)
   observe({
     if (!isTRUE(authenticated()) || isTRUE(isolate(auth_init_done()))) return()
     auth_init_done(TRUE)
-    tryCatch(cops_job_stream_wire(session), error = function(e) NULL)
-    tryCatch(cops_jobs_active_indicator_wire(session), error = function(e) NULL)
-    cops_rule_server(input, output, session, rules_trigger, view_data, session_role,
-                     authenticated, session_user, session_token,
-                     session_capability_cached)
-    cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data,
-                            session_role, authenticated, session_user, session_token,
-                            session_capability_cached)
+    # delay>0 so the first rack-view flush wins the event loop: these
+    # registrations are tab-scoped and invisible until the operator navigates
+    # away from Racks, so a short deferral costs nothing and shaves the
+    # landing critical path.
+    cops_later(function() {
+      wire_t0 <- proc.time()[[3L]]
+      tryCatch(cops_job_stream_wire(session), error = function(e) NULL)
+      tryCatch(cops_jobs_active_indicator_wire(session), error = function(e) NULL)
+      cops_rule_server(input, output, session, rules_trigger, view_data, session_role,
+                       authenticated, session_user, session_token,
+                       session_capability_cached)
+      cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data,
+                              session_role, authenticated, session_user, session_token,
+                              session_capability_cached)
+      session_perf("auth_wiring",
+                   list(wire_ms = round(unname(proc.time()[[3L]] - wire_t0) * 1000)))
+    }, delay = 2)
   })
 
   # Config-scoped admin subsystems + the agent fleet module initialize on
@@ -213,7 +245,11 @@ server <- function(input, output, session) {
   # Session token persistence via localStorage (ignore the empty initial value;
   # the token is sent from the browser after the page is fully loaded).
   observeEvent(input$cops_session_token, {
-    on.exit(auth_ready(TRUE), add = TRUE)
+    on.exit({
+      auth_ready(TRUE)
+      session_perf("auth_token_done")
+    }, add = TRUE)
+    session_perf("auth_token_received")
     if (!isTRUE(COPS_AUTH_STARTUP_READY)) {
       authenticated(FALSE)
       return()
@@ -233,7 +269,12 @@ server <- function(input, output, session) {
     # Restored-session fast path: token validation + access state +
     # password state + capability set resolve in ONE context pass
     # (one runtime-DB open, one auth-DB open, one getent, one `id`).
+    ctx_t0 <- proc.time()[[3L]]
     sc <- cops_auth_session_context(tok, source_ip = session$request$REMOTE_ADDR)
+    session_perf("auth_context", list(
+      ok = isTRUE(sc$ok),
+      reason = if (isTRUE(sc$ok)) "" else as.character(sc$reason %||% "?"),
+      ctx_ms = round(unname(proc.time()[[3L]] - ctx_t0) * 1000)))
     if (!isTRUE(sc$ok)) {
       if (identical(sc$reason, "policy_check")) cops_session_revoke(tok, "policy_check")
       revoke_console_session(tok)
@@ -248,7 +289,11 @@ server <- function(input, output, session) {
     session_token(tok); session_user(u); session_capabilities(caps)
     session_role(cops_capabilities_to_role(caps))
     authenticated(TRUE)
-  }, ignoreInit = TRUE)
+    # ignoreInit = FALSE: the hidden input's DOM value is pre-populated from
+    # localStorage before input binding (auth_ui.R), so the token rides the
+    # websocket init message and auth starts with the first flush instead of
+    # a second round trip after shiny:sessioninitialized.
+  }, ignoreInit = FALSE)
 
   # later::later callbacks run without a reactive domain — showNotification,
   # update*Inputs and friends crash with "attempt to apply non-function"
@@ -266,6 +311,7 @@ server <- function(input, output, session) {
   session$onFlushed(function() {
     cops_later(function() {
       if (!isTRUE(session$isClosed()) && !isTRUE(isolate(auth_ready()))) {
+        session_perf("auth_ready_fallback")
         auth_ready(TRUE)
       }
     }, delay = 0.5)
@@ -563,6 +609,7 @@ server <- function(input, output, session) {
   cops_cache_init()
   cops_diag_init()
   cops_diag_log("startup", "session_init", "Shiny session server starting", "INFO")
+  session_perf("session_init")
   # The supervised refresh service owns collection. Starting a refresher from
   # every browser session creates duplicate writers and mixed snapshots.
 
@@ -901,12 +948,21 @@ server <- function(input, output, session) {
       info <- cops_cache_info()
       if (is.null(info)) return(NULL)
       cache_size(info$size)
+      read_t0 <- proc.time()[[3L]]
       data <- cops_cache_read()
       if (!is.null(data)) {
+        session_perf("snapshot_read", list(
+          read_ms = round(unname(proc.time()[[3L]] - read_t0) * 1000),
+          bytes = unname(info$size), nodes = length(data$nodes),
+          check = paste(info$mtime, info$size, cops_or_dash(info$generation, ""),
+                        sep = "\u001f")))
         new_hash <- cops_cache_content_id()
-        if (identical(new_hash, snapshot_hash())) {
+        # isolate(): these reads must not become dependencies of the
+        # reactivePoll — otherwise the snapshot_hash() write below
+        # self-invalidates it and re-parses the snapshot every cycle.
+        if (identical(new_hash, isolate(snapshot_hash()))) {
           cache_mtime(info$mtime)
-          return(raw_snapshot())
+          return(isolate(raw_snapshot()))
         }
         snapshot_hash(new_hash)
         cops_diag_log("cache", "snapshot_loaded",
@@ -925,7 +981,12 @@ server <- function(input, output, session) {
     # loop whenever the collector publishes a new file.
     if (!isTRUE(authenticated())) return()
     data <- cache_info()
-    if (!is.null(data)) raw_snapshot(cops_merge_optimistic(data))
+    if (!is.null(data)) {
+      merge_t0 <- proc.time()[[3L]]
+      raw_snapshot(cops_merge_optimistic(data))
+      session_perf("snapshot_applied",
+                   list(merge_ms = round(unname(proc.time()[[3L]] - merge_t0) * 1000)))
+    }
   })
 
   # Release the session's large snapshot reference on logout/revocation. The
@@ -1033,6 +1094,9 @@ server <- function(input, output, session) {
     req(nzchar(network_structure_id()))
     # Fleet-wide interface/inventory model needs the complete snapshot —
     # the live projection strips network/inventory detail subtrees.
+    t0 <- proc.time()[[3L]]
+    on.exit(session_perf("network_model",
+      list(build_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     cops_network_build(cops_cache_read_full() %||% view_data())
   }) |>
     bindCache(network_structure_id(), cache = NETWORK_MODEL_CACHE)
@@ -1193,6 +1257,7 @@ server <- function(input, output, session) {
   observe({
     if (isTRUE(landing_marked()) || is.null(landing())) return()
     landing_marked(TRUE)
+    session_perf("landing_sent")
     session$sendCustomMessage("cops:landing", list())
   })
 
@@ -1795,6 +1860,7 @@ server <- function(input, output, session) {
     # collide with the in-flight one (client logs "unexpected state").
     if (!isTRUE(isolate(rack_paint_marked())) && !is.null(raw_snapshot())) {
       rack_paint_marked(TRUE)
+      session_perf("rack_paint_sent")
       session$sendCustomMessage("cops:first-rack-paint", list())
     }
     if (length(data$racks) == 0) {
@@ -3617,34 +3683,35 @@ server <- function(input, output, session) {
     req(session_data_allowed("inventory:view"))
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
-    rows <- lapply(data$nodes, function(n) {
-      loc <- n$location
-      if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
-      # Profile is a recorded fact (agent-reported runtime role, else the
-      # operator-assigned racks.csv profile) — never inferred from the
-      # hostname (RULE.md).
-      node_profile <- cops_or_dash(n$agent_profile %||% n$profile %||% n$type)
-      if (!nzchar(node_profile) || node_profile == "—")
-        node_profile <- "unassigned"
-      bmc_ip <- cops_inventory_bmc_ip(cops_or_dash(n$node), n)
-      bmc_st <- cops_inventory_status(n$bmc)
-      ssh_st <- cops_inventory_status(n$ssh)
-      last <- if (!is.null(n$collected_at)) n$collected_at else "—"
-      data.frame(
-        Node        = cops_or_dash(n$node),
-        Cluster     = cops_cluster_display(cops_or_dash(n$cluster)),
-        Profile     = node_profile,
-        BMC         = bmc_st$label,
-        `BMC IP`    = if (nzchar(bmc_ip)) bmc_ip else "—",
-        Agent       = ssh_st$label,
-        `Last Updated` = last,
-        Slurm       = cops_or_dash(n$slurm$state),
-        Health      = cops_or_dash(n$health$state),
-        Rack        = cops_or_dash(loc$rack),
-        RU          = cops_or_dash(loc$rack_unit),
-        stringsAsFactors = FALSE, check.names = FALSE)
-    })
-    frame <- do.call(rbind, rows)
+    # Vector assembly instead of per-row data.frame()+rbind — ~100x cheaper
+    # at fleet scale.
+    ns <- data$nodes
+    ncol_ <- function(f) vapply(ns, function(n) cops_or_dash(n[[f]]), character(1))
+    node_names <- ncol_("node")
+    bmc_ips <- vapply(seq_along(ns), function(i) {
+      ip <- cops_inventory_bmc_ip(node_names[i], ns[[i]])
+      if (nzchar(ip)) ip else "—"
+    }, character(1))
+    frame <- data.frame(
+      Node        = node_names,
+      Cluster     = vapply(ncol_("cluster"), cops_cluster_display, character(1)),
+      Profile     = vapply(ns, function(n) {
+        # Profile is a recorded fact (agent-reported runtime role, else the
+        # operator-assigned racks.csv profile) — never inferred from the
+        # hostname (RULE.md).
+        p <- cops_or_dash(n$agent_profile %||% n$profile %||% n$type)
+        if (!nzchar(p) || p == "—") "unassigned" else p
+      }, character(1)),
+      BMC         = vapply(ns, function(n) cops_inventory_status(n$bmc)$label, character(1)),
+      `BMC IP`    = bmc_ips,
+      Agent       = vapply(ns, function(n) cops_inventory_status(n$ssh)$label, character(1)),
+      `Last Updated` = vapply(ns, function(n)
+        if (!is.null(n$collected_at)) as.character(n$collected_at)[1L] else "—", character(1)),
+      Slurm       = vapply(ns, function(n) cops_or_dash(n$slurm$state), character(1)),
+      Health      = vapply(ns, function(n) cops_or_dash(n$health$state), character(1)),
+      Rack        = vapply(ns, function(n) cops_or_dash(n$location$rack), character(1)),
+      RU          = vapply(ns, function(n) cops_or_dash(n$location$rack_unit), character(1)),
+      stringsAsFactors = FALSE, check.names = FALSE)
     selected <- selected_cluster()
     if (!identical(selected, "all") && length(selected) > 0 && nzchar(selected)) {
       keep <- vapply(frame$Cluster, function(x) cops_cluster_identity(x) == selected, logical(1))
@@ -3685,7 +3752,7 @@ server <- function(input, output, session) {
     # Link node names to the node drawer. The display copy is transformed here
     # so inventory_table_rows_selected still resolves raw names via
     # inventory_frame() (same row order).
-    frame$Node <- vapply(frame$Node, cops_cluster_node_link, character(1))
+    frame$Node <- cops_cluster_node_links(frame$Node)
     cfg <- cops_load_clusters()
     cluster_colors <- sapply(cfg$clusters, function(cl) {
       if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else cops_cluster_color(cl$name)
@@ -4094,28 +4161,39 @@ server <- function(input, output, session) {
     req(session_data_allowed("jobs:view"))
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
-    rows <- list()
-    for (n in data$nodes) {
-      for (j in n$jobs) {
-        rows[[length(rows) + 1]] <- data.frame(
-          `Job ID`  = cops_or_dash(j$job_id),
-          User      = cops_or_dash(j$user),
-          Account   = cops_or_dash(j$account),
-          Cluster   = cops_cluster_display(cops_or_dash(n$cluster)),
-          Node      = cops_or_dash(n$node),
-          Name      = cops_truncate(cops_or_dash(j$name), 50),
-          State     = cops_or_dash(j$state),
-          Runtime   = cops_or_dash(j$runtime),
-          `Time Limit` = cops_or_dash(j$time_limit),
-          `Time Left` = cops_or_dash(j$time_left),
-          CPUs      = cops_or_dash(j$cpus),
-          Partition = cops_or_dash(j$partition),
-          GRES      = cops_or_dash(j$gres),
-          stringsAsFactors = FALSE, check.names = FALSE)
-      }
+    # Flatten node/job pairs into column vectors — building one data.frame
+    # per job and rbinding costs ~0.5ms/row; vector assembly is ~100x cheaper
+    # at fleet scale.
+    job_counts <- vapply(data$nodes, function(n) length(n$jobs), integer(1))
+    total <- sum(job_counts)
+    if (total == 0) return(NULL)
+    node_idx <- rep(seq_along(data$nodes), job_counts)
+    job_idx <- sequence(job_counts)
+    col <- function(f, default = "") {
+      vapply(seq_len(total), function(i)
+        cops_or_dash(data$nodes[[node_idx[i]]]$jobs[[job_idx[i]]][[f]], default),
+        character(1))
     }
-    if (length(rows) == 0) return(NULL)
-    unique(do.call(rbind, rows))
+    node_col <- function(f) {
+      vapply(seq_len(total), function(i)
+        cops_or_dash(data$nodes[[node_idx[i]]][[f]]), character(1))
+    }
+    frame <- data.frame(
+      `Job ID`  = col("job_id"),
+      User      = col("user"),
+      Account   = col("account"),
+      Cluster   = vapply(node_col("cluster"), cops_cluster_display, character(1)),
+      Node      = node_col("node"),
+      Name      = vapply(col("name"), cops_truncate, character(1), width = 50),
+      State     = col("state"),
+      Runtime   = col("runtime"),
+      `Time Limit` = col("time_limit"),
+      `Time Left` = col("time_left"),
+      CPUs      = col("cpus"),
+      Partition = col("partition"),
+      GRES      = col("gres"),
+      stringsAsFactors = FALSE, check.names = FALSE)
+    unique(frame)
   })
 
   jobs_frame <- reactive({
@@ -4140,6 +4218,9 @@ server <- function(input, output, session) {
 
   output$jobs_table <- DT::renderDT({
     req(session_data_allowed("jobs:view"))
+    t0 <- proc.time()[[3L]]
+    on.exit(session_perf("render_jobs_table",
+      list(render_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     frame <- jobs_frame()
     if (is.null(frame)) {
       return(DT::datatable(
@@ -4149,32 +4230,30 @@ server <- function(input, output, session) {
         class = "compact", escape = TRUE))
     }
     config_reload()
-    frame$User <- vapply(frame$User, function(x) as.character(cops_pill(x, "neutral")), "")
-    frame$Account <- vapply(frame$Account, function(x) as.character(cops_pill(x, "muted")), "")
+    frame$User <- cops_pill_html(frame$User, "neutral")
+    frame$Account <- cops_pill_html(frame$Account, "muted")
     cfg <- cops_load_clusters()
     cluster_colors <- sapply(cfg$clusters, function(cl) {
       if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1]
       else cops_cluster_color(cl$name)
     })
     names(cluster_colors) <- sapply(cfg$clusters, function(cl) cl$public_name)
-    frame$Cluster <- vapply(frame$Cluster, function(x) {
-      cc <- if (x %in% names(cluster_colors)) cluster_colors[[x]] else "#4A5160"
-      as.character(span(class = "cops-table-cluster-badge",
-                        style = sprintf("background:%s;border-color:%s", cc, cc), x))
-    }, "")
-    frame$Node <- vapply(frame$Node, cops_cluster_node_link, character(1))
-    frame$State <- vapply(frame$State, function(x) as.character(cops_pill(x,
-      if (x %in% c("RUNNING", "COMPLETING")) "good" else "warn")), "")
+    badge_colors <- unname(cluster_colors[frame$Cluster])
+    badge_colors[is.na(badge_colors)] <- "#4A5160"
+    frame$Cluster <- cops_cluster_badge_html(frame$Cluster, badge_colors)
+    frame$Node <- cops_cluster_node_links(frame$Node)
+    frame$State <- cops_pill_html(frame$State,
+      ifelse(frame$State %in% c("RUNNING", "COMPLETING"), "good", "warn"))
     frame$Runtime <- mapply(function(runtime, limit, left)
       as.character(cops_job_runtime_meter(runtime, limit, left)),
       frame$Runtime, frame$`Time Limit`, frame$`Time Left`, USE.NAMES = FALSE)
-    frame$`Time Limit` <- vapply(frame$`Time Limit`, function(x)
-      if (identical(x, "\u2014")) "" else as.character(cops_pill(x, "neutral")), "")
-    frame$`Time Left` <- vapply(frame$`Time Left`, function(x)
-      if (identical(x, "\u2014")) "" else as.character(cops_pill(x, "good")), "")
-    frame$Partition <- vapply(frame$Partition, function(x) as.character(cops_pill(x, "neutral")), "")
-    frame$GRES <- vapply(frame$GRES, function(x)
-      if (identical(x, "\u2014")) "" else as.character(cops_pill(x, "neutral")), "")
+    frame$`Time Limit` <- ifelse(!is.na(frame$`Time Limit`) & frame$`Time Limit` == "\u2014", "",
+                                 cops_pill_html(frame$`Time Limit`, "neutral"))
+    frame$`Time Left` <- ifelse(!is.na(frame$`Time Left`) & frame$`Time Left` == "\u2014", "",
+                                cops_pill_html(frame$`Time Left`, "good"))
+    frame$Partition <- cops_pill_html(frame$Partition, "neutral")
+    frame$GRES <- ifelse(!is.na(frame$GRES) & frame$GRES == "\u2014", "",
+                         cops_pill_html(frame$GRES, "neutral"))
     DT::datatable(frame, rownames = FALSE, selection = "none",
       options = list(
         pageLength = 25, scrollX = TRUE,
@@ -4273,38 +4352,40 @@ server <- function(input, output, session) {
     cfg <- cops_load_clusters()
     slurm_clusters <- Filter(function(c) tolower(c$kind %||% "slurm") == "slurm", cfg$clusters)
     allowed_display <- vapply(slurm_clusters, function(c) c$public_name, "")
-    rows <- lapply(data$nodes, function(n) {
-      cluster <- n$cluster
-      # Compare against display name since dropdown values are display names
-      cluster_disp <- cops_cluster_display(cluster)
-      # Unsigned / no-cluster / unassigned nodes are not shown in the Slurm tab.
-      if (identical(tolower(cluster), "unassigned")) return(NULL)
-      if (!(cluster_disp %in% allowed_display)) return(NULL)
-      sl <- n$slurm
-      data.frame(
-        Node      = cops_or_dash(n$node),
-        Cluster   = cops_cluster_display(cops_or_dash(cluster)),
-        Slurm     = cops_or_dash(sl$state),
-        Base      = cops_or_dash(sl$state_base),
-        Flags     = if (length(sl$state_flags) > 0)
-                      paste(sl$state_flags, collapse = ", ") else "—",
-        Reason    = cops_or_dash(sl$reason),
-        CPUs      = cops_or_dash(sl$cpu_total),
-        Memory    = cops_fmt_num(sl$memory_total_mb, "MB", 0),
-        Partition = if (length(sl$partitions) > 0)
-                      paste(sl$partitions, collapse = ", ") else "—",
-        Jobs      = cops_or_dash(sl$active_jobs),
-        .CPUAllocated = cops_safe_num(sl$cpu_allocated),
-        .CPUTotal = cops_safe_num(sl$cpu_total),
-        .MemoryAllocatedMB = cops_safe_num(sl$memory_allocated_mb),
-        .MemoryTotalMB = cops_safe_num(sl$memory_total_mb),
-        .GPUAllocated = cops_safe_num(sl$gpu_allocated),
-        .GPUTotal = cops_safe_num(sl$gpu_total),
-        stringsAsFactors = FALSE, check.names = FALSE)
-    })
-    rows <- Filter(Negate(is.null), rows)
-    if (length(rows) == 0) return(NULL)
-    do.call(rbind, rows)
+    # Filter to slurm-cluster nodes first, then assemble columns as vectors —
+    # per-row data.frame()+rbind costs ~0.5ms/node at fleet scale.
+    # Compare against display name since dropdown values are display names.
+    keep <- vapply(data$nodes, function(n) {
+      if (identical(tolower(n$cluster), "unassigned")) return(FALSE)
+      cops_cluster_display(n$cluster) %in% allowed_display
+    }, logical(1))
+    ns <- data$nodes[keep]
+    # Unsigned / no-cluster / unassigned nodes are not shown in the Slurm tab.
+    if (!length(ns)) return(NULL)
+    ncol_ <- function(f) vapply(ns, function(n) cops_or_dash(n[[f]]), character(1))
+    scol <- function(f) vapply(ns, function(n) cops_or_dash(n$slurm[[f]]), character(1))
+    snum <- function(f) vapply(ns, function(n) cops_safe_num(n$slurm[[f]]), numeric(1))
+    lst <- function(f) vapply(ns, function(n)
+      if (length(n$slurm[[f]]) > 0) paste(n$slurm[[f]], collapse = ", ") else "—",
+      character(1))
+    data.frame(
+      Node      = ncol_("node"),
+      Cluster   = vapply(ncol_("cluster"), cops_cluster_display, character(1)),
+      Slurm     = scol("state"),
+      Base      = scol("state_base"),
+      Flags     = lst("state_flags"),
+      Reason    = scol("reason"),
+      CPUs      = scol("cpu_total"),
+      Memory    = vapply(ns, function(n) cops_fmt_num(n$slurm$memory_total_mb, "MB", 0), character(1)),
+      Partition = lst("partitions"),
+      Jobs      = scol("active_jobs"),
+      .CPUAllocated = snum("cpu_allocated"),
+      .CPUTotal = snum("cpu_total"),
+      .MemoryAllocatedMB = snum("memory_allocated_mb"),
+      .MemoryTotalMB = snum("memory_total_mb"),
+      .GPUAllocated = snum("gpu_allocated"),
+      .GPUTotal = snum("gpu_total"),
+      stringsAsFactors = FALSE, check.names = FALSE)
   })
 
   slurm_frame <- reactive({
@@ -4418,6 +4499,9 @@ server <- function(input, output, session) {
 
   output$clusters_cards <- renderUI({
     config_reload()
+    t0 <- proc.time()[[3L]]
+    on.exit(session_perf("render_cluster_cards",
+      list(render_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     cfg <- cops_load_clusters()
     configured <- Filter(function(cluster) tolower(cluster$kind %||% "slurm") == "slurm",
                          cfg$clusters %||% list())
@@ -4464,6 +4548,9 @@ server <- function(input, output, session) {
 
   output$slurm_table <- DT::renderDT({
     config_reload()  # refresh when cluster colors are edited
+    t0 <- proc.time()[[3L]]
+    on.exit(session_perf("render_slurm_table",
+      list(render_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     frame <- slurm_frame()
     if (is.null(frame)) {
       return(DT::datatable(
@@ -4480,22 +4567,18 @@ server <- function(input, output, session) {
       cc
     })
     names(cluster_colors) <- sapply(cfg$clusters, function(cl) cl$public_name)
-    frame$Node <- vapply(frame$Node, cops_cluster_node_link, character(1))
-    frame$Cluster <- vapply(frame$Cluster, function(x) {
-      cc <- if (x %in% names(cluster_colors)) cluster_colors[[x]] else "#4A5160"
-      as.character(span(class = "cops-table-cluster-badge",
-        style = sprintf("background:%s;border-color:%s", cc, cc), x))
-    }, "")
-    frame$Slurm <- vapply(frame$Slurm, function(x)
-      as.character(cops_pill(x, cops_status_kind(x))), "")
-    frame$Base <- vapply(frame$Base, function(x)
-      as.character(cops_pill(x, cops_status_kind(x))), "")
-    frame$Flags <- vapply(frame$Flags, function(x)
-      if (identical(x, "\u2014")) "" else as.character(cops_pill(x, "neutral")), "")
-    frame$Partition <- vapply(frame$Partition, function(x)
-      if (identical(x, "\u2014")) "" else as.character(cops_pill(x, "neutral")), "")
-    frame$Jobs <- vapply(frame$Jobs, function(x)
-      as.character(cops_pill(sprintf("%s JOBS", x), if (x != "0") "neutral" else "muted")), "")
+    frame$Node <- cops_cluster_node_links(frame$Node)
+    badge_colors <- unname(cluster_colors[frame$Cluster])
+    badge_colors[is.na(badge_colors)] <- "#4A5160"
+    frame$Cluster <- cops_cluster_badge_html(frame$Cluster, badge_colors)
+    frame$Slurm <- cops_pill_html(frame$Slurm, cops_status_kind_vec(frame$Slurm))
+    frame$Base <- cops_pill_html(frame$Base, cops_status_kind_vec(frame$Base))
+    frame$Flags <- ifelse(!is.na(frame$Flags) & frame$Flags == "\u2014", "",
+                          cops_pill_html(frame$Flags, "neutral"))
+    frame$Partition <- ifelse(!is.na(frame$Partition) & frame$Partition == "\u2014", "",
+                              cops_pill_html(frame$Partition, "neutral"))
+    frame$Jobs <- cops_pill_html(sprintf("%s JOBS", frame$Jobs),
+                                 ifelse(frame$Jobs != "0", "neutral", "muted"))
     dt <- DT::datatable(frame, rownames = FALSE, selection = "none",
       options = list(
         pageLength = 25, scrollX = TRUE,
@@ -4530,6 +4613,9 @@ server <- function(input, output, session) {
     req(session_data_allowed("sensors:view"))
     if (!has_clusters()) return(no_cluster_msg())
     issues_refresh_trigger()  # re-render when Refresh is clicked
+    t0 <- proc.time()[[3L]]
+    on.exit(session_perf("render_issues",
+      list(render_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     data <- view_data()
     if (is.null(data)) return(div(class = "cops-empty", "Waiting for data\u2026"))
     summary <- cops_hardware_issues_summary(data)
@@ -10111,7 +10197,7 @@ server <- function(input, output, session) {
     if (!is.null(input$network_filter_class) && nzchar(input$network_filter_class)) {
       df <- df[df$Type == input$network_filter_class, , drop = FALSE]
     }
-    df$Hostname <- vapply(df$Hostname, cops_cluster_node_link, character(1))
+    df$Hostname <- cops_cluster_node_links(df$Hostname)
     DT::datatable(df, rownames = FALSE, filter = "top", selection = "single",
                   escape = FALSE,
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
@@ -10130,7 +10216,7 @@ server <- function(input, output, session) {
     m <- network_model()
     if (is.null(m) || is.null(m$bmc_df) || nrow(m$bmc_df) == 0) return(DT::datatable(data.frame()))
     df <- m$bmc_df
-    df$Hostname <- vapply(df$Hostname, cops_cluster_node_link, character(1))
+    df$Hostname <- cops_cluster_node_links(df$Hostname)
     DT::datatable(df, rownames = FALSE, filter = "top", selection = "none",
                   escape = FALSE,
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))

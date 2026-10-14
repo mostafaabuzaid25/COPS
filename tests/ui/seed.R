@@ -83,6 +83,18 @@ for (rk in 4:12) {
                    sprintf("fill%02d%d,KH%02d,%d,1,cpu,,,", rk, d, rk, 10 + d * 5))
   }
 }
+# Optional scaled filler fleet (COPS_SEED_NODES=N): N additional nodes spread
+# 40-per-rack over FS## racks so perf runs can exercise production-scale
+# snapshot parsing, rack rendering and issue tables.  The matching snapshot
+# nodes are appended after node() is defined below.
+seed_n <- suppressWarnings(as.integer(Sys.getenv("COPS_SEED_NODES", "0")))
+if (!is.finite(seed_n)) seed_n <- 0L
+scale_racks <- if (seed_n > 0L) sprintf("FS%02d", seq_len(ceiling(seed_n / 40))) else character(0)
+for (i in seq_len(seed_n)) {
+  rk <- scale_racks[((i - 1L) %/% 40L) + 1L]
+  ru <- ((i - 1L) %% 40L) + 1L
+  rack_rows <- c(rack_rows, sprintf("scale%04d,%s,%d,1,cpu,,,", i, rk, ru))
+}
 writeLines(c(
   "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
   rack_rows
@@ -236,6 +248,53 @@ nodes[["hpcc-pdu-KH06"]] <- modifyList(node("hpcc-pdu-KH06", "off"),
                                      list(profile = "PDU"))
 nodes[["hpcc-pdu-KH07"]] <- modifyList(node("hpcc-pdu-KH07", "off"),
                                      list(profile = "PDU"))
+# Scaled filler nodes for COPS_SEED_NODES — every other node carries one SEL
+# event (~N/2 issue rows) so the Hardware Issues table reaches production-like
+# row counts.  Nodes join a real seeded "scale" cluster with Slurm state and
+# jobs so the Clusters workspace exercises production-scale aggregation.
+if (seed_n > 0L) {
+  jsonlite::write_json(list(
+    clusters = list(
+      list(name = "ui-test", public_name = "ui-test", head_node = "comp340",
+           scheduler = "slurm", enabled = TRUE, color = "#A6C8FF"),
+      list(name = "scale", public_name = "scale", head_node = "scale0001",
+           scheduler = "slurm", enabled = TRUE, color = "#FFD19A"))),
+    Sys.getenv("COPS_CLUSTERS_CONFIG"), auto_unbox = TRUE, pretty = TRUE)
+}
+for (i in seq_len(seed_n)) {
+  h <- sprintf("scale%04d", i)
+  rk <- scale_racks[((i - 1L) %/% 40L) + 1L]
+  ru <- ((i - 1L) %% 40L) + 1L
+  nd <- node(h, manufacturer = "Dell Inc.", power_w = 200 + (i %% 150L),
+             rack = rk, ru = as.character(ru))
+  nd$cluster <- "scale"
+  st <- if (i %% 7L == 0L) "drain" else if (i %% 5L == 0L) "alloc" else "idle"
+  nd$slurm <- list(
+    state = toupper(st), state_base = toupper(st),
+    state_flags = if (st == "drain") list("DRAIN") else list(),
+    reason = if (st == "drain") "ui-test maintenance" else "",
+    cpu_total = 64L, cpu_allocated = if (st == "alloc") 48L else 0L,
+    memory_total_mb = 262144L,
+    memory_allocated_mb = if (st == "alloc") 131072L else 0L,
+    gpu_total = 0L, gpu_allocated = 0L,
+    partitions = list("cpu", "batch"),
+    active_jobs = if (st == "alloc") 2L else 0L,
+    status = "collected", collected_at = now)
+  if (st == "alloc") {
+    nd$jobs <- list(
+      list(job_id = sprintf("J%06d", i), user = sprintf("user%02d", i %% 20L),
+           account = "research", name = "scale-job", state = "RUNNING",
+           runtime = "0:42:00", time_limit = "12:00:00", time_left = "11:18:00",
+           cpus = 32L, partition = "cpu", gres = "—"))
+  }
+  if (i %% 2L == 0L) {
+    nd$sel <- list(status = "ok", collected_at = now, events = list(
+      list(severity = if (i %% 6L == 0L) "critical" else "warning",
+           timestamp = now, sensor = sprintf("Sensor-%02d", i %% 40L),
+           description = sprintf("fixture scale event %d", i))))
+  }
+  nodes[[h]] <- nd
+}
 snapshot <- list(nodes = nodes, generated_at = now, generation_id = gen,
                  meta = list(node_count = length(nodes), generated_at = now,
                              generation_id = gen,
@@ -560,6 +619,13 @@ mode_file <- Sys.getenv("COPS_AUTH_MODE_FILE")
 if (nzchar(mode_file)) {
   dir.create(dirname(mode_file), recursive = TRUE, showWarnings = FALSE)
   writeLines('{"version":1,"mode":"NORMAL"}', mode_file)
+  # Pin the credential provider too: with no provider file the app falls back
+  # to auth.mode in config/auth.yml (cas), and the CAS login page keeps the
+  # local password form collapsed inside <details> — the drivers below sign
+  # in through the local form, so the fixture must declare it explicitly.
+  provider_file <- cops_auth_provider_file()
+  dir.create(dirname(provider_file), recursive = TRUE, showWarnings = FALSE)
+  writeLines('{"provider":"local"}', provider_file)
 }
 
 cops_auth_init_db()
