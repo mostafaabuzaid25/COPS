@@ -13,7 +13,12 @@
 cops_net_or <- function(x, default = "") {
   if (is.null(x) || length(x) == 0) return(default)
   if (is.list(x) && !is.null(x$value)) x <- x$value
-  v <- trimws(as.character(x[1]))
+  v <- x[1]
+  if (is.character(v) && !is.na(v) && nzchar(v) &&
+      !grepl("^\\s|\\s$", v, perl = TRUE)) {
+    return(v)
+  }
+  v <- trimws(as.character(v))
   if (is.na(v) || !nzchar(v)) default else v
 }
 
@@ -524,7 +529,12 @@ cops_network_build <- function(data) {
   all_interfaces <- unlist(lapply(node_data, `[[`, "ifaces"), recursive = FALSE, use.names = FALSE)
   reachable <- sum(vapply(node_data, `[[`, logical(1), "reachable"))
 
-  for (iface in all_interfaces) {
+  member_keys <- list()
+  member_idx <- list()
+  n_member <- 0L
+
+  for (i in seq_along(all_interfaces)) {
+    iface <- all_interfaces[[i]]
     for (cidr in iface$ipv4) {
       if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
       info <- cops_cidr_parse(cidr)
@@ -548,7 +558,9 @@ cops_network_build <- function(data) {
           interfaces = list()
         )
       }
-      all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
+      n_member <- n_member + 1L
+      member_keys[[n_member]] <- key
+      member_idx[[n_member]] <- i
       if (nzchar(iface$gateway) && cops_cidr_contains(key, iface$gateway)) all_subnets[[key]]$gateway <- iface$gateway
     }
 
@@ -573,7 +585,9 @@ cops_network_build <- function(data) {
           interfaces = list()
         )
       }
-      all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
+      n_member <- n_member + 1L
+      member_keys[[n_member]] <- key
+      member_idx[[n_member]] <- i
     }
 
     if (isTRUE(iface$is_uplink) && nzchar(iface$gateway)) {
@@ -586,6 +600,15 @@ cops_network_build <- function(data) {
         protocol = "static",
         scope = "global"
       )
+    }
+  }
+
+  # Assign subnet memberships in one grouped pass — avoids O(n^2) list
+  # reallocation from one-at-a-time [[length + 1L]] appends per interface.
+  if (n_member > 0L) {
+    membership <- split(unlist(member_idx), unlist(member_keys))
+    for (key in names(membership)) {
+      all_subnets[[key]]$interfaces <- all_interfaces[membership[[key]]]
     }
   }
 

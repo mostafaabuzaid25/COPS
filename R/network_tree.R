@@ -116,22 +116,23 @@ cops_network_tree_rows <- function(model) {
       for (ip_raw in ip_raws) {
         if (!nzchar(ip_raw)) next
         n <- n + 1L
-        rows[[n]] <- data.frame(
-          zone    = zone,
-          cluster = cluster,
-          cidr    = cidr_key,
-          host    = host,
-          iface   = ifname,
-          ip_raw  = ip_raw,
-          stringsAsFactors = FALSE,
-          check.names = FALSE
-        )
+        rows[[n]] <- c(zone, cluster, cidr_key, host, ifname, ip_raw)
       }
     }
   }
 
   if (n == 0L) return(NULL)
-  do.call(rbind, rows)
+  m <- matrix(unlist(rows, use.names = FALSE), ncol = 6L, byrow = TRUE)
+  data.frame(
+    zone = m[, 1L],
+    cluster = m[, 2L],
+    cidr = m[, 3L],
+    host = m[, 4L],
+    iface = m[, 5L],
+    ip_raw = m[, 6L],
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
 }
 
 # ---------------------------------------------------------------------------
@@ -203,13 +204,21 @@ cops_network_tree_index <- function(model) {
   # ---- node metadata -------------------------------------------------------
   nodes <- list()
 
+  # Row-index groups per level: each id maps to its row positions once, so the
+  # per-level loops below read columns directly instead of rescanning rows.
+  grp_zone    <- split(seq_len(nrow(rows)), rows$zone_id)
+  grp_cluster <- split(seq_len(nrow(rows)), rows$cluster_id)
+  grp_host    <- split(seq_len(nrow(rows)), rows$host_id)
+  grp_iface   <- split(seq_len(nrow(rows)), rows$iface_id)
+
   # zone nodes
   zone_u <- unique(rows[, c("zone", "zone_id"), drop = FALSE])
   for (i in seq_len(nrow(zone_u))) {
     z     <- zone_u$zone[i]
     zid   <- zone_u$zone_id[i]
-    zrows <- rows[rows$zone_id == zid, , drop = FALSE]
-    cidrs <- unique(zrows$cidr)
+    ridx  <- grp_zone[[zid]]
+    cidrs <- unique(rows$cidr[ridx])
+    n_cluster <- length(unique(rows$cluster[ridx]))
     find  <- cops_tree_findings_total(model$findings_by_subnet, cidrs)
     nodes[[zid]] <- list(
       id          = zid,
@@ -217,12 +226,12 @@ cops_network_tree_index <- function(model) {
       label       = cops_tree_zone_label(z),
       group       = z,
       color       = cops_tree_zone_color(z),
-      count       = length(unique(zrows$cluster)),
-      n_cluster   = length(unique(zrows$cluster)),
+      count       = n_cluster,
+      n_cluster   = n_cluster,
       n_subnet    = length(cidrs),
-      n_host      = length(unique(zrows$host)),
-      n_iface     = length(unique(zrows$iface)),
-      n_ip        = length(unique(zrows$ip_raw)),
+      n_host      = length(unique(rows$host[ridx])),
+      n_iface     = length(unique(rows$iface[ridx])),
+      n_ip        = length(unique(rows$ip_raw[ridx])),
       findings    = cops_tree_findings_badge(find)
     )
   }
@@ -231,8 +240,8 @@ cops_network_tree_index <- function(model) {
   cl_u <- unique(rows[, c("zone", "zone_id", "cluster", "cluster_id"), drop = FALSE])
   for (i in seq_len(nrow(cl_u))) {
     cid   <- cl_u$cluster_id[i]
-    crows <- rows[rows$cluster_id == cid, , drop = FALSE]
-    cidrs <- unique(crows$cidr)
+    ridx  <- grp_cluster[[cid]]
+    cidrs <- unique(rows$cidr[ridx])
     find  <- cops_tree_findings_total(model$findings_by_subnet, cidrs)
     cl    <- cl_u$cluster[i]
     nodes[[cid]] <- list(
@@ -244,9 +253,9 @@ cops_network_tree_index <- function(model) {
       color       = cops_tree_zone_color(cl_u$zone[i]),
       count       = length(cidrs),
       n_subnet    = length(cidrs),
-      n_host      = length(unique(crows$host)),
-      n_iface     = length(unique(crows$iface)),
-      n_ip        = length(unique(crows$ip_raw)),
+      n_host      = length(unique(rows$host[ridx])),
+      n_iface     = length(unique(rows$iface[ridx])),
+      n_ip        = length(unique(rows$ip_raw[ridx])),
       findings    = cops_tree_findings_badge(find)
     )
   }
@@ -256,7 +265,6 @@ cops_network_tree_index <- function(model) {
   for (i in seq_len(nrow(sn_u))) {
     sid   <- sn_u$subnet_id[i]
     cidr  <- sn_u$cidr[i]
-    srows <- rows[rows$subnet_id == sid, , drop = FALSE]
     subnet <- model$subnets[[cidr]]
     if (is.null(subnet)) next
     find  <- cops_tree_findings_badge(model$findings_by_subnet[[cidr]])
@@ -283,14 +291,13 @@ cops_network_tree_index <- function(model) {
   for (i in seq_len(nrow(host_u))) {
     hid   <- host_u$host_id[i]
     host  <- host_u$host[i]
-    hrows <- rows[rows$host_id == hid, , drop = FALSE]
     find  <- cops_tree_findings_badge(model$findings_by_host[[host]])
     nodes[[hid]] <- list(
       id          = hid,
       type        = "host",
       label       = host,
       hostname    = host,
-      count       = length(unique(hrows$iface)),
+      count       = length(unique(rows$iface[grp_host[[hid]]])),
       color       = NULL,
       findings    = find
     )
@@ -315,14 +322,13 @@ cops_network_tree_index <- function(model) {
       }
     }
     find    <- cops_tree_findings_badge(model$findings_by_iface[[hif_key]])
-    irows   <- rows[rows$iface_id == iid, , drop = FALSE]
     nodes[[iid]] <- list(
       id          = iid,
       type        = "interface",
       label       = ifname,
       interface   = ifname,
       hostname    = host,
-      count       = length(unique(irows$ip_raw)),
+      count       = length(unique(rows$ip_raw[grp_iface[[iid]]])),
       mac         = if (is.null(iface)) "" else cops_net_or(iface$mac, ""),
       state       = if (is.null(iface)) "" else cops_net_or(iface$state, ""),
       classification = if (is.null(iface)) "" else cops_net_or(iface$classification, ""),

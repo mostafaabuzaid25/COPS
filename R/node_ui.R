@@ -180,6 +180,40 @@ cops_job_runtime_meter <- function(runtime, time_limit = NULL, time_left = NULL,
           style = sprintf("width: %.1f%%", max(1, min(100, pct))))))
 }
 
+#' Vectorized runtime meter HTML for the jobs table.
+#'
+#' Produces the same markup as `as.character(cops_job_runtime_meter(...))` per
+#' row without building an htmltools tag tree per job.
+cops_job_runtime_meter_html <- function(runtime, time_limit, time_left = NULL,
+                                        fallback_hours = as.numeric(Sys.getenv("COPS_JOB_RUNTIME_LIMIT_HOURS", "48"))) {
+  if (!is.finite(fallback_hours) || fallback_hours <= 0) fallback_hours <- 48
+  n <- length(runtime)
+  if (is.null(time_limit)) time_limit <- rep("", n)
+  elapsed <- vapply(seq_len(n), function(i) cops_slurm_duration_seconds(runtime[[i]]), numeric(1))
+  reserved_s <- vapply(seq_len(n), function(i) cops_slurm_duration_seconds(time_limit[[i]]), numeric(1))
+  dynamic_limit <- is.finite(reserved_s) & reserved_s > 0
+  limit_hours <- ifelse(dynamic_limit, reserved_s / 3600, fallback_hours)
+  pct <- elapsed / (limit_hours * 3600) * 100
+  tone <- ifelse(pct >= 100, "bad", ifelse(pct >= 80, "warn", "activity"))
+  esc <- function(v) htmltools::htmlEscape(as.character(v))
+  runtime_disp <- vapply(seq_len(n), function(i) cops_or_dash(runtime[[i]]), character(1))
+  limit_disp <- vapply(seq_len(n), function(i) cops_or_dash(time_limit[[i]]), character(1))
+  lim_text <- ifelse(dynamic_limit, limit_disp, sprintf("%dh", round(limit_hours)))
+  inner <- ifelse(
+    pct >= 100,
+    paste0('<span class="cops-pill cops-pill-bad">OVER ',
+           esc(ifelse(dynamic_limit, limit_disp, sprintf("%dH", round(limit_hours)))), '</span>'),
+    paste0('<span class="cops-muted">', sprintf("%d%% of ", round(pct)), esc(lim_text),
+           ifelse(dynamic_limit, " reserved", " default"), '</span>'))
+  width <- sprintf("%.1f", pmax(1, pmin(100, pct)))
+  meter <- paste0(
+    '<div class="cops-job-runtime">\n  <div class="cops-job-runtime-text">\n    <span>', esc(runtime_disp),
+    '</span>\n    ', inner, '\n  </div>\n  <div class="cops-meter-track" role="progressbar" aria-valuenow="',
+    as.character(round(elapsed / 3600, 1)), '" aria-valuemin="0" aria-valuemax="', as.character(limit_hours),
+    '">\n    <div class="cops-meter-fill cops-meter-', tone, '" style="width: ', width, '%"></div>\n  </div>\n</div>')
+  ifelse(is.finite(elapsed), meter, as.character(runtime_disp))
+}
+
 cops_fmt_age <- function(seconds) {
   if (is.null(seconds) || !is.numeric(seconds)) return("?")
   if (seconds < 60) return(sprintf("%ds ago", round(seconds)))

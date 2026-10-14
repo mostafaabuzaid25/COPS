@@ -4244,9 +4244,8 @@ server <- function(input, output, session) {
     frame$Node <- cops_cluster_node_links(frame$Node)
     frame$State <- cops_pill_html(frame$State,
       ifelse(frame$State %in% c("RUNNING", "COMPLETING"), "good", "warn"))
-    frame$Runtime <- mapply(function(runtime, limit, left)
-      as.character(cops_job_runtime_meter(runtime, limit, left)),
-      frame$Runtime, frame$`Time Limit`, frame$`Time Left`, USE.NAMES = FALSE)
+    frame$Runtime <- cops_job_runtime_meter_html(
+      frame$Runtime, frame$`Time Limit`, frame$`Time Left`)
     frame$`Time Limit` <- ifelse(!is.na(frame$`Time Limit`) & frame$`Time Limit` == "\u2014", "",
                                  cops_pill_html(frame$`Time Limit`, "neutral"))
     frame$`Time Left` <- ifelse(!is.na(frame$`Time Left`) & frame$`Time Left` == "\u2014", "",

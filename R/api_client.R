@@ -392,33 +392,82 @@ cops_resolve_node <- function(name, nodes) {
 .cops_registry_name_cache <- new.env(parent = emptyenv())
 .cops_registry_name_cache_time <- 0
 
+# Bulk alias->asset_id and asset_id->canonical-names maps, refreshed under the
+# same 5s TTL as the per-name cache. One pair of queries per window replaces
+# two per-name sqlite round-trips (each of which used to open its own
+# connection) when rack rendering resolves hundreds of device names.
+.cops_registry_alias_map <- new.env(parent = emptyenv())
+.cops_registry_asset_map <- new.env(parent = emptyenv())
+.cops_registry_map_time <- 0
+.cops_registry_map_ready <- FALSE
+
+# Called by registry write paths (alias/asset upserts) so name writes are
+# visible to resolution immediately instead of waiting out the 5s window.
+cops_registry_name_maps_invalidate <- function() {
+  .cops_registry_map_time <<- 0
+  .cops_registry_map_ready <<- FALSE
+  invisible(TRUE)
+}
+
+cops_registry_name_maps_refresh <- function() {
+  now <- as.numeric(Sys.time())
+  if (now - .cops_registry_map_time <= 5) return(.cops_registry_map_ready)
+  rm(list = ls(.cops_registry_alias_map), envir = .cops_registry_alias_map)
+  rm(list = ls(.cops_registry_asset_map), envir = .cops_registry_asset_map)
+  rm(list = ls(.cops_registry_name_cache), envir = .cops_registry_name_cache)
+  .cops_registry_map_time <<- now
+  .cops_registry_map_ready <<- FALSE
+  ok <- tryCatch({
+    con <- cops_registry_db()
+    if (is.null(con)) return(FALSE)
+    on.exit(cops_registry_close(con))
+    cops_registry_init(con)
+    # Exact-match semantics of cops_registry_alias_lookup: keys are the raw
+    # stored aliases; duplicate aliases keep the most-recent last_seen row.
+    adf <- cops_registry_query(con,
+      "SELECT alias, asset_id FROM aliases WHERE active = 1
+        ORDER BY last_seen DESC")
+    sdf <- cops_registry_query(con,
+      "SELECT asset_id, inventory_name, os_hostname, slurm_name, fqdn,
+              routes_json FROM assets")
+    if (is.null(adf) || is.null(sdf) || !nrow(adf) || !nrow(sdf)) return(FALSE)
+    adf <- adf[!duplicated(adf$alias), , drop = FALSE]
+    for (i in seq_len(nrow(adf))) {
+      a <- cops_registry_str(adf$alias[i])
+      if (length(a) && !is.na(a) && nzchar(a)) .cops_registry_alias_map[[a]] <- as.character(adf$asset_id[i])
+    }
+    for (i in seq_len(nrow(sdf))) {
+      aid <- as.character(sdf$asset_id[i])
+      if (is.na(aid) || !nzchar(aid)) next
+      routes <- tryCatch(jsonlite::fromJSON(
+        as.character(sdf$routes_json[i] %||% "{}")), error = function(e) list())
+      out <- unique(c(cops_registry_str(sdf$inventory_name[i]),
+                      cops_registry_str(sdf$os_hostname[i]),
+                      cops_registry_str(sdf$slurm_name[i]),
+                      cops_registry_str(sdf$fqdn[i]),
+                      as.character(unlist(routes$agent %||% character(0)))))
+      .cops_registry_asset_map[[aid]] <- out[!is.na(out) & nzchar(out)]
+    }
+    TRUE
+  }, error = function(e) FALSE)
+  .cops_registry_map_ready <<- isTRUE(ok)
+  .cops_registry_map_ready
+}
+
 #' All canonical names an alias may map to (registry + its own forms).
 #' Returns character(0) quickly when the registry is unavailable.
 cops_registry_canonical_names <- function(name) {
   if (!exists("cops_registry_alias_lookup") ||
       !exists("cops_registry_get_asset")) return(character(0))
-  now <- as.numeric(Sys.time())
-  if (now - .cops_registry_name_cache_time > 5) {
-    rm(list = ls(.cops_registry_name_cache), envir = .cops_registry_name_cache)
-    .cops_registry_name_cache_time <- now
-  }
   key <- tolower(as.character(name))
   hit <- .cops_registry_name_cache[[key]]
   if (!is.null(hit)) return(hit)
   out <- tryCatch({
-    a <- cops_registry_alias_lookup(key)
-    if (is.null(a)) return(character(0))
-    asset <- cops_registry_get_asset(a$asset_id)
-    if (is.null(asset)) return(character(0))
-    routes <- tryCatch(jsonlite::fromJSON(
-      as.character(asset$routes_json %||% "{}")), error = function(e) list())
-    unique(c(cops_registry_str(asset$inventory_name),
-             cops_registry_str(asset$os_hostname),
-             cops_registry_str(asset$slurm_name),
-             cops_registry_str(asset$fqdn),
-             as.character(unlist(routes$agent %||% character(0)))))
+    if (!cops_registry_name_maps_refresh()) return(character(0))
+    aid <- .cops_registry_alias_map[[key]]
+    if (is.null(aid)) return(character(0))
+    .cops_registry_asset_map[[aid]] %||% character(0)
   }, error = function(e) character(0))
-  out <- out[!is.na(out) & nzchar(out)]
   .cops_registry_name_cache[[key]] <- out
   out
 }

@@ -724,6 +724,11 @@ cops_registry_upsert_asset <- function(fields, con = NULL) {
           intersect(names(fields), ASSET_COLUMNS))) {
     tryCatch(cops_inventory_live_dirty(), error = function(e) NULL)
   }
+  # Asset name fields feed the bulk alias->canonical-name maps used by
+  # cops_registry_canonical_names; drop the window so writes resolve now.
+  if (exists("cops_registry_name_maps_invalidate", mode = "function")) {
+    tryCatch(cops_registry_name_maps_invalidate(), error = function(e) NULL)
+  }
   invisible(asset_id)
 }
 
@@ -808,6 +813,13 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
       list(alias, asset_id, kind, interface, source, confidence, verified,
            act, now, now, now))
   }
+  # Any successful write changes alias->canonical resolution; drop the bulk
+  # name-map window so the new name resolves immediately.
+  commit_ok <- function() {
+    if (exists("cops_registry_name_maps_invalidate", mode = "function"))
+      tryCatch(cops_registry_name_maps_invalidate(), error = function(e) NULL)
+    invisible(TRUE)
+  }
 
   if (nrow(active_row) && active_row$asset_id[1] != asset_id) {
     # Another asset holds the ACTIVE alias.  Strong evidence transfers
@@ -832,7 +844,7 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
     } else {
       insert_row(0L)
     }
-    return(invisible(TRUE))
+    return(commit_ok())
   }
 
   if (nrow(own_rows)) {
@@ -845,7 +857,7 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
       # Only an inactive historical claim exists — insert a fresh active
       # row rather than resurrecting the historical one.
       insert_row(1L)
-      return(invisible(TRUE))
+      return(commit_ok())
     }
     # Only the currently-active own row may be reactivated — an asset can
     # hold inactive historical rows for the same alias, and promoting them
@@ -858,11 +870,11 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
       list(kind, source, confidence, verified, now,
            as.integer(can_activate), alias, asset_id,
            as.integer(can_activate)))
-    return(invisible(TRUE))
+    return(commit_ok())
   }
 
   insert_row(active)
-  invisible(TRUE)
+  commit_ok()
 }
 
 #' Kind heuristic for legacy alias rows: numeric IP -> ip, dotted -> fqdn,
@@ -884,6 +896,8 @@ cops_registry_deactivate_alias <- function(alias, con = NULL) {
   cops_registry_exec(con,
     "UPDATE aliases SET active = 0, last_seen = ? WHERE alias = ?",
     list(cops_registry_now(), alias))
+  if (exists("cops_registry_name_maps_invalidate", mode = "function"))
+    tryCatch(cops_registry_name_maps_invalidate(), error = function(e) NULL)
   invisible(TRUE)
 }
 
