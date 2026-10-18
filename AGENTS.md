@@ -493,7 +493,19 @@ journalctl -u cops-hpc-ops-websockify -f
   Dry-run policies store `SUPPRESSED` events only; recoveries reuse the
   shared `RECOVERY` path.
 - Branded HTML templates live under `www/brand/email/` and are registered in
-  `R/zzz_brand_email.R`.
+  `R/zzz_brand_email.R`. Each body uses the shared severity-band + facts-table
+  layout, a single-column ≤560px structure, and the "Accepted by local
+  sendmail — not a delivery confirmation" footer.
+- The rule editor is a ten-step wizard with a context-aware scope selectize
+  (`cops_rule_scope_choices()`, stored values preserved, multi-select only
+  for `nodes`/`clusters`), typed threshold inputs carrying the metric unit,
+  a step-8 mail preview, and `cops_rule_explain()` diagnostics on the detail
+  panel. Scope values remain comma-separated strings in the DB.
+- Config → Notifications → Templates (`notifications:manage`) previews
+  templates with `cops_notify_template_samples()`; test sends stay locked to
+  `cops_notify_send_test()` and the authorized test recipient.
+- Outbox `SENT` is presented as "Accepted by sendmail" — local handoff, never
+  a delivery guarantee.
 - The outbox is processed by `bin/cops-notify process`, normally driven by the
   `cops-hpc-ops-notify.timer`/`cops-hpc-ops-notify.service`. Running it from
   `bin/cops-refresh` after each collection cycle is a compatibility opt-in

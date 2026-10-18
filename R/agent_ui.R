@@ -1009,7 +1009,7 @@ cops_agent_server <- function(id, actor) {
     })
     output$repokey_table <- DT::renderDataTable({
       df <- repokeys()
-      if (!is.data.frame(df) || !nrow(df)) return(data.frame())
+      if (!is.data.frame(df) || !nrow(df)) return(data.frame(Note = character(0)))
       data.frame(Key = cops_or_dash_vec(df$key_prefix),
                  Note = cops_or_dash_vec(df$note),
                  `Created By` = cops_or_dash_vec(df$created_by),
@@ -1021,7 +1021,7 @@ cops_agent_server <- function(id, actor) {
 
     output$pending_table <- DT::renderDataTable({
       df <- tryCatch(cops_pending_assets(), error = function(e) NULL)
-      if (is.null(df) || !nrow(df)) return(data.frame())
+      if (is.null(df) || !nrow(df)) return(data.frame(Note = character(0)))
       host <- cops_or_dash_vec(df$canonical_hostname)
       miss <- host == "—"
       host[miss] <- cops_or_dash_vec(df$os_hostname)[miss]
@@ -1474,7 +1474,7 @@ cops_agent_server <- function(id, actor) {
     })
     output$jobs_table <- DT::renderDataTable({
       jobs <- upd_jobs_df()
-      if (!is.data.frame(jobs) || !nrow(jobs)) return(data.frame())
+      if (!is.data.frame(jobs) || !nrow(jobs)) return(data.frame(Note = character(0)))
       # Concise message + classified error — raw transport text never
       # becomes the primary cell.
       msg <- vapply(seq_len(nrow(jobs)), function(i) {

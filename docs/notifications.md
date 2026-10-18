@@ -29,6 +29,7 @@ The **Config > Notifications** workspace is divided into focused sections:
 - **Overview** — worker and sendmail health, policy queue counts, and operator actions
 - **Rules** — metric/service incident rules, health, activity, and delivery history
 - **Deliveries** — filterable outbox audit with exact subjects and retry details
+- **Templates** — branded template preview and authorized test send
 - **Settings & Routing** — global flood limits, built-in feeds, and recipient groups
 
 Only the active section loads its operational data. Opening Config does not
@@ -179,6 +180,63 @@ test delivery path; it does not alter a real node or service.
 Scope reports use multipart email: a responsive HTML table for modern clients
 and a plain-text fallback. In narrow reading panes, rows become labeled cards
 so timestamps and state remain readable without columns running together.
+
+### Guided rule editor
+
+The incident-rule editor is a ten-step wizard (What to monitor → Scope →
+Trigger → Persistence & recovery → Severity → Recipients & escalation →
+Cooldown/batching → Preview → Test → Save & enable). The same inputs and ids
+back every step; a client-side completeness marker is cosmetic only —
+`cops_rule_validate()` remains authoritative.
+
+- **Context-aware scope selector.** Scope values are no longer free text:
+  `cops_rule_scope_choices()` builds searchable selectize options from the live
+  snapshot and the cluster registry — clusters, nodes (labelled
+  `node · profile · cluster`, natural-sorted), racks, and canonical profile
+  keys from `COPS_PROFILES`. `nodes`/`clusters` are multi-select; the stored
+  `scope_value` stays the same comma-separated string. Stored values no longer
+  observed are kept and labelled "(not currently observed)". Scope types with
+  no value (`all`, `has_gpu`, `cpu_nodes`, `gpu_nodes`) render no selector.
+  Custom script rules use the same selector.
+- **Typed thresholds.** Numeric metrics render `numericInput`s whose label
+  carries the registry unit — `Threshold (°C)`, `(%)`, `(W)`, `(MB)`, `(RPM)` —
+  with a unit-appropriate step. `data_type = "state"` metrics render a select
+  of observed values (`cops_rule_state_values()`), e.g. current Slurm states.
+  Values are still stored as text; validation is unchanged.
+- **Preview and test.** Step 8 renders the generated name/description plus the
+  real trigger-mail layout (subject, sandboxed HTML iframe, plain-text
+  fallback) against synthetic evidence. Step 9 hosts **Evaluate Current
+  State** (read-only evidence preview) and **Send Synthetic Test** (authorized
+  test recipient only, unchanged).
+
+### Evaluation diagnostics
+
+The rule detail panel shows a "Why did / didn't it fire" list built by
+`cops_rule_explain()` from stored evidence: rule/global enablement, metric or
+service coverage, scoped-node state counts, persistence progress, cooldown
+remaining, recipient-group enabled state and valid address count, last
+evaluation, last event, and last delivery result (including the `SENT` →
+"ACCEPTED (sendmail handoff)" translation). The next evaluation is always the
+next collection cycle.
+
+### Templates tab
+
+**Config > Notifications > Templates** (`notifications:manage`) previews every
+registered template with the realistic synthetic payloads from
+`cops_notify_template_samples()`: subject, branded HTML in a sandboxed iframe,
+and the plain-text body. A light/dark toggle restyles only the iframe
+background, not the app theme. **Send test** (`notifications:test`) renders the
+sample through `cops_notify_send_test(template = ...)` — the authorized test
+recipient lock and `test_mode` are preserved, and the send is confirmed through
+the standard overlay.
+
+### Delivery status vocabulary
+
+The Deliveries tab distinguishes `QUEUED`/`PENDING`, `SENDING`, `ACCEPTED`,
+`RETRY`, `FAILED`, and `SUPPRESSED`. A successful sendmail handoff is stored as
+`SENT` and presented as **Accepted by sendmail** — it confirms local
+submission, never inbox delivery. A legend under the table spells out each
+state.
 
 ## Test email
 

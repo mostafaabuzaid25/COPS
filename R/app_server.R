@@ -3771,7 +3771,7 @@ server <- function(input, output, session) {
     req(session_data_allowed("inventory:view"))
     config_reload()  # refresh when cluster colors are edited
     frame <- inventory_frame()
-    if (is.null(frame)) return(NULL)
+    if (is.null(frame)) return(DT::datatable(data.frame(Note = character(0))))
     # Link node names to the node drawer. The display copy is transformed here
     # so inventory_table_rows_selected still resolves raw names via
     # inventory_frame() (same row order).
@@ -6892,7 +6892,7 @@ server <- function(input, output, session) {
 
   output$activity_audit_table <- DT::renderDT({
     if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
-                               session_token)) return(NULL)
+                               session_token)) return(DT::datatable(data.frame(Note = character(0))))
     input$activity_audit_refresh
     df <- cops_audit_read_jsonl(limit = 2000L)
     actor <- trimws(cops_or_dash(input$activity_audit_user, ""))
@@ -6957,7 +6957,7 @@ server <- function(input, output, session) {
 
   output$auth_audit_table <- DT::renderDT({
     if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
-                               session_token)) return(NULL)
+                               session_token)) return(DT::datatable(data.frame(Note = character(0))))
     input$auth_audit_refresh
     df <- tryCatch(
       cops_auth_audit_query(
@@ -7031,7 +7031,7 @@ server <- function(input, output, session) {
 
   output$auth_user_table <- DT::renderDT({
     if (!cops_guard_capability(authenticated, session_user, "auth:users:view", session,
-                               session_token)) return(NULL)
+                               session_token)) return(DT::datatable(data.frame(Note = character(0))))
     auth_user_table_refresh()
     q <- cops_or_dash(auth_user_search_rv(), "")
     f <- cops_or_dash(auth_user_filter_state_rv(), "all")
@@ -7376,7 +7376,7 @@ server <- function(input, output, session) {
   })
 
   output$perm_user_table <- DT::renderDT({
-    if (!session_capability_cached("auth:users:view")) return(NULL)
+    if (!session_capability_cached("auth:users:view")) return(DT::datatable(data.frame(Note = character(0))))
     perm_refresh()
     q <- cops_or_dash(input$perm_search, "")
     df <- cops_user_capabilities_list(q, limit = 200L)
@@ -7492,7 +7492,7 @@ server <- function(input, output, session) {
   })
 
   output$invitations_table <- DT::renderDT({
-    if (!session_capability_cached("auth:enrollment")) return(NULL)
+    if (!session_capability_cached("auth:enrollment")) return(DT::datatable(data.frame(Note = character(0))))
     df <- invitations_frame()
     if (nrow(df) == 0) df <- data.frame(
       invitation_id = character(), type = character(), target = character(),
@@ -10190,7 +10190,7 @@ server <- function(input, output, session) {
   output$network_subnets_table <- DT::renderDT({
     req(session_data_allowed("nodes:view"))
     m <- network_model()
-    if (is.null(m) || is.null(m$subnets_df) || nrow(m$subnets_df) == 0) return(DT::datatable(data.frame()))
+    if (is.null(m) || is.null(m$subnets_df) || nrow(m$subnets_df) == 0) return(DT::datatable(data.frame(Note = character(0))))
     DT::datatable(m$subnets_df, rownames = FALSE, filter = "top", selection = "single",
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
   })
@@ -10200,7 +10200,7 @@ server <- function(input, output, session) {
   output$network_interfaces_table <- DT::renderDT({
     req(session_data_allowed("nodes:view"))
     m <- network_model()
-    if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) return(DT::datatable(data.frame()))
+    if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) return(DT::datatable(data.frame(Note = character(0))))
     df <- m$interfaces_df
     q <- network_search()
     if (!is.null(q) && nzchar(q)) {
@@ -10228,7 +10228,7 @@ server <- function(input, output, session) {
   output$network_routes_table <- DT::renderDT({
     req(session_data_allowed("nodes:view"))
     m <- network_model()
-    if (is.null(m) || is.null(m$routes_df) || nrow(m$routes_df) == 0) return(DT::datatable(data.frame()))
+    if (is.null(m) || is.null(m$routes_df) || nrow(m$routes_df) == 0) return(DT::datatable(data.frame(Note = character(0))))
     DT::datatable(m$routes_df, rownames = FALSE, filter = "top", selection = "none",
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
   })
@@ -10236,7 +10236,7 @@ server <- function(input, output, session) {
   output$network_bmc_table <- DT::renderDT({
     req(session_data_allowed("nodes:view"))
     m <- network_model()
-    if (is.null(m) || is.null(m$bmc_df) || nrow(m$bmc_df) == 0) return(DT::datatable(data.frame()))
+    if (is.null(m) || is.null(m$bmc_df) || nrow(m$bmc_df) == 0) return(DT::datatable(data.frame(Note = character(0))))
     df <- m$bmc_df
     df$Hostname <- cops_cluster_node_links(df$Hostname)
     DT::datatable(df, rownames = FALSE, filter = "top", selection = "none",

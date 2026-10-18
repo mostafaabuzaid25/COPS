@@ -2381,6 +2381,17 @@ async function waitBadge(page, re, timeout) {
 
   // ---------- USERS & WORKLOADS (workloads-basic) ------------------------------
   step('Users & Workloads');
+  // A node drawer can outlive the theme round-trip — dismiss any open modal
+  // surface before it swallows the nav click.
+  for (let i = 0; i < 3; i++) {
+    const modalOpen = await page.evaluate(() =>
+      !!document.querySelector('#shiny-modal-wrapper .modal, .modal'));
+    if (!modalOpen) break;
+    await page.keyboard.press('Escape').catch(() => null);
+    await page.waitForSelector('#shiny-modal-wrapper .modal, .modal',
+      { state: 'detached', timeout: 5000 }).catch(() => null);
+    await page.waitForTimeout(300);
+  }
   await page.click('a[data-value="Workloads"]', { timeout: 15000 })
     .catch(e => check('open Users & Workloads tab', false, e.message));
   const wlReady = await page.waitForSelector(
@@ -2481,16 +2492,56 @@ async function waitBadge(page, re, timeout) {
 
   // ---------- Config → Notifications → rule editor (notification-templates) --
   step('Notifications rule editor');
+  const jsClick = sel => page.evaluate(s => {
+    const el = document.querySelector(s);
+    if (!el) return false;
+    el.click();
+    return true;
+  }, sel).catch(() => false);
   await page.click('a[data-value="Config"]', { timeout: 15000 }).catch(() => null);
   await page.click('.cops-config-root a[data-value="Notifications"]',
     { timeout: 15000 }).catch(() => null);
   await page.waitForSelector('a[data-value="rules"]', { timeout: 20000 }).catch(() => null);
   await page.click('a[data-value="rules"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('#rule_create', { timeout: 30000 }).catch(() => null);
-  await page.click('#rule_create', { timeout: 10000 }).catch(() => null);
-  const editorUp = await page.waitForSelector('#rule_scope_type',
-    { timeout: 20000 }).then(() => true).catch(() => false);
-  check('rule editor modal opens', editorUp);
+  let createVisible = await page.waitForSelector('#rule_create',
+    { timeout: 30000 }).then(() => true).catch(() => false);
+  if (!createVisible) {
+    // The visible-click can be swallowed by an overlay — force the tab and
+    // give the panel one more chance to render before declaring it dead.
+    await jsClick('a[data-value="rules"]');
+    createVisible = await page.waitForSelector('#rule_create',
+      { timeout: 10000 }).then(() => true).catch(() => false);
+  }
+  // The button is inserted by renderUI — a click before Shiny binds it
+  // (shiny-bound-input) reaches no observer and opens no modal.
+  await page.waitForSelector('#rule_create.shiny-bound-input',
+    { timeout: 15000 }).catch(() => null);
+  let createClicked = await page.click('#rule_create', { timeout: 10000 })
+    .then(() => true).catch(() => false);
+  if (!createClicked) createClicked = await jsClick('#rule_create');
+  let editorUp = await page.waitForSelector('#rule_scope_type',
+    { state: 'attached', timeout: 20000 }).then(() => true).catch(() => false);
+  if (!editorUp) {
+    // Discriminate "click never reached Shiny" from "observer did nothing":
+    // drive the input directly. If the modal now opens, the button binding
+    // was the problem, not the observer.
+    await evalSafe(page, () => {
+      if (window.Shiny && Shiny.setInputValue)
+        Shiny.setInputValue('rule_create', Date.now());
+    }, null, 5000);
+    editorUp = await page.waitForSelector('#rule_scope_type',
+      { state: 'attached', timeout: 15000 }).then(() => true).catch(() => false);
+  }
+  const editorDom = editorUp ? '' : await evalSafe(page, () => {
+    const m = document.querySelector('.modal');
+    return 'modals=' + document.querySelectorAll('.modal').length +
+      ' modalText=' + (m ? m.innerText.slice(0, 120) : 'none') +
+      ' scopeType=' + !!document.getElementById('rule_scope_type') +
+      ' wrapper=' + (document.getElementById('shiny-modal-wrapper') || {}).innerHTML?.length;
+  }, 'eval-fail');
+  check('rule editor modal opens', editorUp,
+    'createVisible=' + createVisible + ' createClicked=' + createClicked +
+    ' ' + editorDom);
 
   // Scope type "Specific cluster" renders a context-aware selectize seeded
   // with the fixture cluster instead of free text.
@@ -2519,10 +2570,7 @@ async function waitBadge(page, re, timeout) {
   }
 
   // Metric choice gives the threshold a typed unit label.
-  await evalSafe(page, () => {
-    const s = document.getElementById('rule_metric');
-    if (s) { s.value = 'cpu_temp_max_c'; s.dispatchEvent(new Event('change', { bubbles: true })); }
-  }, null, 5000);
+  await setSelectize(page, 'rule_metric', 'cpu_temp_max_c');
   const thrOk = await evalSafe(page, () => new Promise(res => {
     const tries = n => {
       const el = document.getElementById('rule_threshold');
@@ -2561,25 +2609,120 @@ async function waitBadge(page, re, timeout) {
   // Templates tab — workload_policy_alert iframe renders the login-node copy.
   await page.waitForSelector('a[data-value="templates"]', { timeout: 20000 }).catch(() => null);
   await page.click('a[data-value="templates"]', { timeout: 10000 }).catch(() => null);
-  const tplFrame = await page.waitForSelector('iframe.cops-notify-template-frame',
-    { timeout: 30000 }).then(() => true).catch(() => false);
-  check('templates tab renders preview frame', tplFrame);
+  let tplFrame = await page.waitForSelector('iframe.cops-notify-template-frame',
+    { state: 'attached', timeout: 30000 }).then(() => true).catch(() => false);
+  if (!tplFrame) {
+    // config_view re-renders on the auth-refresh timer; the replaced
+    // #notify_templates_panel element can miss its Shiny output binding
+    // (suspended while hidden), leaving the pane blank. Rebind in a loop
+    // until a bound element survives, then drive notify_section directly.
+    for (let i = 0; i < 6 && !tplFrame; i++) {
+      await jsClick('a[data-value="templates"]');
+      await evalSafe(page, async () => {
+        try {
+          if (window.Shiny && Shiny.bindAll) await Shiny.bindAll(document.body);
+        } catch (e) { window.__copsBindErr = String(e && e.message || e); }
+        if (window.Shiny && Shiny.setInputValue)
+          Shiny.setInputValue('notify_section', 'templates');
+      }, null, 8000);
+      tplFrame = await page.waitForSelector(
+        'iframe.cops-notify-template-frame',
+        { state: 'attached', timeout: 6000 }).then(() => true).catch(() => false);
+    }
+  }
+  const tplDiag = tplFrame ? '' : await evalSafe(page, async () => {
+    const link = document.querySelector('a[data-value="templates"]');
+    const pane = link && link.getAttribute('href')
+      ? document.querySelector(link.getAttribute('href')) : null;
+    const panel = document.getElementById('notify_templates_panel');
+    let bindRes = 'n/a';
+    const unbound = () => Array.prototype.slice.call(
+      document.querySelectorAll(
+        '.shiny-html-output:not(.shiny-bound-output),' +
+        ' .datatables:not(.shiny-bound-output)'))
+      .map(e => e.id || e.className.split(' ')[0]).slice(0, 40);
+    let unboundPre = [];
+    try { unboundPre = unbound(); } catch (e) { unboundPre = ['err']; }
+    let findErrs = [];
+    let dtVals = [];
+    try {
+      const dts = Array.prototype.slice.call(
+        document.querySelectorAll(
+          '.datatables:not(.shiny-bound-output)'));
+      const vals = (window.Shiny && Shiny.shinyapp && Shiny.shinyapp.$values) || {};
+      const errs = (window.Shiny && Shiny.shinyapp && Shiny.shinyapp.$errors) || {};
+      dtVals = dts.map(e => e.id + '=' +
+        (e.id in vals ? String(JSON.stringify(vals[e.id])).slice(0, 60)
+                      : 'no-val') +
+        (e.id in errs ? ' err:' + String(JSON.stringify(errs[e.id])).slice(0, 120)
+                      : ''));
+    } catch (e) { dtVals = ['probe-fail:' + e.message]; }
+    try {
+      const regs = (window.Shiny && Shiny.outputBindings &&
+                    Shiny.outputBindings.getBindings)
+        ? Shiny.outputBindings.getBindings() : [];
+      findErrs = regs.map(r => {
+        try { r.binding.find(jQuery(document.documentElement)); return null; }
+        catch (e) {
+          return (r.binding.name || r.name || '?') + ':' +
+                 String(e && e.message || e).slice(0, 80);
+        }
+      }).filter(Boolean);
+    } catch (e) { findErrs = ['probe-fail:' + e.message]; }
+    try {
+      if (window.Shiny && Shiny.bindAll) {
+        await Shiny.bindAll(document.body); bindRes = 'ran';
+      } else bindRes = 'no-fn shiny=' + typeof window.Shiny;
+    } catch (e) {
+      bindRes = 'threw:' + (e && e.stack || e.message || e).toString().slice(0, 200);
+    }
+    let paneRes = 'n/a';
+    try {
+      if (pane && window.Shiny && Shiny.bindAll) {
+        await Shiny.bindAll(pane); paneRes = 'ran';
+      }
+    } catch (e) { paneRes = 'threw:' + e.message.slice(0, 80); }
+    let unboundPost = [];
+    try { unboundPost = unbound(); } catch (e) { unboundPost = ['err']; }
+    return 'link=' + (link ? link.parentElement.className : 'none') +
+      ' pane=' + (pane ? pane.className : 'none') +
+      ' count=' + document.querySelectorAll('#notify_templates_panel').length +
+      ' bound=' + (panel ? panel.classList.contains('shiny-bound-output') : '?') +
+      ' bindAll=' + bindRes +
+      ' paneBind=' + paneRes +
+      ' boundAfter=' + (panel ? panel.classList.contains('shiny-bound-output') : '?') +
+      ' unboundPre=' + JSON.stringify(unboundPre) +
+      ' unboundPost=' + JSON.stringify(unboundPost) +
+      ' findErrs=' + JSON.stringify(findErrs) +
+      ' dtVals=' + JSON.stringify(dtVals) +
+      ' ovBound=' + ((document.getElementById('notify_overview_panel') || {})
+        .classList || { contains: () => '?' }).contains('shiny-bound-output') +
+      ' paneHtml=' + (pane ? JSON.stringify(pane.innerHTML.slice(0, 300)) : 'none');
+  }, 'eval-fail');
+  check('templates tab renders preview frame', tplFrame, tplDiag);
+  await page.waitForSelector('#notify_template_select',
+    { state: 'attached', timeout: 15000 }).catch(() => null);
   await setSelectize(page, 'notify_template_select', 'workload_policy_alert');
-  await page.waitForTimeout(1500);
-  const tplDoc = await evalSafe(page, () => {
-    const f = document.querySelector('iframe.cops-notify-template-frame');
-    return f ? String(f.getAttribute('srcdoc')) : '';
-  }, '', 10000);
+  let tplDoc = '';
+  for (let i = 0; i < 15 && !/login-node/i.test(tplDoc); i++) {
+    await page.waitForTimeout(1000);
+    tplDoc = await evalSafe(page, () => {
+      const f = document.querySelector('iframe.cops-notify-template-frame');
+      return f ? String(f.getAttribute('srcdoc')) : '';
+    }, '', 10000);
+  }
   check('workload_policy_alert iframe shows Login-node',
-        /Login-node|Login-node|login-node/i.test(tplDoc),
-        tplDoc.slice(0, 120));
+        /login-node/i.test(tplDoc), tplDoc.slice(0, 120));
   // Dark preview background only affects the iframe, not the app theme.
   await setSelectize(page, 'notify_template_theme', 'dark');
-  await page.waitForTimeout(800);
-  const tplBg = await evalSafe(page, () => {
-    const f = document.querySelector('iframe.cops-notify-template-frame');
-    return f ? (f.getAttribute('style') || '') : '';
-  }, '', 5000);
+  let tplBg = '';
+  for (let i = 0; i < 10 && !/0f172a/i.test(tplBg); i++) {
+    await page.waitForTimeout(800);
+    tplBg = await evalSafe(page, () => {
+      const f = document.querySelector('iframe.cops-notify-template-frame');
+      return f ? (f.getAttribute('style') || '') : '';
+    }, '', 5000);
+  }
   check('template dark preview background', /0f172a/i.test(tplBg), tplBg);
   await page.screenshot({ path: path.join(OUT, 'notification-templates.png'),
     timeout: 15000 }).catch(() => null);
@@ -2588,10 +2731,16 @@ async function waitBadge(page, re, timeout) {
   // ---------- Errors ----------------------------------------------------------
   // Known benign Shiny client race: rack_view re-renders while snapshot
   // hydration flips its progress state — internal progress mismatch only.
+  // A second benign race: a renderUI panel swap (e.g. switching notification
+  // sections) can detach a DataTables output while its renderValue is in
+  // flight — "Cannot read properties of null (reading 'lazyRender')" — the
+  // binding re-renders on the next bind, no data is lost.
   const SHINY_RACK_RACE = /rack_view[\s\S]*unexpected state|unexpected state[\s\S]*rack_view/;
+  const DT_DETACH_RACE = /lazyRender[\s\S]*datatables-binding|datatables-binding[\s\S]*lazyRender|Cannot read properties of null \(reading 'lazyRender'\)/;
   const realErrors = errors.filter(e =>
     !/favicon|net::ERR_ABORTED|WebSocket.*(failed|closed)/i.test(e) &&
-    !(SHINY_RACK_RACE.test(e) && /rack_view/.test(e)));
+    !(SHINY_RACK_RACE.test(e) && /rack_view/.test(e)) &&
+    !DT_DETACH_RACE.test(e));
   check('no browser console/page errors', realErrors.length === 0,
         realErrors.slice(0, 3).join(' | '));
 

@@ -537,7 +537,7 @@
   {
     "name": "preview shows channel_mismatch exclusion",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n2\nEXCLUDED\n57\nALREADY CURRENT\n0\nauto01 — excluded: channel mismatch\nExcluded by reason\nAsset\tProfile\tChannel\tPolicy\tInsta"
+    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n2\nEXCLUDED\n57\nALREADY CURRENT\n0\nauto01 — excluded: channel mismatch\nExcluded by reason\nAffected assets\nAsset\tProfile\tChan"
   },
   {
     "name": "Update button enabled after valid preview",
@@ -552,7 +552,7 @@
   {
     "name": "override changes the eligibility preview",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n1\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAsset\tProfile\tChannel\tPolicy\tInstalled → "
+    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n1\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tChannel\tPol"
   },
   {
     "name": "update dispatch stages confirm overlay",
@@ -1202,7 +1202,7 @@
   {
     "name": "workloads overview KPIs non-empty",
     "ok": true,
-    "extra": "LOAD | load 1.8 on 48 cores | MEMORY USED | 47 % | ACTIVE SESSIONS | 5 | ACTIVE USERS | 3 | HIGH-RESOURCE WORKLOADS | 1 "
+    "extra": "LOAD | load 1.8 / 48 cores | MEMORY USED | 47 % | ACTIVE SESSIONS | 5 | ACTIVE USERS | 3 | HIGH-RESOURCE WORKLOADS | 1 |"
   },
   {
     "name": "workloads freshness LIVE pill",
@@ -1227,7 +1227,12 @@
   {
     "name": "workloads violations shows firing row",
     "ok": true,
-    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 / "
+    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 % "
+  },
+  {
+    "name": "workloads violations active filter excludes acknowledged/resolved",
+    "ok": true,
+    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 % / 150 %\t2026-10-18T20:31:17Z\t29m\tFIRING\t"
   },
   {
     "name": "workloads Acknowledge confirm overlay appears",
@@ -1253,6 +1258,46 @@
     "name": "no horizontal overflow (Workloads, 375px)",
     "ok": true,
     "extra": ""
+  },
+  {
+    "name": "rule editor modal opens",
+    "ok": true,
+    "extra": "createVisible=true createClicked=true "
+  },
+  {
+    "name": "scope selector lists seeded cluster",
+    "ok": true,
+    "extra": "ui-test"
+  },
+  {
+    "name": "threshold input shows (°C)",
+    "ok": true,
+    "extra": "Threshold (°C)"
+  },
+  {
+    "name": "step 8 preview iframe subject has generated rule name",
+    "ok": true,
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | equals ?|13388"
+  },
+  {
+    "name": "rule editor cancel closes modal",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "templates tab renders preview frame",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "workload_policy_alert iframe shows Login-node",
+    "ok": true,
+    "extra": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width,ini"
+  },
+  {
+    "name": "template dark preview background",
+    "ok": true,
+    "extra": "width:100%;height:480px;border:1px solid #cbd5e1;border-radius:6px;background:#0f172a"
   },
   {
     "name": "no browser console/page errors",
