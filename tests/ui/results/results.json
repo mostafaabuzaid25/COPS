@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-fleet-2-child5\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-032\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -212,7 +212,7 @@
   {
     "name": "Agents state filter matches Updating label",
     "ok": true,
-    "extra": "upd01\nAGENT UPDATING\n\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nHeadnode\nManagement\nCluster Head"
+    "extra": "upd01\nAGENT UPDATING\n\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nCluster Head\nCluster Login\nManag"
   },
   {
     "name": "no cops-agent-deploy anywhere",
@@ -352,12 +352,12 @@
   {
     "name": "Inventory record filter narrows server-side",
     "ok": true,
-    "extra": "\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\ncertexp01\nAGENT OK\n\tNOT PLACED\t\nAuto\nGPU\nCPU\nSMP\n"
+    "extra": "\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\nauto01\nAGENT OK\n\tNOT PLACED\t\nAuto\nGPU\nCPU\nSMP\nVM "
   },
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":25,\"hasComp340\":true,\"foot\":true,\"text\":\"\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\ncomp340\\nAGENT OK\\n\\tKH03 / U4 1U\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nVM Guest\\nHypervisor\\nGeneric\\nHeadnode\\nManagement\\nCluster Head\\nCluster Login\\nLogin\"}"
+    "extra": "{\"rows\":25,\"hasComp340\":true,\"foot\":true,\"text\":\"\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\ncomp340\\nAGENT OK\\n\\tKH03 / U4 1U\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nVM Guest\\nHypervisor\\nGeneric\\nCluster Head\\nCluster Login\\nManagement\\nController\\nDTN\"}"
   },
   {
     "name": "Active Inventory has LOCATION column",
@@ -417,7 +417,7 @@
   {
     "name": "placement edit persists after reload",
     "ok": true,
-    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nHeadnode\nManagement\nCluster Head\nCluster "
+    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nCluster Head\nCluster Login\nManagement\nCon"
   },
   {
     "name": "placed row reaches Rack View",
@@ -530,9 +530,49 @@
     "extra": ""
   },
   {
+    "name": "updates release picker selects canary release",
+    "ok": true,
+    "extra": "selectize=selectize value=1.2.1"
+  },
+  {
+    "name": "preview shows channel_mismatch exclusion",
+    "ok": true,
+    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n2\nEXCLUDED\n57\nALREADY CURRENT\n0\nauto01 — excluded: channel mismatch\nExcluded by reason\nAsset\tProfile\tChannel\tPolicy\tInsta"
+  },
+  {
+    "name": "Update button enabled after valid preview",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "override checkbox ticks",
+    "ok": true,
+    "extra": "true"
+  },
+  {
+    "name": "override changes the eligibility preview",
+    "ok": true,
+    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n1\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAsset\tProfile\tChannel\tPolicy\tInstalled → "
+  },
+  {
+    "name": "update dispatch stages confirm overlay",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "update overlay carries red audited-override warning",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "update confirm cancelled (overlay dismissed)",
+    "ok": true,
+    "extra": ""
+  },
+  {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nHARDWARE ISSUES\nNETWORK TOPOLOGY\nREPORTS"
+    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nUSERS & WORKLOADS\nHARDWARE ISSUES\nNETWOR"
   },
   {
     "name": "seeded profile listed",
@@ -1151,6 +1191,66 @@
   },
   {
     "name": "no horizontal overflow (Racks)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "workloads workspace renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "workloads overview KPIs non-empty",
+    "ok": true,
+    "extra": "LOAD | load 1.8 on 48 cores | MEMORY USED | 47 % | ACTIVE SESSIONS | 5 | ACTIVE USERS | 3 | HIGH-RESOURCE WORKLOADS | 1 "
+  },
+  {
+    "name": "workloads freshness LIVE pill",
+    "ok": true,
+    "extra": "login01\nLIVE\nlogin02\nSTALE"
+  },
+  {
+    "name": "workloads freshness STALE pill",
+    "ok": true,
+    "extra": "login01\nLIVE\nlogin02\nSTALE"
+  },
+  {
+    "name": "workloads processes shows Possible AI workload",
+    "ok": true,
+    "extra": "User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tPolicy\t | alice\tlogin01\t4242\tollama\t250%\t8.0 GiB\t1h 0m\tPOSSIBLE AI WORKLOA"
+  },
+  {
+    "name": "workloads processes masked uid cells",
+    "ok": true,
+    "extra": "User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tPolicy\t | alice\tlogin01\t4242\tollam"
+  },
+  {
+    "name": "workloads violations shows firing row",
+    "ok": true,
+    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 / "
+  },
+  {
+    "name": "workloads Acknowledge confirm overlay appears",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "workloads confirm cancel dismisses overlay",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "workloads cpu policy threshold input renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "workloads policy threshold unit \"% of one core\"",
+    "ok": true,
+    "extra": "Overview | Active Users | Processes & Workloads | Resource Usage | Violations | Policies | Scope | Protected profiles | Protected nodes | Excluded nodes | Exemp"
+  },
+  {
+    "name": "no horizontal overflow (Workloads, 375px)",
     "ok": true,
     "extra": ""
   },

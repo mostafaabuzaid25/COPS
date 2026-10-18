@@ -1242,7 +1242,8 @@ cops_agent_update_job_create <- function(asset_id, requested_by,
                                          desired_version = "latest",
                                          channel = "production",
                                          parent_id = NULL, attempt = 1L,
-                                         group_id = NULL) {
+                                         group_id = NULL,
+                                         channel_override = FALSE) {
   job_id <- sprintf("upd-%s-%04d",
                     format(Sys.time(), "%Y%m%d-%H%M%S"),
                     sample.int(9999L, 1L))
@@ -1252,14 +1253,18 @@ cops_agent_update_job_create <- function(asset_id, requested_by,
   cops_registry_exec(con,
     "INSERT INTO update_jobs
        (job_id, asset_id, requested_by, desired_version, channel, state,
-        request_id, parent_id, group_id, attempt, created_at)
-     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?)",
+        request_id, parent_id, group_id, attempt, channel_override,
+        created_at)
+     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?, ?)",
     list(job_id, asset_id, requested_by, desired_version, channel,
          job_id, parent, group_id %||% NA,
-         as.integer(attempt), cops_registry_now()))
+         as.integer(attempt), as.integer(isTRUE(channel_override)),
+         cops_registry_now()))
+  # The job records the release channel; the asset's own update_channel is
+  # operator policy and is never rewritten by a dispatch.
   cops_registry_upsert_asset(list(
     asset_id = asset_id, desired_version = desired_version,
-    update_channel = channel, last_update_job = job_id,
+    last_update_job = job_id,
     last_update_result = "QUEUED"), con)
   cops_agent_update_journal(job_id, "QUEUED",
                             sprintf("update job created (attempt %d)",

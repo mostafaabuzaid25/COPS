@@ -487,6 +487,39 @@ seed_asset("as-certexp01", "agent-certexp01", "certexp01",
            status = "healthy", last_seen = ago(70),
            detected_profile = "cpu",
            agent_bmc_ip = "198.51.100.71", cert_days = 10)
+
+# Agent Updates workspace fixture: two wheels in the fixture package index
+# (COPS_AGENT_REPO_DIR points inside $WORK) with a registered production
+# release and a registered canary release, so the eligibility preview can
+# show channel_mismatch exclusions against the production-channel fleet.
+repo_dir <- file.path(Sys.getenv("COPS_AGENT_REPO_DIR"),
+                      "pypi", "packages")
+dir.create(repo_dir, recursive = TRUE, showWarnings = FALSE)
+file.create(file.path(repo_dir, "cops_agent-1.2.0-py3-none-any.whl"))
+file.create(file.path(repo_dir, "cops_agent-1.2.1-py3-none-any.whl"))
+DBI::dbExecute(reg_con, paste0(
+  "INSERT OR REPLACE INTO releases ",
+  "(version, channel, notes, state, registered_by, registered_at) ",
+  "VALUES (?,?,?,?,?,?)"),
+  params = list("1.2.0", "production", "ui fixture", "AVAILABLE",
+                "seed", now_fixture))
+DBI::dbExecute(reg_con, paste0(
+  "INSERT OR REPLACE INTO releases ",
+  "(version, channel, notes, state, registered_by, registered_at) ",
+  "VALUES (?,?,?,?,?,?)"),
+  params = list("1.2.1", "canary", "ui fixture", "AVAILABLE",
+                "seed", now_fixture))
+# A canary-policy asset so the canary preview still has one eligible row.
+seed_asset("as-canary01", "agent-canary01", "canary01", status = "healthy",
+           last_seen = ago(40), detected_profile = "cpu",
+           update_channel = "canary", update_policy = "canary",
+           agent_bmc_ip = "198.51.100.72")
+# An automatic production asset — excluded channel_mismatch by a canary
+# release until the audited override is ticked.
+seed_asset("as-auto01", "agent-auto01", "auto01", status = "healthy",
+           last_seen = ago(35), detected_profile = "cpu",
+           update_channel = "production", update_policy = "automatic",
+           agent_bmc_ip = "198.51.100.73")
 cops_registry_close(reg_con)
 
 # Live-truth materialization — the same pass the app's maintenance tick
@@ -601,6 +634,90 @@ if (nzchar(bmc_creds)) {
   Sys.chmod(bmc_creds, mode = "0600")
 }
 
+# --- Workload monitoring fixtures ---------------------------------------------
+# Two protected login nodes: login01 fresh/live, login02 stale.  Users,
+# processes (incl. an ollama ai_candidate and a 250% CPU process), and
+# findings (firing / acknowledged / resolved) drive the workloads-basic
+# scenario in verify.js.
+source("R/pagination.R")
+source("R/workload_store.R")
+# Wider poll interval so the seeded fresh sample is still LIVE when the
+# driver reaches the tab minutes later; login02 stays STALE at 3 h old.
+writeLines(c(
+  "enabled: yes", "poll_interval_s: 1800",
+  "scope:", "  protected_profiles: [cluster-login]"),
+  Sys.getenv("COPS_WORKLOAD_POLICIES_CONFIG"))
+wl_fresh <- ago(30)
+wl_stale <- ago(10800)
+# login01/login02 are registered agents on the cluster-login profile so the
+# evaluator scope + node pickers resolve them.  The main registry
+# connection is already closed at this point — open a scoped one.
+wl_reg <- cops_registry_db(); cops_registry_init(wl_reg)
+reg_con <- wl_reg
+seed_asset("as-login01", "agent-login01", "login01", status = "healthy",
+           last_seen = ago(60), profile = "cluster-login",
+           detected_profile = "cluster-login")
+seed_asset("as-login02", "agent-login02", "login02", status = "healthy",
+           last_seen = ago(7200), profile = "cluster-login",
+           detected_profile = "cluster-login")
+cops_registry_close(wl_reg)
+wl_con <- DBI::dbConnect(RSQLite::SQLite(), Sys.getenv("COPS_WORKLOAD_DB"))
+cops_workload_init_db(wl_con)
+DBI::dbExecute(wl_con, paste0(
+  "INSERT INTO workload_samples (node, collected_at, ok, error_code, ",
+  "load1, ncpu, memory_used_pct, session_count, user_count) ",
+  "VALUES ('login01','", wl_fresh, "',1,'',3.2,32,62.5,4,2)"))
+sid1 <- DBI::dbGetQuery(wl_con, "SELECT MAX(sample_id) s FROM workload_samples")$s
+DBI::dbExecute(wl_con, paste0(
+  "INSERT INTO workload_samples (node, collected_at, ok, error_code, ",
+  "load1, ncpu, memory_used_pct, session_count, user_count) ",
+  "VALUES ('login02','", wl_stale, "',1,'',0.4,16,31.0,1,1)"))
+sid2 <- DBI::dbGetQuery(wl_con, "SELECT MAX(sample_id) s FROM workload_samples")$s
+wl_users <- data.frame(
+  sample_id = c(sid1, sid1, sid2), node = c("login01", "login01", "login02"),
+  collected_at = c(wl_fresh, wl_fresh, wl_stale),
+  user = c("alice", "bob", "carol"), uid = c(1005, 1006, 1007),
+  processes = c(3, 1, 1), cpu_pct = c(250, 30, 12),
+  rss_bytes = c(9 * 1024^3, 2 * 1024^3, 1 * 1024^3),
+  sessions = c(3, 1, 1), stringsAsFactors = FALSE)
+DBI::dbWriteTable(wl_con, "workload_users", wl_users, append = TRUE)
+wl_procs <- data.frame(
+  sample_id = c(sid1, sid1, sid1, sid2), node = c("login01", "login01",
+    "login01", "login02"),
+  collected_at = c(wl_fresh, wl_fresh, wl_fresh, wl_stale),
+  user = c("alice", "bob", "root", "carol"), uid = c(1005, 1006, 0, 1007),
+  pid = c(4242, 5001, 812, 9101), ppid = c(1, 1, 1, 1),
+  comm = c("ollama", "python3", "sshd", "bash"),
+  cpu_pct = c(250, 30, 0.1, 4), rss_bytes = c(8 * 1024^3, 2 * 1024^3,
+    5e6, 2e8),
+  elapsed_s = c(3600, 1200, 86400, 600),
+  classification = c("ai_candidate", "compute", "system", "interactive"),
+  confidence = c("high", "", "", ""), stringsAsFactors = FALSE)
+DBI::dbWriteTable(wl_con, "workload_processes", wl_procs, append = TRUE)
+wl_find <- function(fid, policy, ptype, state, node, user, uid, pid, comm,
+                    sev, first, last, dry = 0L) {
+  ev <- jsonlite::toJSON(list(
+    user = user, uid = uid, pid = pid, comm = comm, measured = 250,
+    threshold = 150, duration_s = 1800, label = "CPU usage",
+    confidence = ""), auto_unbox = TRUE)
+  DBI::dbExecute(wl_con, paste0(
+    "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
+    "node, user, uid, pid, comm, state, severity, first_seen, last_seen, ",
+    "occurrences, evidence_json, fingerprint, event_id, dry_run) ",
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)"),
+    params = list(fid, policy, ptype, node, user, uid, pid, comm, state,
+                  sev, first, last, as.character(ev),
+                  paste0("fp-", fid), "", dry))
+}
+wl_find("wf-firing-1", "login_cpu", "cpu", "firing", "login01",
+        "alice", 1005, 4242, "ollama", "HIGH", ago(1800), wl_fresh)
+wl_find("wf-ack-1", "login_memory", "memory", "acknowledged", "login01",
+        "alice", 1005, 4242, "ollama", "HIGH", ago(3600), wl_fresh)
+wl_find("wf-res-1", "login_cpu", "cpu", "resolved", "login02",
+        "carol", 1007, 9101, "bash", "WARNING", ago(10800), wl_stale)
+DBI::dbDisconnect(wl_con)
+
+# login page.  cops_setup_reopen writes only the token SHA-256 and returns
 # --- Optional: incomplete setup state ----------------------------------------
 # With COPS_SEED_SETUP=1 (bin/cops-ui-verify --setup) the fixture marks the
 # deployment incomplete so the app renders the setup wizard instead of the

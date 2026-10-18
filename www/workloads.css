@@ -1,0 +1,38 @@
+/* Users & Workloads workspace */
+.cops-workload { padding: 12px 14px; }
+.cops-workload-toolbar {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end;
+  margin: 10px 0;
+}
+.cops-workload-freshness {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.cops-workload-fresh-node { font-weight: 600; margin-right: 4px; }
+.cops-workload-scope { margin: 6px 0 12px; font-size: 12px; }
+.cops-workload-lock { display: inline-flex; align-items: center; gap: 4px; }
+.cops-workload-trend-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px; margin-top: 10px;
+}
+.cops-workload-bar-row {
+  display: flex; align-items: center; gap: 8px; margin: 4px 0;
+}
+.cops-workload-bar-label { min-width: 110px; font-size: 12px; }
+.cops-workload-bar {
+  flex: 1; height: 8px; border-radius: 4px;
+  background: var(--cops-surface-alt, rgba(127,127,127,.15));
+  overflow: hidden;
+}
+.cops-workload-bar-fill { height: 100%; background: #2f7df4; }
+.cops-workload-bar-val { min-width: 70px; font-size: 12px; text-align: right; }
+.cops-workload-evidence {
+  font-size: 12px; max-height: 260px; overflow: auto;
+  background: var(--cops-surface-alt, rgba(127,127,127,.08));
+  padding: 8px; border-radius: 6px; white-space: pre-wrap;
+}
+.cops-workload-policy-card {
+  border: 1px solid var(--cops-border, rgba(127,127,127,.3));
+  border-radius: 8px; padding: 12px; margin: 10px 0;
+}
+.cops-workload-ai-table .cops-ds-form-row { margin: 4px 0; }
+.cops-workload-ai-comm { font-family: monospace; min-width: 180px; }

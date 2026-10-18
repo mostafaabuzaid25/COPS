@@ -42,7 +42,8 @@ COPS_BRAND_EMAIL_TEMPLATES <- c(
   "access_approved", "access_pending", "temporary_password",
   "password_changed", "critical_alert", "recovery",
   "sel_alert", "slurm_alert", "maintenance_alert",
-  "power_alert", "audit_alert", "daily_digest", "weekly_digest",
+  "power_alert", "audit_alert", "workload_policy_alert",
+  "daily_digest", "weekly_digest",
   "https_ca_onboarding"
 )
 
@@ -59,6 +60,7 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
     maintenance_alert = "COPS maintenance action",
     power_alert = "COPS power control action",
     audit_alert = "COPS audit event",
+    workload_policy_alert = "COPS login-node workload finding",
     daily_digest = "COPS daily digest",
     weekly_digest = "COPS weekly digest",
     https_ca_onboarding = "COPS HTTPS root CA — verify the fingerprint before installing"

@@ -246,7 +246,8 @@ cops_notify_diff_collection <- function(curr, prev, con) {
 
 # Shared synthetic transport check for CLI and Shiny. Only this message may be
 # dispatched; queued operational mail remains owned by the background worker.
-cops_notify_send_test <- function(to = cops_notify_test_recipient(), con = NULL) {
+cops_notify_send_test <- function(to = cops_notify_test_recipient(), con = NULL,
+                                  template = NULL, data = NULL) {
   authorized <- cops_notify_test_recipient()
   if (!cops_email_valid(to) || !identical(tolower(trimws(to)), tolower(authorized))) {
     stop("Only ", authorized, " is authorized for test email")
@@ -256,6 +257,20 @@ cops_notify_send_test <- function(to = cops_notify_test_recipient(), con = NULL)
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
   cops_notify_init_db(con)
+  if (!is.null(template)) {
+    # Template preview send: authorized recipient lock still applies; the
+    # message is flagged test_mode so it never suppresses production events.
+    if (is.null(data)) data <- cops_notify_template_samples()[[template]]
+    if (is.null(data)) data <- list()
+    rendered <- cops_notification_render(template, data, html = TRUE)
+    subject <- trimws(paste(cops_notify_dev_tag(),
+      cops_escape_subject(cops_or_dash(rendered$subject,
+        paste0("[COPS TEST] ", template)))))
+    body <- cops_or_dash(rendered$text, "")
+    html <- cops_or_dash(rendered$html, "")
+    id <- cops_notify_queue(authorized, template, subject, body,
+      body_html = if (nzchar(html)) html else NULL, test_mode = TRUE, con = con)
+  } else {
   subject <- trimws(paste(cops_notify_dev_tag(), "[COPS TEST] Notification delivery check"))
   body <- paste("This is an explicitly requested COPS notification test.",
     paste("Recipient:", authorized), "Transport: local sendmail",
@@ -269,6 +284,7 @@ cops_notify_send_test <- function(to = cops_notify_test_recipient(), con = NULL)
     preheader = "COPS notification delivery test")
   id <- cops_notify_queue(authorized, "test_email", subject, body,
     body_html = html, test_mode = TRUE, con = con)
+  }
   cops_notify_process_outbox(con = con, message_ids = id)
   result <- DBI::dbGetQuery(con,
     "SELECT message_id, recipient, status, error_summary FROM outbox WHERE message_id = ?",

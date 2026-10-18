@@ -2,6 +2,7 @@
 
 setwd(Sys.getenv("COPS_APP_DIR", "/opt/COPS"))
 source("R/utils.R")
+source("R/profile_registry.R")
 source("R/recommendations.R")
 source("R/report_lifecycle.R")
 source("R/report_analytics.R")

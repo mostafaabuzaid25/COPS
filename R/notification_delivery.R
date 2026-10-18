@@ -119,6 +119,8 @@ cops_notify_template_for <- function(ev) {
     "power_alert"
   } else if (ev$category == "AUDIT") {
     "audit_alert"
+  } else if (ev$category == "WORKLOAD") {
+    "workload_policy_alert"
   } else {
     "critical_alert"
   }

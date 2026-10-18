@@ -125,6 +125,7 @@ COPS_R_SOURCES <- c(
 "R/asset_lifecycle.R",
 "R/agent_store.R",
 "R/services/agent_service.R",
+"R/services/agent_release_policy.R",
 "R/services/agent_update_service.R",
 # Canonical inventory writer validation — loaded before any write path.
 "R/inventory_validator.R",
@@ -150,12 +151,20 @@ COPS_R_SOURCES <- c(
 "R/services/identity_service.R",
 "R/services/host_action_service.R",
 "R/services/vm_service.R",
+# Login-node workload monitoring (Phase 5a): store + policy engine +
+# service/route layers.  Backend only — workload_ui.R is a stub holding
+# the planned control ids until the Users & Workloads workspace lands.
+"R/workload_store.R",
+"R/workload_policy.R",
+"R/services/workload_service.R",
 "R/api/routes_agents.R",
 "R/api/routes_agent_updates.R",
+"R/api/routes_workloads.R",
 "R/api/routes_identity.R",
 "R/api/routes_host_actions.R",
 "R/api/routes_vm.R",
 "R/agent_ui.R",
+"R/workload_ui.R",
 "R/vm_ui.R",
 "R/bmc_creds_ui.R",
 "R/backup_ui.R",

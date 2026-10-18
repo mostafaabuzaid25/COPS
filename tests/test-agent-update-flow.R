@@ -44,6 +44,7 @@ source(file.path(repo, "R", "identity", "identity_correlation.R"))
 source(file.path(repo, "R", "identity", "identity_discovery.R"))
 source(file.path(repo, "R", "job_store.R"))
 source(file.path(repo, "R", "agent_store.R"))
+source(file.path(repo, "R", "services", "agent_release_policy.R"))
 source(file.path(repo, "R", "services", "agent_update_service.R"))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
@@ -107,18 +108,21 @@ cops_registry_upsert_asset(list(
   os_hostname = "comp340", fqdn = "comp340.priv.example.edu",
   agent_id = "agent-good", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev15", status = "healthy",
+  update_policy = "automatic",
   last_seen = iso(), routes_json = '{"agent":["10.0.0.40"]}'))
 # Alias-only asset: nothing the cert could cover is registered.
 cops_registry_upsert_asset(list(
   asset_id = "node-alias", inventory_name = "ghost-node",
   agent_id = "agent-alias", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev15", status = "healthy",
+  update_policy = "automatic",
   last_seen = iso()))
 # Enrolled asset whose updater distrusts the management CA.
 cops_registry_upsert_asset(list(
   asset_id = "node-noca", os_hostname = "noca1",
   agent_id = "agent-noca", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev14", status = "healthy",
+  update_policy = "automatic",
   last_seen = iso()))
 
 # ===========================================================================
@@ -599,6 +603,7 @@ cops_registry_upsert_asset(list(
   asset_id = "node-two", os_hostname = "comp341",
   agent_id = "agent-two", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev15", status = "healthy",
+  update_policy = "automatic",
   last_seen = iso()))
 
 t0 <- proc.time()[3L]

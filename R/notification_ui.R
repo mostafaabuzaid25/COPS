@@ -186,7 +186,7 @@ cops_notify_delivery_panel <- function(recent) {
     status <- toupper(cops_or_dash(row$status[1], "UNKNOWN"))
     accepted_or_retry <- if (status == "SENT") row$sent_at[1] else
       if (status %in% c("PENDING", "RETRY")) row$next_attempt_at[1] else NA_character_
-    state <- switch(status, SENT = list(label = "Accepted", kind = "good"),
+    state <- switch(status, SENT = list(label = "Accepted by sendmail", kind = "good"),
       PENDING = list(label = "Pending", kind = "info"),
       RETRY = list(label = "Retrying", kind = "warn"),
       SENDING = list(label = "Sending", kind = "info"),
@@ -217,7 +217,15 @@ cops_notify_delivery_panel <- function(recent) {
             function(label) tags$th(scope = "col", label)))),
           tags$tbody(rows))),
       div(class = "cops-notify-help",
-          "Accepted confirms submission to the local mail server, not inbox delivery. Subjects and stored results are preserved for audit history.")))
+          "Accepted by sendmail confirms submission to the local mail server, not inbox delivery. Subjects and stored results are preserved for audit history."),
+      div(class = "cops-notify-help cops-notify-status-legend",
+          strong("Delivery states: "),
+          span("QUEUED — waiting for the worker; "),
+          span("SENDING — handoff in progress; "),
+          span("ACCEPTED — sendmail exit 0 (stored as SENT); "),
+          span("RETRY — transient failure, will retry; "),
+          span("FAILED — permanently rejected; "),
+          span("SUPPRESSED — policy/dry-run, intentionally not sent."))))
 }
 
 cops_notify_settings_panel <- function() {
@@ -264,6 +272,7 @@ cops_notify_settings_panel <- function() {
     security_alerts = "Security and account events.",
     collection_alerts = "Collection failures and stale observations.",
     audit_alerts = "Audited operational and security actions.",
+    workload_alerts = "Login-node workload policy findings.",
     daily_digest = "Scheduled daily activity summary.",
     weekly_report = "Scheduled weekly incident report.")
   feed_pick <- function(nm, field, choices, rule) {
@@ -381,6 +390,7 @@ cops_notify_config_ui <- function() {
             actionButton("notify_delivery_refresh", "Refresh", icon = icon("sync"),
                          class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")),
           uiOutput("notify_deliveries_panel")),
+        tabPanel("Templates", value = "templates", uiOutput("notify_templates_panel")),
         tabPanel("Settings & Routing", value = "settings", uiOutput("notify_settings_panel"))
       )
     )
@@ -447,6 +457,99 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
     cops_notify_settings_panel()
   })
 
+  output$notify_templates_panel <- renderUI({
+    req(authorized("notifications:view"))
+    req(identical(input$config_tabs, "Notifications"),
+        identical(input$notify_section, "templates"))
+    if (!isTRUE(authorized("notifications:manage"))) return(
+      div(class = "cops-notify-empty", role = "status",
+        icon("lock"), strong(" Template preview requires notification management access."),
+        p(class = "cops-muted", "Ask an administrator for notifications:manage.")))
+    names <- sort(names(COPS_NOTIFICATION_TEMPLATES))
+    selected <- cops_or_dash(input$notify_template_select, names[1])
+    if (!(selected %in% names)) selected <- names[1]
+    samples <- cops_notify_template_samples()
+    data <- samples[[selected]] %||% list()
+    rendered <- tryCatch(cops_notification_render(selected, data, html = TRUE),
+      error = function(e) NULL)
+    html <- cops_or_dash(rendered$html, "")
+    if (!nzchar(html)) html <- paste0("<pre>", cops_escape_html(
+      cops_or_dash(rendered$text, "(template has no HTML body)")), "</pre>")
+    dark <- identical(input$notify_template_theme, "dark")
+    can_test <- isTRUE(authorized("notifications:test"))
+    test_recipient <- cops_notify_test_recipient()
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header", "Template preview"),
+      div(class = "cops-ds-card-body",
+        div(class = "cops-ds-form-row",
+          selectInput("notify_template_select", "Template",
+            choices = stats::setNames(names, names), selected = selected,
+            width = "280px"),
+          selectInput("notify_template_theme", "Preview background",
+            choices = c("Light" = "light", "Dark" = "dark"),
+            selected = if (dark) "dark" else "light", width = "160px"),
+          if (can_test) cops_action_button("notify_template_test",
+            paste0("Send test to ", test_recipient),
+            icon = icon("paper-plane"),
+            class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")),
+        div(class = "cops-muted", style = "margin-bottom:8px",
+          "Rendered with realistic synthetic data — no live event fields are used."),
+        div(class = "control-label", "Subject"),
+        div(class = "cops-notify-template-subject", style = "margin:4px 0 10px;font-weight:600",
+          cops_or_dash(rendered$subject, "(no subject)")),
+        div(class = "control-label", "HTML"),
+        tags$iframe(class = "cops-notify-template-frame",
+          style = paste0("width:100%;height:480px;border:1px solid #cbd5e1;border-radius:6px;",
+            if (dark) "background:#0f172a" else "background:#ffffff"),
+          sandbox = "", srcdoc = html),
+        div(class = "control-label", style = "margin-top:10px", "Plain text"),
+        tags$pre(class = "cops-notify-template-text",
+          style = "max-height:240px;overflow:auto;font-size:11px;white-space:pre-wrap",
+          cops_or_dash(rendered$text, ""))))
+  })
+
+  notify_template_test_pending <- reactiveVal(NULL)
+  observeEvent(input$notify_template_test, {
+    if (!guard("notifications:test")) return()
+    template <- cops_or_dash(input$notify_template_select, "")
+    if (!nzchar(template)) return()
+    nonce <- cops_confirm_new_nonce()
+    notify_template_test_pending(list(template = template, nonce = nonce))
+    cops_browser_confirm(session, title = "Send template test",
+      message = paste0("Queue a test render of '", template, "' to the authorized test recipient only?"),
+      confirm_label = "Send test", severity = "info",
+      confirm_id = "notify_template_test_confirm",
+      cancel_id = "notify_template_test_cancel",
+      request_id = nonce,
+      details = list(Template = template,
+        Recipient = cops_notify_test_recipient()))
+  })
+  observeEvent(input$notify_template_test_cancel, {
+    notify_template_test_pending(NULL)
+    cops_confirm_dismiss(session)
+  })
+  observeEvent(input$notify_template_test_confirm, {
+    staged <- notify_template_test_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$notify_template_test_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    notify_template_test_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!guard("notifications:test")) return()
+    res <- tryCatch(
+      cops_notify_send_test(cops_notify_test_recipient(),
+        template = staged$template),
+      error = function(e) list(status = "ERROR",
+        error_summary = conditionMessage(e)))
+    cops_auth_audit_log("NOTIFY_TEMPLATE_TEST", actor = session_user(),
+      reason = staged$template, result = cops_or_dash(res$status, "ERROR"))
+    notify_trigger(isolate(notify_trigger()) + 1L)
+    showNotification(paste("Template test:", cops_or_dash(res$status, "ERROR"),
+      cops_or_dash(res$error_summary, "")), type = "message", duration = 6)
+  })
+
   observeEvent(input$cfg_notify_refresh, {
     if (!guard("notifications:view")) return()
     notify_trigger(isolate(notify_trigger()) + 1L)
@@ -455,4 +558,5 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
   outputOptions(output, "notify_overview_panel", suspendWhenHidden = TRUE)
   outputOptions(output, "notify_deliveries_panel", suspendWhenHidden = TRUE)
   outputOptions(output, "notify_settings_panel", suspendWhenHidden = TRUE)
+  outputOptions(output, "notify_templates_panel", suspendWhenHidden = TRUE)
 }

@@ -399,7 +399,7 @@ cops_registry_schema <- function() {
 #           UNIQUE index as the canonical agent-bound inventory key.
 #           Duplicate bmc_ip rows in a pre-v12 projection are collapsed
 #           (first row wins) before the constraint is applied.
-COPS_REGISTRY_SCHEMA_VERSION <- 12L
+COPS_REGISTRY_SCHEMA_VERSION <- 13L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -520,7 +520,8 @@ cops_registry_init <- function(con = NULL) {
     con, "PRAGMA table_info(update_jobs)")$name, error = function(e) character(0))
   for (uc in c("request_id TEXT", "parent_id TEXT", "group_id TEXT",
                "attempt INTEGER DEFAULT 1", "error_code TEXT",
-               "preflight_json TEXT")) {
+               "preflight_json TEXT",
+               "channel_override INTEGER DEFAULT 0")) {
     cname <- strsplit(uc, " ")[[1L]][1L]
     if (!(cname %in% ucols)) {
       DBI::dbExecute(con, sprintf("ALTER TABLE update_jobs ADD COLUMN %s", uc))

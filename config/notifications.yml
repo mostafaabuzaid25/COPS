@@ -45,6 +45,9 @@ rules:
   audit_alerts:
     enabled: yes
     immediate: yes
+  workload_alerts:
+    enabled: yes
+    immediate: yes
   daily_digest:
     enabled: yes
     hour: 7

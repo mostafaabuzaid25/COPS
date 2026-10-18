@@ -161,35 +161,34 @@ cops_job_child_write <- function(con, jc, child_id, asset_id, state,
 cops_job_run_agent_update_all <- function(jc) {
   version <- cops_or_dash(jc$parameters$version, "latest")
   channel <- cops_or_dash(jc$parameters$channel, "production")
-  gate <- cops_agent_update_resolve_version(version)
+  override_channel <- isTRUE(jc$parameters$override_channel)
+  gate <- cops_agent_update_resolve_version(version, channel)
   if (!isTRUE(gate$ok))
     return(list(state = "failed", error_code = gate$error_code,
                 message = gate$reason))
   version <- gate$version
-  fleet <- cops_agent_fleet()
-  if (!is.data.frame(fleet) || !nrow(fleet))
+  channel <- cops_or_dash(gate$channel, channel)
+  plan <- cops_update_fleet_plan(version, release_channel = channel,
+                                 mode = "fleet",
+                                 override_channel = override_channel)
+  if (isTRUE(override_channel)) {
+    tryCatch(cops_audit_log(
+      "agent.update_all.channel_override", target = jc$job_id,
+      reason = sprintf("version=%s release_channel=%s",
+                       version, plan$channel),
+      result = "sweep", actor = jc$actor, email = FALSE),
+      error = function(e) NULL)
+  }
+  if (!plan$counts$total)
     return(list(state = "failed", error_code = "EMPTY_FLEET",
                 message = "no enrolled agents"))
-  eligible <- character(0)
-  skipped <- 0L
-  for (i in seq_len(nrow(fleet))) {
-    a <- as.list(fleet[i, , drop = FALSE])
-    aid <- as.character(a$asset_id %||% "")
-    agid <- cops_registry_str(a$agent_id)
-    if (is.na(agid) || !nzchar(agid)) { skipped <- skipped + 1L; next }
-    if (as.character(a$status) %in%
-        c("enrollment_pending", "inventory_only", "slurm_only")) {
-      skipped <- skipped + 1L; next
-    }
-    if (identical(as.character(a$update_policy %||% ""), "pinned")) {
-      skipped <- skipped + 1L; next
-    }
-    eligible <- c(eligible, aid)
-  }
+  eligible <- as.character(plan$eligible$asset_id)
+  skipped <- plan$counts$excluded
   if (!length(eligible))
     return(list(state = "completed_with_errors",
                 message = sprintf("no eligible assets (%d skipped)", skipped),
-                result = list(skipped = skipped)))
+                result = list(skipped = skipped,
+                              by_reason = plan$counts$by_reason)))
   jc$set_stage("ENUMERATING", sprintf("%d eligible, %d skipped",
                                       length(eligible), skipped))
   res <- cops_run_chunked(jc, eligible, stage = "DISPATCHING",
@@ -200,7 +199,8 @@ cops_job_run_agent_update_all <- function(jc) {
                 "DISPATCHING")
         r <- tryCatch(cops_svc_agent_update(
           aid, version, channel, actor = jc$actor,
-          group_id = jc$job_id), error = function(e)
+          group_id = jc$job_id,
+          override_channel = override_channel), error = function(e)
           list(ok = FALSE, error = list(message = conditionMessage(e))))
         if (isTRUE(r$ok)) {
           if (isTRUE(r$duplicate)) inflight <- inflight + 1L
@@ -228,6 +228,7 @@ cops_job_run_agent_update_all <- function(jc) {
        result = list(version = version, channel = channel,
                      dispatched = res$done - res$failed,
                      failed = res$failed, skipped = skipped,
+                     by_reason = plan$counts$by_reason,
                      total = res$total))
 }
 
@@ -244,7 +245,9 @@ cops_job_run_agent_update <- function(jc) {
                 message = "asset_id required"))
   jc$set_stage("DISPATCHING", sprintf("update %s -> %s", aid, version))
   r <- cops_svc_agent_update(aid, version, channel, actor = jc$actor,
-                             parent_id = jc$job_id)
+                             parent_id = jc$job_id,
+                             override_channel =
+                               isTRUE(jc$parameters$override_channel))
   if (!isTRUE(r$ok))
     return(list(state = "failed",
                 error_code = cops_or_dash(r$data$error_code, "DISPATCH"),

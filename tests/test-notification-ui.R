@@ -54,9 +54,9 @@ detail_markup <- as.character(cops_rule_detail_ui(list(
   evaluation_status = "OK", evaluation_detail = "Observed on 2 / 2 scoped nodes",
   last_triggered = NA_character_), "Healthy", "Not Required",
   data.frame(), data.frame(), can_admin = TRUE))
-if (!grepl("Evaluate Current State", detail_markup, fixed = TRUE) ||
-    !grepl("Send Synthetic Test", detail_markup, fixed = TRUE)) {
-  fail("rule detail must distinguish read-only current evaluation from synthetic delivery testing")
+if (!grepl("Evaluate Current State", editor, fixed = TRUE) ||
+    !grepl("Send Synthetic Test", editor, fixed = TRUE)) {
+  fail("editor test step must distinguish read-only current evaluation from synthetic delivery testing")
 }
 rule_server_source <- paste(readLines("R/rule_server.R", warn = FALSE), collapse = "\n")
 if (!grepl("Search discovered services", rule_server_source, fixed = TRUE)) {
@@ -119,7 +119,7 @@ if (!grepl("Delivery Audit", delivery_markup, fixed = TRUE)) fail("delivery audi
 if (!grepl("2 triggered, 1 recovered", delivery_markup, fixed = TRUE)) fail("delivery subject missing")
 if (!grepl("Accepted / next retry", delivery_markup, fixed = TRUE)) fail("delivery timing column missing")
 if (!grepl("Stored result: SENT", delivery_markup, fixed = TRUE) ||
-    !grepl("Accepted confirms submission", delivery_markup, fixed = TRUE)) {
+    !grepl("Accepted by sendmail confirms submission", delivery_markup, fixed = TRUE)) {
   fail("delivery audit must distinguish transport acceptance from inbox delivery")
 }
 recent$status <- "FAILED"
@@ -192,5 +192,40 @@ if (!identical(db_before, unname(tools::md5sum(snapshot_db)))) fail("reading not
 unlink(snapshot_db)
 missing_db <- tryCatch({ cops_notify_ui_snapshot(); FALSE }, error = function(e) TRUE)
 if (!missing_db || file.exists(snapshot_db)) fail("opening workspace creates a missing notification database")
+
+# Phase 3: guided rule editor + Templates tab.
+if (!grepl("Templates", markup, fixed = TRUE)) fail("Templates tab missing from notification shell")
+editor_markup <- as.character(cops_rule_editor_modal())
+if (!grepl('id="rule_scope_value_ui"', editor_markup, fixed = TRUE)) {
+  fail("rule editor is missing the context-aware scope selector")
+}
+rule_ui_source <- paste(readLines("R/rule_ui.R", warn = FALSE), collapse = "\n")
+if (grepl('textInput("rule_scope_value"', rule_ui_source, fixed = TRUE) ||
+    grepl('id="rule_scope_value"', editor_markup, fixed = TRUE)) {
+  fail("free-text scope input is still rendered by the rule editor")
+}
+if (!grepl('id="rule_threshold_ui"', editor_markup, fixed = TRUE)) {
+  fail("typed threshold input missing")
+}
+for (step in paste0('data-rule-step="', 1:10, '"')) {
+  if (!grepl(step, editor_markup, fixed = TRUE)) fail(paste("missing stepper section:", step))
+}
+if (!grepl('id="rule_email_preview"', editor_markup, fixed = TRUE)) {
+  fail("step 8 email preview missing")
+}
+if (!grepl('id="rule_diagnostics"', as.character(cops_rule_detail_ui(
+    list(enabled = 1, name = "r", severity = "HIGH"), "OK", "OK",
+    data.frame(), data.frame())), fixed = TRUE)) {
+  fail("evaluation diagnostics block missing from rule detail")
+}
+legend_markup <- as.character(cops_notify_delivery_panel(data.frame(
+  message_id = "M1", created_at = "2026-01-01", recipient = "a@b.c",
+  subject = "s", status = "SENT", transport = "sendmail", attempt_count = 1L,
+  next_attempt_at = "", sent_at = "2026-01-01", error_summary = "",
+  stringsAsFactors = FALSE)))
+if (!grepl("Accepted by sendmail", legend_markup, fixed = TRUE) ||
+    !grepl("Delivery states:", legend_markup, fixed = TRUE)) {
+  fail("delivery status vocabulary / legend missing")
+}
 
 cat(sprintf("notification UI tests: OK (static shell %.3fs)\n", elapsed))

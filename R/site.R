@@ -41,6 +41,8 @@ COPS_SITE_DEFAULTS <- list(
   audit_log = "/var/log/cops-hpc-ops/audit.log",
   sel_archive_dir = "/var/lib/cops/sel-archive",
   retired_assets_dir = "",
+  workload_policies = "",
+  workload_db = "",
   app_dir = "/opt/COPS",
   cache_dir = "/var/cache/cops-hpc-ops",
   collection_dir = "/etc/cops-hpc-ops/collection",
@@ -189,6 +191,8 @@ cops_site_env <- function() {
     audit_log = Sys.getenv("COPS_AUDIT_LOG", ""),
     sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", ""),
     retired_assets_dir = Sys.getenv("COPS_RETIRED_ASSETS_DIR", ""),
+    workload_policies = Sys.getenv("COPS_WORKLOAD_POLICIES_CONFIG", ""),
+    workload_db = Sys.getenv("COPS_WORKLOAD_DB", ""),
     app_dir = Sys.getenv("COPS_APP_DIR", Sys.getenv("COPS_BASE", "")),
     cache_dir = Sys.getenv("COPS_CACHE_DIR", ""),
     collection_dir = Sys.getenv("COPS_COLLECTION_DIR", ""),
@@ -285,6 +289,11 @@ cops_site <- function() {
     cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
   if (!nzchar(as.character(cfg$retired_assets_dir)))
     cfg$retired_assets_dir <- file.path(cfg$lib_dir, "retired-assets")
+  if (!nzchar(as.character(cfg$workload_policies)))
+    cfg$workload_policies <- file.path(cfg$config_dir,
+                                       "workload_policies.yml")
+  if (!nzchar(as.character(cfg$workload_db)))
+    cfg$workload_db <- file.path(cfg$lib_dir, "workload.sqlite")
   if (!nzchar(as.character(cfg$agent_registry)))
     cfg$agent_registry <- file.path(cfg$lib_dir, "agent-registry.sqlite")
   if (!nzchar(as.character(cfg$collector_command)))

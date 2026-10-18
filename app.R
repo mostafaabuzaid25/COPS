@@ -309,6 +309,9 @@ cops_main_app_ui <- function() {
 
     tabPanel("CLUSTERS", value = "Slurm", uiOutput("slurm_body")),
 
+    tabPanel("USERS & WORKLOADS", value = "Workloads",
+      uiOutput("workload_body")),
+
     tabPanel("Hardware Issues",
       uiOutput("issues_view")
     ),

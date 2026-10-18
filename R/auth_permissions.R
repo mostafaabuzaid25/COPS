@@ -31,7 +31,10 @@ cops_default_permission_map <- function() {
                         # as deprecated aliases satisfying bmc:vnc:open.
                         "oob:view", "oob:power:status", "oob:sel:read",
                         "oob:sol:open", "oob:idrac:open", "oob:kvm:open",
-                        "bmc:web:open", "bmc:vnc:open", "bmc:kvm:open"),
+                        "bmc:web:open", "bmc:vnc:open", "bmc:kvm:open",
+                        # Login-node workload console (masked users; no
+                        # reveal or policy authority).
+                        "workload:view"),
     "cops-power" = c("bmc:view", "bmc:power", "sol:view",
                      "sol:interactive", "bmc:console",
                      # OOB control plane: full LANplus power/SEL/SOL surface.
@@ -62,8 +65,12 @@ cops_default_permission_map <- function() {
                            "agent:update", "agent:profile:manage",
                            "identity:read", "identity:manage",
                            "user:activity:read", "host:reboot", "host:shutdown",
-                           "vm:read", "vm:control"),
-    "cops-agent-viewer" = c("agent:read", "identity:read", "vm:read"),
+                           "vm:read", "vm:control",
+                           "workload:view", "workload:users:reveal",
+                           "workload:policy:manage", "workload:finding:ack",
+                           "workload:finding:suppress"),
+    "cops-agent-viewer" = c("agent:read", "identity:read", "vm:read",
+                            "workload:view"),
     "cops-admin" = "*",
     "root" = "*",
     "pioneer-users" = c("cluster:pioneer:view"),

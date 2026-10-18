@@ -1,0 +1,112 @@
+#!/usr/bin/env Rscript
+# cops-workload-poll — scheduled login-node workload sampler.
+#
+#   cops-workload-poll [--schedule] [--once] [--node <host>]
+#                      [--write] [--json]
+#
+# Collects per-user activity and process tables from the protected
+# login/head-node agents over the Target Agent API (never SSH), records
+# samples into the workload store, then runs the policy evaluator and the
+# notification pipeline.  Detection only — no agent-side mutation.
+
+args <- commandArgs(trailingOnly = TRUE)
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg))
+  sub("^--file=", "", file_arg[1]) else
+  file.path(getwd(), "bin", "cops-workload-poll")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "startup_guard.R"))
+cops_production_guard()
+source(file.path(base, "R", "profile_registry.R"))
+source(file.path(base, "R", "auth_core.R"))
+source(file.path(base, "R", "auth_permissions.R"))
+source(file.path(base, "R", "auth", "permissions.R"))
+source(file.path(base, "R", "api_client.R"))
+source(file.path(base, "R", "cache.R"))
+source(file.path(base, "R", "collect.R"))
+source(file.path(base, "R", "identity", "identity_registry.R"))
+source(file.path(base, "R", "agent_store.R"))
+source(file.path(base, "R", "pagination.R"))
+source(file.path(base, "R", "workload_store.R"))
+source(file.path(base, "R", "notification_config.R"))
+source(file.path(base, "R", "notification_events.R"))
+source(file.path(base, "R", "notification_store.R"))
+source(file.path(base, "R", "notification_rules.R"))
+source(file.path(base, "R", "notification_templates.R"))
+source(file.path(base, "R", "notification_delivery.R"))
+source(file.path(base, "R", "notification_engine.R"))
+source(file.path(base, "R", "workload_policy.R"))
+source(file.path(base, "R", "services", "workload_service.R"))
+
+opt <- function(flag, default = "") {
+  hit <- grep(paste0("^", flag, "="), args, value = TRUE)
+  if (length(hit)) return(sub("^[^=]+=", "", hit[1L]))
+  i <- match(flag, args)
+  if (!is.na(i) && i < length(args)) return(args[i + 1L])
+  default
+}
+want_node <- opt("--node", "")
+do_write <- "--write" %in% args || "--once" %in% args ||
+  nzchar(want_node) || "--schedule" %in% args
+as_json <- "--json" %in% args
+scheduled <- "--schedule" %in% args
+
+# --schedule: honour the configured poll_interval_s through a stamp file
+# under the collection dir so a daemon restart never polls early.
+if (scheduled) {
+  loaded <- cops_workload_policies()
+  cfg <- if (isTRUE(loaded$ok)) loaded$cfg else
+    COPS_WORKLOAD_POLICY_DEFAULTS
+  ivl <- suppressWarnings(as.numeric(cfg$poll_interval_s %||% 120))
+  if (!is.finite(ivl) || ivl < 30) ivl <- 120
+  if (!isTRUE(cfg$enabled)) quit(status = 0)
+  coll_dir <- tryCatch(cops_site()$collection_dir, error = function(e) "")
+  stamp_dir <- file.path(coll_dir, "workload")
+  if (!dir.exists(stamp_dir))
+    dir.create(stamp_dir, recursive = TRUE, showWarnings = FALSE)
+  stamp <- file.path(stamp_dir, ".last-workload")
+  age <- if (file.exists(stamp))
+    as.numeric(difftime(Sys.time(), file.info(stamp)$mtime,
+                        units = "secs")) else Inf
+  if (age < ivl) quit(status = 0)
+  lock <- tryCatch(cops_collection_lock_acquire(
+    file.path(COPS_COLLECTION_DIR, ".collect.lock.workload"),
+    source = "workload", origin = "scheduled"),
+    error = function(e) NULL)
+  res <- cops_workload_sweep(cfg = cfg)
+  try(cops_collection_lock_release(lock), silent = TRUE)
+  if (isTRUE(res$ok)) {
+    cat(format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), file = stamp)
+    Sys.chmod(stamp, mode = "0600")
+  }
+  if (as_json) cat(jsonlite::toJSON(res, auto_unbox = TRUE), "\n")
+  quit(status = 0)
+}
+
+lock <- tryCatch(cops_collection_lock_acquire(
+  file.path(COPS_COLLECTION_DIR, ".collect.lock.workload"),
+  source = "workload", origin = "manual"),
+  error = function(e) NULL)
+fleet <- tryCatch(cops_agent_fleet(), error = function(e) NULL)
+if (nzchar(want_node) && !is.null(fleet) && nrow(fleet)) {
+  pick <- function(nm) {
+    if (!nm %in% names(fleet)) return(rep("", nrow(fleet)))
+    v <- as.character(fleet[[nm]]); v[is.na(v)] <- ""; v
+  }
+  h <- pick("os_hostname")
+  for (nm in c("inventory_name", "hostname", "canonical_hostname",
+               "asset_id")) {
+    miss <- !nzchar(h); alt <- pick(nm); h[miss] <- alt[miss]
+  }
+  fleet <- fleet[tolower(h) == tolower(want_node), , drop = FALSE]
+}
+res <- cops_workload_sweep(fleet = fleet)
+try(cops_collection_lock_release(lock), silent = TRUE)
+if (as_json || !do_write) {
+  cat(jsonlite::toJSON(res, auto_unbox = TRUE), "\n")
+}
+quit(status = if (isTRUE(res$ok)) 0L else 1L)

@@ -1,0 +1,103 @@
+# COPS login-node workload policy defaults.
+#
+# Thresholds are site defaults, not universal HPC policy — tune them to
+# your login-node fleet.  `cpu`/`user_cpu` values are ps lifetime-average
+# CPU in percent of ONE core (cputime/elapsed); 400 = 4 cores-equivalent
+# sustained average, not an instantaneous spike.
+enabled: yes
+poll_interval_s: 120          # sampling cadence (min 30)
+retention:
+  samples_days: 7             # process/user samples
+  findings_days: 90
+scope:
+  protected_profiles: [cluster-login, cluster-head]
+  protected_nodes: []
+  excluded_nodes: []
+exemptions:
+  system_uid_below: 1000
+  users: []
+  commands: [sshd, bash, zsh, tmux, screen, vim, emacs, less, rsync, scp,
+             sftp-server, tail, slurmd, slurmctld, munged, systemd, sssd_be]
+  slurm_step_parents: yes
+ai_signatures:
+  - {comm: ollama, confidence: high, label: "Ollama inference server"}
+  - {comm: ollama_llama_server, confidence: high, label: "Ollama runner"}
+  - {comm: llama-server, confidence: high, label: "llama.cpp server"}
+  - {comm: llama-cli, confidence: medium, label: "llama.cpp CLI"}
+  - {comm: vllm, confidence: high, label: "vLLM"}
+  - {comm: text-generation-launcher, confidence: high, label: "HF TGI"}
+  - {comm: tritonserver, confidence: high, label: "Triton inference server"}
+  - {comm: koboldcpp, confidence: medium, label: "KoboldCpp"}
+  - {comm: lmstudio, confidence: medium, label: "LM Studio"}
+  - {comm: localai, confidence: medium, label: "LocalAI"}
+  - {comm: python, confidence: low, label: "Python runtime (generic)"}
+  - {comm: python3, confidence: low, label: "Python runtime (generic)"}
+  - {comm: node, confidence: low, label: "Node.js runtime (generic)"}
+policies:
+  - id: login_cpu
+    type: cpu
+    enabled: yes
+    severity: HIGH
+    threshold: 150
+    min_duration_s: 600
+    trigger_persistence_s: 300
+    recovery_persistence_s: 300
+    cooldown_s: 3600
+    dry_run: no
+    recipient_group: administrators
+  - id: login_memory
+    type: memory
+    enabled: yes
+    severity: HIGH
+    threshold: 16
+    min_duration_s: 300
+    trigger_persistence_s: 300
+    recovery_persistence_s: 300
+    cooldown_s: 3600
+    dry_run: no
+    recipient_group: administrators
+  - id: login_long_running
+    type: long_running
+    enabled: yes
+    severity: WARNING
+    threshold: 50
+    min_duration_s: 14400
+    trigger_persistence_s: 600
+    recovery_persistence_s: 300
+    cooldown_s: 86400
+    dry_run: no
+    recipient_group: administrators
+  - id: login_user_cpu
+    type: user_cpu
+    enabled: yes
+    severity: WARNING
+    threshold: 400
+    min_duration_s: 0
+    trigger_persistence_s: 600
+    recovery_persistence_s: 300
+    cooldown_s: 3600
+    dry_run: no
+    recipient_group: administrators
+  - id: login_ai_workload
+    type: ai_workload
+    enabled: yes
+    severity: WARNING
+    threshold: 0
+    min_duration_s: 120
+    trigger_persistence_s: 300
+    recovery_persistence_s: 300
+    cooldown_s: 86400
+    dry_run: yes
+    recipient_group: administrators
+    min_confidence: medium
+  - id: login_gpu
+    type: gpu
+    enabled: no
+    severity: HIGH
+    threshold: 20
+    min_duration_s: 300
+    trigger_persistence_s: 300
+    recovery_persistence_s: 300
+    cooldown_s: 3600
+    dry_run: no
+    recipient_group: administrators

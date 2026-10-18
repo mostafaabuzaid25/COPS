@@ -339,3 +339,45 @@ expect(grepl("vm-a", vms, fixed = TRUE) && grepl("vm-b", vms, fixed = TRUE),
        "VM body must render the guest list")
 
 cat("agent UI tests: OK\n")
+
+# ---------------------------------------------------------------------------
+# 11. Agent Updates workspace — release picker + control ids
+# ---------------------------------------------------------------------------
+repo_dir <- file.path(tmp, "agent-repo", "pypi", "packages")
+dir.create(repo_dir, recursive = TRUE, showWarnings = FALSE)
+file.create(file.path(repo_dir, "cops_agent-1.1.9-py3-none-any.whl"))
+file.create(file.path(repo_dir, "cops_agent-1.2.0-py3-none-any.whl"))
+file.create(file.path(repo_dir, "cops_agent-1.2.1-py3-none-any.whl"))
+Sys.setenv(COPS_AGENT_REPO_DIR = file.path(tmp, "agent-repo"))
+con <- cops_registry_db(); cops_registry_init(con)
+DBI::dbExecute(con, paste0(
+  "INSERT OR REPLACE INTO releases ",
+  "(version, channel, notes, state, registered_by, registered_at) ",
+  "VALUES (?,?,?,?,?,?)"),
+  params = list("1.2.0", "production", "test", "AVAILABLE", "test",
+                "2026-01-01T00:00:00Z"))
+cops_registry_close(con)
+
+choices <- cops_agent_release_choices()
+expect(is.character(choices) && unname(choices)[1] == "latest" &&
+       identical(names(choices)[1], "Latest on channel"),
+       "release choices must lead with 'Latest on channel'")
+vers <- unname(choices[choices != "latest"])
+expect(identical(vers, c("1.2.1", "1.2.0", "1.1.9")),
+       "release choices must order newest wheel first")
+expect(grepl("development · unregistered", names(choices)[2],
+             fixed = TRUE),
+       "unregistered wheels must label as development")
+expect(grepl("production · AVAILABLE", names(choices)[3], fixed = TRUE),
+       "registered wheels must label with channel and state")
+
+ui_html <- as.character(cops_agent_ui("agents"))
+for (id in c("agents-upd_release", "agents-upd_mode",
+             "agents-upd_override", "agents-upd_preview")) {
+  expect(grepl(id, ui_html, fixed = TRUE),
+         paste("Updates workspace must render control", id))
+}
+expect(!grepl("agents-upd_version", ui_html, fixed = TRUE),
+       "free-text version input must be gone from the Updates workspace")
+
+cat("agent UI tests: OK\n")

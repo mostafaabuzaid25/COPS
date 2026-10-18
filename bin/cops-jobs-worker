@@ -58,6 +58,7 @@ source(file.path(base, "R", "rack_config.R"))
 source(file.path(base, "R", "job_store.R"))
 source(file.path(base, "R", "agent_store.R"))
 source(file.path(base, "R", "services", "agent_service.R"))
+source(file.path(base, "R", "services", "agent_release_policy.R"))
 source(file.path(base, "R", "services", "agent_update_service.R"))
 source(file.path(base, "R", "services", "identity_service.R"))
 # Canonical validator + racks.csv live-truth sync (BMC-key upsert).

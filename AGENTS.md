@@ -167,6 +167,8 @@ Rscript --vanilla tests/test-pagination.R        # keyset cursor contract
 Rscript --vanilla tests/test-p3-scale.R          # 2k-asset/100k-job cursor + aggregate benchmark
 Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runtime racks.csv writes
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
+Rscript --vanilla tests/test-workload-policy.R    # login-node workload engine: config, classify, findings, notify, masking, prune
+Rscript --vanilla tests/test-workload-api.R       # in-process /api/v1/workloads permission matrix + masked/reveal readers
 Rscript --vanilla tests/test-startup-guard.R      # production startup contamination guard
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
@@ -485,6 +487,11 @@ journalctl -u cops-hpc-ops-websockify -f
 - `maintenance_actions`, `power_actions`, and `audit_alerts` are the newest
   action-driven rules. They gate email for drain/resume, IPMI power, and
   `cops_audit_log()` events.
+- `workload_alerts` routes category `WORKLOAD` (login-node workload
+  findings from `R/workload_policy.R`) to `workload_policy_alert`
+  templates (text + `www/brand/email/workload-policy-alert.html`).
+  Dry-run policies store `SUPPRESSED` events only; recoveries reuse the
+  shared `RECOVERY` path.
 - Branded HTML templates live under `www/brand/email/` and are registered in
   `R/zzz_brand_email.R`.
 - The outbox is processed by `bin/cops-notify process`, normally driven by the

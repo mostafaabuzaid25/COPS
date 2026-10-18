@@ -23,6 +23,7 @@ cops_notify_feed_for_event <- function(ev) {
     "MAINT"     = "maintenance_actions",
     "COLLECTION"= "collection_alerts",
     "AUDIT"     = "audit_alerts",
+    "WORKLOAD"  = "workload_alerts",
     "RECOVERY"  = "recovery_alerts",
     "REPORT"    = NULL,
     switch(ev$severity, CRITICAL = "critical_alerts", HIGH = "high_alerts",
@@ -101,6 +102,9 @@ cops_notify_recipient_groups <- function(ev, rule_name) {
   } else if (rule_name %in% c("audit_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$security$enabled))       enabled <- c(enabled, groups$security$recipients)
+    if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
+  } else if (rule_name %in% c("workload_alerts")) {
+    if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
   } else {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)

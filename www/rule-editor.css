@@ -1,0 +1,30 @@
+/* Guided rule-editor stepper (uses design-system theme variables). */
+.cops-rule-steps { display: flex; flex-direction: column; gap: 10px; }
+.cops-rule-step {
+  border: 1px solid var(--cops-ds-border, #d7dee8);
+  border-radius: var(--cops-ds-radius-md, 8px);
+  background: var(--cops-ds-surface, #fff);
+  padding: 12px 14px;
+}
+.cops-rule-step-head { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+.cops-rule-step-num {
+  flex: 0 0 auto;
+  width: 22px; height: 22px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700;
+  background: var(--cops-ds-surface-hover, #e2e8f0);
+  color: var(--cops-ds-text-mute, #475569);
+}
+.cops-rule-step-done .cops-rule-step-num {
+  background: var(--cops-ds-good-dim, #dcfce7);
+  color: var(--cops-ds-good, #15803d);
+}
+.cops-rule-preview-frame { display: block; }
+.cops-rule-preview-subject { margin: 6px 0 8px; font-size: 13px; color: var(--cops-ds-text, #0f172a); }
+.cops-rule-preview-text {
+  max-height: 200px; overflow: auto; font-size: 11px;
+  color: var(--cops-ds-text, #0f172a);
+  background: var(--cops-ds-bg, #f8fafc);
+  border: 1px solid var(--cops-ds-border, #d7dee8);
+  border-radius: var(--cops-ds-radius-sm, 6px); padding: 8px;
+}

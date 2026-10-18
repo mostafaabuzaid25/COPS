@@ -35,7 +35,7 @@ expect(grepl('), session_capability_cached, logical(1)))\n    req(can_open_confi
        "config shell rendering uses the validated session capability cache")
 expect(grepl('cops_notify_config_server(input, output, session, notify_ui_trigger,\n                              authenticated, session_user, session_token,\n                              session_capability_cached)',
              app, fixed = TRUE) &&
-       grepl('cops_rule_server(input, output, session, rules_trigger, view_data, session_role,\n                     authenticated, session_user, session_token,\n                     session_capability_cached)',
+       grepl('cops_rule_server(input, output, session, rules_trigger, view_data, session_role,\n                       authenticated, session_user, session_token,\n                       session_capability_cached)',
              app, fixed = TRUE),
        "notification presentation modules receive the cached authorization gate")
 expect(count_fixed('if (!session_capability_cached("sensors:view"))') >= 1L &&

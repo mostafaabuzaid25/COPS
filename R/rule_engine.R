@@ -2218,6 +2218,213 @@ cops_rule_scope_label <- function(rule) {
   )
 }
 
+# --- Context-aware scope selectors --------------------------------------------
+
+#' TRUE when the scope type stores a multi-value comma-separated list.
+cops_rule_scope_multi <- function(scope_type) {
+  cops_or_dash(scope_type, "") %in% c("nodes", "clusters")
+}
+
+#' Join/split the stored scope_value contract (comma-separated, trimmed).
+cops_rule_scope_value_join <- function(values) {
+  v <- trimws(as.character(values %||% character(0)))
+  v <- v[nzchar(v)]
+  paste(v, collapse = ", ")
+}
+
+cops_rule_scope_value_split <- function(value) {
+  v <- trimws(as.character(value %||% ""))
+  if (!any(nzchar(v))) return(character(0))
+  trimws(strsplit(v[1L], ",", fixed = TRUE)[[1L]])
+}
+
+#' Named choices for the scope selector, built from the live snapshot (plus
+#' the registered cluster list).  Scope types without a value return
+#' character(0).  `registry_fleet` is an injection seam for tests.
+cops_rule_scope_choices <- function(scope_type, data,
+                                    registry_fleet = NULL) {
+  st <- cops_or_dash(scope_type, "")
+  nodes <- data$nodes %||% list()
+  node_field <- function(f) {
+    vals <- vapply(nodes, function(n)
+      cops_or_dash(as.character(n[[f]] %||% ""), ""), character(1))
+    sort(unique(vals[nzchar(vals)]))
+  }
+  if (st %in% c("cluster", "clusters")) {
+    vals <- node_field("cluster")
+    reg <- tryCatch(
+      if (exists("cops_load_clusters", mode = "function"))
+        names(cops_load_clusters()$clusters %||% list()) else character(0),
+      error = function(e) character(0))
+    vals <- sort(unique(c(vals, reg[nzchar(reg %||% "")])))
+    return(stats::setNames(vals, vals))
+  }
+  if (st %in% c("node", "nodes")) {
+    vals <- names(nodes)
+    if (length(vals) && exists("cops_natural_key", mode = "function"))
+      vals <- vals[order(cops_natural_key(vals))]
+    else vals <- sort(vals)
+    labels <- vapply(vals, function(nm) {
+      n <- nodes[[nm]]
+      parts <- c(nm, cops_or_dash(n$profile %||% n$type, ""),
+                 cops_or_dash(n$cluster, ""))
+      parts <- parts[nzchar(parts)]
+      paste(parts, collapse = " · ")
+    }, character(1))
+    return(stats::setNames(vals, labels))
+  }
+  if (identical(st, "rack")) {
+    vals <- node_field("rack")
+    return(stats::setNames(vals, vals))
+  }
+  if (st %in% c("node_type", "node_profile", "profile")) {
+    keys <- COPS_PROFILE_KEYS
+    labels <- vapply(keys, function(k)
+      cops_or_dash(COPS_PROFILES[[k]]$label, k), character(1))
+    return(stats::setNames(keys, labels))
+  }
+  character(0)
+}
+
+#' "Why did / didn't it fire" diagnostics for the rule detail panel.
+#' Returns a list of bullet strings built from stored evidence only —
+#' metric health, incident state, cooldown, recipients, feeds, last
+#' evaluation/event/delivery, and the next expected cycle.
+cops_rule_explain <- function(rule, data, con = NULL, now = Sys.time()) {
+  bullets <- character(0)
+  close_con <- is.null(con)
+  con <- if (close_con) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  enabled <- isTRUE(as.integer(rule$enabled) == 1)
+  bullets <- c(bullets, if (enabled) "Rule is enabled."
+    else "Rule is disabled — it is not evaluated.")
+
+  global <- tryCatch(cops_notify_enabled(), error = function(e) FALSE)
+  bullets <- c(bullets, if (global) "Notifications are globally enabled."
+    else "Notifications are globally disabled — nothing is sent.")
+
+  # Metric/service evidence coverage.
+  service <- identical(cops_or_dash(rule$condition_type, "metric_threshold"),
+                       "service_availability")
+  health <- tryCatch(
+    if (service) {
+      coverage <- cops_service_catalog_coverage(rule, data %||% list(), con)
+      list(status = if (coverage$observed_count == coverage$scope_count &&
+                        coverage$scope_count > 0L) "OK"
+        else if (coverage$observed_count > 0L) "PARTIAL" else "NO_DATA",
+        valid = coverage$scope_count > 0L && coverage$observed_count > 0L,
+        detail = coverage$detail)
+    } else {
+      reg <- tryCatch(cops_metric_registry(data), error = function(e) COPS_RULE_METRICS)
+      cops_rule_metric_health(rule, data %||% list(), reg)
+    }, error = function(e) list(status = "UNKNOWN", valid = FALSE,
+                              detail = conditionMessage(e)))
+  bullets <- c(bullets, sprintf("Evidence coverage: %s — %s",
+    cops_or_dash(health$status, "UNKNOWN"), cops_or_dash(health$detail, "")))
+
+  # Incident state rows for this rule.
+  states <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT hostname, active, triggered_at, last_value, last_evaluated
+     FROM notification_rule_state WHERE rule_id = ?",
+    params = list(rule$rule_id)), error = function(e) NULL)
+  n_scope <- suppressWarnings(as.integer(cops_or_dash(rule$scope_count, NA)))
+  if (!is.null(states) && nrow(states)) {
+    n_active <- sum(states$active == 1)
+    bullets <- c(bullets, sprintf(
+      "%d node(s) currently satisfy the condition; %d node(s) tracked in scope.",
+      n_active, nrow(states)))
+    duration <- suppressWarnings(as.integer(cops_or_dash(rule$duration, 0)))
+    if (n_active > 0 && duration > 0) {
+      ts <- suppressWarnings(cops_notify_parse_time(
+        states$triggered_at[states$active == 1][1]))
+      if (!is.na(ts)) {
+        held <- as.numeric(difftime(now, ts, units = "secs"))
+        bullets <- c(bullets, sprintf(
+          "Longest-held condition has been true for %ds of the required %ds persistence window.",
+          round(held), duration))
+      }
+    }
+  } else {
+    bullets <- c(bullets, if (!is.na(n_scope) && n_scope == 0)
+      "Scope matched zero nodes in the last evaluation — the rule cannot fire."
+    else "No per-node incident state recorded yet.")
+  }
+
+  # Cooldown remaining.
+  cooldown <- suppressWarnings(as.integer(cops_or_dash(rule$cooldown_seconds, 0)))
+  if (!is.na(cooldown) && cooldown > 0 &&
+      nzchar(cops_or_dash(rule$last_triggered, ""))) {
+    last <- cops_notify_parse_time(rule$last_triggered)
+    if (!is.na(last)) {
+      remaining <- cooldown - as.numeric(difftime(now, last, units = "secs"))
+      if (remaining > 0) bullets <- c(bullets, sprintf(
+        "Cooldown blocks a new alert for another %ds.", round(remaining)))
+    }
+  }
+
+  # Recipient group.
+  group <- cops_or_dash(rule$recipient_group, "administrators")
+  g <- tryCatch(cops_notify_group(group), error = function(e) NULL)
+  if (is.null(g)) {
+    bullets <- c(bullets, sprintf("Recipient group '%s' is not defined.", group))
+  } else if (!isTRUE(g$enabled)) {
+    bullets <- c(bullets, sprintf(
+      "Recipient group '%s' is disabled — no mail is queued.", group))
+  } else {
+    recips <- tryCatch(cops_rule_recipients(rule, validate = TRUE),
+                       error = function(e) list(recipients = character(0)))
+    bullets <- c(bullets, sprintf(
+      "Recipient group '%s' is enabled with %d valid address(es).",
+      group, length(recips$recipients)))
+  }
+
+  # Last evaluation / event / delivery.
+  le <- cops_or_dash(rule$last_evaluated, "")
+  bullets <- c(bullets, if (nzchar(le)) sprintf("Last evaluated: %s (%s).",
+    le, cops_or_dash(rule$evaluation_status, ""))
+    else "The rule has not been evaluated yet.")
+  ev <- tryCatch(DBI::dbGetQuery(con,
+    paste0("SELECT event_id, status, severity, triggered_at FROM notification_rule_events ",
+           "WHERE rule_id = ? ORDER BY triggered_at DESC LIMIT 1"),
+    params = list(rule$rule_id)), error = function(e) NULL)
+  if (!is.null(ev) && nrow(ev)) {
+    bullets <- c(bullets, sprintf("Last event: %s (%s, %s).",
+      ev$event_id[1], ev$status[1], ev$triggered_at[1]))
+    out <- tryCatch(DBI::dbGetQuery(con,
+      paste0("SELECT status, error_summary, created_at FROM outbox ",
+             "WHERE event_id = ? ORDER BY created_at DESC LIMIT 1"),
+      params = list(ev$event_id[1])), error = function(e) NULL)
+    if (!is.null(out) && nrow(out)) {
+      st <- cops_or_dash(out$status[1], "")
+      lab <- if (identical(st, "SENT")) "ACCEPTED (sendmail handoff)" else st
+      extra <- cops_or_dash(out$error_summary[1], "")
+      bullets <- c(bullets, sprintf("Last delivery: %s%s.",
+        lab, if (nzchar(extra)) paste0(" — ", extra) else ""))
+    }
+  } else {
+    bullets <- c(bullets, "No notification event has been recorded for this rule.")
+  }
+  bullets <- c(bullets, "Next evaluation: the next collection cycle.")
+  bullets
+}
+
+#' Observed values for state metrics across the snapshot (used to populate
+#' the threshold selector for data_type == "state" metrics).
+cops_rule_state_values <- function(metric, data) {
+  nodes <- data$nodes %||% list()
+  if (!length(nodes)) return(character(0))
+  meta <- data$meta %||% list()
+  reg <- meta$metric_registry %||% cops_metric_registry(data)
+  vals <- vapply(nodes, function(node) {
+    m <- tryCatch(cops_rule_extract_metric(node, metric, nodes, meta, reg),
+                  error = function(e) NULL)
+    if (is.null(m) || !identical(m$status, "ok")) return("")
+    cops_or_dash(as.character(m$raw %||% m$value), "")
+  }, character(1))
+  sort(unique(vals[nzchar(vals)]))
+}
+
 #' Human-readable condition used by generated rule names.
 cops_rule_condition_label <- function(rule) {
   if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {

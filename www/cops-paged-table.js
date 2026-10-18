@@ -444,7 +444,8 @@
         rows = cached.data; page = cached.page;
         self.lastMeta = cached.meta || {};
       } else {
-        rows = res.data || [];
+        rows = (self.cfg.dataKey && res.data ? res.data[self.cfg.dataKey]
+                                             : res.data) || [];
         page = res.page || {};
         self.lastMeta = res.meta || {};
         if (res.etag) {
@@ -752,6 +753,123 @@
         '<td>' + copsPill(st.toUpperCase(), jobPillKind(st)) + '</td>' +
         '<td>' + jobProgress(Number(r.progress) || 0, st) + '</td>' +
         '<td>' + esc(s(r.message, '')) + '</td>' +
+      '</tr>';
+    },
+
+    workload_users: function (r) {
+      var cpu = Number(r.cpu_pct) || 0;
+      var rss = (Number(r.rss_bytes) || 0) / 1073741824;
+      return '<tr>' +
+        '<td>' + esc(s(r.user, '—')) + '</td>' +
+        '<td>' + esc(s(r.node, '')) + '</td>' +
+        '<td>' + esc(s(r.sessions, '0')) + '</td>' +
+        '<td>' + esc(s(r.processes, '0')) + '</td>' +
+        '<td>' + esc(cpu.toFixed(0)) + '%</td>' +
+        '<td>' + esc((cpu / 100).toFixed(1)) + '</td>' +
+        '<td>' + esc(rss.toFixed(1)) + '</td>' +
+      '</tr>';
+    },
+
+    workload_processes: function (r, ctl) {
+      var cls = s(r.classification, 'unknown');
+      var conf = s(r.confidence, '');
+      var clsPill = cls === 'ai_candidate'
+        ? '<span class="cops-pill cops-pill-warn" ' +
+          'title="Possible AI workload — review required">' +
+          'Possible AI workload' +
+          (conf ? ' · ' + esc(conf) : '') + '</span>'
+        : pill(cls, cls === 'compute' ? 'info' : 'muted');
+      var st = s(r.finding_state, '');
+      var stPill = st
+        ? pill(st, st === 'firing' ? 'bad' :
+               st === 'acknowledged' ? 'info' :
+               st === 'suppressed' ? 'muted' : 'warn')
+        : '<span class="cops-muted">—</span>';
+      var rss = (Number(r.rss_bytes) || 0) / 1073741824;
+      var secs = Number(r.elapsed_s) || 0;
+      var rt = secs >= 86400 ? Math.floor(secs / 86400) + 'd ' +
+               Math.floor((secs % 86400) / 3600) + 'h'
+             : secs >= 3600 ? Math.floor(secs / 3600) + 'h ' +
+               Math.floor((secs % 3600) / 60) + 'm'
+             : secs >= 60 ? Math.floor(secs / 60) + 'm'
+             : Math.floor(secs) + 's';
+      return '<tr>' +
+        '<td>' + esc(s(r.user, '—')) + '</td>' +
+        '<td>' + esc(s(r.node, '')) + '</td>' +
+        '<td>' + esc(s(r.pid, '')) + '</td>' +
+        '<td>' + esc(s(r.comm, '')) + '</td>' +
+        '<td>' + esc((Number(r.cpu_pct) || 0).toFixed(0)) + '%</td>' +
+        '<td>' + esc(rss.toFixed(1)) + ' GiB</td>' +
+        '<td>' + esc(rt) + '</td>' +
+        '<td>' + clsPill + '</td>' +
+        '<td>' + stPill + '</td>' +
+        '<td><button type="button" class="btn btn-xs btn-default" ' +
+          'data-cops-input="' + esc(ctl.cfg.detailInput) + '" ' +
+          'data-cops-value="' + esc(s(r.node, '') + ':' + s(r.pid, '')) +
+          '">View</button></td>' +
+      '</tr>';
+    },
+
+    workload_findings: function (r, ctl) {
+      var sev = s(r.severity, 'WARNING');
+      var sevKind = { INFO: 'info', WARNING: 'warn', HIGH: 'bad',
+                      CRITICAL: 'bad' }[sev] || 'warn';
+      var ev = {};
+      try { ev = JSON.parse(s(r.evidence_json, '{}')); } catch (e) {}
+      var measured = s(r.measure_label, '');
+      if (!measured && ev.measured !== undefined)
+        measured = esc(String(ev.measured)) +
+          (ev.threshold !== undefined ? ' / ' + esc(String(ev.threshold)) : '');
+      if (!measured) measured = '—'; else measured = esc(measured);
+      var subject = esc(s(r.user, '—'));
+      if (s(r.comm, ''))
+        subject += ' ' + esc(s(r.comm)) +
+          (s(r.pid, '') ? ' (pid ' + esc(s(r.pid)) + ')' : '');
+      var dur = '—';
+      try {
+        var t0 = Date.parse(s(r.first_seen, ''));
+        var t1 = Date.parse(s(r.resolved_at || r.last_seen, ''));
+        if (isFinite(t0) && isFinite(t1)) {
+          var d = Math.max(0, (t1 - t0) / 1000);
+          dur = d >= 86400 ? Math.floor(d / 86400) + 'd'
+              : d >= 3600 ? Math.floor(d / 3600) + 'h'
+              : d >= 60 ? Math.floor(d / 60) + 'm' : Math.floor(d) + 's';
+        }
+      } catch (e) {}
+      var st = s(r.state, '');
+      var stKind = { pending: 'muted', firing: 'bad', recovering: 'warn',
+                     acknowledged: 'info', suppressed: 'muted',
+                     resolved: 'good' }[st] || 'muted';
+      var fid = s(r.finding_id, '');
+      var actions = '';
+      if (ctl.cfg.canManage) {
+        if (st === 'pending' || st === 'firing' || st === 'recovering')
+          actions += '<button type="button" class="btn btn-xs btn-default" ' +
+            'data-cops-input="' + esc(ctl.cfg.ackInput) + '" ' +
+            'data-cops-value="' + esc(fid) + '">Acknowledge</button>';
+        if (st !== 'resolved' && st !== 'suppressed')
+          actions += '<button type="button" class="btn btn-xs btn-default" ' +
+            'data-cops-input="' + esc(ctl.cfg.suppressInput) + '" ' +
+            'data-cops-value="' + esc(fid) + '">Suppress</button>';
+        if (st === 'suppressed')
+          actions += '<button type="button" class="btn btn-xs btn-default" ' +
+            'data-cops-input="' + esc(ctl.cfg.unsuppressInput) + '" ' +
+            'data-cops-value="' + esc(fid) + '">Unsuppress</button>';
+      }
+      return '<tr>' +
+        '<td>' + pill(sev, sevKind) + '</td>' +
+        '<td>' + esc(s(ev.label || r.policy_id, '—')) + '</td>' +
+        '<td>' + esc(s(r.node, '')) + '</td>' +
+        '<td>' + subject + '</td>' +
+        '<td>' + measured + '</td>' +
+        '<td>' + esc(s(r.first_seen, '')) + '</td>' +
+        '<td>' + esc(dur) + '</td>' +
+        '<td>' + pill(st, stKind) + '</td>' +
+        '<td class="cops-asset-row-actions"><div class="cops-asset-action-buttons">' +
+          '<button type="button" class="btn btn-xs btn-default" ' +
+          'data-cops-input="' + esc(ctl.cfg.detailInput) + '" ' +
+          'data-cops-value="' + esc(fid) + '">View</button>' +
+          actions + '</div></td>' +
       '</tr>';
     }
   };

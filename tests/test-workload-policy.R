@@ -1,0 +1,433 @@
+#!/usr/bin/env Rscript
+# tests/test-workload-policy.R — login-node workload policy engine:
+# config, classification, evaluator state machine, notifications,
+# masking, retention.  Temp DBs + injected fetch_fn only — no fleet,
+# no production state.
+
+repo <- normalizePath(file.path(dirname(commandArgs(TRUE)[1]) %||% "tests",
+                                ".."), mustWork = FALSE)
+if (!file.exists(file.path(repo, "R", "workload_policy.R"))) repo <- getwd()
+
+tmp <- tempfile("cops-wl-"); dir.create(tmp)
+Sys.setenv(COPS_LIB_DIR = tmp,
+           COPS_CACHE_DIR = file.path(tmp, "cache"),
+           COPS_WORKLOAD_DB = file.path(tmp, "workload.sqlite"),
+           COPS_WORKLOAD_POLICIES_CONFIG = file.path(tmp, "workload_policies.yml"),
+           COPS_AUDIT_LOG = file.path(tmp, "audit.log"),
+           COPS_ENV = "development",
+           COPS_CONFIG_DIR = file.path(tmp, "config"))
+
+for (f in c("utils.R", "site.R", "profile_registry.R",
+            "notification_config.R", "notification_events.R",
+            "notification_store.R", "notification_rules.R",
+            "notification_templates.R", "notification_delivery.R",
+            "pagination.R", "workload_store.R", "workload_policy.R",
+            "services/workload_service.R"))
+  source(file.path(repo, "R", f))
+invisible(cops_site())  # materialize COPS_SITE against the temp env
+
+# Route mail to a deterministic valid recipient so outbox rows form.
+invisible(cops_notify_config_refresh())
+ncfg <- get("COPS_NOTIFICATION_CFG", envir = .GlobalEnv)
+ncfg$groups$administrators$enabled <- TRUE
+ncfg$groups$administrators$recipients <- list("ops@test.local")
+assign("COPS_NOTIFICATION_CFG", ncfg, envir = .GlobalEnv)
+
+expect <- function(ok, msg) if (!isTRUE(ok)) stop(msg, call. = FALSE)
+expect_equal <- function(a, b, msg)
+  if (!identical(a, b))
+    stop(msg, ": got ", deparse(a), ", expected ", deparse(b), call. = FALSE)
+
+t0 <- as.POSIXct("2025-01-06 12:00:00", tz = "UTC")
+fmt <- function(t) format(t, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+
+mk_cfg <- function(...) {
+  cfg <- COPS_WORKLOAD_POLICY_DEFAULTS
+  mods <- list(...)
+  for (nm in names(mods)) cfg[[nm]] <- mods[[nm]]
+  cops_workload_policies_normalize(cfg)
+}
+
+fleet <- data.frame(
+  asset_id = c("a-login1", "a-login2", "a-cpu1"),
+  os_hostname = c("login01", "login02", "comp001"),
+  profile = c("cluster-login", "login", "cluster-cpu-compute"),
+  stringsAsFactors = FALSE)
+fleet1 <- fleet[fleet$os_hostname == "login01", , drop = FALSE]
+
+mk_procs <- function(...) {
+  rows <- list(...)
+  do.call(rbind, lapply(rows, function(r) as.data.frame(r,
+    stringsAsFactors = FALSE)))
+}
+proc <- function(user = "bob", uid = 1001L, pid = 4242L, ppid = 1L,
+                 comm = "bigcpu", cpu_pct = 200, rss_bytes = 1e9,
+                 elapsed_s = 1200)
+  list(user = user, uid = uid, pid = pid, ppid = ppid, comm = comm,
+       cpu_pct = cpu_pct, rss_bytes = rss_bytes, elapsed_s = elapsed_s)
+
+ua_users <- function(users = list(list(user = "bob", uid = 1001,
+                                       processes = 3, cpu_pct = 250,
+                                       rss_bytes = 3e9, sessions = 2)))
+  list(active_users = length(users), session_count = 2L, users = users)
+
+mk_fetch <- function(procs, users = ua_users(), fail = FALSE) {
+  force(procs); force(users); force(fail)
+  function(asset, path) {
+    if (fail) return(list(error_code = "backend_unreachable"))
+    if (grepl("user-activity", path)) return(users)
+    if (grepl("processes", path)) return(list(processes = procs))
+    list()
+  }
+}
+
+wdb <- function() { con <- cops_workload_db(); cops_workload_init_db(con); con }
+ndb <- function() { con <- cops_notify_db(); cops_notify_init_db(con); con }
+
+# --- config defaults + validation -----------------------------------------
+d <- cops_workload_policies()
+expect(isTRUE(d$ok), paste("default config invalid:",
+                           paste(d$errors, collapse = ";")))
+expect_equal(d$cfg$poll_interval_s, 120L, "default poll interval")
+
+bad <- mk_cfg()
+bad$poll_interval_s <- "soon"
+v <- cops_workload_policies_validate(bad)
+expect(!v$ok && any(grepl("poll_interval_s", v$errors)),
+       "bad poll interval type must be rejected")
+bad2 <- mk_cfg(); bad2$poll_interval_s <- 10
+v <- cops_workload_policies_validate(bad2)
+expect(!v$ok, "poll interval below 30 must be rejected")
+bad3 <- mk_cfg(); bad3$policies[[1]]$threshold <- -5
+v <- cops_workload_policies_validate(bad3)
+expect(!v$ok && any(grepl("nonnegative", v$errors)),
+       "negative threshold must be rejected")
+bad4 <- mk_cfg(); bad4$ai_signatures[[1]]$confidence <- "mega"
+v <- cops_workload_policies_validate(bad4)
+expect(!v$ok, "invalid AI confidence must be rejected")
+
+# profile normalization: "login" -> "cluster-login"
+norm <- mk_cfg(scope = list(protected_profiles = list("login"),
+                            protected_nodes = list(),
+                            excluded_nodes = list()))
+expect("cluster-login" %in% norm$scope$protected_profiles,
+       "profile alias login must normalize to cluster-login")
+
+# --- scope resolution ------------------------------------------------------
+sc <- cops_workload_scope(mk_cfg(), fleet)
+expect_equal(sort(sc$hostname), c("login01", "login02"),
+             "scope must include the two login-profile assets")
+sc2 <- cops_workload_scope(mk_cfg(scope = list(
+  protected_profiles = list("cluster-login"),
+  protected_nodes = list("comp001"), excluded_nodes = list("login02"))),
+  fleet)
+expect_equal(sort(sc2$hostname), c("comp001", "login01"),
+             "protected_nodes additive, excluded_nodes subtractive")
+
+# --- classification --------------------------------------------------------
+cls_cfg <- mk_cfg()
+procs <- mk_procs(
+  proc(user = "root", uid = 0L, pid = 10L, comm = "systemd", cpu_pct = 400),
+  proc(user = "bob", uid = 1001L, pid = 11L, comm = "sshd", cpu_pct = 300),
+  proc(user = "bob", uid = 1001L, pid = 12L, ppid = 90L, comm = "slurmtask",
+     cpu_pct = 400),
+  proc(user = "slurm", uid = 400L, pid = 90L, ppid = 1L, comm = "slurmstepd",
+     cpu_pct = 1),
+  proc(user = "bob", uid = 1001L, pid = 13L, comm = "ollama", cpu_pct = 400),
+  proc(user = "bob", uid = 1001L, pid = 14L, comm = "python3", cpu_pct = 400),
+  proc(user = "bob", uid = 1001L, pid = 15L, comm = "hpcapp", cpu_pct = 500),
+  proc(user = "bob", uid = 1001L, pid = 16L, comm = "idlething", cpu_pct = 1,
+     rss_bytes = 1e6))
+cls <- cops_workload_classify(procs, cls_cfg)
+bycomm <- setNames(cls$classification, procs$comm)
+expect_equal(unname(bycomm["systemd"]), "system", "root uid exempt")
+expect_equal(unname(bycomm["sshd"]), "interactive", "sshd allowlisted")
+expect_equal(unname(bycomm["slurmtask"]), "slurm_step",
+             "slurmstepd child must classify as slurm_step")
+expect_equal(unname(bycomm["ollama"]), "ai_candidate", "ollama AI signature")
+expect_equal(unname(bycomm["python3"]), "ai_candidate", "python3 AI signature")
+expect_equal(unname(bycomm["hpcapp"]), "compute", "ordinary compute")
+expect_equal(unname(bycomm["idlething"]), "unknown", "idle process")
+conf <- setNames(cls$confidence, procs$comm)
+expect_equal(unname(conf["ollama"]), "high", "ollama high confidence")
+expect_equal(unname(conf["python3"]), "low", "python3 low confidence")
+
+# slurm_step requires parent-chain evidence in the sample
+procs_no_parent <- mk_procs(
+  proc(user = "bob", uid = 1001L, pid = 12L, ppid = 9999L,
+       comm = "slurmtask", cpu_pct = 400))
+cls2 <- cops_workload_classify(procs_no_parent, cls_cfg)
+expect_equal(cls2$classification[1], "compute",
+             "slurm claim without parent evidence must not be slurm_step")
+
+# --- cpu pending -> firing across samples ----------------------------------
+cpu_cfg <- mk_cfg(policies = list(list(
+  id = "t_cpu", type = "cpu", enabled = TRUE, severity = "HIGH",
+  threshold = 100, min_duration_s = 0, trigger_persistence_s = 300,
+  recovery_persistence_s = 60, cooldown_s = 3600, dry_run = FALSE,
+  recipient_group = "administrators")))
+f_procs <- mk_procs(proc(pid = 4242L, comm = "hpcapp", cpu_pct = 200))
+for (i in 0:2) {
+  res <- cops_workload_sweep(cfg = cpu_cfg, now = t0 + i * 150,
+    fetch_fn = mk_fetch(f_procs), fleet = fleet1)
+  expect(isTRUE(res$ok), "sweep must succeed")
+}
+con <- wdb()
+f <- DBI::dbGetQuery(con,
+  "SELECT * FROM workload_findings WHERE node = 'login01' AND pid = 4242")
+expect_equal(nrow(f), 1L, "one finding expected on login01")
+expect_equal(f$state[1], "firing", "finding must be firing after 3 samples")
+expect(f$occurrences[1] >= 3, "occurrences should count samples")
+
+nc <- ndb()
+evs <- DBI::dbGetQuery(nc,
+  "SELECT event_type, status, COUNT(*) n FROM events GROUP BY event_type, status")
+open_ev <- evs[evs$event_type == "LOGIN_NODE_RESOURCE_POLICY", ]
+expect_equal(nrow(open_ev), 1L, "exactly one open workload event")
+expect_equal(open_ev$status[1], "OPEN", "workload event must be OPEN")
+out <- DBI::dbGetQuery(nc, "SELECT COUNT(*) n FROM outbox")
+expect_equal(out$n[1], 1L, "exactly one outbox row for the firing event")
+
+# repeated samples add occurrences, no new outbox rows
+cops_workload_sweep(cfg = cpu_cfg, now = t0 + 450,
+                    fetch_fn = mk_fetch(f_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con,
+  "SELECT * FROM workload_findings WHERE node = 'login01' AND pid = 4242")
+expect(f$occurrences[1] >= 4, "occurrences should keep counting")
+out <- DBI::dbGetQuery(nc, "SELECT COUNT(*) n FROM outbox")
+expect_equal(out$n[1], 1L, "repeat samples must not enqueue again")
+
+# process disappears -> recovering -> resolved, one recovery event
+cops_workload_sweep(cfg = cpu_cfg, now = t0 + 600,
+                    fetch_fn = mk_fetch(mk_procs(proc(pid = 1L, comm = "sshd", cpu_pct = 0))),
+                    fleet = fleet1)
+f <- DBI::dbGetQuery(con,
+  "SELECT * FROM workload_findings WHERE node = 'login01' AND pid = 4242")
+expect_equal(f$state[1], "recovering", "gone process must move to recovering")
+cops_workload_sweep(cfg = cpu_cfg, now = t0 + 661,
+                    fetch_fn = mk_fetch(mk_procs(proc(pid = 1L, comm = "sshd", cpu_pct = 0))),
+                    fleet = fleet1)
+f <- DBI::dbGetQuery(con,
+  "SELECT * FROM workload_findings WHERE node = 'login01' AND pid = 4242")
+expect_equal(f$state[1], "resolved",
+             "recovering past persistence must resolve")
+rec <- DBI::dbGetQuery(nc,
+  "SELECT COUNT(*) n FROM events WHERE status = 'RECOVERED'")
+expect_equal(rec$n[1], 1L, "exactly one recovery event")
+# Recovery summary names the human subject, not the finding id.
+recrow <- DBI::dbGetQuery(nc,
+  "SELECT summary FROM events WHERE status = 'RECOVERED' LIMIT 1")
+expect(grepl("bob", recrow$summary[1]) && grepl("hpcapp", recrow$summary[1]),
+       sprintf("recovery summary must name user+comm, got: %s",
+               recrow$summary[1]))
+# evidence_collected_at is the sample's collected_at, not notify time.
+fev <- DBI::dbGetQuery(nc, paste0(
+  "SELECT metadata FROM events WHERE event_type = 'LOGIN_NODE_RESOURCE_POLICY' ",
+  "ORDER BY rowid LIMIT 1"))
+md <- jsonlite::fromJSON(fev$metadata[1], simplifyVector = FALSE)
+expect_equal(md$evidence_collected_at, fmt(t0 + 300),
+             "evidence_collected_at must equal the firing sample's collected_at")
+
+# --- memory policy ----------------------------------------------------------
+mem_cfg <- mk_cfg(policies = list(list(
+  id = "t_mem", type = "memory", enabled = TRUE, severity = "HIGH",
+  threshold = 16, min_duration_s = 0, trigger_persistence_s = 0,
+  recovery_persistence_s = 60, cooldown_s = 3600, dry_run = FALSE,
+  recipient_group = "administrators")))
+mem_procs <- mk_procs(proc(pid = 5555L, comm = "memhog",
+                           rss_bytes = 20 * 2^30))
+cops_workload_sweep(cfg = mem_cfg, now = t0 + 800,
+                    fetch_fn = mk_fetch(mem_procs), fleet = fleet1)
+con2 <- wdb()
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_mem' AND node='login01'")
+expect(nrow(f) >= 1, "heavy RSS must produce a memory finding")
+
+# --- user_cpu aggregate ------------------------------------------------------
+ucfg <- mk_cfg(policies = list(list(
+  id = "t_ucpu", type = "user_cpu", enabled = TRUE, severity = "WARNING",
+  threshold = 400, min_duration_s = 0, trigger_persistence_s = 0,
+  recovery_persistence_s = 60, cooldown_s = 3600, dry_run = FALSE,
+  recipient_group = "administrators")))
+ucops <- ua_users(list(list(user = "carol", uid = 1002, processes = 9,
+                            cpu_pct = 450, rss_bytes = 1e9, sessions = 1)))
+cops_workload_sweep(cfg = ucfg, now = t0 + 900,
+                    fetch_fn = mk_fetch(mk_procs(proc(pid = 7L)), ucops),
+                    fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ucpu' AND node='login01'")
+expect(nrow(f) >= 1, "aggregate user CPU must produce a finding")
+
+# --- AI confidence + dry_run -------------------------------------------------
+ai_cfg <- mk_cfg(policies = list(list(
+  id = "t_ai", type = "ai_workload", enabled = TRUE, severity = "WARNING",
+  threshold = 0, min_duration_s = 0, trigger_persistence_s = 0,
+  recovery_persistence_s = 60, cooldown_s = 3600, dry_run = TRUE,
+  recipient_group = "administrators", min_confidence = "medium")))
+ai_procs <- mk_procs(
+  proc(pid = 7001L, comm = "python3", cpu_pct = 300),
+  proc(pid = 7002L, comm = "ollama", cpu_pct = 300))
+cops_workload_sweep(cfg = ai_cfg, now = t0 + 1000,
+                    fetch_fn = mk_fetch(ai_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con2, paste0(
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ai' ",
+  "AND node='login01' AND comm = 'python3'"))
+expect_equal(nrow(f), 0L,
+             "low-confidence python3 must not fire at min_confidence medium")
+f <- DBI::dbGetQuery(con2, paste0(
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ai' ",
+  "AND node='login01' AND comm = 'ollama'"))
+expect(nrow(f) >= 1, "ollama must produce an AI finding")
+nc2 <- ndb()
+ai_ev <- DBI::dbGetQuery(nc2, paste0(
+  "SELECT status FROM events WHERE event_type = 'UNAUTHORIZED_WORKLOAD_SUSPECTED'"))
+expect(nrow(ai_ev) >= 1 && all(ai_ev$status == "SUPPRESSED"),
+       "dry_run AI event must be stored SUPPRESSED")
+# no outbox rows for the dry_run event
+ob <- DBI::dbGetQuery(nc2, paste0(
+  "SELECT COUNT(*) n FROM outbox o JOIN events e ON o.event_id = e.event_id ",
+  "WHERE e.event_type = 'UNAUTHORIZED_WORKLOAD_SUSPECTED'"))
+expect_equal(ob$n[1], 0L, "dry_run must not enqueue mail")
+
+# --- stale sample freshness gate ---------------------------------------------
+stale_cfg <- mk_cfg(policies = list(list(
+  id = "t_stale", type = "cpu", enabled = TRUE, severity = "HIGH",
+  threshold = 100, min_duration_s = 0, trigger_persistence_s = 0,
+  recovery_persistence_s = 0, cooldown_s = 3600, dry_run = FALSE,
+  recipient_group = "administrators")))
+stale_procs <- mk_procs(proc(pid = 8001L, comm = "hpcapp", cpu_pct = 300))
+cops_workload_sweep(cfg = stale_cfg, now = t0 + 1100,
+                    fetch_fn = mk_fetch(stale_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_stale' AND node='login01'")
+fstate <- f$state[1]
+ev <- cops_workload_evaluate(stale_cfg, now = t0 + 1100 + 400,
+                             con_w = con2, fleet = fleet1)
+expect(ev$skipped_stale >= 1, "stale node must be skipped")
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_stale' AND node='login01'")
+expect_equal(f$state[1], fstate, "stale data must not change finding state")
+
+# --- unreachable agent: ok=0 sample, no finding churn -------------------------
+cops_workload_sweep(cfg = stale_cfg, now = t0 + 1600,
+                    fetch_fn = mk_fetch(stale_procs, fail = TRUE),
+                    fleet = fleet1)
+s <- DBI::dbGetQuery(con2, paste0(
+  "SELECT ok, error_code FROM workload_samples WHERE node = 'login01' ",
+  "ORDER BY collected_at DESC LIMIT 1"))
+expect_equal(as.integer(s$ok[1]), 0L, "unreachable agent records ok=0")
+expect(nzchar(s$error_code[1]), "unreachable sample must carry an error_code")
+
+# --- ack / suppress ----------------------------------------------------------
+ack_cfg <- mk_cfg(policies = list(list(
+  id = "t_ack", type = "cpu", enabled = TRUE, severity = "HIGH",
+  threshold = 100, min_duration_s = 0, trigger_persistence_s = 0,
+  recovery_persistence_s = 0, cooldown_s = 3600, dry_run = FALSE,
+  recipient_group = "administrators")))
+ack_procs <- mk_procs(proc(pid = 9001L, comm = "hpcapp", cpu_pct = 300))
+cops_workload_sweep(cfg = ack_cfg, now = t0 + 1700,
+                    fetch_fn = mk_fetch(ack_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ack' AND node='login01'")
+expect_equal(f$state[1], "firing", "ack fixture must fire immediately")
+ok <- cops_workload_finding_ack(f$finding_id[1], "tester", "noted", con2)
+expect(ok, "ack must succeed on a firing finding")
+n_out <- DBI::dbGetQuery(nc2, "SELECT COUNT(*) n FROM outbox")$n[1]
+cops_workload_sweep(cfg = ack_cfg, now = t0 + 1850,
+                    fetch_fn = mk_fetch(ack_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ack' AND node='login01'")
+expect_equal(f$state[1], "acknowledged",
+             "acknowledged finding must stay acknowledged")
+expect_equal(DBI::dbGetQuery(nc2, "SELECT COUNT(*) n FROM outbox")$n[1],
+             n_out, "acknowledged finding must not re-notify")
+
+ok <- cops_workload_finding_suppress(f$finding_id[1], "tester",
+                                     Sys.time() + 3600, con2)
+expect(ok, "suppress must succeed")
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ack' AND node='login01'")
+expect_equal(f$state[1], "suppressed", "suppress state must persist")
+cops_workload_sweep(cfg = ack_cfg, now = t0 + 2000,
+                    fetch_fn = mk_fetch(ack_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ack' AND node='login01'")
+expect_equal(f$state[1], "suppressed",
+             "suppressed finding must not re-open inside the window")
+expect_equal(DBI::dbGetQuery(nc2, "SELECT COUNT(*) n FROM outbox")$n[1],
+             n_out, "suppressed finding must not re-notify")
+
+# --- flood control -----------------------------------------------------------
+flood_cfg <- mk_cfg(
+  notifications = list(max_events_per_cycle = 1L),
+  policies = lapply(1:3, function(i) list(
+    id = sprintf("t_flood_%d", i), type = "cpu", enabled = TRUE,
+    severity = "HIGH", threshold = 100, min_duration_s = 0,
+    trigger_persistence_s = 0, recovery_persistence_s = 0,
+    cooldown_s = 3600, dry_run = FALSE,
+    recipient_group = "administrators")))
+flood_procs <- mk_procs(proc(pid = 30000L, comm = "hpcapp", cpu_pct = 300))
+cops_workload_sweep(cfg = flood_cfg, now = t0 + 2100,
+                    fetch_fn = mk_fetch(flood_procs), fleet = fleet1)
+sum_ev <- DBI::dbGetQuery(nc2, paste0(
+  "SELECT COUNT(*) n FROM events WHERE event_type = 'WORKLOAD_POLICY_SUMMARY'"))
+expect_equal(sum_ev$n[1], 1L,
+             "flood control must emit exactly one summary event")
+
+# --- acknowledged finding disappearing must emit recovery ------------------
+ack2_cfg <- mk_cfg(policies = list(list(
+  id = "t_ack_gone", type = "cpu", enabled = TRUE, severity = "HIGH",
+  threshold = 100, min_duration_s = 0, trigger_persistence_s = 0,
+  recovery_persistence_s = 0, cooldown_s = 3600, dry_run = FALSE,
+  recipient_group = "administrators")))
+ack2_procs <- mk_procs(proc(pid = 9101L, comm = "hpcapp", cpu_pct = 300))
+cops_workload_sweep(cfg = ack2_cfg, now = t0 + 2150,
+                    fetch_fn = mk_fetch(ack2_procs), fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ack_gone'")
+expect_equal(f$state[1], "firing", "ack-gone fixture must fire")
+cops_workload_finding_ack(f$finding_id[1], "tester", "watched", con2)
+cops_workload_sweep(cfg = ack2_cfg, now = t0 + 2300,
+                    fetch_fn = mk_fetch(mk_procs(
+                      proc(pid = 1L, comm = "sshd", cpu_pct = 0))),
+                    fleet = fleet1)
+f <- DBI::dbGetQuery(con2,
+  "SELECT * FROM workload_findings WHERE policy_id = 't_ack_gone'")
+expect_equal(f$state[1], "resolved",
+             "acknowledged finding must resolve when the subject is gone")
+rev <- DBI::dbGetQuery(nc2,
+  "SELECT status FROM events WHERE event_id = ?",
+  params = list(f$event_id[1]))
+expect_equal(rev$status[1], "RECOVERED",
+             "acknowledged finding that fired must emit a recovery")
+
+
+# --- masked vs revealed readers ----------------------------------------------
+pg <- cops_workload_users_page(con2, node = "login01", reveal_users = FALSE)
+expect(nrow(pg$rows) >= 1, "users page must return rows")
+expect(all(grepl("^uid:", pg$rows$user)),
+       "masked reader must see uid:<n> handles")
+pg2 <- cops_workload_users_page(con2, node = "login01", reveal_users = TRUE)
+expect(any(pg2$rows$user %in% c("bob", "carol")),
+       "revealed reader must see usernames")
+
+# --- prune -------------------------------------------------------------------
+con3 <- wdb()
+DBI::dbExecute(con3, paste0(
+  "INSERT INTO workload_samples (node, collected_at, ok) ",
+  "VALUES ('login01', '2000-01-01T00:00:00Z', 1)"))
+old_id <- DBI::dbGetQuery(con3, "SELECT last_insert_rowid() id")$id[1]
+DBI::dbExecute(con3, paste0(
+  "INSERT INTO workload_processes (sample_id, node, collected_at) ",
+  "VALUES (?, 'login01', '2000-01-01T00:00:00Z')"), params = list(old_id))
+cops_workload_prune(mk_cfg(), con3)
+gone <- DBI::dbGetQuery(con3, paste0(
+  "SELECT COUNT(*) n FROM workload_samples WHERE sample_id = ?"),
+  params = list(old_id))$n[1]
+expect_equal(gone, 0L, "prune must drop samples older than samples_days")
+gone2 <- DBI::dbGetQuery(con3, paste0(
+  "SELECT COUNT(*) n FROM workload_processes WHERE sample_id = ?"),
+  params = list(old_id))$n[1]
+expect_equal(gone2, 0L, "prune must drop the sample's process rows")
+
+cat("workload policy tests: OK\n")

@@ -72,6 +72,7 @@ pinned to the bottom of the window while a fetch is active.
 |---|---|
 | **Racks** | Physical layout, node selection, rack exports, and operational modes |
 | **Clusters** | Unified Slurm node state, capacity, and running/completing workload inventory |
+| **Users & Workloads** | Login-node workload monitoring — active users, processes, trends, policy violations, and workload policy management |
 | **Hardware Issues** | Prioritized consolidated infrastructure findings |
 | **Network Topology** | Domain/subnet/node flow and network evidence |
 | **Reports** | Cached Data Center and Network HTML/PDF reports |

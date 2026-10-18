@@ -17,6 +17,36 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     authenticated, session_user, capability, session, session_token)
   can_admin <- reactive(authorized("custom-rules:manage"))
 
+  output$custom_rule_scope_value_ui <- renderUI({
+    req(authorized("custom-rules:manage"))
+    editing <- custom_rule_editing()
+    st <- cops_or_dash(input$custom_rule_scope_type,
+      if (is.null(editing)) "all" else cops_or_dash(editing$scope_type, "all"))
+    if (!(st %in% c("node", "nodes", "cluster", "clusters", "rack",
+                    "node_type", "node_profile", "profile"))) {
+      return(NULL)
+    }
+    data <- tryCatch(cops_cache_read_full(), error = function(e) NULL) %||% view_data()
+    choices <- cops_rule_scope_choices(st, data)
+    stored <- if (is.null(editing)) "" else cops_or_dash(editing$scope_value, "")
+    current <- cops_rule_scope_value_join(isolate(input$custom_rule_scope_value))
+    vals <- cops_rule_scope_value_split(if (nzchar(current)) current else stored)
+    extra <- setdiff(vals, unname(choices))
+    if (length(extra)) {
+      choices <- c(choices, stats::setNames(extra,
+        paste0(extra, " (not currently observed)")))
+    }
+    multi <- cops_rule_scope_multi(st)
+    label <- switch(st, node = "node", nodes = "nodes", cluster = "cluster",
+      clusters = "clusters", rack = "rack", "profile")
+    selectizeInput("custom_rule_scope_value", paste0("Select ", label),
+      choices = choices,
+      selected = if (multi) vals else if (length(vals)) vals[1] else NULL,
+      multiple = multi, width = "260px",
+      options = list(placeholder = paste0("Select ", label, "..."),
+                     maxOptions = 5000, create = FALSE))
+  })
+
   # --- Table ---
   output$custom_rule_table <- DT::renderDT({
     req(authorized("notifications:view"))
@@ -284,7 +314,6 @@ update_custom_rule_editor <- function(session, rule) {
   updateNumericInput(session, "custom_rule_interval_minutes", value = as.integer(rule$interval_minutes %||% 5))
   updateNumericInput(session, "custom_rule_interval_seconds", value = as.integer(rule$interval_seconds %||% 0))
   updateSelectInput(session, "custom_rule_scope_type", selected = cops_or_dash(rule$scope_type, "all"))
-  updateTextInput(session, "custom_rule_scope_value", value = cops_or_dash(rule$scope_value, ""))
   updateSelectInput(session, "custom_rule_recipient_group", selected = cops_or_dash(rule$recipient_group, ""))
   updateCheckboxInput(session, "custom_rule_enabled", value = isTRUE(as.integer(rule$enabled) == 1))
   updateCheckboxInput(session, "custom_rule_dry_run", value = isTRUE(as.integer(rule$dry_run) == 1))
@@ -307,7 +336,7 @@ collect_custom_rule_from_input <- function(input) {
     interval_seconds = as.integer(input$custom_rule_interval_seconds %||% 0),
     dry_run = input$custom_rule_dry_run,
     scope_type = input$custom_rule_scope_type,
-    scope_value = input$custom_rule_scope_value,
+    scope_value = cops_rule_scope_value_join(input$custom_rule_scope_value),
     recipient_group = input$custom_rule_recipient_group
   )
 }

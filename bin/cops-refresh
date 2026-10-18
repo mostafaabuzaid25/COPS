@@ -89,6 +89,23 @@ run_snmp_cycle() {
   ) 200>"$SNMP_LOCK" &
 }
 
+# Login-node workload cycle: the poller honours poll_interval_s from
+# config/workload_policies.yml through its own stamp file.  Detached
+# under a separate flock so unreachable/slow agents can never block the
+# node or SNMP cycles, and overlapping ticks collapse.
+WORKLOAD_LOCK="${COPS_WORKLOAD_LOCK:-/run/cops-workload-poll.lock}"
+WORKLOAD_LOG="${COPS_WORKLOAD_POLL_LOG:-/var/log/cops-hpc-ops/workload-poll.log}"
+
+run_workload_cycle() {
+  if [ ! -x "$BASE/bin/cops-workload-poll" ]; then
+    return 0
+  fi
+  (
+    flock -n 200 || exit 0
+    "$BASE/bin/cops-workload-poll" --schedule --write >>"$WORKLOAD_LOG" 2>&1
+  ) 200>"$WORKLOAD_LOCK" &
+}
+
 # Start eligible for a node cycle immediately: the run_node_cycle guard
 # already defers when state/agent.json is fresher than NODE_INTERVAL, so a
 # restart after a fresh sweep costs nothing — while a restart with STALE
@@ -176,6 +193,8 @@ run_cycle() {
   # Infrastructure SNMP is a separate device domain — it does not share
   # the node collection lock and never blocks this cycle.
   run_snmp_cycle
+  # Login-node workload sampling is likewise detached under its own lock.
+  run_workload_cycle
   # flock(1) keeps the lock on descriptor 9 until explicitly released. The
   # daemon itself keeps that descriptor open for its lifetime, so omitting
   # this unlock permanently starves interactive SEL/fetch operations.

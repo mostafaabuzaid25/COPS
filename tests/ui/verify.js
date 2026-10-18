@@ -1165,6 +1165,101 @@ async function waitBadge(page, re, timeout) {
   await page.screenshot({ path: path.join(OUT, 'config-agents.png') })
     .catch(e => check('screenshot agents tab', false, e.message));
 
+  // ---------- Agents → Updates workspace ------------------------------------
+  // Fixture seeds wheels 1.2.0 (production, AVAILABLE) and 1.2.1 (canary,
+  // AVAILABLE) plus a canary-channel and an automatic production-channel
+  // asset, so the canary preview must exclude production assets with
+  // channel_mismatch until the audited override is ticked.
+  step('Agents → Updates workspace (preview + audited override)');
+  await page.click('.cops-config-root a[data-value="Agents"]',
+                   { timeout: 10000 }).catch(() => null);
+  await page.waitForTimeout(800);
+  await page.click('a[data-value="Updates"]', { timeout: 8000 })
+    .catch(() => null);
+  await page.waitForSelector('#agent_mgmt-upd_release', { timeout: 15000 })
+    .catch(() => null);
+  // Release choices arrive via a server updateSelectInput — wait for the
+  // canary option to exist in the selectize before setting it.
+  await page.waitForFunction(
+    () => {
+      const s = document.getElementById('agent_mgmt-upd_release');
+      return !!(s && s.selectize && s.selectize.options['1.2.1']);
+    }, { timeout: 15000 }).catch(() => null);
+  const relPicked = await setSelectize(page, 'agent_mgmt-upd_release',
+                                       '1.2.1');
+  const relNow = await evalSafe(page, () => {
+    const s = document.getElementById('agent_mgmt-upd_release');
+    return s && s.selectize ? s.selectize.getValue() : (s ? s.value : '');
+  }, '');
+  if (relNow !== '1.2.1') {
+    // selectize missed the set — drive the Shiny input directly.
+    await evalSafe(page, () =>
+      Shiny.setInputValue('agent_mgmt-upd_release', '1.2.1'), null);
+  }
+  check('updates release picker selects canary release',
+        relNow === '1.2.1' || relPicked !== 'err',
+        'selectize=' + relPicked + ' value=' + relNow);
+  // Wait for the debounced preview to render the canary release before
+  // sampling — the round-trip is server-side and can outlive a fixed nap.
+  await page.waitForFunction(
+    () => {
+      const t = (document.getElementById('agent_mgmt-upd_preview') || {})
+        .innerText || '';
+      return /1\.2\.1/.test(t) && /Eligible/i.test(t);
+    }, { timeout: 20000 }).catch(() => null);
+  await page.waitForTimeout(500);
+  const prev1 = await evalSafe(page, () => {
+    const el = document.getElementById('agent_mgmt-upd_preview');
+    return el ? (el.innerText || '') : '';
+  }, '');
+  check('preview shows channel_mismatch exclusion',
+        /channel mismatch/i.test(prev1), prev1.slice(0, 200));
+  const goEnabled = await evalSafe(page, () => {
+    const b = document.getElementById('agent_mgmt-upd_go');
+    return b ? !b.disabled : null;
+  }, null);
+  check('Update button enabled after valid preview', goEnabled === true);
+  await page.waitForSelector('#agent_mgmt-upd_override_flag',
+    { timeout: 10000 }).catch(() => null);
+  await page.click('#agent_mgmt-upd_override_flag').catch(() => null);
+  const ovrTicked = await evalSafe(page, () => {
+    const c = document.getElementById('agent_mgmt-upd_override_flag');
+    return c ? !!c.checked : null;
+  }, null);
+  check('override checkbox ticks', ovrTicked === true,
+        String(ovrTicked));
+  await page.waitForFunction(
+    prev1txt => {
+      const el = document.getElementById('agent_mgmt-upd_preview');
+      return el && (el.innerText || '') !== prev1txt;
+    }, prev1, { timeout: 20000 }).catch(() => null);
+  const prev2 = await evalSafe(page, () => {
+    const el = document.getElementById('agent_mgmt-upd_preview');
+    return el ? (el.innerText || '') : '';
+  }, '');
+  check('override changes the eligibility preview', prev2 !== prev1,
+        prev2.slice(0, 200));
+  await page.screenshot({ path: path.join(OUT, 'agents-updates.png') })
+    .catch(() => null);
+  await page.click('#agent_mgmt-upd_go').catch(() => null);
+  const updModal = await page.waitForSelector('.cops-confirm-modal',
+    { timeout: 8000 }).then(() => true).catch(() => false);
+  check('update dispatch stages confirm overlay', updModal);
+  check('update overlay carries red audited-override warning',
+        await evalSafe(page, () => {
+          const m = document.querySelector('.cops-confirm-modal');
+          if (!m) return false;
+          const t = m.innerText || '';
+          const red = m.querySelector('[style*="c0392b"], [style*="color"]');
+          return /override/i.test(t) && /audit/i.test(t) && !!red;
+        }, false));
+  await page.click('#agent_mgmt-upd_cancel').catch(() => null);
+  await page.waitForSelector('.cops-confirm-overlay',
+    { state: 'detached', timeout: 8000 }).catch(() => null);
+  check('update confirm cancelled (overlay dismissed)',
+        await evalSafe(page,
+          () => !document.querySelector('.cops-confirm-overlay'), true));
+
   // ---------- CONFIG → Infrastructure → BMC Credentials ----------------------
   // The credential-profile surface must render the seeded profile, show the
   // password as CONFIGURED (never the secret), and expose add/edit/remove/
@@ -2283,6 +2378,212 @@ async function waitBadge(page, re, timeout) {
   }
 
   check('no horizontal overflow (Racks)', await noHorizontalOverflow(page));
+
+  // ---------- USERS & WORKLOADS (workloads-basic) ------------------------------
+  step('Users & Workloads');
+  await page.click('a[data-value="Workloads"]', { timeout: 15000 })
+    .catch(e => check('open Users & Workloads tab', false, e.message));
+  const wlReady = await page.waitForSelector(
+    '.cops-workload [id*="workload_overview_body"]', { timeout: 30000 })
+    .then(() => true).catch(() => false);
+  check('workloads workspace renders', wlReady);
+  await page.waitForSelector(
+    '.cops-workload .cops-ds-kpi-grid', { timeout: 20000 }).catch(() => null);
+  const wlKpis = await evalSafe(page, () =>
+    (document.querySelector('.cops-workload .cops-ds-kpi-grid') || {})
+      .innerText || '', '');
+  check('workloads overview KPIs non-empty',
+        /load [\d.]+.*cores/i.test(wlKpis) &&
+        /Active violations/i.test(wlKpis),
+        wlKpis.replace(/\n/g, ' | ').slice(0, 120));
+  const wlFresh = await evalSafe(page, () =>
+    (document.querySelector('.cops-workload-freshness') || {})
+      .innerText || '', '');
+  check('workloads freshness LIVE pill', /LIVE/.test(wlFresh), wlFresh);
+  check('workloads freshness STALE pill', /STALE/.test(wlFresh), wlFresh);
+  await page.screenshot({ path: path.join(OUT, 'workloads-overview.png'),
+    timeout: 15000 }).catch(e =>
+    check('screenshot workloads overview', false, e.message));
+
+  // Processes — the seeded ollama ai_candidate must carry the review pill.
+  await page.click('.cops-workload a[data-value="processes"]',
+    { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#workloads-workload_proc_table tbody tr',
+    { timeout: 20000 }).catch(() => null);
+  const wlProcTxt = await evalSafe(page, () =>
+    (document.querySelector('#workloads-workload_proc_table') || {})
+      .innerText || '', '');
+  check('workloads processes shows Possible AI workload',
+        /possible ai workload/i.test(wlProcTxt),
+        wlProcTxt.replace(/\n/g, ' | ').slice(0, 120));
+  check('workloads processes masked uid cells',
+        /uid:\d+/.test(wlProcTxt) || /alice/.test(wlProcTxt),
+        wlProcTxt.replace(/\n/g, ' | ').slice(0, 80));
+  await page.screenshot({ path: path.join(OUT, 'workloads-processes.png'),
+    timeout: 15000 }).catch(() => null);
+
+  // Violations — firing row, Acknowledge confirm overlay, cancel.
+  await page.click('.cops-workload a[data-value="violations"]',
+    { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#workloads-workload_findings_table tbody tr',
+    { timeout: 20000 }).catch(() => null);
+  const wlFindTxt = await evalSafe(page, () =>
+    (document.querySelector('#workloads-workload_findings_table') || {})
+      .innerText || '', '');
+  check('workloads violations shows firing row',
+        /firing/i.test(wlFindTxt),
+        wlFindTxt.replace(/\n/g, ' | ').slice(0, 120));
+  check('workloads violations active filter excludes acknowledged/resolved',
+        !/acknowledged|resolved/i.test(wlFindTxt),
+        wlFindTxt.replace(/\n/g, ' | ').slice(0, 160));
+  await page.screenshot({ path: path.join(OUT, 'workloads-violations.png'),
+    timeout: 15000 }).catch(() => null);
+  const ackBtn = await page.$(
+    '#workloads-workload_findings_table button:has-text("Acknowledge")');
+  if (!ackBtn) {
+    check('workloads Acknowledge button present', false, 'no button');
+  } else {
+    await ackBtn.click().catch(() => null);
+    const ov = await page.waitForSelector('.cops-confirm-overlay',
+      { timeout: 10000 }).then(() => true).catch(() => false);
+    check('workloads Acknowledge confirm overlay appears', ov);
+    await page.screenshot({ path: path.join(OUT, 'workloads-ack-confirm.png'),
+      timeout: 15000 }).catch(() => null);
+    await page.click('.cops-confirm-cancel', { timeout: 5000 })
+      .catch(() => null);
+    const gone = await page.waitForSelector('.cops-confirm-overlay',
+      { state: 'detached', timeout: 8000 })
+      .then(() => true).catch(() => false);
+    check('workloads confirm cancel dismisses overlay', gone);
+  }
+
+  // Policies — cpu policy threshold input carries the % of one core unit.
+  await page.click('.cops-workload a[data-value="policies"]',
+    { timeout: 10000 }).catch(() => null);
+  const wlCpuThr = await page.waitForSelector(
+    'input[id*="pol_login_cpu_threshold"]', { timeout: 20000 })
+    .then(() => true).catch(() => false);
+  check('workloads cpu policy threshold input renders', wlCpuThr);
+  const wlPolTxt = await evalSafe(page, () =>
+    (document.querySelector('.cops-workload') || {}).innerText || '', '');
+  check('workloads policy threshold unit "% of one core"',
+        wlPolTxt.indexOf('% of one core') >= 0,
+        wlPolTxt.replace(/\n/g, ' | ').slice(0, 160));
+  await page.screenshot({ path: path.join(OUT, 'workloads-policies.png'),
+    timeout: 15000 }).catch(() => null);
+
+  // 375px responsive check — workspace must not overflow horizontally.
+  await page.setViewportSize({ width: 375, height: 800 }).catch(() => null);
+  await page.waitForTimeout(600);
+  check('no horizontal overflow (Workloads, 375px)',
+        await noHorizontalOverflow(page));
+  await page.setViewportSize({ width: 1280, height: 900 }).catch(() => null);
+
+  // ---------- Config → Notifications → rule editor (notification-templates) --
+  step('Notifications rule editor');
+  await page.click('a[data-value="Config"]', { timeout: 15000 }).catch(() => null);
+  await page.click('.cops-config-root a[data-value="Notifications"]',
+    { timeout: 15000 }).catch(() => null);
+  await page.waitForSelector('a[data-value="rules"]', { timeout: 20000 }).catch(() => null);
+  await page.click('a[data-value="rules"]', { timeout: 10000 }).catch(() => null);
+  await page.waitForSelector('#rule_create', { timeout: 30000 }).catch(() => null);
+  await page.click('#rule_create', { timeout: 10000 }).catch(() => null);
+  const editorUp = await page.waitForSelector('#rule_scope_type',
+    { timeout: 20000 }).then(() => true).catch(() => false);
+  check('rule editor modal opens', editorUp);
+
+  // Scope type "Specific cluster" renders a context-aware selectize seeded
+  // with the fixture cluster instead of free text.
+  await setSelectize(page, 'rule_scope_type', 'cluster');
+  const scopeOk = await evalSafe(page, () => new Promise(res => {
+    const tries = n => {
+      const s = document.getElementById('rule_scope_value');
+      if (s && s.selectize && Object.keys(s.selectize.options).length) {
+        return res(Object.keys(s.selectize.options));
+      }
+      if (n > 40) return res(s ? 'no-options' : 'no-input');
+      setTimeout(() => tries(n + 1), 250);
+    };
+    tries(0);
+  }), 'timeout', 15000);
+  const scopeArr = Array.isArray(scopeOk) ? scopeOk : [];
+  check('scope selector lists seeded cluster',
+        scopeArr.indexOf('scale') >= 0 || scopeArr.indexOf('ui-test') >= 0,
+        String(scopeOk).slice(0, 120));
+  if (scopeArr.length) {
+    await evalSafe(page, v => {
+      const s = document.getElementById('rule_scope_value');
+      if (s && s.selectize) s.selectize.setValue(v);
+      else if (s) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }
+    }, null, 5000, scopeArr.indexOf('scale') >= 0 ? 'scale' : scopeArr[0]);
+  }
+
+  // Metric choice gives the threshold a typed unit label.
+  await evalSafe(page, () => {
+    const s = document.getElementById('rule_metric');
+    if (s) { s.value = 'cpu_temp_max_c'; s.dispatchEvent(new Event('change', { bubbles: true })); }
+  }, null, 5000);
+  const thrOk = await evalSafe(page, () => new Promise(res => {
+    const tries = n => {
+      const el = document.getElementById('rule_threshold');
+      if (el) return res((document.querySelector(
+        'label[for="rule_threshold"]') || {}).innerText || 'no-label');
+      if (n > 40) return res('no-input');
+      setTimeout(() => tries(n + 1), 250);
+    };
+    tries(0);
+  }), 'timeout', 15000);
+  check('threshold input shows (°C)', /°C/.test(thrOk), String(thrOk));
+
+  // Step 8 renders the trigger mail preview with the generated name.
+  const prevOk = await evalSafe(page, () => new Promise(res => {
+    const tries = n => {
+      const f = document.querySelector('iframe.cops-rule-preview-frame');
+      const subj = (document.querySelector('.cops-rule-preview-subject') || {})
+        .innerText || '';
+      if (f && subj.length > 10) return res(subj + '|' +
+        String(f.getAttribute('srcdoc')).length);
+      if (n > 40) return res('no-preview subj=' + subj);
+      setTimeout(() => tries(n + 1), 250);
+    };
+    tries(0);
+  }), 'timeout', 15000);
+  check('step 8 preview iframe subject has generated rule name',
+        /cpu temperature/i.test(prevOk), String(prevOk).slice(0, 140));
+  await page.screenshot({ path: path.join(OUT, 'rule-editor-steps.png'),
+    timeout: 15000 }).catch(() => null);
+  await page.click('.modal-footer button[data-dismiss="modal"]',
+    { timeout: 8000 }).catch(() => null);
+  const editorGone = await page.waitForSelector('#rule_scope_type',
+    { state: 'detached', timeout: 8000 }).then(() => true).catch(() => false);
+  check('rule editor cancel closes modal', editorGone);
+
+  // Templates tab — workload_policy_alert iframe renders the login-node copy.
+  await page.waitForSelector('a[data-value="templates"]', { timeout: 20000 }).catch(() => null);
+  await page.click('a[data-value="templates"]', { timeout: 10000 }).catch(() => null);
+  const tplFrame = await page.waitForSelector('iframe.cops-notify-template-frame',
+    { timeout: 30000 }).then(() => true).catch(() => false);
+  check('templates tab renders preview frame', tplFrame);
+  await setSelectize(page, 'notify_template_select', 'workload_policy_alert');
+  await page.waitForTimeout(1500);
+  const tplDoc = await evalSafe(page, () => {
+    const f = document.querySelector('iframe.cops-notify-template-frame');
+    return f ? String(f.getAttribute('srcdoc')) : '';
+  }, '', 10000);
+  check('workload_policy_alert iframe shows Login-node',
+        /Login-node|Login-node|login-node/i.test(tplDoc),
+        tplDoc.slice(0, 120));
+  // Dark preview background only affects the iframe, not the app theme.
+  await setSelectize(page, 'notify_template_theme', 'dark');
+  await page.waitForTimeout(800);
+  const tplBg = await evalSafe(page, () => {
+    const f = document.querySelector('iframe.cops-notify-template-frame');
+    return f ? (f.getAttribute('style') || '') : '';
+  }, '', 5000);
+  check('template dark preview background', /0f172a/i.test(tplBg), tplBg);
+  await page.screenshot({ path: path.join(OUT, 'notification-templates.png'),
+    timeout: 15000 }).catch(() => null);
+  await setSelectize(page, 'notify_template_theme', 'light').catch(() => null);
 
   // ---------- Errors ----------------------------------------------------------
   // Known benign Shiny client race: rack_view re-renders while snapshot

@@ -1,0 +1,917 @@
+# =============================================================================
+# R/workload_ui.R — Users & Workloads workspace (Phase 5b)
+#
+# Detection-only login-node workload console: overview KPIs, paged
+# Active Users / Processes / Violations tables (browser-side cursor
+# pagination against /api/v1/workloads/*), trend charts, and the policy
+# editor.  Every mutation is re-checked server-side; usernames are
+# masked (uid:N) unless the actor holds user:activity:read.
+# =============================================================================
+
+#' Control ids declared in the capability registry for this surface.
+COPS_WORKLOAD_UI_CONTROLS <- c(
+  "workload_overview", "workload_users_reveal", "workload_policies_save",
+  "workload_finding_ack", "workload_finding_suppress")
+
+#' Duration choices shared with the rule UI (seconds values).
+cops_workload_duration_choices <- function() {
+  c("Immediate" = "0", "30 seconds" = "30", "1 minute" = "60",
+    "2 minutes" = "120", "5 minutes" = "300", "10 minutes" = "600",
+    "15 minutes" = "900", "30 minutes" = "1800", "1 hour" = "3600",
+    "4 hours" = "14400", "1 day" = "86400", "7 days" = "604800")
+}
+
+cops_workload_suppress_choices <- function() {
+  c("1 hour" = "3600", "4 hours" = "14400",
+    "24 hours" = "86400", "7 days" = "604800")
+}
+
+cops_workload_threshold_unit <- function(type) {
+  switch(cops_or_dash(type, ""),
+    cpu = "% of one core", memory = "GiB", user_memory = "GiB",
+    user_cpu = "% summed", gpu = "GPU %", ai_workload = "confidence floor",
+    long_running = "% of one core", "%")
+}
+
+#' Humanize elapsed seconds ("2h 10m", "3d 4h").
+cops_workload_humanize <- function(seconds) {
+  s <- suppressWarnings(as.numeric(seconds))
+  if (!is.finite(s) || s < 0) return("—")
+  if (s < 60) return(sprintf("%ds", round(s)))
+  if (s < 3600) return(sprintf("%dm", round(s / 60)))
+  if (s < 86400) return(sprintf("%dh %dm", floor(s / 3600),
+                               round((s %% 3600) / 60)))
+  sprintf("%dd %dh", floor(s / 86400), round((s %% 86400) / 3600))
+}
+
+#' Freshness pill for one latest-sample row.
+cops_workload_freshness_pill <- function(sample, poll_interval_s = 120L) {
+  if (is.null(sample) || !length(sample))
+    return(cops_ds_pill("NO DATA", "muted"))
+  if (identical(as.integer(sample$ok), 0L))
+    return(cops_ds_pill(
+      sprintf("UNREACHABLE%s",
+              if (nzchar(cops_or_dash(sample$error_code, "")))
+                paste0(" — ", sample$error_code) else ""),
+      "bad"))
+  age <- tryCatch(
+    difftime(Sys.time(),
+             as.POSIXct(sample$collected_at, format = "%Y-%m-%dT%H:%M:%SZ",
+                        tz = "UTC"), units = "secs"),
+    error = function(e) NA)
+  if (!is.finite(as.numeric(age)))
+    return(cops_ds_pill("UNKNOWN", "muted"))
+  if (as.numeric(age) < 2 * poll_interval_s)
+    cops_ds_pill("LIVE", "good") else cops_ds_pill("STALE", "warn")
+}
+
+#' Module UI — one tabsetPanel of sub-tabs, each body lazy-rendered.
+cops_workload_ui <- function(id) {
+  ns <- shiny::NS(id)
+  shiny::div(class = "cops-workload",
+    shiny::tabsetPanel(id = ns("workload_tabs"), type = "pills",
+      shiny::tabPanel("Overview", value = "overview",
+        shiny::uiOutput(ns("workload_overview_body"))),
+      shiny::tabPanel("Active Users", value = "users",
+        shiny::uiOutput(ns("workload_users_body"))),
+      shiny::tabPanel("Processes & Workloads", value = "processes",
+        shiny::uiOutput(ns("workload_processes_body"))),
+      shiny::tabPanel("Resource Usage", value = "trends",
+        shiny::uiOutput(ns("workload_trends_body"))),
+      shiny::tabPanel("Violations", value = "violations",
+        shiny::uiOutput(ns("workload_violations_body"))),
+      shiny::tabPanel("Policies", value = "policies",
+        shiny::uiOutput(ns("workload_policies_body")))))
+}
+
+cops_workload_server <- function(id, authenticated, session_user,
+                                 session_token, session_capability_cached) {
+  shiny::moduleServer(id, function(input, output, session) {
+    ns <- session$ns
+    who <- function() cops_or_dash(
+      if (is.reactive(session_user)) session_user() else session_user, "")
+    can_view <- function() session_capability_cached("workload:view")
+    can_manage <- function() session_capability_cached("workload:policy:manage")
+    can_reveal <- function()
+      session_capability_cached("user:activity:read") ||
+      session_capability_cached("workload:users:reveal")
+
+    # Cached reactive — assigning a reactiveVal inside a render context
+    # self-invalidates the output and races Shiny's progress protocol.
+    nodes_react <- shiny::reactive({
+      res <- tryCatch(cops_svc_workload_nodes(who()),
+                      error = function(e) NULL)
+      if (isTRUE(res$ok)) res$data$nodes else data.frame()
+    })
+    nodes_for <- function() nodes_react()
+    node_choices <- function() {
+      n <- nodes_for()
+      hosts <- if (is.data.frame(n) && nrow(n))
+        sort(unique(as.character(n$node))) else character(0)
+      c("All protected nodes" = "", stats::setNames(hosts, hosts))
+    }
+
+    svc_guard <- function(capability) {
+      cops_guard_capability(authenticated, who(), capability, session,
+                            session_token = session_token)
+    }
+
+    # -- Overview -------------------------------------------------------------
+    output$workload_overview_body <- shiny::renderUI({
+      req(input$workload_tabs == "overview")
+      nodes <- nodes_for()
+      sel_node <- cops_or_dash(input$workload_node, "")
+      latest <- nodes
+      if (nzchar(sel_node) && is.data.frame(latest) && nrow(latest))
+        latest <- latest[latest$node == sel_node, , drop = FALSE]
+      ov <- tryCatch(cops_svc_workload_overview(who()),
+                     error = function(e) NULL)
+      pol <- tryCatch(cops_svc_workload_policies(who()),
+                      error = function(e) NULL)
+      cfg <- if (isTRUE(pol$ok)) pol$data$policies else list()
+      poll_s <- suppressWarnings(as.integer(cfg$poll_interval_s %||% 120L))
+      if (!is.finite(poll_s) || poll_s < 30L) poll_s <- 120L
+
+      # KPI aggregates over the selected scope's latest samples.
+      ok_rows <- if (is.data.frame(latest) && nrow(latest))
+        latest[latest$ok == 1L, , drop = FALSE] else latest[0, ]
+      hi <- tryCatch({
+        pg <- cops_workload_processes_page(
+          params = list(node = sel_node, limit = 200),
+          reveal_users = can_reveal())
+        df <- pg$rows
+        if (is.data.frame(df) && nrow(df))
+          sum(df$cpu_pct >= 100 |
+                df$rss_bytes >= 4 * 1024^3, na.rm = TRUE) else 0L
+      }, error = function(e) 0L)
+      active_viol <- 0L
+      if (isTRUE(ov$ok))
+        active_viol <- (ov$data$findings_firing %||% 0L) +
+          (tryCatch({ f <- cops_workload_findings_page(
+              params = list(state = "acknowledged", limit = 200))
+            if (is.data.frame(f$rows)) nrow(f$rows) else 0L },
+            error = function(e) 0L))
+      kpi_load <- if (nrow(ok_rows))
+        sprintf("load %s / %d cores",
+                format(round(mean(ok_rows$load1, na.rm = TRUE), 1), trim = TRUE),
+                sum(ok_rows$ncpu, na.rm = TRUE)) else "—"
+      kpi_mem <- if (nrow(ok_rows))
+        sprintf("%.0f %%", mean(ok_rows$memory_used_pct, na.rm = TRUE)) else "—"
+      freshness <- if (is.data.frame(latest) && nrow(latest))
+        tagList(lapply(seq_len(nrow(latest)), function(i) tagList(
+          span(class = "cops-workload-fresh-node", latest$node[i]),
+          cops_workload_freshness_pill(as.list(latest[i, , drop = FALSE]),
+                                       poll_s))))
+      else cops_ds_pill("NO DATA", "muted")
+      scope <- cfg$scope %||% list()
+      scope_parts <- c(
+        if (length(scope$protected_profiles))
+          sprintf("profiles: %s",
+                  paste(scope$protected_profiles, collapse = ", ")),
+        if (length(scope$protected_nodes))
+          sprintf("nodes: %s",
+                  paste(scope$protected_nodes, collapse = ", ")),
+        if (length(scope$excluded_nodes))
+          sprintf("excluded: %s",
+                  paste(scope$excluded_nodes, collapse = ", ")))
+      scope_txt <- if (length(scope_parts))
+        paste(scope_parts, collapse = " · ") else "scope: all profiles"
+
+      tagList(
+        div(class = "cops-workload-toolbar",
+          selectInput(ns("workload_node"), "Node",
+                      choices = node_choices(), selected = sel_node,
+                      width = "220px"),
+          div(class = "cops-workload-freshness", freshness)),
+        cops_ds_alert(
+          "CPU % is ps lifetime-average of one core — 400 % ≈ 4 cores averaged over the process lifetime, not an instantaneous reading",
+          "info"),
+        div(class = "cops-muted cops-workload-scope", scope_txt),
+        div(class = "cops-ds-kpi-grid",
+          cops_ds_kpi("Load", kpi_load, kind = "neutral"),
+          cops_ds_kpi("Memory used", kpi_mem, kind = "neutral"),
+          cops_ds_kpi("Active sessions",
+                      if (nrow(ok_rows)) sum(ok_rows$session_count,
+                                             na.rm = TRUE) else "—"),
+          cops_ds_kpi("Active users",
+                      if (nrow(ok_rows)) sum(ok_rows$user_count,
+                                             na.rm = TRUE) else "—"),
+          cops_ds_kpi("High-resource workloads", hi,
+                      kind = if (hi > 0) "warn" else "good"),
+          cops_ds_kpi("Active violations", active_viol,
+                      kind = if (active_viol > 0) "bad" else "good")))
+    })
+
+    # -- Active Users ----------------------------------------------------------
+    output$workload_users_body <- shiny::renderUI({
+      req(input$workload_tabs == "users")
+      reveal <- can_reveal()
+      cfg <- list(
+        kind = "workload_users", dataKey = "users",
+        endpoint = "api/v1/workloads/users", limit = 25L,
+        pageSizes = c(25L, 50L, 100L),
+        sort = "cpu_pct", direction = "desc",
+        emptyText = "No users on protected nodes in the latest sample.",
+        columns = list(
+          list(key = "user", label = "User", sort = "user"),
+          list(key = "node", label = "Node", sort = "node"),
+          list(key = "sessions", label = "Sessions", sort = "sessions"),
+          list(key = "processes", label = "Processes",
+               sort = "processes"),
+          list(key = "cpu_pct", label = "CPU %", sort = "cpu_pct"),
+          list(key = "cores", label = "Cores-eq"),
+          list(key = "rss_bytes", label = "RSS GiB",
+               sort = "rss_bytes")),
+        bindFilters = list(
+          list(param = "q", sel = paste0("#", ns("workload_users_q")),
+               debounce = 280L),
+          list(param = "node", sel = paste0("#", ns("workload_users_node")))))
+      tagList(
+        div(class = "cops-workload-toolbar",
+          selectInput(ns("workload_users_node"), "Node",
+                      choices = node_choices(), width = "200px"),
+          textInput(ns("workload_users_q"), NULL,
+                    placeholder = "Search user/uid…", width = "200px"),
+          if (!reveal)
+            span(class = "cops-workload-lock cops-ds-pill muted",
+                 shiny::icon("lock"),
+                 "usernames masked — requires user:activity:read")
+          else span(`data-workload-reveal` = "workload_users_reveal")),
+        div(id = ns("workload_users_table"),
+            class = "cops-asset-table-wrap"),
+        tags$script(shiny::HTML(sprintf(
+          paste0("(function(){var el=document.getElementById(%s);",
+                 "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+                 "})();"),
+          jsonlite::toJSON(ns("workload_users_table"), auto_unbox = TRUE),
+          jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
+    })
+
+    # -- Processes & Workloads ---------------------------------------------------
+    output$workload_processes_body <- shiny::renderUI({
+      req(input$workload_tabs == "processes")
+      cfg <- list(
+        kind = "workload_processes", dataKey = "processes",
+        endpoint = "api/v1/workloads/processes", limit = 25L,
+        pageSizes = c(25L, 50L, 100L),
+        sort = "cpu_pct", direction = "desc",
+        detailInput = ns("workload_proc_view"),
+        emptyText = "No processes match this filter.",
+        columns = list(
+          list(key = "user", label = "User", sort = "user"),
+          list(key = "node", label = "Node", sort = "node"),
+          list(key = "pid", label = "PID", sort = "pid"),
+          list(key = "comm", label = "Command", sort = "comm"),
+          list(key = "cpu_pct", label = "CPU %", sort = "cpu_pct"),
+          list(key = "rss_bytes", label = "RSS", sort = "rss_bytes"),
+          list(key = "elapsed_s", label = "Runtime",
+               sort = "elapsed_s"),
+          list(key = "classification", label = "Class",
+               sort = "classification"),
+          list(key = "finding_state", label = "Policy"),
+          list(key = "view", label = "")),
+        bindFilters = list(
+          list(param = "node", sel = paste0("#", ns("workload_proc_node"))),
+          list(param = "classification",
+               sel = paste0("#", ns("workload_proc_class"))),
+          list(param = "q", sel = paste0("#", ns("workload_proc_q")),
+               debounce = 280L),
+          list(param = "min_cpu", sel = paste0("#", ns("workload_proc_mincpu")),
+               debounce = 400L)))
+      tagList(
+        div(class = "cops-workload-toolbar",
+          selectInput(ns("workload_proc_node"), "Node",
+                      choices = node_choices(), width = "180px"),
+          selectInput(ns("workload_proc_class"), "Classification",
+            choices = c("All" = "", "System" = "system",
+                        "Interactive" = "interactive",
+                        "Slurm step" = "slurm_step",
+                        "AI candidate" = "ai_candidate",
+                        "Compute" = "compute", "Unknown" = "unknown"),
+            width = "160px"),
+          textInput(ns("workload_proc_q"), NULL,
+                    placeholder = "Search command…", width = "180px"),
+          numericInput(ns("workload_proc_mincpu"), "Min CPU %",
+                       value = NA, min = 0, width = "110px")),
+        div(id = ns("workload_proc_table"),
+            class = "cops-asset-table-wrap"),
+        uiOutput(ns("workload_proc_detail")),
+        tags$script(shiny::HTML(sprintf(
+          paste0("(function(){var el=document.getElementById(%s);",
+                 "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+                 "})();"),
+          jsonlite::toJSON(ns("workload_proc_table"), auto_unbox = TRUE),
+          jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
+    })
+
+    proc_sel <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$workload_proc_view, {
+      proc_sel(cops_registry_str(input$workload_proc_view))
+    }, ignoreInit = TRUE)
+
+    output$workload_proc_detail <- shiny::renderUI({
+      key <- proc_sel()
+      if (is.null(key) || !nzchar(key)) return(NULL)
+      parts <- strsplit(key, ":", fixed = TRUE)[[1L]]
+      if (length(parts) < 2L) return(NULL)
+      node <- parts[1L]; pid <- suppressWarnings(as.integer(parts[2L]))
+      pg <- tryCatch(cops_workload_processes_page(
+        params = list(node = node), reveal_users = can_reveal()),
+        error = function(e) NULL)
+      row <- NULL
+      if (!is.null(pg) && nrow(pg$rows)) {
+        m <- pg$rows[pg$rows$pid == pid, , drop = FALSE]
+        if (nrow(m)) row <- as.list(m[1L, , drop = FALSE])
+      }
+      cops_ds_card(title = sprintf("Process %s on %s", pid, node),
+        if (is.null(row)) cops_ds_alert("process no longer in latest sample",
+                                        "warn")
+        else tagList(
+          div(class = "cops-muted",
+            sprintf("%s (uid %s) — %s %% CPU, %.1f GiB RSS, running %s",
+                    row$user, row$uid, row$cpu_pct,
+                    row$rss_bytes / 1024^3,
+                    cops_workload_humanize(row$elapsed_s))),
+          if (identical(row$classification, "ai_candidate"))
+            div(class = "cops-muted",
+              sprintf("Possible AI workload — review required (confidence: %s)",
+                      cops_or_dash(row$confidence, "unknown"))),
+          if (nzchar(cops_or_dash(row$finding_state, "")))
+            div(class = "cops-muted",
+              sprintf("Policy state: %s", row$finding_state))))
+    })
+
+    # -- Resource Usage (trends) --------------------------------------------------
+    output$workload_trends_body <- shiny::renderUI({
+      req(input$workload_tabs == "trends")
+      tagList(
+        div(class = "cops-workload-toolbar",
+          selectInput(ns("workload_trend_node"), "Node",
+                      choices = node_choices(), width = "200px"),
+          selectInput(ns("workload_trend_hours"), "Range",
+                      choices = c("6 hours" = 6L, "24 hours" = 24L,
+                                  "7 days" = 168L),
+                      selected = 24L, width = "140px")),
+        div(class = "cops-muted",
+          paste("Whole-node load and memory are node-level aggregates;",
+                "per-user rows sum all of a user's processes;",
+                "per-process CPU % is the ps lifetime average, not an",
+                "instantaneous utilization reading.")),
+        uiOutput(ns("workload_trend_charts")))
+    })
+
+    output$workload_trend_charts <- shiny::renderUI({
+      req(input$workload_trend_node)
+      res <- tryCatch(cops_svc_workload_trend(who(),
+                        input$workload_trend_node,
+                        input$workload_trend_hours %||% 24L),
+                      error = function(e) NULL)
+      if (!isTRUE(res$ok))
+        return(cops_ds_alert(
+          res$error$message %||% "trend unavailable", "warn"))
+      tr <- res$data$trend
+      if (!is.data.frame(tr) || !nrow(tr))
+        return(div(class = "cops-muted", "No samples in range."))
+      epoch <- suppressWarnings(as.numeric(as.POSIXct(
+        paste0(tr$hour, ":00:00"), format = "%Y-%m-%dT%H:%M:%SZ",
+        tz = "UTC")))
+      hist <- data.frame(observed_epoch = epoch,
+                         load_1 = as.numeric(tr$load1),
+                         memory_pct = as.numeric(tr$memory_used_pct))
+      # Top-5 users from the node's latest sample.
+      tops <- tryCatch({
+        pg <- cops_workload_users_page(
+          params = list(node = input$workload_trend_node, limit = 5,
+                        sort = "cpu_pct", direction = "desc"),
+          reveal_users = can_reveal())
+        pg$rows
+      }, error = function(e) data.frame())
+      bar_list <- function(df, val, unit) {
+        if (!nrow(df)) return(div(class = "cops-muted", "—"))
+        mx <- max(as.numeric(df[[val]]), na.rm = TRUE)
+        if (!is.finite(mx) || mx <= 0) mx <- 1
+        div(lapply(seq_len(nrow(df)), function(i) {
+          pct <- round(100 * as.numeric(df[[val]][i]) / mx)
+          div(class = "cops-workload-bar-row",
+            span(class = "cops-workload-bar-label", df$user[i]),
+            div(class = "cops-workload-bar",
+                div(class = "cops-workload-bar-fill",
+                    style = sprintf("width:%d%%", pct))),
+            span(class = "cops-workload-bar-val",
+                 sprintf("%s %s",
+                         format(round(as.numeric(df[[val]][i]), 1),
+                                trim = TRUE), unit)))
+        }))
+      }
+      rss <- tops
+      if (nrow(rss))
+        rss <- rss[order(-as.numeric(rss$rss_bytes)), , drop = FALSE]
+      tagList(
+        div(class = "cops-workload-trend-grid",
+          div(class = "cops-node-history-chart-card",
+              cops_history_chart_svg(hist, "load_1")),
+          div(class = "cops-node-history-chart-card",
+              cops_history_chart_svg(hist, "memory_pct"))),
+        div(class = "cops-workload-trend-grid",
+          cops_ds_card(title = "Top users by CPU", bar_list(tops, "cpu_pct", "%")),
+          cops_ds_card(title = "Top users by RSS",
+                       if (nrow(rss))
+                         bar_list(rss, "rss_bytes", "B") else
+                         div(class = "cops-muted", "—"))))
+    })
+
+    # -- Violations ---------------------------------------------------------------
+    output$workload_violations_body <- shiny::renderUI({
+      req(input$workload_tabs == "violations")
+      cfg <- list(
+        kind = "workload_findings", dataKey = "findings",
+        endpoint = "api/v1/workloads/findings", limit = 25L,
+        pageSizes = c(25L, 50L, 100L),
+        sort = "last_seen", direction = "desc",
+        params = list(state = "active"),
+        detailInput = ns("workload_finding_view"),
+        canManage = can_manage(),
+        ackInput = ns("workload_finding_ack"),
+        suppressInput = ns("workload_finding_suppress"),
+        unsuppressInput = ns("workload_finding_unsuppress"),
+        emptyText = "No findings match this filter.",
+        columns = list(
+          list(key = "severity", label = "Severity", sort = "severity"),
+          list(key = "policy_id", label = "Policy"),
+          list(key = "node", label = "Node", sort = "node"),
+          list(key = "user", label = "Subject"),
+          list(key = "measured", label = "Measured"),
+          list(key = "first_seen", label = "First Seen",
+               sort = "first_seen"),
+          list(key = "duration", label = "Duration"),
+          list(key = "state", label = "State"),
+          list(key = "view", label = "")),
+        bindFilters = list(
+          list(param = "state", sel = paste0("#", ns("workload_f_state"))),
+          list(param = "severity",
+               sel = paste0("#", ns("workload_f_severity"))),
+          list(param = "node", sel = paste0("#", ns("workload_f_node"))),
+          list(param = "policy_id",
+               sel = paste0("#", ns("workload_f_policy"))),
+          list(param = "q", sel = paste0("#", ns("workload_f_q")),
+               debounce = 280L)))
+      pol <- tryCatch(cops_svc_workload_policies(who()),
+                      error = function(e) NULL)
+      pol_ids <- if (isTRUE(pol$ok))
+        vapply(pol$data$policies$policies %||% list(),
+               function(p) cops_or_dash(p$id, ""), character(1))
+      else character(0)
+      tagList(
+        div(class = "cops-workload-toolbar",
+          selectInput(ns("workload_f_state"), "State",
+            choices = c("Active (firing + recovering)" = "active",
+                        "Acknowledged" = "acknowledged",
+                        "Suppressed" = "suppressed",
+                        "Resolved" = "resolved",
+                        "All" = "all"), width = "200px"),
+          selectInput(ns("workload_f_severity"), "Severity",
+            choices = c("All" = "", "INFO", "WARNING", "HIGH",
+                        "CRITICAL"), width = "120px"),
+          selectInput(ns("workload_f_node"), "Node",
+                      choices = node_choices(), width = "200px"),
+          selectInput(ns("workload_f_policy"), "Policy",
+                      choices = c("All" = "",
+                                  stats::setNames(pol_ids, pol_ids)),
+                      width = "180px"),
+          textInput(ns("workload_f_q"), NULL,
+                    placeholder = "Search…", width = "160px"),
+          if (can_manage())
+            selectInput(ns("workload_suppress_duration"), "Suppress for",
+                        choices = cops_workload_suppress_choices(),
+                        width = "120px")),
+        div(id = ns("workload_findings_table"),
+            class = "cops-asset-table-wrap"),
+        uiOutput(ns("workload_finding_detail")),
+        tags$script(shiny::HTML(sprintf(
+          paste0("(function(){var el=document.getElementById(%s);",
+                 "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+                 "})();"),
+          jsonlite::toJSON(ns("workload_findings_table"), auto_unbox = TRUE),
+          jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
+    })
+
+    finding_sel <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$workload_finding_view, {
+      finding_sel(cops_registry_str(input$workload_finding_view))
+    }, ignoreInit = TRUE)
+
+    output$workload_finding_detail <- shiny::renderUI({
+      fid <- finding_sel()
+      if (is.null(fid) || !nzchar(fid)) return(NULL)
+      res <- tryCatch(cops_svc_workload_finding(who(), fid),
+                      error = function(e) NULL)
+      if (!isTRUE(res$ok) || is.null(res$data$finding)) return(NULL)
+      f <- res$data$finding
+      # Notification history: event row + outbox rows by event_id.
+      hist <- tryCatch({
+        con <- cops_notify_db()
+        on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+        ev <- if (nzchar(cops_or_dash(f$event_id, "")))
+          DBI::dbGetQuery(con,
+            "SELECT * FROM events WHERE event_id = ?",
+            params = list(f$event_id)) else data.frame()
+        ob <- if (nrow(ev))
+          DBI::dbGetQuery(con,
+            "SELECT message_id, template, status, attempt_count, error_summary FROM outbox WHERE event_id = ?",
+            params = list(f$event_id)) else data.frame()
+        list(events = ev, outbox = ob)
+      }, error = function(e) list(events = data.frame(),
+                                  outbox = data.frame()))
+      ev_pretty <- tryCatch(
+        jsonlite::toJSON(jsonlite::fromJSON(
+          cops_or_dash(f$evidence_json, "{}")), pretty = TRUE,
+          auto_unbox = TRUE),
+        error = function(e) cops_or_dash(f$evidence_json, ""))
+      cops_ds_card(title = sprintf("Finding %s", fid),
+        div(class = "cops-muted",
+          sprintf("%s · %s · %s · state %s", f$severity, f$policy_id,
+                  f$node, f$state)),
+        tags$pre(class = "cops-workload-evidence", as.character(ev_pretty)),
+        if (nrow(hist$events)) tagList(
+          h5("Notification history"),
+          tags$ul(lapply(seq_len(nrow(hist$events)), function(i) {
+            e <- hist$events[i, ]
+            tags$li(sprintf("%s — %s (%s)",
+                            cops_or_dash(e$event_type, "event"),
+                            cops_or_dash(e$status, "?"),
+                            cops_or_dash(e$last_seen, "")))
+          })),
+          if (nrow(hist$outbox)) tagList(
+            h5("Outbox"),
+            tags$ul(lapply(seq_len(nrow(hist$outbox)), function(i) {
+              o <- hist$outbox[i, ]
+              tags$li(sprintf("%s: %s%s",
+                              cops_or_dash(o$template, "mail"),
+                              cops_or_dash(o$status, "?"),
+                              if (nzchar(cops_or_dash(o$error_summary, "")))
+                                paste0(" — ", o$error_summary) else ""))
+            })))))
+    })
+
+    # --- finding actions: staged confirm -------------------------------
+    staged <- shiny::reactiveVal(NULL)
+
+    shiny::observeEvent(input$workload_finding_ack, {
+      fid <- cops_registry_str(input$workload_finding_ack)
+      req(nzchar(fid))
+      if (!svc_guard("workload:finding:ack")) return()
+      nonce <- cops_confirm_new_nonce()
+      staged(list(kind = "ack", id = fid, nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Acknowledge finding",
+        message = sprintf("Acknowledge finding %s? It stays acknowledged while the candidate persists.", fid),
+        confirm_label = "Acknowledge", severity = "info",
+        confirm_id = session$ns("workload_confirm"),
+        cancel_id = session$ns("workload_confirm_cancel"),
+        capture = "workload_ack_note",
+        request_id = nonce)
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$workload_finding_suppress, {
+      fid <- cops_registry_str(input$workload_finding_suppress)
+      req(nzchar(fid))
+      if (!svc_guard("workload:finding:suppress")) return()
+      nonce <- cops_confirm_new_nonce()
+      staged(list(kind = "suppress", id = fid, nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Suppress finding",
+        message = sprintf(
+          "Suppress notifications for finding %s for the selected duration (%s)?",
+          fid, names(cops_workload_suppress_choices())[
+            match(cops_or_dash(input$workload_suppress_duration, "3600"),
+                  cops_workload_suppress_choices())]),
+        confirm_label = "Suppress", severity = "warning",
+        confirm_id = session$ns("workload_confirm"),
+        cancel_id = session$ns("workload_confirm_cancel"),
+        request_id = nonce)
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$workload_finding_unsuppress, {
+      fid <- cops_registry_str(input$workload_finding_unsuppress)
+      req(nzchar(fid))
+      if (!svc_guard("workload:finding:suppress")) return()
+      nonce <- cops_confirm_new_nonce()
+      staged(list(kind = "unsuppress", id = fid, nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Unsuppress finding",
+        message = sprintf("Re-enable notifications for finding %s?", fid),
+        confirm_label = "Unsuppress", severity = "warning",
+        confirm_id = session$ns("workload_confirm"),
+        cancel_id = session$ns("workload_confirm_cancel"),
+        request_id = nonce)
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$workload_confirm, {
+      st <- staged()
+      if (is.null(st) ||
+          !cops_confirm_ok(input$workload_confirm, st$nonce)) return()
+      cops_confirm_dismiss(session)
+      staged(NULL)
+      res <- switch(st$kind,
+        ack = tryCatch(cops_svc_workload_finding_ack(
+          st$id, cops_or_dash(input$workload_ack_note, ""), who()),
+          error = function(e) NULL),
+        suppress = tryCatch({
+          secs <- suppressWarnings(as.numeric(
+            input$workload_suppress_duration %||% 3600))
+          if (!is.finite(secs) || secs < 60) secs <- 3600
+          until <- format(Sys.time() + secs, "%Y-%m-%dT%H:%M:%SZ",
+                          tz = "UTC")
+          cops_svc_workload_finding_suppress(st$id, until, who())
+        }, error = function(e) NULL),
+        unsuppress = tryCatch(cops_svc_workload_finding_unsuppress(
+          st$id, who()), error = function(e) NULL))
+      ok <- isTRUE(res$ok)
+      showNotification(
+        if (ok) sprintf("Finding %s: %s", st$id, st$kind)
+        else sprintf("%s failed: %s", st$kind,
+                     res$error$message %||% "error"),
+        type = if (ok) "message" else "error", session = session)
+      if (ok)
+        cops_paged_refresh(session, c(session$ns("workload_findings_table")))
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$workload_confirm_cancel, {
+      cops_confirm_dismiss(session); staged(NULL)
+    }, ignoreInit = TRUE)
+
+    # -- Policies ------------------------------------------------------------------
+    output$workload_policies_body <- shiny::renderUI({
+      req(input$workload_tabs == "policies")
+      res <- tryCatch(cops_svc_workload_policies(who()),
+                      error = function(e) NULL)
+      if (!isTRUE(res$ok))
+        return(cops_ds_alert(
+          res$error$message %||% "policy config unavailable", "warn"))
+      cfg <- res$data$policies
+      manage <- can_manage()
+      scope <- cfg$scope %||% list()
+      ex <- cfg$exemptions %||% list()
+      fleet <- tryCatch({
+        fl <- cops_agent_fleet()
+        col <- intersect(c("canonical_hostname", "os_hostname", "hostname"),
+                         names(fl))[1L]
+        if (length(col)) sort(unique(as.character(fl[[col]])))
+        else character(0)
+      }, error = function(e) character(0))
+      fleet <- fleet[nzchar(fleet)]
+      prof_keys <- names(COPS_PROFILES)
+      prof_labels <- stats::setNames(
+        vapply(prof_keys, function(k)
+          cops_or_dash(COPS_PROFILES[[k]]$label, k), character(1)),
+        prof_keys)
+
+      policy_card <- function(p) {
+        pid <- cops_or_dash(p$id, "policy")
+        pre <- paste0("pol_", gsub("[^A-Za-z0-9_]", "_", pid), "_")
+        unit <- cops_workload_threshold_unit(p$type)
+        div(class = "cops-workload-policy-card",
+          div(class = "cops-ds-form-row",
+            strong(sprintf("%s (%s)", pid, p$type)),
+            span(sprintf("severity %s · dry_run %s",
+                         cops_or_dash(p$severity, "WARNING"),
+                         if (isTRUE(p$dry_run)) "yes" else "no"))),
+          if (manage) tagList(
+            div(class = "cops-ds-form-row",
+              checkboxInput(ns(paste0(pre, "enabled")), "Enabled",
+                            value = isTRUE(p$enabled)),
+              selectInput(ns(paste0(pre, "severity")), "Severity",
+                choices = c("INFO", "WARNING", "HIGH", "CRITICAL"),
+                selected = cops_or_dash(p$severity, "WARNING"),
+                width = "140px"),
+              numericInput(ns(paste0(pre, "threshold")),
+                sprintf("Threshold (%s)", unit),
+                value = as.numeric(p$threshold %||% 0), width = "160px"),
+              selectInput(ns(paste0(pre, "recipients")), "Recipients",
+                choices = cops_rule_recipient_choices(),
+                selected = cops_or_dash(p$recipient_group, "administrators"),
+                width = "200px")),
+            div(class = "cops-ds-form-row",
+              selectInput(ns(paste0(pre, "min_duration")), "Min duration",
+                choices = cops_workload_duration_choices(),
+                selected = as.character(p$min_duration_s %||% 0),
+                width = "160px"),
+              selectInput(ns(paste0(pre, "trigger")), "Trigger after",
+                choices = cops_workload_duration_choices(),
+                selected = as.character(p$trigger_persistence_s %||% 0),
+                width = "160px"),
+              selectInput(ns(paste0(pre, "recovery")), "Recovery after",
+                choices = cops_workload_duration_choices(),
+                selected = as.character(p$recovery_persistence_s %||% 0),
+                width = "160px"),
+              selectInput(ns(paste0(pre, "cooldown")), "Cooldown",
+                choices = cops_workload_duration_choices(),
+                selected = as.character(p$cooldown_s %||% 0),
+                width = "160px")),
+            div(class = "cops-ds-form-row",
+              checkboxInput(ns(paste0(pre, "dry_run")),
+                            "Dry run (no mail)", value = isTRUE(p$dry_run)),
+              if (identical(p$type, "ai_workload"))
+                selectInput(ns(paste0(pre, "min_confidence")),
+                  "Min confidence",
+                  choices = c("low", "medium", "high"),
+                  selected = cops_or_dash(p$min_confidence, "medium"),
+                  width = "140px")))
+          else div(class = "cops-muted",
+            sprintf("enabled: %s · threshold %s %s · trigger %ss · recovery %ss · cooldown %ss · dry_run %s · recipients %s",
+                    isTRUE(p$enabled), p$threshold %||% 0, unit,
+                    p$trigger_persistence_s %||% 0,
+                    p$recovery_persistence_s %||% 0,
+                    p$cooldown_s %||% 0,
+                    if (isTRUE(p$dry_run)) "yes" else "no",
+                    cops_or_dash(p$recipient_group, "—"))))
+      }
+
+      ex_users <- vapply(ex$users %||% list(),
+                         function(u) cops_or_dash(u$user, ""), character(1))
+      tagList(
+        if (!manage)
+          cops_ds_alert("Read-only — workload:policy:manage required to edit.",
+                        "info"),
+        if (!isTRUE(res$data$valid) && length(res$data$errors))
+          cops_ds_alert(paste(res$data$errors, collapse = "; "), "warn"),
+        cops_config_panel("Scope",
+          if (manage) tagList(
+            selectInput(ns("workload_scope_profiles"), "Protected profiles",
+              choices = prof_labels,
+              selected = intersect(scope$protected_profiles %||% character(0),
+                                   prof_keys),
+              multiple = TRUE),
+            selectInput(ns("workload_scope_nodes"), "Protected nodes",
+              choices = stats::setNames(fleet, fleet),
+              selected = scope$protected_nodes %||% character(0),
+              multiple = TRUE),
+            selectInput(ns("workload_scope_excluded"), "Excluded nodes",
+              choices = stats::setNames(fleet, fleet),
+              selected = scope$excluded_nodes %||% character(0),
+              multiple = TRUE))
+          else div(class = "cops-muted",
+            sprintf("profiles %s · nodes %s · excluded %s",
+              paste(scope$protected_profiles %||% "—", collapse = ", "),
+              paste(scope$protected_nodes %||% "—", collapse = ", "),
+              paste(scope$excluded_nodes %||% "—", collapse = ", ")))),
+        cops_config_panel("Exemptions",
+          if (manage) tagList(
+            selectizeInput(ns("workload_ex_users"), "Exempt users",
+              choices = ex_users, selected = ex_users, multiple = TRUE,
+              options = list(create = TRUE)),
+            dateInput(ns("workload_ex_expires"), "Exemption expiry",
+                      value = NULL),
+            selectizeInput(ns("workload_ex_commands"), "Command allowlist",
+              choices = ex$commands %||% character(0),
+              selected = ex$commands %||% character(0), multiple = TRUE,
+              options = list(create = TRUE)))
+          else div(class = "cops-muted",
+            sprintf("users %s · commands %s",
+              paste(ex_users %||% "—", collapse = ", "),
+              paste(head(ex$commands %||% character(0), 8),
+                    collapse = ", ")))),
+        cops_config_panel("AI signatures",
+          if (manage)
+            div(class = "cops-workload-ai-table",
+              lapply(seq_along(cfg$ai_signatures %||% list()), function(i) {
+                sig <- cfg$ai_signatures[[i]]
+                div(class = "cops-ds-form-row",
+                  span(class = "cops-workload-ai-comm",
+                       cops_or_dash(sig$comm, "")),
+                  selectInput(ns(sprintf("workload_ai_conf_%d", i)), NULL,
+                    choices = c("low", "medium", "high"),
+                    selected = cops_or_dash(sig$confidence, "low"),
+                    width = "120px"),
+                  span(class = "cops-muted", cops_or_dash(sig$label, "")))
+              }))
+          else div(class = "cops-muted",
+            sprintf("%d signatures configured",
+                    length(cfg$ai_signatures %||% list())))),
+        div(lapply(cfg$policies %||% list(), policy_card)),
+        if (manage) div(class = "cops-ds-form-row",
+          cops_action_button(ns("workload_policies_save"), "Save policies",
+                             class = "btn btn-primary"),
+          cops_action_button(ns("workload_policies_test"),
+                             "Test against latest sample",
+                             class = "btn btn-default")),
+        uiOutput(ns("workload_policy_test_out")))
+    })
+
+    # Assemble the edited config from the policy form inputs.
+    collect_policy_cfg <- function(cfg) {
+      out <- cfg
+      out$scope$protected_profiles <-
+        as.character(input$workload_scope_profiles %||% character(0))
+      out$scope$protected_nodes <-
+        as.character(input$workload_scope_nodes %||% character(0))
+      out$scope$excluded_nodes <-
+        as.character(input$workload_scope_excluded %||% character(0))
+      out$exemptions$commands <-
+        as.character(input$workload_ex_commands %||% character(0))
+      ex_users <- as.character(input$workload_ex_users %||% character(0))
+      exp <- input$workload_ex_expires
+      out$exemptions$users <- lapply(ex_users, function(u)
+        list(user = u, note = "", expires =
+          if (length(exp) && !is.na(exp)) format(exp) else NULL))
+      sigs <- cfg$ai_signatures %||% list()
+      for (i in seq_along(sigs)) {
+        v <- input[[sprintf("workload_ai_conf_%d", i)]]
+        if (!is.null(v)) sigs[[i]]$confidence <- as.character(v)
+      }
+      out$ai_signatures <- sigs
+      out$policies <- lapply(cfg$policies %||% list(), function(p) {
+        pre <- paste0("pol_", gsub("[^A-Za-z0-9_]", "_",
+                                   cops_or_dash(p$id, "policy")), "_")
+        gv <- function(key, dflt) {
+          v <- input[[paste0(pre, key)]]
+          if (is.null(v)) dflt else v
+        }
+        p$enabled <- isTRUE(gv("enabled", p$enabled))
+        p$severity <- as.character(gv("severity", p$severity))
+        p$threshold <- suppressWarnings(
+          as.numeric(gv("threshold", p$threshold %||% 0)))
+        p$min_duration_s <- suppressWarnings(
+          as.numeric(gv("min_duration", p$min_duration_s %||% 0)))
+        p$trigger_persistence_s <- suppressWarnings(
+          as.numeric(gv("trigger", p$trigger_persistence_s %||% 0)))
+        p$recovery_persistence_s <- suppressWarnings(
+          as.numeric(gv("recovery", p$recovery_persistence_s %||% 0)))
+        p$cooldown_s <- suppressWarnings(
+          as.numeric(gv("cooldown", p$cooldown_s %||% 0)))
+        p$dry_run <- isTRUE(gv("dry_run", p$dry_run))
+        p$recipient_group <- as.character(
+          gv("recipients", p$recipient_group))
+        if (identical(p$type, "ai_workload"))
+          p$min_confidence <- as.character(
+            gv("min_confidence", p$min_confidence %||% "medium"))
+        p
+      })
+      out
+    }
+
+    policy_test <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$workload_policies_save, {
+      if (!svc_guard("workload:policy:manage")) return()
+      res0 <- cops_svc_workload_policies(who())
+      if (!isTRUE(res0$ok)) return()
+      cfg <- collect_policy_cfg(res0$data$policies)
+      res <- tryCatch(cops_svc_workload_policies_save(cfg, who()),
+                      error = function(e)
+                        cops_error("invalid_request", conditionMessage(e)))
+      if (isTRUE(res$ok)) {
+        showNotification("Workload policies saved.", type = "message",
+                         session = session)
+      } else {
+        showNotification(res$error$message %||% "save failed",
+                         type = "error", duration = 12, session = session)
+      }
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$workload_policies_test, {
+      res0 <- cops_svc_workload_policies(who())
+      if (!isTRUE(res0$ok)) return()
+      cfg <- collect_policy_cfg(res0$data$policies)
+      node <- cops_or_dash(input$workload_node, "")
+      nodes <- nodes_for()
+      if (!nzchar(node) && is.data.frame(nodes) && nrow(nodes))
+        node <- as.character(nodes$node[1L])
+      latest <- if (is.data.frame(nodes) && nrow(nodes)) {
+        m <- nodes[nodes$node == node & nodes$ok == 1L, , drop = FALSE]
+        if (nrow(m)) as.list(m[1L, , drop = FALSE]) else NULL
+      } else NULL
+      policy_test(tryCatch({
+        if (is.null(latest))
+          list(ok = FALSE, msg = sprintf("no ok sample for %s", node))
+        else {
+          payload <- cops_workload_sample_payload(latest$sample_id)
+          payload$exemptions_uid_below <-
+            cfg$exemptions$system_uid_below %||% 1000L
+          gpu <- tryCatch(jsonlite::fromJSON(
+            cops_or_dash(latest$gpu_json, "null")), error = function(e) NULL)
+          hits <- lapply(cfg$policies %||% list(), function(p) {
+            if (!isTRUE(p$enabled)) return(NULL)
+            d <- cops_workload_candidates(p, payload, node_gpu = gpu)
+            if (!nrow(d)) return(NULL)
+            d$policy_id <- p$id; d
+          })
+          findings <- if (length(hits))
+            do.call(rbind, hits) else data.frame()
+          list(ok = TRUE, msg = sprintf(
+            "%d would-be finding(s) on %s", nrow(findings), node),
+            rows = findings)
+        }
+      }, error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
+    }, ignoreInit = TRUE)
+
+    output$workload_policy_test_out <- shiny::renderUI({
+      r <- policy_test()
+      if (is.null(r)) return(NULL)
+      if (!isTRUE(r$ok)) return(cops_ds_alert(r$msg, "warn"))
+      cops_ds_alert(paste0(r$msg,
+        if (nrow(r$rows %||% data.frame()))
+          paste0(": ", paste(utils::head(r$rows$user, 10), collapse = ", "))
+        else ""), "info")
+    })
+  })
+}

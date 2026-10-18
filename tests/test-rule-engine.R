@@ -373,6 +373,42 @@ stopifnot(retry_row$status == "RETRY", retry_row$attempt_count == 1,
           grepl("temporary failure", retry_row$error_summary, fixed = TRUE))
 cat("OK\n")
 
+cat("evaluation diagnostics: ")
+diag_rule <- cops_rule_default("Diag", "cpu_temp_max_c")
+diag_rule$recipient_group <- "hardware"
+diag_rule$scope_type <- "cluster"
+diag_rule$scope_value <- "nosuchcluster"
+diag_rule <- cops_rule_save(diag_rule, con, "tester")
+stored <- cops_rule_get(diag_rule$rule_id, con)
+joined <- paste(cops_rule_explain(stored, list(nodes = list()), con), collapse = "\n")
+stopifnot(grepl("Recipient group 'hardware' is enabled", joined, fixed = TRUE),
+          grepl("Scope matched zero nodes", joined, fixed = TRUE),
+          grepl("No notification event", joined, fixed = TRUE))
+COPS_NOTIFICATION_CFG$groups$disabled_group <- list(enabled = FALSE, recipients = list())
+diag_rule$recipient_group <- "disabled_group"
+DBI::dbExecute(con, "UPDATE notification_rules SET recipient_group = ? WHERE rule_id = ?",
+  params = list("disabled_group", diag_rule$rule_id))
+joined <- paste(cops_rule_explain(cops_rule_get(diag_rule$rule_id, con),
+  list(nodes = list()), con), collapse = "\n")
+stopifnot(grepl("Recipient group 'disabled_group' is disabled", joined, fixed = TRUE))
+ev_id <- "EV-DIAG-1"
+DBI::dbExecute(con,
+  paste0("INSERT INTO notification_rule_events (event_id, rule_id, hostname, event_type, ",
+         "severity, status, summary, details, triggered_at, last_seen, occurrence_count, test_mode) ",
+         "VALUES (?,?,?,?,?,?,?,?,?,?,?,0)"),
+  params = list(ev_id, diag_rule$rule_id, "comp221", "cpu_temp_max_c",
+                "HIGH", "OPEN", "s", "d", format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+                format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), 1L))
+mid <- cops_notify_queue(cops_notify_test_recipient(), "rule_alert", "s", "b",
+  event_id = ev_id, test_mode = TRUE, con = con)
+DBI::dbExecute(con, "UPDATE outbox SET status='SENT' WHERE message_id = ?",
+  params = list(mid))
+joined <- paste(cops_rule_explain(cops_rule_get(diag_rule$rule_id, con),
+  list(nodes = list()), con), collapse = "\n")
+stopifnot(grepl("Last event: EV-DIAG-1", joined, fixed = TRUE),
+          grepl("Last delivery: ACCEPTED (sendmail handoff)", joined, fixed = TRUE))
+cat("OK\n")
+
 DBI::dbDisconnect(con)
 unlink(tmp_db)
 unlink(tmp_auth)

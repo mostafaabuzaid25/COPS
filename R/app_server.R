@@ -189,6 +189,29 @@ server <- function(input, output, session) {
     req(input$main_nav == "Network Topology")
     cops_network_tab()
   })
+  output$workload_body <- renderUI({
+    req(input$main_nav == "Workloads")
+    if (!session_capability_cached("workload:view"))
+      return(div(class = "cops-muted",
+        "You do not have permission to view the Users & Workloads workspace."))
+    cops_workload_ui("workloads")
+  })
+
+  # Module server + workspace-open audit arm on the first tab activation.
+  workload_ready <- reactiveVal(FALSE)
+  observe({
+    if (!identical(input$main_nav, "Workloads") ||
+        !isTRUE(authenticated()) ||
+        !session_capability_cached("workload:view") ||
+        isTRUE(isolate(workload_ready()))) return()
+    workload_ready(TRUE)
+    tryCatch(cops_audit_log("workload.workspace.open",
+                            target = "workloads", result = "ok",
+                            actor = cops_or_dash(session_user(), ""),
+                            email = FALSE), error = function(e) NULL)
+    cops_workload_server("workloads", authenticated, session_user,
+                         session_token, session_capability_cached)
+  })
 
   # One-time post-auth wiring: the login page never opens the job stream,
   # and a Racks-only session never initializes the admin subsystems.

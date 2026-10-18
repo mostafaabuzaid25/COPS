@@ -64,6 +64,7 @@ source(file.path(base, "R", "rack_config.R"))
 source(file.path(base, "R", "job_store.R"))
 source(file.path(base, "R", "agent_store.R"))
 source(file.path(base, "R", "services", "agent_service.R"))
+source(file.path(base, "R", "services", "agent_release_policy.R"))
 source(file.path(base, "R", "services", "agent_update_service.R"))
 source(file.path(base, "R", "services", "identity_service.R"))
 # racks.csv live-truth sync (BMC-key upsert) — the canonical validator
@@ -171,7 +172,8 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       cops_svc_agent_update(p$asset_id %||% "",
                             desired_version = p$desired_version %||% "latest",
                             channel = p$channel %||% "production",
-                            actor = actor)
+                            actor = actor,
+                            override_channel = isTRUE(p$override_channel))
     },
     # Retry a terminal-failed update job — creates a NEW attempt with a
     # fresh request_id linked to the same parent chain, then dispatches
@@ -213,7 +215,8 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       p <- read_payload(args[2])
       cops_svc_agent_update_all(desired_version = p$desired_version %||% "latest",
                                 channel = p$channel %||% "production",
-                                actor = actor)
+                                actor = actor,
+                                override_channel = isTRUE(p$override_channel))
     },
     # Detached fleet-dispatch worker — spawned by cops_svc_agent_update_all
     # (never invoked through the API: the per-node preflight loop outlives
@@ -224,7 +227,8 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       cops_agent_update_all_run(p$group_id %||% "",
                                 p$version %||% p$desired_version %||% "latest",
                                 p$channel %||% "production",
-                                actor = p$actor %||% actor)
+                                actor = p$actor %||% actor,
+                                override_channel = isTRUE(p$override_channel))
     },
     "agent-update-all-status" = {
       p <- read_payload(args[2])
@@ -278,17 +282,19 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       # Seal stale journal rows the lease reaper can't see: node-driven
       # agent.install stages and legacy 'running' rows with no lease.
       tryCatch(cops_stale_jobs_reap(), error = function(e) 0L)
-      rel <- cops_agent_releases()
-      if (is.null(rel) || !nrow(rel)) {
+      targets <- cops_agent_rollout_targets()
+      if (is.null(targets) || !nrow(targets)) {
         list(ok = TRUE, data = list(ring = NULL, reason = "no releases",
                                     reconciled = reconciled))
       } else {
-        list(ok = TRUE, data = list(
-          version = rel$version[1],
-          reconciled = reconciled,
-          ring = cops_agent_rollout_tick(
-            as.character(rel$version[1]),
-            as.character(rel$channel[1] %||% "production"))))
+        rings <- lapply(seq_len(nrow(targets)), function(i) {
+          cops_agent_rollout_tick(
+            as.character(targets$version[i]),
+            as.character(targets$channel[i]))
+        })
+        names(rings) <- as.character(targets$channel)
+        list(ok = TRUE, data = list(reconciled = reconciled,
+                                    rings = rings))
       }
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     "release-register" = {

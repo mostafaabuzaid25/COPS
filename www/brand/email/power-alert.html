@@ -1,15 +1,10 @@
-<h1 class="email-title" style="font-size:22px; font-weight:700; color:#0f172a; margin:0 0 12px;">Power control action</h1>
-<p class="email-p" style="color:#475569; margin:0 0 14px;">A power control command was issued to a managed node.</p>
-
-<div class="email-section email-alert-warning" style="background:#f8fafc; border:1px solid #dbe3ee; border-left:4px solid #d97706; border-radius:8px; padding:20px; margin:16px 0;">
-  <h2 style="font-size:16px; color:#0f172a; margin:0 0 12px;">{{summary}}</h2>
-  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Hostname:</strong> {{hostname}}<br>
-  <strong style="color:#0f172a;">Cluster:</strong> {{cluster}}</p>
-  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Previous state:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{previous_value}}</span><br>
-  <strong style="color:#0f172a;">Target state:</strong> <span class="email-metric" style="font-family:Consolas,'Liberation Mono',Menlo,monospace; color:#0f172a; font-weight:600;">{{current_value}}</span></p>
-  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Output:</strong> {{details}}</p>
-  <p class="email-p" style="color:#475569; margin:0 0 14px;"><strong style="color:#0f172a;">Recommendation:</strong> {{recommendation}}</p>
-  <p class="email-p" style="color:#475569; margin:0; font-size:12px;">Timestamp: {{snapshot_timestamp}}</p>
-</div>
-
-<p class="email-p" style="color:#475569; margin:0 0 14px;">Open the <a href="{{cops_url}}" style="color:#155eef; text-decoration:underline;">COPS dashboard</a> to review the node.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 16px"><tr><td style="background:#ea580c1a;border-left:5px solid #ea580c;border-radius:8px;padding:14px 18px"><span style="display:inline-block;padding:2px 10px;border-radius:999px;background:#ea580c;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:.06em">POWER</span><h1 style="font-size:20px;font-weight:700;color:#0f172a;margin:10px 0 4px">Power action — {{hostname}}</h1><p style="font-size:13px;color:#334155;margin:0">{{summary}}</p></td></tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin:0 0 16px"><tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;width:40%">Host</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;overflow-wrap:anywhere">{{hostname}}</td></tr>
+<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;width:40%">Cluster</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;overflow-wrap:anywhere">{{cluster}}</td></tr>
+<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;width:40%">Previous state</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;overflow-wrap:anywhere">{{previous_value}}</td></tr>
+<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;width:40%">Target state</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;overflow-wrap:anywhere">{{current_value}}</td></tr>
+<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;width:40%">Output</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;overflow-wrap:anywhere">{{details}}</td></tr>
+<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;width:40%">Timestamp</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;overflow-wrap:anywhere">{{snapshot_timestamp}}</td></tr></table>
+<div style="margin:0 0 16px"><div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.08em;margin:0 0 6px">Recommended next action</div><p style="font-size:13px;color:#334155;margin:0 0 10px;overflow-wrap:anywhere">{{recommendation}}</p></div>
+<div style="margin:0 0 16px"><a href="{{cops_url}}" style="display:inline-block;background:#155eef;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:10px 20px;border-radius:6px">Open in COPS</a></div>
+<p style="font-size:11px;color:#94a3b8;margin:16px 0 0;border-top:1px solid #e2e8f0;padding-top:10px">Accepted by local sendmail — not a delivery confirmation · COPS Cluster Operations</p>

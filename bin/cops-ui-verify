@@ -121,6 +121,8 @@ export COPS_NOTIFY_SNAPSHOT="$WORK/notify-prev-snapshot.rds"
 export COPS_NOTIFICATIONS_CONFIG="$WORK/config/notifications.yml"
 export COPS_IPMI_CYCLE_FILE="$WORK/collection/cycle_min"
 export COPS_AGENT_CA_DIR="$WORK/agent-ca"
+# Fixture wheel index — the release picker reads $repo/pypi/packages.
+export COPS_AGENT_REPO_DIR="$WORK/agent-repo"
 # Deterministic management IP for the No-DNS install-mode check — the
 # fixture site.yml is the repo's real one, so pin the mgmt IP explicitly.
 export COPS_MGMT_IP="10.0.0.5"
@@ -131,6 +133,8 @@ export COPS_PROXY_SECRET_FILE="$WORK/proxy.secret"
 export COPS_SECURITY_CONFIG="$WORK/security.yml"
 export COPS_SNAPSHOT_RESTORE_LOCK="$WORK/snapshot-restore.lock"
 export COPS_SETUP_STATE_FILE="$WORK/setup.json"
+export COPS_WORKLOAD_DB="$WORK/workload.sqlite"
+export COPS_WORKLOAD_POLICIES_CONFIG="$WORK/config/workload_policies.yml"
 # site.yml is writable — the setup wizard saves site identity/mgmt/SMTP
 # keys through cops_site_config_path().  Give the fixture its own copy so
 # wizard writes land in $WORK, never in the repository's committed config.

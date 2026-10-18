@@ -9,7 +9,28 @@ cops_route_agents_update <- function(params, actor) {
     asset_id,
     desired_version = as.character(params$desired_version %||% "latest")[1L],
     channel = as.character(params$channel %||% "production")[1L],
-    actor = actor)
+    actor = actor,
+    override_channel = isTRUE(params$override_channel))
+}
+
+#' Dry-run fleet plan for a version/channel — the eligibility preview
+#' behind Update-All and rollout, gated on the read capability.
+cops_route_agents_update_preview <- function(params, actor) {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {
+    return(cops_error("forbidden", "Permission denied: agent.read"))
+  }
+  gate <- cops_agent_update_resolve_version(
+    as.character(params$version %||% "latest")[1L],
+    params$channel)
+  if (!isTRUE(gate$ok)) {
+    return(cops_error("invalid_request",
+                      sprintf("%s: %s", gate$error_code, gate$reason),
+                      data = list(error_code = gate$error_code)))
+  }
+  list(ok = TRUE, data = cops_update_fleet_plan(
+    gate$version, release_channel = gate$channel,
+    mode = as.character(params$mode %||% "fleet")[1L],
+    override_channel = isTRUE(params$override_channel)))
 }
 
 cops_route_agents_set_profile <- function(params, actor) {

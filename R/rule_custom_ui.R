@@ -176,8 +176,7 @@ cops_custom_rule_editor_modal <- function() {
                                 "Profile" = "node_type", "CPU nodes" = "cpu_nodes",
                                 "GPU nodes" = "gpu_nodes", "Has GPU" = "has_gpu"),
                     selected = "all", width = "180px"),
-        textInput("custom_rule_scope_value", "Scope value", value = "", width = "260px",
-                  placeholder = "e.g. pioneer, gput041, KH27"),
+        uiOutput("custom_rule_scope_value_ui"),
         selectInput("custom_rule_recipient_group", "Recipient group",
                     choices = c("None (store only)" = "", cops_rule_recipient_choices()),
                     selected = "", width = "200px")

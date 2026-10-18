@@ -443,35 +443,44 @@ cops_agent_ui <- function(id) {
           "Updates",
           shiny::br(),
           cops_config_panel(
-            "Release rollout",
-            subtitle = "Registered releases and per-channel rollout. Pinned assets are always skipped.",
-            icon_name = "upload",
-            shiny::uiOutput(ns("rollout_summary")),
-            shiny::fluidRow(
-              shiny::column(2, shiny::br(), shiny::actionButton(
-                ns("upd_all_go"), "Update All Agents",
-                icon = shiny::icon("rocket"),
-                class = "btn btn-sm btn-warning"))),
-            shiny::uiOutput(ns("upd_all_gate")),
-            shiny::uiOutput(ns("upd_all_out"))),
-          cops_config_panel(
-            "Request an agent update",
-            subtitle = "cops-updater performs pip install --upgrade cops-agent through the update API.",
+            "Agent Updates — release & target",
+            subtitle = "Pick a published release or let 'latest' resolve on a channel, then target a single agent or the fleet.",
             icon_name = "arrow-up",
             shiny::fluidRow(
-              shiny::column(3, shiny::uiOutput(ns("upd_asset_ui"))),
-              shiny::column(2, shiny::textInput(
-                ns("upd_version"), "Target version", value = "latest")),
+              shiny::column(3, shiny::uiOutput(ns("upd_release_ui"))),
               shiny::column(2, shiny::selectInput(
                 ns("upd_channel"), "Channel",
                 choices = c("production", "canary", "development"))),
-              shiny::column(2, shiny::br(), shiny::actionButton(
-                ns("upd_go"), "Update Agent",
-                icon = shiny::icon("upload"),
-                class = "btn btn-sm btn-primary"))),
+              shiny::column(2, shiny::selectInput(
+                ns("upd_mode"), "Target",
+                choices = c("Single agent" = "single",
+                            "Fleet (Update All)" = "fleet"))),
+              shiny::column(3, shiny::uiOutput(ns("upd_asset_ui"))),
+              shiny::column(2, shiny::uiOutput(ns("upd_override")))),
+            shiny::uiOutput(ns("upd_channel_note"))),
+          cops_config_panel(
+            "Eligibility preview",
+            subtitle = "Dry-run of the same fleet planner dispatch uses — exclusions and ring placement before anything is sent.",
+            icon_name = "search",
+            shiny::uiOutput(ns("upd_preview"))),
+          cops_config_panel(
+            "Dispatch",
+            icon_name = "rocket",
+            shiny::fluidRow(
+              shiny::column(3, shiny::br(), shiny::uiOutput(
+                ns("upd_go_ui")))),
+            shiny::uiOutput(ns("upd_all_gate")),
             shiny::uiOutput(ns("upd_out")),
-            shiny::br(),
-            shiny::h5("Recent update jobs"),
+            shiny::uiOutput(ns("upd_all_out"))),
+          cops_config_panel(
+            "Rollout progress",
+            subtitle = "Automatic ring rollout advances one ring per collector cycle; a failed/unconfirmed job stalls its ring for review.",
+            icon_name = "layer-group",
+            shiny::uiOutput(ns("rollout_progress"))),
+          cops_config_panel(
+            "Update jobs",
+            subtitle = "Per-asset update jobs, newest first. Select a failed job to retry.",
+            icon_name = "list",
             shiny::fluidRow(
               shiny::column(2, shiny::actionButton(
                 ns("job_retry"), "Retry selected job",
@@ -484,10 +493,10 @@ cops_agent_ui <- function(id) {
           shiny::br(),
           cops_config_panel(
             "Update policy",
-            subtitle = "Per-asset update policy and channel. Controllers default to manual/pinned.",
+            subtitle = "Per-asset update policy and channel. Controllers default to manual/pinned. Select one or more assets — the policy and channel apply to each.",
             icon_name = "sliders-h",
             shiny::fluidRow(
-              shiny::column(3, shiny::uiOutput(ns("pol_asset_ui"))),
+              shiny::column(4, shiny::uiOutput(ns("pol_asset_ui"))),
               shiny::column(2, shiny::selectInput(
                 ns("pol_policy"), "Policy",
                 choices = c("manual", "notify", "canary",
@@ -771,18 +780,55 @@ cops_agent_server <- function(id, actor) {
     shiny::observe({
       shiny::updateSelectInput(session, "fleet_cluster",
         choices = c("All", cops_asset_clusters()))
-      ch <- cops_asset_picker_choices()
-      if (length(ch)) {
-        shiny::updateSelectInput(session, "upd_asset", choices = ch)
-        shiny::updateSelectInput(session, "pol_asset", choices = ch)
-      }
     })
 
+    # The Updates/Policies tabs bind lazily, so their pickers take their
+    # choices at render time — init-time updateSelectInput messages are
+    # dropped for inputs that are not yet bound.
+    output$upd_release_ui <- shiny::renderUI({
+      shiny::selectInput(session$ns("upd_release"), "Release",
+        choices = tryCatch(cops_agent_release_choices(),
+                           error = function(e)
+                             c("Latest on channel" = "latest")))
+    })
     output$upd_asset_ui <- shiny::renderUI({
-      shiny::selectInput(session$ns("upd_asset"), "Asset", choices = "")
+      if (!identical(input$upd_mode, "single")) return(NULL)
+      shiny::selectInput(session$ns("upd_asset"), "Asset",
+        choices = tryCatch(cops_asset_picker_choices(),
+                           error = function(e) ""))
+    })
+    output$upd_override <- shiny::renderUI({
+      if (!isTRUE(tryCatch(
+        cops_is_permitted(who(), COPS_PERMISSIONS$agent.update),
+        error = function(e) FALSE))) return(NULL)
+      shiny::checkboxInput(
+        session$ns("upd_override_flag"),
+        "Override channel policy (audited)", value = FALSE)
     })
     output$pol_asset_ui <- shiny::renderUI({
-      shiny::selectInput(session$ns("pol_asset"), "Asset", choices = "")
+      shiny::selectizeInput(session$ns("pol_asset"), "Assets",
+        choices = tryCatch(cops_asset_picker_choices(),
+                           error = function(e) character(0)),
+        multiple = TRUE,
+        options = list(maxItems = 50,
+                       placeholder = "Search assets to update policy…"))
+    })
+    # Exact releases carry their registered channel — the channel control
+    # only resolves "latest".  Re-stamp it on every release change.
+    shiny::observeEvent(input$upd_release, {
+      ver <- cops_or_dash(input$upd_release, "latest")
+      if (identical(ver, "latest")) return()
+      shiny::updateSelectInput(session, "upd_channel",
+        selected = cops_update_channel_normalize(
+          cops_update_release_channel(ver)))
+    }, ignoreInit = TRUE)
+    output$upd_channel_note <- shiny::renderUI({
+      ver <- cops_or_dash(input$upd_release, "latest")
+      if (identical(ver, "latest")) return(NULL)
+      shiny::p(class = "cops-muted",
+        sprintf("Release %s is registered on the %s channel — the channel follows the release.",
+                ver, cops_update_channel_normalize(
+                  cops_update_release_channel(ver))))
     })
 
     output$fleet_summary <- shiny::renderUI({
@@ -988,53 +1034,242 @@ cops_agent_server <- function(id, actor) {
     }, options = list(pageLength = 10, dom = "tip"), rownames = FALSE)
 
     # --- Updates -----------------------------------------------------------
-    output$rollout_summary <- shiny::renderUI({
+    output$rollout_progress <- shiny::renderUI({
       fleet_refresh()
-      counts <- tryCatch(cops_rollout_channel_counts(),
-                         error = function(e) list())
-      if (!length(counts)) {
-        return(shiny::p(class = "cops-muted", "No agents registered."))
+      targets <- tryCatch(cops_agent_rollout_targets(),
+                          error = function(e) data.frame())
+      if (!is.data.frame(targets) || !nrow(targets)) {
+        return(shiny::p(class = "cops-muted",
+          "No registered AVAILABLE releases — nothing is rolling out."))
       }
-      rings <- c("development", "canary", "production")
-      tagList(div(class = "cops-ds-kpi-grid",
-        lapply(rings, function(ring) {
-          rc <- counts[[ring]]
-          if (is.null(rc) || !isTRUE(rc$n > 0)) {
-            return(cops_ds_kpi(tools::toTitleCase(ring), "0 assets",
-                               kind = "muted"))
-          }
-          cops_ds_kpi(tools::toTitleCase(ring),
-            sprintf("%d / %d current", rc$current %||% 0L, rc$n),
-            note = sprintf("%d manual · %d pinned",
-                           rc$manual %||% 0L, rc$pinned %||% 0L),
-            kind = if (ring == "production") "warn" else "info")
-        })))
+      tagList(lapply(seq_len(nrow(targets)), function(i) {
+        ver <- cops_or_dash(targets$version[i], "")
+        ch <- cops_update_channel_normalize(targets$channel[i])
+        rings <- tryCatch(cops_agent_rollout_status(ver, ch),
+                          error = function(e) list())
+        cops_ds_card(
+          title = sprintf("%s channel · %s",
+                          tools::toTitleCase(ch), ver),
+          compact = TRUE,
+          div(class = "cops-ds-kpi-grid",
+            lapply(rings, function(r) {
+              cops_ds_kpi(toupper(cops_or_dash(r$ring, "")),
+                sprintf("%d/%d current", r$done %||% 0L, r$total %||% 0L),
+                note = sprintf("%d in flight · %d failed",
+                               r$in_flight %||% 0L, r$failed %||% 0L),
+                kind = if (isTRUE(r$failed > 0)) "warn" else "info")
+            })))
+      }))
     })
 
+    # Shared update request — debounced so preview + dispatch always see
+    # the same release/channel/mode/asset/override tuple.
+    upd_inputs <- shiny::reactive({
+      list(version = cops_or_dash(input$upd_release, "latest"),
+           channel = cops_update_channel_normalize(input$upd_channel),
+           mode = if (identical(input$upd_mode, "fleet")) "fleet"
+                  else "manual",
+           asset_id = cops_or_dash(input$upd_asset, ""),
+           override = isTRUE(input$upd_override_flag))
+    })
+    upd_inputs_d <- shiny::debounce(upd_inputs, 300)
+
+    upd_preview_res <- shiny::reactive({
+      p <- upd_inputs_d()
+      cops_route_agents_update_preview(
+        list(version = p$version, channel = p$channel, mode = p$mode,
+             override_channel = p$override), who())
+    })
+
+    output$upd_preview <- shiny::renderUI({
+      res <- upd_preview_res()
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(cops_or_dash(
+          res$error$message %||% res$message, "preview failed"), "bad"))
+      }
+      plan <- res$data
+      ver <- cops_or_dash(plan$version, "")
+      ch <- cops_update_channel_normalize(plan$channel)
+      avail <- tryCatch(cops_agent_release_available(ver),
+                        error = function(e)
+                          list(ok = FALSE, reason = e$message))
+      all_rows <- rbind(plan$eligible, plan$excluded)
+      cur <- upd_inputs_d()
+      single_verdict <- NULL
+      if (identical(cur$mode, "manual") && nrow(all_rows)) {
+        hit <- all_rows[all_rows$asset_id == cur$asset_id, , drop = FALSE]
+        if (nrow(hit)) {
+          ok_row <- hit$reason[1L] %in% c("ok", "already_current")
+          single_verdict <- cops_ds_alert(sprintf(
+            "%s — %s", cops_or_dash(hit$hostname[1L], cur$asset_id),
+            if (ok_row && identical(hit$reason[1L], "already_current"))
+              "already current — dispatch only repairs/repairs reported drift"
+            else if (ok_row) "eligible for update"
+            else sprintf("excluded: %s", gsub("_", " ", hit$reason[1L]))),
+            if (ok_row) "good" else "warn")
+        } else {
+          single_verdict <- cops_ds_alert(
+            "Selected asset is not in the fleet plan.", "warn")
+        }
+      }
+      already <- plan$counts$by_reason$already_current %||% 0L
+      reason_rows <- NULL
+      if (length(plan$counts$by_reason)) {
+        reason_rows <- shiny::tags$details(
+          shiny::tags$summary("Excluded by reason"),
+          shiny::tags$ul(lapply(names(plan$counts$by_reason), function(r) {
+            shiny::tags$li(sprintf("%s — %d", gsub("_", " ", r),
+                                   plan$counts$by_reason[[r]]))
+          })))
+      }
+      affected <- NULL
+      if (nrow(all_rows)) {
+        show <- utils::head(all_rows, 50)
+        affected <- tagList(
+          div(class = "cops-muted cops-preview-caption",
+              "Affected assets"),
+          shiny::tags$table(
+          class = "table table-condensed cops-preview-table",
+          shiny::tags$thead(shiny::tags$tr(lapply(
+            c("Asset", "Profile", "Channel", "Policy",
+              "Installed \u2192 Target", "Ring", "Reason"),
+            shiny::tags$th))),
+          shiny::tags$tbody(lapply(seq_len(nrow(show)), function(i) {
+            shiny::tags$tr(
+              shiny::tags$td(cops_or_dash(show$hostname[i])),
+              shiny::tags$td(cops_or_dash(show$profile[i])),
+              shiny::tags$td(cops_or_dash(show$update_channel[i])),
+              shiny::tags$td(cops_or_dash(show$update_policy[i])),
+              shiny::tags$td(sprintf("%s \u2192 %s",
+                cops_or_dash(show$installed_version[i]), ver)),
+              shiny::tags$td(cops_or_dash(show$ring[i])),
+              shiny::tags$td(cops_or_dash(show$reason[i])))
+          }))))
+      }
+      tagList(
+        shiny::fluidRow(
+          shiny::column(6, cops_ds_dl(
+            cops_ds_kv("Resolved version", cops_ds_pill(ver, "info")),
+            cops_ds_kv("Release channel", cops_ds_pill(ch, "info")),
+            cops_ds_kv("Package",
+              if (isTRUE(avail$ok)) "wheel available"
+              else cops_or_dash(avail$reason, "unavailable")))),
+          shiny::column(6, div(class = "cops-ds-kpi-grid",
+            cops_ds_kpi("Eligible",
+              as.character(plan$counts$eligible %||% 0L), kind = "good"),
+            cops_ds_kpi("Excluded",
+              as.character(plan$counts$excluded %||% 0L),
+              kind = if (isTRUE(plan$counts$excluded > 0)) "warn" else "muted"),
+            cops_ds_kpi("Already current", as.character(already),
+                        kind = "muted")))),
+        if (!isTRUE(avail$ok))
+          cops_ds_alert(cops_or_dash(avail$reason,
+            "release package unavailable"), "bad") else NULL,
+        single_verdict,
+        reason_rows,
+        affected)
+    })
+
+    output$upd_go_ui <- shiny::renderUI({
+      res <- upd_preview_res()
+      ok <- isTRUE(res$ok)
+      fleet_mode <- identical(upd_inputs_d()$mode, "fleet")
+      n <- if (ok && fleet_mode) res$data$counts$eligible %||% 0L else 0L
+      cops_action_button(session$ns("upd_go"),
+        if (fleet_mode) sprintf("Update %d agents", n) else "Update agent",
+        icon = shiny::icon("upload"), class = "btn btn-sm btn-primary",
+        disabled = !ok)
+    })
+
+    # Dispatch always confirms through the shared overlay; the staged
+    # action (release/channel/mode/asset/override + nonce) is consumed by
+    # the confirm observer before anything is submitted.
+    upd_pending <- shiny::reactiveVal(NULL)
+    upd_state <- shiny::reactiveVal(NULL)
     upd_all_state <- shiny::reactiveVal(NULL)
     upd_all_group <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$upd_all_go, {
-      # Standardized parent job: submits in <1s; a jobs-worker runs the
-      # chunked fleet dispatch and each per-asset update_jobs row links
-      # back via group_id.  The idempotency key makes a double-click or
-      # proxy retry attach to the same sweep instead of forking one.
-      ver <- cops_or_dash(input$upd_version, "latest")
-      ch <- cops_or_dash(input$upd_channel, "production")
-      res <- cops_job_submit("agent.update_all",
-        parameters = list(version = ver, channel = ch),
-        actor = who(),
-        idempotency_key = cops_job_idem_key("agent.update_all",
-          "fleet", paste(ver, ch)))
-      res <- if (isTRUE(res$ok))
-        list(ok = TRUE, duplicate = isTRUE(res$duplicate),
-             data = list(group_id = res$job_id, desired_version = ver,
-                         channel = ch, state = "DISPATCHING"))
-        else list(ok = FALSE,
-                  error = list(message = cops_or_dash(res$message,
-                                                      "submit failed")))
-      upd_all_state(res)
-      gid <- cops_or_dash(res$data$group_id, "")
-      if (isTRUE(res$ok) && nzchar(gid)) upd_all_group(gid)
+
+    shiny::observeEvent(input$upd_go, {
+      res <- upd_preview_res()
+      if (!isTRUE(res$ok)) return()
+      p <- upd_inputs_d()
+      fleet_mode <- identical(p$mode, "fleet")
+      name <- asset_display_name(p$asset_id)
+      nonce <- cops_confirm_new_nonce()
+      upd_pending(list(nonce = nonce, version = res$data$version,
+                       channel = res$data$channel, mode = p$mode,
+                       asset_id = p$asset_id, override = p$override,
+                       name = name))
+      cops_browser_confirm(session,
+        title = if (fleet_mode) "Dispatch fleet update?"
+                else "Dispatch agent update?",
+        message = sprintf("Update %s to %s on the %s channel?",
+          if (fleet_mode) sprintf("%d eligible agents",
+                                  res$data$counts$eligible %||% 0L)
+          else name, res$data$version,
+          cops_update_channel_normalize(res$data$channel)),
+        confirm_label = "Dispatch update",
+        severity = if (isTRUE(p$override)) "danger" else "warning",
+        details = list(Version = res$data$version,
+          Channel = cops_update_channel_normalize(res$data$channel),
+          Target = if (fleet_mode) "Fleet (Update All)" else name),
+        body = if (isTRUE(p$override)) shiny::p(
+          style = "color:#c0392b;font-weight:600;",
+          "Channel override is enabled — this dispatch bypasses the ",
+          "release-channel audience check and is recorded in the audit ",
+          "log.") else NULL,
+        confirm_id = session$ns("upd_confirm"),
+        cancel_id = session$ns("upd_cancel"),
+        request_id = nonce)
+    })
+    shiny::observeEvent(input$upd_cancel, {
+      upd_pending(NULL)
+      cops_confirm_dismiss(session)
+    })
+    shiny::observeEvent(input$upd_confirm, {
+      staged <- upd_pending()
+      if (is.null(staged) ||
+          !cops_confirm_ok(input$upd_confirm, staged$nonce)) return()
+      upd_pending(NULL)
+      cops_confirm_dismiss(session)
+      if (!isTRUE(tryCatch(
+        cops_is_permitted(who(), COPS_PERMISSIONS$agent.update),
+        error = function(e) FALSE))) {
+        upd_state(list(res = cops_error("forbidden",
+          "Permission denied: agent.update"), name = staged$name,
+          version = staged$version, channel = staged$channel))
+        return()
+      }
+      if (identical(staged$mode, "fleet")) {
+        # Standardized parent job: submits in <1s; a jobs-worker runs the
+        # chunked fleet dispatch and each per-asset update_jobs row links
+        # back via group_id.  The idempotency key makes a double-click or
+        # proxy retry attach to the same sweep instead of forking one.
+        res <- cops_job_submit("agent.update_all",
+          parameters = list(version = staged$version,
+            channel = staged$channel,
+            override_channel = staged$override),
+          actor = who(),
+          idempotency_key = cops_job_idem_key("agent.update_all",
+            "fleet", paste(staged$version, staged$channel)))
+        res <- if (isTRUE(res$ok))
+          list(ok = TRUE, duplicate = isTRUE(res$duplicate),
+               data = list(group_id = res$job_id,
+                           desired_version = staged$version,
+                           channel = staged$channel, state = "DISPATCHING"))
+          else list(ok = FALSE,
+                    error = list(message = cops_or_dash(res$message,
+                                                        "submit failed")))
+        upd_all_state(res)
+        gid <- cops_or_dash(res$data$group_id, "")
+        if (isTRUE(res$ok) && nzchar(gid)) upd_all_group(gid)
+      } else {
+        res <- cops_svc_agent_update(staged$asset_id, staged$version,
+                                     staged$channel, actor = who(),
+                                     override_channel = staged$override)
+        upd_state(list(res = res, name = staged$name,
+                       version = staged$version, channel = staged$channel))
+      }
       refresh_all()
     })
     # Poll the dispatch worker's journal row until it seals — per-asset
@@ -1057,6 +1292,7 @@ cops_agent_server <- function(id, actor) {
       }
     })
     output$upd_all_gate <- shiny::renderUI({
+      if (!identical(input$upd_mode, "fleet")) return(NULL)
       if (isTRUE(tryCatch(cops_agent_update_all_enabled(),
                           error = function(e) FALSE))) return(NULL)
       cops_ds_alert(paste0(
@@ -1118,16 +1354,6 @@ cops_agent_server <- function(id, actor) {
       else "production"
     }
 
-    upd_state <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$upd_go, {
-      aid <- input$upd_asset
-      name <- asset_display_name(aid)
-      res <- cops_svc_agent_update(aid, input$upd_version,
-                                   input$upd_channel, actor = who())
-      upd_state(list(res = res, name = name, version = input$upd_version,
-                     channel = input$upd_channel))
-      refresh_all()
-    })
     output$upd_out <- shiny::renderUI({
       st <- upd_state()
       if (is.null(st)) return(NULL)
@@ -1161,7 +1387,7 @@ cops_agent_server <- function(id, actor) {
       aid <- input$row_update
       if (!nzchar(aid %||% "")) return()
       res <- cops_svc_agent_update(aid, "latest", asset_update_channel(aid),
-                                   actor = who())
+                                   actor = who(), override_channel = FALSE)
       row_update_state(list(res = res, name = asset_display_name(aid)))
       refresh_all()
     }, ignoreInit = TRUE)
@@ -1240,8 +1466,9 @@ cops_agent_server <- function(id, actor) {
         on.exit(cops_registry_close(con))
         cops_registry_query(con,
           "SELECT job_id, asset_id, state, desired_version, channel,
-                  detail, error_code, request_id, parent_id, attempt,
-                  preflight_json, created_at, dispatched_at, finished_at
+                  channel_override, detail, error_code, request_id,
+                  parent_id, attempt, preflight_json, created_at,
+                  dispatched_at, finished_at
            FROM update_jobs ORDER BY created_at DESC LIMIT 50")
       }, error = function(e) data.frame())
     })
@@ -1255,33 +1482,58 @@ cops_agent_server <- function(id, actor) {
         code <- cops_or_dash(jobs$error_code[i], "")
         if (nzchar(code)) sprintf("[%s] %s", code, det) else det
       }, character(1))
+      ovr <- vapply(seq_len(nrow(jobs)), function(i) {
+        if (isTRUE(as.integer(jobs$channel_override[i]) == 1L))
+          return(as.character(cops_ds_pill("OVERRIDE", "warn")))
+        ""
+      }, character(1))
       data.frame(Job = cops_or_dash_vec(jobs$job_id),
                  Attempt = ifelse(is.na(jobs$attempt), 1L, jobs$attempt),
                  Asset = cops_or_dash_vec(jobs$asset_id),
                  State = cops_or_dash_vec(jobs$state),
                  Version = cops_or_dash_vec(jobs$desired_version),
                  Channel = cops_or_dash_vec(jobs$channel),
+                 Override = ovr,
+                 Failure = cops_or_dash_vec(jobs$error_code),
                  Created = cops_or_dash_vec(jobs$created_at),
                  Finished = cops_or_dash_vec(jobs$finished_at),
                  Result = msg,
                  check.names = FALSE, stringsAsFactors = FALSE)
     }, options = list(pageLength = 15, dom = "tip",
                       autoWidth = TRUE, scrollX = FALSE),
-        rownames = FALSE, selection = "single")
+        escape = FALSE, rownames = FALSE, selection = "single")
 
     # --- Policies ----------------------------------------------------------
     pol_state <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$pol_apply, {
-      res <- cops_svc_agent_policy(input$pol_asset, input$pol_policy,
+      aids <- as.character(input$pol_asset %||% character(0))
+      if (!length(aids)) {
+        pol_state(list(per_asset = list(), msg = "select at least one asset"))
+        return()
+      }
+      per <- lapply(aids, function(aid) {
+        r <- cops_svc_agent_policy(aid, input$pol_policy,
                                    input$pol_channel, actor = who())
-      pol_state(res)
+        list(asset = aid, ok = isTRUE(r$ok),
+             message = cops_or_dash(r$error$message, ""))
+      })
+      pol_state(list(per_asset = per))
       refresh_all()
     })
     output$pol_out <- shiny::renderUI({
       res <- pol_state()
       if (is.null(res)) return(NULL)
-      if (isTRUE(res$ok)) return(cops_ds_alert("Policy updated.", "good"))
-      cops_ds_alert(res$error$message %||% "policy update failed", "bad")
+      per <- res$per_asset %||% list()
+      if (!length(per)) {
+        return(cops_ds_alert(cops_or_dash(res$msg, "nothing applied"),
+                             "warn"))
+      }
+      tagList(lapply(per, function(p) {
+        cops_ds_alert(sprintf("%s — %s", cops_or_dash(p$asset),
+          if (isTRUE(p$ok)) "policy updated"
+          else cops_or_dash(p$message, "policy update failed")),
+          if (isTRUE(p$ok)) "good" else "bad")
+      }))
     })
   })
 }
