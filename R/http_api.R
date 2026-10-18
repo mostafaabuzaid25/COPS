@@ -36,11 +36,13 @@ cops_api_metrics_note <- function(route, ms, bytes, status) {
   m$requests <- m$requests + 1L
   m$bytes <- m$bytes + bytes
   if (status >= 400L) m$errors <- m$errors + 1L
+  if (status == 429L) m$rate_limited <- (m$rate_limited %||% 0L) + 1L
   if (ms >= cops_api_slow_ms()) m$slow <- m$slow + 1L
   e <- if (exists(route, envir = m$routes)) get(route, envir = m$routes)
-       else list(n = 0L, total_ms = 0, durs = numeric(0))
+       else list(n = 0L, total_ms = 0, durs = numeric(0), errors = 0L)
   e$n <- e$n + 1L
   e$total_ms <- e$total_ms + ms
+  if (status >= 400L) e$errors <- (e$errors %||% 0L) + 1L
   # Bounded ring for p50/p95/p99 — last 200 samples per route.
   e$durs <- (c(e$durs, ms))[max(1L, length(e$durs) - 198L):length(e$durs) + 1L]
   assign(route, e, envir = m$routes)
@@ -53,12 +55,14 @@ cops_api_metrics_snapshot <- function() {
     e <- get(r, envir = m$routes)
     d <- sort(e$durs)
     q <- function(p) if (length(d)) d[max(1L, ceiling(length(d) * p))] else 0
-    list(requests = e$n, mean_ms = round(e$total_ms / max(1, e$n), 1),
+    list(requests = e$n, errors = as.integer(e$errors %||% 0L),
+         mean_ms = round(e$total_ms / max(1, e$n), 1),
          p50_ms = round(q(.50), 1), p95_ms = round(q(.95), 1),
          p99_ms = round(q(.99), 1))
   })
   names(routes) <- ls(m$routes)
   list(requests = m$requests, slow_requests = m$slow, errors = m$errors,
+       rate_limited = as.integer(m$rate_limited %||% 0L),
        bytes_sent = m$bytes,
        uptime_s = round(as.numeric(difftime(Sys.time(), m$started,
                                             units = "secs")), 1),
