@@ -27,6 +27,9 @@ extrapolated):
 | `python3 tests/test_agent_profile.py` | ✅ 50 tests |
 | `python3 tests/test_agent.py` | ✅ 45 tests |
 | `python3 tests/test_agent_bmc_detect.py` | ✅ 6 tests |
+| `python3 tests/test_netselect.py` / `test-install-netselect.py` | ✅ 21 + 11 tests |
+| `python3 tests/test_edge_substitution.py` / `test_edge_concurrency.py` / `test_edge_progress.py` | ✅ 4 + 5 + 9 tests |
+| `bash tests/test-fresh-node-e2e.sh` | ✅ **59 passed, 0 failed** — sandboxed clean-slate install (unshare+bwrap): embedded selector pinned fixture NIC, proven edge_ip persisted, begin-HTTP-500 aborts install, no legacy credential prompt |
 | `Rscript --vanilla tests/test-inventory-live-truth.R` / `test-inventory-sync.R` / `test-inventory-edit.R` *(new)* | ✅ OK |
 | `Rscript --vanilla tests/test-agent-ui.R` | ✅ OK — caught the capability-memo POSIXct deny-all defect mid-session; passes after the numeric-epoch fix |
 | `Rscript --vanilla tests/test-agent-identity.R` | ✅ OK |
@@ -42,7 +45,7 @@ extrapolated):
 | `Rscript --vanilla tests/test_*` remainder | ✅ **41/41 sweep PASS** (one stale assertion in `test-rule-suggested-name.R` updated to the Phase-3 copy, then green) |
 | `bash -n bin/cops-deployment-backup` + standalone backup | ✅ syntax OK; `rollback_ready:true`, integrity pass, restore rehearsal pass, 4,099-entry manifest clean |
 | `Rscript --vanilla tests/test-deployment-tools.R` | ✅ **deployment tools tests: OK** — backup verify, tamper detection, uninstall gates, second + sandbox backups all clean post-fix |
-| `./bin/cops-sanity-check` | ✅ **PASS 61 / WARN 5 / FAIL 0 / SKIP 2 → OVERALL WARN** — identical class to baseline (uncommitted tree, pre-existing collector warnings, libvirt duplicate-OS-IP) |
+| `./bin/cops-sanity-check` | ✅ **PASS 61 / WARN 5 / FAIL 0 / SKIP 2 → OVERALL WARN** — identical class to baseline (tree-state flag, pre-existing collector warnings, libvirt duplicate-OS-IP) |
 
 ## 2. Browser / UI verification
 

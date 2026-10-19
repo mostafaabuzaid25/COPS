@@ -13,6 +13,133 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Agent Updates workspace + update channel/policy authority
+
+- **One update authority** (`R/services/agent_release_policy.R`):
+  `COPS_UPDATE_CHANNELS` (`production`/`canary`/`development`),
+  `COPS_UPDATE_POLICIES` (`manual`/`notify`/`canary`/`automatic`/
+  `pinned`), `COPS_UPDATE_RINGS` (`ring0`–`ring5`), per-channel
+  audience, and `cops_update_eligibility()` — the single resolver the
+  API routes, rollout engine, preview and fleet sweep all share.
+- **Agent Updates workspace** (`R/agent_ui.R` +
+  `R/api/routes_agent_updates.R`): release picker bound to verified
+  published versions, channel and policy editors (single-asset and
+  multi-asset), fleet eligibility view, rollout preview, ring plan,
+  per-agent dispatch progress and update history.  Done requires
+  post-restart health + exact version + fresh heartbeat — an update
+  never completes on dispatch alone.
+
+### Notification rule editor modernization
+
+- **Structured rule creation** (`R/rule_ui.R`, `R/rule_server.R`):
+  dropdown scope selectors, typed metric thresholds with valid
+  operator sets, a guided stepper, suggested-name preview and email
+  validation — free-form expressions no longer reach the engine.
+- **Diagnostics + template preview** (`R/rule_engine.R`,
+  `R/notification_templates.R`, `R/notification_ui.R`): rule
+  evaluation diagnostics, a Templates tab with rendered preview and a
+  capability-gated test send; delivery status vocabulary is documented
+  in `docs/notifications.md`.
+
+### Users & Workloads — login-node policy monitoring
+
+- **Detection-only workload engine** (`R/workload_policy.R`,
+  `R/services/workload_service.R`, `bin/cops-workload-poll`): samples
+  per-user/per-process activity from protected login/head nodes via
+  the agent API (`/api/v1/agent/user-activity`, `/api/v1/processes`),
+  persists rollups to `workload.sqlite`, and evaluates configurable
+  policies (cpu/memory/elapsed/accelerator/AI-job signatures) through
+  a `pending → firing → recovering → resolved` finding state machine
+  with acknowledged/suppressed operator states.  The engine never
+  kills, suspends, migrates or mutates any process, job or scheduler.
+- **Policy config** (`config/workload_policies.yml`): per-policy
+  `protected_nodes`, thresholds, dry-run mode, exemptions and
+  allowlists; `notifications.max_events_per_cycle` caps per-cycle
+  event fan-out.
+- **API + workspace** (`R/api/routes_workloads.R`, `R/workload_ui.R`):
+  `/api/v1/workloads/*` overview/users/findings/policies routes behind
+  `workload.view` / `workload.policy.manage`; user identities are
+  masked unless the session holds `workload.users.reveal`.  Findings
+  enter the standard event → incident → outbox → notification
+  pipeline as category `WORKLOAD` (dry-run findings emit suppressed
+  events only).
+
+### Profile diagnostics + canonical inventory editor
+
+- **PROFILE DIAGNOSTICS** (`R/agent_ui.R`): the Identity card shows
+  detected profile, confidence, source, prior profile, detector
+  schema/staleness and provider evidence; `detection_gpu` evidence now
+  crosses the agent config → enrollment → heartbeat → registry path
+  (`agent/cops_agent/config.py`, `enroll.py`, `heartbeat.py`,
+  `R/agent_store.R`).
+- **Inventory editor** (`R/inventory_edit.R`): canonical rack/RU/
+  height/profile fields from registry vocabulary (`auto`, `compute`
+  and retired keys rejected), live-owned identity fields read-only, a
+  staged `cops_browser_confirm` preview, optimistic snapshot/conflict
+  check inside the mutation lock, and audited writes with a bounded
+  recent-history view (`cops_audit_recent()`).
+
+### API hardening + API Health
+
+- **Mutation guards** (`R/http_api.R`): `cops_api_mutation_guard()`
+  runs after authn/authz and before every mutating route — `413
+  payload_too_large` above `COPS_API_MAX_BODY` (1 MiB default),
+  `415 unsupported_media_type` for non-JSON bodies, and `429
+  rate_limited` with `Retry-After` from per-user **and** per-IP
+  sliding windows (`COPS_API_MUTATE_LIMIT`/`COPS_API_MUTATE_WINDOW`).
+  `cops_api_body()` (`R/read_models.R`) caps the read at limit+1 even
+  when `Content-Length` is absent or understated.
+- **API Health** (`GET /api/v1/metrics`, `R/api_health_ui.R`): route
+  request/error/latency stats plus dependency probes (registry DB,
+  auth runtime DB, snapshot generation/age, notification backlog);
+  Config → API Health renders it for `config:admin` only.
+
+### Backend performance (P11) + topology evidence
+
+- **Vectorized serialization** (`R/read_models.R`, `R/job_store.R`,
+  `R/collect.R`): data-frame→JSON assembly for assets, inventory,
+  jobs, children, history and domain endpoints replaces per-row
+  loops, preserving the `NA → null` wire shape.
+- **Indexes** (registry schema v14): placement-existence probes,
+  complete-placement expression sort, `jobs(started_at DESC,
+  updated_at DESC, id DESC)` default listing — EXPLAIN shows no
+  remaining temp B-trees on the benchmark routes.
+- **Write-path amortization**: per-request session touches coalesce to
+  a 60-second threshold (`R/auth_sessions.R`); capability checks carry
+  a 5-second memo with immediate eviction on in-app permission changes
+  (`R/auth_permissions.R`); auth config memoizes on file stat
+  (`R/auth_config.R`); rack node lookup uses a candidate table +
+  environment instead of repeated scans (`R/rack_config.R`).
+- **Dirty-diff correctness** (`R/collect.R`): the publish hash is
+  computed over serialized JSON with volatile timestamp keys removed —
+  R-object hashing missed JSON-visible changes and LLDP evidence
+  timestamps rebuilt the network model every cycle.
+- **Topology polish** (`R/network.R`, `R/network_tree.R`,
+  `www/network-topology.js`/`.css`): evidence/freshness provenance
+  chips separated from the cacheable topology structure, plus keyboard
+  interaction and ARIA state on interactive controls.
+- **Measured** (synthetic 2,000-asset / 20,000-job / 60-rack fixture):
+  `/assets` 127→27 ms p50, `/assets?placement=not_placed` 296→28,
+  `/inventory` 111→54, `/jobs` 105→42, `/landing` 225→38, cold rack
+  build 1,514→411 ms; readers stay at ~28 ms under a concurrent
+  writer; scaling is flat-to-mild through 10,000 assets
+  (`tests/bench-scale.R`, `docs/backend-performance.md`).
+
+### Deployment backup resilience + consolidation review
+
+- **`bin/cops-deployment-backup`**: per-entry resilient copy retries
+  past vanishing SQLite `-wal`/`-shm` siblings and lock files in live
+  runtime sources, worktree `tar` retries "file changed as we read
+  it", and manifest verification names the failing entries instead of
+  a bare mismatch count.  `tests/test-deployment-tools.R` sweeps stale
+  `cops-deploy-*` tempdirs left by killed runs (the leaked-dir disk
+  exhaustion that made the suite flaky).
+- **Review deliverables**:
+  `docs/review/full-system-consolidation-review.md` and
+  `docs/review/full-system-verification.md` document the audit,
+  consolidation decisions, measured results and remaining
+  manual-canary gates.
+
 ### Per-feed repeat intervals (dd/hh/mm) for built-in event feeds
 
 - Every built-in feed under **Config > Notifications > Settings & Routing >

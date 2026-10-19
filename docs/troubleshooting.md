@@ -302,6 +302,15 @@ but aren't:
   the driver at that instance again reproduces phantom failures.
   Always let the harness create a fresh fixture rather than reusing a
   kept one for assertion runs.
+- **Leaked fixture tempdirs fill the disk.** Killed R test processes
+  never run `tempdir()` cleanup, so aborted suites accumulate
+  `Rtmp*/cops-*` trees (a single `cops-deploy-*` run is ~12 GB).  When
+  `/` reaches 100%, unrelated tests fail with confusing symptoms —
+  `tests/test-deployment-tools.R` reported manifest/verify mismatches
+  that were really `cp`/`tar` dying on a full disk.  Check `df -h /`
+  and sweep stale `Rtmp*` dirs before assuming an app bug; the
+  deployment suite now sweeps `cops-deploy-*` leftovers older than a
+  day at startup.
 
 ## Useful focused tests
 
