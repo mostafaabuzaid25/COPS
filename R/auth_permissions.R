@@ -7,8 +7,15 @@ library(DBI)
 # Ensure safe app cache helpers are available when this module is loaded
 # outside of the full Shiny source order (e.g. tests or direct source).
 if (!exists("cops_app_cache_file", mode = "function")) {
-  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else if (file.exists(file.path("..", "R", "cache.R"))) file.path("..", "R", "cache.R") else file.path("..", "..", "R", "cache.R")
-  source(cache_path)
+  cache_roots <- unique(c(
+    Sys.getenv("COPS_BASE", ""), Sys.getenv("COPS_APP_DIR", ""),
+    getwd(), file.path(getwd(), ".."), file.path(getwd(), "..", "..")))
+  cache_roots <- cache_roots[nzchar(cache_roots)]
+  cache_files <- file.path(cache_roots, "R", "cache.R")
+  cache_path <- cache_files[file.exists(cache_files)][1L]
+  if (length(cache_path) == 1L && !is.na(cache_path))
+    sys.source(cache_path, envir = environment())
+  rm(cache_roots, cache_files, cache_path)
 }
 
 #' Default permission mapping. Admins can override via config/permissions.yml.

@@ -301,10 +301,13 @@ cops_workload_scope <- function(cfg, fleet = NULL) {
   } else as.character(fleet$profile %||% rep("", nrow(fleet)))
   in_scope <- (canon %in% profs) | (host %in% extra)
   in_scope <- in_scope & !(host %in% drop)
-  data.frame(asset_id = as.character(fleet$asset_id[in_scope]),
-             hostname = host[in_scope],
-             profile = canon[in_scope],
-             stringsAsFactors = FALSE)
+  # Full fleet rows — never a thin projection.  cops_agent_url() needs the
+  # route/TLS fields to reach the agent; stripping them turns every
+  # scheduled sweep into no_route.
+  out <- fleet[in_scope, , drop = FALSE]
+  out$hostname <- host[in_scope]
+  out$profile <- canon[in_scope]
+  out
 }
 
 #' Classify one data.frame of process rows against exemptions/signatures.

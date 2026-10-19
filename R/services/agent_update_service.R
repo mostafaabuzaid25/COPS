@@ -62,8 +62,26 @@ cops_agent_update_resolve_version <- function(desired_version,
     want <- if (is.null(channel)) cops_agent_latest_published_version()
       else cops_agent_update_latest_for_channel(channel)
     if (!nzchar(cops_or_dash(want, ""))) {
+      # Diagnostic: registered-but-unbuilt releases are the common cause —
+      # name them so the operator sees the publish step, not a mystery.
+      pending <- tryCatch({
+        con <- cops_registry_db(); cops_registry_init(con)
+        on.exit(cops_registry_close(con))
+        cops_registry_query(con, paste0(
+          "SELECT version FROM releases WHERE state = 'AVAILABLE'",
+          if (!is.null(channel))
+            sprintf(" AND channel = '%s'",
+                    gsub("'", "", cops_update_channel_normalize(channel)))
+          else ""))$version
+      }, error = function(e) character(0))
+      hint <- if (length(pending)) sprintf(
+        paste0(" (release %s registered AVAILABLE but its wheel was never ",
+               "built — publish it with bin/cops-repo-publish)"),
+        paste(pending, collapse = ", ")) else ""
       return(list(ok = FALSE, version = "", error_code = "INVALID_VERSION",
-                  reason = "no published cops-agent wheel to resolve 'latest'"))
+                  reason = paste0(
+                    "no published cops-agent wheel to resolve 'latest'",
+                    hint)))
     }
   }
   res <- cops_agent_release_available(want)

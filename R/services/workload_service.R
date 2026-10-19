@@ -40,11 +40,14 @@ cops_workload_fetch <- function(asset, fetch_fn = NULL, timeout = 15L) {
                     error = function(e) structure(
                       list(), class = "cops_fetch_error",
                       message = conditionMessage(e)))
+    # cops_curl_get_json wraps the endpoint body as {ok, output} — a
+    # refused/failed call must fail the node, not register ok=1 with an
+    # empty payload.
     if (inherits(res, "cops_fetch_error") || is.null(res) ||
-        !is.null(res$error_code))
+        !isTRUE(res$ok) || !is.null(res$error_code))
       return(list(ok = FALSE, error_code = cops_or_dash(
         res$error_code, "backend_unreachable")))
-    list(ok = TRUE, payload = res)
+    list(ok = TRUE, payload = res$output %||% list())
   }
   ua <- get_one("/api/v1/agent/user-activity")
   pr <- get_one("/api/v1/processes")

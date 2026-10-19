@@ -101,9 +101,19 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
     suppressWarnings(as.integer(sn$ncpu %||% sn$cpu$cores %||% NA)),
     suppressWarnings(as.numeric(sn$memory_used_pct %||%
                                   sn$memory$used_pct %||% NA)),
-    suppressWarnings(as.integer(user_activity$session_count %||%
-                                  user_activity$sessions %||% NA)),
-    suppressWarnings(as.integer(user_activity$active_users %||% NA)),
+    # session_count arrives as a count; the sessions fallback is a list of
+    # session objects.  active_users is a username list on the real agent
+    # payload but a bare count in older shapes — take length() then.
+    suppressWarnings(as.integer(
+      if (is.numeric(user_activity$session_count))
+        user_activity$session_count
+      else if (!is.null(user_activity$sessions))
+        length(user_activity$sessions) else NA)),
+    suppressWarnings(as.integer(
+      if (is.numeric(user_activity$active_users))
+        user_activity$active_users
+      else if (!is.null(user_activity$active_users))
+        length(user_activity$active_users) else NA)),
     tryCatch({ g <- sn$gpu %||% NULL
                if (is.null(g)) NA_character_ else
                  as.character(jsonlite::toJSON(g, auto_unbox = TRUE)) },

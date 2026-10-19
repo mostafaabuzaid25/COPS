@@ -430,4 +430,56 @@ gone2 <- DBI::dbGetQuery(con3, paste0(
   params = list(old_id))$n[1]
 expect_equal(gone2, 0L, "prune must drop the sample's process rows")
 
+# --- real-transport unwrap regression ----------------------------------------
+# cops_workload_fetch's non-fixture path consumed cops_curl_get_json's raw
+# {ok,output} wrapper as the payload — a refused curl read as ok=1 and real
+# samples never populated users/processes.  Stub the transport seam and pin
+# the contract: payload is the unwrapped data body; ok=FALSE fails the node.
+ua_body <- list(active_users = list("bob", "carol"), session_count = 3L,
+                sessions = list(list(), list(), list()),
+                users = list(list(user = "bob", uid = 1001, processes = 2,
+                                  cpu_pct = 10, rss_bytes = 1e8)))
+cops_agent_url <- function(asset, path, port = NULL)
+  sprintf("https://fixture.invalid:3835%s", path)
+cops_agent_tls <- function(asset = NULL) list(ca = NULL, cert = NULL, key = NULL)
+cops_agent_token <- function(asset = NULL) ""
+
+cops_curl_get_json <- function(url, ...)
+  list(ok = TRUE, output = if (grepl("user-activity", url)) ua_body
+                           else list(processes = mk_procs(
+                             proc(pid = 5L, comm = "hpcapp", cpu_pct = 300))))
+fr <- cops_workload_fetch(list(asset_id = "a-login1", hostname = "login01"))
+expect(isTRUE(fr$ok), "wrapped {ok,output} transport must fetch ok")
+expect_equal(fr$user_activity$session_count, 3L,
+             "payload must be the unwrapped data body")
+expect_equal(fr$processes$processes$comm[[1]], "hpcapp",
+             "processes payload must unwrap to the data body")
+
+cops_curl_get_json <- function(url, ...)
+  list(ok = FALSE, output = "curl: (7) Connection refused")
+fr2 <- cops_workload_fetch(list(asset_id = "a-login1", hostname = "login01"))
+expect(!isTRUE(fr2$ok) && identical(fr2$error_code, "backend_unreachable"),
+       "refused curl must fail the node, never report ok=1")
+
+# recorded sample must count list-shaped active_users/sessions, not NA them
+cops_curl_get_json <- function(url, ...)
+  list(ok = TRUE, output = if (grepl("user-activity", url)) ua_body
+                           else list(processes = mk_procs()))
+con4 <- wdb()
+sid <- cops_workload_record_sample("login01", TRUE, fr$user_activity,
+                                   mk_procs(), con = con4)
+row <- DBI::dbGetQuery(con4,
+  "SELECT user_count, session_count FROM workload_samples WHERE sample_id = ?",
+  params = list(sid))
+expect_equal(row$user_count, 2L,
+             "list-shaped active_users must record as its length")
+expect_equal(row$session_count, 3L,
+             "numeric session_count must pass through")
+nu <- DBI::dbGetQuery(con4,
+  "SELECT COUNT(*) n FROM workload_users WHERE sample_id = ?",
+  params = list(sid))$n[1]
+expect_equal(nu, 1L, "per-user rows must land from the unwrapped users list")
+
+rm(cops_agent_url, cops_agent_tls, cops_agent_token, cops_curl_get_json)
+
 cat("workload policy tests: OK\n")

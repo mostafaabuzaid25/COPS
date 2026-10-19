@@ -285,6 +285,48 @@ Check notification outbox/attempt state and the host mail logs.
 
 Expected behavior. Historical view is display-only and cannot authorize live power, scheduler, SEL-clear, or console mutation. Return to LIVE/current evidence and retry after normal authorization/safety checks pass.
 
+## Agent update fails with `INVALID_VERSION`
+
+`latest` resolves per channel against **two** requirements: a release
+row registered `AVAILABLE` *and* a matching wheel in the package index
+(`/var/lib/cops/agent-repo/pypi/packages`). A release registered but
+never published produces this error; the message names the release.
+
+- Check what the channel resolves to and which wheels exist:
+
+  ```bash
+  Rscript --vanilla -e 'source("R/services/agent_update_service.R"); print(cops_agent_update_latest_for_channel("production"))'
+  ls /var/lib/cops/agent-repo/pypi/packages/
+  ```
+
+- To make a registered version deployable, publish its wheel:
+  `bin/cops-repo-publish --version X.Y.Z` (builds from
+  `packaging/pypi/*/pyproject.toml`; verify the source tree is at the
+  intended release first).
+- Fleet **Update All** additionally requires the gate
+  (`agent_update_all: "1"` in `config/site.yml` or
+  `COPS_AGENT_UPDATE_ALL=1`) — it is intentionally disabled until
+  single-node update is proven reproducible.
+
+## Users & Workloads shows no data / `backend_unreachable`
+
+The workspace is populated by `bin/cops-workload-poll`, spawned on a
+schedule by `bin/cops-refresh` (interval from
+`config/workload_policies.yml` → `poll_interval_s`). Check
+`/var/log/cops-hpc-ops/workload-poll.log`:
+
+- **`cannot open file '.../R/cache.R'`** — a source path resolved
+  relative to the caller's cwd. Fixed: `auth_permissions.R` now tries
+  `COPS_BASE`/`COPS_APP_DIR` before cwd, and the poller exports
+  `COPS_BASE` from its own script path.
+- **Per-node `backend_unreachable`** — the agent API refused or timed
+  out on `<node>:3835`. The row is honest evidence, not missing data:
+  the node keeps a `ok=0` sample with the error code until its agent
+  responds. Check `cops-agent.service` on that node.
+- Empty tables across all nodes with no recent rows means the poller
+  isn't running: `systemctl status cops-hpc-ops-refresh.service` and
+  the poll log are the first stops.
+
 ## UI verification harness misbehaves
 
 `bin/cops-ui-verify` spins a seeded fixture on an ephemeral port and
@@ -311,6 +353,16 @@ but aren't:
   and sweep stale `Rtmp*` dirs before assuming an app bug; the
   deployment suite now sweeps `cops-deploy-*` leftovers older than a
   day at startup.
+- **Sweeping `/tmp` can break the *live* app.** A running R/Shiny
+  process keeps its `tempdir()` path cached — deleting
+  `/tmp/Rtmp<...>` out from under it makes every subsequent
+  `tempfile()` fail (curl configs, serializers), which surfaces as
+  broken UI panels, not disk errors.  Only remove `Rtmp*` dirs whose
+  owning PID is gone; confirm with
+  `lsof +D /tmp/RtmpX 2>/dev/null` or check
+  `/proc/<pid>/environ` for `TMPDIR`. If it already happened,
+  recreate the directory with the same owner/permissions — R resumes
+  without a restart.
 
 ## Useful focused tests
 

@@ -12,19 +12,25 @@ default:
       - nodes:view
       - sensors:view
       - inventory:view
+      - inventory:commission
       - jobs:view
       - jobs:details
       - node:drain
       - node:resume
       - collection:run
+      - agent:profile:manage
       - oob:view
       - oob:power:status
       - oob:sel:read
       - oob:sol:open
+      - oob:idrac:open
+      - oob:kvm:open
       - bmc:web:open
       - bmc:vnc:open
       # Deprecated alias — legacy grants keep satisfying bmc:vnc:open.
       - bmc:kvm:open
+      # Login-node workload console (masked users; no reveal or policy).
+      - workload:view
     cops-power:
       - bmc:view
       - bmc:power
@@ -40,6 +46,8 @@ default:
       - oob:sel:read
       - oob:sel:clear
       - oob:sol:open
+      - oob:idrac:open
+      - oob:kvm:open
       - bmc:web:open
       - bmc:vnc:open
       # Deprecated alias — legacy grants keep satisfying bmc:vnc:open.
@@ -52,6 +60,8 @@ default:
       - bmc:creds:manage
       - backup:manage
       - inventory:import
+      - inventory:view
+      - inventory:commission
     cops-notify-admin:
       - notifications:view
       - notifications:manage
@@ -75,6 +85,7 @@ default:
       - agent:enroll
       - agent:manage
       - agent:update
+      - agent:profile:manage
       - identity:read
       - identity:manage
       - user:activity:read
@@ -82,10 +93,16 @@ default:
       - host:shutdown
       - vm:read
       - vm:control
+      - workload:view
+      - workload:users:reveal
+      - workload:policy:manage
+      - workload:finding:ack
+      - workload:finding:suppress
     cops-agent-viewer:
       - agent:read
       - identity:read
       - vm:read
+      - workload:view
     cops-admin:
       - "*"
     root:
