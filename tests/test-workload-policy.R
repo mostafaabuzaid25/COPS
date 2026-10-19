@@ -136,6 +136,8 @@ procs <- mk_procs(
   proc(user = "bob", uid = 1001L, pid = 13L, comm = "ollama", cpu_pct = 400),
   proc(user = "bob", uid = 1001L, pid = 14L, comm = "python3", cpu_pct = 400),
   proc(user = "bob", uid = 1001L, pid = 15L, comm = "hpcapp", cpu_pct = 500),
+  proc(user = "bob", uid = 1001L, pid = 17L, comm = "node", cpu_pct = 400),
+  proc(user = "bob", uid = 1001L, pid = 18L, comm = "claude", cpu_pct = 50),
   proc(user = "bob", uid = 1001L, pid = 16L, comm = "idlething", cpu_pct = 1,
      rss_bytes = 1e6))
 cls <- cops_workload_classify(procs, cls_cfg)
@@ -145,12 +147,17 @@ expect_equal(unname(bycomm["sshd"]), "interactive", "sshd allowlisted")
 expect_equal(unname(bycomm["slurmtask"]), "slurm_step",
              "slurmstepd child must classify as slurm_step")
 expect_equal(unname(bycomm["ollama"]), "ai_candidate", "ollama AI signature")
-expect_equal(unname(bycomm["python3"]), "ai_candidate", "python3 AI signature")
+expect_equal(unname(bycomm["python3"]), "compute",
+             "generic python3 runtime is NOT AI evidence")
+expect_equal(unname(bycomm["node"]), "compute",
+             "generic node runtime is NOT AI evidence")
+expect_equal(unname(bycomm["claude"]), "ai_candidate",
+             "claude AI-agent signature")
 expect_equal(unname(bycomm["hpcapp"]), "compute", "ordinary compute")
 expect_equal(unname(bycomm["idlething"]), "unknown", "idle process")
 conf <- setNames(cls$confidence, procs$comm)
 expect_equal(unname(conf["ollama"]), "high", "ollama high confidence")
-expect_equal(unname(conf["python3"]), "low", "python3 low confidence")
+expect_equal(unname(conf["claude"]), "medium", "claude medium confidence")
 
 # slurm_step requires parent-chain evidence in the sample
 procs_no_parent <- mk_procs(
@@ -259,21 +266,28 @@ f <- DBI::dbGetQuery(con2,
 expect(nrow(f) >= 1, "aggregate user CPU must produce a finding")
 
 # --- AI confidence + dry_run -------------------------------------------------
-ai_cfg <- mk_cfg(policies = list(list(
-  id = "t_ai", type = "ai_workload", enabled = TRUE, severity = "WARNING",
-  threshold = 0, min_duration_s = 0, trigger_persistence_s = 0,
-  recovery_persistence_s = 60, cooldown_s = 3600, dry_run = TRUE,
-  recipient_group = "administrators", min_confidence = "medium")))
+# A "low" signature under min_confidence=medium must not fire; a generic
+# runtime comm absent from signatures must never be a candidate at all.
+ai_cfg <- mk_cfg(
+  ai_signatures = c(COPS_WORKLOAD_POLICY_DEFAULTS$ai_signatures,
+    list(list(comm = "weakllm", confidence = "low",
+              label = "weak signature"))),
+  policies = list(list(
+    id = "t_ai", type = "ai_workload", enabled = TRUE, severity = "WARNING",
+    threshold = 0, min_duration_s = 0, trigger_persistence_s = 0,
+    recovery_persistence_s = 60, cooldown_s = 3600, dry_run = TRUE,
+    recipient_group = "administrators", min_confidence = "medium")))
 ai_procs <- mk_procs(
-  proc(pid = 7001L, comm = "python3", cpu_pct = 300),
+  proc(pid = 7001L, comm = "weakllm", cpu_pct = 300),
+  proc(pid = 7003L, comm = "python3", cpu_pct = 300),
   proc(pid = 7002L, comm = "ollama", cpu_pct = 300))
 cops_workload_sweep(cfg = ai_cfg, now = t0 + 1000,
                     fetch_fn = mk_fetch(ai_procs), fleet = fleet1)
 f <- DBI::dbGetQuery(con2, paste0(
   "SELECT * FROM workload_findings WHERE policy_id = 't_ai' ",
-  "AND node='login01' AND comm = 'python3'"))
+  "AND node='login01' AND comm IN ('weakllm','python3')"))
 expect_equal(nrow(f), 0L,
-             "low-confidence python3 must not fire at min_confidence medium")
+             "low-confidence signature + non-signature runtime must not fire")
 f <- DBI::dbGetQuery(con2, paste0(
   "SELECT * FROM workload_findings WHERE policy_id = 't_ai' ",
   "AND node='login01' AND comm = 'ollama'"))

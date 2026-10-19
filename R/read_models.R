@@ -440,6 +440,7 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     "a.last_seen AS agent_last_seen, ",
     "COALESCE(a.agent_bmc_ip, a.bmc_ip) AS agent_bmc_ip, ",
     "a.profile AS agent_profile, ",
+    "a.desired_profile AS desired_profile, ",
     "(CASE WHEN COALESCE(i.rack,'') != '' AND COALESCE(i.ru,'') != '' ",
     "      AND COALESCE(i.profile,'') != '' THEN 1 ELSE 0 END) ",
     "  AS _complete ",

@@ -43,9 +43,13 @@ COPS_WORKLOAD_POLICY_DEFAULTS <- list(
     list(comm = "koboldcpp", confidence = "medium", label = "KoboldCpp"),
     list(comm = "lmstudio", confidence = "medium", label = "LM Studio"),
     list(comm = "localai", confidence = "medium", label = "LocalAI"),
-    list(comm = "python", confidence = "low", label = "Python runtime (generic)"),
-    list(comm = "python3", confidence = "low", label = "Python runtime (generic)"),
-    list(comm = "node", confidence = "low", label = "Node.js runtime (generic)")),
+    # AI agent CLIs observed as real workloads on protected nodes — a
+    # bare node/python comm is NOT evidence: generic runtimes stay
+    # "compute" by resource shape, never "possible AI".
+    list(comm = "claude", confidence = "medium", label = "Claude Code agent"),
+    list(comm = "codex", confidence = "medium", label = "Codex agent"),
+    list(comm = "aider", confidence = "medium", label = "Aider agent"),
+    list(comm = "llm", confidence = "medium", label = "llm CLI")),
   policies = list(
     list(id = "login_cpu", type = "cpu", enabled = TRUE, severity = "HIGH",
          threshold = 150, min_duration_s = 600,

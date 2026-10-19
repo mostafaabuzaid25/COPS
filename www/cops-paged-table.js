@@ -121,7 +121,7 @@
   // cops_agent_profile_select() port — per-row profile dropdown that the
   // delegated data-agent-profile change handler forwards to Shiny.
   // `current` arrives pre-normalized server-side (canonical key).
-  function profileSelect(assetId, current, profiles, labels) {
+  function profileSelect(assetId, current, profiles, labels, pending) {
     var cur = String(current || '').toLowerCase();
     var opts = profiles.slice();
     if (cur && opts.indexOf(cur) < 0) opts.push(cur);
@@ -133,9 +133,14 @@
         (p === cur ? ' selected' : '') + '>' +
         esc(profileLabel(p, labels)) + '</option>';
     });
-    return '<select class="cops-profile-select" data-agent-profile="' +
+    var sel = '<select class="cops-profile-select" data-agent-profile="' +
       esc(assetId) + '" title="Assign agent profile — installs on the node">' +
       html + '</select>';
+    if (pending)
+      sel += '<div><small class="cops-profile-pending" ' +
+        'title="Desired profile saved — agent has not applied it yet">' +
+        'pending apply</small></div>';
+    return sel;
   }
   function jobPillKind(st) {
     var t = String(st || '').toLowerCase();
@@ -370,6 +375,15 @@
         if (el && el.matches && el.matches(selector)) handler(el);
       };
       document.addEventListener(evt, fn);
+    }
+    // Seed from the input's CURRENT value — a recreated table (renderUI
+    // flush, tab re-open) must inherit the filters the user still sees,
+    // not fetch unfiltered until they re-touch the control.
+    var seedEl = document.querySelector(selector);
+    if (seedEl && seedEl.value !== undefined && seedEl.value !== null) {
+      var sv = seedEl.value;
+      if (sv === 'All') sv = '';
+      self.filters[param] = sv;
     }
   };
 
@@ -654,9 +668,12 @@
           (hasAgent ? agentPill(s(r.state_label || st)) : '') +
           '</div></div></td>' +
         '<td>' + (enrolled && ctl.cfg.canProfile
-                  ? profileSelect(aid, r.profile, ctl.cfg.profiles,
-                                  ctl.cfg.profileLabels)
-                  : esc(profileLabel(r.profile,
+                  ? profileSelect(aid, r.desired_profile || r.profile,
+                                  ctl.cfg.profiles,
+                                  ctl.cfg.profileLabels,
+                                  s(r.desired_profile) &&
+                                    s(r.desired_profile) !== s(r.profile))
+                  : esc(profileLabel(r.desired_profile || r.profile,
                                      ctl.cfg.profileLabels))) + '</td>' +
         '<td><span class="cops-asset-cell">' +
           esc(s(r.location, 'Unracked')) + '</span></td>' +
@@ -715,9 +732,13 @@
           '</div></div></td>' +
         '<td>' + locCell + '</td>' +
         '<td>' + (canProfile
-                  ? profileSelect(aid, r.agent_profile || r.profile,
-                                  ctl.cfg.profiles, ctl.cfg.profileLabels)
-                  : dashCell(profileLabel(r.profile,
+                  ? profileSelect(aid, r.desired_profile ||
+                                  r.agent_profile || r.profile,
+                                  ctl.cfg.profiles, ctl.cfg.profileLabels,
+                                  s(r.desired_profile) &&
+                                    s(r.desired_profile) !==
+                                      s(r.agent_profile || r.profile))
+                  : dashCell(profileLabel(r.desired_profile || r.profile,
                                           ctl.cfg.profileLabels),
                              true)) + '</td>' +
         '<td>' + bmcCell + '</td>' +

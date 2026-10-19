@@ -63,15 +63,18 @@ ai_signatures:
 - comm: localai
   confidence: medium
   label: LocalAI
-- comm: python
-  confidence: low
-  label: Python runtime (generic)
-- comm: python3
-  confidence: low
-  label: Python runtime (generic)
-- comm: node
-  confidence: low
-  label: Node.js runtime (generic)
+- comm: claude
+  confidence: medium
+  label: Claude Code agent
+- comm: codex
+  confidence: medium
+  label: Codex agent
+- comm: aider
+  confidence: medium
+  label: Aider agent
+- comm: llm
+  confidence: medium
+  label: llm CLI
 policies:
 - id: login_cpu
   type: cpu

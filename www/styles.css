@@ -2580,6 +2580,12 @@ hr { border-color: var(--cops-border); }
   font-family: var(--cops-mono); font-size: 10px;
 }
 .cops-profile-select:focus { border-color: var(--cops-accent); outline: none; }
+.cops-profile-pending {
+  display: inline-block; margin-top: 2px;
+  font-size: 9px; font-weight: 700; letter-spacing: .03em;
+  color: var(--cops-warn, #b8860b); cursor: help;
+}
+.cops-profile-pending::before { content: "● "; font-size: 7px; vertical-align: 1px; }
 
 .cops-asset-action-buttons { display: flex; justify-content: flex-end; gap: 5px; }
 .cops-asset-action-buttons .btn { min-height: 27px; padding: 4px 7px; border-radius: 4px; font-size: 9px; font-weight: 700; }

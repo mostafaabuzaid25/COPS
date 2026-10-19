@@ -9023,7 +9023,9 @@ server <- function(input, output, session) {
   # page position.
   output$cfg_inventory_table <- renderUI({
     req(session_capability_cached("inventory:view"))
-    inv_table_trigger()
+    # No inv_table_trigger() here — the observeEvent below fans it out via
+    # cops_paged_refresh (same-cursor revalidate).  Depending on it would
+    # recreate the table and reset page/filter selection on every mutation.
     cfg <- list(
       kind = "inventory",
       endpoint = "api/v1/inventory",
