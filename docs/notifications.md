@@ -394,11 +394,27 @@ The current template set is:
 - `audit-alert`
 - `daily-digest`
 - `weekly-digest`
+- `workload_policy_alert` — login-node resource-policy findings
+  (branded HTML + plain text), fed by the `workload_alerts` feed
 
 Templates are loaded at startup by `R/zzz_brand_email.R`, which also provides a
 plain-text fallback for each when a branded HTML fragment is missing or
 disabled. Dynamic values are escaped before rendering; subjects are stripped of
 CR/LF to prevent header injection.
+
+## Workload-policy findings
+
+Login-node workload evaluation (`R/workload_policy.R`, documented in
+[workload-monitoring.md](workload-monitoring.md)) emits `workload.*`
+event categories into the same normalized event → incident → outbox
+pipeline described above — there is no separate dispatcher.  Events
+and outbox rows commit in one transaction, so a stored incident is
+never silently dropped when delivery fails; acknowledgement,
+suppression, recovery, cooldown, and repeat behavior reuse the
+standard incident machinery.  Policies in dry-run mode store
+SUPPRESSED events only.  Findings carry the bounded evidence payload
+(`comm`, PID, CPU%, RSS, runtime — never command lines or
+environment) and link back to the Users & Workloads finding detail.
 
 ## Action email flow
 

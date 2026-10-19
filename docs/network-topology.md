@@ -60,6 +60,29 @@ The normalized network model supports concepts such as:
 
 CPU, GPU, temperature, or unrelated scheduler changes should not force expensive network-model recomputation when network identity has not changed.
 
+## Evidence provenance and freshness
+
+Every edge in the topology is collected evidence, never inferred:
+
+- **Subnet membership** comes from the interface's own collected
+  IPv4/IPv6 CIDR assignments.
+- **LLDP peer evidence** (`lldpcli show neighbors -f json`, where the
+  exporter could run it) marks an interface as verified — the remote
+  chassis/port advertised itself.  Interfaces without LLDP neighbors are
+  shown as self-reported interface-table records.  No link is ever
+  inferred from hostname or IP proximity.
+- **Staleness** comes from collection freshness: a host whose latest
+  snapshot carries no fresh agent evidence (`ssh_status` other than
+  `reachable`, or a `stale` source state) is marked `stale` in the tree
+  and flow views with its last collection time in the tooltip/detail.
+
+The structural fingerprint used to key the network-model and flow caches
+excludes volatile per-NIC telemetry — LLDP neighbour `age`, byte/packet
+counters — so a rolling LLDP timer or traffic counter does not rebuild
+the model.  Reachability/layout changes still invalidate the table/tree
+model; the structure-only flow cache keeps the NOC view stable while
+freshness indicators are injected per request at node-expansion time.
+
 ## Switch/PDU/UPS SNMP status
 
 The dedicated management-side SNMP collector (`bin/cops-snmp-poll`,

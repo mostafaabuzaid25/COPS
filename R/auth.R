@@ -238,3 +238,66 @@ cops_audit_read_jsonl <- function(limit = 2000L, path = NULL) {
   frame <- do.call(rbind, rows)
   frame[rev(seq_len(nrow(frame))), , drop = FALSE]
 }
+
+#' Recent audit entries filtered by action prefix + exact target,
+#' newest-first — the row-history reader behind the inventory editor's
+#' History section.  Bounded tail read: only the last `tail_bytes`
+#' (default 256 KiB) of the JSONL log are scanned, so a multi-GB log
+#' never loads whole-file into memory.  Returns the same columns as
+#' cops_audit_read_jsonl(), or the empty frame when the log is missing,
+#' unreadable, or has no matching entries.
+cops_audit_recent <- function(action_prefix = "", target = "", n = 10L,
+                              path = NULL, tail_bytes = 262144L) {
+  if (is.null(path) || !nzchar(path)) {
+    path <- Sys.getenv("COPS_AUDIT_LOG",
+                       if (exists("cops_site")) cops_site()$audit_log
+                       else "/var/log/cops-hpc-ops/audit.log")
+  }
+  empty <- data.frame(timestamp = character(0), actor = character(0),
+                      action = character(0), target = character(0),
+                      cluster = character(0), reason = character(0),
+                      result = character(0), session_id = character(0),
+                      stringsAsFactors = FALSE)
+  if (!nzchar(path %||% "") || !file.exists(path)) return(empty)
+  lines <- tryCatch({
+    sz <- file.info(path)$size
+    if (is.na(sz) || sz <= 0) {
+      character(0)
+    } else {
+      con <- file(path, open = "r")
+      on.exit(close(con))
+      start <- max(0, sz - tail_bytes)
+      if (start > 0) {
+        seek(con, where = start, origin = "start")
+        # First line is byte-offset truncated — drop the partial line.
+        invisible(readLines(con, n = 1L, warn = FALSE))
+      }
+      readLines(con, warn = FALSE)
+    }
+  }, error = function(e) character(0))
+  if (!length(lines)) return(empty)
+  n <- max(1L, suppressWarnings(as.integer(n)))
+  rows <- lapply(lines, function(line) {
+    rec <- tryCatch(jsonlite::fromJSON(line, simplifyVector = TRUE),
+                    error = function(e) NULL)
+    if (!is.list(rec)) return(NULL)
+    pick <- function(k) {
+      v <- rec[[k]]
+      if (is.null(v) || length(v) != 1L || is.na(v)) "" else as.character(v)
+    }
+    act <- pick("action")
+    if (nzchar(action_prefix) && !startsWith(act, action_prefix))
+      return(NULL)
+    tgt <- pick("target")
+    if (nzchar(target) && !identical(tgt, target)) return(NULL)
+    data.frame(timestamp = pick("timestamp"), actor = pick("actor"),
+               action = act, target = tgt, cluster = pick("cluster"),
+               reason = pick("reason"), result = pick("result"),
+               session_id = pick("session_id"), stringsAsFactors = FALSE)
+  })
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows)) return(empty)
+  frame <- do.call(rbind, rows)
+  frame <- frame[rev(seq_len(nrow(frame))), , drop = FALSE]
+  head(frame, n)
+}

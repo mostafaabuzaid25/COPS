@@ -225,6 +225,15 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "config/infrastructure/inventory",
        control = "commission_run",
        browser_test = "cops-ui-verify:commission-modal"),
+  # Row-level Add/Edit/Delete on Active Inventory — placement and BMC
+  # credential writes through the canonical mutate path; the save flow
+  # stages a diff preview through the shared confirm overlay and the
+  # observer re-checks the session capability at confirm time.
+  list(id = "inventory.row.edit", user_facing = TRUE,
+       permission = "inventory.commission",
+       ui_surface = "config/infrastructure/inventory",
+       control = "inv_save",
+       browser_test = "cops-ui-verify:active-inventory"),
   list(id = "agent.profile.manage", user_facing = TRUE,
        permission = "agent.profile.manage",
        ui_surface = "config/infrastructure/inventory",
@@ -234,7 +243,14 @@ COPS_CAPABILITY_REGISTRY <- list(
        permission = "config.admin",
        ui_surface = "setup/wizard",
        control = "setup_wizard_root",
-       browser_test = "cops-ui-verify:setup")
+       browser_test = "cops-ui-verify:setup"),
+  # API health diagnostics — in-process metrics + dependency probes
+  # (Config → API Health).  Mirrors the config:admin /api/v1/metrics route.
+  list(id = "api.health.view",  user_facing = TRUE,
+       permission = "config.admin",
+       ui_surface = "config/api-health",
+       control = "api_health_body",
+       browser_test = "cops-ui-verify:api-health")
 )
 
 cops_capability_registry <- function() COPS_CAPABILITY_REGISTRY

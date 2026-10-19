@@ -274,6 +274,10 @@ class AgentConfig(object):
         self.profile_detected = True  # detection always runs (B3)
         self.detected_profile = ""
         self.detection_evidence = {}
+        # Compact GPU-facts summary from the detector report — provider
+        # sources/probe health persisted alongside `evidence` so the
+        # management UI can render which providers fired.
+        self.detection_gpu = {}
         self.detection_confidence = ""
         self.detector_schema = 0
         self.operational_role = ""
@@ -567,6 +571,7 @@ class AgentConfig(object):
         confidence = rep.get("confidence") or "low"
         self.detected_profile = detected
         self.detection_evidence = rep.get("evidence") or {}
+        self.detection_gpu = rep.get("gpu") or {}
         self.detection_confidence = confidence
         self.operational_role = rep.get("operational_role") or ""
 

@@ -19,7 +19,11 @@ Legacy SSH/pdsh collection remains only behind explicit migration/fallback setti
 | `app.R` | UI bootstrap/layout and application launcher |
 | `R/app_server.R` | Main Shiny server behavior and action orchestration |
 | `R/api_client.R` | Backend/exporter client helpers, cluster/name resolution, BMC/console helpers |
+| `R/http_api.R`, `R/read_models.R`, `R/api/` | In-process `/api/v1` route table, auth + capability checks, mutation guards, read models |
 | `R/services/` | Service-layer boundaries for monitoring, Slurm, BMC and related operations |
+| `R/services/agent_update_service.R`, `R/api/routes_agent_updates.R` | Agent update channel/policy authority, eligibility, ring rollout, update jobs |
+| `R/workload_policy.R`, `R/workload_store.R`, `R/services/workload_service.R`, `R/workload_ui.R` | Login-node workload policy definitions, evidence store, evaluation, Users & Workloads workspace |
+| `R/api_health_ui.R` | Config → API Health panel (route latency/failure metrics + dependency probes) |
 | `R/collect.R` | Fleet collection orchestration, parsers, normalization, merge, source-state handling |
 | `R/cache.R` | Snapshot cache/read path |
 | `R/inventory.R`, rack config modules | Inventory and physical layout |
@@ -263,3 +267,7 @@ Rscript --vanilla tests/test-docs.R
 - [API-First Migration](api-migration.md)
 - [Slurm](slurm.md)
 - [Hardware / in-band IPMI](ipmi.md)
+- [Login-Node Workload Monitoring](workload-monitoring.md)
+- [Notifications](notifications.md)
+- [Backend Performance](backend-performance.md)
+- [Security](security.md)

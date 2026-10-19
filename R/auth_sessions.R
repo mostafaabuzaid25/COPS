@@ -8,6 +8,11 @@
 library(DBI)
 library(openssl)
 
+#' Minimum gap between last_activity_at writes on a session.  Reads inside
+#' the window validate without a write; a stale stamp older than this is
+#' refreshed on the next request so expiry stays honest.
+COPS_SESSION_TOUCH_MIN_SEC <- 60
+
 cops_session_token <- function() {
   sodium::bin2hex(sodium::random(32))
 }
@@ -102,12 +107,22 @@ cops_session_validate <- function(raw_token, source_ip = "",
 
   if (isTRUE(touch)) {
     refreshed_deadline <- min(now + idle, absolute_deadline)
-    changed <- dbExecute(con,
-      "UPDATE auth_sessions SET last_activity_at = :n, expires_at = :e WHERE session_id_hash = :h AND status = 'ACTIVE'",
-      list(n = cops_ts(now), e = cops_ts(refreshed_deadline), h = hash))
-    if (changed != 1L) return(NULL)
-    row$last_activity_at[1] <- cops_ts(now)
-    row$expires_at[1] <- cops_ts(refreshed_deadline)
+    # Coalesce the activity write: every authenticated API call used to run
+    # this UPDATE, so a read-heavy session did a write txn per request.
+    # last_activity_at/expires_at only matter at idle-timeout granularity
+    # (minutes), so a write is skipped while the stored stamp is fresher
+    # than the threshold.  Expiry still fails closed: the idle deadline is
+    # computed from the last WRITTEN stamp, so a skipped touch can expire
+    # a session at most `threshold` seconds early — never late.
+    if (!is.finite(last) ||
+        (now - last) >= COPS_SESSION_TOUCH_MIN_SEC) {
+      changed <- dbExecute(con,
+        "UPDATE auth_sessions SET last_activity_at = :n, expires_at = :e WHERE session_id_hash = :h AND status = 'ACTIVE'",
+        list(n = cops_ts(now), e = cops_ts(refreshed_deadline), h = hash))
+      if (changed != 1L) return(NULL)
+      row$last_activity_at[1] <- cops_ts(now)
+      row$expires_at[1] <- cops_ts(refreshed_deadline)
+    }
   }
 
   row

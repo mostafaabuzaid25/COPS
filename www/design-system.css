@@ -448,3 +448,19 @@
 .cops-rack-agent-dot.warn { background: var(--cops-ds-warn); }
 .cops-rack-agent-dot.bad  { background: var(--cops-ds-bad); }
 .cops-rack-agent-dot.muted { background: var(--cops-ds-text-mute); opacity: 0.5; }
+
+/* Profile-detection evidence <details> inside the Identity card —
+   compact expandable block under PROFILE DIAGNOSTICS. */
+.cops-diag-evidence { margin-top: var(--cops-ds-space-2); }
+.cops-diag-evidence > summary {
+  cursor: pointer; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--cops-ds-text-dim); list-style: none;
+}
+.cops-diag-evidence > summary::-webkit-details-marker { display: none; }
+.cops-diag-evidence > summary::before {
+  content: "\25B8"; display: inline-block; width: 12px;
+  color: var(--cops-ds-text-mute);
+}
+.cops-diag-evidence[open] > summary::before { content: "\25BE"; }
+.cops-diag-evidence .cops-ds-dl { margin-top: var(--cops-ds-space-2); }

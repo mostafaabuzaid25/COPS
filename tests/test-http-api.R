@@ -693,6 +693,9 @@ expect(length(.cops_read_cache$order) <= lim,
        "LRU bound holds under flood")
 
 # --- dirty-set diff (pure) -------------------------------------------------
+# The dirty hash is taken on the serialized per-node JSON (the exact text
+# that is published to all.json) with volatile timestamp keys stripped —
+# the R node object only supplies the rack label.
 nj <- list(n1 = '{"a":1}', n2 = '{"a":2}')
 an <- list(n1 = list(rack = "KH01"), n2 = list(rack = "KH02"))
 d0 <- cops_dirty_diff(NULL, nj, an)
@@ -702,15 +705,14 @@ expect_equal(sort(d0$changed_racks), c("KH01", "KH02"),
              "fallback marks all racks dirty")
 d1 <- cops_dirty_diff(d0$new_hashes, nj, an)
 expect_equal(length(d1$changed), 0L, "unchanged generation -> empty dirty set")
-an_ts <- an
-an_ts$n1$collected_at <- "2030-01-01T00:00:00Z"
-an_ts$n1$observed_at <- 1893456000
-an_ts$n1$generation_id <- "gen-test"
-d_ts <- cops_dirty_diff(d0$new_hashes, nj, an_ts)
+nj_ts <- nj
+nj_ts$n1 <- paste0('{"a":1,"collected_at":"2030-01-01T00:00:00Z",',
+                   '"observed_at":1893456000,"generation_id":"gen-test"}')
+d_ts <- cops_dirty_diff(d0$new_hashes, nj_ts, an)
 expect_equal(length(d_ts$changed), 0L,
              "timestamp-only rewrite must not dirty a node")
-an$n1$metric <- 9L
-d2 <- cops_dirty_diff(d0$new_hashes, nj, an)
+nj_chg <- nj; nj_chg$n1 <- '{"a":1,"metric":9}'
+d2 <- cops_dirty_diff(d0$new_hashes, nj_chg, an)
 expect_equal(d2$changed, "n1", "only the changed node is dirty")
 expect_equal(d2$changed_racks, "KH01", "only the changed rack recomputes")
 nj2 <- nj; nj2$n1 <- NULL

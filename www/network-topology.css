@@ -168,6 +168,52 @@
 .cops-tree-finding-warn { background: var(--cops-ds-warn); color: var(--cops-text-invert); }
 .cops-tree-finding-info { background: var(--cops-ds-info); }
 
+/* Evidence chips — token-based so light/dark both hold contrast. */
+.cops-tree-chips {
+  display: flex;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.cops-tree-chip,
+.cops-net-flow-node-chip {
+  padding: 0 5px;
+  border: 1px solid var(--cops-ds-border);
+  border-radius: 8px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1.5;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.cops-tree-chip-stale,
+.cops-net-flow-node-stale {
+  color: var(--cops-warn);
+  border-color: var(--cops-warn);
+  background: color-mix(in srgb, var(--cops-warn) 12%, transparent);
+}
+
+.cops-tree-chip-lldp,
+.cops-net-flow-node-lldp {
+  color: var(--cops-good);
+  border-color: var(--cops-good);
+  background: color-mix(in srgb, var(--cops-good) 12%, transparent);
+}
+
+.cops-net-flow-node-chip {
+  flex: 0 0 auto;
+}
+
+/* Keyboard focus for the tree's span-based controls. */
+.cops-tree-toggle:focus-visible,
+.cops-tree-label:focus-visible {
+  outline: 2px solid var(--cops-info);
+  outline-offset: 1px;
+  border-radius: var(--cops-ds-radius-sm);
+}
+
 .cops-tree-node.cops-tree-loading > .cops-tree-node-content::after {
   content: "…";
   color: var(--cops-ds-text-mute);

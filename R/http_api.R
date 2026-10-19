@@ -87,6 +87,95 @@ cops_request_id <- function() {
     paste(runif(1L), Sys.time(), Sys.getpid())), 1L, 12L))
 }
 
+# --- request limits ----------------------------------------------------------
+# Mutation routes (POST/PUT/PATCH/DELETE) carry JSON bodies; reads are
+# bodiless GETs.  Three independent guards, all configured by env so a
+# deployment can tighten without a code change:
+#   COPS_API_MAX_BODY       bytes, default 1 MiB   -> 413
+#   COPS_API_MUTATE_LIMIT   mutations per window   -> 429 (+Retry-After)
+#   COPS_API_MUTATE_WINDOW  seconds, default 60
+
+COPS_API_MUTATE_METHODS <- c("POST", "PUT", "PATCH", "DELETE")
+
+cops_api_max_body_bytes <- function() {
+  v <- suppressWarnings(as.numeric(
+    Sys.getenv("COPS_API_MAX_BODY", "1048576")))
+  if (is.na(v) || v < 1024) 1048576 else v
+}
+
+cops_api_mutate_rate <- function() {
+  lim <- suppressWarnings(as.numeric(
+    Sys.getenv("COPS_API_MUTATE_LIMIT", "120")))
+  win <- suppressWarnings(as.numeric(
+    Sys.getenv("COPS_API_MUTATE_WINDOW", "60")))
+  list(limit = if (is.na(lim) || lim < 1) 120 else lim,
+       window = if (is.na(win) || win < 1) 60 else win)
+}
+
+#' Header reader tolerant of Rook CGI naming: httpuv exposes request
+#' headers as HTTP_* and also sets CONTENT_TYPE/CONTENT_LENGTH per CGI.
+.cops_api_req_header <- function(req, key, default = "") {
+  if (exists("cops_request_value", mode = "function"))
+    return(cops_request_value(req, key, default))
+  v <- tryCatch(req[[key]], error = function(e) NULL)
+  if (is.null(v) || !length(v) || is.na(v[1L])) return(default)
+  out <- as.character(v[1L])[1L]
+  if (is.na(out)) default else out
+}
+
+.cops_api_content_length <- function(req) {
+  cl <- suppressWarnings(as.numeric(c(
+    .cops_api_req_header(req, "CONTENT_LENGTH"),
+    .cops_api_req_header(req, "HTTP_CONTENT_LENGTH"))))
+  cl <- cl[is.finite(cl)]
+  if (length(cl)) max(cl) else NA_real_
+}
+
+#' Centralized mutation guard — runs after auth+authz, before the handler.
+#' Returns an httpResponse to short-circuit, or NULL to proceed.
+#' Rate limiting fails OPEN: a missing/broken auth-runtime DB must never
+#' block legitimate mutations (authorization already ran).
+cops_api_mutation_guard <- function(req, ctx, actor,
+                                    rate_check = NULL) {
+  limit <- cops_api_max_body_bytes()
+  cl <- .cops_api_content_length(req)
+  if (is.finite(cl) && cl > limit)
+    return(cops_api_error(ctx, 413L, "payload_too_large", sprintf(
+      "request body exceeds the %d-byte limit", limit)))
+  ctype <- tolower(c(
+    .cops_api_req_header(req, "CONTENT_TYPE"),
+    .cops_api_req_header(req, "HTTP_CONTENT_TYPE")))
+  ctype <- ctype[!is.na(ctype) & nzchar(ctype)]
+  has_body <- is.finite(cl) && cl > 0
+  if (length(ctype) && !startsWith(ctype[1L], "application/json") &&
+      (has_body || !is.finite(cl)))
+    return(cops_api_error(ctx, 415L, "unsupported_media_type",
+                          "mutation bodies must be application/json"))
+  rate <- cops_api_mutate_rate()
+  checker <- rate_check %||%
+    if (exists("cops_rate_limit_check", mode = "function"))
+      cops_rate_limit_check else NULL
+  if (is.null(checker)) return(NULL)
+  ip <- if (exists("cops_request_source_ip", mode = "function"))
+    cops_request_source_ip(req) else
+    .cops_api_req_header(req, "REMOTE_ADDR", "unknown")
+  res <- tryCatch(checker(
+    c(paste0("api:mutate:user:",
+             tolower(substr(cops_or_dash(actor, "unknown"), 1L, 64L))),
+      paste0("api:mutate:ip:", substr(cops_or_dash(ip, "unknown"),
+                                     1L, 64L))),
+    rate$limit, rate$window), error = function(e) NULL)
+  if (is.null(res) || isTRUE(res$allowed)) return(NULL)
+  cops_api_respond(
+    list(ok = FALSE, error = list(
+      code = "rate_limited",
+      message = sprintf("mutation rate limit exceeded (%d per %ds)",
+                        rate$limit, rate$window))),
+    ctx, status = 429L,
+    extra_headers = list(`Retry-After` =
+                           as.character(ceiling(rate$window))))
+}
+
 cops_query_params <- function(req) {
   qs <- req$QUERY_STRING %||% ""
   qs <- sub("^\\?", "", qs)
@@ -374,6 +463,10 @@ cops_http_api_run <- function(req, ctx) {
                             sprintf("requires %s", rt$cap)))
     ctx$actor <- actor
     ctx$req <- req
+    if (rt$method %in% COPS_API_MUTATE_METHODS) {
+      blocked <- cops_api_mutation_guard(req, ctx, actor)
+      if (!is.null(blocked)) return(blocked)
+    }
     captures <- if (length(m) > 1L) as.list(m[-1L]) else list()
     # ETag: 304 only when the route declares a seed fn and the client
     # sent a matching If-None-Match.

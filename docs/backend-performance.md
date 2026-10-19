@@ -103,10 +103,25 @@ and return `page{limit, has_more, next_cursor}`.
 | `POST /api/v1/jobs/<id>/retry` | per-type `cap` or `jobs:manage` | terminal jobs only → `202` + fresh linked `job_id` |
 | `GET /api/v1/profile-jobs` | `agent:read` | `asset_id`, `state`, `desired_profile`, `group_id`, `from`, `to` |
 | `GET /api/v1/dashboard/summary` | `dashboard:view` | fleet counts, profiles, open jobs |
-| `GET /api/v1/metrics` | `config:admin` | per-route n/mean/p50/p95/p99 |
+| `GET /api/v1/metrics` | `config:admin` | per-route n/errors/mean/p50/p95/p99 + dependency health + active limits |
 
 Capabilities map through `cops_permission_map()` / role expansion —
 the same authorization the UI uses; viewing never implies mutation.
+
+## Request limits (mutations)
+
+`POST`/`PUT`/`PATCH`/`DELETE` routes pass a centralized guard
+(`cops_api_mutation_guard`) after auth+authz, before the handler:
+
+- `413 payload_too_large` when declared `Content-Length` exceeds
+  `COPS_API_MAX_BODY` (default 1 MiB); `cops_api_body` also caps its
+  read at the same limit so an understated/absent length cannot
+  bypass the gate (returns a body-parse 400).
+- `415 unsupported_media_type` for non-`application/json` bodies.
+- `429 rate_limited` + `Retry-After` past `COPS_API_MUTATE_LIMIT`
+  per `COPS_API_MUTATE_WINDOW` (default 120/60s), sliding-window
+  counted per user **and** per source IP via the auth-runtime DB.
+  The limiter fails open on store errors — authorization already ran.
 
 ## Instrumentation
 
@@ -118,8 +133,11 @@ Every response carries:
 
 Slow requests (`COPS_API_SLOW_MS`, default 500 ms) append JSONL to
 `<registry dir>/api-slow.log`. In-process counters power
-`GET /api/v1/metrics`. Responses over ~1 MB log a warning (a paginated
-surface should never emit them).
+`GET /api/v1/metrics` and the Config → API Health panel: per-route
+latency percentiles and error counts, `rate_limited` total, and a
+`dependencies` block probing registry DB, auth-runtime DB, collector
+snapshot (generation/age), and notification outbox backlog. Responses
+over ~1 MB log a warning (a paginated surface should never emit them).
 
 ## `inventory_rows` read model (schema v9)
 
@@ -380,6 +398,63 @@ Representative run (10k assets / 100k jobs / 1M events, 60 racks):
 - Dirty-set diff: ~150–170 ms full-hash pass at 2k snapshot nodes;
   single changed node isolates to 1 changed rack.
 - RSS: 266 MB idle → 273 MB after the full 10k/100k/1M bench.
+
+## P11 — request-path pass (same synthetic fixture, measured)
+
+Five hot-path fixes landed together; all numbers are
+`tests/bench-scale.R` p50 at 2,000 assets / 20k jobs / 60 racks
+unless noted.  Every EXPLAIN now uses an index — no TEMP B-TREE
+remains on the paged reads.
+
+| Endpoint | before | after |
+|---|---|---|
+| `GET /assets` | 127 ms | **27 ms** |
+| `GET /assets?placement=not_placed` | 296 ms | **28 ms** |
+| `GET /inventory` | 111 ms | **54 ms** |
+| `GET /jobs` | 105 ms | **42 ms** |
+| `GET /landing` | 225 ms | **38 ms** |
+| `GET /racks` | 91 ms | **75 ms** |
+| `GET /racks` cold | 1,514 ms | **411 ms** |
+| `GET /jobs` under a background writer | 102 ms | **28 ms** |
+
+Scaling curve stays flat-to-mild at 500 → 2,000 → 10,000 (`/assets`
+24→27→31 ms, `/landing` 50→38→69 ms, `/jobs` 24→42→24 ms).  10k-rack
+cold build: **2.2 s** (was ~8.2 s before the node-index + vectorized
+CSV pass).  Dirty-set incremental diff: ~412 ms@2k → ~250 ms.
+
+Changes that produced it:
+
+- **Session touch coalescing** (`R/auth_sessions.R`) —
+  `last_activity_at` writes skip while the stored stamp is fresher
+  than 60 s (`COPS_SESSION_TOUCH_MIN_SEC`); expiry still fails
+  closed from the last written stamp (a skipped touch can expire a
+  session ≤60 s early, never late).  Every authenticated request
+  previously paid a write transaction.
+- **Capability memo** (`R/auth_permissions.R`) — 5 s in-process
+  memo (`COPS_CAPS_MEMO_SEC`) for `cops_user_capabilities()`;
+  `cops_user_capabilities_set()` evicts on write.  Stamps stored as
+  numeric epochs — `Sys.time()` objects cannot be subtracted from a
+  number.
+- **Auth-config memo** (`R/auth_config.R`) — one-slot memo keyed on
+  (path, mtime+size, resolved site); the file is stat'ed per call so
+  no TTL lag exists.
+- **Indexes** (`R/identity/identity_registry.R` schema v14,
+  `R/job_store.R`) — `idx_inventory_rows_asset`,
+  `idx_inventory_rows_complete` (expression index for the default
+  inventory sort), `idx_jobs_list_default` — the per-request jobs
+  TEMP B-TREE (~9 ms@20k, ~45 ms@100k) is gone.
+- **Vectorized JSON transforms** (`R/read_models.R`,
+  `R/api/routes_node_domains.R`) — frame→rows conversion for
+  assets/inventory/jobs/asset-jobs/job-children plus the rack
+  node-index rebuilt as a long-form table + env lookup; wire shape
+  unchanged (NA→null).
+- **Rack config vectorization** (`R/rack_config.R`) —
+  `cops_rack_text_vec()`, `cops_kind_from_profile_vec()`, hash-env
+  dedup replacing `%in%` scans.
+- **Dirty diff on serialized JSON** (`R/collect.R`) —
+  `cops_dirty_strip_json` hashes published JSON text (volatile keys
+  stripped, hash-map v2); the old R-object hash missed changes that
+  were only visible in serialized output.
 
 ## Jobs ledger fixes (same pass)
 

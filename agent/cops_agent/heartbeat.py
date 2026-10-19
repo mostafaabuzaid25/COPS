@@ -120,6 +120,7 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         "operational_role": getattr(cfg, "operational_role", ""),
         "detection_confidence": getattr(cfg, "detection_confidence", ""),
         "detection_evidence": getattr(cfg, "detection_evidence", {}),
+        "detection_gpu": getattr(cfg, "detection_gpu", {}),
         "network_facts": (cfg.refresh_mgmt_route_facts()
                           if hasattr(cfg, "refresh_mgmt_route_facts")
                           else getattr(cfg, "network_facts", {})),

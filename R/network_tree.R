@@ -292,6 +292,7 @@ cops_network_tree_index <- function(model) {
     hid   <- host_u$host_id[i]
     host  <- host_u$host[i]
     find  <- cops_tree_findings_badge(model$findings_by_host[[host]])
+    ev    <- model$host_evidence[[host]]
     nodes[[hid]] <- list(
       id          = hid,
       type        = "host",
@@ -299,7 +300,10 @@ cops_network_tree_index <- function(model) {
       hostname    = host,
       count       = length(unique(rows$iface[grp_host[[hid]]])),
       color       = NULL,
-      findings    = find
+      findings    = find,
+      stale       = isTRUE(ev$stale),
+      evidence_state = if (is.null(ev)) "" else cops_net_or(ev$state, ""),
+      evidence_at = if (is.null(ev)) "" else cops_net_or(ev$collected_at, "")
     )
   }
 
@@ -332,6 +336,8 @@ cops_network_tree_index <- function(model) {
       mac         = if (is.null(iface)) "" else cops_net_or(iface$mac, ""),
       state       = if (is.null(iface)) "" else cops_net_or(iface$state, ""),
       classification = if (is.null(iface)) "" else cops_net_or(iface$classification, ""),
+      evidence    = if (is.null(iface)) "self" else cops_net_or(iface$evidence, "self"),
+      lldp        = if (is.null(iface)) "" else cops_net_or(iface$lldp, ""),
       findings    = find
     )
   }
@@ -581,6 +587,15 @@ cops_network_tree_node_detail <- function(model, id) {
       fields$MACs <- paste(unique(vapply(ifaces, function(i) cops_net_or(i$mac, ""), character(1))),
                            collapse = ", ")
     }
+    ev <- model$host_evidence[[host]]
+    if (!is.null(ev)) {
+      fields$`Evidence freshness` <- if (isTRUE(ev$stale))
+        "stale — no fresh agent evidence" else "fresh — agent collected"
+      if (nzchar(cops_net_or(ev$state, "")))
+        fields$`Evidence state` <- ev$state
+      if (nzchar(cops_net_or(ev$collected_at, "")))
+        fields$`Collected at` <- ev$collected_at
+    }
     findings <- cops_tree_findings_badge(model$findings_by_host[[host]])
   } else if (identical(type, "interface")) {
     host <- cops_tree_id_value(vals, "host")
@@ -608,6 +623,16 @@ cops_network_tree_node_detail <- function(model, id) {
       fields$Driver <- cops_net_or(iface$driver, "")
       fields$Gateway <- cops_net_or(iface$gateway, "")
       fields$Uplink <- if (isTRUE(iface$is_uplink)) "Yes" else "No"
+      # Link provenance — LLDP peer evidence is verified (the remote
+      # chassis/port advertised itself); anything else is the node's own
+      # interface table, never an inferred/adjacent link.
+      if (nzchar(cops_net_or(iface$lldp, ""))) {
+        fields$`Link evidence` <- sprintf("LLDP-verified (%d peer%s)",
+          iface$lldp_peers %||% 0L, if (identical(iface$lldp_peers, 1L)) "" else "s")
+        fields$`LLDP neighbor` <- iface$lldp
+      } else {
+        fields$`Link evidence` <- "self-reported — no LLDP peer evidence"
+      }
       if (length(iface$ipv4) > 0) fields$`IPv4 addresses` <- paste(iface$ipv4, collapse = ", ")
       if (length(iface$ipv6) > 0) fields$`IPv6 addresses` <- paste(iface$ipv6, collapse = ", ")
       findings <- cops_tree_findings_badge(model$findings_by_iface[[paste0(host, ":", ifname)]])
@@ -682,8 +707,11 @@ cops_network_flow_model <- function(model) {
   nodes_by_subnet <- list()
   subnet_tokens <- setNames(character(length(model$subnets)), names(model$subnets))
   host_hardware <- character(0)
+  host_lldp <- list()
   for (iface in model$interfaces) {
     host <- cops_net_or(iface$hostname, "")
+    if (nzchar(host) && identical(cops_net_or(iface$evidence, ""), "lldp"))
+      host_lldp[[host]] <- TRUE
     if (!nzchar(host) || host %in% names(host_hardware)) next
     hardware <- toupper(cops_net_or(iface$node_profile %||% iface$node_type, ""))
     host_hardware[[host]] <- if (nzchar(hardware)) hardware else "UNSPECIFIED"
@@ -774,6 +802,8 @@ cops_network_flow_model <- function(model) {
     nodes_by_subnet = nodes_by_subnet,
     rows_by_subnet = rows_by_subnet,
     host_hardware = host_hardware,
+    host_lldp = host_lldp,
+    host_evidence = model$host_evidence,
     host_to_subnets = host_to_subnets,
     host_cidr_to_id = host_cidr_to_id,
     subnet_tokens = subnet_tokens,
@@ -789,12 +819,16 @@ cops_network_flow_payload <- function(flow) {
   list(fingerprint = flow$fingerprint, summary = flow$summary, root = flow$root, domains = unname(flow$domains))
 }
 
-cops_network_flow_nodes <- function(flow, cidr) {
+cops_network_flow_nodes <- function(flow, cidr, evidence = NULL) {
   if (is.null(flow) || is.null(cidr) || !nzchar(cidr)) return(list())
   nodes <- flow$nodes_by_subnet[[cidr]] %||% list()
   rows <- flow$rows_by_subnet[[cidr]]
   if (length(nodes) == 0L || is.null(rows) || nrow(rows) == 0L) return(nodes)
   rows_by_host <- split(seq_len(nrow(rows)), rows$host)
+  # Freshness rides along at request time (the flow cache is keyed on
+  # structure, not liveness): callers may pass the CURRENT model's
+  # host_evidence; the fingerprinted copy is the graceful fallback.
+  ev_map <- evidence %||% flow$host_evidence %||% list()
   lapply(nodes, function(node) {
     node_rows <- rows[rows_by_host[[node$hostname]], , drop = FALSE]
     iface_names <- sort(unique(node_rows$iface[nzchar(node_rows$iface)]))
@@ -803,6 +837,10 @@ cops_network_flow_nodes <- function(flow, cidr) {
     node$primary_interface <- if (length(iface_names) > 0L) iface_names[1] else ""
     node$interfaces <- paste(iface_names, collapse = ", ")
     node$addresses <- paste(addresses, collapse = ", ")
+    ev <- ev_map[[node$hostname]]
+    node$stale <- isTRUE(ev$stale)
+    if (nzchar(cops_net_or(ev$collected_at, ""))) node$evidence_at <- ev$collected_at
+    node$evidence <- if (isTRUE(flow$host_lldp[[node$hostname]])) "lldp" else "self"
     node
   })
 }

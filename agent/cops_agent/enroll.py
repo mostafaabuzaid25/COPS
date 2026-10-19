@@ -554,6 +554,7 @@ def cmd_setup(args):
                               if profile == "auto" else profile),
         "detection_confidence": det.get("confidence", ""),
         "detection_evidence": det.get("evidence", {}),
+        "detection_gpu": det.get("gpu", {}),
         "detector_schema": det.get("detector_schema", 0),
         "operational_role": det.get("operational_role", ""),
         "network_facts": net_facts,

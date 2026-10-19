@@ -380,4 +380,122 @@ for (id in c("agents-upd_release", "agents-upd_mode",
 expect(!grepl("agents-upd_version", ui_html, fixed = TRUE),
        "free-text version input must be gone from the Updates workspace")
 
+# ---------------------------------------------------------------------------
+# 12. PROFILE DIAGNOSTICS — detection evidence inside the identity card,
+#     never a second classification.
+# ---------------------------------------------------------------------------
+mk_diag_asset <- function(over = list()) {
+  base <- list(
+    asset_id = "as-diag1", canonical_hostname = "diag01",
+    os_hostname = "diag01", inventory_name = "diag01",
+    profile = "gpu", lifecycle_state = "active",
+    agent_id = "agent-diag1",
+    profile_mode = "auto", detected_profile = "gpu",
+    detector_schema = "3", profile_source = "auto_detection",
+    profile_previous = "cpu",
+    detection_json = jsonlite::toJSON(list(
+      detected_profile = "gpu", confidence = "high",
+      gpu = list(count = 2, models = "H100",
+                 sources = c("sysfs_pci", "lspci_numeric", "nvidia_smi"),
+                 probe_failed = FALSE, probe_failures = list(),
+                 gpu_platform = TRUE, platform_model = "DGX H100",
+                 pci_inventory_unavailable = FALSE),
+      evidence = list(
+        display_devices = list(
+          list(vendor_name = "Matrox", class = "display_controller")),
+        machine_mark = "compute-node"),
+      operational_role = ""), auto_unbox = TRUE))
+  for (k in names(over)) base[[k]] <- over[[k]]
+  base
+}
+diag_html <- as.character(cops_agent_identity_card(mk_diag_asset()))
+expect(grepl("PROFILE DIAGNOSTICS", diag_html, fixed = TRUE),
+       "diagnostics group renders")
+expect(grepl("Detector result", diag_html, fixed = TRUE),
+       "detector result row renders")
+expect(grepl("Detection confidence", diag_html, fixed = TRUE) &&
+       grepl("cops-ds-pill good", diag_html, fixed = TRUE) &&
+       grepl(">HIGH<", diag_html),
+       "high confidence renders a good pill")
+expect(grepl("Profile policy", diag_html, fixed = TRUE) &&
+       grepl("AUTO", diag_html), "policy renders")
+expect(grepl("Profile source", diag_html, fixed = TRUE) &&
+       grepl("Auto-detected", diag_html, fixed = TRUE),
+       "auto_detection labels as Auto-detected")
+expect(grepl("Previous profile", diag_html, fixed = TRUE),
+       "previous profile renders when different")
+expect(grepl("Detector schema", diag_html, fixed = TRUE) &&
+       !grepl("(stale)", diag_html, fixed = TRUE),
+       "current schema has no stale marker")
+expect(grepl("cops-diag-evidence", diag_html, fixed = TRUE) &&
+       grepl("Evidence", diag_html, fixed = TRUE),
+       "evidence renders as an expandable details block")
+for (needle in c("sysfs PCI", "lspci -Dn", "nvidia-smi")) {
+  expect(grepl(needle, diag_html, fixed = TRUE),
+         paste("provider renders:", needle))
+}
+expect(grepl("Matrox", diag_html, fixed = TRUE) &&
+       grepl("display-only", diag_html, fixed = TRUE),
+       "display-only exclusion notes render")
+expect(grepl("DGX H100", diag_html, fixed = TRUE),
+       "GPU platform model renders")
+expect(grepl("compute-node", diag_html, fixed = TRUE),
+       "operational role falls back to the machine mark")
+# Exactly ONE operator-facing Profile field — diagnostics never become a
+# second classification column.
+expect(length(gregexpr(">Profile<", diag_html, fixed = TRUE)[[1]]) == 1L,
+       "exactly one operator-facing Profile row in the card")
+
+# Stale schema marker.
+stale_html <- as.character(cops_agent_identity_card(
+  mk_diag_asset(list(detector_schema = "2"))))
+expect(grepl("(stale)", stale_html, fixed = TRUE),
+       "schema behind the current detector renders the stale marker")
+
+# Medium/low confidence tiers.
+med_json <- jsonlite::toJSON(list(
+  detected_profile = "cpu", confidence = "medium", evidence = list()),
+  auto_unbox = TRUE)
+med_html <- as.character(cops_agent_identity_card(
+  mk_diag_asset(list(detected_profile = "cpu", profile = "cpu",
+                     detection_json = med_json))))
+expect(grepl("cops-ds-pill warn", med_html, fixed = TRUE) &&
+       grepl(">MEDIUM<", med_html),
+       "medium confidence renders a warn pill")
+
+# Malformed JSON degrades to 'unavailable', never an error.
+bad_html <- as.character(cops_agent_identity_card(
+  mk_diag_asset(list(detection_json = "{not-json"))))
+expect(grepl("unavailable", bad_html, fixed = TRUE),
+       "malformed detection JSON renders 'unavailable'")
+expect(is.null(cops_agent_detection_parse("")),
+       "empty detection_json parses to NULL")
+expect(!isTRUE(cops_agent_detection_parse("{bad")$ok),
+       "malformed detection_json parses ok=FALSE")
+
+# Previous profile equal to the current one is suppressed.
+same_html <- as.character(cops_agent_identity_card(
+  mk_diag_asset(list(profile_previous = "gpu"))))
+expect(!grepl("Previous profile", same_html, fixed = TRUE),
+       "identical previous profile is not rendered")
+
+# Locked mode labels the operator pin.
+lock_html <- as.character(cops_agent_identity_card(
+  mk_diag_asset(list(profile_mode = "locked",
+                     profile_source = "operator_lock"))))
+expect(grepl("Operator lock", lock_html, fixed = TRUE),
+       "operator_lock labels as Operator lock")
+
+# Probe-failed flags render from the gpu block.
+probe_json <- jsonlite::toJSON(list(
+  detected_profile = "cpu", confidence = "low",
+  gpu = list(count = 0, sources = list(), probe_failed = TRUE,
+             probe_failures = c("nvidia_smi", "nvidia_proc")),
+  evidence = list(gpu_probe_failed = TRUE)), auto_unbox = TRUE)
+probe_html <- as.character(cops_agent_identity_card(
+  mk_diag_asset(list(detected_profile = "cpu", profile = "cpu",
+                     detection_json = probe_json))))
+expect(grepl("PROBE FAILED", probe_html, fixed = TRUE),
+       "probe-failed flag renders")
+
 cat("agent UI tests: OK\n")

@@ -47,6 +47,7 @@ cops_route_agents_enroll_csr <- function(params, actor) {
     # setup `profile` is never overloaded with hardware detection.
     detected_profile = as.character(params$detected_profile %||% "")[1L],
     detection_evidence = params$detection_evidence,
+    detection_gpu = params$detection_gpu,
     detection_confidence =
       as.character(params$detection_confidence %||% "")[1L],
     operational_role = as.character(params$operational_role %||% "")[1L],

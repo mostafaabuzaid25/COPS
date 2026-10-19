@@ -203,6 +203,24 @@ no data-view grant receive an empty operational snapshot.
   `curl --resolve` hints).  The deprecated
   `GET /cops-agent.sh/<bst-hex>` compatibility path remains for
   already-issued URLs only.
+- The in-process browser-facing `/api/v1` surface (served inside Shiny
+  by `cops_http_api`) centralizes mutation guards for
+  `POST`/`PUT`/`PATCH`/`DELETE` after session auth + per-route
+  capability checks and before the handler: declared
+  `Content-Length` over `COPS_API_MAX_BODY` (default 1 MiB) is rejected
+  `413 payload_too_large`, and `cops_api_body` caps its rook-stream read
+  at the same bound so an understated/absent length cannot bypass;
+  non-`application/json` mutation bodies are rejected
+  `415 unsupported_media_type`; mutations past
+  `COPS_API_MUTATE_LIMIT` per `COPS_API_MUTATE_WINDOW` (default 120/60s)
+  are rejected `429 rate_limited` + `Retry-After`, counted
+  per-user **and** per-source-IP in the auth-runtime sliding window
+  (the limiter fails open on store errors — authorization already ran).
+  Every response carries `X-Request-Id`, which also keys the JSONL
+  slow-log.  Dependency health (registry DB, auth runtime, collector
+  snapshot, notification outbox) and active limits are exposed to
+  `config:admin` at `GET /api/v1/metrics` and the Config → API Health
+  panel.
 - SNMP credentials are reference-resolved: `snmp_assets.csv` carries only
   a `snmp_credential_ref`; community/SNMPv3 material lives solely in
   `site$snmp_creds_file` (root-owned `0600`) and reaches Net-SNMP through

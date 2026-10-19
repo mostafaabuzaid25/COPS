@@ -4069,12 +4069,17 @@ cops_merge_collection <- function() {
     hash_path <- file.path(COPS_MERGED_DIR, "node_hashes.json")
     prev <- tryCatch(jsonlite::fromJSON(hash_path, simplifyVector = FALSE),
                      error = function(e) NULL)
-    prev_hashes <- if (is.list(prev) && is.list(prev$hashes)) prev$hashes else NULL
+    # v2 hashes are taken on the serialized JSON text (volatile keys
+    # stripped); a v1 map's R-object digests can never match — treat it
+    # as absent so the first post-upgrade publish marks all dirty once.
+    prev_hashes <- if (is.list(prev) && is.list(prev$hashes) &&
+                       identical(as.integer(prev$version %||% 0L), 2L))
+      prev$hashes else NULL
     diff <- cops_dirty_diff(prev_hashes, node_jsons, all_nodes)
     changed <- diff$changed; removed <- diff$removed
     changed_racks <- diff$changed_racks; new_hashes <- diff$new_hashes
     cops_write_json_atomic(
-      list(version = 1L, generation_id = generation_id, hashes = new_hashes),
+      list(version = 2L, generation_id = generation_id, hashes = new_hashes),
       hash_path)
     cops_write_json_atomic(
       list(generation_id = generation_id,
@@ -4144,15 +4149,59 @@ COPS_DIRTY_VOLATILE_KEYS <- c("collected_at", "generated_at", "observed_at",
 
 #' Recursively strip volatile keys so the dirty hash reflects semantic
 #' content.  Bounded depth keeps the walk cheap on deep records.
+#' (Kept for callers/tests that still diff R objects — the hot path hashes
+#' the serialized JSON via cops_dirty_strip_json instead.)
 cops_dirty_clean <- function(x, depth = 0L) {
   if (!is.list(x) || depth > 6L) return(x)
   x <- x[setdiff(names(x), COPS_DIRTY_VOLATILE_KEYS)]
   lapply(x, cops_dirty_clean, depth = depth + 1L)
 }
 
+#' Strip volatile scalar keys from an already-serialized node record so the
+#' dirty hash can be taken on the JSON text directly — hashing the parsed
+#' R object re-serialized every record inside digest() (~80% of the old
+#' incremental diff cost).  Two-stage: (1) node records are pretty-printed,
+#' so volatile pairs almost always occupy a whole line — the anchored
+#' pattern removes line+comma outright; (2) only when a `"key":` shape
+#' survives (jsonlite inlines small objects, or a compact record sneaks
+#' in) does the guarded pattern run: its alternatives consume exactly one
+#' comma — `,"k":v`, `"k":v,`, or a lone pair — so stripped text is
+#' byte-identical to a record that never carried the key.  `(?<!\\)`
+#' keeps escaped quotes inside string VALUES from matching, and the value
+#' alternation only consumes scalars — a volatile-named key holding an
+#' object/array simply stays hashed (over-reporting dirt is the safe
+#' direction).
+cops_dirty_strip_json <- function(json) {
+  txt <- as.character(json %||% "")
+  txt <- gsub(.cops_dirty_line_pat, "", txt, perl = TRUE)
+  if (grepl(.cops_dirty_key_pat, txt, perl = TRUE))
+    txt <- gsub(.cops_dirty_full_pat, "", txt, perl = TRUE)
+  txt
+}
+
+# Prebuilt patterns (see cops_dirty_strip_json).  Built once at source
+# time — sprintf over the volatile-key list is not per-node work.
+local({
+  k <- paste(COPS_DIRTY_VOLATILE_KEYS, collapse = "|")
+  v <- '("([^"\\\\]|\\\\.)*"|-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?|true|false|null)'
+  .cops_dirty_line_pat <<- sprintf(
+    '(?m)^[ \\t]*"(%s)"\\s*:\\s*(%s)\\s*,?[ \\t]*\\r?\\n?', k, v)
+  .cops_dirty_key_pat <<- sprintf('"(%s)"\\s*:', k)
+  .cops_dirty_full_pat <<- sprintf(paste0(
+      ',\\s*(?<!\\\\)"(%s)"\\s*:\\s*%s',
+      '|(?<!\\\\)"(%s)"\\s*:\\s*%s\\s*,',
+      '|(?<!\\\\)"(%s)"\\s*:\\s*%s'),
+      k, v, k, v, k, v)
+})
+
 cops_dirty_diff <- function(prev_hashes, node_jsons, all_nodes) {
+  # Hash the already-serialized per-node JSON minus volatile keys.  The
+  # hash input is the same text that lands in all.json, so equal content
+  # produces an equal digest regardless of R-object serialization order.
   new_hashes <- lapply(names(node_jsons), function(h) list(
-    hash = digest::digest(cops_dirty_clean(all_nodes[[h]]), algo = "xxhash64"),
+    hash = digest::digest(
+      cops_dirty_strip_json(as.character(node_jsons[[h]])),
+      algo = "xxhash64"),
     rack = cops_or_dash(all_nodes[[h]]$rack, "")))
   names(new_hashes) <- names(node_jsons)
   changed <- character(0); removed <- character(0)

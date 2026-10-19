@@ -1696,6 +1696,141 @@ cops_agent_history_card <- function(history = NULL) {
       tags$tbody(rows)))
 }
 
+# Detector schema shipped by agent/cops_agent/profile_detect.py
+# (DETECTOR_SCHEMA_VERSION).  Assets reporting an older schema render a
+# "(stale)" marker in PROFILE DIAGNOSTICS — the operator knows the stored
+# detection ran an old ruleset.
+COPS_AGENT_DETECTOR_SCHEMA_CURRENT <- 3L
+
+#' Human label for a profile_source token — the one place the stored
+#' snake_case source ids map to operator language.  Unknown/blank tokens
+#' degrade to a title-cased form, never to a second classification.
+cops_agent_profile_source_label <- function(src) {
+  s <- tolower(cops_or_dash(src, ""))
+  if (!nzchar(s)) return("")
+  switch(s,
+    auto_detection = "Auto-detected",
+    operator_lock = "Operator lock",
+    locked = "Operator lock",
+    inventory = "Inventory",
+    import = "Inventory import",
+    enrollment = "Enrollment",
+    migration = "Migration",
+    # Fallback: snake_case -> Title Case (e.g. "manual_edit" -> "Manual edit")
+    gsub("(^|_)([a-z])", "\\1\\U\\2", s, perl = TRUE))
+}
+
+#' Confidence pill for the detector result: high=good, medium=warn,
+#' low=muted (neutral).  Anything unexpected is neutral — confidence is a
+#' diagnostic, never a classification.
+cops_agent_detection_confidence_pill <- function(conf) {
+  c <- tolower(cops_or_dash(conf, ""))
+  kind <- switch(c, high = "good", medium = "warn", low = "neutral",
+                 "neutral")
+  cops_ds_pill(if (nzchar(c)) toupper(c) else "—", kind)
+}
+
+#' Parse the persisted detection_json bundle — the agent detector's
+#' report as stored by enrollment/heartbeat
+#' ({detected_profile, confidence, evidence, gpu, operational_role}).
+#' Returns NULL when no JSON is stored, list(ok=FALSE) when malformed —
+#' callers render "unavailable" placeholders, never an error.
+cops_agent_detection_parse <- function(json_text) {
+  txt <- cops_or_dash(json_text, "")
+  if (!nzchar(txt)) return(NULL)
+  parsed <- tryCatch(jsonlite::fromJSON(txt, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (!is.list(parsed)) return(list(ok = FALSE))
+  ev <- parsed$evidence
+  if (!is.list(ev)) ev <- list()
+  # The compact GPU provider summary lives at detection_json$gpu; accept
+  # evidence$gpu too so a nested-wire agent still renders.
+  gpu <- parsed$gpu
+  if (!is.list(gpu)) gpu <- ev$gpu
+  if (!is.list(gpu)) gpu <- list()
+  list(ok = TRUE,
+       detected_profile = cops_or_dash(parsed$detected_profile, ""),
+       confidence = tolower(cops_or_dash(parsed$confidence, "")),
+       evidence = ev, gpu = gpu,
+       operational_role = cops_or_dash(parsed$operational_role, ""))
+}
+
+# Display names for GPU evidence provider ids — the detector's
+# `sources`/`probe_failures` vocabularies (profile_detect.py gpu_facts).
+COPS_AGENT_DETECT_PROVIDERS <- c(
+  sysfs = "sysfs PCI", sysfs_pci = "sysfs PCI",
+  lspci_numeric = "lspci -Dn", nvidia_smi = "nvidia-smi",
+  nvidia_proc = "/proc/driver/nvidia", dmi_platform = "DMI platform",
+  lspci_text = "lspci (text)", sysfs_enclosure = "sysfs enclosure")
+
+.cops_agent_detect_provider_label <- function(ids) {
+  ids <- as.character(unlist(ids %||% character(0)))
+  ids <- ids[nzchar(ids)]
+  if (!length(ids)) return(character(0))
+  unname(ifelse(ids %in% names(COPS_AGENT_DETECT_PROVIDERS),
+                COPS_AGENT_DETECT_PROVIDERS[ids], ids))
+}
+
+#' Expandable evidence block for PROFILE DIAGNOSTICS — providers that
+#' fired, probe-failed flags, display-only exclusions, operational role.
+#' Compact <details> so the card stays one screen; the full bundle stays
+#' in the registry row.
+cops_agent_detection_evidence_ui <- function(parsed) {
+  if (!isTRUE(parsed$ok)) {
+    return(shiny::tags$details(class = "cops-diag-evidence",
+      shiny::tags$summary("Evidence"),
+      div(class = "cops-muted", "unavailable")))
+  }
+  gpu <- parsed$gpu; ev <- parsed$evidence
+  providers <- .cops_agent_detect_provider_label(
+    gpu$sources %||% gpu$evidence_sources %||% ev$gpu_sources)
+  probe_failed <- isTRUE(gpu$probe_failed) ||
+    isTRUE(ev$gpu_probe_failed)
+  probe_failures <- .cops_agent_detect_provider_label(gpu$probe_failures)
+  # Display-only devices are inventory evidence, never GPU evidence —
+  # Matrox/ASPEED BMC graphics are the canonical exclusion case.
+  displays <- ev$display_devices
+  if (!is.list(displays)) displays <- list()
+  display_names <- unique(vapply(displays, function(d)
+    cops_or_dash(d$vendor_name %||% d$vendor, ""), character(1)))
+  display_names <- display_names[nzchar(display_names)]
+  rows <- list(
+    cops_ds_kv("GPU providers",
+      if (length(providers)) paste(providers, collapse = ", ")
+      else "—"),
+    if (probe_failed || length(probe_failures))
+      cops_ds_kv("GPU probes", tagList(
+        cops_ds_pill("PROBE FAILED", "warn"),
+        if (length(probe_failures))
+          span(class = "cops-muted",
+               paste0(" ", paste(probe_failures, collapse = ", ")))
+        else NULL))
+    else NULL,
+    if (length(display_names))
+      cops_ds_kv("Exclusions",
+        sprintf("%s (display-only)", paste(display_names, collapse = ", ")))
+    else NULL,
+    if (isTRUE(gpu$gpu_platform) && nzchar(cops_or_dash(
+        gpu$platform_model, "")))
+      cops_ds_kv("GPU platform", cops_or_dash(gpu$platform_model, ""))
+    else NULL,
+    if (isTRUE(gpu$pci_inventory_unavailable))
+      cops_ds_kv("GPU inventory",
+                 span(class = "cops-diag-text-warn",
+                      "PCI inventory unavailable"))
+    else NULL,
+    cops_ds_kv("Operational role",
+      if (nzchar(cops_or_dash(parsed$operational_role, "")))
+        parsed$operational_role
+      else if (nzchar(cops_or_dash(ev$machine_mark, "")))
+        cops_or_dash(ev$machine_mark, "")
+      else "—"))
+  rows <- Filter(Negate(is.null), rows)
+  shiny::tags$details(class = "cops-diag-evidence",
+    shiny::tags$summary("Evidence"),
+    cops_ds_dl(rows))
+}
+
 #' The asset identity card — ONE canonical hostname; everything else is a
 #' fact, route, or alias with provenance, never a competing identity.
 #'
@@ -1751,26 +1886,62 @@ cops_agent_identity_card <- function(asset, provenance = NULL,
   pmode <- tolower(cops_or_dash(a$profile_mode, ""))
   pdet <- cops_or_dash(a$detected_profile, "")
   pdet_schema <- cops_or_dash(a$detector_schema, "")
+  psrc <- cops_or_dash(a$profile_source, "")
+  pprev <- cops_or_dash(a$profile_previous, "")
+  det_json <- cops_or_dash(a$detection_json, "")
+  parsed_det <- cops_agent_detection_parse(det_json)
+  schema_num <- suppressWarnings(as.integer(pdet_schema))
+  schema_stale <- !is.na(schema_num) &&
+    schema_num < COPS_AGENT_DETECTOR_SCHEMA_CURRENT
   diag_rows <- list(
     if (nzchar(pdet))
       cops_agent_identity_kv("Detector result",
                              cops_agent_profile_label(pdet),
                              fp("detected_profile")) else NULL,
+    if (!is.null(parsed_det)) {
+      if (isTRUE(parsed_det$ok))
+        cops_ds_kv("Detection confidence",
+                   cops_agent_detection_confidence_pill(
+                     parsed_det$confidence))
+      else
+        cops_ds_kv("Detection confidence",
+                   span(class = "cops-ds-na", "unavailable"))
+    } else NULL,
     if (nzchar(pmode))
       cops_agent_identity_kv("Profile policy", toupper(pmode),
                              fp("profile_mode")) else NULL,
+    if (nzchar(psrc))
+      cops_agent_identity_kv("Profile source",
+                             cops_agent_profile_source_label(psrc),
+                             fp("profile_source")) else NULL,
+    # Previous profile only matters when it differs from the current
+    # answer — identical values are noise, not diagnostics.
+    if (nzchar(pprev) &&
+        !identical(tolower(pprev),
+                   tolower(cops_or_dash(a$profile, ""))))
+      cops_agent_identity_kv("Previous profile",
+                             cops_agent_profile_label(pprev)) else NULL,
     if (nzchar(pdet_schema))
-      cops_agent_identity_kv("Detector schema", pdet_schema) else NULL)
+      cops_ds_kv("Detector schema", tagList(
+        span(class = "cops-ds-value-mono", pdet_schema),
+        if (schema_stale)
+          span(class = "cops-muted", " (stale)") else NULL)) else NULL)
   diag_rows <- Filter(Negate(is.null), diag_rows)
   diag <- if (length(diag_rows)) cops_ds_dl(diag_rows) else NULL
+  # The evidence <details> renders whenever a detection bundle exists —
+  # malformed JSON degrades to a muted "unavailable" body.
+  evidence_ui <- if (!is.null(parsed_det))
+    cops_agent_detection_evidence_ui(
+      if (isTRUE(parsed_det$ok)) parsed_det else list(ok = FALSE))
+  else NULL
 
   cops_ds_card(title = "Identity", compact = TRUE,
     tags$h5(class = "cops-identity-group", "IDENTITY"), ident,
     tags$h5(class = "cops-identity-group", "PHYSICAL"), physical,
     tags$h5(class = "cops-identity-group", "SCHEDULER"), scheduler,
-    if (!is.null(diag))
+    if (!is.null(diag) || !is.null(evidence_ui))
       tagList(tags$h5(class = "cops-identity-group",
-                      "PROFILE DIAGNOSTICS"), diag) else NULL)
+                      "PROFILE DIAGNOSTICS"), diag, evidence_ui) else NULL)
 }
 
 cops_agent_actions_ui <- function(asset) {

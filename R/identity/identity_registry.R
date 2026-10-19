@@ -333,6 +333,24 @@ cops_registry_schema <- function() {
        ON inventory_rows(rack, ru)",
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_nat
        ON inventory_rows(hostname_nat)",
+    # v14: projected asset binding — the placement EXISTS predicate
+    # (cops_placement_exists_sql) and the per-row location lookup on
+    # /api/v1/assets probe inventory_rows by asset_id once per asset;
+    # without this index each probe was a full inventory_rows scan
+    # (~170ms at 2k rows on placement=not_placed).  Plain index, not
+    # partial — SQLite cannot imply `asset_id != ''` from an equality
+    # probe (same reason idx_inventory_rows_bmc_lookup exists).
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_asset
+       ON inventory_rows(asset_id)",
+    # v14: the Active Inventory default sort is `_complete DESC,
+    # hostname_nat, row_id` over the flattened inventory_rows subquery —
+    # the expression index serves it directly (verified: SCAN ... USING
+    # INDEX, no TEMP B-TREE) instead of sorting the full table per page.
+    "CREATE INDEX IF NOT EXISTS idx_inventory_rows_complete
+       ON inventory_rows(
+         (CASE WHEN COALESCE(rack,'') != '' AND COALESCE(ru,'') != ''
+               AND COALESCE(profile,'') != '' THEN 1 ELSE 0 END) DESC,
+         hostname_nat, row_id)",
     # Hot-list indexes for the paginated read APIs (Part 45).
     "CREATE INDEX IF NOT EXISTS idx_assets_inventory_state
        ON assets(inventory_state)",
@@ -399,7 +417,13 @@ cops_registry_schema <- function() {
 #           UNIQUE index as the canonical agent-bound inventory key.
 #           Duplicate bmc_ip rows in a pre-v12 projection are collapsed
 #           (first row wins) before the constraint is applied.
-COPS_REGISTRY_SCHEMA_VERSION <- 13L
+#  12 -> 13: update_jobs gains channel_override (fleet-planner per-asset
+#           channel pin — additive column sweep).
+#  13 -> 14: idx_inventory_rows_asset — the placement EXISTS predicate and
+#           the assets-list location subquery probe inventory_rows by
+#           asset_id per row; the index turns the correlated scan into an
+#           indexed lookup.
+COPS_REGISTRY_SCHEMA_VERSION <- 14L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a

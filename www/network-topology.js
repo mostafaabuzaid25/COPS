@@ -81,6 +81,23 @@
     return parts.length ? '<span class="cops-tree-findings">' + parts.join('') + '</span>' : '';
   }
 
+  // Evidence chips: "stale" when the host carried no fresh agent evidence in
+  // the snapshot; "lldp" when an interface has verified LLDP peer evidence.
+  function copsTreeEvidenceHtml(node) {
+    var parts = [];
+    if (node.stale === true) {
+      var t = 'No fresh collection evidence — data may be stale';
+      if (node.evidence_at) t += ' (last collected ' + node.evidence_at + ')';
+      parts.push('<span class="cops-tree-chip cops-tree-chip-stale" title="' +
+        copsTreeEscapeAttr(t) + '">stale</span>');
+    }
+    if (node.evidence === 'lldp') {
+      parts.push('<span class="cops-tree-chip cops-tree-chip-lldp" ' +
+        'title="LLDP-verified peer evidence">lldp</span>');
+    }
+    return parts.length ? '<span class="cops-tree-chips">' + parts.join('') + '</span>' : '';
+  }
+
   // Create a single tree node <li>.
   function copsTreeBuildNode(node) {
     var hasChildren = node.hasChildren === true || (node.children && node.children.length > 0);
@@ -91,7 +108,7 @@
 
     var toggle = '';
     if (hasChildren) {
-      toggle = '<span class="cops-tree-toggle" role="button" tabindex="0" aria-label="Expand">+</span>';
+      toggle = '<span class="cops-tree-toggle" role="button" tabindex="0" aria-label="Expand" aria-expanded="false">+</span>';
     } else {
       toggle = '<span class="cops-tree-toggle-spacer"></span>';
     }
@@ -104,9 +121,10 @@
       '<div class="cops-tree-node-content">',
       toggle,
       icon,
-      '<span class="cops-tree-label">' + $('<div>').text(node.label).html() + '</span>',
+      '<span class="cops-tree-label" role="button" tabindex="0">' + $('<div>').text(node.label).html() + '</span>',
       countHtml,
       findings,
+      copsTreeEvidenceHtml(node),
       '</div>',
       '</li>'
     ].join(''));
@@ -141,7 +159,9 @@
       $parentLi.append($container);
       $parentLi.data('loaded', true);
       $parentLi.addClass('cops-tree-expanded');
-      $parentLi.find('.cops-tree-toggle').html('−');
+      $parentLi.find('.cops-tree-toggle').first()
+        .html('−')
+        .attr({'aria-expanded': 'true', 'aria-label': 'Collapse'});
     }
 
     if (!children || children.length === 0) return;
@@ -183,11 +203,15 @@
     if (expand) {
       if ($ul.length > 0) $ul.show();
       $li.addClass('cops-tree-expanded');
-      $li.find('.cops-tree-toggle').html('−');
+      $li.find('.cops-tree-toggle').first()
+        .html('−')
+        .attr({'aria-expanded': 'true', 'aria-label': 'Collapse'});
     } else {
       if ($ul.length > 0) $ul.hide();
       $li.removeClass('cops-tree-expanded');
-      $li.find('.cops-tree-toggle').html('+');
+      $li.find('.cops-tree-toggle').first()
+        .html('+')
+        .attr({'aria-expanded': 'false', 'aria-label': 'Expand'});
     }
   }
 
@@ -359,7 +383,9 @@
     if (!$tree) return;
     $tree.find('.cops-tree-node').removeClass('cops-tree-expanded');
     $tree.find('.cops-tree-children').hide();
-    $tree.find('.cops-tree-toggle').html('+');
+    $tree.find('.cops-tree-toggle')
+      .html('+')
+      .attr({'aria-expanded': 'false', 'aria-label': 'Expand'});
   }
 
   // Simple zoom using CSS zoom. Ctrl/Cmd + wheel zooms in/out; scrollbars pan.
@@ -397,12 +423,24 @@
     $tree = $('#' + TREE_ID);
     if ($tree.length === 0) return;
 
+    // Keyboard: Enter/Space on a focused toggle expands/collapses; on a
+    // focused label it selects.  Falling back to the selected row keeps the
+    // historical Enter-to-toggle behaviour when focus sits on the tree
+    // container itself.
     $tree.on('keyup', function(e) {
-      if (e.key === 'Enter' || e.keyCode === 13) {
-        var $active = $tree.find('.cops-tree-selected');
-        if ($active.length > 0) {
-          copsTreeToggleNode($active.data('id'));
-        }
+      if (e.key !== 'Enter' && e.key !== ' ' && e.keyCode !== 13 && e.keyCode !== 32) return;
+      var $active = $(document.activeElement);
+      var $li = $active.closest('li.cops-tree-node');
+      if ($li.length === 0 || !$.contains($tree[0], $li[0])) {
+        $li = $tree.find('li.cops-tree-selected');
+      }
+      if ($li.length === 0) return;
+      if ($active.hasClass('cops-tree-label')) {
+        e.preventDefault();
+        copsTreeSelectNode($li.data('id'), $li.find('.cops-tree-label').first().text());
+      } else {
+        e.preventDefault();
+        copsTreeToggleNode($li.data('id'));
       }
     });
 
@@ -578,6 +616,18 @@
           main.appendChild(element('span', 'cops-net-flow-node-meta', [node.interfaces, node.addresses].filter(Boolean).join(' · ')));
           row.appendChild(main);
           row.appendChild(element('span', 'cops-net-flow-node-count', node.interface_count + (node.interface_count === 1 ? ' iface' : ' ifaces')));
+          // Evidence chips: "lldp" marks peer-verified link evidence, "stale"
+          // marks nodes with no fresh collection evidence in the snapshot.
+          if (node.evidence === 'lldp') {
+            var lldpChip = element('span', 'cops-net-flow-node-chip cops-net-flow-node-lldp', 'lldp');
+            lldpChip.title = 'LLDP-verified peer evidence';
+            row.appendChild(lldpChip);
+          }
+          if (node.stale === true) {
+            var staleChip = element('span', 'cops-net-flow-node-chip cops-net-flow-node-stale', 'stale');
+            staleChip.title = 'No fresh collection evidence' + (node.evidence_at ? ' — last collected ' + node.evidence_at : '');
+            row.appendChild(staleChip);
+          }
           row.appendChild(findingsBadges(node.findings));
           row.addEventListener('click', function() {
             if (typeof Shiny === 'undefined') return;

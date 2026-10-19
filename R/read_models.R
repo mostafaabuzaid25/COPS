@@ -308,22 +308,23 @@ cops_api_assets_list <- function(params, actor, ctx, captures = list()) {
     cursor_fields = c("_k1", "asset_id"),
     cursor = params$cursor, limit = params$limit,
     null_sentinels = c(sort_entry$nullable, FALSE)))
-  rows <- lapply(seq_len(nrow(page$rows)), function(i) {
-    r <- as.list(page$rows[i, , drop = FALSE])
-    r$`_k1` <- NULL
-    r$state_label <- r$`_state_label`
-    r$`_state_label` <- NULL
-    # One resolved LOCATION value (cops-ui-data-contract): the
-    # authoritative inventory_rows placement wins, then the mirror;
-    # no valid rack+RU renders "Unracked".
-    inv_loc <- cops_registry_str(r$`_inv_loc`)
-    rk <- cops_registry_str(r$rack); ru <- cops_registry_str(r$ru)
-    r$location <- if (!is.na(inv_loc) && nzchar(inv_loc)) inv_loc
-      else if (!is.na(rk) && nzchar(rk) && !is.na(ru) && nzchar(ru))
-        sprintf("%s / U%s", rk, ru) else "Unracked"
-    r$`_inv_loc` <- NULL
-    lapply(r, function(v) if (length(v) == 0L || all(is.na(v))) NA else v)
-  })
+  # Vectorized row transform — the frame serializes directly to
+  # array-of-objects via toJSON (NA -> null under na="null"), identical
+  # wire shape to the old per-row lapply but ~10x cheaper at page size.
+  rows <- page$rows
+  rows$state_label <- rows$`_state_label`
+  # One resolved LOCATION value (cops-ui-data-contract): the
+  # authoritative inventory_rows placement wins, then the mirror;
+  # no valid rack+RU renders "Unracked".
+  inv_loc <- as.character(rows$`_inv_loc`)
+  rk <- as.character(rows$rack); ru <- as.character(rows$ru)
+  inv_ok <- !is.na(inv_loc) & nzchar(inv_loc)
+  mir_ok <- !inv_ok & !is.na(rk) & nzchar(rk) & !is.na(ru) & nzchar(ru)
+  rows$location <- ifelse(inv_ok, inv_loc,
+    ifelse(mir_ok, paste0(rk, " / U", ru), "Unracked"))
+  rows <- rows[, setdiff(names(rows),
+                         c("_k1", "_state_label", "_inv_loc")),
+               drop = FALSE]
   cops_api_ok(ctx, rows, page = list(
     limit = page$limit, has_more = page$has_more,
     next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor),
@@ -345,7 +346,8 @@ cops_api_asset_detail <- function(params, actor, ctx, captures) {
       "inventory_name", "bmc_ip", "agent_bmc_ip", "bmc_ip_source",
       "bmc_ip_detected_at", "profile",
       "detected_profile", "desired_profile", "profile_mode",
-      "profile_source", "status", "lifecycle_state", "agent_version",
+      "profile_source", "profile_previous", "detector_schema",
+      "detection_json", "status", "lifecycle_state", "agent_version",
       "rack", "ru", "height", "cluster", "last_seen", "created_at",
       "updated_at", "last_reconciled_at", "canonical_id"))
     lapply(a[cols], function(v)
@@ -475,12 +477,13 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     cursor_fields = cursor_fields,
     cursor = params$cursor, limit = params$limit,
     null_sentinels = nulls))
-  rows <- lapply(seq_len(nrow(page$rows)), function(i) {
-    r <- as.list(page$rows[i, , drop = FALSE])
-    r$complete <- isTRUE(as.numeric(r$`_complete` %||% 0) == 1)
-    r$`_complete` <- NULL; r$`_ru_int` <- NULL
-    lapply(r, function(v) if (length(v) == 0L || all(is.na(v))) NA else v)
-  })
+  # Vectorized transform — the frame serializes directly to
+  # array-of-objects via toJSON (NA -> null), identical wire shape to the
+  # old per-row lapply but ~10x cheaper at page size.
+  rows <- page$rows
+  rows$complete <- !is.na(rows$`_complete`) & rows$`_complete` == 1
+  rows <- rows[, setdiff(names(rows), c("_complete", "_ru_int")),
+               drop = FALSE]
   cops_api_ok(ctx, rows, page = list(
     limit = page$limit, has_more = page$has_more,
     next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor))
@@ -631,10 +634,9 @@ cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
     cursor_fields = se$fields,
     cursor = params$cursor, limit = params$limit,
     null_sentinels = se$nulls))
-  rows <- lapply(seq_len(nrow(page$rows)), function(i)
-    lapply(as.list(page$rows[i, , drop = FALSE]), function(v)
-      if (length(v) == 0L || all(is.na(v))) NA else v))
-  cops_api_ok(ctx, rows, page = list(
+  # The frame serializes directly to array-of-objects — NA -> null under
+  # na="null", identical wire shape to a per-row list transform.
+  cops_api_ok(ctx, page$rows, page = list(
     limit = page$limit, has_more = page$has_more,
     next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor))
 }
@@ -658,10 +660,9 @@ cops_api_job_detail <- function(params, actor, ctx, captures) {
            "WHERE parent_job_id = ? OR parent_job_id = ? ",
            "ORDER BY started_at DESC, updated_at DESC LIMIT 250"),
     list(jid, jid)))
-  out$children <- lapply(seq_len(nrow(kids)), function(i)
-    lapply(as.list(kids[i, , drop = FALSE]), function(v)
-      if (length(v) == 0L || all(is.na(v))) NA else v))
-  if (!length(out$children)) out$children <- list()
+  # Kids serialize directly from the frame — an empty frame stays list()
+  # so the wire shape ({}) matches the old per-row transform exactly.
+  out$children <- if (nrow(kids)) kids else list()
   # Sanitized log tail only — the full log is never bulk-sent.
   if (!is.null(out$log)) {
     lg <- cops_job_sanitize(as.character(out$log))
@@ -704,11 +705,24 @@ cops_api_job_events <- function(params, actor, ctx, captures) {
 
 #' Parse a JSON request body via the Rook input stream.  Returns list()
 #' for empty/missing bodies; malformed JSON is a 400 at the caller.
+#' The read is capped at cops_api_max_body_bytes()+1 — a client that
+#' understates Content-Length (or omits it) can never pull the session
+#' into an unbounded body read.
 cops_api_body <- function(req) {
   inp <- req$rook.input
   if (is.null(inp)) return(list())
-  raw <- tryCatch(inp$read(), error = function(e) raw(0))
+  limit <- if (exists("cops_api_max_body_bytes", mode = "function"))
+    cops_api_max_body_bytes() else 1048576
+  # httpuv's rook.input$read(l) honors a byte limit; test doubles and
+  # minimal Rook streams take no argument — fall back and check after.
+  raw <- tryCatch(inp$read(limit + 1L), error = function(e) NULL)
+  if (is.null(raw)) raw <- tryCatch(inp$read(), error = function(e) raw(0))
   if (!length(raw)) return(list())
+  if (length(raw) > limit)
+    return(structure(
+      list(.__parse_error = sprintf(
+        "request body exceeds the %d-byte limit", limit)),
+      class = c("cops_bad_body")))
   txt <- tryCatch(rawToChar(raw), error = function(e) "")
   if (!nzchar(txt)) return(list())
   tryCatch(jsonlite::fromJSON(txt, simplifyVector = FALSE),
@@ -910,10 +924,7 @@ cops_api_profile_jobs <- function(params, actor, ctx, captures = list()) {
     cursor_fields = c("created_at", "job_id"),
     cursor = params$cursor, limit = params$limit,
     null_sentinels = c(TRUE, FALSE)))
-  rows <- lapply(seq_len(nrow(page$rows)), function(i)
-    lapply(as.list(page$rows[i, , drop = FALSE]), function(v)
-      if (length(v) == 0L || all(is.na(v))) NA else v))
-  cops_api_ok(ctx, rows, page = list(
+  cops_api_ok(ctx, page$rows, page = list(
     limit = page$limit, has_more = page$has_more,
     next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor))
 }
@@ -934,10 +945,7 @@ cops_api_identity_history <- function(params, actor, ctx, captures = list()) {
     cursor_fields = c("changed_at", "id"),
     cursor = params$cursor, limit = params$limit,
     null_sentinels = c(TRUE, FALSE)))
-  rows <- lapply(seq_len(nrow(page$rows)), function(i)
-    lapply(as.list(page$rows[i, , drop = FALSE]), function(v)
-      if (length(v) == 0L || all(is.na(v))) NA else v))
-  cops_api_ok(ctx, rows, page = list(
+  cops_api_ok(ctx, page$rows, page = list(
     limit = page$limit, has_more = page$has_more,
     next_cursor = if (is.na(page$next_cursor)) NULL else page$next_cursor))
 }
@@ -998,14 +1006,84 @@ cops_api_dashboard_summary <- function(params, actor, ctx, captures = list()) {
   cops_api_ok(ctx, s)
 }
 
-cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
+#' Dependency health for the admin diagnostics surface — every probe is a
+#' bounded indexed read or a file stat, each wrapped so a broken
+#' dependency reports {status:"error"} instead of 500ing the route.
+cops_api_health_probe <- function() {
+  probe <- function(fn) {
+    t <- proc.time()[["elapsed"]]
+    res <- tryCatch(fn(), error = function(e)
+      structure(list(detail = conditionMessage(e)),
+                class = "cops_probe_err"))
+    ms <- round((proc.time()[["elapsed"]] - t) * 1000, 1)
+    if (inherits(res, "cops_probe_err"))
+      return(list(status = "error", ms = ms, detail = res$detail))
+    c(list(status = "ok", ms = ms), res)
+  }
+  list(
+    registry_db = probe(function() {
+      con <- cops_registry_db(); cops_registry_init(con)
+      on.exit(cops_registry_close(con))
+      r <- DBI::dbGetQuery(con, paste0(
+        "SELECT COUNT(*) n, COALESCE(MAX(last_seen),'') last_hb ",
+        "FROM assets"))
+      list(assets = as.integer(r$n[1]), last_heartbeat = r$last_hb[1])
+    }),
+    auth_runtime_db = probe(function() {
+      if (!exists("cops_auth_runtime_db", mode = "function"))
+        return(list(detail = "not configured"))
+      con <- cops_auth_runtime_db()
+      on.exit(tryCatch(
+        if (exists("cops_auth_db_close", mode = "function"))
+          cops_auth_db_close(con) else DBI::dbDisconnect(con),
+        error = function(e) NULL))
+      DBI::dbGetQuery(con, "SELECT 1 AS ok")
+      list()
+    }),
+    fleet_snapshot = probe(function() {
+      if (!exists("cops_cache_active_path", mode = "function"))
+        return(list(detail = "collector path unavailable"))
+      p <- cops_cache_active_path()
+      gen <- tryCatch(cops_snapshot_generation(p), error = function(e) "")
+      info <- file.info(p)
+      list(generation = gen,
+           age_s = if (is.finite(info$mtime))
+             round(as.numeric(difftime(Sys.time(), info$mtime,
+                                       units = "secs")), 0) else NA,
+           bytes = as.numeric(info$size %||% NA))
+    }),
+    notify_outbox = probe(function() {
+      if (!exists("cops_notify_db", mode = "function"))
+        return(list(detail = "notifications not configured"))
+      con <- cops_notify_db()
+      on.exit(tryCatch(
+        if (exists("cops_notify_db_close", mode = "function"))
+          cops_notify_db_close(con) else DBI::dbDisconnect(con),
+        error = function(e) NULL))
+      r <- DBI::dbGetQuery(con, paste0(
+        "SELECT status, COUNT(*) n, MIN(created_at) oldest ",
+        "FROM outbox GROUP BY status"))
+      by <- as.list(stats::setNames(as.integer(r$n), r$status))
+      oldest <- r$oldest[r$status %in% c("pending", "retry")]
+      oldest <- sort(oldest[nzchar(oldest) & !is.na(oldest)])
+      c(by, list(backlog_oldest =
+        if (length(oldest)) oldest[1L] else ""))
+    }))
+}
+
+#' Composed metrics+health payload — the single builder shared by the
+#' /api/v1/metrics route and the in-process API Health config panel.
+cops_api_metrics_payload <- function(ctx = NULL) {
+  ctx_time_or <- function(what, expr) {
+    if (is.null(ctx)) expr else ctx_time(what, expr)
+  }
   snap <- cops_api_metrics_snapshot()
   # Job-engine counters (spec §61): queue depth, live workers, attempt
   # and timing aggregates — all indexed aggregates, no row scans.
   jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
   jobs <- list()
   if (!is.null(jcon)) {
-    jobs <- ctx_time("db", tryCatch({
+    jobs <- ctx_time_or("db", tryCatch({
       q <- function(sql, pr = list()) DBI::dbGetQuery(jcon, sql, pr)
       term <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
       act  <- paste0("'", COPS_JOB_ACTIVE_STATES, "'", collapse = ",")
@@ -1045,7 +1123,18 @@ cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
   snap$read_cache <- if (exists("cops_read_cache_stats", mode = "function"))
     tryCatch(cops_read_cache_stats(), error = function(e) list())
   else list()
-  cops_api_ok(ctx, snap)
+  # Dependency health + the active request limits (config:admin surface).
+  snap$dependencies <- tryCatch(cops_api_health_probe(),
+                                error = function(e) list())
+  snap$limits <- list(
+    max_body_bytes = cops_api_max_body_bytes(),
+    mutate_rate = cops_api_mutate_rate(),
+    slow_ms = cops_api_slow_ms())
+  snap
+}
+
+cops_api_metrics_route <- function(params, actor, ctx, captures = list()) {
+  cops_api_ok(ctx, cops_api_metrics_payload(ctx))
 }
 
 # --- bounded server-side reads used by the paginated UI ----------------------

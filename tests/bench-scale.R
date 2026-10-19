@@ -65,7 +65,8 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
             "jobs/engine.R", "jobs/chunks.R",
             "profile_registry.R", "rack_config.R", "agent_store.R", "read_cache.R", "cache.R",
-            "api/routes_node_domains.R", "collect.R",
+            "api/routes_node_domains.R", "api/routes_workloads.R",
+            "collect.R",
             "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
 
@@ -85,7 +86,7 @@ DBI::dbExecute(acon,
      (session_id_hash, username, auth_method, created_at,
       last_activity_at, expires_at, status)
    VALUES (?,?,?,?,?,?,'ACTIVE')",
-  list(as.character(openssl::sha256(tok)), "ops", "bench", ts, ts, exp))
+  list(as.character(openssl::sha256(tok)), "ops", "cas", ts, ts, exp))
 cops_auth_db_close(acon)
 
 api <- function(path, qs = "", method = "GET", inm = "") {
@@ -153,7 +154,7 @@ DBI::dbWithTransaction(con, {
       "INSERT INTO assets (asset_id, agent_id, canonical_hostname, ",
       " os_hostname, fqdn, cluster, profile, status, last_seen, ",
       " rack, ru, height, bmc_ip, lifecycle_state, in_inventory, ",
-      " inventory_present, ",
+      " inventory_present, inventory_state, identity_state, ",
       " canonical_id, created_at, updated_at) ",
       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       params = list(
@@ -296,16 +297,26 @@ cat("\n--- EXPLAIN QUERY PLAN ---\n")
 con <- cops_registry_db(); cops_registry_init(con)
 explain("assets page", con,
   "SELECT * FROM assets ORDER BY canonical_hostname LIMIT 51")
-explain("inventory page", con,
-  "SELECT * FROM inventory_rows ORDER BY hostname LIMIT 51")
+# The real inventory default sort — complete-first over the flattened
+# inventory_rows+assets subquery — not a bare-column ORDER BY.
+explain("inventory page", con, paste0(
+  "SELECT * FROM (SELECT i.row_id, i.hostname_nat, ",
+  "(CASE WHEN COALESCE(i.rack,'') != '' AND COALESCE(i.ru,'') != '' ",
+  "      AND COALESCE(i.profile,'') != '' THEN 1 ELSE 0 END) AS _complete ",
+  "FROM inventory_rows i LEFT JOIN assets a ON a.asset_id = i.asset_id ",
+  "  AND i.asset_id IS NOT NULL AND i.asset_id != '') ",
+  "ORDER BY _complete DESC, hostname_nat ASC, row_id ASC LIMIT 51"))
 explain("one rack", con,
   "SELECT * FROM inventory_rows WHERE rack = 'BR07'")
 explain("racks aggregate", con,
   "SELECT rack, COUNT(*) FROM inventory_rows WHERE COALESCE(rack,'') != '' GROUP BY rack")
 cops_registry_close(con)
 jcon <- cops_job_db()
+# The real jobs default sort — (started_at, updated_at, id) all DESC —
+# served by idx_jobs_list_default.
 explain("jobs page", jcon,
-  "SELECT * FROM jobs ORDER BY COALESCE(started_at,created_at,'') DESC, id DESC LIMIT 51")
+  paste0("SELECT * FROM jobs ORDER BY started_at DESC NULLS LAST, ",
+         "updated_at DESC, id DESC LIMIT 51"))
 explain("asset jobs (asset)", jcon,
   "SELECT * FROM jobs WHERE asset_id = 'a00042'")
 explain("asset jobs (target)", jcon,

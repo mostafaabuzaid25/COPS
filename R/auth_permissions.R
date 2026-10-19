@@ -414,7 +414,54 @@ cops_user_roles <- function(username) {
   "viewer"
 }
 
+#' TTL (seconds) for the per-process capability memo below.
+COPS_CAPS_MEMO_SEC <- 5
+
+# Short-lived in-process capability memo — one entry per resolved actor.
+# cops_user_capabilities() runs on EVERY authenticated request and the
+# uncached path pays an `id -nG` subprocess plus an auth-DB read.  The
+# result is a pure function of slow-moving inputs (Linux group membership,
+# user_capabilities rows, config/permissions.yml, the superuser list), so
+# a few-second memo is safe — with one documented tradeoff: an out-of-band
+# change to any of those inputs can lag enforcement by up to the TTL
+# (revocation lag).  Grants written through cops_user_capabilities_set()
+# evict the user immediately, so the in-app write path has no lag at all.
+# Callers that pass a pre-resolved `groups`/`con` (the login context)
+# always bypass the memo.
+.cops_caps_memo <- new.env(parent = emptyenv())
+
+cops_caps_memo_forget <- function(username = NULL) {
+  if (is.null(username)) {
+    rm(list = ls(.cops_caps_memo, all.names = TRUE),
+       envir = .cops_caps_memo)
+  } else {
+    key <- as.character(username)[1L]
+    if (!is.na(key) && exists(key, envir = .cops_caps_memo,
+                              inherits = FALSE))
+      rm(list = key, envir = .cops_caps_memo)
+  }
+  invisible(TRUE)
+}
+
 cops_user_capabilities <- function(username, groups = NULL, con = NULL) {
+  memoize <- is.null(groups) && is.null(con)
+  key <- as.character(username %||% "")[1L]
+  if (memoize && !is.na(key)) {
+    hit <- .cops_caps_memo[[key]]
+    if (!is.null(hit) &&
+        (as.numeric(Sys.time()) - hit$t) < COPS_CAPS_MEMO_SEC)
+      return(hit$v)
+  }
+  v <- cops_user_capabilities_compute(username, groups, con)
+  # Store the epoch as numeric — `as.numeric(Sys.time()) - hit$t` on a
+  # POSIXct stamp errors ("can only subtract from POSIXt"), which
+  # cops_is_permitted()'s tryCatch converts to deny-all on every hit.
+  if (memoize && !is.na(key))
+    .cops_caps_memo[[key]] <- list(v = v, t = as.numeric(Sys.time()))
+  v
+}
+
+cops_user_capabilities_compute <- function(username, groups = NULL, con = NULL) {
   # Service principals are not Linux accounts — resolve their configured
   # capability set before username validation would reject the prefix.
   if (cops_is_service_principal(username)) {
@@ -541,6 +588,8 @@ cops_user_capabilities_set <- function(username, capabilities, actor = "", reaso
     DBI::dbRollback(con)
     stop(e)
   })
+
+  cops_caps_memo_forget(u)
 
   cops_auth_audit_log("USER_PERMISSIONS_UPDATED", actor = actor, target_user = u,
                       result = paste(capabilities, collapse = ","),

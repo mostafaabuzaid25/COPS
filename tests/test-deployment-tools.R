@@ -32,6 +32,15 @@ run <- function(cmd, env = character()) {
 
 tmp <- tempfile("cops-deploy-"); dir.create(tmp)
 
+# Stale cops-deploy-* dirs leak real backup payloads (multi-GB each) when
+# a run is killed or stops mid-way.  tempfile() nests under THIS session's
+# tempdir(), so sweep the sibling Rtmp* parents — day-old leftovers only,
+# so a parallel live run is never disturbed.
+stale <- Sys.glob(file.path(dirname(tempdir()), "Rtmp*", "cops-deploy-*"))
+stale <- stale[stale != tmp]
+old <- file.info(stale)$mtime
+unlink(stale[!is.na(old) & old < Sys.time() - 86400], recursive = TRUE)
+
 # ---------------------------------------------------------------------------
 # 1. Real backup into a scratch destination (read-only collection).
 # ---------------------------------------------------------------------------

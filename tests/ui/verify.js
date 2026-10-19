@@ -891,6 +891,9 @@ async function waitBadge(page, re, timeout) {
   check('not-placed live row has an Edit control', !!(await page.$(editSel)));
   await page.click(editSel).catch(() => null);
   await page.waitForSelector('#inv_form_rack', { timeout: 10000 }).catch(() => null);
+  // RU renders inside a uiOutput — it binds one flush after the static
+  // modal DOM, so wait for it explicitly before asserting presence.
+  await page.waitForSelector('#inv_form_ru', { timeout: 10000 }).catch(() => null);
   // Live-bound row: identity inputs are not rendered at all.
   const liveRo = await evalSafe(page, () => ({
     host: !document.getElementById('inv_form_hostname'),
@@ -901,11 +904,49 @@ async function waitBadge(page, re, timeout) {
   check('live row identity fields read-only in editor',
         liveRo.host && liveRo.profile && liveRo.bmc && liveRo.rack && liveRo.ru,
         JSON.stringify(liveRo));
-  // KH02 (unused by the rack-power contract) so this edit cannot perturb
-  // the KH03 4/5 reporting-coverage assertions later in the run.
-  await page.fill('#inv_form_rack', 'KH02').catch(() => null);
+  // Rack is a plain <select> carrying the existing rack names plus the
+  // explicit __new__ sentinel — picking it reveals the new-rack text
+  // input.
+  const rackInfo = await evalSafe(page, () => {
+    const sel = document.getElementById('inv_form_rack');
+    return sel ? {
+      tag: sel.tagName,
+      opts: Array.from(sel.options).map(o => o.value),
+      newInput: !!document.getElementById('inv_form_rack_new') } : null;
+  }, null);
+  check('rack control is a SELECT with new-rack sentinel',
+        !!rackInfo && rackInfo.tag === 'SELECT' &&
+        rackInfo.opts.includes('__new__') && rackInfo.newInput,
+        JSON.stringify(rackInfo ? (rackInfo.opts || []).slice(0, 8) : null));
+  await page.selectOption('#inv_form_rack', '__new__').catch(() => null);
+  await page.waitForTimeout(400);
+  const newRackShown = await evalSafe(page, () => {
+    const el = document.getElementById('inv_form_rack_new');
+    return !!el && el.offsetParent !== null; }, false);
+  check('new-rack text input appears for __new__ sentinel', newRackShown);
+  // KH02 (unused by the rack-power contract) via the NEW-RACK path —
+  // lowercase input normalizes to the canonical uppercase form, so this
+  // edit cannot perturb the KH03 4/5 reporting-coverage assertions later.
+  await page.fill('#inv_form_rack_new', 'kh02').catch(() => null);
   await page.fill('#inv_form_ru', '35').catch(() => null);
+  // The editor carries a row-level History section (bounded audit tail
+  // for this hostname — muted "no history" when absent).
+  const histOk = await evalSafe(page, () => {
+    const el = document.getElementById('inv_history');
+    return !!el && /History/.test(el.innerText || ''); }, false);
+  check('editor shows row History section', histOk);
   await page.click('#inv_save').catch(() => null);
+  // Save stages the validated row and shows the shared confirm overlay
+  // with the field diff (rack/ru/height old → new) before the write.
+  await page.waitForSelector('.cops-confirm-overlay #inv_save_confirm',
+                           { timeout: 10000 }).catch(() => null);
+  const diffTxt = await evalSafe(page, () => {
+    const ov = document.querySelector('.cops-confirm-overlay');
+    return ov ? ov.innerText : ''; }, '');
+  check('save shows diff-preview confirm',
+        /rack/i.test(diffTxt) && /KH02/.test(diffTxt),
+        diffTxt.slice(0, 160));
+  await page.click('#inv_save_confirm').catch(() => null);
   await page.waitForSelector('.modal', { state: 'detached', timeout: 10000 })
     .catch(() => null);
   await page.waitForTimeout(1500);
@@ -964,6 +1005,45 @@ async function waitBadge(page, re, timeout) {
   } catch (e) { csvHead = 'download failed: ' + e.message; }
   check('Export CSV downloads canonical racks.csv with the placed row',
         csvOk, csvHead);
+
+  // Offline row editor: identity fields ARE editable there, and the
+  // Profile control is a canonical-key <select> — 'auto' is a detection
+  // policy, never a stored choice; aliases never appear.
+  step('Active Inventory → offline row edit shows canonical profile select');
+  await page.fill('#cfg_inv_search', 'fill041').catch(() => null);
+  await page.waitForSelector('tr[data-host="fill041"]', { timeout: 20000 })
+    .catch(() => null);
+  const offEditSel = 'tr[data-host="fill041"] [data-cops-input="inv_edit_row"]';
+  await page.click(offEditSel).catch(() => null);
+  await page.waitForSelector('#inv_form_profile', { timeout: 10000 })
+    .catch(() => null);
+  const offInfo = await evalSafe(page, () => {
+    const sel = document.getElementById('inv_form_profile');
+    return {
+      hostEditable: !!document.getElementById('inv_form_hostname'),
+      prof: sel ? { tag: sel.tagName,
+                    opts: Array.from(sel.options).map(o => o.value) }
+                : null,
+      hist: !!document.getElementById('inv_history') };
+  }, {});
+  const canonicalProfiles = ['gpu', 'cpu', 'smp', 'vm-guest', 'hypervisor',
+    'generic', 'cluster-head', 'cluster-login', 'management', 'controller',
+    'dtn', 'storage', 'network', 'pdu', 'rack_pdu', 'ups', 'oob',
+    'environmental', 'cooling'];
+  const profOptsOk = offInfo.prof && offInfo.prof.tag === 'SELECT' &&
+    offInfo.prof.opts.every(v => v === '' || canonicalProfiles.includes(v)) &&
+    !offInfo.prof.opts.includes('auto') &&
+    ['gpu', 'cpu', 'storage', 'network', 'pdu'].every(
+      v => offInfo.prof.opts.includes(v));
+  check('offline row edit shows identity fields + canonical profile SELECT (no auto)',
+        offInfo.hostEditable && !!profOptsOk && offInfo.hist,
+        JSON.stringify(offInfo.prof ? offInfo.prof.opts.slice(0, 8) : offInfo));
+  await page.keyboard.press('Escape').catch(() => null);
+  await page.click('.modal .btn-default').catch(() => null);
+  await page.waitForSelector('.modal', { state: 'detached', timeout: 8000 })
+    .catch(() => null);
+  await page.fill('#cfg_inv_search', '').catch(() => null);
+  await page.waitForTimeout(600);
 
   // ---------- Config → Color Scheme → Profiles (theme persistence) ------
   // select preset -> preview changes immediately -> Save -> reload ->

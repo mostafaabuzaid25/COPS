@@ -526,7 +526,7 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
                               network_facts = NULL, profile_mode = "",
                               effective_profile = "", detector_schema = "",
                               bmc_ip = "", bmc_ip_source = "",
-                              bmc_ip_detected_at = "") {
+                              bmc_ip_detected_at = "", detection_gpu = NULL) {
   row <- cops_agent_enroll_token_consume(token)
   if (is.null(row)) {
     return(list(ok = FALSE, error = list(status = "authorization",
@@ -640,6 +640,9 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
       detected_profile = det,
       confidence = cops_or_dash(detection_confidence, ""),
       evidence = detection_evidence %||% list(),
+      # Compact GPU provider summary (detector `gpu` block) — provider
+      # names/probe health live here, absent for pre-v3-wire agents.
+      gpu = detection_gpu %||% list(),
       operational_role = cops_or_dash(operational_role, "")),
       auto_unbox = TRUE)
   }
@@ -922,6 +925,9 @@ cops_agent_heartbeat <- function(payload) {
         detected_profile = cops_or_dash(payload$detected_profile, ""),
         confidence = cops_or_dash(payload$detection_confidence, ""),
         evidence = payload$detection_evidence %||% list(),
+        # Compact GPU provider summary — which providers fired and which
+        # probes failed (absent when an older agent does not send it).
+        gpu = payload$detection_gpu %||% list(),
         operational_role = cops_or_dash(payload$operational_role, "")),
         auto_unbox = TRUE) else NULL,
     network_json = if (is.list(payload$network_facts) &&

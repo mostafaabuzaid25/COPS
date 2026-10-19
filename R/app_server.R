@@ -6650,6 +6650,7 @@ server <- function(input, output, session) {
           )
         ),
         tabPanel("Notifications", cops_notify_config_ui()),
+        tabPanel("API Health", uiOutput("api_health_body")),
 
         tabPanel("Time Machine",
           cops_config_workspace(
@@ -6688,6 +6689,30 @@ server <- function(input, output, session) {
         )
       )
     )
+  })
+
+  # API Health panel — in-process metrics + dependency probes, refreshed
+  # on demand (no polling loop; admin diagnostics stay operator-driven).
+  api_health_refresh <- reactiveVal(0L)
+  observeEvent(input$api_health_refresh, {
+    api_health_refresh(api_health_refresh() + 1L)
+  }, ignoreInit = TRUE)
+  output$api_health_body <- renderUI({
+    req(session_capability_cached("config:admin"))
+    api_health_refresh()
+    payload <- tryCatch(cops_api_metrics_payload(),
+                        error = function(e)
+                          list(error = conditionMessage(e)))
+    if (!is.null(payload$error)) {
+      return(cops_config_workspace(
+        "API Health",
+        "In-process /api/v1 diagnostics unavailable.",
+        icon_name = "heart-pulse",
+        div(class = "cops-banner cops-banner-bad",
+            icon("triangle-exclamation"),
+            sprintf(" Metrics payload failed: %s", payload$error))))
+    }
+    cops_api_health_ui(payload)
   })
 
   # Dynamic IPMI summary (updates when config changes but does not rebuild tabs)
@@ -9140,6 +9165,13 @@ server <- function(input, output, session) {
   inv_del_pending <- reactiveVal(NULL)
   bulk_live_rows <- reactiveVal(NULL)   # live-bound rows open in Bulk Edit
   inv_form_ru_init <- reactiveVal("")
+  # Optimistic-concurrency state for the row editor: the open-time
+  # snapshot (row values + live-bound + racks.csv revision), the staged
+  # save awaiting the diff-preview confirm, and the rack choices the
+  # modal was opened with.
+  inv_edit_snapshot <- reactiveVal(NULL)
+  inv_save_stage <- reactiveVal(NULL)
+  inv_edit_racks <- reactiveVal(character(0))
 
   # RU control swaps to a bay selector for vertical zero-U PDUs — the only
   # valid values are the four explicit bays 1.1-1.4 (never auto-assigned).
@@ -9161,12 +9193,66 @@ server <- function(input, output, session) {
     }
   })
 
+  # Ownership captions shared by the Add/Edit modals — the operator must
+  # see which fields an agent owns before typing.
+  inv_caption_identity <- div(class = "cops-muted cops-inv-field-caption",
+    "identity fields are agent-owned on live rows; operator-managed for offline rows")
+  inv_caption_placement <- div(class = "cops-muted cops-inv-field-caption",
+    "placement is operator-owned — heartbeats never overwrite it")
+  inv_caption_bmc_cred <- div(class = "cops-muted cops-inv-field-caption",
+    "BMC credential metadata is operator-owned")
+
+  # Rack <select> + conditional new-rack input — `racks` is the sorted
+  # unique list captured at modal open.  A leading blank placeholder
+  # keeps "pick a rack" an explicit decision — never a silent default.
+  inv_rack_inputs <- function(racks, selected = "") {
+    choices <- c(stats::setNames("", "Select rack\u2026"),
+                 cops_inventory_rack_choices(racks))
+    # A stored rack missing from the open-time list still renders — the
+    # operator sees the row's truth, never a silently different rack.
+    if (nzchar(selected) && !(selected %in% choices))
+      choices <- c(choices[1L],
+                   stats::setNames(selected, selected),
+                   choices[-1L])
+    sel <- if (nzchar(selected) && selected %in% choices) selected
+      else ""
+    tagList(
+      selectInput("inv_form_rack", "Rack", choices = choices,
+                  selected = sel, selectize = FALSE),
+      conditionalPanel(
+        sprintf("input.inv_form_rack === '%s'", COPS_INVENTORY_RACK_NEW),
+        textInput("inv_form_rack_new", "New rack name", value = "",
+                  placeholder = "e.g. KH27")))
+  }
+
+  # Canonical profile <select> — keys only, registry labels; `auto` is a
+  # detection policy and never a choice.
+  inv_profile_input <- function(selected = "") {
+    choices <- c(stats::setNames("", "Select profile\u2026"),
+                 cops_inventory_profile_choices())
+    sel <- cops_profile_normalize(selected)
+    if (!nzchar(sel) || !(sel %in% choices)) sel <- ""
+    selectInput("inv_form_profile", "Profile", choices = choices,
+                selected = sel, selectize = FALSE)
+  }
+
   # Add Entry button — opens modal with empty form
   observeEvent(input$cfg_inv_add, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     inv_edit_idx(NULL)
+    inv_edit_snapshot(NULL)
     inv_form_ru_init("")
+    # Clear any stale RU left in the input map by a previous modal
+    # session — onFlushed lands after the rendered input binds.
+    session$onFlushed(function()
+      updateTextInput(session, "inv_form_ru", value = ""), once = TRUE)
+    # Rack choices come from the canonical file at open — never the
+    # browser's cached table.
+    racks_path <- cops_racks_path()
+    frame <- tryCatch(cops_inventory_csv_read(racks_path),
+                      error = function(e) NULL)
+    inv_edit_racks(cops_inventory_rack_names(frame))
     showModal(modalDialog(
       title = "Add Inventory Entry",
       size = "m",
@@ -9176,19 +9262,20 @@ server <- function(input, output, session) {
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "cops-muted",
-          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, PROFILE, BMC IP, BMC USER, BMC Check. ",
-          "Cluster, routes and identity are populated live by the enrolled agent."),
+          "Enter the inventory row below. Cluster, routes and identity are populated live by the enrolled agent."),
       br(),
       textInput("inv_form_hostname", "Hostname", value = "",
                 placeholder = "e.g. node01"),
-      textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. RACK-01"),
+      inv_profile_input(""),
+      textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
+      inv_caption_identity,
+      inv_rack_inputs(inv_edit_racks()),
       uiOutput("inv_form_ru_ui"),
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
-      textInput("inv_form_profile", "Profile", value = "",
-                placeholder = "e.g. cpu / gpu / smp / storage / network / pdu / management"),
-      textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
+      inv_caption_placement,
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
-      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. ipmi_inband / os_native / unavailable")
+      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. ipmi_inband / os_native / unavailable"),
+      inv_caption_bmc_cred
     ))
   })
 
@@ -9314,40 +9401,52 @@ server <- function(input, output, session) {
   })
 
 
-  # Save from Add/Edit modal (single row)
+  # Save from Add/Edit modal (single row) — STAGE the validated row, then
+  # show the shared confirm overlay with the field diff (Edit) or the new
+  # row summary (Add).  The actual cops_inventory_mutate() write runs in
+  # the inv_save_confirm observer after the nonce round-trip.
   observeEvent(input$inv_save, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
-    hostname  <- trimws(input$inv_form_hostname)
-    rack      <- trimws(input$inv_form_rack)
+    hostname  <- trimws(cops_or_dash(input$inv_form_hostname, ""))
     ru_raw    <- trimws(cops_or_dash(input$inv_form_ru, ""))
-    height    <- suppressWarnings(as.integer(trimws(input$inv_form_height)))
-    profile   <- cops_profile_normalize(input$inv_form_profile)
+    height    <- suppressWarnings(as.integer(trimws(
+      cops_or_dash(input$inv_form_height, ""))))
+    profile   <- cops_profile_normalize(
+      cops_or_dash(input$inv_form_profile, ""))
     if (identical(profile, "auto")) {
       showNotification(
         "'auto' is a detection policy, not an asset profile — pick a canonical profile.",
         type = "error", duration = 5)
       return()
     }
-    bmc_ip    <- trimws(input$inv_form_bmc_ip)
-    bmc_user  <- trimws(input$inv_form_bmc_user)
-    bmc_check <- trimws(input$inv_form_bmc_check)
+    bmc_ip    <- trimws(cops_or_dash(input$inv_form_bmc_ip, ""))
+    bmc_user  <- trimws(cops_or_dash(input$inv_form_bmc_user, ""))
+    bmc_check <- trimws(cops_or_dash(input$inv_form_bmc_check, ""))
+    # The rack <select> resolves against the open-time rack set; the
+    # __new__ sentinel requires the validated new-rack name.
+    rack_res <- cops_inventory_rack_resolve(
+      input$inv_form_rack, input$inv_form_rack_new, inv_edit_racks())
+    if (!isTRUE(rack_res$ok)) {
+      showNotification(rack_res$error, type = "error")
+      return()
+    }
+    rack <- rack_res$rack
     # Live-bound edit: the modal renders no identity inputs — take the
-    # stored row's hostname/profile/bmc_ip for validation and write.
+    # SNAPSHOT row's hostname/profile/bmc_ip (server-side values captured
+    # at open; the mutate closure re-asserts the canonical row's own
+    # live-owned fields at write time).
     live_bound <- FALSE
     stored_row <- NULL
     edit_idx <- inv_edit_idx()
-    if (!is.null(edit_idx)) {
-      stored_row <- tryCatch(
-        cops_inventory_row_by_hostname(edit_idx), error = function(e) NULL)
-      if (!is.null(stored_row)) {
-        en <- cops_bmc_ip_normalize(cops_or_dash(stored_row$bmc_ip, ""))
-        if (!is.na(en) && en %in% cops_inventory_live_keys()) {
-          live_bound <- TRUE
-          hostname <- stored_row$hostname
-          profile  <- cops_or_dash(stored_row$profile, "generic")
-          bmc_ip   <- cops_or_dash(stored_row$bmc_ip, "")
-        }
+    snapshot <- inv_edit_snapshot()
+    if (!is.null(edit_idx) && !is.null(snapshot)) {
+      live_bound <- isTRUE(snapshot$live_bound)
+      stored_row <- snapshot$fields
+      if (live_bound) {
+        hostname <- cops_or_dash(stored_row$hostname, edit_idx)
+        profile  <- cops_or_dash(stored_row$profile, "generic")
+        bmc_ip   <- cops_or_dash(stored_row$bmc_ip, "")
       }
     }
     if (!nzchar(hostname)) {
@@ -9388,31 +9487,127 @@ server <- function(input, output, session) {
     }
     if (identical(kind, "pdu")) height <- 0L
 
+    new_row <- list(hostname = hostname, rack = rack, ru = ru,
+      height = as.character(as.integer(height)), profile = profile,
+      bmc_ip = bmc_ip, bmc_user = bmc_user, bmc_check = bmc_check)
+    is_edit <- !is.null(edit_idx)
+    if (is_edit) {
+      # Preview diff = what the operator intends to change, limited to
+      # the fields the modal actually let them edit (live rows keep
+      # identity read-only — no diff is possible there).
+      diff_fields <- if (live_bound) COPS_INVENTORY_OPERATOR_FIELDS
+                     else COPS_INVENTORY_FILE_COLUMNS
+      diffs <- cops_inventory_edit_diff(stored_row %||% list(), new_row,
+                                        diff_fields)
+      if (!length(diffs)) {
+        showNotification("No changes", type = "default", duration = 3)
+        return()
+      }
+      details <- cops_inventory_diff_details(diffs)
+      title <- sprintf("Save changes to %s?", hostname)
+      message <- "Review the field changes before they are written to racks.csv."
+    } else {
+      diffs <- list()
+      details <- cops_inventory_add_details(new_row)
+      title <- sprintf("Add %s to inventory?", hostname)
+      message <- "Review the new inventory row before it is written to racks.csv."
+    }
+    nonce <- cops_confirm_new_nonce()
+    inv_save_stage(list(edit = is_edit, edit_hostname = edit_idx,
+                        new_row = new_row, snapshot = snapshot,
+                        diffs = diffs, height = height,
+                        place = place, nonce = nonce))
+    cops_browser_confirm(session,
+      title = title, message = message,
+      confirm_label = "Save", severity = "info",
+      details = details,
+      confirm_id = "inv_save_confirm",
+      cancel_id = "inv_save_cancel",
+      request_id = nonce)
+  })
+
+  observeEvent(input$inv_save_cancel, {
+    inv_save_stage(NULL)
+  }, ignoreInit = TRUE)
+
+  # Confirmed row save — validation ran at stage time; this observer
+  # replays the open-time snapshot INSIDE the mutate lock so a concurrent
+  # heartbeat-sync or second operator can never be silently overwritten.
+  observeEvent(input$inv_save_confirm, {
+    staged <- inv_save_stage()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$inv_save_confirm, staged$nonce)) {
+      cops_confirm_reenable(session)
+      return()
+    }
+    inv_save_stage(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    snapshot <- staged$snapshot
+    edit_idx <- staged$edit_hostname
+    new_row <- staged$new_row
     racks_path <- cops_racks_path()
+    live_keys <- cops_inventory_live_keys()
     res <- cops_inventory_mutate(racks_path, function(inventory) {
-      if (!is.null(edit_idx))
-        inventory <- inventory[trimws(inventory$hostname) != edit_idx, ,
-                               drop = FALSE]
-      row <- data.frame(hostname = hostname, rack = rack,
-        ru = ru, height = as.character(as.integer(height)),
-        profile = profile, bmc_ip = bmc_ip, bmc_user = bmc_user,
-        bmc_check = bmc_check, stringsAsFactors = FALSE)
-      for (col in COPS_INVENTORY_FILE_COLUMNS)
-        if (!col %in% names(row)) row[[col]] <- ""
-      rbind(inventory, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
+      if (!is.null(edit_idx)) {
+        chk <- cops_inventory_snapshot_check(inventory, snapshot,
+                                             live_keys)
+        if (!isTRUE(chk$ok)) stop(chk$error)
+        # Live-bound rows: identity fields are the canonical row's own
+        # current values — never the staged form copy.  Operator-owned
+        # placement + credential fields come from the staged row.
+        if (isTRUE(snapshot$live_bound)) {
+          new_row$hostname <- cops_or_dash(chk$row$hostname, edit_idx)
+          new_row$profile  <- cops_or_dash(chk$row$profile, "generic")
+          new_row$bmc_ip   <- cops_or_dash(chk$row$bmc_ip, "")
+        }
+        inventory <- inventory[-chk$index, , drop = FALSE]
+      }
+      # A rename (edit) or a fresh row (add) can never collide with a
+      # hostname another writer already owns — checked against the
+      # post-removal frame, inside the lock.
+      if (cops_inventory_hostname_taken(inventory, new_row$hostname))
+        stop("CONFLICT: hostname already exists")
+      row_df <- as.data.frame(new_row[COPS_INVENTORY_FILE_COLUMNS],
+                              stringsAsFactors = FALSE)
+      rbind(inventory, row_df)
     }, actor = cops_or_dash(session_user(), "operator"),
        op = "inventory_row_save")
     if (!isTRUE(res$ok)) {
-      showNotification(cops_or_dash(res$error, "Inventory write failed"),
-                       type = "error")
+      msg <- cops_or_dash(res$error, "Inventory write failed")
+      if (startsWith(msg, "CONFLICT")) {
+        # Ownership/concurrency conflict — reopen with FRESH canonical
+        # values so the operator sees current truth, never a stale copy.
+        showNotification(msg, type = "error", duration = 8)
+        if (!is.null(edit_idx))
+          inv_open_edit_modal(edit_idx, conflict_msg = msg)
+        return()
+      }
+      showNotification(msg, type = "error")
       return()
     }
+    # Row-level audit trail — the file-level "inventory_row_save" entry
+    # cops_inventory_mutate() writes stays; this adds the hostname-targeted
+    # row entry the History section reads back.
+    tryCatch(cops_audit_log("inventory_row_save",
+             target = cops_or_dash(new_row$hostname, ""),
+             reason = if (isTRUE(staged$edit))
+               cops_inventory_diff_reason(staged$diffs) else "added",
+             result = "ok",
+             actor = cops_or_dash(session_user(), "operator"),
+             email = FALSE), error = function(e) NULL)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
+    place <- staged$place
     loc <- if (nzchar(place$bay)) sprintf("bay %s", place$bay)
            else sprintf("U%d", place$ru)
-    showNotification(sprintf("Saved %s: %s %s (%dU, %s)", hostname, rack, loc, height, profile),
+    showNotification(sprintf("Saved %s: %s %s (%sU, %s)",
+                             cops_or_dash(new_row$hostname, ""),
+                             new_row$rack, loc,
+                             cops_or_dash(new_row$height, "1"),
+                             new_row$profile),
                      type = "message", duration = 3)
   })
 
@@ -9562,25 +9757,50 @@ server <- function(input, output, session) {
   # Per-row Edit/Remove — delegated data-cops-input events carrying the
   # row's HOSTNAME.  The modal fields resolve server-side from the
   # inventory_rows read model; the browser never asserts row values.
-  observeEvent(input$inv_edit_row, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    dev_name <- cops_or_dash(as.character(input$inv_edit_row)[1L], "")
-    if (!nzchar(dev_name)) return()
+  #
+  # inv_open_edit_modal() is also the conflict-recovery path: when the
+  # mutate-closure snapshot check refuses a save ("CONFLICT: ..."), the
+  # modal reopens with FRESH canonical values — the operator sees what
+  # changed instead of silently overwriting it.
+  inv_open_edit_modal <- function(dev_name, conflict_msg = NULL) {
     row <- tryCatch(cops_inventory_row_by_hostname(dev_name),
                     error = function(e) NULL)
     if (is.null(row)) {
       showNotification(sprintf("Inventory row for %s not found.", dev_name),
                        type = "error", duration = 4)
-      return()
+      return(invisible(FALSE))
     }
     inv_edit_idx(dev_name)
     inv_form_ru_init(cops_or_dash(row$ru, ""))
+    # Force the fresh canonical RU — the renderUI prefers the live input
+    # value, so a prior modal session's stale entry must be overwritten
+    # once the rendered input binds (onFlushed, after the flush).
+    ru_open <- cops_or_dash(row$ru, "")
+    ru_kind <- cops_kind_from_profile(
+      cops_profile_normalize(cops_or_dash(row$profile, "")), dev_name)
+    session$onFlushed(function() {
+      if (identical(ru_kind, "pdu"))
+        updateSelectInput(session, "inv_form_ru", selected = ru_open)
+      else updateTextInput(session, "inv_form_ru", value = ru_open)
+    }, once = TRUE)
     # Live-bound row: hostname/profile/BMC IP are read-only live truth —
     # only placement and BMC credential metadata are editable.  A typo
     # can never replace a live agent's BMC identity.
+    live_keys <- cops_inventory_live_keys()
     row_nbmc <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
-    live_bound <- !is.na(row_nbmc) && row_nbmc %in% cops_inventory_live_keys()
+    live_bound <- !is.na(row_nbmc) && row_nbmc %in% live_keys
+    # Open-time snapshot for the optimistic-concurrency check: the
+    # operator-editable values + live-bound status + racks.csv revision.
+    # The save path replays this inside the mutate lock.
+    inv_edit_snapshot(cops_inventory_edit_snapshot(
+      row, live_bound,
+      revision = tryCatch(
+        cops_inventory_revision_fast(cops_racks_path()),
+        error = function(e) ""),
+      live_keys = live_keys))
+    frame <- tryCatch(cops_inventory_csv_read(cops_racks_path()),
+                      error = function(e) NULL)
+    inv_edit_racks(cops_inventory_rack_names(frame))
     id_field <- function(lbl, val) div(class = "cops-commission-row",
       style = "display:flex; justify-content:space-between; padding:2px 0;",
       span(class = "cops-muted", lbl), tags$code(val))
@@ -9592,30 +9812,45 @@ server <- function(input, output, session) {
         modalButton("Cancel"),
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
+      if (!is.null(conflict_msg))
+        div(class = "cops-commission-error", conflict_msg) else NULL,
       if (live_bound) tagList(
         div(class = "cops-pill cops-pill-good", "LIVE AGENT"),
         id_field("Hostname", dev_name),
         id_field("Profile", cops_or_dash(row$profile, "")),
         id_field("BMC IP", cops_or_dash(row$bmc_ip, "")),
-        div(class = "cops-muted", "Identity fields are agent-owned (read-only)."))
-      else
+        inv_caption_identity)
+      else tagList(
         textInput("inv_form_hostname", "Hostname", value = dev_name),
-      textInput("inv_form_rack", "Rack",
-                value = cops_or_dash(row$rack, "")),
+        inv_profile_input(cops_or_dash(row$profile, "")),
+        textInput("inv_form_bmc_ip", "BMC IP",
+                  value = cops_or_dash(row$bmc_ip, "")),
+        inv_caption_identity),
+      inv_rack_inputs(inv_edit_racks(), cops_or_dash(row$rack, "")),
       uiOutput("inv_form_ru_ui"),
       textInput("inv_form_height", "Height (U)",
                 value = cops_or_dash(row$height, "")),
-      if (!live_bound)
-        textInput("inv_form_profile", "Profile",
-                  value = cops_or_dash(row$profile, "")),
-      if (!live_bound)
-        textInput("inv_form_bmc_ip", "BMC IP",
-                  value = cops_or_dash(row$bmc_ip, "")),
+      inv_caption_placement,
       textInput("inv_form_bmc_user", "BMC User",
                 value = cops_or_dash(row$bmc_user, "")),
       textInput("inv_form_bmc_check", "BMC Check",
-                value = cops_or_dash(row$bmc_check, ""))
+                value = cops_or_dash(row$bmc_check, "")),
+      inv_caption_bmc_cred,
+      # Row-level mutation history — bounded tail of the JSONL audit
+      # log filtered to this hostname; muted "no history" when absent.
+      div(id = "inv_history",
+        tags$h5(class = "cops-identity-group", "History"),
+        cops_inventory_history_ui(dev_name))
     ))
+    invisible(TRUE)
+  }
+
+  observeEvent(input$inv_edit_row, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    dev_name <- cops_or_dash(as.character(input$inv_edit_row)[1L], "")
+    if (!nzchar(dev_name)) return()
+    inv_open_edit_modal(dev_name)
   }, ignoreInit = TRUE)
 
   observeEvent(input$inv_del_row, {
@@ -9669,6 +9904,12 @@ server <- function(input, output, session) {
                        type = "error")
       return()
     }
+    # Row-level audit — the History section reads hostname-targeted
+    # inventory_* entries back from the JSONL log.
+    tryCatch(cops_audit_log("inventory_row_delete",
+             target = dev_name, reason = "removed", result = "ok",
+             actor = cops_or_dash(session_user(), "operator"),
+             email = FALSE), error = function(e) NULL)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     showNotification(sprintf("Removed %s from inventory", dev_name),
@@ -10137,7 +10378,11 @@ server <- function(input, output, session) {
     session$sendCustomMessage("cops:flow-nodes", list(
       fingerprint = flow$fingerprint,
       cidr = cidr,
-      nodes = cops_network_flow_nodes(flow, cidr)
+      # Freshness is intentionally read from the live network model, not
+      # the structure-keyed flow cache: reachability flips must mark nodes
+      # stale without forcing a topology rebuild.
+      nodes = cops_network_flow_nodes(flow, cidr,
+        evidence = isolate(network_model())$host_evidence)
     ))
   }, ignoreNULL = TRUE)
 

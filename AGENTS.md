@@ -327,6 +327,15 @@ approval.
   `payload$values` (e.g. retire reason/ack).
 - Results are notifications/Jobs, never another dialog.
 
+## DT empty-state rule
+
+- NEVER let a `renderDT`/`renderDataTable` emit `NULL` or a zero-column
+  `data.frame()`: DT serializes those as `{x: null}`; `datatables.js`
+  reads `data.lazyRender` before its null check, so replaying a cached
+  `{x:null}` value inside a hidden tab throws and leaves every later
+  output permanently unbound.  Return a named-column frame instead —
+  `DT::datatable(data.frame(Note = character(0)))` is the convention.
+
 ## Agent installer publishing
 
 - `packaging/agent-repo/install.sh` is the ONE authoritative source; the

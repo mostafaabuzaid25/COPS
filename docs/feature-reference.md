@@ -16,7 +16,7 @@ service, hardware capability, and user permission are present.
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
 | **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
 | **Documentation** | Searchable categorized guides, inline Markdown, diagrams, contents, print, and download | Curated repository Markdown |
-| **Config** | Unified workspaces for active inventory, live-agent placement (BMC-IP binding + Assign-to-Rack commissioning), batch profile assignment, editable/legacy retired assets, authentication, HTTPS security, users/permissions, notifications, infrastructure groups, and colors | Configuration + agent registry + retired archive + auth/notification stores |
+| **Config** | Unified workspaces for active inventory (canonical row Add/Edit/Delete with diff-preview confirm, live-identity read-only fields, optimistic-concurrency checks, and per-row audit history), live-agent placement (BMC-IP binding + Assign-to-Rack commissioning), batch profile assignment, editable/legacy retired assets, authentication, HTTPS security, users/permissions, notifications, infrastructure groups, and colors | Configuration + agent registry + retired archive + auth/notification stores |
 
 ## Node drawer
 

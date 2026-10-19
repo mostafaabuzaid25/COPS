@@ -1468,6 +1468,80 @@ Final consolidation of the profile contract: 20 canonical profiles
   canonical — `config/racks.csv*.bak` files are historical artifacts,
   intentionally untouched.
 
+### Full-system consolidation pass (2026-10-18)
+
+Deep review + implementation across API, notifications, updates,
+profile/inventory, login-node workloads, and performance.  Details:
+`docs/review/full-system-consolidation-review.md` and
+`docs/review/full-system-verification.md`.
+
+- **API mutation guards** (`R/http_api.R`): after auth+authz, before
+  the handler — `413` past `COPS_API_MAX_BODY` (1 MiB default,
+  `cops_api_body` caps its rook-stream read at limit+1 so absent/
+  understated length can't bypass), `415` for non-JSON mutation
+  bodies, `429` + `Retry-After` past `COPS_API_MUTATE_LIMIT`/
+  `COPS_API_MUTATE_WINDOW` (120/60 s default) counted per-user AND
+  per-source-IP in the auth-runtime sliding window (fails open on
+  store error — authz already ran).
+- **API Health** (`R/read_models.R`, `R/api_health_ui.R`):
+  `cops_api_metrics_payload()` returns route stats + dependency
+  probes (registry DB, auth runtime, collector snapshot, outbox
+  backlog) + active limits; served at `GET /api/v1/metrics`
+  (`config:admin`) and rendered in Config → API Health.
+- **Agent Updates workspace**: one channel/policy authority —
+  release/channel/policy selectors, eligibility counts, preview,
+  per-agent progress, retry/resume, ring rollout, history.  Update
+  completes only on verified post-install recovery.
+- **Notification rule editor**: structured selectors (metric
+  registry, clusters, nodes, racks, profiles, services, operators,
+  severities, recipient groups, event categories), typed thresholds
+  with units, guided stepper, diagnostics (last eval/event/delivery/
+  next run), Templates tab with preview + gated test email.  Same
+  engine/DB/outbox — no second dispatcher.
+- **Users & Workloads** (`R/workload_*.R`): login-node workload
+  policy engine (CPU/mem/long-run/accelerator/AI-signature kinds,
+  per-node+per-profile scope, per-user aggregation, allowlists,
+  persistence/recovery/cooldown, severity, dry-run, expiring
+  exemptions).  Findings enter the event → incident → outbox
+  pipeline via `workload.*` categories — detection-only, never
+  kills.  Dedicated capabilities (`workload:*`) + audit.
+- **Profile diagnostics**: Identity card PROFILE DIAGNOSTICS shows
+  detected profile, confidence, `profile_mode`, `profile_source`,
+  `profile_previous`, `detector_schema` (+stale marker), expandable
+  evidence.  `detection_gpu` flows agent → enroll/heartbeat →
+  `detection_json`.
+- **Inventory editor** (`R/inventory_edit.R`): profile/rack
+  dropdowns (blank placeholder, `__new__` rack sentinel), RU/height/
+  bmc_user/bmc_check fields, ownership captions, staged save →
+  `cops_browser_confirm()` diff preview → nonce + in-lock snapshot
+  re-check → `cops_inventory_mutate()`.  Live rows render identity
+  fields as static text; `CONFLICT:` reopens with canonical values.
+  Per-row History via `cops_audit_recent()` (bounded 256 KiB tail).
+  New capability `inventory.row.edit` (`inventory.commission`).
+- **Perf pass**: session-touch write coalescing (60 s), 5 s
+  capability memo + one-slot auth-config memo (numeric-epoch
+  stamps), schema v14 indexes (`idx_inventory_rows_asset`,
+  `idx_inventory_rows_complete`, `idx_jobs_list_default`),
+  vectorized frame→JSON transforms, rack node-index long-form table,
+  dirty-diff on serialized JSON.  p50 at 2k assets: /assets 127→27,
+  not_placed 296→28, /jobs 105→42, /landing 225→38, /racks cold
+  1514→411 ms; flat scaling to 10k.  See
+  `docs/backend-performance.md` P11.
+- **Topology**: LLDP volatile keys stripped from fingerprints (no
+  rebuild on metric churn), per-interface/host evidence freshness
+  (`stale`/`evidence_state`/`host_evidence`), evidence chips,
+  keyboard + ARIA on expand/collapse.
+- **DataTables invariant**: empty DT renderers return named-column
+  zero-row frames — `data.frame()`/`NULL` serializes `{x:null}` and
+  poisons `Shiny.bindAll` for later outputs (recorded in AGENTS.md).
+- **Deployment backup** (`bin/cops-deployment-backup`): worktree tar
+  retries once on mid-read churn; dir copies fall back to a
+  per-entry walk skipping transient sqlite `-wal`/`-shm`/`-journal`
+  and vanished entries; manifest verification names mismatching
+  files.  `tests/test-deployment-tools.R` sweeps day-old
+  `Rtmp*/cops-deploy-*` dirs at startup (leaked trees once filled
+  `/` to 100%).
+
 ## Important files
 
 | Path | Purpose |

@@ -24,7 +24,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_mode.R", "auth_core.R", "identity/identity_registry.R",
             "pagination.R", "read_models.R", "http_api.R", "job_store.R",
             "profile_registry.R", "rack_config.R", "agent_store.R", "read_cache.R",
-            "api/routes_node_domains.R",
+            "api/routes_node_domains.R", "api/routes_workloads.R",
             "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
 

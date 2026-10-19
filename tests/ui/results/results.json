@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-hist-032\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-fleet-2-child9\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -415,6 +415,26 @@
     "extra": "{\"host\":true,\"profile\":true,\"bmc\":true,\"rack\":true,\"ru\":true}"
   },
   {
+    "name": "rack control is a SELECT with new-rack sentinel",
+    "ok": true,
+    "extra": "[\"\",\"KH01\",\"KH03\",\"KH04\",\"KH05\",\"KH06\",\"KH07\",\"KH08\"]"
+  },
+  {
+    "name": "new-rack text input appears for __new__ sentinel",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "editor shows row History section",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "save shows diff-preview confirm",
+    "ok": true,
+    "extra": "Save changes to unr001?\n×\n\nReview the field changes before they are written to racks.csv.\n\nrack\n(blank) → KH02\nru\n(blank) → 35\nheight\n(blank) → 1\nCANCEL\nSAVE"
+  },
+  {
     "name": "placement edit persists after reload",
     "ok": true,
     "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nCluster Head\nCluster Login\nManagement\nCon"
@@ -428,6 +448,11 @@
     "name": "Export CSV downloads canonical racks.csv with the placed row",
     "ok": true,
     "extra": "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
+  },
+  {
+    "name": "offline row edit shows identity fields + canonical profile SELECT (no auto)",
+    "ok": true,
+    "extra": "[\"\",\"gpu\",\"cpu\",\"smp\",\"vm-guest\",\"hypervisor\",\"generic\",\"cluster-head\"]"
   },
   {
     "name": "color editor shows Profiles section",
@@ -1232,7 +1257,7 @@
   {
     "name": "workloads violations active filter excludes acknowledged/resolved",
     "ok": true,
-    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 % / 150 %\t2026-10-18T20:31:17Z\t29m\tFIRING\t"
+    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 % / 150 %\t2026-10-18T22:31:20Z\t29m\tFIRING\t"
   },
   {
     "name": "workloads Acknowledge confirm overlay appears",
@@ -1277,7 +1302,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | equals ?|13388"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= 85|13388"
   },
   {
     "name": "rule editor cancel closes modal",

@@ -9,10 +9,40 @@ cops_auth_config_path <- function() {
   file.path("config", "auth.yml")
 }
 
+# One-slot memo for the merged auth config.  cops_auth_config() is read on
+# every authenticated request (provider check, session timeouts, superuser
+# list, local-user list) and the uncached path rebuilds the ~40-field
+# defaults list plus a YAML parse each time.  The memo keys on the config
+# file's (mtime, size, existence) AND the resolved cops_site() object —
+# site values are interpolated into the defaults — so an auth.yml edit or
+# a rebuilt site config invalidates on the very next call.  There is no
+# TTL lag: every call stats the file.
+.cops_auth_config_memo <- new.env(parent = emptyenv())
+
 #' Load COPS authentication configuration with safe defaults.
 cops_auth_config <- function() {
   path <- cops_auth_config_path()
   site <- if (exists("cops_site")) cops_site() else list()
+  stamp <- tryCatch({
+    fi <- file.info(path)
+    if (isTRUE(!is.na(fi$isdir) && fi$isdir) || is.na(fi$mtime)) "absent"
+    else paste(format(fi$mtime, "%Y-%m-%dT%H:%M:%OS6Z", tz = "UTC"),
+               fi$size, sep = "|")
+  }, error = function(e) "stat-error")
+  hit <- .cops_auth_config_memo$v
+  if (!is.null(hit) && identical(hit$stamp, stamp) &&
+      identical(hit$path, path) && identical(hit$site, site))
+    return(hit$cfg)
+  cfg <- cops_auth_config_build(path, site)
+  .cops_auth_config_memo$v <- list(path = path, stamp = stamp,
+                                   site = site, cfg = cfg)
+  cfg
+}
+
+#' Build the merged auth config (uncached — see cops_auth_config()).
+cops_auth_config_build <- function(path = cops_auth_config_path(),
+                                   site = if (exists("cops_site"))
+                                     cops_site() else list()) {
   defaults <- list(
     auth = list(
       institutional_domain = if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "example.edu",
@@ -154,6 +184,12 @@ cops_auth_config <- function() {
   } else {
     defaults
   }
+}
+
+# Backward-compatible shim for tests/callers that replace the loader.
+cops_auth_config_reload <- function() {
+  .cops_auth_config_memo$v <- NULL
+  invisible(TRUE)
 }
 
 #' Convenience accessors.

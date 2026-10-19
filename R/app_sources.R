@@ -133,6 +133,10 @@ COPS_R_SOURCES <- c(
 # agent-inventory key; live hostname/profile hydrate the canonical CSV,
 # placement stays operator-owned, offline rows are preserved.
 "R/inventory_live_sync.R",
+# Active Inventory row-editor helpers: canonical profile/rack choices,
+# rack-name validation, save-preview diff, snapshot conflict contract —
+# pure functions, writes still funnel through cops_inventory_mutate().
+"R/inventory_edit.R",
 # Paginated read API + instrumentation — served in-process by the Shiny
 # request handler (ui(req)) so browser reads never spawn subprocesses.
 "R/pagination.R",
@@ -168,6 +172,7 @@ COPS_R_SOURCES <- c(
 "R/vm_ui.R",
 "R/bmc_creds_ui.R",
 "R/backup_ui.R",
+"R/api_health_ui.R",
 "R/monitoring_integration.R"
 )
 

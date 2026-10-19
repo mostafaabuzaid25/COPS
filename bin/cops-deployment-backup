@@ -208,11 +208,52 @@ copy_item() {
     rm -rf "$dtmp" 2>/dev/null
     return 1
   }
+  # copy_tree_resilient <src> <dtmp> — per-entry directory copy for live
+  # trees under continuous churn.  Two skip classes, both transient
+  # runtime state rather than durable deployment data: sqlite -wal/-shm/
+  # -journal siblings and *.backup-tmp (the consistent-copy step below
+  # deliberately discards them anyway), and entries that vanish between
+  # the find walk and their cp (log rotation, lock files).  A source
+  # that still exists but refuses to copy is a REAL failure.
+  copy_tree_resilient() {
+    local s="$1" d="$2" e rel bad=0
+    mkdir -p "$d" 2>/dev/null || return 1
+    while IFS= read -r -d '' e; do
+      case "$e" in *-wal|*-shm|*-journal|*.backup-tmp) continue ;; esac
+      rel="${e#$s}"; rel="${rel#/}"
+      if [ -z "$rel" ]; then
+        chmod --reference="$e" "$d" 2>/dev/null || true
+        continue
+      fi
+      if [ -d "$e" ] && [ ! -L "$e" ]; then
+        mkdir -p "$d/$rel" 2>/dev/null
+        chmod --reference="$e" "$d/$rel" 2>/dev/null || true
+        chown --reference="$e" "$d/$rel" 2>/dev/null || true
+        continue
+      fi
+      mkdir -p "$(dirname "$d/$rel")" 2>/dev/null
+      if ! cp -a "$e" "$d/$rel" 2>/dev/null; then
+        [ -e "$e" ] || [ -L "$e" ] || continue
+        bad=$((bad+1))
+      fi
+    done < <(find "$s" -print0 2>/dev/null)
+    [ "$bad" -eq 0 ]
+  }
   if [ -d "$src" ]; then
     if cp_into "$src" "$dest" || cp_into "$src" "$dest"; then
       status="copied"
     else
-      status="failed"
+      # Two fast-path failures on a live dir means sustained churn —
+      # fall back to the resilient per-entry copy.
+      local dtmp="$dest.copytmp"
+      rm -rf "$dtmp" 2>/dev/null
+      if copy_tree_resilient "$src" "$dtmp" \
+         && { rm -rf "$dest" 2>/dev/null && mv "$dtmp" "$dest"; }; then
+        status="copied"
+      else
+        rm -rf "$dtmp" 2>/dev/null
+        status="failed"
+      fi
     fi
     if [ "$status" = "copied" ]; then
       local sdb srel ddb
@@ -267,16 +308,24 @@ fi
 # Worktree archive: uncommitted/untracked state needed for recovery.
 # Excludes .git (the bundle provides it), regenerable UI test artifacts,
 # and the backup destination itself when nested under the repo.
-tar --exclude='./.git' \
-    --exclude='./tests/ui/results' \
-    --exclude='./node_modules' \
-    --exclude="${DEST#/}" \
-    -cf "$BACKUP_DIR/repository-worktree.tar" -C "$COPS_BASE" . 2>/dev/null \
+# A live worktree can change mid-read (tar: "file changed as we read
+# it") — transient, same class as a vanishing source: retry once.
+tar_worktree() {
+  tar --exclude='./.git' \
+      --exclude='./tests/ui/results' \
+      --exclude='./node_modules' \
+      --exclude="${DEST#/}" \
+      -cf "$BACKUP_DIR/repository-worktree.tar" -C "$COPS_BASE" . 2>/dev/null
+}
+tar_worktree || tar_worktree \
   || { FAILED=$((FAILED+1)); say "  COPY-FAILED: repository-worktree.tar"; }
 
 # Prove every untracked file is in the tarball or explicitly excluded.
+# Files listed earlier may vanish before this check on a live tree — a
+# path that no longer exists needs no archive member.
 while IFS= read -r uf; do
   case "$uf" in tests/ui/results/*|node_modules/*) continue ;; esac
+  [ -e "$COPS_BASE/$uf" ] || continue
   tar -tf "$BACKUP_DIR/repository-worktree.tar" "./$uf" >/dev/null 2>&1 \
     || tar -tf "$BACKUP_DIR/repository-worktree.tar" "$uf" >/dev/null 2>&1 \
     || { FAILED=$((FAILED+1)); say "  UNTRACKED-NOT-ARCHIVED: $uf"; }
@@ -363,7 +412,12 @@ VERIFY_OK=1
 fail_verify() { VERIFY_OK=0; say "  VERIFY-FAIL: $*"; }
 
 [ -s manifest.sha256 ] || fail_verify "manifest.sha256 missing/empty"
-sha256sum -c manifest.sha256 >/dev/null 2>&1 || fail_verify "sha256 verification failed"
+# Report the first few mismatches instead of a bare failure — on a live
+# tree a copied source can legitimately differ from a still-writing
+# original, and "which file" decides whether that is benign.
+SHA_MISMATCHES="$(sha256sum -c manifest.sha256 2>/dev/null \
+  | grep -v ': OK$' | head -5 || true)"
+[ -z "$SHA_MISMATCHES" ] || fail_verify "sha256 verification failed: $(echo "$SHA_MISMATCHES" | tr '\n' '; ')"
 [ "$FAILED" = 0 ] || fail_verify "$FAILED source(s) failed to copy"
 [ "$TRUST_MISSING" = 0 ] || fail_verify "$TRUST_MISSING trust file(s) not backed up"
 for crit in meta/git-commit git/cops.bundle repository-worktree.tar; do

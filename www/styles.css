@@ -1213,6 +1213,9 @@ body {
   font-style: italic; cursor: help;
 }
 .cops-muted { color: var(--cops-text-mute); }
+.cops-inv-field-caption {
+  font-size: 11px; margin: -4px 0 10px;
+}
 .cops-warn-text { color: #f0cf87; font-weight: 600; }
 
 .cops-reasons { margin-top: 4px; }

@@ -267,6 +267,24 @@ cops_node_interfaces <- function(node) {
     ipv6 <- if (!is.null(nic$ipv6)) as.character(nic$ipv6) else character(0)
     classification <- cops_interface_classification(nic, node)
 
+    # Link-evidence provenance: an interface carrying LLDP neighbors was
+    # verified against the peer (switch chassis/port); everything else is
+    # the node's own interface table — still collected evidence, but not
+    # peer-confirmed.  No link is ever inferred from name/IP proximity.
+    lldp <- if (is.list(nic$lldp)) nic$lldp else list()
+    lldp_summary <- ""
+    if (length(lldp) > 0L) {
+      parts <- vapply(lldp, function(peer) {
+        if (!is.list(peer)) return("")
+        sys  <- cops_net_or(peer$remote_system, "")
+        port <- cops_net_or(peer$port_id, cops_net_or(peer$chassis_id, ""))
+        lab <- trimws(paste(sys, port))
+        if (nzchar(lab)) lab else ""
+      }, character(1))
+      parts <- unique(parts[nzchar(parts)])
+      if (length(parts) > 0L) lldp_summary <- paste(parts, collapse = "; ")
+    }
+
     out[[length(out) + 1L]] <- list(
       hostname = hostname,
       cluster = cluster,
@@ -294,6 +312,9 @@ cops_node_interfaces <- function(node) {
       bond = cops_net_or(nic$bond, ""),
       bond_slaves = if (!is.null(nic$bond_slaves)) as.character(nic$bond_slaves) else character(),
       bridge = cops_net_or(nic$bridge, cops_net_or(nic$master, "")),
+      evidence = if (length(lldp) > 0L) "lldp" else "self",
+      lldp_peers = length(lldp),
+      lldp = lldp_summary,
       raw = nic
     )
   }
@@ -459,6 +480,33 @@ cops_network_findings_index <- function(findings, indexes) {
 # Build the network model from the COPS data snapshot.
 # ---------------------------------------------------------------------------
 
+# Per-NIC keys that are pure telemetry, never structure: LLDP `age` rolls on
+# every collection pass and byte/packet counters (if ever surfaced per NIC)
+# change constantly.  Hashing them would churn the structural fingerprint and
+# defeat the topology/flow caches without any real topology change.
+COPS_NET_VOLATILE_NIC_KEYS <- c("age", "stats", "ethtool_stats",
+  "rx_bytes", "tx_bytes", "rx_packets", "tx_packets",
+  "rx_errors", "tx_errors", "rx_dropped", "tx_dropped")
+
+cops_net_fingerprint_nic <- function(nic) {
+  if (!is.list(nic)) return(nic)
+  for (k in intersect(names(nic), COPS_NET_VOLATILE_NIC_KEYS))
+    nic[[k]] <- NULL
+  if (is.list(nic$lldp) && length(nic$lldp) > 0L) {
+    peers <- lapply(nic$lldp, function(peer) {
+      if (!is.list(peer)) return(peer)
+      for (k in intersect(names(peer), COPS_NET_VOLATILE_NIC_KEYS))
+        peer[[k]] <- NULL
+      peer
+    })
+    ord <- order(vapply(peers, function(p) paste(
+      cops_net_or(p$local_if), cops_net_or(p$remote_system),
+      cops_net_or(p$port_id)), character(1)))
+    nic$lldp <- peers[ord]
+  }
+  nic
+}
+
 cops_network_snapshot_id <- function(data, include_layout = TRUE) {
   if (is.null(data) || !is.list(data$nodes) || length(data$nodes) == 0L) return("network-empty")
   node_names <- sort(names(data$nodes))
@@ -470,7 +518,7 @@ cops_network_snapshot_id <- function(data, include_layout = TRUE) {
       for (field in c("ipv4", "ipv6", "bond_slaves")) {
         if (!is.null(nic[[field]])) nic[[field]] <- sort(as.character(nic[[field]]))
       }
-      nic
+      cops_net_fingerprint_nic(nic)
     })
     if (length(nics) > 1L) {
       nic_names <- vapply(nics, function(nic) cops_net_or(nic$name, ""), character(1))
@@ -515,16 +563,39 @@ cops_network_build <- function(data) {
   node_data <- lapply(node_names, function(name) {
     node <- nodes[[name]]
     if (is.null(node)) {
-      return(list(reachable = FALSE, bmc_ip = "", ifaces = list()))
+      return(list(reachable = FALSE, bmc_ip = "", ifaces = list(),
+                  hostname = "", ssh_status = "", evidence_state = "",
+                  collected_at = ""))
     }
     ifaces <- cops_node_interfaces(node)
     list(
       reachable = identical(cops_net_or(node$ssh_status, ""), "reachable"),
       bmc_ip = if (length(ifaces) > 0) ifaces[[1]]$bmc_ip else cops_net_or(node$bmc_ip, ""),
-      ifaces = ifaces
+      ifaces = ifaces,
+      hostname = cops_net_or(node$hostname, ""),
+      ssh_status = cops_net_or(node$ssh_status, ""),
+      evidence_state = cops_net_or(node$sources$ssh$state %||% node$ssh$state, ""),
+      collected_at = cops_net_or(node$ssh$collected_at %||% node$collected_at, "")
     )
   })
   names(node_data) <- node_names
+
+  # Per-host collection-evidence freshness, keyed by node name and (when it
+  # differs) the node's own hostname — interface records key on hostname.
+  # "stale" means the latest snapshot carries no fresh agent evidence for
+  # the host; it is an honest "missing evidence" marker, never an inferred
+  # link state.
+  host_evidence <- list()
+  for (name in node_names) {
+    nd <- node_data[[name]]
+    ev <- list(
+      stale = !identical(nd$ssh_status, "reachable"),
+      state = nd$evidence_state,
+      collected_at = nd$collected_at)
+    host_evidence[[name]] <- ev
+    if (nzchar(nd$hostname) && !identical(nd$hostname, name))
+      host_evidence[[nd$hostname]] <- ev
+  }
 
   all_interfaces <- unlist(lapply(node_data, `[[`, "ifaces"), recursive = FALSE, use.names = FALSE)
   reachable <- sum(vapply(node_data, `[[`, logical(1), "reachable"))
@@ -688,7 +759,8 @@ cops_network_build <- function(data) {
     cidr_cache = indexes$cidr_cache,
     findings_by_subnet = findings_index$by_subnet,
     findings_by_host = findings_index$by_host,
-    findings_by_iface = findings_index$by_iface
+    findings_by_iface = findings_index$by_iface,
+    host_evidence = host_evidence
   )
   model$tree_index <- cops_network_tree_index(model)
   model

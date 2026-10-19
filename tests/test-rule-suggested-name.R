@@ -69,7 +69,7 @@ cat("rule name is not fillable: ")
 editor_markup <- as.character(cops_rule_editor_modal())
 stopifnot(grepl('id="rule_name_preview"', editor_markup, fixed = TRUE),
           !grepl('id="rule_name"', editor_markup, fixed = TRUE),
-          grepl("Generated automatically from metric, scope, and condition.",
+          grepl("Generated name, description, and the mail as recipients would see it.",
                 editor_markup, fixed = TRUE))
 cat("OK\n")
 
