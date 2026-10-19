@@ -6,11 +6,11 @@ retention:
 scope:
   protected_profiles: []
   protected_nodes:
+  - hpc11
   - hpc5
   - hpc6
   - hpc7
   - hpc8
-  - hpc11
   excluded_nodes: []
 exemptions:
   system_uid_below: 1000
