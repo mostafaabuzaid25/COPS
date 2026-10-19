@@ -143,14 +143,40 @@ cops_inventory_csv_text <- function(frame) {
 #' Serialize all racks.csv mutations through a mkdir lock — one writer at
 #' a time across operator saves and the heartbeat sync.  Returns the lock
 #' path (release with cops_inventory_unlock) or NULL on timeout.
-cops_inventory_lock <- function(path, timeout_s = 10) {
+#' The holder records its pid inside the lock dir; a contending caller
+#' breaks the lock when the holder is dead or the dir outlives stale_s —
+#' a crashed writer must never wedge inventory writes forever.
+cops_inventory_lock <- function(path, timeout_s = 10, stale_s = 300) {
   lock <- paste0(path, ".update.lock")
   deadline <- Sys.time() + timeout_s
   repeat {
-    if (dir.create(lock, showWarnings = FALSE)) return(lock)
+    if (dir.create(lock, showWarnings = FALSE)) {
+      tryCatch(writeLines(as.character(Sys.getpid()),
+                          file.path(lock, "pid")),
+               error = function(e) NULL)
+      return(lock)
+    }
+    if (cops_inventory_lock_stale(lock, stale_s)) {
+      tryCatch(unlink(lock, recursive = TRUE), error = function(e) NULL)
+      next
+    }
     if (Sys.time() >= deadline) return(NULL)
     Sys.sleep(0.05)
   }
+}
+
+cops_inventory_lock_stale <- function(lock, stale_s = 300) {
+  info <- file.info(lock)
+  if (is.na(info$mtime)) return(FALSE)
+  pid_file <- file.path(lock, "pid")
+  if (file.exists(pid_file)) {
+    pid <- suppressWarnings(
+      as.integer(readLines(pid_file, warn = FALSE)[1L]))
+    if (!is.na(pid) && pid > 0L)
+      return(pid != Sys.getpid() &&
+             !dir.exists(file.path("/proc", pid)))
+  }
+  as.numeric(difftime(Sys.time(), info$mtime, units = "secs")) > stale_s
 }
 
 cops_inventory_unlock <- function(lock) {

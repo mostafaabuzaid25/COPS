@@ -319,10 +319,15 @@ schedule by `bin/cops-refresh` (interval from
   relative to the caller's cwd. Fixed: `auth_permissions.R` now tries
   `COPS_BASE`/`COPS_APP_DIR` before cwd, and the poller exports
   `COPS_BASE` from its own script path.
-- **Per-node `backend_unreachable`** — the agent API refused or timed
-  out on `<node>:3835`. The row is honest evidence, not missing data:
-  the node keeps a `ok=0` sample with the error code until its agent
-  responds. Check `cops-agent.service` on that node.
+- **Per-node `backend_unreachable`** — every advertised route refused.
+  Agents advertise several addresses (`assets.routes_json`); the sweep
+  walks all of them (a listener bound on `.223.x` but not `.207.x` is
+  reached on the second candidate). `ok=0` now means *no* route
+  answered — check `cops-agent.service` on that node.
+- **`user_count`/`session_count` empty on a reachable node** —
+  `/api/v1/agent/user-activity` is only enabled on `cluster-login`
+  profile agents; a protected `cpu` node returns its process table but
+  no user/session rows. That is expected, not an error.
 - Empty tables across all nodes with no recent rows means the poller
   isn't running: `systemctl status cops-hpc-ops-refresh.service` and
   the poll log are the first stops.

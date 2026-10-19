@@ -26,28 +26,36 @@ cops_workload_fetch <- function(asset, fetch_fn = NULL, timeout = 15L) {
           res$error_code, "fetch_error")))
       return(list(ok = TRUE, payload = res))
     }
-    url <- cops_agent_url(asset, path)
-    if (is.null(url)) return(list(ok = FALSE, error_code = "no_route"))
+    # Agents advertise several addresses (routes$agent); the listener may
+    # not be bound on the first — walk every candidate, like the update
+    # service does, instead of failing on the first refusal.
+    urls <- if (exists("cops_agent_url_candidates"))
+      cops_agent_url_candidates(asset, path) else cops_agent_url(asset, path)
+    if (!length(urls) || is.null(urls))
+      return(list(ok = FALSE, error_code = "no_route"))
     tls <- cops_agent_tls(asset)
     token <- if (exists("cops_agent_token")) {
       tryCatch(cops_or_dash(cops_agent_token(asset), ""),
                error = function(e) "")
     } else ""
-    res <- tryCatch(cops_curl_get_json(url, token = token,
-                                       timeout = timeout,
-                                       ca = tls$ca, cert = tls$cert,
-                                       key = tls$key),
-                    error = function(e) structure(
-                      list(), class = "cops_fetch_error",
-                      message = conditionMessage(e)))
-    # cops_curl_get_json wraps the endpoint body as {ok, output} — a
-    # refused/failed call must fail the node, not register ok=1 with an
-    # empty payload.
-    if (inherits(res, "cops_fetch_error") || is.null(res) ||
-        !isTRUE(res$ok) || !is.null(res$error_code))
-      return(list(ok = FALSE, error_code = cops_or_dash(
-        res$error_code, "backend_unreachable")))
-    list(ok = TRUE, payload = res$output %||% list())
+    last_err <- "backend_unreachable"
+    for (url in urls) {
+      res <- tryCatch(cops_curl_get_json(url, token = token,
+                                         timeout = timeout,
+                                         ca = tls$ca, cert = tls$cert,
+                                         key = tls$key),
+                      error = function(e) structure(
+                        list(), class = "cops_fetch_error",
+                        message = conditionMessage(e)))
+      # cops_curl_get_json wraps the endpoint body as {ok, output} — a
+      # refused/failed call must fail the node, not register ok=1 with an
+      # empty payload.
+      if (!inherits(res, "cops_fetch_error") && !is.null(res) &&
+          isTRUE(res$ok) && is.null(res$error_code))
+        return(list(ok = TRUE, payload = res$output %||% list()))
+      last_err <- cops_or_dash(res$error_code, "backend_unreachable")
+    }
+    list(ok = FALSE, error_code = last_err)
   }
   ua <- get_one("/api/v1/agent/user-activity")
   pr <- get_one("/api/v1/processes")

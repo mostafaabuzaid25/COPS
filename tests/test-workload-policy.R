@@ -441,6 +441,8 @@ ua_body <- list(active_users = list("bob", "carol"), session_count = 3L,
                                   cpu_pct = 10, rss_bytes = 1e8)))
 cops_agent_url <- function(asset, path, port = NULL)
   sprintf("https://fixture.invalid:3835%s", path)
+cops_agent_url_candidates <- function(asset, path, port = NULL)
+  sprintf("https://fixture.invalid:3835%s", path)
 cops_agent_tls <- function(asset = NULL) list(ca = NULL, cert = NULL, key = NULL)
 cops_agent_token <- function(asset = NULL) ""
 
@@ -455,6 +457,26 @@ expect_equal(fr$user_activity$session_count, 3L,
 expect_equal(fr$processes$processes$comm[[1]], "hpcapp",
              "processes payload must unwrap to the data body")
 
+# Multi-address agents: the listener may not bind the first advertised
+# route — the fetch must walk candidates until one answers (hpc5/hpc7
+# serve :3835 on their .223 address, not the first .207 route).
+cops_agent_url_candidates <- function(asset, path, port = NULL)
+  c(sprintf("https://refused.invalid:3835%s", path),
+    sprintf("https://alive.invalid:3835%s", path))
+cops_curl_get_json <- function(url, ...) {
+  if (grepl("refused", url))
+    return(list(ok = FALSE, output = "curl: (7) Connection refused"))
+  list(ok = TRUE, output = if (grepl("user-activity", url)) ua_body
+                           else list(processes = mk_procs()))
+}
+fr_fb <- cops_workload_fetch(list(asset_id = "a-login1", hostname = "login01"))
+expect(isTRUE(fr_fb$ok),
+       "a refused first candidate must fall through to the next route")
+expect_equal(fr_fb$user_activity$session_count, 3L,
+             "fallback route must deliver the full payload")
+
+cops_agent_url_candidates <- function(asset, path, port = NULL)
+  sprintf("https://refused.invalid:3835%s", path)
 cops_curl_get_json <- function(url, ...)
   list(ok = FALSE, output = "curl: (7) Connection refused")
 fr2 <- cops_workload_fetch(list(asset_id = "a-login1", hostname = "login01"))
@@ -480,6 +502,7 @@ nu <- DBI::dbGetQuery(con4,
   params = list(sid))$n[1]
 expect_equal(nu, 1L, "per-user rows must land from the unwrapped users list")
 
-rm(cops_agent_url, cops_agent_tls, cops_agent_token, cops_curl_get_json)
+rm(cops_agent_url, cops_agent_url_candidates, cops_agent_tls,
+   cops_agent_token, cops_curl_get_json)
 
 cat("workload policy tests: OK\n")

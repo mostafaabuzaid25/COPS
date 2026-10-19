@@ -348,4 +348,28 @@ expect_equal(nrow(h3), 1L, "row-level audit entry readable")
 expect_equal(h3$reason, "added", "add reason recorded")
 expect_equal(h3$actor, "tester", "actor recorded")
 
+# =============================================================================
+# 9. Stale inventory lock — a crashed writer must never wedge all saves.
+# =============================================================================
+# Production incident: a Sep-12 leftover racks.csv.update.lock dir made
+# every cops_inventory_mutate time out with "inventory busy" for weeks —
+# retire/edit all dead.  The lock now records the holder pid; a dead
+# holder (or a >stale_s no-pid dir) is broken, not waited out.
+lock_path <- file.path(dirname(csv), paste0(basename(csv), ".update.lock"))
+dir.create(lock_path, showWarnings = FALSE)
+writeLines("99999999", file.path(lock_path, "pid"))  # dead pid
+l2 <- cops_inventory_lock(csv, timeout_s = 1)
+expect_true(!is.null(l2), "dead-holder lock dir is broken, not timed out")
+cops_inventory_unlock(l2)
+
+dir.create(lock_path, showWarnings = FALSE)
+# No pid file + fresh mtime: still waits out the timeout (never break a
+# possibly-live legacy holder early), but an aged no-pid dir is stale.
+expect(is.null(cops_inventory_lock(csv, timeout_s = 0.2, stale_s = 3600)),
+       "fresh no-pid lock still contends, not broken")
+Sys.setFileTime(lock_path, Sys.time() - 7200)
+l3 <- cops_inventory_lock(csv, timeout_s = 1, stale_s = 3600)
+expect_true(!is.null(l3), "aged no-pid lock dir is broken as stale")
+cops_inventory_unlock(l3)
+
 cat("inventory edit tests: OK\n")
