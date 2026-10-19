@@ -151,12 +151,20 @@ cops_workload_server <- function(id, authenticated, session_user,
               params = list(state = "acknowledged", limit = 200))
             if (is.data.frame(f$rows)) nrow(f$rows) else 0L },
             error = function(e) 0L))
-      kpi_load <- if (nrow(ok_rows))
+      load_vals <- if (nrow(ok_rows))
+        suppressWarnings(as.numeric(ok_rows$load1)) else numeric(0)
+      load_vals <- load_vals[is.finite(load_vals)]
+      cores <- if (nrow(ok_rows))
+        sum(suppressWarnings(as.integer(ok_rows$ncpu)), na.rm = TRUE) else 0L
+      kpi_load <- if (length(load_vals))
         sprintf("load %s / %d cores",
-                format(round(mean(ok_rows$load1, na.rm = TRUE), 1), trim = TRUE),
-                sum(ok_rows$ncpu, na.rm = TRUE)) else "—"
-      kpi_mem <- if (nrow(ok_rows))
-        sprintf("%.0f %%", mean(ok_rows$memory_used_pct, na.rm = TRUE)) else "—"
+                format(round(mean(load_vals), 1), trim = TRUE),
+                as.integer(cores)) else "—"
+      mem_vals <- if (nrow(ok_rows))
+        suppressWarnings(as.numeric(ok_rows$memory_used_pct)) else numeric(0)
+      mem_vals <- mem_vals[is.finite(mem_vals)]
+      kpi_mem <- if (length(mem_vals))
+        sprintf("%.0f %%", mean(mem_vals)) else "—"
       freshness <- if (is.data.frame(latest) && nrow(latest))
         tagList(lapply(seq_len(nrow(latest)), function(i) tagList(
           span(class = "cops-workload-fresh-node", latest$node[i]),
@@ -199,7 +207,36 @@ cops_workload_server <- function(id, authenticated, session_user,
           cops_ds_kpi("High-resource workloads", hi,
                       kind = if (hi > 0) "warn" else "good"),
           cops_ds_kpi("Active violations", active_viol,
-                      kind = if (active_viol > 0) "bad" else "good")))
+                      kind = if (active_viol > 0) "bad" else "good")),
+        # Per-node 24h history — one card per scope node (capped at 8;
+        # the Trends tab holds longer ranges and the full fleet).
+        if (is.data.frame(latest) && nrow(latest)) {
+          hosts <- utils::head(unique(as.character(latest$node)), 8L)
+          cards <- lapply(hosts, function(h) {
+            tr <- tryCatch(cops_svc_workload_trend(who(), h, 24L),
+                           error = function(e) NULL)
+            df <- if (isTRUE(tr$ok)) tr$data$trend else data.frame()
+            hist <- NULL
+            if (is.data.frame(df) && nrow(df)) {
+              epoch <- suppressWarnings(as.numeric(as.POSIXct(
+                paste0(df$hour, ":00:00"),
+                format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
+              hist <- data.frame(
+                observed_epoch = epoch,
+                load_1 = suppressWarnings(as.numeric(df$load1)),
+                memory_pct = suppressWarnings(
+                  as.numeric(df$memory_used_pct)))
+            }
+            div(class = "cops-workload-node-card",
+              div(class = "cops-workload-node-card-head", strong(h)),
+              if (is.null(hist))
+                div(class = "cops-muted", "No samples yet.")
+              else tagList(
+                cops_history_chart_svg(hist, "load_1"),
+                cops_history_chart_svg(hist, "memory_pct")))
+          })
+          div(class = "cops-workload-trend-grid", cards)
+        })
     })
 
     # -- Active Users ----------------------------------------------------------

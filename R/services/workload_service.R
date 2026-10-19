@@ -67,8 +67,38 @@ cops_workload_fetch <- function(asset, fetch_fn = NULL, timeout = 15L) {
                       "backend_unreachable") else "")
 }
 
+#' Normalize one merged-snapshot node record into the flat
+#' load1/ncpu/memory_used_pct/gpu fields workload_samples stores.  The
+#' cache nests metrics under os/hardware as {value,status,unit}
+#' telemetry objects — NULL input returns NULL.
+cops_workload_snapshot_normalize <- function(rec) {
+  if (is.null(rec)) return(NULL)
+  v <- function(x) if (is.list(x) && !is.null(x$value)) x$value else x
+  num <- function(x) {
+    nv <- suppressWarnings(as.numeric(x))
+    if (length(nv) && is.finite(nv[1])) nv[1] else NA_real_
+  }
+  os <- rec$os %||% list()
+  hw <- rec$hardware %||% list()
+  mem_tot <- num(v(os$memory_total_mb) %||% hw$memory_mb)
+  mem_avl <- num(v(os$memory_available_mb))
+  mem_pct <- num(v(os$memory_pct))
+  # A memory_pct of 0 while total/available exist is collector-broken —
+  # derive the honest value from the counters instead.
+  if (is.finite(mem_tot) && mem_tot > 0 && is.finite(mem_avl) &&
+      (!is.finite(mem_pct) || mem_pct <= 0))
+    mem_pct <- max(0, min(100, (1 - mem_avl / mem_tot) * 100))
+  ncpu <- num(v(os$ncpu) %||% hw$cpu_cores)
+  list(
+    load1 = num(v(os$load_1) %||% v(os$loadavg)),
+    ncpu = if (is.finite(ncpu)) as.integer(ncpu) else NA_integer_,
+    memory_used_pct = mem_pct,
+    gpu = rec$gpu %||% NULL)
+}
+
 #' Latest merged-snapshot record for `host` (load/ncpu/memory/gpu
-#' context).  Returns NULL without the cache module or without a match.
+#' context), normalized to the flat fields workload_samples stores.
+#' Returns NULL without the cache module or without a match.
 cops_workload_snapshot_node <- function(host) {
   if (!exists("cops_cache_read_live", mode = "function")) return(NULL)
   snap <- tryCatch(cops_cache_read_live(), error = function(e) NULL)
@@ -81,7 +111,7 @@ cops_workload_snapshot_node <- function(host) {
     hit <- which(tolower(rn) == tolower(host))[1L]
     if (is.na(hit)) NULL else as.list(nodes[hit, , drop = FALSE])
   }
-  rec
+  cops_workload_snapshot_normalize(rec)
 }
 
 #' One sweep across the protected scope.  `fetch_fn` injects transport in

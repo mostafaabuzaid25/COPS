@@ -106,6 +106,31 @@ bad4 <- mk_cfg(); bad4$ai_signatures[[1]]$confidence <- "mega"
 v <- cops_workload_policies_validate(bad4)
 expect(!v$ok, "invalid AI confidence must be rejected")
 
+# --- merged-snapshot node normalize: os/hardware {value,status,unit} ---------
+rec <- list(
+  os = list(
+    load_1 = list(value = 0.67, status = "ok"),
+    ncpu = list(value = 12, status = "ok"),
+    memory_pct = list(value = 0, status = "ok"),
+    memory_total_mb = list(value = 128029, status = "ok"),
+    memory_available_mb = list(value = 64000, status = "ok")),
+  hardware = list(cpu_cores = 12, memory_mb = 128029),
+  gpu = NULL)
+sn <- cops_workload_snapshot_normalize(rec)
+expect_equal(sn$load1, 0.67, "load_1 must unwrap the {value} telemetry object")
+expect_equal(sn$ncpu, 12L, "ncpu must unwrap the {value} telemetry object")
+expect_equal(sn$memory_used_pct, (1 - 64000 / 128029) * 100,
+             "broken memory_pct=0 must derive from total/available counters")
+sn2 <- cops_workload_snapshot_normalize(list(
+  os = list(memory_pct = list(value = 41.5),
+            memory_total_mb = list(value = 128029)),
+  hardware = list(cpu_cores = 32)))
+expect_equal(sn2$memory_used_pct, 41.5,
+             "a real memory_pct must pass through unchanged")
+expect_equal(sn2$ncpu, 32L, "hardware cpu_cores is the ncpu fallback")
+expect(is.null(cops_workload_snapshot_normalize(NULL)),
+       "missing node record must return NULL")
+
 # profile normalization: "login" -> "cluster-login"
 norm <- mk_cfg(scope = list(protected_profiles = list("login"),
                             protected_nodes = list(),

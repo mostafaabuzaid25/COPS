@@ -72,9 +72,12 @@ for (needle in c("COPS_SERVICE_RULE_RECOMMENDED", "slurmd.service is pinned",
   }
 }
 styles <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
-if (!grepl(".cops-rule-service-selector .selectize-dropdown-content", styles, fixed = TRUE) ||
+if (!grepl(".selectize-dropdown.cops-rule-service-dropdown .selectize-dropdown-content", styles, fixed = TRUE) ||
     !grepl("max-height: min(48vh, 420px)", styles, fixed = TRUE)) {
   fail("service selector dropdown is missing its searchable long-catalog presentation")
+}
+if (!grepl("dropdownClass = \"cops-rule-service-dropdown\"", rule_server_source, fixed = TRUE)) {
+  fail("service selector must carry dropdownClass for the body-parented menu")
 }
 
 # Migrated rules can legitimately contain SQL NULL/NA for policy fields that

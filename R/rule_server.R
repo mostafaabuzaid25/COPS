@@ -274,7 +274,10 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
             closeAfterSelect = TRUE,
             selectOnTab = TRUE,
             highlight = TRUE,
-            create = FALSE
+            create = FALSE,
+            # Body-parented menus lose ancestor-scoped styles — carry the
+            # hook on the dropdown itself.
+            dropdownClass = "cops-rule-service-dropdown"
           )),
         div(class = "cops-rule-service-selector-hint",
           "Type any part of a unit name. Coverage is shown as observed / scoped nodes; slurmd.service is pinned as the recommended Slurm compute target."))

@@ -1452,7 +1452,16 @@ table.dataTable thead .sorting_desc:after {
   background: var(--cops-bg-3) !important; color: var(--cops-text) !important;
   border: 1px solid var(--cops-border-2) !important;
 }
-.selectize-dropdown { background: var(--cops-bg-3); color: var(--cops-text); }
+/* dropdownParent:'body' escapes every clipped ancestor; menus must then
+   sit above ALL content overlays (modals ~1055, drawers/zoom 4000) and
+   stay viewport-bounded. */
+.selectize-dropdown {
+  background: var(--cops-bg-3); color: var(--cops-text);
+  z-index: 4500;
+}
+/* datepickers are body-parented the same way — same stacking rule. */
+.datepicker-dropdown { z-index: 4500 !important; }
+.selectize-dropdown .selectize-dropdown-content { max-height: min(48vh, 420px); }
 .selectize-dropdown .active { background: var(--cops-accent); color: #0d1117; }
 a { color: var(--cops-accent); }
 hr { border-color: var(--cops-border); }
@@ -3307,19 +3316,20 @@ hr { border-color: var(--cops-border); }
   line-height: 20px;
 }
 
-.cops-rule-service-selector .selectize-dropdown {
-  z-index: 1100;
+/* dropdownParent:'body' detaches this menu from .cops-rule-service-selector —
+   the dropdownClass hook keeps it addressable. */
+.selectize-dropdown.cops-rule-service-dropdown {
   max-height: min(48vh, 420px);
   border-color: var(--cops-border-2);
   font-family: var(--cops-mono);
   font-size: 11px;
 }
 
-.cops-rule-service-selector .selectize-dropdown-content {
+.selectize-dropdown.cops-rule-service-dropdown .selectize-dropdown-content {
   max-height: min(48vh, 420px);
 }
 
-.cops-rule-service-selector .selectize-dropdown .option {
+.selectize-dropdown.cops-rule-service-dropdown .option {
   padding: 8px 10px;
   border-bottom: 1px solid var(--cops-border);
   white-space: normal;

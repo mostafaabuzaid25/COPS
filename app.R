@@ -183,6 +183,16 @@ fluidPage(
         if (!message || !message.text || !navigator.clipboard) return;
         navigator.clipboard.writeText(message.text).catch(function() {});
       });
+      // Dropdown widgets must escape clipped ancestors — config panels,
+      // drawers and modals use overflow:hidden which amputates menus
+      // rendered in-place.  Parenting on <body> fixes every selectize
+      // and datepicker input app-wide (static and renderUI-inserted).
+      if (window.jQuery && jQuery.fn) {
+        if (jQuery.fn.selectize && jQuery.fn.selectize.defaults)
+          jQuery.fn.selectize.defaults.dropdownParent = 'body';
+        if (jQuery.fn.datepicker && jQuery.fn.datepicker.defaults)
+          jQuery.fn.datepicker.defaults.container = 'body';
+      }
     ")),
     tags$script(src = paste0("cops-assets.js?v=", cops_asset_version("www/cops-assets.js")))
   ),

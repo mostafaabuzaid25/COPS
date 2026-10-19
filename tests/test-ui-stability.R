@@ -28,5 +28,11 @@ expect(grepl(".cops-config-panel:has(.selectize-control)", css,
              fixed = TRUE) &&
        grepl("overflow: visible;", css, fixed = TRUE),
        "config panels must not clip selectize dropdown menus")
+expect(grepl("z-index: 4500", css, fixed = TRUE),
+       "body-parented selectize menus must sit above all overlays")
+app_src <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+expect(grepl("jQuery.fn.selectize.defaults.dropdownParent = 'body'",
+             app_src, fixed = TRUE),
+       "selectize dropdownParent must default to 'body' app-wide")
 
 cat("UI stability tests: OK\n")

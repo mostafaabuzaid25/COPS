@@ -16,7 +16,11 @@ agent (cops-agent on each login/head node)
         v
 bin/cops-workload-poll  (--schedule via bin/cops-refresh run_workload_cycle)
   cops_workload_sweep()  — API-first fetch per protected asset,
-                           detached under .collect.lock.workload
+                           detached under .collect.lock.workload.
+                           Node load/ncpu/memory context is merged from
+                           the collector's live snapshot
+                           (cops_workload_snapshot_node -> os/hardware
+                           telemetry objects, normalized to flat fields)
         |
         v
 R/workload_store.R  (workload.sqlite)
@@ -157,7 +161,7 @@ standard no-permission card) hosts six sub-tabs:
 
 | Sub-tab | Content |
 |---|---|
-| **Overview** | Node selector + LIVE/STALE/UNREACHABLE freshness pills per protected node (LIVE = latest sample < 2×poll_interval, UNREACHABLE carries the agent error code); KPI grid (load/cores, memory %, sessions, users, high-resource workloads, active violations); protected-scope summary |
+| **Overview** | Node selector + LIVE/STALE/UNREACHABLE freshness pills per protected node (LIVE = latest sample < 2×poll_interval, UNREACHABLE carries the agent error code); KPI grid (load/cores, memory %, sessions, users, high-resource workloads, active violations); protected-scope summary; per-node cards with 24 h load + memory charts (up to 8 nodes — the Resource Usage tab covers longer ranges and the full fleet) |
 | **Active Users** | Server-paginated per-user table from the latest sample per node (sessions, processes, CPU %, cores-equivalent, RSS GiB) with node filter and search |
 | **Processes & Workloads** | Server-paginated process table — user, node, PID, comm, CPU %, RSS, runtime, classification pill, policy-state pill. `ai_candidate` rows show "Possible AI workload — review required" with confidence |
 | **Resource Usage** | Hourly-bucketed load/memory trend charts plus top-5 users by CPU and RSS for the selected node |
