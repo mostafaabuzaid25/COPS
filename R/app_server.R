@@ -2166,9 +2166,6 @@ server <- function(input, output, session) {
       return()
     }
 
-    cluster <- cops_or_dash(input$commission_cluster, "")
-    if (!nzchar(cluster)) cluster <- "unassigned"
-
     # Replace any existing entry for this node, then append the new one.
     cjob <- cops_job_add("asset", base, "COMMISSION",
       actor = cops_or_dash(session_user(), "operator"),
@@ -2222,7 +2219,7 @@ server <- function(input, output, session) {
     cops_job_update(cjob, status = "done", progress = 1,
       message = sprintf("commissioned %s at %s U%d", base, rack, ru))
     removeModal()
-    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, node_profile, cluster),
+    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s)", base, rack, ru, height, node_profile),
                      type = "message", duration = 3)
   })
 
@@ -2239,7 +2236,7 @@ server <- function(input, output, session) {
       row <- inventory[hit[1], , drop = FALSE]
       return(list(rack = row$rack, ru = as.integer(row$ru),
                   kind = cops_kind_from_profile(row$profile, row$hostname),
-                  height = as.integer(row$height), cluster = row$cluster,
+                  height = as.integer(row$height),
                   node_class = tolower(row$profile)))
     }
     NULL
@@ -2257,17 +2254,13 @@ server <- function(input, output, session) {
         title = sprintf("Add to rack: %s", node),
         size = "s",
         easyClose = TRUE,
-        cops_edit_ru_modal(node, "", 1, 2, "server", "", "", rack_opts),
+        cops_edit_ru_modal(node, "", 1, 2, "server", "", rack_opts),
         footer = tagList(
           modalButton("Cancel"),
           actionButton("edit_ru_save", "Save", class = "btn btn-success")
         )
       ))
       updateTextInput(session, "edit_node_name", value = node)
-      updateSelectInput(session, "edit_ru_cluster",
-                        choices = c("unassigned" = "unassigned",
-                                    setNames(unname(COPS_CLUSTER_NAMES), names(COPS_CLUSTER_NAMES))),
-                        selected = "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = rack_opts[1])
       edit_ru_u_init("1")
@@ -2279,23 +2272,13 @@ server <- function(input, output, session) {
         title = sprintf("Edit layout: %s", node),
         size = "s",
         easyClose = TRUE,
-        cops_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$cluster, slot$node_class, rack_opts),
+        cops_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$node_class, rack_opts),
         footer = tagList(
           modalButton("Cancel"),
           actionButton("edit_ru_save", "Save", class = "btn btn-success")
         )
       ))
       updateTextInput(session, "edit_node_name", value = node)
-      # Resolve existing cluster to internal name (handles display-name bug)
-      cluster_sel <- "unassigned"
-      if (nzchar(slot$cluster) && slot$cluster != "unassigned") {
-        resolved <- cops_cluster_internal(slot$cluster)
-        cluster_sel <- if (!is.null(resolved)) resolved else slot$cluster
-      }
-      updateSelectInput(session, "edit_ru_cluster",
-                        choices = c("unassigned" = "unassigned",
-                                    setNames(unname(COPS_CLUSTER_NAMES), names(COPS_CLUSTER_NAMES))),
-                        selected = cluster_sel)
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = slot$rack)
       edit_ru_u_init(as.character(
@@ -2420,7 +2403,7 @@ server <- function(input, output, session) {
     layout_trigger(layout_trigger() + 1)
     removeModal()
     loc <- if (is_pdu) sprintf("bay %s", new_ru) else sprintf("U%d", new_ru)
-    showNotification(sprintf("Saved %s: %s %s (%dU, %s, %s)", new_name, new_rack, loc, new_height, new_profile, new_cluster),
+    showNotification(sprintf("Saved %s: %s %s (%dU, %s)", new_name, new_rack, loc, new_height, new_profile),
                      type = "message", duration = 3)
   })
 

@@ -397,7 +397,25 @@ cops_agent_ui <- function(id) {
                        shiny::uiOutput(ns("fleet_table_ui"))),
             shiny::uiOutput(ns("row_update_out")),
             shiny::br(),
-            shiny::uiOutput(ns("fleet_detail")))),
+            shiny::uiOutput(ns("fleet_detail"))),
+          cops_config_panel(
+            "Update policy",
+            subtitle = "Per-asset update policy and channel. Controllers default to manual/pinned. Select one or more assets — the policy and channel apply to each.",
+            icon_name = "sliders-h",
+            shiny::fluidRow(
+              shiny::column(4, shiny::uiOutput(ns("pol_asset_ui"))),
+              shiny::column(2, shiny::selectInput(
+                ns("pol_policy"), "Policy",
+                choices = c("manual", "notify", "canary",
+                            "automatic", "pinned"))),
+              shiny::column(2, shiny::selectInput(
+                ns("pol_channel"), "Channel",
+                choices = c("production", "canary", "development"))),
+              shiny::column(2, shiny::br(), shiny::actionButton(
+                ns("pol_apply"), "Apply",
+                icon = shiny::icon("save"),
+                class = "btn btn-sm btn-primary"))),
+            shiny::uiOutput(ns("pol_out")))),
         shiny::tabPanel(
           "Enrollment",
           shiny::br(),
@@ -489,28 +507,7 @@ cops_agent_ui <- function(id) {
               icon = shiny::icon("redo"),
               class = "btn btn-sm btn-warning"),
             shiny::uiOutput(ns("job_retry_out")),
-            DT::dataTableOutput(ns("jobs_table")))),
-        shiny::tabPanel(
-          "Policies",
-          shiny::br(),
-          cops_config_panel(
-            "Update policy",
-            subtitle = "Per-asset update policy and channel. Controllers default to manual/pinned. Select one or more assets — the policy and channel apply to each.",
-            icon_name = "sliders-h",
-            shiny::fluidRow(
-              shiny::column(4, shiny::uiOutput(ns("pol_asset_ui"))),
-              shiny::column(2, shiny::selectInput(
-                ns("pol_policy"), "Policy",
-                choices = c("manual", "notify", "canary",
-                            "automatic", "pinned"))),
-              shiny::column(2, shiny::selectInput(
-                ns("pol_channel"), "Channel",
-                choices = c("production", "canary", "development"))),
-              shiny::column(2, shiny::br(), shiny::actionButton(
-                ns("pol_apply"), "Apply",
-                icon = shiny::icon("save"),
-                class = "btn btn-sm btn-primary"))),
-            shiny::uiOutput(ns("pol_out"))))))
+            DT::dataTableOutput(ns("jobs_table"))))))
   )
 }
 

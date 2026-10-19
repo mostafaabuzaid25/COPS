@@ -4,11 +4,13 @@ retention:
   samples_days: 7
   findings_days: 90
 scope:
-  protected_profiles: cluster-login
+  protected_profiles: []
   protected_nodes:
   - hpc5
   - hpc6
   - hpc7
+  - hpc8
+  - hpc11
   excluded_nodes: []
 exemptions:
   system_uid_below: 1000
@@ -55,25 +57,25 @@ ai_signatures:
   confidence: high
   label: Triton inference server
 - comm: koboldcpp
-  confidence: medium
+  confidence: high
   label: KoboldCpp
 - comm: lmstudio
   confidence: medium
   label: LM Studio
 - comm: localai
-  confidence: medium
+  confidence: high
   label: LocalAI
 - comm: claude
   confidence: medium
   label: Claude Code agent
 - comm: codex
-  confidence: medium
+  confidence: high
   label: Codex agent
 - comm: aider
-  confidence: medium
+  confidence: high
   label: Aider agent
 - comm: llm
-  confidence: medium
+  confidence: high
   label: llm CLI
 policies:
 - id: login_cpu

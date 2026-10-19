@@ -1522,11 +1522,6 @@ cops_rack_choices <- function(layout) {
 }
 
 cops_commission_modal <- function(rack, ru, height, rack_choices = character(0)) {
-  # Cluster dropdown: labels are display names (e.g. "Cluster A"), values are
-  # internal names (e.g. "cluster-a").  This ensures the CSV stores the
-  # internal cluster name, not the display name.
-  cluster_opts <- c("unassigned" = "unassigned",
-                    setNames(unname(COPS_CLUSTER_NAMES), names(COPS_CLUSTER_NAMES)))
   # Placement editor: search finds canonical inventory rows that are Not
   # placed (server-side, bounded) — selecting one fills its live hostname.
   # A manual hostname/BMC still adds an offline/non-agent row.
@@ -1545,9 +1540,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
                  value = height, min = 1, step = 1, width = "100%"))
       ),
       fluidRow(
-        column(6, selectInput("commission_cluster", "Cluster",
-                 choices = cluster_opts, selected = "unassigned", width = "100%")),
-        column(6, selectInput("commission_profile", "Profile",
+        column(12, selectInput("commission_profile", "Profile",
                  choices = COPS_PROFILE_CHOICES, selected = "gpu",
                  width = "100%"))
       ),
@@ -1573,7 +1566,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
   )
 }
 
-cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster = "", node_class = "",
+cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", node_class = "",
                               rack_choices = character(0)) {
   # Map the stored profile (node_class) to a dropdown selection — resolve
   # legacy tokens through the one normalizer; unknown values get the
@@ -1587,18 +1580,8 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster 
   } else {
     "gpu"
   }
-  # Cluster dropdown: labels are display names (e.g. "Cluster A"), values are
-  # internal names (e.g. "cluster-a").  If the existing CSV value is a display
-  # name (from the previous bug), resolve it to the internal name so the
-  # dropdown selects correctly.
-  cluster_opts <- c("unassigned" = "unassigned",
-                    setNames(unname(COPS_CLUSTER_NAMES), names(COPS_CLUSTER_NAMES)))
-  # Resolve existing cluster value to internal name for the selected= arg.
-  cluster_sel <- "unassigned"
-  if (nzchar(cluster) && cluster != "unassigned") {
-    resolved <- cops_cluster_internal(cluster)
-    cluster_sel <- if (!is.null(resolved)) resolved else cluster
-  }
+  # Cluster is agent-populated (derived, never a file field) — the modal
+  # deliberately offers no cluster picker: the agent reports membership.
   tagList(
     div(class = "cops-commission",
       textInput("edit_node_name", "Hostname",
@@ -1609,10 +1592,6 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster 
       uiOutput("edit_ru_u_ui"),
       numericInput("edit_ru_height", "Height (U)",
                    value = height, min = 1, step = 1, width = "120px"),
-      selectInput("edit_ru_cluster", "Cluster",
-                   choices = cluster_opts,
-                   selected = cluster_sel,
-                   width = "180px"),
       selectInput("edit_ru_profile", "Profile",
                    choices = COPS_PROFILE_CHOICES,
                    selected = prof_val, width = "180px"),

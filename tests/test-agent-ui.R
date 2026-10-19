@@ -381,6 +381,20 @@ for (id in c("agents-upd_release", "agents-upd_mode",
 expect(!grepl("agents-upd_version", ui_html, fixed = TRUE),
        "free-text version input must be gone from the Updates workspace")
 
+# Policies merged into the Fleet tab — the panel renders, the standalone
+# "Policies" tab is gone, and policy controls sit after the fleet table.
+for (id in c("agents-pol_asset_ui", "agents-pol_policy",
+             "agents-pol_channel", "agents-pol_apply")) {
+  expect(grepl(id, ui_html, fixed = TRUE),
+         paste("Update-policy control must render in Fleet tab:", id))
+}
+expect(!grepl('tabPanel\\(\\s*"Policies"', paste(deparse(cops_agent_ui), collapse = "")),
+       "standalone Policies tab must be merged into Fleet")
+fleet_pos <- regexpr("Agent fleet", ui_html, fixed = TRUE)[1]
+pol_pos <- regexpr("Update policy", ui_html, fixed = TRUE)[1]
+expect(pol_pos > fleet_pos,
+       "Update policy panel must render after the fleet table")
+
 # ---------------------------------------------------------------------------
 # 12. PROFILE DIAGNOSTICS — detection evidence inside the identity card,
 #     never a second classification.

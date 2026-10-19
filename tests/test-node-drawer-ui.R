@@ -75,4 +75,17 @@ expect(grepl("var(--cops-ds-surface)", css, fixed = TRUE) &&
        grepl("cops-node-history-dashboard", css, fixed = TRUE),
        "node drawer styling must use theme-aware design tokens and responsive layout")
 
+# RU editor regression: cluster is agent-populated (derived, never a file
+# field) — the edit save path must not reference a `new_cluster` value and
+# the modal must not offer a dead cluster picker (it crashed the save
+# notification with "object 'new_cluster' not found").
+expect(!grepl("new_cluster", app, fixed = TRUE),
+       "edit_ru_save must not reference new_cluster — no such binding")
+node_ui_src <- paste(readLines("R/node_ui.R", warn = FALSE), collapse = "\n")
+expect(!grepl("edit_ru_cluster", app, fixed = TRUE) &&
+       !grepl("edit_ru_cluster", node_ui_src, fixed = TRUE) &&
+       !grepl("commission_cluster", app, fixed = TRUE) &&
+       !grepl("commission_cluster", node_ui_src, fixed = TRUE),
+       "dead cluster pickers must be gone — cluster is agent-reported")
+
 cat("node drawer workspace UI tests: OK\n")
