@@ -191,12 +191,8 @@ body {
   padding: 4px 8px;
   min-height: 28px;
 }
-.cops-appbar-meta .selectize-dropdown {
-  background: var(--cops-bg-2);
-  border: 1px solid var(--cops-border);
-  color: var(--cops-text);
-  font-size: 12px;
-}
+/* Appbar selects are native (selectize=FALSE) — no .selectize-dropdown
+   rule needed here; selectize menus now reparent to <body> globally. */
 
 .cops-main-navigation > .tabbable > .nav-tabs {
   position: sticky;

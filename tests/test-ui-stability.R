@@ -34,5 +34,8 @@ app_src <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 expect(grepl("jQuery.fn.selectize.defaults.dropdownParent = 'body'",
              app_src, fixed = TRUE),
        "selectize dropdownParent must default to 'body' app-wide")
+expect(grepl("jQuery.fn.datepicker.defaults.container = 'body'",
+             app_src, fixed = TRUE),
+       "datepicker container must default to 'body' app-wide")
 
 cat("UI stability tests: OK\n")

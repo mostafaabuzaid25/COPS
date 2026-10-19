@@ -66,6 +66,11 @@ real deployments use the trusted HTTPS proxy path.
 - Color is never the only state signal; preserve text and accessible labels.
 - Mounted topology/progress UI should update in place rather than flicker or
   reset navigation state.
+- Selectize and bootstrap-datepicker menus are parented on `<body>` globally
+  (set in the `app.R` head script) so panels/drawers/modals with
+  `overflow:hidden` cannot clip them. Scoped menu styling must ride on a
+  per-input `options = list(dropdownClass = "...")` hook — ancestor selectors
+  like `.cops-x .selectize-dropdown` no longer match once reparented.
 
 ## Verification
 

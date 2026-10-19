@@ -1278,7 +1278,9 @@
   font-size: 11px;
 }
 
-.cops-network-workspace .selectize-dropdown {
+/* Selectize menus reparent to <body> (dropdownParent) — style via the
+   stable dropdownClass carried on the menu itself, not the workspace. */
+.selectize-dropdown.cops-network-selectize-dropdown {
   border-color: var(--cops-border-2);
   background: var(--cops-bg-1);
   color: var(--cops-text);
