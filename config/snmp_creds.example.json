@@ -1,7 +1,7 @@
 {
   "_comment": "EXAMPLE ONLY — copy to the runtime credential store (site.yml snmp_creds_file, default /etc/cops-hpc-ops/snmp_creds.json), root-owned mode 0600. Never commit a file containing the real community. The SNMPv3 fields keep the same schema forward-compatible; leave them empty for v2c.",
   "credentials": {
-    "liebert_ro": {
+    "Liebert": {
       "version": "2c",
       "community": "<SNMP-COMMUNITY>",
       "user": "",

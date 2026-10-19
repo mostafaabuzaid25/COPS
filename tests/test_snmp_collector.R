@@ -292,6 +292,18 @@ check(!isTRUE(no_ref$ok) &&
 check(is.null(cops_snmp_cred_conf(list(version = "2c",
                                      community = ""))),
       "12. empty community cred yields NULL conf (no fallback)")
+
+# -- 13. Device protocol version wins over the credential's --------------
+# Asset-level snmp_version is the device's firmware property — it must
+# override the credential's version (v1-only Vertiv PDUs vs a v2c cred).
+conf_v1 <- cops_snmp_cred_conf(list(version = "2c", community = "x"),
+                               version = "1")
+check(identical(conf_v1$args, c("-v", "1")),
+      "13. asset snmp_version=1 forces -v 1 even when cred says 2c")
+conf_2c <- cops_snmp_cred_conf(list(version = "2c", community = "x"),
+                               version = "")
+check(identical(conf_2c$args, c("-v", "2c")),
+      "13. blank asset version falls back to the cred's version")
 svc_src <- paste(readLines(file.path(
   base, "R", "services", "snmp_service.R"), warn = FALSE), collapse = "\n")
 check(!grepl('"public"', svc_src, fixed = TRUE) &&

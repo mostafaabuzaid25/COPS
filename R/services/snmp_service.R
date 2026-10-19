@@ -241,7 +241,10 @@ cops_snmp_load_assets <- function(path = cops_snmp_assets_path()) {
 #' written to a private temp snmp.conf — never argv — and referenced via
 #' SNMPCONFPATH at exec time.
 cops_snmp_cred_conf <- function(cred, version = "2c") {
-  ver <- tolower(cops_or_dash(cred$version, version))
+  # The protocol version belongs to the device (firmware), not the
+  # credential — an explicit per-asset snmp_version wins; the cred's
+  # version is the fallback when the asset leaves it blank.
+  ver <- tolower(cops_or_dash(version, cred$version))
   lines <- character(0)
   if (ver %in% c("1", "2", "2c")) {
     comm <- cops_or_dash(cred$community, "")
