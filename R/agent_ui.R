@@ -362,33 +362,36 @@ cops_agent_ui <- function(id) {
             "Agent fleet",
             subtitle = "Registered Target Agents. Search matches every known identity — hostname, FQDN, SSH host, Slurm name, agent and asset ID.",
             icon_name = "server",
-            shiny::fluidRow(
-              shiny::column(3, shiny::selectInput(
-                ns("fleet_state"), "Status",
-                choices = c("All", "Healthy", "Offline", "Stale",
-                            "Update Available", "Updating", "Update Failed",
-                            "Certificate Expiring",
-                            "Enrollment Pending"))),
-              shiny::column(3, shiny::selectInput(
-                ns("fleet_profile"), "Profile",
-                # Values are the raw profile keys the API filters on;
-                # labels stay human-facing.
-                choices = stats::setNames(
-                  c("", COPS_AGENT_PROFILES),
-                  c("All", vapply(COPS_AGENT_PROFILES,
-                                  cops_agent_profile_label,
-                                  character(1)))))),
-              shiny::column(3, shiny::selectInput(
-                ns("fleet_cluster"), "Cluster", choices = "All")),
-              shiny::column(3, shiny::selectInput(
-                ns("fleet_policy"), "Update policy",
-                choices = c("All", "manual", "notify", "canary",
-                            "automatic", "pinned")))),
-            shiny::uiOutput(ns("fleet_summary")),
-            shiny::div(class = "cops-asset-toolbar",
-              shiny::div(class = "cops-asset-search",
+            shiny::div(class = "cops-agent-fleet-filters",
+              shiny::div(class = "cops-agent-fleet-search",
                 shiny::textInput(ns("fleet_search"), "Search",
-                  placeholder = "Hostname, alias, BMC IP, Slurm name, asset ID…"))),
+                  placeholder = "Hostname, alias, BMC IP, Slurm name, asset ID…")),
+              shiny::div(class = "cops-agent-fleet-filter",
+                shiny::selectInput(
+                  ns("fleet_state"), "Status",
+                  choices = c("All", "Healthy", "Offline", "Stale",
+                              "Update Available", "Updating",
+                              "Update Failed", "Certificate Expiring",
+                              "Enrollment Pending"))),
+              shiny::div(class = "cops-agent-fleet-filter",
+                shiny::selectInput(
+                  ns("fleet_profile"), "Profile",
+                  # Values are the raw profile keys the API filters on;
+                  # labels stay human-facing.
+                  choices = stats::setNames(
+                    c("", COPS_AGENT_PROFILES),
+                    c("All", vapply(COPS_AGENT_PROFILES,
+                                    cops_agent_profile_label,
+                                    character(1)))))),
+              shiny::div(class = "cops-agent-fleet-filter",
+                shiny::selectInput(
+                  ns("fleet_cluster"), "Cluster", choices = "All")),
+              shiny::div(class = "cops-agent-fleet-filter",
+                shiny::selectInput(
+                  ns("fleet_policy"), "Update policy",
+                  choices = c("All", "manual", "notify", "canary",
+                              "automatic", "pinned")))),
+            shiny::uiOutput(ns("fleet_summary")),
             shiny::div(`data-update-input` = ns("row_update"),
                        `data-profile-input` = ns("profile_set"),
                        shiny::uiOutput(ns("fleet_table_ui"))),
@@ -442,36 +445,36 @@ cops_agent_ui <- function(id) {
         shiny::tabPanel(
           "Updates",
           shiny::br(),
-          cops_config_panel(
-            "Agent Updates — release & target",
-            subtitle = "Pick a published release or let 'latest' resolve on a channel, then target a single agent or the fleet.",
-            icon_name = "arrow-up",
-            shiny::fluidRow(
-              shiny::column(3, shiny::uiOutput(ns("upd_release_ui"))),
-              shiny::column(2, shiny::selectInput(
-                ns("upd_channel"), "Channel",
-                choices = c("production", "canary", "development"))),
-              shiny::column(2, shiny::selectInput(
-                ns("upd_mode"), "Target",
-                choices = c("Single agent" = "single",
-                            "Fleet (Update All)" = "fleet"))),
-              shiny::column(3, shiny::uiOutput(ns("upd_asset_ui"))),
-              shiny::column(2, shiny::uiOutput(ns("upd_override")))),
-            shiny::uiOutput(ns("upd_channel_note"))),
-          cops_config_panel(
-            "Eligibility preview",
-            subtitle = "Dry-run of the same fleet planner dispatch uses — exclusions and ring placement before anything is sent.",
-            icon_name = "search",
-            shiny::uiOutput(ns("upd_preview"))),
-          cops_config_panel(
-            "Dispatch",
-            icon_name = "rocket",
-            shiny::fluidRow(
-              shiny::column(3, shiny::br(), shiny::uiOutput(
-                ns("upd_go_ui")))),
-            shiny::uiOutput(ns("upd_all_gate")),
-            shiny::uiOutput(ns("upd_out")),
-            shiny::uiOutput(ns("upd_all_out"))),
+          # Guided two-column rollout flow: plan in the left rail, review
+          # & dispatch on the right — plan → verify → send, left to right.
+          shiny::div(class = "cops-agent-upd-grid",
+            shiny::div(class = "cops-agent-upd-plan",
+              cops_config_panel(
+                "Plan update",
+                subtitle = "Pick a published release or let 'latest' resolve on a channel, then target a single agent or the fleet.",
+                icon_name = "arrow-up",
+                shiny::uiOutput(ns("upd_release_ui")),
+                shiny::selectInput(
+                  ns("upd_channel"), "Channel",
+                  choices = c("production", "canary", "development")),
+                shiny::selectInput(
+                  ns("upd_mode"), "Target",
+                  choices = c("Single agent" = "single",
+                              "Fleet (Update All)" = "fleet")),
+                shiny::uiOutput(ns("upd_asset_ui")),
+                shiny::uiOutput(ns("upd_override")),
+                shiny::uiOutput(ns("upd_channel_note")),
+                shiny::div(class = "cops-agent-upd-go",
+                  shiny::uiOutput(ns("upd_go_ui"))))),
+            shiny::div(class = "cops-agent-upd-review",
+              cops_config_panel(
+                "Review & dispatch",
+                subtitle = "Eligibility dry-run of the same fleet planner dispatch uses — exclusions and ring placement before anything is sent.",
+                icon_name = "search",
+                shiny::uiOutput(ns("upd_preview")),
+                shiny::uiOutput(ns("upd_all_gate")),
+                shiny::uiOutput(ns("upd_out")),
+                shiny::uiOutput(ns("upd_all_out"))))),
           cops_config_panel(
             "Rollout progress",
             subtitle = "Automatic ring rollout advances one ring per collector cycle; a failed/unconfirmed job stalls its ring for review.",
@@ -481,11 +484,10 @@ cops_agent_ui <- function(id) {
             "Update jobs",
             subtitle = "Per-asset update jobs, newest first. Select a failed job to retry.",
             icon_name = "list",
-            shiny::fluidRow(
-              shiny::column(2, shiny::actionButton(
-                ns("job_retry"), "Retry selected job",
-                icon = shiny::icon("redo"),
-                class = "btn btn-sm btn-warning"))),
+            actions = shiny::actionButton(
+              ns("job_retry"), "Retry selected job",
+              icon = shiny::icon("redo"),
+              class = "btn btn-sm btn-warning"),
             shiny::uiOutput(ns("job_retry_out")),
             DT::dataTableOutput(ns("jobs_table")))),
         shiny::tabPanel(
@@ -1400,6 +1402,12 @@ cops_agent_server <- function(id, actor) {
                                "update request failed", "bad"))
       }
       if (identical(st$kind, "profile")) {
+        if (isTRUE(res$data$pending)) {
+          return(cops_ds_alert(sprintf(
+            "Profile '%s' saved as desired on %s — agent unreachable now; it applies automatically on its next check-in.",
+            cops_or_dash(st$profile, ""),
+            cops_or_dash(st$name, "agent")), "warning"))
+        }
         return(cops_ds_alert(sprintf(
           "Profile '%s' install dispatched to %s — the agent will reconfigure and restart.",
           cops_or_dash(st$profile, ""), cops_or_dash(st$name, "agent")), "good"))

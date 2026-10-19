@@ -9150,7 +9150,11 @@ server <- function(input, output, session) {
       cops_svc_agent_set_profile(aid, prof,
                                  actor = cops_or_dash(session_user(), "user")),
       error = function(e) cops_error("backend_failure", conditionMessage(e)))
-    if (isTRUE(res$ok)) {
+    if (isTRUE(res$ok) && isTRUE(res$data$pending)) {
+      showNotification(sprintf(
+        "Profile '%s' saved as desired — agent is unreachable now; the change applies automatically on its next check-in.", prof),
+        type = "warning", duration = 8)
+    } else if (isTRUE(res$ok)) {
       showNotification(sprintf("Profile '%s' install dispatched — agent will reconfigure and restart.", prof),
                        type = "message", duration = 6)
     } else {

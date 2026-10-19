@@ -1020,6 +1020,12 @@ cops_svc_updater_update_status <- function(asset, request_id,
 #' on cops-updater -> `cops-agent setup <profile>` + agent restart.  The profile is
 #' validated against the agent-side allowlist; 'auto' re-resolves at the
 #' agent on restart.
+#' Single-asset profile set — delegates to the batch engine so desired
+#' state lands on the registry FIRST (survives an unreachable agent; the
+#' profile_jobs reconcile tick completes it from heartbeats) and every
+#' per-row pick is audited + tracked like a batch dispatch.
+#' `pending`/`pending_code` in data mark the persisted-desired /
+#' offline-dispatch case so callers can say "saved, will apply".
 cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.profile.manage %||%
                              "agent.profile.manage") &&
@@ -1032,36 +1038,25 @@ cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
   # aliases normalize; unknown tokens are PROFILE_INVALID, never
   # dispatched to the node.
   profile <- cops_profile_normalize(profile)
-  if (!nzchar(profile)) {
-    return(cops_error("invalid_request", "profile required"))
-  }
-  if (!(profile %in% COPS_AGENT_PROFILES)) {
-    return(cops_error("invalid_request",
-                      sprintf("unknown profile '%s'", profile)))
-  }
-  asset <- cops_registry_get_asset(asset_id)
-  if (is.null(asset) || !nzchar(cops_registry_str(asset$agent_id))) {
-    # allow lookup by name too
-    hit <- cops_registry_alias_lookup(asset_id)
-    if (!is.null(hit)) asset <- cops_registry_get_asset(hit$asset_id)
-  }
-  if (is.null(asset)) {
+  res <- cops_svc_agent_profile_batch(asset_id, profile, actor = actor)
+  if (!isTRUE(res$ok)) return(res)
+  d <- res$data
+  aid <- names(c(d$dispatched, d$skipped, d$failed))[1L]
+  if (is.null(aid))
     return(cops_error("not_found", "no such asset/agent"))
-  }
-  d <- cops_agent_dispatch_set_profile(asset, profile)
-  if (!isTRUE(d$ok)) {
-    return(cops_error("command_failed", d$message))
-  }
-  # Desired state only — profile_mode/profile_source stay agent-reported
-  # (heartbeat-owned) so the reconcile can use them as completion
-  # evidence.  desired_profile encodes intent: "auto" = clear the lock,
-  # a profile name = manual lock desired.
-  cops_registry_upsert_asset(list(
-    asset_id = asset$asset_id, desired_profile = profile))
-  list(ok = TRUE, data = list(asset_id = asset$asset_id,
-                              agent_id = asset$agent_id,
-                              profile = profile,
-                              request_id = d$request_id))
+  if (aid %in% names(d$skipped))
+    return(cops_error("invalid_request",
+                      sprintf("asset %s has no enrolled agent", aid)))
+  # failed[] mixes hard lookup misses (nothing persisted) with dispatch
+  # failures where desired state DID land — only the latter is "pending".
+  fcode <- d$failed[[aid]] %||% ""
+  if (aid %in% names(d$failed) && identical(fcode, "not_found"))
+    return(cops_error("not_found", "no such asset/agent"))
+  list(ok = TRUE, data = list(
+    asset_id = aid, profile = profile,
+    job_id = d$dispatched[[aid]] %||% NULL,
+    pending = aid %in% names(d$failed),
+    pending_code = fcode))
 }
 
 cops_agent_dispatch_set_profile <- function(asset, profile) {

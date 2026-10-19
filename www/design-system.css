@@ -371,6 +371,42 @@
 /* ==========================================================================
    Target Agent UI — fleet, identity provenance, update lifecycle
    ========================================================================== */
+
+/* Agent Management — guided rollout workspace: plan rail + review column,
+   collapsing to a single column under 1100px. */
+.cops-agent-upd-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 5fr) minmax(0, 7fr);
+  gap: var(--cops-ds-space-5);
+  align-items: start;
+}
+.cops-agent-upd-plan .form-group,
+.cops-agent-upd-plan .shiny-input-container,
+.cops-agent-upd-plan .checkbox {
+  margin-bottom: var(--cops-ds-space-3);
+}
+.cops-agent-upd-go { margin-top: var(--cops-ds-space-4); }
+.cops-agent-upd-review > .cops-config-panel { height: 100%; }
+
+/* Fleet tab — single compact filter/search toolbar replacing the
+   multi-row fluidRow + separate search block. */
+.cops-agent-fleet-filters {
+  display: flex; flex-wrap: wrap; align-items: flex-end;
+  gap: var(--cops-ds-space-3);
+  margin-bottom: var(--cops-ds-space-4);
+}
+.cops-agent-fleet-filters .form-group { margin-bottom: 0; }
+.cops-agent-fleet-filter { width: 170px; flex: 0 0 auto; }
+.cops-agent-fleet-search { flex: 1 1 240px; min-width: 220px; }
+
+@media (max-width: 1100px) {
+  .cops-agent-upd-grid { grid-template-columns: 1fr; }
+  .cops-agent-fleet-filter { width: calc(50% - var(--cops-ds-space-3)); }
+}
+@media (max-width: 560px) {
+  .cops-agent-fleet-filter { width: 100%; }
+}
+
 .cops-agent-prov { margin-left: var(--cops-ds-space-2); vertical-align: middle; }
 .cops-agent-prov .cops-ds-pill { font-size: 10px; padding: 1px 6px; }
 
