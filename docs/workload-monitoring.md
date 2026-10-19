@@ -119,6 +119,12 @@ exemptions:
   slurm_step_parents: yes   # ancestor slurmstepd -> "slurm_step"
 ai_signatures:              # exact case-insensitive comm -> confidence
   - {comm: ollama, confidence: high, label: "Ollama inference server"}
+  # Signatures match the stored comm field only — argv/cmdline is never
+  # collected (privacy boundary), so generic runtimes (python, node) are
+  # NOT signatures: a bare python3 process cannot be told apart from a
+  # plain script and stays "compute" by resource shape.  Only dedicated
+  # AI executables belong here (inference servers/runtimes at high,
+  # agent CLIs such as claude/codex/aider/llm at medium).
 policies:
   - id: login_cpu
     type: cpu               # cpu|memory|long_running|gpu|ai_workload|

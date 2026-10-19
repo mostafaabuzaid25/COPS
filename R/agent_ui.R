@@ -1177,10 +1177,15 @@ cops_agent_server <- function(id, actor) {
       ok <- isTRUE(res$ok)
       fleet_mode <- identical(upd_inputs_d()$mode, "fleet")
       n <- if (ok && fleet_mode) res$data$counts$eligible %||% 0L else 0L
-      cops_action_button(session$ns("upd_go"),
-        if (fleet_mode) sprintf("Update %d agents", n) else "Update agent",
-        icon = shiny::icon("upload"), class = "btn btn-sm btn-primary",
-        disabled = !ok)
+      shiny::tagList(
+        cops_action_button(session$ns("upd_go"),
+          if (fleet_mode) sprintf("Update %d agents", n) else "Update agent",
+          icon = shiny::icon("upload"), class = "btn btn-sm btn-primary",
+          disabled = !ok),
+        if (!ok)
+          shiny::div(class = "cops-muted", style = "margin-top:8px;font-size:10px;line-height:1.4;",
+            cops_or_dash(res$error$message %||% res$message,
+                         "release cannot be resolved — update dispatch unavailable")))
     })
 
     # Dispatch always confirms through the shared overlay; the staged

@@ -421,6 +421,12 @@ Active Inventory, gated by `agent:profile:manage`)
 fans out per-asset jobs under one `group_id` so an offline node fails
 only itself.
 
+The profile selectors on both the Fleet and Active Inventory tables
+show `desired_profile` when set (falling back to the reported/effective
+profile), so a saved-but-unapplied change stays visible across refresh;
+a `pending apply` marker appears under the selector while desired and
+reported values differ.
+
 **Release policy** lives in `R/services/agent_release_policy.R` — the one
 authority every update surface resolves through.  Channels are
 `production`, `canary`, `development` with an audience lattice: a release

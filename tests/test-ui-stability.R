@@ -24,5 +24,9 @@ expect(grepl("[data-shiny-busy-spinners] .recalculating::after", css, fixed = TR
 expect(grepl(".modal-body .tab-content", css, fixed = TRUE) &&
        grepl("transition: none;", css, fixed = TRUE),
        "modal tab swaps must not animate opacity")
+expect(grepl(".cops-config-panel:has(.selectize-control)", css,
+             fixed = TRUE) &&
+       grepl("overflow: visible;", css, fixed = TRUE),
+       "config panels must not clip selectize dropdown menus")
 
 cat("UI stability tests: OK\n")

@@ -373,7 +373,8 @@ expect(grepl("production · AVAILABLE", names(choices)[3], fixed = TRUE),
 
 ui_html <- as.character(cops_agent_ui("agents"))
 for (id in c("agents-upd_release", "agents-upd_mode",
-             "agents-upd_override", "agents-upd_preview")) {
+             "agents-upd_override", "agents-upd_preview",
+             "agents-upd_go_ui")) {
   expect(grepl(id, ui_html, fixed = TRUE),
          paste("Updates workspace must render control", id))
 }

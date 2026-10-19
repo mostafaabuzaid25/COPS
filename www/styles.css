@@ -3960,6 +3960,14 @@ hr { border-color: var(--cops-border); }
   background: var(--cops-surface);
   box-shadow: 0 5px 16px rgba(3, 10, 20, .07);
 }
+/* A panel holding a selectize dropdown must not clip the menu — the
+   rounded-corner clip moves onto the head (the only child with a
+   contrasting background).  Native <select> menus render outside the
+   DOM and never clip. */
+.cops-config-panel:has(.selectize-control) { overflow: visible; }
+.cops-config-panel:has(.selectize-control) > .cops-config-panel-head {
+  border-radius: 6px 6px 0 0;
+}
 
 .cops-config-panel-head {
   display: flex;
