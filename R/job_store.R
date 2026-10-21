@@ -473,6 +473,7 @@ cops_job_busy_state <- function(idempotency_key) {
 #' jobs until only KEEP remain.  Active jobs are never compacted away.
 COPS_JOBS_JOURNAL_MAX_LINES <- 4000L
 COPS_JOBS_JOURNAL_KEEP      <- 500L
+COPS_JOBS_JOURNAL_MAX_AGE_DAYS <- 30L
 
 cops_jobs_journal_compact <- function(con) {
   if (is.null(con) || !inherits(con, "SQLiteConnection"))
@@ -483,6 +484,24 @@ cops_jobs_journal_compact <- function(con) {
        SELECT id FROM jobs WHERE lower(status) IN (%s)
        ORDER BY started_at DESC LIMIT -1 OFFSET %d)",
     terminal, COPS_JOBS_JOURNAL_KEEP)), error = function(e) NULL)
+  # Terminal rows also expire by age — count-based trimming alone leaves
+  # stale records forever when job volume stays below KEEP for weeks.
+  # datetime() normalizes the stored ISO-8601 "T...Z" stamps for a correct
+  # comparison; a terminal row's retention clock starts at finish.
+  tryCatch(DBI::dbExecute(con, sprintf(
+    "DELETE FROM jobs WHERE lower(status) IN (%s)
+       AND datetime(COALESCE(finished_at, updated_at, created_at))
+           < datetime('now', ?)", terminal),
+    params = list(sprintf("-%d days", COPS_JOBS_JOURNAL_MAX_AGE_DAYS))),
+    error = function(e) NULL)
+  # Drop child rows orphaned by the deletions above — job_id links carry
+  # no foreign key, so children of expired parents would leak otherwise.
+  for (tbl in c("job_events", "job_metrics", "job_workers")) {
+    tryCatch(DBI::dbExecute(con, sprintf(
+      "DELETE FROM %s WHERE job_id NOT IN
+         (SELECT job_id FROM jobs UNION SELECT id FROM jobs)", tbl)),
+      error = function(e) NULL)
+  }
   invisible(TRUE)
 }
 
