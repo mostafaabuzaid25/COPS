@@ -13,6 +13,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Profile detection roles + no-BMC inventory records
+
+- **Detector role evidence** (`agent/cops_agent/profile_detect.py`):
+  `cluster-head` now classifies standby/failover controllers — the
+  `slurmctld` package installed with `slurm.conf` and no `slurmd` is a
+  head node even while the daemon is down (active `slurmctld` still
+  high-confidence).  `xcatd` active → `management` (installed-but-dead
+  proves nothing).  `slurm.conf` + submission clients (`sinfo`/`srun`/
+  `sbatch`) with no Slurm daemon anywhere → `cluster-login`.  All
+  signals are package/process/configuration shape — no hostname reads.
+- **No-BMC inventory records** (`R/inventory_live_sync.R`,
+  `R/rack_config.R`, `R/app_server.R`, `R/inventory_edit.R`): live
+  agents reporting no BMC address now append Not-placed `racks.csv`
+  records keyed by canonical hostname (32 unracked agents were
+  previously invisible to the inventory).  `cops_inventory_derive()`
+  binds `agent_asset_id` by hostname only when row AND asset both lack
+  a BMC key — placement still requires operator rack+RU and binds
+  through the normal `inventory_rows.asset_id` predicate.  Same-named
+  rows are never duplicated; hostname-collided agents never append or
+  bind (same fail-safe as collided BMC keys).  Edit surfaces treat
+  hostname-bound rows as live-bound (identity read-only), including
+  the snapshot save-time check.
+- **Update channel**: `production` confirmed as the default channel —
+  blank/unrecognized values normalize to `production` and enrollment
+  seeds it; documented in `docs/target-agent.md`.
+
 ### Agent Updates workspace + update channel/policy authority
 
 - **One update authority** (`R/services/agent_release_policy.R`):

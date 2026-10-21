@@ -32,8 +32,10 @@ def facts(**over):
                       "occupancy_pct": 0.0, "source": "none",
                       "confidence": "none", "slots": []},
         "gpu": {"gpu_devices": [], "count": 0, "nvidia_smi_present": False},
-        "slurm": {"slurmctld_active": False, "slurmd_present": False,
+        "slurm": {"slurmctld_active": False, "slurmctld_present": False,
+                  "slurmd_present": False, "slurm_client": False,
                   "slurm_conf": False},
+        "xcat": {"xcatd_present": False, "xcatd_active": False},
     }
     base.update(over)
     return base
@@ -368,6 +370,88 @@ class TestOverrideAndEvidence(unittest.TestCase):
                                        marker="/nonexistent")
         self.assertEqual(r["detected_profile"], "vm-guest")
         self.assertIn("storage", r["candidates"])
+
+
+class TestSlurmRoleDetection(unittest.TestCase):
+    """Head/login/management role signals — all package/process facts,
+    never a hostname pattern."""
+
+    def _detect(self, f):
+        return pd.detect_hardware_profile(
+            facts=f, environ={}, marker="/nonexistent")
+
+    def test_active_slurmctld_is_cluster_head(self):
+        f = facts(slurm={"slurmctld_active": True, "slurmd_present": True,
+                         "slurm_conf": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "cluster-head")
+        self.assertEqual(r["confidence"], "high")
+
+    def test_standby_controller_package_is_cluster_head(self):
+        # slurm-slurmctld installed + slurm.conf + NO slurmd = a head node
+        # whose daemon is down (standby/failover) — still cluster-head.
+        f = facts(slurm={"slurmctld_active": False,
+                         "slurmctld_present": True,
+                         "slurmd_present": False, "slurm_conf": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "cluster-head")
+
+    def test_controller_package_with_slurmd_is_cpu(self):
+        # Both daemon packages installed, controller not running — the
+        # worker shape wins; a standby claim needs slurmd ABSENT.
+        f = facts(slurm={"slurmctld_active": False,
+                         "slurmctld_present": True,
+                         "slurmd_present": True, "slurm_conf": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "cpu")
+
+    def test_client_only_is_cluster_login(self):
+        # slurm.conf + submission clients, no daemon anywhere — the
+        # login/submit node shape.
+        f = facts(slurm={"slurmctld_active": False,
+                         "slurmctld_present": False,
+                         "slurmd_present": False, "slurm_client": True,
+                         "slurm_conf": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "cluster-login")
+
+    def test_clients_without_conf_is_generic(self):
+        # Client binaries alone (no slurm.conf) prove nothing — a node
+        # can carry tools without belonging to the scheduler.
+        f = facts(slurm={"slurmctld_active": False,
+                         "slurmd_present": False, "slurm_client": True,
+                         "slurm_conf": False})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "generic")
+
+    def test_conf_only_without_clients_is_cpu(self):
+        # Legacy behaviour kept: slurm.conf with no client/daemon facts
+        # still lands on cpu, not cluster-login.
+        f = facts(slurm={"slurmctld_active": False,
+                         "slurmd_present": False, "slurm_client": False,
+                         "slurm_conf": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "cpu")
+
+    def test_xcatd_active_is_management(self):
+        f = facts(xcat={"xcatd_present": True, "xcatd_active": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "management")
+        self.assertEqual(r["candidates"]["management"]["source"], "xcatd")
+
+    def test_installed_xcatd_inactive_not_management(self):
+        # xcat installed but the daemon is down proves nothing.
+        f = facts(xcat={"xcatd_present": True, "xcatd_active": False})
+        r = self._detect(f)
+        self.assertNotEqual(r["detected_profile"], "management")
+
+    def test_xcatd_beats_cpu_worker(self):
+        # xCAT head that also carries slurmd: management outranks cpu.
+        f = facts(slurm={"slurmctld_active": False,
+                         "slurmd_present": True, "slurm_conf": True},
+                  xcat={"xcatd_present": True, "xcatd_active": True})
+        r = self._detect(f)
+        self.assertEqual(r["detected_profile"], "management")
 
 
 class TestBmcGraphicsNotGpu(unittest.TestCase):

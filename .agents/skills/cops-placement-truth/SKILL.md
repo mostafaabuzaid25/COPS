@@ -27,10 +27,15 @@ assets.inventory_state / rack / ru  (cached derivatives — repaired by
 
 ## Live binding key
 
-Live agent → inventory row binding uses exactly ONE key: the normalized
-in-band BMC IP (`inventory_rows.bmc_ip` ≡ `assets.agent_bmc_ip` after
+Live agent → inventory row binding uses the normalized in-band BMC IP
+(`inventory_rows.bmc_ip` ≡ `assets.agent_bmc_ip` after
 `cops_bmc_ip_normalize()` in `R/utils.R`). Hostname, alias, FQDN, Slurm
-name and wildcard transforms are NEVER live-binding keys.
+name and wildcard transforms are NEVER live-binding keys — **except**
+for an agent reporting no BMC address: a BMC-less asset binds its
+canonical hostname to a BMC-less row (no-BMC identity on both sides)
+so unracked nodes become placeable inventory records. Placement still
+requires operator rack+RU — the hostname only resolves which live
+agent a no-BMC record refers to.
 
 `cops_inventory_live_sync()` (`R/inventory_live_sync.R`) is the only
 automatic writer: operator fields (rack/RU/height/bmc_user/bmc_check)

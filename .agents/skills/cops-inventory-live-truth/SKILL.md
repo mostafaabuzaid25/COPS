@@ -5,12 +5,19 @@ The inventory identity model. Read before touching `racks.csv`,
 
 ## The one binding key
 
-**Normalized in-band BMC IP is the only runtime agent→inventory key.**
+**Normalized in-band BMC IP is the runtime agent→inventory key.**
 `assets.agent_bmc_ip` ≡ `inventory_rows.bmc_ip` after
 `cops_bmc_ip_normalize()` (`R/utils.R`). Hostname, alias, FQDN, Slurm
 name, agent_id are display/diagnostic fields — never binding keys.
 `inventory_rows.hostname` is a **plain index** (schema v12): duplicate
 hostnames are legal data and must never fail the projection.
+
+**No-BMC exception:** an agent reporting *no* BMC address has no BMC
+identity at all — it can never match by `bmc_ip`. Such an agent is
+recorded and bound by canonical hostname, but only while BOTH the
+inventory row and the asset carry no BMC key (symmetric absence).
+Hostname never substitutes for a BMC match, never binds a BMC'd
+agent, and never creates placement — rack+RU remain operator-owned.
 
 ## Runtime sync (`R/inventory_live_sync.R`)
 
@@ -21,17 +28,24 @@ collector processes) and coalesced by `COPS_INV_SYNC_MIN_INTERVAL`:
 - **BMC match** → update `hostname`/`profile`/normalize `bmc_ip`;
   `rack`/`ru`/`height`/`bmc_user`/`bmc_check` are operator-owned and
   never touched.
-- **No BMC match** → append a canonical Not-placed row.
+- **No BMC match** → append a canonical Not-placed row (BMC-keyed).
+- **No BMC identity** (agent reports none) → append a canonical
+  Not-placed row keyed by the agent's canonical hostname. An existing
+  same-named row IS the record — never duplicated.
 - **Offline rows are immutable** — a row with no live claimant is
   byte/field-preserved even if its hostname equals a live agent's.
 - **BMC collisions fail safe** — two live agents claiming one normalized
   BMC produce NO mutation for that key: the canonical row stands, a
   structured `inventory_live_bmc_collision` audit fires, and the
   `collided_keys` diagnostic counter increments. No freshest-wins, no
-  UI conflict workflow.
+  UI conflict workflow. The same fail-safe applies to BMC-less
+  hostname claims (`hostname_collisions`).
 
-There is **no** runtime hostname bind, alias bind, fuzzy bind, or
-duplicate merge.
+There is **no** runtime alias bind, fuzzy bind, or duplicate merge.
+The no-BMC hostname binding in `cops_inventory_derive()` is the only
+hostname-keyed resolution — it fills `inventory_rows.asset_id` so a
+placed record racks its BMC-less agent through the normal
+`asset_id` predicate.
 
 ## One-time migration
 

@@ -9299,10 +9299,14 @@ server <- function(input, output, session) {
     # agent owns hostname/bmc_ip/profile.  Only placement (rack/RU/
     # height) and BMC credential metadata stay editable, per row.
     live_keys <- cops_inventory_live_keys()
+    live_hosts <- cops_inventory_live_hosts()
     row_bmc <- if (nrow(frame))
       vapply(frame$bmc_ip, cops_bmc_ip_normalize, character(1))
     else character(0)
-    is_live <- !is.na(row_bmc) & row_bmc %in% live_keys
+    row_hn <- if (nrow(frame)) tolower(trimws(frame$hostname))
+    else character(0)
+    is_live <- (!is.na(row_bmc) & row_bmc %in% live_keys) |
+      (is.na(row_bmc) & row_hn %in% live_hosts)
     live_rows <- frame[is_live, , drop = FALSE]
     edit_rows <- frame[!is_live, , drop = FALSE]
     bulk_live_rows(live_rows)
@@ -9550,10 +9554,11 @@ server <- function(input, output, session) {
     new_row <- staged$new_row
     racks_path <- cops_racks_path()
     live_keys <- cops_inventory_live_keys()
+    live_hosts <- cops_inventory_live_hosts()
     res <- cops_inventory_mutate(racks_path, function(inventory) {
       if (!is.null(edit_idx)) {
         chk <- cops_inventory_snapshot_check(inventory, snapshot,
-                                             live_keys)
+                                             live_keys, live_hosts)
         if (!isTRUE(chk$ok)) stop(chk$error)
         # Live-bound rows: identity fields are the canonical row's own
         # current values — never the staged form copy.  Operator-owned
@@ -9788,8 +9793,11 @@ server <- function(input, output, session) {
     # only placement and BMC credential metadata are editable.  A typo
     # can never replace a live agent's BMC identity.
     live_keys <- cops_inventory_live_keys()
+    live_hosts <- cops_inventory_live_hosts()
     row_nbmc <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
-    live_bound <- !is.na(row_nbmc) && row_nbmc %in% live_keys
+    live_bound <- (!is.na(row_nbmc) && row_nbmc %in% live_keys) ||
+      (is.na(row_nbmc) &&
+       tolower(trimws(cops_or_dash(row$hostname, ""))) %in% live_hosts)
     # Open-time snapshot for the optimistic-concurrency check: the
     # operator-editable values + live-bound status + racks.csv revision.
     # The save path replays this inside the mutate lock.

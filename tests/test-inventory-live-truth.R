@@ -362,6 +362,102 @@ hits3 <- cops_inventory_unplaced_search("KH08", con = con)
 expect_equal(nrow(hits3), 0L, "placed rows never surface in the picker")
 
 # =============================================================================
+# BMC-less live agents -> hostname-keyed inventory records
+# =============================================================================
+# A live agent that reports no BMC IP has no BMC identity at all — it can
+# never append by BMC key.  It becomes a Not-placed inventory record
+# keyed by canonical hostname, binds live through the projection, and
+# follows the same collision fail-safe as BMC keys.
+nbcsv <- file.path(tmp, "racks-nobmc.csv")
+writeLines(c(
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+  "sw-agg,KH01,40,1,network,10.0.4.1,admin,snmp",
+  "manual01,KH02,10,2,storage,,root,ipmi"), nbcsv)
+nb_assets <- as.data.frame(live_agent(
+  "node-nb1", "agent-nb1", "nb-node1", "", profile = "cpu"),
+  stringsAsFactors = FALSE)
+rep_nb <- cops_inventory_live_sync(nbcsv, assets = nb_assets)
+expect_true(rep_nb$changed, "no-BMC agent marks file changed")
+expect_equal(rep_nb$appended_no_bmc, 1L, "one no-BMC row appended")
+expect_equal(rep_nb$no_bmc_agents, 1L, "no-BMC live count reported")
+nbrows <- read.csv(nbcsv, stringsAsFactors = FALSE,
+                   colClasses = "character", check.names = FALSE)
+nb <- nbrows[nbrows$hostname == "nb-node1", , drop = FALSE]
+expect_equal(nrow(nb), 1L, "no-BMC record exists by hostname")
+expect_equal(nb$bmc_ip, "", "no-BMC record carries no BMC key")
+expect_equal(nb$rack, "", "no-BMC record is Not placed")
+expect_equal(nb$profile, "cpu", "no-BMC record takes live profile")
+
+# Idempotent — a second pass never duplicates the record.
+rep_nb2 <- cops_inventory_live_sync(nbcsv, assets = nb_assets)
+expect_equal(rep_nb2$appended, 0L, "second pass appends nothing")
+nbrows <- read.csv(nbcsv, stringsAsFactors = FALSE,
+                   colClasses = "character", check.names = FALSE)
+expect_equal(sum(nbrows$hostname == "nb-node1"), 1L,
+             "no-BMC record is not duplicated")
+
+# An operator row already named the agent is the record — no twin.
+opcsv <- file.path(tmp, "racks-nobmc-op.csv")
+writeLines(c(
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+  "nb-node2,,,,cpu,,root,ipmi"), opcsv)
+op_assets <- as.data.frame(live_agent(
+  "node-nb2", "agent-nb2", "nb-node2", "", profile = "gpu"),
+  stringsAsFactors = FALSE)
+rep_op <- cops_inventory_live_sync(opcsv, assets = op_assets)
+expect_equal(rep_op$appended_no_bmc, 0L,
+             "existing same-hostname row claims the record — no twin")
+oprows <- read.csv(opcsv, stringsAsFactors = FALSE,
+                   colClasses = "character", check.names = FALSE)
+expect_equal(sum(oprows$hostname == "nb-node2"), 1L,
+             "operator row stands alone")
+
+# Projection binds the no-BMC row to the live agent (agent_asset_id),
+# placement still requires operator rack+RU.
+cops_registry_upsert_asset(live_agent(
+  "node-nb2", "agent-nb2", "nb-node2", "", profile = "gpu"), con)
+cops_inventory_rows_refresh(opcsv, con = con, force = TRUE)
+expect_true(!cops_asset_is_racked("node-nb2", con),
+            "unplaced hostname record is not a placement")
+plq <- cops_registry_query(con,
+  "SELECT asset_id, rack, ru FROM inventory_rows WHERE hostname = 'nb-node2'")
+expect_equal(plq$asset_id[1], "node-nb2",
+             "inventory_rows.asset_id binds the no-BMC agent")
+# Operator places the record -> authoritative placement through asset_id.
+oprows$rack[oprows$hostname == "nb-node2"] <- "KH11"
+oprows$ru[oprows$hostname == "nb-node2"] <- "07"
+write.csv(oprows, opcsv, row.names = FALSE, quote = FALSE, na = "")
+cops_inventory_rows_refresh(opcsv, con = con, force = TRUE)
+expect_true(cops_asset_is_racked("node-nb2", con),
+            "placed hostname record racks the BMC-less agent")
+pl2 <- cops_asset_placement("node-nb2", con)
+expect_equal(pl2$rack, "KH11", "no-BMC placement rack via asset_id")
+
+# A BMC'd agent must NEVER bind through a same-named blank-BMC row.
+frame_b <- cops_inventory_csv_read(opcsv)
+der_b <- cops_inventory_derive(frame_b)
+expect_equal(der_b$agent_asset_id[der_b$hostname == "nb-node2"],
+             "node-nb2", "derive binds no-BMC agent by hostname")
+
+# Hostname collision between two live BMC-less agents -> no append, no
+# bind — the claim is ambiguous (BMC-collision fail-safe, hostnames).
+cocol <- file.path(tmp, "racks-nobmc-collision.csv")
+writeLines("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+           cocol)
+co_assets <- rbind(
+  as.data.frame(live_agent("node-twin-a", "agent-twin-a", "twin", "",
+                           profile = "cpu"), stringsAsFactors = FALSE),
+  as.data.frame(live_agent("node-twin-b", "agent-twin-b", "TWIN", "",
+                           profile = "gpu"), stringsAsFactors = FALSE))
+rep_co <- cops_inventory_live_sync(cocol, assets = co_assets)
+expect_equal(rep_co$appended_no_bmc, 0L, "collided hostname never appends")
+expect_true("twin" %in% rep_co$hostname_collisions,
+            "hostname collision is diagnosed")
+corows <- read.csv(cocol, stringsAsFactors = FALSE,
+                   colClasses = "character", check.names = FALSE)
+expect_equal(nrow(corows), 0L, "collision writes no rows")
+
+# =============================================================================
 # Dry run never writes
 # =============================================================================
 before <- paste(readLines(csv, warn = FALSE), collapse = "\n")

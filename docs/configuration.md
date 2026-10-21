@@ -171,9 +171,19 @@ maintenance tick (`COPS_INV_SYNC_MIN_INTERVAL`) batches the commit, so
 no-change cycles never touch mtime.  Live agents with no matching
 `bmc_ip` row are appended unplaced and surface in Active Inventory
 with a **Not placed** location; commissioning binds them to a slot
-through the commission modal's row search.  When two live agents claim
-one normalized BMC IP the freshest heartbeat wins and the collision is
-audited — no silent double-binding.
+through the commission modal's row search.  Agents that report **no
+BMC address** still get an inventory record — a Not-placed row keyed
+by canonical hostname (a BMC-less node has no other identity).  The
+row binds to the live agent through the projection
+(`inventory_rows.asset_id`) exactly the way a BMC-keyed row does, so
+an operator placing the record racks the agent via the normal
+`asset_id` binding — hostname only resolves which live agent a
+no-BMC record refers to, it never creates placement by itself.  A
+same-named row (operator-authored or previously appended) is never
+duplicated, and two live BMC-less agents claiming one hostname
+produce no binding at all.  When two live agents claim one
+normalized BMC IP neither wins — the collision is audited and the
+canonical row stands (fail-safe, no double-binding).
 
 ## BMC map (metadata)
 

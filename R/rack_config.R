@@ -198,11 +198,17 @@ cops_inventory_derive <- function(frame) {
   }
   frame[is.na(frame)] <- ""
 
-  # Registry lookup keyed by normalized in-band BMC IP ONLY — the one
-  # inventory identity.  Hostname/alias/fqdn/slurm matching is gone: a
-  # CSV row binds a live agent exactly when its normalized bmc_ip equals
-  # the agent's discovered agent_bmc_ip.
+  # Registry lookup keyed by normalized in-band BMC IP — the one
+  # inventory identity.  A CSV row binds a live agent exactly when its
+  # normalized bmc_ip equals the agent's discovered agent_bmc_ip.
+  # Exception: an agent that reports NO BMC address has no BMC identity
+  # at all — it binds a row by canonical hostname, but only when the row
+  # also carries no BMC key (no-BMC identity on both sides; hostname is
+  # the record's only identity).  A row with a BMC key that matches no
+  # agent stays unbound — hostname never substitutes for a missing BMC
+  # match, and a BMC'd agent never hostname-binds.
   bmap <- list()
+  hmap <- list()
   assets <- tryCatch(
     if (exists("cops_registry_db", mode = "function")) {
       con <- cops_registry_db()
@@ -218,7 +224,17 @@ cops_inventory_derive <- function(frame) {
     for (i in seq_len(nrow(assets))) {
       a <- as.list(assets[i, , drop = FALSE])
       nb <- cops_bmc_ip_normalize(a$agent_bmc_ip)
-      if (!is.na(nb) && is.null(bmap[[nb]])) bmap[[nb]] <- a
+      if (!is.na(nb)) {
+        if (is.null(bmap[[nb]])) bmap[[nb]] <- a
+        next
+      }
+      hn <- cops_registry_str(a$os_hostname)
+      if (is.na(hn) || !nzchar(hn))
+        hn <- cops_registry_str(a$inventory_name)
+      if (!is.na(hn) && nzchar(hn)) {
+        key <- tolower(trimws(hn))
+        if (is.null(hmap[[key]])) hmap[[key]] <- a
+      }
     }
   }
 
@@ -232,7 +248,8 @@ cops_inventory_derive <- function(frame) {
   for (i in seq_len(nrow(frame))) {
     hn <- tolower(trimws(frame$hostname[i]))
     nb <- cops_bmc_ip_normalize(frame$bmc_ip[i])
-    a <- if (!is.na(nb)) bmap[[nb]] else NULL
+    a <- if (!is.na(nb)) bmap[[nb]]
+         else if (nzchar(hn)) hmap[[hn]] else NULL
     if (!is.null(a)) {
       live <- cops_inventory_agent_live(a)
       matched_assets <- unique(c(matched_assets,

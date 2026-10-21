@@ -148,11 +148,14 @@ cops_inventory_edit_snapshot <- function(row, live_bound,
 #' the write are one locked operation.  Returns list(ok, row, index)
 #' or list(ok = FALSE, error = "CONFLICT: ...") — never writes.
 #'
-#' `live_keys` is the freshly computed live-agent BMC-key set at save
-#' time: a row that gained a live claim since the modal opened is a
-#' different ownership contract than the operator edited against.
+#' `live_keys`/`live_hosts` are the freshly computed live-agent claim
+#' sets at save time (BMC keys, plus canonical hostnames of live
+#' BMC-less agents): a row that gained or lost a live claim since the
+#' modal opened is a different ownership contract than the operator
+#' edited against.
 cops_inventory_snapshot_check <- function(frame, snapshot,
-                                          live_keys = character(0)) {
+                                          live_keys = character(0),
+                                          live_hosts = character(0)) {
   conflict <- function(msg) list(ok = FALSE,
                                  error = paste0("CONFLICT: ", msg))
   if (is.null(frame) || !is.data.frame(frame) || !nrow(frame) ||
@@ -175,7 +178,9 @@ cops_inventory_snapshot_check <- function(frame, snapshot,
     return(conflict("row removed by another writer"))
   row <- cops_inventory_row_list(frame[idx[1L], , drop = FALSE])
   nb <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
-  current_live <- !is.na(nb) && nb %in% live_keys
+  current_live <- (!is.na(nb) && nb %in% live_keys) ||
+    (is.na(nb) &&
+     tolower(trimws(cops_or_dash(row$hostname, ""))) %in% live_hosts)
   if (!isTRUE(snapshot$live_bound) && current_live)
     return(conflict(paste0(
       "row became live-bound; identity fields are now agent-owned")))

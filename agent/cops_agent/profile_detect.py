@@ -26,9 +26,14 @@ scheduler role.  An explicit configured profile always wins over detection
 Detection precedence (highest wins):
 
     vm-guest / hypervisor        physical virtualization facts
-    cluster-head                 slurmctld runs locally
-    cluster-login                explicit machine mark
-    management                   explicit machine mark
+    cluster-head                 slurmctld runs locally, or the
+                                 controller package is installed and
+                                 no worker daemon is (standby heads)
+    cluster-login                explicit machine mark, or Slurm client
+                                 tools + slurm.conf with NO daemon
+                                 (submit/login node, never a worker)
+    management                   explicit machine mark, or the xCAT
+                                 head (xcatd) is running
     gpu                          verified compute accelerator hardware
     storage                      disk-bay occupancy over threshold
     cpu                          bare-metal Slurm worker, nothing stronger
@@ -771,17 +776,54 @@ def gpu_facts(sys_root="/", runner=None):
             "nvidia_smi_present": _have("nvidia-smi")}
 
 
+_SLURM_CONF_PATHS = ("etc/slurm/slurm.conf", "etc/slurm-llnl/slurm.conf")
+
+
 def slurm_facts(sys_root="/", runner=_run):
-    """Local Slurm facts: controller daemon vs worker daemon vs conf."""
-    ev = {"slurmctld_active": False, "slurmd_present": _have("slurmd"),
-          "slurm_conf": os.path.isfile(os.path.join(
-              sys_root, "etc/slurm/slurm.conf"))}
+    """Local Slurm facts: controller daemon vs worker daemon vs conf.
+
+    Package shape is the standby-head signal: ``slurmctld`` installed is
+    the controller package — a node carrying it without the worker
+    daemon (``slurmd`` absent) is a head node even when the daemon is
+    not currently running (failover/standby)."""
+    conf_path = ""
+    for rel in _SLURM_CONF_PATHS:
+        p = os.path.join(sys_root, rel)
+        if os.path.isfile(p):
+            conf_path = p
+            break
+    ev = {"slurmctld_active": False,
+          "slurmctld_present": _have("slurmctld"),
+          "slurmd_present": _have("slurmd"),
+          # Submission clients — sinfo/srun/sbatch with no daemon is the
+          # login/submit node shape (compute workers run slurmd).
+          "slurm_client": any(_have(b)
+                              for b in ("sinfo", "srun", "sbatch")),
+          "slurm_conf": bool(conf_path)}
     rc, out = runner(["pgrep", "-x", "slurmctld"], timeout=5)
     if rc == 0:
         ev["slurmctld_active"] = True
     else:
         rc, out = runner(["systemctl", "is-active", "slurmctld"], timeout=5)
         ev["slurmctld_active"] = (rc == 0 and out.strip() == "active")
+    return ev
+
+
+def xcat_facts(sys_root="/", runner=_run):
+    """xCAT head facts: the management node's daemon is the signal.
+
+    ``xcatd_active`` — xcatd process live or the ``xcat`` unit active.
+    Installed-but-stopped xCAT (a standby head) is not classified: an
+    idle xcatd proves nothing about the node's current role."""
+    ev = {"xcatd_present": _have("xcatd") or os.path.isfile(os.path.join(
+              sys_root, "opt/xcat/sbin/xcatd")),
+          "xcatd_active": False}
+    rc, out = runner(["pgrep", "-x", "xcatd"], timeout=5)
+    if rc == 0:
+        ev["xcatd_active"] = True
+    else:
+        rc, out = runner(["systemctl", "is-active", "xcat"], timeout=5)
+        ev["xcatd_active"] = (rc == 0 and out.strip() == "active")
     return ev
 
 
@@ -819,6 +861,7 @@ def detect_hardware_profile(facts=None, environ=None,
     f.setdefault("block", block_facts(sys_root))
     f.setdefault("gpu", gpu_facts(sys_root, runner))
     f.setdefault("slurm", slurm_facts(sys_root, runner))
+    f.setdefault("xcat", xcat_facts(sys_root, runner))
     f.setdefault("disk_bays", disk_bay_facts(sys_root, runner, env))
     mark, mark_source = machine_mark(marker, env)
 
@@ -851,12 +894,31 @@ def detect_hardware_profile(facts=None, environ=None,
     if is_hypervisor(f["hypervisor"]):
         candidates["hypervisor"] = {"source": "hypervisor",
                                     "facts": f["hypervisor"]}
-    if f["slurm"].get("slurmctld_active"):
+    if f["slurm"].get("slurmctld_active") or \
+            (f["slurm"].get("slurmctld_present") and
+             f["slurm"].get("slurm_conf") and
+             not f["slurm"].get("slurmd_present")):
+        # Active controller, or the controller package is installed with
+        # no worker daemon — a standby head (the slurm-slurmctld package
+        # only lands on controllers in sane deployments).
         candidates["cluster-head"] = {"source": "slurmctld",
                                       "facts": f["slurm"]}
+    if f["xcat"].get("xcatd_active"):
+        candidates["management"] = {"source": "xcatd",
+                                    "facts": f["xcat"]}
     if mark in ("cluster-login", "management"):
         candidates[mark] = {"source": "machine_mark:%s" % mark_source,
                             "facts": {"mark": mark}}
+    # Login/submit node: slurm.conf + submission clients, no Slurm daemon
+    # anywhere (a worker always carries slurmd; a controller always
+    # carries slurmctld).  The absence of both daemons is the signal —
+    # never a hostname pattern.
+    if f["slurm"].get("slurm_conf") and f["slurm"].get("slurm_client") and \
+            not f["slurm"].get("slurmd_present") and \
+            not f["slurm"].get("slurmctld_present") and \
+            not f["slurm"].get("slurmctld_active"):
+        candidates["cluster-login"] = {"source": "slurm_client",
+                                       "facts": f["slurm"]}
     # Storage = physical disk-bay occupancy STRICTLY above the
     # threshold (Part C).  Raw capacity remains evidence only — it no
     # longer classifies.  Unknown total bays can never satisfy the rule.

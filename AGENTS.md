@@ -286,6 +286,13 @@ approval.
   truth — unplaced scope, commission picker and state counts all use the
   predicate; live sync repairs stale mirrors.  Rack/RU/height
   are operator-owned (see `.agents/skills/cops-placement-truth`).
+  **No-BMC exception:** an agent reporting no BMC address has no BMC
+  identity — live sync appends it a Not-placed record keyed by canonical
+  hostname, and the projection resolves `inventory_rows.asset_id` by
+  hostname *only when both row and asset carry no BMC key*.  Placement
+  still requires operator rack+RU; hostname never substitutes for a BMC
+  match and never binds a BMC'd agent (see
+  `.agents/skills/cops-inventory-live-truth`).
 - **Auto-detection is hardware-evidence only (detector v3).**
   `agent/cops_agent/profile_detect.py` resolves `gpu` from independent
   local providers — numeric sysfs PCI (primary), numeric `lspci -Dn`,

@@ -432,7 +432,11 @@ authority every update surface resolves through.  Channels are
 `production`, `canary`, `development` with an audience lattice: a release
 reaches assets at or below its stability (production → all channels,
 canary → canary + development, development → development only; a
-development release never reaches production).  `latest` resolves
+development release never reaches production).  **`production` is the
+default channel**: enrollment and re-enrollment seed blank asset
+channels to `production`, and `cops_update_channel_normalize()` maps a
+blank or unrecognized value back to `production` — an asset can never
+sit in an "unassigned" channel state.  `latest` resolves
 per-channel — the newest registered `AVAILABLE` release on that channel
 whose wheel exists in the package index; `development` falls back to the
 newest wheel overall since dev wheels are never registered.
@@ -709,12 +713,25 @@ install.sh), or legacy `--enrollment-token`.
 **Auto-detection.**  `auto` (the default) defers to
 `agent/cops_agent/profile_detect.py` — a deterministic, evidence-based
 rules engine (detector schema v3).  It collects machine facts
-(VM/hypervisor signatures, local `slurmctld`, explicit
-`/etc/cops-agent/profile` marker, physical disk-bay occupancy,
-accelerator hardware, Slurm worker facts), evaluates every rule,
-records candidates + evidence, then applies fixed precedence
-`generic < cpu < storage < gpu < management < cluster-login <
-cluster-head < hypervisor < vm-guest`.  Hostnames are never a signal.
+(VM/hypervisor signatures, Slurm controller/worker/client package and
+daemon state, xCAT daemon state, explicit `/etc/cops-agent/profile`
+marker, physical disk-bay occupancy, accelerator hardware), evaluates
+every rule, records candidates + evidence, then applies fixed
+precedence `generic < cpu < storage < gpu < management < cluster-login
+< cluster-head < hypervisor < vm-guest`.  Hostnames are never a
+signal — every role decision comes from package/process/configuration
+shape:
+
+- `cluster-head`: `slurmctld` **active**, or the controller package
+  installed (`slurmctld` binary/service/rpm present) with `slurm.conf`
+  and **no** `slurmd` — a standby/failover controller keeps its class
+  while the daemon is down.
+- `cluster-login`: `slurm.conf` + submission-client tools
+  (`sbatch`/`sinfo`/Slurm client package) with no daemon anywhere —
+  the submit-node shape.
+- `management`: `xcatd` **active** (the xCAT head is the cluster's
+  management machine); an installed-but-dead `xcatd` is no evidence.
+- `cpu`: `slurmd` present or `slurm.conf` alone — the worker shape.
 
 GPU evidence combines independent local providers — numeric sysfs PCI
 (vendor + class, primary), numeric `lspci -Dn`, `nvidia-smi -L` +

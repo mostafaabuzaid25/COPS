@@ -77,14 +77,25 @@ cops_inventory_live_by_bmc <- function(assets = NULL) {
       cops_registry_list_assets(con = con)
     }, error = function(e) NULL)
   }
-  # Pass 1: group claimants per normalized BMC key.
+  # Pass 1: group claimants per normalized BMC key; agents with no BMC
+  # identity claim their canonical hostname instead (same fail-safe:
+  # multi-claimant names never bind).
   claims <- new.env(parent = emptyenv())
+  hn_claims <- new.env(parent = emptyenv())
   if (!is.null(assets) && nrow(assets)) {
     for (i in seq_len(nrow(assets))) {
       a <- as.list(assets[i, , drop = FALSE])
       if (!cops_inventory_agent_live(a)) next
       nbmc <- cops_bmc_ip_normalize(a$agent_bmc_ip)
-      if (is.na(nbmc)) next
+      if (is.na(nbmc)) {
+        hn <- cops_registry_str(a$os_hostname)
+        if (is.na(hn) || !nzchar(hn))
+          hn <- cops_registry_str(a$inventory_name)
+        if (is.na(hn) || !nzchar(hn)) next
+        key <- tolower(trimws(hn))
+        hn_claims[[key]] <- c(hn_claims[[key]], list(a))
+        next
+      }
       claims[[nbmc]] <- c(claims[[nbmc]], list(a))
     }
   }
@@ -102,7 +113,19 @@ cops_inventory_live_by_bmc <- function(assets = NULL) {
     }
     live_by[[nbmc]] <- group[[1L]]
   }
-  list(map = live_by,
+  # Pass 3: single-claimant hostname map for BMC-less live agents.
+  live_hn <- new.env(parent = emptyenv())
+  hn_collisions <- character(0)
+  for (key in ls(hn_claims)) {
+    group <- hn_claims[[key]]
+    if (length(group) > 1L) {
+      hn_collisions <- c(hn_collisions, key)
+      next
+    }
+    live_hn[[key]] <- group[[1L]]
+  }
+  list(map = live_by, no_bmc = live_hn,
+       hostname_collisions = hn_collisions,
        collided_keys = length(collisions),
        collisions = if (length(collisions))
          do.call(rbind, lapply(collisions, as.data.frame,
@@ -191,8 +214,11 @@ cops_inventory_unlock <- function(lock) {
 #' normalized bmc_ip); rack/ru/height/bmc_user/bmc_check are never
 #' touched.  Rows with no live claim — including blank-BMC rows whose
 #' hostname happens to equal an agent's — are byte-preserved (offline
-#' rows are immutable).  Unclaimed live agents append unplaced rows.
-#' No hostname matching, no alias matching, no fuzzy matching anywhere.
+#' rows are immutable).  Unclaimed live agents append unplaced rows —
+#' BMC'd agents keyed by normalized bmc_ip; BMC-less agents keyed by
+#' canonical hostname (a BMC-less node has no other identity — the row
+#' binds live through cops_inventory_derive, rack/RU still
+#' operator-owned).  No alias or fuzzy matching anywhere.
 #'
 #' Shared by cops_inventory_live_sync() (file pass) and
 #' cops_inventory_mutate() (live-truth overlay on every operator write).
@@ -200,12 +226,16 @@ cops_inventory_unlock <- function(lock) {
 cops_inventory_live_apply <- function(frame, assets = NULL) {
   live <- cops_inventory_live_by_bmc(assets)
   live_by <- live$map
+  live_hn <- live$no_bmc
   report <- list(
     live_agents = length(ls(live_by)),
+    no_bmc_agents = length(ls(live_hn)),
     matched = 0L, hostname_updated = 0L, profile_updated = 0L,
-    bmc_normalized = 0L, appended = 0L, offline_preserved = 0L,
+    bmc_normalized = 0L, appended = 0L, appended_no_bmc = 0L,
+    offline_preserved = 0L,
     collisions = live$collisions,
     collided_keys = live$collided_keys,
+    hostname_collisions = live$hostname_collisions,
     appended_hosts = character(0),
     changed_rows = character(0))
 
@@ -274,6 +304,36 @@ cops_inventory_live_apply <- function(frame, assets = NULL) {
       report$appended_hosts <- c(report$appended_hosts, r$hostname)
     }
   }
+
+  # Live agents with no BMC identity still get an inventory record — a
+  # Not-placed row carrying the agent's canonical hostname (the only
+  # identity a BMC-less node has).  A frame row already bearing that
+  # hostname is the record — never duplicated; the projection binds it
+  # live.  Hostname-collided agents never append (ambiguous claim, same
+  # fail-safe as collided BMC keys).
+  if (length(ls(live_hn))) {
+    have <- tolower(trimws(frame$hostname))
+    rows <- lapply(ls(live_hn), function(key) {
+      if (key %in% have) return(NULL)
+      a <- live_hn[[key]]
+      hn <- cops_registry_str(a$os_hostname)
+      if (is.na(hn) || !nzchar(hn)) hn <- cops_registry_str(a$inventory_name)
+      if (is.na(hn)) hn <- ""
+      prof <- cops_profile_normalize(cops_registry_str(a$profile))
+      if (is.na(prof) || !nzchar(prof) || prof == "auto") prof <- "generic"
+      list(hostname = hn, rack = "", ru = "", height = "",
+           profile = prof, bmc_ip = "", bmc_user = "", bmc_check = "")
+    })
+    rows <- Filter(Negate(is.null), rows)
+    ord <- order(cops_natural_key(vapply(rows, function(r) r$hostname,
+                                         character(1))))
+    for (r in rows[ord]) {
+      frame <- rbind(frame, as.data.frame(r, stringsAsFactors = FALSE))
+      report$appended <- report$appended + 1L
+      report$appended_no_bmc <- report$appended_no_bmc + 1L
+      report$appended_hosts <- c(report$appended_hosts, r$hostname)
+    }
+  }
   list(frame = frame, report = report)
 }
 
@@ -307,6 +367,13 @@ cops_inventory_live_audit <- function(report) {
 cops_inventory_live_keys <- function() {
   live <- tryCatch(cops_inventory_live_by_bmc(), error = function(e) NULL)
   if (is.null(live)) character(0) else ls(live$map)
+}
+
+#' Canonical hostnames claimed by live BMC-less agents — the binding key
+#' for no-BMC inventory records.  Collided names are excluded (fail-safe).
+cops_inventory_live_hosts <- function() {
+  live <- tryCatch(cops_inventory_live_by_bmc(), error = function(e) NULL)
+  if (is.null(live)) character(0) else ls(live$no_bmc)
 }
 
 #' THE inventory sync: live agents upsert into racks.csv by normalized
