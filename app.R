@@ -252,8 +252,13 @@ fluidPage(
           }
         });
       }
-      // Hard cap: if the server never sends cops:ui-ready, never trap the user.
-      window.setTimeout(reveal, 2000);
+      // Hard cap: if the server never sends cops:ui-ready, never trap the
+      // user.  CAS callback loads (?ticket= / ?cops_auth=) run a
+      // synchronous ticket validation before the first flush — give the
+      // IdP round-trip room so the cap never reveals a half-resolved page.
+      var cap = /[?&](ticket|cops_auth)=/.test(window.location.search)
+        ? 8000 : 2000;
+      window.setTimeout(reveal, cap);
     })();
   )---")),
 

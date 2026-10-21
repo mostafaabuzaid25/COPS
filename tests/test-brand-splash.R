@@ -39,8 +39,18 @@ stopifnot(
 
 stopifnot(
   grepl('if (identical(tok, "__COPS_NO_SESSION__")) tok <- ""', app_source, fixed = TRUE),
-  grepl("window.setTimeout(reveal, 2000)", app_source, fixed = TRUE),
+  grepl("window.setTimeout(reveal, cap)", app_source, fixed = TRUE),
+  grepl("(ticket|cops_auth)=/.test(window.location.search)", app_source, fixed = TRUE),
+  grepl("? 8000 : 2000", app_source, fixed = TRUE),
   grepl("}, delay = 0.5)", app_source, fixed = TRUE)
+)
+
+# CAS-callback auth race: a session activated at server start must not be
+# wiped by the stale init-time localStorage report — the fresh token echo
+# re-fires the observer with the matching value.
+stopifnot(
+  grepl("stale init value wipe a live session", app_source, fixed = TRUE),
+  grepl("isTRUE(authenticated()) && !is.null(session_token())", app_source, fixed = TRUE)
 )
 
 stopifnot(

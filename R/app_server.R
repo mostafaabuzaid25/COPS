@@ -279,6 +279,18 @@ server <- function(input, output, session) {
     }
     tok <- input$cops_session_token
     if (identical(tok, "__COPS_NO_SESSION__")) tok <- ""
+    # A session activated synchronously at server start (CAS ?ticket
+    # callback, ?cops_auth transfer redeem, or a fresh login) already owns
+    # the auth state — the init-time token report is the STALE pre-login
+    # localStorage value, and the fresh token echo rides the
+    # cops_auth_token message and re-fires this observer.  Never let a
+    # stale init value wipe a live session (that wipe/re-auth race showed
+    # the login page for seconds after a CAS redirect).
+    if (isTRUE(authenticated()) && !is.null(session_token()) &&
+        !identical(as.character(tok)[1L] %||% "",
+                   as.character(session_token())[1L] %||% "")) {
+      return()
+    }
     if (!is.character(tok) || !nzchar(tok)) {
       revoke_console_session(session_token())
       session_token(NULL)
