@@ -554,10 +554,10 @@ no Generate step, no role picker, no credentials in the URL:
 
 ```bash
 # FRESH NODE — normal (hostname):
-curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash
+curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash -s -- --install-sig isg-mxa1026.1782400000.ab12cd34…
 
 # NO DNS — same script, fetched by management IP:
-curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash
+curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash -s -- --install-sig isg-mxa1026.1782400000.ab12cd34…
 
 # MIGRATION — legacy RPM-era nodes only (Advanced → Legacy Migration;
 # identity + CA already staged; needs neither key nor token):
@@ -567,6 +567,21 @@ curl --cacert /etc/cops-agent/ca.crt -fsSL https://cops-mgmt:3836/install.sh | b
 The curl URL carries **no credential** — nothing leaks into shell history,
 URL logs, proxy logs, or browser history.  The operator never copies a
 repo key, enrollment token, CA fingerprint, package version, or profile.
+
+**Installs are signed for the operator who rendered them.**  The UI bakes
+an `isg-<user>.<expiry>.<hmac>` signature into the command
+(`--install-sig`, `install.sh` flag; `COPS_INSTALL_SIG` env override).
+The installer forwards it at `bootstrap-begin`; the edge verifies the
+HMAC-SHA256 against a host-local key (`<lib_dir>/install-sign.key`,
+auto-minted, mode 0600) and stamps the verified signer onto the
+`agent.install` job's `actor`/`requested_by`, the bootstrap token's
+`created_by`, the edge audit line, and the begin reply's `installed_by`.
+The signature is **attribution, never authorization** — it carries no
+install authority, expires after 24 h, and a missing/expired/forged
+signature never blocks the install: the job just lands unattributed
+(`agent-bootstrap`), with the rejection journaled honestly.  A node can
+never claim an arbitrary username — only a signature minted by this
+management host verifies.
 
 **The agent installs into a per-host virtualenv.**  `install.sh` creates
 `/<hostname>_cops_agent/` (`python3 -m venv`, Python ≥ 3.6) and installs

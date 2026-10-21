@@ -123,7 +123,8 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       p <- read_payload(args[2])
       cops_agent_bootstrap_begin(
         hostname = p$hostname %||% "", source_ip = p$source_ip %||% "",
-        role = p$role %||% "auto", network = p$network)
+        role = p$role %||% "auto", network = p$network,
+        install_sig = p$install_sig %||% "")
     },
     "agent-bootstrap-claim" = {
       p <- read_payload(args[2])

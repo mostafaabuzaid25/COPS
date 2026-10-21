@@ -29,6 +29,7 @@ base <- if (length(file_arg))
   dirname(dirname(normalizePath(sub("^--file=", "", file_arg[1])))) else
   getwd()
 Sys.setenv(COPS_BASE = base)
+Sys.setenv(COPS_LIB_DIR = tempfile("cops-lib-"))
 
 source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "utils.R"))
@@ -176,6 +177,66 @@ check(grepl("profile-detect|PROFILE_DETECTED|PROFILE_DETECTING", inst_txt),
 stages <- get("COPS_AGENT_INSTALL_STAGES", envir = .GlobalEnv)
 check(!is.null(stages) && "PROFILE_DETECTED" %in% stages,
       "18. install stage list includes PROFILE_DETECTED")
+
+# -- 19. operator signature — attribution, never a credential -------------
+# The UI-rendered command is signed for the session operator
+# (isg-<actor>.<expiry>.<hmac>); the installer forwards it at
+# bootstrap-begin and the edge attributes the install job to the signer.
+sig_cmds <- cops_agent_install_commands(actor = "mxa1026")
+check(grepl(" \\| sudo bash -s -- --install-sig isg-mxa1026\\.[0-9]+\\.[0-9a-f]{64}$",
+            sig_cmds$hostname),
+      "19. signed command appends --install-sig isg-<actor>.<exp>.<mac>")
+check(identical(sig_cmds$signed_by, "mxa1026"),
+      "19. commands report the signed operator")
+check(grepl("--install-sig isg-mxa1026\\.", sig_cmds$direct_ip),
+      "19. no-DNS command is signed too")
+check(!grepl("bst-[A-Za-z0-9]|repo-[A-Za-z0-9]|enr-[A-Za-z0-9]|sha256//",
+             sig_cmds$hostname),
+      "19. signed command still carries no credential material")
+
+# An unsigned render (no actor) stays byte-identical to the legacy line.
+plain <- cops_agent_install_commands()
+check(identical(plain$hostname, cmd_h$command) &&
+      identical(plain$signed_by, ""),
+      "19. no actor -> unsigned legacy command, no signed_by")
+check(!grepl("--install-sig", plain$hostname, fixed = TRUE),
+      "19. unsigned command has no signature flag")
+
+# Round-trip: the minted signature verifies to the same operator.
+sig <- sub(".*--install-sig (\\S+).*$", "\\1", sig_cmds$hostname)
+v <- cops_install_sig_verify(sig)
+check(isTRUE(v$ok) && identical(v$user, "mxa1026"),
+      "19. valid signature verifies to the rendering operator")
+
+# Forgery is impossible without the host key: a renamed signature, a
+# flipped MAC nibble and a truncation all fail closed to unattributed.
+forged <- sub("isg-mxa1026", "isg-root", sig)
+check(!isTRUE(cops_install_sig_verify(forged)$ok) &&
+      identical(cops_install_sig_verify(forged)$reason, "bad_mac"),
+      "19. tampered actor -> bad_mac (attribution refused, never forged)")
+flip <- sub(".$", ifelse(substr(sig, nchar(sig), nchar(sig)) == "a",
+                         "b", "a"), sig)
+check(!isTRUE(cops_install_sig_verify(flip)$ok),
+      "19. tampered MAC -> signature refused")
+check(identical(cops_install_sig_verify("")$reason, "missing"),
+      "19. empty signature -> missing")
+check(identical(cops_install_sig_verify("isg-x.y")$reason, "malformed"),
+      "19. truncated signature -> malformed")
+check(identical(cops_install_sig_verify("enr-deadbeef")$reason,
+                "malformed"),
+      "19. a credential pasted as signature -> malformed")
+old <- cops_install_sig_mint("mxa1026", ttl = -60)
+check(identical(cops_install_sig_verify(old)$reason, "expired"),
+      "19. expired signature -> expired (installs proceed unattributed)")
+check(identical(cops_install_sig_mint("") , ""),
+      "19. blank actor -> no signature minted")
+check(identical(cops_install_sig_mint("bad;rm -rf"), ""),
+      "19. unsafe actor charset -> no signature minted")
+
+# The installer forwards install_sig in the begin payload and parses it.
+check(grepl("--install-sig", inst_txt, fixed = TRUE) &&
+      grepl("install_sig", inst_txt, fixed = TRUE),
+      "19. install.sh parses --install-sig and forwards install_sig")
 
 cat(sprintf("\nInstall-mode tests: %d passed, %d failed\n", PASS, FAIL))
 quit(status = if (FAIL) 1 else 0)

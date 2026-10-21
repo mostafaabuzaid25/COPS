@@ -2579,10 +2579,16 @@ class AgentEdgeHandler(Handler):
             req["source_ip"] = self.client_address[0]
             obj, code = dispatch_payload("agent-bootstrap-begin", req,
                                          actor="agent-bootstrap")
+            # Audit carries the verified installer attribution (resolved
+            # server-side from the isg-* signature — never a raw payload
+            # claim) so the audit trail names the installing operator.
+            _by = (obj.get("data") or {}).get("installed_by") \
+                if obj.get("ok") else None
             audit("agent-bootstrap", "bootstrap_begin",
                   self.client_address[0],
                   "success" if obj.get("ok") else "failed",
-                  reason=str(req.get("hostname", ""))[:64])
+                  reason=(str(req.get("hostname", ""))[:64] +
+                          (f" installed_by={_by}" if _by else "")))
             return self._send(obj, code)
         # Read-only command dispatch for remote UI instances (OnDemand apps
         # running on other hosts) that cannot reach the loopback API.  Only

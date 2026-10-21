@@ -64,9 +64,10 @@ b <- cops_agent_install_begin(role = "auto", hostname = "fresh-node-01",
                               actor = "tester")
 expect(isTRUE(b$ok), "install_begin succeeds")
 expect(grepl("inst-[0-9a-f]{12}$", b$data$job_id), "job id has inst-<hex> form")
-expect(grepl("^curl -fsSL http://[^ ]+/cops-agent\\.sh \\| sudo bash$",
-             b$data$command),
-       "generated command is the plain HTTP bootstrap line")
+expect(grepl(paste0("^curl -fsSL http://[^ ]+/cops-agent\\.sh \\| sudo ",
+                    "bash -s -- --install-sig isg-tester\\.[0-9]+\\.",
+                    "[0-9a-f]{64}$"), b$data$command),
+       "registered command is the HTTP bootstrap line signed for the actor")
 expect(!grepl("bst-|repo-|enr-|sha256//|--cacert|--pinnedpubkey",
               b$data$command),
        "no token/fingerprint/pin anywhere in the operator command")
@@ -295,5 +296,75 @@ q <- DBI::dbGetQuery(jcon, "SELECT status FROM jobs
                            WHERE job_id = 'queued-1'")
 expect_equal(q$status, "queued", "queued non-install row survives")
 DBI::dbDisconnect(jcon)
+
+# --- Operator signature -> install attribution --------------------------------
+# The UI-rendered command carries isg-<actor>.<exp>.<hmac>; install.sh
+# forwards it as install_sig at bootstrap-begin.  A verified signature
+# stamps the job actor + requested_by and the bootstrap token's
+# created_by; a forged/expired/missing one never blocks the install —
+# it just lands unattributed ("agent-bootstrap").
+sg <- cops_install_sig_mint("mxa1026")
+expect(grepl("^isg-mxa1026\\.[0-9]+\\.[0-9a-f]{64}$", sg),
+       "mint produces isg-<actor>.<epoch>.<hmac>")
+
+bg6 <- cops_agent_bootstrap_begin(hostname = "signed-node-01",
+                                  source_ip = "10.0.0.47",
+                                  install_sig = sg)
+expect(isTRUE(bg6$ok), "begin with a valid signature succeeds")
+expect_equal(bg6$data$installed_by, "mxa1026",
+             "verified signature resolves the operator")
+j6b <- job_for(bg6$data$job_id)
+expect_equal(j6b$actor, "mxa1026",
+             "install job actor records the signer, not agent-bootstrap")
+expect_equal(j6b$requested_by, "mxa1026",
+             "install job requested_by records the signer")
+expect(grepl("install signed by mxa1026", j6b$message %||% "",
+             fixed = TRUE),
+       "job message surfaces the installer attribution")
+bt <- cops_registry_query(con,
+  "SELECT created_by FROM bootstrap_tokens WHERE job_id = ?",
+  list(bg6$data$job_id))
+expect_equal(cops_registry_str(bt$created_by[1L]), "mxa1026",
+             "bootstrap token created_by records the signer")
+
+# A tampered signature cannot transfer attribution to another user.
+bg7 <- cops_agent_bootstrap_begin(
+  hostname = "forged-node-01", source_ip = "10.0.0.48",
+  install_sig = sub("isg-mxa1026", "isg-root", sg))
+expect(isTRUE(bg7$ok), "forged signature never blocks the install")
+expect_equal(bg7$data$installed_by, "",
+             "forged signature resolves to no operator")
+j7 <- job_for(bg7$data$job_id)
+expect_equal(j7$actor, "agent-bootstrap",
+             "forged signature keeps the unattributed actor")
+expect(grepl("signature rejected", j7$log %||% j7$message %||% ""),
+       "journal records the rejected signature honestly")
+
+# An expired signature also fails closed to unattributed.
+old_sg <- cops_install_sig_mint("mxa1026", ttl = -60)
+bg8 <- cops_agent_bootstrap_begin(hostname = "exp-sig-node-01",
+                                  source_ip = "10.0.0.49",
+                                  install_sig = old_sg)
+expect(isTRUE(bg8$ok) && identical(bg8$data$installed_by, ""),
+       "expired signature installs unattributed")
+j8 <- job_for(bg8$data$job_id)
+expect_equal(j8$actor, "agent-bootstrap",
+             "expired signature keeps the unattributed actor")
+
+# No signature at all -> the legacy agent-bootstrap attribution path.
+bg9 <- cops_agent_bootstrap_begin(hostname = "plain-node-01",
+                                  source_ip = "10.0.0.50")
+expect(isTRUE(bg9$ok) && identical(bg9$data$installed_by, ""),
+       "unsigned install resolves no operator")
+expect_equal(job_for(bg9$data$job_id)$actor, "agent-bootstrap",
+             "unsigned install keeps agent-bootstrap attribution")
+
+# The signature is the ONLY attribution channel — it never lands in
+# the journaled command field or the session token material.
+expect(!grepl("isg-", j6b$command %||% ""),
+       "job command field never carries the signature blob")
+expect(grepl("^bst-", bg6$data$token) &&
+       !grepl("isg-", bg6$data$token),
+       "session token is bst-* material, not the signature")
 
 cat("agent bootstrap session tests: OK\n")

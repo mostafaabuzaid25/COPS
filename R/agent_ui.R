@@ -926,12 +926,13 @@ cops_agent_server <- function(id, actor) {
     })
 
     # --- Enrollment --------------------------------------------------------
-    # The install commands are static — no token is minted for display,
-    # no profile selector exists.  The node creates its own bootstrap
-    # session via POST /api/v1/bootstrap/begin after the script starts;
-    # the Job appears when the node calls in.
+    # The install commands carry no credential — only an isg-* operator
+    # signature (HMAC over your username + expiry, verified server-side)
+    # so the install job records WHO ran the install.  The node still
+    # creates its own bootstrap session via POST /api/v1/bootstrap/begin
+    # after the script starts; the Job appears when the node calls in.
     output$install_out <- shiny::renderUI({
-      cmds <- tryCatch(cops_agent_install_commands(),
+      cmds <- tryCatch(cops_agent_install_commands(actor = who()),
                        error = function(e) NULL)
       if (is.null(cmds)) {
         return(cops_ds_alert("install commands unavailable", "warn"))
@@ -967,7 +968,11 @@ cops_agent_server <- function(id, actor) {
             shiny::tags$li("Management network: edge listener binding (upstream owns network policy)"),
             shiny::tags$li(sprintf("HTTPS edge: %s", cops_or_dash(cmds$edge_https))),
             shiny::tags$li(sprintf("Version: %s", cops_or_dash(cmds$version, "latest"))),
-            shiny::tags$li("The command carries no credential — the node opens its own session and is fingerprint/CA-verified before any install credential is issued"))),
+            shiny::tags$li("The command carries no credential — the node opens its own session and is fingerprint/CA-verified before any install credential is issued"),
+            if (nzchar(cops_or_dash(cmds$signed_by, "")))
+              shiny::tags$li(sprintf(
+                "Signed for %s — the install job records you as the installing operator (attribution only, not a credential)",
+                cmds$signed_by)) else NULL)),
         shiny::p(class = "cops-muted", style = "margin-top:8px",
           "Progress appears in Jobs as the node reports each stage ",
           "(network selection, profile detection, enrollment, verify). ",
