@@ -271,7 +271,7 @@ res <- cops_inventory_mutate(csv, function(inventory) {
   if (!isTRUE(chk$ok)) stop(chk$error)
   if (isTRUE(live_snap$live_bound)) {
     new_row$hostname <- cops_or_dash(chk$row$hostname, "live001")
-    new_row$profile  <- cops_or_dash(chk$row$profile, "generic")
+    new_row$profile  <- cops_or_dash(chk$row$profile, "auto")
     new_row$bmc_ip   <- cops_or_dash(chk$row$bmc_ip, "")
   }
   inventory <- inventory[-chk$index, , drop = FALSE]

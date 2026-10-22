@@ -267,7 +267,12 @@ approval.
   boundary (enroll, heartbeat, set-profile, batch jobs, commission,
   inventory import).  `auto` is a policy/mode, never a profile; `compute`
   is never an operator-facing choice.  Hostname patterns never infer a
-  profile — blank falls back to `generic`.  The UI shows ONE Profile
+  profile — blank falls back to `auto` (unresolved).  `vm-guest`,
+  `hypervisor` and `generic` are retired classifications (schema v17)
+  that fold to `auto` at every boundary — they never appear in
+  selectors; virtualization evidence (`virt_json` / heartbeat
+  `virtualization` block) is pipeline B and drives the VM tab
+  independently of profile.  The UI shows ONE Profile
   column; detected/effective/mode live in the Identity card's
   PROFILE DIAGNOSTICS group only (see `.agents/skills/cops-profile-contract`).
   ALL profile token tables live in the registry — the membership
@@ -784,8 +789,9 @@ journalctl -u cops-hpc-ops-websockify -f
 - `enroll.py` pitfall: `--ca-cert` pointing AT `/etc/cops-agent/ca.crt`
   used to self-truncate (open wb before rb read) — now path-compared.
 - Auto-profile: `agent/cops_agent/profile_detect.py` — deterministic
-  facts→rules→precedence (`generic < cpu < gpu < storage < management <
-  cluster-login < cluster-head < hypervisor < vm-guest`), hostnames never
+  facts→rules→precedence (`cpu < storage < gpu < management <
+  cluster-login < cluster-head`, detector schema v4; `auto` is the
+  unresolved floor, never a candidate), hostnames never
   consulted.  Compute GPU requires NVIDIA `0x10de` or AMD `0x1002`
   accelerator evidence — Matrox `0x102b`/ASPEED `0x1a03` BMC-console
   VGA and generic "3D controllers" are `display_devices`

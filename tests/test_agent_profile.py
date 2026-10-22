@@ -363,8 +363,9 @@ class TestOverrideAndEvidence(unittest.TestCase):
         self.assertEqual(r["detected_profile"], "cluster-login")
         self.assertEqual(r["operational_role"], "cluster-login")
 
-    def test_vm_beats_storage(self):
-        # precedence: vm-guest > storage — a big VM stays vm-guest.
+    def test_virt_guest_does_not_beat_storage(self):
+        # A big VM is still a storage server — guest evidence rides
+        # pipeline B and never competes with the operational role.
         f = facts(virt={"systemd_detect_virt": "kvm", "dmi_product": "",
                         "dmi_vendor": "", "hypervisor_flag": True,
                         "cpuinfo_hypervisor_flag": False},

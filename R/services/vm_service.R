@@ -1,12 +1,14 @@
-# R/services/vm_service.R — hypervisor VM inventory and control.
+# R/services/vm_service.R — VM inventory and control for virtualization
+# hosts (pipeline-B `virt_json` host evidence — `kind: host` /
+# `hv_active`; profile is never the gate).
 #
-# VM lifecycle goes through the hypervisor-profile agent's provider
-# abstraction (libvirt today; other providers later).  Actions are fixed
+# VM lifecycle goes through the host agent's provider abstraction
+# (libvirt today; other providers later).  Actions are fixed
 # operations (vm.start/vm.shutdown/vm.stop/vm.reset) — never arbitrary
-# virsh args.  A guest agent can never hard-reset itself; reset only exists
-# on the hypervisor profile.
+# virsh args.  A guest agent can never hard-reset itself; reset only
+# exists on a confirmed virtualization host.
 
-#' List VMs on a hypervisor asset.
+#' List VMs on a virtualization host asset.
 cops_svc_vm_list <- function(asset_id, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$vm.read)) {
     return(cops_error("forbidden", "Permission denied: vm.read"))
@@ -62,7 +64,7 @@ cops_svc_vm_action <- function(asset_id, vm_name, operation, actor = "") {
   list(ok = TRUE, data = res$output)
 }
 
-#' Resolve a hypervisor asset's scheme-aware agent URL.
+#' Resolve a virtualization host asset's scheme-aware agent URL.
 cops_vm_agent_url <- function(asset_id, path) {
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset)) {
@@ -73,7 +75,7 @@ cops_vm_agent_url <- function(asset_id, path) {
   cops_agent_url(asset, path)
 }
 
-#' Resolve a hypervisor asset's agent route host.
+#' Resolve a virtualization host asset's agent route host.
 cops_vm_agent_host <- function(asset_id) {
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset)) {

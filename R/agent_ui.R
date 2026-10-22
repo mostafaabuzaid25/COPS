@@ -2115,7 +2115,8 @@ cops_vms_body <- function(data) {
         })))))
 }
 
-#' VM-guest identity block (inside the Agent tab for vm_guest profile).
+#' VM-guest identity block (Agent tab, driven by `virt_json` guest
+#' evidence — never profile membership).
 cops_vm_guest_card <- function(asset) {
   a <- asset %||% list()
   virt <- tryCatch(jsonlite::fromJSON(cops_or_dash(a$virt_json, "{}")),

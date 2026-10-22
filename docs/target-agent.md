@@ -973,8 +973,11 @@ visual language:
   and a History card (lifecycle events from asset_history).  A live
   agent outside racks.csv badges UNPLACED, never a conflict.
 - **Profile-driven tabs** — `login` adds an Activity tab (aggregate session
-  counters only — never command history or terminal content), `hypervisor`
-  adds a Virtual Machines tab, `vm_guest` adds a guest-identity card.
+  counters only — never command history or terminal content).  The
+  Virtual Machines tab is driven by the pipeline-B virtualization
+  record (`virt_json` host evidence — `kind: host` or `hv_active`),
+  never by profile membership; guest identity surfaces as a card under
+  the same evidence.
 - **Node drawer > Maintenance** — the resolved SSH route (`ssh_host:port`,
   verified) plus an Operating System section for graceful reboot/shutdown
   through `host.*` agent actions.  The same DRAINED + zero-jobs + fresh

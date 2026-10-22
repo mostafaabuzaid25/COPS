@@ -320,7 +320,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 open(os.path.join(PKI, "mgmt-ca.crt")).read(),
             "agent_id": "agent-e2e-1",
             "certificate_serial": "s-e2e",
-            "profile": payload.get("profile") or "generic"}})
+            "profile": payload.get("profile") or "auto"}})
 
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True

@@ -1026,8 +1026,8 @@ async function waitBadge(page, re, timeout) {
                 : null,
       hist: !!document.getElementById('inv_history') };
   }, {});
-  const canonicalProfiles = ['gpu', 'cpu', 'smp', 'vm-guest', 'hypervisor',
-    'generic', 'cluster-head', 'cluster-login', 'management', 'controller',
+  const canonicalProfiles = ['gpu', 'cpu', 'smp',
+    'cluster-head', 'cluster-login', 'management', 'controller',
     'dtn', 'storage', 'network', 'pdu', 'rack_pdu', 'ups', 'oob',
     'environmental', 'cooling'];
   const profOptsOk = offInfo.prof && offInfo.prof.tag === 'SELECT' &&

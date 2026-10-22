@@ -100,7 +100,7 @@ add_asset <- function(asset_id, profile, channel, policy) {
 }
 add_asset("prod-cpu",   "cpu",           "production",  "automatic")
 add_asset("canary-cpu", "cpu",           "canary",      "canary")
-add_asset("dev-gen",    "generic",       "development", "automatic")
+add_asset("dev-gen",    "auto",          "development", "automatic")
 add_asset("prod-head",  "cluster-head",  "production",  "manual")
 add_asset("prod-gpu",   "gpu",           "production",  "pinned")
 add_asset("prod-login", "cluster-login", "production",  "notify")
@@ -155,7 +155,7 @@ expect_equal(plan$eligible$ring[plan$eligible$asset_id == "prod-cpu"],
 expect_equal(plan$eligible$ring[plan$eligible$asset_id == "canary-cpu"],
              "ring1", "canary-channel server lands in ring1")
 expect_equal(plan$eligible$ring[plan$eligible$asset_id == "dev-gen"],
-             "ring0", "generic lands in ring0")
+             "ring0", "unresolved/auto lands in the sacrificial ring0")
 expect_equal(plan$counts$excluded, 3L, "excluded count matches")
 
 plan <- cops_update_fleet_plan("1.2.1", release_channel = "canary",

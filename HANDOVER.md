@@ -593,8 +593,9 @@ browser), sanity 58 PASS/0 FAIL.
   `pdu-kh03-b`-style unverified placements still show PDU BAY REQUIRED.
 - **Deterministic auto-profile** (`agent/cops_agent/profile_detect.py`):
   facts → all rules → candidates+evidence → fixed precedence
-  (`generic < cpu < gpu < storage < management < cluster-login <
-  cluster-head < hypervisor < vm-guest`); hostnames never consulted.
+  (`cpu < storage < gpu < management < cluster-login < cluster-head`,
+  detector schema v4); hostnames never consulted, `auto` is the
+  unresolved floor — never a classification candidate.
   `profile_mode` (default `auto`) makes detection authoritative —
   `refresh_profile()` reconciles `effective = detected` every heartbeat
   with hysteresis and live-reconfigures collectors
@@ -1260,15 +1261,17 @@ as repository skills under `.agents/skills/` (`cops-profile-contract`,
 
 - **Profile registry** (`R/profile_registry.R`): `COPS_PROFILES` is the
   single classification table; `cops_profile_normalize()` is the only
-  alias resolver (`compute→cpu`, `vm_guest→vm-guest`,
+  alias resolver (`compute→cpu`,
   `rack-pdu→rack_pdu`, `cluster_head→cluster-head`, …).  `auto` is a
   policy/mode token in `COPS_AGENT_PROFILES`, never a profile;
-  `compute`/`custom` are never operator-facing choices.  Unknown
-  non-blank values are preserved (never silently rewritten to
-  `generic`) so newer agents survive a downgrade.  Normalization happens
-  at enroll/heartbeat ingest, `agent.set_profile`, batch jobs,
-  commission and inventory import.  Hostname patterns never infer a
-  profile — blank becomes `generic`.
+  `compute`/`custom` are never operator-facing choices.  Retired
+  classifications `vm-guest`/`hypervisor`/`generic` (schema v17) fold
+  to `auto` at every boundary — they are accepted only as migration
+  input, never assigned.  Unknown non-blank values are preserved
+  (never silently rewritten) so newer agents survive a downgrade.
+  Normalization happens at enroll/heartbeat ingest,
+  `agent.set_profile`, batch jobs, commission and inventory import.
+  Hostname patterns never infer a profile — blank becomes `auto`.
 - **UI contract**: Agents fleet table = Node | Profile | Location |
   State | Agent | …; Active Inventory carries ONE PROFILE column and
   a LOCATION column (`RACK / URu`, `Not placed` when unplaced) with
@@ -1436,7 +1439,9 @@ Final consolidation of the profile contract: 20 canonical profiles
 - **Boundary aliases** (`COPS_PROFILE_ALIASES`):
   `login→cluster-login`, `headnode→cluster-head`, `switch→network`,
   `compute→cpu`, `verticalpdu→pdu`, `horizontalpdu`/`rack-pdu→rack_pdu`,
-  plus `cluster_head`/`cluster_login`/`vm_guest` spelling variants.
+  plus `cluster_head`/`cluster_login`/`vm_guest` spelling variants
+  (`vm_guest`/`hypervisor`/`generic` fold to `auto` — retired, never
+  operator-facing).
   Honored at import/enroll/set-profile/migrate only — never operator
   selectors.  `infrastructure`/`infra`/`auto` are deliberately
   unresolvable (`COPS_PROFILE_UNRESOLVABLE`) — imports flag them, the
