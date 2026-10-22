@@ -131,7 +131,7 @@ policies:
   trigger_persistence_s: 300.0
   recovery_persistence_s: 300.0
   cooldown_s: 86400.0
-  dry_run: yes
+  dry_run: no
   recipient_group: administrators
   min_confidence: medium
 - id: login_gpu
