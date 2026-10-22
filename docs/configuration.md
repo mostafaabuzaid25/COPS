@@ -156,34 +156,68 @@ for telemetry.
 
 Do not place credentials in this CSV.
 
-### Identity reconciliation writes
+### Placement truth and the racks.csv contract (schema v15)
 
-`racks.csv` stays operator-owned for placement — `rack`, `ru`, `height`,
-`bmc_user`, and `bmc_check` are never auto-mutated.  The controlled
-exception is `cops_inventory_live_sync()` (`R/inventory_live_sync.R`):
-live agents are bound to rows by exact normalized in-band BMC IP
-(never hostname/alias); sync may update the live-truth identity fields
-(`hostname`, `profile`) and append new unplaced rows, always through
-`cops_inventory_write()` (atomic, validated, `.prev` backup) with every
-correction journaled to `identity_history` plus the audit log.  Writes
-are coalesced — heartbeat/enroll updates mark the file dirty and a
-maintenance tick (`COPS_INV_SYNC_MIN_INTERVAL`) batches the commit, so
-no-change cycles never touch mtime.  Live agents with no matching
-`bmc_ip` row are appended unplaced and surface in Active Inventory
-with a **Not placed** location; commissioning binds them to a slot
-through the commission modal's row search.  Agents that report **no
-BMC address** still get an inventory record — a Not-placed row keyed
-by canonical hostname (a BMC-less node has no other identity).  The
-row binds to the live agent through the projection
-(`inventory_rows.asset_id`) exactly the way a BMC-keyed row does, so
-an operator placing the record racks the agent via the normal
-`asset_id` binding — hostname only resolves which live agent a
-no-BMC record refers to, it never creates placement by itself.  A
-same-named row (operator-authored or previously appended) is never
-duplicated, and two live BMC-less agents claiming one hostname
-produce no binding at all.  When two live agents claim one
-normalized BMC IP neither wins — the collision is audited and the
-canonical row stands (fail-safe, no double-binding).
+Since registry schema v15, **rack placement lives in the database** —
+`rack_placements` (one row per placed asset: `asset_id`, `rack`, `ru`,
+`height`, `placed_by`, `placed_at`, `updated_at`, `source`) joined to
+`assets`.  `inventory_rows` is a transactionally rebuilt *projection* of
+that join plus registered empty racks — a read model, never the
+authority.  `racks.csv` is a controlled **export/import artifact**:
+
+    hostname,KH,RU,H,bmc_ip
+
+exactly five columns (KH = rack, RU = top rack unit, H = height), only
+commissioned placements, deterministic order (rack natural order, RU
+descending, hostname), written atomically (temp + rename, previous file
+preserved as `racks.csv.prev`).
+
+Every placement write funnels through `cops_inventory_mutate()`
+(`R/inventory_live_sync.R`): it reads the canonical frame from the
+registry, applies the caller's change, validates, writes the DB inside
+one transaction, refreshes `inventory_rows`, then re-exports the CSV.
+Export failure is reported honestly — the result carries
+`csv_exported = FALSE` and the UI/CLI says
+`placement saved; racks.csv export FAILED: …` — never claimed as full
+success.
+
+- **Operator-owned fields** — `rack`, `ru`, `height`, `bmc_user`,
+  `bmc_check`, and infra hostnames — are never auto-mutated.  Live sync
+  (`cops_inventory_live_sync()`) writes **no** CSV rows for identity;
+  agent facts (hostname/profile/BMC) already live on `assets` via
+  heartbeat/enroll, and sync only refreshes the projection and
+  re-exports when the export text actually changed.
+- **RU overlap** — same-rack placements whose `[ru-height+1, ru]` spans
+  overlap are rejected inside the write transaction.
+- **Lifecycle** — `assets.lifecycle_state` is `discovered`
+  (registered, unplaced), `commissioned` (has a placement), or
+  `decommissioned` (never exported, never auto-placed, only
+  `cops_asset_recommission()` brings it back).  Legacy `retired`/`merged`
+  markers are treated as parked synonyms.
+- **Import** — `cops_racks_csv_import()` / `bin/cops-inventory-migrate`
+  accept only the 5-column header; a legacy 8-column file is rejected
+  with `legacy_schema` (convert it with the migration tool).  Rows are
+  all-or-nothing: unmatched, ambiguous (duplicate asset hostname),
+  `bmc_mismatch`, decorated `KH<digits>` hostnames, or overlap errors
+  abort the whole import.  Hostname binding is case-insensitive exact
+  across canonical/os/inventory names + active aliases; `bmc_ip`, when
+  present, must equal the asset's normalized BMC key.
+- **Migration** — `bin/cops-inventory-migrate` (dry-run on a temp copy
+  by default; `--apply` writes) converts a v14 registry in one
+  transaction: bound rows become `rack_placements`, unmatched rows
+  become `infra` assets, blank-hostname rows register racks in `racks`,
+  and vertical-PDU bay rows (`ru` `1.1`–`1.4`) are reported as
+  `pdu_bay` — bay bindings stay authoritative in `rack_pdus.csv`.  A
+  pre-migration backup lands at
+  `<lib_dir>/migrations/agent-registry.pre-v15.sqlite` and a JSON report
+  at `<lib_dir>/migrations/v15-placements-<ts>.json`.
+  `bin/cops-inventory-reconcile` (read-only) diffs the registry and CSV.
+- **No-BMC exception** — an agent reporting no BMC address binds an
+  unplaced record by canonical hostname *only when both row and asset
+  carry no BMC key*; hostname never substitutes for a BMC match and
+  never binds a BMC'd agent.
+
+Do not place credentials in this CSV.
 
 ## BMC map (metadata)
 

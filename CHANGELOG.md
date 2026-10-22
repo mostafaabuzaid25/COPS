@@ -13,6 +13,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Canonical rack placement (registry schema v15)
+
+**User-visible changes**
+
+- **Registry is placement truth.** New `rack_placements` table (one row
+  per placed asset: rack, RU, height, placed_by/at, source) joined to
+  `assets`.  `inventory_rows` is now a transactionally rebuilt
+  projection of that join (+ registered empty racks); `racks.csv` is a
+  controlled **export/import artifact** — exactly
+  `hostname,KH,RU,H,bmc_ip`, commissioned placements only,
+  deterministic order, atomic temp+rename with a `.prev` backup.
+  Nothing reads the CSV for placement truth anymore.
+- **Lifecycle states**: `assets.lifecycle_state` is `discovered` /
+  `commissioned` / `decommissioned`; legacy `retired`/`merged` are
+  parked synonyms — never exported, never auto-placed, never
+  resurrected by an inventory write (only
+  `cops_asset_recommission()` revives them).
+- **Live sync stops writing the CSV**: agent hostname/profile/BMC live
+  on `assets` via heartbeat/enroll; an unplaced agent is simply an
+  asset without a placement and surfaces under **Not placed**.  The
+  CSV is re-exported only when its text changes.
+- **One write funnel**: `cops_inventory_mutate()` now reads the
+  canonical frame from the registry and applies diffs in ONE
+  transaction — placement upserts/deletes, operator-field writes, and
+  lifecycle transitions are all-or-nothing.  Same-rack RU-span overlap
+  (`[ru-height+1, ru]`) is rejected inside the transaction.  Server
+  hostnames are agent-owned (rename rejected); infra hostnames rename
+  freely; `profile`/`bmc_*` write through to the asset.
+- **Honest export failures**: if DB placement commits but the CSV
+  export fails, results carry `csv_exported = FALSE` and the UI/CLI
+  says `placement saved; racks.csv export FAILED: …` — audited, never
+  claimed as full success.  Applies to commission, rack add/remove,
+  node RU edits, bulk save, CSV import, clear and delete flows.
+- **Import contract**: only the 5-column header is accepted — a legacy
+  8-column file is rejected with `legacy_schema`.  Rows are
+  all-or-nothing: `unmatched`, `ambiguous` (duplicate asset hostname),
+  `bmc_mismatch`, decorated `KH<digits>` hostnames, or overlap errors
+  abort the import.
+- **`bin/cops-inventory-migrate`**: converts a v14 registry (dry-run on
+  a temp copy by default; `--apply` writes), creates
+  `<lib_dir>/migrations/agent-registry.pre-v15.sqlite` and a JSON
+  report (`v15-placements-<ts>.json`) with placed/infra_created/
+  unmatched/conflicts/placeholders/blank/pdu_bay counts.  Bound rows
+  become placements; unmatched rows become `infra` assets
+  (case-insensitive hostname match binds instead of duplicating);
+  vertical-PDU bay rows (`1.1`–`1.4`) are reported as `pdu_bay` and
+  stay authoritative in `rack_pdus.csv`.  Idempotent re-runs.
+- **`bin/cops-inventory-reconcile`**: read-only registry/CSV
+  consistency report — CSV-only hostnames, duplicate-name assets,
+  never-seen infra assets, stale discovered registrations, orphaned
+  placements, invalid FKs (`--json`).
+- New `docs/inventory-canonical.md` documents the model, the
+  lifecycle diagram, and rollback (restore the pre-v15 backup +
+  `racks.csv.prev`).
+
 ### Notification & email system refactor
 
 **User-visible changes**
@@ -91,14 +146,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signals are package/process/configuration shape — no hostname reads.
 - **No-BMC inventory records** (`R/inventory_live_sync.R`,
   `R/rack_config.R`, `R/app_server.R`, `R/inventory_edit.R`): live
-  agents reporting no BMC address now append Not-placed `racks.csv`
-  records keyed by canonical hostname (32 unracked agents were
-  previously invisible to the inventory).  `cops_inventory_derive()`
-  binds `agent_asset_id` by hostname only when row AND asset both lack
-  a BMC key — placement still requires operator rack+RU and binds
-  through the normal `inventory_rows.asset_id` predicate.  Same-named
-  rows are never duplicated; hostname-collided agents never append or
-  bind (same fail-safe as collided BMC keys).  Edit surfaces treat
+  agents reporting no BMC address get Not-placed records keyed by
+  canonical hostname (32 unracked agents were previously invisible to
+  the inventory — under v15 these are registry assets rather than CSV
+  rows; see "Canonical rack placement" above).
+  `cops_inventory_derive()` binds `agent_asset_id` by hostname only
+  when row AND asset both lack a BMC key — placement still requires
+  operator rack+RU and binds through the normal
+  `inventory_rows.asset_id` predicate.  Same-named
+  rows are never duplicated; hostname-collided agents never bind
+  (same fail-safe as collided BMC keys).  Edit surfaces treat
   hostname-bound rows as live-bound (identity read-only), including
   the snapshot save-time check.
 - **Update channel**: `production` confirmed as the default channel —

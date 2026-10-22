@@ -215,7 +215,11 @@ check_configuration <- function() {
   if (file_exists(racks_file)) {
     tryCatch({
       racks <- read.csv(racks_file, stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character")
-      req <- c("hostname", "rack", "ru", "height", "profile")
+      # v15 export contract is 5 columns (hostname,KH,RU,H,bmc_ip);
+      # pre-migration files carry the legacy 8-column schema.
+      req <- if (all(c("KH", "RU") %in% names(racks)))
+        c("hostname", "kh", "ru", "h", "bmc_ip")
+        else c("hostname", "rack", "ru", "height", "profile")
       missing <- setdiff(req, tolower(names(racks)))
       if (length(missing) == 0L) {
         pass("rack inventory parses with required columns: ", racks_file)

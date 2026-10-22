@@ -29,9 +29,14 @@ args <- commandArgs(trailingOnly = TRUE)
 input <- args[1]; target <- args[2]; report_path <- args[3]
 base <- Sys.getenv("COPS_BASE", "/opt/COPS")
 source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "auth.R"))
 source(file.path(base, "R", "profile_registry.R"))
 source(file.path(base, "R", "rack_config.R"))
+source(file.path(base, "R", "identity", "identity_registry.R"))
+source(file.path(base, "R", "inventory_csv.R"))
 source(file.path(base, "R", "inventory_validator.R"))
+source(file.path(base, "R", "inventory_live_sync.R"))
 source(file.path(base, "R", "inventory_import.R"))
 
 res <- cops_inventory_import_file(input)
@@ -61,13 +66,27 @@ if (nzchar(target)) {
     cat(sprintf("NOTE: %d quarantined rows were NOT written — see %s\n",
                 q, report_path))
   }
-  tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(target))
-  writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
-               res$report$normalized[res$report$action %in% c("KEEP", "REPAIR")]),
-             tmp)
-  if (!file.rename(tmp, target)) {
-    file.copy(tmp, target, overwrite = TRUE); unlink(tmp)
+  # v15: writes go through the mutation funnel — placements land in the
+  # registry (infra assets created for unmatched hosts) and the target is
+  # re-exported in the 5-column contract (hostname,KH,RU,H,bmc_ip).  The
+  # funnel's result reports csv_exported; a DB-only success still writes
+  # nothing to disk, which is why the fallback below writes the canonical
+  # staging file only when the funnel is unreachable.
+  ok <- tryCatch(cops_inventory_write(res$frame, target),
+                 error = function(e) FALSE)
+  if (isTRUE(ok)) {
+    cat("wrote:", target, "(registry placements + 5-column export)\n")
+  } else {
+    cat("WARN: registry funnel unavailable/failed — writing canonical",
+        "staging CSV only (import into the registry on first boot)\n")
+    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(target))
+    writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+                 res$report$normalized[res$report$action %in% c("KEEP", "REPAIR")]),
+               tmp)
+    if (!file.rename(tmp, target)) {
+      file.copy(tmp, target, overwrite = TRUE); unlink(tmp)
+    }
+    cat("wrote:", target, "\n")
   }
-  cat("wrote:", target, "\n")
 }
 REOF

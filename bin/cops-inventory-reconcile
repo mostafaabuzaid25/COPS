@@ -1,0 +1,151 @@
+#!/usr/bin/env Rscript
+# ---------------------------------------------------------------------------
+# cops-inventory-reconcile — read-only registry/CSV consistency report
+#
+#   bin/cops-inventory-reconcile [--json]
+#
+# Under the v15 canonical-placement model the registry owns placement and
+# racks.csv is a derived export.  This tool diffs the two and reports the
+# inventory-integrity surface:
+#
+#   csv_only         hostnames present in racks.csv but not commissioned
+#                    in the DB (stale export, or a hand-edited file)
+#   duplicate_names  hostnames claimed by >1 asset (legal data, surfaced)
+#   infra_assets     assets with no agent identity (asset_kind=infra or
+#                    no agent_id)
+#   stale_discovered discovered assets whose last_seen is older than the
+#                    offline threshold (default 24h)
+#   orphaned         rack_placements rows whose asset_id resolves to no
+#                    asset (impossible with FK enforcement — reported
+#                    anyway as a defense-in-depth check)
+#   invalid_fk       inventory_rows.asset_id values not in assets
+#   infra_never_seen infra assets that have never reported (no last_seen)
+#
+# Read-only: never writes the registry or the CSV.
+# ---------------------------------------------------------------------------
+
+args <- commandArgs(trailingOnly = FALSE)
+script <- sub("^--file=", "", args[grep("^--file=", args)])
+if (length(script) == 0L || !nzchar(script)) {
+  script <- file.path(getwd(), "bin", "cops-inventory-reconcile")
+}
+base <- normalizePath(dirname(dirname(script)), mustWork = TRUE)
+source(file.path(base, "R", "app_sources.R"))
+
+ta <- commandArgs(trailingOnly = TRUE)
+as_json <- "--json" %in% ta
+
+con <- cops_registry_db()
+cops_registry_init(con)
+on.exit(cops_registry_close(con))
+
+csv_path <- if (exists("COPS_RACKS_PATH") && nzchar(COPS_RACKS_PATH))
+  COPS_RACKS_PATH else tryCatch(cops_site()$racks_file,
+                                error = function(e) "config/racks.csv")
+
+# --- gather ---------------------------------------------------------------
+
+assets <- cops_registry_query(con,
+  "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
+          agent_id, agent_bmc_ip, bmc_ip, asset_kind, lifecycle_state,
+          status, last_seen FROM assets")
+placements <- cops_registry_query(con,
+  "SELECT * FROM rack_placements")
+inv <- cops_registry_query(con,
+  "SELECT row_id, hostname, asset_id FROM inventory_rows")
+
+# CSV hostnames (5-col or legacy header — both tolerated).
+csv_hosts <- character(0)
+if (file.exists(csv_path)) {
+  raw <- tryCatch(utils::read.csv(csv_path, stringsAsFactors = FALSE,
+                                  colClasses = "character",
+                                  check.names = FALSE),
+                  error = function(e) NULL)
+  if (!is.null(raw) && "hostname" %in% names(raw))
+    csv_hosts <- trimws(raw$hostname[nzchar(trimws(raw$hostname))])
+}
+
+placed_ids <- unique(as.character(placements$asset_id))
+placed_ids <- placed_ids[!is.na(placed_ids) & nzchar(placed_ids)]
+db_hosts <- tolower(c(
+  assets$canonical_hostname[assets$asset_id %in% placed_ids],
+  assets$os_hostname[assets$asset_id %in% placed_ids],
+  assets$inventory_name[assets$asset_id %in% placed_ids]))
+db_hosts <- db_hosts[nzchar(db_hosts)]
+csv_only <- sort(unique(csv_hosts[!tolower(csv_hosts) %in% db_hosts]))
+
+# vectorized lower-trim helper (cops_or_dash is scalar-only)
+lc_vec <- function(v) { v <- tolower(trimws(as.character(v)))
+                        v[is.na(v)] <- ""; v }
+
+# Count DISTINCT assets per name — canonical/os/inventory spellings of one
+# asset are one asset, not a duplicate.
+name_pairs <- unique(data.frame(
+  name = lc_vec(c(assets$canonical_hostname, assets$os_hostname,
+                  assets$inventory_name)),
+  aid = rep(assets$asset_id, 3L), stringsAsFactors = FALSE))
+name_pairs <- name_pairs[nzchar(name_pairs$name), , drop = FALSE]
+name_counts <- tapply(name_pairs$aid, name_pairs$name,
+                      function(x) length(unique(x)))
+duplicate_names <- sort(names(name_counts[name_counts > 1L]))
+
+is_infra <- lc_vec(assets$asset_kind) == "infra" |
+  !nzchar(as.character(assets$agent_id))
+is_infra[is.na(is_infra)] <- FALSE
+infra_assets <- sort(unique(c(
+  assets$canonical_hostname[is_infra],
+  assets$inventory_name[is_infra])))
+infra_assets <- infra_assets[nzchar(infra_assets)]
+
+threshold_s <- 24 * 3600
+now <- Sys.time()
+last_seen <- suppressWarnings(as.POSIXct(as.character(assets$last_seen),
+                                         tz = "UTC"))
+stale <- !is.na(last_seen) &
+  as.numeric(difftime(now, last_seen, units = "secs")) > threshold_s &
+  lc_vec(assets$lifecycle_state) == "discovered"
+stale[is.na(stale)] <- FALSE
+stale_discovered <- sort(unique(c(
+  assets$canonical_hostname[stale], assets$inventory_name[stale])))
+stale_discovered <- stale_discovered[nzchar(stale_discovered)]
+
+orphaned <- placements$asset_id[!placements$asset_id %in% assets$asset_id]
+inv_aid <- as.character(inv$asset_id); inv_aid[is.na(inv_aid)] <- ""
+invalid_fk <- unique(inv_aid[
+  nzchar(inv_aid) & !inv_aid %in% assets$asset_id])
+seen_vec <- as.character(assets$last_seen); seen_vec[is.na(seen_vec)] <- ""
+never_seen <- !nzchar(seen_vec) &
+  lc_vec(assets$asset_kind) == "infra"
+never_seen[is.na(never_seen)] <- FALSE
+infra_never_seen <- sort(unique(c(
+  assets$canonical_hostname[never_seen],
+  assets$inventory_name[never_seen])))
+infra_never_seen <- infra_never_seen[nzchar(infra_never_seen)]
+
+report <- list(
+  csv_only = csv_only,
+  duplicate_names = duplicate_names,
+  infra_assets = infra_assets,
+  stale_discovered = stale_discovered,
+  orphaned_placements = orphaned,
+  invalid_fk = invalid_fk,
+  infra_never_seen = infra_never_seen)
+
+# --- output -----------------------------------------------------------------
+
+if (as_json) {
+  cat(jsonlite::toJSON(report, pretty = TRUE, auto_unbox = TRUE), "\n")
+  quit(status = 0)
+}
+
+cat("COPS inventory reconciliation (read-only)\n")
+cat(sprintf("  registry: %s\n  racks.csv: %s\n\n",
+            cops_registry_path(), csv_path))
+emit <- function(label, items) {
+  cat(sprintf("%-20s %d\n", paste0(label, ":"), length(items)))
+  for (x in utils::head(items, 25L)) cat("    ", x, "\n")
+  if (length(items) > 25L)
+    cat(sprintf("    … and %d more\n", length(items) - 25L))
+}
+for (nm in names(report)) emit(nm, report[[nm]])
+cat("\n")

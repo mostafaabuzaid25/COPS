@@ -1434,6 +1434,16 @@ server <- function(input, output, session) {
 
   output$add_rack_result <- renderUI({ NULL })
 
+  # Every inventory write reports csv_exported — when the registry
+  # placement committed but the racks.csv export failed, surface the
+  # honest message instead of claiming full success.
+  inventory_csv_warn <- function(res) {
+    if (!isTRUE(res$csv_exported))
+      showNotification(cops_or_dash(res$error,
+        "placement saved; racks.csv export FAILED"),
+        type = "warning", duration = 8)
+  }
+
   observeEvent(input$add_rack_confirm, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
@@ -1450,18 +1460,17 @@ server <- function(input, output, session) {
     name <- toupper(gsub("\\s+", "", name))
 
     rack_file <- COPS_CONFIG$racks_file
-    if (!nzchar(rack_file) || !cops_fs_exists(rack_file)) {
+    if (!nzchar(rack_file)) {
       output$add_rack_result <- renderUI(
-        div(class = "cops-commission-error", "Racks file not found."))
+        div(class = "cops-commission-error", "Racks path not configured."))
       return()
     }
 
-    inventory <- tryCatch(read.csv(rack_file, stringsAsFactors = FALSE,
-                                   colClasses = "character", check.names = FALSE),
+    inventory <- tryCatch(cops_inventory_frame(rack_file),
                           error = function(e) NULL)
     if (is.null(inventory) || !"rack" %in% names(inventory)) {
       output$add_rack_result <- renderUI(
-        div(class = "cops-commission-error", "Inventory CSV is malformed."))
+        div(class = "cops-commission-error", "Inventory frame is malformed."))
       return()
     }
     existing_racks <- unique(inventory$rack)
@@ -1489,8 +1498,15 @@ server <- function(input, output, session) {
     }
     layout_trigger(layout_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Added rack %s (%dU)", name, height),
-                     type = "message", duration = 3)
+    if (!isTRUE(res$csv_exported)) {
+      # Registry committed; only the racks.csv export failed — say so.
+      showNotification(cops_or_dash(res$error,
+        "placement saved; racks.csv export FAILED"), type = "warning",
+        duration = 6)
+    } else {
+      showNotification(sprintf("Added rack %s (%dU)", name, height),
+                       type = "message", duration = 3)
+    }
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_remove_btn, {
@@ -1532,18 +1548,18 @@ server <- function(input, output, session) {
     }
 
     rack_file <- COPS_CONFIG$racks_file
-    if (!nzchar(rack_file) || !cops_fs_exists(rack_file)) {
+    if (!nzchar(rack_file)) {
       cops_confirm_reenable(session)
-      showNotification("Racks file not found.", type = "error", duration = 4)
+      showNotification("Racks path not configured.", type = "error",
+                       duration = 4)
       return()
     }
 
-    inventory <- tryCatch(read.csv(rack_file, stringsAsFactors = FALSE,
-                                   colClasses = "character", check.names = FALSE),
+    inventory <- tryCatch(cops_inventory_frame(rack_file),
                           error = function(e) NULL)
     if (is.null(inventory) || !"rack" %in% names(inventory)) {
       cops_confirm_reenable(session)
-      showNotification("Inventory CSV is malformed.", type = "error",
+      showNotification("Inventory frame is malformed.", type = "error",
                        duration = 4)
       return()
     }
@@ -1560,10 +1576,16 @@ server <- function(input, output, session) {
       return()
     }
     layout_trigger(layout_trigger() + 1)
-    showNotification(
-      sprintf("Removed rack %s (%d device%s deleted)", rack_name,
-              removed_count, if (removed_count == 1) "" else "s"),
-      type = "message", duration = 3)
+    if (!isTRUE(res$csv_exported)) {
+      showNotification(cops_or_dash(res$error,
+        "placement saved; racks.csv export FAILED"), type = "warning",
+        duration = 6)
+    } else {
+      showNotification(
+        sprintf("Removed rack %s (%d device%s deleted)", rack_name,
+                removed_count, if (removed_count == 1) "" else "s"),
+        type = "message", duration = 3)
+    }
   }, ignoreInit = TRUE)
 
   output$rack_page_label <- renderUI({
@@ -2191,6 +2213,10 @@ server <- function(input, output, session) {
         # fields are re-applied by the mutation overlay anyway.
         prev <- inventory[cops_inventory_match(inventory, base), , drop = FALSE]
         keep <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
+        # Commission replaces ONE node's row — anything else leaving the
+        # frame is a defect, never a legitimate write.
+        if (nrow(keep) + nrow(prev) != nrow(inventory))
+          stop("commission refused: match mask would drop unrelated inventory rows")
         bmc_val <- bmc_in
         if (!nzchar(bmc_val) && nrow(prev))
           bmc_val <- cops_or_dash(prev$bmc_ip[1], "")
@@ -2217,12 +2243,23 @@ server <- function(input, output, session) {
           if (!col %in% names(row)) row[[col]] <- ""
         rbind(keep, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
       }, actor = cops_or_dash(session_user(), "operator"),
-         op = "inventory_commission")
+         op = "inventory_commission",
+         create_infra = TRUE)
       if (!isTRUE(res$ok)) {
         cops_job_update(cjob, status = "failed", progress = 1,
                         message = "could not write inventory")
         output$commission_result <- renderUI(div(class = "cops-commission-error",
           cops_or_dash(res$error, "Could not update inventory.")))
+        return()
+      }
+      if (!isTRUE(res$csv_exported)) {
+        # Placement committed to the registry; only the CSV export failed.
+        cops_job_update(cjob, status = "done", progress = 1,
+          message = cops_or_dash(res$error, "racks.csv export failed"))
+        output$commission_result <- renderUI(div(class = "cops-commission-error",
+          cops_or_dash(res$error,
+            "placement saved; racks.csv export FAILED")))
+        layout_trigger(layout_trigger() + 1)
         return()
       }
       layout_trigger(layout_trigger() + 1)
@@ -2414,6 +2451,7 @@ server <- function(input, output, session) {
     }
     layout_trigger(layout_trigger() + 1)
     removeModal()
+    inventory_csv_warn(res)
     loc <- if (is_pdu) sprintf("bay %s", new_ru) else sprintf("U%d", new_ru)
     showNotification(sprintf("Saved %s: %s %s (%dU, %s)", new_name, new_rack, loc, new_height, new_profile),
                      type = "message", duration = 3)
@@ -8432,7 +8470,8 @@ server <- function(input, output, session) {
     # get live identity re-applied inside the same write.
     res_mut <- cops_inventory_mutate(path, function(f) res$frame,
       actor = cops_or_dash(session_user(), "user"),
-      op = "inventory_csv_import")
+      op = "inventory_csv_import",
+      create_infra = TRUE)
     ok <- isTRUE(res_mut$ok)
     rep <- res$report
     q <- rep[rep$action == "QUARANTINE", , drop = FALSE]
@@ -8442,6 +8481,7 @@ server <- function(input, output, session) {
     }
     removeModal()
     if (isTRUE(ok)) {
+      inventory_csv_warn(res_mut)
       showNotification(sprintf(
         "Imported %d rows (%d quarantined — see %s.quarantined.csv)",
         nrow(res$frame), nrow(q), path), type = "message", duration = 8)
@@ -9647,7 +9687,8 @@ server <- function(input, output, session) {
                               stringsAsFactors = FALSE)
       rbind(inventory, row_df)
     }, actor = cops_or_dash(session_user(), "operator"),
-       op = "inventory_row_save")
+       op = "inventory_row_save",
+       create_infra = TRUE)
     if (!isTRUE(res$ok)) {
       msg <- cops_or_dash(res$error, "Inventory write failed")
       if (startsWith(msg, "CONFLICT")) {
@@ -9674,6 +9715,7 @@ server <- function(input, output, session) {
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
+    inventory_csv_warn(res)
     place <- staged$place
     loc <- if (nzchar(place$bay)) sprintf("bay %s", place$bay)
            else sprintf("U%d", place$ru)
@@ -9803,6 +9845,7 @@ server <- function(input, output, session) {
       layout_trigger(layout_trigger() + 1)
       inv_table_trigger(inv_table_trigger() + 1)
       removeModal()
+      inventory_csv_warn(res)
       showNotification("Inventory cleared", type = "message", duration = 3)
       return()
     }
@@ -9814,7 +9857,8 @@ server <- function(input, output, session) {
         if (!col %in% names(out)) out[[col]] <- ""
       out[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
     }, actor = cops_or_dash(session_user(), "operator"),
-       op = "inventory_bulk_save")
+       op = "inventory_bulk_save",
+       create_infra = TRUE)
     if (!isTRUE(res$ok)) {
       showNotification(cops_or_dash(res$error, "Inventory write failed"),
                        type = "error")
@@ -9823,6 +9867,7 @@ server <- function(input, output, session) {
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
+    inventory_csv_warn(res)
     showNotification(sprintf("Saved inventory: %d rows (%d live)",
                              length(all_rows), length(live_out)),
                      type = "message", duration = 4)
@@ -9989,6 +10034,7 @@ server <- function(input, output, session) {
              email = FALSE), error = function(e) NULL)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
+    inventory_csv_warn(res)
     showNotification(sprintf("Removed %s from inventory", dev_name),
                      type = "message", duration = 3)
   })
@@ -10100,12 +10146,14 @@ server <- function(input, output, session) {
     new_frame <- cops_inventory_csv_read(tmp)
     res <- cops_inventory_mutate(racks_path, function(f) new_frame,
       actor = cops_or_dash(session_user(), "operator"),
-      op = "inventory_paste_apply")
+      op = "inventory_paste_apply",
+      create_infra = TRUE)
     if (!isTRUE(res$ok)) {
       showNotification(cops_or_dash(res$error, "Inventory write failed"),
                        type = "error")
       return()
     }
+    inventory_csv_warn(res)
     # Update BMC map with new entries (merge with existing)
     bmc_path <- cops_bmc_map_path()
     if (length(bmc_entries) > 0) {
@@ -10186,6 +10234,10 @@ server <- function(input, output, session) {
                        type = "error")
       return()
     }
+    # Clear the BMC map too
+    bmc_path <- cops_bmc_map_path()
+    if (cops_fs_exists(bmc_path)) writeLines(character(0), bmc_path)
+    inventory_csv_warn(res)
     # Clear the BMC map too
     bmc_path <- cops_bmc_map_path()
     if (cops_fs_exists(bmc_path)) writeLines(character(0), bmc_path)

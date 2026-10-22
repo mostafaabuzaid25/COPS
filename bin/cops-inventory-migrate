@@ -32,9 +32,17 @@ base <- normalizePath(dirname(dirname(script)), mustWork = TRUE)
 source(file.path(base, "R", "app_sources.R"))
 
 usage <- function() {
-  cat("Usage: bin/cops-inventory-migrate [export|import] <bundle.json>\n")
+  cat("Usage: bin/cops-inventory-migrate [placements] [--check|--apply]\n")
+  cat("       bin/cops-inventory-migrate [export|import] <bundle.json>\n")
   cat("       bin/cops-inventory-migrate profiles [--check] [--apply] [racks.csv]\n")
+  cat("\nplacements (default): run the schema-v15 canonical-placement\n")
+  cat("  migration — registry becomes the placement authority, racks.csv\n")
+  cat("  is rewritten in the 5-column export contract.  Dry-run by default\n")
+  cat("  (against a temp COPY of the registry); --apply writes and takes a\n")
+  cat("  pre-migration backup at <lib_dir>/migrations/agent-registry.pre-v15.sqlite\n")
   cat("\nExamples:\n")
+  cat("  bin/cops-inventory-migrate                 # v15 dry run\n")
+  cat("  bin/cops-inventory-migrate --apply         # v15 apply\n")
   cat("  bin/cops-inventory-migrate export /tmp/cops-inventory.json\n")
   cat("  bin/cops-inventory-migrate import /tmp/cops-inventory.json\n")
   cat("  bin/cops-inventory-migrate profiles --check\n")
@@ -42,6 +50,133 @@ usage <- function() {
 }
 
 ta <- commandArgs(trailingOnly = TRUE)
+
+# ---------------------------------------------------------------------------
+# placements — schema v15 canonical-placement migration
+# ---------------------------------------------------------------------------
+if (!length(ta) || ta[1] %in% c("placements", "v15", "--check", "--apply")) {
+  opts <- if (length(ta) && ta[1] %in% c("placements", "v15")) ta[-1] else ta
+  apply <- "--apply" %in% opts
+  if ("--check" %in% opts && apply) {
+    cat("Choose only one of --check or --apply\n"); quit(status = 1)
+  }
+
+  reg <- cops_registry_path()
+  csv_path <- if (exists("COPS_RACKS_PATH") && nzchar(COPS_RACKS_PATH))
+    COPS_RACKS_PATH else tryCatch(cops_site()$racks_file,
+                                  error = function(e) "config/racks.csv")
+
+  cur_ver <- 0L
+  if (file.exists(reg)) {
+    con0 <- tryCatch(cops_registry_db(), error = function(e) NULL)
+    if (!is.null(con0)) {
+      cur_ver <- tryCatch(as.integer(DBI::dbGetQuery(con0,
+        "PRAGMA user_version")[[1]]), error = function(e) 0L)
+      cops_registry_close(con0)
+    }
+  }
+  csv_5col <- FALSE
+  if (file.exists(csv_path)) {
+    hdr <- tryCatch(readLines(csv_path, n = 1L, warn = FALSE),
+                    error = function(e) "")
+    csv_5col <- identical(trimws(hdr), COPS_RACKS_CSV_HEADER)
+  }
+
+  if (apply && cur_ver >= 15L && csv_5col) {
+    cat("No-op: registry already at schema v15 and racks.csv already uses\n")
+    cat("the 5-column export contract.  Nothing to migrate.\n")
+    quit(status = 0)
+  }
+
+  mig_dir <- file.path(dirname(reg), "migrations")
+
+  if (!apply) {
+    # Dry run: operate on a throwaway COPY — the real registry and CSV
+    # are never touched.
+    if (!file.exists(reg)) {
+      cat("Registry not found:", reg, "— nothing to migrate.\n")
+      quit(status = 0)
+    }
+    work <- tempfile("v15-dryrun-"); dir.create(work)
+    file.copy(reg, file.path(work, "agent-registry.sqlite"))
+    Sys.setenv(COPS_AGENT_REGISTRY = file.path(work, "agent-registry.sqlite"))
+    Sys.setenv(COPS_RACKS_FILE = file.path(work, "racks.csv"))
+    COPS_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE")
+    con <- cops_registry_db(); cops_registry_init(con)
+    rep_path <- file.path(work, "migrations")
+    reps <- list.files(mig_dir <- file.path(work, "migrations"),
+                       pattern = "^v15-placements-.*\\.json$",
+                       full.names = TRUE)
+    if (length(reps)) {
+      rep <- jsonlite::fromJSON(reps[order(file.mtime(reps),
+                                           decreasing = TRUE)][1])
+      cat(sprintf("v15 placement migration (DRY RUN on a copy)\n"))
+      cat(sprintf("  placed:        %d\n", rep$placed %||% 0L))
+      cat(sprintf("  infra created: %d\n", rep$infra_created %||% 0L))
+      cat(sprintf("  unmatched:     %d\n", rep$unmatched %||% 0L))
+      cat(sprintf("  conflicts:     %d\n", rep$conflicts %||% 0L))
+      cat(sprintf("  rack placeholders: %d\n", rep$placeholders %||% 0L))
+      cat(sprintf("  pdu bay rows:    %d\n", rep$pdu_bay %||% 0L))
+      if (length(rep$details)) {
+        cat("  skipped rows:\n")
+        for (d in rep$details)
+          cat(sprintf("    %s — %s\n",
+                      cops_or_dash(d$hostname, "?"), d$reason))
+      }
+    } else {
+      cat("v15 migration did not run (registry already at v15).\n")
+    }
+    exp <- cops_racks_csv_text(con)
+    cops_registry_close(con)
+    before <- if (file.exists(csv_path))
+      paste(readLines(csv_path, warn = FALSE), collapse = "\n") else ""
+    cat(sprintf("racks.csv export: %s\n",
+      if (identical(before, exp)) "unchanged"
+      else "would be rewritten to the 5-column contract"))
+    cat("Dry run — re-run with --apply to write.\n")
+    quit(status = 0)
+  }
+
+  # --apply ------------------------------------------------------------
+  if (!file.exists(reg)) {
+    cat("Registry not found:", reg, "— nothing to migrate.\n")
+    quit(status = 0)
+  }
+  dir.create(mig_dir, recursive = TRUE, showWarnings = FALSE,
+             mode = "0750")
+  backup <- file.path(mig_dir, "agent-registry.pre-v15.sqlite")
+  if (!file.exists(backup)) {
+    file.copy(reg, backup, overwrite = FALSE)
+    cat("Pre-migration registry backup:", backup, "\n")
+  } else {
+    cat("Pre-migration backup already exists (kept):", backup, "\n")
+  }
+  con <- cops_registry_db(); cops_registry_init(con)
+  new_ver <- as.integer(DBI::dbGetQuery(con, "PRAGMA user_version")[[1]])
+  reps <- list.files(mig_dir, pattern = "^v15-placements-.*\\.json$",
+                     full.names = TRUE)
+  if (length(reps)) {
+    rep <- jsonlite::fromJSON(reps[order(file.mtime(reps),
+                                         decreasing = TRUE)][1])
+    cat(sprintf("v15 migration applied (schema %d): placed=%d infra=%d unmatched=%d conflicts=%d\n",
+                new_ver, rep$placed %||% 0L, rep$infra_created %||% 0L,
+                rep$unmatched %||% 0L, rep$conflicts %||% 0L))
+  } else {
+    cat(sprintf("Registry already at schema %d — migration skipped.\n",
+                new_ver))
+  }
+  exp <- cops_racks_csv_export(con, csv_path)
+  cops_registry_close(con)
+  if (isTRUE(exp$ok)) {
+    cat(sprintf("racks.csv rewritten (%d commissioned placements, 5-column contract): %s\n",
+                exp$rows, csv_path))
+  } else {
+    cat("racks.csv export FAILED:", cops_or_dash(exp$error, "unknown"), "\n")
+    quit(status = 1)
+  }
+  quit(status = 0)
+}
+
 if (length(ta) < 1L) {
   usage()
   quit(save = "no", status = 1)

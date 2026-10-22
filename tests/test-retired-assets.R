@@ -28,6 +28,8 @@ source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "rack_config.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
+source(file.path(repo, "R", "inventory_csv.R"))
+source(file.path(repo, "R", "inventory_validator.R"))
 source(file.path(repo, "R", "inventory_live_sync.R"))
 source(file.path(repo, "R", "retired_assets.R"))
 

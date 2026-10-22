@@ -16,6 +16,11 @@ bundle <- file.path(tmp, "inventory.json")
 Sys.setenv(
   COPS_APP_DIR = repo,
   COPS_LIB_DIR = file.path(tmp, "lib"),
+  # site.yml pins agent_registry to the production path explicitly —
+  # COPS_LIB_DIR alone never reaches cops_registry_path(); every
+  # inventory write now lands in the registry, so pin it outright.
+  COPS_AGENT_REGISTRY = file.path(tmp, "lib", "agent-registry.sqlite"),
+  COPS_AUDIT_LOG = file.path(tmp, "audit.log"),
   COPS_RETIRED_ASSETS_DIR = archive
 )
 

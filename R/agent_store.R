@@ -474,10 +474,12 @@ cops_agent_mgmt_identity <- function(days = 730L) {
 
 #' Inventory-driven profile detection.  Given candidate names for an
 #' enrolling host, consult EXPLICIT facts only: the cluster config's
-#' head_node (operator-configured scheduler fact) and the racks.csv
-#' `profile` column (operator-assigned physical profile).  Returns a
-#' profile string or NULL — the caller keeps the reported/generic
-#' profile.  There is deliberately NO hostname-pattern inference:
+#' head_node (operator-configured scheduler fact) and the operator-
+#' assigned physical profile — on `assets.profile` in the registry
+#' (schema v15), falling back to the `profile` column of a legacy
+#' 8-column racks.csv.  Returns a profile string or NULL — the caller
+#' keeps the reported/generic profile.  There is deliberately NO
+#' hostname-pattern inference:
 #' gpu*/login/head/stor*/dtn/oob/mgmt prefixes are naming conventions,
 #' not facts (RULE.md — identity comes from real sources only).
 cops_agent_inventory_profile <- function(names) {
@@ -495,7 +497,40 @@ cops_agent_inventory_profile <- function(names) {
                           function(c) as.character(c$head_node %||% ""),
                           character(1)))
   if (any(names %in% heads)) return("cluster-head")
-  # Operator-assigned physical profile from the rack inventory file.
+  # Operator-assigned physical profile.  Schema v15: the profile lives on
+  # the asset (assets.profile); the 5-column racks.csv export carries no
+  # profile column.  Resolve candidate names against the registry first —
+  # canonical/os/inventory names and active aliases (exact, case-folded).
+  reg_profile <- tryCatch({
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con))
+    found <- NULL
+    for (nm in names) {
+      assets <- list()
+      for (fld in c("canonical_hostname", "os_hostname",
+                    "inventory_name")) {
+        assets <- cops_registry_find_asset(fld, nm, con) %||% list()
+        if (length(assets)) break
+      }
+      if (!length(assets)) {
+        hit <- cops_registry_alias_lookup(nm, con)
+        if (!is.null(hit)) {
+          a <- tryCatch(cops_registry_get_asset(hit$asset_id, con),
+                        error = function(e) NULL)
+          if (!is.null(a)) assets <- list(a)
+        }
+      }
+      for (a in assets) {
+        p <- cops_profile_normalize(cops_registry_str(a$profile))
+        if (nzchar(p) && !identical(p, "unknown")) { found <- p; break }
+      }
+      if (!is.null(found)) break
+    }
+    found
+  }, error = function(e) NULL)
+  if (!is.null(reg_profile)) return(reg_profile)
+  # Legacy fallback: a pre-migration 8-column racks.csv may still carry
+  # an operator-assigned `profile` column.
   rack_path <- file.path(cfg_dir, "racks.csv")
   if (file.exists(rack_path)) {
     inv <- tryCatch(read.csv(rack_path, stringsAsFactors = FALSE,

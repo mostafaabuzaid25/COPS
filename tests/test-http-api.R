@@ -26,7 +26,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "read_cache.R",
             "api/routes_node_domains.R", "api/routes_workloads.R",
             "collect.R",
-            "inventory_live_sync.R"))
+            "inventory_csv.R", "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
 
 # The engine's worker kick must never spawn a real process under test.
@@ -128,6 +128,15 @@ writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
              "node003,KH02,5,1,gpu,198.51.100.3,,",
              "node004,KH02,,1,,198.51.100.4,,"), racks_csv)
 assign("COPS_RACKS_PATH", racks_csv, envir = .GlobalEnv)
+
+# v15: rack_placements is placement truth — seed it through the mutation
+# funnel (the CSV above is operator intent; the funnel applies it to the
+# registry, refreshes the inventory_rows projection, and re-exports the
+# 5-column contract file).
+seed <- cops_inventory_mutate(
+  racks_csv, function(f) cops_inventory_csv_read(racks_csv),
+  actor = "fixture", op = "seed", create_infra = TRUE)
+stopifnot(isTRUE(seed$ok))
 
 # Merged-snapshot fixture for the rack power contract.  node001 reports an
 # ok envelope; node002 carries a NON-FINITE plain reading — all.rds keeps
@@ -328,7 +337,9 @@ expect_equal(length(b$data), 0L,
 
 # --- profile / q filters -----------------------------------------------------
 b <- body_of(api("/api/v1/assets", "profile=gpu&limit=250"))
-expect_equal(length(b$data), 12L, "profile=gpu filter (60/5)")
+# 12 loop assets (i%%5==0) + node003 reclassified gpu by the operator row
+# (the v15 funnel writes the frame's profile back onto the bound asset).
+expect_equal(length(b$data), 13L, "profile=gpu filter (60/5 + seed row)")
 b <- body_of(api("/api/v1/assets", "q=upd01"))
 expect_equal(length(b$data), 1L, "q matches canonical_hostname")
 expect_equal(b$data[[1]]$asset_id, "asset-updating", "q hit")
@@ -348,15 +359,21 @@ expect(all(labels == sort(labels)), "sort=state orders by the label")
 
 # --- inventory list: record health / q / sort -------------------------------
 b <- body_of(api("/api/v1/inventory", "limit=100"))
-expect_equal(length(b$data), 4L, "inventory rows from fixture racks.csv")
+# v15: inventory_rows is the DB projection — every non-parked asset is a
+# row (unplaced assets carry a blank rack), not just the placed four.
+expect_equal(length(b$data), 63L,
+             "inventory projection lists every non-parked asset")
 b <- body_of(api("/api/v1/inventory", "record=complete_only"))
 expect_equal(length(b$data), 3L,
              "complete_only keeps rack+ru+profile rows")
 expect(all(vapply(b$data, function(x) isTRUE(x$complete), logical(1))),
        "complete flag materializes on rows")
-b <- body_of(api("/api/v1/inventory", "record=incomplete_only"))
-expect_equal(length(b$data), 1L, "incomplete_only keeps node004")
-expect_equal(b$data[[1]]$hostname, "node004", "incomplete row is node004")
+b <- body_of(api("/api/v1/inventory", "record=incomplete_only&limit=250"))
+expect_equal(length(b$data), 60L,
+             "incomplete_only = every unplaced/incomplete row")
+expect("node004" %in% vapply(b$data, function(x) x$hostname,
+                             character(1)),
+       "node004 (blank-RU row) is among the incomplete rows")
 b <- body_of(api("/api/v1/inventory", "record=all"))
 hosts <- vapply(b$data, function(x) x$hostname, character(1))
 expect_equal(hosts, sort(hosts), "record=all sorts pure natural hostname")
@@ -367,9 +384,9 @@ expect_equal(b$data[[1]]$rack, "KH02", "sort=rack desc")
 
 # --- inventory KPIs are whole-estate SQL aggregates ------------------------
 cnt <- cops_inventory_counts()
-expect_equal(cnt$managed, 4L, "KPI managed = all inventory rows")
+expect_equal(cnt$managed, 63L, "KPI managed = all projection rows")
 expect_equal(cnt$complete, 3L, "KPI complete = rack+ru+profile")
-expect_equal(cnt$attention, 1L, "KPI attention = managed - complete")
+expect_equal(cnt$attention, 60L, "KPI attention = managed - complete")
 expect_equal(cnt$racks, 2L, "KPI racks")
 
 # --- jobs: q matches job_type, parent filter, children on detail -----------
@@ -638,7 +655,9 @@ if (nzchar(etag))
 rd <- api("/api/v1/racks/KH02")
 expect_equal(rd$status, 200L, "rack detail -> 200")
 rdb <- body_of(rd)$data
-expect_equal(length(rdb$placements), 2L, "KH02 has two placement rows")
+# v15: node004's blank-RU row is not a placement — rack_placements
+# requires an integer RU, so KH02 carries only node003's row.
+expect_equal(length(rdb$placements), 1L, "KH02 has one placement row")
 expect(all(vapply(rdb$placements, function(p)
   identical(p$rack, "KH02"), logical(1))),
   "rack detail returns only that rack's rows")
@@ -656,11 +675,9 @@ expect_equal(as.numeric(p3$power_w), 500, "placement carries node watts")
 expect_equal(p3$power_state, "on", "placement carries node power state")
 expect_equal(p3$power_status, "ok", "placement carries envelope status")
 p4 <- Filter(function(p) identical(p$hostname, "node004"),
-             rdb$placements)[[1L]]
-expect(isTRUE(p4$is_server), "node004 classifies as a server row")
-expect_equal(as.numeric(p4$power_w), 700,
-             "quarantined row still surfaces its own node watts")
-expect_equal(p4$power_state, "on", "quarantined row still reports state")
+             rdb$placements)
+expect(length(p4) == 0L,
+       "blank-RU asset has no placement row — quarantined entirely")
 expect_equal(api("/api/v1/racks/KH99")$status, 404L,
              "unknown rack -> 404")
 

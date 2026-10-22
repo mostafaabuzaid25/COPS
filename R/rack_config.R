@@ -49,11 +49,18 @@ cops_rack_text_vec <- function(x, default = "") {
   out
 }
 
-# Canonical inventory CSV schema: physical placement + hardware type +
+# Canonical inventory frame columns: physical placement + hardware type +
 # desired profile + BMC facts.  Identity columns (cluster and ssh_host)
-# ssh_host) are derived live from the agent registry — the agent is the
-# source of truth; profile is filled from the agent when the file leaves
-# it blank and name-based classification covers non-agented rows.
+# are derived live from the agent registry — the agent is the source of
+# truth; profile is filled from the agent when the file leaves it blank
+# and name-based classification covers non-agented rows.
+#
+# v15: these remain the DB-FRAME columns (what cops_inventory_frame /
+# cops_inventory_frame_db produce and what cops_inventory_mutate hands
+# the mutate closure).  The racks.csv export contract is the separate
+# 5-column COPS_RACKS_CSV_COLUMNS (hostname,KH,RU,H,bmc_ip) defined in
+# R/inventory_csv.R; COPS_INVENTORY_HEADER below stays the legacy
+# 8-column schema used by the validator and import paths.
 COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
 COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
 COPS_INVENTORY_DERIVED <- c("cluster", "ssh_host")
@@ -126,6 +133,24 @@ cops_inventory_agent_live <- function(a) {
 #' desired state; the only writers are explicit administrator actions
 #' (commission/edit/retire in the UI) and bin/cops-inventory-migrate.
 cops_inventory_frame <- function(path, mutate = FALSE) {
+  canonical <- nzchar(path) && exists("COPS_RACKS_PATH") &&
+    identical(normalizePath(path, mustWork = FALSE),
+              normalizePath(COPS_RACKS_PATH, mustWork = FALSE))
+  # v15: the canonical inventory is the registry — build the frame from
+  # assets ⋈ rack_placements (plus registered rack placeholders) whenever
+  # the canonical path is requested and the registry is reachable.  The
+  # CSV is never read for the canonical frame.
+  if (canonical &&
+      exists("cops_inventory_frame_db", mode = "function")) {
+    frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
+    if (!is.null(frame)) {
+      frame <- cops_inventory_derive(frame)
+      for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
+        if (!column %in% names(frame)) frame[[column]] <- ""
+      return(frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS),
+                   drop = FALSE])
+    }
+  }
   if (!nzchar(path) || !cops_fs_exists(path)) {
     return(as.data.frame(setNames(replicate(length(COPS_INVENTORY_COLUMNS),
       character(0), simplify = FALSE), COPS_INVENTORY_COLUMNS), stringsAsFactors = FALSE))
@@ -135,11 +160,18 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
                     error = function(e) NULL)
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
+  # 5-column export contract (hostname,KH,RU,H,bmc_ip) — map KH/RU/H.
+  if ("KH" %in% names(frame) && !"rack" %in% names(frame))
+    frame$rack <- frame$KH
+  if ("RU" %in% names(frame) && !"ru" %in% names(frame))
+    frame$ru <- frame$RU
+  if ("H" %in% names(frame) && !"height" %in% names(frame))
+    frame$height <- frame$H
   # Configured identity columns (cluster/slurm_name/ssh_host) are not part
   # of the canonical file schema — import them into the registry so
   # configured facts survive as locked provenance.
   extras <- setdiff(names(frame), c(COPS_INVENTORY_FILE_COLUMNS,
-                                    "device", "type"))
+                                    "device", "type", "KH", "RU", "H"))
   if (mutate && length(extras) &&
       exists("cops_identity_import_inventory", mode = "function")) {
     tryCatch(cops_identity_import_inventory(frame), error = function(e) NULL)
@@ -147,13 +179,18 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
   # racks.csv is the desired CURRENT inventory: reconcile it into the
   # registry (commission/placement/history/removal) during maintenance of
   # the canonical file.  Helper/export CSVs loaded by path are never
-  # reconciled.
-  canonical <- exists("COPS_RACKS_PATH") &&
-    identical(normalizePath(path, mustWork = FALSE),
-              normalizePath(COPS_RACKS_PATH, mustWork = FALSE))
+  # reconciled.  PRE-v15 databases only — post-v15 the DB is authority
+  # and reconcile would be backwards.
   if (mutate && canonical &&
-      exists("cops_inventory_reconcile", mode = "function")) {
-    tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
+      exists("cops_inventory_reconcile", mode = "function") &&
+      exists("cops_registry_db", mode = "function")) {
+    v <- tryCatch({
+      c <- cops_registry_db(); on.exit(cops_registry_close(c))
+      cops_registry_init(c)
+      as.integer(DBI::dbGetQuery(c, "PRAGMA user_version")[[1]])
+    }, error = function(e) 0L)
+    if (v < 15L)
+      tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
   }
   frame <- cops_inventory_derive(frame)
   for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
@@ -339,6 +376,19 @@ cops_inventory_write <- function(frame, path) {
   frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
   for (col in COPS_INVENTORY_FILE_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
   frame <- frame[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
+  # v15: an inventory write is a placement mutation, not a file write —
+  # when the funnel is available it owns the whole path (DB transaction,
+  # projection, CSV export).  create_infra=TRUE because the callers that
+  # still use this shim are import/restore paths whose rows may not yet
+  # have assets.
+  if (exists("cops_inventory_mutate", mode = "function") &&
+      exists("cops_inventory_frame_db", mode = "function")) {
+    res <- tryCatch(cops_inventory_mutate(path, function(f) frame,
+      actor = "inventory-write", op = "inventory_write",
+      create_infra = TRUE), error = function(e)
+        list(ok = FALSE, error = conditionMessage(e)))
+    return(isTRUE(res$ok))
+  }
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   write.csv(frame, tmp, row.names = FALSE, quote = FALSE, na = "")
@@ -351,8 +401,20 @@ cops_inventory_write <- function(frame, path) {
 }
 
 cops_inventory_match <- function(frame, node) {
-  if (is.null(frame) || !nrow(frame) || is.null(node) || !nzchar(node)) return(logical(nrow(frame)))
-  (frame$hostname == node) | (frame$ssh_host == node)
+  n <- if (is.null(frame)) 0L else nrow(frame)
+  if (!n || is.null(node) || !nzchar(node)) return(logical(n))
+  # The canonical file frame carries no ssh_host column — a missing
+  # column must contribute FALSE, never logical(0) (which collapses the
+  # whole mask and makes `frame[!mask, ]` drop every row).
+  hit <- rep(FALSE, n)
+  for (col in c("hostname", "ssh_host")) {
+    v <- frame[[col]]
+    if (is.null(v)) next
+    m <- as.character(v) == node
+    m[is.na(m)] <- FALSE
+    hit <- hit | m
+  }
+  hit
 }
 
 #' Derive the internal rack kind from the asset profile and hostname.
@@ -513,6 +575,38 @@ cops_parse_placement <- function(ru, kind = "server") {
 #'   bad_rows    - data.frame of quarantined rows (line_no, rack, ru,
 #'                 device, reason)
 cops_load_local_racks <- function(path) {
+  canonical <- nzchar(path) && exists("COPS_RACKS_PATH") &&
+    identical(normalizePath(path, mustWork = FALSE),
+              normalizePath(COPS_RACKS_PATH, mustWork = FALSE))
+  db_frame <- NULL
+  if (canonical &&
+      exists("cops_inventory_frame_db", mode = "function")) {
+    db_frame <- tryCatch(cops_inventory_frame_db(),
+                         error = function(e) NULL)
+  }
+  if (!is.null(db_frame)) {
+    # v15: rack geometry comes from the registry projection, not the CSV.
+    if (!nrow(db_frame))
+      return(list(configured = FALSE, path = path, racks = list(),
+                  device_rack = list(), issues = "no data rows"))
+    parsed <- data.frame(
+      device = db_frame$hostname,
+      rack = as.character(db_frame$rack),
+      ru = as.character(db_frame$ru),
+      height = suppressWarnings(as.integer(db_frame$height)),
+      profile = as.character(db_frame$profile),
+      bmc_ip = as.character(db_frame$bmc_ip),
+      bmc_user = as.character(db_frame$bmc_user),
+      bmc_check = as.character(db_frame$bmc_check),
+      cluster = as.character(cops_or_dash(db_frame$cluster, "")),
+      line_no = seq_len(nrow(db_frame)),
+      stringsAsFactors = FALSE)
+    parsed$kind <- cops_kind_from_profile_vec(parsed$profile,
+                                              parsed$device)
+    parsed$node_class <- tolower(trimws(parsed$profile))
+    parsed$ru[is.na(parsed$ru)] <- ""
+    parsed$height[is.na(parsed$height) | parsed$height < 1] <- 1
+  } else {
   if (!nzchar(path) || !cops_fs_exists(path)) {
     return(list(configured = FALSE, path = path, racks = list(),
                 device_rack = list(), issues = character(0)))
@@ -545,6 +639,13 @@ cops_load_local_racks <- function(path) {
   if ("hostname" %in% names(parsed) && !("device" %in% names(parsed))) {
     parsed$device <- parsed$hostname
   }
+  # 5-column export contract (hostname,KH,RU,H,bmc_ip) — map KH/RU/H.
+  if ("KH" %in% names(parsed) && !"rack" %in% names(parsed))
+    parsed$rack <- parsed$KH
+  if ("RU" %in% names(parsed) && !"ru" %in% names(parsed))
+    parsed$ru <- parsed$RU
+  if ("H" %in% names(parsed) && !"height" %in% names(parsed))
+    parsed$height <- parsed$H
 
   # `profile` is the single classification column.  `kind` is the internal
   # rack kind derived from it; `node_class` carries the profile value for
@@ -563,6 +664,7 @@ cops_load_local_racks <- function(path) {
   }
   if (!("node_class" %in% names(parsed))) {
     parsed$node_class <- tolower(trimws(parsed$profile))
+  }
   }
 
   required <- c("rack", "ru", "device", "kind")

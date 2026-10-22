@@ -74,6 +74,7 @@ cops_inventory_import_bundle <- function(bundle, actor = "unknown") {
 
     dest <- COPS_RACKS_PATH
     res <- cops_inventory_mutate(dest, function(f) df,
+                                 create_infra = TRUE,
                                  actor = "inventory-migrate",
                                  op = "inventory_migrate_import")
     if (!isTRUE(res$ok))

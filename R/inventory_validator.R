@@ -14,6 +14,9 @@
 
 COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC IP,BMC USER,BMC CHECK"
 COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
+# v15 export/import contract (derived artifact of the registry's
+# rack_placements) — five columns, case-sensitive header.
+COPS_INVENTORY_EXPORT_HEADER <- "hostname,KH,RU,H,bmc_ip"
 
 COPS_INVENTORY_VALIDATOR_COLUMNS <- c(
   "hostname", "rack", "ru", "height", "profile",
@@ -70,6 +73,10 @@ cops_inventory_legacy_tokens <- function() {
   cops_inventory_token(strsplit(COPS_INVENTORY_LEGACY_HEADER, ",")[[1]])
 }
 
+cops_inventory_export_tokens <- function() {
+  cops_inventory_token(strsplit(COPS_INVENTORY_EXPORT_HEADER, ",")[[1]])
+}
+
 #' Detect whether a line is an inventory header.
 #'
 #' Returns:
@@ -81,6 +88,9 @@ cops_inventory_header_detect <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return(NA)
   parts <- strsplit(line, ",")[[1]]
+  if (length(parts) == 5L &&
+      all(cops_inventory_token(parts) == cops_inventory_export_tokens()))
+    return(TRUE)
   # Legacy headers carry one extra column (`type` at position 5).
   if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) &&
       length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L) {
@@ -108,6 +118,9 @@ cops_inventory_header_kind <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return("none")
   parts <- strsplit(line, ",")[[1]]
+  if (length(parts) == 5L &&
+      all(cops_inventory_token(parts) == cops_inventory_export_tokens()))
+    return("export")
   if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) &&
       length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L)
     return("none")
@@ -315,7 +328,7 @@ cops_inventory_read_raw <- function(path) {
           field = "header",
           message = paste("malformed header:", header_line)
         )
-      } else if (kind %in% c("canonical", "legacy")) {
+      } else if (kind %in% c("canonical", "legacy", "export")) {
         # The first header line sets the file convention; later matching lines
         # are simply duplicate headers to skip.
         if (header_kind == "none") header_kind <- kind
@@ -350,8 +363,14 @@ cops_inventory_read_raw <- function(path) {
       fields <- trimws(fields)
       # Legacy rows carry the removed `type` column at position 5 — drop it
       # silently rather than flagging a width error during migration.
-      if (length(fields) == length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L)
+      if (length(fields) == length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L &&
+          !identical(header_kind, "export"))
         fields <- fields[-5L]
+      # v15 export contract (hostname,KH,RU,H,bmc_ip) maps onto the
+      # canonical field positions; profile/bmc_user/bmc_check are not
+      # file fields and are skipped during validation.
+      if (identical(header_kind, "export") && length(fields) == 5L)
+        fields <- c(fields[1:4], "", fields[5], "", "")
       # Remove leading/trailing empty strings? No: empty fields are meaningful.
       if (length(fields) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) {
         issues[[length(issues) + 1L]] <- list(
@@ -417,6 +436,9 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
   if (is.null(ru_is_top)) {
     ru_is_top <- parsed$header_kind %in% c("legacy", "none")
   }
+  # The 5-column export contract carries no profile/bmc_user/bmc_check —
+  # those checks are skipped for export-kind files.
+  export_contract <- identical(parsed$header_kind, "export")
 
   if (nrow(rows) == 0L) {
     summary <- list(
@@ -536,7 +558,11 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
 
     # --- PROFILE --- the single classification field (normalized in the
     # RU pre-pass above; `profile` already holds the normalized value).
-    if (!nzchar(profile)) {
+    # The 5-column export contract has no profile column — profile is an
+    # asset attribute in the registry, not a file field.
+    if (export_contract) {
+      profile <- ""
+    } else if (!nzchar(profile)) {
       issues <- cops_issue(issues, "error", row$line_no, hostname, "profile",
                           "missing PROFILE")
       profile <- ""
@@ -562,8 +588,11 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       bmc_check <- "-"
     }
 
-    # Validate state.
-    if (!nzchar(bmc_check) || bmc_check == "-") {
+    # Validate state.  The export contract carries no CHECK column —
+    # its absence is schema, not a stale row.
+    if (export_contract) {
+      bmc_check <- ""
+    } else if (!nzchar(bmc_check) || bmc_check == "-") {
       if (nzchar(bmc_ip) || nzchar(bmc_user)) {
         issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_check",
                             "BMC IP/user present but CHECK is '-'/empty")

@@ -97,6 +97,9 @@ cops_registry_schema <- function() {
       ru TEXT,
       height TEXT,
       bmc_ip TEXT,
+      bmc_user TEXT,
+      bmc_check TEXT,
+      asset_kind TEXT DEFAULT 'server',
       lifecycle_state TEXT DEFAULT 'active',
       migration_state TEXT,
       in_inventory INTEGER DEFAULT 0,
@@ -342,6 +345,31 @@ cops_registry_schema <- function() {
     # probe (same reason idx_inventory_rows_bmc_lookup exists).
     "CREATE INDEX IF NOT EXISTS idx_inventory_rows_asset
        ON inventory_rows(asset_id)",
+    # v15: the registry becomes the AUTHORITATIVE placement store.
+    # rack_placements holds one row per placed asset; racks.csv is a
+    # controlled export and inventory_rows is the DB-projection read model.
+    # RU-span overlap is validated in R inside the write transaction
+    # (cops_placement_conflicts) — SQLite cannot express a range overlap.
+    "CREATE TABLE IF NOT EXISTS rack_placements (
+      asset_id TEXT PRIMARY KEY REFERENCES assets(asset_id)
+        ON DELETE CASCADE,
+      rack TEXT NOT NULL,
+      ru INTEGER NOT NULL,
+      height INTEGER NOT NULL DEFAULT 1,
+      placed_by TEXT,
+      placed_at TEXT,
+      updated_at TEXT,
+      source TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_rack_placements_rack
+       ON rack_placements(rack, ru)",
+    # Registered empty racks — the CSV's blank-hostname placeholder rows
+    # (rack name + unit height, no device) have no asset to bind to, so
+    # they live here and are synthesized into the inventory frame.
+    "CREATE TABLE IF NOT EXISTS racks (
+      rack TEXT PRIMARY KEY,
+      height INTEGER,
+      created_at TEXT,
+      updated_at TEXT)",
     # v14: the Active Inventory default sort is `_complete DESC,
     # hostname_nat, row_id` over the flattened inventory_rows subquery —
     # the expression index serves it directly (verified: SCAN ... USING
@@ -423,7 +451,13 @@ cops_registry_schema <- function() {
 #           the assets-list location subquery probe inventory_rows by
 #           asset_id per row; the index turns the correlated scan into an
 #           indexed lookup.
-COPS_REGISTRY_SCHEMA_VERSION <- 14L
+#  14 -> 15: canonical placement model.  rack_placements becomes the
+#           authoritative placement store (racks.csv is an export);
+#           assets gains asset_kind/bmc_user/bmc_check; lifecycle_state
+#           vocabulary becomes discovered/commissioned/decommissioned;
+#           the racks table keeps registered empty racks; inventory_rows
+#           is re-projected from assets ⋈ rack_placements.
+COPS_REGISTRY_SCHEMA_VERSION <- 15L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -447,8 +481,23 @@ cops_registry_init <- function(con = NULL) {
 
   # Fast path: a database already stamped at this schema version needs no
   # work — the CREATE/ALTER sweep below is one-time migration, not
-  # per-connection upkeep (each attempt takes a write lock).
-  if (cur >= COPS_REGISTRY_SCHEMA_VERSION) return(invisible(TRUE))
+  # per-connection upkeep (each attempt takes a write lock).  One
+  # exception: a v15 stamp with an empty rack_placements while
+  # inventory_rows still carries placed rows is a torn init (a process
+  # sourced a half-applied schema — tables + stamp, no data migration);
+  # fall through and let the v15 step repair it.
+  if (cur >= COPS_REGISTRY_SCHEMA_VERSION) {
+    torn <- cur == 15L && tryCatch({
+      p <- as.integer(DBI::dbGetQuery(con,
+        "SELECT COUNT(*) n FROM rack_placements")$n[1])
+      placed <- as.integer(DBI::dbGetQuery(con, paste0(
+        "SELECT COUNT(*) n FROM inventory_rows ",
+        "WHERE COALESCE(TRIM(rack),'') != '' ",
+        "AND COALESCE(TRIM(ru),'') != ''"))$n[1])
+      p == 0L && placed > 0L
+    }, error = function(e) FALSE)
+    if (!torn) return(invisible(TRUE))
+  }
 
   # 1) Tables (idempotent CREATE TABLE IF NOT EXISTS — raises on error).
   for (stmt in cops_registry_schema_tables()) DBI::dbExecute(con, stmt)
@@ -491,6 +540,7 @@ cops_registry_init <- function(con = NULL) {
   for (col in setdiff(ASSET_COLUMNS, c(cols, "asset_id"))) {
     type <- switch(col,
       ssh_port = "INTEGER",
+      asset_kind = "TEXT DEFAULT 'server'",
       "TEXT")
     DBI::dbExecute(con, sprintf("ALTER TABLE assets ADD COLUMN %s %s",
                                 col, type))
@@ -608,6 +658,30 @@ cops_registry_init <- function(con = NULL) {
     })
   }
 
+  # v15: canonical placement model — migrate inventory_rows into
+  # rack_placements + infra assets, then re-project the read model from
+  # the database.  One transaction; a JSON report lands in
+  # <lib_dir>/migrations/ on success.  Fail-closed like every step above.
+  # The gate is self-healing: a database already stamped v15 whose
+  # rack_placements is empty while inventory_rows still carries placed
+  # rows (a torn init — e.g. a service that sourced a half-written file)
+  # re-runs the data migration until placements exist.
+  needs_v15 <- cur < 15L
+  if (!needs_v15) {
+    needs_v15 <- tryCatch({
+      p <- as.integer(DBI::dbGetQuery(con,
+        "SELECT COUNT(*) n FROM rack_placements")$n[1])
+      placed <- as.integer(DBI::dbGetQuery(con, paste0(
+        "SELECT COUNT(*) n FROM inventory_rows ",
+        "WHERE COALESCE(TRIM(rack),'') != '' ",
+        "AND COALESCE(TRIM(ru),'') != ''"))$n[1])
+      p == 0L && placed > 0L
+    }, error = function(e) FALSE)
+  }
+  if (needs_v15) {
+    v15_rep <- cops_registry_migrate_v15(con)
+  }
+
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
   # additive column migrations: on a pre-v4 database update_jobs has no
   # parent_id yet, so creating idx_update_jobs_parent earlier aborts init
@@ -617,6 +691,9 @@ cops_registry_init <- function(con = NULL) {
   if (cur < COPS_REGISTRY_SCHEMA_VERSION) {
     DBI::dbExecute(con, sprintf("PRAGMA user_version = %d",
                                 COPS_REGISTRY_SCHEMA_VERSION))
+  }
+  if (needs_v15 && exists("v15_rep") && !is.null(v15_rep)) {
+    tryCatch(cops_registry_v15_report(v15_rep), error = function(e) NULL)
   }
   invisible(TRUE)
 }
@@ -669,7 +746,9 @@ cops_bmc_ip_ok <- function(ip) !is.na(cops_bmc_ip_normalize(ip))
 
 cops_registry_sha256 <- function(text) {
   if (requireNamespace("openssl", quietly = TRUE)) {
-    return(as.character(openssl::sha256(charToRaw(text))))
+    # as.character() on this openssl build keeps the hash/sha256 class —
+    # strip it so the value serializes (JSON) and compares as plain text.
+    return(unclass(as.character(openssl::sha256(charToRaw(text)))))
   }
   tmp <- tempfile()
   on.exit(unlink(tmp), add = TRUE)
@@ -690,7 +769,8 @@ ASSET_COLUMNS <- c(
   "status", "last_seen", "last_identity_refresh", "last_snapshot",
   "update_channel", "update_policy", "desired_version",
   "installed_version", "last_update_job", "last_update_result",
-  "rack", "ru", "height", "bmc_ip", "lifecycle_state", "migration_state",
+  "rack", "ru", "height", "bmc_ip", "bmc_user", "bmc_check", "asset_kind",
+  "lifecycle_state", "migration_state",
   "in_inventory", "inventory_present", "canonical_hostname",
   "agent_uptime_s",
   "detected_profile", "detector_schema", "detection_json", "network_json",
@@ -1078,70 +1158,12 @@ cops_inventory_revision_fast <- function(path) {
   rev
 }
 
-#' Rebuild inventory_rows from racks.csv inside one short transaction.
-#' Safe to call on every write; a refresh that sees an unchanged revision
-#' is a no-op.  Returns the stored revision.
-cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
-                                        force = FALSE) {
-  path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
-  rev <- cops_inventory_revision_fast(path)
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  cur <- tryCatch(DBI::dbGetQuery(con,
-    "SELECT COALESCE(MAX(source_revision),'') r FROM inventory_rows")$r[1],
-    error = function(e) "")
-  if (!force && nzchar(rev) && identical(rev, cur)) return(invisible(rev))
-  # Never wipe the projection when the frame builder is unavailable or
-  # errors — a headless context without rack_config.R must degrade to the
-  # last-good rows, not an empty table.
-  frame <- if (exists("cops_inventory_frame", mode = "function"))
-    tryCatch(cops_inventory_frame(path), error = function(e) NULL)
-  else NULL
-  if (is.null(frame) && nzchar(rev)) return(invisible(cur))
-  if (!is.null(frame) && nrow(frame)) {
-    # v12: normalized bmc_ip is a UNIQUE key in the projection.  A CSV
-    # with duplicate BMC IPs must degrade to first-row-wins — never a
-    # 500 on every inventory read.  Duplicate hostnames are legal data.
-    nb <- vapply(frame$bmc_ip, function(x) {
-      n <- cops_bmc_ip_normalize(x); if (is.na(n)) "" else n
-    }, character(1))
-    frame <- frame[!(nzchar(nb) & duplicated(nb)), , drop = FALSE]
-  }
-  DBI::dbWithTransaction(con, {
-    DBI::dbExecute(con, "DELETE FROM inventory_rows")
-    if (!is.null(frame) && nrow(frame)) {
-      # Batch insert — one prepared statement, column-wise params
-      # (single implicit execute-many), not per-row commits.
-      now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
-      colv <- function(nm) {
-        v <- frame[[nm]]
-        if (is.null(v)) rep("", nrow(frame)) else as.character(v)
-      }
-      DBI::dbExecute(con,
-        "INSERT INTO inventory_rows
-           (hostname, hostname_nat, bmc_ip, bmc_user, bmc_check,
-            rack, ru, height, profile, cluster,
-            asset_id, source_revision, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        params = list(
-          colv("hostname"),
-          cops_natural_key(colv("hostname")),
-          # Canonical BMC key — stored normalized so it joins exactly to
-          # assets.agent_bmc_ip (already normalized at the store boundary).
-          vapply(colv("bmc_ip"), function(x) {
-            n <- cops_bmc_ip_normalize(x)
-            if (is.na(n)) "" else n
-          }, character(1)),
-          colv("bmc_user"), colv("bmc_check"),
-          colv("rack"), colv("ru"),
-          colv("height"), colv("profile"), colv("cluster"),
-          colv("agent_asset_id"),
-          rep(rev, nrow(frame)), rep(now, nrow(frame))))
-    }
-  })
-  invisible(rev)
-}
+#' Rebuild inventory_rows from the canonical racks.csv — PRE-v15 shim.
+#' Post-v15 the projection is built from assets ⋈ rack_placements; the
+#' real implementation lives at the bottom of this file next to the v15
+#' migration helpers.  This stub stays only so grep finds the history —
+#' do not re-add a CSV projection here.
+.cops_inventory_rows_refresh_csv_removed <- TRUE
 
 #' SQL EXISTS fragment — TRUE when the aliased `assets` row has a valid
 #' active placement in `inventory_rows`: non-empty rack AND non-empty ru,
@@ -1240,4 +1262,641 @@ cops_identity_history <- function(asset_id = NULL, limit = 200L,
   cops_registry_query(con,
     "SELECT * FROM identity_history ORDER BY id DESC LIMIT ?",
     list(as.integer(limit)))
+}
+
+# ---------------------------------------------------------------------------
+# v15 — canonical placement + lifecycle model
+# ---------------------------------------------------------------------------
+#
+# The registry is the authoritative store for rack placement and lifecycle:
+#
+#   rack_placements   one row per placed asset (rack, ru, height) — RU is the
+#                     TOP unit of the device: it occupies [ru-height+1, ru].
+#   racks             registered rack names incl. empty racks (the CSV's
+#                     blank-hostname placeholder rows live here).
+#   assets            asset_kind ('server' agent-capable | 'infra' agent-less),
+#                     bmc_user/bmc_check credentials display fields, and
+#                     lifecycle_state: discovered (registered, unplaced),
+#                     commissioned (placed), decommissioned (archived —
+#                     never exported and never auto-placed).
+#   inventory_rows    read model projected from assets ⋈ rack_placements
+#                     (plus rack placeholder rows).  racks.csv is a
+#                     controlled 5-column export — never a store.
+#
+# All placement writes go through cops_inventory_mutate() (lock -> DB frame
+# -> mutate -> diff/apply -> project -> export).
+
+#' Asset lifecycle state: stored lifecycle_state reconciled against the
+#' placement predicate — an asset with a placement is commissioned, a
+#' decommissioned marker wins outright, anything else is discovered.
+COPS_ASSET_LIFECYCLE <- c("discovered", "commissioned", "decommissioned")
+
+# Stored lifecycle values that mean "parked — never placed, never
+# exported": `decommissioned` is the v15 term; `retired`/`merged` are the
+# pre-v15 spellings still written by cops_asset_retire()/merge flows and
+# filtered on throughout read_models/agent_store.
+COPS_ASSET_LIFECYCLE_PARKED <- c("decommissioned", "retired", "merged")
+
+cops_asset_lifecycle <- function(asset_id, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  row <- cops_registry_query(con,
+    "SELECT lifecycle_state FROM assets WHERE asset_id = ?",
+    list(cops_registry_str(asset_id)))
+  if (!nrow(row)) return(NA_character_)
+  st <- tolower(cops_or_dash(row$lifecycle_state[1], ""))
+  if (st %in% COPS_ASSET_LIFECYCLE_PARKED) return("decommissioned")
+  placed <- nrow(cops_registry_query(con,
+    "SELECT 1 FROM rack_placements WHERE asset_id = ? LIMIT 1",
+    list(cops_registry_str(asset_id)))) > 0L
+  if (placed) "commissioned" else "discovered"
+}
+
+#' Set an asset's lifecycle state — writes the column plus asset_history
+#' and identity_history entries, matching how other transitions audit.
+#' Decommissioning also clears any rack placement (a decommissioned asset
+#' is never exported or auto-placed).
+cops_asset_lifecycle_set <- function(asset_id, state, actor = "system",
+                                     reason = "", con = NULL) {
+  state <- tolower(cops_or_dash(state, ""))
+  if (!state %in% COPS_ASSET_LIFECYCLE)
+    stop("invalid lifecycle state: ", state, call. = FALSE)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  a <- cops_registry_get_asset(asset_id, con)
+  if (is.null(a)) return(invisible(FALSE))
+  now <- cops_registry_now()
+  DBI::dbWithTransaction(con, {
+    .cops_lifecycle_set_tx(con, asset_id, state, actor, reason, now, a)
+  })
+  invisible(TRUE)
+}
+
+# Inner transaction body — callers holding a transaction (funnel,
+# migration) use this directly.
+.cops_lifecycle_set_tx <- function(con, asset_id, state, actor, reason,
+                                   now, a = NULL) {
+  if (is.null(a)) a <- cops_registry_get_asset(asset_id, con)
+  old <- tolower(cops_or_dash(a$lifecycle_state, ""))
+  if (identical(state, "decommissioned")) {
+    cops_registry_exec(con,
+      "DELETE FROM rack_placements WHERE asset_id = ?", list(asset_id))
+    tryCatch(cops_registry_exec(con,
+      "UPDATE assets SET rack = '', ru = '', height = '' WHERE asset_id = ?",
+      list(asset_id)), error = function(e) NULL)
+  }
+  # Cache mirrors only — placement truth stays rack_placements.  The
+  # in_inventory/inventory_present flags mean "the asset has an operator
+  # inventory row" — true exactly while commissioned (the export lists
+  # commissioned placements only).  The rack/ru/height mirror always
+  # re-derives from the placements table so a funnel-side DELETE can
+  # never leave a stale mirror behind.
+  has_pl <- nrow(tryCatch(cops_registry_query(con,
+    "SELECT 1 FROM rack_placements WHERE asset_id = ?",
+    list(asset_id)), error = function(e) NULL)[1, , drop = FALSE]) > 0L
+  cops_registry_exec(con,
+    "UPDATE assets SET lifecycle_state = ?, updated_at = ?,
+       in_inventory = ?, inventory_present = ?,
+       rack = CASE WHEN ? THEN rack ELSE '' END,
+       ru   = CASE WHEN ? THEN ru   ELSE '' END,
+       height = CASE WHEN ? THEN height ELSE '' END
+     WHERE asset_id = ?",
+    list(state, now, if (identical(state, "commissioned")) 1L else 0L,
+         if (identical(state, "commissioned")) 1L else 0L,
+         has_pl, has_pl, has_pl, asset_id))
+  if (exists("cops_asset_history_write", mode = "function") ||
+      exists(".cops_asset_history_row", mode = "function")) {
+    st <- list(
+      hostname = cops_registry_str(a$canonical_hostname) %||%
+        cops_registry_str(a$os_hostname) %||% cops_registry_str(a$inventory_name),
+      profile = cops_registry_str(a$profile),
+      bmc_ip = cops_registry_str(a$agent_bmc_ip) %||% cops_registry_str(a$bmc_ip),
+      lifecycle_state = state)
+    pl <- cops_registry_query(con,
+      "SELECT rack, ru, height FROM rack_placements WHERE asset_id = ?",
+      list(asset_id))
+    if (nrow(pl)) {
+      st$rack <- cops_registry_str(pl$rack[1])
+      st$ru <- cops_registry_str(pl$ru[1])
+      st$height <- cops_registry_str(pl$height[1])
+    }
+    if (exists(".cops_asset_history_row", mode = "function")) {
+      tryCatch(.cops_asset_history_row(con, asset_id,
+        sprintf("lifecycle_%s", state), st, actor, "", now),
+        error = function(e) NULL)
+    }
+  }
+  tryCatch(cops_identity_history_write(asset_id, "lifecycle_state",
+           old, state, actor, reason, con = con), error = function(e) NULL)
+  invisible(TRUE)
+}
+
+# --- rack_placements --------------------------------------------------------
+
+#' RU-overlap check inside the caller's transaction: returns the asset_ids
+#' whose placements in `rack` overlap the span [ru-height+1, ru].
+cops_placement_conflicts <- function(con, rack, ru, height,
+                                     exclude_asset_id = NULL) {
+  rack <- cops_or_dash(rack, "")
+  ru <- suppressWarnings(as.integer(ru))
+  height <- suppressWarnings(as.integer(height))
+  if (!nzchar(rack) || is.na(ru) || is.na(height) || height < 1L ||
+      ru < 1L) return(character(0))
+  lo <- ru - height + 1L
+  rows <- cops_registry_query(con,
+    "SELECT asset_id, ru, height FROM rack_placements WHERE rack = ?",
+    list(rack))
+  if (!nrow(rows)) return(character(0))
+  hit <- rows$asset_id[
+    !is.na(rows$ru) & !is.na(rows$height) &
+      (as.integer(rows$ru) >= lo) &
+      (as.integer(rows$ru) - as.integer(rows$height) + 1L) <= ru]
+  if (!is.null(exclude_asset_id))
+    hit <- hit[hit != exclude_asset_id]
+  unique(hit)
+}
+
+#' Upsert/delete one asset's placement inside the caller's transaction.
+#' Returns list(ok, conflict = <asset_ids>).
+.cops_placement_set_tx <- function(con, asset_id, rack, ru, height,
+                                   actor, source, now) {
+  rack <- trimws(cops_or_dash(rack, ""))
+  ru <- suppressWarnings(as.integer(cops_or_dash(ru, "")))
+  height <- suppressWarnings(as.integer(cops_or_dash(height, "")))
+  if (is.na(height) || height < 1L) height <- 1L
+  if (!nzchar(rack) || is.na(ru)) {
+    cops_registry_exec(con,
+      "DELETE FROM rack_placements WHERE asset_id = ?", list(asset_id))
+    tryCatch(cops_registry_exec(con,
+      "UPDATE assets SET rack = '', ru = '', height = '' WHERE asset_id = ?",
+      list(asset_id)), error = function(e) NULL)
+    return(list(ok = TRUE, conflict = character(0), placed = FALSE))
+  }
+  conflict <- cops_placement_conflicts(con, rack, ru, height, asset_id)
+  if (length(conflict)) return(list(ok = FALSE, conflict = conflict))
+  existing <- cops_registry_query(con,
+    "SELECT asset_id, placed_at, placed_by FROM rack_placements
+     WHERE asset_id = ?", list(asset_id))
+  if (nrow(existing)) {
+    cops_registry_exec(con,
+      "UPDATE rack_placements SET rack = ?, ru = ?, height = ?,
+         updated_at = ?, source = ? WHERE asset_id = ?",
+      list(rack, ru, height, now, source, asset_id))
+  } else {
+    cops_registry_exec(con,
+      "INSERT INTO rack_placements
+         (asset_id, rack, ru, height, placed_by, placed_at, updated_at,
+          source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      list(asset_id, rack, ru, height, actor, now, now, source))
+  }
+  tryCatch(cops_registry_exec(con,
+    "UPDATE assets SET rack = ?, ru = ?, height = ? WHERE asset_id = ?",
+    list(rack, as.character(ru), as.character(height), asset_id)),
+    error = function(e) NULL)
+  list(ok = TRUE, conflict = character(0), placed = TRUE)
+}
+
+#' The canonical inventory frame — built from the registry, not the CSV.
+#' One row per non-decommissioned asset (placed and unplaced alike) plus
+#' synthesized blank-hostname rows for registered empty racks.  Columns
+#' match the legacy canonical frame: hostname, rack, ru, height, profile,
+#' bmc_ip, bmc_user, bmc_check, cluster, agent_asset_id (+ asset_kind).
+cops_inventory_frame_db <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  rows <- cops_registry_query(con, paste0(
+    "SELECT a.asset_id,",
+    " COALESCE(NULLIF(a.canonical_hostname,''),",
+    "          NULLIF(a.os_hostname,''),",
+    "          NULLIF(a.inventory_name,''), '') AS hostname,",
+    " COALESCE(p.rack,'') AS rack,",
+    " COALESCE(CAST(p.ru AS TEXT),'') AS ru,",
+    " COALESCE(CAST(p.height AS TEXT),'') AS height,",
+    " COALESCE(a.profile,'') AS profile,",
+    " COALESCE(NULLIF(a.agent_bmc_ip,''), a.bmc_ip, '') AS bmc_ip,",
+    " COALESCE(a.bmc_user,'') AS bmc_user,",
+    " COALESCE(a.bmc_check,'') AS bmc_check,",
+    " COALESCE(a.cluster,'') AS cluster,",
+    " COALESCE(a.asset_kind,'server') AS asset_kind,",
+    " COALESCE(a.lifecycle_state,'') AS lifecycle_state",
+    " FROM assets a LEFT JOIN rack_placements p ON p.asset_id = a.asset_id",
+    " WHERE COALESCE(a.lifecycle_state,'') NOT IN",
+    "   ('decommissioned','retired','merged')"))
+  # Rack placeholders: every registered rack surfaces as a blank-hostname
+  # row (same shape as the CSV-era placeholder) so rack-add/remove and the
+  # rack-name picker keep working when a rack holds no devices.
+  racks <- tryCatch(cops_registry_query(con,
+    "SELECT rack, height FROM racks"), error = function(e) NULL)
+  ph <- NULL
+  if (!is.null(racks) && nrow(racks)) {
+    ph <- data.frame(
+      asset_id = rep("", nrow(racks)),
+      hostname = rep("", nrow(racks)),
+      rack = as.character(racks$rack),
+      ru = as.character(racks$height),
+      height = as.character(racks$height),
+      profile = "", bmc_ip = "", bmc_user = "", bmc_check = "",
+      cluster = "", asset_kind = "rack", lifecycle_state = "",
+      stringsAsFactors = FALSE)
+  }
+  cols <- c("hostname", "rack", "ru", "height", "profile", "bmc_ip",
+            "bmc_user", "bmc_check", "cluster", "asset_id", "asset_kind",
+            "lifecycle_state")
+  for (nm in cols) if (!nm %in% names(rows)) rows[[nm]] <- ""
+  frame <- rbind(rows[, cols], if (!is.null(ph)) ph[, cols])
+  frame[is.na(frame)] <- ""
+  names(frame)[names(frame) == "asset_id"] <- "agent_asset_id"
+  frame
+}
+
+#' Rebuild inventory_rows from the registry frame inside ONE transaction —
+#' DELETE+INSERT under a single commit so SQLite readers (WAL snapshot
+#' isolation) always see the old or the new projection, never an empty
+#' table mid-refresh.  `source_revision` is the sha of the serialized DB
+#' frame.  `path` is accepted for call compatibility and ignored.
+cops_inventory_rows_refresh <- function(path = NULL, con = NULL,
+                                        force = FALSE) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  frame <- cops_inventory_frame_db(con)
+  # Content-equivalence: identical frames carry an identical revision and
+  # skip the rewrite entirely (same contract as the CSV-era revision gate).
+  ftxt <- paste(vapply(names(frame), function(nm)
+    paste(as.character(frame[[nm]]), collapse = "\u001f"),
+    character(1)), collapse = "\u001e")
+  rev <- cops_registry_sha256(ftxt)
+  cur <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT COALESCE(MAX(source_revision),'') r FROM inventory_rows")$r[1],
+    error = function(e) "")
+  if (!force && nzchar(rev) && identical(rev, cur) &&
+      nrow(frame) == tryCatch(as.integer(DBI::dbGetQuery(con,
+        "SELECT COUNT(*) n FROM inventory_rows")$n[1]),
+        error = function(e) -1L)) {
+    return(invisible(rev))
+  }
+  if (!is.null(frame) && nrow(frame) &&
+      "bmc_ip" %in% names(frame)) {
+    nb <- vapply(frame$bmc_ip, function(x) {
+      n <- cops_bmc_ip_normalize(x); if (is.na(n)) "" else n
+    }, character(1))
+    drop <- nzchar(nb) & duplicated(nb)
+    if (any(drop)) {
+      tryCatch(cops_audit_log("inventory_rows_bmc_dedupe",
+               target = paste(unique(nb[drop]), collapse = ","),
+               result = "warn", actor = "registry", email = FALSE),
+               error = function(e) NULL)
+      frame <- frame[!drop, , drop = FALSE]
+    }
+  }
+  DBI::dbWithTransaction(con, {
+    DBI::dbExecute(con, "DELETE FROM inventory_rows")
+    if (nrow(frame)) {
+      now <- cops_registry_now()
+      colv <- function(nm) {
+        v <- frame[[nm]]
+        if (is.null(v)) rep("", nrow(frame)) else as.character(v)
+      }
+      DBI::dbExecute(con,
+        "INSERT INTO inventory_rows
+           (hostname, hostname_nat, bmc_ip, bmc_user, bmc_check,
+            rack, ru, height, profile, cluster,
+            asset_id, source_revision, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params = list(
+          colv("hostname"),
+          cops_natural_key(colv("hostname")),
+          vapply(colv("bmc_ip"), function(x) {
+            n <- cops_bmc_ip_normalize(x)
+            if (is.na(n)) "" else n
+          }, character(1)),
+          colv("bmc_user"), colv("bmc_check"),
+          colv("rack"), colv("ru"),
+          colv("height"), colv("profile"), colv("cluster"),
+          colv("agent_asset_id"),
+          rep(rev, nrow(frame)), rep(now, nrow(frame))))
+    }
+  })
+  invisible(rev)
+}
+
+# --- v15 data migration -----------------------------------------------------
+
+#' Plan the v15 migration against the current inventory_rows projection.
+#' Pure read — used by the registry init step and the migrate tool's
+#' dry-run.  Returns a per-row plan plus summary counts.
+cops_registry_v15_plan <- function(con) {
+  inv <- tryCatch(cops_registry_query(con,
+    "SELECT row_id, asset_id, hostname, bmc_ip, bmc_user, bmc_check,
+            rack, ru, height, profile, cluster
+       FROM inventory_rows"), error = function(e) NULL)
+  assets <- cops_registry_query(con,
+    "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
+            agent_bmc_ip, bmc_ip, profile, bmc_user, bmc_check,
+            lifecycle_state, agent_id, asset_kind
+       FROM assets")
+  rows <- list()
+  counts <- list(placed = 0L, infra_created = 0L, unmatched = 0L,
+                 conflicts = 0L, placeholders = 0L, blank = 0L,
+                 pdu_bay = 0L)
+  if (!is.null(inv) && nrow(inv)) {
+    for (i in seq_len(nrow(inv))) {
+      r <- as.list(inv[i, , drop = FALSE])
+      hn <- trimws(cops_or_dash(r$hostname, ""))
+      rack <- trimws(cops_or_dash(r$rack, ""))
+      ru <- trimws(cops_or_dash(r$ru, ""))
+      entry <- list(row = r, action = "none", bind_asset = NULL)
+      if (!nzchar(hn) && nzchar(rack)) {
+        entry$action <- "rack_placeholder"
+        counts$placeholders <- counts$placeholders + 1L
+      } else if (!nzchar(rack) || !nzchar(ru)) {
+        # Unplaced rows bind or become discovered infra assets — they are
+        # never silently dropped.
+        entry$bind_asset <- .cops_v15_bind(r, assets)
+        if (is.null(entry$bind_asset$asset_id) &&
+            !isTRUE(entry$bind_asset$ambiguous)) {
+          entry$action <- "infra_create_unplaced"
+          counts$infra_created <- counts$infra_created + 1L
+        } else if (isTRUE(entry$bind_asset$ambiguous)) {
+          entry$action <- "unmatched_ambiguous"
+          counts$unmatched <- counts$unmatched + 1L
+        } else {
+          entry$action <- "unplaced"
+        }
+        counts$blank <- counts$blank + 1L
+      } else {
+        entry$bind_asset <- .cops_v15_bind(r, assets)
+        # Vertical-PDU bay rows (ru "1.1"-"1.4") are zero-U placements the
+        # integer-RU model cannot express — rack_pdus.csv owns bay
+        # bindings.  Bind the asset, report the row, place nothing.
+        if (grepl("^1\\.[1-4]$", ru)) {
+          entry$action <- "pdu_bay"
+          counts$pdu_bay <- counts$pdu_bay + 1L
+        } else if (is.null(entry$bind_asset$asset_id)) {
+          if (isTRUE(entry$bind_asset$ambiguous)) {
+            entry$action <- "unmatched_ambiguous"
+            counts$unmatched <- counts$unmatched + 1L
+          } else {
+            entry$action <- "infra_create"
+            counts$infra_created <- counts$infra_created + 1L
+          }
+        } else {
+          entry$action <- "place"
+          counts$placed <- counts$placed + 1L
+        }
+      }
+      rows[[length(rows) + 1L]] <- entry
+    }
+  }
+  list(rows = rows, counts = counts, assets = assets)
+}
+
+#' Bind one projected inventory row to an asset: projected asset_id first,
+#' then normalized bmc_ip == agent_bmc_ip, then a unique case-insensitive
+#' hostname match across canonical/os/inventory names.  Hostname binding
+#' deliberately beats infra-asset creation — a row named like an existing
+#' asset is that asset's placement.
+.cops_v15_bind <- function(r, assets) {
+  aid <- cops_registry_str(r$asset_id)
+  if (!is.na(aid) && nzchar(aid) &&
+      aid %in% assets$asset_id) {
+    return(list(asset_id = aid, bound_by = "asset_id"))
+  }
+  nb <- cops_bmc_ip_normalize(cops_or_dash(r$bmc_ip, ""))
+  if (!is.na(nb)) {
+    hit <- which(vapply(assets$agent_bmc_ip, function(x) {
+      n <- cops_bmc_ip_normalize(x); !is.na(n) && n == nb
+    }, logical(1)))
+    if (length(hit) == 1L)
+      return(list(asset_id = assets$asset_id[hit], bound_by = "bmc_ip"))
+    if (length(hit) > 1L)
+      return(list(asset_id = NULL, ambiguous = TRUE, bound_by = "bmc_ip"))
+  }
+  hn <- tolower(trimws(cops_or_dash(r$hostname, "")))
+  if (nzchar(hn)) {
+    match_name <- function(v) {
+      lv <- tolower(trimws(as.character(v)))
+      lv[is.na(lv)] <- ""
+      nzchar(lv) & lv == hn
+    }
+    hit <- which(match_name(assets$canonical_hostname) |
+                 match_name(assets$os_hostname) |
+                 match_name(assets$inventory_name))
+    if (length(hit) == 1L)
+      return(list(asset_id = assets$asset_id[hit], bound_by = "hostname"))
+    if (length(hit) > 1L)
+      return(list(asset_id = NULL, ambiguous = TRUE, bound_by = "hostname"))
+  }
+  list(asset_id = NULL, ambiguous = FALSE)
+}
+
+#' Apply the v15 plan inside ONE transaction and rebuild inventory_rows.
+#' Called from cops_registry_init() when user_version < 15 — re-running on
+#' a v15-stamped database is a no-op (init fast-paths out before this).
+cops_registry_migrate_v15 <- function(con) {
+  plan <- cops_registry_v15_plan(con)
+  counts <- plan$counts
+  now <- cops_registry_now()
+  report <- c(list(schema = 15L, at = now), counts,
+              list(details = list()))
+  DBI::dbWithTransaction(con, {
+    for (entry in plan$rows) {
+      r <- entry$row
+      hn <- trimws(cops_or_dash(r$hostname, ""))
+      rack <- trimws(cops_or_dash(r$rack, ""))
+      ru <- suppressWarnings(as.integer(trimws(cops_or_dash(r$ru, ""))))
+      height <- suppressWarnings(as.integer(trimws(
+        cops_or_dash(r$height, ""))))
+      if (is.na(height) || height < 1L) height <- 1L
+
+      if (identical(entry$action, "rack_placeholder")) {
+        cops_registry_exec(con,
+          "INSERT OR IGNORE INTO racks (rack, height, created_at,
+             updated_at) VALUES (?, ?, ?, ?)",
+          list(rack, if (is.na(ru)) height else ru, now, now))
+        next
+      }
+      if (identical(entry$action, "unplaced")) {
+        # Bound unplaced row -> lifecycle discovered, no placement.
+        .cops_lifecycle_set_tx(con, entry$bind_asset$asset_id,
+                               "discovered", "v15-migration",
+                               "v15 placement migration", now)
+        next
+      }
+      if (identical(entry$action, "pdu_bay") &&
+          !is.null(entry$bind_asset$asset_id)) {
+        # Bound vertical-PDU bay row: the bay claim lives in
+        # rack_pdus.csv; the asset stays discovered, no placement.
+        .cops_lifecycle_set_tx(con, entry$bind_asset$asset_id,
+                               "discovered", "v15-migration",
+                               "v15 placement migration", now)
+        report$details[[length(report$details) + 1L]] <- list(
+          hostname = hn, action = "pdu_bay",
+          reason = sprintf(
+            "vertical-PDU bay '%s' — bay binding lives in rack_pdus.csv",
+            cops_or_dash(r$ru, "")))
+        next
+      }
+      # An UNBOUND bay row falls through to the infra-create path below
+      # (discovered, never silently dropped).
+
+      aid <- entry$bind_asset$asset_id
+      if (is.null(aid)) {
+        if (isTRUE(entry$bind_asset$ambiguous)) {
+          report$details[[length(report$details) + 1L]] <- list(
+            hostname = hn, action = "skipped",
+            reason = "ambiguous hostname — multiple assets match")
+          next
+        }
+        # Unbound row -> agent-less infra asset, seeded by hostname so a
+        # re-run produces the same ids.  Placed rows commission; blank-
+        # rack rows stay discovered (present, just not placed).
+        aid <- cops_asset_new_id(seed = paste0("infra:", tolower(hn)))
+        if (aid %in% plan$assets$asset_id ||
+            nrow(cops_registry_query(con,
+              "SELECT 1 FROM assets WHERE asset_id = ?", list(aid)))) {
+          aid <- cops_asset_new_id()
+        }
+        new_lifecycle <- if (entry$action %in%
+            c("infra_create_unplaced", "pdu_bay"))
+          "discovered" else "commissioned"
+        nb <- cops_bmc_ip_normalize(cops_or_dash(r$bmc_ip, ""))
+        cops_registry_upsert_asset(list(
+          asset_id = aid,
+          inventory_name = hn,
+          canonical_hostname = hn,
+          profile = if (exists("cops_profile_normalize",
+                               mode = "function"))
+            cops_profile_normalize(cops_or_dash(r$profile, "generic"))
+            else cops_or_dash(r$profile, "generic"),
+          bmc_ip = if (is.na(nb)) cops_or_dash(r$bmc_ip, "") else nb,
+          bmc_user = cops_or_dash(r$bmc_user, ""),
+          bmc_check = cops_or_dash(r$bmc_check, ""),
+          cluster = cops_or_dash(r$cluster, ""),
+          asset_kind = "infra",
+          lifecycle_state = new_lifecycle,
+          status = "inventory_only"), con = con)
+        if (exists(".cops_asset_history_row", mode = "function"))
+          tryCatch(.cops_asset_history_row(con, aid, "migrated",
+            list(hostname = hn, rack = rack, ru = r$ru, height = r$height,
+                 profile = cops_or_dash(r$profile, ""),
+                 bmc_ip = cops_or_dash(r$bmc_ip, ""),
+                 lifecycle_state = new_lifecycle),
+            "v15-migration", "", now), error = function(e) NULL)
+        plan$assets <- rbind(plan$assets, data.frame(
+          asset_id = aid, canonical_hostname = hn, os_hostname = "",
+          inventory_name = hn, agent_bmc_ip = "", bmc_ip = "",
+          profile = "", bmc_user = "", bmc_check = "",
+          lifecycle_state = new_lifecycle, agent_id = "",
+          asset_kind = "infra", stringsAsFactors = FALSE))
+        if (entry$action %in% c("infra_create_unplaced", "pdu_bay")) next
+      }
+
+      # Placement (bound asset or freshly-created infra).
+      if (is.na(ru)) {
+        report$details[[length(report$details) + 1L]] <- list(
+          hostname = hn, action = "skipped",
+          reason = sprintf("non-integer ru '%s' (bay-shaped placement)",
+                           cops_or_dash(r$ru, "")))
+        counts$conflicts <- counts$conflicts + 1L
+        next
+      }
+      conflict <- cops_placement_conflicts(con, rack, ru, height, aid)
+      if (length(conflict)) {
+        report$details[[length(report$details) + 1L]] <- list(
+          hostname = hn, action = "skipped",
+          reason = sprintf("RU span overlaps %s at %s U%d",
+                           paste(conflict, collapse = ","), rack, ru))
+        counts$conflicts <- counts$conflicts + 1L
+        next
+      }
+      .cops_placement_set_tx(con, aid, rack, ru, height,
+                             "v15-migration", "v15-migration", now)
+      .cops_lifecycle_set_tx(con, aid, "commissioned",
+                             "v15-migration", "v15 placement migration",
+                             now)
+
+      # Field copy: fill only blanks — never overwrite a live agent's
+      # facts (agent-owned profile stays when the asset has an agent).
+      a <- cops_registry_get_asset(aid, con)
+      upd <- list()
+      cur_prof <- cops_or_dash(a$profile, "")
+      if (!nzchar(cur_prof) || identical(cur_prof, "generic")) {
+        if (!nzchar(cops_or_dash(a$agent_id, ""))) {
+          newp <- if (exists("cops_profile_normalize", mode = "function"))
+            cops_profile_normalize(cops_or_dash(r$profile, ""))
+            else cops_or_dash(r$profile, "")
+          if (nzchar(newp)) upd$profile <- newp
+        }
+      }
+      for (f in c("bmc_user", "bmc_check")) {
+        if (!nzchar(cops_or_dash(a[[f]], "")) &&
+            nzchar(cops_or_dash(r[[f]], "")))
+          upd[[f]] <- cops_or_dash(r[[f]], "")
+      }
+      # A bound asset with no BMC key inherits the row's bmc_ip (operator
+      # identity); agent-reported BMC is never overwritten.
+      if (!nzchar(cops_or_dash(a$bmc_ip, "")) &&
+          !nzchar(cops_or_dash(a$agent_bmc_ip, ""))) {
+        nb <- cops_bmc_ip_normalize(cops_or_dash(r$bmc_ip, ""))
+        if (!is.na(nb)) upd$bmc_ip <- nb
+      }
+      if (!nzchar(cops_or_dash(a$cluster, "")) &&
+          nzchar(cops_or_dash(r$cluster, "")))
+        upd$cluster <- cops_or_dash(r$cluster, "")
+      if (length(upd)) {
+        upd$asset_id <- aid
+        cops_registry_upsert_asset(upd, con = con)
+      }
+    }
+
+    # Lifecycle restatement for every asset touched or untouched by rows:
+    # active -> discovered (commissioned iff placed); retired ->
+    # decommissioned.  lifecycle_state already set above stays.
+    cops_registry_exec(con,
+      "UPDATE assets SET lifecycle_state = 'decommissioned'
+         WHERE COALESCE(lifecycle_state,'') = 'retired'")
+    cops_registry_exec(con,
+      "UPDATE assets SET lifecycle_state = 'discovered'
+         WHERE COALESCE(lifecycle_state,'') IN ('', 'active')
+           AND asset_id NOT IN (SELECT asset_id FROM rack_placements)")
+    cops_registry_exec(con,
+      "UPDATE assets SET lifecycle_state = 'commissioned'
+         WHERE COALESCE(lifecycle_state,'') IN ('', 'active', 'discovered')
+           AND asset_id IN (SELECT asset_id FROM rack_placements)")
+  })
+
+  # Re-project the read model from the DB (DELETE+INSERT, one txn).
+  cops_inventory_rows_refresh(con = con, force = TRUE)
+
+  # Counts the caller reports.
+  report$counts <- counts
+  report
+}
+
+#' Persist the v15 migration report beside the registry.
+cops_registry_v15_report <- function(report) {
+  dir <- file.path(dirname(cops_registry_path()), "migrations")
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE, mode = "0750")
+  path <- file.path(dir, sprintf("v15-placements-%s.json",
+    format(Sys.time(), "%Y%m%dT%H%M%SZ", tz = "UTC")))
+  c <- report$counts %||% report[c("placed", "infra_created", "unmatched",
+                                   "conflicts", "placeholders", "blank",
+                                   "pdu_bay")]
+  out <- list(schema = 15L, at = report$at %||% cops_registry_now(),
+              placed = c$placed %||% 0L,
+              infra_created = c$infra_created %||% 0L,
+              unmatched = c$unmatched %||% 0L,
+              conflicts = c$conflicts %||% 0L,
+              placeholders = c$placeholders %||% 0L,
+              blank = c$blank %||% 0L,
+              pdu_bay = c$pdu_bay %||% 0L,
+              details = report$details %||% list())
+  writeLines(jsonlite::toJSON(out, pretty = TRUE, auto_unbox = TRUE),
+             path, useBytes = TRUE)
+  path
 }

@@ -26,7 +26,8 @@ Legacy SSH/pdsh collection remains only behind explicit migration/fallback setti
 | `R/api_health_ui.R` | Config → API Health panel (route latency/failure metrics + dependency probes) |
 | `R/collect.R` | Fleet collection orchestration, parsers, normalization, merge, source-state handling |
 | `R/cache.R` | Snapshot cache/read path |
-| `R/inventory.R`, rack config modules | Inventory and physical layout |
+| `R/inventory.R`, `R/rack_config.R`, rack config modules | Inventory and physical layout |
+| `R/inventory_csv.R`, `R/inventory_live_sync.R` | racks.csv 5-column export/import contract + `cops_inventory_mutate` write funnel; placement truth is `rack_placements` in the registry (schema v15) — see `docs/inventory-canonical.md` |
 | `R/network*.R` | Network normalized model, topology, findings, UI |
 | `R/node_ui.R`, `R/topology.R` | Node drawer and hardware topology |
 | `R/service_monitor.R` | Exporter-based watched-service monitoring |

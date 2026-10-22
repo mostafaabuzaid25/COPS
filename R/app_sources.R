@@ -129,9 +129,12 @@ COPS_R_SOURCES <- c(
 "R/services/agent_update_service.R",
 # Canonical inventory writer validation — loaded before any write path.
 "R/inventory_validator.R",
-# racks.csv live-truth sync: normalized in-band BMC IP is the only
-# agent-inventory key; live hostname/profile hydrate the canonical CSV,
-# placement stays operator-owned, offline rows are preserved.
+# racks.csv controlled export/import contract (5-column) — the registry's
+# rack_placements are authoritative; the file is an operator artifact.
+"R/inventory_csv.R",
+# Registry-authoritative inventory mutation + live sync — normalized
+# in-band BMC IP is the only agent-inventory key; placement lives in
+# rack_placements, racks.csv is the derived export.
 "R/inventory_live_sync.R",
 # Active Inventory row-editor helpers: canonical profile/rack choices,
 # rack-name validation, save-preview diff, snapshot conflict contract —

@@ -1596,6 +1596,24 @@ cops_collect_nodes <- function(racks = NULL) {
 # ---------------------------------------------------------------------------
 
 cops_read_inventory <- function(path = COPS_RACKS_PATH) {
+  # v15: the canonical racks.csv is a derived export — reads for the
+  # canonical path come from the registry frame (assets ⋈
+  # rack_placements), which also fills identity/derived columns live.
+  canonical <- nzchar(path) && exists("COPS_RACKS_PATH") &&
+    identical(normalizePath(path, mustWork = FALSE),
+              normalizePath(COPS_RACKS_PATH, mustWork = FALSE))
+  if (canonical &&
+      exists("cops_inventory_frame_db", mode = "function") &&
+      exists("cops_inventory_frame", mode = "function")) {
+    df <- tryCatch(cops_inventory_frame(path), error = function(e) NULL)
+    if (!is.null(df) && nrow(df)) {
+      if (!"device" %in% names(df)) df$device <- df$hostname
+      if ("profile" %in% names(df)) df$profile <- tolower(df$profile)
+      if (exists("cops_retired_filter_inventory", mode = "function"))
+        df <- cops_retired_filter_inventory(df)
+      return(df)
+    }
+  }
   if (!cops_fs_exists(path)) return(NULL)
   df <- tryCatch(
     read.csv(path, stringsAsFactors = FALSE, strip.white = TRUE,
@@ -1607,6 +1625,10 @@ cops_read_inventory <- function(path = COPS_RACKS_PATH) {
   # Canonical column names include 'hostname'.  Support legacy 'device' as well.
   if ("hostname" %in% names(df) && !("device" %in% names(df))) df$device <- df$hostname
   if ("device" %in% names(df) && !("hostname" %in% names(df))) df$hostname <- df$device
+  # 5-column export contract (hostname,KH,RU,H,bmc_ip) — map KH/RU/H.
+  if ("KH" %in% names(df) && !"rack" %in% names(df)) df$rack <- df$KH
+  if ("RU" %in% names(df) && !"ru" %in% names(df)) df$ru <- df$RU
+  if ("H" %in% names(df) && !"height" %in% names(df)) df$height <- df$H
 
   # Drop any row that literally repeats the header (case-insensitive header row in data).
   is_header <- tolower(trimws(df$hostname[1])) == "hostname" &&

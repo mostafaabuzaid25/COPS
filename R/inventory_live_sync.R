@@ -1,19 +1,26 @@
-# R/inventory_live_sync.R — racks.csv live-truth synchronization.
+# R/inventory_live_sync.R — registry-authoritative inventory mutation.
 #
-# FINAL MODEL: racks.csv is the canonical current inventory.  For
-# Agent-managed servers the normalized in-band BMC IP (assets.agent_bmc_ip)
-# is the one inventory key — never hostname/agent_id/alias/fqdn/slurm.
+# MODEL (schema v15): the agent registry database is the authoritative
+# store for rack placement and lifecycle — rack_placements holds one row
+# per placed asset, assets carry lifecycle_state
+# (discovered/commissioned/decommissioned) and the bmc_user/bmc_check
+# operator fields, and racks holds registered empty racks.  racks.csv is
+# a CONTROLLED EXPORT (5 columns: hostname,KH,RU,H,bmc_ip) — reads that
+# still need the file get the export; placement truth never lives there.
 #
-#   live agent rows ──(normalized BMC key)──> upsert into racks.csv
+#   live agent facts ──> assets (heartbeat/enroll) ──> projection
+#   operator writes  ──> cops_inventory_mutate() ──> DB txn -> project
+#                                                    -> CSV export
 #
-# Live truth owns hostname / bmc_ip / profile; the operator owns
-# rack / ru / height / bmc_user / bmc_check.  Offline rows are preserved
-# byte-for-byte.  Live agents with no matching row are appended with blank
-# placement ("Not placed" is a row property, not a state machine).
+# Live sync no longer writes the CSV or appends rows: live identity is
+# already stored on assets by the heartbeat path, so a sync pass is
+# simply refresh-the-projection + conditional re-export.  The BMC
+# collision diagnostic (multi-claimant normalized BMC key) is preserved.
 #
 # Sync is LOCAL: registry + file only — no network calls, no fleet job.
-# Writes are coalesced (dirty mark + interval), content-compared (no mtime
-# churn when equivalent), single-backup (.prev) and atomic (temp+rename).
+# Writes are coalesced (dirty mark + interval), content-compared (no
+# mtime churn when equivalent), single-backup (.prev) and atomic
+# (temp+rename).
 
 .cops_inv_sync <- new.env(parent = emptyenv())
 .cops_inv_sync$dirty <- FALSE
@@ -133,8 +140,11 @@ cops_inventory_live_by_bmc <- function(assets = NULL) {
        else NULL)
 }
 
-#' Read racks.csv as a raw canonical frame (file columns only, all
-#' character, no derivation).
+#' Read an inventory CSV as a raw canonical frame (canonical file-column
+#' names, all character, no derivation).  Both headers are understood:
+#' the current 5-column contract (hostname,KH,RU,H,bmc_ip — KH/RU/H map
+#' to rack/ru/height) and the legacy 8-column file
+#' (hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check).
 cops_inventory_csv_read <- function(path) {
   if (!nzchar(path) || !file.exists(path)) {
     return(as.data.frame(setNames(
@@ -148,6 +158,13 @@ cops_inventory_csv_read <- function(path) {
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame))
     frame$hostname <- frame$device
+  # 5-column contract aliases.
+  if ("KH" %in% names(frame) && !"rack" %in% names(frame))
+    frame$rack <- frame$KH
+  if ("RU" %in% names(frame) && !"ru" %in% names(frame))
+    frame$ru <- frame$RU
+  if ("H" %in% names(frame) && !"height" %in% names(frame))
+    frame$height <- frame$H
   for (col in COPS_INVENTORY_FILE_COLUMNS)
     if (!col %in% names(frame)) frame[[col]] <- ""
   frame[is.na(frame)] <- ""
@@ -208,20 +225,13 @@ cops_inventory_unlock <- function(lock) {
   invisible(TRUE)
 }
 
-#' Frame-level live overlay — the ONLY live-identity application.
-#' Pure normalized-BMC-key matching: a frame row whose bmc_ip is claimed
-#' by exactly one live agent takes that agent's hostname/profile (and
-#' normalized bmc_ip); rack/ru/height/bmc_user/bmc_check are never
-#' touched.  Rows with no live claim — including blank-BMC rows whose
-#' hostname happens to equal an agent's — are byte-preserved (offline
-#' rows are immutable).  Unclaimed live agents append unplaced rows —
-#' BMC'd agents keyed by normalized bmc_ip; BMC-less agents keyed by
-#' canonical hostname (a BMC-less node has no other identity — the row
-#' binds live through cops_inventory_derive, rack/RU still
-#' operator-owned).  No alias or fuzzy matching anywhere.
-#'
-#' Shared by cops_inventory_live_sync() (file pass) and
-#' cops_inventory_mutate() (live-truth overlay on every operator write).
+#' Frame-level live overlay — DIAGNOSTICS ONLY under the v15 model.
+#' Live identity (hostname/profile/bmc_ip) is written to assets by the
+#' heartbeat/enroll path itself; nothing here mutates the frame or the
+#' CSV.  The frame passes through unchanged and the report carries the
+#' collision diagnostics (multi-claimant BMC keys / hostnames are a
+#' fail-safe integrity signal, never an auto-merge).  Kept for call-site
+#' and report-field compatibility.
 #' Returns list(frame, report).
 cops_inventory_live_apply <- function(frame, assets = NULL) {
   live <- cops_inventory_live_by_bmc(assets)
@@ -238,100 +248,13 @@ cops_inventory_live_apply <- function(frame, assets = NULL) {
     hostname_collisions = live$hostname_collisions,
     appended_hosts = character(0),
     changed_rows = character(0))
-
-  consumed <- new.env(parent = emptyenv())
   if (nrow(frame)) {
     for (i in seq_len(nrow(frame))) {
       nbmc <- cops_bmc_ip_normalize(frame$bmc_ip[i])
-      if (is.na(nbmc)) {
-        # Blank-BMC row — no key, never touched (a matching live hostname
-        # is irrelevant; the one-time migration reconciles those).
+      if (is.na(nbmc) || is.null(live_by[[nbmc]]))
         report$offline_preserved <- report$offline_preserved + 1L
-        next
-      }
-      a <- live_by[[nbmc]]
-      if (is.null(a)) {
-        # Valid BMC, no live agent — offline/manual row: sacred.
-        report$offline_preserved <- report$offline_preserved + 1L
-        next
-      }
-      consumed[[nbmc]] <- TRUE
-      report$matched <- report$matched + 1L
-      # Live identity: agent's own hostname (OS first, then inventory).
-      hn <- cops_registry_str(a$os_hostname)
-      if (is.na(hn) || !nzchar(hn)) hn <- cops_registry_str(a$inventory_name)
-      if (!is.na(hn) && nzchar(hn) && !identical(frame$hostname[i], hn)) {
-        frame$hostname[i] <- hn
-        report$hostname_updated <- report$hostname_updated + 1L
-        report$changed_rows <- c(report$changed_rows, hn)
-      }
-      # Live profile: final resolved agent profile, normalized; never the
-      # `auto` policy token and never blank over an existing cell.
-      prof <- cops_profile_normalize(cops_registry_str(a$profile))
-      if (!is.na(prof) && nzchar(prof) && prof != "auto" &&
-          !identical(tolower(frame$profile[i]), prof)) {
-        frame$profile[i] <- prof
-        report$profile_updated <- report$profile_updated + 1L
-      }
-      if (!identical(frame$bmc_ip[i], nbmc)) {
-        frame$bmc_ip[i] <- nbmc
-        report$bmc_normalized <- report$bmc_normalized + 1L
-      }
-      # rack/ru/height/bmc_user/bmc_check are never touched — operator-owned.
-    }
-  }
-
-  # Live agents with no canonical row: append a canonical Not-placed row,
-  # natural hostname order.  A duplicate hostname is legal data (the
-  # projection indexes it non-uniquely) — identity is the BMC key.
-  unmatched <- setdiff(ls(live_by), ls(consumed))
-  if (length(unmatched)) {
-    rows <- lapply(unmatched, function(nbmc) {
-      a <- live_by[[nbmc]]
-      hn <- cops_registry_str(a$os_hostname)
-      if (is.na(hn) || !nzchar(hn)) hn <- cops_registry_str(a$inventory_name)
-      if (is.na(hn)) hn <- ""
-      prof <- cops_profile_normalize(cops_registry_str(a$profile))
-      if (is.na(prof) || !nzchar(prof) || prof == "auto") prof <- "generic"
-      list(hostname = hn, rack = "", ru = "", height = "",
-           profile = prof, bmc_ip = nbmc, bmc_user = "", bmc_check = "")
-    })
-    ord <- order(cops_natural_key(vapply(rows, function(r) r$hostname,
-                                         character(1))))
-    for (r in rows[ord]) {
-      frame <- rbind(frame, as.data.frame(r, stringsAsFactors = FALSE))
-      report$appended <- report$appended + 1L
-      report$appended_hosts <- c(report$appended_hosts, r$hostname)
-    }
-  }
-
-  # Live agents with no BMC identity still get an inventory record — a
-  # Not-placed row carrying the agent's canonical hostname (the only
-  # identity a BMC-less node has).  A frame row already bearing that
-  # hostname is the record — never duplicated; the projection binds it
-  # live.  Hostname-collided agents never append (ambiguous claim, same
-  # fail-safe as collided BMC keys).
-  if (length(ls(live_hn))) {
-    have <- tolower(trimws(frame$hostname))
-    rows <- lapply(ls(live_hn), function(key) {
-      if (key %in% have) return(NULL)
-      a <- live_hn[[key]]
-      hn <- cops_registry_str(a$os_hostname)
-      if (is.na(hn) || !nzchar(hn)) hn <- cops_registry_str(a$inventory_name)
-      if (is.na(hn)) hn <- ""
-      prof <- cops_profile_normalize(cops_registry_str(a$profile))
-      if (is.na(prof) || !nzchar(prof) || prof == "auto") prof <- "generic"
-      list(hostname = hn, rack = "", ru = "", height = "",
-           profile = prof, bmc_ip = "", bmc_user = "", bmc_check = "")
-    })
-    rows <- Filter(Negate(is.null), rows)
-    ord <- order(cops_natural_key(vapply(rows, function(r) r$hostname,
-                                         character(1))))
-    for (r in rows[ord]) {
-      frame <- rbind(frame, as.data.frame(r, stringsAsFactors = FALSE))
-      report$appended <- report$appended + 1L
-      report$appended_no_bmc <- report$appended_no_bmc + 1L
-      report$appended_hosts <- c(report$appended_hosts, r$hostname)
+      else
+        report$matched <- report$matched + 1L
     }
   }
   list(frame = frame, report = report)
@@ -376,12 +299,14 @@ cops_inventory_live_hosts <- function() {
   if (is.null(live)) character(0) else ls(live$no_bmc)
 }
 
-#' THE inventory sync: live agents upsert into racks.csv by normalized
-#' BMC key.  Local only — never a network call.  Serialized through the
-#' inventory lock so a heartbeat pass can never interleave with an
-#' operator save and lose rows.
+#' THE inventory sync — v15 semantics.  Live agents never write the CSV:
+#' identity facts already landed on `assets` via the heartbeat path, so a
+#' sync pass is (a) refresh the inventory_rows projection from the DB,
+#' (b) re-export racks.csv ONLY when the exported text changed,
+#' (c) audit any live BMC-key collisions.  No appends anywhere: an
+#' unplaced asset is simply an asset without a rack_placements row.
 #'
-#' dry_run = TRUE returns the full report without touching the file.
+#' dry_run = TRUE computes the export diff without touching the file.
 cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
                                      assets = NULL) {
   path <- path %||% (if (exists("COPS_RACKS_PATH")) COPS_RACKS_PATH else "")
@@ -392,42 +317,172 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
     else cops_inventory_lock(path, timeout_s = 2)
   if (is.null(lock) && !dry_run) return(NULL)   # writer busy — keep dirty
   on.exit(if (!is.null(lock)) cops_inventory_unlock(lock))
-  frame <- cops_inventory_csv_read(path)
-  if (is.null(frame)) return(NULL)
+  con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                  error = function(e) NULL)
+  if (is.null(con)) return(NULL)
+  on.exit(cops_registry_close(con), add = TRUE)
 
-  applied <- cops_inventory_live_apply(frame, assets)
-  frame <- applied$frame
+  # Live diagnostics — multi-claimant keys audited, never merged.
+  live <- cops_inventory_live_by_bmc(assets)
+  applied <- cops_inventory_live_apply(data.frame(), assets = assets)
+
+  tryCatch(cops_inventory_rows_refresh(con = con),
+           error = function(e) NULL)
+
   report <- c(list(path = path, dry_run = isTRUE(dry_run),
-                   rows = nrow(frame), changed = FALSE),
+                   changed = FALSE, csv_exported = FALSE),
               applied$report)
-
-  # Content-equivalence gate: no churn when nothing changed.
+  new_text <- cops_racks_csv_text(con)
+  if (is.null(new_text)) {
+    report$error <- "export render failed"
+    return(report)
+  }
   before <- tryCatch(paste(readLines(path, warn = FALSE), collapse = "\n"),
                      error = function(e) "")
-  after <- cops_inventory_csv_text(frame)
-  report$changed <- !identical(before, after)
-  if (dry_run || !report$changed) return(report)
-
-  # Bounded single backup, then atomic replace.
-  tryCatch(file.copy(path, paste0(path, ".prev"), overwrite = TRUE),
-           error = function(e) NULL)
-  ok <- cops_inventory_write(frame, path)
-  report$changed <- isTRUE(ok)
+  report$changed <- !identical(before, new_text)
+  if (dry_run || !report$changed) {
+    cops_inventory_live_audit(report)
+    return(report)
+  }
+  # Never let an automatic pass export an empty placement set over a
+  # populated file: zero rack_placements + a file that still carries
+  # placed rows means the v15 data migration has not populated the DB
+  # yet — not an operator clear (explicit clears go through
+  # cops_inventory_mutate, which exports unconditionally).
+  n_pl <- tryCatch(as.integer(DBI::dbGetQuery(con,
+    "SELECT COUNT(*) n FROM rack_placements")$n[1]),
+    error = function(e) 0L)
+  if (n_pl == 0L) {
+    file_placed <- tryCatch({
+      d <- utils::read.csv(path, stringsAsFactors = FALSE,
+                           colClasses = "character", check.names = FALSE)
+      rk <- if ("rack" %in% names(d)) d$rack else d$KH
+      hn <- d$hostname
+      sum(nzchar(trimws(rk)) & nzchar(trimws(hn)), na.rm = TRUE)
+    }, error = function(e) 0L)
+    if (file_placed > 0L) {
+      report$csv_exported <- FALSE
+      report$error <- paste("export deferred — rack_placements is empty",
+        "while the file still places devices (pre-migration state)")
+      tryCatch(cops_audit_log("inventory_csv_export",
+               target = basename(path), result = "warn",
+               detail = list(reason = report$error),
+               actor = "inventory-sync", email = FALSE),
+               error = function(e) NULL)
+      return(report)
+    }
+  }
+  exp <- cops_racks_csv_export(con, path)
+  report$csv_exported <- isTRUE(exp$ok)
+  if (!isTRUE(exp$ok)) {
+    report$error <- exp$error
+    tryCatch(cops_audit_log("inventory_csv_export",
+             target = basename(path), result = "error",
+             detail = list(error = cops_or_dash(exp$error, "")),
+             actor = "inventory-sync", email = FALSE),
+             error = function(e) NULL)
+  }
   cops_inventory_live_audit(report)
   report
 }
 
+#' Bind one inventory-frame row to a registry asset.
+#' Precedence: normalized bmc_ip against agent_bmc_ip OR the operator
+#' bmc_ip field, then a unique case-insensitive hostname match across
+#' canonical/os/inventory names and active aliases.  Returns
+#' list(asset_id, ambiguous, reason).
+.cops_inventory_bind_asset <- function(con, hostname, bmc_ip,
+                                       assets = NULL) {
+  if (is.null(assets))
+    assets <- cops_registry_query(con,
+      "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
+              agent_bmc_ip, bmc_ip FROM assets")
+  hn <- tolower(trimws(cops_or_dash(hostname, "")))
+  nb <- cops_bmc_ip_normalize(cops_or_dash(bmc_ip, ""))
+  if (!is.na(nb)) {
+    hit <- which(vapply(seq_len(nrow(assets)), function(i) {
+      a1 <- cops_bmc_ip_normalize(assets$agent_bmc_ip[i])
+      a2 <- cops_bmc_ip_normalize(assets$bmc_ip[i])
+      (!is.na(a1) && a1 == nb) || (!is.na(a2) && a2 == nb)
+    }, logical(1)))
+    if (length(hit) == 1L)
+      return(list(asset_id = assets$asset_id[hit], bound_by = "bmc_ip"))
+    if (length(hit) > 1L) {
+      # Multi-claimant BMC key: an exact hostname match narrows the claim
+      # deterministically (operator rows name the device); without one
+      # the row stays ambiguous — never a silent winner.
+      hn <- tolower(trimws(cops_or_dash(hostname, "")))
+      if (nzchar(hn)) {
+        eq <- function(v) {
+          lv <- tolower(trimws(as.character(v)))
+          lv[is.na(lv)] <- ""
+          lv == hn
+        }
+        narrow <- hit[eq(assets$canonical_hostname[hit]) |
+                      eq(assets$os_hostname[hit]) |
+                      eq(assets$inventory_name[hit])]
+        if (length(narrow) == 1L)
+          return(list(asset_id = assets$asset_id[narrow],
+                      bound_by = "bmc_ip+hostname"))
+      }
+      return(list(asset_id = NULL, ambiguous = TRUE,
+                  reason = sprintf("bmc_ip %s claims %d assets",
+                                   nb, length(hit))))
+    }
+  }
+  if (nzchar(hn)) {
+    eq <- function(v) {
+      lv <- tolower(trimws(as.character(v)))
+      lv[is.na(lv)] <- ""
+      nzchar(lv) & lv == hn
+    }
+    hit <- which(eq(assets$canonical_hostname) | eq(assets$os_hostname) |
+                 eq(assets$inventory_name))
+    al <- tryCatch(cops_registry_query(con,
+      "SELECT asset_id, alias FROM aliases WHERE active = 1"),
+      error = function(e) NULL)
+    if (!is.null(al) && nrow(al)) {
+      alv <- tolower(trimws(as.character(al$alias)))
+      ah <- which(!is.na(alv) & alv == hn)
+      if (length(ah)) hit <- unique(c(hit,
+        match(al$asset_id[ah], assets$asset_id)))
+    }
+    hit <- hit[!is.na(hit)]
+    if (length(hit) == 1L)
+      return(list(asset_id = assets$asset_id[hit], bound_by = "hostname"))
+    if (length(hit) > 1L)
+      return(list(asset_id = NULL, ambiguous = TRUE,
+                  reason = sprintf("hostname '%s' matches %d assets",
+                                   hostname, length(hit))))
+  }
+  list(asset_id = NULL, ambiguous = FALSE, reason = "no asset matches")
+}
+
 #' THE one inventory mutation path — every operator write funnels here:
-#' lock -> read canonical frame -> apply mutation -> live-truth overlay
-#' -> structural validation -> backup -> atomic write -> inventory_rows
-#' refresh (inside cops_inventory_write) -> audit.  An operator save and
-#' a heartbeat sync can never interleave, so rows are never lost.
+#' lock -> read the DB-authoritative frame -> apply mutation -> diff
+#' against the registry and apply inside ONE transaction (placement
+#' upsert/delete per asset, operator field writes, lifecycle transitions,
+#' rack placeholder registry) -> inventory_rows refresh -> racks.csv
+#' export (atomic; failure is reported, never silent) -> audit.
 #'
-#' `mutate` receives the canonical frame and returns the replacement
-#' frame (same canonical columns).  Returns list(ok, report) — the
-#' report includes the live-overlay diagnostics and `validation` errors.
+#' `mutate` receives the canonical 8-column frame (hostname, rack, ru,
+#' height, profile, bmc_ip, bmc_user, bmc_check) built from the registry
+#' and returns the replacement frame.  Contract:
+#'   - a changed hostname on a `server` asset is REJECTED (agent-owned)
+#'   - a changed hostname on an `infra` asset renames it
+#'   - profile/bmc_ip/bmc_user/bmc_check write through to the asset
+#'   - a row gaining rack+ru creates/updates the placement and sets
+#'     lifecycle commissioned; losing rack+ru deletes the placement and
+#'     sets lifecycle discovered
+#'   - a row for an unknown asset errors `unmatched` unless
+#'     create_infra=TRUE (import paths), which creates an `infra` asset
+#'   - removing a live-agent row unplaces it (discovered); removing an
+#'     infra or agent-less row decommissions it
+#'   - blank-hostname rows with a rack are registered empty racks
+#' Returns list(ok, csv_exported, error, report...).
 cops_inventory_mutate <- function(path, mutate, actor = "operator",
-                                  op = "inventory_mutation") {
+                                  op = "inventory_mutation",
+                                  create_infra = FALSE) {
   if (!nzchar(path %||% "")) return(list(ok = FALSE, error = "no path"))
   # Fixture/dev instances may never write into production territory
   # (no-op for production services — they never set COPS_DEV_INSTANCE).
@@ -437,11 +492,19 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
   if (is.null(lock))
     return(list(ok = FALSE, error = "inventory busy"))
   on.exit(cops_inventory_unlock(lock))
-  frame <- cops_inventory_csv_read(path)
-  if (is.null(frame)) return(list(ok = FALSE, error = "unreadable inventory"))
-  before_rev <- cops_inventory_revision_fast(path)
 
-  mutated <- tryCatch(mutate(frame), error = function(e) e)
+  con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                  error = function(e) NULL)
+  if (is.null(con))
+    return(list(ok = FALSE, error = "registry unavailable"))
+  on.exit(cops_registry_close(con), add = TRUE)
+
+  frame0 <- cops_inventory_frame_db(con)
+  pub <- frame0[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
+  before_rev <- tryCatch(cops_registry_sha256(
+    cops_inventory_csv_text(pub)), error = function(e) "")
+
+  mutated <- tryCatch(mutate(pub), error = function(e) e)
   if (inherits(mutated, "error"))
     return(list(ok = FALSE, error = conditionMessage(mutated)))
   if (is.null(mutated) || !is.data.frame(mutated))
@@ -453,24 +516,17 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
   for (col in COPS_INVENTORY_FILE_COLUMNS)
     mutated[[col]] <- as.character(mutated[[col]])
 
-  # Live-truth overlay: live-owned identity fields (hostname/profile/
-  # bmc_ip on BMC-bound rows) re-apply over whatever the caller wrote —
-  # a form typo can never corrupt a live agent's inventory identity.
-  applied <- cops_inventory_live_apply(mutated)
-  frame <- applied$frame
+  # Structural validation of the staged frame (legacy 8-column shape —
+  # the validator speaks canonical columns, not the 5-col export).
   report <- c(list(path = path, op = op, actor = actor,
-                   rows = nrow(frame), changed = FALSE,
+                   rows = nrow(mutated), changed = FALSE,
                    revision_before = before_rev),
-              applied$report)
-
-  # Structural validation: the staged frame must re-parse cleanly before
-  # it can replace the canonical file, and it must not introduce new
-  # validation errors over the current file (pre-existing issues never
-  # block an operator save — they surface in the report + audit instead).
+              cops_inventory_live_apply(mutated)$report)
   if (exists("cops_inventory_validate", mode = "function")) {
     stage <- tempfile(pattern = ".racks-validate.", tmpdir = dirname(path))
     on.exit(unlink(stage), add = TRUE)
-    write.csv(frame, stage, row.names = FALSE, quote = FALSE, na = "")
+    write.csv(mutated[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE], stage,
+              row.names = FALSE, quote = FALSE, na = "")
     v_new <- tryCatch(cops_inventory_validate(stage), error = function(e) NULL)
     v_old <- tryCatch(cops_inventory_validate(path),  error = function(e) NULL)
     if (is.null(v_new))
@@ -478,9 +534,6 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
     e_new <- as.integer(cops_or_dash(v_new$summary$errors, 0L))
     e_old <- as.integer(cops_or_dash(v_old$summary$errors, 0L))
     report$validation <- list(errors = e_new, preexisting = e_old)
-    # Newly introduced errors are audited, not blocked — the canonical
-    # file may legitimately carry operator constructs the validator
-    # flags (e.g. rack placeholders with blank hostname).
     if (e_new > e_old)
       tryCatch(cops_audit_log("inventory_validation_delta",
                target = sprintf("%s: +%d error(s)", basename(path),
@@ -489,22 +542,277 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
                error = function(e) NULL)
   }
 
-  after <- cops_inventory_csv_text(frame)
-  before <- tryCatch(paste(readLines(path, warn = FALSE), collapse = "\n"),
-                     error = function(e) "")
-  report$changed <- !identical(before, after)
-  if (!report$changed) return(c(list(ok = TRUE), report))
+  assets <- cops_registry_query(con,
+    "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
+            agent_bmc_ip, bmc_ip, bmc_user, bmc_check, profile, cluster,
+            asset_kind, lifecycle_state, agent_id
+     FROM assets")
+  now <- cops_registry_now()
+  errors <- character(0)
+  unmatched <- character(0)
+  changes <- list(placed = 0L, unplaced = 0L, updated = 0L,
+                  created = 0L, removed = 0L, racks = 0L)
+  bound_ids <- character(0)
 
-  tryCatch(file.copy(path, paste0(path, ".prev"), overwrite = TRUE),
+  txn <- tryCatch({
+    DBI::dbWithTransaction(con, {
+      for (i in seq_len(nrow(mutated))) {
+        row <- as.list(mutated[i, , drop = FALSE])
+        hn <- trimws(row$hostname)
+        rack <- trimws(row$rack)
+        ru <- trimws(row$ru)
+
+        # Rack placeholder: blank hostname + rack -> registered rack.
+        if (!nzchar(hn) && nzchar(rack)) {
+          hh <- suppressWarnings(as.integer(ru))
+          if (is.na(hh)) hh <- suppressWarnings(as.integer(row$height))
+          cops_registry_exec(con,
+            "INSERT OR REPLACE INTO racks
+               (rack, height, created_at, updated_at)
+             VALUES (?, ?, COALESCE((SELECT created_at FROM racks
+                    WHERE rack = ?), ?), ?)",
+            list(rack, if (is.na(hh)) NA_integer_ else hh, rack, now, now))
+          changes$racks <- changes$racks + 1L
+          next
+        }
+        if (!nzchar(hn)) next   # blank row — nothing to bind or keep
+
+        bind <- .cops_inventory_bind_asset(con, hn, row$bmc_ip, assets)
+        aid <- bind$asset_id
+        if (is.null(aid) && isTRUE(bind$ambiguous)) {
+          errors <- c(errors, sprintf("%s: %s", hn, bind$reason))
+          next
+        }
+        if (is.null(aid)) {
+          if (!create_infra) {
+            unmatched <- c(unmatched, hn); next
+          }
+          # Import path only — agent-less infra asset (never a guess at a
+          # live agent: live assets are created by heartbeat/enroll).
+          aid <- cops_asset_new_id(seed = paste0("infra:", tolower(hn)))
+          if (aid %in% assets$asset_id) aid <- cops_asset_new_id()
+          nb <- cops_bmc_ip_normalize(row$bmc_ip)
+          cops_registry_upsert_asset(list(
+            asset_id = aid, inventory_name = hn, canonical_hostname = hn,
+            profile = if (exists("cops_profile_normalize"))
+              cops_profile_normalize(row$profile) else row$profile,
+            bmc_ip = if (is.na(nb)) row$bmc_ip else nb,
+            bmc_user = row$bmc_user, bmc_check = row$bmc_check,
+            asset_kind = "infra", lifecycle_state = "discovered",
+            status = "inventory_only"), con = con)
+          assets <- rbind(assets, data.frame(
+            asset_id = aid, canonical_hostname = hn, os_hostname = "",
+            inventory_name = hn, agent_bmc_ip = "",
+            bmc_ip = row$bmc_ip, bmc_user = row$bmc_user,
+            bmc_check = row$bmc_check, profile = row$profile,
+            cluster = "", asset_kind = "infra",
+            lifecycle_state = "discovered", agent_id = "",
+            stringsAsFactors = FALSE))
+          changes$created <- changes$created + 1L
+        }
+        if (aid %in% bound_ids) {
+          errors <- c(errors,
+            sprintf("%s: duplicate row binds asset %s", hn, aid))
+          next
+        }
+        bound_ids <- c(bound_ids, aid)
+        a <- assets[assets$asset_id == aid, , drop = FALSE]
+        kind <- tolower(cops_or_dash(a$asset_kind[1], "server"))
+        cur_hn <- cops_or_dash(a$canonical_hostname[1], "")
+        if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(a$os_hostname[1], "")
+        if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(a$inventory_name[1], "")
+
+        if (!identical(tolower(hn), tolower(cur_hn))) {
+          if (identical(kind, "server")) {
+            errors <- c(errors, sprintf(
+              "%s: hostname is agent-owned for server assets (asset %s)",
+              hn, aid))
+            next
+          }
+          cops_registry_upsert_asset(list(asset_id = aid,
+            canonical_hostname = hn, inventory_name = hn), con = con)
+          if (exists(".cops_asset_history_row", mode = "function"))
+            tryCatch(.cops_asset_history_row(con, aid, "hostname_changed",
+              list(hostname = hn, lifecycle_state =
+                     cops_or_dash(a$lifecycle_state[1], "")),
+              actor, "", now), error = function(e) NULL)
+        }
+
+        # Operator-editable fields -> asset.
+        upd <- list(asset_id = aid)
+        row_prof <- trimws(row$profile)
+        cur_prof <- cops_or_dash(a$profile[1], "")
+        if (nzchar(row_prof)) {
+          np <- if (exists("cops_profile_normalize"))
+            cops_profile_normalize(row_prof) else row_prof
+          if (!identical(np, cur_prof)) upd$profile <- np
+        }
+        nb <- cops_bmc_ip_normalize(row$bmc_ip)
+        ag_bmc <- cops_bmc_ip_normalize(a$agent_bmc_ip[1])
+        op_bmc <- cops_bmc_ip_normalize(a$bmc_ip[1])
+        if (!is.na(nb)) {
+          if (!is.na(ag_bmc) && !identical(nb, ag_bmc)) {
+            errors <- c(errors, sprintf(
+              "%s: bmc_ip %s conflicts with agent-reported %s",
+              hn, nb, ag_bmc))
+            next
+          }
+          if (is.na(ag_bmc) && (is.na(op_bmc) || !identical(nb, op_bmc)))
+            upd$bmc_ip <- nb
+        } else if (!is.na(op_bmc) && is.na(ag_bmc)) {
+          upd$bmc_ip <- ""   # operator cleared the BMC cell
+        }
+        for (f in c("bmc_user", "bmc_check")) {
+          if (!identical(trimws(row[[f]]),
+                         cops_or_dash(a[[f]][1], "")))
+            upd[[f]] <- trimws(row[[f]])
+        }
+        if (length(upd) > 1L) {
+          cops_registry_upsert_asset(upd, con = con)
+          changes$updated <- changes$updated + 1L
+        }
+
+        # Placement.
+        placed_now <- nrow(cops_registry_query(con,
+          "SELECT 1 FROM rack_placements WHERE asset_id = ?",
+          list(aid))) > 0L
+        if (nzchar(rack) && nzchar(ru)) {
+          cur_lc <- tolower(cops_or_dash(a$lifecycle_state[1], ""))
+          if (cur_lc %in% COPS_ASSET_LIFECYCLE_PARKED) {
+            errors <- c(errors, sprintf(
+              "%s: asset %s is %s — recommission before placing",
+              hn, aid, cur_lc))
+            next
+          }
+          ru_i <- suppressWarnings(as.integer(ru))
+          h_i <- suppressWarnings(as.integer(row$height))
+          if (is.na(ru_i)) {
+            errors <- c(errors, sprintf(
+              "%s: non-integer ru '%s' (bay-shaped placements are not supported)",
+              hn, ru))
+            next
+          }
+          if (is.na(h_i) || h_i < 1L) h_i <- 1L
+          ps <- .cops_placement_set_tx(con, aid, rack, ru_i, h_i,
+                                       actor, op, now)
+          if (!isTRUE(ps$ok)) {
+            errors <- c(errors, sprintf(
+              "%s: RU span %s U%d-%d overlaps %s", hn, rack,
+              ru_i - h_i + 1L, ru_i, paste(ps$conflict, collapse = ",")))
+            next
+          }
+          changes$placed <- changes$placed + 1L
+          if (exists(".cops_asset_history_row", mode = "function"))
+            tryCatch(.cops_asset_history_row(con, aid,
+              if (placed_now) "rack_moved" else "commissioned",
+              list(hostname = hn, rack = rack, ru = ru, height = row$height,
+                   lifecycle_state = "commissioned"),
+              actor, "", now), error = function(e) NULL)
+          .cops_lifecycle_set_tx(con, aid, "commissioned", actor,
+                                 op, now)
+        } else if (placed_now) {
+          cops_registry_exec(con,
+            "DELETE FROM rack_placements WHERE asset_id = ?", list(aid))
+          changes$unplaced <- changes$unplaced + 1L
+          if (exists(".cops_asset_history_row", mode = "function"))
+            tryCatch(.cops_asset_history_row(con, aid,
+              "removed_from_inventory",
+              list(hostname = hn, lifecycle_state = "discovered"),
+              actor, "", now), error = function(e) NULL)
+          .cops_lifecycle_set_tx(con, aid, "discovered", actor, op, now)
+        } else if (tolower(cops_or_dash(a$lifecycle_state[1], "")) %in%
+                   c("", "active")) {
+          # Bound but unplaced — normalize any pre-v15 `active`/blank
+          # marker to `discovered` (parked states are unreachable here:
+          # the canonical frame never lists them).
+          .cops_lifecycle_set_tx(con, aid, "discovered", actor,
+                                 paste0(op, " — unplaced"), now)
+        }
+      }
+
+      # --- removals: pre-frame assets absent from the mutated frame ----
+      pre_aid <- as.character(frame0$agent_asset_id)
+      pre_aid[is.na(pre_aid)] <- ""
+      pre_ids <- unique(pre_aid[nzchar(pre_aid)])
+      for (aid in setdiff(pre_ids, bound_ids)) {
+        a <- assets[assets$asset_id == aid, , drop = FALSE]
+        if (!nrow(a)) next
+        kind <- tolower(cops_or_dash(a$asset_kind[1], "server"))
+        has_agent <- nzchar(cops_or_dash(a$agent_id[1], ""))
+        cops_registry_exec(con,
+          "DELETE FROM rack_placements WHERE asset_id = ?", list(aid))
+        # A parked asset is never resurrected by a frame write — only
+        # cops_asset_recommission() brings it back.
+        if (tolower(cops_or_dash(a$lifecycle_state[1], "")) %in%
+            COPS_ASSET_LIFECYCLE_PARKED) next
+        newst <- if (identical(kind, "server") && has_agent)
+          "discovered" else "decommissioned"
+        changes$removed <- changes$removed + 1L
+        if (exists(".cops_asset_history_row", mode = "function"))
+          tryCatch(.cops_asset_history_row(con, aid,
+            "removed_from_inventory",
+            list(hostname = cops_or_dash(a$canonical_hostname[1],
+                   cops_or_dash(a$inventory_name[1], "")),
+                 lifecycle_state = newst),
+            actor, "", now), error = function(e) NULL)
+        .cops_lifecycle_set_tx(con, aid, newst, actor,
+                               paste0(op, " — row removed"), now)
+      }
+
+      # --- registered racks: placeholders upserted above; drop racks
+      # that are neither placeholder-named in the mutated frame nor
+      # holding placements.
+      ph_names <- unique(mutated$rack[
+        !nzchar(trimws(mutated$hostname)) & nzchar(trimws(mutated$rack))])
+      placed_racks <- cops_registry_query(con,
+        "SELECT DISTINCT rack FROM rack_placements")$rack
+      regs <- cops_registry_query(con, "SELECT rack FROM racks")$rack
+      for (rn in setdiff(regs, c(ph_names, placed_racks)))
+        cops_registry_exec(con,
+          "DELETE FROM racks WHERE rack = ?", list(rn))
+
+      # All-or-nothing: any row error aborts the transaction — a partial
+      # apply would leave DB, projection and CSV telling three different
+      # stories while the UI reports failure.
+      if (length(errors) || length(unmatched))
+        stop(paste(c(errors,
+          if (length(unmatched))
+            sprintf("unmatched: %s",
+                    paste(unique(unmatched), collapse = ", "))),
+          collapse = "; "))
+    })
+    TRUE
+  }, error = function(e) e)
+  if (inherits(txn, "error"))
+    return(list(ok = FALSE,
+                error = paste("inventory apply failed:",
+                              conditionMessage(txn))))
+
+  # Projection refresh (own transaction), then the CSV export.
+  tryCatch(cops_inventory_rows_refresh(con = con, force = TRUE),
            error = function(e) NULL)
-  ok <- cops_inventory_write(frame, path)
-  if (!isTRUE(ok)) return(list(ok = FALSE, error = "write failed", report = report))
-  report$changed <- TRUE
+  exp <- cops_racks_csv_export(con, path)
+  report$csv_exported <- isTRUE(exp$ok)
+  report$changed <- nrow(mutated) != nrow(pub) ||
+    !identical(cops_inventory_csv_text(pub),
+               cops_inventory_csv_text(mutated)) ||
+    sum(unlist(changes)) > 0L
+  report <- c(report, changes)
+  if (!isTRUE(exp$ok)) {
+    tryCatch(cops_audit_log("inventory_csv_export",
+             target = basename(path), result = "error",
+             reason = cops_or_dash(exp$error, "unknown"),
+             actor = actor, email = FALSE), error = function(e) NULL)
+    return(c(list(ok = TRUE, csv_exported = FALSE,
+                  error = sprintf("placement saved; racks.csv export FAILED: %s",
+                                  cops_or_dash(exp$error, "unknown"))),
+             report))
+  }
   cops_inventory_live_audit(report)
   tryCatch(cops_audit_log(op, actor = actor,
                           target = basename(path), result = "ok",
                           email = FALSE), error = function(e) NULL)
-  c(list(ok = TRUE), report)
+  c(list(ok = TRUE, csv_exported = TRUE), report)
 }
 
 #' ONE-TIME migration — never invoked from heartbeat/refresh runtime.

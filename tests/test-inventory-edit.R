@@ -20,7 +20,7 @@ csv <- file.path(tmp, "racks.csv")
 writeLines(c(
   "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
   "off001,KH01,10,1,cpu,10.0.0.10,root,open",
-  "off002,KH01,11,2,storage,,,",
+  "off002,KH01,12,2,storage,,,",
   "live001,KH02,20,1,cpu,10.0.0.20,root,open"), csv)
 
 source(file.path(repo, "R", "site.R"))
@@ -31,6 +31,7 @@ source(file.path(repo, "R", "profile_registry.R"))
 source(file.path(repo, "R", "rack_config.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "inventory_validator.R"))
+source(file.path(repo, "R", "inventory_csv.R"))
 source(file.path(repo, "R", "inventory_live_sync.R"))
 source(file.path(repo, "R", "inventory_edit.R"))
 
@@ -207,11 +208,20 @@ expect_equal(chk$row$hostname, "live001-renamed",
 # 6. Conflict detection INSIDE the mutate lock — the real write path.
 # =============================================================================
 con <- cops_registry_db(); cops_registry_init(con)
+# The live-bound row binds a real live asset — registered BEFORE the
+# seed so the funnel's BMC bind claims it (no infra twin).
 cops_registry_upsert_asset(list(
   asset_id = "as-live001", agent_id = "agent-live001",
   os_hostname = "live001", canonical_hostname = "live001",
   agent_bmc_ip = "10.0.0.20", profile = "cpu", status = "healthy",
   last_seen = cops_registry_now()), con)
+# v15: the funnel reads the registry frame, not the file — load the
+# fixture rows into assets+placements first (create_infra seeds
+# agent-less rows exactly like an import).
+seed <- cops_inventory_mutate(csv, function(f) cops_inventory_csv_read(csv),
+                              actor = "test", op = "test_seed",
+                              create_infra = TRUE)
+stopifnot(isTRUE(seed$ok))
 live_keys_now <- cops_inventory_live_keys()
 expect_true("10.0.0.20" %in% live_keys_now, "fixture live key registered")
 
@@ -228,10 +238,9 @@ res <- cops_inventory_mutate(csv, function(inventory) {
 expect_false(res$ok, "stale snapshot write refused")
 expect_true(startsWith(res$error, "CONFLICT: row changed since opened"),
             paste("conflict surfaced through mutate, got:", res$error))
-rows <- read.csv(csv, stringsAsFactors = FALSE, colClasses = "character",
-                 check.names = FALSE)
+rows <- cops_inventory_csv_read(csv)
 expect_equal(rows$ru[rows$hostname == "off001"], "10",
-             "conflict leaves the canonical file untouched")
+             "conflict leaves the canonical state untouched")
 
 # Add-path duplicate — case-insensitive, inside the lock.
 res <- cops_inventory_mutate(csv, function(inventory) {
@@ -270,14 +279,19 @@ res <- cops_inventory_mutate(csv, function(inventory) {
                                  stringsAsFactors = FALSE))
 }, actor = "test", op = "inventory_row_save")
 expect_true(res$ok, "live-bound operator-field save succeeds")
-rows <- read.csv(csv, stringsAsFactors = FALSE, colClasses = "character",
-                 check.names = FALSE)
+# v15: placement truth is the registry; the export carries only the
+# 5-column contract.  Operator credential fields live on the asset.
+rows <- cops_inventory_csv_read(csv)
 r <- rows[rows$hostname == "live001", ]
 expect_equal(nrow(r), 1L, "live row still singular")
 expect_equal(r$rack, "KH09", "operator placement written")
 expect_equal(r$ru, "33", "operator RU written")
-expect_equal(r$bmc_user, "admin", "operator credential field written")
-expect_equal(r$profile, "cpu",
+a_live <- cops_registry_get_asset("as-live001", con)
+expect_equal(cops_or_dash(a_live$bmc_user, ""), "admin",
+             "operator credential field written to the asset")
+expect_equal(cops_or_dash(a_live$bmc_check, ""), "closed",
+             "operator bmc_check written to the asset")
+expect_equal(cops_or_dash(a_live$profile, ""), "cpu",
              "live profile re-asserted — staged form value discarded")
 
 # =============================================================================
@@ -371,5 +385,20 @@ Sys.setFileTime(lock_path, Sys.time() - 7200)
 l3 <- cops_inventory_lock(csv, timeout_s = 1, stale_s = 3600)
 expect_true(!is.null(l3), "aged no-pid lock dir is broken as stale")
 cops_inventory_unlock(l3)
+
+# --- commission match on the canonical file frame (no ssh_host column) -----
+# Regression: a missing ssh_host column made the mask logical(0), so
+# `frame[!mask, ]` dropped EVERY row and a single commission wiped racks.csv.
+canon <- data.frame(hostname = c("a1", "a2", "a3"), rack = c("KH01", "KH01", ""),
+                    ru = c("1", "2", ""), height = c("1", "1", ""),
+                    profile = "cpu", bmc_ip = "", bmc_user = "", bmc_check = "",
+                    stringsAsFactors = FALSE)
+m <- cops_inventory_match(canon, "a2")
+expect_equal(length(m), 3L, "match mask has one entry per row without ssh_host")
+expect_equal(which(m), 2L, "match hits the hostname row only")
+expect_equal(nrow(canon[!m, , drop = FALSE]), 2L, "non-matching rows are kept")
+canon$hostname[3] <- NA
+expect_equal(sum(cops_inventory_match(canon, "a1")), 1L, "NA hostnames never match")
+expect_equal(length(cops_inventory_match(canon, "")), 3L, "blank node -> all-FALSE mask")
 
 cat("inventory edit tests: OK\n")

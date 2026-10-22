@@ -461,6 +461,34 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
     }, actor = cops_retired_text(actor, "unknown"), op = "inventory_retire")
     if (!isTRUE(res$ok)) stop("Could not remove asset from active inventory")
   }
+  # v15: retirement is a lifecycle transition — the registry asset is
+  # decommissioned (cleared placement, never exported, never auto-placed),
+  # not merely dropped from the frame.
+  if (exists("cops_asset_lifecycle_set", mode = "function")) {
+    con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                    error = function(e) NULL)
+    if (!is.null(con)) {
+      on.exit(cops_registry_close(con), add = TRUE)
+      for (nm in match_names) {
+        a <- tryCatch(cops_registry_query(con,
+          "SELECT asset_id FROM assets WHERE
+             lower(canonical_hostname) = lower(?) OR
+             lower(inventory_name) = lower(?) OR
+             lower(os_hostname) = lower(?)",
+          list(nm, nm, nm)), error = function(e) NULL)
+        if (!is.null(a) && nrow(a)) {
+          for (aid in unique(a$asset_id))
+            tryCatch(cops_asset_lifecycle_set(aid, "decommissioned",
+              cops_retired_text(actor, "unknown"),
+              cops_retired_text(reason, "retired"), con = con),
+              error = function(e) NULL)
+        }
+      }
+      if (exists("cops_inventory_rows_refresh", mode = "function"))
+        tryCatch(cops_inventory_rows_refresh(con = con, force = TRUE),
+                 error = function(e) NULL)
+    }
+  }
   committed <- TRUE
   list(ok = TRUE, record = cops_retired_redact(record), path = path,
        removed_rows = length(matched))

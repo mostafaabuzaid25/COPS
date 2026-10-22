@@ -277,22 +277,26 @@ approval.
   (`COPS_PROFILE_KIND`, `COPS_RUNTIME_PHYSICAL`, `COPS_INFRA_CLASS_MAP`,
   `COPS_TYPE_PROFILE`); no second `synonyms`/token map may exist in an
   importer or validator (`tests/test-profile-contract.R` greps this).
-- **Placement truth is `inventory_rows`.** `cops_asset_is_racked()` /
-  `cops_asset_placement()` (`R/identity/identity_registry.R`) are the one
-  authoritative predicate: a bound `inventory_rows` row with non-empty
-  rack+RU, bound through `inventory_rows.asset_id` or exact normalized
-  BMC-IP equality with `assets.agent_bmc_ip` — never hostname/alias.
-  `assets.inventory_state` and mirrored `assets.rack/ru` are cache, never
-  truth — unplaced scope, commission picker and state counts all use the
-  predicate; live sync repairs stale mirrors.  Rack/RU/height
-  are operator-owned (see `.agents/skills/cops-placement-truth`).
-  **No-BMC exception:** an agent reporting no BMC address has no BMC
-  identity — live sync appends it a Not-placed record keyed by canonical
-  hostname, and the projection resolves `inventory_rows.asset_id` by
-  hostname *only when both row and asset carry no BMC key*.  Placement
-  still requires operator rack+RU; hostname never substitutes for a BMC
-  match and never binds a BMC'd agent (see
-  `.agents/skills/cops-inventory-live-truth`).
+- **Placement truth is `rack_placements`** (registry schema v15).  The
+  database owns rack/RU/height: one `rack_placements` row per placed
+  asset joined to `assets`.  `inventory_rows` is a transactionally
+  rebuilt *projection* of that join — a read model, never the
+  authority.  `racks.csv` is a controlled **export/import** artifact
+  (`hostname,KH,RU,H,bmc_ip`, commissioned placements only), written
+  atomically by `cops_racks_csv_export()` and never read for placement
+  truth.  Every write funnels through `cops_inventory_mutate()`
+  (`R/inventory_live_sync.R`); RU-span overlap is rejected inside the
+  write transaction.  `cops_asset_is_racked()` / `cops_asset_placement()`
+  are the authoritative predicate; `assets.inventory_state` and
+  mirrored `assets.rack/ru/height` are caches, never truth.  Lifecycle
+  is `discovered`/`commissioned`/`decommissioned` (legacy
+  `retired`/`merged` are parked synonyms — never exported, never
+  auto-placed, never resurrected by a frame write).
+  **No-BMC exception:** an agent reporting no BMC address binds an
+  unplaced record by canonical hostname *only when both row and asset
+  carry no BMC key*; hostname never substitutes for a BMC match and
+  never binds a BMC'd agent (see `.agents/skills/cops-placement-truth`,
+  `.agents/skills/cops-inventory-live-truth`, `docs/inventory-canonical.md`).
 - **Auto-detection is hardware-evidence only (detector v3).**
   `agent/cops_agent/profile_detect.py` resolves `gpu` from independent
   local providers — numeric sysfs PCI (primary), numeric `lspci -Dn`,
@@ -443,7 +447,8 @@ approval.
   real HTTP exercises it.
 - Cursor pagination lives in `R/pagination.R` (HMAC-signed keyset
   cursors, `NULLS LAST`, numeric type preservation); read models in
-  `R/read_models.R` (`inventory_rows` projection, schema v10 with
+  `R/read_models.R` (`inventory_rows` projection — since schema v15 a
+  transactional rebuild of `assets ⋈ rack_placements`, with
   `hostname_nat` natural-sort key).  Full doc:
   `docs/backend-performance.md`.
 - Agents/Inventory/Jobs tables fetch bounded pages via
@@ -651,8 +656,9 @@ journalctl -u cops-hpc-ops-websockify -f
   losing values are skipped.  `cops_asset_scope()` is the single
   active-scope contract (in_inventory OR live agent, minus
   retired/merged).  Retired assets never auto-recommission — only
-  `cops_asset_recommission()` reactivates them; a retired row still
-  present in racks.csv shows `Retired / Inventory Present`.
+  `cops_asset_recommission()` reactivates them; a retired asset is
+  excluded from the racks.csv export entirely (it is never exported or
+  auto-placed).
 - `R/agent_store.R`: enrollment tokens (one-shot, sha256-stored), COPS CA
   signing, heartbeats, fleet, update jobs, releases.
 - Services: `R/services/{agent_service,agent_update_service,

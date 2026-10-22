@@ -91,7 +91,8 @@ cops_setup_inventory_apply <- function(import_result) {
   if (!nzchar(cops_or_dash(path, ""))) path <- file.path("config", "racks.csv")
   res <- tryCatch(cops_inventory_mutate(path,
                     function(f) import_result$frame,
-                    actor = "setup-wizard", op = "inventory_import"),
+                    actor = "setup-wizard", op = "inventory_import",
+                    create_infra = TRUE),
                   error = function(e) list(ok = FALSE,
                                            error = conditionMessage(e)))
   if (!isTRUE(res$ok))
