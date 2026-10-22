@@ -7,6 +7,9 @@ cops_notify_feed_for_event <- function(ev) {
   if (is.null(ev)) return(NULL)
   recovered <- identical(ev$status, "RECOVERED") || identical(ev$event_type, "RECOVERY")
   if (recovered) return("recovery_alerts")
+  if (identical(ev$status, "LOGGED") && identical(ev$category, "SLURM")) {
+    return("slurm_activity")
+  }
   switch(ev$category,
     "AUTH"      = "security_alerts",
     "SECURITY"  = "security_alerts",
@@ -53,11 +56,12 @@ cops_notify_rule_match <- function(ev, con = NULL) {
   immediate <- isTRUE(rule$immediate) && cops_notify_rule_interval_s(rule) == 0
 
   # Suppression check. Recovery mail always bypasses it — an open event's
-  # cooldown window must never swallow the "resolved" notification.
+  # cooldown window must never swallow the "resolved" notification — and
+  # a severity escalation on the same incident must reach operators too.
   close_con <- is.null(con)
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-  if (!recovered) {
+  if (!recovered && !isTRUE(ev$escalated)) {
     sup <- DBI::dbGetQuery(con,
       "SELECT until FROM suppression WHERE fingerprint = ?",
       params = list(ev$fingerprint))
@@ -82,7 +86,7 @@ cops_notify_recipient_groups <- function(ev, rule_name) {
   if (rule_name %in% c("security_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$security$enabled))      enabled <- c(enabled, groups$security$recipients)
-  } else if (rule_name %in% c("slurm_alerts")) {
+  } else if (rule_name %in% c("slurm_alerts", "slurm_activity")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$slurm$enabled))          enabled <- c(enabled, groups$slurm$recipients)
   } else if (rule_name %in% c("maintenance_actions")) {

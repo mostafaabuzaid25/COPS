@@ -69,3 +69,9 @@ SHA256SUMS
 # Live-sync dirty stamp + write backup (runtime state beside racks.csv)
 *.live-dirty
 racks.csv.prev
+
+# Generated email render previews (tests/test-notification-templates.R)
+tests/results/
+
+# Browser-verification artifacts (existing files stay tracked)
+tests/ui/results/

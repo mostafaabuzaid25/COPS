@@ -30,7 +30,11 @@ Legacy SSH/pdsh collection remains only behind explicit migration/fallback setti
 | `R/network*.R` | Network normalized model, topology, findings, UI |
 | `R/node_ui.R`, `R/topology.R` | Node drawer and hardware topology |
 | `R/service_monitor.R` | Exporter-based watched-service monitoring |
-| notification/rule modules | Incident/rule/outbox/email engine |
+| `R/notification_*.R` | Notification engine: config, store/outbox, events, rules, delivery, digest, UI |
+| `R/notification_email.R` | Single design-system email renderer — structured message contract, tones, HTML+text, all `cops_email_build_*` builders and feed digests |
+| `R/notification_slurm.R` | Deterministic Slurm state parse + classification policy (incident vs LOGGED activity vs data quality) |
+| `R/notification_time.R` | Canonical UTC `Z` timestamps, legacy `%z` parsing, display-timezone resolution/formatting |
+| `R/rule_*.R` | Metric/service incident rules and custom script rules |
 | `bin/cops-exporter` | Native per-node HTTP API and local execution engine |
 | `bin/cops-collect-http` | Fleet HTTP compatibility snapshot collector |
 | `bin/cops-collect` | Collection/action dispatcher |

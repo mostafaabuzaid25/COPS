@@ -9,6 +9,9 @@ from_address <- if (!is.null(site$from_address) && nzchar(as.character(site$from
 COPS_NOTIFICATION_DEFAULTS <- list(
   enabled = TRUE,
   test_recipient = admin_email,
+  # RCCI deployment default for rendered times — a deployment default,
+  # not a product assumption; deployments override via notifications.yml.
+  display_timezone = "America/New_York",
   branding = list(
     from_name = from_name,
     from_address = from_address
@@ -24,6 +27,7 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     recovery_alerts   = list(enabled = TRUE, immediate = TRUE),
     sel_alerts        = list(enabled = TRUE, immediate = TRUE),
     slurm_alerts      = list(enabled = TRUE, immediate = TRUE),
+    slurm_activity    = list(enabled = TRUE, immediate = FALSE, repeat_hours = 2),
     maintenance_actions = list(enabled = TRUE, immediate = TRUE),
     power_actions     = list(enabled = TRUE, immediate = TRUE),
     hardware_alerts   = list(enabled = TRUE, immediate = TRUE),
@@ -52,6 +56,14 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     open = list(seconds = 300, max_immediate = 3),
     recovery = list(seconds = 0),
     repeat_interval = list(minutes = 60)
+  ),
+  # Slurm state-classification policy used by R/notification_slurm.R.
+  slurm = list(
+    maintenance_reason_patterns = c("maint", "firmware", "upgrade",
+      "reboot", "scheduled", "planned", "reservation", "hardware replacement"),
+    planned_is_activity = TRUE,
+    reserved_is_activity = TRUE,
+    down_requires_reason = FALSE
   ),
   groups = list(
     administrators = list(enabled = TRUE, recipients = as.list(admin_email)),
@@ -201,6 +213,26 @@ cops_validate_notification_config <- function(cfg) {
       any(delays < 0) || any(diff(delays) < 0)) add("retry_minutes must contain nonnegative increasing delays")
   for (name in names(cfg$thresholds)) {
     if (!number(cfg$thresholds[[name]], 0)) add(paste("invalid threshold:", name))
+  }
+  if (!is.null(cfg$display_timezone) &&
+      (!is.character(cfg$display_timezone) || length(cfg$display_timezone) != 1L ||
+       is.na(cfg$display_timezone) || !nzchar(trimws(cfg$display_timezone)))) {
+    add("display_timezone must be a timezone name")
+  }
+  if (!is.null(cfg$slurm)) {
+    if (!is.list(cfg$slurm)) {
+      add("slurm must be a mapping")
+    } else {
+      patterns <- unlist(cfg$slurm$maintenance_reason_patterns, use.names = FALSE)
+      if (!is.character(patterns) || anyNA(patterns)) {
+        add("slurm maintenance_reason_patterns must be a list of strings")
+      }
+      for (field in c("planned_is_activity", "reserved_is_activity", "down_requires_reason")) {
+        if (!is.null(cfg$slurm[[field]]) && !boolean(cfg$slurm[[field]])) {
+          add(paste("slurm", field, "must be true or false"))
+        }
+      }
+    }
   }
   if (length(errors) == 0L) {
     for (prefix in c("filesystem", "cpu_temp", "gpu_temp", "inlet_temp", "memory")) {
@@ -424,7 +456,7 @@ cops_notify_worker_status_write <- function(status, detail = "", rules = 0L,
   if (!dir.exists(dirname(path))) dir.create(dirname(path), recursive = TRUE, mode = "0700")
   value <- list(
     status = as.character(status)[1], detail = as.character(detail)[1],
-    checked_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    checked_at = cops_notify_timestamp(),
     rules = as.integer(rules), queued = as.integer(queued), sent = as.integer(sent)
   )
   tmp <- tempfile("notification-worker-", tmpdir = dirname(path))

@@ -50,11 +50,14 @@ suppressPackageStartupMessages({
   source("R/auth_email.R")
   source("R/mail_discovery.R")
   source("R/notification_config.R")
+  source("R/notification_time.R")
   source("R/notification_store.R")
   source("R/notification_events.R")
   source("R/notification_rules.R")
+  source("R/notification_slurm.R")
   source("R/notification_templates.R")
   source("R/zzz_brand_email.R")
+  source("R/notification_email.R")
   source("R/notification_delivery.R")
   source("R/notification_engine.R")
   source("R/notification_digest.R")
@@ -198,7 +201,7 @@ status <- tryCatch({
       changed <- DBI::dbExecute(con,
         "UPDATE outbox SET status = 'RETRY', attempt_count = 0, next_attempt_at = ?,
           last_attempt_at = NULL, error_summary = NULL WHERE message_id = ? AND status = 'FAILED'",
-        params = list(format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), args[2]))
+        params = list(cops_notify_timestamp(Sys.time()), args[2]))
       cat(if (changed == 1L) "Message queued for retry\n" else "No failed message matched\n")
       if (changed == 1L) 0 else 1
     }

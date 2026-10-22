@@ -3,6 +3,9 @@
 # Stores events, outbox, delivery attempts, suppression and report runs.
 # Production and development databases are isolated by COPS_ENV.
 
+COPS_NOTIFY_STATUS_ORDER <- c("PENDING", "RETRY", "SENDING",
+                              "SENT", "FAILED", "SUPPRESSED")
+
 cops_notification_db_dir <- function() {
   site <- if (exists("cops_site")) cops_site() else list()
   if (!is.null(site$lib_dir) && nzchar(as.character(site$lib_dir[1]))) as.character(site$lib_dir[1]) else "/var/lib/cops"
@@ -106,6 +109,7 @@ cops_notify_init_db <- function(con = NULL) {
     )",
     "CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status)",
     "CREATE INDEX IF NOT EXISTS idx_outbox_event_id ON outbox(event_id)",
+    "CREATE INDEX IF NOT EXISTS idx_outbox_created ON outbox(created_at)",
 
     "CREATE TABLE IF NOT EXISTS delivery_attempts (
       attempt_id    TEXT PRIMARY KEY,
@@ -457,9 +461,8 @@ cops_notify_with_savepoint <- function(con, fn) {
   value
 }
 
-cops_notify_timestamp <- function(time = Sys.time()) {
-  format(time, "%Y-%m-%dT%H:%M:%S%z", tz = "UTC")
-}
+# cops_notify_timestamp() lives in R/notification_time.R (sourced alongside
+# the rest of the notification stack) — UTC ISO "Z" form is canonical.
 
 cops_notify_max_attempts <- function() {
   value <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_retries)[1])
@@ -510,7 +513,19 @@ cops_notify_store_event <- function(ev, con = NULL) {
           cops_na_text(if (recovery) old$details else ev$details),
           cops_na_text(if (recovery) old$severity else ev$severity), ev$event_id))
       ev$status <- if (recovery) "RECOVERED" else old$status
-      ev$updated <- !recovery
+      # Severity escalation on an open incident must produce a fresh mail —
+      # the dedupe path would otherwise record it silently.
+      rank <- c(INFO = 1L, WARNING = 2L, HIGH = 3L, CRITICAL = 4L)
+      new_rank <- suppressWarnings(rank[toupper(cops_or_dash(ev$severity, ""))][1])
+      old_rank <- suppressWarnings(rank[toupper(cops_or_dash(old$severity, ""))][1])
+      escalated <- !recovery && !is.na(new_rank) && !is.na(old_rank) && new_rank > old_rank
+      if (escalated) {
+        ev$escalated <- TRUE
+        ev$previous_severity <- old$severity
+        ev$updated <- FALSE
+      } else {
+        ev$updated <- !recovery
+      }
       return(ev)
     }
 
@@ -545,7 +560,7 @@ cops_notify_resolve_event <- function(fingerprint, con = NULL) {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
-  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  now <- cops_notify_timestamp()
   DBI::dbExecute(con,
     "UPDATE events SET status = 'RECOVERED', resolved_at = ?
      WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED')",
@@ -554,7 +569,7 @@ cops_notify_resolve_event <- function(fingerprint, con = NULL) {
 
 cops_notify_queue <- function(recipient, template, subject, body_text, body_html = NULL,
                              event_id = NULL, test_mode = FALSE,
-                             dedupe_key = NULL, con = NULL) {
+                             dedupe_key = NULL, priority = FALSE, con = NULL) {
   # Validate before opening SQLite. Never convert malformed multi-address input
   # or control characters into a different recipient by sanitizing first.
   if (length(recipient) != 1L || is.na(recipient) ||
@@ -598,11 +613,21 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
         at <- cops_notify_parse_time(if (same_lane$status[i] == "SENT") same_lane$sent_at[i] else same_lane$created_at[i])
         !is.na(at) && as.numeric(difftime(Sys.time(), at, units = "secs")) <= 3600
       }, logical(1))) else 0L
-      pending_cap <- length(max_pending) == 1L && !is.na(max_pending) && max_pending > 0 && pending >= max_pending
-      hour_cap <- length(max_hour) == 1L && !is.na(max_hour) && max_hour > 0 && recent_count >= max_hour
+      # Priority messages (CRITICAL/recovery) bypass the hourly cap; the
+      # pending cap still applies but at twice the normal allowance.
+      pending_limit <- if (isTRUE(priority) && length(max_pending) == 1L &&
+        !is.na(max_pending)) 2 * max_pending else max_pending
+      pending_cap <- length(pending_limit) == 1L && !is.na(pending_limit) &&
+        pending_limit > 0 && pending >= pending_limit
+      hour_cap <- !isTRUE(priority) && length(max_hour) == 1L &&
+        !is.na(max_hour) && max_hour > 0 && recent_count >= max_hour
       if (pending_cap || hour_cap) {
         status <- "SUPPRESSED"
-        error_summary <- if (pending_cap) "recipient pending-message safety cap" else "recipient hourly safety cap"
+        error_summary <- if (pending_cap && isTRUE(priority)) {
+          "recipient hourly safety cap (priority bypass unavailable)"
+        } else if (pending_cap) {
+          "recipient pending-message safety cap"
+        } else "recipient hourly safety cap"
       }
     }
     DBI::dbExecute(con,
@@ -637,6 +662,126 @@ cops_notify_outbox_pending <- function(limit = 50, con = NULL, message_ids = NUL
     is.na(attempted) || as.numeric(attempted) + cops_notify_retry_delay(rows$attempt_count[i]) <= now
   }, logical(1))
   head(rows[due, , drop = FALSE], limit)
+}
+
+#' Paginated, filtered outbox audit read for the Deliveries panel.
+#' Exactly one COUNT query + one bounded page query.
+#' filters: list(status, template, search, range) — range is "24h"/"7d"/"30d"/"all".
+cops_notify_outbox_page <- function(filters = list(), limit = 25L, offset = 0L, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db(read_only = TRUE) else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  limit <- suppressWarnings(as.integer(limit)[1])
+  offset <- suppressWarnings(as.integer(offset)[1])
+  if (is.na(limit) || limit < 1L || is.na(offset) || offset < 0L) {
+    stop("Outbox paging requires positive limit and nonnegative offset")
+  }
+
+  where <- character(0)
+  params <- list()
+  status <- cops_or_dash(filters$status, "ALL")
+  if (nzchar(status) && status != "ALL") {
+    if (!status %in% COPS_NOTIFY_STATUS_ORDER) stop("Unsupported delivery status")
+    where <- c(where, "status = ?")
+    params <- c(params, list(status))
+  }
+  template <- cops_or_dash(filters$template, "ALL")
+  if (nzchar(template) && template != "ALL") {
+    where <- c(where, "template = ?")
+    params <- c(params, list(template))
+  }
+  search <- cops_or_dash(filters$search, "")
+  if (nzchar(search)) {
+    esc <- gsub("([%_\\\\])", "\\\\\\1", search)
+    where <- c(where,
+      "(recipient LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')")
+    params <- c(params, list(paste0("%", esc, "%"), paste0("%", esc, "%")))
+  }
+  range_seconds <- switch(cops_or_dash(filters$range, "all"),
+    `24h` = 86400, `7d` = 604800, `30d` = 2592000, all = NA_real_,
+    stop("Unsupported date range preset"))
+  if (!is.na(range_seconds)) {
+    where <- c(where, "created_at >= ?")
+    params <- c(params, list(cops_notify_timestamp(Sys.time() - range_seconds)))
+  }
+  where_sql <- if (length(where)) paste0(" WHERE ", paste(where, collapse = " AND ")) else ""
+
+  total <- as.integer((if (length(params))
+    DBI::dbGetQuery(con, paste0("SELECT COUNT(*) AS n FROM outbox", where_sql),
+                    params = unname(params))
+    else DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM outbox"))$n)
+  page <- DBI::dbGetQuery(con,
+    paste0("SELECT message_id, created_at, recipient, subject, template, status,
+      attempt_count, last_attempt_at, sent_at, error_summary, transport,
+      transport_id, dedupe_key, next_attempt_at, event_id
+      FROM outbox", where_sql,
+      " ORDER BY created_at DESC, message_id LIMIT ? OFFSET ?"),
+    params = c(unname(params), limit, offset))
+  list(rows = page, total = total)
+}
+
+#' Rows of one outbox message + its delivery attempts for the detail modal.
+cops_notify_outbox_message <- function(message_id, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db(read_only = TRUE) else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  row <- DBI::dbGetQuery(con, "SELECT * FROM outbox WHERE message_id = ?",
+    params = list(message_id))
+  attempts <- DBI::dbGetQuery(con,
+    "SELECT attempted_at, status, error_summary, transport, exit_code
+     FROM delivery_attempts WHERE message_id = ? ORDER BY attempted_at",
+    params = list(message_id))
+  event <- NULL
+  if (nrow(row) > 0 && nzchar(cops_or_dash(row$event_id[1], ""))) {
+    event <- cops_notify_event_lookup(row$event_id[1], con)
+  }
+  list(row = if (nrow(row)) row else NULL, attempts = attempts, event = event)
+}
+
+#' Incident summary for an event id — events first, then rule events.
+cops_notify_event_lookup <- function(event_id, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db(read_only = TRUE) else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  ev <- DBI::dbGetQuery(con,
+    "SELECT event_id, event_type, severity, status, hostname, summary,
+       first_seen, last_seen, resolved_at, occurrence_count
+     FROM events WHERE event_id = ?", params = list(event_id))
+  source <- "events"
+  if (nrow(ev) == 0) {
+    ev <- DBI::dbGetQuery(con,
+      "SELECT event_id, event_type, severity, status, hostname, summary,
+         triggered_at AS first_seen, last_seen, resolved_at, occurrence_count
+       FROM notification_rule_events WHERE event_id = ?", params = list(event_id))
+    source <- "notification_rule_events"
+  }
+  if (nrow(ev) == 0) return(NULL)
+  out <- as.list(ev[1, , drop = FALSE])
+  out$source <- source
+  out
+}
+
+#' Retry one FAILED outbox message (same semantics as `bin/cops-notify retry`).
+cops_notify_outbox_retry <- function(message_id, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbExecute(con,
+    "UPDATE outbox SET status = 'RETRY', attempt_count = 0, next_attempt_at = ?,
+      last_attempt_at = NULL, error_summary = NULL
+      WHERE message_id = ? AND status = 'FAILED'",
+    params = list(cops_notify_timestamp(Sys.time()), message_id)) == 1L
+}
+
+#' Distinct template values seen in the outbox (filter select).
+cops_notify_outbox_templates <- function(con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db(read_only = TRUE) else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbGetQuery(con,
+    "SELECT DISTINCT template FROM outbox WHERE template IS NOT NULL
+       AND template != '' ORDER BY template")$template
 }
 
 cops_notify_claim_message <- function(row, con) {

@@ -28,7 +28,7 @@ function step(msg) { console.log('[step ' + new Date().toISOString().substr(11, 
 
 const FEEDS = [
   'critical_alerts', 'high_alerts', 'warning_digest', 'recovery_alerts',
-  'sel_alerts', 'slurm_alerts', 'maintenance_actions', 'power_actions',
+  'sel_alerts', 'slurm_alerts', 'slurm_activity', 'maintenance_actions', 'power_actions',
   'hardware_alerts', 'security_alerts', 'collection_alerts', 'audit_alerts',
   'daily_digest', 'weekly_report'
 ];
@@ -66,21 +66,17 @@ async function openSettings(page) {
   step('open Settings & Routing');
   await openSettings(page);
 
-  step('feed rows expose dd/hh/mm dropdowns');
+  step('feed rows expose a repeat-interval preset select');
   for (const feed of FEEDS) {
     const count = await page.evaluate(f => {
-      let found = 0;
-      for (const suffix of ['repeat_days', 'repeat_hours', 'repeat_minutes']) {
-        const el = document.getElementById('cfg_notify_rule_' + f + '_' + suffix);
-        if (el && el.tagName === 'SELECT') found++;
-      }
-      return found;
+      const el = document.getElementById('cfg_notify_rule_' + f + '_preset');
+      return (el && el.tagName === 'SELECT') ? el.options.length : 0;
     }, feed);
-    check(feed + ' dd/hh/mm selects', count === 3, 'found ' + count + '/3');
+    check(feed + ' preset select', count === 8, 'options=' + count);
   }
 
-  step('set sel_alerts repeat interval to 0d 0h 5m and save');
-  await page.selectOption('#cfg_notify_rule_sel_alerts_repeat_minutes', '5');
+  step('set sel_alerts repeat preset to "Every 5 minutes" and save');
+  await page.selectOption('#cfg_notify_rule_sel_alerts_preset', '5m');
   await page.click('#cfg_notify_save');
   await page.waitForSelector('.shiny-notification', { timeout: 15000 }).catch(() => null);
   await page.waitForTimeout(1000);
@@ -92,10 +88,10 @@ async function openSettings(page) {
   await page.waitForSelector('#cfg_notify_save', { timeout: 30000 });
   await page.waitForTimeout(500);
   const persisted = await page.evaluate(() => {
-    const el = document.getElementById('cfg_notify_rule_sel_alerts_repeat_minutes');
+    const el = document.getElementById('cfg_notify_rule_sel_alerts_preset');
     return el ? el.value : 'missing';
   });
-  check('sel_alerts repeat_minutes persisted', persisted === '5', 'value=' + persisted);
+  check('sel_alerts preset persisted', persisted === '5m', 'value=' + persisted);
 
   if (WORK) {
     const cfgPath = path.join(WORK, 'config', 'notifications.yml');

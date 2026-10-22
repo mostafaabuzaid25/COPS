@@ -1,83 +1,88 @@
 [
   {
-    "name": "critical_alerts dd/hh/mm selects",
+    "name": "critical_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "high_alerts dd/hh/mm selects",
+    "name": "high_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "warning_digest dd/hh/mm selects",
+    "name": "warning_digest preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "recovery_alerts dd/hh/mm selects",
+    "name": "recovery_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "sel_alerts dd/hh/mm selects",
+    "name": "sel_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "slurm_alerts dd/hh/mm selects",
+    "name": "slurm_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "maintenance_actions dd/hh/mm selects",
+    "name": "slurm_activity preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "power_actions dd/hh/mm selects",
+    "name": "maintenance_actions preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "hardware_alerts dd/hh/mm selects",
+    "name": "power_actions preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "security_alerts dd/hh/mm selects",
+    "name": "hardware_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "collection_alerts dd/hh/mm selects",
+    "name": "security_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "audit_alerts dd/hh/mm selects",
+    "name": "collection_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "daily_digest dd/hh/mm selects",
+    "name": "audit_alerts preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "weekly_report dd/hh/mm selects",
+    "name": "daily_digest preset select",
     "ok": true,
-    "extra": "found 3/3"
+    "extra": "options=8"
   },
   {
-    "name": "sel_alerts repeat_minutes persisted",
+    "name": "weekly_report preset select",
     "ok": true,
-    "extra": "value=5"
+    "extra": "options=8"
+  },
+  {
+    "name": "sel_alerts preset persisted",
+    "ok": true,
+    "extra": "value=5m"
   },
   {
     "name": "notifications.yml persisted repeat_minutes: 5",
     "ok": true,
-    "extra": "/tmp/cops-ui-verify.dulQMR/config/notifications.yml"
+    "extra": "/tmp/cops-ui-verify.MMYZ1X/config/notifications.yml"
   },
   {
     "name": "zero console/page errors",

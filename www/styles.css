@@ -3227,6 +3227,152 @@ hr { border-color: var(--cops-border); }
   white-space: nowrap;
 }
 
+.cops-notify-delivery-table td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.cops-banner-ok {
+  border-left-color: var(--cops-ds-good, #2fb46d);
+  background: #14261c;
+  color: #bfe8cf;
+}
+
+.cops-notify-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.cops-notify-pagination-info {
+  font-size: 12px;
+  color: var(--cops-text-muted, #9aa3b0);
+}
+
+.cops-notify-pagination-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.cops-notify-pagination-controls .form-group {
+  margin-bottom: 0;
+}
+
+.cops-notify-pagination-controls .form-group .control-label {
+  font-size: 11px;
+}
+
+.cops-notify-event-link {
+  font-family: var(--cops-mono);
+  font-size: 11px;
+}
+
+.cops-notify-field-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--cops-ds-bad, #e54d4d);
+}
+
+.cops-notify-save-result {
+  font-size: 12px;
+  min-height: 1em;
+}
+
+.cops-notify-save-result .cops-banner {
+  margin: 0;
+}
+
+.cops-notify-template-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.cops-notify-template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.cops-notify-template-list .radio {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+.cops-notify-template-list .radio:hover {
+  background: var(--cops-bg-3);
+}
+
+.cops-notify-template-head h5 {
+  margin-top: 0;
+}
+
+.cops-notify-template-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+.cops-notify-template-controls .form-group {
+  margin-bottom: 6px;
+}
+
+.cops-notify-template-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+
+.cops-notify-template-frame {
+  display: block;
+  max-width: 100%;
+  min-height: 480px;
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.cops-notify-template-text {
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+  background: var(--cops-bg-3);
+  font-family: var(--cops-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cops-rule-editor-block {
+  margin-bottom: 10px;
+}
+
+.cops-rule-editor-block-hint {
+  font-size: 11px;
+}
+
+.cops-rule-editor-block .cops-notify-routing-body {
+  padding-left: 12px;
+}
+
+.cops-rule-condition-sentence {
+  margin-top: 8px;
+  font-size: 12px;
+  border-top: 1px dashed var(--cops-border);
+  padding-top: 6px;
+}
+
 .cops-rule-name-block {
   margin-bottom: 16px;
 }

@@ -186,7 +186,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     new_enabled <- as.integer(!isTRUE(as.integer(rule$enabled) == 1))
-    now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+    now <- cops_notify_timestamp(Sys.time())
     next_run <- if (new_enabled == 1) now else NA_character_
     DBI::dbExecute(con,
       "UPDATE custom_rules SET enabled = ?, updated_at = ?, updated_by = ?, next_run = ? WHERE rule_id = ?",

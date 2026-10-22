@@ -8033,6 +8033,12 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_notify_save, {
     if (!cops_guard_capability(authenticated, session_user, "notifications:manage", session,
                                session_token)) return()
+    save_state <- session$userData$notify_save_state
+    set_state <- function(ok, errors = list(), detail = character(0)) {
+      if (!is.null(save_state)) {
+        save_state(list(ok = ok, errors = errors, detail = detail))
+      }
+    }
 
     # Build a candidate copy so a failed validation cannot corrupt the active
     # in-memory configuration.
@@ -8041,20 +8047,33 @@ server <- function(input, output, session) {
     if (!nzchar(trimws(Sys.getenv("COPS_NOTIFY_TEST_RECIPIENT", "")))) {
       new_cfg$test_recipient <- as.character(input$cfg_notify_test_recipient)[1]
     }
+    tz_pick <- cops_or_dash(input$cfg_notify_display_timezone, "")
+    if (nzchar(tz_pick) && tz_pick %in% OlsonNames()) {
+      new_cfg$display_timezone <- tz_pick
+    }
     new_cfg$delivery$max_per_recipient_per_hour <- input$cfg_notify_max_per_hour
     new_cfg$delivery$max_pending_per_recipient <- input$cfg_notify_max_pending
 
     for (rule in names(new_cfg$rules)) {
       val <- input[[paste0("cfg_notify_rule_", rule)]]
       if (!is.null(val)) new_cfg$rules[[rule]]$enabled <- isTRUE(val)
-      for (field in c("repeat_days", "repeat_hours", "repeat_minutes")) {
-        pick <- input[[paste0("cfg_notify_rule_", rule, "_", field)]]
-        if (!is.null(pick)) {
-          new_cfg$rules[[rule]][[field]] <- suppressWarnings(as.integer(pick)[1])
+      preset <- input[[paste0("cfg_notify_rule_", rule, "_preset")]]
+      mapped <- if (!is.null(preset)) cops_notify_interval_from_preset(preset) else NULL
+      if (!is.null(mapped)) {
+        new_cfg$rules[[rule]]$repeat_days <- mapped[1]
+        new_cfg$rules[[rule]]$repeat_hours <- mapped[2]
+        new_cfg$rules[[rule]]$repeat_minutes <- mapped[3]
+      } else {
+        for (field in c("repeat_days", "repeat_hours", "repeat_minutes")) {
+          pick <- input[[paste0("cfg_notify_rule_", rule, "_", field)]]
+          if (!is.null(pick)) {
+            new_cfg$rules[[rule]][[field]] <- suppressWarnings(as.integer(pick)[1])
+          }
         }
       }
     }
 
+    errors <- list()
     for (group in names(new_cfg$groups)) {
       enabled <- input[[paste0("cfg_notify_group_", group, "_enabled")]]
       raw <- input[[paste0("cfg_notify_group_", group, "_recipients")]]
@@ -8066,17 +8085,66 @@ server <- function(input, output, session) {
       } else {
         list()
       }
+      bad <- Filter(Negate(cops_email_valid), unlist(recipients))
+      if (length(bad)) {
+        errors[[group]] <- sprintf("Invalid recipient address: %s",
+                                   paste(bad, collapse = ", "))
+      }
       new_cfg$groups[[group]]$enabled <- isTRUE(enabled)
       new_cfg$groups[[group]]$recipients <- recipients
     }
+    if (length(errors)) {
+      set_state(FALSE, errors = errors)
+      showNotification("Notification settings not saved — invalid recipient addresses",
+                       type = "error", duration = 7)
+      cops_audit_log("notification_config_save", actor = session_role(),
+                    session_id = session_id, result = "validation_failed")
+      return()
+    }
+
+    # Human-readable change list for the aria-live result region.
+    changes <- character(0)
+    if (!identical(new_cfg$enabled, COPS_NOTIFICATION_CFG$enabled)) {
+      changes <- c(changes, if (new_cfg$enabled) "notifications enabled" else "notifications disabled")
+    }
+    if (!identical(cops_or_dash(new_cfg$display_timezone, ""),
+                   cops_or_dash(COPS_NOTIFICATION_CFG$display_timezone, ""))) {
+      changes <- c(changes, paste("display timezone", new_cfg$display_timezone))
+    }
+    for (rule in names(new_cfg$rules)) {
+      old <- COPS_NOTIFICATION_CFG$rules[[rule]]; new <- new_cfg$rules[[rule]]
+      if (!identical(isTRUE(old$enabled), isTRUE(new$enabled))) {
+        changes <- c(changes, sprintf("%s %s", rule,
+                                      if (isTRUE(new$enabled)) "enabled" else "disabled"))
+      }
+      if (!identical(c(old$repeat_days, old$repeat_hours, old$repeat_minutes),
+                     c(new$repeat_days, new$repeat_hours, new$repeat_minutes))) {
+        changes <- c(changes, sprintf("%s interval %dd/%dh/%dm", rule,
+          new$repeat_days %||% 0L, new$repeat_hours %||% 0L, new$repeat_minutes %||% 0L))
+      }
+    }
+    for (group in names(new_cfg$groups)) {
+      old <- COPS_NOTIFICATION_CFG$groups[[group]]; new <- new_cfg$groups[[group]]
+      if (!identical(unlist(old$recipients %||% list()), unlist(new$recipients %||% list()))) {
+        changes <- c(changes, sprintf("%s recipients (%d)", group,
+                                      length(new$recipients %||% list())))
+      }
+      if (!identical(isTRUE(old$enabled), isTRUE(new$enabled))) {
+        changes <- c(changes, sprintf("%s group %s", group,
+                                      if (isTRUE(new$enabled)) "enabled" else "disabled"))
+      }
+    }
+    if (!length(changes)) changes <- "no changes"
 
     if (cops_save_notification_config(new_cfg)) {
+      set_state(TRUE, detail = changes)
       config_reload(config_reload() + 1)
       notify_ui_trigger(isolate(notify_ui_trigger()) + 1L)
       showNotification("Notification settings saved", type = "message", duration = 3)
       cops_audit_log("notification_config_save", actor = session_role(),
                     session_id = session_id, result = "success")
     } else {
+      set_state(FALSE, detail = "Failed to write the notification configuration file")
       showNotification("Failed to save notification settings", type = "error", duration = 5)
     }
   }, ignoreInit = TRUE)

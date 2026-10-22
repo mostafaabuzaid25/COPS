@@ -9,6 +9,7 @@ suppressPackageStartupMessages({
 cops_site <- function() list(admin_email = "mxa1026@case.edu")
 cops_config_file <- function(name) file.path(getwd(), "config", name)
 source("R/notification_config.R")
+source("R/notification_time.R")
 source("R/notification_store.R")
 source("R/notification_events.R")
 source("R/notification_delivery.R")

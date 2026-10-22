@@ -61,14 +61,13 @@ cops_notify_save_current_snapshot <- function(current) {
 
 # Worker-safe state normalization; notification collection must not depend on
 # the rack renderer or its color palette being loaded.
+# Thin compatibility wrapper — R/notification_slurm.R does exact token
+# parsing now; this preserves the historical normalized-label contract
+# for external callers without substring matching.
 cops_notify_slurm_state <- function(value) {
-  value <- toupper(cops_or_dash(value, "UNKNOWN"))
-  for (state in c("DOWN", "FAILING", "FAIL", "DRAINING", "DRAINED", "DRAIN", "PLANNED", "RESERVED")) {
-    if (grepl(state, value, fixed = TRUE)) return(tolower(state))
-  }
-  if (startsWith(value, "MIXED-")) return("planned")
-  base <- sub("[+*].*$", "", value)
-  if (base %in% c("IDLE", "UP", "RESUMED", "ALLOCATED", "MIXED", "COMPLETING", "UNKNOWN")) tolower(base) else "unknown"
+  parsed <- cops_notify_slurm_parse(value)
+  if (parsed$base == "UNKNOWN") return("")
+  tolower(parsed$base)
 }
 
 cops_notify_diff_nodes <- function(curr, prev, con) {
@@ -124,26 +123,33 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
       }
     }
 
-    # Slurm state.
-    sl_now <- cops_notify_slurm_state(n$slurm$state)
-    sl_prev <- if (is.null(p)) "" else cops_notify_slurm_state(p$slurm$state)
-    if (sl_now != sl_prev) {
-      sev <- if (sl_now %in% c("down","fail","failing")) "CRITICAL" else "WARNING"
-      if (sl_now %in% c("idle", "up", "resumed", "allocated", "mixed")) {
-        rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("SLURM", "SLURM_NODE_STATE", nm),
-          paste0(nm, " Slurm recovered to ", toupper(sl_now)), con)
-        if (!is.null(rec)) events <- c(events, list(rec))
-        next
-      }
-      if (sl_now %in% c("", "unknown")) next
+    # Slurm state — parsed token-wise and classified by policy; a bare
+    # substring such as "POWERED_DOWN" must never look like DOWN, and a
+    # data-quality state must never open or close an incident.
+    cur <- cops_notify_slurm_parse(n$slurm$state, flags = n$slurm)
+    prev_sl <- if (is.null(p)) NULL else cops_notify_slurm_parse(p$slurm$state, flags = p$slurm)
+    if (!is.null(prev_sl) && identical(cur$label, prev_sl$label)) next
+    reason <- cops_or_dash(n$slurm$reason, "")
+    cls <- cops_notify_slurm_classify(cur, reason = reason)
+    if (!identical(cls$condition, "data_quality")) {
+      fp <- cops_notify_event_fingerprint("SLURM", "SLURM_NODE_STATE", nm)
+      meta <- list(condition = cls$condition, tone = cls$tone,
+        base = cur$base, flags = cur$flags, raw = cur$raw,
+        reason_set_by = cops_or_dash(n$slurm$reason_set_by, ""),
+        reason_set_at = cops_or_dash(n$slurm$reason_set_at, ""),
+        prev_base = if (is.null(prev_sl)) "" else prev_sl$base,
+        prev_flags = if (is.null(prev_sl)) character() else prev_sl$flags)
+      prev_label <- if (is.null(prev_sl)) "" else prev_sl$label
       ev <- cops_notify_event(
-        event_type = "SLURM_NODE_STATE", category = "SLURM", severity = sev, status = "OPEN",
-        summary = paste0(nm, " entered ", toupper(sl_now)),
-        details = n$slurm$reason %||% "", hostname = nm,
+        event_type = cls$event_type, category = "SLURM",
+        severity = cls$severity,
+        status = if (cls$incident) "OPEN" else "LOGGED",
+        summary = paste0(nm, " ", cls$summary_verb, " ", cur$label),
+        details = reason, hostname = nm,
         cluster = n$cluster, rack = n$rack,
-        current_value = toupper(sl_now), previous_value = toupper(sl_prev),
-        recommendation = "Review Slurm state and drain reason."
-      )
+        current_value = cur$label, previous_value = prev_label,
+        recommendation = cls$recommendation,
+        metadata = meta)
       # Component is display/DB evidence only — it is assigned after the
       # constructor so the event fingerprint stays component-free and
       # recovery matching is unaffected.
@@ -157,7 +163,19 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
       ev$memory_allocated <- mem_mb(n$slurm$memory_allocated_mb)
       ev$memory_total <- mem_mb(n$slurm$memory_total_mb)
       ev$partitions <- cops_or_dash(n$slurm$partitions, "")
-      events <- c(events, list(ev))
+      if (cls$incident) {
+        events <- c(events, list(ev))
+      } else if (cls$condition == "healthy") {
+        rec <- cops_notify_event_recovery(fp, paste0(nm, " back to ", cur$label), con)
+        if (!is.null(rec)) events <- c(events, list(rec))
+      } else {
+        # Activity record: unique per occurrence so each row is stored
+        # independently and never recovery-matched.
+        ev$fingerprint <- paste(fp,
+          paste0(format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
+            paste0(sample(c(letters, 0:9), 6, TRUE), collapse = "")), sep = ":")
+        events <- c(events, list(ev))
+      }
     }
   }
 
@@ -271,19 +289,11 @@ cops_notify_send_test <- function(to = cops_notify_test_recipient(), con = NULL,
     id <- cops_notify_queue(authorized, template, subject, body,
       body_html = if (nzchar(html)) html else NULL, test_mode = TRUE, con = con)
   } else {
-  subject <- trimws(paste(cops_notify_dev_tag(), "[COPS TEST] Notification delivery check"))
-  body <- paste("This is an explicitly requested COPS notification test.",
-    paste("Recipient:", authorized), "Transport: local sendmail",
-    "Local acceptance does not confirm inbox delivery.", sep = "\n")
-  content <- paste0("<h1 style=\"font-size:24px\">Notification delivery check</h1>",
-    "<p>This is an explicitly requested COPS notification test.</p>",
-    "<p><strong>Recipient:</strong> ", cops_escape_html(authorized), "</p>",
-    "<p><strong>Transport:</strong> local sendmail</p>",
-    "<p>Local acceptance does not confirm inbox delivery.</p>")
-  html <- cops_email_html_wrap(content, max_width = 680L,
-    preheader = "COPS notification delivery test")
-  id <- cops_notify_queue(authorized, "test_email", subject, body,
-    body_html = html, test_mode = TRUE, con = con)
+  rendered <- cops_email_render(cops_email_build_test_email(
+    list(recipient = authorized)))
+  subject <- trimws(paste(cops_notify_dev_tag(), rendered$subject))
+  id <- cops_notify_queue(authorized, "test_email", subject, rendered$text,
+    body_html = rendered$html, test_mode = TRUE, con = con)
   }
   cops_notify_process_outbox(con = con, message_ids = id)
   result <- DBI::dbGetQuery(con,

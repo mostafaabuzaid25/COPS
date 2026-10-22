@@ -104,7 +104,7 @@ cops_rule_preview_current <- function(rule, data, con = NULL, now = Sys.time()) 
 
 cops_incident_upsert <- function(incident_id, rule, hostname, state, now,
                                  con, metadata = list()) {
-  now_text <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  now_text <- cops_notify_timestamp(now)
   DBI::dbExecute(con,
     "INSERT INTO notification_incidents (
        incident_id, rule_id, hostname, condition_type, state, opened_at,
@@ -133,7 +133,7 @@ cops_incident_transition <- function(rule, hostname, node, observation,
 
 cops_incident_missing <- function(rule, hostname, node, observation, state,
                                   fingerprint, now, con) {
-  now_text <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  now_text <- cops_notify_timestamp(now)
   if (isTRUE(observation$suppressed)) {
     cops_rule_set_state(rule$rule_id, hostname, list(
       lifecycle_state = "SUPPRESSED", suppressed_reason = observation$reason,
@@ -164,7 +164,7 @@ cops_incident_missing <- function(rule, hostname, node, observation, state,
       incident_id, now, con, notify = TRUE)
   }
   cops_rule_set_state(rule$rule_id, hostname, list(
-    lifecycle_state = "UNKNOWN", missing_since = format(missing_since, "%Y-%m-%dT%H:%M:%S%z"),
+    lifecycle_state = "UNKNOWN", missing_since = cops_notify_timestamp(missing_since),
     pending_since = NULL, recovering_since = NULL,
     triggered_at = if (isTRUE(as.integer(state$active %||% 0L) == 1L)) state$triggered_at else NULL,
     suppressed_reason = NULL, last_value = observation$raw,
@@ -181,7 +181,7 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
   nodes <- data$nodes %||% list()
   registry <- data$meta$metric_registry %||% cops_metric_registry(data)
-  now_text <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  now_text <- cops_notify_timestamp(now)
   observed_hosts <- NULL
   if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability") &&
       identical(cops_or_dash(rule$service_expectation, "selected_scope"), "observed")) {
@@ -231,8 +231,8 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
           cops_incident_transition(rule, hostname, node, observation, "TRIGGERED",
             incident_id, now, con, notify = notify)
           cops_rule_set_state(rule$rule_id, hostname, list(
-            triggered_at = format(pending_since, "%Y-%m-%dT%H:%M:%S%z"),
-            pending_since = format(pending_since, "%Y-%m-%dT%H:%M:%S%z"),
+            triggered_at = cops_notify_timestamp(pending_since),
+            pending_since = cops_notify_timestamp(pending_since),
             recovering_since = NULL, recovered_at = NULL, active = TRUE,
             active_incident_id = incident_id, lifecycle_state = "FIRING",
             last_notification_at = if (notify) now_text else NULL,
@@ -243,8 +243,8 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
           next
         }
         cops_rule_set_state(rule$rule_id, hostname, list(
-          triggered_at = format(pending_since, "%Y-%m-%dT%H:%M:%S%z"),
-          pending_since = format(pending_since, "%Y-%m-%dT%H:%M:%S%z"),
+          triggered_at = cops_notify_timestamp(pending_since),
+          pending_since = cops_notify_timestamp(pending_since),
           recovering_since = NULL, lifecycle_state = "PENDING", active = FALSE,
           suppressed_reason = NULL, missing_since = NULL, last_value = observation$raw,
           last_observed_state = observation$status, last_evaluated = now_text,
@@ -302,7 +302,7 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
         cops_rule_set_state(rule$rule_id, hostname, list(
           lifecycle_state = "RECOVERING",
           suppressed_reason = NULL, missing_since = NULL,
-          recovering_since = format(recovering_since, "%Y-%m-%dT%H:%M:%S%z"),
+          recovering_since = cops_notify_timestamp(recovering_since),
           last_value = observation$raw, last_observed_state = observation$status,
           last_evaluated = now_text, fingerprint = fingerprint), con)
         next

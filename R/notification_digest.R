@@ -118,17 +118,12 @@ cops_notify_report_queue <- function(report_type, date, subject, body, con,
   claimed <- DBI::dbExecute(con,
     "INSERT OR IGNORE INTO report_runs(run_id,report_type,generated_at,sent_to,status)
      VALUES (?,?,?,?, 'QUEUED')", params = list(run_id, report_type,
-       format(now, "%Y-%m-%dT%H:%M:%S%z"), paste(recipients, collapse = ",")))
+       cops_notify_timestamp(now), paste(recipients, collapse = ",")))
   ids <- character()
   if (claimed == 1L) {
     ids <- vapply(recipients, function(recipient) {
-      html <- body_html
-      if (is.null(html) || !nzchar(as.character(html)[1L])) {
-        content <- paste0("<h1 style='font-size:24px'>", cops_escape_html(subject), "</h1>",
-          "<div style='white-space:pre-wrap;line-height:1.7'>", cops_escape_html(body), "</div>")
-        html <- cops_email_html_wrap(content, max_width = 680L, preheader = subject)
-      }
-      cops_notify_queue(recipient, report_type, subject, body, body_html = html,
+      cops_notify_queue(recipient, report_type, subject, body,
+        body_html = if (nzchar(cops_or_dash(body_html, ""))) body_html else NULL,
         dedupe_key = paste(run_id, recipient, sep = "|"), con = con)
     }, "")
   }
@@ -144,8 +139,8 @@ cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time()
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
   cops_notify_init_db(con)
-  day <- as.Date(format(now, "%Y-%m-%d"))
-  start <- as.POSIXct(paste(day - 7L, "00:00:00"), tz = attr(now, "tzone") %||% "")
+  day <- as.Date(format(now, "%Y-%m-%d", tz = cops_notify_display_tz()))
+  start <- as.POSIXct(paste(day - 7L, "00:00:00"), tz = cops_notify_display_tz())
   activity <- cops_notify_report_activity(con, start, now)
   events <- activity$events
   count <- function(mask) sum(mask, na.rm = TRUE)
@@ -191,7 +186,7 @@ cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time()
     subject <- paste0(tag, if (nzchar(tag)) " " else "", subject)
     body <- if (!is.null(rendered)) rendered$text else paste(
       "COPS Weekly Data Center Operations Report",
-      paste0("Period: ", weekly$week_start, " through ", format(now, "%Y-%m-%d %H:%M %Z")), "",
+      paste0("Period: ", weekly$week_start, " through ", cops_notify_fmt(now, "datetime")), "",
       paste0("Critical open alerts: ", weekly$critical),
       paste0("High open alerts: ", weekly$high),
       paste0("Warnings open: ", weekly$warning),
@@ -228,7 +223,7 @@ cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(),
     nodes <- cops_notify_digest_node_counts()
     daily_summary <- cops_notify_digest_notable(activity)
     data <- list(date = today,
-      generated_at = format(now, "%Y-%m-%d %H:%M %Z"),
+      generated_at = cops_notify_timestamp(now),
       nodes_total = nodes$total, nodes_healthy = nodes$healthy,
       nodes_down = nodes$down,
       alerts_count = count(activity$open),
@@ -260,11 +255,17 @@ cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(),
 # incident's resolved_at; every other feed uses first_seen — matching the
 # moment the event would have dispatched had it been immediate.
 cops_notify_feed_events <- function(con, feed, window_start, now = Sys.time()) {
-  bound <- format(window_start, "%Y-%m-%dT%H:%M:%S%z")
-  until <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  # Stored stamps may be "Z" (new) or legacy %z offsets; lexical ordering
+  # cannot compare offsets across representations, so the SQL pre-filter
+  # backs the window out by a day (max plausible zone skew) and uses the
+  # lexically-smaller of the two written forms.  The R filter below does
+  # the exact instant comparison.
+  raw <- window_start - 86400
+  bound <- min(cops_notify_timestamp(raw),
+               format(raw, "%Y-%m-%dT%H:%M:%S%z", tz = "UTC"))
   rows <- DBI::dbGetQuery(con,
     "SELECT event_id, event_type, category, severity, status, hostname,
-            summary, first_seen, resolved_at
+            summary, current_value, first_seen, resolved_at
        FROM events WHERE first_seen >= ? OR resolved_at >= ?",
     params = list(bound, bound))
   if (!nrow(rows)) return(rows[0, , drop = FALSE])
@@ -283,37 +284,13 @@ cops_notify_feed_digest <- function(feed, con, now = Sys.time(),
                                     window_start, dispatch = TRUE) {
   events <- cops_notify_feed_events(con, feed, window_start, now)
   if (!nrow(events)) return(invisible(character()))
-  label <- gsub("_", " ", feed, fixed = TRUE)
-  sev_rank <- c(CRITICAL = 1L, HIGH = 2L, WARNING = 3L, INFO = 4L)
-  rank <- sev_rank[toupper(as.character(events$severity))]
-  rank[is.na(rank)] <- 5L
-  events <- events[order(rank, events$first_seen, method = "radix"), , drop = FALSE]
-  fmt <- function(x) format(cops_notify_parse_time(x), "%Y-%m-%d %H:%M %Z")
-  shown <- utils::head(events, 50L)
-  lines <- vapply(seq_len(nrow(shown)), function(i) {
-    host <- cops_or_dash(shown$hostname[i], "fleet")
-    resolved <- cops_notify_parse_time(cops_or_dash(shown$resolved_at[i], ""))
-    stamp <- if (identical(feed, "recovery_alerts") && !is.na(resolved)) {
-      format(resolved, "%Y-%m-%d %H:%M %Z")
-    } else fmt(shown$first_seen[i])
-    paste0("- [", toupper(shown$severity[i]), "] ", host, " — ",
-           cops_or_dash(shown$summary[i], shown$event_type[i]), " (", stamp, ")")
-  }, character(1))
-  if (nrow(events) > nrow(shown)) {
-    lines <- c(lines, paste0("… and ", nrow(events) - nrow(shown), " more."))
-  }
-  period <- paste0(format(window_start, "%Y-%m-%d %H:%M %Z"), " — ",
-                   format(now, "%Y-%m-%d %H:%M %Z"))
+  rendered <- cops_email_render(
+    cops_email_build_digest(events, feed, window_start, now))
   tag <- cops_notify_dev_tag()
-  subject <- paste0(tag, if (nzchar(tag)) " " else "",
-    "[COPS] ", tools::toTitleCase(label), " digest — ", nrow(events),
-    " event(s), ", period)
-  body <- paste0("COPS ", tools::toTitleCase(label), " Digest\n",
-    "Period: ", period, "\n\n",
-    paste(lines, collapse = "\n"), "\n\n",
-    "COPS Cluster Operations\n")
-  cops_notify_report_queue(feed, format(now, "%Y%m%d%H%M"), subject, body,
-                           con, now, dispatch)
+  subject <- paste0(tag, if (nzchar(tag)) " " else "", rendered$subject)
+  cops_notify_report_queue(feed, format(now, "%Y%m%d%H%M"), subject,
+                           rendered$text, con, now, dispatch,
+                           body_html = rendered$html)
 }
 
 # Called by the worker after evaluation. Due checks use the worker's local
@@ -324,7 +301,10 @@ cops_notify_schedule_reports <- function(con = NULL, now = Sys.time()) {
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
   cops_notify_init_db(con)
-  local <- as.POSIXlt(now)
+  # Due checks and run labels use the configured display zone, not the
+  # worker's local zone — report identity must be stable across hosts.
+  display_tz <- cops_notify_display_tz()
+  local <- as.POSIXlt(now, tz = display_tz)
   results <- list()
   last_run <- function(type) {
     row <- DBI::dbGetQuery(con,
@@ -342,14 +322,16 @@ cops_notify_schedule_reports <- function(con = NULL, now = Sys.time()) {
       last <- last_run(name)
       if (!is.na(last) && as.numeric(difftime(now, last, units = "secs")) < interval) next
       window_start <- if (is.na(last)) now - interval else last
-      label <- format(now, "%Y%m%d%H%M")
-      results[[name]] <- if (name == "weekly_report") {
+      label <- format(now, "%Y%m%d%H%M", tz = display_tz)
+      res <- if (name == "weekly_report") {
         cops_notify_weekly_report(TRUE, con, now, dispatch = FALSE, run_label = label)
       } else if (name == "daily_digest") {
         cops_notify_daily_digest(TRUE, con, now, dispatch = FALSE, run_label = label)
       } else {
         cops_notify_feed_digest(name, con, now, window_start, dispatch = FALSE)
       }
+      # An empty feed digest is not a report — don't count it as a run.
+      if (length(unlist(res)) > 0) results[[name]] <- res
       next
     }
     if (!name %in% c("daily_digest", "weekly_report")) next
@@ -362,7 +344,7 @@ cops_notify_schedule_reports <- function(con = NULL, now = Sys.time()) {
       dow <- suppressWarnings(as.integer(config$dow %||% 1L))
       if (length(dow) != 1L || is.na(dow) || dow < 0L || dow > 6L || dow != local$wday) next
     }
-    run_id <- paste(name, format(now, "%Y-%m-%d"), sep = ":")
+    run_id <- paste(name, format(now, "%Y-%m-%d", tz = display_tz), sep = ":")
     if (nrow(DBI::dbGetQuery(con, "SELECT run_id FROM report_runs WHERE run_id=?",
                           params = list(run_id)))) next
     results[[name]] <- if (name == "weekly_report") {

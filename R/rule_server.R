@@ -44,6 +44,14 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       rule_id = character(0)
     ), rownames = FALSE, selection = "single", options = list(dom = "tip", pageLength = 10)))
 
+    health_html <- vapply(seq_len(nrow(rules)), function(i) {
+      st <- rules$evaluation_status[i]
+      st <- if (is.na(st) || !nzchar(st)) "NEVER" else st
+      kind <- switch(st, OK = "good", NEVER = "neutral",
+                     ERROR = "bad", INVALID = "bad", "warn")
+      sprintf('<span class="cops-ds-pill %s">%s</span>', kind,
+              htmltools::htmlEscape(st))
+    }, character(1))
     df <- data.frame(
       Rule = rules$name,
       Scope = paste0(rules$scope_type, ifelse(nzchar(rules$scope_value), paste0(": ", rules$scope_value), "")),
@@ -52,8 +60,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
         paste0(rules$metric, " ", rules$operator, " ", rules$threshold)),
       Type = rules$severity,
       Enabled = ifelse(rules$enabled == 1, "Yes", "No"),
-      Health = ifelse(is.na(rules$evaluation_status) | !nzchar(rules$evaluation_status),
-                      "NEVER", rules$evaluation_status),
+      Health = health_html,
       Coverage = paste0(as.integer(rules$metric_count), " / ", as.integer(rules$scope_count)),
       ConditionStatus = character(nrow(rules)),
       EmailStatus = character(nrow(rules)),
@@ -74,7 +81,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       }
     }
 
-    DT::datatable(df, rownames = FALSE, selection = "single", escape = TRUE,
+    health_col <- which(names(df) == "Health")
+    DT::datatable(df, rownames = FALSE, selection = "single",
+                  escape = setdiff(seq_len(ncol(df)), health_col),
                   options = list(dom = "tip", pageLength = 10, scrollX = TRUE,
                                  columnDefs = list(
                                    list(targets = 10, visible = FALSE),
@@ -213,13 +222,15 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       Cluster = "preview-cluster", Rack = "-",
       `Triggered at` = since, `Recovered at` = "-",
       State = "TRIGGERED", stringsAsFactors = FALSE, check.names = FALSE)
-    html <- tryCatch(cops_rule_batch_table_html(rows, rule, since, until),
-                     error = function(e) "")
+    rendered <- tryCatch(cops_email_render(cops_email_build_rule_batch(
+      rows, rule, since, until), max_width = 960L),
+      error = function(e) list(html = "", text = ""))
+    html <- cops_or_dash(rendered$html, "")
     subject <- tryCatch(cops_escape_subject(cops_rule_render_text(
       "[COPS][{{severity}}] {{rule_name}}", rule, list(),
       "preview-node-01", sample_value, sample_value, unit)),
       error = function(e) cops_rule_suggested_name(rule))
-    text <- tryCatch(cops_rule_batch_table_text(rows), error = function(e) "")
+    text <- cops_or_dash(rendered$text, "")
     tagList(
       div(class = "control-label", "Notification preview"),
       div(class = "cops-rule-preview-subject", strong(subject)),
@@ -341,6 +352,25 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     req(authorized("notifications:manage"))
     name <- rule_auto_name()
     div(class = "cops-rule-name-preview", cops_or_dash(name, "Select a metric and condition"))
+  })
+
+  # One-line human sentence for the staged condition.
+  output$rule_condition_sentence <- renderUI({
+    req(authorized("notifications:manage"))
+    r <- rule_editing()
+    if (is.null(r)) return(span("(no condition)"))
+    condition_type <- cops_or_dash(input$rule_condition_type, r$condition_type)
+    sentence <- cops_rule_condition_label(list(
+      condition_type = condition_type,
+      metric = cops_or_dash(input$rule_metric, r$metric),
+      operator = cops_or_dash(input$rule_operator, r$operator),
+      threshold = cops_or_dash(input$rule_threshold, r$threshold),
+      threshold2 = cops_or_dash(input$rule_threshold2, r$threshold2)))
+    span(paste(
+      if (identical(condition_type, "service_availability"))
+        cops_or_dash(input$rule_service_name, r$service_name)
+      else cops_or_dash(input$rule_metric, r$metric),
+      sentence))
   })
 
   rule_auto_description <- reactive({
@@ -558,7 +588,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     }
     DBI::dbExecute(con,
       "UPDATE notification_rules SET enabled = ?, updated_at = ?, updated_by = ? WHERE rule_id = ?",
-      params = list(new_enabled, format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), actor(), id))
+      params = list(new_enabled, cops_notify_timestamp(Sys.time()), actor(), id))
     cops_auth_audit_log(if(new_enabled == 1) "RULE_ENABLED" else "RULE_DISABLED",
                        actor = actor(), reason = id)
     rules_trigger(rules_trigger() + 1)

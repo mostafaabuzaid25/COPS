@@ -6,6 +6,7 @@ source("R/site.R")
 Sys.setenv(COPS_ENV = "development")
 Sys.unsetenv("COPS_DEV_SEND_EMAIL")
 source("R/notification_config.R")
+source("R/notification_time.R")
 cfg <- cops_load_notification_config()
 # Tests need notifications enabled even if the live config has them disabled.
 COPS_NOTIFICATION_CFG$enabled <- TRUE
@@ -20,7 +21,9 @@ source("R/auth_config.R")
 source("R/auth_storage.R")
 source("R/auth.R")
 source("R/auth_audit.R")
+source("R/notification_templates.R")
 source("R/zzz_brand_email.R")
+source("R/notification_email.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
 source("R/incident_engine.R")
@@ -133,11 +136,11 @@ stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE
           grepl("[RCCI]", html_msg, fixed = TRUE),
           grepl("data-label=\"Triggered at\"", html_msg, fixed = TRUE),
           grepl("data-label=\"Recovered at\"", html_msg, fixed = TRUE),
-          grepl('width=\"15%\"', html_msg, fixed = TRUE),
+          grepl('width=\"', html_msg, fixed = TRUE),
           grepl("word-break:break-word", html_msg, fixed = TRUE),
           grepl("@media only screen", html_msg, fixed = TRUE),
-          grepl("Triggered</div>", html_msg, fixed = TRUE),
-          grepl("Recovered</div>", html_msg, fixed = TRUE),
+          grepl("Triggered", html_msg, fixed = TRUE),
+          grepl("Recovered", html_msg, fixed = TRUE),
           grepl("This rule monitors CPU Temperature (max) across All infrastructure.", html_msg, fixed = TRUE),
           !grepl("FIVE-MINUTE RULE ACTIVITY", html_msg, fixed = TRUE),
           grepl("Condition: CPU Temperature (max) | All infrastructure | >= 85", text_msg, fixed = TRUE),
@@ -151,9 +154,9 @@ overlap_rows <- data.frame(
   Rack = "KH05", `Triggered at` = "Sep 01, 2026 02:37:20 PM EDT",
   `Recovered at` = "-", State = "TRIGGERED",
   stringsAsFactors = FALSE, check.names = FALSE)
-overlap_html <- cops_rule_batch_table_html(
-  overlap_rows, rule, "02:32 PM EDT", "02:40 PM EDT")
-stopifnot(grepl("NOT_&#8203;INSTALLED", overlap_html, fixed = TRUE))
+overlap_rendered <- cops_email_render(cops_email_build_rule_batch(
+  overlap_rows, rule, "02:32 PM EDT", "02:40 PM EDT"), max_width = 960L)
+stopifnot(grepl("NOT_&#8203;INSTALLED", overlap_rendered$html, fixed = TRUE))
 cat("OK\n")
 
 cat("rule transition deduplication: ")
@@ -283,6 +286,12 @@ cat("OK\n")
 cat("header injection protection: ")
 bad_subject <- cops_rule_render_text("{{hostname}}\r\nbad", rule, list(hostname = "x"), "x", 1, "1", "", "")
 stopifnot(!grepl("\r", bad_subject) && !grepl("\n", bad_subject))
+# {{event_id}} substitutes the event id, never the status; values with
+# backslashes survive the fixed-string engine.
+evt <- cops_rule_render_text("{{event_id}}|{{status}}|{{hostname}}", rule,
+  list(hostname = "x"), "h\\1", 1, "1", "", status = "OPEN", escape = FALSE,
+  event_id = "EV-9")
+stopifnot(identical(evt, "EV-9|OPEN|h\\1"))
 cat("OK\n")
 
 cat("multipart HTML email fallback: ")

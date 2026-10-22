@@ -5,6 +5,7 @@ suppressPackageStartupMessages({
   source("R/site.R")
   source("R/utils.R")
   source("R/notification_config.R")
+source("R/notification_time.R")
   source("R/ui_components.R")
   source("R/metric_registry.R")
   source("R/rule_ui.R")
@@ -35,7 +36,16 @@ if (!grepl('id="notify_section"', markup, fixed = TRUE)) fail("missing notificat
 if (!grepl('id="notify_overview_panel"', markup, fixed = TRUE)) fail("overview is not lazy")
 if (!grepl('id="notify_settings_panel"', markup, fixed = TRUE)) fail("settings are not lazy")
 if (!grepl('id="notify_deliveries_panel"', markup, fixed = TRUE)) fail("deliveries are not lazy")
-if (!grepl('value="SENDING"', markup, fixed = TRUE)) fail("in-flight deliveries cannot be filtered")
+if (!grepl('id="notify_deliveries_panel"', markup, fixed = TRUE)) fail("deliveries panel must stay lazy")
+# Filter inputs live in the static shell so lazy re-renders never recreate a
+# text field the operator is typing into.
+for (needle in c('id="notify_delivery_status"', 'value="SENDING"',
+                 'id="notify_delivery_search"', 'id="notify_delivery_range"',
+                 'for="notify_delivery_search"')) {
+  if (!grepl(needle, markup, fixed = TRUE)) {
+    fail(paste("delivery filter shell missing:", needle))
+  }
+}
 if (!grepl("cops-config-workspace", markup, fixed = TRUE)) fail("notification workspace shell missing")
 if (grepl("Five-minute", markup, fixed = TRUE)) fail("notification shell still presents five-minute batching as the architecture")
 if (elapsed > 0.75) fail(sprintf("static notification shell is unexpectedly slow: %.3fs", elapsed))
@@ -109,8 +119,11 @@ recent <- data.frame(
   created_at = "2026-08-28T12:00:00-0400",
   recipient = "mxa1026@case.edu",
   subject = "[COPS] CPU activity — 2 triggered, 1 recovered",
+  template = "rule_batch",
   status = "SENT",
   transport = "local_sendmail",
+  transport_id = "sm-1",
+  event_id = "EV1",
   attempt_count = 1L,
   next_attempt_at = NA_character_,
   sent_at = "2026-08-28T12:00:01-0400",
@@ -120,18 +133,35 @@ recent <- data.frame(
 delivery_markup <- as.character(cops_notify_delivery_panel(recent))
 if (!grepl("Delivery Audit", delivery_markup, fixed = TRUE)) fail("delivery audit heading missing")
 if (!grepl("2 triggered, 1 recovered", delivery_markup, fixed = TRUE)) fail("delivery subject missing")
-if (!grepl("Accepted / next retry", delivery_markup, fixed = TRUE)) fail("delivery timing column missing")
-if (!grepl("Stored result: SENT", delivery_markup, fixed = TRUE) ||
-    !grepl("Accepted by sendmail confirms submission", delivery_markup, fixed = TRUE)) {
+if (!grepl("Accepted by local sendmail", delivery_markup, fixed = TRUE) ||
+    !grepl("inbox delivery", delivery_markup, fixed = TRUE)) {
   fail("delivery audit must distinguish transport acceptance from inbox delivery")
+}
+if (!grepl("Accepted by sendmail confirms submission", delivery_markup, fixed = TRUE) ||
+    !grepl("Delivery states:", delivery_markup, fixed = TRUE)) {
+  fail("delivery status vocabulary / legend missing")
+}
+for (needle in c('id="notify_delivery_template"',
+                 'id="notify_delivery_page_size"', 'id="notify_delivery_prev"',
+                 'id="notify_delivery_next"', "Showing 1–1 of 1",
+                 "notify_delivery_open", "notify_event_open")) {
+  if (!grepl(needle, delivery_markup, fixed = TRUE)) {
+    fail(paste("deliveries panel missing:", needle))
+  }
 }
 recent$status <- "FAILED"
 recent$next_attempt_at <- "2099-01-01T12:00:00+0000"
 recent$subject <- "<script>alert('subject')</script>"
-failed_markup <- as.character(cops_notify_delivery_panel(recent))
+failed_markup <- as.character(cops_notify_delivery_panel(recent, can_manage = TRUE))
 if (grepl("2099", failed_markup, fixed = TRUE)) fail("terminal failures must not advertise a future retry")
 if (grepl("<script>", failed_markup, fixed = TRUE) ||
     !grepl("&lt;script&gt;", failed_markup, fixed = TRUE)) fail("delivery subject is not HTML escaped")
+if (!grepl("notify_delivery_retry", failed_markup, fixed = TRUE)) {
+  fail("manage permission must expose the retry row action")
+}
+if (grepl("notify_delivery_retry", delivery_markup, fixed = TRUE)) {
+  fail("viewers must not see the retry row action")
+}
 
 # Health cards must separate unknown storage state from zero activity, and
 # viewers must never see controls for capabilities they have not been granted.
@@ -166,21 +196,55 @@ if (!grepl('readonly="readonly"', settings, fixed = TRUE) ||
 if (!grepl("Configured retry delays: 2, 8, 20 minutes.", settings, fixed = TRUE)) {
   fail("settings retry explanation does not follow configuration")
 }
+# Phase E: one preset select per feed (8 options) instead of raw interval
+# text fields; dd/hh/mm survive only behind the Custom… conditionalPanel.
+preset_id <- 'id="cfg_notify_rule_sel_alerts_preset"'
+if (!grepl(preset_id, settings, fixed = TRUE)) fail("feed preset select missing")
+preset_block <- sub(".*(id=\"cfg_notify_rule_sel_alerts_preset\".*)", "\\1",
+                    settings)
+for (opt in c("Immediate (0)", "Every 5 minutes", "Every 15 minutes",
+              "Hourly", "Every 2 hours", "Daily", "Weekly", "Custom…")) {
+  if (!grepl(opt, settings, fixed = TRUE)) fail(paste("missing interval preset:", opt))
+}
+if (!grepl('id="cfg_notify_display_timezone"', settings, fixed = TRUE)) {
+  fail("display timezone selector missing")
+}
+if (grepl('textInput("cfg_notify_rule_', paste(readLines("R/notification_ui.R",
+    warn = FALSE), collapse = "\n"), fixed = TRUE)) {
+  fail("repeat interval must not be a raw textInput")
+}
+if (!grepl("Slurm activity (PLANNED/RESERVED/power transitions", settings,
+           fixed = TRUE)) {
+  fail("slurm_activity digest-only label missing")
+}
+if (!grepl('aria-live="polite"', settings, fixed = TRUE)) {
+  fail("save result region must be aria-live polite")
+}
+# Per-group recipient validation markup: aria-describedby + inline error.
+err_settings <- as.character(cops_notify_settings_panel(
+  errors = list(hardware = "Invalid recipient address: bad-addr")))
+if (!grepl('aria-describedby="cfg_notify_group_hardware_recipients_err"',
+           err_settings, fixed = TRUE) ||
+    !grepl("Invalid recipient address: bad-addr", err_settings, fixed = TRUE)) {
+  fail("per-group recipient errors are not exposed inline")
+}
 
 # Read-only snapshots are exercised against real SQLite fixtures. This also
 # verifies filtering, bounded result sizes, queue counts and rule health.
+source("R/notification_time.R")
 source("R/notification_store.R")
 snapshot_db <- tempfile("cops-notification-ui-", fileext = ".sqlite")
 cops_notification_db_path <- function() snapshot_db
 con <- DBI::dbConnect(RSQLite::SQLite(), snapshot_db)
+cops_notify_init_db(con)
 fixtures <- recent[rep(1, 120), , drop = FALSE]
 fixtures$message_id <- sprintf("MSG%03d", seq_len(nrow(fixtures)))
 fixtures$status <- rep(c("PENDING", "RETRY", "SENDING", "FAILED", "SUPPRESSED", "SENT"), 20)
-DBI::dbWriteTable(con, "outbox", fixtures)
-DBI::dbWriteTable(con, "notification_rule_transitions", data.frame(status = c("PENDING", "PENDING", "QUEUED")))
+DBI::dbWriteTable(con, "outbox", fixtures, overwrite = TRUE)
+DBI::dbWriteTable(con, "notification_rule_transitions", data.frame(status = c("PENDING", "PENDING", "QUEUED")), overwrite = TRUE)
 DBI::dbWriteTable(con, "notification_rules", data.frame(
   enabled = c(1L, 1L, 0L, 1L), evaluation_status = c("OK", "ERROR", "INVALID", "INVALID"),
-  deleted_at = c(NA_character_, NA_character_, NA_character_, "2026-09-09")))
+  deleted_at = c(NA_character_, NA_character_, NA_character_, "2026-09-09")), overwrite = TRUE)
 DBI::dbDisconnect(con)
 db_before <- unname(tools::md5sum(snapshot_db))
 all_snapshot <- cops_notify_ui_snapshot(TRUE, "ALL", 10000)
@@ -212,6 +276,20 @@ if (!grepl('id="rule_threshold_ui"', editor_markup, fixed = TRUE)) {
 }
 for (step in paste0('data-rule-step="', 1:10, '"')) {
   if (!grepl(step, editor_markup, fixed = TRUE)) fail(paste("missing stepper section:", step))
+}
+# Phase E: fields are grouped into four disclosure blocks plus a flat
+# preview/test/save tail; the condition gets a one-line sentence preview.
+n_blocks <- length(gregexpr('class="cops-notify-routing-group cops-rule-editor-block"',
+                            editor_markup, fixed = TRUE)[[1]])
+if (n_blocks != 4L) fail(paste("expected 4 disclosure blocks in editor, found", n_blocks))
+for (blk in c("Details &amp; trigger", "Recovery", "Notification behavior", "Recipients")) {
+  if (!grepl(blk, editor_markup, fixed = TRUE)) fail(paste("missing disclosure block:", blk))
+}
+if (!grepl('id="rule_condition_sentence"', editor_markup, fixed = TRUE)) {
+  fail("one-line condition sentence preview missing")
+}
+if (!grepl("<details", editor_markup, fixed = TRUE)) {
+  fail("disclosure blocks must use <details>")
 }
 if (!grepl('id="rule_email_preview"', editor_markup, fixed = TRUE)) {
   fail("step 8 email preview missing")

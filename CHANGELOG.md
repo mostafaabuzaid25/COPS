@@ -13,6 +13,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Notification & email system refactor
+
+**User-visible changes**
+
+- **Slurm PLANNED/RESERVED/power transitions no longer alert**: they are
+  LOGGED activity rows routed to the new `slurm_activity` feed, which
+  defaults to a 2-hour digest (`[COPS][INFO][SLURM] N scheduler events |
+  <date>`).  Only incident-class transitions mail immediately via
+  `slurm_alerts`.
+- **Slurm classification policy** (`R/notification_slurm.R`): token-wise
+  state parsing (never substring), a 9-rule first-match table —
+  unreadable/`INVALID_REG` → data-quality (no incident), NOT_RESPONDING →
+  WARNING, DOWN/FAIL → CRITICAL (INFO maintenance under maintenance
+  context), FAILING/ERROR → HIGH, drain → WARNING (or maintenance),
+  power transitions / PLANNED / RESERVED → LOGGED activity, healthy bases
+  → recovery only when a tracked incident clears.
+- **Severity escalation mail**: a worsening transition on a tracked
+  incident (e.g. `DRAIN → DOWN`) now bypasses suppression and mails with
+  the new severity tag instead of being swallowed by the anti-flood
+  window.
+- **CRITICAL/recovery priority**: priority mail bypasses the hourly
+  recipient cap and gets a doubled pending cap; a tripped doubled cap
+  surfaces an explicit error rather than a silent drop.
+- **Display timezone**: all rendered times, digest windows, and
+  daily/weekly scheduling use `display_timezone` (config →
+  `COPS_NOTIFY_DISPLAY_TZ` → site → `America/New_York`); canonical storage
+  is UTC `Z` and legacy `%z` rows still parse.
+- **Every email rebuilt on one design system** (`R/notification_email.R`):
+  one structured `cops_email_message` contract → `cops_email_render()`
+  produces branded HTML + genuine plain text for all 16 template kinds;
+  tone banner/label for every severity (SECURITY distinguishable without
+  color); `[COPS][TONE][SCOPE]` subjects stripped of CR/LF and capped at
+  120 chars; tables capped at 40 rows and total HTML under ~200 KB.
+- **Deliveries audit view**: paginated/filterable outbox (status, type,
+  recipient/subject search, date presets, 25/50/100 pages) with
+  sendmail-acceptance semantics ("Accepted ≠ inbox delivery"),
+  delivery-attempt trail, related-incident links, rendered-body preview
+  for managers, and confirm-gated audited retry of FAILED messages.
+- **Settings & Routing**: per-feed repeat presets
+  (Immediate/5m/15m/Hourly/2h/Daily/Weekly/Custom… — same stored keys),
+  `slurm_activity` feed row, OlsonNames timezone picker, per-group
+  recipient validation with inline errors, and an aria-live save result
+  listing what changed.
+- **Rule editor**: four disclosure blocks (Details & trigger / Recovery /
+  Notification behavior / Recipients) over the existing ten steps, a
+  one-line condition sentence, searchable context-aware scope selectize,
+  and health pills.
+
+**Internals**
+
+- New modules: `R/notification_email.R` (renderer + builders +
+  `COPS_EMAIL_TONES` + `cops_email_build_digest`), `R/notification_slurm.R`
+  (parse/classify/policy), `R/notification_time.R` (timestamp/parse/
+  display zone); `R/notification_store.R` gains
+  `cops_notify_outbox_page()` (parameterized, `%`-safe search),
+  `cops_notify_outbox_retry()`, `COPS_NOTIFY_STATUS_ORDER`, and the
+  idempotent `idx_outbox_created` index.
+- Retired: `www/brand/email/*.html` body fragments, the fragment loader
+  and fallbacks in `R/zzz_brand_email.R`, `cops_rule_batch_table_html()`/
+  `cops_rule_batch_table_text()` — all mail flows through builders.
+- `cfg_notify_save` validates a candidate config (per-group
+  `cops_email_valid`) before persisting; invalid input can no longer
+  corrupt the active configuration.
+- Config compatibility: new keys `display_timezone`, `slurm.*`,
+  `rules.slurm_activity`; no schema migration; repeat keys unchanged.
+
 ### Profile detection roles + no-BMC inventory records
 
 - **Detector role evidence** (`agent/cops_agent/profile_detect.py`):

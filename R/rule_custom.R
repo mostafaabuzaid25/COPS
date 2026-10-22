@@ -73,7 +73,7 @@ cops_custom_rule_save <- function(rule, con = NULL, actor = "system") {
   v <- cops_custom_rule_validate(rule)
   if (!isTRUE(v)) stop(v)
 
-  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  now <- cops_notify_timestamp(Sys.time())
   if (is.null(rule$rule_id) || !nzchar(rule$rule_id)) {
     rule$rule_id <- cops_custom_rule_id_new()
     rule$created_at <- now
@@ -145,7 +145,7 @@ cops_custom_rule_delete <- function(rule_id, con = NULL, actor = "system") {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  now <- cops_notify_timestamp(Sys.time())
   DBI::dbExecute(con,
     "UPDATE custom_rules SET deleted_at = ?, updated_at = ?, updated_by = ? WHERE rule_id = ?",
     params = list(now, now, actor, rule_id))
@@ -333,160 +333,15 @@ cops_custom_rule_combine_results <- function(targets, fanout_result) {
   combined
 }
 
-# Render CSV or text output for COPS branded email, matching the metric rule
-# alert style but without triggered/recovered counters.
+# Custom-rule run output renders through the shared design-system pipeline:
+# a structured message, one HTML/text renderer. Returns the legacy shape so
+# callers keep list(subject, body_text, body_html).
 cops_custom_rule_email <- function(rule, result, node_list = character(0)) {
-  esc <- function(x) {
-    x <- as.character(x)
-    if (exists("cops_escape_html", mode = "function")) {
-      cops_escape_html(x)
-    } else {
-      x <- gsub("&", "&amp;", x, fixed = TRUE)
-      x <- gsub("<", "&lt;", x, fixed = TRUE)
-      x <- gsub(">", "&gt;", x, fixed = TRUE)
-      x
-    }
-  }
-
-  subject <- paste0("[COPS][CUSTOM] ", gsub("[\r\n]", " ", as.character(rule$name)))
-  if (result$status != "OK") subject <- paste0(subject, " — ", result$status)
-
-  scope_text <- cops_custom_rule_scope_text(rule)
-  window_text <- paste0(cops_or_dash(result$started_at, "—"), " &ndash; ", cops_or_dash(result$finished_at, "—"))
-  desc <- cops_or_dash(rule$description, "")
-
-  # Top dark banner (rule name, description, scope).
-  banner <- paste0(
-    "<div style=\"background:#0f172a;padding:20px 24px;border-left:5px solid #2563eb\">",
-    if (nzchar(desc)) paste0("<div style=\"font-size:12px;font-weight:600;line-height:1.5;color:#93c5fd\">", esc(desc), "</div>") else "",
-    "<div style=\"margin-top:9px;font-size:21px;font-weight:700;color:#ffffff\">", esc(rule$name), "</div>",
-    "<div style=\"margin-top:6px;font-size:12px;color:#cbd5e1\">Scope: ", esc(scope_text),
-    if (length(node_list) > 0) paste0(" (", length(node_list), " nodes)") else "",
-    "</div></div>"
-  )
-
-  success_count <- as.integer(result$success_count %||% 0L)
-  failed_count <- as.integer(result$failed_count %||% 0L)
-  # Summary cards make a large fan-out readable without opening the raw log.
-  summary <- paste0(
-    "<div style=\"padding:20px 24px\"><table class=\"cops-summary\" role=\"presentation\" style=\"width:100%;border-collapse:collapse;margin-bottom:18px\"><tr>",
-    "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Scope</div><div style=\"margin-top:4px;font-weight:700\">", esc(scope_text), "</div></td>",
-    "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Window</div><div style=\"margin-top:4px;font-weight:700\">", window_text, "</div></td>",
-    "<td style=\"padding:10px 12px;background:#ecfdf3;border:1px solid #bbf7d0\"><div style=\"font-size:10px;color:#166534;text-transform:uppercase;letter-spacing:.08em\">Succeeded</div><div style=\"margin-top:4px;font-weight:700;color:#15803d\">", success_count, "</div></td>",
-    "<td style=\"padding:10px 12px;background:#fff1f2;border:1px solid #fecdd3\"><div style=\"font-size:10px;color:#9f1239;text-transform:uppercase;letter-spacing:.08em\">Failed</div><div style=\"margin-top:4px;font-weight:700;color:#be123c\">", failed_count, "</div></td>",
-    "</tr></table>"
-  )
-
-  if (identical(result$output_type, "csv") && is.data.frame(result$data) && ncol(result$data) > 0) {
-    cells <- function(x) esc(x)
-
-    # Build a display data frame with a leading Hostname column, matching the
-    # catalog metric-rule email table layout.
-    df <- result$data
-    omitted_rows <- max(0L, nrow(df) - 500L)
-    if (omitted_rows > 0L) df <- df[seq_len(500L), , drop = FALSE]
-    has_host_col <- tolower(cops_or_dash(names(df)[1], "")) == "hostname"
-    if (!has_host_col && length(node_list) > 0 && nrow(df) > 0) {
-      host_col <- rep_len(node_list, nrow(df))
-      df <- data.frame(Hostname = host_col, df, stringsAsFactors = FALSE, check.names = FALSE)
-    }
-    names(df)[1] <- "Hostname"
-
-    n_cols <- ncol(df)
-    n_rest <- max(0, n_cols - 1)
-    first_width <- "14%"
-    rest_width  <- if (n_rest > 0) paste0(round(86 / n_rest, 1), "%") else "100%"
-
-    col_widths <- c(first_width, if (n_rest > 0) rep(rest_width, n_rest) else NULL)
-    ths <- paste0(
-      "<th width=\"", col_widths,
-      "\" style=\"padding:8px 6px;text-align:left;background:#e2e8f0;font-size:9px;text-transform:uppercase;color:#475569;overflow-wrap:anywhere\">",
-      cells(names(df)),
-      "</th>",
-      collapse = ""
-    )
-
-    rows <- vapply(seq_len(nrow(df)), function(i) {
-      bg <- if (i %% 2L == 0L) "#f8fafc" else "#ffffff"
-      vals <- as.character(unname(unlist(df[i, , drop = TRUE])))
-      labels <- names(df)
-      cells_html <- paste0(
-        "<td data-label=\"", cells(labels), "\" width=\"", col_widths,
-        "\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;white-space:normal;overflow-wrap:anywhere;word-break:break-word\"><span class=\"cops-cell-value\"",
-        ifelse(tolower(labels) == "hostname", " style=\"font-weight:700;color:#0f172a\"", " style=\"color:#334155\""),
-        ">", cells(vals), "</span></td>",
-        collapse = ""
-      )
-      paste0("<tr style=\"background:", bg, "\">", cells_html, "</tr>")
-    }, "")
-    table_html <- paste0(
-      summary,
-      "<div style=\"overflow-x:auto\"><table class=\"cops-table\" role=\"table\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-size:12px\"><thead><tr style=\"background:#e2e8f0\">",
-      ths,
-      "</tr></thead><tbody>",
-      paste(rows, collapse = ""),
-      "</tbody></table></div>",
-      if (omitted_rows > 0L) paste0("<div style=\"margin-top:12px;font-size:11px;color:#92400e\">",
-        omitted_rows, " additional rows were omitted from email; review the stored run result in COPS.</div>") else "",
-      "<div style=\"margin-top:16px;font-size:11px;color:#64748b\">CSV output from custom rule.</div></div>"
-    )
-    email_df <- df
-  } else {
-    text <- cops_or_dash(result$output_text, result$stdout)
-    if (!nzchar(text)) text <- "(no output)"
-    text <- esc(text)
-    raw <- cops_or_dash(result$output_text, result$stdout)
-    if (!nzchar(raw)) raw <- "(no output)"
-    host_line <- if (length(node_list) > 0) {
-      paste0("Hostnames (", length(node_list), "): ", paste(node_list, collapse = ", "))
-    } else {
-      "Hostnames: (none)"
-    }
-    text_lines <- c(
-      paste0("Rule: ", rule$name),
-      paste0("Scope: ", scope_text),
-      host_line,
-      if (result$status != "OK") paste0("Status: ", result$status) else NULL,
-      "---",
-      raw
-    )
-    text <- esc(paste(text_lines, collapse = "\n"))
-    table_html <- paste0(
-      summary,
-      "<div style=\"padding:20px 24px\"><pre style=\"background:#0f172a;color:#e2e8f0;padding:16px;border-radius:8px;overflow-x:auto;font-size:12px;line-height:1.5;white-space:pre-wrap\">",
-      text,
-      "</pre></div></div>"
-    )
-  }
-
-  content <- paste0(banner, table_html)
-  body_html <- if (exists("cops_email_html_wrap", mode = "function")) {
-    cops_email_html_wrap(content, max_width = 960L, preheader = rule$name)
-  } else {
-    paste0("<!doctype html><html><body style=\"margin:0;background:#edf2f7;font-family:Arial,Helvetica,sans-serif\"><div style=\"max-width:960px;margin:24px auto;background:#fff;border:1px solid #dbe3ee\">", content, "</div></body></html>")
-  }
-
-  body_text <- if (identical(result$output_type, "csv") && is.data.frame(result$data) && ncol(result$data) > 0) {
-    if (exists("email_df")) {
-      utils::capture.output(write.csv(email_df, row.names = FALSE))
-    } else {
-      utils::capture.output(write.csv(result$data, row.names = FALSE))
-    }
-  } else {
-    raw <- cops_or_dash(result$output_text, result$stdout)
-    if (!nzchar(raw)) raw <- "(no output)"
-    c(
-      paste0("Rule: ", rule$name),
-      paste0("Scope: ", scope_text),
-      if (length(node_list) > 0) paste0("Hostnames (", length(node_list), "): ", paste(node_list, collapse = ", ")) else "Hostnames: (none)",
-      if (result$status != "OK") paste0("Status: ", result$status) else NULL,
-      "---",
-      raw
-    )
-  }
-  if (!length(body_text) || all(!nzchar(body_text))) body_text <- "(no output)"
-
-  list(subject = subject, body_text = paste(body_text, collapse = "\n"), body_html = body_html)
+  rendered <- cops_email_render(
+    cops_email_build_custom_rule(rule, result, node_list), max_width = 960L)
+  list(subject = rendered$subject,
+       body_text = rendered$text,
+       body_html = rendered$html)
 }
 
 cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = NULL,
@@ -495,7 +350,7 @@ cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = 
   rule <- as.list(rule)
   if (is.null(dry_run)) dry_run <- isTRUE(as.integer(rule$dry_run) == 1)
   now <- Sys.time()
-  started <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  started <- cops_notify_timestamp(now)
 
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
@@ -504,7 +359,7 @@ cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = 
   if (!dry_run && !test_mode && !isTRUE(claimed)) {
     # Record a "RUNNING" status and advance next_run immediately so a
     # concurrent worker cannot start the same rule again.
-    next_run <- format(Sys.time() + cops_custom_rule_interval_seconds(rule), "%Y-%m-%dT%H:%M:%S%z")
+    next_run <- cops_notify_timestamp(Sys.time() + cops_custom_rule_interval_seconds(rule))
     DBI::dbExecute(con,
       "UPDATE custom_rules SET last_run = ?, last_status = 'RUNNING', next_run = ? WHERE rule_id = ?",
       params = list(started, next_run, rule$rule_id))
@@ -528,7 +383,7 @@ cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = 
   result <- list(
     rule_id = rule$rule_id,
     started_at = started,
-    finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    finished_at = cops_notify_timestamp(Sys.time()),
     elapsed_s = elapsed,
     exit_code = as.integer(fanout$status %||% 1L),
     stdout = paste(utils::capture.output(utils::write.csv(combined, row.names = FALSE)), collapse = "\n"),
@@ -550,7 +405,7 @@ cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = 
   result$output_text <- out
 
   if (!test_mode && !dry_run) {
-    next_run <- format(Sys.time() + cops_custom_rule_interval_seconds(rule), "%Y-%m-%dT%H:%M:%S%z")
+    next_run <- cops_notify_timestamp(Sys.time() + cops_custom_rule_interval_seconds(rule))
     DBI::dbExecute(con,
       "UPDATE custom_rules
        SET last_run = ?, last_status = ?, last_output = ?, next_run = ?
@@ -573,7 +428,7 @@ cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = 
   } else if (!test_mode) {
     # Dry-run scheduled execution records output and advances next_run, but the
     # status is clearly marked so it cannot be mistaken for a live result.
-    next_run <- format(now + cops_custom_rule_interval_seconds(rule), "%Y-%m-%dT%H:%M:%S%z")
+    next_run <- cops_notify_timestamp(now + cops_custom_rule_interval_seconds(rule))
     DBI::dbExecute(con,
       "UPDATE custom_rules
        SET last_run = ?, last_status = ?, last_output = ?, next_run = ?
@@ -592,7 +447,7 @@ cops_custom_rules_due <- function(con = NULL, now = Sys.time()) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-  now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  now_str <- cops_notify_timestamp(now)
   DBI::dbGetQuery(con,
     "SELECT * FROM custom_rules
       WHERE deleted_at IS NULL AND enabled = 1
@@ -602,11 +457,11 @@ cops_custom_rules_due <- function(con = NULL, now = Sys.time()) {
 }
 
 cops_custom_rule_claim <- function(rule_id, con, now = Sys.time()) {
-  now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  now_str <- cops_notify_timestamp(now)
   timeout <- suppressWarnings(as.integer(Sys.getenv("COPS_CUSTOM_RULE_TIMEOUT", "60")))
   if (is.na(timeout) || timeout < 5L || timeout > 300L) timeout <- 60L
-  stale_str <- format(now - (timeout + 120L), "%Y-%m-%dT%H:%M:%S%z")
-  next_run <- format(now + timeout + 120L, "%Y-%m-%dT%H:%M:%S%z")
+  stale_str <- cops_notify_timestamp(now - (timeout + 120L))
+  next_run <- cops_notify_timestamp(now + timeout + 120L)
   DBI::dbExecute(con, "BEGIN IMMEDIATE")
   committed <- FALSE
   on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)

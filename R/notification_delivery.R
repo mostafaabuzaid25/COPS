@@ -73,12 +73,24 @@ cops_notify_queue_event <- function(ev, con = NULL) {
     rendered <- cops_notification_render(template, ev, html = TRUE)
     dev_tag <- cops_notify_dev_tag()
     subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "", rendered$subject)
+    if (isTRUE(ev$escalated)) {
+      # The escalation re-mail must carry the new severity even when the
+      # template subject does not print it (e.g. slurm_alert).
+      subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
+        "[", cops_or_dash(ev$severity, ""), "] ", rendered$subject)
+    }
+    # CRITICAL and recovery mail bypass the per-recipient hourly cap.
+    recovered <- identical(ev$status, "RECOVERED") || identical(ev$event_type, "RECOVERY")
+    priority <- identical(ev$severity, "CRITICAL") || recovered
     msg_ids <- character()
     for (recipient in unique(as.character(unlist(rule$groups)))) {
       if (!cops_email_valid(recipient)) next
+      dedupe_key <- paste("event", ev$event_id,
+        if (isTRUE(ev$escalated)) ev$severity else NULL,
+        template, tolower(recipient), sep = "|")
       msg_id <- cops_notify_queue(recipient, template, subject, rendered$text,
         body_html = rendered$html, event_id = ev$event_id,
-        dedupe_key = paste("event", ev$event_id, template, tolower(recipient), sep = "|"), con = con)
+        dedupe_key = dedupe_key, priority = priority, con = con)
       msg_ids <- c(msg_ids, msg_id)
       cops_notify_log("queued ", ev$event_type, " to ", recipient, " msg=", msg_id)
     }

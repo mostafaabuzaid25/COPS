@@ -2,8 +2,13 @@
 # Unit tests for scoped custom-command fan-out and combined CSV email results.
 
 source("R/utils.R")
+source("R/notification_time.R")
+source("R/notification_config.R")
 source("R/notification_store.R")
 source("R/rule_custom.R")
+source("R/notification_templates.R")
+source("R/zzz_brand_email.R")
+source("R/notification_email.R")
 
 # Never run destructive CRUD fixtures against the deployed notification store.
 test_db <- tempfile("cops-custom-rule-test-", fileext = ".sqlite")

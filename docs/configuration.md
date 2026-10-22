@@ -277,7 +277,22 @@ Protect authentication/session/audit databases as runtime state and never publis
 
 ## Notifications
 
-The notification configuration controls routing, sender identity, incident policy, retry/flood limits, reports, and custom-rule settings.
+The notification configuration controls routing, sender identity, incident policy, retry/flood limits, reports, and custom-rule settings. See [notifications.md](notifications.md) for the full reference.
+
+Keys added by the notification refactor:
+
+- `display_timezone` — Olson zone for rendered times and digest scheduling;
+  falls back to `COPS_NOTIFY_DISPLAY_TZ`, then site `display_timezone`, then
+  `America/New_York`. Selectable in Settings & Routing via a timezone picker.
+- `slurm.maintenance_reason_patterns`, `slurm.planned_is_activity`,
+  `slurm.reserved_is_activity`, `slurm.down_requires_reason` — Slurm
+  state-classification policy (see notifications.md for the rule table).
+- `rules.slurm_activity` — digest-only feed for LOGGED Slurm activity
+  (default enabled, `repeat_hours = 2`).
+
+Per-feed repeat intervals are stored as `repeat_days`/`repeat_hours`/
+`repeat_minutes`; the UI exposes eight presets (Immediate … Weekly, plus
+`Custom…`) that map onto the same keys — the file format is unchanged.
 
 Watched Service Availability uses verified-HTTPS agent service endpoints on the normal path. There is no legacy pdsh/systemctl collection mode.
 

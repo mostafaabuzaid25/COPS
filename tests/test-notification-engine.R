@@ -4,11 +4,14 @@ suppressPackageStartupMessages({
   source("R/profile_registry.R")
   source("R/site.R")
   source("R/notification_config.R")
+  source("R/notification_time.R")
   source("R/notification_store.R")
   source("R/notification_events.R")
   source("R/notification_rules.R")
+  source("R/notification_slurm.R")
   source("R/notification_templates.R")
   source("R/zzz_brand_email.R")
+source("R/notification_email.R")
   source("R/auth_email.R")
   source("R/notification_delivery.R")
   source("R/notification_engine.R")
@@ -134,6 +137,9 @@ main <- function() {
 
   cat("digest incident counts and once-per-period queue-only scheduling: ")
   DBI::dbExecute(con, "DELETE FROM events")
+  # Report due checks follow the configured display zone; pin it to UTC so
+  # the fixture's 09:00 tick is unambiguous.
+  COPS_NOTIFICATION_CFG$display_timezone <<- "UTC"
   now <- as.POSIXct("2026-09-07 09:00:00", tz = "UTC")
   critical <- cops_notify_event("OLD_CRITICAL", "CPU", "CRITICAL", "OPEN", "old critical", hostname = "old")
   critical$first_seen <- format(now - 30 * 86400, "%Y-%m-%dT%H:%M:%S%z")

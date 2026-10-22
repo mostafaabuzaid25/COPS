@@ -346,7 +346,8 @@ cops_send_https_ca_email <- function(username, reason = "self_service",
   rendered <- tryCatch(
     cops_notification_render("https_ca_onboarding", data, html = TRUE),
     error = function(e) NULL)
-  subject <- "COPS Management CA Certificate"
+  subject <- cops_or_dash(if (!is.null(rendered)) rendered$subject else "",
+                          "COPS Management CA Certificate")
   ca_block <- if (length(attachments)) paste0(
     "\nThe COPS management CA certificate is attached (",
     basename(attachments), ").\n",

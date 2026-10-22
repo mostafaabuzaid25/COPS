@@ -216,6 +216,9 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
 }
 
 #' Rule editor modal UI.
+#'
+#' Fields are grouped into four disclosure blocks (details/trigger, recovery,
+#' notification behavior, recipients); preview, test, and save stay visible.
 cops_rule_editor_modal <- function() {
   section <- function(num, title, hint, ...) {
     shiny::tags$section(class = "cops-rule-step",
@@ -224,6 +227,15 @@ cops_rule_editor_modal <- function() {
         span(class = "cops-rule-step-num", num),
         div(strong(title), div(class = "cops-muted", hint))),
       div(class = "cops-rule-step-body", ...))
+  }
+  block <- function(title, hint, ..., open = FALSE) {
+    b <- tags$details(class = "cops-notify-routing-group cops-rule-editor-block",
+      tags$summary(
+        span(class = "cops-notify-routing-name", title),
+        span(class = "cops-muted cops-rule-editor-block-hint", hint)),
+      div(class = "cops-notify-routing-body", ...))
+    if (isTRUE(open)) b$attribs$open <- "open"
+    b
   }
   modalDialog(
     title = uiOutput("rule_editor_title"),
@@ -237,6 +249,7 @@ cops_rule_editor_modal <- function() {
     div(class = "cops-ds-form cops-rule-incident-editor",
       div(class = "cops-rule-steps",
 
+      block("Details & trigger", "Condition, scope, and threshold", open = TRUE,
       section(1, "What to monitor", "Pick the condition type and the metric or service it watches.",
         selectInput("rule_condition_type", "Condition type",
           choices = c("Metric Threshold" = "metric_threshold",
@@ -267,7 +280,7 @@ cops_rule_editor_modal <- function() {
             ),
             uiOutput("rule_service_health"))) ),
 
-      section(2, "Infrastructure scope", "Which nodes this rule evaluates against.",
+      section(2, "Infrastructure scope", "Which nodes this rule evaluates against.",  # in Details block
         div(class = "cops-ds-form-row",
           selectInput("rule_scope_type", "Infrastructure scope",
                       choices = c("All infrastructure" = "all", "Specific cluster" = "cluster",
@@ -291,8 +304,11 @@ cops_rule_editor_modal <- function() {
         conditionalPanel(
           condition = "input.rule_condition_type == 'service_availability'",
           div(class = "cops-muted",
-            "Triggers when the selected service is not running on the scoped nodes."))),
+            "Triggers when the selected service is not running on the scoped nodes.")),
+        div(class = "cops-rule-condition-sentence cops-muted",
+            "When fired: ", uiOutput("rule_condition_sentence", inline = TRUE)))),  # /Details & trigger
 
+      block("Recovery", "Persistence and what proves recovery",
       section(4, "Persistence & recovery",
         "How long the condition must hold, and what proves recovery.",
         div(class = "cops-ds-form-row",
@@ -320,8 +336,9 @@ cops_rule_editor_modal <- function() {
             div(class = "cops-ds-form-row",
               selectInput("rule_recovery_operator", "Resolve operator",
                           choices = c("<" = "<", "<=" = "<=", "=" = "=", ">" = ">", ">=" = ">=", "!=" = "!="), width = "150px"),
-              uiOutput("rule_recovery_threshold_ui"))))),
+              uiOutput("rule_recovery_threshold_ui")))))),  # /Recovery
 
+      block("Notification behavior", "Severity, grouping, and flood protection",
       section(5, "Severity", "How urgent the notification reads.",
         selectInput("rule_severity", "Severity",
                     choices = c("INFO", "WARNING", "HIGH", "CRITICAL", "SECURITY", "MAINTENANCE"),
@@ -329,35 +346,7 @@ cops_rule_editor_modal <- function() {
         div(class = "cops-muted",
             "INFO: awareness, WARNING: investigate, HIGH: urgent, CRITICAL: immediate action, SECURITY: access/security, MAINTENANCE: planned work.")),
 
-      section(6, "Recipients & Escalation", "Who is notified and how escalation works.",
-        div(class = "cops-ds-form-row",
-          selectInput("rule_notification_mode", "Notification behavior",
-            choices = c("Notify once when triggered" = "trigger_once",
-                        "Notify on trigger and recovery" = "trigger_recovery",
-                        "Repeat while active" = "repeat",
-                        "Escalate while active" = "escalate",
-                        "Digest / aggregate" = "digest"),
-            selected = "trigger_recovery", width = "280px"),
-          selectInput("rule_recipient_group", "Recipient group",
-                      choices = cops_rule_recipient_choices(), width = "220px")),
-        conditionalPanel(condition = "input.rule_notification_mode == 'repeat'",
-          div(class = "cops-ds-form-row",
-            selectInput("rule_repeat_interval", "Repeat every",
-              choices = c("5 minutes" = "300", "15 minutes" = "900",
-                "30 minutes" = "1800", "1 hour" = "3600", "Custom" = "custom"),
-              selected = "900", width = "200px"),
-            conditionalPanel(condition = "input.rule_repeat_interval == 'custom'",
-              numericInput("rule_repeat_interval_custom", "Custom repeat (seconds)",
-                           value = 900, min = 60, width = "220px")))),
-        conditionalPanel(condition = "input.rule_notification_mode == 'escalate'",
-          div(class = "cops-ds-form-row",
-            selectInput("rule_escalation_after", "Escalate after",
-              choices = c("5 minutes" = "300", "15 minutes" = "900",
-                "30 minutes" = "1800", "1 hour" = "3600"), selected = "900", width = "190px"),
-            selectInput("rule_escalation_group", "Escalate to",
-              choices = cops_rule_recipient_choices(), width = "240px")))),
-
-      section(7, "Cooldown, batching & repeat", "Flood protection and how alerts are grouped.",
+      section(6, "Cooldown, batching & repeat", "Flood protection and how alerts are grouped.",
         div(class = "cops-ds-form-row",
           selectInput("rule_group_by", "Group affected nodes by",
             choices = c("Rule" = "rule", "Individual node" = "node",
@@ -384,7 +373,36 @@ cops_rule_editor_modal <- function() {
                       "Send a warning" = "warning", "Create data-quality incident" = "data_quality_incident"),
           selected = "mark_unknown", width = "360px"),
         div(class = "cops-muted",
-            "One grouped table is sent per policy window. Missing data never resolves an incident, and cooldown applies only after a verified recovery.")),
+            "One grouped table is sent per policy window. Missing data never resolves an incident, and cooldown applies only after a verified recovery."))),  # /Notification behavior
+
+      block("Recipients", "Who is notified and how escalation works",
+      section(7, "Recipients & Escalation", "Who is notified and how escalation works.",
+        div(class = "cops-ds-form-row",
+          selectInput("rule_notification_mode", "Notification behavior",
+            choices = c("Notify once when triggered" = "trigger_once",
+                        "Notify on trigger and recovery" = "trigger_recovery",
+                        "Repeat while active" = "repeat",
+                        "Escalate while active" = "escalate",
+                        "Digest / aggregate" = "digest"),
+            selected = "trigger_recovery", width = "280px"),
+          selectInput("rule_recipient_group", "Recipient group",
+                      choices = cops_rule_recipient_choices(), width = "220px")),
+        conditionalPanel(condition = "input.rule_notification_mode == 'repeat'",
+          div(class = "cops-ds-form-row",
+            selectInput("rule_repeat_interval", "Repeat every",
+              choices = c("5 minutes" = "300", "15 minutes" = "900",
+                "30 minutes" = "1800", "1 hour" = "3600", "Custom" = "custom"),
+              selected = "900", width = "200px"),
+            conditionalPanel(condition = "input.rule_repeat_interval == 'custom'",
+              numericInput("rule_repeat_interval_custom", "Custom repeat (seconds)",
+                           value = 900, min = 60, width = "220px")))),
+        conditionalPanel(condition = "input.rule_notification_mode == 'escalate'",
+          div(class = "cops-ds-form-row",
+            selectInput("rule_escalation_after", "Escalate after",
+              choices = c("5 minutes" = "300", "15 minutes" = "900",
+                "30 minutes" = "1800", "1 hour" = "3600"), selected = "900", width = "190px"),
+            selectInput("rule_escalation_group", "Escalate to",
+              choices = cops_rule_recipient_choices(), width = "240px"))))),  # /Recipients
 
       section(8, "Preview", "Generated name, description, and the mail as recipients would see it.",
         div(class = "cops-rule-name-block",
