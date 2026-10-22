@@ -34,14 +34,8 @@ cops_rack_sort_key <- function(name) {
   sprintf("%s%010d", text, num)
 }
 
-cops_rack_text <- function(x, default = "") {
-  if (is.null(x) || length(x) == 0 || is.na(x[1])) return(default)
-  out <- trimws(as.character(x[1]))
-  if (!nzchar(out) || toupper(out) == "NA") default else out
-}
-
-#' Vectorized cops_rack_text() — identical elementwise semantics for the
-#' racks.csv bulk path (one trimws call per column instead of per row).
+#' Vectorized rack-cell text normalizer — one trimws call per column
+#' instead of per row (the racks.csv bulk path uses only this form).
 cops_rack_text_vec <- function(x, default = "") {
   if (is.null(x) || length(x) == 0L) return(rep(default, length(x)))
   out <- trimws(as.character(x))
@@ -58,9 +52,10 @@ cops_rack_text_vec <- function(x, default = "") {
 # v15: these remain the DB-FRAME columns (what cops_inventory_frame /
 # cops_inventory_frame_db produce and what cops_inventory_mutate hands
 # the mutate closure).  The racks.csv export contract is the separate
-# 5-column COPS_RACKS_CSV_COLUMNS (hostname,KH,RU,H,bmc_ip) defined in
+# 4-column COPS_RACKS_CSV_COLUMNS (hostname,KH,RU,H) defined in
 # R/inventory_csv.R; COPS_INVENTORY_HEADER below stays the legacy
-# 8-column schema used by the validator and import paths.
+# 8-column schema used by the validator and internal import paths —
+# it is never the file contract.
 COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
 COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
 COPS_INVENTORY_DERIVED <- c("cluster", "ssh_host")
@@ -160,7 +155,9 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
                     error = function(e) NULL)
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
-  # 5-column export contract (hostname,KH,RU,H,bmc_ip) — map KH/RU/H.
+  # 4-column export contract (hostname,KH,RU,H) — map KH/RU/H.  The
+  # retired 5-column form (…,bmc_ip) still maps here so legacy helper
+  # files parse, but it is never a valid import artifact.
   if ("KH" %in% names(frame) && !"rack" %in% names(frame))
     frame$rack <- frame$KH
   if ("RU" %in% names(frame) && !"ru" %in% names(frame))
@@ -216,6 +213,15 @@ cops_inventory_maintenance <- function(path = NULL) {
   # local pass per dirty mark + interval, never a fleet job.
   if (exists("cops_inventory_live_sync_maybe", mode = "function")) {
     tryCatch(cops_inventory_live_sync_maybe(path), error = function(e) NULL)
+  }
+  # Durable outbox drain (v16): any pending/failed csv_sync_events rows
+  # — a funnel export that failed after its placement commit, a drained
+  # import, a crashed writer — are retried here.  The automatic-pass
+  # guard (allow_empty = FALSE) still applies: maintenance never writes
+  # an empty placement set over a populated file.
+  if (exists("cops_csv_sync_process", mode = "function")) {
+    tryCatch(cops_csv_sync_process(path, allow_empty = FALSE),
+             error = function(e) NULL)
   }
 }
 
@@ -275,13 +281,6 @@ cops_inventory_derive <- function(frame) {
     }
   }
 
-  # Cells the agent actually wrote — only these may persist back to the
-  # CSV (name-heuristic fills must not silently land in the source file).
-  # Flags are set only for LIVE agents: offline nodes are ignored for
-  # inventory writes entirely.
-  agent_set <- list(profile = rep(FALSE, nrow(frame)),
-                    hostname = rep(FALSE, nrow(frame)))
-  matched_assets <- character(0)
   for (i in seq_len(nrow(frame))) {
     hn <- tolower(trimws(frame$hostname[i]))
     nb <- cops_bmc_ip_normalize(frame$bmc_ip[i])
@@ -289,8 +288,6 @@ cops_inventory_derive <- function(frame) {
          else if (nzchar(hn)) hmap[[hn]] else NULL
     if (!is.null(a)) {
       live <- cops_inventory_agent_live(a)
-      matched_assets <- unique(c(matched_assets,
-                                 cops_registry_str(a$asset_id)))
       frame$agent_id[i]       <- cops_registry_str(a$agent_id)
       frame$agent_asset_id[i] <- cops_registry_str(a$asset_id)
       frame$agent_state[i]    <-
@@ -306,7 +303,6 @@ cops_inventory_derive <- function(frame) {
       if (live && !is.na(os_hn) && nzchar(os_hn) &&
           !identical(tolower(os_hn), hn)) {
         frame$hostname[i] <- os_hn
-        agent_set$hostname[i] <- TRUE
       }
       # The agent's RUNTIME role is always exposed on `agent_profile`, but
       # only physical machine roles may overwrite the file's `profile`
@@ -319,7 +315,6 @@ cops_inventory_derive <- function(frame) {
       if (!is.na(prof) && nzchar(prof) && prof != "generic" &&
           prof %in% COPS_RUNTIME_PHYSICAL) {
         frame$profile[i] <- prof
-        if (live) agent_set$profile[i] <- TRUE
       }
       cl <- cops_registry_str(a$cluster)
       if (!is.na(cl) && nzchar(cl)) frame$cluster[i] <- cl
@@ -349,12 +344,11 @@ cops_inventory_derive <- function(frame) {
     # the registry (agent enrollment / reachability check), never a
     # naming-convention guess.
   }
-  attr(frame, "agent_set") <- agent_set
   # `type` is fully removed — `profile` is the single classification field.
   frame$type <- NULL
-  # Agents matching no row are appended to racks.csv by
-  # cops_inventory_live_sync() — display frames simply show the canonical
-  # file; "Not placed" is blank rack/RU, never a separate state.
+  # Unplaced agents are NOT appended to racks.csv — the v16 sync only
+  # refreshes projections/exports; "Not placed" is blank rack/RU, never a
+  # separate state.
   frame
 }
 
@@ -383,7 +377,11 @@ cops_inventory_write <- function(frame, path) {
   # have assets.
   if (exists("cops_inventory_mutate", mode = "function") &&
       exists("cops_inventory_frame_db", mode = "function")) {
-    res <- tryCatch(cops_inventory_mutate(path, function(f) frame,
+    # v16: callers of this shim feed FILE-derived frames — the bmc_* cells
+    # are user data, never registry writes, so they are carried forward
+    # from the bound row (blank when unbound) inside the closure.
+    res <- tryCatch(cops_inventory_mutate(path,
+      function(f) cops_inventory_frame_strip_bmc(frame, f),
       actor = "inventory-write", op = "inventory_write",
       create_infra = TRUE), error = function(e)
         list(ok = FALSE, error = conditionMessage(e)))
@@ -639,7 +637,8 @@ cops_load_local_racks <- function(path) {
   if ("hostname" %in% names(parsed) && !("device" %in% names(parsed))) {
     parsed$device <- parsed$hostname
   }
-  # 5-column export contract (hostname,KH,RU,H,bmc_ip) — map KH/RU/H.
+  # 4-column export contract (hostname,KH,RU,H) — map KH/RU/H (the
+  # retired 5-column predecessor also parses for read-only tooling).
   if ("KH" %in% names(parsed) && !"rack" %in% names(parsed))
     parsed$rack <- parsed$KH
   if ("RU" %in% names(parsed) && !"ru" %in% names(parsed))
@@ -709,9 +708,9 @@ cops_load_local_racks <- function(path) {
   seen_servers <- new.env(parent = emptyenv())  # hash dedup: device
   seen_keys <- new.env(parent = emptyenv())     # hash dedup: rack|ru|device
 
-  # Column vectors extracted once — per-row cops_rack_text() goes through
-  # trimws()/sub() per scalar and dominated the parse at fleet scale
-  # (~60% of a 10k-row load).  Elementwise semantics are identical.
+  # Column vectors extracted once — a per-row scalar normalizer goes
+  # through trimws()/sub() per scalar and dominated the parse at fleet
+  # scale (~60% of a 10k-row load).  Elementwise semantics are identical.
   v_rack    <- cops_rack_text_vec(parsed$rack)
   v_ru      <- cops_rack_text_vec(parsed$ru)
   v_device  <- cops_rack_text_vec(parsed$device)
@@ -1324,21 +1323,4 @@ cops_merge_local_racks <- function(data, local_layout) {
   }, issues)
 
   data
-}
-
-#' Data rows of a rack CSV, excluding the header.
-#'
-#' Callers used to iterate `for (ln in (header + 1):length(lines))`.  When the
-#' file holds only a header — the documented fresh-install state — that
-#' expression is `2:1`, which in R counts DOWN and yields `c(2, 1)`.  The body
-#' then read `lines[2]` (NA) and `lines[1]` (the header), so every rewrite of a
-#' header-only file either crashed with "missing value where TRUE/FALSE needed"
-#' or silently appended an NA row plus a duplicate header.  Repeated edits are
-#' what grew racks.csv to thousands of duplicated lines.
-#'
-#' Returns a character vector of data rows, empty when there are none, so
-#' callers can iterate over values instead of computing index ranges.
-cops_csv_data_rows <- function(lines, header) {
-  if (length(lines) <= header) return(character(0))
-  lines[(header + 1):length(lines)]
 }

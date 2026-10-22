@@ -98,6 +98,7 @@ Routing > Built-in Event Feeds**:
 | `power_actions` | `POWER` | Explicit IPMI power ON/OFF/Reset action | Administrators, hardware, operators |
 | `audit_alerts` | `AUDIT` | State-changing audit events | Administrators, security, operators |
 | `hardware_alerts` | `HARDWARE` | Hardware sensor alerts | Administrators, hardware |
+| `hardware_alerts` | `AGENT` | Agent heartbeat offline (registry `assets.last_seen` beyond `agent_offline_sec`) | Administrators, hardware |
 | `security_alerts` | `SECURITY` | Security events | Administrators, security |
 | `collection_alerts` | `COLLECTION` | Collection health issues | Administrators, operators |
 | `workload_alerts` | `WORKLOAD` | Login-node workload-policy findings | Administrators, operators |
@@ -213,6 +214,58 @@ suppression the same way recoveries do, and mails with a `[CRITICAL]`
 a *tracked* incident. Healthy observations on a node with no open incident
 produce nothing, and missing/unreadable observations produce nothing either —
 recovery requires current verified evidence.
+
+### Agent heartbeat liveness
+
+The authoritative liveness signal is the agent-registry heartbeat:
+`assets.last_seen` compared against the shared `agent_stale_sec` /
+`agent_offline_sec` thresholds (`cops_agent_thresholds()` in
+`R/agent_store.R`; defaults 900 s / 7200 s, overridable in `site.yml` or via
+`COPS_AGENT_STALE_SEC`/`COPS_AGENT_OFFLINE_SEC`). The engine's
+`cops_notify_agent_liveness()` pass runs inside the same worker tick as the
+other diff passes and reuses `cops_agent_status_label()` for the timeout math
+— SSH or BMC reachability is never consulted. Each evaluation maps the
+label to one tracked state per `asset_id`:
+
+| Tracked state | Meaning |
+|---|---|
+| `ok` | agent heartbeats inside `stale_sec` (Healthy and the update/certificate labels all mean "agent alive") |
+| `stale` | heartbeat age beyond `stale_sec` but inside `offline_sec` |
+| `offline` | heartbeat age beyond `offline_sec` |
+
+The per-asset map rides the notification snapshot checkpoint
+(`agent_liveness` on the previous-snapshot RDS), so worker restarts resume
+the comparison instead of re-alerting. Transitions:
+
+- `ok`/`stale` → `offline` fires one `AGENT_OFFLINE` incident (category
+  `AGENT`, severity WARNING, `hardware_alerts` feed, `agent_offline`
+  template). Repeated evaluations dedupe on the open incident — no duplicate
+  mail.
+- any → `ok` emits a RECOVERED mail (`agent_recovered` template) **only**
+  while an open `AGENT_OFFLINE` incident exists — recovery never opens a new
+  incident.
+- any → `stale` records the state but produces no event.
+- **First observation seeds the baseline and never alerts.** An asset first
+  seen already `offline` is indistinguishable from "offline before tracking
+  existed"; seeding avoids an alert storm on first deploy or upgrade. The
+  only exception is that a first-seen `ok` asset still runs the recovery
+  check so an incident orphaned by a lost state file closes cleanly.
+- Decommissioned/retired assets never alert: `lifecycle_state` of
+  `retired`/`decommissioned`/`merged`, `status` of
+  `retired`/`inventory_only`/`slurm_only`, assets without an `agent_id`, and
+  agentless/enrollment-pending rows are excluded from tracking. A tracked
+  asset that is retired or removed drops its state; an open incident
+  resolves silently with no mail.
+- While an open Slurm maintenance incident covers the node (recorded
+  metadata `condition = "maintenance"`), an `offline` transition is
+  suppressed **and** the tracked state is frozen — a heartbeat that never
+  resumes still fires the `ok → offline` edge once the window closes.
+
+The `AGENT` category routes to `hardware_alerts` (administrators + hardware
+group) and renders through the shared email design system: the mail carries
+hostname, asset id, last heartbeat, offline threshold, profile, and cluster.
+Delivery status semantics are unchanged — `SENT` means *accepted by local
+sendmail*, never an inbox-delivery guarantee.
 
 ## Rule names and validation
 

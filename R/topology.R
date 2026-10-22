@@ -1362,7 +1362,9 @@ cops_build_layout <- function(node, telemetry = NULL) {
 
   bmc <- if (is.null(node$bmc)) list() else node$bmc
   cpu_temps <- cops_get_cpu_temps(bmc, max(n_cpu, 1L))
-  cpu_util <- cops_topology_num(node$os$cpu_pct, 0)
+  # NA (not 0) for missing utilization — a CPU block paints "--"/muted rather
+  # than claiming a real idle measurement.
+  cpu_util <- cops_topology_num(node$os$cpu_pct, NA_real_)
   pwr_total <- cops_get_power(bmc)
 
   ch_w <- W - 60

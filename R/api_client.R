@@ -2338,6 +2338,7 @@ cops_sel_async_check <- function(job) {
     Sys.sleep(0.2)
     try(tools::pskill(pid, 9), silent = TRUE)
     return(list(running = FALSE, done = TRUE, timeout = TRUE,
+                job_timeout = job$timeout,
                 out = character(0), err = character(0)))
   }
   if (running) return(list(running = TRUE))
@@ -2442,9 +2443,12 @@ cops_oob_async_parse <- function(check) {
 
 cops_sel_async_parse <- function(check) {
   if (isTRUE(check$timeout)) {
+    secs <- tryCatch(as.integer(check$job_timeout), error = function(e) 0L)
     return(cops_error("timeout",
                      "SEL collection timed out",
-                     "The collector did not respond within 30 seconds."))
+                     if (is.finite(secs) && secs > 0L)
+                       sprintf("The collector did not respond within %d seconds.", secs)
+                     else "The collector did not respond in time."))
   }
   if (isTRUE(check$running)) return(NULL)
   json <- cops_extract_json(check$out)

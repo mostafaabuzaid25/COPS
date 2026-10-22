@@ -132,7 +132,7 @@ assign("COPS_RACKS_PATH", racks_csv, envir = .GlobalEnv)
 # v15: rack_placements is placement truth — seed it through the mutation
 # funnel (the CSV above is operator intent; the funnel applies it to the
 # registry, refreshes the inventory_rows projection, and re-exports the
-# 5-column contract file).
+# 4-column contract file).
 seed <- cops_inventory_mutate(
   racks_csv, function(f) cops_inventory_csv_read(racks_csv),
   actor = "fixture", op = "seed", create_infra = TRUE)
@@ -708,6 +708,43 @@ for (i in seq_len(lim + 20L))
   cops_read_cache_set(sprintf("flood|%d", i), i)
 expect(length(.cops_read_cache$order) <= lim,
        "LRU bound holds under flood")
+
+# --- v16: operator BMC assignment route -------------------------------------
+r <- api("/api/v1/assets/asset-005/bmc", method = "POST",
+         body = list(bmc_ip = "203.0.113.5", reason = "initial assign"))
+expect_equal(r$status, 200L, "bmc assign accepted")
+b <- body_of(r)$data
+expect_equal(b$bmc_ip, "203.0.113.5", "assign returns normalized value")
+expect_equal(b$code, "assigned", "assign returns code=assigned")
+d <- body_of(api("/api/v1/assets/asset-005"))$data
+expect_equal(d$bmc_ip_assigned, "203.0.113.5",
+             "asset detail carries the assignment")
+expect_equal(d$bmc_ip, "203.0.113.5",
+             "effective bmc_ip is assigned-first")
+r <- api("/api/v1/assets/asset-006/bmc", method = "POST",
+         body = list(bmc_ip = "203.0.113.5"))
+expect_equal(r$status, 409L, "duplicate assignment -> 409 conflict")
+r <- api("/api/v1/assets/asset-005/bmc", method = "POST",
+         body = list(bmc_ip = "not-an-ip"))
+expect_equal(r$status, 400L, "malformed address -> 400")
+r <- api("/api/v1/assets/nope/bmc", method = "POST",
+         body = list(bmc_ip = "203.0.113.7"))
+expect_equal(r$status, 404L, "unknown asset -> 404")
+r <- api("/api/v1/assets/asset-005/bmc", method = "POST",
+         body = list(bmc_ip = ""))
+expect_equal(r$status, 200L, "blank clears the assignment")
+d <- body_of(api("/api/v1/assets/asset-005"))$data
+expect_equal(cops_or_dash(d$bmc_ip_assigned, ""), "",
+             "detail shows the cleared assignment")
+expect_equal(api("/api/v1/assets/asset-005/bmc")$status, 405L,
+             "GET on the bmc route -> 405")
+
+# --- v16: csv-sync outbox status --------------------------------------------
+r <- api("/api/v1/inventory/csv-sync")
+expect_equal(r$status, 200L, "csv-sync status reachable")
+b <- body_of(r)$data
+expect(all(c("pending", "failed", "processing", "done") %in% names(b)),
+       "status carries the lifecycle counters")
 
 # --- dirty-set diff (pure) -------------------------------------------------
 # The dirty hash is taken on the serialized per-node JSON (the exact text

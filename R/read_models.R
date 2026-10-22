@@ -250,10 +250,12 @@ cops_assets_where <- function(params) {
                "agent_id LIKE ? ESCAPE '\\' OR ",
                "asset_id LIKE ? ESCAPE '\\' OR ",
                "bmc_ip LIKE ? ESCAPE '\\' OR ",
+               "bmc_ip_assigned LIKE ? ESCAPE '\\' OR ",
                "agent_bmc_ip LIKE ? ESCAPE '\\' OR ",
                "asset_id IN (SELECT asset_id FROM aliases ",
                "  WHERE alias LIKE ? ESCAPE '\\'))"),
-        like, like, like, like, like, like, like, like, like, like, like)
+        like, like, like, like, like, like, like, like, like, like,
+        like, like)
   }
   list(clause = paste(wh, collapse = " AND "), params = pr)
 }
@@ -278,6 +280,8 @@ cops_api_assets_list <- function(params, actor, ctx, captures = list()) {
     paste0("SELECT asset_id, agent_id, canonical_hostname, os_hostname, ",
            "inventory_name, fqdn, slurm_name, ssh_host, cluster, ",
            "bmc_ip, agent_bmc_ip, bmc_ip_source, ",
+           "bmc_ip_assigned, bmc_ip_assigned_at, bmc_ip_assigned_by, ",
+           "bmc_ip_verified_at, bmc_ip_detected_at, ",
            "profile, detected_profile, desired_profile, ",
            "profile_mode, profile_source, status AS agent_state, ",
            "lifecycle_state, agent_version, installed_version, ",
@@ -344,7 +348,8 @@ cops_api_asset_detail <- function(params, actor, ctx, captures) {
     cols <- intersect(names(a), c(
       "asset_id", "agent_id", "canonical_hostname", "os_hostname", "fqdn",
       "inventory_name", "bmc_ip", "agent_bmc_ip", "bmc_ip_source",
-      "bmc_ip_detected_at", "profile",
+      "bmc_ip_detected_at", "bmc_ip_assigned", "bmc_ip_assigned_at",
+      "bmc_ip_assigned_by", "bmc_ip_verified_at", "profile",
       "detected_profile", "desired_profile", "profile_mode",
       "profile_source", "profile_previous", "detector_schema",
       "detection_json", "status", "lifecycle_state", "agent_version",
@@ -420,11 +425,13 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     like <- paste0("%", gsub("([%_])", "\\\\\\1", q), "%")
     wh <- c(wh, paste0("(hostname LIKE ? ESCAPE '\\' OR ",
                        "bmc_ip LIKE ? ESCAPE '\\' OR ",
+                       "bmc_ip_assigned LIKE ? ESCAPE '\\' OR ",
                        "rack LIKE ? ESCAPE '\\' OR ",
                        "cluster LIKE ? ESCAPE '\\' OR ",
                        "profile LIKE ? ESCAPE '\\' OR ",
+                       "asset_id LIKE ? ESCAPE '\\' OR ",
                        "agent_bmc_ip LIKE ? ESCAPE '\\')"))
-    pr <- c(pr, list(like, like, like, like, like, like))
+    pr <- c(pr, list(like, like, like, like, like, like, like, like))
   }
   # inventory_rows joins the live registry on the projected asset_id —
   # itself BMC-derived at refresh; no hostname/alias fallback anywhere.
@@ -438,7 +445,13 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     "a.agent_id AS agent_id, ",
     "a.agent_version AS agent_version, ",
     "a.last_seen AS agent_last_seen, ",
-    "COALESCE(a.agent_bmc_ip, a.bmc_ip) AS agent_bmc_ip, ",
+    # v16: agent_bmc_ip is ONLY the agent-reported detection (never the
+    # assigned mirror); the operator assignment rides its own columns.
+    "COALESCE(a.agent_bmc_ip,'') AS agent_bmc_ip, ",
+    "COALESCE(a.bmc_ip_assigned,'') AS bmc_ip_assigned, ",
+    "COALESCE(a.bmc_ip_assigned_by,'') AS bmc_ip_assigned_by, ",
+    "COALESCE(a.bmc_ip_verified_at,'') AS bmc_ip_verified_at, ",
+    "COALESCE(a.bmc_ip_detected_at,'') AS bmc_ip_detected_at, ",
     "a.profile AS agent_profile, ",
     "a.desired_profile AS desired_profile, ",
     "(CASE WHEN COALESCE(i.rack,'') != '' AND COALESCE(i.ru,'') != '' ",
@@ -500,12 +513,73 @@ cops_inventory_row_by_hostname <- function(hostname, con = NULL) {
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
   cops_inventory_rows_refresh(con = con)
+  # The row's live-binding key is the AGENT-reported bmc (agent_bmc_ip),
+  # not the projected assigned-first bmc_ip — carry both so the edit
+  # modal/snapshot can tell "operator assigned" from "agent detected".
   df <- tryCatch(cops_registry_query(con,
-    paste0("SELECT hostname, rack, ru, height, profile, bmc_ip, ",
-           "bmc_user, bmc_check FROM inventory_rows WHERE hostname = ? ",
-           "LIMIT 1"), params = list(hostname)), error = function(e) NULL)
+    paste0("SELECT i.hostname, i.rack, i.ru, i.height, i.profile, ",
+           "i.bmc_ip, i.bmc_user, i.bmc_check, ",
+           "COALESCE(a.asset_id, i.asset_id, '') AS asset_id, ",
+           "COALESCE(a.agent_bmc_ip,'') AS agent_bmc_ip, ",
+           "COALESCE(a.bmc_ip_assigned,'') AS bmc_ip_assigned, ",
+           "COALESCE(a.bmc_ip_assigned_by,'') AS bmc_ip_assigned_by, ",
+           "COALESCE(a.bmc_ip_verified_at,'') AS bmc_ip_verified_at, ",
+           "COALESCE(a.agent_id,'') AS agent_id, ",
+           "COALESCE(a.last_seen,'') AS agent_last_seen ",
+           "FROM inventory_rows i ",
+           "LEFT JOIN assets a ON a.asset_id = i.asset_id ",
+           "WHERE i.hostname = ? LIMIT 1"),
+    params = list(hostname)), error = function(e) NULL)
   if (is.null(df) || !nrow(df)) return(NULL)
   as.list(df[1L, , drop = FALSE])
+}
+
+#' GET /api/v1/inventory/csv-sync — durable outbox status for the
+#' canonical racks.csv path (pending/failed/processing counts, last
+#' error, last successful drain).  Read-only.
+cops_api_inventory_csv_sync <- function(params, actor, ctx,
+                                      captures = list()) {
+  st <- tryCatch(cops_csv_sync_status(NULL), error = function(e) NULL)
+  if (is.null(st))
+    return(cops_api_error(ctx, 503L, "unavailable",
+                          "csv-sync status unavailable"))
+  cops_api_ok(ctx, st)
+}
+
+#' POST /api/v1/assets/<id>/bmc — operator BMC assignment (v16).
+#' Body: {"bmc_ip": "<address>", "reason": "<optional audit note>"};
+#' a blank bmc_ip clears the assignment.  The route-level capability
+#' (asset:bmc:manage) is re-checked inside the service so a
+#' handler-registered-without-cap route can never bypass RBAC.
+cops_api_asset_bmc_assign <- function(params, actor, ctx, captures) {
+  aid <- captures[[1L]]
+  body <- cops_api_body(ctx$req)
+  if (inherits(body, "cops_bad_body"))
+    return(cops_api_error(ctx, 400L, "invalid_request",
+                          sprintf("malformed JSON body: %s",
+                                  body$.__parse_error)))
+  res <- tryCatch(cops_asset_bmc_assign(
+    aid, body$bmc_ip, actor = actor,
+    reason = cops_or_dash(body$reason, "")),
+    error = function(e)
+      list(ok = FALSE, code = "write_failed",
+           error = conditionMessage(e)))
+  if (!isTRUE(res$ok)) {
+    status <- switch(cops_or_dash(res$code, ""),
+      invalid_address = 400L, invalid_request = 400L,
+      not_found = 404L, forbidden = 403L, conflict = 409L,
+      unavailable = 503L, 500L)
+    msg <- cops_or_dash(res$error, "assignment failed")
+    if (!is.null(res$conflicts) && nrow(res$conflicts))
+      msg <- sprintf("%s [%s]", msg, paste(sprintf(
+        "%s via %s", res$conflicts$asset_id, res$conflicts$via),
+        collapse = "; "))
+    return(cops_api_error(ctx, status, cops_or_dash(res$code, "failed"),
+                          msg))
+  }
+  cops_api_ok(ctx, list(asset_id = res$asset_id, bmc_ip = res$bmc_ip,
+                      previous = res$previous, verified = res$verified,
+                      code = res$code))
 }
 
 # --- jobs --------------------------------------------------------------------

@@ -23,6 +23,21 @@ cops_notify_process_snapshot <- function(current, previous = NULL, con = NULL,
               cops_notify_diff_infra(current$infrastructure,
                                      previous$infrastructure, con),
               cops_notify_diff_collection(current, previous, con))
+  # Agent heartbeat liveness — the registry's assets.last_seen is the
+  # authoritative liveness signal (the SSH/BMC diffs above are legacy).
+  # Isolated so a registry hiccup never aborts the other passes; its
+  # per-asset state rides the same snapshot checkpoint as prev$nodes.
+  agent_live <- tryCatch(
+    cops_notify_agent_liveness(con, cops_notify_agent_assets(),
+                               if (is.null(previous)) NULL else previous$agent_liveness),
+    error = function(e) {
+      cops_notify_log("agent liveness pass failed: ", conditionMessage(e))
+      NULL
+    })
+  if (!is.null(agent_live)) {
+    events <- c(events, agent_live$events)
+    if (!is.null(agent_live$state)) current$agent_liveness <- agent_live$state
+  }
   # Persist event identity and its outbox messages in the same transaction.
   # No sendmail call runs while holding SQLite's writer lock.
   for (i in seq_along(events)) {
@@ -260,6 +275,221 @@ cops_notify_diff_collection <- function(curr, prev, con) {
   }
 
   events
+}
+
+#' Load the agent registry rows for the heartbeat liveness pass.  Returns NULL
+#' when the registry file or helper is unavailable (the engine then skips the
+#' pass and keeps the previous tracked state — a transient registry problem
+#' must never fire or lose alerts).
+cops_notify_agent_assets <- function() {
+  if (!exists("cops_registry_list_assets", mode = "function")) return(NULL)
+  path <- tryCatch(cops_registry_path(), error = function(e) "")
+  if (!nzchar(cops_or_dash(path, "")) || !file.exists(path)) return(NULL)
+  tryCatch(cops_registry_list_assets(), error = function(e) NULL)
+}
+
+#' Diff authoritative agent heartbeat liveness: assets.last_seen against the
+#' shared `cops_agent_thresholds()` / `cops_agent_status_label()` contract —
+#' the same helper every other consumer uses; the timeout math is never
+#' re-implemented here.
+#'
+#' Tracked liveness states per asset_id (persisted on the notification
+#' snapshot checkpoint as `agent_liveness`, mirroring how prev$nodes carries
+#' SSH/BMC state for the pass above):
+#'   "ok"      — agent heartbeats within stale_sec (Healthy and the
+#'               update/certificate/unplaced labels all mean "agent alive")
+#'   "stale"   — heartbeat age exceeds stale_sec but not offline_sec
+#'   "offline" — heartbeat age exceeds offline_sec
+#'
+#' Excluded — never tracked, never alerted: no agent_id; lifecycle_state
+#' retired/decommissioned/merged; status retired/inventory_only/slurm_only;
+#' labels Retired / No Agent / Enrollment Pending (no heartbeat authority
+#' exists for those rows).
+#'
+#' Transition contract:
+#'   * asset never seen before     -> seed the baseline silently; NEVER alert.
+#'     A first observation of "offline" is indistinguishable from "was offline
+#'     before tracking existed", so seeding avoids an alert storm on first
+#'     deploy or upgrade.  Exception: a first-seen "ok" asset still runs the
+#'     recovery check so an OPEN incident orphaned by a lost state map closes.
+#'   * tracked state -> "offline"  -> one AGENT_OFFLINE incident (OPEN, WARNING,
+#'     hardware feed); repeat evaluations dedupe on the OPEN fingerprint.
+#'   * tracked state -> "ok"       -> recovery mail only while an OPEN
+#'     AGENT_OFFLINE incident exists (cops_notify_event_recovery).
+#'   * tracked state -> "stale"    -> record only; no event.
+#'   * tracked asset becomes excluded or disappears -> state dropped; an OPEN
+#'     incident is resolved silently (no mail — decommissioned assets never
+#'     alert).
+#'
+#' Maintenance suppression: while an OPEN Slurm maintenance incident covers
+#' the node (metadata condition == "maintenance" — the same signal the Slurm
+#' diff pass records), an "offline" transition is suppressed AND the tracked
+#' state is frozen, so a heartbeat that never resumes still alerts on the
+#' ok -> offline edge once the maintenance window closes.
+#'
+#' Returns list(events = <event objects>, state = <new per-asset map>).  The
+#' events are stored + queued by the caller inside the same transaction as the
+#' other diff passes.
+cops_notify_agent_liveness <- function(con, assets, prev = NULL) {
+  if (!exists("cops_agent_status_label", mode = "function")) {
+    cops_notify_log("agent liveness skipped: cops_agent_status_label not loaded")
+    return(list(events = list(), state = prev))
+  }
+  close_con <- is.null(con)
+  con <- if (close_con) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  if (is.null(prev)) {
+    prev <- tryCatch(cops_notify_load_previous_snapshot()$agent_liveness,
+                     error = function(e) NULL)
+  }
+  prev <- if (is.list(prev)) prev else list()
+  thresholds <- tryCatch(cops_agent_thresholds(), error = function(e)
+    list(stale_sec = 900L, offline_sec = 7200L))
+  # An OPEN Slurm maintenance incident for the node suppresses the offline
+  # fire (drained nodes are legitimately quiet).  Read the same recorded
+  # condition the Slurm diff pass stamps into event metadata.
+  under_maintenance <- function(host) {
+    if (!nzchar(host)) return(FALSE)
+    metas <- tryCatch(DBI::dbGetQuery(con,
+      "SELECT metadata FROM events WHERE hostname = ?
+       AND status IN ('OPEN','ACKNOWLEDGED')", params = list(host))$metadata,
+      error = function(e) NULL)
+    if (is.null(metas) || !length(metas)) return(FALSE)
+    any(vapply(metas, function(m) {
+      md <- tryCatch(jsonlite::fromJSON(cops_or_dash(m, ""),
+                                      simplifyVector = FALSE),
+                     error = function(e) NULL)
+      identical(cops_or_dash(md$condition, ""), "maintenance")
+    }, logical(1)))
+  }
+  rows <- list()
+  if (is.data.frame(assets)) {
+    if (nrow(assets))
+      rows <- lapply(seq_len(nrow(assets)),
+                     function(i) as.list(assets[i, , drop = FALSE]))
+  } else if (is.list(assets)) {
+    rows <- Filter(is.list, assets)
+  }
+  events <- list()
+  state <- list()
+  for (a in rows) {
+    id <- cops_or_dash(a$asset_id, "")
+    if (!nzchar(id)) next
+    lifecycle <- tolower(cops_or_dash(a$lifecycle_state, ""))
+    status <- tolower(cops_or_dash(a$status, ""))
+    if (!nzchar(cops_or_dash(a$agent_id, "")) ||
+        lifecycle %in% c("retired", "decommissioned", "merged") ||
+        status %in% c("retired", "inventory_only", "slurm_only"))
+      next  # dropped from the tracked map; an open incident resolves below
+    name <- cops_or_dash(a$inventory_name,
+           cops_or_dash(a$os_hostname,
+             cops_or_dash(a$canonical_hostname,
+               cops_or_dash(a$fqdn, cops_or_dash(a$slurm_name, id)))))
+    label <- tryCatch(cops_agent_status_label(a), error = function(e) NULL)
+    if (is.null(label)) {           # helper failure — keep last known state
+      if (!is.null(prev[[id]])) state[[id]] <- prev[[id]]
+      next
+    }
+    cur <- switch(label,
+      Offline = "offline",
+      Stale = "stale",
+      Retired =, `No Agent` =, `Enrollment Pending` = "",
+      "ok")
+    if (!nzchar(cur)) next          # excluded label — never tracked
+    state[[id]] <- list(state = cur, host = name)
+    p <- prev[[id]]
+    p_state <- if (is.list(p)) cops_or_dash(p$state, "")
+      else cops_or_dash(p, "")
+    if (!nzchar(p_state)) {
+      # Baseline seed — never alert on first observation.  An "ok" seed still
+      # attempts recovery so an orphaned OPEN incident closes cleanly.
+      if (identical(cur, "ok")) {
+        rec <- tryCatch(cops_notify_event_recovery(
+          cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", name),
+          paste0(name, " agent heartbeat resumed"), con),
+          error = function(e) NULL)
+        if (!is.null(rec)) {
+          rec$asset_id <- id; rec$agent_id <- cops_or_dash(a$agent_id, "")
+          rec$agent_last_seen <- cops_or_dash(a$last_seen, "")
+          rec$agent_offline_sec <- thresholds$offline_sec
+          rec$profile <- cops_or_dash(a$profile, "")
+          events <- c(events, list(rec))
+        }
+      }
+      next
+    }
+    if (identical(p_state, cur)) next
+    # A rename moves the fingerprint: the incident tracked under the old
+    # hostname closes so the same asset cannot carry two open incidents.
+    p_host <- cops_or_dash(if (is.list(p)) p$host else "", "")
+    if (nzchar(p_host) && !identical(tolower(p_host), tolower(name))) {
+      tryCatch(cops_notify_resolve_event(
+        cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", p_host), con),
+        error = function(e) NULL)
+    }
+    if (identical(cur, "offline") && under_maintenance(name)) {
+      # Freeze the tracked state while maintenance covers the node: the alert
+      # stays armed so a heartbeat that never resumes still fires the
+      # ok -> offline edge once the window closes.
+      state[[id]] <- p
+      next
+    }
+    if (identical(cur, "offline")) {
+      seen_time <- cops_registry_time(a$last_seen)
+      age_secs <- if (is.na(seen_time)) NA_real_
+        else as.numeric(difftime(Sys.time(), seen_time, units = "secs"))
+      ev <- cops_notify_event(
+        event_type = "AGENT_OFFLINE", category = "AGENT",
+        severity = "WARNING", status = "OPEN",
+        summary = paste0(name, " agent is offline"),
+        details = sprintf(
+          "Agent heartbeat is %s — beyond the %ds offline threshold.",
+          if (is.na(age_secs)) "unavailable"
+            else paste0(cops_notify_duration_text(age_secs), " old"),
+          thresholds$offline_sec),
+        hostname = name, cluster = cops_or_dash(a$cluster, ""),
+        rack = cops_or_dash(a$rack, ""),
+        current_value = "offline", previous_value = p_state,
+        recommendation = paste(
+          "Check the node and the cops-agent service —",
+          "registry heartbeats stopped."),
+        metadata = list(condition = "agent_offline", asset_id = id,
+                        agent_id = cops_or_dash(a$agent_id, ""),
+                        profile = cops_or_dash(a$profile, ""),
+                        last_heartbeat = cops_or_dash(a$last_seen, ""),
+                        offline_threshold_sec = thresholds$offline_sec))
+      ev$component <- "agent"
+      ev$asset_id <- id
+      ev$agent_id <- cops_or_dash(a$agent_id, "")
+      ev$agent_last_seen <- cops_or_dash(a$last_seen, "")
+      ev$agent_offline_sec <- thresholds$offline_sec
+      ev$profile <- cops_or_dash(a$profile, "")
+      events <- c(events, list(ev))
+    } else if (identical(cur, "ok")) {
+      rec <- tryCatch(cops_notify_event_recovery(
+        cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", name),
+        paste0(name, " agent heartbeat resumed"), con),
+        error = function(e) NULL)
+      if (!is.null(rec)) {
+        rec$asset_id <- id; rec$agent_id <- cops_or_dash(a$agent_id, "")
+        rec$agent_last_seen <- cops_or_dash(a$last_seen, "")
+        rec$agent_offline_sec <- thresholds$offline_sec
+        rec$profile <- cops_or_dash(a$profile, "")
+        events <- c(events, list(rec))
+      }
+    }
+    # cur == "stale": record only — the next transition decides.
+  }
+  # Tracked assets that became excluded or vanished: drop the state and
+  # silently resolve an open incident (no mail — decommissioned never alerts).
+  for (id in setdiff(names(prev), names(state))) {
+    host <- cops_or_dash(if (is.list(prev[[id]])) prev[[id]]$host else "", "")
+    if (!nzchar(host)) next
+    tryCatch(cops_notify_resolve_event(
+      cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", host), con),
+      error = function(e) NULL)
+  }
+  list(events = events, state = state)
 }
 
 # Shared synthetic transport check for CLI and Shiny. Only this message may be

@@ -13,6 +13,148 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### SEL reads are LANplus-primary
+
+**User-visible changes**
+
+- **SEL collection now leads with OOB LANplus.** `site$sel_source` /
+  `COPS_SEL_SOURCE` controls the transport order in
+  `CopsSelService.read`: `oob_first` (new default — `sel elist` against
+  the verified BMC endpoint, agent in-band read as fallback),
+  `agent_first` (the previous order), `oob_only`, `agent_only`.  The
+  in-band `ipmitool -I open` path can block for tens of seconds on some
+  BMCs; LANplus-first applies only to explicit operator reads — no timer
+  polls SEL — so it never becomes BMC polling.  Nodes without a verified
+  BMC endpoint or an `oob.sel.read` grant transparently fall back to the
+  agent under the `*_first` orders.  Result provenance (`AGENT` /
+  `OOB LANPLUS` badge, `fallback_from`) is unchanged.
+- **SEL drawer timeout covers both transports.** The UI job waited 15s —
+  shorter than even one in-band read attempt — so the drawer reported
+  "SEL collection timed out / the collector did not respond within 30
+  seconds" while the fallback leg was still running.  The job now waits
+  140s (60s LANplus + 70s agent + margin) and the timeout message names
+  the real budget; a genuine dual failure reports `sel_unavailable` with
+  both legs' errors.
+- SEL clear semantics unchanged (agent-first, archive-then-clear,
+  single-provider execution).
+
+**Files**: `R/site.R` (`sel_source` default + `COPS_SEL_SOURCE`),
+`R/services/sel_service.R` (configurable transport order),
+`R/app_server.R` (SEL job timeout 15s → 140s),
+`R/api_client.R` (dynamic timeout message + `job_timeout` in check
+result), `tests/test-sel-service.R` (order matrix coverage),
+`docs/troubleshooting.md`.
+
+### Canonical inventory addendum (registry schema v16)
+
+**User-visible changes**
+
+- **racks.csv is now exactly `hostname,KH,RU,H`.** The retired
+  five-column export dropped `bmc_ip` — BMC identity never belonged in
+  the placement artifact.  Imports accept only the four-column header:
+  the old five-column file is rejected with `legacy_5col`, the legacy
+  eight-column file with `legacy_schema`, any other header with
+  `bad_header`.  Row binding is hostname-only (canonical/os/inventory
+  names + active aliases), still all-or-nothing.
+- **Durable CSV sync outbox.** New `csv_sync_events` table: every
+  committed placement mutation queues an event inside the same
+  transaction, so a committed DB change can never leave racks.csv
+  permanently stale.  `cops_csv_sync_process()` drains
+  `pending`/`failed`/stale-`processing` rows **path-scoped**, skips
+  the write when the rendered text matches, and is fully idempotent.
+  Status is exposed at `GET /api/v1/inventory/csv-sync` and in the
+  inventory UI; `bin/cops-inventory-reconcile --sync` retries the
+  backlog (plain reconcile stays read-only).  Automatic drains never
+  write an empty placement set over a populated file — that torn
+  pre-migration state defers instead.
+- **Operator-owned BMC assignment.** New `assets.bmc_ip_assigned`
+  (+ `_at`/`_by`/`bmc_ip_verified_at`) separates the canonical BMC
+  assignment from the agent-reported `agent_bmc_ip`.
+  `POST /api/v1/assets/<asset_id>/bmc` (`asset:bmc:manage` capability)
+  assigns/clears it — normalized, audited (`asset_bmc_assign`/
+  `asset_bmc_unassign`), conflict-checked against other assignments,
+  and preserved across heartbeat/enrollment.  The effective BMC read
+  model is `COALESCE(assigned, agent, legacy bmc_ip)`; live-binding
+  identity still uses `agent_bmc_ip` only.  Inventory APIs and the
+  drawer/commission surfaces show assigned-first values with the
+  detected value labeled separately.
+- **v16 migration** backfills pre-v16 operator `bmc_ip` into
+  `bmc_ip_assigned`, marks matching agent reports verified, indexes the
+  assigned address, and queues an outbox event so a five-column file
+  is rewritten to the four-column contract on the next drain.
+
+
+### Agent heartbeat liveness notifications
+
+**User-visible changes**
+
+- **`AGENT_OFFLINE` incidents from the registry heartbeat.** The
+  notification engine now diffs each agent-bound asset's `assets.last_seen`
+  against the shared `agent_stale_sec`/`agent_offline_sec` thresholds
+  (`cops_agent_status_label()` — the same liveness contract the dashboards
+  use; SSH/BMC reachability is never consulted). An `ok`/`stale` → `offline`
+  transition opens one deduplicated WARNING incident on the
+  `hardware_alerts` feed; a return to `ok` sends `agent_recovered` only
+  while an incident is open.
+- **Baseline seeding, not first-boot alert storms.** An asset first
+  observed already offline is seeded silently — the pass alerts only on a
+  transition from a previously seen non-offline state. The tracked
+  per-asset map persists on the notification snapshot checkpoint, so
+  worker restarts resume comparisons instead of re-firing.
+- **Lifecycle filtering.** Decommissioned/retired/merged assets,
+  agentless (`inventory_only`/`slurm_only`) rows, assets without an
+  `agent_id`, and enrollment-pending rows never alert; a tracked asset
+  that is retired resolves any open incident silently. While an open Slurm
+  maintenance incident covers the node, the offline fire is suppressed and
+  the tracked state frozen so a heartbeat that never resumes still alerts
+  once the window closes.
+- **New templates** `agent_offline` and `agent_recovered` render through
+  the shared email design system (hostname, asset id, last heartbeat,
+  offline threshold, profile, cluster) and appear in the Templates tab
+  preview and pinned-recipient test send.
+- **Credential hygiene.** `error_summary` / `transport_response` values
+  written to `outbox` and `delivery_attempts` now pass through
+  `cops_sanitize_error()` — password/token/JWT/Bearer/Basic, URL userinfo,
+  `enr-`/`repo-` tokens, and ipmitool `-P` secrets are redacted before
+  persistence so audit surfaces never carry SMTP/mail/BMC secrets.
+
+### CPU utilization telemetry — agent /proc/stat deltas + honest status
+
+**User-visible changes**
+
+- **CPU % is now measured, not parsed from Dell SDR text.**  The target
+  agent reads `/proc/stat` twice (a cached baseline + a fresh read) and
+  reports a real utilization delta on every `GET /` and
+  `/api/v1/snapshot` payload.  CPU utilization therefore works on
+  non-Dell hardware where `CPU Usage | ... percent` never exists, and
+  no longer depends on the BMC subsystem at all.
+- **Honest status semantics — no fabricated zeros.**  Missing CPU
+  readings render `--`, a first-sample window renders `WARMUP`, aged
+  evidence renders `STALE`, collector failures render `ERROR`, and only
+  a genuine idle measurement renders `0.0%`.  The node drawer die bar,
+  utilization card, GPU diagram tooltips, and topology CPU blocks all
+  follow the new `cops_metric_display()` contract
+  (`value + status + label`).
+- **Resolution order** in the merge: agent `utilization` block → Dell
+  IPMI SDR `CPU Usage`/`MEM Usage` text → the agent's own status
+  (`warming_up`/`error`) → the IPMI source state.  `modes$cpu` credits
+  `agent` or `ipmi_sdr` accordingly; snapshot history stores `NA` for
+  missing values as before.
+- **Memory-used %** ships in the same block (`/proc/meminfo`
+  `MemAvailable`-based), preferred over SDR `MEM Usage` — it works
+  fleet-wide instead of only on Dell nodes.
+- **New read-only diagnostic** `bin/cops-telemetry-audit` classifies
+  every commissioned/live agent asset by failure stage
+  (`agent_offline`, `collector_not_enabled`, `no_agent_metric`,
+  `ipmi_only`, `warming_up`, `stale`, `error`, `ok`) with `--json`
+  support — it never contacts a live agent.
+
+**Agent payload contract** (`legacy.py` `collect_node()`): the snapshot
+now carries `utilization = {cpu_utilization_pct, memory_used_pct,
+sampled_at, warmup, cpu_status}` plus a top-level `cpu_status`
+(`ok`/`warming_up`/`error`).  An invalid `/proc/stat` interval (counter
+delta ≤ 0, e.g. after a reboot) yields `None`/`error` — never `0.0`.
+
 ### Canonical rack placement (registry schema v15)
 
 **User-visible changes**

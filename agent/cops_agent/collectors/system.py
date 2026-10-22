@@ -79,24 +79,66 @@ def _read_proc_stat():
     return stats
 
 
-def _cpu_util_sample():
-    a = _read_proc_stat()
+def _cpu_util_delta(a, b):
+    """Per-core + total CPU utilization between two /proc/stat reads.
+
+    An invalid interval (total counter delta <= 0 — counter reset after a
+    reboot, clock anomaly, or an empty second read) yields ``None`` for that
+    core and for the total, never a fabricated 0%.
+    """
     if not a:
-        return {}
-    time.sleep(0.2)
-    b = _read_proc_stat()
+        return {"per_core": []}
     out = {"per_core": []}
     for name in sorted(b, key=lambda n: (n != "cpu", n)):
         if name not in a:
             continue
         di = b[name][0] - a[name][0]
         dt = b[name][1] - a[name][1]
-        pct = round(100.0 * (1.0 - di / dt), 1) if dt > 0 else 0.0
+        pct = round(100.0 * (1.0 - di / dt), 1) if dt > 0 else None
         if name == "cpu":
             out["total"] = pct
         else:
             out["per_core"].append({"core": name, "pct": pct})
     return out
+
+
+def _cpu_util_sample():
+    a = _read_proc_stat()
+    if not a:
+        return {}
+    time.sleep(0.2)
+    b = _read_proc_stat()
+    return _cpu_util_delta(a, b)
+
+
+def _meminfo_used_pct(text):
+    """Memory-used percent from /proc/meminfo text: 100*(1 - MemAvailable/MemTotal).
+
+    Pure parser (unit-testable).  Returns ``None`` when MemTotal is missing
+    or zero so callers distinguish "unreadable" from a genuine 0%.
+    """
+    mem = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        fields = rest.split()
+        if fields and fields[0].isdigit():
+            mem[key.strip()] = int(fields[0])
+    total = mem.get("MemTotal", 0)
+    avail = mem.get("MemAvailable", 0)
+    if not total:
+        return None
+    return round(100.0 * (1.0 - avail / total), 1)
+
+
+def _mem_used_pct():
+    """Current memory-used percent from /proc/meminfo (None when unreadable)."""
+    try:
+        with open("/proc/meminfo") as f:
+            return _meminfo_used_pct(f.read())
+    except Exception:
+        return None
 
 
 def api_cpu():

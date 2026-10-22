@@ -1,10 +1,10 @@
 #!/usr/bin/env Rscript
 # ---------------------------------------------------------------------------
-# cops-inventory-reconcile — read-only registry/CSV consistency report
+# cops-inventory-reconcile — registry/CSV consistency report + outbox drain
 #
-#   bin/cops-inventory-reconcile [--json]
+#   bin/cops-inventory-reconcile [--json] [--sync]
 #
-# Under the v15 canonical-placement model the registry owns placement and
+# Under the v16 canonical-placement model the registry owns placement and
 # racks.csv is a derived export.  This tool diffs the two and reports the
 # inventory-integrity surface:
 #
@@ -20,8 +20,13 @@
 #                    anyway as a defense-in-depth check)
 #   invalid_fk       inventory_rows.asset_id values not in assets
 #   infra_never_seen infra assets that have never reported (no last_seen)
+#   csv_sync         durable outbox state (csv_sync_events): pending /
+#                    failed / processing / done + last error
 #
-# Read-only: never writes the registry or the CSV.
+# --sync additionally drains the outbox (cops_csv_sync_process with
+# allow_empty = TRUE — an explicit operator action), so a failed or
+# missed export converges on this run.  Without --sync the tool only
+# reads the registry, the file and the outbox — it never writes.
 # ---------------------------------------------------------------------------
 
 args <- commandArgs(trailingOnly = FALSE)
@@ -34,6 +39,7 @@ source(file.path(base, "R", "app_sources.R"))
 
 ta <- commandArgs(trailingOnly = TRUE)
 as_json <- "--json" %in% ta
+do_sync <- "--sync" %in% ta
 
 con <- cops_registry_db()
 cops_registry_init(con)
@@ -54,7 +60,8 @@ placements <- cops_registry_query(con,
 inv <- cops_registry_query(con,
   "SELECT row_id, hostname, asset_id FROM inventory_rows")
 
-# CSV hostnames (5-col or legacy header — both tolerated).
+# CSV hostnames (4-col contract; the retired 5-col/legacy headers are
+# still tolerated for this read-only diff).
 csv_hosts <- character(0)
 if (file.exists(csv_path)) {
   raw <- tryCatch(utils::read.csv(csv_path, stringsAsFactors = FALSE,
@@ -122,6 +129,22 @@ infra_never_seen <- sort(unique(c(
   assets$inventory_name[never_seen])))
 infra_never_seen <- infra_never_seen[nzchar(infra_never_seen)]
 
+# --- durable outbox state (v16) ---------------------------------------------
+csv_sync <- tryCatch(cops_csv_sync_status(csv_path, con = con),
+                     error = function(e) NULL)
+sync_res <- NULL
+if (isTRUE(do_sync) &&
+    exists("cops_csv_sync_process", mode = "function")) {
+  # Explicit operator drain — allow_empty = TRUE: a deliberate clear of
+  # every placement is a legal export, and a drained import may have
+  # queued against an empty placement set.
+  sync_res <- tryCatch(
+    cops_csv_sync_process(csv_path, con = con, allow_empty = TRUE),
+    error = function(e) list(ok = FALSE, error = conditionMessage(e)))
+  csv_sync <- tryCatch(cops_csv_sync_status(csv_path, con = con),
+                       error = function(e) csv_sync)
+}
+
 report <- list(
   csv_only = csv_only,
   duplicate_names = duplicate_names,
@@ -129,7 +152,9 @@ report <- list(
   stale_discovered = stale_discovered,
   orphaned_placements = orphaned,
   invalid_fk = invalid_fk,
-  infra_never_seen = infra_never_seen)
+  infra_never_seen = infra_never_seen,
+  csv_sync = csv_sync,
+  sync_run = sync_res)
 
 # --- output -----------------------------------------------------------------
 
@@ -138,7 +163,7 @@ if (as_json) {
   quit(status = 0)
 }
 
-cat("COPS inventory reconciliation (read-only)\n")
+cat("COPS inventory reconciliation\n")
 cat(sprintf("  registry: %s\n  racks.csv: %s\n\n",
             cops_registry_path(), csv_path))
 emit <- function(label, items) {
@@ -147,5 +172,23 @@ emit <- function(label, items) {
   if (length(items) > 25L)
     cat(sprintf("    … and %d more\n", length(items) - 25L))
 }
-for (nm in names(report)) emit(nm, report[[nm]])
+for (nm in setdiff(names(report), c("csv_sync", "sync_run")))
+  emit(nm, report[[nm]])
+if (!is.null(csv_sync)) {
+  cat(sprintf("\ncsv-sync outbox: pending=%d failed=%d processing=%d done=%d%s\n",
+              csv_sync$pending, csv_sync$failed, csv_sync$processing,
+              csv_sync$done,
+              if (nzchar(csv_sync$last_error))
+                sprintf("  last_error=%s (%s)", csv_sync$last_error,
+                        csv_sync$last_error_at) else ""))
+}
+if (!is.null(sync_res)) {
+  cat(sprintf("--sync drain: %s%s\n",
+              if (isTRUE(sync_res$ok))
+                sprintf("ok (exported=%s, events=%d)",
+                        isTRUE(sync_res$exported), sync_res$events)
+              else sprintf("FAILED: %s",
+                           cops_or_dash(sync_res$error, "unknown")),
+              if (isTRUE(sync_res$deferred)) " [deferred]" else ""))
+}
 cat("\n")

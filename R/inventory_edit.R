@@ -127,15 +127,22 @@ cops_inventory_row_list <- function(row) {
 #' offline row, operator-owned fields only on a live-bound row), plus
 #' the live-bound flag, the row's normalized BMC key for live-row
 #' re-lookup, and the racks.csv revision token at open.
+#'
+#' v16: the live-binding key is the AGENT-reported BMC — `agent_bmc_ip`
+#' on the extended row when present, with `bmc_ip` as the pre-v16
+#' fallback.  The projected bmc_ip may hold the operator's assignment
+#' (assigned-first COALESCE), which is never the live claim.
 cops_inventory_edit_snapshot <- function(row, live_bound,
                                          revision = "",
                                          live_keys = character(0)) {
   r <- cops_inventory_row_list(row)
   fields <- r[COPS_INVENTORY_FILE_COLUMNS]
+  live_src <- if (nzchar(cops_or_dash(r$agent_bmc_ip, "")))
+    r$agent_bmc_ip else r$bmc_ip
   list(hostname = cops_or_dash(r$hostname, ""),
        live_bound = isTRUE(live_bound),
        bmc_key = {
-         k <- cops_bmc_ip_normalize(cops_or_dash(r$bmc_ip, ""))
+         k <- cops_bmc_ip_normalize(cops_or_dash(live_src, ""))
          if (is.na(k)) "" else k
        },
        revision = cops_or_dash(revision, ""),
@@ -164,11 +171,13 @@ cops_inventory_snapshot_check <- function(frame, snapshot,
   idx <- which(trimws(frame$hostname) == snapshot$hostname)
   if (!length(idx) && isTRUE(snapshot$live_bound) &&
       nzchar(cops_or_dash(snapshot$bmc_key, ""))) {
-    # Live rows bind by normalized BMC key — fall back to it when the
-    # live hostname itself moved between open and save.
+    # Live rows bind by the AGENT-REPORTED BMC key (agent_bmc_ip on the
+    # frame — the assigned-first bmc_ip column is never the claim);
+    # bmc_ip is the pre-v16 fallback for frames without the extra column.
     key <- cops_bmc_ip_normalize(snapshot$bmc_key)
     if (!is.na(key)) {
-      raw <- as.character(frame$bmc_ip)
+      raw <- as.character(if ("agent_bmc_ip" %in% names(frame))
+                          frame$agent_bmc_ip else frame$bmc_ip)
       raw[is.na(raw)] <- ""
       keys <- vapply(raw, cops_bmc_ip_normalize, character(1))
       idx <- which(!is.na(keys) & keys == key)
@@ -177,7 +186,11 @@ cops_inventory_snapshot_check <- function(frame, snapshot,
   if (!length(idx))
     return(conflict("row removed by another writer"))
   row <- cops_inventory_row_list(frame[idx[1L], , drop = FALSE])
-  nb <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
+  # Same agent-claim precedence: bmc_ip on the row is assigned-first and
+  # may differ from the live key.
+  nb <- cops_bmc_ip_normalize(cops_or_dash(row$agent_bmc_ip, ""))
+  if (is.na(nb))
+    nb <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
   current_live <- (!is.na(nb) && nb %in% live_keys) ||
     (is.na(nb) &&
      tolower(trimws(cops_or_dash(row$hostname, ""))) %in% live_hosts)

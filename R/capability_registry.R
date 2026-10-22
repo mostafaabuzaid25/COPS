@@ -168,7 +168,7 @@ COPS_CAPABILITY_REGISTRY <- list(
   list(id = "notifications.template.preview", user_facing = TRUE,
        permission = "notifications.template.preview",
        ui_surface = "config/notifications/templates",
-       control = "notify_template_select",
+       control = "notify_template_choice",
        browser_test = "cops-ui-verify:notification-templates"),
   list(id = "notifications.template.test", user_facing = TRUE,
        permission = "notifications.template.test",
@@ -234,6 +234,15 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "config/infrastructure/inventory",
        control = "inv_save",
        browser_test = "cops-ui-verify:active-inventory"),
+  # Canonical BMC assignment (schema v16): the row-level Assign-BMC
+  # control on Active Inventory and the node drawer OOB card.  Both
+  # render only when the session grants asset:bmc:manage; the service
+  # (cops_asset_bmc_assign) re-checks before writing.
+  list(id = "asset.bmc.manage", user_facing = TRUE,
+       permission = "asset.bmc.manage",
+       ui_surface = "config/infrastructure/inventory",
+       control = "inv_bmc_assign",
+       browser_test = "cops-ui-verify:bmc-assign"),
   list(id = "agent.profile.manage", user_facing = TRUE,
        permission = "agent.profile.manage",
        ui_surface = "config/infrastructure/inventory",

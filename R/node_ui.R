@@ -100,6 +100,84 @@ cops_fmt_num <- function(value, unit = NULL, digits = 1) {
 # metric envelope shared with rack power aggregation and the rack API.
 cops_metric_value <- function(m) cops_metric_finite(m)
 
+#' Normalize a metric envelope into a display contract: list(value, status,
+#' label).  `status` is one of:
+#'   "ok"         — a finite reading on fresh evidence;
+#'   "stale"      — evidence exists but its collected_at/sampled_at stamp is
+#'                  older than the freshness window (default: the OS record's
+#'                  cops_source_max_age, so a metric ages with its source);
+#'   "warming_up" — the collector is between samples (first /proc/stat read);
+#'   "error"      — the collector reported a failure;
+#'   "null"       — nothing was collected (missing/not_collected/not attempted).
+#' A non-ok status never fabricates a value: renderers must show `label`
+#' ("--" / "WARMUP" / "STALE" / "ERROR"), never a fake 0.
+cops_metric_display <- function(entry, now = Sys.time(), stale_after = NULL) {
+  out <- function(value = NULL, status = "null", label = "--") {
+    list(value = value, status = status, label = label)
+  }
+  if (is.null(entry)) return(out())
+  # Bare scalar convenience — an ok reading without provenance.
+  if (!is.list(entry)) {
+    v <- suppressWarnings(as.numeric(entry[1L]))
+    if (!is.finite(v)) return(out())
+    return(out(v, "ok", cops_fmt_num(v)))
+  }
+  status <- tolower(cops_or_dash(entry$status, "ok"))
+  raw_v <- suppressWarnings(as.numeric(
+    if (is.null(entry$value)) NA_real_ else entry$value[1L]))
+  if (!length(raw_v)) raw_v <- NA_real_
+
+  # Freshness: an "ok" reading whose evidence stamp exceeds the window is
+  # stale, not current — the number survives for context but flagged.
+  if (identical(status, "ok") || identical(status, "collected")) {
+    stamp <- cops_or_dash(entry$sampled_at, cops_or_dash(entry$collected_at, ""))
+    if (nzchar(stamp)) {
+      if (is.null(stale_after)) {
+        stale_after <- tryCatch(
+          if (exists("cops_source_max_age", mode = "function"))
+            cops_source_max_age("ssh") else 1200,
+          error = function(e) 1200)
+      }
+      t <- suppressWarnings(as.POSIXct(stamp, tz = "UTC",
+        tryFormats = c("%Y-%m-%dT%H:%M:%OSZ", "%Y-%m-%dT%H:%M:%SZ",
+                       "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")))
+      age <- if (is.na(t)) NA_real_ else as.numeric(
+        difftime(as.POSIXct(now, tz = "UTC"), t, units = "secs"))
+      if (is.finite(age) && is.finite(stale_after) && stale_after > 0 &&
+          age > stale_after) {
+        status <- "stale"
+      }
+    }
+  }
+
+  if (status %in% c("warming_up", "warmup")) {
+    return(out(NULL, "warming_up", "WARMUP"))
+  }
+  if (status %in% c("error", "failed", "service_error", "backend_failure")) {
+    return(out(NULL, "error", "ERROR"))
+  }
+  if (identical(status, "stale")) {
+    return(out(if (is.finite(raw_v)) raw_v else NULL, "stale", "STALE"))
+  }
+  if (status %in% c("ok", "collected")) {
+    if (!is.finite(raw_v)) return(out())
+    return(out(raw_v, "ok", cops_fmt_num(raw_v, entry$unit)))
+  }
+  out(NULL, "null", "--")
+}
+
+#' Bounded progress meter honoring cops_metric_display() — non-ok statuses
+#' render the status label, never a zero-filled bar.
+cops_metric_progress <- function(entry, max_value = 100, unit = "percent",
+                                 mode = "cpu", digits = 1) {
+  d <- cops_metric_display(entry)
+  if (!identical(d$status, "ok")) {
+    return(span(class = "cops-ds-na", d$label))
+  }
+  cops_ds_progress(d$value, max_value = max_value, unit = unit, mode = mode,
+                   digits = digits)
+}
+
 # Horizontal meter for bounded quantities.  Text remains visible so the
 # interface never relies on colour or bar length alone.
 cops_progress_metric <- function(m, unit = "percent", max_value = 100,
@@ -389,9 +467,9 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   utilization_card <- cops_ds_card(title = "Utilization", compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("CPU usage",
-        cops_ds_progress(cops_metric_value(os$cpu_pct), max_value = 100, unit = "percent", mode = "cpu")),
+        cops_metric_progress(os$cpu_pct, max_value = 100, unit = "percent", mode = "cpu")),
       cops_ds_kv("Memory usage",
-        cops_ds_progress(cops_metric_value(os$memory_pct), max_value = 100, unit = "percent", mode = "memory")),
+        cops_metric_progress(os$memory_pct, max_value = 100, unit = "percent", mode = "memory")),
       cops_ds_kv("Total RAM", cops_metric_span(os$memory_total_mb, digits = 0)),
       cops_ds_kv("Available RAM", cops_metric_span(os$memory_available_mb, digits = 0)),
       cops_ds_kv("CPU cores", cops_metric_span(os$ncpu, digits = 0)),
@@ -699,24 +777,29 @@ cops_gpu_bar_inline <- function(value, max_value = 100, unit = "percent",
 #' All components have hover tooltips with live values.
 cops_gpu_diagram <- function(d, util, mem_util, temp, fan, power, power_limit,
                             mem_used, mem_total, pstate) {
-  util_pct <- if (is.finite(util)) max(0, min(100, util)) else 0
-  mem_pct <- if (is.finite(mem_util)) max(0, min(100, mem_util)) else 0
-  fan_pct <- if (is.finite(fan)) max(0, min(100, fan)) else 0
+  # Non-finite readings stay NA so tones mute and tooltips print "--"
+  # rather than claiming a 0% measurement.
+  util_pct <- if (is.finite(util)) max(0, min(100, util)) else NA_real_
+  mem_pct <- if (is.finite(mem_util)) max(0, min(100, mem_util)) else NA_real_
+  fan_pct <- if (is.finite(fan)) max(0, min(100, fan)) else NA_real_
   temp_val <- if (is.finite(temp)) temp else NA
 
   # Die color based on utilization
-  die_tone <- if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
+  die_tone <- if (!is.finite(util_pct)) "muted"
+    else if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
     if (util_pct > 0) "good" else "muted"
   # Temp color
   temp_tone <- if (!is.finite(temp_val)) "muted"
     else if (temp_val >= 85) "bad" else if (temp_val >= 70) "warn" else "good"
   # Memory module color
-  mem_tone <- if (mem_pct >= 90) "bad" else if (mem_pct >= 70) "warn" else
+  mem_tone <- if (!is.finite(mem_pct)) "muted"
+    else if (mem_pct >= 90) "bad" else if (mem_pct >= 70) "warn" else
     if (mem_pct > 0) "neutral" else "muted"
 
   # Fan animation duration: faster spin = higher fan speed
   # 0% = stopped (no animation), 100% = 0.8s per rotation
-  fan_duration <- if (fan_pct > 0) sprintf("%.1fs", 3.0 - (fan_pct / 100) * 2.2) else "0s"
+  fan_duration <- if (is.finite(fan_pct) && fan_pct > 0)
+    sprintf("%.1fs", 3.0 - (fan_pct / 100) * 2.2) else "0s"
 
   # Number of VRAM modules (typically 6-12 on server GPUs)
   n_vram <- 8
@@ -729,15 +812,17 @@ cops_gpu_diagram <- function(d, util, mem_util, temp, fan, power, power_limit,
       div(class = "cops-gpu-vram-row",
         lapply(1:n_vram, function(i) {
           div(class = paste("cops-gpu-vram-mod", paste0("cops-diag-", mem_tone)),
-              title = sprintf("VRAM: %s / %s MB (%.0f%%)",
+              title = sprintf("VRAM: %s / %s MB (%s)",
                               cops_fmt_num(mem_used, "MB", 0),
-                              cops_fmt_num(mem_total, "MB", 0), mem_pct))
+                              cops_fmt_num(mem_total, "MB", 0),
+                              if (is.finite(mem_pct)) sprintf("%.0f%%", mem_pct) else "--"))
         })
       ),
       # GPU die (center)
       div(class = paste("cops-gpu-die", paste0("cops-diag-", die_tone)),
-          title = sprintf("Utilization: %.0f%%  Temp: %s  P-state: %s",
-                          util_pct, cops_fmt_num(temp_val, "C", 0), cops_or_dash(pstate)),
+          title = sprintf("Utilization: %s  Temp: %s  P-state: %s",
+                          if (is.finite(util_pct)) sprintf("%.0f%%", util_pct) else "--",
+                          cops_fmt_num(temp_val, "C", 0), cops_or_dash(pstate)),
         div(class = "cops-gpu-die-label", "GPU"),
         div(class = "cops-gpu-die-util", if (is.finite(util)) sprintf("%.0f%%", util) else "--"),
         div(class = paste("cops-gpu-die-temp", paste0("cops-diag-text-", temp_tone)),
@@ -781,18 +866,24 @@ cops_cpu_diagram <- function(node) {
   hw <- node$hardware
   bmc <- node$bmc
 
-  cpu_pct <- cops_metric_value(os$cpu_pct)
+  # Honest display contract: only an "ok" reading fills the die/bar; every
+  # other status (null/stale/error/warming_up) renders its label, never 0%.
+  cpu_disp <- cops_metric_display(os$cpu_pct)
+  cpu_pct <- if (identical(cpu_disp$status, "ok")) cpu_disp$value else NA_real_
   ncpu <- cops_metric_value(os$ncpu)
   cpu_temp <- cops_metric_value(bmc$cpu_temp_max_c)
   cpu_model <- cops_or_dash(hw$cpu_model, "CPU")
   sockets <- suppressWarnings(as.numeric(cops_or_dash(hw$cpu_sockets, "1")))
   if (!is.finite(sockets) || sockets < 1) sockets <- 1
 
-  util_pct <- if (is.finite(cpu_pct)) max(0, min(100, cpu_pct)) else 0
+  util_pct <- if (is.finite(cpu_pct)) max(0, min(100, cpu_pct)) else NA_real_
+  util_str <- if (is.finite(util_pct)) sprintf("%.1f%%", util_pct) else cpu_disp$label
   temp_val <- if (is.finite(cpu_temp)) cpu_temp else NA
 
-  # Core color based on utilization
-  core_tone <- if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
+  # Core color based on utilization — missing evidence mutes, it never reads
+  # as a real idle measurement.
+  core_tone <- if (!is.finite(util_pct)) "muted"
+    else if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
     if (util_pct > 0) "good" else "muted"
   temp_tone <- if (!is.finite(temp_val)) "muted"
     else if (temp_val >= 85) "bad" else if (temp_val >= 70) "warn" else "good"
@@ -807,8 +898,8 @@ cops_cpu_diagram <- function(node) {
   div(class = "cops-cpu-diagram",
     div(class = "cops-cpu-diagram-label", cpu_model),
     div(class = "cops-cpu-package",
-      title = sprintf("CPU: %s  Cores: %d  Sockets: %d  Util: %.1f%%  Temp: %s",
-                      cpu_model, total_cores, sockets, util_pct,
+      title = sprintf("CPU: %s  Cores: %d  Sockets: %d  Util: %s  Temp: %s",
+                      cpu_model, total_cores, sockets, util_str,
                       cops_fmt_num(temp_val, "C", 0)),
       # CPU die area
       div(class = "cops-cpu-die",
@@ -821,17 +912,19 @@ cops_cpu_diagram <- function(node) {
             style = sprintf("grid-template-columns: repeat(%d, 1fr)", cols),
           lapply(seq_len(min(total_cores, 64)), function(i) {
             div(class = paste("cops-cpu-core", paste0("cops-diag-", core_tone)),
-                title = sprintf("Core %d  Util: %.1f%%", i, util_pct),
+                title = sprintf("Core %d  Util: %s", i, util_str),
               span(class = "cops-cpu-core-num", i))
           })
         ),
-        # Utilization bar at bottom of die
+        # Utilization bar at bottom of die — empty track with the status
+        # label when no real reading exists.
         div(class = "cops-cpu-die-bar",
           div(class = paste("cops-cpu-die-bar-fill", paste0("cops-meter-", core_tone)),
-              style = sprintf("width: %.1f%%;%s", util_pct,
-                              cops_progress_fill_style(util_pct / 100))),
-          span(class = "cops-cpu-die-bar-text",
-               if (is.finite(cpu_pct)) sprintf("%.1f%%", cpu_pct) else "--"))
+              style = sprintf("width: %.1f%%;%s",
+                              if (is.finite(util_pct)) util_pct else 0,
+                              cops_progress_fill_style(
+                                if (is.finite(util_pct)) util_pct / 100 else NA_real_))),
+          span(class = "cops-cpu-die-bar-text", util_str))
       )
     ),
     div(class = "cops-cpu-diagram-info",
@@ -840,7 +933,10 @@ cops_cpu_diagram <- function(node) {
       if (is.finite(cpu_pct)) cops_pill(
         if (util_pct >= 90) "PEAK" else if (util_pct >= 75) "HIGH"
         else if (util_pct > 0) "ACTIVE" else "IDLE",
-        core_tone) else NULL,
+        core_tone)
+      else if (cpu_disp$status %in% c("warming_up", "stale", "error"))
+        cops_pill(cpu_disp$label, "muted")
+      else NULL,
       if (is.finite(temp_val)) cops_pill(
         if (temp_val >= 85) "CRITICAL" else if (temp_val >= 70) "WARNING" else "NORMAL",
         temp_tone) else NULL
@@ -1413,6 +1509,47 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
             cops_kv("OOB Reachability", cops_pill("UNKNOWN", "muted")),
             cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
                                        cops_agent_state_kind(oob$agent))),
+            # Canonical BMC assignment (schema v16): assigned-first —
+            # the operator's bmc_ip_assigned is truth; the agent-reported
+            # address renders as detected metadata.  asset:bmc:manage
+            # holders get an inline assign control (the service re-checks).
+            if (!is.null(agent_detail$asset)) {
+              asg <- cops_or_dash(agent_detail$asset$bmc_ip_assigned, "")
+              rep <- cops_or_dash(agent_detail$asset$agent_bmc_ip, "")
+              ver <- nzchar(cops_or_dash(
+                agent_detail$asset$bmc_ip_verified_at, ""))
+              can_assign <- is.null(actor) || !nzchar(actor) ||
+                isTRUE(tryCatch(
+                  cops_is_permitted(actor,
+                                    COPS_PERMISSIONS$asset.bmc.manage),
+                  error = function(e) FALSE))
+              tagList(
+                cops_kv("BMC Assignment",
+                  tagList(
+                    if (nzchar(asg))
+                      tagList(
+                        span(class = "cops-ds-value-mono", asg),
+                        if (ver)
+                          cops_agent_prov_badge("agent verified", "verified")
+                        else
+                          cops_agent_prov_badge("assigned", "provisioned"))
+                    else cops_pill("UNASSIGNED", "muted"),
+                    if (nzchar(rep) && !identical(rep, asg))
+                      span(class = "cops-muted", style = "margin-left:8px;",
+                           sprintf("agent reports %s", rep)))),
+                if (can_assign)
+                  cops_control_row("Assign BMC",
+                    tagList(
+                      textInput("oob_bmc_assign_ip", label = NULL,
+                                value = asg,
+                                placeholder = "operator BMC address — blank clears",
+                                width = "220px"),
+                      cops_control_actions(
+                        cops_action_button("oob_bmc_assign_save", "SAVE",
+                                           class = "btn btn-sm btn-success")),
+                      span(class = "cops-muted", style = "margin-left:8px;",
+                           "canonical assignment — audited"))))
+            } else NULL,
 
             # --- Console surface — generic BMC Web navigation, the real
             # VNC console, and the LANplus SOL payload, each with its own
@@ -1529,7 +1666,8 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
     div(class = "cops-commission",
       div(class = "cops-commission-source",
         textInput("commission_row_search", "Place an existing row",
-                  placeholder = "Search hostname or BMC IP…", width = "100%"),
+                  placeholder = "Search hostname / assigned or detected BMC…",
+                  width = "100%"),
         uiOutput("commission_row_pick")),
       fluidRow(
         column(4, selectInput("commission_rack", "Rack",
@@ -1550,11 +1688,13 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
       uiOutput("commission_names"),
       div(class = "cops-commission-note",
           "Remaining fields match Add Inventory Entry. Blank SSH-HOST",
-          "auto-fills from the hostname; BMC fields stay optional."),
+          " auto-fills from the hostname. BMC IP is the canonical operator",
+          " assignment (audited, preserved across heartbeats); the agent's",
+          " detected address stays separate metadata."),
       textInput("commission_ssh_host", "SSH Host", value = "",
                 placeholder = "defaults to hostname", width = "100%"),
       fluidRow(
-        column(4, textInput("commission_bmc_ip", "BMC IP", value = "",
+        column(4, textInput("commission_bmc_ip", "BMC IP (assign)", value = "",
                             placeholder = "e.g. 10.0.0.1")),
         column(4, textInput("commission_bmc_user", "BMC User", value = "",
                             placeholder = "e.g. root")),

@@ -4,7 +4,7 @@
 #
 # The REGISTRY is the canonical inventory:
 #   * placement truth is `rack_placements`; `inventory_rows` is the DB
-#     projection; racks.csv is a derived 5-column export;
+#     projection; racks.csv is a derived 4-column export;
 #   * the ONLY binding between an inventory row and a live agent is the
 #     normalized in-band BMC IP (or the projected asset_id) — never
 #     hostname/alias/fqdn/slurm;
@@ -29,7 +29,7 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
 
 csv <- file.path(tmp, "racks.csv")
 # Legacy 9-column file (with `type`) — canonical reads tolerate it;
-# only the funnel/export path emits the 5-column contract.
+# only the funnel/export path emits the 4-column contract.
 csv_lines <- c(
   "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check",
   "comp340,RACK-01,24,1,CPU,,10.0.1.40,root,lanplus",
@@ -138,7 +138,7 @@ expect(identical(file.info(csv)$mtime, mtime1),
 
 # -----------------------------------------------------------------------------
 # Live sync: refreshes the projection; re-exports ONLY the commissioned
-# 5-column contract when the text actually changed.  No appends.
+# 4-column contract when the text actually changed.  No appends.
 # -----------------------------------------------------------------------------
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
@@ -149,11 +149,11 @@ cops_registry_upsert_asset(list(
   last_seen = cops_registry_now()), con)
 cops_registry_close(con)
 
-# The seed's funnel write already exported the 5-column contract.
+# The seed's funnel write already exported the 4-column contract.
 on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
-expect_equal(names(on_disk), c("hostname", "KH", "RU", "H", "bmc_ip"),
-             "funnel export is the 5-column contract")
+expect_equal(names(on_disk), c("hostname", "KH", "RU", "H"),
+             "funnel export is the 4-column contract")
 
 rep <- cops_inventory_live_sync(csv)
 expect_equal(rep$appended, 0L, "v15 sync never appends rows")
@@ -161,14 +161,14 @@ expect_true(!isTRUE(rep$changed) || isTRUE(rep$csv_exported),
             "sync exports only when the text changed")
 on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
-expect_equal(names(on_disk), c("hostname", "KH", "RU", "H", "bmc_ip"),
-             "export is the 5-column contract")
+expect_equal(names(on_disk), c("hostname", "KH", "RU", "H"),
+             "export is the 4-column contract")
 expect(!any(on_disk$hostname == "comp555"),
        "unplaced assets are NOT exported — no CSV append")
-expect_equal(sum(on_disk$bmc_ip == "10.0.5.55"), 0L,
-             "new live agent absent from file (unplaced)")
-r342 <- on_disk[on_disk$bmc_ip == "10.0.1.99", , drop = FALSE]
-expect_equal(r342$hostname, "comp342", "live hostname is the export truth")
+expect("bmc_ip" %in% names(on_disk) == FALSE,
+       "no bmc_ip column in the external contract")
+r342 <- on_disk[on_disk$hostname == "comp342", , drop = FALSE]
+expect_equal(nrow(r342), 1L, "live hostname is the export truth")
 expect_equal(r342$RU, "22", "operator RU preserved by sync")
 r_sw <- on_disk[on_disk$hostname == "sw-leaf-01", , drop = FALSE]
 expect_equal(r_sw$RU, "42", "offline infra placement exported")
@@ -192,9 +192,9 @@ rep3 <- cops_inventory_live_sync(csv)
 expect_true(rep3$changed, "live rename marks the export changed")
 on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
-expect_equal(on_disk$hostname[on_disk$bmc_ip == "10.0.1.99"], "comp999",
-             "export follows live canonical hostname")
-expect_equal(on_disk$RU[on_disk$bmc_ip == "10.0.1.99"], "22",
+expect("comp999" %in% on_disk$hostname,
+       "export follows live canonical hostname")
+expect_equal(on_disk$RU[on_disk$hostname == "comp999"], "22",
              "operator RU preserved across rename")
 
 # Placement truth: bound rows with rack+RU are placements.

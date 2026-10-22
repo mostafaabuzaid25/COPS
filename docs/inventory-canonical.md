@@ -1,9 +1,10 @@
-# Canonical inventory (registry schema v15)
+# Canonical inventory (registry schema v16)
 
-Since schema v15 the agent registry owns rack placement. `racks.csv` is
-a controlled export/import artifact — never the live authority — and
-`inventory_rows` is a transactionally rebuilt projection (read model)
-of the database join.
+Since schema v15 the agent registry owns rack placement; schema v16 adds
+the durable `csv_sync_events` export outbox and the operator-owned BMC
+assignment columns. `racks.csv` is a controlled export/import artifact —
+never the live authority — and `inventory_rows` is a transactionally
+rebuilt projection (read model) of the database join.
 
 ## Authority chain
 
@@ -11,7 +12,8 @@ of the database join.
 operator writes ──► cops_inventory_mutate()   (R/inventory_live_sync.R)
                         │  the ONE write funnel:
                         │  lock → DB frame → caller mutation →
-                        │  validation + overlap → ONE transaction
+                        │  validation + overlap → ONE transaction:
+                        │  placements + csv_sync_events row
                         ▼
              rack_placements ⋈ assets         (placement truth)
                         │
@@ -20,13 +22,53 @@ operator writes ──► cops_inventory_mutate()   (R/inventory_live_sync.R)
                         │                      inside one transaction;
                         │                      readers see old or new,
                         │                      never empty)
-                        ▼  cops_racks_csv_export()   (atomic temp+rename)
-             racks.csv  hostname,KH,RU,H,bmc_ip      (export artifact)
+                        ▼  cops_csv_sync_process() → cops_racks_csv_export()
+             racks.csv  hostname,KH,RU,H      (export artifact —
+                                              atomic temp+rename;
+                                              failed exports stay
+                                              pending/failed in the
+                                              outbox for retry)
 ```
 
 `assets.inventory_state`, `assets.in_inventory`,
 `assets.inventory_present`, and the mirrored `assets.rack`/`ru`/`height`
 are caches — written by lifecycle/placement paths, never read as truth.
+
+## CSV sync outbox (v16)
+
+Every committed placement mutation inserts a `csv_sync_events` row in
+the same transaction, so a committed DB change can never leave the CSV
+permanently stale.  `cops_csv_sync_process()` claims `pending`/`failed`
+(and stale `processing`) events **for one path**, content-compares the
+rendered export against the file, writes atomically only on a real diff,
+and settles every claimed event (`done`/`failed` + error + attempts).
+State is inspectable via `cops_csv_sync_status()` /
+`GET /api/v1/inventory/csv-sync` and retryable via
+`bin/cops-inventory-reconcile --sync` or `cops_inventory_maintenance()`.
+Automatic drains (`allow_empty = FALSE`) never write an empty placement
+set over a populated file — a torn pre-migration state defers instead;
+explicit operator mutations (`allow_empty = TRUE`) may legitimately
+export an empty file.
+
+## BMC ownership (v16)
+
+```text
+assets.bmc_ip_assigned    operator-owned canonical assignment
+assets.bmc_ip_assigned_at assignment timestamp
+assets.bmc_ip_assigned_by assigning actor (audited)
+assets.bmc_ip_verified_at agent report == assignment, last verified
+assets.agent_bmc_ip       agent-reported detection (heartbeat/enroll)
+assets.bmc_ip             legacy mirror — compatibility only
+```
+
+`POST /api/v1/assets/<asset_id>/bmc` (`asset:bmc:manage`) assigns or
+clears the canonical address: normalized, conflict-checked against other
+assignments, audited (`asset_bmc_assign`/`asset_bmc_unassign`), and
+preserved across heartbeat/enrollment — heartbeats write only
+`agent_bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` and refresh
+`bmc_ip_verified_at`.  The effective BMC read model is
+`COALESCE(assigned, agent, legacy mirror)`; live-binding identity always
+uses `agent_bmc_ip`.
 
 ## Placement lifecycle
 
@@ -62,18 +104,31 @@ are caches — written by lifecycle/placement paths, never read as truth.
 
 ## racks.csv contract
 
-Header is exactly `hostname,KH,RU,H,bmc_ip` (KH=rack, RU=top unit,
-H=height). Export writes commissioned placements only, ordered by
-natural rack order, RU descending, hostname — byte-identical for
-unchanged state. The write is atomic (temp file + rename); the previous
-file is preserved as `racks.csv.prev`.
+Header is exactly `hostname,KH,RU,H` (KH=rack, RU=top unit, H=height).
+Export writes commissioned placements only, ordered by natural rack
+order, RU descending, hostname — byte-identical for unchanged state.
+The write is atomic (temp file + rename); the previous file is
+preserved as `racks.csv.prev`.
 
 Import (`cops_racks_csv_import()`, `bin/cops-inventory-migrate`,
-bulk-save CSV paths) accepts only that header — a legacy 8-column file
-is rejected with `legacy_schema` (convert with the migration tool).
-Rows are all-or-nothing: `unmatched`, `ambiguous` (duplicate asset
-hostname), `bmc_mismatch`, decorated `KH<digits>` hostname, or overlap
-errors abort the entire import.
+bulk-save CSV paths) accepts only that header — the retired five-column
+export is rejected with `legacy_5col`, a legacy 8-column file with
+`legacy_schema` (convert with the migration tool), anything else with
+`bad_header`.  Rows are all-or-nothing: `unmatched`, `ambiguous`
+(duplicate asset hostname), decorated `KH<digits>` hostname, invalid
+RU/height, or overlap errors abort the entire import.  Binding is
+hostname-only — the artifact carries no BMC field.
+
+## Migration (→ v16)
+
+`cops_registry_migrate_v16()` (invoked by `bin/cops-inventory-migrate`
+and `cops_registry_init`): adds the `csv_sync_events` table, the four
+`assets.bmc_ip_*` assignment/verification columns plus assigned-BMC
+indexes, backfills a pre-v16 operator `bmc_ip` into `bmc_ip_assigned`
+(preserving `agent_bmc_ip` and marking matching pairs verified), and
+queues a pending outbox event so a pre-v16 five-column file is rewritten
+to the four-column contract on the next drain.  Idempotent — re-running
+on a v16 registry is a no-op.
 
 ## Migration (v14 → v15)
 

@@ -119,6 +119,10 @@ cops_registry_schema <- function() {
       agent_bmc_ip TEXT,
       bmc_ip_source TEXT,
       bmc_ip_detected_at TEXT,
+      bmc_ip_assigned TEXT,
+      bmc_ip_assigned_at TEXT,
+      bmc_ip_assigned_by TEXT,
+      bmc_ip_verified_at TEXT,
       canonical_id TEXT,
       last_reconciled_at TEXT,
       created_at TEXT,
@@ -370,6 +374,35 @@ cops_registry_schema <- function() {
       height INTEGER,
       created_at TEXT,
       updated_at TEXT)",
+    # v16: durable racks.csv export outbox.  Every committed placement
+    # mutation inserts one pending row in the SAME transaction, so a
+    # failed or crashed export is replayed by cops_csv_sync_process()
+    # (the post-commit funnel drain, cops_inventory_maintenance(), or
+    # `bin/cops-inventory-reconcile --sync`) instead of leaving the file
+    # permanently stale.  Lifecycle: pending -> processing -> done |
+    # failed; 'failed' and stale 'processing' rows are re-claimable —
+    # retries persist across processes.  Processing is per-path
+    # convergent: exporting the current placement truth satisfies every
+    # queued event for that path, so event ordering is never load-
+    # bearing.
+    "CREATE TABLE IF NOT EXISTS csv_sync_events (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_key     TEXT NOT NULL,
+      path          TEXT NOT NULL,
+      status        TEXT NOT NULL DEFAULT 'pending',
+      attempts      INTEGER NOT NULL DEFAULT 0,
+      last_error    TEXT,
+      actor         TEXT,
+      op            TEXT,
+      created_at    TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      processed_at  TEXT)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_csv_sync_events_key
+       ON csv_sync_events(event_key)",
+    "CREATE INDEX IF NOT EXISTS idx_csv_sync_events_status
+       ON csv_sync_events(status, path)",
+    "CREATE INDEX IF NOT EXISTS idx_csv_sync_events_path
+       ON csv_sync_events(path, created_at)",
     # v14: the Active Inventory default sort is `_complete DESC,
     # hostname_nat, row_id` over the flattened inventory_rows subquery —
     # the expression index serves it directly (verified: SCAN ... USING
@@ -386,6 +419,8 @@ cops_registry_schema <- function() {
        ON assets(identity_state)",
     "CREATE INDEX IF NOT EXISTS idx_assets_last_seen ON assets(last_seen)",
     "CREATE INDEX IF NOT EXISTS idx_assets_agent_bmc ON assets(agent_bmc_ip)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_bmc_assigned
+       ON assets(bmc_ip_assigned)",
     "CREATE INDEX IF NOT EXISTS idx_assets_desired_profile
        ON assets(desired_profile)",
     "CREATE INDEX IF NOT EXISTS idx_assets_rack ON assets(rack)",
@@ -457,7 +492,17 @@ cops_registry_schema <- function() {
 #           vocabulary becomes discovered/commissioned/decommissioned;
 #           the racks table keeps registered empty racks; inventory_rows
 #           is re-projected from assets ⋈ rack_placements.
-COPS_REGISTRY_SCHEMA_VERSION <- 15L
+#  15 -> 16: canonical inventory addendum.  racks.csv loses the bmc_ip
+#           column — the external contract is exactly hostname,KH,RU,H
+#           and the operator's BMC address is no longer a file field.
+#           assets gains the dedicated operator-assignment columns
+#           bmc_ip_assigned / bmc_ip_assigned_at / bmc_ip_assigned_by /
+#           bmc_ip_verified_at (backfilled from the pre-v16 bmc_ip, which
+#           remains a mirror of the assignment; agent-reported data stays
+#           on agent_bmc_ip), and csv_sync_events becomes the durable
+#           outbox guaranteeing a committed placement change is followed
+#           by a racks.csv export even when the post-commit write fails.
+COPS_REGISTRY_SCHEMA_VERSION <- 16L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -682,6 +727,16 @@ cops_registry_init <- function(con = NULL) {
     v15_rep <- cops_registry_migrate_v15(con)
   }
 
+  # v16: operator BMC-assignment columns + csv_sync_events outbox.
+  # Backfill promotes the pre-v16 operator bmc_ip into bmc_ip_assigned
+  # (the agent-reported value already lives on agent_bmc_ip) and stamps
+  # bmc_ip_verified_at where the two already agree; one pending outbox
+  # event is queued so a pre-v16 file is rewritten to the 4-column
+  # contract on the next drain — migration never writes the CSV itself.
+  if (cur < 16L) {
+    cops_registry_migrate_v16(con)
+  }
+
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
   # additive column migrations: on a pre-v4 database update_jobs has no
   # parent_id yet, so creating idx_update_jobs_parent earlier aborts init
@@ -778,6 +833,8 @@ ASSET_COLUMNS <- c(
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "inventory_state", "identity_state", "desired_profile",
   "agent_bmc_ip", "bmc_ip_source", "bmc_ip_detected_at",
+  "bmc_ip_assigned", "bmc_ip_assigned_at", "bmc_ip_assigned_by",
+  "bmc_ip_verified_at",
   "canonical_id", "last_reconciled_at",
   "created_at", "updated_at")
 
@@ -1281,10 +1338,15 @@ cops_identity_history <- function(asset_id = NULL, limit = 200L,
 #                     never exported and never auto-placed).
 #   inventory_rows    read model projected from assets ⋈ rack_placements
 #                     (plus rack placeholder rows).  racks.csv is a
-#                     controlled 5-column export — never a store.
+#                     controlled 4-column export — never a store.
+#   csv_sync_events   durable racks.csv export outbox (v16): every
+#                     committed placement mutation inserts one pending
+#                     row in the same transaction; cops_csv_sync_process()
+#                     drains it post-commit / from maintenance / from
+#                     `bin/cops-inventory-reconcile --sync`.
 #
 # All placement writes go through cops_inventory_mutate() (lock -> DB frame
-# -> mutate -> diff/apply -> project -> export).
+# -> mutate -> diff/apply -> project -> queue event -> drain export).
 
 #' Asset lifecycle state: stored lifecycle_state reconciled against the
 #' placement predicate — an asset with a placement is commissioned, a
@@ -1331,18 +1393,283 @@ cops_asset_lifecycle_set <- function(asset_id, state, actor = "system",
   DBI::dbWithTransaction(con, {
     .cops_lifecycle_set_tx(con, asset_id, state, actor, reason, now, a)
   })
+  # A decommission that deleted a placement queued a csv_sync_events row
+  # in the same commit — drain it now so the export converges at once
+  # (a failed write stays pending; the maintenance tick retries).
+  if (identical(state, "decommissioned") &&
+      exists("cops_csv_sync_process", mode = "function"))
+    tryCatch(cops_csv_sync_process(NULL, allow_empty = TRUE),
+             error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' Assets whose BMC identity columns already claim `nb` (normalized).
+#' One BMC address can never identify two physical devices — the
+#' assignment path refuses collisions instead of letting the projection
+#' dedupe them away silently.  Returns a data.frame of the conflicting
+#' assets (empty when free).
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL,
+                                     con = NULL) {
+  if (is.null(nb) || is.na(nb) || !nzchar(nb))
+    return(data.frame(asset_id = character(0), hostname = character(0),
+                      via = character(0), stringsAsFactors = FALSE))
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  rows <- cops_registry_query(con,
+    "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
+            bmc_ip, bmc_ip_assigned, agent_bmc_ip FROM assets")
+  if (!nrow(rows)) {
+    return(data.frame(asset_id = character(0), hostname = character(0),
+                      via = character(0), stringsAsFactors = FALSE))
+  }
+  if (!is.null(exclude_asset_id))
+    rows <- rows[rows$asset_id != exclude_asset_id, , drop = FALSE]
+  hits <- list()
+  for (i in seq_len(nrow(rows))) {
+    via <- character(0)
+    if (identical(nb, cops_bmc_ip_normalize(
+        cops_or_dash(rows$bmc_ip_assigned[i], "")))) via <- c(via, "assigned")
+    if (identical(nb, cops_bmc_ip_normalize(
+        cops_or_dash(rows$agent_bmc_ip[i], "")))) via <- c(via, "agent")
+    if (identical(nb, cops_bmc_ip_normalize(
+        cops_or_dash(rows$bmc_ip[i], "")))) via <- c(via, "inventory")
+    if (length(via)) {
+      hn <- cops_or_dash(rows$canonical_hostname[i],
+          cops_or_dash(rows$os_hostname[i],
+                       cops_or_dash(rows$inventory_name[i], "")))
+      hits[[length(hits) + 1L]] <- data.frame(
+        asset_id = rows$asset_id[i], hostname = hn,
+        via = paste(via, collapse = "+"), stringsAsFactors = FALSE)
+    }
+  }
+  if (length(hits)) do.call(rbind, hits) else
+    data.frame(asset_id = character(0), hostname = character(0),
+               via = character(0), stringsAsFactors = FALSE)
+}
+
+#' THE operator BMC-assignment path (schema v16).  `bmc_ip_assigned` is
+#' the canonical operator-owned BMC address: audited on every change,
+#' normalized through cops_bmc_ip_normalize, protected from
+#' heartbeat/enrollment overwrites, and collision-free across
+#' assigned/agent/legacy fields on OTHER assets.  `assets.bmc_ip`
+#' mirrors the assignment for legacy readers — it is never written
+#' independently anymore.  A blank `bmc_ip` clears the assignment.
+#'
+#' Verified marker: when the bound agent's reported agent_bmc_ip equals
+#' the assignment, bmc_ip_verified_at is stamped; a differing (or
+#' absent) agent report clears it.
+#'
+#' Authorization: `require_permission` (default TRUE) refuses actors
+#' without the asset:bmc:manage capability.  Returns
+#' list(ok, asset_id, bmc_ip, previous, verified, error, code,
+#'      conflicts) — never throws on bad input.
+cops_asset_bmc_assign <- function(asset_id, bmc_ip, actor = "operator",
+                                  reason = "", con = NULL,
+                                  require_permission = TRUE) {
+  fail <- function(code, error, conflicts = NULL)
+    list(ok = FALSE, asset_id = cops_registry_str(asset_id),
+         bmc_ip = NA_character_, previous = NA_character_,
+         verified = FALSE, error = error, code = code,
+         conflicts = conflicts)
+  asset_id <- cops_registry_str(asset_id)
+  if (is.na(asset_id) || !nzchar(asset_id))
+    return(fail("invalid_request", "asset_id is required"))
+  if (isTRUE(require_permission)) {
+    permitted <- if (exists("cops_actor_can", mode = "function"))
+      isTRUE(cops_actor_can(actor, "asset:bmc:manage"))
+    else if (exists("cops_is_permitted", mode = "function") &&
+             exists("COPS_PERMISSIONS"))
+      isTRUE(cops_is_permitted(actor, COPS_PERMISSIONS$asset.bmc.manage))
+    else FALSE
+    if (!permitted)
+      return(fail("forbidden",
+                  "asset:bmc:manage capability required"))
+  }
+  raw <- cops_or_dash(bmc_ip, "")
+  nb <- cops_bmc_ip_normalize(raw)
+  unassign <- !nzchar(trimws(raw))
+  if (!unassign && is.na(nb))
+    return(fail("invalid_address",
+                sprintf("'%s' is not a valid BMC IP address", raw)))
+  own <- is.null(con)
+  if (own) {
+    con <- tryCatch(cops_registry_db(), error = function(e) NULL)
+    if (is.null(con))
+      return(fail("unavailable", "registry unavailable"))
+    tryCatch(cops_registry_init(con), error = function(e) NULL)
+    on.exit(cops_registry_close(con))
+  }
+  a <- cops_registry_get_asset(asset_id, con)
+  if (is.null(a))
+    return(fail("not_found", sprintf("unknown asset %s", asset_id)))
+  if (!unassign) {
+    hits <- cops_asset_bmc_conflicts(nb, exclude_asset_id = asset_id,
+                                     con = con)
+    if (nrow(hits)) {
+      return(fail("conflict", sprintf(
+        "BMC %s is already claimed by %s (%s)", nb,
+        paste(hits$hostname, collapse = ", "),
+        paste(hits$via, collapse = ",")), conflicts = hits))
+    }
+  }
+  now <- cops_registry_now()
+  old <- cops_or_dash(a$bmc_ip_assigned, "")
+  new_val <- if (unassign) "" else nb
+  if (identical(old, new_val)) {
+    ag <- cops_bmc_ip_normalize(cops_or_dash(a$agent_bmc_ip, ""))
+    return(list(ok = TRUE, asset_id = asset_id, bmc_ip = new_val,
+                previous = old,
+                verified = !is.na(ag) && nzchar(new_val) &&
+                  identical(ag, cops_bmc_ip_normalize(new_val)),
+                error = "", code = "unchanged", conflicts = NULL))
+  }
+  txn <- tryCatch({
+    DBI::dbWithTransaction(con, {
+      if (unassign) {
+        cops_registry_exec(con,
+          "UPDATE assets SET bmc_ip_assigned = '', bmc_ip_assigned_at = '',
+             bmc_ip_assigned_by = '', bmc_ip_verified_at = '',
+             bmc_ip = '', updated_at = ?
+           WHERE asset_id = ?", list(now, asset_id))
+      } else {
+        # verified = the bound agent already reports this address.
+        cops_registry_exec(con,
+          "UPDATE assets SET bmc_ip_assigned = ?, bmc_ip_assigned_at = ?,
+             bmc_ip_assigned_by = ?, bmc_ip = ?,
+             bmc_ip_verified_at = CASE
+               WHEN COALESCE(agent_bmc_ip,'') = ? THEN ?
+               ELSE '' END,
+             updated_at = ?
+           WHERE asset_id = ?",
+          list(nb, now, actor, nb, nb, now, now, asset_id))
+      }
+      hn <- cops_registry_str(a$canonical_hostname) %||%
+        cops_registry_str(a$os_hostname) %||%
+        cops_registry_str(a$inventory_name)
+      if (exists(".cops_asset_history_row", mode = "function"))
+        tryCatch(.cops_asset_history_row(con, asset_id, "bmc_assigned",
+          list(hostname = hn, rack = cops_registry_str(a$rack),
+               ru = cops_registry_str(a$ru),
+               height = cops_registry_str(a$height),
+               profile = cops_registry_str(a$profile),
+               bmc_ip = if (nzchar(new_val)) new_val else NULL,
+               lifecycle_state =
+                 cops_registry_str(a$lifecycle_state)),
+          actor, "", now), error = function(e) NULL)
+      tryCatch(cops_identity_history_write(
+        asset_id, "bmc_ip", old, new_val, actor,
+        if (nzchar(cops_or_dash(reason, ""))) reason else
+          "operator assignment", con = con),
+        error = function(e) NULL)
+    })
+    TRUE
+  }, error = function(e) e)
+  if (inherits(txn, "error"))
+    return(fail("write_failed",
+                paste("assignment failed:", conditionMessage(txn))))
+  tryCatch(cops_audit_log(
+           if (nzchar(new_val)) "asset_bmc_assign" else
+             "asset_bmc_unassign",
+           actor = actor, target = asset_id, result = "ok",
+           reason = paste(c(if (nzchar(new_val))
+             sprintf("bmc_ip=%s", new_val) else "bmc_ip=",
+             sprintf("previous=%s", old),
+             cops_or_dash(reason, "")), collapse = "; "),
+           email = FALSE), error = function(e) NULL)
+  # The projected bmc_ip is assigned-first — refresh so read models and
+  # the Active Inventory table see the new value immediately.
+  tryCatch(cops_inventory_rows_refresh(con = con, force = TRUE),
+           error = function(e) NULL)
+  ag <- cops_bmc_ip_normalize(cops_or_dash(a$agent_bmc_ip, ""))
+  list(ok = TRUE, asset_id = asset_id, bmc_ip = new_val, previous = old,
+       verified = !unassign && !is.na(ag) &&
+         identical(ag, cops_bmc_ip_normalize(new_val)),
+       error = "", code = "assigned", conflicts = NULL)
+}
+
+#' Resolve the racks.csv path an outbox event drains to — an explicit
+#' path wins, then the configured constant, then the site config.
+cops_csv_sync_path <- function(path = NULL) {
+  p <- cops_registry_str(path)
+  if (!is.na(p) && nzchar(p)) return(p)
+  if (exists("COPS_RACKS_PATH") &&
+      nzchar(cops_or_dash(COPS_RACKS_PATH, "")))
+    return(COPS_RACKS_PATH)
+  cops_registry_str(tryCatch(cops_site()$racks_file,
+                             error = function(e) NA_character_))
+}
+
+#' Insert one pending racks.csv-sync event INSIDE the caller's
+#' transaction — the durable outbox row for a committed placement
+#' change.  `event_key` (sha256 of path|op|actor|timestamp) carries a
+#' UNIQUE index so an identical same-millisecond enqueue dedupes; that
+#' is safe because processing is per-path convergent — one drain
+#' exports current truth and satisfies every queued event for the path.
+#' Returns invisible(TRUE) — a missing pre-v16 table must never abort
+#' the placement write it rides on.
+.cops_csv_sync_event_tx <- function(con, path, actor = "",
+                                    op = "placement") {
+  if (is.null(path) || is.na(path) || !nzchar(path))
+    return(invisible(FALSE))
+  now <- cops_registry_now()
+  key <- substr(cops_registry_sha256(
+    paste(path, op, actor, now, sep = "\u001f")), 1L, 32L)
+  tryCatch(cops_registry_exec(con,
+    "INSERT OR IGNORE INTO csv_sync_events
+       (event_key, path, status, attempts, actor, op, created_at,
+        updated_at)
+     VALUES (?, ?, 'pending', 0, ?, ?, ?, ?)",
+    list(key, path, actor, op, now, now)),
+    error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' v16 backfill: the pre-v16 operator-owned bmc_ip becomes the canonical
+#' assignment (audit-marked `v15-backfill`); rows whose agent already
+#' reports the same address are stamped verified.  One pending outbox
+#' event is queued when placements exist so the next drain rewrites a
+#  pre-v16 5-column file to the 4-column contract.  Idempotent.
+cops_registry_migrate_v16 <- function(con) {
+  now <- cops_registry_now()
+  cops_registry_exec(con,
+    "UPDATE assets SET bmc_ip_assigned = bmc_ip,
+        bmc_ip_assigned_at = COALESCE(updated_at, created_at, ?),
+        bmc_ip_assigned_by = 'v15-backfill'
+      WHERE COALESCE(bmc_ip,'') != ''
+        AND COALESCE(bmc_ip_assigned,'') = ''",
+    list(now))
+  cops_registry_exec(con,
+    "UPDATE assets SET bmc_ip_verified_at =
+        COALESCE(bmc_ip_detected_at, last_seen, updated_at, ?)
+      WHERE COALESCE(bmc_ip_assigned,'') != ''
+        AND COALESCE(bmc_ip_verified_at,'') = ''
+        AND bmc_ip_assigned = agent_bmc_ip",
+    list(now))
+  n <- tryCatch(as.integer(cops_registry_query(con,
+    "SELECT COUNT(*) n FROM rack_placements")$n[1]),
+    error = function(e) 0L)
+  if (isTRUE(n > 0L))
+    .cops_csv_sync_event_tx(con, cops_csv_sync_path(NULL),
+                            "v16-migration", "contract-upgrade")
   invisible(TRUE)
 }
 
 # Inner transaction body — callers holding a transaction (funnel,
-# migration) use this directly.
+# migration) use this directly.  `queue_event = TRUE` (the default for
+# direct callers) records the racks.csv outbox event when the state
+# change actually removed a placement; loop callers that enqueue one
+# event per transaction pass queue_event = FALSE.
 .cops_lifecycle_set_tx <- function(con, asset_id, state, actor, reason,
-                                   now, a = NULL) {
+                                   now, a = NULL, queue_event = TRUE) {
   if (is.null(a)) a <- cops_registry_get_asset(asset_id, con)
   old <- tolower(cops_or_dash(a$lifecycle_state, ""))
   if (identical(state, "decommissioned")) {
-    cops_registry_exec(con,
+    n_rm <- cops_registry_exec(con,
       "DELETE FROM rack_placements WHERE asset_id = ?", list(asset_id))
+    if (isTRUE(queue_event) && isTRUE(n_rm > 0L))
+      .cops_csv_sync_event_tx(con, cops_csv_sync_path(NULL), actor,
+                              "decommission")
     tryCatch(cops_registry_exec(con,
       "UPDATE assets SET rack = '', ru = '', height = '' WHERE asset_id = ?",
       list(asset_id)), error = function(e) NULL)
@@ -1419,16 +1746,23 @@ cops_placement_conflicts <- function(con, rack, ru, height,
 }
 
 #' Upsert/delete one asset's placement inside the caller's transaction.
+#' `queue_event` (default TRUE for direct callers) records the durable
+#' racks.csv outbox event when the row actually changed; transaction
+#' loops that enqueue one event themselves pass queue_event = FALSE.
 #' Returns list(ok, conflict = <asset_ids>).
 .cops_placement_set_tx <- function(con, asset_id, rack, ru, height,
-                                   actor, source, now) {
+                                   actor, source, now,
+                                   queue_event = TRUE) {
   rack <- trimws(cops_or_dash(rack, ""))
   ru <- suppressWarnings(as.integer(cops_or_dash(ru, "")))
   height <- suppressWarnings(as.integer(cops_or_dash(height, "")))
   if (is.na(height) || height < 1L) height <- 1L
   if (!nzchar(rack) || is.na(ru)) {
-    cops_registry_exec(con,
+    n_rm <- cops_registry_exec(con,
       "DELETE FROM rack_placements WHERE asset_id = ?", list(asset_id))
+    if (isTRUE(queue_event) && isTRUE(n_rm > 0L))
+      .cops_csv_sync_event_tx(con, cops_csv_sync_path(NULL), actor,
+                              source)
     tryCatch(cops_registry_exec(con,
       "UPDATE assets SET rack = '', ru = '', height = '' WHERE asset_id = ?",
       list(asset_id)), error = function(e) NULL)
@@ -1437,8 +1771,15 @@ cops_placement_conflicts <- function(con, rack, ru, height,
   conflict <- cops_placement_conflicts(con, rack, ru, height, asset_id)
   if (length(conflict)) return(list(ok = FALSE, conflict = conflict))
   existing <- cops_registry_query(con,
-    "SELECT asset_id, placed_at, placed_by FROM rack_placements
-     WHERE asset_id = ?", list(asset_id))
+    "SELECT asset_id, rack, ru, height, placed_at, placed_by
+     FROM rack_placements WHERE asset_id = ?", list(asset_id))
+  # Only a real placement delta dirties the export — an idempotent upsert
+  # (same rack/ru/height re-asserted, e.g. a profile-only edit through the
+  # funnel) must not queue a csv_sync_events row.
+  changed <- !nrow(existing) ||
+    !identical(cops_or_dash(existing$rack[1], ""), rack) ||
+    !identical(suppressWarnings(as.integer(existing$ru[1])), ru) ||
+    !identical(suppressWarnings(as.integer(existing$height[1])), height)
   if (nrow(existing)) {
     cops_registry_exec(con,
       "UPDATE rack_placements SET rack = ?, ru = ?, height = ?,
@@ -1452,11 +1793,14 @@ cops_placement_conflicts <- function(con, rack, ru, height,
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       list(asset_id, rack, ru, height, actor, now, now, source))
   }
+  if (isTRUE(queue_event) && isTRUE(changed))
+    .cops_csv_sync_event_tx(con, cops_csv_sync_path(NULL), actor, source)
   tryCatch(cops_registry_exec(con,
     "UPDATE assets SET rack = ?, ru = ?, height = ? WHERE asset_id = ?",
     list(rack, as.character(ru), as.character(height), asset_id)),
     error = function(e) NULL)
-  list(ok = TRUE, conflict = character(0), placed = TRUE)
+  list(ok = TRUE, conflict = character(0), placed = TRUE,
+       changed = isTRUE(changed))
 }
 
 #' The canonical inventory frame — built from the registry, not the CSV.
@@ -1477,7 +1821,17 @@ cops_inventory_frame_db <- function(con = NULL) {
     " COALESCE(CAST(p.ru AS TEXT),'') AS ru,",
     " COALESCE(CAST(p.height AS TEXT),'') AS height,",
     " COALESCE(a.profile,'') AS profile,",
-    " COALESCE(NULLIF(a.agent_bmc_ip,''), a.bmc_ip, '') AS bmc_ip,",
+    # Effective BMC: the operator's canonical assignment wins, then the
+    # agent-reported value, then the legacy mirror.  agent_bmc_ip is
+    # carried as a separate frame column (not a FILE column) so live-key
+    # diagnostics still match on the AGENT's claim, never the assignment.
+    " COALESCE(NULLIF(a.bmc_ip_assigned,''),",
+    "          NULLIF(a.agent_bmc_ip,''),",
+    "          NULLIF(a.bmc_ip,''), '') AS bmc_ip,",
+    " COALESCE(a.agent_bmc_ip,'') AS agent_bmc_ip,",
+    " COALESCE(a.bmc_ip_assigned,'') AS bmc_ip_assigned,",
+    " COALESCE(a.bmc_ip_assigned_by,'') AS bmc_ip_assigned_by,",
+    " COALESCE(a.bmc_ip_verified_at,'') AS bmc_ip_verified_at,",
     " COALESCE(a.bmc_user,'') AS bmc_user,",
     " COALESCE(a.bmc_check,'') AS bmc_check,",
     " COALESCE(a.cluster,'') AS cluster,",
@@ -1499,13 +1853,18 @@ cops_inventory_frame_db <- function(con = NULL) {
       rack = as.character(racks$rack),
       ru = as.character(racks$height),
       height = as.character(racks$height),
-      profile = "", bmc_ip = "", bmc_user = "", bmc_check = "",
+      profile = "", bmc_ip = "", agent_bmc_ip = "",
+      bmc_ip_assigned = "", bmc_ip_assigned_by = "",
+      bmc_ip_verified_at = "",
+      bmc_user = "", bmc_check = "",
       cluster = "", asset_kind = "rack", lifecycle_state = "",
       stringsAsFactors = FALSE)
   }
   cols <- c("hostname", "rack", "ru", "height", "profile", "bmc_ip",
-            "bmc_user", "bmc_check", "cluster", "asset_id", "asset_kind",
-            "lifecycle_state")
+            "agent_bmc_ip", "bmc_ip_assigned", "bmc_ip_assigned_by",
+            "bmc_ip_verified_at",
+            "bmc_user", "bmc_check", "cluster",
+            "asset_id", "asset_kind", "lifecycle_state")
   for (nm in cols) if (!nm %in% names(rows)) rows[[nm]] <- ""
   frame <- rbind(rows[, cols], if (!is.null(ph)) ph[, cols])
   frame[is.na(frame)] <- ""
@@ -1724,7 +2083,8 @@ cops_registry_migrate_v15 <- function(con) {
         # Bound unplaced row -> lifecycle discovered, no placement.
         .cops_lifecycle_set_tx(con, entry$bind_asset$asset_id,
                                "discovered", "v15-migration",
-                               "v15 placement migration", now)
+                               "v15 placement migration", now,
+                               queue_event = FALSE)
         next
       }
       if (identical(entry$action, "pdu_bay") &&
@@ -1733,7 +2093,8 @@ cops_registry_migrate_v15 <- function(con) {
         # rack_pdus.csv; the asset stays discovered, no placement.
         .cops_lifecycle_set_tx(con, entry$bind_asset$asset_id,
                                "discovered", "v15-migration",
-                               "v15 placement migration", now)
+                               "v15 placement migration", now,
+                               queue_event = FALSE)
         report$details[[length(report$details) + 1L]] <- list(
           hostname = hn, action = "pdu_bay",
           reason = sprintf(
@@ -1815,10 +2176,11 @@ cops_registry_migrate_v15 <- function(con) {
         next
       }
       .cops_placement_set_tx(con, aid, rack, ru, height,
-                             "v15-migration", "v15-migration", now)
+                             "v15-migration", "v15-migration", now,
+                             queue_event = FALSE)
       .cops_lifecycle_set_tx(con, aid, "commissioned",
                              "v15-migration", "v15 placement migration",
-                             now)
+                             now, queue_event = FALSE)
 
       # Field copy: fill only blanks — never overwrite a live agent's
       # facts (agent-owned profile stays when the asset has an agent).

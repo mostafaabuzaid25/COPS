@@ -14,9 +14,10 @@
 
 COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC IP,BMC USER,BMC CHECK"
 COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
-# v15 export/import contract (derived artifact of the registry's
-# rack_placements) — five columns, case-sensitive header.
-COPS_INVENTORY_EXPORT_HEADER <- "hostname,KH,RU,H,bmc_ip"
+# v16 export/import contract (derived artifact of the registry's
+# rack_placements) — four columns, case-sensitive header.  The retired
+# five-column form (…,bmc_ip) is recognized and rejected, never parsed.
+COPS_INVENTORY_EXPORT_HEADER <- "hostname,KH,RU,H"
 
 COPS_INVENTORY_VALIDATOR_COLUMNS <- c(
   "hostname", "rack", "ru", "height", "profile",
@@ -88,9 +89,15 @@ cops_inventory_header_detect <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return(NA)
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) == 5L &&
+  if (length(parts) == 4L &&
       all(cops_inventory_token(parts) == cops_inventory_export_tokens()))
     return(TRUE)
+  # Retired 5-column export header (…,bmc_ip) — recognized explicitly so
+  # it lands a "malformed header" error instead of parsing as data.
+  if (length(parts) == 5L &&
+      all(cops_inventory_token(parts) ==
+          c(cops_inventory_export_tokens(), "bmcip")))
+    return(NA)
   # Legacy headers carry one extra column (`type` at position 5).
   if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) &&
       length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L) {
@@ -118,9 +125,13 @@ cops_inventory_header_kind <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return("none")
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) == 5L &&
+  if (length(parts) == 4L &&
       all(cops_inventory_token(parts) == cops_inventory_export_tokens()))
     return("export")
+  if (length(parts) == 5L &&
+      all(cops_inventory_token(parts) ==
+          c(cops_inventory_export_tokens(), "bmcip")))
+    return("malformed")
   if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) &&
       length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L)
     return("none")
@@ -339,13 +350,12 @@ cops_inventory_read_raw <- function(path) {
     }
   }
 
-  if (header_idx > 0L) {
-    data_lines <- lines[(header_idx + 1):length(lines)]
-    data_line_numbers <- line_numbers[(header_idx + 1):length(line_numbers)]
-  } else {
-    data_lines <- lines
-    data_line_numbers <- line_numbers
-  }
+  # seq_len() guards the header-only file: `(header_idx + 1):length(lines)`
+  # counts DOWN when the header is the last kept line, re-reading the
+  # header as a data row plus an NA row (the duplicated-lines bug).
+  idx <- seq_len(length(lines) - header_idx) + header_idx
+  data_lines <- lines[idx]
+  data_line_numbers <- line_numbers[idx]
 
   n <- length(data_lines)
   rows <- if (n > 0L) {
@@ -366,11 +376,13 @@ cops_inventory_read_raw <- function(path) {
       if (length(fields) == length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L &&
           !identical(header_kind, "export"))
         fields <- fields[-5L]
-      # v15 export contract (hostname,KH,RU,H,bmc_ip) maps onto the
-      # canonical field positions; profile/bmc_user/bmc_check are not
-      # file fields and are skipped during validation.
-      if (identical(header_kind, "export") && length(fields) == 5L)
-        fields <- c(fields[1:4], "", fields[5], "", "")
+      # v16 export contract (hostname,KH,RU,H) maps onto the canonical
+      # field positions; profile/bmc_ip/bmc_user/bmc_check are not file
+      # fields and are skipped during validation.  A 5-field row in an
+      # export-kind file is now a width error (extra-column input is
+      # rejected, never silently truncated).
+      if (identical(header_kind, "export") && length(fields) == 4L)
+        fields <- c(fields[1:4], "", "", "", "")
       # Remove leading/trailing empty strings? No: empty fields are meaningful.
       if (length(fields) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) {
         issues[[length(issues) + 1L]] <- list(
@@ -436,7 +448,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
   if (is.null(ru_is_top)) {
     ru_is_top <- parsed$header_kind %in% c("legacy", "none")
   }
-  # The 5-column export contract carries no profile/bmc_user/bmc_check —
+  # The 4-column export contract carries no profile/bmc_user/bmc_check —
   # those checks are skipped for export-kind files.
   export_contract <- identical(parsed$header_kind, "export")
 
@@ -558,7 +570,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
 
     # --- PROFILE --- the single classification field (normalized in the
     # RU pre-pass above; `profile` already holds the normalized value).
-    # The 5-column export contract has no profile column — profile is an
+    # The 4-column export contract has no profile column — profile is an
     # asset attribute in the registry, not a file field.
     if (export_contract) {
       profile <- ""

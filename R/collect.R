@@ -1196,6 +1196,13 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     ssh_rec$state <- "failed"
   }
 
+  # Agent-native utilization block (CPU delta + memory-used percent with
+  # honest cpu_status ok/warming_up/error) — carried beside the OS probe so
+  # the merge can prefer it over Dell SDR text.  Absent on old agents.
+  if (is.list(raw$utilization) && length(raw$utilization) > 0L) {
+    ssh_rec$utilization <- raw$utilization
+  }
+
   cops_write_json_atomic(ssh_rec, file.path(COPS_SSH_DIR, paste0(host, ".json")))
 
   # ----- live progress state -------------------------------------------------
@@ -1625,7 +1632,8 @@ cops_read_inventory <- function(path = COPS_RACKS_PATH) {
   # Canonical column names include 'hostname'.  Support legacy 'device' as well.
   if ("hostname" %in% names(df) && !("device" %in% names(df))) df$device <- df$hostname
   if ("device" %in% names(df) && !("hostname" %in% names(df))) df$hostname <- df$device
-  # 5-column export contract (hostname,KH,RU,H,bmc_ip) — map KH/RU/H.
+  # 4-column export contract (hostname,KH,RU,H) — map KH/RU/H.  The
+  # retired 5-column predecessor (…,bmc_ip) also parses for reads.
   if ("KH" %in% names(df) && !"rack" %in% names(df)) df$rack <- df$KH
   if ("RU" %in% names(df) && !"ru" %in% names(df)) df$ru <- df$RU
   if ("H" %in% names(df) && !"height" %in% names(df)) df$height <- df$H
@@ -3625,12 +3633,80 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
     if (is.finite(value)) list(value = value, status = "ok", unit = unit)
     else list(value = NULL, status = "not_collected", unit = unit)
   }
+  # Agent-native utilization block: cpu_utilization_pct (a real /proc/stat
+  # delta), memory_used_pct, sampled_at, warmup, and cpu_status
+  # (ok/warming_up/error).  Preferred over IPMI SDR text — it works on
+  # non-Dell hardware where "CPU Usage | ... percent" never appears, and it
+  # reports warm-up/failure honestly instead of collapsing to a fake 0%.
+  agent_util <- if (is.list(merged$utilization)) merged$utilization else NULL
+  agent_sampled_at <- cops_or_dash(
+    if (is.list(agent_util)) agent_util$sampled_at else NULL, ssh_at)
+  agent_cpu <- suppressWarnings(as.numeric(
+    if (is.list(agent_util)) agent_util$cpu_utilization_pct else NA_real_))
+  if (!length(agent_cpu) || !is.finite(agent_cpu)) agent_cpu <- NA_real_
+  agent_mem <- suppressWarnings(as.numeric(
+    if (is.list(agent_util)) agent_util$memory_used_pct else NA_real_))
+  if (!length(agent_mem) || !is.finite(agent_mem)) agent_mem <- NA_real_
+  agent_cpu_status <- tolower(cops_or_dash(
+    if (is.list(agent_util)) agent_util$cpu_status else NULL, ""))
+  agent_warmup <- isTRUE(if (is.list(agent_util)) agent_util$warmup else FALSE)
+  agent_metric <- function(value, unit, sampled_at = agent_sampled_at,
+                           status = NULL) {
+    # Mirrors ipmi_metric but credits the agent and stamps the evidence so
+    # cops_metric_display() can age it into "stale" on its own clock.
+    if (!ssh_current) {
+      return(list(value = NULL, status = as.character(merged$sources$ssh$state),
+                  unit = unit, source = "agent", collected_at = sampled_at))
+    }
+    if (!is.null(status)) {
+      return(list(value = NULL, status = status, unit = unit,
+                  source = "agent", collected_at = sampled_at))
+    }
+    if (is.finite(value)) {
+      list(value = value, status = "ok", unit = unit,
+           source = "agent", collected_at = sampled_at)
+    } else {
+      list(value = NULL, status = "not_collected", unit = unit,
+           source = "agent", collected_at = sampled_at)
+    }
+  }
   merged$bmc$inlet_temp_c <- ipmi_metric(inlet_temp, "C")
   merged$bmc$cpu_temp_max_c <- ipmi_metric(cpu_temp_max, "C")
   merged$bmc$power_w <- ipmi_metric(server_power, "W")
   if (is.null(merged$os)) merged$os <- list()
-  merged$os$cpu_pct <- ipmi_metric(cpu_pct, "percent")
-  merged$os$memory_pct <- ipmi_metric(mem_pct, "percent")
+  # Resolution order for cpu_pct/memory_pct:
+  #   1. agent utilization block when the agent reports a usable reading on a
+  #      current OS record;
+  #   2. Dell IPMI SDR "CPU Usage"/"MEM Usage" text (older hardware);
+  #   3. a stale agent reading (finite value on a stale OS record → "stale");
+  #   4. the agent's own status (warming_up/error) when no number exists;
+  #   5. the IPMI source state — never a coerced 0.
+  cpu_agent_reading <- is.finite(agent_cpu) &&
+    agent_cpu_status %in% c("ok", "")
+  cpu_status_fallback <- if (agent_warmup ||
+                             identical(agent_cpu_status, "warming_up")) "warming_up"
+    else if (identical(agent_cpu_status, "error")) "error"
+    else NULL
+  merged$os$cpu_pct <- if (cpu_agent_reading && ssh_current) {
+    agent_metric(agent_cpu, "percent")
+  } else if (is.finite(cpu_pct)) {
+    ipmi_metric(cpu_pct, "percent")
+  } else if (cpu_agent_reading) {
+    agent_metric(agent_cpu, "percent")
+  } else if (!is.null(cpu_status_fallback)) {
+    agent_metric(NA_real_, "percent", status = cpu_status_fallback)
+  } else {
+    ipmi_metric(cpu_pct, "percent")
+  }
+  merged$os$memory_pct <- if (is.finite(agent_mem) && ssh_current) {
+    agent_metric(agent_mem, "percent")
+  } else if (is.finite(mem_pct)) {
+    ipmi_metric(mem_pct, "percent")
+  } else if (is.finite(agent_mem)) {
+    agent_metric(agent_mem, "percent")
+  } else {
+    ipmi_metric(mem_pct, "percent")
+  }
   hw_total <- metric_number(merged$hardware$memory_mb$total)
   hw_available_raw <- metric_number(merged$hardware$memory_mb$free)
   # Snapshots produced before the parser fix stored `used` in the legacy
@@ -3664,8 +3740,18 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   merged$modes$gpu <- if (isTRUE(merged$has_gpu)) metric_mode(gpu_util, "%", "nvidia-smi", ssh_at,
                                                                source_state = merged$sources$ssh$state)
     else list(value = NULL, status = "not_applicable", label = "CPU NODE", source = "inventory", collected_at = ssh_at)
-  merged$modes$cpu <- metric_mode(cpu_pct, "%", "ipmi_sdr", ipmi_at,
-                                  source_state = merged$sources$ipmi$state)
+  # modes$cpu mirrors whichever evidence produced os$cpu_pct — "agent" for
+  # the /proc/stat delta, "ipmi_sdr" for the SDR fallback — and propagates
+  # warming_up/error/stale statuses through source_state.
+  merged$modes$cpu <- if (identical(merged$os$cpu_pct$source, "agent")) {
+    metric_mode(merged$os$cpu_pct$value, "%", "agent",
+                merged$os$cpu_pct$collected_at,
+                source_state = if (identical(merged$os$cpu_pct$status, "ok"))
+                  "collected" else as.character(merged$os$cpu_pct$status))
+  } else {
+    metric_mode(cpu_pct, "%", "ipmi_sdr", ipmi_at,
+                source_state = merged$sources$ipmi$state)
+  }
   if (identical(merged$power, "off")) {
     for (mode_name in c("temperature", "power", "cpu", "gpu")) {
       merged$modes[[mode_name]] <- list(value = NULL, status = "off", label = "OFF",
@@ -3813,6 +3899,12 @@ cops_merge_collection <- function() {
       }
       if (!is.null(ssh$services)) merged$services <- ssh$services
       if (!is.null(ssh$node_telemetry)) merged$node_telemetry <- ssh$node_telemetry
+      # Agent-native utilization block (cpu_utilization_pct, memory_used_pct,
+      # sampled_at, warmup, cpu_status) — preferred over IPMI SDR text by
+      # cops_derive_node_metrics(); absent on agents older than this contract.
+      if (!is.null(ssh$utilization) && length(ssh$utilization) > 0L) {
+        merged$utilization <- ssh$utilization
+      }
     }
 
     # Slurm layer (placeholder; real parser will fold cluster data by hostname).

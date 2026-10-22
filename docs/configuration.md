@@ -165,9 +165,9 @@ Since registry schema v15, **rack placement lives in the database** —
 that join plus registered empty racks — a read model, never the
 authority.  `racks.csv` is a controlled **export/import artifact**:
 
-    hostname,KH,RU,H,bmc_ip
+    hostname,KH,RU,H
 
-exactly five columns (KH = rack, RU = top rack unit, H = height), only
+exactly four columns (KH = rack, RU = top rack unit, H = height), only
 commissioned placements, deterministic order (rack natural order, RU
 descending, hostname), written atomically (temp + rename, previous file
 preserved as `racks.csv.prev`).
@@ -175,11 +175,13 @@ preserved as `racks.csv.prev`).
 Every placement write funnels through `cops_inventory_mutate()`
 (`R/inventory_live_sync.R`): it reads the canonical frame from the
 registry, applies the caller's change, validates, writes the DB inside
-one transaction, refreshes `inventory_rows`, then re-exports the CSV.
-Export failure is reported honestly — the result carries
-`csv_exported = FALSE` and the UI/CLI says
-`placement saved; racks.csv export FAILED: …` — never claimed as full
-success.
+one transaction — queuing a `csv_sync_events` outbox row in the same
+commit — refreshes `inventory_rows`, then drains the outbox to
+re-export the CSV.  Export failure is reported honestly — the result
+carries `csv_exported = FALSE`, the event stays `failed`/`pending` for
+retry by `bin/cops-inventory-reconcile --sync` or maintenance, and the
+UI/CLI says `placement saved; racks.csv export FAILED: …` — never
+claimed as full success.
 
 - **Operator-owned fields** — `rack`, `ru`, `height`, `bmc_user`,
   `bmc_check`, and infra hostnames — are never auto-mutated.  Live sync
@@ -195,13 +197,15 @@ success.
   `cops_asset_recommission()` brings it back).  Legacy `retired`/`merged`
   markers are treated as parked synonyms.
 - **Import** — `cops_racks_csv_import()` / `bin/cops-inventory-migrate`
-  accept only the 5-column header; a legacy 8-column file is rejected
-  with `legacy_schema` (convert it with the migration tool).  Rows are
+  accept only the exact 4-column header; the retired 5-column file is
+  rejected with `legacy_5col`, a legacy 8-column file with
+  `legacy_schema` (convert it with the migration tool).  Rows are
   all-or-nothing: unmatched, ambiguous (duplicate asset hostname),
-  `bmc_mismatch`, decorated `KH<digits>` hostnames, or overlap errors
+  decorated `KH<digits>` hostnames, invalid RU/height, or overlap errors
   abort the whole import.  Hostname binding is case-insensitive exact
-  across canonical/os/inventory names + active aliases; `bmc_ip`, when
-  present, must equal the asset's normalized BMC key.
+  across canonical/os/inventory names + active aliases — the artifact
+  carries no BMC field; BMC assignment lives on `assets` and is managed
+  via `POST /api/v1/assets/<asset_id>/bmc` (`asset:bmc:manage`).
 - **Migration** — `bin/cops-inventory-migrate` (dry-run on a temp copy
   by default; `--apply` writes) converts a v14 registry in one
   transaction: bound rows become `rack_placements`, unmatched rows

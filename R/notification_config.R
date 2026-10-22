@@ -486,3 +486,18 @@ cops_notify_worker_status_read <- function(stale_after = 180) {
   }
   value
 }
+
+#' Feed/template display label — the single definition shared by the
+#' digest builders (notification_email.R) and the delivery/template UI
+#' (notification_ui.R).  The label map lives on the email layer
+#' (COPS_NOTIFY_FEED_LABELS), which UI-only contexts never load, so the
+#' lookup is guarded; unmapped names fall back to a de-underscored
+#' spelling.  Defined here (not in either consumer file) so both load
+#' orders resolve the same implementation.
+cops_notify_feed_label <- function(nm) {
+  lab <- if (exists("COPS_NOTIFY_FEED_LABELS") &&
+             nm %in% names(COPS_NOTIFY_FEED_LABELS)) {
+    COPS_NOTIFY_FEED_LABELS[[nm]]
+  } else NULL
+  cops_or_dash(lab, gsub("_", " ", nm, fixed = TRUE))
+}

@@ -66,16 +66,18 @@ if (nzchar(target)) {
     cat(sprintf("NOTE: %d quarantined rows were NOT written — see %s\n",
                 q, report_path))
   }
-  # v15: writes go through the mutation funnel — placements land in the
+  # v16: writes go through the mutation funnel — placements land in the
   # registry (infra assets created for unmatched hosts) and the target is
-  # re-exported in the 5-column contract (hostname,KH,RU,H,bmc_ip).  The
-  # funnel's result reports csv_exported; a DB-only success still writes
-  # nothing to disk, which is why the fallback below writes the canonical
-  # staging file only when the funnel is unreachable.
+  # re-exported in the 4-column contract (hostname,KH,RU,H).  File-supplied
+  # bmc_* cells are sanitized away inside cops_inventory_write — external
+  # CSV never assigns BMC metadata.  The funnel's result reports
+  # csv_exported; a DB-only success still writes nothing to disk, which
+  # is why the fallback below writes the canonical staging file only when
+  # the funnel is unreachable.
   ok <- tryCatch(cops_inventory_write(res$frame, target),
                  error = function(e) FALSE)
   if (isTRUE(ok)) {
-    cat("wrote:", target, "(registry placements + 5-column export)\n")
+    cat("wrote:", target, "(registry placements + 4-column export)\n")
   } else {
     cat("WARN: registry funnel unavailable/failed — writing canonical",
         "staging CSV only (import into the registry on first boot)\n")

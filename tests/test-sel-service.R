@@ -4,9 +4,11 @@
 # CopsSelService (R/services/sel_service.R) is the single source-agnostic
 # SEL boundary.  The UI never picks a transport; the service decides:
 #
-#   read:  Target Agent local in-band IPMI is primary.  OOB LANplus runs
-#          ONLY when the agent read FAILED (offline/unreachable/unsupported/
-#          timeout) — never merely because the event count is zero.
+#   read:  transport order is site$sel_source — "agent_first" (legacy, and
+#          what most of this file pins) tries the Target Agent's in-band
+#          IPMI first; "oob_first" (the production default) tries LANplus
+#          first.  The secondary transport runs ONLY when the primary read
+#          FAILED — never merely because the event count is zero.
 #   clear: exactly one provider executes per request.  LANplus sel clear
 #          runs only when the agent provably never executed (offline,
 #          unreachable, unsupported).  Authorization denials, command
@@ -41,6 +43,10 @@ cops_oob_endpoint <- function(node) list(ok = TRUE, bmc_ip = "10.0.0.40",
 cops_is_permitted <- function(actor, perm, roles = NULL) identical(actor, "operator")
 cops_cached_sel <- function(node) NULL
 cops_audit_log <- function(...) invisible(TRUE)
+# Transport order under test — the suite's legacy cases pin agent_first;
+# order-specific cases switch sel_src$v per block.
+sel_src <- new.env(); sel_src$v <- "agent_first"
+cops_site <- function() list(sel_source = sel_src$v)
 # No collection dirs in the sandbox — store publish is disabled per-call.
 COPS_COLLECTION_DIR <- NULL
 COPS_MERGED_DIR <- NULL
@@ -167,6 +173,64 @@ expect(identical(diag$primary$source, "agent") &&
 expect(identical(diag$fallback$source, "oob") &&
        identical(diag$fallback$error, "lanplus_authentication_failed"),
        "diagnostics retain the OOB attempt")
+
+# --- oob_first (production default): LANplus leads, agent never touched ------
+sel_src$v <- "oob_first"
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_ok, oob_read = oob_read,
+                         publish = FALSE)
+expect(isTRUE(res$ok) && oob_state$reads == 1L,
+       "oob_first serves the read over LANplus")
+expect(identical(res$data$source_type, "oob") &&
+       identical(res$data$transport, "lanplus"),
+       "oob_first result is stamped source=oob transport=lanplus")
+
+# oob_first: OOB failure falls back to the agent exactly once
+agent_calls <- new.env(); agent_calls$n <- 0L
+agent_counted <- function(n) { agent_calls$n <- agent_calls$n + 1L
+                               agent_ok(n) }
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_counted,
+                         oob_read = oob_read_fail, publish = FALSE)
+expect(isTRUE(res$ok) && agent_calls$n == 1L,
+       "oob_first falls back to the agent once when LANplus fails")
+expect(identical(res$data$source_type, "agent") &&
+       identical(res$data$fallback_from, "lanplus_authentication_failed"),
+       "agent fallback stamps source=agent + fallback_from=oob error")
+
+# oob_only: the agent is never invoked, failure is terminal
+agent_calls$n <- 0L
+sel_src$v <- "oob_only"
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_counted,
+                         oob_read = oob_read_fail, publish = FALSE)
+expect(!isTRUE(res$ok) && identical(res$error$status, "sel_unavailable"),
+       "oob_only reports unavailable on OOB failure")
+expect(agent_calls$n == 0L, "oob_only NEVER invokes the agent transport")
+expect(is.null(res$data$diagnostics$fallback),
+       "oob_only diagnostics show a single-attempt primary")
+
+# agent_only: OOB is never invoked
+sel_src$v <- "agent_only"
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_fail("timeout"),
+                         oob_read = oob_read, publish = FALSE)
+expect(!isTRUE(res$ok) && oob_state$reads == 0L,
+       "agent_only NEVER invokes the LANplus transport")
+
+# invalid value falls back to the production default order (oob_first)
+sel_src$v <- "bogus"
+reset()
+res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
+                         agent_read = agent_ok, oob_read = oob_read,
+                         publish = FALSE)
+expect(isTRUE(res$ok) && oob_state$reads == 1L,
+       "unknown sel_source falls back to oob_first")
+sel_src$v <- "agent_first"
 
 # --- clear: agent succeeds -> one agent clear, zero OOB clears ----------------
 reset()

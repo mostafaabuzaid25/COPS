@@ -18,16 +18,22 @@ record and the asset carry no BMC key (symmetric absence).  Hostname
 never substitutes for a BMC match, never binds a BMC'd agent, and never
 creates placement — rack+RU remain operator-owned.
 
-## Placement authority (schema v15)
+## Placement authority (schema v16)
 
 `rack_placements` is placement truth — one row per placed asset
 (`asset_id`, `rack`, `ru`, `height`, `placed_by`, `placed_at`,
 `updated_at`, `source`).  `inventory_rows` is a projection rebuilt
 transactionally from `assets ⋈ rack_placements` (+ registered empty
 racks from `racks`).  `racks.csv` is a controlled **export/import**
-artifact — five columns `hostname,KH,RU,H,bmc_ip`, commissioned rows
+artifact — four columns `hostname,KH,RU,H`, commissioned rows
 only, atomic temp+rename, deterministic order.  Nothing reads it for
-placement truth.
+placement truth.  v16 adds the `csv_sync_events` outbox: every
+committed placement mutation queues an event in the same transaction,
+and `cops_csv_sync_process()` drains pending/failed/stale rows
+path-scoped (never finishing unrelated paths), so a committed change
+cannot leave the file permanently stale; failed exports retry via
+`bin/cops-inventory-reconcile --sync` / maintenance /
+`GET /api/v1/inventory/csv-sync` status.
 
 `assets.lifecycle_state`: `discovered` / `commissioned` /
 `decommissioned` — with `retired`/`merged` treated as parked synonyms
@@ -55,13 +61,20 @@ lock (`<path>.update.lock`) → canonical frame from the registry
 (`cops_inventory_frame_db`) → caller mutation → diff/apply inside ONE
 transaction (placement upsert/delete per `asset_id`, operator field
 writes, lifecycle transitions — all-or-nothing, any row error rolls
-back) → `inventory_rows` refresh → atomic 5-column export → audit.
+back) → `inventory_rows` refresh → outbox-drained atomic 4-column
+export → audit.
 Export failure returns `ok=TRUE, csv_exported=FALSE` and is surfaced
 honestly (`placement saved; racks.csv export FAILED: …`).
 
 - Server hostnames are agent-owned — a rename edit is rejected; infra
   hostnames rename freely.
 - `profile`/`bmc_ip`/`bmc_user`/`bmc_check` write through to the asset.
+  BMC assignment is operator-owned (`assets.bmc_ip_assigned` +
+  `_at`/`_by`/`_verified_at`) — assigned via
+  `POST /api/v1/assets/<asset_id>/bmc` (`asset:bmc:manage`), audited,
+  conflict-checked, preserved across heartbeat/enroll; the agent-reported
+  value stays on `agent_bmc_ip` and the effective read model is
+  `COALESCE(assigned, agent, legacy bmc_ip)`.
 - Unmatched hostnames error `unmatched` unless `create_infra=TRUE`
   (import paths), which creates a `discovered` infra asset.
 - Removing a live-agent row unplaces it (discovered); removing an
@@ -72,14 +85,15 @@ never `writeLines`/`file.rename` the canonical file directly.
 
 ## Import contract
 
-`cops_racks_csv_import(path, actor, dry_run)` accepts only the 5-column
-header; a legacy 8-column file returns `reason = "legacy_schema"`.
-Per-row checks: valid rack name, integer RU/H with H ≤ RU, in-file
-overlap, duplicate hostnames, `KH<digits>`-decorated hostnames, exactly
-one case-insensitive asset match (hostname or active alias),
-file `bmc_ip` ≡ asset BMC when present, no placement of parked assets,
-and no overlap with existing placements.  Any error row aborts the whole
-import — nothing is applied.
+`cops_racks_csv_import(path, actor, dry_run)` accepts only the exact
+4-column header; the retired 5-column file returns `reason =
+"legacy_5col"`, a legacy 8-column file `"legacy_schema"`, anything else
+`"bad_header"`.  Per-row checks: valid rack name, integer RU/H with
+H ≤ RU, in-file overlap, duplicate hostnames, `KH<digits>`-decorated
+hostnames, exactly one case-insensitive asset match (hostname or active
+alias — the artifact carries no BMC field), no placement of parked
+assets, and no overlap with existing placements.  Any error row aborts
+the whole import — nothing is applied.
 
 ## Placement truth
 
@@ -97,7 +111,7 @@ mirrors — no active logic reads them as truth.  Vocabulary is `placed` /
   credential inputs only); offline rows edit as CSV text. Typed identity
   fields for a live row are discarded server-side.
 - **Export CSV** (`cfg_inv_export_csv`): canonical racks.csv content —
-  the 5-column export.
+  the 4-column export.
 - **Placement editor** (empty-RU click): searches canonical Not-placed
   assets via `cops_inventory_unplaced_search()` and places the selected
   one — no identity dropdown, no reconciliation workflow.

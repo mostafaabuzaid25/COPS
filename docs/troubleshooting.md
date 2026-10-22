@@ -42,6 +42,68 @@ journalctl -u cops-exporter --since '-30 min'
 
 Normal collection does not automatically install/restart the exporter and does not silently fall back to SSH.
 
+## CPU shows 0% or N/A
+
+### Symptom
+
+A node's CPU utilization reads `0%`, `--`, `WARMUP`, `STALE`, or `ERROR`
+in the node drawer / rack tiles while other telemetry looks fine.
+
+### Meaning
+
+CPU % is a real `/proc/stat` delta measured by the Target Agent — it is
+**never** a fabricated zero.  Read the status literally:
+
+- `WARMUP` — the agent has only one `/proc/stat` baseline so far (agent
+  restart or first snapshot in this process).  The next poll has a real
+  delta.  One sweep of `WARMUP` is normal after `systemctl restart
+  cops-agent`.
+- `--` / `not collected` — no measurement reached the snapshot:
+  the agent's `utilization` block is missing (agent older than the
+  utilization contract) and the Dell SDR `CPU Usage` fallback found no
+  sensor (non-Dell hardware always lands here on old agents).
+- `STALE` — a reading exists but its evidence is older than the OS-record
+  freshness window (`cops_source_max_age("ssh")`, default 1200 s).  The
+  last number is kept for context but no longer presented as current.
+- `ERROR` — the agent's CPU collector raised, or the `/proc/stat`
+  interval was invalid (counter reset after a reboot).
+- `0.0%` — a **genuine** idle measurement (the delta was valid and zero).
+  If you see `0%` it is a real reading, not a fallback.
+
+### Diagnose the stage
+
+```bash
+bin/cops-telemetry-audit            # text table, one row per agent asset
+bin/cops-telemetry-audit --json     # machine-readable
+```
+
+`stage` tells you where the value was lost:
+
+| stage | meaning |
+|---|---|
+| `agent_offline` | heartbeat age > `COPS_AGENT_OFFLINE_SEC` — fix the agent, not telemetry |
+| `collector_not_enabled` | no OS record in the latest snapshot — agent snapshot fetch failing or node not collected |
+| `no_agent_metric` | OS record exists but no `utilization` block — **upgrade the agent** on that node |
+| `ipmi_only` | CPU % comes only from Dell SDR text — works, but upgrade the agent for vendor-neutral coverage |
+| `warming_up` / `stale` / `error` / `ok` | transient or healthy states as above |
+
+The script is read-only (registry + snapshot-history DB + merged
+snapshot + racks.csv) and never contacts a live agent.
+
+### Verify on the node (admin shell)
+
+```bash
+curl -s --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt \
+     --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key \
+     https://<node>:3835/api/v1/snapshot | python3 -m json.tool | grep -A6 '"utilization"'
+curl -s ... https://<node>:3835/api/v1/cpu | python3 -m json.tool
+```
+
+Two successive calls should move `cpu_status` from `warming_up` to `ok`
+with a finite `cpu_utilization_pct`.  A persistent `error` or missing
+`utilization` block means the node runs an agent build older than this
+contract — update it through the Agent Updates workspace.
+
 ## Agent unreachable / TLS failures
 
 Managed-node telemetry is verified-HTTPS-only and fails closed — there is
@@ -214,7 +276,7 @@ Current in-band SEL path uses exporter HTTP:
 curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/sel
 ```
 
-SEL clear is token-gated on the in-band path. `CopsSelService` treats the agent as primary and, when the agent read/clear fails, may fall back to LANplus `sel elist`/`sel clear` against the verified BMC endpoint under `oob.sel.read`/`oob.sel.clear` — with confirmation, Jobs journaling, an archive-first discipline, and a post-clear refresh. The SEL tab's source badge shows `AGENT` or `OOB LANPLUS`; diagnostics retain both attempts when both fail. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`.
+SEL reads run through `CopsSelService` with a configurable transport order (`site$sel_source` / `COPS_SEL_SOURCE`): `oob_first` (**default** — LANplus `sel elist` against the verified BMC endpoint first, agent in-band read as fallback), `agent_first` (legacy order), `oob_only`, `agent_only`. The order exists because the in-band `ipmitool -I open` path can block for tens of seconds on some BMCs; SEL reads are operator-initiated only, so LANplus-first never becomes BMC polling. Nodes without a verified BMC endpoint or `oob.sel.read` grant transparently fall back to the agent under the `*_first` orders. SEL clear remains agent-first (the agent leg archives evidence); LANplus `sel clear` runs only when the agent provably never executed — with confirmation, Jobs journaling, an archive-first discipline, and a post-clear refresh. The SEL tab's source badge shows `AGENT` or `OOB LANPLUS`; diagnostics retain both attempts when both fail. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`. The drawer's SEL job waits out both transports (140 s) — a `sel_unavailable` error names both legs (`oob: … | agent: …`), never a bare timeout while a fallback is still running.
 
 A clear has three outcomes: `cleared` (verified by re-read), `sel_clear_unverified` (the command executed or may have — a timeout counts — but verification failed or found records remaining), and `sel_clear_failed` (no provider executed). `sel_clear_unverified` never publishes `events = []`: the previous record stays marked `unknown_after_clear`, the SEL tab shows `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL, and **no automatic retry runs on any provider** — investigate manually, then REFRESH SEL to reconcile. Audit distinguishes `sel.clear.executed` / `sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
 

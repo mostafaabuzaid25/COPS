@@ -63,12 +63,18 @@ expect_equal(data$active$hostname, inventory$hostname,
              "bundle active preserves hostnames")
 
 # Import the same bundle
-result <- cops_inventory_import_bundle(bundle, actor = "test-migrator")
+# v16: the durable outbox exports only on a real placement diff — a
+# byte-identical re-import converges without touching the file (and so
+# writes no .prev).  Move one row's RU so this import exercises the
+# backup path.
+parsed_mod <- jsonlite::fromJSON(bundle, simplifyDataFrame = FALSE)
+parsed_mod$active[[1]]$ru <- "20"
+result <- cops_inventory_import_bundle(parsed_mod, actor = "test-migrator")
 expect_equal(result$active, 2L, "import wrote two active rows")
 expect_equal(result$retired_written, 0L, "import wrote no retired records")
 expect_equal(result$retired_skipped, 0L, "import skipped no retired records")
 
-# A backup of the active CSV should exist
+# A real-diff export preserves the previous file as .prev
 backups <- list.files(dirname(inventory_path), pattern = "^racks.csv.prev")
 expect(length(backups) >= 1L, "import backed up existing inventory")
 

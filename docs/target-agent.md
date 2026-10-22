@@ -141,6 +141,51 @@ are cached with a TTL and gated per profile by the `hardware` collector
 capability.  A future dedicated out-of-band provider may plug into the
 same `HardwareProvider` interface.
 
+### Snapshot payload — utilization contract
+
+Every `GET /` (exporter-compat) and `GET /api/v1/snapshot` response from
+`legacy.py::collect_node()` carries a `utilization` block and a
+top-level `cpu_status`:
+
+```json
+"utilization": {
+  "cpu_utilization_pct": 42.5,
+  "memory_used_pct": 33.0,
+  "sampled_at": "2026-10-22T12:00:00Z",
+  "warmup": false,
+  "cpu_status": "ok"
+},
+"cpu_status": "ok"
+```
+
+- `cpu_utilization_pct` is a **real `/proc/stat` delta** computed inside
+  the agent process: each call caches one baseline read in module state
+  (`legacy._PREV_PROC_STAT`), so the second and later calls in the same
+  process produce a true utilization number — the same math `/api/v1/cpu`
+  has always used (`_cpu_util_delta()`, `collectors/system.py`).
+- The **first** call in a process has no baseline yet and reports
+  `cpu_status: "warming_up"` with `cpu_utilization_pct: null` and
+  `warmup: true` — the payload never fabricates a `0.0`.
+- An **invalid interval** (counter delta ≤ 0 — reboot reset or clock
+  anomaly) yields `null` + `cpu_status: "error"`; a collector exception
+  is also `"error"`.  `cpu_status` is always one of
+  `ok` / `warming_up` / `error`.
+- `memory_used_pct` is `100 × (1 − MemAvailable / MemTotal)` read from
+  `/proc/meminfo` (`null` when unreadable); `sampled_at` is the ISO UTC
+  evidence timestamp the merge stamps onto the metric envelope.
+
+Management-side merge (`R/collect.R::cops_derive_node_metrics`) resolves
+`os$cpu_pct`/`os$memory_pct` agent-first — agent block when `ok` on a
+current OS record → Dell IPMI SDR `CPU Usage`/`MEM Usage` text → a stale
+agent reading → the agent block's `warming_up`/`error` status → the IPMI
+source state.  `modes$cpu$source` is `"agent"` or `"ipmi_sdr"`
+accordingly, and `cops_metric_display()` (R/node_ui.R) normalizes every
+envelope to `ok`/`stale`/`error`/`warming_up`/`null` for rendering —
+`--`, `WARMUP`, `STALE`, `ERROR`, never a fake `0%`.  Agents older than
+this contract simply lack the block and keep the SDR/`not_collected`
+behavior; `bin/cops-telemetry-audit` reports them as `no_agent_metric` /
+`ipmi_only`.
+
 ### Identity (management side)
 
 `R/identity/` — the Identity Resolver replaces scattered naming logic:

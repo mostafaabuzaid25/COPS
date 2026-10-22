@@ -249,6 +249,46 @@ def collect_ssh():
     }
 
 
+# Previous /proc/stat read — module state so a second collect_node() call in
+# the same agent process computes a real delta.  The first call reports
+# "warming_up" with cpu_utilization_pct = None rather than fabricating 0%.
+_PREV_PROC_STAT = None
+
+
+def _collect_utilization():
+    """CPU utilization + memory-used percent for the legacy payload.
+
+    ``cpu_status`` is ``ok`` when a finite delta exists, ``warming_up`` on
+    the first sample in this process (no previous /proc/stat baseline yet),
+    and ``error`` when the collector could not produce a reading.
+    """
+    from .collectors.system import (_cpu_util_delta, _mem_used_pct,
+                                    _read_proc_stat)
+    util = {"cpu_utilization_pct": None, "memory_used_pct": None,
+            "sampled_at": now_iso(), "warmup": False,
+            "cpu_status": "error"}
+    try:
+        curr = _read_proc_stat()
+        global _PREV_PROC_STAT
+        if not curr:
+            util["cpu_status"] = "error"
+        elif _PREV_PROC_STAT is None:
+            _PREV_PROC_STAT = curr
+            util["warmup"] = True
+            util["cpu_status"] = "warming_up"
+        else:
+            total = _cpu_util_delta(_PREV_PROC_STAT, curr).get("total")
+            _PREV_PROC_STAT = curr
+            util["cpu_utilization_pct"] = total
+            # dt <= 0 (counter reset after reboot / invalid interval) is an
+            # invalid reading, not a first sample — report it as error.
+            util["cpu_status"] = "ok" if total is not None else "error"
+        util["memory_used_pct"] = _mem_used_pct()
+    except Exception:
+        util["cpu_status"] = "error"
+    return util
+
+
 def collect_node(host, node_profile="cpu"):
     if not host:
         rc, host, _ = run(["hostname", "-s"], timeout=5)
@@ -275,12 +315,16 @@ def collect_node(host, node_profile="cpu"):
         ssh["ssh_status"] = "not_attempted" if ssh["status"] != 0 else "collected"
     ssh["target"] = answered_route
 
+    utilization = _collect_utilization()
+
     return {
         "hostname": host,
         "collected_at": now_iso(),
         "profile": node_profile,
         "ipmi": ipmi,
         "ssh": ssh,
+        "utilization": utilization,
+        "cpu_status": utilization["cpu_status"],
     }
 
 

@@ -211,6 +211,55 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "COPS Cluster Operations",
       sep = "\n"
     )
+  ),
+  agent_offline = list(
+    subject = "[COPS][WARNING][AGENT] {{hostname}} — agent offline",
+    text = paste(
+      "COPS Agent Liveness Alert",
+      "",
+      "Host: {{hostname}}",
+      "Asset ID: {{asset_id}}",
+      "Cluster: {{cluster}}",
+      "Profile: {{profile}}",
+      "",
+      "Last heartbeat: {{agent_last_seen}}",
+      "Offline threshold: {{agent_offline_sec}}s",
+      "",
+      "Alert: {{summary}}",
+      "",
+      "Details: {{details}}",
+      "",
+      "Recommended action: {{recommendation}}",
+      "",
+      "Event ID: {{event_id}}",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  ),
+  agent_recovered = list(
+    subject = "[COPS][RECOVERED][AGENT] {{hostname}} — agent heartbeat resumed",
+    text = paste(
+      "COPS Agent Liveness Recovery",
+      "",
+      "Host: {{hostname}}",
+      "Asset ID: {{asset_id}}",
+      "Cluster: {{cluster}}",
+      "Profile: {{profile}}",
+      "",
+      "Original condition: {{original_summary}}",
+      "",
+      "Last heartbeat: {{agent_last_seen}}",
+      "Recovered: {{resolved_at}}",
+      "Duration: {{duration}}",
+      "",
+      "Occurrences: {{occurrence_count}}",
+      "",
+      "Event ID: {{event_id}}",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
   )
 )
 
@@ -300,7 +349,30 @@ cops_notify_template_samples <- function() {
       username = "uid:1042", process = "ollama serve", confidence = "high",
       current_value = "250 % / 150 %", threshold = "150 %",
       evidence_collected_at = now, first_seen = now, last_seen = now,
-      recommendation = "Ask the user to move the job to Slurm, or suppress if exempt.")))
+      recommendation = "Ask the user to move the job to Slurm, or suppress if exempt.")),
+    agent_offline = c(common, list(
+      severity = "WARNING", status = "OPEN",
+      hostname = "comp221", cluster = "Pioneer", rack = "KH27",
+      asset_id = "A-0042", agent_id = "agent-comp221", profile = "compute",
+      agent_last_seen = now, agent_offline_sec = "7200",
+      summary = "comp221 agent is offline",
+      details = "Agent heartbeat is 2h 15m old — beyond the 7200s offline threshold.",
+      previous_value = "ok", current_value = "offline",
+      first_seen = now, last_seen = now,
+      metadata = list(condition = "agent_offline", asset_id = "A-0042",
+                      agent_id = "agent-comp221", profile = "compute",
+                      last_heartbeat = now, offline_threshold_sec = 7200),
+      recommendation = "Check the node and the cops-agent service — registry heartbeats stopped.")),
+    agent_recovered = c(common, list(
+      hostname = "comp221", cluster = "Pioneer",
+      asset_id = "A-0042", agent_id = "agent-comp221", profile = "compute",
+      agent_last_seen = now, agent_offline_sec = "7200",
+      summary = "comp221 agent heartbeat resumed",
+      original_summary = "comp221 agent is offline",
+      first_seen = now, resolved_at = now, duration = "2h 15m",
+      occurrence_count = "1",
+      details = "Condition cleared (agent_offline). Original: comp221 agent is offline",
+      recommendation = "No action required.")))
 }
 
 cops_render_template <- function(template, data) {

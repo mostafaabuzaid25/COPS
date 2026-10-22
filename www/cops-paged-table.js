@@ -705,15 +705,39 @@
       var aid = s(r.asset_id, '');
       var agentLive = !!s(r.agent_id, '');
       var canProfile = ctl.cfg.canProfile && agentLive;
-      var bmcConfigured = s(r.bmc_ip, '');
+      // BMC display is assigned-first (schema v16): the operator's
+      // canonical assignment (r.bmc_ip_assigned, mirrored into r.bmc_ip)
+      // renders as the primary value; the agent-reported address
+      // (r.agent_bmc_ip) shows as a smaller "detected" annotation.  An
+      // unassigned row keeps the detected value as muted metadata —
+      // never silently promoted to configured state.
+      var bmcAssigned = s(r.bmc_ip_assigned, '');
+      var bmcEffective = s(r.bmc_ip, '');
       var bmcDisc = s(r.agent_bmc_ip, '');
-      var bmcCell = bmcConfigured
-        ? '<span class="cops-asset-cell is-mono">' + esc(bmcConfigured) + '</span>'
-        : (bmcDisc
-           ? '<span class="cops-asset-cell is-mono">—</span>' +
-             '<small class="cops-asset-discovered" title="Discovered — not configured">' +
-             esc(bmcDisc) + '</small>'
-           : dashCell(''));
+      var bmcVerified = !!s(r.bmc_ip_verified_at, '');
+      var bmcCell;
+      if (bmcAssigned) {
+        bmcCell = '<span class="cops-asset-cell is-mono">' +
+          esc(bmcAssigned) + '</span>' +
+          (bmcVerified
+            ? '<small class="cops-asset-verified" title="Agent reports this address — verified"><i class="fa fa-check"></i></small>'
+            : '') +
+          (bmcDisc && bmcDisc !== bmcAssigned
+            ? '<small class="cops-asset-discovered" ' +
+              'title="Agent-reported (detected)">' +
+              esc(bmcDisc) + '</small>'
+            : '');
+      } else if (bmcDisc) {
+        bmcCell = '<span class="cops-asset-cell is-mono">—</span>' +
+          '<small class="cops-asset-discovered" ' +
+          'title="Agent-reported — no operator assignment">' +
+          esc(bmcDisc) + '</small>';
+      } else {
+        bmcCell = bmcEffective
+          ? '<span class="cops-asset-cell is-mono">' +
+            esc(bmcEffective) + '</span>'
+          : dashCell('');
+      }
       var rack = s(r.rack, ''), ru = s(r.ru, '');
       var locCell = (rack && ru)
         ? '<span class="cops-asset-cell is-mono">' + esc(rack) + ' / U' +
@@ -750,6 +774,13 @@
             'data-cops-input="' + esc(ctl.cfg.editInput) + '" ' +
             'data-cops-value="' + esc(host) + '">' +
             '<i class="fa fa-pen"></i> Edit</button>' +
+          (ctl.cfg.canBmcAssign && aid
+            ? '<button type="button" class="btn btn-xs btn-default" ' +
+              'data-cops-input="' + esc(ctl.cfg.bmcAssignInput) + '" ' +
+              'data-cops-value="' + esc(aid) + '" ' +
+              'title="Assign the canonical BMC address">' +
+              '<i class="fa fa-network-wired"></i> BMC</button>'
+            : '') +
           '<button type="button" class="btn btn-xs btn-danger" ' +
             'data-cops-input="' + esc(ctl.cfg.delInput) + '" ' +
             'data-cops-value="' + esc(host) + '">' +

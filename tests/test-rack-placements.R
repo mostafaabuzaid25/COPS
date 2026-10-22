@@ -3,15 +3,15 @@
 # tests/test-rack-placements.R — v15 canonical placement model.
 #
 # Placement truth is `rack_placements`; `inventory_rows` is the DB
-# projection; racks.csv is a derived 5-column export of commissioned
-# placements only (`hostname,KH,RU,H,bmc_ip`).  Fixture registry + fixture
+# projection; racks.csv is a derived 4-column export of commissioned
+# placements only (`hostname,KH,RU,H`).  Fixture registry + fixture
 # CSV only — never production paths.
 #
 # Covers:
 #   * v14->v15 migration: bound rows, infra creation, blank rows, rack
 #     placeholders, PDU-bay rows, report counts, idempotent re-run
 #   * overlap rejection across RU spans (height > 1)
-#   * commission lifecycle + 5-column export of commissioned rows only
+#   * commission lifecycle + 4-column export of commissioned rows only
 #   * RU move kept identical in DB and export; unplace -> discovered
 #   * server hostname edit rejected / infra hostname edit allowed
 #   * import: legacy header rejected; unmatched/ambiguous/bmc_mismatch/
@@ -219,23 +219,23 @@ expect_equal(pl$ru[pl$asset_id == "a-srv1"], 12L,
 
 # CSV export mirrors the move exactly: row for n1 reads KH02,12.
 lines <- readLines(csv, warn = FALSE)
-expect_equal(lines[1], "hostname,KH,RU,H,bmc_ip",
-             "export carries the 5-column contract header")
+expect_equal(lines[1], "hostname,KH,RU,H",
+             "export carries the 4-column contract header")
 row_n1 <- grep("^n1,", lines, value = TRUE)
 expect_equal(length(row_n1), 1L, "n1 exported once")
-expect_equal(row_n1, "n1,KH02,12,1,10.0.0.1",
-             "export row mirrors the DB placement")
+expect_equal(row_n1, "n1,KH02,12,1",
+             "export row mirrors the DB placement (no bmc column)")
 expect(!any(grepl("^ghost1,|^pdu-1,", lines)),
        "unplaced assets are never exported")
-expect(!any(grepl("^SRV2,", lines)) || any(grepl("^srv2,KH01,12,2,", lines)),
+expect(!any(grepl("^SRV2,", lines)) || any(grepl("^srv2,KH01,12,2$", lines)),
        "commissioned srv2 exported under its canonical hostname")
 
 # Commission state flows through lifecycle + export columns only.
 expect_equal(length(grep(",", lines)) - 1L, nrow(pl),
              "export row count == commissioned placements")
 for (ln in lines[-1])
-  expect_equal(length(strsplit(ln, ",", fixed = TRUE)[[1]]), 5L,
-               "every export row has exactly 5 columns")
+  expect_equal(length(strsplit(ln, ",", fixed = TRUE)[[1]]), 4L,
+               "every export row has exactly 4 columns")
 
 # Unplacing: blank the rack on n1's row -> placement deleted, discovered.
 res <- mutate_rows(function(f) {
@@ -291,9 +291,16 @@ r <- cops_racks_csv_import(legacy, con = con)
 expect(!isTRUE(r$ok) && identical(r$reason, "legacy_schema"),
        "legacy 8-column header rejected with legacy_schema")
 
-good <- file.path(tmp, "import.csv")
+five_col <- file.path(tmp, "five-col.csv")
 writeLines(c("hostname,KH,RU,H,bmc_ip",
-             "n1,KH02,20,2,10.0.0.1"), good)
+             "n1,KH02,20,2,10.0.0.1"), five_col)
+r <- cops_racks_csv_import(five_col, con = con)
+expect(!isTRUE(r$ok) && identical(r$reason, "legacy_5col"),
+       "retired 5-column header rejected with legacy_5col")
+
+good <- file.path(tmp, "import.csv")
+writeLines(c("hostname,KH,RU,H",
+             "n1,KH02,20,2"), good)
 r <- cops_racks_csv_import(good, con = con)   # dry-run
 expect(isTRUE(r$ok), "clean file dry-runs ok")
 expect(!isTRUE(r$applied), "dry run applies nothing")
@@ -315,17 +322,18 @@ upsert_srv(con, "a-amb2", "DUP-NAME", bmc = "10.0.8.2")  # ambiguous
 upsert_srv(con, "a-bmc", "bmchost", bmc = "10.0.8.9")
 pre_count <- nrow(placements(con))
 bad <- file.path(tmp, "bad-import.csv")
-writeLines(c("hostname,KH,RU,H,bmc_ip",
-             "no-such-host,KH07,1,1,",          # unmatched
-             "dup-name,KH07,2,1,",             # ambiguous
-             "bmchost,KH07,3,1,10.9.9.9",      # bmc_mismatch
-             "KH1234,KH07,4,1,",               # decorated hostname
-             "n1,KH01,12,1,10.0.0.1"), bad)    # overlaps a-srv2 span 11-12
+writeLines(c("hostname,KH,RU,H",
+             "no-such-host,KH07,1,1",          # unmatched
+             "dup-name,KH07,2,1",             # ambiguous
+             "bmchost,KH07,3,9",              # invalid height > RU
+             "KH1234,KH07,4,1",               # decorated hostname
+             "n1,KH01,12,1"), bad)            # overlaps a-srv2 span 11-12
 r <- cops_racks_csv_import(bad, con = con)
 expect(!isTRUE(r$ok), "dirty file rejected")
 expect_equal(nrow(r$unmatched), 1L, "unmatched row reported")
 expect_equal(nrow(r$ambiguous), 1L, "ambiguous row reported")
-expect_equal(nrow(r$bmc_mismatch), 1L, "bmc_mismatch row reported")
+expect(any(grepl("invalid height", r$errors$detail)),
+       "invalid height row reported")
 expect(any(grepl("KH1234", r$errors$hostname)),
        "decorated rack-like hostname reported")
 expect(nrow(r$conflicts) >= 1L, "overlap with existing placement reported")
@@ -336,9 +344,9 @@ expect_equal(nrow(placements(con)), pre_count,
 upsert_srv(con, "a-i1", "imp1", bmc = "10.0.5.1")
 upsert_srv(con, "a-i2", "imp2", bmc = "10.0.5.2")
 clean <- file.path(tmp, "clean.csv")
-writeLines(c("hostname,KH,RU,H,bmc_ip",
-             "imp1,KH07,1,1,10.0.5.1",
-             "imp2,KH07,2,1,10.0.5.2"), clean)
+writeLines(c("hostname,KH,RU,H",
+             "imp1,KH07,1,1",
+             "imp2,KH07,2,1"), clean)
 r <- cops_racks_csv_import(clean, dry_run = FALSE, con = con)
 expect(isTRUE(r$ok) && r$placed == 2L, "valid import applies all rows")
 expect_equal(nrow(cops_registry_query(con,

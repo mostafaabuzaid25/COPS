@@ -20,6 +20,7 @@ Sys.setenv(COPS_LIB_DIR = tmp,
 for (f in c("utils.R", "site.R", "profile_registry.R",
             "notification_config.R", "notification_events.R",
             "notification_store.R", "notification_rules.R",
+            "notification_time.R",
             "notification_templates.R", "notification_delivery.R",
             "pagination.R", "workload_store.R", "workload_policy.R",
             "services/workload_service.R"))

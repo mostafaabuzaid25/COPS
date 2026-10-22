@@ -1,11 +1,11 @@
 # COPS Placement Truth
 
-Rack placement is owned by the registry: `rack_placements` (schema v15,
+Rack placement is owned by the registry: `rack_placements` (schema v15+,
 one row per placed asset) joined to `assets`. `inventory_rows` is a
 transactionally rebuilt *projection* of that join — a read model, never
 the authority. `racks.csv` is a controlled export/import artifact
-(`hostname,KH,RU,H,bmc_ip`, commissioned placements only), never a live
-write target. The cached `assets.inventory_state` /
+(`hostname,KH,RU,H` — schema v16, commissioned placements only), never a
+live write target. The cached `assets.inventory_state` /
 `in_inventory` / `inventory_present` / `rack` / `ru` / `height` mirrors
 are never authoritative.
 
@@ -23,15 +23,17 @@ assets as unracked and offered them "Assign to Rack".
 cops_inventory_mutate()  (the ONE write funnel — validation, overlap
     |                     check, lifecycle transitions, audit)
     v
-rack_placements ⋈ assets  (placement truth — registry schema v15)
+rack_placements ⋈ assets  (placement truth — registry schema v16)
     |
     v
 inventory_rows  (DELETE+INSERT in one transaction — readers always see
     |            the old or the new projection, never an empty table)
     |
     v
-racks.csv  (atomic 5-column export of commissioned placements —
-            operator import/export artifact, never authority)
+racks.csv  (atomic 4-column export of commissioned placements —
+            drained through the csv_sync_events outbox so a committed
+            change never leaves the file stale; operator import/export
+            artifact, never authority)
     |
     v
 assets.inventory_state / rack / ru / height  (cached mirrors)
@@ -48,7 +50,7 @@ identity on both sides). Placement still requires operator rack+RU — the
 hostname only resolves which live agent a no-BMC record refers to.
 
 `cops_inventory_live_sync()` (`R/inventory_live_sync.R`) writes **no CSV
-rows for identity** under v15: hostname/profile/BMC facts live on
+rows for identity** under v16: hostname/profile/BMC facts live on
 `assets` via heartbeat/enroll; sync refreshes the projection and
 re-exports only when the export text changed.  There is no append pass —
 an unplaced agent is simply an asset without a `rack_placements` row and
@@ -133,16 +135,16 @@ collisions are audited sync diagnostics.
 
 - `R/identity/identity_registry.R` — `rack_placements` schema,
   `cops_inventory_frame_db`, `cops_inventory_rows_refresh`,
-  `cops_placement_conflicts`, lifecycle accessors, v15 migration
+  `cops_placement_conflicts`, lifecycle accessors, v16 migration
 - `R/inventory_live_sync.R` — `cops_inventory_mutate` (the funnel),
   `cops_inventory_live_sync`, `cops_inventory_unplaced_search`
 - `R/inventory_csv.R` — `cops_racks_csv_export` / `_import` /
-  `_read`, `COPS_RACKS_CSV_COLUMNS` (the 5-column contract)
+  `_read`, `COPS_RACKS_CSV_COLUMNS` (the 4-column contract)
 - `R/rack_config.R` — `cops_inventory_frame`/`derive`,
   `cops_load_local_racks` (DB-backed on the canonical path)
 - `R/app_server.R` — Active Inventory table, `commission_open`, rack
   add/remove, `inventory_csv_warn` (export-failure notification)
-- `bin/cops-inventory-migrate` — v15 migration tool (dry-run/`--apply`,
+- `bin/cops-inventory-migrate` — v16 migration tool (dry-run/`--apply`,
   pre-migration backup, JSON report)
 - `bin/cops-inventory-reconcile` — read-only registry/CSV consistency
 

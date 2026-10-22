@@ -2084,10 +2084,14 @@ server <- function(input, output, session) {
     tagList(
       lapply(seq_len(nrow(rows)), function(i) {
         hn <- rows$hostname[i]
+        asg <- cops_or_dash(rows$bmc_ip_assigned[i], "")
+        det <- cops_or_dash(rows$agent_bmc_ip[i], "")
+        bmc_txt <- if (nzchar(asg)) sprintf("%s (assigned)", asg)
+          else if (nzchar(det)) sprintf("%s (detected)", det)
+          else "no BMC"
         tags$button(type = "button", class = "cops-commission-pick",
           `data-host` = hn,
-          sprintf("%s — %s", hn,
-                  if (nzchar(rows$bmc_ip[i])) rows$bmc_ip[i] else "no BMC"))
+          sprintf("%s — %s", hn, bmc_txt))
       }),
       tags$script(HTML(paste0(
         "$(document).off('click.copsRowPick').on('click.copsRowPick',",
@@ -3412,7 +3416,10 @@ server <- function(input, output, session) {
     if (is.null(node)) return()
     sel_loading(TRUE)
     sel_data(NULL)
-    job <- cops_sel_async_start(node, timeout = 15,
+    # 140s: worst case is OOB leg (60s) + agent leg (70s curl) — the UI
+    # must outlast both transports or it reports a false timeout while
+    # the fallback is still running.
+    job <- cops_sel_async_start(node, timeout = 140,
                                 actor = cops_or_dash(session_user(), ""))
     if (is.null(job)) {
       sel_loading(FALSE)
@@ -6042,6 +6049,43 @@ server <- function(input, output, session) {
     launch_embedded_console(node, "bmc_web", "bmc:web:open")
   })
 
+  # Canonical BMC assignment from the node drawer OOB card (schema v16).
+  # The inline input posts through cops_asset_bmc_assign() — the service
+  # re-checks asset:bmc:manage, normalizes, collision-checks and audits.
+  observeEvent(input$oob_bmc_assign_save, {
+    if (!cops_guard_capability(authenticated, session_user,
+                               "asset:bmc:manage", session,
+                               session_token)) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    aid <- cops_or_dash(det$asset$asset_id, "")
+    if (!nzchar(aid)) {
+      det <- tryCatch(cops_resolve_asset(node), error = function(e) NULL)
+      aid <- cops_or_dash(det$asset$asset_id, "")
+    }
+    if (!nzchar(aid)) {
+      showNotification("No registry asset bound to this node",
+                       type = "error", duration = 5)
+      return()
+    }
+    res <- tryCatch(cops_asset_bmc_assign(
+      aid, input$oob_bmc_assign_ip,
+      actor = cops_or_dash(session_user(), "operator")),
+      error = function(e) list(ok = FALSE, error = conditionMessage(e)))
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "BMC assignment failed"),
+                       type = "error", duration = 8)
+      return()
+    }
+    showNotification(sprintf("BMC %s %s",
+      if (nzchar(cops_or_dash(res$bmc_ip, ""))) res$bmc_ip
+      else "assignment cleared",
+      if (isTRUE(res$verified)) "(verified by agent)" else ""),
+      type = "message", duration = 5)
+    inv_table_trigger(inv_table_trigger() + 1L)
+  }, ignoreInit = TRUE)
+
   # VNC CONSOLE — distinct console_type "vnc" through the native-VNC path
   # (cops_console_start_vnc): a real VNC client on the management host, NOT
   # the Chromium BMC-web session.  Requires the explicit VNC capability; a
@@ -8218,10 +8262,12 @@ server <- function(input, output, session) {
                   div(class = "cops-asset-panel-eyebrow", "Active estate"),
                   tags$h3("Managed assets"),
                   tags$p(
-                    "Canonical racks.csv inventory. Live Agents silently refresh their hostname, BMC address, and Profile; physical rack placement remains operator-managed."
+                    "Canonical rack inventory — registry placement truth exported to racks.csv (hostname,KH,RU,H). Live agents report hostname, detected BMC, and profile; placement and the canonical BMC assignment remain operator-owned."
                   )
                 ),
-                span(class = "cops-asset-panel-chip", icon("circle-check"), " Validated records")
+                div(class = "cops-asset-panel-tools",
+                  uiOutput("cfg_inv_csv_sync"),
+                  span(class = "cops-asset-panel-chip", icon("circle-check"), " Validated records"))
               ),
               div(class = "cops-asset-toolbar",
                 div(class = "cops-asset-actions",
@@ -8298,7 +8344,9 @@ server <- function(input, output, session) {
   # --- Config: inventory export / import -----------------------------------
 
   # Canonical CSV export — exactly racks.csv content after a LOCAL live
-  # sync (registry + file only, never a network call).
+  # sync (registry + file only, never a network call).  The artifact is
+  # the 4-column contract (hostname,KH,RU,H) — copied verbatim so the
+  # download is byte-identical to the controlled export.
   output$cfg_inv_export_csv <- downloadHandler(
     filename = function() {
       paste0("cops-inventory-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".csv")
@@ -8308,10 +8356,12 @@ server <- function(input, output, session) {
       racks_path <- tryCatch(cops_racks_path(), error = function(e) NULL)
       tryCatch(cops_inventory_live_sync(racks_path),
                error = function(e) NULL)
-      frame <- tryCatch(cops_inventory_csv_read(racks_path),
-                        error = function(e) NULL)
-      if (is.null(frame)) { writeLines(COPS_INVENTORY_HEADER, file); return() }
-      write.csv(frame, file, row.names = FALSE, quote = FALSE, na = "")
+      if (!is.null(racks_path) && file.exists(racks_path)) {
+        writeLines(readLines(racks_path, warn = FALSE), file,
+                   useBytes = TRUE)
+      } else {
+        writeLines(COPS_RACKS_CSV_HEADER, file)
+      }
     },
     contentType = "text/csv"
   )
@@ -8468,7 +8518,11 @@ server <- function(input, output, session) {
     # One mutation path: lock + live overlay + backup + atomic write +
     # inventory_rows refresh + audit — imported rows bound to live agents
     # get live identity re-applied inside the same write.
-    res_mut <- cops_inventory_mutate(path, function(f) res$frame,
+    # v16: external CSV never writes BMC metadata — the imported frame's
+    # bmc_* cells are carried forward from the bound row (blank when the
+    # hostname binds nothing) inside the mutation closure.
+    res_mut <- cops_inventory_mutate(path,
+      function(f) cops_inventory_frame_strip_bmc(res$frame, f),
       actor = cops_or_dash(session_user(), "user"),
       op = "inventory_csv_import",
       create_infra = TRUE)
@@ -9140,6 +9194,8 @@ server <- function(input, output, session) {
       canProfile = isTRUE(session_capability_cached("agent:profile:manage")),
       profiles = as.list(COPS_AGENT_PROFILES),
       profileLabels = as.list(cops_profile_label_map()),
+      canBmcAssign = isTRUE(session_capability_cached("asset:bmc:manage")),
+      bmcAssignInput = "inv_bmc_assign",
       editInput = "inv_edit_row",
       delInput = "inv_del_row",
       emptyText = "No active inventory records",
@@ -9167,6 +9223,117 @@ server <- function(input, output, session) {
                "})();"),
         jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
   })
+
+  # Durable racks.csv outbox state (schema v16): a committed placement
+  # write whose export failed (or is queued) surfaces here until the
+  # drain succeeds — never a silent stale file.  Polled lightly and
+  # re-rendered on every inventory mutation.
+  csv_sync_tick <- reactivePoll(5000, session,
+    checkFunc = function() {
+      st <- tryCatch(cops_csv_sync_status(NULL), error = function(e) NULL)
+      if (is.null(st)) return("?")
+      paste(st$pending, st$failed, st$processing,
+            cops_or_dash(st$last_error, ""), sep = "|")
+    },
+    valueFunc = function() {
+      tryCatch(cops_csv_sync_status(NULL), error = function(e) NULL)
+    })
+  output$cfg_inv_csv_sync <- renderUI({
+    st <- csv_sync_tick()
+    inv_table_trigger()   # re-render on mutations too
+    if (is.null(st)) return(NULL)
+    if (isTRUE(st$failed > 0L)) {
+      return(span(class = "cops-asset-panel-chip is-warn",
+        icon("triangle-exclamation"),
+        sprintf(" racks.csv sync FAILED (%d) — %s", st$failed,
+                cops_or_dash(st$last_error, "see reconcile")),
+        title = sprintf("last error %s", cops_or_dash(st$last_error_at, ""))))
+    }
+    if (isTRUE(st$pending > 0L) || isTRUE(st$processing > 0L)) {
+      return(span(class = "cops-asset-panel-chip is-warn",
+        icon("rotate"),
+        sprintf(" racks.csv sync pending (%d)", st$pending + st$processing)))
+    }
+    span(class = "cops-asset-panel-chip", icon("file-circle-check"),
+         " racks.csv in sync")
+  })
+
+  # Canonical BMC assignment (schema v16): row-level control on Active
+  # Inventory (asset:bmc:manage).  The modal shows the current operator
+  # assignment plus the agent-reported address for context; Apply calls
+  # cops_asset_bmc_assign() — the service re-checks the capability,
+  # normalizes, collision-checks and audits the write.
+  inv_bmc_pending <- reactiveVal(NULL)
+  observeEvent(input$inv_bmc_assign, {
+    if (!session_capability_cached("asset:bmc:manage")) return()
+    aid <- cops_or_dash(as.character(input$inv_bmc_assign)[1L], "")
+    if (!nzchar(aid)) return()
+    a <- tryCatch(cops_registry_get_asset(aid), error = function(e) NULL)
+    if (is.null(a)) {
+      showNotification("Asset not found", type = "error", duration = 4)
+      return()
+    }
+    inv_bmc_pending(list(asset_id = aid))
+    hn <- cops_or_dash(a$canonical_hostname,
+        cops_or_dash(a$os_hostname,
+                     cops_or_dash(a$inventory_name, aid)))
+    kv <- function(lbl, val) div(class = "cops-commission-row",
+      style = "display:flex; justify-content:space-between; padding:2px 0;",
+      span(class = "cops-muted", lbl), tags$code(
+        if (nzchar(cops_or_dash(val, ""))) val else "—"))
+    showModal(modalDialog(
+      title = sprintf("Assign BMC — %s", hn),
+      size = "m",
+      easyClose = TRUE,
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("inv_bmc_save", "Save assignment",
+                     class = "btn btn-success")),
+      div(class = "cops-muted",
+          "The assignment is the canonical operator-owned BMC address — ",
+          "audited, collision-checked and preserved across heartbeats. ",
+          "The agent-reported address below is metadata only."),
+      br(),
+      kv("Asset", aid),
+      kv("Current assignment", cops_or_dash(a$bmc_ip_assigned, "")),
+      kv("Agent reported", cops_or_dash(a$agent_bmc_ip, "")),
+      kv("Verified", if (nzchar(cops_or_dash(a$bmc_ip_verified_at, "")))
+         cops_or_dash(a$bmc_ip_verified_at, "") else "no"),
+      textInput("inv_bmc_value", "BMC IP (blank clears the assignment)",
+                value = cops_or_dash(a$bmc_ip_assigned,
+                                     cops_or_dash(a$agent_bmc_ip, "")),
+                placeholder = "e.g. 10.0.0.1"),
+      textInput("inv_bmc_reason", "Audit note (optional)", value = "")
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$inv_bmc_save, {
+    staged <- inv_bmc_pending()
+    if (is.null(staged)) return()
+    if (!session_capability_cached("asset:bmc:manage")) {
+      showNotification("Not permitted: asset:bmc:manage",
+                       type = "error", duration = 5)
+      return()
+    }
+    inv_bmc_pending(NULL)
+    res <- tryCatch(cops_asset_bmc_assign(
+      staged$asset_id, input$inv_bmc_value,
+      actor = cops_or_dash(session_user(), "operator"),
+      reason = cops_or_dash(input$inv_bmc_reason, "")),
+      error = function(e)
+        list(ok = FALSE, error = conditionMessage(e)))
+    removeModal()
+    if (!isTRUE(res$ok)) {
+      showNotification(cops_or_dash(res$error, "BMC assignment failed"),
+                       type = "error", duration = 8)
+      return()
+    }
+    showNotification(sprintf("BMC %s %s",
+      if (nzchar(cops_or_dash(res$bmc_ip, ""))) res$bmc_ip else "assignment cleared",
+      if (isTRUE(res$verified)) "(verified by agent)" else ""),
+      type = "message", duration = 5)
+    inv_table_trigger(inv_table_trigger() + 1L)
+  }, ignoreInit = TRUE)
 
   # Batch profile apply on the Active Inventory table — the shared
   # confirm overlay + per-asset dispatch; selection is client-side.
@@ -9356,11 +9523,10 @@ server <- function(input, output, session) {
     # session — onFlushed lands after the rendered input binds.
     session$onFlushed(function()
       updateTextInput(session, "inv_form_ru", value = ""), once = TRUE)
-    # Rack choices come from the canonical file at open — never the
-    # browser's cached table.
-    racks_path <- cops_racks_path()
-    frame <- tryCatch(cops_inventory_csv_read(racks_path),
-                      error = function(e) NULL)
+    # Rack choices come from the canonical registry frame at open — never
+    # the browser's cached table, and never the 4-column file (it carries
+    # no rack metadata beyond placements).
+    frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     inv_edit_racks(cops_inventory_rack_names(frame))
     showModal(modalDialog(
       title = "Add Inventory Entry",
@@ -9395,10 +9561,26 @@ server <- function(input, output, session) {
     inv_edit_idx(NULL)
     racks_path <- cops_racks_path()
     # The editor must show canonical truth — force a LOCAL live sync
-    # (registry + file only, never a network call) before reading.
+    # (registry + file only, never a network call) before reading.  The
+    # frame comes from the registry projection (4-column racks.csv no
+    # longer carries the internal bmc_* cells — a file-derived frame
+    # would clear assignments on write-back).
     tryCatch(cops_inventory_live_sync_maybe(racks_path, force = TRUE),
              error = function(e) NULL)
-    frame <- cops_inventory_csv_read(racks_path)
+    frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
+    # The live claim key is the AGENT-reported BMC (agent_bmc_ip, v16) —
+    # the effective bmc_ip may be an operator assignment that
+    # legitimately differs from the agent's claim.  Captured before the
+    # FILE_COLUMNS subset below drops the extra frame column.
+    frame_agent_bmc <- if (!is.null(frame) && nrow(frame)) {
+      if ("agent_bmc_ip" %in% names(frame)) frame$agent_bmc_ip
+      else frame$bmc_ip
+    } else character(0)
+    if (!is.null(frame)) {
+      for (col in COPS_INVENTORY_FILE_COLUMNS)
+        if (!col %in% names(frame)) frame[[col]] <- ""
+      frame <- frame[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
+    }
     if (is.null(frame)) frame <- as.data.frame(setNames(
       replicate(length(COPS_INVENTORY_FILE_COLUMNS), character(0),
                 simplify = FALSE),
@@ -9408,8 +9590,8 @@ server <- function(input, output, session) {
     # height) and BMC credential metadata stay editable, per row.
     live_keys <- cops_inventory_live_keys()
     live_hosts <- cops_inventory_live_hosts()
-    row_bmc <- if (nrow(frame))
-      vapply(frame$bmc_ip, cops_bmc_ip_normalize, character(1))
+    row_bmc <- if (length(frame_agent_bmc))
+      vapply(frame_agent_bmc, cops_bmc_ip_normalize, character(1))
     else character(0)
     row_hn <- if (nrow(frame)) tolower(trimws(frame$hostname))
     else character(0)
@@ -9907,7 +10089,13 @@ server <- function(input, output, session) {
     # can never replace a live agent's BMC identity.
     live_keys <- cops_inventory_live_keys()
     live_hosts <- cops_inventory_live_hosts()
-    row_nbmc <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
+    # Live-bound keys on the AGENT-REPORTED bmc (v16): the projected
+    # bmc_ip may be the operator assignment, which legitimately differs
+    # from the agent's claim — assignment ≠ live-binding key.
+    row_nbmc <- cops_bmc_ip_normalize(
+      cops_or_dash(row$agent_bmc_ip, ""))
+    if (is.na(row_nbmc))
+      row_nbmc <- cops_bmc_ip_normalize(cops_or_dash(row$bmc_ip, ""))
     live_bound <- (!is.na(row_nbmc) && row_nbmc %in% live_keys) ||
       (is.na(row_nbmc) &&
        tolower(trimws(cops_or_dash(row$hostname, ""))) %in% live_hosts)
@@ -9920,8 +10108,7 @@ server <- function(input, output, session) {
         cops_inventory_revision_fast(cops_racks_path()),
         error = function(e) ""),
       live_keys = live_keys))
-    frame <- tryCatch(cops_inventory_csv_read(cops_racks_path()),
-                      error = function(e) NULL)
+    frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     inv_edit_racks(cops_inventory_rack_names(frame))
     id_field <- function(lbl, val) div(class = "cops-commission-row",
       style = "display:flex; justify-content:space-between; padding:2px 0;",

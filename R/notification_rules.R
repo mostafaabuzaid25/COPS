@@ -15,6 +15,7 @@ cops_notify_feed_for_event <- function(ev) {
     "SECURITY"  = "security_alerts",
     "SSH"       = "hardware_alerts",
     "BMC"       = "hardware_alerts",
+    "AGENT"     = "hardware_alerts",
     "SEL"       = "sel_alerts",
     "THERMAL"   = "hardware_alerts",
     "CPU"       = "hardware_alerts",

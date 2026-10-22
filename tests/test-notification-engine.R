@@ -14,6 +14,10 @@ suppressPackageStartupMessages({
 source("R/notification_email.R")
   source("R/auth_email.R")
   source("R/notification_delivery.R")
+  # Agent-registry liveness helpers — the heartbeat pass reuses the shared
+  # status-label/threshold contract instead of re-implementing timeout math.
+  source("R/identity/identity_registry.R")
+  source("R/agent_store.R")
   source("R/notification_engine.R")
   source("R/notification_digest.R")
   source("R/metric_registry.R")
@@ -194,6 +198,183 @@ main <- function() {
     !"sel_alerts" %in% names(cops_notify_schedule_reports(con, now2 + 299)),
     !length(unlist(cops_notify_schedule_reports(con, now2 + 300))))
   COPS_NOTIFICATION_CFG$rules$sel_alerts$repeat_minutes <<- NULL
+  cat("OK\n")
+
+  cat("agent heartbeat liveness state machine: ")
+  nowz <- function(secs = 0) format(Sys.time() - secs, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  agent_asset <- function(id, age, lc = "commissioned", st = "healthy",
+                          host = paste0("h-", id), agent = paste0("ag-", id)) {
+    list(asset_id = id, agent_id = agent, inventory_name = host,
+         status = st, lifecycle_state = lc, last_seen = nowz(age),
+         profile = "compute", cluster = "Pioneer",
+         desired_version = NA, installed_version = "1",
+         certificate_expiry = NA, last_update_result = "")
+  }
+  DBI::dbExecute(con, "DELETE FROM events")
+  DBI::dbExecute(con, "DELETE FROM outbox")
+  # Baseline seeding (documented choice): an asset first observed already
+  # offline must NOT alert — first observation is indistinguishable from
+  # "was offline before tracking existed", so the pass seeds state and only
+  # alerts on a transition from a previously seen non-offline state.
+  seeded <- cops_notify_agent_liveness(con, list(
+    agent_asset("a1", 0), agent_asset("a2", 9000),
+    agent_asset("a3", 9000, lc = "decommissioned", st = "retired"),
+    agent_asset("a4", 9000, lc = "retired", st = "retired"),
+    agent_asset("a5", 9000, agent = ""),                     # no agent binding
+    agent_asset("a6", 0, st = "enrollment_pending")))        # pending enrollment
+  stopifnot(length(seeded$events) == 0L,
+    identical(seeded$state$a1$state, "ok"),
+    identical(seeded$state$a2$state, "offline"),
+    is.null(seeded$state$a3), is.null(seeded$state$a4),
+    is.null(seeded$state$a5), is.null(seeded$state$a6))
+  # ok -> offline fires AGENT_OFFLINE once; a2 (still offline) stays quiet.
+  tr <- cops_notify_agent_liveness(con, list(agent_asset("a1", 8000), agent_asset("a2", 9000)), seeded$state)
+  stopifnot(length(tr$events) == 1L,
+    tr$events[[1]]$event_type == "AGENT_OFFLINE",
+    tr$events[[1]]$category == "AGENT",
+    tr$events[[1]]$severity == "WARNING",
+    tr$events[[1]]$hostname == "h-a1",
+    identical(cops_notify_feed_for_event(tr$events[[1]]), "hardware_alerts"),
+    identical(cops_notify_template_for(tr$events[[1]]), "agent_offline"))
+  stored <- cops_notify_store_event(tr$events[[1]], con)
+  cops_notify_queue_event(stored, con)
+  stopifnot(DBI::dbGetQuery(con,
+    "SELECT count(*) n FROM outbox WHERE template = 'agent_offline'")$n >= 1L,
+    identical(cops_or_dash(tr$events[[1]]$metadata$condition, ""), "agent_offline"),
+    identical(cops_or_dash(tr$events[[1]]$metadata$asset_id, ""), "a1"))
+  # Repeated evaluation of the same offline state dedupes — no second event
+  # or message while the incident is open.
+  rep1 <- cops_notify_agent_liveness(con, list(agent_asset("a1", 8100), agent_asset("a2", 9100)), tr$state)
+  stopifnot(length(rep1$events) == 0L)
+  queued_before <- DBI::dbGetQuery(con,
+    "SELECT count(*) n FROM outbox WHERE template = 'agent_offline'")$n
+  stored2 <- cops_notify_store_event(tr$events[[1]], con)
+  cops_notify_queue_event(stored2, con)
+  stopifnot(DBI::dbGetQuery(con,
+    "SELECT count(*) n FROM outbox WHERE template = 'agent_offline'")$n == queued_before,
+    DBI::dbGetQuery(con,
+      "SELECT occurrence_count n FROM events WHERE event_type = 'AGENT_OFFLINE'")$n == 2L)
+  # offline -> stale records the state but must NOT recover (not "ok").
+  st <- cops_notify_agent_liveness(con, list(agent_asset("a1", 1000)), rep1$state)
+  stopifnot(length(st$events) == 0L, identical(st$state$a1$state, "stale"),
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM events WHERE event_type='AGENT_OFFLINE' AND status='OPEN'")$n == 1L)
+  # stale -> ok closes the incident with a RECOVERY mail (an incident exists).
+  rc <- cops_notify_agent_liveness(con, list(agent_asset("a1", 5)), st$state)
+  stopifnot(length(rc$events) == 1L, rc$events[[1]]$event_type == "RECOVERY",
+    identical(cops_notify_template_for(rc$events[[1]]), "agent_recovered"))
+  cops_notify_queue_event(cops_notify_store_event(rc$events[[1]], con), con)
+  stopifnot(DBI::dbGetQuery(con,
+    "SELECT count(*) n FROM outbox WHERE template = 'agent_recovered'")$n >= 1L,
+    DBI::dbGetQuery(con, "SELECT status FROM events WHERE event_type='AGENT_OFFLINE'")$status == "RECOVERED")
+  # ok -> ok with no incident must NOT emit a recovery.
+  nr <- cops_notify_agent_liveness(con, list(agent_asset("a1", 5)), rc$state)
+  stopifnot(length(nr$events) == 0L)
+  # Decommissioned/retired assets never alert, even after being tracked: a
+  # tracked asset that is retired drops its state and silently resolves an
+  # open incident.
+  tr2 <- cops_notify_agent_liveness(con, list(agent_asset("a2", 0)), rep1$state)
+  stopifnot(length(tr2$events) == 0L)          # a2: offline->ok, no incident -> silent
+  tr3 <- cops_notify_agent_liveness(con, list(agent_asset("a2", 8000)), tr2$state)
+  stopifnot(length(tr3$events) == 1L)          # now tracked ok -> offline fires
+  cops_notify_store_event(tr3$events[[1]], con)
+  retired <- cops_notify_agent_liveness(con,
+    list(agent_asset("a2", 8000, lc = "decommissioned", st = "retired")), tr3$state)
+  stopifnot(length(retired$events) == 0L, is.null(retired$state$a2),
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM events WHERE event_type='AGENT_OFFLINE' AND status IN ('OPEN','ACKNOWLEDGED')")$n == 0L)
+  # Threshold change respected: shrink offline_sec and a previously-healthy
+  # heartbeat age now maps to the offline state (helper contract, not local math).
+  saved_thresholds <- cops_agent_thresholds()
+  COPS_SITE$agent_stale_sec <<- 20
+  COPS_SITE$agent_offline_sec <<- 60
+  th_pass <- cops_notify_agent_liveness(con, list(agent_asset("b1", 30)), list())
+  stopifnot(identical(th_pass$state$b1$state, "stale"),   # 30s > 20s stale, < 60s offline
+    length(th_pass$events) == 0L)                         # first-seen stale: seed, no alert
+  th_pass2 <- cops_notify_agent_liveness(con, list(agent_asset("b1", 70)), th_pass$state)
+  stopifnot(identical(th_pass2$state$b1$state, "offline"),
+    length(th_pass2$events) == 1L)                        # stale -> offline fires
+  COPS_SITE$agent_stale_sec <<- saved_thresholds$stale_sec
+  COPS_SITE$agent_offline_sec <<- saved_thresholds$offline_sec
+  # Maintenance suppression: an OPEN Slurm maintenance incident covering the
+  # node suppresses the offline fire and freezes the tracked state so the
+  # alert still arms for after the window.
+  maint_ev <- cops_notify_event("SLURM_NODE_STATE", "SLURM", "INFO", "OPEN",
+    "h-m1 entered maintenance drain", hostname = "h-m1",
+    metadata = list(condition = "maintenance"))
+  cops_notify_store_event(maint_ev, con)
+  m_seed <- cops_notify_agent_liveness(con, list(agent_asset("m1", 0)), list())
+  stopifnot(identical(m_seed$state$m1$state, "ok"))
+  m_off <- cops_notify_agent_liveness(con, list(agent_asset("m1", 9000)), m_seed$state)
+  stopifnot(length(m_off$events) == 0L,
+    identical(m_off$state$m1$state, "ok"))                # frozen, not "offline"
+  cops_notify_resolve_event(maint_ev$fingerprint, con)
+  m_after <- cops_notify_agent_liveness(con, list(agent_asset("m1", 9000)), m_off$state)
+  stopifnot(length(m_after$events) == 1L,
+    m_after$events[[1]]$event_type == "AGENT_OFFLINE")    # fires once maintenance ends
+  cat("OK\n")
+
+  cat("liveness pass through cops_notify_process_snapshot: ")
+  saved_assets_fn <- cops_notify_agent_assets
+  cops_notify_agent_assets <<- function() list(agent_asset("e1", 0))
+  DBI::dbExecute(con, "DELETE FROM events")
+  snap_good <- snap(node())
+  invisible(cops_notify_process_snapshot(snap_good, NULL, con, dispatch = FALSE))
+  checkpoint <- readRDS(COPS_SITE$notify_snapshot)
+  stopifnot(identical(checkpoint$agent_liveness$e1$state, "ok"))   # state rides the snapshot checkpoint
+  cops_notify_agent_assets <<- function() list(agent_asset("e1", 9000))
+  evs <- cops_notify_process_snapshot(snap_good, NULL, con, dispatch = FALSE)
+  stopifnot(any(vapply(evs, function(e) identical(e$event_type, "AGENT_OFFLINE"), logical(1))),
+    DBI::dbGetQuery(con, "SELECT count(*) n FROM events WHERE event_type='AGENT_OFFLINE' AND status='OPEN'")$n == 1L)
+  # Second identical tick: dedupe holds (occurrence_count bumps, no dup row).
+  invisible(cops_notify_process_snapshot(snap_good, NULL, con, dispatch = FALSE))
+  stopifnot(DBI::dbGetQuery(con, "SELECT count(*) n FROM events WHERE event_type='AGENT_OFFLINE'")$n == 1L)
+  # A registry failure must not abort the other passes or lose state.
+  cops_notify_agent_assets <<- function() stop("registry unavailable")
+  evs2 <- cops_notify_process_snapshot(snap_good, NULL, con, dispatch = FALSE)
+  stopifnot(is.list(evs2))
+  cops_notify_agent_assets <<- saved_assets_fn
+  cat("OK\n")
+
+  cat("error_summary sanitization strips credential-shaped strings: ")
+  dirty <- paste("sendmail failure:", "password=hunter2",
+    "smtp_token: abcDEF123", "user:s3cret@relay",
+    "Bearer eyJhbGciOiJIUzI1NiJ9.payload", "enr-a1b2c3d4e5f6a7b8c9d0e1f2")
+  clean <- cops_sanitize_error(dirty)
+  stopifnot(!grepl("hunter2|abcDEF123|s3cret|eyJhbGci|a1b2c3d4e5f6a7b8", clean),
+    grepl("REDACTED", clean))
+  mid <- paste0("MSG-SANIT-", as.integer(Sys.time()))
+  DBI::dbExecute(con,
+    "INSERT INTO outbox (message_id, template, recipient, subject, status, created_at)
+     VALUES (?,?,?,?,?,?)",
+    params = list(mid, "test_email", "ops@example.edu", "sanit", "SENDING", nowz()))
+  cops_notify_record_attempt(mid, "FAILED", error = dirty,
+    transport = "local_sendmail", response = dirty, con = con)
+  cops_notify_update_message(mid, "RETRY", error = dirty, con = con)
+  stored_err <- DBI::dbGetQuery(con,
+    "SELECT error_summary FROM outbox WHERE message_id = ?", params = list(mid))$error_summary
+  att_err <- DBI::dbGetQuery(con,
+    "SELECT error_summary, transport_response FROM delivery_attempts WHERE message_id = ?",
+    params = list(mid))
+  stopifnot(!grepl("hunter2|s3cret|eyJhbGci", stored_err),
+    !grepl("hunter2|s3cret|eyJhbGci", att_err$error_summary[1]),
+    !grepl("hunter2|s3cret|eyJhbGci", att_err$transport_response[1]),
+    is.na(cops_sanitize_error(NULL)), is.na(cops_sanitize_error(NA)))
+  DBI::dbExecute(con, "DELETE FROM outbox WHERE message_id = ?", params = list(mid))
+  cat("OK\n")
+
+  cat("agent template rendering escapes hostile values: ")
+  hostile <- cops_notify_template_samples()$agent_offline
+  hostile$hostname <- "comp<img src=x onerror=alert(1)>"
+  hostile$profile <- "gpu<script>"
+  hostile$cluster <- "P\"><svg>"
+  hostile$details <- "heart<beat>&\"quotes\""
+  rendered <- cops_notification_render("agent_offline", hostile, html = TRUE)
+  stopifnot(!grepl("<img src=x|gpu<script>|heart<beat>", rendered$html, fixed = FALSE),
+    grepl("&lt;img", rendered$html, fixed = TRUE) || grepl("&lt;", rendered$html, fixed = TRUE),
+    !grepl("\n", rendered$subject), nzchar(rendered$text))
+  rec_render <- cops_notification_render("agent_recovered",
+    cops_notify_template_samples()$agent_recovered, html = TRUE)
+  stopifnot(nzchar(rec_render$html), nzchar(rec_render$text),
+    grepl("RECOVERED", rec_render$subject, fixed = TRUE))
   cat("OK\n")
 
   cat("CLI drains existing mail when collection is missing: ")

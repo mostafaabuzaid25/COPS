@@ -280,7 +280,7 @@ res <- cops_inventory_mutate(csv, function(inventory) {
 }, actor = "test", op = "inventory_row_save")
 expect_true(res$ok, "live-bound operator-field save succeeds")
 # v15: placement truth is the registry; the export carries only the
-# 5-column contract.  Operator credential fields live on the asset.
+# 4-column contract.  Operator credential fields live on the asset.
 rows <- cops_inventory_csv_read(csv)
 r <- rows[rows$hostname == "live001", ]
 expect_equal(nrow(r), 1L, "live row still singular")

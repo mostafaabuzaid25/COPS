@@ -4,7 +4,7 @@
 #
 # Fixture registry + fixture CSV only — never production state.
 # Placement truth is `rack_placements`; `inventory_rows` is the DB
-# projection; racks.csv is a derived 5-column export of commissioned
+# projection; racks.csv is a derived 4-column export of commissioned
 # placements only.  Live sync never writes the CSV for identity — it
 # refreshes the projection and re-exports only when the export text
 # changed.  Covers the spec matrix:
@@ -96,7 +96,7 @@ expect_true(!cops_asset_is_racked("node-comp500", con),
             "unplaced live asset is not racked")
 
 # =============================================================================
-# Commission through the funnel -> placement + lifecycle + 5-col export
+# Commission through the funnel -> placement + lifecycle + 4-col export
 # =============================================================================
 cops_registry_upsert_asset(live_agent(
   "node-comp401", "agent-comp401", "comp401", "10.0.223.41",
@@ -119,8 +119,8 @@ expect_equal(pl$ru, "20", "placement RU")
 expect_equal(cops_asset_lifecycle("node-comp401", con), "commissioned",
              "commissioned lifecycle")
 rows <- csv_rows()
-expect_equal(names(rows), c("hostname", "KH", "RU", "H", "bmc_ip"),
-             "export is the 5-column contract")
+expect_equal(names(rows), c("hostname", "KH", "RU", "H"),
+             "export is the 4-column contract")
 r401 <- rows[rows$hostname == "comp401", , drop = FALSE]
 expect_equal(nrow(r401), 1L, "commissioned row exported")
 expect_equal(r401$RU, "20", "exported RU")
@@ -134,9 +134,9 @@ cops_registry_upsert_asset(list(
 rep2 <- cops_inventory_live_sync(csv)
 expect_true(rep2$changed, "identity change marks export changed")
 rows <- csv_rows()
-r401 <- rows[rows$bmc_ip == "10.0.223.41", , drop = FALSE]
-expect_equal(r401$hostname, "comp401-renamed",
-             "export follows live canonical hostname")
+r401 <- rows[rows$hostname == "comp401-renamed", , drop = FALSE]
+expect_equal(nrow(r401), 1L,
+             "export follows live canonical hostname (bmc no longer exported)")
 pl <- cops_asset_placement("node-comp401", con)
 expect_equal(pl$rack, "KH08", "placement rack preserved through rename")
 expect_equal(pl$ru, "20", "placement RU preserved")

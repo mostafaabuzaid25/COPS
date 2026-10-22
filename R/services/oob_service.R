@@ -72,8 +72,15 @@ cops_oob_endpoint <- function(node) {
 
   bmc_ip <- ""
   if (!is.null(asset)) {
-    cand <- cops_registry_str(asset$bmc_ip)
-    if (!is.na(cand) && cops_validate_bmc_ipv4(cand)) bmc_ip <- cand
+    # v16 precedence: the canonical operator assignment
+    # (bmc_ip_assigned — mirrored to bmc_ip) wins; the agent-reported
+    # address is a transport fallback only.
+    for (f in c("bmc_ip_assigned", "bmc_ip", "agent_bmc_ip")) {
+      cand <- cops_registry_str(asset[[f]])
+      if (!is.na(cand) && cops_validate_bmc_ipv4(cand)) {
+        bmc_ip <- cand; break
+      }
+    }
   }
   inv <- NULL
   if (!nzchar(bmc_ip) || !is.null(asset)) {

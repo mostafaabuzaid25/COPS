@@ -75,6 +75,11 @@ COPS_PERMISSIONS <- list(
   # authority).
   inventory.view             = "inventory.view",
   inventory.commission       = "inventory.commission",
+  # Canonical operator BMC assignment (schema v16): writes
+  # assets.bmc_ip_assigned — audited, collision-checked, heartbeat-proof.
+  # Separate from inventory.commission: viewing/commissioning never
+  # implies BMC-address authority.
+  asset.bmc.manage           = "asset.bmc.manage",
   agent.profile.manage       = "agent.profile.manage"
 )
 
@@ -89,6 +94,7 @@ COPS_ROLE_PERMISSIONS <- list(
                "collection.run",
                "agent.read", "identity.read", "vm.read",
                "inventory.view", "inventory.commission",
+               "asset.bmc.manage",
                "agent.profile.manage",
                "oob.view", "oob.sel.read", "oob.sol.open",
                "oob.power.status", "oob.idrac.open", "oob.kvm.open",
@@ -168,6 +174,7 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   inventory.import  = "inventory:import",
   inventory.view             = "inventory:view",
   inventory.commission       = "inventory:commission",
+  asset.bmc.manage           = "asset:bmc:manage",
   agent.profile.manage       = "agent:profile:manage"
 )
 

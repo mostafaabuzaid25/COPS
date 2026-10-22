@@ -679,6 +679,20 @@ cops_snapshot_infra_latest <- function(con = NULL) {
   ))
 }
 
+#' Latest normalized node row per node — one row per managed server.
+#' Same read contract as cops_snapshot_infra_latest(); used by diagnostics
+#' (bin/cops-telemetry-audit) that need the newest stored metric row.
+cops_snapshot_node_latest <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  DBI::dbGetQuery(con, paste(
+    "SELECT h.* FROM node_history h JOIN node_latest l",
+    "ON h.history_id = l.history_id ORDER BY h.node ASC"
+  ))
+}
+
 cops_snapshot_storage_stats <- function(con = NULL) {
   own <- is.null(con)
   if (own) con <- cops_snapshot_db()

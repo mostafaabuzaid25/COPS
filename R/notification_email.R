@@ -439,6 +439,72 @@ cops_email_build_recovery <- function(data) {
   msg
 }
 
+#' Agent heartbeat lost — the registry's assets.last_seen crossed the shared
+#' offline threshold. Meta carries the fields the mission requires:
+#' hostname, asset_id, last heartbeat, offline threshold, profile, cluster.
+cops_email_build_agent_offline <- function(data) {
+  md <- cops_email_metadata_of(data)
+  msg <- cops_email_message(
+    kind = "agent_offline",
+    title = paste0(cops_or_dash(data$hostname, "host"), " agent is offline"),
+    tone = "warning",
+    summary = cops_or_dash(data$details, data$summary),
+    eyebrow = "AGENT LIVENESS",
+    meta = list(
+      Host = data$hostname, `Asset ID` = cops_or_dash(data$asset_id, md$asset_id),
+      `Last heartbeat` = cops_email_time(cops_or_dash(data$agent_last_seen,
+        cops_or_dash(md$last_heartbeat, ""))),
+      `Offline threshold` = paste0(cops_or_dash(data$agent_offline_sec,
+        cops_or_dash(md$offline_threshold_sec, "")), "s"),
+      Profile = cops_or_dash(data$profile, md$profile), Cluster = data$cluster,
+      `Previous state` = data$previous_value,
+      `First detected` = cops_email_time(data$first_seen),
+      `Last observed` = cops_email_time(data$last_seen)),
+    sections = list(cops_email_section("What this means", body = paste0(
+      "The management registry has not received a heartbeat from this node's ",
+      "cops-agent within the configured offline window. The authoritative ",
+      "liveness signal is the registry heartbeat (assets.last_seen), not an ",
+      "SSH or BMC probe."))),
+    action = data$recommendation,
+    link = cops_email_link(data$cops_url),
+    identifier = data$event_id,
+    footnote = NULL)
+  msg$subject <- cops_email_subject("warning", "AGENT",
+    paste0(cops_or_dash(data$hostname, "host"), " — agent offline"))
+  msg
+}
+
+#' Agent heartbeat resumed — closes an OPEN AGENT_OFFLINE incident.
+cops_email_build_agent_recovered <- function(data) {
+  md <- cops_email_metadata_of(data)
+  msg <- cops_email_message(
+    kind = "agent_recovered",
+    title = paste0(cops_or_dash(data$hostname, "host"), " agent heartbeat resumed"),
+    tone = "recovered",
+    summary = data$summary,
+    eyebrow = "AGENT LIVENESS · RECOVERY",
+    meta = list(
+      Host = data$hostname, `Asset ID` = cops_or_dash(data$asset_id, md$asset_id),
+      `Last heartbeat` = cops_email_time(cops_or_dash(data$agent_last_seen,
+        cops_or_dash(md$last_heartbeat, ""))),
+      `Offline threshold` = paste0(cops_or_dash(data$agent_offline_sec,
+        cops_or_dash(md$offline_threshold_sec, "")), "s"),
+      Profile = cops_or_dash(data$profile, md$profile), Cluster = data$cluster,
+      `Original condition` = data$original_summary,
+      `First detected` = cops_email_time(data$first_seen),
+      Recovered = cops_email_time(data$resolved_at),
+      Duration = data$duration,
+      Occurrences = data$occurrence_count),
+    sections = list(cops_email_section("Resolution", body = data$details)),
+    action = data$recommendation,
+    link = cops_email_link(data$cops_url),
+    identifier = data$event_id,
+    footnote = NULL)
+  msg$subject <- cops_email_subject("recovered", "AGENT",
+    paste0(cops_or_dash(data$hostname, "host"), " — agent heartbeat resumed"))
+  msg
+}
+
 cops_email_build_sel_alert <- function(data) {
   msg <- cops_email_message(
     kind = "sel_alert",
@@ -877,12 +943,9 @@ cops_email_build_rule_batch <- function(rows, rule, start_text, end_text,
 # ---------------------------------------------------------------------------
 # Feed digests
 # ---------------------------------------------------------------------------
-
-cops_notify_feed_label <- function(feed) {
-  label <- unname(COPS_NOTIFY_FEED_LABELS[feed])
-  if (is.na(label)) label <- tools::toTitleCase(gsub("_", " ", feed, fixed = TRUE))
-  label
-}
+# cops_notify_feed_label() lives in notification_config.R — the shared
+# definition every load order resolves (it was duplicated here and in
+# notification_ui.R, where source order decided which copy won).
 
 #' Structured per-feed digest message from a cops_notify_feed_events() frame.
 cops_email_build_digest <- function(events, feed, window_start, window_end,

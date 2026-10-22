@@ -113,7 +113,11 @@ cops_notify_queue_event <- function(ev, con = NULL) {
 }
 
 cops_notify_template_for <- function(ev) {
-  if (ev$category == "RECOVERY" || ev$event_type == "RECOVERY") return("recovery")
+  if (ev$category == "RECOVERY" || ev$event_type == "RECOVERY") {
+    if (identical(ev$category, "AGENT")) return("agent_recovered")
+    return("recovery")
+  }
+  if (ev$category == "AGENT") return("agent_offline")
   if (ev$category == "AUTH") {
     switch(ev$event_type,
       "ACCESS_APPROVED" = "access_approved",

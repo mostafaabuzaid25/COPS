@@ -148,23 +148,31 @@ call.
 - **BMC identity**: verified asset `bmc_ip` → inventory `bmc_ip` →
   exact-key `bmc_map` binding on canonical names/aliases.  No hostname
   transforms.  IPv4-validated.
-- **BMC-IP live inventory synchronization**: the agent reports its
-  in-band `ipmitool lan print` BMC address (`bmc_ip`/`bmc_ip_source`/
-  `bmc_ip_detected_at`, cached hourly);
-  `cops_inventory_live_sync()` (R/inventory_live_sync.R) binds every
-  live agent to committed inventory rows on the normalized BMC IP —
-  the sole live-binding key (never hostname/alias).  Sync preserves
-  operator-owned rack/RU/height and bmc credentials, updates
-  hostname/profile to live truth, leaves offline rows untouched, and
-  appends unplaced rows for live agents with no match.  It runs
-  coalesced (dirty-mark + `COPS_INV_SYNC_MIN_INTERVAL`), writes via
-  `cops_inventory_write()` only on real changes, journals automatic
-  identity edits, and audits BMC collisions.  Unplaced agents appear
-  in Active Inventory with a **Not placed** LOCATION and commission
-  through the commission modal's bounded row search.  Batch profile
-  assignment uses desired-state `profile_jobs` (`PROFILE_*`)
-  completed by heartbeat-reported effective state, gated by
-  `agent:profile:manage`.
+- **BMC-IP live inventory synchronization** (schema v16): the agent
+  reports its in-band `ipmitool lan print` BMC address
+  (`agent_bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at`);
+  `cops_inventory_live_sync()` (R/inventory_live_sync.R) binds live
+  agents to registry assets on the normalized BMC IP — the sole
+  live-binding key (never hostname/alias).  Placement truth is
+  `rack_placements`; `inventory_rows` is a transactionally rebuilt
+  projection; `racks.csv` is a derived **4-column** export
+  (`hostname,KH,RU,H`, commissioned placements only) drained through
+  the durable `csv_sync_events` outbox — every committed placement
+  mutation queues an event in the same transaction, so a failed export
+  can never leave the file permanently stale (retry:
+  `bin/cops-inventory-reconcile --sync` / maintenance /
+  `GET /api/v1/inventory/csv-sync`).  The operator's canonical BMC is
+  `assets.bmc_ip_assigned` (`POST /api/v1/assets/<id>/bmc`,
+  `asset:bmc:manage`, audited + collision-checked + preserved across
+  heartbeats); the effective read model is
+  `COALESCE(assigned, agent, legacy bmc_ip)`.  Sync preserves
+  operator-owned rack/RU/height, BMC assignment and credentials,
+  leaves offline rows untouched, and never appends CSV rows — an
+  unplaced agent is simply an asset without a `rack_placements` row,
+  surfaced under **Not placed** and commissioned through the modal's
+  bounded row search.  Batch profile assignment uses desired-state
+  `profile_jobs` (`PROFILE_*`) completed by heartbeat-reported
+  effective state, gated by `agent:profile:manage`.
 - **Credentials**: root-only `site$bmc_creds_file`
   (`COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`, default
   `/etc/cops-hpc/bmc_creds.json`) with `node_credentials` name→profile

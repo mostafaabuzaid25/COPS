@@ -230,7 +230,7 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "",
 
   operation_card <- cops_notify_overview_card("Operation",
     div(class = "cops-notify-operation-copy",
-      p(icon("circle-info"), "Notifications are delivered by the cops-notify
+      p(icon("circle-info"), "Notifications are dispatched by the cops-notify
         worker. The outbox queue retries failed deliveries and enforces
         per-recipient caps before local sendmail is invoked.")),
     div(class = "cops-notify-actions",
@@ -247,7 +247,7 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "",
     div(class = "cops-ds-card-header", "How this system behaves"),
     div(class = "cops-ds-card-body cops-notify-help",
       tags$ul(
-        tags$li(icon("database"), "Every outgoing mail is first recorded in the outbox queue, then delivered by the worker."),
+        tags$li(icon("database"), "Every outgoing mail is first recorded in the outbox queue, then handed to local sendmail by the worker."),
         tags$li(icon("shield-halved"), "Per-recipient flood protection caps sends per hour and per queue depth."),
         tags$li(icon("rotate"), "Failed deliveries retry with the configured delays until the attempt cap, then mark FAILED."),
         tags$li(icon("circle-info"), "Acceptance by local sendmail confirms submission only — it is not an inbox-delivery guarantee."))))
@@ -280,15 +280,8 @@ COPS_NOTIFY_DELIVERY_PAGE_SIZES <- c(25L, 50L, 100L)
 #' JS-safe identifier for inline row-action inputs.
 cops_notify_js_id <- function(x) gsub("[^A-Za-z0-9_.:-]", "", cops_or_dash(x, ""))
 
-#' Feed/template display label — falls back to a de-underscored name when the
-#' email layer (COPS_NOTIFY_FEED_LABELS) is not loaded.
-cops_notify_feed_label <- function(nm) {
-  lab <- if (exists("COPS_NOTIFY_FEED_LABELS") &&
-             nm %in% names(COPS_NOTIFY_FEED_LABELS)) {
-    COPS_NOTIFY_FEED_LABELS[[nm]]
-  } else NULL
-  cops_or_dash(lab, gsub("_", " ", nm, fixed = TRUE))
-}
+#' Feed/template display label — single definition in notification_config.R
+#' (was duplicated here and in notification_email.R).
 
 #' Filter bar for the deliveries audit table — the status/search/range inputs
 #' live in the static shell (they survive lazy re-renders and keep focus while
@@ -530,7 +523,7 @@ cops_notify_template_preview <- function(template, rendered) {
     conditionalPanel("input.notify_template_mode === 'text'",
       tags$pre(class = "cops-notify-template-text", rendered$text)),
     p(class = "cops-muted",
-      "Test send is always delivered to the pinned test recipient"))
+      "Test send is always addressed to the pinned test recipient"))
 }
 
 # --- Settings & Routing -------------------------------------------------------

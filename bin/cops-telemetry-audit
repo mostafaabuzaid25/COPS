@@ -1,0 +1,269 @@
+#!/usr/bin/env Rscript
+# bin/cops-telemetry-audit — read-only audit of the CPU/memory telemetry chain.
+#
+# For every commissioned/live agent asset it reports where the CPU-utilization
+# value was lost: agent heartbeat, OS collector record, agent utilization
+# block, IPMI SDR fallback, merged envelope, snapshot history.
+#
+# READ-ONLY: opens the agent registry, the snapshot-history DB, the merged
+# collection snapshot, and racks.csv.  It NEVER contacts a live agent.
+#
+# Usage:
+#   bin/cops-telemetry-audit [--racks <racks.csv>] [--json] [--all]
+#
+#   --racks <path>  inventory copy to scope assets against (default: the
+#                   configured COPS_RACKS_FILE / config/racks.csv)
+#   --json          emit one JSON array instead of a text table
+#   --all           include non-commissioned assets too (default: live/
+#                   commissioned agent assets only)
+#
+# Failure-stage vocabulary:
+#   agent_offline          heartbeat age exceeds COPS_AGENT_OFFLINE_SEC
+#   collector_not_enabled  no OS ("ssh" domain) record in the latest snapshot
+#   no_agent_metric        OS record exists but carries no utilization block
+#                          (agent older than the utilization contract)
+#   ipmi_only              CPU % comes only from IPMI SDR text, not the agent
+#   warming_up             agent reported its first-sample window
+#   stale                  evidence exists but is older than the source window
+#   error                  agent collector reported a failure
+#   ok                     agent-supplied CPU % is present and fresh
+#
+# Exit codes: 0 when every audited asset is "ok", 1 otherwise (2 = usage).
+
+options(no.readline = TRUE, width = 220)
+
+args <- commandArgs(trailingOnly = TRUE)
+json_out <- any(args == "--json")
+show_all <- any(args == "--all")
+racks_path <- NULL
+if ("--racks" %in% args) {
+  i <- which(args == "--racks")[1L]
+  if (i >= length(args)) {
+    cat("usage: cops-telemetry-audit [--racks <racks.csv>] [--json] [--all]\n",
+        file = stderr())
+    quit(status = 2)
+  }
+  racks_path <- args[i + 1L]
+}
+if (any(args == "--help" | args == "-h")) {
+  cat("usage: cops-telemetry-audit [--racks <racks.csv>] [--json] [--all]\n")
+  quit(status = 0)
+}
+
+repo <- Sys.getenv("COPS_BASE", Sys.getenv("COPS_APP_DIR", "/opt/COPS"))
+if (dir.exists(repo)) setwd(repo)
+
+if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
+
+suppressPackageStartupMessages({
+  library(jsonlite)
+})
+
+source("R/site.R")
+source("R/utils.R")
+source("R/profile_registry.R")   # node_ui's COPS_PROFILE_CHOICES needs labels
+source("R/collect.R")            # COPS_MERGED_DIR, cops_read_inventory, cops_source_max_age
+source("R/identity/identity_registry.R")
+source("R/agent_store.R")        # cops_agent_thresholds
+source("R/snapshot_history.R")   # cops_snapshot_node_latest
+source("R/node_ui.R")            # cops_metric_display (pure — no Shiny calls)
+
+num1 <- function(x) {
+  v <- suppressWarnings(as.numeric(if (is.null(x)) NA_real_ else x[1L]))
+  if (!length(v) || !is.finite(v)) NA_real_ else v
+}
+str1 <- function(x, default = "") {
+  v <- cops_or_dash(x, default)
+  if (!nzchar(v)) default else v
+}
+
+# --- scope ------------------------------------------------------------------
+
+racks <- if (!is.null(racks_path)) {
+  cops_read_inventory(racks_path)
+} else {
+  tryCatch(cops_read_inventory(), error = function(e) NULL)
+}
+racks_hosts <- character(0)
+if (!is.null(racks) && nrow(racks)) {
+  racks_hosts <- tolower(trimws(as.character(racks$hostname)))
+  racks_hosts <- racks_hosts[!is.na(racks_hosts) & nzchar(racks_hosts)]
+}
+
+assets <- tryCatch(cops_registry_list_assets(), error = function(e) NULL)
+if (is.null(assets)) assets <- data.frame()
+
+# "Commissioned/live agent asset": lifecycle commissioned, or an asset that
+# actually heartbeats (has last_seen) and is not parked/decommissioned.
+live_asset <- function(a) {
+  if (show_all) return(TRUE)
+  lc <- tolower(cops_or_dash(a$lifecycle_state, ""))
+  status <- tolower(cops_or_dash(a$status, ""))
+  if (lc %in% c("retired", "merged", "decommissioned") ||
+      status %in% c("retired", "enrollment_pending")) return(FALSE)
+  if (identical(lc, "commissioned")) return(TRUE)
+  seen <- cops_registry_time(a$last_seen)
+  !is.na(seen)
+}
+
+# --- evidence sources --------------------------------------------------------
+
+merged_nodes <- list()
+merged_path <- file.path(COPS_MERGED_DIR, "all.json")
+if (file.exists(merged_path)) {
+  snap <- tryCatch(fromJSON(merged_path, simplifyVector = FALSE),
+                   error = function(e) NULL)
+  if (is.list(snap$nodes)) merged_nodes <- snap$nodes
+}
+merged_lookup <- tolower(names(merged_nodes))
+names(merged_lookup) <- merged_lookup
+
+latest_rows <- tryCatch(cops_snapshot_node_latest(), error = function(e) NULL)
+latest_by_node <- list()
+if (!is.null(latest_rows) && nrow(latest_rows)) {
+  for (i in seq_len(nrow(latest_rows))) {
+    latest_by_node[[tolower(as.character(latest_rows$node[i]))]] <-
+      as.list(latest_rows[i, , drop = FALSE])
+  }
+}
+
+th <- tryCatch(cops_agent_thresholds(),
+               error = function(e) list(stale_sec = 900L, offline_sec = 7200L))
+now <- Sys.time()
+
+rows <- list()
+if (nrow(assets)) {
+  for (i in seq_len(nrow(assets))) {
+    a <- as.list(assets[i, , drop = FALSE])
+    if (!live_asset(a)) next
+    asset_id <- str1(a$asset_id, "?")
+    hostname <- str1(a$inventory_name,
+                     str1(a$canonical_hostname, str1(a$os_hostname, asset_id)))
+    # Heartbeat age/state (existing COPS_AGENT_OFFLINE_SEC contract).
+    seen <- cops_registry_time(a$last_seen)
+    hb_age <- if (is.na(seen)) NA_real_
+      else as.numeric(difftime(now, seen, units = "secs"))
+    hb_state <- if (!is.finite(hb_age)) "offline"
+      else if (hb_age > th$offline_sec) "offline"
+      else if (hb_age > th$stale_sec) "stale" else "ok"
+    in_racks <- tolower(hostname) %in% racks_hosts
+
+    # Latest merged snapshot record (keyed by racks.csv hostname).
+    node <- NULL
+    key <- unname(merged_lookup[tolower(hostname)])
+    if (length(key) && !is.na(key) && nzchar(key)) node <- merged_nodes[[key]]
+    if (is.null(node)) {
+      # Fall back through other registered names before calling it missing.
+      for (alt in c(a$os_hostname, a$canonical_hostname, a$fqdn,
+                    a$ssh_host, a$slurm_name)) {
+        k <- unname(merged_lookup[tolower(cops_or_dash(alt, ""))])
+        if (length(k) && !is.na(k) && nzchar(k)) {
+          node <- merged_nodes[[k]]; break
+        }
+      }
+    }
+
+    ssh_state <- if (is.list(node)) str1(node$sources$ssh$state, "missing")
+      else "missing"
+    collector <- if (is.list(node))
+      paste0(ssh_state, "/", str1(node$ssh_status, "-")) else "-"
+    util <- if (is.list(node) && is.list(node$utilization)) node$utilization
+      else NULL
+    cpu_env <- if (is.list(node)) node$os$cpu_pct else NULL
+    agent_cpu <- if (is.list(util)) num1(util$cpu_utilization_pct) else NA_real_
+    cpu_status <- if (is.list(util)) tolower(str1(util$cpu_status, "")) else ""
+    sampled_at <- if (is.list(util)) str1(util$sampled_at, "") else ""
+    cpu_source <- if (is.list(cpu_env)) str1(cpu_env$source, "") else ""
+    stored_cpu <- num1(if (is.list(cpu_env)) cpu_env$value else NULL)
+
+    hist <- latest_by_node[[tolower(hostname)]]
+    last_sample <- if (nzchar(sampled_at)) sampled_at
+      else if (!is.null(hist)) str1(hist$observed_at, "") else ""
+    db_cpu <- if (!is.null(hist)) num1(hist$cpu_pct) else NA_real_
+
+    disp <- tryCatch(cops_metric_display(cpu_env, now = now),
+                     error = function(e) list(status = "null", label = "--"))
+    rendered <- if (identical(disp$status, "ok") && is.finite(disp$value))
+      sprintf("%.1f%%", disp$value) else disp$label
+
+    stage <- if (identical(hb_state, "offline")) {
+      "agent_offline"
+    } else if (!is.list(node) ||
+               ssh_state %in% c("missing", "failed", "not_configured")) {
+      "collector_not_enabled"
+    } else if (identical(disp$status, "ok") && identical(cpu_source, "agent")) {
+      "ok"
+    } else if (cpu_status %in% c("warming_up", "warmup") ||
+               identical(disp$status, "warming_up")) {
+      "warming_up"
+    } else if (identical(disp$status, "stale") ||
+               identical(ssh_state, "stale")) {
+      "stale"
+    } else if (cpu_status == "error" || identical(disp$status, "error")) {
+      "error"
+    } else if (is.null(util)) {
+      if (identical(disp$status, "ok")) "ipmi_only" else "no_agent_metric"
+    } else {
+      str1(if (is.list(cpu_env)) cpu_env$status else "missing", "no_agent_metric")
+    }
+
+    rows[[length(rows) + 1L]] <- list(
+      asset_id = asset_id,
+      hostname = hostname,
+      in_inventory = in_racks,
+      heartbeat_age_s = if (is.finite(hb_age)) round(hb_age) else NA_integer_,
+      heartbeat_state = hb_state,
+      collector_status = collector,
+      last_sample_at = last_sample,
+      stored_cpu_pct = stored_cpu,
+      history_cpu_pct = db_cpu,
+      api_cpu_pct = agent_cpu,
+      rendered = rendered,
+      stage = stage
+    )
+  }
+}
+
+fmt_pct <- function(x) if (is.finite(x)) sprintf("%.1f", x) else "--"
+txt <- if (length(rows)) {
+  data.frame(
+    asset_id = vapply(rows, function(r) r$asset_id, ""),
+    hostname = vapply(rows, function(r) r$hostname, ""),
+    inv = vapply(rows, function(r) if (isTRUE(r$in_inventory)) "y" else "-", ""),
+    hb_age_s = vapply(rows, function(r)
+      if (is.finite(r$heartbeat_age_s)) as.character(r$heartbeat_age_s) else "--", ""),
+    hb = vapply(rows, function(r) r$heartbeat_state, ""),
+    collector = vapply(rows, function(r) r$collector_status, ""),
+    last_sample = vapply(rows, function(r) {
+      s <- r$last_sample_at; if (nzchar(s)) sub("T", " ", s) else "--" }, ""),
+    cpu = vapply(rows, function(r) fmt_pct(r$stored_cpu_pct), ""),
+    api = vapply(rows, function(r) fmt_pct(r$api_cpu_pct), ""),
+    render = vapply(rows, function(r) r$rendered, ""),
+    stage = vapply(rows, function(r) r$stage, ""),
+    stringsAsFactors = FALSE, check.names = FALSE)
+} else data.frame()
+
+if (json_out) {
+  cat(toJSON(lapply(rows, function(r) {
+    r$heartbeat_age_s <- if (is.finite(r$heartbeat_age_s)) r$heartbeat_age_s else NULL
+    r$stored_cpu_pct <- if (is.finite(r$stored_cpu_pct)) r$stored_cpu_pct else NULL
+    r$history_cpu_pct <- if (is.finite(r$history_cpu_pct)) r$history_cpu_pct else NULL
+    r$api_cpu_pct <- if (is.finite(r$api_cpu_pct)) r$api_cpu_pct else NULL
+    r
+  }), auto_unbox = TRUE, pretty = TRUE, null = "null"), "\n", sep = "")
+} else {
+  cat(sprintf("cops-telemetry-audit — %d asset(s), snapshot %s\n",
+              nrow(txt), if (file.exists(merged_path)) merged_path else "(none)"))
+  if (nrow(txt)) {
+    txt$last_sample <- substr(txt$last_sample, 1, 19)
+    print(txt, row.names = FALSE, right = FALSE)
+  } else {
+    cat("(no commissioned/live agent assets)\n")
+  }
+  counts <- table(txt$stage)
+  cat("\nstages: ", paste(sprintf("%s=%d", names(counts), as.integer(counts)),
+                          collapse = "  "), "\n", sep = "")
+}
+
+bad <- if (nrow(txt)) sum(txt$stage != "ok") else 0L
+quit(status = if (bad == 0L) 0L else 1L)

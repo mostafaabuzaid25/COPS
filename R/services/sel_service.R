@@ -5,14 +5,17 @@
 # One service decides WHERE a node's SEL comes from — the UI never picks a
 # transport:
 #
-#   read(node):    Target Agent (local in-band `ipmitool -I open`) is the
-#                  primary source.  When the agent read FAILS (offline,
-#                  unsupported, timeout, unreachable), the backend may fall
-#                  back to OOB LANplus (`sel elist`) — an explicit control-
-#                  plane use that requires the verified BMC endpoint, a bound
-#                  credential, and the oob.sel.read permission.  A successful
-#                  agent read with ZERO events is a valid result ("SEL EMPTY")
-#                  and never triggers the fallback.
+#   read(node):    Transport order is site$sel_source / COPS_SEL_SOURCE:
+#                  "oob_first" (default) runs OOB LANplus `sel elist`
+#                  first — an explicit control-plane use requiring the
+#                  verified BMC endpoint, a bound credential, and the
+#                  oob.sel.read permission — and falls back to the Target
+#                  Agent's local in-band `ipmitool -I open` read when
+#                  LANplus fails or is unavailable.  "agent_first" is the
+#                  legacy order; "oob_only"/"agent_only" pin a single
+#                  transport.  A successful read with ZERO events is a
+#                  valid result ("SEL EMPTY") and never triggers the
+#                  secondary transport.
 #
 #   clear(node):   Agent local clear is preferred.  LANplus `sel clear` runs
 #                  ONLY when the agent definitively could not execute
@@ -33,9 +36,10 @@
 # source_label) is metadata; physical event identity for dedup stays on the
 # event fields (record id/timestamp/sensor/description).
 #
-# LANplus remains a control plane: the fallback runs only inside an
-# operator-triggered read/clear — never in the scheduled collection sweep,
-# never as telemetry.
+# LANplus remains a control plane: every SEL read is operator-triggered
+# (UI refresh, API call, explicit cops-sel-live fan-out) — there is no
+# scheduled SEL sweep — so an oob_first order never becomes BMC polling
+# or telemetry.
 # =============================================================================
 
 #' Stamp a read result with normalized source provenance.
@@ -186,12 +190,17 @@ cops_sel_store_mark <- function(node, fields) {
   invisible(cops_sel_store_patch(node, function(old) modifyList(old, fields)))
 }
 
-#' CopsSelService.read — agent-primary SEL read with OOB LANplus fallback.
+#' CopsSelService.read — OOB LANplus-primary SEL read with agent fallback.
 #'
-#' `agent_read`/`oob_read` are injectable so tests exercise the full decision
-#' tree without an agent, a BMC, or ipmitool.  The returned data carries
-#' source_type/transport/source_label provenance either way; a dual failure
-#' preserves both attempts under data$diagnostics.
+#' Transport order is a site control: site$sel_source / COPS_SEL_SOURCE is
+#' "oob_first" (default — LANplus `sel elist` first, agent in-band read as
+#' fallback), "agent_first" (legacy order), "oob_only" or "agent_only".
+#' In-band `ipmitool -I open` can block for tens of seconds on some BMCs,
+#' which is why LANplus leads for explicit operator reads.  `agent_read`/
+#' `oob_read` are injectable so tests exercise the full decision tree
+#' without an agent, a BMC, or ipmitool.  The returned data carries
+#' source_type/transport/source_label provenance either way; a dual
+#' failure preserves both attempts under data$diagnostics.
 cops_svc_sel_read <- function(node, actor = "", use_cache = TRUE,
                               agent_read = NULL, oob_read = NULL,
                               publish = TRUE) {
@@ -206,38 +215,70 @@ cops_svc_sel_read <- function(node, actor = "", use_cache = TRUE,
   if (is.null(agent_read)) {
     agent_read <- function(n) cops_collect_sel(n, use_cache = FALSE)
   }
-  primary <- tryCatch(agent_read(node), error = function(e)
-    cops_error("agent_read_failed", conditionMessage(e)))
-  if (isTRUE(primary$ok)) {
-    # A healthy empty SEL is a real answer — never a fallback trigger.
-    primary <- cops_sel_stamp_source(primary, "agent", "local_ipmi", "AGENT")
-    if (isTRUE(publish)) cops_sel_store_publish(node, primary$data)
-    return(primary)
-  }
-
   if (is.null(oob_read)) {
     oob_read <- function(n) cops_oob_sel_list(n, actor = actor)
   }
-  fb <- tryCatch(oob_read(node), error = function(e)
-    cops_error("oob_unavailable", conditionMessage(e)))
-  if (isTRUE(fb$ok)) {
-    fb <- cops_sel_stamp_source(fb, "oob", "lanplus", "OOB LANPLUS")
-    fb$data$fallback_from <- cops_or_dash(primary$error$status, "agent_failed")
-    if (isTRUE(publish)) cops_sel_store_publish(node, fb$data)
-    return(fb)
+
+  # Source order is a site control (site$sel_source / COPS_SEL_SOURCE):
+  # oob_first (default) — LANplus first, agent in-band fallback;
+  # agent_first — legacy order; oob_only / agent_only pin one transport.
+  # An OOB permission denial or a missing BMC endpoint is a normal
+  # fallback trigger under the *_first orders (only *_only is terminal).
+  src <- tolower(trimws(cops_or_dash(
+    tryCatch(cops_site()$sel_source, error = function(e) ""), "oob_first")))
+  if (!src %in% c("oob_first", "agent_first", "oob_only", "agent_only")) {
+    src <- "oob_first"
+  }
+  order <- switch(src,
+    oob_first   = c("oob", "agent"),
+    agent_first = c("agent", "oob"),
+    oob_only    = "oob",
+    agent_only  = "agent")
+
+  meta <- list(agent = list(source = "agent", transport = "local_ipmi",
+                            label = "AGENT", err_status = "agent_read_failed"),
+               oob   = list(source = "oob", transport = "lanplus",
+                            label = "OOB LANPLUS",
+                            err_status = "oob_unavailable"))
+  readers <- list(agent = agent_read, oob = oob_read)
+  stamp <- list(agent = function(r)
+    cops_sel_stamp_source(r, "agent", "local_ipmi", "AGENT"),
+                oob = function(r)
+    cops_sel_stamp_source(r, "oob", "lanplus", "OOB LANPLUS"))
+
+  attempts <- list()
+  first_err <- NULL
+  for (leg in order) {
+    res <- tryCatch(readers[[leg]](node), error = function(e)
+      cops_error(meta[[leg]]$err_status, conditionMessage(e)))
+    if (isTRUE(res$ok)) {
+      # A healthy empty SEL is a real answer — never a fallback trigger.
+      res <- stamp[[leg]](res)
+      if (!is.null(first_err)) {
+        res$data$fallback_from <- cops_or_dash(first_err$status, "failed")
+      }
+      if (isTRUE(publish)) cops_sel_store_publish(node, res$data)
+      return(res)
+    }
+    attempts[[leg]] <- list(error = cops_or_dash(res$error$status, "failed"),
+                            message = cops_or_dash(res$error$message, ""))
+    if (is.null(first_err)) first_err <- res$error
   }
 
   cops_error("sel_unavailable", "SEL unavailable",
-    detail = sprintf("agent: %s | oob: %s",
-      cops_or_dash(primary$error$message, "agent read failed"),
-      cops_or_dash(fb$error$message, "oob read failed")),
+    detail = sprintf("%s",
+      paste(vapply(order, function(leg) sprintf("%s: %s",
+        leg, cops_or_dash(attempts[[leg]]$message,
+                          sprintf("%s read failed", leg))), character(1)),
+        collapse = " | ")),
     data = list(diagnostics = list(
-      primary = list(source = "agent", transport = "local_ipmi",
-                     error = cops_or_dash(primary$error$status, "failed"),
-                     message = cops_or_dash(primary$error$message, "")),
-      fallback = list(source = "oob", transport = "lanplus",
-                      error = cops_or_dash(fb$error$status, "failed"),
-                      message = cops_or_dash(fb$error$message, "")))))
+      primary = c(list(source = meta[[order[1]]]$source,
+                       transport = meta[[order[1]]]$transport),
+                  attempts[[order[1]]]),
+      fallback = if (length(order) > 1)
+        c(list(source = meta[[order[2]]]$source,
+               transport = meta[[order[2]]]$transport),
+          attempts[[order[2]]]) else NULL)))
 }
 
 #' CopsSelService.clear — destructive SEL clear through exactly one provider.

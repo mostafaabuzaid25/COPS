@@ -114,6 +114,13 @@ COPS_SITE_DEFAULTS <- list(
   # Default enabled; per-node availability still requires a verified BMC
   # endpoint + credential binding + capability grant.
   oob_lanplus = "",
+  # SEL read source order.  "oob_first" (default): explicit SEL reads try
+  # the LANplus provider first and fall back to the agent's in-band read —
+  # the in-band `ipmitool -I open` path can hang for tens of seconds on
+  # some BMCs.  "agent_first" is the legacy order; "oob_only"/"agent_only"
+  # pin a single transport.  SEL reads are operator-initiated only — no
+  # timer polls SEL — so LANplus-first never becomes BMC polling.
+  sel_source = "oob_first",
   # Embedded BMC console TLS posture.  FALSE (default): Chromium shows its
   # normal certificate warning for self-signed BMC certs — COPS never
   # silently bypasses BMC TLS.  TRUE is an explicit documented site policy
@@ -224,6 +231,7 @@ cops_site_env <- function() {
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
     agent_update_all = Sys.getenv("COPS_AGENT_UPDATE_ALL", ""),
     oob_lanplus = Sys.getenv("COPS_OOB_LANPLUS", ""),
+    sel_source = Sys.getenv("COPS_SEL_SOURCE", ""),
     bmc_console_insecure_tls = Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", ""),
     vnc_default_port = as.integer(Sys.getenv("COPS_VNC_DEFAULT_PORT", "0")),
     console_paste_max_bytes = as.integer(

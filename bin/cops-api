@@ -1727,6 +1727,15 @@ def _edge_heartbeat(payload, peer_fp=""):
             for bk in ("bmc_ip_source", "bmc_ip_detected_at"):
                 if payload.get(bk) is not None:
                     fields[bk] = str(payload[bk])
+            # v16 verified marker: the beat's report matching the stored
+            # operator assignment re-stamps bmc_ip_verified_at; a
+            # differing report clears it.  The assignment columns are
+            # never written here — they are operator-owned, and the R
+            # drain re-normalizes/re-checks authoritatively.
+            if (row is not None and "bmc_ip_assigned" in set(row.keys())
+                    and row["bmc_ip_assigned"]):
+                fields["bmc_ip_verified_at"] = (
+                    now if bmc_in == row["bmc_ip_assigned"] else "")
 
         # Drop fields for columns a pre-migration registry does not have —
         # the heartbeat must never hard-fail on a newer write set.

@@ -497,9 +497,9 @@ cops_agent_inventory_profile <- function(names) {
                           function(c) as.character(c$head_node %||% ""),
                           character(1)))
   if (any(names %in% heads)) return("cluster-head")
-  # Operator-assigned physical profile.  Schema v15: the profile lives on
-  # the asset (assets.profile); the 5-column racks.csv export carries no
-  # profile column.  Resolve candidate names against the registry first —
+  # Operator-assigned physical profile.  The profile lives on the asset
+  # (assets.profile); the racks.csv export carries no profile column.
+  # Resolve candidate names against the registry first —
   # canonical/os/inventory names and active aliases (exact, case-folded).
   reg_profile <- tryCatch({
     con <- cops_registry_db(); cops_registry_init(con)
@@ -664,6 +664,21 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     bmc_ip_detected_at = {
       t <- cops_registry_str(bmc_ip_detected_at)
       if (!is.na(t) && nzchar(t)) t else NULL
+    },
+    # v16 verified marker at bind time: an enrolling agent whose reported
+    # BMC equals the bound asset's operator assignment is immediately
+    # verified; a divergent report clears the marker (enrollment never
+    # writes the assignment columns themselves).
+    bmc_ip_verified_at = {
+      pre_a <- tryCatch(cops_registry_get_asset(asset_id, con),
+                        error = function(e) NULL)
+      asg_n <- cops_bmc_ip_normalize(
+        cops_registry_str((pre_a %||% list())$bmc_ip_assigned))
+      nb_enr <- cops_bmc_ip_normalize(bmc_ip)
+      if (!is.na(asg_n) && nzchar(asg_n)) {
+        if (!is.na(nb_enr) && identical(nb_enr, asg_n))
+          cops_registry_now() else ""
+      } else NULL
     },
     status = "registered")
   # Detection + route facts — provenance for the effective profile and
@@ -895,6 +910,18 @@ cops_agent_heartbeat <- function(payload) {
     bmc_ip_detected_at = {
       t <- cops_registry_str(payload$bmc_ip_detected_at)
       if (!is.na(t) && nzchar(t)) t else NULL
+    },
+    # v16: refresh the verified marker — when the operator assignment
+    # (bmc_ip_assigned — heartbeat NEVER writes it) equals this beat's
+    # normalized agent report, stamp; a divergent report clears it.
+    # NULL when no assignment exists (column left untouched).
+    bmc_ip_verified_at = {
+      asg <- cops_registry_str((prev %||% list())$bmc_ip_assigned)
+      asg_n <- cops_bmc_ip_normalize(asg)
+      hb_bmc <- cops_bmc_ip_normalize(payload$bmc_ip)
+      if (!is.na(asg_n) && nzchar(asg_n)) {
+        if (!is.na(hb_bmc) && identical(hb_bmc, asg_n)) now else ""
+      } else NULL
     },
     agent_version = cops_registry_str(payload$version),
     api_version = cops_registry_str(payload$api_version),

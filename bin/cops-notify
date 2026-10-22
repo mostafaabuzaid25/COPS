@@ -51,6 +51,10 @@ suppressPackageStartupMessages({
   source("R/mail_discovery.R")
   source("R/notification_config.R")
   source("R/notification_time.R")
+  # Agent registry liveness helpers — the heartbeat pass reuses the shared
+  # cops_agent_status_label() / cops_agent_thresholds() contract.
+  source("R/identity/identity_registry.R")
+  source("R/agent_store.R")
   source("R/notification_store.R")
   source("R/notification_events.R")
   source("R/notification_rules.R")

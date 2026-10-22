@@ -306,6 +306,12 @@ cops_api_routes <- function() {
          cap = "agent:read", handler = cops_api_assets_list),
     list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})$", method = "GET",
          cap = "agent:read", handler = cops_api_asset_detail),
+    # v16: canonical operator BMC assignment (assets.bmc_ip_assigned).
+    # The service re-enforces the capability so RBAC never depends on
+    # the route table alone.
+    list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/bmc$",
+         method = "POST", cap = "asset:bmc:manage",
+         handler = cops_api_asset_bmc_assign),
     list(pat = "^/api/v1/assets/([A-Za-z0-9._:-]{1,96})/identity-history$",
          method = "GET", cap = "identity:read",
          handler = cops_api_asset_identity_history),
@@ -342,6 +348,10 @@ cops_api_routes <- function() {
          cap = "identity:read", handler = cops_api_identity_history),
     list(pat = "^/api/v1/inventory$", method = "GET",
          cap = "inventory:view", handler = cops_api_inventory_list),
+    # v16 durable outbox: pending/failed csv_sync_events for the
+    # canonical racks.csv path — drives the Active Inventory sync badge.
+    list(pat = "^/api/v1/inventory/csv-sync$", method = "GET",
+         cap = "inventory:view", handler = cops_api_inventory_csv_sync),
     list(pat = "^/api/v1/jobs$", method = "GET",
          cap = "jobs:view", handler = cops_api_jobs_list),
     # Standardized submission: POST /api/v1/jobs {type, parameters} ->

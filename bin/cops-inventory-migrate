@@ -35,9 +35,9 @@ usage <- function() {
   cat("Usage: bin/cops-inventory-migrate [placements] [--check|--apply]\n")
   cat("       bin/cops-inventory-migrate [export|import] <bundle.json>\n")
   cat("       bin/cops-inventory-migrate profiles [--check] [--apply] [racks.csv]\n")
-  cat("\nplacements (default): run the schema-v15 canonical-placement\n")
+  cat("\nplacements (default): run the schema-v15/v16 canonical-placement\n")
   cat("  migration — registry becomes the placement authority, racks.csv\n")
-  cat("  is rewritten in the 5-column export contract.  Dry-run by default\n")
+  cat("  is rewritten in the 4-column export contract.  Dry-run by default\n")
   cat("  (against a temp COPY of the registry); --apply writes and takes a\n")
   cat("  pre-migration backup at <lib_dir>/migrations/agent-registry.pre-v15.sqlite\n")
   cat("\nExamples:\n")
@@ -75,16 +75,16 @@ if (!length(ta) || ta[1] %in% c("placements", "v15", "--check", "--apply")) {
       cops_registry_close(con0)
     }
   }
-  csv_5col <- FALSE
+  csv_4col <- FALSE
   if (file.exists(csv_path)) {
     hdr <- tryCatch(readLines(csv_path, n = 1L, warn = FALSE),
                     error = function(e) "")
-    csv_5col <- identical(trimws(hdr), COPS_RACKS_CSV_HEADER)
+    csv_4col <- identical(trimws(hdr), COPS_RACKS_CSV_HEADER)
   }
 
-  if (apply && cur_ver >= 15L && csv_5col) {
-    cat("No-op: registry already at schema v15 and racks.csv already uses\n")
-    cat("the 5-column export contract.  Nothing to migrate.\n")
+  if (apply && cur_ver >= 16L && csv_4col) {
+    cat("No-op: registry already at schema v16 and racks.csv already uses\n")
+    cat("the 4-column export contract.  Nothing to migrate.\n")
     quit(status = 0)
   }
 
@@ -132,7 +132,7 @@ if (!length(ta) || ta[1] %in% c("placements", "v15", "--check", "--apply")) {
       paste(readLines(csv_path, warn = FALSE), collapse = "\n") else ""
     cat(sprintf("racks.csv export: %s\n",
       if (identical(before, exp)) "unchanged"
-      else "would be rewritten to the 5-column contract"))
+      else "would be rewritten to the 4-column contract"))
     cat("Dry run — re-run with --apply to write.\n")
     quit(status = 0)
   }
@@ -168,7 +168,7 @@ if (!length(ta) || ta[1] %in% c("placements", "v15", "--check", "--apply")) {
   exp <- cops_racks_csv_export(con, csv_path)
   cops_registry_close(con)
   if (isTRUE(exp$ok)) {
-    cat(sprintf("racks.csv rewritten (%d commissioned placements, 5-column contract): %s\n",
+    cat(sprintf("racks.csv rewritten (%d commissioned placements, 4-column contract): %s\n",
                 exp$rows, csv_path))
   } else {
     cat("racks.csv export FAILED:", cops_or_dash(exp$error, "unknown"), "\n")

@@ -634,7 +634,7 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
       "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
           created_at, status, error_summary, dedupe_key, next_attempt_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
       params = list(msg_id, cops_na_text(event_id), template, as.integer(is_test), recipient, subject,
-        cops_na_text(body_text), cops_na_text(body_html), now, status, error_summary,
+        cops_na_text(body_text), cops_na_text(body_html), now, status, cops_sanitize_error(error_summary),
         cops_na_text(if (nzchar(dedupe_key)) dedupe_key else NULL), if (status == "PENDING") now else NA_character_))
     msg_id
   })
@@ -799,6 +799,39 @@ cops_notify_claim_message <- function(row, con) {
   if (claimed == 1L) token else NULL
 }
 
+#' Strip credential-shaped material from strings persisted to outbox /
+#' delivery_attempts.  Sendmail stderr and transport exceptions are operator
+#' diagnostics — never a place for SMTP, BMC, or enrollment secrets.  Applied
+#' at every point an error_summary / transport_response value is written, so
+#' audit surfaces (Deliveries panel, CLI status, report exports) can render
+#' the stored text verbatim.
+cops_sanitize_error <- function(x, max_len = 2000L) {
+  if (is.null(x) || length(x) == 0L) return(NA_character_)
+  v <- as.character(x)[1L]
+  if (is.na(v)) return(NA_character_)
+  v <- gsub("[[:cntrl:]]+", " ", v)
+  # Bearer credentials and raw JWTs first — the key=value rule below would
+  # otherwise consume the word "Bearer" and leave the credential behind.
+  v <- gsub("(?i)bearer[ \t]+[^ \t,;\"']+", "Bearer [REDACTED]", v, perl = TRUE)
+  v <- gsub("(?i)basic[ \t]+[^ \t,;\"']+", "Basic [REDACTED]", v, perl = TRUE)
+  v <- gsub("\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b",
+            "[REDACTED-JWT]", v, perl = TRUE)
+  # ipmitool-style `-P <password>` command-line flags.
+  v <- gsub("(^| )-P[ \t]+[^ \t]+", "\\1-P [REDACTED]", v, perl = TRUE)
+  # key=value / key: value secret shapes (passwords, tokens, communities,
+  # private keys, BMC and enrollment material).  Case-insensitive; the key
+  # tolerates prefixes like smtp_/mail_/bmc_ (word chars bind them together).
+  v <- gsub("(?i)\\b[A-Za-z0-9_]*(pass(word|wd)?|pwd|secret|token|api[-_ ]?key|apikey|authorization|credential|community|private[-_ ]?key|access[-_ ]?key|lanplus|enroll(ment)?[-_ ]?key)[A-Za-z0-9_]*[ \t]*[:=][ \t]*[^ \t,;\"']+",
+            "[REDACTED]", v, perl = TRUE)
+  # Enrollment/repo token shapes.
+  v <- gsub("\\b(enr|repo)-[0-9A-Za-z]{16,}\\b", "\\1-[REDACTED]", v, perl = TRUE)
+  # user:password@ inside URLs, and the same userinfo:secret@ shape bare.
+  v <- gsub("://[^/ \t:@]+:[^/ \t@]+@", "://[REDACTED]@", v, perl = TRUE)
+  v <- gsub("\\b[^/ \t:@]+:[^/ \t@]+@", "[REDACTED]@", v, perl = TRUE)
+  if (nchar(v) > max_len) v <- paste0(substr(v, 1L, max_len - 1L), "…")
+  trimws(v)
+}
+
 cops_notify_update_message <- function(msg_id, status, error = NULL, transport = NULL,
                                        transport_id = NULL, con = NULL,
                                        increment_attempt = TRUE, claim_token = NULL) {
@@ -813,7 +846,8 @@ cops_notify_update_message <- function(msg_id, status, error = NULL, transport =
   due <- if (identical(status, "RETRY")) cops_notify_timestamp(Sys.time() + cops_notify_retry_delay(count)) else NA_character_
   sql <- "UPDATE outbox SET status=?, sent_at=?, attempt_count=?, error_summary=?, transport=?,
     transport_id=?, next_attempt_at=?, claim_token=NULL, claim_expires_at=NULL WHERE message_id=?"
-  params <- list(status, if (status == "SENT") now else NA_character_, count, cops_na_text(error),
+  params <- list(status, if (status == "SENT") now else NA_character_, count,
+    cops_sanitize_error(error),
     cops_na_text(transport), cops_na_text(transport_id), due, msg_id)
   if (!is.null(claim_token)) {
     sql <- paste0(sql, " AND status='SENDING' AND claim_token=?")
@@ -832,8 +866,9 @@ cops_notify_record_attempt <- function(msg_id, status, error = NULL, transport =
     "INSERT INTO delivery_attempts (attempt_id, message_id, attempted_at, status, error_summary, transport,
        exit_code, transport_response) VALUES (?,?,?,?,?,?,?,?)",
     params = list(attempt_id, cops_na_text(msg_id), cops_notify_timestamp(), status,
-      cops_na_text(error), cops_na_text(transport), if (is.null(exit_code)) NA_integer_ else as.integer(exit_code),
-      cops_na_text(response)))
+      cops_sanitize_error(error), cops_na_text(transport),
+      if (is.null(exit_code)) NA_integer_ else as.integer(exit_code),
+      cops_sanitize_error(response)))
 }
 
 # Persist acceptance/failure together with its audit record, only for the
