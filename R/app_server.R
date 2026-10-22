@@ -76,7 +76,7 @@ server <- function(input, output, session) {
   # Config open, not for a user who only lands on Racks (init-once below).
   agent_mgmt_ready <- reactiveVal(FALSE)
 
-  # --- VMs kanban board (vm-guest / hypervisor agents) ---------------
+  # --- VMs kanban board (virt discovery records, not profiles) --------
   vms_fleet_trigger <- reactiveVal(0)
   observeEvent(input$vms_refresh, {
     vms_fleet_trigger(vms_fleet_trigger() + 1)
@@ -9740,7 +9740,7 @@ server <- function(input, output, session) {
       stored_row <- snapshot$fields
       if (live_bound) {
         hostname <- cops_or_dash(stored_row$hostname, edit_idx)
-        profile  <- cops_or_dash(stored_row$profile, "generic")
+        profile  <- cops_or_dash(stored_row$profile, "auto")
         bmc_ip   <- cops_or_dash(stored_row$bmc_ip, "")
       }
     }
@@ -9855,7 +9855,7 @@ server <- function(input, output, session) {
         # placement + credential fields come from the staged row.
         if (isTRUE(snapshot$live_bound)) {
           new_row$hostname <- cops_or_dash(chk$row$hostname, edit_idx)
-          new_row$profile  <- cops_or_dash(chk$row$profile, "generic")
+          new_row$profile  <- cops_or_dash(chk$row$profile, "auto")
           new_row$bmc_ip   <- cops_or_dash(chk$row$bmc_ip, "")
         }
         inventory <- inventory[-chk$index, , drop = FALSE]

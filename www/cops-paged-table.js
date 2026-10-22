@@ -75,7 +75,7 @@
   // the canonical registry is the single label source; JS keeps only a
   // title-case fallback for forward-compatible unknown tokens.
   function profileLabel(p, labels) {
-    var t = String(p || 'generic').toLowerCase() || 'generic';
+    var t = String(p || 'auto').toLowerCase() || 'auto';
     if (labels && labels[t]) return labels[t];
     return t.replace(/[-_]/g, ' ').replace(/\b\w/g, function (c) {
       return c.toUpperCase(); });

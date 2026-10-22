@@ -15,8 +15,11 @@ expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 # --- 1. Registry semantics ---------------------------------------------------
 
 # Exact canonical set AND order — the contract list, no more, no less.
+# vm-guest/hypervisor/generic retired (profile/virtualization
+# separation): virtualization identity is discovery evidence (pipeline B),
+# never an operational profile; `auto` is the unresolved state.
 expect(identical(COPS_PROFILE_KEYS, c(
-  "gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+  "gpu", "cpu", "smp",
   "cluster-head", "cluster-login", "management", "controller", "dtn",
   "storage", "network", "pdu", "rack_pdu", "ups", "oob",
   "environmental", "cooling")),
@@ -24,8 +27,7 @@ expect(identical(COPS_PROFILE_KEYS, c(
 
 # Exact display labels.
 expected_labels <- c(
-  gpu = "GPU", cpu = "CPU", smp = "SMP", `vm-guest` = "VM Guest",
-  hypervisor = "Hypervisor", generic = "Generic",
+  gpu = "GPU", cpu = "CPU", smp = "SMP",
   `cluster-head` = "Cluster Head", `cluster-login` = "Cluster Login",
   management = "Management", controller = "Controller", dtn = "DTN",
   storage = "Storage", network = "Network", pdu = "Vertical PDU",
@@ -36,6 +38,27 @@ for (k in names(expected_labels))
          paste("label mismatch for", k))
 expect(identical(cops_profile_label("auto"), "Auto"),
        "auto labels as the Auto policy")
+
+# Retired classifications: never canonical, never agent-selectable, and
+# every spelling (canonical key, alias, separator variant) normalizes to
+# the unresolved `auto` policy — validation rejects them by result.
+expect(identical(COPS_PROFILE_RETIRED, c("vm-guest", "hypervisor",
+                                         "generic")),
+       "the retired set is declared once, in the registry")
+for (dead in COPS_PROFILE_RETIRED) {
+  expect(!(dead %in% COPS_PROFILE_KEYS),
+         paste(dead, "is never a canonical key"))
+  expect(!(dead %in% COPS_AGENT_PROFILES),
+         paste(dead, "is never an operator-facing choice"))
+  expect(identical(cops_profile_normalize(dead), "auto"),
+         paste(dead, "normalizes to the unresolved auto policy"))
+}
+expect(identical(cops_profile_normalize("vm_guest"), "auto"),
+       "the vm_guest alias lands on auto")
+expect(identical(cops_profile_normalize("VM GUEST"), "auto"),
+       "retired spellings are case/separator tolerant")
+expect(!cops_profile_is_known("vm-guest"),
+       "retired tokens fail is_known — assignment rejects them")
 
 # Selector order: auto first, then canonical keys — no categories.
 expect(identical(COPS_PROFILE_SELECTOR, c("auto", COPS_PROFILE_KEYS)),
@@ -48,7 +71,8 @@ expect(!("auto" %in% COPS_PROFILE_DEFAULTS),
 
 # Retired canonical profiles are gone from every runtime vocabulary.
 for (dead in c("login", "headnode", "switch", "infrastructure", "compute",
-               "infra", "rds", "verticalpdu", "horizontalpdu", "rackpdu")) {
+               "infra", "rds", "verticalpdu", "horizontalpdu", "rackpdu",
+               COPS_PROFILE_RETIRED)) {
   expect(!(dead %in% COPS_PROFILE_KEYS),
          paste(dead, "is never a canonical key"))
   expect(!(dead %in% COPS_AGENT_PROFILES),
@@ -58,7 +82,7 @@ for (dead in c("login", "headnode", "switch", "infrastructure", "compute",
 # Alias resolution — the one normalizer folds every legacy token.
 alias_expect <- c(
   compute = "cpu", login = "cluster-login", headnode = "cluster-head",
-  switch = "network", vm_guest = "vm-guest", cluster_head = "cluster-head",
+  switch = "network", vm_guest = "auto", cluster_head = "cluster-head",
   cluster_login = "cluster-login", `rack-pdu` = "rack_pdu",
   rackpdu = "rack_pdu", rackmountpdu = "rack_pdu",
   rackmountedpdu = "rack_pdu", horizontalpdu = "rack_pdu",
@@ -102,7 +126,7 @@ for (infra in c("network", "pdu", "rack_pdu", "ups", "environmental",
                 "cooling"))
   expect(!(infra %in% COPS_AGENT_PROFILES),
          paste(infra, "is infrastructure — never an agent choice"))
-for (srv in c("gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+for (srv in c("gpu", "cpu", "smp",
               "cluster-head", "cluster-login", "management", "controller",
               "dtn", "storage", "oob"))
   expect(srv %in% COPS_AGENT_PROFILES,

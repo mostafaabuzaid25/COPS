@@ -422,7 +422,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   slurm_applicable <- cops_slurm_applicable(node) &&
     !(cops_profile_normalize(
         cops_or_dash(agent_detail$asset$profile, "")) %in%
-        c("storage", "management", "vm-guest", "hypervisor"))
+        c("storage", "management"))
 
   has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
 
@@ -1381,7 +1381,17 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   oob_profile <- cops_profile_normalize(cops_or_dash(
     agent_detail$asset$profile, cops_or_dash(node$profile, "")))
   # Physical server classes can carry a BMC; PDUs and VM guests cannot.
-  oob_eligible <- !(oob_profile %in% c("pdu", "rack_pdu", "vm-guest"))
+  # Guest status comes from virt discovery evidence (profile/virt
+  # separation), not a retired `vm-guest` profile label.
+  virt_ev <- tryCatch(jsonlite::fromJSON(
+    cops_or_dash(agent_detail$asset$virt_json, "{}")),
+    error = function(e) list())
+  is_guest_ev <- isTRUE(virt_ev$is_guest) ||
+    tolower(cops_or_dash(virt_ev$type %||% virt_ev$hypervisor_type,
+                         "")) %in%
+      c("kvm", "qemu", "xen", "vmware", "hyper-v", "openstack",
+        "virtualbox", "parallels", "bhyve", "virt")
+  oob_eligible <- !(oob_profile %in% c("pdu", "rack_pdu") || is_guest_ev)
   # oob.view gates the whole section (viewer role holds it); empty/NULL
   # actor is the test-harness path and stays visible.
   oob_view <- is.null(actor) || !nzchar(actor) ||
@@ -1963,10 +1973,23 @@ cops_node_tab_specs <- function(node, telemetry = NULL, retired = FALSE,
   } else NULL
   agent_profile <- cops_profile_normalize(
     cops_or_dash(agent_detail$asset$profile, ""))
+  is_vm_host_evidence <- function(a) {
+    # Confirmed hypervisor operation from the agent's virt discovery
+    # record (hv_active/kind=host), with a legacy-virt fallback: an old
+    # agent's virt_json may carry only type/host marks, so a profile
+    # value alone never qualifies.
+    v <- tryCatch(jsonlite::fromJSON(cops_or_dash(a$virt_json, "{}")),
+                  error = function(e) list())
+    isTRUE(v$hv_active) || identical(tolower(cops_or_dash(v$kind, "")),
+                                   "host") ||
+      # Pre-v17 stored profile or a locked legacy pin — transition path
+      # until the agent re-detects under detector schema v4.
+      identical(tolower(cops_or_dash(a$profile, "")), "hypervisor")
+  }
   # Profile-driven surfaces: non-scheduler roles never get Slurm tabs;
   # head/controller nodes get the cluster summary instead.
-  non_slurm <- agent_profile %in% c("storage", "management", "vm-guest",
-                                    "hypervisor", "oob", "dtn")
+  non_slurm <- agent_profile %in% c("storage", "management",
+                                    "oob", "dtn")
   slurm_tabs <- isTRUE(slurm_applicable) && !non_slurm
   is_head <- agent_profile %in% c("cluster-head", "controller")
   spec <- function(value, icon_name, build)
@@ -1988,7 +2011,9 @@ cops_node_tab_specs <- function(node, telemetry = NULL, retired = FALSE,
              permitted = cops_is_permitted(
                actor, COPS_PERMISSIONS$user.activity.read)))
     else NULL,
-    if (identical(agent_profile, "hypervisor"))
+    # VM surface keys on CONFIRMED virt-host evidence, not a profile —
+    # a hypervisor host may carry any operational role.
+    if (isTRUE(is_vm_host_evidence(agent_detail$asset)))
       spec("Virtual Machines", "layer-group",
            function() cops_tab_vms(
              node, agent_detail,

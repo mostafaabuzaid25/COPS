@@ -25,7 +25,6 @@ scheduler role.  An explicit configured profile always wins over detection
 
 Detection precedence (highest wins):
 
-    vm-guest / hypervisor        physical virtualization facts
     cluster-head                 slurmctld runs locally, or the
                                  controller package is installed and
                                  no worker daemon is (standby heads)
@@ -37,7 +36,16 @@ Detection precedence (highest wins):
     gpu                          verified compute accelerator hardware
     storage                      disk-bay occupancy over threshold
     cpu                          bare-metal Slurm worker, nothing stronger
-    generic                      no rule produced sufficient evidence
+    auto                         no rule produced sufficient evidence —
+                                 the unresolved policy state, never a
+                                 catch-all classification
+
+Virtualization is a SEPARATE pipeline (B): ``virt_facts``/
+``hypervisor_facts`` are collected into ``evidence["virtualization"]``
+and the heartbeat payload — a VM guest running Slurm still detects as
+``cluster-login``/``cpu``/…; a physical libvirt host keeps its
+operational role.  ``is_vm_guest``/``is_hypervisor`` remain the guest/
+host predicates consumed by the VM inventory surface.
 """
 
 import json
@@ -58,8 +66,15 @@ DEFAULT_STORAGE_BAY_OCCUPANCY_PCT = 70.0
 # gpu ranks ABOVE storage: a verified compute accelerator defines the
 # machine — a DGX/HGX node with highly occupied local NVMe bays is a
 # GPU server that happens to carry drives, not a storage box.
-PRECEDENCE = ("generic", "cpu", "storage", "gpu", "management",
-              "cluster-login", "cluster-head", "hypervisor", "vm-guest")
+#
+# Retired 2026-10 (profile/virtualization separation): vm-guest,
+# hypervisor and generic are no longer classifications.  Virtualization
+# facts (virt_facts/hypervisor_facts) still feed EVIDENCE and the
+# `virtualization` heartbeat payload — they never compete in precedence;
+# a VM running Slurm detects as its operational role.  When nothing
+# fires, the unresolved state is "auto", never a catch-all profile.
+PRECEDENCE = ("cpu", "storage", "gpu", "management",
+              "cluster-login", "cluster-head")
 
 # /sys/block device basenames that are never physical local disks.
 _NON_PHYSICAL_BLOCK = re.compile(
@@ -71,11 +86,11 @@ _NON_PHYSICAL_BLOCK = re.compile(
 # detected/effective/candidate state so old false classifications (the
 # Matrox-VGA-as-GPU generation, the H200/DGX-falls-to-CPU generation)
 # can never survive a detector fix.
-DETECTOR_SCHEMA_VERSION = 3
-# Machine reason surfaced in rollout jobs / UI when v3 state replaces a
+DETECTOR_SCHEMA_VERSION = 4
+# Machine reason surfaced in rollout jobs / UI when v4 state replaces a
 # stale persisted profile (kept as a constant so the updater can read
 # it without importing the patient package).
-SCHEMA_CHANGE_REASON = "detector_v3_gpu_evidence_h200_dgx"
+SCHEMA_CHANGE_REASON = "detector_v4_profile_virt_separation"
 
 # PCI class codes that mark an accelerator/GPU: 0x03xxxx is the whole
 # display controller class; 0x12xxxx covers processing accelerators
@@ -889,11 +904,15 @@ def detect_hardware_profile(facts=None, environ=None,
                 # reaches the candidate set.
                 "display_devices": f["gpu"].get("display_devices") or []}
 
-    if is_vm_guest(f["virt"]):
-        candidates["vm-guest"] = {"source": "virt", "facts": f["virt"]}
-    if is_hypervisor(f["hypervisor"]):
-        candidates["hypervisor"] = {"source": "hypervisor",
-                                    "facts": f["hypervisor"]}
+    # Pipeline B — virtualization discovery is EVIDENCE, never a
+    # classification candidate.  The facts ride the report and the
+    # heartbeat `virtualization` block; the VM tab consumes them without
+    # touching the primary profile.
+    evidence["virtualization"] = {
+        "is_guest": is_vm_guest(f["virt"]),
+        "is_hypervisor_host": is_hypervisor(f["hypervisor"]),
+        "guest_facts": f["virt"],
+        "host_facts": f["hypervisor"]}
     if f["slurm"].get("slurmctld_active") or \
             (f["slurm"].get("slurmctld_present") and
              f["slurm"].get("slurm_conf") and
@@ -938,13 +957,16 @@ def detect_hardware_profile(facts=None, environ=None,
     if f["slurm"].get("slurmd_present") or f["slurm"].get("slurm_conf"):
         candidates["cpu"] = {"source": "slurmd", "facts": f["slurm"]}
 
-    detected = "generic"
+    detected = "auto"   # unresolved floor — below every PRECEDENCE rank
+    best_rank = -1
     for cand in candidates:
-        if PRECEDENCE.index(cand) > PRECEDENCE.index(detected):
+        rank = PRECEDENCE.index(cand) if cand in PRECEDENCE else -1
+        if rank > best_rank:
+            best_rank = rank
             detected = cand
 
-    if detected in ("vm-guest", "hypervisor", "cluster-head", "storage",
-                    "gpu", "management", "cluster-login"):
+    if detected in ("cluster-head", "storage", "gpu", "management",
+                    "cluster-login"):
         confidence = "high"
     elif detected == "cpu":
         confidence = "medium"

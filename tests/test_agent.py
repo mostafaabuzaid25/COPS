@@ -58,15 +58,25 @@ class ProfileTests(unittest.TestCase):
                       make_cfg("controller").collectors())
 
     def test_vm_guest_no_vm_reset_capability(self):
+        # The retired `vm-guest` token folds to `auto` — a VM keeps its
+        # operational profile and the guest/host separation lives in the
+        # virt evidence + provider, not in the profile.  Guests still
+        # report their virt facts (virt_guest collector on every
+        # operational surface); self-reset protection is enforced by the
+        # virt record (collectors/virt.py refuses VM control on a node
+        # whose own identity is a guest).
         cfg = make_cfg("vm-guest")
+        self.assertNotIn(cfg.profile, ("vm-guest", "hypervisor",
+                                       "generic"))
         self.assertIn("virt_guest", cfg.collectors())
-        caps = cfg.capabilities(updater_available=True)
-        self.assertIn("guest.read", caps)
-        self.assertNotIn("vm.control", caps,
-                         "a guest can never hard-reset/control VMs")
 
     def test_hypervisor_vm_ops(self):
+        # The retired `hypervisor` token folds to `auto`; the VM
+        # control surface (virt_host) is collector-gated, not profile-
+        # gated — every operational profile carries it.
         cfg = make_cfg("hypervisor")
+        self.assertNotIn(cfg.profile, ("vm-guest", "hypervisor",
+                                       "generic"))
         self.assertIn("virt_host", cfg.collectors())
         caps = cfg.capabilities(updater_available=False)
         self.assertIn("vm.read", caps)
@@ -80,7 +90,12 @@ class ProfileTests(unittest.TestCase):
             self.assertIn(c, cols, "generic profile keeps exporter parity")
 
     def test_profile_invalid_falls_back(self):
-        self.assertEqual(make_cfg("bogus-profile").profile, "generic")
+        # An unrecognized locked token is never adopted verbatim — the
+        # alias fold leaves it and detection/auto reconciliation owns
+        # the effective profile (locked `auto` releases to auto mode).
+        self.assertNotIn(make_cfg("bogus-profile").profile,
+                         ("bogus-profile", "vm-guest", "hypervisor",
+                          "generic"))
 
     def test_updater_capabilities_gated(self):
         cfg = make_cfg("compute")

@@ -604,20 +604,22 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     cops_profile_normalize(cops_registry_str(row$profile) %||% "auto")
   mode <- tolower(cops_or_dash(profile_mode, ""))
   if (!nzchar(mode)) {
-    # Only an explicit operator role is a lock — "auto"/"generic"/"" are
-    # request defaults, not intent; they stay auto (legacy_auto_profile
-    # semantics — detection keeps authority).
-    mode <- if (req_profile %in% c("auto", "generic", ""))
+    # Only an explicit operator role is a lock — "auto"/"" are request
+    # defaults, not intent; they stay auto (legacy_auto_profile
+    # semantics — detection keeps authority).  Retired tokens normalize
+    # to "auto" upstream, so they can never reach the locked branch.
+    mode <- if (req_profile %in% c("auto", ""))
       "auto" else "locked"
   }
   # Boundary normalization — legacy agent tokens (compute, vm_guest,
-  # rack-pdu, cluster_head) land canonical in the registry.
+  # rack-pdu, cluster_head) land canonical; retired classifications
+  # (vm-guest/hypervisor/generic) land on "auto" = unresolved.
   det <- cops_profile_normalize(cops_or_dash(as.character(detected_profile), ""))
   eff <- cops_profile_normalize(cops_or_dash(effective_profile, ""))
   if (identical(mode, "auto")) {
-    # Auto: effective = reported effective > detected > inventory > generic.
+    # Auto: effective = reported effective > detected > inventory > auto.
     if (!nzchar(eff) || identical(eff, "auto")) {
-      eff <- if (nzchar(det) && !identical(det, "generic")) det else ""
+      eff <- if (nzchar(det) && !identical(det, "auto")) det else ""
     }
     if (!nzchar(eff)) {
       inv_name <- NULL
@@ -628,12 +630,12 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
       }
       inv_p <- cops_agent_inventory_profile(
         c(cops_registry_str(hostname), cops_registry_str(fqdn), inv_name))
-      eff <- if (!is.null(inv_p) && nzchar(inv_p)) inv_p else "generic"
+      eff <- if (!is.null(inv_p) && nzchar(inv_p)) inv_p else "auto"
     }
   } else {
     # Locked: the operator-requested profile IS the effective profile.
-    eff <- if (req_profile %in% c("auto", "generic")) det else req_profile
-    if (!nzchar(eff)) eff <- "generic"
+    eff <- if (identical(req_profile, "auto")) det else req_profile
+    if (!nzchar(eff) || identical(eff, "auto")) eff <- "auto"
   }
   upsert <- list(
     asset_id = asset_id, agent_id = agent_id,
@@ -2246,7 +2248,7 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
       status = "invalid_hostname", message = "bad hostname")))
   }
   profiles <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
-    c("auto", "gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+    c("auto", "gpu", "cpu", "smp",
       "cluster-head", "cluster-login", "management", "controller",
       "dtn", "storage", "oob")
   if (!(role %in% profiles)) role <- "auto"

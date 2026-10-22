@@ -34,7 +34,23 @@ cops_safe_process_run <- function(...) list(status = 0L, stdout = "accepted by f
 
 # Metric validation must use this suite's explicit fixtures, never whichever
 # production snapshot happens to be mounted when the test process starts.
+# Both seams: cops_rule_save's metric check prefers cops_cache_read_full
+# (the production cache) — without a stub it validates against the live
+# fleet and breaks whenever production sources go stale.
 cops_cache_read <- function() NULL
+# The fixture node carries the metric under test on a fresh, ok-status
+# source — enough for cops_rule_save's collected-on-scope check.
+cops_cache_read_full <- function() list(
+  nodes = list(node01 = list(
+    node = "node01", hostname = "node01", cluster = "cluster1",
+    rack = "RACK-01", type = "CPU", has_gpu = FALSE,
+    ssh_status = "reachable",
+    bmc = list(status = "reachable",
+      cpu_temp_max_c = list(value = 69, unit = "C", status = "ok"),
+      power_w = list(value = 250, unit = "W", status = "ok")),
+    os = list(cpu_pct = 5, memory_pct = 10, load_1 = 0.5),
+    slurm = list(state = "IDLE"), power = "on")),
+  meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
 
 # Use temporary databases for tests.
 tmp_db <- tempfile(fileext = ".sqlite")

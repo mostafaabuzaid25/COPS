@@ -40,16 +40,21 @@ cops_registry_provenance_set("node-alpha01", "ssh_host",
 cops_registry_provenance_set("node-alpha01", "os_hostname", "linux-host-x",
                             "agent", "authoritative", con)
 
-# Login + hypervisor assets for profile-tab coverage
+# Login + virt-host assets for profile-tab coverage.  The VM surface is
+# keyed on the virt discovery record (hv_active/kind=host), never a
+# profile label — hv01 runs an ordinary operational profile.
 cops_registry_upsert_asset(list(
   asset_id = "node-login01", inventory_name = "login01",
   in_inventory = 1L,
-  profile = "login", status = "healthy",
+  profile = "cluster-login", status = "healthy",
   last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), con)
 cops_registry_upsert_asset(list(
   asset_id = "node-hv01", inventory_name = "hv01",
   in_inventory = 1L,
-  profile = "hypervisor", status = "healthy",
+  profile = "management", status = "healthy",
+  virt_json = jsonlite::toJSON(list(
+    kind = "host", is_guest = FALSE, hv_active = TRUE,
+    type = "baremetal", guests = list("vm-a", "vm-b")), auto_unbox = TRUE),
   last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), con)
 # Production assets always carry aliases (added at enrollment); mirror that.
 for (al in c("login01", "hv01")) {
@@ -229,7 +234,7 @@ expect(!grepl("command history|keystrokes collected", dr_login),
 
 dr_hv <- as.character(cops_node_drawer(mknode("hv01"), actor = "root"))
 expect(grepl("Virtual Machines", dr_hv, fixed = TRUE),
-       "hypervisor profile must expose the Virtual Machines tab")
+       "a confirmed virt host (virt record) exposes the VM tab on any profile")
 
 # Unregistered node → Agent tab shows the enrollment hint, not an error
 dr_none <- as.character(cops_node_drawer(mknode("ghost-node"), actor = "root"))
@@ -406,7 +411,7 @@ mk_diag_asset <- function(over = list()) {
     profile = "gpu", lifecycle_state = "active",
     agent_id = "agent-diag1",
     profile_mode = "auto", detected_profile = "gpu",
-    detector_schema = "3", profile_source = "auto_detection",
+    detector_schema = "4", profile_source = "auto_detection",
     profile_previous = "cpu",
     detection_json = jsonlite::toJSON(list(
       detected_profile = "gpu", confidence = "high",
@@ -463,7 +468,7 @@ expect(length(gregexpr(">Profile<", diag_html, fixed = TRUE)[[1]]) == 1L,
 
 # Stale schema marker.
 stale_html <- as.character(cops_agent_identity_card(
-  mk_diag_asset(list(detector_schema = "2"))))
+  mk_diag_asset(list(detector_schema = "3"))))
 expect(grepl("(stale)", stale_html, fixed = TRUE),
        "schema behind the current detector renders the stale marker")
 

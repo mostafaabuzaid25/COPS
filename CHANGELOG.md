@@ -13,6 +13,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Profile/virtualization separation (registry schema v17)
+
+**User-visible changes**
+
+- **`vm-guest`, `hypervisor` and `generic` are retired profiles.** They
+  no longer appear in any profile dropdown, detector output, agent setup
+  menu, API validation, or label map.  Every spelling (`vm_guest`,
+  `hypervisor`, `generic`, case/separator variants) normalizes to `auto`
+  — the unresolved state — instead of a stored profile.
+- **Profiles are operational roles; virtualization is discovered.**
+  A VM guest keeps its real role (`cluster-login`, `cpu`, …); a libvirt
+  host can run any profile.  The VM tab (kanban) is driven by
+  `assets.virt_json` discovery records — `kind`/`is_guest`/`hv_active`/
+  `guests` — never by profile membership, and confirmed hosts get a
+  column before any guest enrolls.
+- **Explicit rejection, not silent folding.** `set-profile`/batch
+  profile requests carrying a retired token fail with a clear message
+  (a request for `vm-guest` never meant "clear the override").  The
+  node-side alias fold to `auto` remains for legacy `agent.yml`/CLI
+  compatibility.
+- **Guest self-protection moved to evidence.** A node whose own virt
+  record says `is_guest` can never enumerate or control the host's VMs
+  (`/api/v1/vms` returns empty; `vm.*` actions refuse) — replacing the
+  old vm-guest profile gate.
+- **Migration is non-destructive (schema v17).** Assets carrying a
+  retired effective profile recompute to `detected_profile` when valid,
+  else `auto`; a locked pin on a retired value releases to auto mode;
+  queued `desired_profile` values on retired tokens are dropped.
+  History, `virt_json`, placements and VM relationships are untouched;
+  every recompute is audit-trailed (`profile_migrated`).
+- **Detector schema v4** invalidates persisted detection state so stale
+  `vm-guest`/`hypervisor`/`generic` results re-detect on next beat —
+  PROFILE DIAGNOSTICS shows `(stale)` until the agent reports again.
+- `bin/cops-inventory-migrate profiles --apply` is a legacy-file
+  normalizer again: it rewrites the profile column of the file it is
+  given (lock + `.prev` + atomic rename) and now *refuses* the canonical
+  `racks.csv` — that file is the derived 4-column export; stored
+  profiles migrate in the registry (v17) or via per-asset assignment.
+
+**Files**: `R/profile_registry.R` (`COPS_PROFILE_RETIRED`, normalize →
+`auto`, labels/defaults pruned), `R/identity/identity_registry.R`
+(schema v17 + `cops_registry_migrate_v17`), `R/agent_store.R` (boundary
+comments), `R/services/agent_update_service.R` (explicit retired-token
+rejection), `R/services/agent_release_policy.R`, `R/node_ui.R`,
+`R/vm_ui.R`, `R/agent_ui.R` (detector schema 4, virt-keyed cards),
+`R/rack_config.R`, `www/cops-paged-table.js` (`auto` fallback),
+`agent/cops_agent/profile_detect.py` (`DETECTOR_SCHEMA_VERSION=4`,
+virt as evidence), `agent/cops_agent/config.py` (retired→`auto`
+aliases, `virt_*` collectors on every profile), `agent/cops_agent/
+collectors/identity.py` (`_virtualization()` pipeline-B record),
+`agent/cops_agent/collectors/virt.py` (guest self-protection),
+`agent/cops_agent/server.py`, `agent/cops_agent/cli.py`,
+`agent/cops_agent/enroll.py`, `packaging/agent-repo/install.sh`,
+`R/inventory_migrate.R` (legacy-file apply semantics),
+`tests/test-profile-contract.R`, `tests/test_agent_profile.py`,
+`tests/test_agent.py`, `tests/test_hardware.py`,
+`tests/test-agent-ui.R`, `tests/test-inventory-profile-migrate.R`,
+`docs/target-agent.md`, `docs/api-migration.md`,
+`docs/configuration.md`, `docs/data-acquisition.md`.
+
 ### SEL reads are LANplus-primary
 
 **User-visible changes**

@@ -294,18 +294,77 @@ def _slurm_local_identity():
 
 
 def _virtualization():
-    """Virtualization facts — type via systemd-detect-virt, plus guest UUID."""
-    vtype = "baremetal"
+    """Virtualization DISCOVERY record (pipeline B) — independent of the
+    operational profile.
+
+    `kind` distinguishes confirmed operation from capability:
+      guest    — this node IS a VM (systemd-detect-virt / DMI marks)
+      host     — a hypervisor provably runs here (libvirtd/virtqemud
+                 active, or VM definitions exist under /etc/libvirt)
+      physical — bare metal, no guest marks, no running hypervisor
+      unknown  — detection evidence is unavailable
+
+    Capability is reported separately (`hv_capable`) — CPU virt
+    extensions or installed tools alone NEVER mark a node a host.
+    `guests` lists libvirt domain names on confirmed hosts so the
+    management side can correlate VM->host without a live call.
+    """
+    vtype = ""
     if have("systemd-detect-virt"):
         rc, out, _ = run(["systemd-detect-virt"], timeout=5)
-        if rc == 0 and out.strip() and out.strip() != "none":
-            vtype = out.strip()
-    guest_uuid = None
-    if vtype != "baremetal":
-        guest_uuid = _dmi("product_uuid")
+        if rc == 0:
+            vtype = out.strip() or "baremetal"
+        elif rc == 1:
+            vtype = "none"
+    if vtype in ("", "none"):
+        vtype = "baremetal" if vtype == "none" else vtype
+    is_guest = bool(vtype) and vtype != "baremetal"
+    guest_uuid = _dmi("product_uuid") if is_guest else None
+
+    # Host facts — CONFIRMED operation only (daemon running or VM
+    # definitions on disk); capability lives on hv_capable.
+    libvirtd = virtqemud = False
+    for unit in ("libvirtd", "virtqemud"):
+        rc, out, _ = run(["systemctl", "is-active", unit], timeout=5)
+        if rc == 0 and out.strip() in ("active", "activating"):
+            if unit == "libvirtd":
+                libvirtd = True
+            else:
+                virtqemud = True
+    vm_definitions = 0
+    qdir = "/etc/libvirt/qemu"
+    try:
+        vm_definitions = len(
+            [n for n in os.listdir(qdir) if n.endswith(".xml")])
+    except OSError:
+        pass
+    hv_capable = have("virsh") or os.path.isdir("/etc/libvirt")
+    is_host = libvirtd or virtqemud or (hv_capable and vm_definitions > 0)
+    guests = []
+    if is_host and have("virsh"):
+        rc, out, _ = run(["virsh", "list", "--all", "--name"], timeout=20)
+        if rc == 0:
+            guests = [n.strip() for n in out.splitlines() if n.strip()]
+
+    if is_guest:
+        kind = "guest"
+    elif is_host:
+        kind = "host"
+    elif vtype == "baremetal":
+        kind = "physical"
+    else:
+        kind = "unknown"
     return {
-        "type": vtype,
+        "type": vtype or "unknown",
+        "kind": kind,
         "guest_uuid": guest_uuid,
+        "is_guest": is_guest,
+        "hv_capable": hv_capable,
+        "hv_active": bool(is_host),
+        "libvirtd_active": libvirtd,
+        "virtqemud_active": virtqemud,
+        "vm_definitions": vm_definitions,
+        "guests": guests,
     }
 
 

@@ -107,8 +107,24 @@ def get_virt_provider():
     return None
 
 
+def _self_is_guest():
+    """Pipeline-B self check: this node IS a VM guest.  Guests never
+    enumerate or control the host's domains — the protection that used
+    to live in the retired `vm-guest` profile now binds to the
+    virtualization evidence itself."""
+    try:
+        from .identity import _virtualization
+        return bool(_virtualization().get("is_guest"))
+    except Exception:
+        return False
+
+
 def api_vms(cfg):
-    """``GET /api/v1/vms`` — hypervisor-profile VM inventory."""
+    """``GET /api/v1/vms`` — VM inventory for confirmed virt hosts."""
+    if _self_is_guest():
+        return api(True, {"provider": None, "vms": [], "count": 0,
+                          "note": "guest node — not a VM host",
+                          "collected_at": now_iso()})
     provider = get_virt_provider()
     if provider is None:
         return api(True, {"provider": None, "vms": [], "count": 0,
@@ -124,6 +140,9 @@ def api_vms(cfg):
 
 def api_vm_action(cfg, vm_name, operation):
     """Fixed-operation VM control through the detected provider."""
+    if _self_is_guest():
+        return api(False, status="forbidden",
+                   message="guest node — never controls host VMs")
     provider = get_virt_provider()
     if provider is None:
         return api(False, status="unsupported",
@@ -136,7 +155,7 @@ def api_vm_action(cfg, vm_name, operation):
 
 
 def collect_guest(cfg):
-    """vm-guest profile facts — never includes a self hard-reset capability."""
+    """VM-guest facts — never includes a self hard-reset capability."""
     from .identity import _virtualization
     virt = _virtualization()
     return {

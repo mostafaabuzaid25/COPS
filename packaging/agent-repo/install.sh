@@ -57,8 +57,8 @@
 #   enr-*   authorizes enrollment/certificate issuance — enrollment ONLY,
 #           cannot see or download packages.
 # ROLE is optional; when given WITH an enr-* token the node enrolls
-# immediately via `cops-agent setup <role>` (auto|cpu|gpu|smp|vm-guest|
-# hypervisor|generic|cluster-head|cluster-login|management|controller|
+# immediately via `cops-agent setup <role>` (auto|cpu|gpu|smp|
+# cluster-head|cluster-login|management|controller|
 # dtn|storage|oob).  Otherwise install
 # the packages now and run
 #   cops-agent setup <role> --enrollment-token <enr-*>
@@ -126,8 +126,10 @@ UPGRADE=0
 MIGRATE=0
 PIN_VER=""
 # Canonical profile vocabulary (agent-capable) + `auto` policy + legacy
-# alias spellings accepted for boundary compatibility only.
-ROLES="auto cpu gpu smp vm-guest hypervisor generic cluster-head cluster-login management controller dtn storage oob compute login headnode"
+# alias spellings accepted for boundary compatibility only.  Retired
+# vm-guest/hypervisor/generic fold to `auto` at the agent boundary —
+# kept out of the advertised role list.
+ROLES="auto cpu gpu smp cluster-head cluster-login management controller dtn storage oob compute login headnode"
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
 
@@ -1483,7 +1485,7 @@ print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
     bst_stage SERVICES_STARTED "cops-agent + cops-updater active"
 else
     log "installed; enroll with:  $AGENT_BIN setup <role>"
-    log "roles: auto cpu gpu smp storage management cluster-head cluster-login controller dtn vm-guest hypervisor generic oob"
+    log "roles: auto cpu gpu smp storage management cluster-head cluster-login controller dtn oob"
 fi
 
 # Persist the proven edge address — the agent pins heartbeats, mgmt-CA

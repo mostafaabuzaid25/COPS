@@ -312,7 +312,9 @@ cops_inventory_derive <- function(frame) {
       prof <- tolower(cops_registry_str(a$profile) %||% "")
       if (!is.na(prof) && nzchar(prof)) frame$agent_profile[i] <- prof
       prof <- cops_profile_normalize(prof)
-      if (!is.na(prof) && nzchar(prof) && prof != "generic" &&
+      # `auto` (unresolved policy) and retired classifications are never
+      # physical cell values — only canonical runtime roles overwrite.
+      if (!is.na(prof) && nzchar(prof) &&
           prof %in% COPS_RUNTIME_PHYSICAL) {
         frame$profile[i] <- prof
       }
@@ -331,15 +333,22 @@ cops_inventory_derive <- function(frame) {
     legacy_type <- if ("type" %in% names(frame))
       tolower(trimws(frame$type[i])) else ""
     if (is.na(legacy_type)) legacy_type <- ""
+    # `profile` is the single classification field.  A legacy file's `type`
+    # column can still seed a blank profile (one-time migration fill);
+    # anything unresolvable stays `auto` — hostname patterns never infer a
+    # profile and the retired `generic` floor is gone (profile/virt
+    # separation).
+    legacy_type <- if ("type" %in% names(frame))
+      tolower(trimws(frame$type[i])) else ""
+    if (is.na(legacy_type)) legacy_type <- ""
     if (!nzchar(trimws(frame$profile[i]))) {
       frame$profile[i] <- if (nzchar(legacy_type) &&
                               legacy_type %in% names(COPS_TYPE_PROFILE))
-        COPS_TYPE_PROFILE[[legacy_type]] else "generic"
+        COPS_TYPE_PROFILE[[legacy_type]] else "auto"
     }
     frame$profile[i] <- cops_profile_normalize(frame$profile[i])
     # `auto` is a policy token — a resolved asset never displays it.
     if (identical(frame$profile[i], "auto")) frame$profile[i] <- ""
-    if (!nzchar(frame$profile[i])) frame$profile[i] <- "generic"
     # No fabricated SSH name: ssh_host is a verified route populated by
     # the registry (agent enrollment / reachability check), never a
     # naming-convention guess.

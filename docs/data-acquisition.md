@@ -35,7 +35,7 @@ Separately, an explicit **OOB control plane** exists for operator actions only: 
 | Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
 | Switch | SNMP collector (`bin/cops-snmp-poll`) | Management-side `snmpget`/`bulkwalk`, vendor profile YAML | Implemented — credential-ref model, read-only |
 | PDU | SNMP collector (`bin/cops-snmp-poll`) | Profile tables (phases/banks/outlets) → PDU drawer | Implemented — honest unavailable on failure |
-| UPS / other SNMP infrastructure | SNMP collector (`bin/cops-snmp-poll`) | `environmental`/`ups_generic`/`generic` profiles | Implemented |
+| UPS / other SNMP infrastructure | SNMP collector (`bin/cops-snmp-poll`) | `environmental`/`ups` SNMP profiles | Implemented |
 
 ## Important compatibility note: source name is not transport
 

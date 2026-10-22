@@ -1034,9 +1034,18 @@ cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
     return(cops_error("forbidden",
                     "Permission denied: agent.profile.manage"))
   }
-  # Canonical key at the write boundary — compute/vm_guest/rack-pdu
-  # aliases normalize; unknown tokens are PROFILE_INVALID, never
-  # dispatched to the node.
+  # Canonical key at the write boundary — compute/rack-pdu aliases
+  # normalize; unknown tokens are PROFILE_INVALID, never dispatched.
+  # Retired classifications (vm-guest/hypervisor/generic) normalize to
+  # "auto" — but a caller asking for a retired profile never meant
+  # "clear the override": reject explicitly instead of folding.
+  raw_tok <- tolower(trimws(cops_or_dash(profile, "")))
+  if (nzchar(raw_tok) && exists("COPS_PROFILE_RETIRED") &&
+      (raw_tok %in% COPS_PROFILE_RETIRED ||
+       identical(cops_profile_normalize(raw_tok), "auto") &&
+       !identical(raw_tok, "auto")))
+    return(cops_error("invalid_request",
+      sprintf("profile '%s' is retired — profiles are operational roles only; virtualization is discovered, not assigned", raw_tok)))
   profile <- cops_profile_normalize(profile)
   res <- cops_svc_agent_profile_batch(asset_id, profile, actor = actor)
   if (!isTRUE(res$ok)) return(res)
@@ -1157,7 +1166,7 @@ cops_svc_agent_profile_batch <- function(asset_ids, profile, actor = "",
     return(cops_error("forbidden", "Permission denied: agent.profile.manage"))
   profile <- tolower(trimws(cops_or_dash(profile, "")))
   valid <- if (exists("COPS_AGENT_PROFILES")) COPS_AGENT_PROFILES else
-    c("auto", "gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+    c("auto", "gpu", "cpu", "smp",
       "cluster-head", "cluster-login", "management", "controller",
       "dtn", "storage", "oob")
   if (!nzchar(profile) || !(profile %in% valid))

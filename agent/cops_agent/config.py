@@ -24,7 +24,9 @@ import time
 
 # Canonical profile vocabulary — mirrors COPS_PROFILES in
 # R/profile_registry.R.  `auto` is a policy, never a stored profile.
-PROFILES = ("gpu", "cpu", "smp", "vm-guest", "hypervisor", "generic",
+# vm-guest/hypervisor/generic retired (profile/virt separation):
+# virtualization identity is discovery data, not an operational role.
+PROFILES = ("gpu", "cpu", "smp",
             "cluster-head", "cluster-login", "management", "controller",
             "dtn", "storage",
             # Infrastructure/SNMP classifications — valid canonical
@@ -44,7 +46,13 @@ PROFILE_ALIASES = {
     "switch": "network",
     "cluster_head": "cluster-head",
     "cluster_login": "cluster-login",
-    "vm_guest": "vm-guest",
+    "vm_guest": "auto",
+    # Retired classifications fold onto the unresolved policy state —
+    # the agent re-detects instead of holding a dead profile.
+    "vm-guest": "auto",
+    "vmguest": "auto",
+    "hypervisor": "auto",
+    "generic": "auto",
     "rack-pdu": "rack_pdu",
     "rackpdu": "rack_pdu",
     "rackmountpdu": "rack_pdu",
@@ -75,37 +83,32 @@ ROLE_PROFILE = {
 }
 
 # Collectors each profile enables.  "base" is implicit for all profiles.
+# virt_guest/virt_host run on every operational surface — virtualization
+# discovery is independent of the primary profile (profile/virt
+# separation): a VM guest keeps its compute/login/controller role and a
+# confirmed libvirt host exposes the VM control surface no matter what
+# operational role it runs.
 PROFILE_COLLECTORS = {
     "compute": ("system", "cpu", "memory", "storage", "network", "gpu",
                 "services", "processes", "users", "utilization",
                 "inventory", "ipmi", "identity", "policy", "slurm_local",
-                "telemetry", "hardware"),
+                "telemetry", "hardware", "virt_guest", "virt_host"),
     "login": ("system", "cpu", "memory", "storage", "network", "gpu",
               "services", "processes", "users", "utilization",
               "inventory", "identity", "policy", "telemetry",
-              "user_activity", "hardware"),
+              "user_activity", "hardware", "virt_guest", "virt_host"),
     "controller": ("system", "cpu", "memory", "storage", "network",
                    "services", "processes", "utilization", "inventory",
                    "identity", "telemetry", "slurm_controller",
-                   "hardware"),
-    # vm-guest = compute minus the in-band IPMI assumption + guest facts.
-    # A virtualized Slurm worker still needs slurm_local/policy/gpu; the
-    # os-native hardware collector degrades honestly on guests, and the
-    # absent /dev/ipmi surface reports device_missing rather than failing.
-    "vm-guest": ("system", "cpu", "memory", "storage", "network", "gpu",
-                 "services", "processes", "users", "utilization",
-                 "inventory", "identity", "policy", "slurm_local",
-                 "telemetry", "hardware", "virt_guest"),
-    "hypervisor": ("system", "cpu", "memory", "storage", "network",
-                   "services", "processes", "utilization", "inventory",
-                   "identity", "telemetry", "virt_host", "hardware"),
-    # generic = exporter-parity floor: everything the old exporter exposed
-    # except scheduler/VM/user-activity specializations.  Unconfigured agents
-    # therefore keep serving the same endpoint surface they always did.
+                   "hardware", "virt_guest", "virt_host"),
+    # generic = exporter-parity floor (collector surface, not a profile):
+    # everything the old exporter exposed except scheduler/VM/user-activity
+    # specializations.  Unconfigured agents keep serving the same endpoint
+    # surface they always did.
     "generic": ("system", "cpu", "memory", "storage", "network", "gpu",
                 "services", "processes", "users", "utilization",
                 "inventory", "identity", "policy", "telemetry", "ipmi",
-                "slurm_local", "hardware"),
+                "slurm_local", "hardware", "virt_guest", "virt_host"),
     # oob = out-of-band/management fabric nodes: host health + SEL only,
     # no workload, user, or scheduler surface.
     "oob": ("system", "network", "inventory", "identity", "telemetry",
@@ -114,7 +117,7 @@ PROFILE_COLLECTORS = {
     # heavy surface, no scheduler, no interactive user-activity tracking.
     "dtn": ("system", "cpu", "memory", "storage", "network", "services",
             "processes", "users", "utilization", "inventory", "identity",
-            "policy", "telemetry", "hardware"),
+            "policy", "telemetry", "hardware", "virt_guest", "virt_host"),
 }
 # Role aliases resolve onto the same collector sets.
 PROFILE_COLLECTORS.update({r: PROFILE_COLLECTORS[p]
@@ -265,7 +268,7 @@ class AgentConfig(object):
         # key before validation.
         profile = PROFILE_ALIASES.get(profile, profile)
         if profile not in PROFILES and profile != "auto":
-            profile = "generic"
+            profile = "auto"
         self.configured_profile = "" if profile == "auto" else profile
         # Locked mode with no configured profile degenerates to auto —
         # a lock on nothing pins nothing.

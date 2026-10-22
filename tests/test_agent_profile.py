@@ -202,22 +202,26 @@ class TestGpuVmDetection(unittest.TestCase):
         self.assertEqual(gf["gpu_devices"][0]["vendor"], "0x10de")
 
     def test_vm_guest_detection(self):
-        # 12: systemd-detect-virt says kvm -> vm-guest.
+        # systemd-detect-virt says kvm — a guest mark is pipeline-B
+        # evidence, never a profile; with no operational evidence the
+        # node stays unresolved ("auto").
         f = facts(virt={"systemd_detect_virt": "kvm", "dmi_product": "",
                         "dmi_vendor": "", "hypervisor_flag": True,
                         "cpuinfo_hypervisor_flag": True})
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
-        self.assertEqual(r["detected_profile"], "vm-guest")
+        self.assertEqual(r["detected_profile"], "auto")
+        self.assertTrue(r["evidence"]["virtualization"]["is_guest"])
 
     def test_vm_guest_dmi_only(self):
-        f = facts(virt={"systemd_detect_virt": "", 
+        f = facts(virt={"systemd_detect_virt": "",
                         "dmi_product": "virtualbox",
                         "dmi_vendor": "", "hypervisor_flag": False,
                         "cpuinfo_hypervisor_flag": False})
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
-        self.assertEqual(r["detected_profile"], "vm-guest")
+        self.assertEqual(r["detected_profile"], "auto")
+        self.assertTrue(r["evidence"]["virtualization"]["is_guest"])
 
 
 class TestVirtFacts(unittest.TestCase):
@@ -259,7 +263,8 @@ class TestVirtFacts(unittest.TestCase):
         f = facts(virt=ev)
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
-        self.assertEqual(r["detected_profile"], "vm-guest")
+        self.assertEqual(r["detected_profile"], "auto")
+        self.assertTrue(r["evidence"]["virtualization"]["is_guest"])
 
 
 class TestOverrideAndEvidence(unittest.TestCase):
@@ -368,8 +373,11 @@ class TestOverrideAndEvidence(unittest.TestCase):
                   disk_bays=bays(24, 20))
         r = pd.detect_hardware_profile(facts=f, environ={},
                                        marker="/nonexistent")
-        self.assertEqual(r["detected_profile"], "vm-guest")
+        # Virt guest status never competes — the storage rule still
+        # classifies the node's operational role.
+        self.assertEqual(r["detected_profile"], "storage")
         self.assertIn("storage", r["candidates"])
+        self.assertTrue(r["evidence"]["virtualization"]["is_guest"])
 
 
 class TestSlurmRoleDetection(unittest.TestCase):
@@ -422,7 +430,7 @@ class TestSlurmRoleDetection(unittest.TestCase):
                          "slurmd_present": False, "slurm_client": True,
                          "slurm_conf": False})
         r = self._detect(f)
-        self.assertEqual(r["detected_profile"], "generic")
+        self.assertEqual(r["detected_profile"], "auto")
 
     def test_conf_only_without_clients_is_cpu(self):
         # Legacy behaviour kept: slurm.conf with no client/daemon facts
@@ -503,7 +511,7 @@ class TestBmcGraphicsNotGpu(unittest.TestCase):
             facts=self._cpu_worker(g), environ={}, marker="/nonexistent")
         self.assertEqual(r["detected_profile"], "cpu")
         self.assertNotIn("gpu", r["candidates"])
-        self.assertEqual(r["detector_schema"], 3)
+        self.assertEqual(r["detector_schema"], 4)
         ev_dd = r["evidence"]["display_devices"][0]
         self.assertEqual(ev_dd["vendor_name"], "Matrox")
         self.assertEqual(ev_dd["purpose"], "server_console_graphics")
@@ -913,10 +921,10 @@ class TestGpuEvidenceV3(unittest.TestCase):
         finally:
             os.environ.clear()
             os.environ.update(saved)
-        self.assertEqual(cfg.detector_schema, 3)
+        self.assertEqual(cfg.detector_schema, 4)
         st = cfg._load_profile_state()
         self.assertEqual(st.get("schema_reset_reason"),
-                         "detector_v3_gpu_evidence_h200_dgx")
+                         "detector_v4_profile_virt_separation")
         # v2's persisted "detected"/"effective" were discarded; the
         # values now present come from the fresh v3 detection cycle.
         self.assertEqual(st["detected"], cfg.detected_profile)

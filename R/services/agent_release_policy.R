@@ -61,11 +61,9 @@ cops_update_release_channel <- function(version, con = NULL) {
 #' infra/head profiles land in the high rings so they update last.
 cops_update_ring_for <- function(profile, asset_channel = "production") {
   p <- cops_profile_normalize(profile)
-  ring <- if (identical(p, "generic")) "ring0"
+  ring <- if (identical(p, "auto")) "ring0"
     else if (p %in% c("cpu", "gpu", "smp", "storage", "dtn")) "ring2"
-    else if (identical(p, "vm-guest")) "ring3"
-    else if (p %in% c("cluster-login", "hypervisor",
-                      "management")) "ring4"
+    else if (p %in% c("cluster-login", "management")) "ring4"
     else if (p %in% c("cluster-head", "controller")) "ring5"
     else "ring2"
   if (identical(ring, "ring2") &&
@@ -193,7 +191,7 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
       mode = mode, override_channel = override_channel)
     all <- data.frame(
       asset_id = aid, hostname = hostname,
-      profile = ifelse(nzchar(col("profile")), col("profile"), "generic"),
+      profile = ifelse(nzchar(col("profile")), col("profile"), "auto"),
       update_channel = vapply(chn, cops_update_channel_normalize,
                               character(1), USE.NAMES = FALSE),
       update_policy = vapply(col("update_policy"),

@@ -261,18 +261,20 @@ cops_inventory_migrate_profiles <- function(path = NULL, dry_run = FALSE,
     return(list(ok = FALSE, error = sprintf("inventory not found: %s",
                                             cops_or_dash(path, ""))))
 
-  # Apply-mode writes funnel through cops_inventory_mutate() -> the live
-  # truth overlay + inventory_rows projection refresh — that machinery is
-  # only meaningful for THE canonical inventory.  Refuse to write a
-  # foreign path; tests isolate by overriding COPS_RACKS_PATH (and
-  # COPS_AGENT_REGISTRY) instead.
+  # Apply-mode is a FILE normalizer: it rewrites the profile column of the
+  # file it is given (lock + .prev backup + atomic rename).  Under the
+  # canonical model the live racks.csv is a derived 4-column export
+  # (`hostname,KH,RU,H`) with no profile column and no profile authority —
+  # writing it directly would be destroyed by the next outbox drain anyway.
+  # Stored profiles migrate in the registry (schema v17) or via per-asset
+  # profile assignment — so --apply on the canonical file is refused.
   if (!isTRUE(dry_run) && nzchar(cops_or_dash(canonical, "")) &&
-      !identical(normalizePath(path, mustWork = FALSE),
-                 normalizePath(canonical, mustWork = FALSE)))
+      identical(normalizePath(path, mustWork = FALSE),
+                normalizePath(canonical, mustWork = FALSE)))
     return(list(ok = FALSE,
                 error = sprintf(
-                  "profile migration writes only the canonical inventory (%s) — refusing %s",
-                  canonical, path)))
+                  "%s is the derived canonical export — profiles live on registry assets (schema v17 migration / profile assignment), refusing to rewrite the file",
+                  canonical)))
 
   ev <- cops_migrate_infra_evidence(path)
   state <- new.env()
@@ -349,25 +351,54 @@ cops_inventory_migrate_profiles <- function(path = NULL, dry_run = FALSE,
   }
 
   mut_res <- NULL
+  frame <- tryCatch(cops_inventory_csv_read(path),
+                    error = function(e) NULL)
+  if (is.null(frame)) {
+    frame <- tryCatch(
+      read.csv(path, stringsAsFactors = FALSE, colClasses = "character",
+               check.names = FALSE, strip.white = TRUE),
+      error = function(e) NULL)
+  }
+  if (is.null(frame))
+    return(list(ok = FALSE, error = "unreadable inventory"))
+  if (!is.data.frame(frame) || !("profile" %in% names(frame)))
+    return(list(ok = FALSE,
+                error = sprintf("%s has no profile column — nothing to migrate",
+                                path)))
+  migrated <- migrate_frame(frame)
+
   if (isTRUE(dry_run)) {
-    frame <- tryCatch(cops_inventory_csv_read(path),
-                      error = function(e) NULL)
-    if (is.null(frame)) {
-      frame <- tryCatch(
-        read.csv(path, stringsAsFactors = FALSE, colClasses = "character",
-                 check.names = FALSE, strip.white = TRUE),
-        error = function(e) NULL)
-    }
-    if (is.null(frame))
-      return(list(ok = FALSE, error = "unreadable inventory"))
-    invisible(migrate_frame(frame))
+    # report-only — nothing written
   } else {
-    mut_res <- cops_inventory_mutate(path, migrate_frame, actor = actor,
-                                     op = "inventory_profile_migrate")
-    if (!isTRUE(mut_res$ok))
-      return(list(ok = FALSE,
-                  error = cops_or_dash(mut_res$error, "migrate failed"),
-                  report = mut_res$report %||% list()))
+    # Locked backup + atomic rewrite of the legacy file itself.
+    lock <- cops_inventory_lock(path, timeout_s = 10)
+    if (is.null(lock))
+      return(list(ok = FALSE, error = "inventory busy"))
+    on.exit(cops_inventory_unlock(lock))
+    changed <- !identical(
+      vapply(frame$profile, as.character, character(1)),
+      vapply(migrated$profile, as.character, character(1)))
+    mut_res <- list(ok = TRUE, changed = changed, report = list())
+    if (isTRUE(changed)) {
+      file.copy(path, paste0(path, ".prev"), overwrite = TRUE)
+      tmp <- tempfile("profiles-", tmpdir = dirname(path),
+                      fileext = ".csv")
+      ok_w <- tryCatch({
+        write.csv(migrated[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE],
+                  tmp, row.names = FALSE, quote = FALSE, na = "")
+        TRUE
+      }, error = function(e) FALSE)
+      if (!isTRUE(ok_w) || !file.rename(tmp, path)) {
+        unlink(tmp)
+        return(list(ok = FALSE, error = sprintf("could not write %s", path)))
+      }
+      mut_res$report <- list(path = path, rows = nrow(migrated))
+      tryCatch(cops_audit_log("inventory_profile_migrate",
+               target = basename(path),
+               result = sprintf("%d conversion(s), %d review row(s)",
+                                length(state$conversions), length(state$review)),
+               actor = actor, email = FALSE), error = function(e) NULL)
+    }
   }
 
   conversions <- state$conversions

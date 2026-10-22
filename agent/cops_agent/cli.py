@@ -241,7 +241,7 @@ def main(argv=None):
                    choices=_profile_choices + ["auto"],
                    help="node role: cpu, gpu, smp, management, "
                         "cluster-head, cluster-login, storage, oob, dtn, "
-                        "vm-guest, hypervisor, generic, or 'auto' for "
+                        "or 'auto' for "
                         "hardware-authoritative detection (default)")
     p.add_argument("--profile", choices=_profile_choices)
     p.add_argument("--lock", action="store_true",

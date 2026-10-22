@@ -34,9 +34,20 @@
 #   infra  — SNMP device class for infrastructure assets, NA otherwise
 #
 # Canonical keys, in contract order:
-#   gpu cpu smp vm-guest hypervisor generic cluster-head cluster-login
+#   gpu cpu smp cluster-head cluster-login
 #   management controller dtn storage network pdu rack_pdu ups oob
 #   environmental cooling
+#
+# Retired 2026-10 (profile/virtualization separation): `vm-guest`,
+# `hypervisor` and `generic` are no longer canonical.  A node's profile
+# is its OPERATIONAL role only — virtualization identity (guest /
+# hypervisor-host / capability) is carried by virt discovery
+# (assets.virt_json) and powers the VMS tab independently.  `generic`
+# was the catch-all floor; the unresolved state is now `auto` (policy),
+# which validation refuses as a stored profile.  Historical rows keep
+# their value in audit/history; schema v17 recomputes stored effective
+# profiles from detected_profile.
+COPS_PROFILE_RETIRED <- c("vm-guest", "hypervisor", "generic")
 
 COPS_PROFILES <- list(
   gpu            = list(label = "GPU",           kind = "server",
@@ -44,12 +55,6 @@ COPS_PROFILES <- list(
   cpu            = list(label = "CPU",           kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
   smp            = list(label = "SMP",           kind = "server",
-                        agent = TRUE,  color = "#0072B2", infra = NA),
-  `vm-guest`     = list(label = "VM Guest",      kind = "server",
-                        agent = TRUE,  color = "#0072B2", infra = NA),
-  hypervisor     = list(label = "Hypervisor",    kind = "server",
-                        agent = TRUE,  color = "#0072B2", infra = NA),
-  generic        = list(label = "Generic",       kind = "server",
                         agent = TRUE,  color = "#0072B2", infra = NA),
   `cluster-head` = list(label = "Cluster Head",  kind = "head",
                         agent = TRUE,  color = "#D55E00", infra = NA),
@@ -118,7 +123,11 @@ COPS_PROFILE_ALIASES <- c(
   login          = "cluster-login",
   headnode       = "cluster-head",
   switch         = "network",
-  vm_guest       = "vm-guest",
+  # Retired classifications route to the unresolved policy token — the
+  # end-check in cops_profile_normalize() maps them to "auto" anyway;
+  # the targets stay "auto" so the alias lookup itself never surfaces a
+  # retired key.
+  vm_guest       = "auto",
   cluster_head   = "cluster-head",
   cluster_login  = "cluster-login",
   `rack-pdu`     = "rack_pdu",
@@ -160,8 +169,9 @@ COPS_PROFILE_IMPORT_SYNONYMS <- c(
   env            = "environmental", `env-sensor`  = "environmental",
   sensor         = "environmental", rack_sensor   = "environmental",
   `rack-sensor`  = "environmental",
-  vm             = "vm-guest",     vmguest        = "vm-guest",
-  guest          = "vm-guest")
+  vm             = "auto",         vmguest        = "auto",
+  guest          = "auto",         `vm-guest`     = "auto",
+  hypervisor     = "auto",         generic        = "auto")
 
 #' Legacy tokens that are explicitly NOT resolvable to a canonical profile
 #' by spelling alone: `infrastructure`/`infra`/`auto` need evidence
@@ -195,6 +205,10 @@ cops_profile_normalize <- function(x) {
     if (cand %in% names(COPS_PROFILE_ALIASES))
       return(unname(COPS_PROFILE_ALIASES[[cand]]))
   }
+  # Retired classifications resolve to the unresolved policy token: an
+  # old agent reporting "generic" or a legacy row carrying "vm-guest" is
+  # not a role — it is "no confident operational profile".
+  if (p %in% COPS_PROFILE_RETIRED) return("auto")
   p
 }
 
@@ -226,7 +240,7 @@ cops_profile_is_infra <- function(x) {
 #' ("Auto") — callers must never render it as a resolved classification.
 cops_profile_label <- function(x) {
   p <- cops_profile_normalize(x)
-  if (!nzchar(p)) p <- "generic"
+  if (!nzchar(p)) p <- "auto"
   if (identical(p, "auto")) return("Auto")
   meta <- COPS_PROFILES[[p]]
   if (!is.null(meta)) return(meta$label)

@@ -45,10 +45,9 @@ PROFILE_MENU = [
     ("8", "cluster-login", "Cluster Login Node"),
     ("9", "controller", "Controller"),
     ("10", "dtn", "Data Transfer Node"),
-    ("11", "vm-guest", "VM Guest"),
-    ("12", "hypervisor", "Hypervisor"),
-    ("13", "oob", "Out-of-Band / Infrastructure"),
-    ("14", "generic", "Generic Linux"),
+    ("11", "oob", "Out-of-Band / Infrastructure"),
+    # Retired (profile/virt separation): vm-guest/hypervisor/generic are
+    # no longer roles — virtualization identity is discovery evidence.
 ]
 
 def _repo_key_file():

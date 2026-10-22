@@ -222,7 +222,7 @@ cops_agent_capabilities <- function(asset) {
   if (has("^telemetry") || has("^agent_")) caps$system <- TRUE
   if (has("^user_activity")) caps$user_activity <- TRUE
   if (has("^sel_")) caps$bmc <- TRUE
-  if (has("^vm_")) { caps$virt <- TRUE; caps$hypervisor <- TRUE }
+  if (has("^vm_")) { caps$virt <- TRUE; caps$vm <- TRUE }
   if (has("^guest")) caps$virt <- TRUE
   if (has("^host_reboot")) caps$reboot <- TRUE
   if (has("^host_shutdown")) caps$shutdown <- TRUE
@@ -1638,7 +1638,7 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
                           "gpu", "hardware", "slurm", "identity",
                           "user_activity", "virt")),
       grp("Actions", c("agent_update", "reboot", "shutdown")),
-      grp("External", c("bmc", "hypervisor")))
+      grp("External", c("bmc", "vm")))
   }
 
   # Update progress is rendered by the live output
@@ -1715,7 +1715,7 @@ cops_agent_history_card <- function(history = NULL) {
 # (DETECTOR_SCHEMA_VERSION).  Assets reporting an older schema render a
 # "(stale)" marker in PROFILE DIAGNOSTICS — the operator knows the stored
 # detection ran an old ruleset.
-COPS_AGENT_DETECTOR_SCHEMA_CURRENT <- 3L
+COPS_AGENT_DETECTOR_SCHEMA_CURRENT <- 4L
 
 #' Human label for a profile_source token — the one place the stored
 #' snake_case source ids map to operator language.  Unknown/blank tokens
@@ -1983,11 +1983,18 @@ cops_tab_agent <- function(node, detail = NULL, actor = "") {
         " No Target Agent registered for this node. ",
         "Enroll it from Config > Infrastructure > Agents.")))
   }
-  profile <- cops_profile_normalize(cops_or_dash(detail$asset$profile, ""))
+  # Guest card keys on virt discovery, not a profile label — the node's
+  # operational profile is unrelated to where it runs.
+  vrt <- tryCatch(jsonlite::fromJSON(
+    cops_or_dash(detail$asset$virt_json, "{}")), error = function(e) list())
+  is_guest <- isTRUE(vrt$is_guest) ||
+    identical(tolower(cops_or_dash(vrt$kind, "")), "guest") ||
+    (function(t) nzchar(t) && !t %in%
+      c("baremetal", "none", "physical", "host", "unknown"))(
+      tolower(cops_or_dash(vrt$type %||% vrt$hypervisor_type, "")))
   tagList(
     cops_agent_detail_ui(detail, show_actions = TRUE),
-    if (identical(profile, "vm-guest"))
-      cops_vm_guest_card(detail$asset) else NULL)
+    if (is_guest) cops_vm_guest_card(detail$asset) else NULL)
 }
 
 #' Cluster-login Activity tab content — privacy-bounded.
@@ -2065,7 +2072,7 @@ cops_tab_vms <- function(node, detail = NULL, vms = NULL,
   }
   tagList(
     shiny::p(class = "cops-muted",
-      "VMs discovered by the hypervisor-profile agent. Actions are fixed ",
+      "VMs discovered by the host agent's virt collector. Actions are fixed ",
       "operations via the COPS API — never raw virsh."),
     shiny::uiOutput("node_vms_body"))
 }

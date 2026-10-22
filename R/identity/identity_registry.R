@@ -502,7 +502,7 @@ cops_registry_schema <- function() {
 #           on agent_bmc_ip), and csv_sync_events becomes the durable
 #           outbox guaranteeing a committed placement change is followed
 #           by a racks.csv export even when the post-commit write fails.
-COPS_REGISTRY_SCHEMA_VERSION <- 16L
+COPS_REGISTRY_SCHEMA_VERSION <- 17L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -541,7 +541,24 @@ cops_registry_init <- function(con = NULL) {
         "AND COALESCE(TRIM(ru),'') != ''"))$n[1])
       p == 0L && placed > 0L
     }, error = function(e) FALSE)
-    if (!torn) return(invisible(TRUE))
+    # v17 stamp without the recompute: assets still carrying a retired
+    # classification (a version stamped before the migration body ran —
+    # e.g. an init that crashed after the stamp, or data written by an
+    # older binary) fall through so the v17 step repairs them.
+    stale_prof <- cur >= 17L && tryCatch({
+      retired <- if (exists("COPS_PROFILE_RETIRED")) COPS_PROFILE_RETIRED
+        else c("vm-guest", "hypervisor", "generic")
+      in_c <- paste(rep("?", length(retired)), collapse = ",")
+      n <- as.integer(DBI::dbGetQuery(con, sprintf(
+        paste0("SELECT COUNT(*) n FROM assets WHERE ",
+               "lower(COALESCE(profile,'')) IN (%s) OR ",
+               "lower(COALESCE(detected_profile,'')) IN (%s) OR ",
+               "lower(COALESCE(desired_profile,'')) IN (%s)"),
+        in_c, in_c, in_c),
+        params = as.list(c(retired, retired, retired)))$n[1])
+      n > 0L
+    }, error = function(e) FALSE)
+    if (!torn && !stale_prof) return(invisible(TRUE))
   }
 
   # 1) Tables (idempotent CREATE TABLE IF NOT EXISTS — raises on error).
@@ -735,6 +752,36 @@ cops_registry_init <- function(con = NULL) {
   # contract on the next drain — migration never writes the CSV itself.
   if (cur < 16L) {
     cops_registry_migrate_v16(con)
+  }
+
+  # v17: profile/virtualization separation.  `vm-guest`, `hypervisor` and
+  # `generic` retired as canonical profiles — stored effective profiles
+  # carrying them are recomputed: a valid detected_profile wins, else the
+  # asset becomes `auto` (unresolved).  A locked override pinned to a
+  # retired value is cleared to auto mode — a lock on nothing pins
+  # nothing.  Virt evidence (virt_json) and history are untouched.
+  # Self-healing gate (same shape as v15): a database already stamped v17
+  # whose assets still carry a retired profile value re-runs the recompute
+  # — a torn init or a version stamped by older code can never strand
+  # retired classifications.
+  needs_v17 <- cur < 17L
+  if (!needs_v17) {
+    needs_v17 <- tryCatch({
+      retired <- if (exists("COPS_PROFILE_RETIRED")) COPS_PROFILE_RETIRED
+        else c("vm-guest", "hypervisor", "generic")
+      in_c <- paste(rep("?", length(retired)), collapse = ",")
+      n <- as.integer(DBI::dbGetQuery(con, sprintf(
+        paste0("SELECT COUNT(*) n FROM assets WHERE ",
+               "lower(COALESCE(profile,'')) IN (%s) OR ",
+               "lower(COALESCE(detected_profile,'')) IN (%s) OR ",
+               "lower(COALESCE(desired_profile,'')) IN (%s)"),
+        in_c, in_c, in_c),
+        params = as.list(c(retired, retired, retired)))$n[1])
+      n > 0L
+    }, error = function(e) FALSE)
+  }
+  if (needs_v17) {
+    cops_registry_migrate_v17(con)
   }
 
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
@@ -1655,6 +1702,63 @@ cops_registry_migrate_v16 <- function(con) {
   invisible(TRUE)
 }
 
+#' v17 data migration — retire vm-guest/hypervisor/generic as stored
+#' effective profiles.  Precedence: a valid detected_profile wins
+#' (profile_source = auto_detection); without one the asset resolves to
+#' "auto" (unresolved).  A locked pin on a retired value is released —
+#' the override was never a valid operational profile.  desired_profile
+#' queued to a retired token is dropped.  History, virt_json and
+#' placements are never touched; each recompute is audit-trailed.
+cops_registry_migrate_v17 <- function(con) {
+  now <- cops_registry_now()
+  retired <- if (exists("COPS_PROFILE_RETIRED")) COPS_PROFILE_RETIRED
+    else c("vm-guest", "hypervisor", "generic")
+  keys <- if (exists("COPS_PROFILE_KEYS")) COPS_PROFILE_KEYS else
+    c("gpu", "cpu", "smp", "cluster-head", "cluster-login", "management",
+      "controller", "dtn", "storage", "network", "pdu", "rack_pdu",
+      "ups", "oob", "environmental", "cooling")
+  in_clause <- paste(rep("?", length(retired)), collapse = ",")
+  rows <- cops_registry_query(con, sprintf(
+    "SELECT asset_id, profile, detected_profile, profile_mode,
+            profile_source, desired_profile, canonical_hostname
+       FROM assets WHERE lower(COALESCE(profile,'')) IN (%s)
+          OR lower(COALESCE(detected_profile,'')) IN (%s)
+          OR lower(COALESCE(desired_profile,'')) IN (%s)",
+    in_clause, in_clause, in_clause),
+    as.list(c(retired, retired, retired)))
+  for (i in seq_len(nrow(rows))) {
+    r <- rows[i, ]
+    det <- tolower(cops_registry_str(r$detected_profile))
+    new_eff <- if (!is.na(det) && det %in% keys) det else "auto"
+    cur_mode <- tolower(cops_registry_str(r$profile_mode))
+    locked_on_retired <- identical(cur_mode, "locked") &&
+      tolower(cops_registry_str(r$profile)) %in% retired
+    upd <- list(asset_id = r$asset_id)
+    if (tolower(cops_registry_str(r$profile)) %in% retired ||
+        locked_on_retired) {
+      upd$profile <- new_eff
+      upd$profile_mode <- if (locked_on_retired) "auto" else NULL
+      upd$profile_source <- "auto_detection"
+    }
+    if (!is.na(det) && det %in% retired) upd$detected_profile <- "auto"
+    des <- tolower(cops_registry_str(r$desired_profile))
+    if (!is.na(des) && des %in% retired) upd$desired_profile <- ""
+    if (length(upd) > 1L) {
+      cops_registry_upsert_asset(upd, con = con)
+      if (exists(".cops_asset_history_row", mode = "function"))
+        tryCatch(.cops_asset_history_row(con, r$asset_id,
+          "profile_migrated",
+          list(hostname = cops_registry_str(r$canonical_hostname),
+               old_profile = cops_registry_str(r$profile),
+               new_profile = cops_registry_str(upd$profile),
+               detected = cops_registry_str(r$detected_profile)),
+          "v17-migration", "profile/virt separation", now),
+          error = function(e) NULL)
+    }
+  }
+  invisible(TRUE)
+}
+
 # Inner transaction body — callers holding a transaction (funnel,
 # migration) use this directly.  `queue_event = TRUE` (the default for
 # direct callers) records the racks.csv outbox event when the state
@@ -2132,8 +2236,8 @@ cops_registry_migrate_v15 <- function(con) {
           canonical_hostname = hn,
           profile = if (exists("cops_profile_normalize",
                                mode = "function"))
-            cops_profile_normalize(cops_or_dash(r$profile, "generic"))
-            else cops_or_dash(r$profile, "generic"),
+            cops_profile_normalize(cops_or_dash(r$profile, "auto"))
+            else cops_or_dash(r$profile, "auto"),
           bmc_ip = if (is.na(nb)) cops_or_dash(r$bmc_ip, "") else nb,
           bmc_user = cops_or_dash(r$bmc_user, ""),
           bmc_check = cops_or_dash(r$bmc_check, ""),
@@ -2187,7 +2291,11 @@ cops_registry_migrate_v15 <- function(con) {
       a <- cops_registry_get_asset(aid, con)
       upd <- list()
       cur_prof <- cops_or_dash(a$profile, "")
-      if (!nzchar(cur_prof) || identical(cur_prof, "generic")) {
+      # Blank, `auto`, or a retired classification all mean "no confident
+      # operational profile yet" — the migration may fill them.
+      retired <- if (exists("COPS_PROFILE_RETIRED")) COPS_PROFILE_RETIRED
+        else c("generic", "vm-guest", "hypervisor")
+      if (!nzchar(cur_prof) || cur_prof %in% c("auto", retired)) {
         if (!nzchar(cops_or_dash(a$agent_id, ""))) {
           newp <- if (exists("cops_profile_normalize", mode = "function"))
             cops_profile_normalize(cops_or_dash(r$profile, ""))

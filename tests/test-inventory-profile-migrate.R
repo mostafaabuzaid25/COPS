@@ -27,12 +27,15 @@ src <- function(f) source(file.path(repo, "R", f))
 src("site.R"); src("utils.R"); src("api_client.R"); src("auth.R")
 src("profile_registry.R"); src("rack_config.R")
 src(file.path("identity", "identity_registry.R"))
-src("inventory_validator.R"); src("inventory_live_sync.R")
+src("inventory_validator.R"); src("inventory_csv.R")
+src("inventory_live_sync.R")
 src("rack_pdu.R")
 src(file.path("services", "snmp_service.R"))
 src("inventory_migrate.R")
 
-COPS_RACKS_PATH <- csv
+# The fixture is deliberately NOT the canonical racks.csv — under the
+# canonical model that file is a derived 4-column export; the profile
+# migration is a normalizer for legacy/incoming inventory files.
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_true <- function(x, message) expect(isTRUE(x), message)
@@ -76,8 +79,9 @@ hosts_conv <- vapply(dry$report$conversions, `[[`, "", "hostname")
 expect("old-login" %in% hosts_conv && "infra-net" %in% hosts_conv,
        "dry run lists both alias and evidence conversions")
 hosts_rev <- vapply(dry$report$review, `[[`, "", "hostname")
-expect(identical(sort(hosts_rev), sort(c("infra-mystery", "auto-node"))),
-       "dry run flags the ambiguous infrastructure row and the auto row")
+expect(identical(sort(hosts_rev), sort(c("infra-mystery", "auto-node",
+                                         "old-vm"))),
+       "dry run flags the ambiguous row, the auto row and the retired vm_guest row")
 
 # --- apply -------------------------------------------------------------------
 res <- cops_inventory_migrate_profiles(csv, dry_run = FALSE)
@@ -94,7 +98,8 @@ expect(identical(prof[["old-sw"]], "network"), "switch -> network")
 expect(identical(prof[["old-compute"]], "cpu"), "compute -> cpu")
 expect(identical(prof[["old-vpdu"]], "pdu"), "verticalpdu -> pdu")
 expect(identical(prof[["old-hpdu"]], "rack_pdu"), "rack-pdu -> rack_pdu")
-expect(identical(prof[["old-vm"]], "vm-guest"), "vm_guest -> vm-guest")
+expect(identical(prof[["old-vm"]], ""),
+       "vm_guest retires to auto — cleared like auto, flagged for review")
 expect(identical(prof[["old-rds"]], "storage"), "rds -> storage")
 expect(identical(prof[["old-ch"]], "cluster-head"), "cluster_head -> cluster-head")
 expect(identical(prof[["infra-net"]], "network"),
@@ -129,12 +134,11 @@ expect(identical(sort(vapply(res2$report$review, `[[`, "", "hostname")),
                  "infra-mystery"),
        "the flagged row stays flagged on re-run")
 
-# --- non-canonical path refused on apply -------------------------------------
-foreign <- file.path(tmp, "other.csv")
-file.copy(csv, foreign)
-ref <- cops_inventory_migrate_profiles(foreign, dry_run = FALSE)
-expect_true(!isTRUE(ref$ok) && grepl("canonical inventory", ref$error),
-            "apply must refuse a non-canonical inventory path")
+# --- canonical derived export refused on apply -------------------------------
+ref <- cops_inventory_migrate_profiles(cops_site()$racks_file,
+                                       dry_run = FALSE)
+expect_true(!isTRUE(ref$ok) && grepl("derived canonical export", ref$error),
+            "apply must refuse the derived canonical export")
 
 # --- written inventory re-validates cleanly ----------------------------------
 val <- cops_inventory_validate(csv)

@@ -7,7 +7,7 @@ adds the Agent Mode surface:
     GET  /api/v1/agent/user-activity          (login profile)
     GET  /api/v1/agent/action-status
     GET  /api/v1/slurm/identity|identity-map  (controller profile)
-    GET  /api/v1/vms                          (hypervisor profile)
+    GET  /api/v1/vms                          (virt_host collector)
     GET  /api/v1/hardware[/<capability>]      (OS-native + in-band IPMI)
     GET  /metrics                             (OpenMetrics)
     POST /api/v1/agent/actions/update|reboot|shutdown
@@ -699,12 +699,12 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             status=200 if accepted else 502)
 
     def _handle_vm_action(self, vm_name, action):
-        """Validated VM control → provider fixed operation (hypervisor only)."""
+        """Validated VM control → provider fixed operation (virt_host collector)."""
         cfg = self.state.cfg
         if not cfg.collector_enabled("virt_host"):
             return self._send_json(api(
                 False, status="not_found",
-                message="vm control requires the hypervisor profile"),
+                message="vm control requires the virt_host collector"),
                 status=404)
         authenticated = self.state.action_authenticated(self)
         body = self._read_body() or {}

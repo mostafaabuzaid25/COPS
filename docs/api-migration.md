@@ -96,9 +96,9 @@ Token-gated action endpoints include Slurm drain/resume and SEL clear.
 - `GET /api/v1/agent`, `/agent/health`, `/agent/version`, `/agent/profile`, `/agent/capabilities`, `/agent/identity`
 - `GET /api/v1/slurm/identity`, `/api/v1/slurm/identity-map` (controller profile — authoritative `NodeName`/`NodeHostName`/`NodeAddr`)
 - `GET /api/v1/agent/user-activity` (login profile, `user.activity.read`)
-- `GET /api/v1/vms` (hypervisor profile)
+- `GET /api/v1/vms` (virt_host collector)
 - `POST /api/{update-agent,update-updater,host-reboot,host-shutdown}` on :3837 — validated, expiry- and replay-protected, executed by `cops-updater` (the agent's `/api/self-update` delegates to it on loopback)
-- `POST /api/v1/vm/<name>/{start|shutdown|stop|reset}` (hypervisor profile)
+- `POST /api/v1/vm/<name>/{start|shutdown|stop|reset}` (virt_host collector)
 
 Management-side endpoints (`bin/cops-api`):
 

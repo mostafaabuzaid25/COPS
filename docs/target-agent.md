@@ -20,7 +20,7 @@ COPS / copmgmt
       ├── Host Action API        (R/services/host_action_service.R)
       ├── Slurm Provider         (authoritative identity maps)
       ├── BMC Provider           (physical power/SEL — unchanged)
-      ├── Hypervisor Provider    (VM inventory/control — hypervisor profile)
+      ├── Virt Host Collector    (VM inventory/control — virt evidence, not a profile)
       └── SSH Console            (interactive terminal only)
               │
               │ mTLS / HTTPS (port 3835)
@@ -95,7 +95,7 @@ peer that fails classification gets 403, not a fallback.
 | `GET /api/job-status?request_id=` | persistent job record |
 | `GET /api/health` `/api/version` | liveness + installed versions |
 
-Physical reset runs on the node through local in-band IPMI (allowlisted agent action); VM reset stays hypervisor-side.
+Physical reset runs on the node through local in-band IPMI (allowlisted agent action); VM reset stays host-side — a node whose virt record marks it a guest never controls host VMs.
 
 ### Profiles
 
@@ -107,11 +107,18 @@ One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 | `cpu`, `gpu`, `smp`, `storage` | full telemetry, GPU, IPMI/SEL, local Slurm identity (`compute` set) |
 | `cluster-login` | + `user_activity` (sessions, per-user CPU/RAM, auth events) |
 | `cluster-head`, `controller` | + Slurm API surface incl. `/api/v1/slurm/identity-map` |
-| `vm-guest` | + guest discovery; **never** `vm.reset` |
-| `hypervisor` | + `virt_host` provider, `vm.read`/`vm.control` capabilities |
 | `dtn` | network/storage-heavy surface, no scheduler or user-activity tracking |
-| `management`, `generic` | exporter-parity floor (unconfigured nodes keep working) |
+| `management` | exporter-parity floor (unconfigured nodes keep working) |
 | `oob`, `network`, `pdu`, `rack_pdu`, `ups`, `environmental`, `cooling` | out-of-band surface only: host health + SEL (infrastructure classifications — normally SNMP assets, not agent installs) |
+
+Profiles are **operational roles only** — `vm-guest`, `hypervisor` and
+`generic` are retired classifications (schema v17).  Virtualization runs
+a separate pipeline: the agent always collects `virt_guest`/`virt_host`
+facts, the heartbeat `virtualization` block feeds the VM tab, and a
+guest/host mark never changes the node's profile.  A node that cannot be
+classified keeps `auto` (unresolved) — never a catch-all.  Operator
+profile assignment is an explicit lock (`profile_mode: locked`) that the
+agent never overrides; clearing it restores detection.
 
 Legacy tokens in an old `agent.yml` (`compute`, `login`, `headnode`,
 `switch`, `infrastructure`, …) resolve through `PROFILE_ALIASES` at the
@@ -508,9 +515,9 @@ Rollout rings advance automatically: `cops-refresh` runs
 `cops-collect rollout-tick` each cycle, which iterates the newest
 AVAILABLE registered release per channel (`cops_agent_rollout_targets`)
 and dispatches each release to the first incomplete ring of its own
-channel-eligible plan only (ring0 generic → ring1 canary-channel
-servers → ring2 cpu/gpu/smp/storage/dtn → ring3 vm-guest → ring4
-cluster-login/hypervisor/management → ring5 cluster-head/controller).
+channel-eligible plan only (ring0 unresolved/auto → ring1 canary-channel
+servers → ring2 cpu/gpu/smp/storage/dtn → ring4
+cluster-login/management → ring5 cluster-head/controller).
 A non-AVAILABLE release never dispatches.  Completion is evidenced by
 heartbeats (`installed_version` + healthy), one attempt per asset per
 version — a failed ring stalls for operator review instead of retrying.
@@ -747,23 +754,27 @@ enrolled node is idempotent: an existing key+cert+CA+agent_id identity is
 reused, `--version` on an installed node compares before skipping (a
 different request becomes an in-place upgrade).
 
-Roles: `auto` (default), `cpu`, `gpu`, `smp`, `vm-guest`, `hypervisor`,
-`generic`, `cluster-head`, `cluster-login`, `management`, `controller`,
-`dtn`, `storage`, `oob` (legacy spellings like `compute`/`login`/
-`headnode` resolve through `PROFILE_ALIASES`).  The credential resolves
+Roles: `auto` (default), `cpu`, `gpu`, `smp`, `cluster-head`,
+`cluster-login`, `management`, `controller`, `dtn`, `storage`, `oob`
+(legacy spellings like `compute`/`login`/`headnode` and retired
+`vm-guest`/`hypervisor`/`generic` resolve through `PROFILE_ALIASES` —
+the retired three fold to `auto`).  The credential resolves
 from
 `--key`, `COPS_REPO_KEY`, `/etc/cops-agent/repo.key` (staged by
 install.sh), or legacy `--enrollment-token`.
 
 **Auto-detection.**  `auto` (the default) defers to
 `agent/cops_agent/profile_detect.py` — a deterministic, evidence-based
-rules engine (detector schema v3).  It collects machine facts
-(VM/hypervisor signatures, Slurm controller/worker/client package and
-daemon state, xCAT daemon state, explicit `/etc/cops-agent/profile`
-marker, physical disk-bay occupancy, accelerator hardware), evaluates
-every rule, records candidates + evidence, then applies fixed
-precedence `generic < cpu < storage < gpu < management < cluster-login
-< cluster-head < hypervisor < vm-guest`.  Hostnames are never a
+rules engine (detector schema v4).  It collects machine facts
+(Slurm controller/worker/client package and daemon state, xCAT daemon
+state, explicit `/etc/cops-agent/profile` marker, physical disk-bay
+occupancy, accelerator hardware), evaluates every rule, records
+candidates + evidence, then applies fixed precedence `cpu < storage <
+gpu < management < cluster-login < cluster-head`; nothing firing leaves
+`auto` (unresolved).  Virtualization signatures ride a separate
+pipeline — guest/host/physical/unknown evidence in
+`evidence.virtualization` and the heartbeat `virtualization` block —
+never a classification candidate.  Hostnames are never a
 signal — every role decision comes from package/process/configuration
 shape:
 
@@ -795,13 +806,13 @@ node across transient outages; a verified accelerator outranks
 disk-bay occupancy (a full-NVMe DGX is `gpu`, not `storage`).
 `DETECTOR_SCHEMA_VERSION` bumps invalidate persisted detection state —
 stale results re-detect from live hardware, operator locks survive.
-The VM-guest sysfs fact requires a **populated** `/sys/hypervisor`
+The guest sysfs fact requires a **populated** `/sys/hypervisor`
 (attribute files such as `type`/`uuid`/`version`) — Xen-aware kernels
 leave an empty kset directory on bare metal, which must not read as a
-guest (this was the fleet-wide `vm-guest` misdetection on physical
-PowerEdge nodes).  `vm-guest` collectors are *compute minus the in-band
-IPMI assumption plus guest facts*: a virtualized Slurm worker keeps
-`slurm_local`, `policy`, `gpu`, and the os-native `hardware` surface.
+guest (this was the fleet-wide guest misdetection on physical PowerEdge
+nodes).  A virtualized Slurm worker keeps its operational profile —
+`slurm_local`, `policy`, `gpu`, and the os-native `hardware` surface
+all stay on; `kind`/`is_guest` mark the virt record instead.
 An explicit configured profile always wins over detection; the detected
 hardware profile and the operational role remain separate fields, reported
 at enrollment and on each heartbeat (`detected_profile`,

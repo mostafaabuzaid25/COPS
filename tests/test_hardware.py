@@ -353,12 +353,11 @@ class ProfileGatingTest(unittest.TestCase):
         cfg.profile = "cpu"
         self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware"))
         self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware/power"))
-        # vm-guest keeps the os-native hardware collector (it degrades
-        # honestly on guests) but drops the in-band IPMI assumption —
-        # the gated surface is SEL, not /api/v1/hardware.
-        cfg.profile = "vm-guest"
+        # `auto` (unresolved — e.g. a VM guest pending detection) runs
+        # the generic collector floor: os-native hardware stays (it
+        # degrades honestly on guests).
+        cfg.profile = "auto"
         self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware"))
-        self.assertFalse(cfg.endpoint_enabled("/api/v1/sel"))
 
     def test_capabilities_advertise_hardware(self):
         cfg = cfg_mod.AgentConfig.__new__(cfg_mod.AgentConfig)
@@ -366,11 +365,10 @@ class ProfileGatingTest(unittest.TestCase):
         caps = cfg.capabilities()
         self.assertIn("hardware.read", caps)
         self.assertIn("hardware.sel", caps)
-        cfg.profile = "vm-guest"
-        # hardware capability stays (honest-degrade collector); the ipmi
-        # SEL capabilities are what vm-guest drops.
+        cfg.profile = "auto"
+        # hardware capability stays (honest-degrade collector) on the
+        # unresolved generic floor too.
         self.assertIn("hardware.read", cfg.capabilities())
-        self.assertNotIn("sel.read", cfg.capabilities())
 
 
 if __name__ == "__main__":
