@@ -2,7 +2,7 @@
 // CLUSTERS page node link (rack-independent path).  Use when the rack layout
 // is unavailable on the live instance.
 //   COPS_UI_LIVE_TOKEN  session token (localStorage seeded)
-//   COPS_UI_LIVE_NODE   node name (default compt340)
+//   COPS_UI_LIVE_NODE   node name (required — no blessed default)
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
@@ -11,7 +11,11 @@ const BASE = process.env.COPS_UI_LIVE_BASE || 'http://127.0.0.1:3838';
 const BROWSER = process.env.COPS_UI_BROWSER || '';
 const OUT = process.env.COPS_UI_OUT || path.join(__dirname, 'results');
 const TOKEN = process.env.COPS_UI_LIVE_TOKEN || '';
-const NODE = process.env.COPS_UI_LIVE_NODE || 'compt340';
+const NODE = process.env.COPS_UI_LIVE_NODE || '';
+if (!NODE) {
+  console.error('COPS_UI_LIVE_NODE is required — name the approved node explicitly');
+  process.exit(2);
+}
 
 const results = [];
 function check(name, ok, extra) {

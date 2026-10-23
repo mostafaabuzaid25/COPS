@@ -1779,6 +1779,25 @@ profile/inventory, login-node workloads, and performance.  Details:
   hostname resolves, fatal where it doesn't.  Fixed with `set -a`
   around the source; regression test runs the real wrapper script and
   asserts the child env receives `EDGE_IP`.
+- **Canary protocol retired (2026-10-23)**: no blessed canary nodes —
+  the `compt340/344/349` sequence is gone from `global_rules.md`,
+  `AGENTS.md`, `RULE.md`; live validation is one explicitly approved
+  node at a time.  Runtime `canary` folds deleted from
+  `cops_update_policy_normalize` (now `manual` via the generic
+  unknown-path) and `cops_svc_agent_policy` (rejected outright); the
+  v18 migration remains as upgrade machinery for pre-v18 DBs.
+- **`1.1.0.dev25` published + registered (2026-10-23)**: carries the
+  `EDGE_IP` export fix + `_sync_mgmt_hosts_pin`; `latest` resolves it
+  (wheels ∩ releases-table rule — registration is what makes a
+  published wheel the Update-All target).  `cops` node + the 5 extra
+  NODNS hosts (`gpu036t`, `hpc11`, `hpc-db2`, `hpc-ww2`,
+  `markov3-trnsfer`) pinned + updated.
+- **gput051 BMC collision fixed (2026-10-23)**: `sanity-check` flagged
+  `gput051`/`gput052` sharing `192.168.180.61`.  Root cause: gput051's
+  BMC channel 1 was statically set to `.61` while its channel 8 held
+  the correct `.60` (fleet convention: both channels = `180.<os
+  octet>`).  `ipmitool lan set 1` realigned it, agent re-detected,
+  `cops_asset_bmc_assign` stamped the operator value.  Sanity green.
 - **Live repair 2026-10-23 (34 class-segment nodes)**: `pip-repo.conf`
   index host `hpcmgmt1t` does not resolve on that segment — appended
   `192.168.223.215\thpcmgmt1t # cops-agent` to `/etc/hosts` on the 34

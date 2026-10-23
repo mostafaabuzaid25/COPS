@@ -12,16 +12,12 @@ that touches real infrastructure.
 
 - **Never reboot any server or VM.**
 - **Never shut down or power-cycle any server or VM.**
-- Approved live canary nodes: **`compt340`, `compt344`, `compt349`** — in
-  that order, one at a time (a compt340 failure stops progression). All
-  other production nodes are OUT OF SCOPE: no wildcard `compt*`, no
-  pdsh/xdsh/dsh, no broad probes, no fleet-wide rollout or update-all
-  against production.
-- Live node work is **functional canary validation only** — never
+- No wildcard `compt*`, no pdsh/xdsh/dsh, no broad probes against
+  production. Live node work is functional validation only — never
   SSH/restart/reinstall/reprofile/update automatically; never combine
-  change+restart+verify into one live command. When a real-node check is
-  required: STOP, report `MANUAL LIVE TEST REQUIRED`, name exactly ONE
-  canary.
+  change+restart+verify into one live command. When a real-node change
+  is required: STOP, report `MANUAL LIVE TEST REQUIRED`, name exactly
+  ONE node and wait for explicit approval.
 - Load/scale testing is **synthetic fixtures only** (500/2,000/10,000
   nodes, 100k jobs, 1M job events) — the fleet is never the load
   generator.
@@ -83,7 +79,7 @@ affected SVG architecture diagrams.
 ## Testing
 
 `unit test → mock API → local/dev test → read-only integration →
-compt340 → compt344 → compt349` (sequential canary, manual gate).
+approved live node` (one node at a time, manual gate).
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
 ## Core rule

@@ -68,6 +68,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COMPLETED`, `agent_version=1.1.0` verified by post-update
   heartbeat).  The runtime pin in `cops-agent`'s heartbeat keeps the
   record fresh on the proven `edge_ip` going forward.
+- **Canary protocol retired.**  There are no blessed canary nodes —
+  live validation is one explicitly approved node at a time
+  (`MANUAL LIVE TEST REQUIRED` + name).  The runtime `canary` policy
+  special-cases are gone (`cops_update_policy_normalize` falls through
+  to `manual`, `cops_svc_agent_policy` rejects the token); the v18
+  schema migration that folds legacy stored values is retained as
+  upgrade machinery.  Rules/docs updated (`global_rules.md`,
+  `AGENTS.md`, `RULE.md`, `docs/target-agent.md`) — the
+  `compt340 → compt344 → compt349` sequence is no longer load-bearing.
+- **`1.1.0.dev25` published + registered.**  First wheel carrying the
+  `EDGE_IP` export fix and the heartbeat hosts-pin self-heal;
+  registered `AVAILABLE` on the production channel so `latest` and
+  Update-All resolve to it.
 
 ### One-line install command + /etc/hosts pin for DNS-less nodes
 

@@ -77,8 +77,8 @@ AGENT_UPDATE_ERROR_CODES <- c(
 #' dispatched literally.  One channel (production); the `channel`
 #' argument is accepted for compatibility and never steers resolution.
 #' An unregistered wheel is still dispatchable by EXACT version — that
-#' is the deliberate dev-canary escape hatch (build a .dev wheel, push
-#' it to compt340 by name, then register the production release).
+#' is the development escape hatch: build a .dev wheel and push it to a
+#' node by name before registering the production release.
 #' Returns list(ok, version, error_code, reason).
 cops_agent_update_resolve_version <- function(desired_version,
                                               channel = NULL) {

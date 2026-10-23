@@ -501,13 +501,12 @@ There are no channel pickers, no audience lattice, and no
 channel-override path.  `latest` resolves to the newest registered
 `AVAILABLE` release whose wheel exists in the package index — an
 unregistered wheel is never the `latest` target, but it IS dispatchable
-by exact version (the deliberate dev-canary escape hatch: build a
-`.devN` wheel, push it to a canary node by name, then register the
-production release).  Per-asset update *policies* remain
+by exact version (the development escape hatch: build a `.devN` wheel
+and push it to a node by name before registering the production
+release).  Per-asset update *policies* remain
 (`manual`, `notify`, `automatic`, `pinned`) — they gate the unattended
 rollout sweep only; an explicit operator dispatch is itself the policy
-and reaches every enrolled asset.  A legacy `canary` policy folds to
-`automatic` (its early-wave semantics died with the channel).
+and reaches every enrolled asset.
 
 `cops_update_eligibility()` returns the verdict for every update
 surface, in two semantics.  **Operator dispatch** (mode `manual`;
@@ -535,8 +534,7 @@ Rollout rings advance automatically: `cops-refresh` runs
 AVAILABLE registered release (`cops_agent_rollout_targets`) and
 dispatches to the first incomplete profile-derived ring (ring0
 unresolved/auto → ring2 cpu/gpu/smp/storage/dtn → ring4
-cluster-login/management → ring5 cluster-head/controller — the
-canary-channel early wave is gone with the channel).
+cluster-login/management → ring5 cluster-head/controller).
 A non-AVAILABLE release never dispatches.  Completion is evidenced by
 heartbeats (`installed_version` + healthy), one attempt per asset per
 version — a failed ring stalls for operator review instead of retrying.

@@ -135,15 +135,12 @@ cops_svc_repo_key_revoke <- function(key, actor = "") {
 
 #' Set an asset's update policy (fleet Policies tab).  One update
 #' channel — production — so the write also normalizes the stored
-#' channel on assets carrying a legacy canary/development value.
+#' channel on assets carrying a legacy channel value.
 cops_svc_agent_policy <- function(asset_id, policy, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage)) {
     return(cops_error("forbidden", "Permission denied: agent.manage"))
   }
   policy <- tolower(trimws(as.character(policy %||% "")[1L]))
-  # Legacy "canary" policy folds to automatic — early-wave semantics
-  # died with the channel.
-  if (identical(policy, "canary")) policy <- "automatic"
   if (!policy %in% COPS_UPDATE_POLICIES) {
     return(cops_error("invalid_request", "unknown update policy"))
   }

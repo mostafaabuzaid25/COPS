@@ -28,16 +28,14 @@ that touches real infrastructure.
 
 - **Never reboot any server or VM.**
 - **Never shut down or power-cycle any server or VM.**
-- Approved live canary nodes: **`compt340`, `compt344`, `compt349`**
-  — in that order, one at a time (a compt340 failure stops
-  progression).  All other production nodes are OUT OF SCOPE: no
-  wildcard `compt*`, no pdsh/xdsh/dsh, no broad probes, no
-  fleet-wide rollout or update-all against production.
-- Live node work is **functional canary validation only** — never
+- No wildcard `compt*`, no pdsh/xdsh/dsh, no broad probes, no
+  unapproved fleet-wide rollout or update-all against production.
+- Live node work is **functional validation only** — never
   SSH/restart/reinstall/reprofile/update automatically; never
   combine change+restart+verify into one live command.  When a
-  real-node check is required: STOP, report
-  `MANUAL LIVE TEST REQUIRED`, name exactly ONE canary.
+  real-node change is required: STOP, report
+  `MANUAL LIVE TEST REQUIRED`, name exactly ONE node and wait for
+  explicit approval.
 - Load/scale testing is **synthetic fixtures only** (500/2,000/
   10,000 nodes, 100k jobs, 1M job events) — the fleet is never the
   load generator.
@@ -98,7 +96,7 @@ affected SVG architecture diagrams.
 ### Testing
 
 `unit test → mock API → local/dev test → read-only integration →
-compt340 → compt344 → compt349` (sequential canary, manual gate).
+approved live node` (one node at a time, manual gate).
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
 ### Core rule
@@ -202,12 +200,12 @@ Exit codes:
 | `1` | Overall WARN (no FAIL) |
 | `2` | Overall FAIL |
 
-### Canary validation protocol
+### Live validation protocol
 
-Live checks run **only** on `compt340 → compt344 → compt349`,
-sequentially, and only when manually authorized (`MANUAL LIVE TEST
+Live checks run **only** on explicitly approved nodes — one at a
+time, and only when manually authorized (`MANUAL LIVE TEST
 REQUIRED` gate — name exactly one node, never combine
-change+restart+verify in one command).  Per canary verify: asset
+change+restart+verify in one command).  Per node verify: asset
 resolution, canonical identity, BMC-IP reconciliation, inventory
 state, live agent status/version, resolved profile + profile mode
 (detection evidence stays in diagnostics/provenance), heartbeat
@@ -216,10 +214,10 @@ table row, lazy detail fetch, per-node jobs, no duplicate asset, no
 stale identity/profile.  CPU nodes must not flip to GPU on
 Matrox/ASPEED/BMC graphics alone.  Live observations stay lightweight
 (latency, response size, job transition timing) — no floods, no
-concurrency benchmarks.  A canary passes only when identity +
+concurrency benchmarks.  A node passes only when identity +
 inventory + profile + agent + backend row + detail endpoint are all
-correct with no duplicates and no new errors.  Success on the canary
-set does **not** authorize fleet rollout — that requires separate
+correct with no duplicates and no new errors.  Success on one node
+does **not** authorize fleet rollout — that requires separate
 approval.
 
 ## Configuration (single source of truth)
@@ -882,7 +880,7 @@ journalctl -u cops-hpc-ops-websockify -f
   updaters lack this (dev20's stager also had the lib64/lib alias
   self-quarantine bug) — their remote update path fails `pip failed`
   (dead-key 401) and they need ONE node-side `install.sh`/bootstrap
-  re-run to receive the new stager (proven on compt340).  Fleet
+  re-run to receive the new stager.  Fleet
   `/usr/local` is a shared NFS mount with `lib64` → `lib` symlinked —
   `pkg_integrity` dedupes site roots by realpath+inode so aliases can
   never mark the active dist-info extra.

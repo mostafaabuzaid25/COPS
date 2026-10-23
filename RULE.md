@@ -676,7 +676,7 @@ Required order:
         ↓
     software-wide regression
         ↓
-    manual canary if required
+    manual live check if required
 
 ==================================================
 20. NEVER MODIFY LIVE WHILE VERIFYING SOURCE

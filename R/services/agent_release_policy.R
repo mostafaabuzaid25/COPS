@@ -6,7 +6,7 @@
 #
 # Channel model: ONE update channel — "production".  Development happens on
 # the Development git branch; published wheels are registered production
-# releases.  There are no dev/canary channels, no channel pickers, and no
+# releases.  There are no other channels, no channel pickers, and no
 # channel-override path — the registered release is the only update route.
 # =============================================================================
 
@@ -15,17 +15,15 @@ COPS_UPDATE_POLICIES <- c("manual", "notify", "automatic", "pinned")
 COPS_UPDATE_RINGS <- paste0("ring", 0:5)
 
 #' Channel token: the fleet has exactly one channel — every spelling
-#' (legacy canary/development included) resolves to production.
+#' resolves to production.
 cops_update_channel_normalize <- function(x) {
   "production"
 }
 
 #' Per-asset update policy token: trim/lower; blank or unknown is manual —
-#' the most conservative policy is the failure default.  A legacy "canary"
-#' policy folds to automatic: early-wave semantics died with the channel.
+#' the most conservative policy is the failure default.
 cops_update_policy_normalize <- function(x) {
   p <- tolower(trimws(cops_or_dash(as.character(x %||% "")[1L], "")))
-  if (identical(p, "canary")) return("automatic")
   if (p %in% COPS_UPDATE_POLICIES) p else "manual"
 }
 
@@ -41,7 +39,7 @@ cops_update_release_channel <- function(version, con = NULL) {
 }
 
 #' Rollout ring for an asset: profile through the canonical registry
-#' (never a local alias map).  ring0 is the generic sacrificial ring;
+#' (never a local alias map).  ring0 is the generic first-wave ring;
 #' infra/head profiles land in the high rings so they update last.
 #' `asset_channel` is accepted and ignored — one channel, one route.
 cops_update_ring_for <- function(profile, asset_channel = "production") {

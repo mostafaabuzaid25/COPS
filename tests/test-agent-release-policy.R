@@ -89,9 +89,8 @@ api_err <- function(msg) list(ok = FALSE,
 
 # --- Fleet fixture ------------------------------------------------------------
 # legacy-cpu stores a canary channel/policy on purpose: the values are
-# inert — eligibility never reads the channel, and the policy folds to
-# automatic at normalize time (a pre-v18 write path could not strand a
-# legacy token).
+# inert — eligibility never reads the channel, and the v18 migration
+# folds the stored policy to automatic at init (no runtime special-case).
 add_asset <- function(asset_id, profile, channel, policy) {
   cops_registry_upsert_asset(list(
     asset_id = asset_id, inventory_name = asset_id,
@@ -147,8 +146,8 @@ expect_equal(cops_update_policy_normalize(" PINNED "), "pinned",
              "policy normalize trims/lowers")
 expect_equal(cops_update_policy_normalize(""), "manual",
              "blank policy is manual")
-expect_equal(cops_update_policy_normalize("canary"), "automatic",
-             "legacy canary policy folds to automatic")
+expect_equal(cops_update_policy_normalize("canary"), "manual",
+             "a stray canary token falls through to manual (no special case)")
 expect(!"canary" %in% COPS_UPDATE_POLICIES,
        "canary is no longer a selectable policy")
 
