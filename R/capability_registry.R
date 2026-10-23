@@ -204,6 +204,11 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "Users & Workloads",
        control = "workload_finding_notify",
        browser_test = "workloads-basic"),
+  list(id = "workload.finding.profile", user_facing = TRUE,
+       permission = "user.profile.view",
+       ui_surface = "Users & Workloads",
+       control = "workload_finding_profile",
+       browser_test = "workloads-basic"),
 
   # Notification template preview + authorized test send (Config →
   # Notifications → Templates).  Test mail still only goes to the configured

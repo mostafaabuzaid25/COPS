@@ -12,7 +12,7 @@
 COPS_WORKLOAD_UI_CONTROLS <- c(
   "workload_overview", "workload_users_reveal", "workload_policies_save",
   "workload_finding_ack", "workload_finding_suppress",
-  "workload_finding_notify")
+  "workload_finding_notify", "workload_finding_profile")
 
 #' Duration choices shared with the rule UI (seconds values).
 cops_workload_duration_choices <- function() {
@@ -486,6 +486,8 @@ cops_workload_server <- function(id, authenticated, session_user,
         unsuppressInput = ns("workload_finding_unsuppress"),
         canNotify = can_notify(),
         notifyInput = ns("workload_finding_notify"),
+        canProfile = session_capability_cached("user:profile:view"),
+        profileInput = ns("workload_finding_profile"),
         emptyText = "No findings match this filter.",
         columns = list(
           list(key = "severity", label = "Severity", sort = "severity"),
@@ -656,6 +658,29 @@ cops_workload_server <- function(id, authenticated, session_user,
         confirm_id = session$ns("workload_confirm"),
         cancel_id = session$ns("workload_confirm_cancel"),
         request_id = nonce)
+    }, ignoreInit = TRUE)
+
+    # Click an attributed user: resolve the canonical profile (agent-only
+    # identity path) and open it in the User Directory tab.
+    shiny::observeEvent(input$workload_finding_profile, {
+      raw <- cops_registry_str(input$workload_finding_profile)
+      req(nzchar(raw))
+      parts <- strsplit(raw, "|", fixed = TRUE)[[1L]]
+      uname <- parts[1L]; node <- if (length(parts) > 1L) parts[2L] else ""
+      if (!svc_guard("user:profile:view")) return()
+      res <- tryCatch(cops_svc_users_focus(who(), uname, node = node),
+                      error = function(e)
+                        cops_error("failed", conditionMessage(e)))
+      if (!isTRUE(res$ok)) {
+        shiny::showNotification(
+          paste("Cannot open profile:",
+                cops_or_dash(res$error$message, res$error, "unknown error")),
+          type = "error", duration = 8)
+        return()
+      }
+      userdir_focus(res$data$canonical_user_id)
+      shiny::updateTabsetPanel(session, "workload_tabs",
+                             selected = "userdir")
     }, ignoreInit = TRUE)
 
     # Notify user: register (or reuse) a pending incident for the finding,

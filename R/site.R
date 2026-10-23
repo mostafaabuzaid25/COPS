@@ -44,6 +44,10 @@ COPS_SITE_DEFAULTS <- list(
   workload_policies = "",
   workload_db = "",
   users_db = "",
+  # Identity lookups come only from the read-only agent user-lookup API on
+  # the protected node.  Local NSS on the management host is a dev/test
+  # escape hatch, never the production path.
+  users_local_nss = FALSE,
   app_dir = "/opt/COPS",
   cache_dir = "/var/cache/cops-hpc-ops",
   collection_dir = "/etc/cops-hpc-ops/collection",
@@ -197,6 +201,8 @@ cops_site_env <- function() {
     workload_policies = Sys.getenv("COPS_WORKLOAD_POLICIES_CONFIG", ""),
     workload_db = Sys.getenv("COPS_WORKLOAD_DB", ""),
     users_db = Sys.getenv("COPS_USERS_DB", ""),
+    users_local_nss =
+      identical(tolower(Sys.getenv("COPS_USERS_LOCAL_NSS", "")), "true"),
     app_dir = Sys.getenv("COPS_APP_DIR", Sys.getenv("COPS_BASE", "")),
     cache_dir = Sys.getenv("COPS_CACHE_DIR", ""),
     collection_dir = Sys.getenv("COPS_COLLECTION_DIR", ""),

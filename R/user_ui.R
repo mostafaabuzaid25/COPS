@@ -77,7 +77,9 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                                 icon = shiny::icon("sync")),
             if (can_manage()) shiny::tagList(
               shiny::textInput(ns("userdir_sync_name"), NULL,
-                placeholder = "Sync username via node agent"),
+                placeholder = "username"),
+              shiny::textInput(ns("userdir_sync_node"), NULL,
+                placeholder = "node (agent host, required)"),
               shiny::actionButton(ns("userdir_sync"), "Sync Identity"))),
           shiny::uiOutput(ns("userdir_table"))),
         shiny::uiOutput(ns("userdir_profile")))
@@ -114,11 +116,16 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     })
 
     shiny::observeEvent(input$userdir_sync, {
-      svc_guard("user:profile:manage")
-      res <- cops_svc_users_sync(who(), input$userdir_sync_name)
+      if (!svc_guard("user:profile:manage")) return()
+      res <- cops_svc_users_sync(who(), input$userdir_sync_name,
+                                 node = input$userdir_sync_node)
       if (isTRUE(res$ok)) {
         selected(res$data$user$canonical_user_id)
         refresh(refresh() + 1)
+      } else {
+        shiny::showNotification(
+          cops_or_dash(res$error$message, "identity sync failed"),
+          type = "error", duration = 8)
       }
     })
 
@@ -139,103 +146,204 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       u <- p$user
       groups <- tryCatch(jsonlite::fromJSON(cops_or_dash(u$groups_json, "[]")),
                          error = function(e) character(0))
-      clusters <- tryCatch(jsonlite::fromJSON(cops_or_dash(u$clusters_json, "[]")),
+      clusters <- tryCatch(jsonlite::fromJSON(cops_or_dash(u$clusters_json,
+                                                          "[]")),
                            error = function(e) character(0))
-      cat <- cops_reputation_category(u$reputation_credit)
+      credit <- suppressWarnings(as.integer(u$reputation_credit))
+      if (is.na(credit)) credit <- 0L
+      cat <- cops_reputation_category(credit)
       incidents <- p$incidents
       credits <- p$credits
       notices <- p$notices
-      shiny::tagList(
-        cops_ds_card(paste0("User Profile — ", cops_or_dash(u$display_name,
-                                                            u$network_id)),
-          div(class = "cops-usercard",
-            tags$table(class = "table cops-table cops-kv",
-              tags$tbody(
-                kv("Network ID", u$network_id),
-                kv("Canonical user", u$canonical_user_id),
-                kv("Email", u$email),
-                kv("Email status", if (as.integer(u$email_verified) == 1L)
-                     paste0("verified (", cops_or_dash(u$email_source, ""), ")")
-                     else "unverified"),
-                kv("Title", u$title), kv("Department", u$department),
-                kv("UID/GID", paste0(cops_or_dash(u$uid, "?"), "/",
-                                     cops_or_dash(u$gid, "?"))),
-                kv("Groups", paste(groups, collapse = ", ")),
-                kv("Clusters", paste(clusters, collapse = ", ")),
-                kv("Directory source", u$directory_source),
-                kv("Last sync", u$synced_at),
-                kv("Sync status", u$sync_status))),
-            div(class = "cops-kpi-row",
-              cops_ds_kpi("Reputation credit",
-                          paste0(u$reputation_credit, " / 100")),
-              cops_ds_kpi("Category", cat),
-              cops_ds_kpi("Confirmed violations",
-                          as.character(u$confirmed_violations))),
-            div(class = "cops-inline-form",
-              if (can_send()) shiny::tagList(
-                shiny::selectInput(ns("userdir_tpl"), "Template",
-                  choices = cops_user_warning_template_choices()),
-                shiny::actionButton(ns("userdir_warn"), "Send Warning Email",
-                                    class = "btn-primary"))
-              else cops_ds_pill("Send disabled — user:warning:send required",
-                                "muted"),
-              if (can_reset()) shiny::tagList(
-                shiny::textInput(ns("userdir_reset_reason"), NULL,
-                  placeholder = "Reset reason (required)"),
-                shiny::numericInput(ns("userdir_reset_target"), "Target",
-                                    100, 0, 100),
-                shiny::actionButton(ns("userdir_reset"), "Reset Credit",
-                                    class = "btn-warning"))
+      confirmed_n <- suppressWarnings(as.integer(u$confirmed_violations))
+      if (is.na(confirmed_n)) confirmed_n <- 0L
+      pending_n <- if (is.data.frame(incidents) && nrow(incidents))
+        sum(incidents$status == "pending") else 0L
+      deducted <- if (is.data.frame(credits) && nrow(credits))
+        -sum(as.integer(credits$points)[as.integer(credits$points) < 0L],
+             na.rm = TRUE) else 0L
+      latest <- if (is.data.frame(incidents) && nrow(incidents))
+        as.list(incidents[1, , drop = FALSE]) else NULL
+      name <- cops_or_dash(u$display_name, u$network_id)
+      initials <- toupper(paste0(substr(
+        strsplit(trimws(name), "\\s+")[[1L]], 1L, 1L), collapse = ""))
+      initials <- substr(initials, 1L, 2L)
+      verified <- isTRUE(as.integer(u$email_verified) == 1L)
+      src_label <- if (identical(u$directory_source, "agent_nss"))
+        "LDAP/SSSD via node agent" else cops_or_dash(u$directory_source, "—")
+      cell <- function(lab, val)
+        div(class = "cops-usercard-cell",
+            div(class = "cops-usercard-lab", lab),
+            div(class = "cops-usercard-val", val))
+      stat <- function(v, lab)
+        div(class = "cops-usercard-stat",
+            div(class = "cops-usercard-stat-v", as.character(v)),
+            div(class = "cops-usercard-stat-l", lab))
+      latest_ded <- 0L
+      if (!is.null(latest) && nzchar(cops_or_dash(latest$credit_txn_id, "")) &&
+          is.data.frame(credits) && nrow(credits)) {
+        hit <- credits[credits$txn_id == latest$credit_txn_id, ]
+        if (nrow(hit)) latest_ded <- -as.integer(hit$points[1])
+      }
+      cops_ds_card(NULL, class = "cops-usercard-wrap",
+        div(class = "cops-usercard",
+          div(class = "cops-usercard-head",
+            div(class = "cops-usercard-avatar", initials),
+            div(class = "cops-usercard-who",
+              div(class = "cops-usercard-name", name),
+              div(class = "cops-usercard-title",
+                  cops_or_dash(u$title, "HPC user")),
+              div(class = "cops-usercard-net",
+                  shiny::icon("user"), " ",
+                  cops_or_dash(u$network_id, "—")))),
+          div(class = "cops-usercard-grid",
+            cell("University email",
+                 if (nzchar(cops_or_dash(u$email, ""))) tagList(
+                   u$email, " ",
+                   cops_ds_pill(if (verified) "verified" else "unverified",
+                                if (verified) "good" else "warn"))
+                 else "Pending sync"),
+            cell("Directory source",
+                 cops_ds_pill(src_label,
+                              if (identical(u$directory_source, "agent_nss"))
+                                "good" else "neutral")),
+            cell("Clusters",
+                 if (length(clusters)) paste(clusters, collapse = ", ")
+                 else "Pending sync"),
+            cell("Unix groups",
+                 if (length(groups)) paste(groups, collapse = ", ")
+                 else "Pending sync")),
+          div(class = "cops-usercard-credit",
+            div(class = "cops-usercard-credit-top",
+              div(class = "cops-usercard-credit-left",
+                div(class = "cops-usercard-lab", "Reputation Credit"),
+                div(class = "cops-usercard-credit-big",
+                    tags$b(credit), span(class = "cops-usercard-credit-max",
+                                         " / 100"))),
+              div(class = "cops-usercard-cat",
+                div(class = "cops-usercard-cat-name", cat),
+                div(class = "cops-usercard-cat-sub",
+                    "reputation category"))),
+            div(class = "cops-usercard-bar",
+              div(class = "cops-usercard-bar-fill",
+                  style = sprintf("width:%d%%", credit))),
+            div(class = "cops-usercard-stats",
+              stat(confirmed_n, "Confirmed"),
+              stat(pending_n, "Pending review"),
+              stat(deducted, "Credits deducted"))),
+          if (!is.null(latest)) {
+            sev <- toupper(cops_or_dash(latest$severity, "INFO"))
+            sev_kind <- c(INFO = "info", WARNING = "warn", HIGH = "bad",
+                          CRITICAL = "bad")[sev]
+            div(class = "cops-usercard-latest",
+              div(class = "cops-usercard-latest-head",
+                span("Latest violation"),
+                cops_ds_pill(sev, cops_or_dash(unname(sev_kind), "warn"))),
+              div(class = "cops-usercard-latest-body",
+                div(class = "cops-usercard-latest-title",
+                  cops_or_dash(latest$policy_name, latest$policy_id),
+                  if (latest_ded > 0L)
+                    span(class = "cops-usercard-deduct",
+                         sprintf("%+d credits", -latest_ded))),
+                div(class = "cops-usercard-latest-sub",
+                    paste0(cops_or_dash(latest$incident_id, "?"), " · ",
+                           cops_or_dash(latest$status, "?")))))
+          },
+          shiny::tabsetPanel(id = ns("userdir_ptab"), type = "pills",
+            shiny::tabPanel("Profile", value = "profile",
+              tags$table(class = "table cops-table cops-kv",
+                tags$tbody(
+                  kv("Canonical user", u$canonical_user_id),
+                  kv("Title", u$title), kv("Department", u$department),
+                  kv("UID/GID", paste0(cops_or_dash(u$uid, "?"), "/",
+                                       cops_or_dash(u$gid, "?"))),
+                  kv("Primary group", u$primary_group),
+                  kv("Slurm", u$slurm_json),
+                  kv("Directory source", src_label),
+                  kv("Last sync", u$synced_at),
+                  kv("Sync status", u$sync_status))),
+              div(class = "cops-muted cops-usercard-note",
+                "Directory attributes come from authorized read-only ",
+                "LDAP/SSSD lookups on the protected node. Slurm ",
+                "memberships and workload history are synchronized ",
+                "separately."),
+              if (can_manage())
+                div(class = "cops-inline-form",
+                  shiny::textInput(ns("userdir_email"), NULL,
+                    placeholder = "Verify email address"),
+                  shiny::actionButton(ns("userdir_verify"), "Verify Email"))),
+            shiny::tabPanel("Warnings", value = "warnings",
+              div(class = "cops-inline-form",
+                if (can_send()) shiny::tagList(
+                  shiny::selectInput(ns("userdir_tpl"), "Template",
+                    choices = cops_user_warning_template_choices()),
+                  shiny::actionButton(ns("userdir_warn"), "Preview & Send",
+                                      class = "btn-primary"))
+                else cops_ds_pill(
+                  "Send disabled — user:warning:send required", "muted")),
+              if (!can_hist()) div(class = "cops-muted",
+                "user:warning:history:view required to inspect notices.")
+              else if (is.data.frame(notices) && nrow(notices)) {
+                shiny::tags$table(class = "table cops-table",
+                  shiny::tags$thead(shiny::tags$tr(
+                    shiny::tags$th("Queued"), shiny::tags$th("Template"),
+                    shiny::tags$th("Severity"), shiny::tags$th("Credit"),
+                    shiny::tags$th("Origin"), shiny::tags$th("Status"))),
+                  shiny::tags$tbody(lapply(seq_len(min(nrow(notices), 25)),
+                    function(i) {
+                      r <- notices[i, ]
+                      shiny::tags$tr(
+                        shiny::tags$td(r$queued_at),
+                        shiny::tags$td(r$template_id),
+                        shiny::tags$td(r$notice_severity),
+                        shiny::tags$td(paste0(
+                          cops_or_dash(r$credit_before, "—"), " → ",
+                          cops_or_dash(r$credit_after, "—"))),
+                        shiny::tags$td(r$origin),
+                        shiny::tags$td(r$status))})))
+              } else div(class = "cops-muted", "No notices yet.")),
+            shiny::tabPanel("History", value = "history",
+              shiny::uiOutput(ns("userdir_incidents")),
+              if (is.data.frame(credits) && nrow(credits)) {
+                shiny::tags$table(class = "table cops-table",
+                  shiny::tags$thead(shiny::tags$tr(
+                    shiny::tags$th("When"), shiny::tags$th("Kind"),
+                    shiny::tags$th("Δ"), shiny::tags$th("Before"),
+                    shiny::tags$th("After"), shiny::tags$th("By"),
+                    shiny::tags$th("Reason"))),
+                  shiny::tags$tbody(lapply(seq_len(min(nrow(credits), 25)),
+                    function(i) {
+                      r <- credits[i, ]
+                      shiny::tags$tr(
+                        shiny::tags$td(r$created_at), shiny::tags$td(r$kind),
+                        shiny::tags$td(sprintf("%+d", as.integer(r$points))),
+                        shiny::tags$td(as.character(r$credit_before)),
+                        shiny::tags$td(as.character(r$credit_after)),
+                        shiny::tags$td(cops_or_dash(r$actor, "system")),
+                        shiny::tags$td(cops_or_dash(r$reason, "—")))})))
+              } else div(class = "cops-muted", "No credit transactions."),
+              if (can_reset())
+                div(class = "cops-inline-form",
+                  shiny::textInput(ns("userdir_reset_reason"), NULL,
+                    placeholder = "Reset reason (required)"),
+                  shiny::numericInput(ns("userdir_reset_target"), "Target",
+                                      100, 0, 100),
+                  shiny::actionButton(ns("userdir_reset"), "Reset Credit",
+                                      class = "btn-warning"))
               else cops_ds_pill(
-                "Reset disabled — reputation:credit:reset required", "muted"),
-              if (can_manage()) shiny::tagList(
-                shiny::textInput(ns("userdir_email"), NULL,
-                  placeholder = "Verify email address"),
-                shiny::actionButton(ns("userdir_verify"), "Verify Email")))),
-          shiny::uiOutput(ns("userdir_send_panel"))),
-        cops_ds_card("Incidents",
-          shiny::uiOutput(ns("userdir_incidents"))),
-        cops_ds_card("Credit history",
-          if (is.data.frame(credits) && nrow(credits)) {
-            shiny::tags$table(class = "table cops-table",
-              shiny::tags$thead(shiny::tags$tr(
-                shiny::tags$th("When"), shiny::tags$th("Kind"),
-                shiny::tags$th("Δ"), shiny::tags$th("Before"),
-                shiny::tags$th("After"), shiny::tags$th("By"),
-                shiny::tags$th("Reason"))),
-              shiny::tags$tbody(lapply(seq_len(min(nrow(credits), 25)),
-                function(i) {
-                  r <- credits[i, ]
-                  shiny::tags$tr(
-                    shiny::tags$td(r$created_at), shiny::tags$td(r$kind),
-                    shiny::tags$td(sprintf("%+d", as.integer(r$points))),
-                    shiny::tags$td(as.character(r$credit_before)),
-                    shiny::tags$td(as.character(r$credit_after)),
-                    shiny::tags$td(cops_or_dash(r$actor, "system")),
-                    shiny::tags$td(cops_or_dash(r$reason, "—")))})))
-          } else div(class = "cops-muted", "No credit transactions.")),
-        cops_ds_card("Notification history",
-          if (!can_hist()) div(class = "cops-muted",
-            "user:warning:history:view required to inspect notices.")
-          else if (is.data.frame(notices) && nrow(notices)) {
-            shiny::tags$table(class = "table cops-table",
-              shiny::tags$thead(shiny::tags$tr(
-                shiny::tags$th("Queued"), shiny::tags$th("Template"),
-                shiny::tags$th("Severity"), shiny::tags$th("Credit"),
-                shiny::tags$th("Origin"), shiny::tags$th("Status"))),
-              shiny::tags$tbody(lapply(seq_len(min(nrow(notices), 25)),
-                function(i) {
-                  r <- notices[i, ]
-                  shiny::tags$tr(
-                    shiny::tags$td(r$queued_at),
-                    shiny::tags$td(r$template_id),
-                    shiny::tags$td(r$notice_severity),
-                    shiny::tags$td(paste0(
-                      cops_or_dash(r$credit_before, "—"), " → ",
-                      cops_or_dash(r$credit_after, "—"))),
-                    shiny::tags$td(r$origin),
-                    shiny::tags$td(r$status))})))
-          } else div(class = "cops-muted", "No notices yet.")))
+                "Reset disabled — reputation:credit:reset required", "muted"))),
+          div(class = "cops-usercard-actions",
+            if (can_send())
+              shiny::actionButton(ns("userdir_go_warn"),
+                tagList(shiny::icon("envelope"), " Warning Email"),
+                class = "cops-usercard-btn-primary")
+            else cops_ds_pill("user:warning:send required", "muted"),
+            if (can_reset())
+              shiny::actionButton(ns("userdir_go_reset"),
+                tagList(shiny::icon("rotate-left"), " Reset Credit"),
+                class = "cops-usercard-btn")
+            else cops_ds_pill("reputation:credit:reset required", "muted")),
+          shiny::uiOutput(ns("userdir_send_panel"))))
     })
 
     output$userdir_incidents <- shiny::renderUI({
@@ -325,6 +433,14 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_reset_cancel, {
       reset_pending(NULL)
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$userdir_go_warn, {
+      shiny::updateTabsetPanel(session, "userdir_ptab",
+                               selected = "warnings")
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$userdir_go_reset, {
+      shiny::updateTabsetPanel(session, "userdir_ptab",
+                               selected = "history")
     }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_verify, {
       svc_guard("user:profile:manage")

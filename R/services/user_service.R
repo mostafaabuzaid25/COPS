@@ -54,6 +54,11 @@ cops_svc_users_sync <- function(actor, username, node = NULL,
                                 fetch_fn = NULL) {
   if (!cops_is_permitted(actor, "user.profile.manage"))
     return(cops_error("forbidden", "user.profile.manage required"))
+  local_ok <- isTRUE(tryCatch(cops_site()$users_local_nss,
+                              error = function(e) FALSE))
+  if (!nzchar(cops_or_dash(node, "")) && !local_ok)
+    return(cops_error("invalid_request",
+      "node required — identity resolves via the node agent only"))
   asset <- NULL
   if (nzchar(cops_or_dash(node, ""))) {
     asset <- list(hostname = node, cluster = "")
@@ -144,20 +149,16 @@ cops_svc_incidents_from_finding <- function(actor, finding_id) {
     return(cops_error("invalid_request", "finding has no attributed user"))
   user <- cops_user_get(network_id = uname)
   if (is.null(user)) {
-    # Resolve on demand through the node agent; when the agent is
-    # unreachable the management host's own NSS is a read-only fallback
-    # (it resolves the same directory on shared-SSSD deployments).
+    # Resolve on demand through the protected node's agent — the only
+    # sanctioned LDAP/SSSD read path.
     sync <- cops_user_sync(uname,
       asset = list(hostname = cops_or_dash(finding$node, ""), cluster = ""),
       actor = cops_actor_name(actor))
-    if (!isTRUE(sync$ok))
-      sync <- cops_user_sync(uname, asset = NULL,
-                             actor = cops_actor_name(actor))
     if (isTRUE(sync$ok)) user <- cops_user_get(network_id = uname)
   }
   if (is.null(user))
     return(cops_error("not_found",
-                      "user not in registry; sync identity first"))
+                      "user not in registry; node agent lookup failed"))
   inc <- cops_incident_from_finding(finding, user$canonical_user_id)
   cops_ok(incident = inc)
 }
@@ -455,4 +456,29 @@ cops_uwarn_lifecycle_send <- function(user, template_id, txn,
                             trigger = "lifecycle")
   }, error = function(e) invisible(FALSE))
   invisible(TRUE)
+}
+
+#' Focus a profile by network id: registry first, then a single read-only
+#' agent lookup against `node` (the protected node's LDAP/SSSD path).
+#' Returns the canonical user id for the UI to select.
+cops_svc_users_focus <- function(actor, network_id, node = NULL) {
+  if (!cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  uname <- trimws(cops_or_dash(network_id, ""))
+  if (!nzchar(uname) || !grepl("^[a-zA-Z0-9._-]{1,64}\\$?$", uname))
+    return(cops_error("invalid_request", "invalid network id"))
+  user <- cops_user_get(network_id = uname)
+  if (is.null(user)) {
+    if (!nzchar(cops_or_dash(node, "")))
+      return(cops_error("not_found",
+                        "identity not synced; the owning node is unknown"))
+    sync <- cops_user_sync(uname,
+      asset = list(hostname = node, cluster = ""),
+      actor = cops_actor_name(actor))
+    if (isTRUE(sync$ok)) user <- cops_user_get(network_id = uname)
+  }
+  if (is.null(user))
+    return(cops_error("not_found", "identity lookup failed on node agent"))
+  cops_ok(canonical_user_id = user$canonical_user_id,
+          network_id = user$network_id)
 }

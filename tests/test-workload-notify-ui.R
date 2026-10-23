@@ -68,12 +68,30 @@ expect(grepl("focus = NULL", uu_txt) &&
 # --- service layer keeps the safeguards ---------------------------------------
 expect(grepl("reputation\\.incident\\.review", svc_txt),
        "incidents_from_finding gates on incident-review permission")
-expect(grepl("asset = NULL", svc_txt),
-       "incidents_from_finding has the local-NSS fallback")
+expect(!grepl("asset = NULL", svc_txt),
+       "incidents_from_finding never falls back to local NSS")
 expect(grepl("suppressed/dry-run findings cannot become incidents", svc_txt),
        "suppressed/dry-run findings are rejected")
 expect(grepl("finding has no attributed user", svc_txt),
        "unattributed findings are rejected")
+
+# --- profile-open path: clicking a subject opens the card ---------------------
+expect(grepl("profileInput = ns\\(\"workload_finding_profile\"\\)", ui_txt),
+       "findings table config declares profileInput")
+expect(grepl("input\\$workload_finding_profile", ui_txt) &&
+       grepl("cops_svc_users_focus\\(who\\(\\), uname", ui_txt),
+       "profile observer resolves via users_focus service")
+expect(grepl("canProfile = session_capability_cached\\(\"user:profile:view\"\\)",
+             ui_txt),
+       "profile link gated on user:profile:view")
+expect(grepl("ctl\\.cfg\\.canProfile && ctl\\.cfg\\.profileInput", js_txt),
+       "JS renders the profile link only when viewable")
+expect(grepl("cops_svc_users_focus <- function", svc_txt) &&
+       grepl("user\\.profile\\.view", svc_txt),
+       "users_focus service gates on profile view")
+expect(grepl("agent_required", paste(readLines(file.path(
+           repo, "R", "user_identity.R"), warn = FALSE), collapse = "\n")),
+       "local NSS is opt-in only — agent path is the default")
 
 # --- capability registry declares the control ---------------------------------
 source(file.path(repo, "R", "capability_registry.R"))

@@ -76,9 +76,9 @@ cops_user_lookup_agent <- function(asset, username, fetch_fn = NULL,
                              cluster = cops_or_dash(asset$cluster, ""))
 }
 
-#' Local fallback: read-only `getent`/`id` on the COPS host.  Only used
-#' when the target asset is the management host itself or no agent route
-#' exists — never a substitute for the per-node agent path.
+#' Local read-only `getent`/`id` on the COPS host.  Reachable only when the
+#' deployment explicitly opts in via COPS_USERS_LOCAL_NSS (dev/test); the
+#' production path is always the protected node's agent user-lookup API.
 cops_user_lookup_local <- function(username) {
   uname <- trimws(cops_or_dash(username, ""))
   if (!nzchar(uname) || !grepl("^[a-zA-Z0-9._-]{1,64}\\$?$", uname))
@@ -136,13 +136,19 @@ cops_user_identity_normalize <- function(rec, source = "", node = "",
     sync_status = "ok")
 }
 
-#' Resolve a user and upsert into the canonical registry.
+#' Resolve a user and upsert into the canonical registry.  Identity data
+#' is fetched only through the read-only agent user-lookup API on the
+#' protected node — the management host's own NSS is used solely when the
+#' deployment explicitly opts in via COPS_USERS_LOCAL_NSS (dev/test only).
 cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
                            actor = NULL) {
   rec <- if (!is.null(asset)) {
     cops_user_lookup_agent(asset, username, fetch_fn = fetch_fn)
-  } else {
+  } else if (isTRUE(tryCatch(cops_site()$users_local_nss,
+                             error = function(e) FALSE))) {
     cops_user_lookup_local(username)
+  } else {
+    cops_lookup_fail("agent_required")
   }
   if (cops_lookup_failed(rec))
     return(list(ok = FALSE, error_code = cops_lookup_error(rec)))

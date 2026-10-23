@@ -865,6 +865,13 @@
       if (s(r.comm, ''))
         subject += ' ' + esc(s(r.comm)) +
           (s(r.pid, '') ? ' (pid ' + esc(s(r.pid)) + ')' : '');
+      if (ctl.cfg.canProfile && ctl.cfg.profileInput && s(r.user, '')) {
+        var prof_val = s(r.user, '') + '|' + s(r.node, '');
+        subject = '<button type="button" class="btn btn-link btn-xs ' +
+          'cops-finding-user" data-cops-input="' + esc(ctl.cfg.profileInput) +
+          '" data-cops-value="' + esc(prof_val) + '" ' +
+          'title="Open user profile">' + subject + '</button>';
+      }
       var dur = '—';
       try {
         var t0 = Date.parse(s(r.first_seen, ''));
