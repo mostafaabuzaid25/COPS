@@ -178,10 +178,15 @@ cops_svc_incident_confirm <- function(actor, incident_id,
   if (cops_txn_failed(txn) &&
       !identical(cops_txn_reason(txn), "duplicate"))
     return(cops_error("failed", cops_txn_reason(txn)))
-  cops_incident_set_status(incident_id, "confirmed",
+  # Atomic pending→confirmed claim: a racing confirm that already
+  # transitioned the row makes this one fail instead of double-counting.
+  claimed <- cops_incident_transition(incident_id, "pending", "confirmed",
     list(confirmed_by = cops_actor_name(actor),
          confirmed_at = cops_users_now(),
          credit_txn_id = if (!is.null(txn)) txn$txn_id else inc$credit_txn_id))
+  if (!isTRUE(claimed))
+    return(cops_error("invalid_request",
+                      "incident is no longer pending"))
   cops_users_init()
   con <- cops_users_db(); on.exit(DBI::dbDisconnect(con), add = TRUE)
   DBI::dbExecute(con, paste0(
@@ -216,8 +221,14 @@ cops_svc_incident_overturn <- function(actor, incident_id, reason) {
   if (cops_txn_failed(txn) &&
       !identical(cops_txn_reason(txn), "duplicate"))
     return(cops_error("failed", cops_txn_reason(txn)))
-  cops_incident_set_status(incident_id, "overturned",
-                           list(review_reason = reason))
+  # Atomic confirmed→overturned claim so a racing overturn cannot
+  # double-restore (the reverse|incident_id dedupe key backstops this).
+  claimed <- cops_incident_transition(incident_id, "confirmed",
+                                      "overturned",
+                                      list(review_reason = reason))
+  if (!isTRUE(claimed))
+    return(cops_error("invalid_request",
+                      "incident is no longer confirmed"))
   tryCatch(cops_audit_log("reputation.incident.overturn",
                           actor = cops_actor_name(actor),
                           target = incident_id,
@@ -241,8 +252,13 @@ cops_svc_incident_resolve <- function(actor, incident_id, summary = NULL) {
     return(cops_error("forbidden", "reputation.incident.review required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  cops_incident_set_status(incident_id, "resolved",
+  claimed <- cops_incident_transition(
+    incident_id, c("pending", "confirmed"), "resolved",
     list(resolved_at = cops_users_now(), review_reason = summary))
+  if (!isTRUE(claimed))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status,
+                             " — already finalized")))
   user <- cops_user_get(canonical_user_id = inc$canonical_user_id)
   cops_uwarn_lifecycle_send(user, "user_violation_resolved", NULL,
                             incident = cops_incident_get(incident_id),
@@ -288,6 +304,11 @@ cops_svc_warn_preview <- function(actor, canonical_user_id, template_id,
   txn <- cops_uwarn_txn_for(inc)
   prev <- cops_user_warning_preview(user, template_id, inc, txn)
   if (!isTRUE(prev$ok)) return(cops_error("failed", prev$reason))
+  tryCatch(cops_audit_log("user.warning.preview",
+                          actor = cops_actor_name(actor),
+                          target = user$network_id,
+                          result = paste0("preview:", template_id)),
+           error = function(e) NULL)
   cops_ok(preview = prev[c("rendered", "recipient", "recipient_verified",
                            "sendable", "gate_reason")])
 }

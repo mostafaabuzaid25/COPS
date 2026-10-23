@@ -537,7 +537,7 @@ cops_uwarn_text_to_html <- function(text) {
 #' Returns list(subject, text, html, template_id, version).
 cops_user_warning_render <- function(template_id, data) {
   tpl <- cops_user_warning_template_get(template_id)
-  if (is.null(tpl)) return(NULL)
+  if (is.null(tpl) || is.null(data)) return(NULL)
   subject <- cops_render_template(tpl$subject, data)
   text <- cops_render_template(tpl$body_text, data)
   html <- if (nzchar(cops_or_dash(tpl$body_html, ""))) {

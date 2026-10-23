@@ -280,17 +280,52 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                                  "overturned via profile")
       refresh(refresh() + 1)
     })
+    reset_pending <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$userdir_reset, {
-      svc_guard("reputation:credit:reset")
+      if (!svc_guard("reputation:credit:reset")) return()
       reason <- trimws(cops_or_dash(input$userdir_reset_reason, ""))
       if (!nzchar(reason)) {
         shiny::showNotification("Reset reason is required.", type = "error")
         return()
       }
-      cops_svc_users_credit_reset(who(), selected(),
-        target = input$userdir_reset_target, reason = reason)
+      u <- profile()$user
+      if (is.null(u)) return()
+      before <- as.integer(u$reputation_credit)
+      target <- cops_credit_clamp(input$userdir_reset_target)
+      nonce <- cops_confirm_new_nonce()
+      reset_pending(list(cuid = selected(), target = target,
+                         reason = reason, nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Reset reputation credit",
+        message = sprintf(paste0(
+            "Reset credit for %s from %d/100 to %d/100? The ledger keeps ",
+            "the full history and the user receives a reset notice."),
+            cops_or_dash(u$network_id, "user"), before, target),
+        confirm_label = sprintf("Reset to %d", target),
+        severity = "warning",
+        confirm_id = session$ns("userdir_reset_confirm"),
+        cancel_id = session$ns("userdir_reset_cancel"),
+        request_id = nonce)
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$userdir_reset_confirm, {
+      st <- reset_pending()
+      if (is.null(st) ||
+          !identical(cops_or_dash(input$userdir_reset_confirm, ""),
+                     st$nonce)) return()
+      reset_pending(NULL)
+      res <- cops_svc_users_credit_reset(who(), st$cuid,
+        target = st$target, reason = st$reason)
+      shiny::showNotification(
+        if (isTRUE(res$ok))
+          paste0("Credit reset to ",
+                 res$data$user$reputation_credit, "/100")
+        else cops_or_dash(res$error$message, "reset failed"),
+        type = if (isTRUE(res$ok)) "message" else "error")
       refresh(refresh() + 1)
-    })
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$userdir_reset_cancel, {
+      reset_pending(NULL)
+    }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_verify, {
       svc_guard("user:profile:manage")
       cops_svc_users_verify_email(who(), selected(), input$userdir_email,

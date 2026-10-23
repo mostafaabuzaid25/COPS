@@ -53,7 +53,9 @@ cops_uwarn_app_url <- function(fragment) {
 cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                    template = NULL, extra = list()) {
   balance <- suppressWarnings(as.integer(user$reputation_credit))
-  if (is.na(balance)) balance <- COPS_CREDIT_START
+  # Never substitute a default balance when the authoritative ledger
+  # value is unreadable — callers must fail the notice safely instead.
+  if (is.na(balance)) return(NULL)
   credit_before <- if (!is.null(txn)) as.integer(txn$credit_before) else balance
   credit_after  <- if (!is.null(txn)) as.integer(txn$credit_after) else balance
   points <- if (!is.null(txn)) max(0L, -as.integer(txn$points)) else 0L
@@ -201,25 +203,49 @@ cops_user_warning_queue <- function(user, template, data,
     error = function(e) structure(list(), class = "cops_queue_error",
                                   message = conditionMessage(e)))
   if (inherits(msg_id, "cops_queue_error") || is.null(msg_id) ||
-      !nzchar(cops_or_dash(msg_id, "")))
+      !nzchar(cops_or_dash(msg_id, ""))) {
+    # A racing writer may have committed the same idempotency key to the
+    # outbox between our dup-check and the insert — re-check before
+    # reporting a hard failure.
+    raced <- DBI::dbGetQuery(con,
+      "SELECT notice_id, message_id FROM user_notice_log WHERE dedupe_key = ?",
+      list(idem))
+    if (nrow(raced))
+      return(list(ok = FALSE, suppressed = "duplicate",
+                  notice_id = raced$notice_id[1],
+                  message_id = raced$message_id[1]))
     return(list(ok = FALSE, suppressed = "queue_failed",
                 error = cops_or_dash(attr(msg_id, "message"), "")))
-  DBI::dbExecute(con, paste0(
-    "INSERT INTO user_notice_log (notice_id, message_id, canonical_user_id, ",
-    "recipient, template_id, template_version, incident_id, credit_txn_id, ",
-    "notice_severity, credit_before, credit_after, origin, actor, ",
-    "trigger_source, note, dedupe_key, resend_of, reason, status, queued_at) ",
-    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
-    list(notice_id, as.character(msg_id), user$canonical_user_id,
-         data$recipient_email,
-         template$template_id, as.integer(template$version),
-         cops_users_na(incident_id), cops_users_na(credit_txn_id),
-         toupper(cops_or_dash(template$severity, "INFO")),
-         as.integer(data$credit_before), as.integer(data$credit_after),
-         origin, cops_or_dash(actor, ""), cops_or_dash(trigger, origin),
-         cops_or_dash(note, ""), idem, cops_users_na(resend_of),
-         cops_or_dash(reason, ""),
-         "queued", cops_users_now()))
+  }
+  ins <- tryCatch(
+    DBI::dbExecute(con, paste0(
+      "INSERT INTO user_notice_log (notice_id, message_id, canonical_user_id, ",
+      "recipient, template_id, template_version, incident_id, credit_txn_id, ",
+      "notice_severity, credit_before, credit_after, origin, actor, ",
+      "trigger_source, note, dedupe_key, resend_of, reason, status, queued_at) ",
+      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      list(notice_id, as.character(msg_id), user$canonical_user_id,
+           data$recipient_email,
+           template$template_id, as.integer(template$version),
+           cops_users_na(incident_id), cops_users_na(credit_txn_id),
+           toupper(cops_or_dash(template$severity, "INFO")),
+           as.integer(data$credit_before), as.integer(data$credit_after),
+           origin, cops_or_dash(actor, ""), cops_or_dash(trigger, origin),
+           cops_or_dash(note, ""), idem, cops_users_na(resend_of),
+           cops_or_dash(reason, ""),
+           "queued", cops_users_now())),
+    error = function(e) e)
+  if (inherits(ins, "error")) {
+    raced <- DBI::dbGetQuery(con,
+      "SELECT notice_id, message_id FROM user_notice_log WHERE dedupe_key = ?",
+      list(idem))
+    if (nrow(raced))
+      return(list(ok = FALSE, suppressed = "duplicate",
+                  notice_id = raced$notice_id[1],
+                  message_id = raced$message_id[1]))
+    return(list(ok = FALSE, suppressed = "log_failed",
+                error = conditionMessage(ins)))
+  }
   tryCatch(cops_audit_log("user.warning.send", actor = actor,
                           target = user$network_id,
                           result = paste0("queued:", template$template_id),

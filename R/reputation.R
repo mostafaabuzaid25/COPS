@@ -63,22 +63,27 @@ cops_credit_deduction_for <- function(severity, override = NULL) {
 }
 
 #' Atomically apply a credit transaction.  `points` is the signed delta
-#' applied to the stored balance (negative = deduction).  Returns the
-#' committed ledger row, or NULL with attr(reason) when the dedupe key
-#' already exists.
+#' applied to the stored balance (negative = deduction).  `absolute`
+#' instead pins the post-transaction balance — the signed delta stored
+#' in the ledger is then computed *inside* the write transaction, so a
+#' racing deduction can never make an absolute reset land off-target.
+#' Returns the committed ledger row, or a cops_txn_fail sentinel.
 cops_credit_apply <- function(canonical_user_id, kind, points,
                               incident_id = NULL, actor = NULL,
                               reason = NULL, ref = NULL,
-                              dedupe_key = NULL, reverses_txn = NULL) {
+                              dedupe_key = NULL, reverses_txn = NULL,
+                              absolute = NULL) {
   if (!nzchar(cops_or_dash(canonical_user_id, ""))) return(NULL)
   kind <- match.arg(kind, c("initial", "deduct", "adjust", "reset", "reverse"))
   cops_users_init()
   con <- cops_users_db()
-  on.exit(DBI::dbDisconnect(con), add = TRUE)
   DBI::dbExecute(con, "BEGIN IMMEDIATE")
   committed <- FALSE
-  on.exit(if (!committed) try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE),
-          add = TRUE)
+  on.exit({
+    if (!committed)
+      try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE)
+    DBI::dbDisconnect(con)
+  }, add = TRUE)
   row <- DBI::dbGetQuery(con,
     "SELECT reputation_credit FROM users WHERE canonical_user_id = ?",
     list(canonical_user_id))
@@ -94,7 +99,9 @@ cops_credit_apply <- function(canonical_user_id, kind, points,
     }
   }
   before <- cops_credit_clamp(row$reputation_credit[1])
-  after <- cops_credit_clamp(before + as.integer(points))
+  after <- if (!is.null(absolute)) cops_credit_clamp(absolute)
+           else cops_credit_clamp(before + as.integer(points))
+  applied <- as.integer(after - before)
   txn_id <- cops_users_txn_id("txn")
   now <- cops_users_now()
   DBI::dbExecute(con, paste0(
@@ -103,7 +110,7 @@ cops_credit_apply <- function(canonical_user_id, kind, points,
     "dedupe_key, reverses_txn, created_at) ",
     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"),
     list(txn_id, canonical_user_id, cops_users_na(incident_id), kind,
-         as.integer(points), before, after,
+         applied, before, after,
          cops_or_dash(actor, ""), cops_or_dash(reason, ""),
          cops_or_dash(ref, ""), cops_users_na(dedupe_key),
          cops_users_na(reverses_txn), now))
@@ -113,7 +120,7 @@ cops_credit_apply <- function(canonical_user_id, kind, points,
   DBI::dbExecute(con, "COMMIT")
   committed <- TRUE
   list(txn_id = txn_id, canonical_user_id = canonical_user_id,
-       incident_id = incident_id, kind = kind, points = as.integer(points),
+       incident_id = incident_id, kind = kind, points = applied,
        credit_before = before, credit_after = after,
        actor = actor, reason = reason, ref = ref, created_at = now)
 }
@@ -131,10 +138,9 @@ cops_credit_deduct_incident <- function(incident, actor = NULL,
 
 cops_credit_reset <- function(canonical_user_id, target = COPS_CREDIT_MAX,
                               actor = NULL, reason = NULL, ref = NULL) {
-  before <- cops_credit_balance(canonical_user_id)
-  if (is.null(before)) return(cops_txn_fail("user_not_found"))
-  target <- cops_credit_clamp(target)
-  cops_credit_apply(canonical_user_id, "reset", target - before,
+  # Absolute target — the delta is resolved inside the write transaction
+  # so a racing deduction cannot make the reset land below `target`.
+  cops_credit_apply(canonical_user_id, "reset", 0L, absolute = target,
                     actor = actor, reason = reason, ref = ref,
                     dedupe_key = paste0("reset|", canonical_user_id, "|",
                                         format(Sys.time(), "%Y%m%d%H%M%OS6")))

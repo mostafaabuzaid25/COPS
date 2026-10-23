@@ -336,7 +336,7 @@ cops_incident_from_finding <- function(finding, canonical_user_id) {
     "SELECT COUNT(*) AS n FROM incidents WHERE canonical_user_id = ? ",
     "AND policy_id = ? AND status = 'confirmed'"),
     list(canonical_user_id, cops_or_dash(finding$policy_id, "")))$n[1]
-  DBI::dbExecute(con, paste0(
+  ins <- tryCatch(DBI::dbExecute(con, paste0(
     "INSERT INTO incidents (incident_id, canonical_user_id, finding_id, ",
     "policy_id, policy_name, policy_type, severity, status, description, ",
     "cluster, node, measured_value, threshold, duration, impact_summary, ",
@@ -354,8 +354,38 @@ cops_incident_from_finding <- function(finding, canonical_user_id) {
          cops_or_dash(finding$duration, ""),
          cops_or_dash(finding$impact_summary,
                       "Shared-node resource policy impact."),
-         ev_json, as.integer(repeats) + 1L, now, now))
+         ev_json, as.integer(repeats) + 1L, now, now)),
+    error = function(e) e)
+  if (inherits(ins, "error")) {
+    # UNIQUE(finding_id) collision — a racing registration won; return the
+    # row that exists now.  Any other DB error is re-raised.
+    have <- DBI::dbGetQuery(con,
+      "SELECT * FROM incidents WHERE finding_id = ?",
+      list(cops_or_dash(finding$finding_id, fid)))
+    if (nrow(have)) return(as.list(have[1, , drop = FALSE]))
+    stop(ins)
+  }
   cops_incident_get(inc_id)
+}
+
+#' Conditional status transition: updates the row only while it still sits
+#' in one of `from` — the atomic claim that prevents double review,
+#' double counter increments, and double credit effects.
+cops_incident_transition <- function(incident_id, from, to,
+                                     fields = list()) {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  fields$status <- to
+  fields$updated_at <- cops_users_now()
+  sets <- paste0(names(fields), " = ?", collapse = ", ")
+  ph <- paste(rep("?", length(from)), collapse = ",")
+  n <- DBI::dbExecute(con, paste0(
+    "UPDATE incidents SET ", sets,
+    " WHERE incident_id = ? AND status IN (", ph, ")"),
+    c(lapply(unname(fields), cops_users_na),
+      list(incident_id), as.list(from)))
+  isTRUE(as.integer(n) > 0L)
 }
 
 cops_incident_get <- function(incident_id) {
