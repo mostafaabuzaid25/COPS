@@ -1769,6 +1769,28 @@ profile/inventory, login-node workloads, and performance.  Details:
 - **Tests**: `test_agent.py` gained
   `test_edge_ip_body_wins_then_cfg_then_lazy_reload` (precedence,
   malformed-value rejection, cfg adoption, empty case).
+- **`EDGE_IP` export bug — the real `PACKAGE_NOT_FOUND` root cause**
+  (`agent/cops_updater/jobs.py` `_UPDATE_SCRIPT`): the transient-unit
+  wrapper sourced the job env file with a bare `.` — shell-local
+  assignments, never exported, so `EDGE_IP` never reached the stager's
+  `os.environ` and `_env_with_index` never rewrote the index host.
+  `REPO_KEY` survived only via its `--repo-key` arg.  Every wheel
+  ≤1.1.0/dev24 carried this; invisible on segments where the index
+  hostname resolves, fatal where it doesn't.  Fixed with `set -a`
+  around the source; regression test runs the real wrapper script and
+  asserts the child env receives `EDGE_IP`.
+- **Live repair 2026-10-23 (34 class-segment nodes)**: `pip-repo.conf`
+  index host `hpcmgmt1t` does not resolve on that segment — appended
+  `192.168.223.215\thpcmgmt1t # cops-agent` to `/etc/hosts` on the 34
+  reachable NODNS nodes (identical to `cops_hosts_sync` semantics:
+  conditional, tagged, idempotent), then re-dispatched `1.1.0` per
+  node.  All 34 `COMPLETED` with `agent_version=1.1.0` verified by
+  post-update heartbeat.  Chicken-and-egg note: nodes on the broken
+  dev21 wrapper could not fetch *any* wheel — the pin breaks the
+  deadlock because it makes the index hostname resolve without needing
+  the `EDGE_IP` rewrite.  Remaining `PACKAGE_NOT_FOUND` nodes
+  unreachable via SSH (class24t, classc014t, classc030t-32t + 7 infra
+  hosts) need the pin applied by other means (reinstall or console).
 
 ## Important files
 

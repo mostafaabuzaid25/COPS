@@ -50,6 +50,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `edge_ip`, falls back to the cached value, and — when both are empty
   — reloads the config once and adopts a valid `edge_ip` without a
   service restart.
+- **Staged update exports `EDGE_IP` to the stager process.** The
+  transient-unit wrapper sourced the per-job env file with a plain
+  `.` — the assignments stayed shell-local, so `EDGE_IP` never reached
+  `cops_updater.stager`'s environment and the pip index host was never
+  rewritten to the proven edge IP (`REPO_KEY` survived only because it
+  is re-passed as `--repo-key`).  On segments where the index hostname
+  does not resolve this produced `PACKAGE_NOT_FOUND` even though the
+  dispatch carried a correct `edge_ip` and repo key.  The wrapper now
+  sources the env file under `set -a`, matching the intent of every
+  wheel ≤1.1.0/dev24 that carried the feature.
+- **Live repair: tagged `/etc/hosts` pin on DNS-less nodes.** 34
+  class-segment nodes whose `pip-repo.conf` index hostname did not
+  resolve were repaired by appending `192.168.223.215 hpcmgmt1t
+  # cops-agent` — the same conditional tagged record the installer and
+  heartbeat maintain — then re-dispatched to `1.1.0` (all 34
+  `COMPLETED`, `agent_version=1.1.0` verified by post-update
+  heartbeat).  The runtime pin in `cops-agent`'s heartbeat keeps the
+  record fresh on the proven `edge_ip` going forward.
 
 ### One-line install command + /etc/hosts pin for DNS-less nodes
 
