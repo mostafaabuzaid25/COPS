@@ -1,0 +1,349 @@
+# =============================================================================
+# user_warning_engine.R — Preview, queue, and automatic dispatch of user
+# warning emails through the existing notification outbox.
+#
+# Score-bearing notices render the committed credit-ledger snapshot — the
+# email NEVER recomputes a balance.  Delivery stays in the shared outbox;
+# user_notice_log persists the user/incident/txn linkage for audit.
+# =============================================================================
+
+# Feature is on by default so manual Send Email works; every template's
+# auto_mode is "manual" until an operator opts a rule into automatic.
+cops_uwarn_defaults <- list(
+  enabled = TRUE,
+  default_mode = "manual",
+  cooldown_hours = 24L,
+  max_per_user_per_day = 2L,
+  require_verified_recipient = TRUE,
+  deduplicate_by_incident = TRUE,
+  base_url_path = "#workloads")
+
+cops_uwarn_cfg <- function() {
+  cfg <- cops_uwarn_defaults
+  live <- tryCatch(COPS_NOTIFICATION_CFG$user_warning_email,
+                   error = function(e) NULL)
+  if (is.list(live)) {
+    for (k in intersect(names(live), names(cfg))) {
+      if (!is.null(live[[k]])) cfg[[k]] <- live[[k]]
+    }
+  }
+  cfg$enabled <- isTRUE(cfg$enabled)
+  cfg$cooldown_hours <- suppressWarnings(as.integer(cfg$cooldown_hours))
+  if (is.na(cfg$cooldown_hours)) cfg$cooldown_hours <- 24L
+  cfg$max_per_user_per_day <- suppressWarnings(
+    as.integer(cfg$max_per_user_per_day))
+  if (is.na(cfg$max_per_user_per_day)) cfg$max_per_user_per_day <- 2L
+  cfg
+}
+
+#' Authenticated review links — built from the configured public FND like
+#' the branded mail wrapper; fragment URLs stay sub-path/proxy safe and
+#' still require a COPS session to open.
+cops_uwarn_app_url <- function(fragment) {
+  base <- tryCatch({
+    fnd <- as.character(cops_site()$fnd)[1L]
+    if (nzchar(fnd)) paste0("https://", fnd) else ""
+  }, error = function(e) "")
+  paste0(base, fragment)
+}
+
+#' Canonical template-data contract (Phase 7).  `txn` is the committed
+#' credit_ledger row for score-bearing notices; NULL for zero-deduction
+#' notices renders the current authoritative balance.
+cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
+                                   template = NULL, extra = list()) {
+  balance <- suppressWarnings(as.integer(user$reputation_credit))
+  if (is.na(balance)) balance <- COPS_CREDIT_START
+  credit_before <- if (!is.null(txn)) as.integer(txn$credit_before) else balance
+  credit_after  <- if (!is.null(txn)) as.integer(txn$credit_after) else balance
+  points <- if (!is.null(txn)) max(0L, -as.integer(txn$points)) else 0L
+  signed <- if (!is.null(txn)) as.integer(txn$points) else 0L
+  inc <- incident %||% list()
+  ev <- tryCatch(
+    jsonlite::fromJSON(cops_or_dash(inc$evidence_json, "{}"),
+                       simplifyVector = FALSE),
+    error = function(e) list())
+  notice_sev <- toupper(cops_or_dash(
+    if (!is.null(template)) template$severity else "", "INFO"))
+  base <- list(
+    user_id = cops_or_dash(user$canonical_user_id, ""),
+    username = cops_or_dash(user$network_id, ""),
+    display_name = cops_or_dash(user$display_name, user$network_id %||% "user"),
+    recipient_email = cops_or_dash(user$email, ""),
+    cluster = cops_or_dash(inc$cluster, "(cluster)"),
+    hostname = cops_or_dash(inc$node, "(node)"),
+    incident_id = cops_or_dash(inc$incident_id, "(none)"),
+    policy_id = cops_or_dash(inc$policy_id, ""),
+    policy_name = cops_or_dash(inc$policy_name,
+                               cops_or_dash(inc$policy_id, "(policy)")),
+    incident_severity = toupper(cops_or_dash(inc$severity, "INFO")),
+    notice_severity = notice_sev,
+    violation_description = cops_or_dash(inc$description,
+                                         "Policy violation confirmed."),
+    incident_time = cops_or_dash(inc$created_at, cops_users_now()),
+    status = cops_or_dash(inc$status, ""),
+    evidence_collected_at = cops_or_dash(inc$updated_at, ""),
+    measured_value = cops_or_dash(inc$measured_value, "(see incident)"),
+    threshold = cops_or_dash(inc$threshold, "(policy threshold)"),
+    duration = cops_or_dash(inc$duration, "(see incident)"),
+    impact_summary = cops_or_dash(inc$impact_summary,
+                                  "Shared-node resource policy impact."),
+    recommended_action = cops_or_dash(
+      extra$recommended_action,
+      "Review HPC usage guidelines and use Slurm allocations for computational work."),
+    credit_before = credit_before,
+    points_deducted = points,
+    signed_credit_change = sprintf("%+d", signed),
+    credit_after = credit_after,
+    credit_max = COPS_CREDIT_MAX,
+    reputation_category = cops_reputation_category(credit_after),
+    repeat_count = as.integer(cops_or_dash(inc$repeat_count, 0)),
+    resource_type = cops_or_dash(inc$policy_type, "resource"),
+    process_name = cops_or_dash(ev$comm, "(see incident)"),
+    gpu_identifier = cops_or_dash(ev$gpu, "(see allocation)"),
+    allocation_reference = cops_or_dash(ev$allocation, "(Slurm allocation)"),
+    workload_classification = cops_or_dash(ev$classification,
+                                           "(see incident evidence)"),
+    incident_url = cops_uwarn_app_url(paste0(
+      "#workloads/incidents/", cops_or_dash(inc$incident_id, ""))),
+    user_incidents_url = cops_uwarn_app_url(paste0(
+      "#workloads/users/", cops_or_dash(user$canonical_user_id, ""))),
+    credit_history_url = cops_uwarn_app_url(paste0(
+      "#workloads/users/", cops_or_dash(user$canonical_user_id, ""),
+      "/credits")),
+    template_id = cops_or_dash(if (!is.null(template)) template$template_id
+                               else "", ""),
+    template_version = as.integer(
+      cops_or_dash(if (!is.null(template)) template$version else 1L, 1L)),
+    message_id = "",
+    adjustment_type = "", adjustment_reason = "",
+    adjustment_time = cops_users_now(),
+    credits_restored = "", review_reason = "",
+    resolution_summary = "", resolved_at = "")
+  modifyList(base, extra)
+}
+
+#' Idempotency key: incident | credit transaction | notice type | recipient.
+cops_uwarn_idem_key <- function(incident_id, credit_txn_id, notice_type,
+                                recipient, resend_id = NULL) {
+  parts <- c("uw", cops_or_dash(incident_id, "none"),
+             cops_or_dash(credit_txn_id, "none"),
+             cops_or_dash(notice_type, "notice"),
+             tolower(cops_or_dash(recipient, "none")))
+  if (nzchar(cops_or_dash(resend_id, ""))) {
+    parts <- c(parts, paste0("resend|", resend_id))
+  }
+  paste(parts, collapse = "|")
+}
+
+#' Rate/cooldown/verified-recipient gate.  Returns list(ok, reason).
+#' Deliberate admin resends bypass the cooldown but still count toward
+#' the per-day rate limit.
+cops_uwarn_gate <- function(user, origin = "manual", bypass_cooldown = FALSE) {
+  cfg <- cops_uwarn_cfg()
+  if (!isTRUE(cfg$enabled)) return(list(ok = FALSE, reason = "disabled"))
+  email <- cops_or_dash(user$email, "")
+  if (!nzchar(email) || !cops_email_valid(email))
+    return(list(ok = FALSE, reason = "missing_email"))
+  if (isTRUE(cfg$require_verified_recipient) &&
+      !isTRUE(as.integer(user$email_verified) == 1L))
+    return(list(ok = FALSE, reason = "unverified_recipient"))
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  now <- Sys.time()
+  since_cd <- format(now - cfg$cooldown_hours * 3600,
+                     "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
+  cd <- DBI::dbGetQuery(con, paste0(
+    "SELECT notice_id FROM user_notice_log WHERE canonical_user_id = ? ",
+    "AND queued_at > ? LIMIT 1"),
+    list(user$canonical_user_id, since_cd))
+  if (nrow(cd) && !isTRUE(bypass_cooldown))
+    return(list(ok = FALSE, reason = "cooldown"))
+  today <- format(now, "%Y-%m-%d", tz = "UTC")
+  cnt <- DBI::dbGetQuery(con, paste0(
+    "SELECT COUNT(*) AS n FROM user_notice_log WHERE canonical_user_id = ? ",
+    "AND substr(queued_at, 1, 10) = ?"),
+    list(user$canonical_user_id, today))$n[1]
+  if (cnt >= cfg$max_per_user_per_day)
+    return(list(ok = FALSE, reason = "rate_limited"))
+  list(ok = TRUE, reason = "")
+}
+
+#' Queue one warning through the shared outbox and log the linkage.
+#' Pure send primitive — callers hold the permission check.
+cops_user_warning_queue <- function(user, template, data,
+                                    origin = "manual", actor = NULL,
+                                    incident_id = NULL, credit_txn_id = NULL,
+                                    note = NULL, trigger = NULL,
+                                    resend_of = NULL, resend_id = NULL,
+                                    reason = NULL) {
+  idem <- cops_uwarn_idem_key(incident_id, credit_txn_id,
+                              template$template_id, user$email, resend_id)
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  dup <- DBI::dbGetQuery(con,
+    "SELECT notice_id, message_id FROM user_notice_log WHERE dedupe_key = ?",
+    list(idem))
+  if (nrow(dup)) {
+    return(list(ok = FALSE, suppressed = "duplicate",
+                notice_id = dup$notice_id[1], message_id = dup$message_id[1]))
+  }
+  notice_id <- cops_users_txn_id("uw")
+  rendered <- cops_user_warning_render(template$template_id, data)
+  if (is.null(rendered)) return(list(ok = FALSE, suppressed = "render_failed"))
+  msg_id <- tryCatch(
+    cops_notify_queue(
+      recipient = data$recipient_email, template = template$template_id,
+      subject = rendered$subject, body_text = rendered$text,
+      body_html = rendered$html, dedupe_key = idem),
+    error = function(e) structure(list(), class = "cops_queue_error",
+                                  message = conditionMessage(e)))
+  if (inherits(msg_id, "cops_queue_error") || is.null(msg_id) ||
+      !nzchar(cops_or_dash(msg_id, "")))
+    return(list(ok = FALSE, suppressed = "queue_failed",
+                error = cops_or_dash(attr(msg_id, "message"), "")))
+  DBI::dbExecute(con, paste0(
+    "INSERT INTO user_notice_log (notice_id, message_id, canonical_user_id, ",
+    "recipient, template_id, template_version, incident_id, credit_txn_id, ",
+    "notice_severity, credit_before, credit_after, origin, actor, ",
+    "trigger_source, note, dedupe_key, resend_of, reason, status, queued_at) ",
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+    list(notice_id, as.character(msg_id), user$canonical_user_id,
+         data$recipient_email,
+         template$template_id, as.integer(template$version),
+         cops_users_na(incident_id), cops_users_na(credit_txn_id),
+         toupper(cops_or_dash(template$severity, "INFO")),
+         as.integer(data$credit_before), as.integer(data$credit_after),
+         origin, cops_or_dash(actor, ""), cops_or_dash(trigger, origin),
+         cops_or_dash(note, ""), idem, cops_users_na(resend_of),
+         cops_or_dash(reason, ""),
+         "queued", cops_users_now()))
+  tryCatch(cops_audit_log("user.warning.send", actor = actor,
+                          target = user$network_id,
+                          result = paste0("queued:", template$template_id),
+                          detail = notice_id),
+           error = function(e) NULL)
+  list(ok = TRUE, notice_id = notice_id, message_id = as.character(msg_id),
+       subject = rendered$subject)
+}
+
+#' Build the full send-decision preview without queueing.
+cops_user_warning_preview <- function(user, template_id, incident = NULL,
+                                      txn = NULL, extra = list()) {
+  tpl <- cops_user_warning_template_get(template_id)
+  if (is.null(tpl)) return(list(ok = FALSE, reason = "unknown_template"))
+  data <- cops_user_warning_data(user, incident, txn, tpl, extra)
+  rendered <- cops_user_warning_render(template_id, data)
+  if (is.null(rendered)) return(list(ok = FALSE, reason = "render_failed"))
+  gate <- cops_uwarn_gate(user)
+  list(ok = TRUE, rendered = rendered, data = data,
+       recipient = cops_or_dash(user$email, ""),
+       recipient_verified = isTRUE(as.integer(user$email_verified) == 1L),
+       sendable = isTRUE(gate$ok), gate_reason = gate$reason)
+}
+
+#' Pick the catalog template for a confirmed incident.
+cops_uwarn_template_for_incident <- function(incident) {
+  sev <- toupper(cops_or_dash(incident$severity, "INFO"))
+  if (sev == "CRITICAL") return("user_critical_violation")
+  if (sev == "WARNING") return("user_first_warning")
+  if (sev == "INFO") return("user_usage_advisory")
+  if (as.integer(cops_or_dash(incident$repeat_count, 0)) > 1L)
+    return("user_repeat_violation")
+  ptype <- cops_or_dash(incident$policy_type, "")
+  map <- c(cpu = "user_cpu_violation", user_cpu = "user_cpu_violation",
+           memory = "user_memory_violation",
+           user_memory = "user_memory_violation",
+           gpu = "user_gpu_violation",
+           ai_workload = "user_ai_policy_violation")
+  cops_or_dash(unname(map[ptype]), "user_first_warning")
+}
+
+#' Automatic dispatch after a credit transaction commits (or for
+#' zero-deduction confirmed incidents).  Respects the template's
+#' auto_mode and critical-review requirement.
+cops_uwarn_dispatch_incident <- function(incident, txn = NULL, user = NULL,
+                                         actor = "system") {
+  cfg <- cops_uwarn_cfg()
+  if (is.null(user)) {
+    user <- cops_user_get(canonical_user_id = incident$canonical_user_id)
+  }
+  if (is.null(user)) return(list(ok = FALSE, reason = "no_user"))
+  template_id <- cops_uwarn_template_for_incident(incident)
+  tpl <- cops_user_warning_template_get(template_id)
+  if (is.null(tpl)) return(list(ok = FALSE, reason = "unknown_template"))
+  mode <- cops_or_dash(tpl$auto_mode, cfg$default_mode)
+  if (mode == "manual")
+    return(list(ok = TRUE, dispatched = FALSE, reason = "manual_mode"))
+  if (mode == "observe") {
+    cops_uwarn_log_suppressed(user, tpl, incident, txn, "observe_only")
+    return(list(ok = TRUE, dispatched = FALSE, reason = "observe_only"))
+  }
+  if (isTRUE(as.integer(tpl$require_admin_confirm) == 1L)) {
+    cops_uwarn_log_suppressed(user, tpl, incident, txn,
+                            "requires_admin_review")
+    return(list(ok = TRUE, dispatched = FALSE,
+                reason = "requires_admin_review"))
+  }
+  gate <- cops_uwarn_gate(user, origin = "automatic")
+  if (!isTRUE(gate$ok)) {
+    cops_uwarn_log_suppressed(user, tpl, incident, txn, gate$reason)
+    return(list(ok = TRUE, dispatched = FALSE, reason = gate$reason))
+  }
+  data <- cops_user_warning_data(user, incident, txn, tpl)
+  out <- cops_user_warning_queue(
+    user, tpl, data, origin = "automatic", actor = actor,
+    incident_id = incident$incident_id,
+    credit_txn_id = if (!is.null(txn)) txn$txn_id else NULL,
+    trigger = "incident_confirm")
+  if (!isTRUE(out$ok)) {
+    cops_uwarn_log_suppressed(user, tpl, incident, txn,
+                            cops_or_dash(out$suppressed, "queue_failed"))
+    return(list(ok = TRUE, dispatched = FALSE,
+                reason = cops_or_dash(out$suppressed, "queue_failed")))
+  }
+  list(ok = TRUE, dispatched = TRUE, notice_id = out$notice_id,
+       template_id = template_id)
+}
+
+cops_uwarn_log_suppressed <- function(user, template, incident = NULL,
+                                      txn = NULL, reason = "") {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  nid <- cops_users_txn_id("uw")
+  DBI::dbExecute(con, paste0(
+    "INSERT INTO user_notice_log (notice_id, message_id, canonical_user_id, ",
+    "recipient, template_id, template_version, incident_id, credit_txn_id, ",
+    "notice_severity, credit_before, credit_after, origin, actor, ",
+    "trigger_source, dedupe_key, reason, status, queued_at) ",
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+    list(nid, nid, user$canonical_user_id, cops_or_dash(user$email, ""),
+         template$template_id, as.integer(template$version),
+         cops_users_na(incident$incident_id),
+         cops_users_na(if (!is.null(txn)) txn$txn_id else NULL),
+         toupper(cops_or_dash(template$severity, "INFO")),
+         suppressWarnings(as.integer(user$reputation_credit)),
+         suppressWarnings(as.integer(user$reputation_credit)),
+         "automatic", "system", "incident_confirm",
+         paste0("supp|", nid), reason, "suppressed", cops_users_now()))
+  invisible(TRUE)
+}
+
+cops_uwarn_notice_history <- function(canonical_user_id = NULL, limit = 200) {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  if (!is.null(canonical_user_id)) {
+    DBI::dbGetQuery(con, paste0(
+      "SELECT * FROM user_notice_log WHERE canonical_user_id = ? ",
+      "ORDER BY queued_at DESC LIMIT ?"),
+      list(canonical_user_id, as.integer(limit)))
+  } else {
+    DBI::dbGetQuery(con, paste0(
+      "SELECT * FROM user_notice_log ORDER BY queued_at DESC LIMIT ?"),
+      list(as.integer(limit)))
+  }
+}

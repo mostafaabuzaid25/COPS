@@ -81,6 +81,14 @@ COPS_R_SOURCES_LATE <- c(
   "R/notification_engine.R",
   "R/notification_digest.R",
   "R/notification_ui.R",
+  "R/user_store.R",
+  "R/reputation.R",
+  "R/user_identity.R",
+  "R/user_warning_templates.R",
+  "R/user_warning_engine.R",
+  "R/services/user_service.R",
+  "R/api/routes_users.R",
+  "R/user_ui.R",
   "R/metric_registry.R",
   "R/rule_engine.R",
   "R/incident_engine.R",
@@ -118,6 +126,15 @@ tryCatch({
   cops_rules_sync_generated_names(actor = "app_startup")
 }, error = function(e) {
   warning("COPS notification startup initialization failed: ", conditionMessage(e))
+})
+
+# Canonical user registry + warning template catalog (lazy CREATE IF NOT
+# EXISTS; seeding never overwrites admin edits).
+tryCatch({
+  cops_users_init()
+  cops_user_warning_templates_seed()
+}, error = function(e) {
+  warning("COPS user registry startup initialization failed: ", conditionMessage(e))
 })
 
 # Initialize the bounded snapshot-history schema once. Seed the current merged

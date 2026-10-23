@@ -1,0 +1,558 @@
+# =============================================================================
+# user_warning_templates.R — User Warning Email catalog.
+#
+# Twelve editable templates (Phase 6 contract).  Defaults live here; the
+# warning_templates table carries the effective copy (subject / plaintext /
+# optional HTML override) with a version counter and last-modified actor.
+# body_html empty → the rendered plaintext is converted into a branded HTML
+# document automatically.
+# =============================================================================
+
+COPS_USER_WARNING_DEFAULTS <- list(
+
+  user_usage_advisory = list(
+    name = "Usage Advisory (Informational)", severity = "INFO",
+    default_deduction = 0L, auto_mode = "manual",
+    subject = "[COPS][INFO] HPC Resource Usage Advisory — {{cluster}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS has identified resource activity associated with your HPC account that is approaching a configured operational threshold.
+This is an informational advisory intended to help you avoid potential policy violations.
+
+Resource information
+- Cluster: {{cluster}}
+- Node: {{hostname}}
+- Resource: {{resource_type}}
+- Observed usage: {{measured_value}}
+- Advisory threshold: {{threshold}}
+- Observed at: {{incident_time}}
+
+Reputation credit
+- Severity: INFO
+- Credit deducted: 0
+- Credits remaining: {{credit_after}} / 100
+- Account reputation: {{reputation_category}}
+
+No policy violation has been confirmed, and no credits have been deducted.
+
+Recommended action
+{{recommended_action}}
+
+Please review your resource usage and move computational workloads to an appropriate Slurm allocation when required by cluster policy.
+
+Review details: {{incident_url}}
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_first_warning = list(
+    name = "First Formal Warning", severity = "WARNING",
+    default_deduction = 2L, auto_mode = "manual",
+    subject = "[COPS][WARNING] HPC Usage Policy Warning — {{cluster}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS is notifying you of a confirmed HPC usage policy violation associated with your account.
+This is a formal warning intended to explain the issue and help prevent similar incidents.
+
+Violation details
+- Policy: {{policy_name}}
+- Cluster: {{cluster}}
+- Node: {{hostname}}
+- Severity: WARNING
+- Incident ID: {{incident_id}}
+- Date and time: {{incident_time}}
+- Description: {{violation_description}}
+
+Credit assessment
+- Previous credit: {{credit_before}} / 100
+- Credit deducted: {{points_deducted}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Required corrective action
+{{recommended_action}}
+
+Please review the relevant HPC usage guidelines before continuing the affected activity.
+If you believe this incident was classified incorrectly, you may request an administrative review.
+
+Review incident: {{incident_url}}
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_cpu_violation = list(
+    name = "Login-Node CPU Policy Violation", severity = "HIGH",
+    default_deduction = 6L, auto_mode = "manual",
+    subject = "[COPS][HIGH] Confirmed Login-Node CPU Policy Violation — {{hostname}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS has recorded a confirmed violation of the HPC login-node CPU usage policy associated with your account.
+Login nodes are shared infrastructure intended primarily for access, job submission, file management, and lightweight interactive activity.
+Computationally intensive workloads should normally execute through Slurm allocations.
+
+Incident details
+- Cluster: {{cluster}}
+- Login node: {{hostname}}
+- Policy: {{policy_name}}
+- Process: {{process_name}}
+- Measured CPU usage: {{measured_value}}
+- Permitted threshold: {{threshold}}
+- Observed duration: {{duration}}
+- Confirmed impact: {{impact_summary}}
+- Incident ID: {{incident_id}}
+
+Reputation credit
+- Severity: HIGH
+- Credit before incident: {{credit_before}} / 100
+- Deduction: {{points_deducted}} credits
+- Credits remaining: {{credit_after}} / 100
+- Current category: {{reputation_category}}
+
+Recommended correction
+Stop initiating unauthorized computational workloads on login nodes and use the appropriate Slurm partition for subsequent work.
+Consult the HPC usage documentation for recommended submission procedures.
+
+Review incident: {{incident_url}}
+If the activity was authorized or the measurements are incorrect, you may request a review.
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_memory_violation = list(
+    name = "Memory Usage Policy Violation", severity = "HIGH",
+    default_deduction = 6L, auto_mode = "manual",
+    subject = "[COPS][HIGH] Confirmed HPC Memory Usage Policy Violation — {{hostname}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS has identified and confirmed memory usage associated with your account that violated the applicable shared-node resource policy.
+Excessive memory consumption on shared login infrastructure can affect the performance and responsiveness available to other researchers.
+
+Incident details
+- Cluster: {{cluster}}
+- Node: {{hostname}}
+- Policy: {{policy_name}}
+- Memory observed: {{measured_value}}
+- Permitted threshold: {{threshold}}
+- Observation duration: {{duration}}
+- Confirmed shared-system impact: {{impact_summary}}
+- Incident ID: {{incident_id}}
+
+Reputation credit
+- Severity: HIGH
+- Credits deducted: {{points_deducted}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Recommended action
+Review the memory requirements of your workload and submit it through a Slurm job requesting an appropriate memory allocation.
+Please avoid running memory-intensive analysis directly on shared login nodes unless specifically authorized.
+
+Incident details: {{incident_url}}
+You may request a review if you believe this determination is incorrect.
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_gpu_violation = list(
+    name = "GPU Usage Policy Violation", severity = "HIGH",
+    default_deduction = 6L, auto_mode = "manual",
+    subject = "[COPS][HIGH] Confirmed GPU Usage Policy Violation — {{cluster}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS has recorded a confirmed GPU resource usage policy violation associated with your HPC account.
+GPU resources are shared research infrastructure and must be accessed according to the applicable Slurm allocation and cluster policies.
+
+Incident details
+- Cluster: {{cluster}}
+- GPU node: {{hostname}}
+- Policy: {{policy_name}}
+- GPU resource: {{gpu_identifier}}
+- Recorded usage: {{measured_value}}
+- Applicable allocation: {{allocation_reference}}
+- Confirmed policy issue: {{violation_description}}
+- Incident ID: {{incident_id}}
+
+Reputation credit
+- Severity: HIGH
+- Deduction: {{points_deducted}} credits
+- Remaining credit: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Recommended action
+Use GPUs only through permitted reservations, partitions, or allocation procedures.
+Verify the requested GPU count, runtime, and memory before submitting your next job.
+
+View incident: {{incident_url}}
+If you have an approved exception or believe the allocation was incorrectly interpreted, request an administrative review.
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_ai_policy_violation = list(
+    name = "AI Workload Policy Violation", severity = "HIGH",
+    default_deduction = 6L, auto_mode = "manual",
+    subject = "[COPS][HIGH] Confirmed HPC AI Workload Policy Violation — {{cluster}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS is notifying you of a confirmed HPC usage policy violation involving an AI-related workload associated with your account.
+AI tools, inference workloads, and computational agents may be permitted on the university's research computing infrastructure when used within the applicable resource, security, and allocation policies.
+This notice concerns the specific policy described below, not AI usage in general.
+
+Incident details
+- Cluster: {{cluster}}
+- Node: {{hostname}}
+- Policy: {{policy_name}}
+- Workload classification: {{workload_classification}}
+- Confirmed policy issue: {{violation_description}}
+- Observed resource usage: {{measured_value}}
+- Incident ID: {{incident_id}}
+
+Reputation credit
+- Severity: HIGH
+- Credits deducted: {{points_deducted}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Recommended action
+{{recommended_action}}
+
+Please review the applicable AI workload and HPC usage requirements before resuming the affected activity.
+
+View incident: {{incident_url}}
+You may request a review if the workload was authorized or the finding was incorrect.
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_repeat_violation = list(
+    name = "Repeated Policy Violation", severity = "HIGH",
+    default_deduction = 6L, auto_mode = "manual",
+    subject = "[COPS][HIGH] Repeated HPC Policy Violation — Administrative Attention Recommended",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS has recorded another confirmed HPC usage policy violation associated with your account.
+Previous confirmed incidents and their corrective recommendations are available in your COPS history.
+This notice is intended to help resolve recurring operational issues and prevent further disruption to shared research infrastructure.
+
+Current incident
+- Cluster: {{cluster}}
+- Node: {{hostname}}
+- Policy: {{policy_name}}
+- Incident ID: {{incident_id}}
+- Confirmed violations in the review window: {{repeat_count}}
+- Severity: HIGH
+
+Reputation credit
+- Previous credit: {{credit_before}} / 100
+- Current incident deduction: {{points_deducted}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Recommended next steps
+Please review the earlier notices, confirm that your workloads follow the appropriate Slurm usage procedures, and contact RCCI support if additional guidance is needed.
+A staff member may review repeated incidents to determine whether training or other assistance would be useful.
+
+View incident history: {{user_incidents_url}}
+You may request a review of any incident you believe was incorrectly recorded.
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_critical_violation = list(
+    name = "Critical System Impact", severity = "CRITICAL",
+    default_deduction = 12L, auto_mode = "manual",
+    require_admin_confirm = TRUE,
+    subject = "[COPS][CRITICAL] Confirmed HPC Usage Incident — Administrative Review",
+    body_text = paste0(
+"Hello {{display_name}},
+
+COPS is notifying you of a confirmed critical HPC policy incident associated with your account.
+The incident involved documented impact on shared research computing services and has been classified for administrative review.
+
+Incident information
+- Cluster: {{cluster}}
+- Affected node or service: {{hostname}}
+- Policy: {{policy_name}}
+- Severity: CRITICAL
+- Incident reference: {{incident_id}}
+- Confirmed operational impact: {{impact_summary}}
+- Date and time: {{incident_time}}
+
+Reputation credit
+- Previous credit: {{credit_before}} / 100
+- Deduction: {{points_deducted}} credits
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Required action
+{{recommended_action}}
+
+Please avoid repeating the activity associated with this incident while it is being reviewed. Contact RCCI Research Computing if you need clarification or assistance using the appropriate resources.
+This notice does not itself mean that your university or HPC account has been suspended. Any access decision is handled separately under applicable university procedures.
+
+View incident and request review: {{incident_url}}
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_credit_adjustment = list(
+    name = "Credit Adjustment Notification", severity = "INFO",
+    default_deduction = 0L, auto_mode = "automatic",
+    subject = "[COPS][INFO] Your HPC Reputation Credit Has Been Updated",
+    body_text = paste0(
+"Hello {{display_name}},
+
+An approved reputation-credit adjustment has been recorded on your COPS user profile.
+
+Credit summary
+- Adjustment type: {{adjustment_type}}
+- Related incident: {{incident_id}}
+- Reason: {{adjustment_reason}}
+- Original incident severity: {{incident_severity}}
+- Previous credit: {{credit_before}} / 100
+- Credit change: {{signed_credit_change}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+You can review the complete history and supporting reason from your COPS user profile.
+
+View credit history: {{credit_history_url}}
+
+If you believe this adjustment is incorrect, contact RCCI or use the available review process.
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_credit_reset = list(
+    name = "Administrative Credit Reset", severity = "INFO",
+    default_deduction = 0L, auto_mode = "automatic",
+    subject = "[COPS][INFO] HPC Reputation Credit Reset Confirmation",
+    body_text = paste0(
+"Hello {{display_name}},
+
+An authorized COPS administrator has reset your HPC reputation-credit balance.
+
+Credit reset summary
+- Severity: INFO
+- Previous credit: {{credit_before}} / 100
+- Credit adjustment: {{signed_credit_change}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+- Reset date: {{adjustment_time}}
+- Reason: {{adjustment_reason}}
+
+This reset updates your current credit balance. It does not erase historical incidents or audit records.
+No action is required unless you have questions about the adjustment.
+
+View credit history: {{credit_history_url}}
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_violation_overturned = list(
+    name = "Violation Overturned / Credit Restored", severity = "INFO",
+    default_deduction = 0L, auto_mode = "automatic",
+    subject = "[COPS][INFO] HPC Violation Review Completed — Credit Restored",
+    body_text = paste0(
+"Hello {{display_name}},
+
+The administrative review of your reported HPC policy incident has been completed.
+The incident was overturned, and the associated credit deduction has been reversed.
+
+Review details
+- Original incident ID: {{incident_id}}
+- Original severity: {{incident_severity}}
+- Review outcome: OVERTURNED
+- Resolution reason: {{review_reason}}
+
+Updated reputation credit
+- Credit before correction: {{credit_before}} / 100
+- Credits restored: {{credits_restored}}
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+The incident remains in the audit history with its corrected status.
+No additional action is required.
+
+View review details: {{incident_url}}
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
+
+  user_violation_resolved = list(
+    name = "Violation Resolved", severity = "INFO",
+    default_deduction = 0L, auto_mode = "automatic",
+    subject = "[COPS][INFO] HPC Policy Incident Resolved — {{incident_id}}",
+    body_text = paste0(
+"Hello {{display_name}},
+
+The HPC policy incident associated with your account has been marked as resolved.
+
+Incident details
+- Incident ID: {{incident_id}}
+- Policy: {{policy_name}}
+- Cluster: {{cluster}}
+- Original severity: {{incident_severity}}
+- Resolution date: {{resolved_at}}
+- Resolution summary: {{resolution_summary}}
+
+Current reputation credit
+- Severity of this notice: INFO
+- New credits deducted: 0
+- Credits remaining: {{credit_after}} / 100
+- Reputation category: {{reputation_category}}
+
+Resolution means the incident is no longer open. Any earlier credit deduction remains recorded unless it has been separately reversed or adjusted.
+
+Thank you for addressing the issue and helping maintain reliable shared research computing services.
+
+View incident: {{incident_url}}
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University"))
+)
+
+#' Seed the warning_templates table from the code defaults.  Existing
+#' (possibly admin-edited) rows are never overwritten — versioned updates
+#' go through cops_user_warning_template_save.
+cops_user_warning_templates_seed <- function() {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  for (id in names(COPS_USER_WARNING_DEFAULTS)) {
+    d <- COPS_USER_WARNING_DEFAULTS[[id]]
+    have <- DBI::dbGetQuery(con,
+      "SELECT template_id FROM warning_templates WHERE template_id = ?",
+      list(id))
+    if (nrow(have)) next
+    DBI::dbExecute(con, paste0(
+      "INSERT INTO warning_templates (template_id, name, severity, ",
+      "default_deduction, subject, body_text, body_html, manual_enabled, ",
+      "auto_mode, require_admin_confirm, version, updated_at) ",
+      "VALUES (?,?,?,?,?,?,?,?,?,?,1,?)"),
+      list(id, d$name, d$severity, d$default_deduction, d$subject,
+           d$body_text, "", 1L, d$auto_mode,
+           as.integer(isTRUE(d$require_admin_confirm)),
+           cops_users_now()))
+  }
+  invisible(TRUE)
+}
+
+cops_user_warning_template_get <- function(template_id) {
+  cops_user_warning_templates_seed()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  row <- DBI::dbGetQuery(con,
+    "SELECT * FROM warning_templates WHERE template_id = ?",
+    list(template_id))
+  if (nrow(row) == 0) return(NULL)
+  as.list(row[1, , drop = FALSE])
+}
+
+cops_user_warning_template_list <- function() {
+  cops_user_warning_templates_seed()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbGetQuery(con, "SELECT * FROM warning_templates ORDER BY template_id")
+}
+
+cops_user_warning_template_save <- function(template_id, fields, actor = NULL) {
+  tpl <- cops_user_warning_template_get(template_id)
+  if (is.null(tpl)) return(NULL)
+  allowed <- c("name", "subject", "body_text", "body_html", "auto_mode",
+               "manual_enabled", "require_admin_confirm", "cooldown_hours",
+               "max_per_day", "policy_id")
+  fields <- fields[intersect(names(fields), allowed)]
+  if (!length(fields)) return(tpl)
+  if (!is.null(fields$auto_mode)) {
+    fields$auto_mode <- match.arg(as.character(fields$auto_mode),
+                                  c("manual", "automatic", "observe"))
+  }
+  sets <- paste0(names(fields), " = ?", collapse = ", ")
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  args <- c(unname(fields),
+            list(as.integer(tpl$version) + 1L, cops_users_now(),
+                 cops_or_dash(actor, ""), template_id))
+  DBI::dbExecute(con, paste0(
+    "UPDATE warning_templates SET ", sets,
+    ", version = ?, updated_at = ?, updated_by = ? WHERE template_id = ?"),
+    args)
+  cops_user_warning_template_get(template_id)
+}
+
+#' Convert a rendered plaintext body into branded inner HTML:
+#' paragraphs on blank lines, "- item" lines become lists.
+cops_uwarn_text_to_html <- function(text) {
+  esc <- cops_escape_html(cops_or_dash(text, ""))
+  paras <- strsplit(esc, "\n[ \t]*\n", perl = TRUE)[[1]]
+  html <- vapply(paras, function(p) {
+    lines <- strsplit(p, "\n", fixed = TRUE)[[1]]
+    is_item <- grepl("^- ", lines)
+    if (all(is_item)) {
+      paste0("<ul>", paste0("<li>", sub("^- ", "", lines), "</li>",
+                            collapse = ""), "</ul>")
+    } else if (any(is_item)) {
+      # Mixed paragraph: keep line structure, bullets inline.
+      out <- character(0); buf <- character(0)
+      flush <- function() {
+        if (length(buf)) out <<- c(out, paste0("<p>",
+          paste(buf, collapse = "<br>"), "</p>")); buf <<- character(0)
+      }
+      for (ln in lines) {
+        if (grepl("^- ", ln)) { flush()
+          out <- c(out, paste0("<ul><li>", sub("^- ", "", ln),
+                               "</li></ul>"))
+        } else buf <- c(buf, ln)
+      }
+      flush(); paste(out, collapse = "")
+    } else {
+      paste0("<p>", paste(lines, collapse = "<br>"), "</p>")
+    }
+  }, character(1))
+  paste0("<div class=\"uwarn-body\" style=\"font-size:14px;line-height:1.55;color:#374151;\">",
+         paste(html, collapse = ""), "</div>")
+}
+
+#' Render a warning template against canonical data.
+#' Returns list(subject, text, html, template_id, version).
+cops_user_warning_render <- function(template_id, data) {
+  tpl <- cops_user_warning_template_get(template_id)
+  if (is.null(tpl)) return(NULL)
+  subject <- cops_render_template(tpl$subject, data)
+  text <- cops_render_template(tpl$body_text, data)
+  html <- if (nzchar(cops_or_dash(tpl$body_html, ""))) {
+    cops_render_template(tpl$body_html, data)
+  } else {
+    cops_uwarn_text_to_html(text)
+  }
+  sev <- toupper(cops_or_dash(data$notice_severity, tpl$severity))
+  list(template_id = template_id,
+       version = as.integer(tpl$version),
+       subject = gsub("[\r\n]", " ", subject),
+       text = text,
+       html = cops_email_html_wrap(
+         html,
+         title = paste0("[COPS][", sev, "] ",
+                        cops_or_dash(tpl$name, template_id)),
+         preheader = gsub("[\r\n]", " ", subject)))
+}

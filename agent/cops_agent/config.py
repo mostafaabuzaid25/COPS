@@ -144,6 +144,7 @@ ENDPOINT_COLLECTOR = {
     "/api/v1/slurm/identity": "slurm_controller",
     "/api/v1/slurm/identity-map": "slurm_controller",
     "/api/v1/agent/user-activity": "user_activity",
+    "/api/v1/agent/user-lookup": "user_activity",
     "/api/v1/vms": "virt_host",
     "/api/v1/hardware": "hardware",
     "/slurm": "slurm_controller",

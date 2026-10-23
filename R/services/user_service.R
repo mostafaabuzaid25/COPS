@@ -1,0 +1,437 @@
+# =============================================================================
+# services/user_service.R — User accountability service boundary.
+# Every op rechecks authorization server-side and returns canonical envelopes.
+# =============================================================================
+
+cops_ok <- function(...) list(ok = TRUE, data = list(...), error = NULL)
+
+# api_client.R supplies the real envelope in the app; tests source the
+# service standalone.
+if (!exists("cops_error", mode = "function")) {
+  cops_error <- function(status, message, detail = NULL, data = NULL) {
+    list(ok = FALSE, data = data,
+         error = list(status = status, message = message, detail = detail))
+  }
+}
+
+# Services accept either a bare username or a session actor object.
+cops_actor_name <- function(actor) {
+  if (is.list(actor)) return(cops_or_dash(actor$username, ""))
+  cops_or_dash(actor, "")
+}
+
+cops_svc_users_list <- function(actor, search = NULL) {
+  if (!cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  cops_ok(users = cops_user_list(search = search))
+}
+
+cops_svc_users_get <- function(actor, canonical_user_id) {
+  if (!cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  user$reputation_category <- cops_reputation_category(
+    user$reputation_credit)
+  activity <- tryCatch({
+    con <- cops_workload_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    DBI::dbGetQuery(con, paste0(
+      "SELECT node, MAX(last_seen) AS last_seen, COUNT(*) AS samples, ",
+      "SUM(processes) AS processes, MAX(cpu_pct) AS max_cpu_pct, ",
+      "MAX(rss_bytes) AS max_rss FROM workload_users ",
+      "WHERE user = ? GROUP BY node ORDER BY last_seen DESC LIMIT 25"),
+      list(user$network_id))
+  }, error = function(e) data.frame())
+  cops_ok(user = user,
+          incidents = cops_incident_list(canonical_user_id, limit = 50),
+          notices = cops_uwarn_notice_history(canonical_user_id, 50),
+          credits = cops_credit_history(canonical_user_id, 50),
+          activity = activity)
+}
+
+cops_svc_users_sync <- function(actor, username, node = NULL,
+                                fetch_fn = NULL) {
+  if (!cops_is_permitted(actor, "user.profile.manage"))
+    return(cops_error("forbidden", "user.profile.manage required"))
+  asset <- NULL
+  if (nzchar(cops_or_dash(node, ""))) {
+    asset <- list(hostname = node, cluster = "")
+  }
+  res <- cops_user_sync(username, asset = asset, fetch_fn = fetch_fn,
+                        actor = cops_actor_name(actor))
+  if (!isTRUE(res$ok))
+    return(cops_error("not_found",
+      paste0("identity lookup failed: ", res$error_code)))
+  cops_ok(user = res$user)
+}
+
+cops_svc_users_verify_email <- function(actor, canonical_user_id, email,
+                                        verified = TRUE) {
+  if (!cops_is_permitted(actor, "user.profile.manage"))
+    return(cops_error("forbidden", "user.profile.manage required"))
+  if (isTRUE(verified) &&
+      (!nzchar(cops_or_dash(email, "")) || !cops_email_valid(email)))
+    return(cops_error("invalid_request", "valid email required"))
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  cops_user_set_email(canonical_user_id, email, verified,
+                      source = "admin")
+  tryCatch(cops_audit_log("user.email.verify",
+                          actor = cops_actor_name(actor),
+                          target = user$network_id,
+                          result = if (isTRUE(verified)) "verified"
+                          else "unverified"),
+           error = function(e) NULL)
+  cops_ok(user = cops_user_get(canonical_user_id = canonical_user_id))
+}
+
+cops_svc_users_credit_reset <- function(actor, canonical_user_id,
+                                        target = 100, reason = NULL,
+                                        ref = NULL) {
+  if (!cops_is_permitted(actor, "reputation.credit.reset"))
+    return(cops_error("forbidden", "reputation.credit.reset required"))
+  if (!nzchar(cops_or_dash(reason, "")))
+    return(cops_error("invalid_request", "reason is required"))
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  txn <- cops_credit_reset(canonical_user_id, target = target,
+                           actor = cops_actor_name(actor),
+                           reason = reason, ref = ref)
+  if (cops_txn_failed(txn))
+    return(cops_error("failed", cops_txn_reason(txn)))
+  tryCatch(cops_audit_log("reputation.credit.reset",
+                          actor = cops_actor_name(actor),
+                          target = user$network_id,
+                          result = paste0(txn$credit_before, "->",
+                                          txn$credit_after)),
+           error = function(e) NULL)
+  cops_uwarn_lifecycle_send(user, "user_credit_reset", txn,
+                            extra = list(
+                              adjustment_type = "Administrative reset",
+                              adjustment_reason = reason),
+                            actor = cops_actor_name(actor))
+  cops_ok(txn = txn,
+          user = cops_user_get(canonical_user_id = canonical_user_id))
+}
+
+cops_svc_incidents_list <- function(actor, canonical_user_id = NULL,
+                                    status = NULL) {
+  if (!cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  cops_ok(incidents = cops_incident_list(canonical_user_id, status))
+}
+
+#' Register a workload finding as a reviewable accountability incident.
+cops_svc_incidents_from_finding <- function(actor, finding_id) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  finding <- tryCatch({
+    con <- cops_workload_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    row <- DBI::dbGetQuery(con,
+      "SELECT * FROM workload_findings WHERE finding_id = ?",
+      list(finding_id))
+    if (nrow(row)) as.list(row[1, , drop = FALSE]) else NULL
+  }, error = function(e) NULL)
+  if (is.null(finding)) return(cops_error("not_found", "finding not found"))
+  if (isTRUE(as.integer(finding$dry_run)) || identical(
+      cops_or_dash(finding$state, ""), "suppressed"))
+    return(cops_error("invalid_request",
+                      "suppressed/dry-run findings cannot become incidents"))
+  uname <- cops_or_dash(finding$user, "")
+  if (!nzchar(uname))
+    return(cops_error("invalid_request", "finding has no attributed user"))
+  user <- cops_user_get(network_id = uname)
+  if (is.null(user)) {
+    # Resolve on demand through the node agent; when the agent is
+    # unreachable the management host's own NSS is a read-only fallback
+    # (it resolves the same directory on shared-SSSD deployments).
+    sync <- cops_user_sync(uname,
+      asset = list(hostname = cops_or_dash(finding$node, ""), cluster = ""),
+      actor = cops_actor_name(actor))
+    if (!isTRUE(sync$ok))
+      sync <- cops_user_sync(uname, asset = NULL,
+                             actor = cops_actor_name(actor))
+    if (isTRUE(sync$ok)) user <- cops_user_get(network_id = uname)
+  }
+  if (is.null(user))
+    return(cops_error("not_found",
+                      "user not in registry; sync identity first"))
+  inc <- cops_incident_from_finding(finding, user$canonical_user_id)
+  cops_ok(incident = inc)
+}
+
+#' Confirm a pending incident: apply the credit deduction atomically, then
+#' run the automatic-notification rule for the mapped template.
+cops_svc_incident_confirm <- function(actor, incident_id,
+                                      deduction = NULL) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  if (!identical(inc$status, "pending"))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status, " not pending")))
+  txn <- cops_credit_deduct_incident(inc, actor = cops_actor_name(actor),
+                                     override = deduction)
+  if (cops_txn_failed(txn) &&
+      !identical(cops_txn_reason(txn), "duplicate"))
+    return(cops_error("failed", cops_txn_reason(txn)))
+  cops_incident_set_status(incident_id, "confirmed",
+    list(confirmed_by = cops_actor_name(actor),
+         confirmed_at = cops_users_now(),
+         credit_txn_id = if (!is.null(txn)) txn$txn_id else inc$credit_txn_id))
+  cops_users_init()
+  con <- cops_users_db(); on.exit(DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbExecute(con, paste0(
+    "UPDATE users SET confirmed_violations = confirmed_violations + 1, ",
+    "updated_at = ? WHERE canonical_user_id = ?"),
+    list(cops_users_now(), inc$canonical_user_id))
+  tryCatch(cops_audit_log("reputation.incident.confirm",
+                          actor = cops_actor_name(actor),
+                          target = incident_id,
+                          result = paste0("deduct:",
+                                          if (!is.null(txn)) -txn$points
+                                          else 0)),
+           error = function(e) NULL)
+  updated <- cops_incident_get(incident_id)
+  dispatch <- cops_uwarn_dispatch_incident(
+    updated, txn = txn, actor = cops_actor_name(actor))
+  cops_ok(incident = updated, txn = txn, dispatch = dispatch)
+}
+
+cops_svc_incident_overturn <- function(actor, incident_id, reason) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  if (!nzchar(cops_or_dash(reason, "")))
+    return(cops_error("invalid_request", "review reason is required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  if (!identical(inc$status, "confirmed"))
+    return(cops_error("invalid_request", "only confirmed incidents overturn"))
+  txn <- cops_credit_reverse(inc$canonical_user_id, incident_id,
+                             actor = cops_actor_name(actor),
+                             reason = reason)
+  if (cops_txn_failed(txn) &&
+      !identical(cops_txn_reason(txn), "duplicate"))
+    return(cops_error("failed", cops_txn_reason(txn)))
+  cops_incident_set_status(incident_id, "overturned",
+                           list(review_reason = reason))
+  tryCatch(cops_audit_log("reputation.incident.overturn",
+                          actor = cops_actor_name(actor),
+                          target = incident_id,
+                          result = paste0("restore:",
+                                          if (!is.null(txn)) txn$points
+                                          else 0)),
+           error = function(e) NULL)
+  user <- cops_user_get(canonical_user_id = inc$canonical_user_id)
+  cops_uwarn_lifecycle_send(user, "user_violation_overturned", txn,
+                            incident = inc,
+                            extra = list(review_reason = reason,
+                                         credits_restored =
+                                           if (!is.null(txn)) txn$points
+                                           else 0),
+                            actor = cops_actor_name(actor))
+  cops_ok(incident = cops_incident_get(incident_id), txn = txn)
+}
+
+cops_svc_incident_resolve <- function(actor, incident_id, summary = NULL) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  cops_incident_set_status(incident_id, "resolved",
+    list(resolved_at = cops_users_now(), review_reason = summary))
+  user <- cops_user_get(canonical_user_id = inc$canonical_user_id)
+  cops_uwarn_lifecycle_send(user, "user_violation_resolved", NULL,
+                            incident = cops_incident_get(incident_id),
+                            extra = list(
+                              resolved_at = cops_users_now(),
+                              resolution_summary =
+                                cops_or_dash(summary, "Resolved.")),
+                            actor = cops_actor_name(actor))
+  cops_ok(incident = cops_incident_get(incident_id))
+}
+
+cops_svc_warn_templates <- function(actor) {
+  if (!cops_is_permitted(actor, "user.warning.view"))
+    return(cops_error("forbidden", "user.warning.view required"))
+  cops_ok(templates = cops_user_warning_template_list())
+}
+
+cops_svc_warn_template_save <- function(actor, template_id, fields) {
+  if (!cops_is_permitted(actor, "user.warning.templates.manage"))
+    return(cops_error("forbidden", "user.warning.templates.manage required"))
+  if ("auto_mode" %in% names(fields) &&
+      !cops_is_permitted(actor, "user.warning.auto.manage"))
+    return(cops_error("forbidden", "user.warning.auto.manage required"))
+  tpl <- cops_user_warning_template_save(template_id, fields,
+                                         cops_actor_name(actor))
+  if (is.null(tpl)) return(cops_error("not_found", "template not found"))
+  tryCatch(cops_audit_log("user.warning.template.save",
+                          actor = cops_actor_name(actor),
+                          target = template_id,
+                          result = paste0("v", tpl$version)),
+           error = function(e) NULL)
+  cops_ok(template = tpl)
+}
+
+cops_svc_warn_preview <- function(actor, canonical_user_id, template_id,
+                                  incident_id = NULL) {
+  if (!cops_is_permitted(actor, "user.warning.view"))
+    return(cops_error("forbidden", "user.warning.view required"))
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  inc <- if (nzchar(cops_or_dash(incident_id, "")))
+    cops_incident_get(incident_id) else NULL
+  txn <- cops_uwarn_txn_for(inc)
+  prev <- cops_user_warning_preview(user, template_id, inc, txn)
+  if (!isTRUE(prev$ok)) return(cops_error("failed", prev$reason))
+  cops_ok(preview = prev[c("rendered", "recipient", "recipient_verified",
+                           "sendable", "gate_reason")])
+}
+
+#' Manual send: never mutates credit — the email renders the committed
+#' ledger txn for confirmed incidents, current balance otherwise.
+cops_svc_warn_send <- function(actor, canonical_user_id, template_id,
+                               incident_id = NULL, note = NULL) {
+  if (!cops_is_permitted(actor, "user.warning.send"))
+    return(cops_error("forbidden", "user.warning.send required"))
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  tpl <- cops_user_warning_template_get(template_id)
+  if (is.null(tpl)) return(cops_error("not_found", "template not found"))
+  if (!isTRUE(as.integer(tpl$manual_enabled) == 1L))
+    return(cops_error("invalid_request",
+                      "manual send disabled for this template"))
+  inc <- if (nzchar(cops_or_dash(incident_id, "")))
+    cops_incident_get(incident_id) else NULL
+  if (as.integer(tpl$default_deduction) > 0L) {
+    if (is.null(inc) || !identical(inc$status, "confirmed"))
+      return(cops_error("invalid_request",
+                        "deduction-bearing notices require a confirmed incident"))
+  }
+  txn <- cops_uwarn_txn_for(inc)
+  gate <- cops_uwarn_gate(user, origin = "manual")
+  if (!isTRUE(gate$ok))
+    return(cops_error("suppressed", paste0("send gate: ", gate$reason)))
+  data <- cops_user_warning_data(user, inc, txn, tpl,
+                                 extra = list(note = cops_or_dash(note, "")))
+  out <- cops_user_warning_queue(user, tpl, data, origin = "manual",
+                                 actor = cops_actor_name(actor),
+                                 incident_id = inc$incident_id %||% NULL,
+                                 credit_txn_id = txn$txn_id %||% NULL,
+                                 note = note)
+  if (!isTRUE(out$ok))
+    return(cops_error("suppressed", cops_or_dash(out$suppressed, "failed")))
+  cops_ok(notice_id = out$notice_id, message_id = out$message_id,
+          subject = out$subject)
+}
+
+#' Administrator resend — new resend id, mandatory reason, audit trail.
+cops_svc_warn_resend <- function(actor, notice_id, reason) {
+  if (!cops_is_permitted(actor, "user.warning.send"))
+    return(cops_error("forbidden", "user.warning.send required"))
+  if (!nzchar(cops_or_dash(reason, "")))
+    return(cops_error("invalid_request", "resend reason is required"))
+  cops_users_init()
+  con <- cops_users_db(); on.exit(DBI::dbDisconnect(con), add = TRUE)
+  orig <- DBI::dbGetQuery(con,
+    "SELECT * FROM user_notice_log WHERE notice_id = ?", list(notice_id))
+  if (nrow(orig) == 0) return(cops_error("not_found", "notice not found"))
+  orig <- as.list(orig[1, , drop = FALSE])
+  user <- cops_user_get(canonical_user_id = orig$canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  tpl <- cops_user_warning_template_get(orig$template_id)
+  if (is.null(tpl)) return(cops_error("not_found", "template not found"))
+  inc <- if (nzchar(cops_or_dash(orig$incident_id, "")))
+    cops_incident_get(orig$incident_id) else NULL
+  txn <- cops_uwarn_txn_for(inc)
+  gate <- cops_uwarn_gate(user, origin = "manual", bypass_cooldown = TRUE)
+  if (!isTRUE(gate$ok))
+    return(cops_error("suppressed", paste0("send gate: ", gate$reason)))
+  resend_id <- cops_users_txn_id("rs")
+  data <- cops_user_warning_data(user, inc, txn, tpl)
+  out <- cops_user_warning_queue(user, tpl, data, origin = "manual",
+                                 actor = cops_actor_name(actor),
+                                 incident_id = orig$incident_id,
+                                 credit_txn_id = orig$credit_txn_id,
+                                 resend_of = notice_id,
+                                 resend_id = resend_id, reason = reason)
+  if (!isTRUE(out$ok))
+    return(cops_error("suppressed", cops_or_dash(out$suppressed, "failed")))
+  tryCatch(cops_audit_log("user.warning.resend",
+                          actor = cops_actor_name(actor),
+                          target = user$network_id,
+                          result = notice_id, reason = reason),
+           error = function(e) NULL)
+  cops_ok(notice_id = out$notice_id, message_id = out$message_id)
+}
+
+cops_svc_warn_deliveries <- function(actor, canonical_user_id = NULL) {
+  if (!cops_is_permitted(actor, "user.warning.history.view"))
+    return(cops_error("forbidden", "user.warning.history.view required"))
+  notices <- cops_uwarn_notice_history(canonical_user_id, 200)
+  if (nrow(notices)) {
+    statuses <- tryCatch({
+      con <- cops_notify_db()
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      ids <- notices$message_id[!is.na(notices$message_id)]
+      if (!length(ids)) return(NULL)
+      qs <- paste(rep("?", length(ids)), collapse = ",")
+      DBI::dbGetQuery(con, paste0(
+        "SELECT message_id, status, attempt_count, error_summary, sent_at ",
+        "FROM outbox WHERE message_id IN (", qs, ")"),
+        as.list(ids))
+    }, error = function(e) NULL)
+    if (!is.null(statuses) && nrow(statuses)) {
+      idx <- match(notices$message_id, statuses$message_id)
+      notices$delivery_status <- statuses$status[idx]
+      notices$delivery_attempts <- statuses$attempt_count[idx]
+      notices$delivery_error <- statuses$error_summary[idx]
+      notices$delivery_sent_at <- statuses$sent_at[idx]
+    }
+  }
+  cops_ok(deliveries = notices)
+}
+
+#' Ledger txn that an incident's deduction committed (NULL otherwise).
+cops_uwarn_txn_for <- function(incident) {
+  if (is.null(incident) || !nzchar(cops_or_dash(incident$credit_txn_id, "")))
+    return(NULL)
+  cops_users_init()
+  con <- cops_users_db(); on.exit(DBI::dbDisconnect(con), add = TRUE)
+  row <- DBI::dbGetQuery(con,
+    "SELECT * FROM credit_ledger WHERE txn_id = ?",
+    list(incident$credit_txn_id))
+  if (nrow(row) == 0) return(NULL)
+  as.list(row[1, , drop = FALSE])
+}
+
+#' Lifecycle notices (reset / adjust / overturn / resolve) — automatic per
+#' catalog rule; recipient gates apply; failures never roll the txn back.
+cops_uwarn_lifecycle_send <- function(user, template_id, txn,
+                                      incident = NULL, extra = list(),
+                                      actor = "system") {
+  tryCatch({
+    cfg <- cops_uwarn_cfg()
+    if (!isTRUE(cfg$enabled)) return(invisible(FALSE))
+    tpl <- cops_user_warning_template_get(template_id)
+    if (is.null(tpl) || tpl$auto_mode != "automatic")
+      return(invisible(FALSE))
+    gate <- cops_uwarn_gate(user, origin = "automatic")
+    if (!isTRUE(gate$ok)) {
+      cops_uwarn_log_suppressed(user, tpl, incident, txn, gate$reason)
+      return(invisible(FALSE))
+    }
+    data <- cops_user_warning_data(user, incident, txn, tpl, extra)
+    cops_user_warning_queue(user, tpl, data, origin = "automatic",
+                            actor = actor,
+                            incident_id = incident$incident_id %||% NULL,
+                            credit_txn_id = if (!is.null(txn)) txn$txn_id
+                                            else NULL,
+                            trigger = "lifecycle")
+  }, error = function(e) invisible(FALSE))
+  invisible(TRUE)
+}

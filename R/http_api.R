@@ -300,6 +300,15 @@ cops_etag <- function(ctx, seed) {
 # parentheses, method, capability, handler(params, actor, ctx)).
 # Capability strings use the colon form checked by cops_actor_can().
 
+#' Lazy handler reference: keeps this route table loadable without the
+#' optional user-accountability route module, resolving the function at
+#' dispatch time instead of table-build time.
+cops_api_lazy <- function(fn_name) {
+  force(fn_name)
+  function(params, actor, ctx, captures)
+    get0(fn_name, mode = "function")(params, actor, ctx, captures)
+}
+
 cops_api_routes <- function() {
   list(
     list(pat = "^/api/v1/assets$", method = "GET",
@@ -418,6 +427,54 @@ cops_api_routes <- function() {
     list(pat = "^/api/v1/workloads/findings/([A-Za-z0-9._:-]{1,96})/unsuppress$",
          method = "POST", cap = "workload:finding:suppress",
          handler = cops_api_workloads_finding_unsuppress),
+    # --- user accountability / reputation / warnings ----------------------
+    list(pat = "^/api/v1/users$", method = "GET",
+         cap = "user:profile:view", handler = cops_api_lazy("cops_api_users_list")),
+    list(pat = "^/api/v1/users/sync$", method = "POST",
+         cap = "user:profile:manage", handler = cops_api_lazy("cops_api_users_sync")),
+    list(pat = "^/api/v1/users/([A-Za-z0-9._:-]{1,96})$", method = "GET",
+         cap = "user:profile:view", handler = cops_api_lazy("cops_api_users_get")),
+    list(pat = "^/api/v1/users/([A-Za-z0-9._:-]{1,96})/credits$",
+         method = "GET", cap = "user:profile:view",
+         handler = cops_api_lazy("cops_api_users_credits")),
+    list(pat = "^/api/v1/users/([A-Za-z0-9._:-]{1,96})/notices$",
+         method = "GET", cap = "user:warning:history:view",
+         handler = cops_api_lazy("cops_api_users_notices")),
+    list(pat = "^/api/v1/users/([A-Za-z0-9._:-]{1,96})/verify-email$",
+         method = "POST", cap = "user:profile:manage",
+         handler = cops_api_lazy("cops_api_users_verify_email")),
+    list(pat = "^/api/v1/users/([A-Za-z0-9._:-]{1,96})/credit-reset$",
+         method = "POST", cap = "reputation:credit:reset",
+         handler = cops_api_lazy("cops_api_users_credit_reset")),
+    list(pat = "^/api/v1/incidents$", method = "GET",
+         cap = "user:profile:view", handler = cops_api_lazy("cops_api_incidents_list")),
+    list(pat = "^/api/v1/incidents/from-finding/([A-Za-z0-9._:-]{1,96})$",
+         method = "POST", cap = "reputation:incident:review",
+         handler = cops_api_lazy("cops_api_incidents_from_finding")),
+    list(pat = "^/api/v1/incidents/([A-Za-z0-9._:-]{1,96})/confirm$",
+         method = "POST", cap = "reputation:incident:review",
+         handler = cops_api_lazy("cops_api_incidents_confirm")),
+    list(pat = "^/api/v1/incidents/([A-Za-z0-9._:-]{1,96})/overturn$",
+         method = "POST", cap = "reputation:incident:review",
+         handler = cops_api_lazy("cops_api_incidents_overturn")),
+    list(pat = "^/api/v1/incidents/([A-Za-z0-9._:-]{1,96})/resolve$",
+         method = "POST", cap = "reputation:incident:review",
+         handler = cops_api_lazy("cops_api_incidents_resolve")),
+    list(pat = "^/api/v1/warnings/templates$", method = "GET",
+         cap = "user:warning:view", handler = cops_api_lazy("cops_api_warn_templates")),
+    list(pat = "^/api/v1/warnings/templates/([A-Za-z0-9._:-]{1,96})$",
+         method = "PUT", cap = "user:warning:templates:manage",
+         handler = cops_api_lazy("cops_api_warn_template_save")),
+    list(pat = "^/api/v1/warnings/preview$", method = "POST",
+         cap = "user:warning:view", handler = cops_api_lazy("cops_api_warn_preview")),
+    list(pat = "^/api/v1/warnings/send$", method = "POST",
+         cap = "user:warning:send", handler = cops_api_lazy("cops_api_warn_send")),
+    list(pat = "^/api/v1/warnings/deliveries$", method = "GET",
+         cap = "user:warning:history:view",
+         handler = cops_api_lazy("cops_api_warn_deliveries")),
+    list(pat = "^/api/v1/warnings/([A-Za-z0-9._:-]{1,96})/resend$",
+         method = "POST", cap = "user:warning:send",
+         handler = cops_api_lazy("cops_api_warn_resend")),
     list(pat = "^/api/v1/metrics$", method = "GET",
          cap = "config:admin", handler = cops_api_metrics_route)
   )

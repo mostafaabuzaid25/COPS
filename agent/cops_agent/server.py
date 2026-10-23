@@ -5,6 +5,7 @@ adds the Agent Mode surface:
 
     GET  /api/v1/agent|health|version|profile|capabilities|identity
     GET  /api/v1/agent/user-activity          (login profile)
+    GET  /api/v1/agent/user-lookup?username=  (login profile, read-only NSS)
     GET  /api/v1/agent/action-status
     GET  /api/v1/slurm/identity|identity-map  (controller profile)
     GET  /api/v1/vms                          (virt_host collector)
@@ -39,6 +40,7 @@ from .collectors import identity as identity_mod
 from .collectors import slurm as slurm_mod
 from .collectors import system as system_mod
 from .collectors import user_activity as ua_mod
+from .collectors import user_lookup as ul_mod
 from .collectors import virt as virt_mod
 from .legacy import (TELEMETRY_PROBE, collect_node, collect_slurm)
 from .updater import (call as updater_call, updater_available,
@@ -400,6 +402,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 e["data"] if e else None,
                 status="backend_failure",
                 message=(e or {}).get("error") or "collection failed"))
+
+        if path == "/api/v1/agent/user-lookup":
+            username = params.get("username", "")
+            return self._send_json(ul_mod.api_user_lookup(cfg, username))
 
         if path == "/api/v1/vms":
             return self._send_json(virt_mod.api_vms(cfg))

@@ -896,6 +896,11 @@
             'data-cops-input="' + esc(ctl.cfg.unsuppressInput) + '" ' +
             'data-cops-value="' + esc(fid) + '">Unsuppress</button>';
       }
+      if (ctl.cfg.canNotify && s(r.user, '') &&
+          (st === 'pending' || st === 'firing' || st === 'recovering'))
+        actions += '<button type="button" class="btn btn-xs btn-default" ' +
+          'data-cops-input="' + esc(ctl.cfg.notifyInput) + '" ' +
+          'data-cops-value="' + esc(fid) + '">Notify user</button>';
       return '<tr>' +
         '<td>' + pill(sev, sevKind) + '</td>' +
         '<td>' + esc(s(ev.label || r.policy_id, '—')) + '</td>' +

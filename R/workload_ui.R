@@ -11,7 +11,8 @@
 #' Control ids declared in the capability registry for this surface.
 COPS_WORKLOAD_UI_CONTROLS <- c(
   "workload_overview", "workload_users_reveal", "workload_policies_save",
-  "workload_finding_ack", "workload_finding_suppress")
+  "workload_finding_ack", "workload_finding_suppress",
+  "workload_finding_notify")
 
 #' Duration choices shared with the rule UI (seconds values).
 cops_workload_duration_choices <- function() {
@@ -80,6 +81,12 @@ cops_workload_ui <- function(id) {
         shiny::uiOutput(ns("workload_trends_body"))),
       shiny::tabPanel("Violations", value = "violations",
         shiny::uiOutput(ns("workload_violations_body"))),
+      shiny::tabPanel("User Directory", value = "userdir",
+        if (exists("cops_user_dir_ui", mode = "function"))
+          cops_user_dir_ui(ns("userdir")) else NULL),
+      shiny::tabPanel("Warning Center", value = "warnings",
+        if (exists("cops_user_warn_ui", mode = "function"))
+          cops_user_warn_ui(ns("warncenter")) else NULL),
       shiny::tabPanel("Policies", value = "policies",
         shiny::uiOutput(ns("workload_policies_body")))))
 }
@@ -95,6 +102,12 @@ cops_workload_server <- function(id, authenticated, session_user,
     can_reveal <- function()
       session_capability_cached("user:activity:read") ||
       session_capability_cached("workload:users:reveal")
+    can_notify <- function()
+      session_capability_cached("reputation:incident:review") ||
+      session_capability_cached("user:warning:send")
+    # Cross-module focus: the violations table Notify action can push a
+    # canonical user id here to open that profile in the user directory.
+    userdir_focus <- shiny::reactiveVal(NULL)
 
     # Cached reactive — assigning a reactiveVal inside a render context
     # self-invalidates the output and races Shiny's progress protocol.
@@ -471,6 +484,8 @@ cops_workload_server <- function(id, authenticated, session_user,
         ackInput = ns("workload_finding_ack"),
         suppressInput = ns("workload_finding_suppress"),
         unsuppressInput = ns("workload_finding_unsuppress"),
+        canNotify = can_notify(),
+        notifyInput = ns("workload_finding_notify"),
         emptyText = "No findings match this filter.",
         columns = list(
           list(key = "severity", label = "Severity", sort = "severity"),
@@ -641,6 +656,46 @@ cops_workload_server <- function(id, authenticated, session_user,
         confirm_id = session$ns("workload_confirm"),
         cancel_id = session$ns("workload_confirm_cancel"),
         request_id = nonce)
+    }, ignoreInit = TRUE)
+
+    # Notify user: register (or reuse) a pending incident for the finding,
+    # then jump to the user's profile where review/confirm + Send Warning
+    # Email live. Incident review and credit safeguards stay in the service
+    # layer — this action never sends mail or deducts credit by itself.
+    shiny::observeEvent(input$workload_finding_notify, {
+      fid <- cops_registry_str(input$workload_finding_notify)
+      req(nzchar(fid))
+      if (!can_notify()) {
+        shiny::showNotification(
+          "You do not have permission to review incidents or send warnings.",
+          type = "warning")
+        return()
+      }
+      res <- tryCatch(cops_svc_incidents_from_finding(who(), fid),
+                      error = function(e)
+                        cops_error("failed", conditionMessage(e)))
+      if (!isTRUE(res$ok)) {
+        shiny::showNotification(
+          paste("Cannot notify for this finding:",
+                cops_or_dash(res$error, "unknown error")),
+          type = "error", duration = 8)
+        return()
+      }
+      inc <- res$data$incident
+      cuid <- cops_or_dash(inc$canonical_user_id, "")
+      if (!nzchar(cuid)) {
+        shiny::showNotification(
+          "Incident registered but no canonical user id was returned.",
+          type = "warning")
+        return()
+      }
+      userdir_focus(cuid)
+      shiny::updateTabsetPanel(session, "workload_tabs",
+                             selected = "userdir")
+      shiny::showNotification(
+        sprintf("Incident %s ready — review and send a warning from the user profile.",
+                cops_or_dash(inc$incident_id, "?")),
+        type = "message", duration = 6)
     }, ignoreInit = TRUE)
 
     shiny::observeEvent(input$workload_confirm, {
@@ -950,5 +1005,16 @@ cops_workload_server <- function(id, authenticated, session_user,
           paste0(": ", paste(utils::head(r$rows$user, 10), collapse = ", "))
         else ""), "info")
     })
+
+    # --- User accountability surfaces ---------------------------------------
+    if (exists("cops_user_dir_server", mode = "function")) {
+      cops_user_dir_server("userdir", authenticated, session_user,
+                           session_token, session_capability_cached,
+                           focus = userdir_focus)
+    }
+    if (exists("cops_user_warn_server", mode = "function")) {
+      cops_user_warn_server("warncenter", authenticated, session_user,
+                            session_token, session_capability_cached)
+    }
   })
 }

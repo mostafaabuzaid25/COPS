@@ -43,6 +43,7 @@ COPS_SITE_DEFAULTS <- list(
   retired_assets_dir = "",
   workload_policies = "",
   workload_db = "",
+  users_db = "",
   app_dir = "/opt/COPS",
   cache_dir = "/var/cache/cops-hpc-ops",
   collection_dir = "/etc/cops-hpc-ops/collection",
@@ -195,6 +196,7 @@ cops_site_env <- function() {
     retired_assets_dir = Sys.getenv("COPS_RETIRED_ASSETS_DIR", ""),
     workload_policies = Sys.getenv("COPS_WORKLOAD_POLICIES_CONFIG", ""),
     workload_db = Sys.getenv("COPS_WORKLOAD_DB", ""),
+    users_db = Sys.getenv("COPS_USERS_DB", ""),
     app_dir = Sys.getenv("COPS_APP_DIR", Sys.getenv("COPS_BASE", "")),
     cache_dir = Sys.getenv("COPS_CACHE_DIR", ""),
     collection_dir = Sys.getenv("COPS_COLLECTION_DIR", ""),
@@ -296,6 +298,8 @@ cops_site <- function() {
                                        "workload_policies.yml")
   if (!nzchar(as.character(cfg$workload_db)))
     cfg$workload_db <- file.path(cfg$lib_dir, "workload.sqlite")
+  if (!nzchar(as.character(cfg$users_db)))
+    cfg$users_db <- file.path(cfg$lib_dir, "users.sqlite")
   if (!nzchar(as.character(cfg$agent_registry)))
     cfg$agent_registry <- file.path(cfg$lib_dir, "agent-registry.sqlite")
   if (!nzchar(as.character(cfg$collector_command)))

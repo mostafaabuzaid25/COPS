@@ -112,3 +112,14 @@ delivery:
   timeout_s: 30
   max_per_recipient_per_hour: 60
   max_pending_per_recipient: 25
+
+# User warning / reputation notices (Users & Workloads → Warning Center).
+# Delivery behavior only — per-template auto_mode lives in the catalog;
+# nothing here can trigger an automatic credit deduction or sanction.
+user_warning_email:
+  enabled: yes
+  default_mode: manual
+  cooldown_hours: 24
+  max_per_user_per_day: 2
+  require_verified_recipient: yes
+  deduplicate_by_incident: yes
