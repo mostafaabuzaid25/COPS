@@ -173,6 +173,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def _edge_ip(self, body):
+        """Dispatch body wins, then the startup-cached cfg.  When both are
+        empty, reload the config file once — the agent may have persisted
+        edge_ip after this daemon started (install ordering race), and a
+        stale empty value strands every package fetch on an unresolvable
+        index hostname."""
+        ip = str(body.get("edge_ip") or "").strip()
+        if not re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
+            ip = str(getattr(self.server.cfg, "edge_ip", "") or "").strip()
+        if not re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
+            try:
+                fresh = _load_cfg()
+                cand = str(getattr(fresh, "edge_ip", "") or "").strip()
+                if re.match(r"^\d+\.\d+\.\d+\.\d+$", cand):
+                    self.server.cfg.edge_ip = ip = cand
+            except Exception:
+                pass
+        if not re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
+            return ""
+        return ip
+
     # -- GET ------------------------------------------------------------------
 
     def do_GET(self):
@@ -305,9 +326,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     result = stage_update(
                         request_id, "cops-agent", ver, srv,
                         repo_key=str(body.get("repo_key") or ""),
-                        edge_ip=str(body.get("edge_ip") or
-                                    getattr(self.server.cfg,
-                                            "edge_ip", "") or ""),
+                        edge_ip=self._edge_ip(body),
                         release_id=str(body.get("release_id") or ""),
                         parent_request_id=str(
                             body.get("parent_request_id") or ""),
@@ -317,9 +336,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     request_id, package,
                     body.get("desired_version") or body.get("version"),
                     srv, repo_key=str(body.get("repo_key") or ""),
-                    edge_ip=str(body.get("edge_ip") or
-                                getattr(self.server.cfg,
-                                        "edge_ip", "") or ""),
+                    edge_ip=self._edge_ip(body),
                     release_id=str(body.get("release_id") or ""),
                     wheel_sha256=str(body.get("wheel_sha256") or ""),
                     parent_request_id=str(

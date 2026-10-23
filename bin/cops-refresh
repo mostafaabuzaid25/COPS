@@ -43,6 +43,7 @@ export COPS_COLLECTION_ORIGIN=scheduled
 BASE="${COPS_APP_DIR:-/opt/COPS}"
 INTERVAL="${1:-${COPS_REFRESH_INTERVAL:-120}}"
 NODE_INTERVAL="${COPS_NODE_REFRESH_INTERVAL:-${COPS_FULL_REFRESH_INTERVAL:-600}}"
+UPDATE_SWEEP_FLAG="${COPS_UPDATE_SWEEP_FLAG:-/var/cache/cops-hpc-ops/update-sweep-active}"
 CYCLE_MIN_FILE="${COPS_NODE_CYCLE_FILE:-${COPS_IPMI_CYCLE_FILE:-/etc/cops-hpc-ops/collection/cycle_min}}"
 if [ -f "$CYCLE_MIN_FILE" ]; then
   cycle_min=$(cat "$CYCLE_MIN_FILE" | tr -d '[:space:]')
@@ -171,6 +172,14 @@ run_cycle() {
   else
     rc=$?
     echo "$(date -Iseconds) [cops-refresh] Slurm cycle failed (status $rc)" >&2
+  fi
+  # Open agent-update/profile work reconciles on the fast pass — a node
+  # finishing its install seals its job ~2min after the post-restart
+  # heartbeat instead of waiting out the 30-minute node cycle.  The flag
+  # is armed at job creation and cleared by reconcile once nothing open
+  # remains, so an idle fleet never pays for this spawn.
+  if [ -e "$UPDATE_SWEEP_FLAG" ]; then
+    "$BASE/bin/cops-collect" reconcile-tick >/dev/null 2>&1 || true
   fi
   if run_node_cycle; then
     now=$(date +%s)

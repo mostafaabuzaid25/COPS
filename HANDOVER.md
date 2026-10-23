@@ -1712,6 +1712,64 @@ profile/inventory, login-node workloads, and performance.  Details:
   `test-bootstrap-integrity.R` (merged contract), `verify.js`
   (single rendered command, length bound 120→170).
 
+### Fast-cycle reconcile, label-affinity fix, name authority (2026-10-23)
+
+- **Fast-cycle reconcile (`update-sweep-active` flag)**: `rollout-tick`
+  only ran at the end of a node cycle (30min `cycle_min`) — and node
+  cycles skip whenever `agent.json` is fresh, so during a fanout the UI's
+  own polls starved the reconcile pass and finished children sat
+  `DISPATCHED` up to a full cycle.  Now `cops_agent_update_job_create` /
+  `cops_profile_job_write` arm `<cache_dir>/update-sweep-active`, and
+  `bin/cops-refresh` runs `bin/cops-collect reconcile-tick` on every
+  ~2min pass while the flag exists.  Reconcile (daemon mode — full
+  timeouts, evidence-first) re-derives and clears the flag when nothing
+  is open.  Ring advance still lives in `rollout-tick` on the node
+  cycle — rollout pacing unchanged.  Files: `R/services/
+  agent_update_service.R` (flag path/arm/sync + reconcile calls),
+  `R/agent_store.R` (arm at job create), `bin/cops-collect`
+  (`reconcile-tick` mode + arg whitelist), `bin/cops-refresh` (flag-gated
+  call after the Slurm cycle).
+- **"Unplaced" mislabel — SQLite type-affinity bug**: the label CASE in
+  `R/read_models.R` compared `COALESCE(in_inventory,0) != 1` — the
+  column is TEXT ('1'), and COALESCE drops the column's TEXT affinity so
+  `'1' != 1` evaluated TRUE → every live placed asset overlaid
+  "Unplaced" (251 rows live).  Direct column compares
+  (`WHERE in_inventory = 1`, `asset_lifecycle.R:147`) DO get affinity and
+  were always correct.  Fixed with `COALESCE(CAST(col AS INTEGER),0)` —
+  same for the `inventory_present`/`retired-in-inventory` branch that
+  never could fire.
+- **Operator asset name wins display** (`inventory_name` > canonical >
+  os_hostname): the agent-reported canonical hostname previously led
+  every display chain — fleet `Node` column (`www/cops-paged-table.js`),
+  the `hostname` sort key + name list (`R/read_models.R`), the
+  `inventory_rows.hostname` projection feeding the Nodes table and
+  `racks.csv` export (`R/identity/identity_registry.R`), the BMC-assign
+  modal + pending-assets table + history snapshots
+  (`R/app_server.R`, `R/agent_ui.R`, `R/asset_lifecycle.R`), and the
+  workload exemption picker (`R/workload_ui.R`).  All now lead with
+  `inventory_name` (operator-authored); `canonical_hostname`/
+  `os_hostname` remain agent-owned identity facts, still drive routing
+  and search aliases, and still appear in the Identity card.
+- **`cops_inventory_derive` hostname overwrite removed**
+  (`R/rack_config.R`): a bound live agent whose `os_hostname` differed
+  from the row had `frame$hostname` rewritten to the agent's report —
+  silently renaming operator rows in the Nodes table AND exported
+  `racks.csv`.  Rows now always keep their configured name.
+- **`cops-updater` lazy `edge_ip` reload** (`agent/cops_updater/server.py`
+  `Handler._edge_ip`): dev-era daemons cached `AgentConfig` at startup;
+  nodes where the agent persisted `edge_ip` *after* `cops-updater`
+  started (install ordering race, observed on the class* segment) served
+  `EDGE_IP=""` on every staged job → pip fetch hit an unresolvable
+  `pip-repo.conf` index hostname → `PACKAGE_NOT_FOUND`.  Resolution is
+  now body `edge_ip` → cached cfg → one-shot `_load_cfg()` reload that
+  patches `cfg.edge_ip` in place.  Live repair for already-deployed
+  dev21 daemons: `systemctl restart cops-updater` re-reads
+  `/etc/cops-agent/agent.yml` (which already carries
+  `edge_ip: 192.168.223.215`) — no code push needed.
+- **Tests**: `test_agent.py` gained
+  `test_edge_ip_body_wins_then_cfg_then_lazy_reload` (precedence,
+  malformed-value rejection, cfg adoption, empty case).
+
 ## Important files
 
 | Path | Purpose |

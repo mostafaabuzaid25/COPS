@@ -13,6 +13,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fleet update drain, asset-name authority, and package-fetch diagnosis
+
+**User-visible changes**
+
+- **Verified update children seal within minutes, not half an hour.**
+  The update/profile reconcile previously ran only at the end of the
+  ~30-minute node collection cycle — and was skipped entirely while an
+  interactive poll kept agent data fresh — so a node that finished its
+  install could sit in `DISPATCHED`/`Updating` for up to a full cycle.
+  A new flag file (`<cache_dir>/update-sweep-active`) is armed whenever
+  an update or profile job exists; while armed, `cops-refresh` runs a
+  bounded `reconcile-tick` on every ~2-minute pass.  Ring-advance
+  pacing is unchanged (still gated to the node cycle via
+  `rollout-tick`).
+- **Placed nodes no longer mislabel "Unplaced".** The SQL state-label
+  CASE compared `in_inventory` (a TEXT column) to integer `1`; under
+  SQLite comparison rules `'1' != 1`, so every live placed asset got the
+  Unplaced overlay.  The comparison now `CAST`s the column — 251 live
+  placed assets regain their true labels.
+- **The operator's asset name wins every display.** An agent-reported
+  OS hostname previously displaced the inventory (`racks.csv`) name on
+  the Nodes table, the Agents fleet `Node` column, inventory exports,
+  and history snapshots when the two diverged.  The inventory name is
+  now the display name wherever it exists; the reported hostname stays
+  as the canonical/os_hostname identity facts and search aliases.
+  `cops_inventory_derive` no longer rewrites a bound row's hostname to
+  the agent's report — a DNS/hostname divergence can no longer rename
+  an operator row in the UI or a `racks.csv` export.
+- **Updater self-heals a stale cached `edge_ip`.** `cops-updater`'s
+  HTTP handler previously read `edge_ip` only from the config loaded at
+  daemon start; an agent that persisted `edge_ip` after the updater
+  came up left `EDGE_IP=` empty on every staged job, and the package
+  fetch fell back to a possibly-unresolvable index hostname
+  (`PACKAGE_NOT_FOUND`).  The handler now prefers the dispatch body's
+  `edge_ip`, falls back to the cached value, and — when both are empty
+  — reloads the config once and adopts a valid `edge_ip` without a
+  service restart.
+
 ### One-line install command + /etc/hosts pin for DNS-less nodes
 
 **User-visible changes**

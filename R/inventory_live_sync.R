@@ -619,9 +619,9 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
         bound_ids <- c(bound_ids, aid)
         a <- assets[assets$asset_id == aid, , drop = FALSE]
         kind <- tolower(cops_or_dash(a$asset_kind[1], "server"))
-        cur_hn <- cops_or_dash(a$canonical_hostname[1], "")
+        cur_hn <- cops_or_dash(a$inventory_name[1], "")
+        if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(a$canonical_hostname[1], "")
         if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(a$os_hostname[1], "")
-        if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(a$inventory_name[1], "")
 
         if (!identical(tolower(hn), tolower(cur_hn))) {
           if (identical(kind, "server")) {

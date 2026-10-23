@@ -97,7 +97,7 @@ source(file.path(base, "R", "services", "sel_service.R"))
 # These back the cops-api agent routes.  JSON payloads arrive via a temp
 # file (never argv) so request bodies can carry CSRs and multi-field
 # heartbeats safely.
-if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|asset-)", args[1])) {
+if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|repo-|auth-|asset-)", args[1])) {
   cmd <- args[1]
   read_payload <- function(path) {
     if (is.null(path) || !file.exists(path)) return(list())
@@ -256,6 +256,21 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       list(ok = TRUE, data = list(
         migrated = cops_bmc_map_migrate(actor = actor))),
       error = function(e) cops_error("backend_failure", conditionMessage(e))),
+    # Fast reconcile pass — cops-refresh invokes this every ~2-minute loop
+    # while the update-sweep flag exists, so a finished agent install seals
+    # its job minutes after the post-restart heartbeat instead of waiting
+    # out the node cycle.  Reconcile + stale reaps only; ring advance stays
+    # on the node cycle (rollout-tick) so rollout pacing is unchanged.
+    "reconcile-tick" = tryCatch({
+      reconciled <- tryCatch(cops_agent_update_jobs_reconcile(),
+                             error = function(e) 0L)
+      reconciled <- reconciled + tryCatch(
+        cops_agent_profile_jobs_reconcile(), error = function(e) 0L)
+      # Seal stale journal rows the lease reaper can't see: node-driven
+      # agent.install stages and legacy 'running' rows with no lease.
+      tryCatch(cops_stale_jobs_reap(), error = function(e) 0L)
+      list(ok = TRUE, data = list(reconciled = reconciled))
+    }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     # Automatic rollout advance: one ring step per call for the newest
     # registered release.  cops-refresh invokes this after identity-refresh;
     # it is a no-op when no release exists or every ring is complete.

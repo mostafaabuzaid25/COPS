@@ -646,8 +646,8 @@
   var renderers = {
     agents: function (r, ctl) {
       var aid = s(r.asset_id, '');
-      var node = s(r.canonical_hostname || r.os_hostname ||
-                   r.inventory_name || r.fqdn || r.ssh_host || r.asset_id, '—');
+      var node = s(r.inventory_name || r.canonical_hostname ||
+                   r.os_hostname || r.fqdn || r.ssh_host || r.asset_id, '—');
       var st = s(r.agent_state, '');
       var hasAgent = !!s(r.agent_id, '');
       var enrolled = hasAgent && st !== 'enrollment_pending';

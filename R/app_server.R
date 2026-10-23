@@ -9272,9 +9272,9 @@ server <- function(input, output, session) {
       return()
     }
     inv_bmc_pending(list(asset_id = aid))
-    hn <- cops_or_dash(a$canonical_hostname,
-        cops_or_dash(a$os_hostname,
-                     cops_or_dash(a$inventory_name, aid)))
+    hn <- cops_or_dash(a$inventory_name,
+        cops_or_dash(a$canonical_hostname,
+                     cops_or_dash(a$os_hostname, aid)))
     kv <- function(lbl, val) div(class = "cops-commission-row",
       style = "display:flex; justify-content:space-between; padding:2px 0;",
       span(class = "cops-muted", lbl), tags$code(

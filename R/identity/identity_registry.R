@@ -1519,9 +1519,9 @@ cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL,
     if (identical(nb, cops_bmc_ip_normalize(
         cops_or_dash(rows$bmc_ip[i], "")))) via <- c(via, "inventory")
     if (length(via)) {
-      hn <- cops_or_dash(rows$canonical_hostname[i],
-          cops_or_dash(rows$os_hostname[i],
-                       cops_or_dash(rows$inventory_name[i], "")))
+      hn <- cops_or_dash(rows$inventory_name[i],
+          cops_or_dash(rows$canonical_hostname[i],
+                       cops_or_dash(rows$os_hostname[i], "")))
       hits[[length(hits) + 1L]] <- data.frame(
         asset_id = rows$asset_id[i], hostname = hn,
         via = paste(via, collapse = "+"), stringsAsFactors = FALSE)
@@ -1994,9 +1994,9 @@ cops_inventory_frame_db <- function(con = NULL) {
   on.exit(if (own) cops_registry_close(con))
   rows <- cops_registry_query(con, paste0(
     "SELECT a.asset_id,",
-    " COALESCE(NULLIF(a.canonical_hostname,''),",
-    "          NULLIF(a.os_hostname,''),",
-    "          NULLIF(a.inventory_name,''), '') AS hostname,",
+    " COALESCE(NULLIF(a.inventory_name,''),",
+    "          NULLIF(a.canonical_hostname,''),",
+    "          NULLIF(a.os_hostname,''), '') AS hostname,",
     " COALESCE(p.rack,'') AS rack,",
     " COALESCE(CAST(p.ru AS TEXT),'') AS ru,",
     " COALESCE(CAST(p.height AS TEXT),'') AS height,",

@@ -139,7 +139,11 @@ cops_state_label_case <- function(col = function(n) n) {
     " ELSE 'Stale' END")
   live <- paste0("(", seen, " IS NOT NULL AND ", seen, " != '' AND ",
                  seen, " >= ", off_cut, ")")
-  unplaced <- paste0(live, " AND COALESCE(", inv, ", 0) != 1")
+  # in_inventory / inventory_present are TEXT columns ('0'/'1'); comparing
+  # the raw value to integer 1 never matches under SQLite comparison rules
+  # ('1' != 1) — every live placed asset would label 'Unplaced'. CAST first.
+  unplaced <- paste0(live, " AND COALESCE(CAST(", inv,
+                     " AS INTEGER), 0) != 1")
   paste0(
     "CASE",
     " WHEN ", unplaced, " AND (", label, ") NOT IN",
@@ -148,7 +152,7 @@ cops_state_label_case <- function(col = function(n) n) {
     # RIP checks lifecycle_state directly (not the label) — a status-only
     # 'retired' row does not qualify; mirrors cops_agent_fleet().
     " WHEN lower(COALESCE(", ls, ", '')) = 'retired'",
-    "   AND COALESCE(", invp, ", 0) = 1",
+    "   AND COALESCE(CAST(", invp, " AS INTEGER), 0) = 1",
     "   THEN 'Retired / Inventory Present'",
     " ELSE ", label, " END")
 }
@@ -176,8 +180,9 @@ cops_fleet_label_counts <- function(con = NULL) {
 # flags the columns where NULL is a real value.  The hostname chain keeps
 # its fallback COALESCE because asset_id makes it non-NULL by definition.
 COPS_ASSET_SORTS <- list(
-  hostname = list(expr = "COALESCE(canonical_hostname, os_hostname,
-                                   inventory_name, asset_id)",
+  hostname = list(expr = "COALESCE(NULLIF(inventory_name,''),
+                                   NULLIF(canonical_hostname,''),
+                                   NULLIF(os_hostname,''), asset_id)",
                   nullable = FALSE),
   last_seen = list(expr = "last_seen", nullable = TRUE),
   profile = list(expr = "profile", nullable = TRUE),
@@ -1267,8 +1272,8 @@ cops_asset_picker_choices <- function(limit = 500L, con = NULL) {
   on.exit(if (own) cops_registry_close(con))
   lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
   df <- tryCatch(cops_registry_query(con, sprintf(paste0(
-    "SELECT asset_id, COALESCE(canonical_hostname, os_hostname, ",
-    "inventory_name, agent_id, asset_id) AS nm FROM assets ",
+    "SELECT asset_id, COALESCE(NULLIF(inventory_name,''), ",
+    "canonical_hostname, os_hostname, agent_id, asset_id) AS nm FROM assets ",
     "ORDER BY nm LIMIT %d"), lim)), error = function(e) NULL)
   if (is.null(df) || !nrow(df)) return(character(0))
   stats::setNames(as.character(df$asset_id), as.character(df$nm))

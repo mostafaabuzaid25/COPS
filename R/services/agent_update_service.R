@@ -938,6 +938,9 @@ cops_profile_job_write <- function(job_id, ..., con = NULL) {
       paste(cols, collapse = ", "),
       paste(rep("?", length(cols)), collapse = ", ")),
       lapply(cols, function(k) as.character(fields[[k]] %||% "")))
+    # New profile job = open sweep work — arm the fast-cycle flag.
+    tryCatch(if (exists("cops_update_sweep_flag_arm"))
+      cops_update_sweep_flag_arm(), error = function(e) NULL)
   } else {
     cols <- names(fields)
     vals <- lapply(cols, function(k) as.character(fields[[k]] %||% ""))
@@ -1154,6 +1157,7 @@ cops_agent_profile_jobs_reconcile <- function(max_assets = 200L,
            "ORDER BY created_at"),
     paste(sprintf("'%s'", COPS_PROFILE_JOB_ACTIVE), collapse = ","))),
     error = function(e) NULL)
+  tryCatch(cops_update_sweep_flag_sync(con), error = function(e) NULL)
   if (is.null(open) || !nrow(open)) return(invisible(0L))
   started <- Sys.time(); done <- 0L
   for (i in seq_len(nrow(open))) {
@@ -1640,6 +1644,9 @@ cops_agent_update_jobs_reconcile <- function(max_assets = 200L,
            "WHERE state NOT IN (%s) GROUP BY asset_id ORDER BY first_open"),
     paste(sprintf("'%s'", AGENT_UPDATE_TERMINAL), collapse = ","))),
     error = function(e) NULL)
+  # The fast-cycle flag mirrors open work — clear it the moment a sweep
+  # drains so cops-refresh stops spawning reconcile passes.
+  tryCatch(cops_update_sweep_flag_sync(con), error = function(e) NULL)
   # Stale flags: a terminal-failed last update whose target the agent
   # now verifiably runs is moot (achieved via reinstall/re-enrollment).
   # Clear the live flag — the job row stays as history.
@@ -1763,6 +1770,54 @@ cops_agent_rollout_plan <- function(version, channel = "production") {
 
 AGENT_UPDATE_TERMINAL <- c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED",
                            "ROLLED_BACK")
+
+#' Fast-cycle sweep flag.  cops-refresh checks this file every loop
+#' (~2 min) and runs `cops-collect reconcile-tick` only while it exists —
+#' open update children then seal minutes after the post-restart
+#' heartbeat instead of waiting out the 30-minute node cycle.  Armed by
+#' job creation, cleared by reconcile when nothing open remains.  A flag
+#' missing while work is open self-heals: the next job create arms it,
+#' and the node-cycle `rollout-tick` still reconciles as the fallback.
+cops_update_sweep_flag_path <- function() {
+  dir <- cops_or_dash(cops_site()$cache_dir, "")
+  if (!nzchar(dir)) return("")
+  file.path(dir, "update-sweep-active")
+}
+
+cops_update_sweep_flag_arm <- function() {
+  p <- cops_update_sweep_flag_path()
+  if (!nzchar(p)) return(invisible(FALSE))
+  invisible(isTRUE(tryCatch({
+    writeLines(format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"), p)
+    TRUE
+  }, error = function(e) FALSE)))
+}
+
+#' Re-derive the flag from the authoritative ledgers — open update_jobs
+#' or active profile_jobs arm it, anything else clears it.  Called at the
+#' end of every reconcile pass so a finished sweep stops the fast cycle.
+cops_update_sweep_flag_sync <- function(con = NULL) {
+  p <- cops_update_sweep_flag_path()
+  if (!nzchar(p)) return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  open_u <- tryCatch(cops_registry_query(con, sprintf(
+    "SELECT COUNT(*) AS n FROM update_jobs WHERE state NOT IN (%s)",
+    paste(sprintf("'%s'", AGENT_UPDATE_TERMINAL), collapse = ","))),
+    error = function(e) NULL)
+  open_p <- tryCatch(cops_registry_query(con, sprintf(
+    "SELECT COUNT(*) AS n FROM profile_jobs WHERE state IN (%s)",
+    paste(sprintf("'%s'", COPS_PROFILE_JOB_ACTIVE), collapse = ","))),
+    error = function(e) NULL)
+  open <- suppressWarnings(as.integer(open_u$n %||% 0L)) +
+        suppressWarnings(as.integer(open_p$n %||% 0L))
+  if (isTRUE(open > 0L)) return(cops_update_sweep_flag_arm())
+  invisible(tryCatch({
+    if (file.exists(p)) unlink(p)
+    FALSE
+  }, error = function(e) FALSE))
+}
 
 #' Latest update job for an asset+version, or NULL.
 cops_agent_update_job_for <- function(asset_id, version, con = NULL) {

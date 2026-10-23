@@ -168,7 +168,7 @@ cops_inventory_reconcile <- function(racks = NULL, actor = "inventory",
   if (is.null(a)) return(list())
   list(
     hostname = cops_registry_str(
-      a$canonical_hostname %||% a$inventory_name %||% a$os_hostname),
+      a$inventory_name %||% a$canonical_hostname %||% a$os_hostname),
     rack = cops_registry_str(a$rack), ru = cops_registry_str(a$ru),
     height = cops_registry_str(a$height),
     profile = cops_registry_str(

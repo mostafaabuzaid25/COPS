@@ -215,6 +215,40 @@ class UpdaterOpsTests(unittest.TestCase):
         self.assertNotIn("dnf", script)
         self.assertNotIn("rpm -", script)
 
+    def test_update_script_exports_job_env(self):
+        # EDGE_IP reaches the stager only through os.environ — a plain
+        # `. file` source leaves it shell-local and the index host never
+        # gets the edge pin (live failure class: package_not_found on
+        # DNS-less segments). The source must run under `set -a`.
+        script = updater_jobs._UPDATE_SCRIPT
+        self.assertIn("set -a", script)
+        env_i = script.find("$REQ.env")
+        a_i = script.find("set -a")
+        self.assertTrue(0 < a_i < env_i)
+        # And the whole env file is actually exported for the child —
+        # a functional shell check, not just a shape assertion.
+        import subprocess
+        import tempfile
+        jobs = tempfile.mkdtemp()
+        with open(os.path.join(jobs, "upd-e.env"), "w") as f:
+            f.write("REPO_KEY=repo-abc12\nEDGE_IP=10.9.8.7\n"
+                    "CLEAN=\nPROFILE=\n")
+        script_path = os.path.join(jobs, "update.sh")
+        probe = (script % sys.executable).replace(
+            "-m cops_updater.stager",
+            "-c 'import os; "
+            "print(\"EDGE_IP=\" + os.environ.get(\"EDGE_IP\", \"\"))'")
+        # Substitute the jobs dir so the probe reads the fixture env.
+        probe = probe.replace("/var/lib/cops-updater/jobs", jobs)
+        with open(script_path, "w") as f:
+            f.write(probe)
+        subprocess.run(["/bin/sh", script_path, "upd-e", "pkg",
+                        "1.0", "https://x"],
+                       stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE)
+        with open(os.path.join(jobs, "upd-e.log")) as f:
+            self.assertIn("EDGE_IP=10.9.8.7", f.read())
+
     def test_stage_update_validates_package_and_version(self):
         res = updater_jobs.stage_update("r1", "bash", "1.0", "https://x")
         self.assertFalse(res["accepted"])
@@ -282,6 +316,47 @@ class UpdaterOpsTests(unittest.TestCase):
             self._patch_jobs(go)
         finally:
             sp.call = orig_call
+
+    def test_edge_ip_body_wins_then_cfg_then_lazy_reload(self):
+        # class*-segment incident: dev-era daemons cached cfg at startup
+        # before the agent persisted edge_ip, so EDGE_IP shipped empty and
+        # every package fetch stranded on an unresolvable index hostname.
+        # Resolution order: dispatch body > cached cfg > one-shot reload.
+        import types
+
+        class Cfg:  # minimal AgentConfig stand-in
+            edge_ip = ""
+            server = "https://mgmt.example.edu:3836"
+        h = updater_server.Handler.__new__(updater_server.Handler)
+        h.server = types.SimpleNamespace(cfg=Cfg())
+
+        # Body value wins over everything.
+        self.assertEqual(h._edge_ip({"edge_ip": "192.0.2.10"}), "192.0.2.10")
+        # Malformed body value falls through to cfg.
+        h.server.cfg.edge_ip = "192.0.2.20"
+        self.assertEqual(
+            h._edge_ip({"edge_ip": "edge.example.edu; rm -rf /"}),
+            "192.0.2.20")
+        # Empty body + populated cfg.
+        self.assertEqual(h._edge_ip({}), "192.0.2.20")
+        # Empty body + stale-empty cfg -> one-shot reload adopts a file
+        # value and patches the cached cfg.
+        h.server.cfg.edge_ip = ""
+        fresh = Cfg(); fresh.edge_ip = "192.0.2.30"
+        orig = updater_server._load_cfg
+        updater_server._load_cfg = lambda config_path=None: fresh
+        try:
+            self.assertEqual(h._edge_ip({}), "192.0.2.30")
+            self.assertEqual(h.server.cfg.edge_ip, "192.0.2.30")
+        finally:
+            updater_server._load_cfg = orig
+        # All sources empty -> "" (never a malformed string).
+        h.server.cfg.edge_ip = ""
+        updater_server._load_cfg = lambda config_path=None: Cfg()
+        try:
+            self.assertEqual(h._edge_ip({}), "")
+        finally:
+            updater_server._load_cfg = orig
 
     def test_update_in_flight_guard(self):
         def go(jobs):

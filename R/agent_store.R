@@ -1345,6 +1345,11 @@ cops_agent_update_job_create <- function(asset_id, requested_by,
   cops_agent_update_journal(job_id, "QUEUED",
                             sprintf("update job created (attempt %d)",
                                     as.integer(attempt)), con)
+  # Arm the fast-cycle sweep flag — cops-refresh reconciles open update
+  # work every ~2min pass while it exists instead of waiting out the
+  # 30-minute node cycle.
+  tryCatch(if (exists("cops_update_sweep_flag_arm"))
+    cops_update_sweep_flag_arm(), error = function(e) NULL)
   job_id
 }
 

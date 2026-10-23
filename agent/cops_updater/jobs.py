@@ -141,7 +141,14 @@ REPO_KEY=""
 EDGE_IP=""
 PROFILE=""
 CLEAN=""
-[ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env
+# set -a: sourced assignments must be EXPORTED — EDGE_IP reaches the
+# stager only through os.environ, so a plain `.` leaves it shell-local
+# and the index host never gets the edge pin.
+if [ -f $JOBS/$REQ.env ]; then
+  set -a
+  . $JOBS/$REQ.env
+  set +a
+fi
 CLEAN_ARG=""
 [ "$CLEAN" = "1" ] && CLEAN_ARG="--clean"
 exec %s -m cops_updater.stager "$REQ" "$PKG" "$VER" "$SERVER" \

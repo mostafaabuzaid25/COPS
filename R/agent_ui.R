@@ -984,10 +984,10 @@ cops_agent_server <- function(id, actor) {
     output$pending_table <- DT::renderDataTable({
       df <- tryCatch(cops_pending_assets(), error = function(e) NULL)
       if (is.null(df) || !nrow(df)) return(data.frame(Note = character(0)))
-      host <- cops_or_dash_vec(df$canonical_hostname)
+      host <- cops_or_dash_vec(df$inventory_name)
       miss <- host == "—"
+      host[miss] <- cops_or_dash_vec(df$canonical_hostname)[miss]
       host[miss] <- cops_or_dash_vec(df$os_hostname)[miss]
-      host[miss] <- cops_or_dash_vec(df$inventory_name)[miss]
       data.frame(Asset = host,
                  `Asset ID` = cops_or_dash_vec(df$asset_id),
                  Cluster = cops_or_dash_vec(df$cluster),

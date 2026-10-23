@@ -295,15 +295,9 @@ cops_inventory_derive <- function(frame) {
           tryCatch(cops_agent_status_label(a), error = function(e)
             cops_registry_str(a$status))
         } else cops_registry_str(a$status)
-      # The inventory hostname is the agent's own hostname — the BMC-key
-      # match already proved this row is that agent's canonical row.
-      os_hn <- cops_registry_str(a$os_hostname)
-      if (is.na(os_hn) || !nzchar(os_hn))
-        os_hn <- cops_registry_str(a$inventory_name)
-      if (live && !is.na(os_hn) && nzchar(os_hn) &&
-          !identical(tolower(os_hn), hn)) {
-        frame$hostname[i] <- os_hn
-      }
+      # The row hostname is operator-authored desired state — a bound
+      # agent's reported os_hostname never rewrites it.  Divergence stays
+      # visible as canonical_hostname/os_hostname facts + aliases.
       # The agent's RUNTIME role is always exposed on `agent_profile`, but
       # only physical machine roles may overwrite the file's `profile`
       # cell — `oob`/fabric roles are deployment roles, not a rack class,

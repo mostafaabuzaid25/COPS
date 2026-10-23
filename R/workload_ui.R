@@ -691,8 +691,8 @@ cops_workload_server <- function(id, authenticated, session_user,
       ex <- cfg$exemptions %||% list()
       fleet <- tryCatch({
         fl <- cops_agent_fleet()
-        col <- intersect(c("canonical_hostname", "os_hostname", "hostname"),
-                         names(fl))[1L]
+        col <- intersect(c("inventory_name", "hostname", "canonical_hostname",
+                           "os_hostname"), names(fl))[1L]
         if (length(col)) sort(unique(as.character(fl[[col]])))
         else character(0)
       }, error = function(e) character(0))
