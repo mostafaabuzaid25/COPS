@@ -965,6 +965,31 @@ j <- cops_registry_query(con,
   "SELECT state FROM update_jobs WHERE job_id = 'upd-hb-first'", list())
 expect_equal(j$state[1], "COMPLETED",
              "evidence-first path did not complete the proved job")
+
+# NA dispatched_at wedge: a job killed mid-PREFLIGHT never dispatched,
+# so dispatched_at stays NA — %||% coalesces NULL only, age must fall
+# back to created_at or no timeout branch can fire and the child (and
+# its parent) can never resolve.
+cops_registry_upsert_asset(list(
+  asset_id = "node-wedge", os_hostname = "wedge1",
+  agent_id = "agent-wedge", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev23", status = "healthy",
+  last_seen = iso(), agent_uptime_s = 400000), con)
+cops_registry_exec(con, sprintf(paste0(
+  "INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+  " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+  "('upd-wedge','node-wedge','t','1.1.0','production',",
+  "'PREFLIGHT','%s',NULL)"), iso(5800)), list())
+mock$gets <- list()   # agent probes fail -> evidence decides
+cops_agent_update_jobs_refresh(
+  cops_registry_get_asset("node-wedge", con), con = con)
+j <- cops_registry_query(con,
+  "SELECT state, error_code FROM update_jobs WHERE job_id = 'upd-wedge'",
+  list())
+expect_equal(j$state[1], "FAILED",
+             "NA-dispatched_at job could not age out (still_old + age>900)")
+expect_equal(j$error_code[1], "VERSION_MISMATCH",
+             "wedged pre-dispatch job classified wrong")
 cops_registry_close(con)
 
 # Deferred parent rollup — the dispatching worker marks its parent so

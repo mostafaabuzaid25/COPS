@@ -1145,7 +1145,7 @@ cops_profile_job_journal_sync <- function(jcon, group_id) {
 #' state — runs on the rollout tick so a batch cannot sit APPLYING forever.
 #' Completion is the agent's reported effective profile matching desired
 #' (auto completes when the agent reports profile_mode=auto).
-cops_agent_profile_jobs_reconcile <- function(max_assets = 32L,
+cops_agent_profile_jobs_reconcile <- function(max_assets = 200L,
                                               budget_s = 60L) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
@@ -1166,9 +1166,16 @@ cops_agent_profile_jobs_reconcile <- function(max_assets = 32L,
     desired <- cops_registry_str(j$desired_profile)
     eff <- cops_registry_str(asset$profile)
     pm <- cops_registry_str(asset$profile_mode)
+    # dispatched_at is NA for jobs that never reached dispatch — %||%
+    # coalesces NULL only, so fall back to created_at on an NA stamp or
+    # age_s stays 0 and the job can never age out.
     applied_at <- suppressWarnings(as.POSIXct(
-      cops_registry_str(j$dispatched_at %||% j$created_at),
+      cops_registry_str(j$dispatched_at),
       format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
+    if (is.na(applied_at))
+      applied_at <- suppressWarnings(as.POSIXct(
+        cops_registry_str(j$created_at),
+        format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
     age_s <- if (is.na(applied_at)) 0 else
       as.numeric(difftime(Sys.time(), applied_at, units = "secs"))
     complete <- if (identical(desired, "auto"))
@@ -1340,7 +1347,13 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL,
   }
   for (i in seq_len(nrow(open))) {
     job <- as.list(open[i, , drop = FALSE])
-    dispatched_at <- parse_ts(job$dispatched_at %||% job$created_at %||% NA)
+    # dispatched_at is NA for jobs wedged pre-dispatch (PREFLIGHT killed
+    # mid-flight) — %||% only coalesces NULL, so an NA here must fall
+    # back to created_at explicitly or age stays Inf and no timeout
+    # branch can ever fire.
+    dispatched_at <- parse_ts(job$dispatched_at %||% NA)
+    if (is.na(dispatched_at))
+      dispatched_at <- parse_ts(job$created_at %||% NA)
     age <- if (is.na(dispatched_at)) Inf else
       as.numeric(difftime(now, dispatched_at, units = "secs"))
     # Heartbeat evidence is authoritative and needs no agent API at all.
@@ -1611,7 +1624,12 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL,
 #' updater records — run once per refresh cycle so jobs cannot sit DISPATCHED
 #' forever when nobody is watching the Updates tab.  Bounded work per call:
 #' each asset costs at most a few short HTTP reads.
-cops_agent_update_jobs_reconcile <- function(max_assets = 32L,
+#' Reconcile every non-terminal update job against the nodes'
+#' updater records — run once per refresh cycle so jobs cannot sit
+#' DISPATCHED forever.  Evidence-first ordering makes heartbeat-proved
+#' assets free, so the asset cap is sized for a fleet fanout: the
+#' wall-clock budget remains the real guard on dead-agent stalls.
+cops_agent_update_jobs_reconcile <- function(max_assets = 200L,
                                              budget_s = 120L) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))

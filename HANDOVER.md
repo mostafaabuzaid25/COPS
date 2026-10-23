@@ -1667,6 +1667,20 @@ profile/inventory, login-node workloads, and performance.  Details:
   via `cops_jobs_journal_compact_throttled` —
   `COPS_JOBS_JOURNAL_COMPACT_MIN_S` (60s) per process instead of per
   write.  Housekeeping cadence, not correctness.
+- **Pre-dispatch wedge fixed**: a child killed in `PREFLIGHT` has
+  `dispatched_at = NA` — `%||%` only coalesces `NULL`, so the
+  reconciler produced `age = Inf`, every timeout branch stayed
+  unreachable, and the child + parent sat non-terminal forever (the
+  production `ae98bd6778` parent wedged this way for ~1.6h until the
+  fix sealed it `completed_with_errors` at 313/313).  Both
+  `cops_agent_update_jobs_refresh` and
+  `cops_agent_profile_jobs_reconcile` now fall back to `created_at`
+  on an `NA` `dispatched_at`.  Regression-covered in
+  `tests/test-agent-update-flow.R`.
+- **Reconcile drain raised**: daemon reconcilers now visit 200 assets
+  per pass (was 32) — evidence-first ordering makes heartbeat-proved
+  assets free, so the asset cap, not probe cost, was the drain limit
+  during a fleet fanout.  `budget_s` still bounds wall-clock.
 - **Also found**: `cops_agent_verify_update` (the 300s poll loop) is
   dead code — zero callers — left in place, flagged.
 

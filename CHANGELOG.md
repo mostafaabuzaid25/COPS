@@ -120,6 +120,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rollup and flush once per chunk boundary plus once at exit; mirrors
   from the reconcile path still refresh immediately, so the last
   terminal child seals the parent without delay.
+- **Pre-dispatch jobs can no longer wedge the rollup.** A child killed
+  in `PREFLIGHT` (dispatch never ran) carries `dispatched_at = NA`;
+  the reconcile coalesced it with `%||%`, which only falls through on
+  `NULL` — `age` became `Inf`, `beat_after_dispatch` stayed `FALSE`,
+  and no timeout branch could ever fire, so the child and its parent
+  sat non-terminal forever (and "Clear finished" kept protecting its
+  siblings).  Both the update and profile reconcilers now fall back
+  from an `NA` `dispatched_at` to `created_at`, so pre-dispatch jobs
+  age out honestly.
+- **Reconcile drain sized for a fleet fanout.** The daemon reconcilers
+  capped each pass at 32 assets — fine per tick, but a 300-node
+  fanout left hundreds of `DISPATCHED` children to drain over many
+  cycles even when heartbeats had already proved them (evidence-first
+  ordering makes those free).  `cops_agent_update_jobs_reconcile` and
+  `cops_agent_profile_jobs_reconcile` now visit 200 assets per pass;
+  the wall-clock budget remains the real guard on dead-agent stalls.
 
 ### Single production update channel (registry schema v18)
 
