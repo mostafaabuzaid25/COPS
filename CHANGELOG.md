@@ -73,6 +73,47 @@ collectors/identity.py` (`_virtualization()` pipeline-B record),
 `docs/target-agent.md`, `docs/api-migration.md`,
 `docs/configuration.md`, `docs/data-acquisition.md`.
 
+### Profile changes and Update All are clean reprovisions
+
+**User-visible changes**
+
+- **Assigning a profile reprovisions the agent.** `agent.set_profile`
+  no longer runs `cops-agent setup <profile>` in place — the updater
+  stages a `CLEAN_REMOVING` pass (uninstall package + purge runtime
+  state, keeping `agent_id` and `/etc/cops-agent/` credentials),
+  reinstalls the desired version, then applies the role via
+  `setup <profile>` (`PROFILE_APPLYING`) before restart/heartbeat
+  verification.  The desired profile is still journaled first, so an
+  unreachable agent converges on next check-in exactly as before.
+- **Update All reinstalls clean.** Every eligible child dispatch
+  carries `clean=true`; a pending `desired_profile` rides the same
+  dispatch so the node lands on the operator's profile in one pass
+  instead of reinstalling the old role then re-setting it.  Manual
+  single-node updates keep the healthy same-version `ALREADY_CURRENT`
+  optimization — clean mode is explicit, never a silent retry loop.
+- **Durable, honest job state.** The staged job records `clean`,
+  `profile`, `clean_purged`, `profile_applied` and the new stages in
+  its durable ledger; the management reconcile maps `CLEAN_REMOVING`
+  and `PROFILE_APPLYING` onto real progress rows instead of generic
+  repair/install labels.
+- **Desired-state convergence reprovisions.** An agent that checks in
+  with a pending `desired.profile` (or an `auto` clear-override intent)
+  runs the same clean path via `agent.update` `clean`+`profile`
+  request fields — validated request fields only, no shell strings.
+
+**Files**: `agent/cops_updater/jobs.py` (`clean`/`profile` params on
+`stage_update`, shared `_canon_profile`), `agent/cops_updater/server.py`
+(set-profile → staged clean reprovision), `agent/cops_updater/stager.py`
+(`CLEAN_REMOVING` + `PROFILE_APPLYING` stages, runtime-state purge with
+`agent_id` preserved), `agent/cops_agent/server.py`,
+`agent/cops_agent/updater.py`, `agent/cops_agent/cli.py` (validated
+clean/profile forwarding + desired-state convergence),
+`R/services/agent_update_service.R` (`clean` on `cops_svc_agent_update`,
+profile-aware dispatch bodies, stage mapping), `R/jobs/handlers.R`
+(Update All → `clean = TRUE`), `R/agent_ui.R` (step labels),
+`tests/test_agent_resiliency.py` (CleanReprovision fixtures),
+`tests/test-agent-update-flow.R`, `docs/target-agent.md`.
+
 ### SEL reads are LANplus-primary
 
 **User-visible changes**

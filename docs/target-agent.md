@@ -87,11 +87,11 @@ peer that fails classification gets 403, not a fallback.
 
 | Endpoint | Fixed operation |
 |---|---|
-| `POST /api/update-agent` | `pip install --upgrade cops-agent` + restart agent + liveness loop |
+| `POST /api/update-agent` | staged install; `clean=true` → uninstall + runtime-state purge + reinstall (reprovision); optional `profile` applied via `setup <profile>` post-install |
 | `POST /api/update-updater` | `pip install --upgrade cops-updater` + self-restart |
 | `POST /api/host-reboot` | `systemctl reboot` |
 | `POST /api/host-shutdown` | `systemctl poweroff` |
-| `POST /api/agent/set-profile` | `cops-agent setup <profile>` + restart agent |
+| `POST /api/agent/set-profile` | clean reprovision: uninstall + state purge + reinstall current version, then `setup <profile>` |
 | `GET /api/job-status?request_id=` | persistent job record |
 | `GET /api/health` `/api/version` | liveness + installed versions |
 

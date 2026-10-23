@@ -245,14 +245,17 @@ cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
   # own labels rather than separate linear steps.
   states <- c("QUEUED", "ROUTE_PROBING", "DISPATCHED", "STAGING",
               "PACKAGE_VALIDATING", "EXISTING_INSTALL_CHECK",
-              "INSTALLING", "IMPORT_VERIFYING", "DISTINFO_RECONCILING",
+              "CLEAN_REMOVING", "INSTALLING", "IMPORT_VERIFYING",
+              "DISTINFO_RECONCILING", "PROFILE_APPLYING",
               "RESTARTING", "SERVICE_VERIFYING", "PROFILE_STATE_RESET",
               "PROFILE_DETECTING", "PROFILE_RECONCILING",
               "HEARTBEAT_WAITING", "COMPLETED")
   labels <- c("Request queued", "Route probed", "Dispatched to node",
               "Wheel staged (exact version)", "Wheel integrity validated",
-              "Existing install checked", "Package installed",
+              "Existing install checked", "Package + state removed",
+              "Package installed",
               "Import + file verification", "Old dist-info reconciled",
+              "Profile applied (setup)",
               "Agent restarted", "Service verified",
               "Profile state reset", "Profile detected",
               "Profile reconciled", "Post-update heartbeat",
@@ -1212,11 +1215,17 @@ cops_agent_server <- function(id, actor) {
       cops_browser_confirm(session,
         title = if (fleet_mode) "Dispatch fleet update?"
                 else "Dispatch agent update?",
-        message = sprintf("Update %s to %s on the %s channel?",
-          if (fleet_mode) sprintf("%d eligible agents",
-                                  res$data$counts$eligible %||% 0L)
-          else name, res$data$version,
-          cops_update_channel_normalize(res$data$channel)),
+        message = sprintf(
+          if (fleet_mode)
+            paste0("Clean-reinstall %d eligible agents to %s on the %s ",
+                   "channel? Each node removes its installed agent and ",
+                   "reinstalls %s fresh (identity + enrollment survive); ",
+                   "pending profile assignments land during reinstall.")
+          else "Update %s to %s on the %s channel?",
+          if (fleet_mode) res$data$counts$eligible %||% 0L else name,
+          res$data$version,
+          cops_update_channel_normalize(res$data$channel),
+          res$data$version),
         confirm_label = "Dispatch update",
         severity = if (isTRUE(p$override)) "danger" else "warning",
         details = list(Version = res$data$version,
@@ -1411,12 +1420,12 @@ cops_agent_server <- function(id, actor) {
       if (identical(st$kind, "profile")) {
         if (isTRUE(res$data$pending)) {
           return(cops_ds_alert(sprintf(
-            "Profile '%s' saved as desired on %s — agent unreachable now; it applies automatically on its next check-in.",
+            "Profile '%s' saved as desired on %s — agent unreachable now; on its next check-in it removes the installed agent and reinstalls clean onto this profile.",
             cops_or_dash(st$profile, ""),
             cops_or_dash(st$name, "agent")), "warning"))
         }
         return(cops_ds_alert(sprintf(
-          "Profile '%s' install dispatched to %s — the agent will reconfigure and restart.",
+          "Profile '%s' dispatched to %s — the agent removes its installed package and reinstalls clean with this profile (identity + enrollment kept).",
           cops_or_dash(st$profile, ""), cops_or_dash(st$name, "agent")), "good"))
       }
       if (isTRUE(res$data$already_current) ||

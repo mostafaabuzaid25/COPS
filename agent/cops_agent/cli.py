@@ -157,11 +157,29 @@ def _apply_desired_state(cfg, state, desired):
     """Desired-state update — converges on the SAME authenticated update flow.
 
     The heartbeat reply's desired agent_version triggers the identical
-    cops-updater path a direct dispatch would use.  Only applied when the
-    agent has management-channel credentials (token or mTLS).
+    cops-updater path a direct dispatch would use.  A desired ``profile``
+    that differs from the current effective profile converges the same
+    way — as a CLEAN REPROVISION (uninstall + state purge + reinstall +
+    ``setup <profile>``), so an operator assignment landing while the
+    node was unreachable still applies on its next check-in.  Only
+    applied when the agent has management-channel credentials (token or
+    mTLS).
     """
     want = (desired or {}).get("agent_version")
-    if not want or str(want) == str(cfg.version):
+    want_prof = str((desired or {}).get("profile") or "").strip()
+    if want_prof:
+        want_prof = PROFILE_ALIASES.get(want_prof, want_prof)
+    ver_pending = want and str(want) != str(cfg.version)
+    cur_prof = str(getattr(cfg, "profile", "") or "")
+    # `auto` is mode-intent: pending only while the node is locked —
+    # an auto-mode node whose detected role happens to differ is already
+    # converged (reprovisioning would reinstall onto the same role).
+    if want_prof == "auto":
+        prof_pending = str(getattr(cfg, "profile_mode", "") or
+                           "") != "auto"
+    else:
+        prof_pending = want_prof and want_prof != cur_prof
+    if not ver_pending and not prof_pending:
         return
     if not (cfg.has_mtls() or cfg.token):
         return
@@ -169,9 +187,14 @@ def _apply_desired_state(cfg, state, desired):
     if not updater_available(cfg):
         return
     # Deterministic request_id — the updater tracks one job per desired
-    # version, so the heartbeat can gate re-dispatch on job state instead
-    # of retrying a failing update every tick.
-    request_id = "desired-%s" % want
+    # state, so the heartbeat can gate re-dispatch on job state instead
+    # of retrying a failing update every tick.  A profile change gets its
+    # own rid space so a completed version job never masks it.
+    ver = str(want) if ver_pending else str(cfg.version)
+    if ver == "latest":
+        ver = str(cfg.version)
+    request_id = ("desired-%s-p%s" % (ver, want_prof)) if prof_pending \
+        else "desired-%s" % ver
     try:
         st = job_status(cfg, request_id, timeout=10)
         job = ((st or {}).get("data") or {}).get("job") or {}
@@ -185,9 +208,13 @@ def _apply_desired_state(cfg, state, desired):
     except Exception:
         pass
     try:
-        update_agent(cfg, request_id, desired_version=want, timeout=30)
-        sys.stderr.write("cops-agent: desired-state update to %s accepted "
-                         "(%s)\n" % (want, request_id))
+        update_agent(cfg, request_id, desired_version=ver, timeout=30,
+                     clean=prof_pending, profile=want_prof)
+        sys.stderr.write("cops-agent: desired-state %s accepted "
+                         "(%s)\n" %
+                         ("reprovision to profile %s" % want_prof
+                          if prof_pending else "update to %s" % want,
+                          request_id))
     except Exception as e:
         sys.stderr.write("cops-agent: desired-state update failed: %s\n" % e)
 

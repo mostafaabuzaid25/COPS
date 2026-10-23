@@ -786,5 +786,80 @@ class HeartbeatEdgeTests(unittest.TestCase):
                         "job records must live off tmpfs /run")
 
 
+class DesiredStateTests(unittest.TestCase):
+    """Heartbeat desired-state convergence — a diverging desired.profile
+    converges via clean reprovision (remove + reinstall + setup), on the
+    same authenticated updater path as a version update."""
+
+    def _patch(self):
+        import cops_agent.cli as cli
+        import cops_agent.updater as upd
+        calls = []
+        saved = (upd.updater_available, upd.job_status, upd.update_agent)
+        upd.updater_available = lambda c: True
+        upd.job_status = lambda c, r, timeout=10: {"data": {"job": {}}}
+        upd.update_agent = lambda c, r, **kw: \
+            calls.append((r, kw)) or {"ok": True}
+        return cli, upd, calls, saved
+
+    def test_desired_profile_triggers_clean_reprovision(self):
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t")
+            cli._apply_desired_state(cfg, None, {"profile": "gpu"})
+            self.assertEqual(len(calls), 1)
+            rid, kw = calls[0]
+            self.assertTrue(kw.get("clean"))
+            self.assertEqual(kw.get("profile"), "gpu")
+            self.assertIn("gpu", rid)
+            # Same-version reprovision — desired_version falls back to
+            # the running version so the stager can reinstall exactly it.
+            self.assertEqual(str(kw.get("desired_version")),
+                             str(cfg.version))
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
+    def test_converged_profile_dispatches_nothing(self):
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("gpu", COPS_EXPORTER_TOKEN="t")
+            cli._apply_desired_state(cfg, None, {"profile": "gpu"})
+            cli._apply_desired_state(cfg, None, {})
+            self.assertEqual(calls, [])
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
+    def test_version_update_stays_inplace(self):
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t")
+            cli._apply_desired_state(cfg, None,
+                                     {"agent_version": "9.9.9"})
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(calls[0][1].get("clean"))
+            self.assertEqual(str(calls[0][1].get("desired_version")),
+                             "9.9.9")
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
+    def test_version_plus_profile_one_reprovision(self):
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t")
+            cli._apply_desired_state(
+                cfg, None, {"agent_version": "9.9.9", "profile": "gpu"})
+            self.assertEqual(len(calls), 1)
+            rid, kw = calls[0]
+            self.assertTrue(kw.get("clean"))
+            self.assertEqual(kw.get("profile"), "gpu")
+            self.assertEqual(str(kw.get("desired_version")), "9.9.9")
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1141,12 +1141,18 @@ cops_agent_heartbeat <- function(payload) {
   }
   # Desired profile — an operator-assigned profile the agent has not yet
   # confirmed effective rides the heartbeat reply so a managed node can
-  # converge without a poll loop on the management side.
+  # converge without a poll loop on the management side.  `auto` is
+  # mode-intent (clear the lock): pending until the agent reports
+  # profile_mode=auto; a concrete profile is pending until the reported
+  # effective profile matches.  The node applies a diverging desired
+  # profile as a clean reprovision (remove + reinstall + setup).
   dp <- cops_registry_str(asset$desired_profile %||% NA)
   eff <- cops_registry_str(asset$profile %||% "")
-  if (!is.na(dp) && nzchar(dp) && !identical(dp, "auto") &&
-      !identical(dp, eff)) {
-    desired$profile <- dp
+  pm  <- tolower(cops_registry_str(asset$profile_mode %||% ""))
+  if (!is.na(dp) && nzchar(dp)) {
+    pending <- if (identical(dp, "auto")) !identical(pm, "auto")
+               else !identical(dp, eff)
+    if (pending) desired$profile <- dp
   }
   # Server-advised heartbeat cadence — lets management tune fleet load
   # centrally without touching per-node config files.

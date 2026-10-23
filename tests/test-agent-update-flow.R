@@ -62,6 +62,7 @@ mock <- new.env()
 mock_reset <- function() {
   mock$gets <- list(); mock$posts <- list()
   mock$get_calls <- character(0); mock$post_calls <- character(0)
+  mock$post_bodies <- list()
   mock$resolves <- list()
 }
 mock_reset()
@@ -83,6 +84,7 @@ cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
 cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
                                 cert = NULL, key = NULL, resolve = NULL) {
   mock$post_calls <- c(mock$post_calls, url)
+  mock$post_bodies <- c(mock$post_bodies, list(body))
   mock$resolves[[length(mock$resolves) + 1L]] <- resolve
   res <- match_rule(mock$posts, url)
   if (is.null(res)) {
@@ -716,6 +718,85 @@ res <- cops_agent_update_all_run("upd-all-test-skip", "1.1.0.dev16",
                                  "production", actor = "tester")
 expect(isTRUE(res$ok) && res$data$skipped >= 1L,
        "inventory_only asset is skipped inside the sweep")
+
+# ===========================================================================
+# Clean reprovision — Update All removes + reinstalls; set-profile is a
+# clean reinstall that lands the new profile via `setup <profile>`.
+# ===========================================================================
+Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
+mock_reset()
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-c1")))))
+seal_jobs <- function(aid) {
+  con <- cops_registry_db(); cops_registry_init(con)
+  cops_registry_exec(con,
+    "UPDATE update_jobs SET state='COMPLETED' WHERE asset_id=?",
+    list(aid))
+  cops_registry_close(con)
+}
+seal_jobs("node-good")
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester", clean = TRUE)
+expect(isTRUE(r$ok), "clean update dispatches")
+ub <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(isTRUE(ub$clean), "clean flag reaches the update dispatch body")
+expect_equal(ub$desired_version, "1.1.0.dev16",
+             "clean dispatch carries the exact version")
+expect(is.null(ub$profile) || !nzchar(ub$profile),
+       "no pending desired_profile -> no profile field")
+seal_jobs("node-good")
+
+# A diverging desired_profile rides the clean dispatch so the node
+# reprovisions straight onto the operator's role.
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", desired_profile = "gpu",
+  profile = "cpu", profile_mode = "locked"))
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester", clean = TRUE)
+ub <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(isTRUE(r$ok) && isTRUE(ub$clean) &&
+       identical(ub$profile, "gpu"),
+       "pending desired_profile rides the clean update dispatch")
+seal_jobs("node-good")
+# desired_profile matching the effective profile is converged — not sent.
+cops_registry_upsert_asset(list(
+  asset_id = "node-good", desired_profile = "cpu",
+  profile = "cpu", profile_mode = "locked"))
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester", clean = TRUE)
+ub <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(is.null(ub$profile) || !nzchar(ub$profile),
+       "converged desired_profile is not re-dispatched")
+seal_jobs("node-good")
+# A default (non-clean) single update stays an in-place upgrade.
+r <- cops_svc_agent_update("node-good", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+ub <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(isTRUE(r$ok) && !isTRUE(ub$clean),
+       "single Update stays an in-place upgrade (no clean flag)")
+seal_jobs("node-good")
+
+# set-profile = clean reprovision to the target profile.
+asset <- cops_registry_get_asset("node-good")
+mock$posts <- list(
+  rule("/api/agent/set-profile",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-sp")))))
+d <- cops_agent_dispatch_set_profile(asset, "gpu")
+expect(isTRUE(d$ok), "set-profile dispatch accepted")
+pb <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(isTRUE(pb$clean) && identical(pb$profile, "gpu"),
+       "set-profile dispatch carries clean + target profile")
+expect(nzchar(cops_or_dash(pb$desired_version, "")) &&
+       grepl("^repo-", cops_or_dash(pb$repo_key, "")) &&
+       grepl("^https?://", cops_or_dash(pb$server, "")),
+       "reprovision carries reinstall version + edge + repo key")
 Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
 
 cat("agent update flow tests: OK\n")

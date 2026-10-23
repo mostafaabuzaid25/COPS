@@ -129,20 +129,52 @@ def _write_script(name, text):
 # repo key for auth.
 #
 # Usage: update.sh <request_id> <package> <desired_version> <server>
+# CLEAN/PROFILE come from the per-job env file: a clean reprovision
+# uninstalls the package and purges runtime state (agent_id survives)
+# before the wheel goes on; PROFILE runs `cops-agent setup <profile>`
+# after install so the node lands locked on the requested role.
 _UPDATE_SCRIPT = r"""#!/bin/sh
 REQ=$1; PKG=$2; VER=$3; SERVER=$4
 JOBS=/var/lib/cops-updater/jobs
 LOG=$JOBS/$REQ.log
 REPO_KEY=""
+EDGE_IP=""
+PROFILE=""
+CLEAN=""
 [ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env
+CLEAN_ARG=""
+[ "$CLEAN" = "1" ] && CLEAN_ARG="--clean"
 exec %s -m cops_updater.stager "$REQ" "$PKG" "$VER" "$SERVER" \
-  --repo-key "$REPO_KEY" --jobs-dir "$JOBS" >> $LOG 2>&1
+  --repo-key "$REPO_KEY" --jobs-dir "$JOBS" --profile "$PROFILE" \
+  $CLEAN_ARG >> $LOG 2>&1
 """
+
+
+def _canon_profile(profile):
+    """Validate + canonicalize a profile token for node-side setup.
+
+    Returns (canonical, error).  Shape first (no arbitrary tokens cross
+    into a shell argv), then the canonical vocabulary — retired
+    classifications fold to ``auto`` exactly like the agent boundary.
+    """
+    profile = str(profile or "").strip()
+    if not profile:
+        return "", ""
+    if not re.match(r"^[a-z0-9_\-]{1,32}$", profile):
+        return "", "invalid profile"
+    try:
+        from cops_agent.config import PROFILES, PROFILE_ALIASES
+        canon = PROFILE_ALIASES.get(profile, profile)
+        if canon not in PROFILES and canon != "auto":
+            return "", "unknown profile %r" % profile
+        return canon, ""
+    except ImportError:
+        return profile, ""
 
 
 def stage_update(request_id, package, desired_version, server, repo_key="",
                  edge_ip="", release_id="", wheel_sha256="",
-                 parent_request_id=""):
+                 parent_request_id="", clean=False, profile=""):
     """Stage a detached pip update for ``package`` (cops-agent|cops-updater).
 
     Always a clean ``pip install --upgrade`` — pip resolves the package
@@ -153,9 +185,19 @@ def stage_update(request_id, package, desired_version, server, repo_key="",
     missing — the update flow stays reproducible.  ``edge_ip`` (the
     install-proven management path) is staged the same way so the pip
     index is pinned to a reachable edge address.
+
+    ``clean`` turns the job into a reprovision: the cops-agent package is
+    uninstalled and runtime state purged (``agent_id`` — the identity
+    binding — survives; ``/etc/cops-agent`` credentials/config survive)
+    before the wheel is installed fresh.  ``profile`` runs
+    ``cops-agent setup <profile>`` after install — how an operator
+    profile assignment lands on the node (remove + reinstall clean).
     """
     if package not in ("cops-agent", "cops-updater"):
         return {"accepted": False, "error": "unknown package %r" % package}
+    if (clean or profile) and package != "cops-agent":
+        return {"accepted": False,
+                "error": "clean/profile apply to cops-agent only"}
     if not server or "://" not in str(server):
         return {"accepted": False, "error": "no server configured"}
     ver = str(desired_version or "")
@@ -163,16 +205,19 @@ def stage_update(request_id, package, desired_version, server, repo_key="",
     # before dispatch; the updater never interprets a floating version.
     if not re.match(r"^[A-Za-z0-9.\-+_]{1,64}$", ver) or ver == "latest":
         return {"accepted": False, "error": "invalid desired_version"}
+    profile, perr = _canon_profile(profile)
+    if perr:
+        return {"accepted": False, "error": perr}
     if edge_ip and not re.match(r"^\d+\.\d+\.\d+\.\d+$", str(edge_ip)):
         edge_ip = ""
     if repo_key:
         if not re.match(r"^repo-[A-Za-z0-9\-]{4,80}$", repo_key):
             return {"accepted": False, "error": "invalid repo_key"}
-    if repo_key or edge_ip:
-        envp = os.path.join(JOBS_DIR, request_id + ".env")
-        with open(envp, "w", encoding="utf-8") as f:
-            f.write("REPO_KEY=%s\nEDGE_IP=%s\n" % (repo_key, edge_ip))
-        os.chmod(envp, 0o600)
+    envp = os.path.join(JOBS_DIR, request_id + ".env")
+    with open(envp, "w", encoding="utf-8") as f:
+        f.write("REPO_KEY=%s\nEDGE_IP=%s\nCLEAN=%s\nPROFILE=%s\n" %
+                (repo_key, edge_ip, "1" if clean else "", profile))
+    os.chmod(envp, 0o600)
     # The transient unit runs under the SAME interpreter as this daemon —
     # the per-host venv python, which alone can see the venv's packages.
     script = _write_script("update.sh", _UPDATE_SCRIPT % sys.executable)
@@ -181,10 +226,14 @@ def stage_update(request_id, package, desired_version, server, repo_key="",
              desired_version=ver, release_id=release_id or ver,
              wheel_sha256=wheel_sha256 or "",
              parent_request_id=parent_request_id or "",
-             detail="staged update to %s" % ver)
+             clean=bool(clean), profile=profile,
+             detail=("staged %s to %s%s" %
+                     ("reprovision" if clean else "update", ver,
+                      (" profile=%s" % profile) if profile else "")))
     rc = subprocess.call(
         ["systemd-run", "--unit", "cops-update-%s" % request_id,
-         "--description", "COPS update %s -> %s" % (package, ver),
+         "--description", "COPS %s %s -> %s" %
+         ("reprovision" if clean else "update", package, ver),
          "/bin/sh", script, request_id, package, ver, server])
     if rc != 0:
         save_job(request_id, state="failed", rc=rc,
@@ -225,20 +274,12 @@ def run_operation(operation, request_id, params=None):
         return {"ok": False, "error": "unknown operation"}
     argv, detached = spec
     if operation == "agent.set_profile":
-        profile = str((params or {}).get("profile") or "")
-        if not re.match(r"^[a-z0-9_\-]{1,32}$", profile):
-            return {"ok": False, "error": "invalid profile"}
-        # Canonical-vocabulary check — the updater must not pass an
-        # arbitrary token to `setup` even when the shape is legal.
-        try:
-            from cops_agent.config import PROFILES, PROFILE_ALIASES
-            canon = PROFILE_ALIASES.get(profile, profile)
-            if canon not in PROFILES and canon != "auto":
-                return {"ok": False,
-                        "error": "unknown profile %r" % profile}
-            profile = canon
-        except ImportError:
-            pass
+        # In-place fallback — the staged path (clean reprovision) is the
+        # normal route; this remains for nodes where no package version
+        # can be resolved for a reinstall.
+        profile, perr = _canon_profile((params or {}).get("profile"))
+        if perr or not profile:
+            return {"ok": False, "error": perr or "invalid profile"}
         argv = argv + ["setup", profile]
     argv = [str(a) for a in argv]
     save_job(request_id, state="running", op=operation)

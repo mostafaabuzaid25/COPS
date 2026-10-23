@@ -48,8 +48,8 @@ import urllib.request
 from urllib.parse import urlparse, parse_qs
 
 from . import UPDATER_PORT, JOBS_DIR, __version__
-from .jobs import (OPERATIONS, job_state, load_job, save_job,
-                   stage_update, run_operation)
+from .jobs import (OPERATIONS, _canon_profile, job_state, load_job,
+                   save_job, stage_update, run_operation)
 
 _STARTED_AT = time.time()
 
@@ -245,7 +245,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # request_id returns its existing job — management retries and
         # desired-state re-dispatches never double-install.
         rid_hint = str(body.get("request_id") or "")
-        if operation in ("agent.update", "updater.update") and rid_hint:
+        if operation in ("agent.update", "updater.update",
+                         "agent.set_profile") and rid_hint:
             prior = load_job(rid_hint)
             if prior is not None:
                 return self._send_json(api(
@@ -264,9 +265,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 False, status=status, message=message),
                 status=403 if status == "authorization" else 400)
 
-        if operation in ("agent.update", "updater.update"):
+        if operation in ("agent.update", "updater.update",
+                         "agent.set_profile"):
             package = ("cops-agent" if operation == "agent.update"
-                       else "cops-updater")
+                       else "cops-updater" if operation == "updater.update"
+                       else "cops-agent")
             open_job = _update_in_flight()
             if open_job and open_job.get("request_id") != request_id:
                 return self._send_json(api(
@@ -277,20 +280,54 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # a stale edge value until the heartbeat self-heal rewrites it.
             srv = str(body.get("server") or "").strip() or \
                 self.server.cfg.server
-            result = stage_update(
-                request_id, package,
-                body.get("desired_version") or body.get("version"),
-                srv, repo_key=str(body.get("repo_key") or ""),
-                edge_ip=getattr(self.server.cfg, "edge_ip", ""),
-                release_id=str(body.get("release_id") or ""),
-                wheel_sha256=str(body.get("wheel_sha256") or ""),
-                parent_request_id=str(
-                    body.get("parent_request_id") or ""))
-        else:
-            params = None
             if operation == "agent.set_profile":
-                params = {"profile": body.get("profile")}
-            result = run_operation(operation, request_id, params=params)
+                # A profile assignment is a clean REPROVISION on the node:
+                # remove the installed package + runtime state, reinstall
+                # the desired version, then `setup <profile>` locks the
+                # role — never an in-place reconfigure.  The version to
+                # reinstall comes from the dispatch (management knows the
+                # fleet's desired release); the local dist-info is the
+                # same-version fallback.
+                canon, perr = _canon_profile(body.get("profile"))
+                if perr or not canon:
+                    return self._send_json(api(
+                        False, status="invalid_request",
+                        message=perr or "profile required"), status=400)
+                ver = str(body.get("desired_version") or "").strip() or \
+                    _installed_version("cops-agent")
+                if not ver:
+                    # Nothing to reinstall — degrade to the in-place
+                    # setup path (enrolled node, no package metadata).
+                    result = run_operation(
+                        operation, request_id,
+                        params={"profile": canon})
+                else:
+                    result = stage_update(
+                        request_id, "cops-agent", ver, srv,
+                        repo_key=str(body.get("repo_key") or ""),
+                        edge_ip=str(body.get("edge_ip") or
+                                    getattr(self.server.cfg,
+                                            "edge_ip", "") or ""),
+                        release_id=str(body.get("release_id") or ""),
+                        parent_request_id=str(
+                            body.get("parent_request_id") or ""),
+                        clean=True, profile=canon)
+            else:
+                result = stage_update(
+                    request_id, package,
+                    body.get("desired_version") or body.get("version"),
+                    srv, repo_key=str(body.get("repo_key") or ""),
+                    edge_ip=str(body.get("edge_ip") or
+                                getattr(self.server.cfg,
+                                        "edge_ip", "") or ""),
+                    release_id=str(body.get("release_id") or ""),
+                    wheel_sha256=str(body.get("wheel_sha256") or ""),
+                    parent_request_id=str(
+                        body.get("parent_request_id") or ""),
+                    clean=bool(body.get("clean")),
+                    profile=str(body.get("profile") or ""))
+        else:
+            result = run_operation(operation, request_id)
 
         accepted = result.get("accepted") or result.get("ok")
         return self._send_json(api(

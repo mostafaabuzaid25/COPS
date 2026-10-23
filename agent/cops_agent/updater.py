@@ -65,11 +65,21 @@ def call(cfg, path, request_id=None, timeout=30, params=None, method="GET"):
         raise UpdaterError(str(e))
 
 
-def update_agent(cfg, request_id, desired_version=None, timeout=30):
-    """Ask the updater to stage a pip update of cops-agent."""
+def update_agent(cfg, request_id, desired_version=None, timeout=30,
+                 clean=False, profile=""):
+    """Ask the updater to stage a pip update of cops-agent.
+
+    ``clean`` + ``profile`` turn the job into a reprovision — uninstall,
+    purge runtime state (agent_id survives), reinstall the version, then
+    ``setup <profile>``.
+    """
     params = {"operation": "agent.update"}
     if desired_version:
         params["desired_version"] = str(desired_version)
+    if clean:
+        params["clean"] = True
+    if profile:
+        params["profile"] = str(profile)
     return call(cfg, "/api/update-agent", request_id, timeout=timeout,
                 params=params, method="POST")
 

@@ -200,7 +200,8 @@ cops_job_run_agent_update_all <- function(jc) {
         r <- tryCatch(cops_svc_agent_update(
           aid, version, channel, actor = jc$actor,
           group_id = jc$job_id,
-          override_channel = override_channel), error = function(e)
+          override_channel = override_channel,
+          clean = TRUE), error = function(e)
           list(ok = FALSE, error = list(message = conditionMessage(e))))
         if (isTRUE(r$ok)) {
           if (isTRUE(r$duplicate)) inflight <- inflight + 1L

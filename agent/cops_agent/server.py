@@ -632,8 +632,23 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                   "expires_at": time.time() + 120}
         if action == "set-profile":
             params["profile"] = body.get("profile")
-        if action == "update" and body.get("desired_version"):
-            params["desired_version"] = body.get("desired_version")
+            # A profile assignment is a clean reprovision on the node —
+            # the dispatch may pin the exact version to reinstall plus
+            # the proven edge/repo-key so the wheel fetch is reachable.
+            for k in ("desired_version", "server", "repo_key",
+                      "edge_ip"):
+                if body.get(k):
+                    params[k] = body.get(k)
+            params["clean"] = True
+        if action == "update":
+            for k in ("desired_version", "server", "repo_key",
+                      "edge_ip", "release_id", "wheel_sha256"):
+                if body.get(k):
+                    params[k] = body.get(k)
+            if body.get("clean"):
+                params["clean"] = True
+            if body.get("profile"):
+                params["profile"] = body.get("profile")
         try:
             reply = self.state.updater_call(updater_path, request_id,
                                             timeout=30, params=params)

@@ -329,7 +329,8 @@ cops_agent_update_preflight <- function(asset, desired_version) {
 cops_svc_agent_update <- function(asset_id, desired_version = "latest",
                                   channel = "production", actor = "",
                                   parent_id = NULL, attempt = 1L,
-                                  group_id = NULL, override_channel = FALSE) {
+                                  group_id = NULL, override_channel = FALSE,
+                                  clean = FALSE) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
   }
@@ -422,8 +423,18 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
                       data = list(job_id = job_id,
                                   error_code = pf$error_code)))
   }
-  dispatch <- cops_agent_dispatch_update(asset, job_id, version,
-                                         rc, endpoint = pf$endpoint)
+  # A pending desired_profile rides the dispatch: the node reprovisions
+  # straight onto the operator's profile instead of reinstalling the old
+  # role then re-setting it.  `auto` is mode-intent — pending until the
+  # agent reports profile_mode=auto (clears an operator lock).
+  dprof <- cops_registry_str(asset$desired_profile %||% "")
+  eff   <- cops_registry_str(asset$profile %||% "")
+  pm    <- tolower(cops_registry_str(asset$profile_mode %||% ""))
+  dpend <- nzchar(dprof) && if (identical(dprof, "auto"))
+    !identical(pm, "auto") else !identical(dprof, eff)
+  dispatch <- cops_agent_dispatch_update(
+    asset, job_id, version, rc, endpoint = pf$endpoint,
+    clean = clean, profile = if (dpend) dprof else "")
   if (!isTRUE(dispatch$ok)) {
     cops_agent_update_job_state(job_id, "FAILED", dispatch$message,
                                 error_code = dispatch$error_code)
@@ -697,9 +708,14 @@ cops_agent_update_all_run <- function(group_id, version, channel, actor,
   inflight <- 0L
   for (i in seq_along(eligible)) {
     aid <- eligible[[i]]
+    # Update All is a fleet reprovision — every node removes the
+    # installed package, purges runtime state, and reinstalls the
+    # desired version clean (pending desired_profile rides the dispatch
+    # so a profile change lands during the reinstall).
     res <- cops_svc_agent_update(aid, version, channel, actor = actor,
                                  group_id = group_id,
-                                 override_channel = override_channel)
+                                 override_channel = override_channel,
+                                 clean = TRUE)
     if (isTRUE(res$ok)) {
       if (isTRUE(res$already_current)) already <- already + 1L
       else if (isTRUE(res$duplicate)) inflight <- inflight + 1L
@@ -859,7 +875,8 @@ cops_updater_job_status <- function(asset, request_id, timeout = 8L) {
 #' agent.yml still holds a stale server.  request_id is always the fresh
 #' per-attempt job_id — replay protection on the node consumes it once.
 cops_agent_dispatch_update <- function(asset, job_id, desired_version,
-                                       channel, endpoint = NULL) {
+                                       channel, endpoint = NULL,
+                                       clean = FALSE, profile = "") {
   ep <- endpoint
   if (is.null(ep)) {
     pf <- cops_agent_update_preflight(asset, desired_version)
@@ -878,7 +895,7 @@ cops_agent_dispatch_update <- function(asset, job_id, desired_version,
                          created_by = "agent-update",
                          ttl_sec = 3600L)$key,
     error = function(e) "")
-  body <- jsonlite::toJSON(list(
+  body <- jsonlite::toJSON(c(list(
     operation = "agent.update",
     request_id = job_id,
     target = asset$agent_id %||% asset$asset_id,
@@ -888,7 +905,12 @@ cops_agent_dispatch_update <- function(asset, job_id, desired_version,
     channel = channel,
     server = cops_or_dash(tryCatch(cops_mgmt_edge(),
                                    error = function(e) ""), ""),
-    repo_key = repo_key), auto_unbox = TRUE)
+    repo_key = repo_key),
+    # clean = reprovision (uninstall + state purge + fresh install);
+    # profile lands via `setup <profile>` post-install.
+    if (isTRUE(clean)) list(clean = TRUE) else list(),
+    if (nzchar(cops_or_dash(profile, ""))) list(profile = profile)
+      else list()), auto_unbox = TRUE)
   tls <- cops_agent_tls(asset)
   res <- cops_curl_post_json(url, cops_exporter_token(),
                              as.character(body), raw = TRUE,
@@ -1081,13 +1103,33 @@ cops_agent_dispatch_set_profile <- function(asset, profile) {
                     substr(cops_registry_sha256(paste0(asset$asset_id,
                                                        Sys.time())), 1, 8),
                     as.integer(Sys.time()))
+  # A profile assignment is a clean reprovision on the node: the updater
+  # uninstalls the package, purges runtime state (agent_id + /etc config
+  # survive), reinstalls this exact version, then `setup <profile>`
+  # locks the role.  desired_version gives the node its reinstall target —
+  # the fleet's desired release, else the version it currently runs.
+  ver <- cops_registry_str(asset$desired_version %||% "")
+  if (!nzchar(ver) || identical(ver, "latest"))
+    ver <- cops_registry_str(asset$installed_version %||% "")
+  if (!nzchar(ver))
+    ver <- cops_registry_str(asset$agent_version %||% "")
+  repo_key <- tryCatch(
+    cops_repo_key_create(note = sprintf("profile %s", job_id),
+                         created_by = "agent-profile",
+                         ttl_sec = 3600L)$key,
+    error = function(e) "")
   body <- jsonlite::toJSON(list(
     operation = "agent.set_profile",
     request_id = job_id,
     target = asset$agent_id %||% asset$asset_id,
     issued_at = as.numeric(Sys.time()),
     expires_at = as.numeric(Sys.time()) + 300,
-    profile = profile), auto_unbox = TRUE)
+    profile = profile,
+    clean = TRUE,
+    desired_version = ver,
+    server = cops_or_dash(tryCatch(cops_mgmt_edge(),
+                                   error = function(e) ""), ""),
+    repo_key = repo_key), auto_unbox = TRUE)
   tls <- cops_agent_tls(asset)
   res <- list(ok = FALSE, output = NULL)
   for (url in urls) {
@@ -1561,11 +1603,13 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         STAGING = "DOWNLOADING",
         PACKAGE_VALIDATING = "DOWNLOADING",
         EXISTING_INSTALL_CHECK = "DOWNLOADING",
+        CLEAN_REMOVING = "INSTALLING",
         ALREADY_CURRENT = "VERIFYING",
         INSTALLING = "INSTALLING",
         REPAIRING = "INSTALLING",
         IMPORT_VERIFYING = "VERIFYING",
         DISTINFO_RECONCILING = "INSTALLING",
+        PROFILE_APPLYING = "INSTALLING",
         RESTARTING = "RESTARTING",
         SERVICE_VERIFYING = "RESTARTING",
         PROFILE_STATE_RESET = "VERIFYING",
@@ -1596,6 +1640,17 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         pjd <- substr(cops_registry_str(pj$detail %||%
           "installed == desired (healthy) — no package uninstall/install"),
           1, 200)
+      } else if (identical(pst, "CLEAN_REMOVING")) {
+        purged <- as.character(unlist(pj$clean_purged %||% character(0)))
+        pjd <- substr(sprintf(
+          "clean reprovision — removing installed package + runtime state%s",
+          if (length(purged))
+            sprintf(" (purged %s)",
+                    paste(utils::head(purged, 5), collapse = ","))
+          else ""), 1, 200)
+      } else if (identical(pst, "PROFILE_APPLYING")) {
+        pjd <- substr(sprintf("applying profile '%s' via clean reinstall",
+                              cops_or_dash(pj$profile, "?")), 1, 200)
       } else if (pst %in% c("PROFILE_STATE_RESET", "PROFILE_DETECTING",
                             "PROFILE_RECONCILING")) {
         # Part J profile evidence — old/new + the schema-migration reason.

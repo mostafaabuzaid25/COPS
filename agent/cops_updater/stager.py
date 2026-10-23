@@ -15,8 +15,8 @@ fixture-tested without touching a live node.
 State machine (G2/Part J):
 
     STAGING -> PACKAGE_VALIDATING -> EXISTING_INSTALL_CHECK
-      -> ALREADY_CURRENT | INSTALLING | REPAIRING
-      -> IMPORT_VERIFYING -> DISTINFO_RECONCILING
+      -> [CLEAN_REMOVING] -> ALREADY_CURRENT | INSTALLING | REPAIRING
+      -> IMPORT_VERIFYING -> DISTINFO_RECONCILING -> [PROFILE_APPLYING]
       -> RESTARTING -> SERVICE_VERIFYING
       -> PROFILE_STATE_RESET -> PROFILE_DETECTING
       -> PROFILE_RECONCILING -> HEARTBEAT_WAITING -> COMPLETED
@@ -24,7 +24,19 @@ State machine (G2/Part J):
 ALREADY_CURRENT: installed == desired AND integrity healthy — pip is
 never invoked (no uninstall of a same-version distribution, the
 compt298/300/302 failure class).  Detection + profile reconciliation
-still run.
+still run.  A ``clean`` job NEVER takes this shortcut — reprovision
+means remove-then-reinstall even at the same version.
+
+CLEAN_REMOVING (clean reprovision — how operator profile changes land):
+the service stops, ``pip uninstall`` removes the package, and runtime
+state under the state dir is purged EXCEPT ``agent_id`` (the identity
+binding) — /etc/cops-agent credentials, keys and config are never
+touched.  The wheel then installs fresh (--ignore-installed) so the
+node comes up exactly on the desired version with no inherited state.
+
+PROFILE_APPLYING runs ``cops-agent setup <profile>`` after install —
+the same lock-the-role write the legacy set-profile path performed,
+now guaranteed to land on a clean package+state.
 
 PROFILE_STATE_RESET drops AUTO-generated detection state on a detector-
 schema change (the false-Matrox-GPU migration); locked profiles,
@@ -38,6 +50,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -51,9 +64,9 @@ _RETRYABLE = ("timeout", "temporarily", "connection refused",
               "http error 429", "http error 503", "429", "503")
 
 STAGES = ("STAGING", "PACKAGE_VALIDATING", "EXISTING_INSTALL_CHECK",
-          "ALREADY_CURRENT", "INSTALLING", "REPAIRING",
-          "IMPORT_VERIFYING", "DISTINFO_RECONCILING", "RESTARTING",
-          "SERVICE_VERIFYING", "PROFILE_STATE_RESET",
+          "CLEAN_REMOVING", "ALREADY_CURRENT", "INSTALLING", "REPAIRING",
+          "IMPORT_VERIFYING", "DISTINFO_RECONCILING", "PROFILE_APPLYING",
+          "RESTARTING", "SERVICE_VERIFYING", "PROFILE_STATE_RESET",
           "PROFILE_DETECTING", "PROFILE_RECONCILING",
           "HEARTBEAT_WAITING", "COMPLETED")
 
@@ -379,10 +392,39 @@ def _profile_state_reset(state_dir, config_path, site_roots=None):
     return out
 
 
+def _purge_state(state_dir, keep=("agent_id",)):
+    """CLEAN_REMOVING helper — drop runtime state, keep identity.
+
+    Removes every entry under ``state_dir`` except the ``keep`` names
+    (``agent_id`` — the node's identity binding — must survive a clean
+    reprovision or the next heartbeat registers a duplicate asset).
+    Returns the list of removed basenames.
+    """
+    removed = []
+    try:
+        names = os.listdir(state_dir)
+    except OSError:
+        return removed
+    for name in names:
+        if name in keep:
+            continue
+        path = os.path.join(state_dir, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            removed.append(name)
+        except OSError:
+            pass
+    return removed
+
+
 def run_staged(request_id, package, desired_version, server,
                jobs_dir=JOBS_DIR, repo_key="", runner=None,
                fetch=None, site_roots=None, skip_restart=False,
-               skip_heartbeat=False, state_dir=None, config_path=None):
+               skip_heartbeat=False, state_dir=None, config_path=None,
+               clean=False, profile=""):
     """Execute the full staged update.  Returns the final job record.
 
     ``runner``/``fetch`` inject fakes for fixtures; ``site_roots``
@@ -391,9 +433,16 @@ def run_staged(request_id, package, desired_version, server,
     transitions happened without requiring systemd).  ``state_dir`` /
     ``config_path`` locate profile-state.json and agent.yml for the
     PROFILE_STATE_RESET stage (fixture-injectable).
+
+    ``clean`` runs CLEAN_REMOVING — uninstall + state purge (agent_id
+    survives) — and forces a fresh install even at the same version;
+    ``profile`` runs ``setup <profile>`` at PROFILE_APPLYING so the
+    node lands locked on the requested role.
     """
     runner = runner or _default_runner
     fetch = fetch or _default_fetch
+    clean = bool(clean)
+    profile = str(profile or "").strip()
     config_path = config_path or os.environ.get(
         "COPS_AGENT_CONFIG", "/etc/cops-agent/agent.yml")
     state_dir = state_dir or os.environ.get(
@@ -422,6 +471,7 @@ def run_staged(request_id, package, desired_version, server,
               attempt=attempt, desired_version=desired_version,
               previous_version=rec.get("previous_version") or "",
               release_id=rec.get("release_id") or desired_version,
+              clean=clean, profile=profile,
               resumed_from=resume_at or "")
 
     # --- STAGING: exact wheel on disk first ----------------------------
@@ -503,13 +553,39 @@ def run_staged(request_id, package, desired_version, server,
              pre.get("missing_console_scripts") or [],
              orphan_dirs=pre.get("orphan_dirs") or [])
 
+    # --- CLEAN_REMOVING (reprovision) ---------------------------------
+    # Remove-then-reinstall: the operator asked for a clean node —
+    # service stopped, package uninstalled, runtime state purged
+    # (agent_id + /etc/cops-agent survive).  Only on the first pass or
+    # a resume from BEFORE this stage — a later resume must not purge
+    # state the fresh install already wrote.
+    if clean and dist == "cops-agent" and \
+            (not resume_at or
+             resume_at in STAGES[:STAGES.index("CLEAN_REMOVING")]):
+        job.stage("CLEAN_REMOVING")
+        svc = _SERVICE_FOR.get(dist, "")
+        if svc and not skip_restart:
+            runner(["systemctl", "stop", svc], timeout=60)
+        rc, out = runner([sys.executable, "-m", "pip", "uninstall",
+                          "-y", dist], timeout=300, env=env)
+        job.step("pip uninstall rc=%d %.200s" % (rc, out or ""))
+        purged = _purge_state(state_dir)
+        job.save(clean_purged=purged)
+        job.step("state purged: %s" % (",".join(purged) or "empty"))
+        # The tree is now absent/partial by definition — re-inspect and
+        # force the install path (never ALREADY_CURRENT on a clean job).
+        pre = pkg_integrity.inspect_installation(
+            dist, site_roots=site_roots)
+        job.save(existing_state=pre["state"])
+
     # ALREADY_CURRENT (Part J): installed == desired AND integrity
     # healthy — pip is NEVER invoked.  A same-version --upgrade makes
     # pip uninstall the existing distribution first, which is exactly
     # what kills compt298/300/302-class nodes (missing console script
     # -> uninstall dies mid-flight).  Detection + reconciliation below
-    # still run.
+    # still run.  A clean/reprofile job always reinstalls.
     already_current = (
+        not clean and not profile and
         pre["state"] == "healthy" and bool(desired_version) and
         _norm_ver(pre.get("version")) == _norm_ver(desired_version))
     if already_current:
@@ -523,9 +599,13 @@ def run_staged(request_id, package, desired_version, server,
     repair = pre["state"] in ("degraded", "corrupt")
     backup_root = ""
     if not repair and not already_current:
-        job.stage("INSTALLING", repair_mode="normal")
+        job.stage("INSTALLING", repair_mode="clean" if clean else "normal")
+        # Clean jobs always --ignore-installed: after the explicit
+        # uninstall, residual dist-info/RECORD markers must not let pip
+        # skip a file the fresh wheel owns.
         rc, out = runner(
-            [sys.executable, "-m", "pip", "install", "--upgrade",
+            [sys.executable, "-m", "pip", "install",
+             "--ignore-installed" if clean else "--upgrade",
              "--no-deps", wheel], timeout=900, env=env)
         if rc != 0:
             job.step("pip install failed: %s" % out[-400:])
@@ -621,12 +701,29 @@ def run_staged(request_id, package, desired_version, server,
         if moved:
             job.step("retired %d old dist-infos" % len(moved))
 
+    # --- PROFILE_APPLYING ------------------------------------------------
+    # An operator profile assignment lands as `setup <profile>` on the
+    # FRESH install — the same lock-the-role write the legacy set-profile
+    # path ran, now guaranteed to configure a clean package+state.
+    # `auto` is a valid target: it clears the lock and re-opens
+    # detection.
+    if profile and dist == "cops-agent":
+        job.stage("PROFILE_APPLYING")
+        rc, out = runner([_agent_bin(), "setup", profile], timeout=300)
+        job.step("setup %s rc=%d" % (profile, rc))
+        if rc != 0:
+            return job.save(state="failed", stage="FAILED",
+                            reason="profile_apply_failed",
+                            detail=(out or "")[-300:])
+
     # --- RESTARTING / SERVICE_VERIFYING ---------------------------------
     svc = _SERVICE_FOR.get(dist, "")
     if svc and not skip_restart:
         # ALREADY_CURRENT restarts only when the service is actually
-        # down — a healthy same-version node is not bounced.
-        need_restart = not already_current
+        # down — a healthy same-version node is not bounced.  Clean and
+        # profile jobs always restart (the service was stopped for
+        # removal, or the config was rewritten by setup).
+        need_restart = not already_current or clean or bool(profile)
         if already_current:
             rc, _o = runner(["systemctl", "is-active", "--quiet", svc],
                             timeout=30)
@@ -735,10 +832,16 @@ def main(argv=None):
     ap.add_argument("server")
     ap.add_argument("--repo-key", default="")
     ap.add_argument("--jobs-dir", default=JOBS_DIR)
+    ap.add_argument("--profile", default="",
+                    help="lock this profile via `setup` after install")
+    ap.add_argument("--clean", action="store_true",
+                    help="uninstall + purge runtime state first "
+                         "(agent_id survives)")
     args = ap.parse_args(argv)
     rec = run_staged(args.request_id, args.package,
                      args.desired_version, args.server,
-                     jobs_dir=args.jobs_dir, repo_key=args.repo_key)
+                     jobs_dir=args.jobs_dir, repo_key=args.repo_key,
+                     clean=args.clean, profile=args.profile)
     print(json.dumps(rec, indent=2, sort_keys=True))
     return 0 if rec.get("state") == "success" else 1
 

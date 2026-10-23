@@ -163,10 +163,11 @@ class FakeRunner(object):
     against the fixture site root.  Records every argv for assertions."""
 
     def __init__(self, wheel_src, site_root, fail_install=False,
-                 profile_json=None, bin_dir=None):
+                 profile_json=None, bin_dir=None, fail_setup=False):
         self.wheel_src = wheel_src
         self.site_root = site_root
         self.fail_install = fail_install
+        self.fail_setup = fail_setup
         self.bin_dir = bin_dir or os.path.join(
             os.path.dirname(site_root.rstrip("/")), "bin")
         self.profile_json = profile_json or {
@@ -177,6 +178,20 @@ class FakeRunner(object):
     def __call__(self, argv, timeout=300, env=None):
         self.calls.append(list(argv))
         joined = " ".join(argv)
+        if "pip" in joined and "uninstall" in argv:
+            # Real removal: the package tree + dist-info go away.
+            for n in list(os.listdir(self.site_root)):
+                if n.startswith("cops_agent"):
+                    p = os.path.join(self.site_root, n)
+                    if os.path.isdir(p):
+                        shutil.rmtree(p)
+                    else:
+                        os.remove(p)
+            if os.path.isdir(self.bin_dir):
+                for s in os.listdir(self.bin_dir):
+                    if s.startswith("cops-"):
+                        os.remove(os.path.join(self.bin_dir, s))
+            return 0, "Successfully uninstalled"
         if "pip" in joined and "download" in argv:
             dest = argv[argv.index("--dest") + 1]
             os.makedirs(dest, exist_ok=True)
@@ -205,6 +220,10 @@ class FakeRunner(object):
                     os.path.isfile(os.path.join(self.site_root, pkg_init)):
                 return 0, ""
             return 1, "ModuleNotFoundError: %s" % mod
+        if argv[0].endswith("cops-agent") and "setup" in argv:
+            if self.fail_setup:
+                return 1, "setup failed"
+            return 0, "profile locked"
         if argv[0].endswith("cops-agent") and "profile-detect" in argv:
             return 0, json.dumps(self.profile_json)
         if argv[0].endswith("cops-agent") and "profile-reconcile" in argv:
@@ -865,6 +884,117 @@ class TestUpdaterApiState(unittest.TestCase):
         # conservative path; where systemctl answers, stale reconciles.
         if rec is not None and rec.get("state") == "failed":
             self.assertIn("stale", rec.get("detail", ""))
+
+
+class TestCleanReprovision(unittest.TestCase):
+    """Clean reprovision — the remove+reinstall path that Update All and
+    every operator profile change now ride.  The node uninstalls the
+    package, purges runtime state (agent_id survives), reinstalls the
+    exact wheel fresh, then `setup <profile>` locks the requested role."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="clean-")
+        self.jobs = os.path.join(self.root, "jobs")
+        self.site = os.path.join(self.root, "site-packages")
+        os.makedirs(self.site)
+        self.state = os.path.join(self.root, "state")
+        os.makedirs(self.state)
+        self.config = os.path.join(self.root, "agent.yml")
+        with open(self.config, "w") as fh:
+            fh.write("profile_mode: locked\nprofile: cpu\n"
+                     "server: https://edge.test:3836\n")
+        wf = {f: b"# %s\n" % f.encode() for f in AGENT_FILES}
+        wf["cops_agent/profile_detect.py"] = (
+            b"DETECTOR_SCHEMA_VERSION = 2\n")
+        self.wheel = make_wheel(
+            os.path.join(self.root,
+                         "cops_agent-1.1.0.dev17-py3-none-any.whl"),
+            "1.1.0.dev17", files=wf, entry_points=True)
+        # Runtime state the clean must purge — agent_id is the keep-set.
+        for f in ("profile-state.json", "collector-cache.json",
+                  "heartbeat.cursor"):
+            with open(os.path.join(self.state, f), "w") as fh:
+                fh.write("{}")
+        with open(os.path.join(self.state, "agent_id"), "w") as fh:
+            fh.write("agent-keepme")
+        os.makedirs(os.path.join(self.state, "queue.d"))
+
+    def _run(self, runner, **kw):
+        kw.setdefault("jobs_dir", self.jobs)
+        kw.setdefault("site_roots", [self.site])
+        kw.setdefault("skip_restart", True)
+        kw.setdefault("fetch", fake_fetch)
+        kw.setdefault("state_dir", self.state)
+        kw.setdefault("config_path", self.config)
+        return stager.run_staged("req-c1", "cops-agent", "1.1.0.dev17",
+                                 "https://edge.test:3836", runner=runner,
+                                 **kw)
+
+    def test_clean_same_version_reinstalls(self):
+        # Same version + healthy install: a NORMAL update would take
+        # ALREADY_CURRENT; clean forces the remove+reinstall path.
+        make_site(self.site, "1.1.0.dev17", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        runner = FakeRunner(self.wheel, self.site)
+        rec = self._run(runner, clean=True, profile="gpu")
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertEqual(rec.get("repair_mode"), "clean")
+        self.assertNotEqual(rec.get("stage"), "ALREADY_CURRENT")
+        # uninstall ran, purge ran, install used --ignore-installed.
+        self.assertTrue(runner.has("pip", "uninstall"))
+        self.assertTrue(runner.has("--ignore-installed"))
+        self.assertFalse(runner.has("--upgrade"))
+        # agent_id is the only survivor in the state dir.
+        self.assertEqual(sorted(os.listdir(self.state)), ["agent_id"])
+        self.assertIn("profile-state.json", rec.get("clean_purged") or [])
+        self.assertNotIn("agent_id", rec.get("clean_purged") or [])
+        # setup lands the requested profile before the restart.
+        self.assertTrue(runner.has("setup", "gpu"))
+        # Reinstalled package is healthy at the desired version.
+        post = pi.inspect_installation(site_roots=[self.site],
+                                       import_check=False)
+        self.assertEqual(post["state"], "healthy", post)
+        self.assertEqual(post["version"], "1.1.0.dev17")
+
+    def test_clean_purge_skipped_on_late_resume(self):
+        # A job interrupted post-install resumes past CLEAN_REMOVING —
+        # re-purging would destroy state the fresh install just wrote.
+        make_site(self.site, "1.1.0.dev17", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        os.makedirs(self.jobs)
+        staging = os.path.join(self.root, "staging", "req-c1")
+        os.makedirs(staging)
+        shutil.copy(self.wheel, staging)
+        with open(os.path.join(self.jobs, "req-c1.json"), "w") as fh:
+            json.dump({"request_id": "req-c1", "state": "running",
+                       "stage": "RESTARTING", "attempt": 1,
+                       "clean": True, "profile": "gpu",
+                       "desired_version": "1.1.0.dev17"}, fh)
+        runner = FakeRunner(self.wheel, self.site)
+        rec = self._run(runner, clean=True, profile="gpu")
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertFalse(runner.has("pip", "uninstall"))
+        self.assertIn("profile-state.json", os.listdir(self.state))
+
+    def test_profile_apply_failure_fails_job(self):
+        make_site(self.site, "1.1.0.dev17", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        runner = FakeRunner(self.wheel, self.site, fail_setup=True)
+        rec = self._run(runner, clean=True, profile="gpu")
+        self.assertEqual(rec["state"], "failed")
+        self.assertEqual(rec.get("reason"), "profile_apply_failed")
+
+    def test_normal_update_unchanged(self):
+        # Regression: a plain update keeps the in-place --upgrade path —
+        # no uninstall, no purge, no setup.
+        make_site(self.site, "1.1.0.dev17", entry_points=True,
+                  scripts=("cops-agent", "cops-exporter"))
+        runner = FakeRunner(self.wheel, self.site)
+        rec = self._run(runner)
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertEqual(rec.get("repair_mode"), "none")   # ALREADY_CURRENT
+        self.assertFalse(runner.has("uninstall"))
+        self.assertIn("profile-state.json", os.listdir(self.state))
 
 
 class TestPython36Compat(unittest.TestCase):
