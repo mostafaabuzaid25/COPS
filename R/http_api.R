@@ -392,7 +392,7 @@ cops_api_routes <- function() {
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/delete$",
          method = "POST", cap = "jobs:view", handler = cops_api_job_delete),
     list(pat = "^/api/v1/jobs/clear-terminal$",
-         method = "POST", cap = "jobs:view", handler = cops_api_jobs_clear),
+         method = "POST", cap = "jobs:manage", handler = cops_api_jobs_clear),
     list(pat = "^/api/v1/profile-jobs$", method = "GET",
          cap = "agent:read", handler = cops_api_profile_jobs),
     list(pat = "^/api/v1/dashboard/summary$", method = "GET",
