@@ -98,11 +98,23 @@ default:
       - workload:policy:manage
       - workload:finding:ack
       - workload:finding:suppress
+      # User accountability: profile cards, verified identity, warning
+      # notices, credit ledger review.  Reset/auto-send stay admin-gated.
+      - user:profile:view
+      - user:profile:manage
+      - user:warning:view
+      - user:warning:send
+      - user:warning:templates:manage
+      - user:warning:auto:manage
+      - user:warning:history:view
+      - reputation:credit:reset
+      - reputation:incident:review
     cops-agent-viewer:
       - agent:read
       - identity:read
       - vm:read
       - workload:view
+      - user:profile:view
     cops-admin:
       - "*"
     root:
