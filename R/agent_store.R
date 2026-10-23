@@ -2200,6 +2200,17 @@ cops_agent_install_command <- function(mode = "hostname") {
 cops_agent_install_begin <- function(role = "auto", hostname = "",
                                      asset_id = "", actor = "",
                                      mode = "hostname") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
+    return(list(ok = FALSE, error = list(
+      status = "forbidden",
+      message = "Permission denied: agent.enroll")))
+  }
+  hostname <- trimws(cops_or_dash(hostname, ""))
+  if (nzchar(hostname) &&
+      !grepl("^[A-Za-z0-9._-]{1,64}$", hostname)) {
+    return(list(ok = FALSE, error = list(
+      status = "invalid_hostname", message = "bad hostname")))
+  }
   version <- cops_agent_install_version()
   job_id <- paste0("inst-", sodium::bin2hex(sodium::random(6)))
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
@@ -2259,10 +2270,13 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
   version <- cops_agent_install_version()
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
-  # Node-initiated installs are unattributed — the rendered command
-  # carries no credential or signature; the audit trail holds the node
-  # source address instead.
+  # Node-initiated installs are unattributed by default — the rendered
+  # command carries no credential or signature.  The one attribution
+  # channel is server-side: a WAITING_FOR_NODE job pre-registered by an
+  # operator (cops_agent_install_begin) carries their username and the
+  # node's begin claims it below.
   job_actor <- "agent-bootstrap"
+  installed_by <- ""
 
   # Bind or create the install job.  Any open (non-terminal) install job
   # for this hostname is eligible — a re-run mid-install supersedes the
@@ -2282,8 +2296,15 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
       # Reuse the oldest waiting job for this node — keeps one lineage.
       ord <- order(vapply(same_host, function(j)
         cops_or_dash(j$created_at, ""), character(1)))
-      job_id <- cops_or_dash(same_host[[ord[1L]]]$job_id %||%
-                             same_host[[ord[1L]]]$id, "")
+      claimed <- same_host[[ord[1L]]]
+      job_id <- cops_or_dash(claimed$job_id %||% claimed$id, "")
+      # A pre-registered install names its operator; a node-opened job
+      # names the service principal.  Service accounts never count as
+      # installer attribution.
+      reg_by <- cops_or_dash(claimed$requested_by %||% claimed$actor, "")
+      if (nzchar(reg_by) &&
+          !grepl("^(agent-bootstrap|service:)", reg_by))
+        installed_by <- reg_by
       # Supersede any other waiting jobs for the same hostname.
       for (j in same_host[-ord[1L]]) {
         jid <- cops_or_dash(j$job_id %||% j$id, "")
@@ -2323,11 +2344,16 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
   cops_registry_close(con)
   bst <- cops_agent_bootstrap_create(
     job_id, role = role, hostname = hostname,
-    version = version, created_by = job_actor, ttl_sec = 1800L)
+    version = version,
+    created_by = if (nzchar(installed_by)) installed_by else job_actor,
+    ttl_sec = 1800L)
   cops_agent_install_job_stage(
     job_id, "BOOTSTRAP_STARTED",
-    sprintf("bootstrap session opened from %s",
-            if (nzchar(source_ip)) source_ip else "node"),
+    paste0(sprintf("bootstrap session opened from %s",
+                   if (nzchar(source_ip)) source_ip else "node"),
+           if (nzchar(installed_by))
+             sprintf(" — claimed install registered by %s", installed_by)
+           else ""),
     hostname = hostname)
   # Network facts ride the journal too — the Job shows which interface
   # the node selected (or why selection failed).
@@ -2362,6 +2388,7 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
     job_id = job_id, token = bst$token,
     expires_at = bst$expires_at, expires_in = bst$expires_in,
     version = version, role = role,
+    installed_by = installed_by,
     edge = cops_agent_edge_display(),
     ca_b64 = cops_agent_ca_b64(),
     ca_fingerprint = cops_agent_ca_fingerprint(),

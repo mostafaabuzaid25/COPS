@@ -627,8 +627,15 @@ curl --cacert /etc/cops-agent/ca.crt -fsSL https://cops-mgmt:3836/install.sh | b
 The curl URL carries **no credential** — nothing leaks into shell history,
 URL logs, proxy logs, or browser history.  The operator never copies a
 repo key, enrollment token, CA fingerprint, package version, or profile.
-Node-initiated installs are unattributed (`agent-bootstrap` is the job
-actor); the edge audit line records the node source address.
+
+**Installer attribution is server-side pre-registration.**  The panel's
+optional *Pre-register a node* field journals a `WAITING_FOR_NODE`
+install job carrying the operator as `actor`/`requested_by` (gated on
+`agent.enroll`).  When the node's `bootstrap-begin` reports a matching
+hostname it claims that job — `installed_by` resolves from the bound
+job row, never from a wire claim, so a node cannot self-declare an
+installer.  Unregistered installs stay unattributed (`agent-bootstrap`);
+the edge audit line records the node source address either way.
 
 **The agent installs into a per-host virtualenv.**  `install.sh` creates
 `/<hostname>_cops_agent/` (`python3 -m venv`, Python ≥ 3.6) and installs

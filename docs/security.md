@@ -205,6 +205,12 @@ no data-view grant receive an empty operational snapshot.
   resolver.  The deprecated
   `GET /cops-agent.sh/<bst-hex>` compatibility path remains for
   already-issued URLs only.
+- The rendered command carries **no signature**.  Installer attribution
+  is optional and purely server-side: an operator may pre-register a
+  hostname (`agent.enroll`-gated `agent.install` job); the node's
+  `bootstrap-begin` claims the waiting job by hostname and the
+  verified `requested_by` becomes `installed_by`.  A node cannot
+  self-declare an installer — no payload field is trusted for it.
 - The in-process browser-facing `/api/v1` surface (served inside Shiny
   by `cops_http_api`) centralizes mutation guards for
   `POST`/`PUT`/`PATCH`/`DELETE` after session auth + per-route

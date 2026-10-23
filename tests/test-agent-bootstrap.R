@@ -27,6 +27,8 @@ source(file.path(repo, "R", "ssh.R"))
 source(file.path(repo, "R", "collect.R"))
 source(file.path(repo, "R", "job_store.R"))
 source(file.path(repo, "R", "auth", "permissions.R"))
+# Test actors are trusted — permission checks are stubbed permissive.
+cops_is_permitted <- function(actor, perm, roles = NULL) TRUE
 source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "identity", "identity_resolver.R"))
 source(file.path(repo, "R", "identity", "identity_correlation.R"))
@@ -315,5 +317,31 @@ expect(grepl("^bst-", bg6$data$token),
 expect(grepl("bootstrap session opened from 10.0.0.50",
              j6$log %||% j6$message %||% "", fixed = TRUE),
        "journal records the node source address")
+
+# Pre-registration is the attribution channel: an operator-registered
+# WAITING_FOR_NODE job is claimed by the node's begin — installed_by
+# resolves server-side from the job, never from a wire claim.
+reg <- cops_agent_install_begin(hostname = "reg-node-01", actor = "op1")
+expect(isTRUE(reg$ok) && grepl("^inst-", reg$data$job_id),
+       "pre-registration journals a waiting install job")
+bg7 <- cops_agent_bootstrap_begin(hostname = "reg-node-01",
+                                  source_ip = "10.0.0.51")
+expect(isTRUE(bg7$ok), "begin claims the registered job")
+expect_equal(bg7$data$installed_by, "op1",
+             "claimed job attributes the install to the operator")
+expect_equal(bg7$data$job_id, reg$data$job_id,
+             "the registered job is reused — one lineage")
+bt <- cops_registry_query(con,
+  "SELECT created_by FROM bootstrap_tokens WHERE job_id = ?",
+  list(bg7$data$job_id))
+expect_equal(cops_registry_str(bt$created_by[1L]), "op1",
+             "bootstrap token created_by records the operator")
+
+# A node cannot self-declare attribution — no payload field can set it.
+bg8 <- cops_agent_bootstrap_begin(hostname = "forged-node-01",
+                                  source_ip = "10.0.0.52")
+expect(isTRUE(bg8$ok) &&
+       identical(bg8$data$installed_by, ""),
+       "no registration, no attribution — a node cannot claim a user")
 
 cat("agent bootstrap session tests: OK\n")

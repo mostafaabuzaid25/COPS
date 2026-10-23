@@ -31,8 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--install-sig isg-<user>.<expiry>.<hmac>` operator-attribution tail
   is gone: `{ curl -fsSL http://<mgmt>:3836/cops-agent.sh ||
   curl -fsSL http://<mgmt-ip>:3836/cops-agent.sh; } | sudo bash`.
-  Install jobs now record the `agent-bootstrap` service principal; the
-  edge audit line keeps the node source address.
+  Installer attribution moves server-side: the Enrollment panel's
+  optional *Pre-register a node* field journals a `WAITING_FOR_NODE`
+  job under the operator's name and the node's bootstrap-begin claims
+  it by hostname (`installed_by`).  Unregistered installs record the
+  `agent-bootstrap` service principal; the edge audit line keeps the
+  node source address either way.
 
 **Backend**
 
@@ -51,9 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values are inert.
 - The install-signature machinery is deleted end to end:
   `cops_install_sig_mint/verify/key`, `COPS_AGENT_INSTALL_SIG_TTL`,
-  `install.sh --install-sig` / `COPS_INSTALL_SIG`, the
-  `install_sig` bootstrap-begin field, and the `installed_by` audit
-  enrichment.
+  `install.sh --install-sig` / `COPS_INSTALL_SIG`, and the
+  `install_sig` bootstrap-begin field.  `installed_by` now resolves
+  from the claimed pre-registration job instead of a MAC'd wire claim.
 
 ### Fleet update drain, asset-name authority, and package-fetch diagnosis
 

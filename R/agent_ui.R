@@ -403,7 +403,21 @@ cops_agent_ui <- function(id) {
             "Install COPS Agent",
             subtitle = "Install the Target Agent on a new node — paste the command on the node, then watch progress in Jobs. No credential rides the command; the node opens its own bootstrap session.",
             icon_name = "rocket",
-            shiny::uiOutput(ns("install_out"))),
+            shiny::uiOutput(ns("install_out")),
+            shiny::tags$details(
+              class = "cops-advanced",
+              shiny::tags$summary(
+                "Pre-register a node (optional — attributes the install job to you)"),
+              shiny::div(class = "cops-agent-fleet-filters",
+                shiny::div(class = "cops-agent-fleet-search",
+                  shiny::textInput(ns("pre_host"), "Node hostname",
+                    placeholder = "the node's real hostname")),
+                shiny::div(class = "cops-agent-fleet-filter",
+                  shiny::br(),
+                  shiny::actionButton(ns("pre_register"),
+                    "Register install", icon = shiny::icon("clipboard-check"),
+                    class = "btn btn-sm btn-default"))),
+              shiny::uiOutput(ns("pre_register_out")))),
           cops_config_panel(
             "Pending enrollment",
             subtitle = "Assets that heartbeated or were imported but have not completed enrollment.",
@@ -897,6 +911,35 @@ cops_agent_server <- function(id, actor) {
         shiny::p(class = "cops-muted", style = "margin-top:8px",
           "Progress appears in Jobs as the node reports each stage ",
           "(network selection, profile detection, enrollment, verify)."))
+    })
+
+    # Pre-registration is the only installer-attribution channel: a
+    # WAITING_FOR_NODE job journaled for this hostname carries the
+    # operator as actor; the node's bootstrap-begin claims it — nothing
+    # rides the rendered command.
+    pre_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$pre_register, {
+      hn <- trimws(cops_or_dash(input$pre_host, ""))
+      if (!nzchar(hn)) {
+        pre_state(list(ok = FALSE,
+                       error = list(message = "hostname required")))
+        return()
+      }
+      pre_state(cops_agent_install_begin(
+        hostname = hn, actor = who()))
+    })
+    output$pre_register_out <- shiny::renderUI({
+      res <- pre_state()
+      if (is.null(res)) return(NULL)
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(cops_or_dash(
+          res$error$message %||% res$message, "registration failed"),
+          "bad"))
+      }
+      cops_ds_alert(sprintf(
+        "Install job %s is waiting for %s — run the install command on the node; it claims this job (install attributed to you).",
+        cops_or_dash(res$data$job_id),
+        cops_or_dash(input$pre_host)), "good")
     })
 
     repokeys <- shiny::reactiveVal(data.frame())
