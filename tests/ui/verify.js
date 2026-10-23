@@ -1246,11 +1246,11 @@ async function waitBadge(page, re, timeout) {
     .catch(e => check('screenshot agents tab', false, e.message));
 
   // ---------- Agents → Updates workspace ------------------------------------
-  // Fixture seeds wheels 1.2.0 (production, AVAILABLE) and 1.2.1 (canary,
-  // AVAILABLE) plus a canary-channel and an automatic production-channel
-  // asset, so the canary preview must exclude production assets with
-  // channel_mismatch until the audited override is ticked.
-  step('Agents → Updates workspace (preview + audited override)');
+  // One update channel (production): the fixture seeds wheels 1.2.0 and
+  // 1.2.1 (both production, AVAILABLE) plus notify/automatic assets, so
+  // the fleet preview excludes policy_manual/policy_notify/policy_pinned
+  // — and the channel picker + channel-override controls must NOT exist.
+  step('Agents → Updates workspace (preview, single channel)');
   await page.click('.cops-config-root a[data-value="Agents"]',
                    { timeout: 10000 }).catch(() => null);
   await page.waitForTimeout(800);
@@ -1258,8 +1258,16 @@ async function waitBadge(page, re, timeout) {
     .catch(() => null);
   await page.waitForSelector('#agent_mgmt-upd_release', { timeout: 15000 })
     .catch(() => null);
+  // Single-channel contract — the retired controls are simply absent.
+  check('no channel picker on the update form',
+        await evalSafe(page,
+          () => !document.getElementById('agent_mgmt-upd_channel'), true));
+  check('no channel-override control on the update form',
+        await evalSafe(page,
+          () => !document.getElementById('agent_mgmt-upd_override_flag'),
+          true));
   // Release choices arrive via a server updateSelectInput — wait for the
-  // canary option to exist in the selectize before setting it.
+  // option to exist in the selectize before setting it.
   await page.waitForFunction(
     () => {
       const s = document.getElementById('agent_mgmt-upd_release');
@@ -1276,10 +1284,10 @@ async function waitBadge(page, re, timeout) {
     await evalSafe(page, () =>
       Shiny.setInputValue('agent_mgmt-upd_release', '1.2.1'), null);
   }
-  check('updates release picker selects canary release',
+  check('updates release picker selects production release',
         relNow === '1.2.1' || relPicked !== 'err',
         'selectize=' + relPicked + ' value=' + relNow);
-  // Wait for the debounced preview to render the canary release before
+  // Wait for the debounced preview to render the release before
   // sampling — the round-trip is server-side and can outlive a fixed nap.
   await page.waitForFunction(
     () => {
@@ -1292,46 +1300,27 @@ async function waitBadge(page, re, timeout) {
     const el = document.getElementById('agent_mgmt-upd_preview');
     return el ? (el.innerText || '') : '';
   }, '');
-  check('preview shows channel_mismatch exclusion',
-        /channel mismatch/i.test(prev1), prev1.slice(0, 200));
+  check('preview shows policy-based exclusions',
+        /policy/i.test(prev1) && !/channel mismatch/i.test(prev1),
+        prev1.slice(0, 200));
+  check('preview shows no channel column',
+        !/\bchannel\b/i.test(prev1), prev1.slice(0, 200));
   const goEnabled = await evalSafe(page, () => {
     const b = document.getElementById('agent_mgmt-upd_go');
     return b ? !b.disabled : null;
   }, null);
   check('Update button enabled after valid preview', goEnabled === true);
-  await page.waitForSelector('#agent_mgmt-upd_override_flag',
-    { timeout: 10000 }).catch(() => null);
-  await page.click('#agent_mgmt-upd_override_flag').catch(() => null);
-  const ovrTicked = await evalSafe(page, () => {
-    const c = document.getElementById('agent_mgmt-upd_override_flag');
-    return c ? !!c.checked : null;
-  }, null);
-  check('override checkbox ticks', ovrTicked === true,
-        String(ovrTicked));
-  await page.waitForFunction(
-    prev1txt => {
-      const el = document.getElementById('agent_mgmt-upd_preview');
-      return el && (el.innerText || '') !== prev1txt;
-    }, prev1, { timeout: 20000 }).catch(() => null);
-  const prev2 = await evalSafe(page, () => {
-    const el = document.getElementById('agent_mgmt-upd_preview');
-    return el ? (el.innerText || '') : '';
-  }, '');
-  check('override changes the eligibility preview', prev2 !== prev1,
-        prev2.slice(0, 200));
   await page.screenshot({ path: path.join(OUT, 'agents-updates.png') })
     .catch(() => null);
   await page.click('#agent_mgmt-upd_go').catch(() => null);
   const updModal = await page.waitForSelector('.cops-confirm-modal',
     { timeout: 8000 }).then(() => true).catch(() => false);
   check('update dispatch stages confirm overlay', updModal);
-  check('update overlay carries red audited-override warning',
+  check('update overlay carries no channel-override warning',
         await evalSafe(page, () => {
           const m = document.querySelector('.cops-confirm-modal');
           if (!m) return false;
-          const t = m.innerText || '';
-          const red = m.querySelector('[style*="c0392b"], [style*="color"]');
-          return /override/i.test(t) && /audit/i.test(t) && !!red;
+          return !/channel override/i.test(m.innerText || '');
         }, false));
   await page.click('#agent_mgmt-upd_cancel').catch(() => null);
   await page.waitForSelector('.cops-confirm-overlay',

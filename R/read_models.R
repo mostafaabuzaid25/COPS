@@ -1258,31 +1258,6 @@ cops_pending_assets <- function(limit = 250L, con = NULL) {
     "LIMIT %d"), lim)), error = function(e) NULL)
 }
 
-#' Release-rollout aggregates per update channel — one grouped scan.
-#' "current" keeps the historical literal installed==desired comparison
-#' (a 'latest' desire is never counted current until the agent reports
-#' the resolved version as installed).
-cops_rollout_channel_counts <- function(con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  df <- tryCatch(cops_registry_query(con, paste0(
-    "SELECT lower(COALESCE(update_channel,'')) ch, COUNT(*) n, ",
-    "SUM(CASE WHEN COALESCE(desired_version,'') != '' ",
-    "         AND COALESCE(installed_version,'') = desired_version ",
-    "         THEN 1 ELSE 0 END) current, ",
-    "SUM(CASE WHEN COALESCE(update_policy,'') = 'manual' ",
-    "         THEN 1 ELSE 0 END) manual, ",
-    "SUM(CASE WHEN COALESCE(update_policy,'') = 'pinned' ",
-    "         THEN 1 ELSE 0 END) pinned ",
-    "FROM assets GROUP BY ch")), error = function(e) NULL)
-  if (is.null(df)) return(list())
-  stats::setNames(lapply(seq_len(nrow(df)), function(i)
-    list(n = as.integer(df$n[i]), current = as.integer(df$current[i]),
-         manual = as.integer(df$manual[i]),
-         pinned = as.integer(df$pinned[i]))), df$ch)
-}
-
 #' Bounded asset picker choices for the Updates/Policy tabs —
 #' "<host> — <asset_id>" labels keyed by asset_id.  The full fleet never
 #' loads just to fill a dropdown.

@@ -1549,6 +1549,8 @@ cops_agent_release_register <- function(version, channel = "production",
                                         state = "AVAILABLE") {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
+  # One update channel — releases are always registered on production.
+  channel <- "production"
   cops_registry_exec(con,
     "INSERT INTO releases (version, channel, notes, state, registered_by,
                            registered_at)

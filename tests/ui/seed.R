@@ -412,7 +412,7 @@ seed_asset("as-comp342", "agent-comp342", "comp342", status = "healthy",
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "8", height = "1",
            bmc_ip = "192.0.2.42", agent_bmc_ip = "192.0.2.42",
-           detected_profile = "cpu", update_channel = "canary",
+           detected_profile = "cpu", update_channel = "production",
            update_policy = "notify")
 seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
            last_seen = ago(45),
@@ -489,9 +489,9 @@ seed_asset("as-certexp01", "agent-certexp01", "certexp01",
            agent_bmc_ip = "198.51.100.71", cert_days = 10)
 
 # Agent Updates workspace fixture: two wheels in the fixture package index
-# (COPS_AGENT_REPO_DIR points inside $WORK) with a registered production
-# release and a registered canary release, so the eligibility preview can
-# show channel_mismatch exclusions against the production-channel fleet.
+# (COPS_AGENT_REPO_DIR points inside $WORK) with two registered production
+# releases, so the eligibility preview can show policy exclusions against
+# the fleet.
 repo_dir <- file.path(Sys.getenv("COPS_AGENT_REPO_DIR"),
                       "pypi", "packages")
 dir.create(repo_dir, recursive = TRUE, showWarnings = FALSE)
@@ -507,15 +507,14 @@ DBI::dbExecute(reg_con, paste0(
   "INSERT OR REPLACE INTO releases ",
   "(version, channel, notes, state, registered_by, registered_at) ",
   "VALUES (?,?,?,?,?,?)"),
-  params = list("1.2.1", "canary", "ui fixture", "AVAILABLE",
+  params = list("1.2.1", "production", "ui fixture", "AVAILABLE",
                 "seed", now_fixture))
-# A canary-policy asset so the canary preview still has one eligible row.
-seed_asset("as-canary01", "agent-canary01", "canary01", status = "healthy",
+# A notify-policy asset — eligible only for manual single-asset updates.
+seed_asset("as-notify01", "agent-notify01", "notify01", status = "healthy",
            last_seen = ago(40), detected_profile = "cpu",
-           update_channel = "canary", update_policy = "canary",
+           update_channel = "production", update_policy = "notify",
            agent_bmc_ip = "198.51.100.72")
-# An automatic production asset — excluded channel_mismatch by a canary
-# release until the audited override is ticked.
+# An automatic production asset — eligible for fleet Update All.
 seed_asset("as-auto01", "agent-auto01", "auto01", status = "healthy",
            last_seen = ago(35), detected_profile = "cpu",
            update_channel = "production", update_policy = "automatic",

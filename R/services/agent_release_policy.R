@@ -1,101 +1,76 @@
 # =============================================================================
-# R/services/agent_release_policy.R — the ONE update channel/ring/eligibility
-# authority for Target Agent releases.  Single-asset update, fleet Update-All,
-# and the rollout engine all resolve through cops_update_eligibility(); no
-# caller keeps its own skip list.  Source BEFORE agent_update_service.R.
+# R/services/agent_release_policy.R — the ONE update eligibility authority for
+# Target Agent releases.  Single-asset update, fleet Update-All, and the
+# rollout engine all resolve through cops_update_eligibility(); no caller keeps
+# its own skip list.  Source BEFORE agent_update_service.R.
+#
+# Channel model: ONE update channel — "production".  Development happens on
+# the Development git branch; published wheels are registered production
+# releases.  There are no dev/canary channels, no channel pickers, and no
+# channel-override path — the registered release is the only update route.
 # =============================================================================
 
-COPS_UPDATE_CHANNELS <- c("production", "canary", "development")
-COPS_UPDATE_POLICIES <- c("manual", "notify", "canary", "automatic", "pinned")
+COPS_UPDATE_CHANNELS <- "production"
+COPS_UPDATE_POLICIES <- c("manual", "notify", "automatic", "pinned")
 COPS_UPDATE_RINGS <- paste0("ring", 0:5)
 
-# Audience lattice: a release on channel C may reach assets whose channel is at
-# or below C's stability.  A development release never reaches production.
-COPS_UPDATE_CHANNEL_AUDIENCE <- list(
-  production  = c("production", "canary", "development"),
-  canary      = c("canary", "development"),
-  development = "development")
-
-#' Channel token: trim/lower; blank or unknown collapses to production.
+#' Channel token: the fleet has exactly one channel — every spelling
+#' (legacy canary/development included) resolves to production.
 cops_update_channel_normalize <- function(x) {
-  ch <- tolower(trimws(cops_or_dash(as.character(x %||% "")[1L], "")))
-  if (ch %in% COPS_UPDATE_CHANNELS) ch else "production"
+  "production"
 }
 
 #' Per-asset update policy token: trim/lower; blank or unknown is manual —
-#' the most conservative policy is the failure default.
+#' the most conservative policy is the failure default.  A legacy "canary"
+#' policy folds to automatic: early-wave semantics died with the channel.
 cops_update_policy_normalize <- function(x) {
   p <- tolower(trimws(cops_or_dash(as.character(x %||% "")[1L], "")))
+  if (identical(p, "canary")) return("automatic")
   if (p %in% COPS_UPDATE_POLICIES) p else "manual"
 }
 
-#' TRUE when a release on release_channel may reach an asset on asset_channel.
+#' Kept for call-site compatibility — one channel means every registered
+#' release may reach every asset.
 cops_update_channel_allows <- function(release_channel, asset_channel) {
-  rc <- cops_update_channel_normalize(release_channel)
-  cops_update_channel_normalize(asset_channel) %in%
-    (COPS_UPDATE_CHANNEL_AUDIENCE[[rc]] %||% character(0))
+  TRUE
 }
 
-#' Registered channel for an exact version; an unregistered wheel is a
-#' development build by definition.
+#' Registered channel for an exact version — always production.
 cops_update_release_channel <- function(version, con = NULL) {
-  v <- cops_or_dash(as.character(version %||% "")[1L], "")
-  if (!nzchar(v)) return("development")
-  own <- is.null(con)
-  if (own) {
-    con <- tryCatch(cops_registry_db(), error = function(e) NULL)
-    if (is.null(con)) return("development")
-    tryCatch(cops_registry_init(con), error = function(e) NULL)
-    on.exit(tryCatch(cops_registry_close(con), error = function(e) NULL))
-  }
-  rel <- tryCatch(cops_registry_query(
-    con, "SELECT channel FROM releases WHERE version = ?", list(v)),
-    error = function(e) data.frame())
-  if (!is.data.frame(rel) || !nrow(rel)) return("development")
-  cops_update_channel_normalize(rel$channel[1L])
+  "production"
 }
 
 #' Rollout ring for an asset: profile through the canonical registry
-#' (never a local alias map) plus the canary early-wave slot.  ring0 is
-#' the generic sacrificial ring; ring1 is the canary-channel server wave;
+#' (never a local alias map).  ring0 is the generic sacrificial ring;
 #' infra/head profiles land in the high rings so they update last.
+#' `asset_channel` is accepted and ignored — one channel, one route.
 cops_update_ring_for <- function(profile, asset_channel = "production") {
   p <- cops_profile_normalize(profile)
-  ring <- if (identical(p, "auto")) "ring0"
-    else if (p %in% c("cpu", "gpu", "smp", "storage", "dtn")) "ring2"
-    else if (p %in% c("cluster-login", "management")) "ring4"
-    else if (p %in% c("cluster-head", "controller")) "ring5"
-    else "ring2"
-  if (identical(ring, "ring2") &&
-      identical(cops_update_channel_normalize(asset_channel), "canary"))
-    return("ring1")
-  ring
+  if (identical(p, "auto")) "ring0"
+  else if (p %in% c("cpu", "gpu", "smp", "storage", "dtn")) "ring2"
+  else if (p %in% c("cluster-login", "management")) "ring4"
+  else if (p %in% c("cluster-head", "controller")) "ring5"
+  else "ring2"
 }
 
 #' One eligibility verdict for every update surface.  `mode` selects the
 #' caller's strictness: "manual" (single-asset, operator-driven) allows
-#' manual/notify policies and honors override_channel; "fleet" (Update-All)
-#' drops manual/notify but still honors an explicit override; "rollout"
-#' (engine) never honors an override — a canary/dev release can never ride
-#' the automatic rings onto a production asset.
+#' manual/notify policies and an already-current dispatch; "fleet"
+#' (Update-All) drops manual/notify; "rollout" (engine) is the fleet
+#' sweep the collector tick drives.
 #'
 #' Returns list(eligible, reason, detail) with reason one of "ok",
 #' "no_agent", "status_ineligible", "policy_pinned", "policy_manual",
-#' "policy_notify", "channel_mismatch", "already_current".
+#' "policy_notify", "already_current".
 cops_update_eligibility <- function(asset, version, release_channel,
-                                    mode = c("manual", "fleet", "rollout"),
-                                    override_channel = FALSE) {
+                                    mode = c("manual", "fleet", "rollout")) {
   mode <- match.arg(mode)
   v <- .cops_update_eligibility_vec(
     agent_id = asset$agent_id %||% "",
     status = asset$status %||% "",
     update_policy = asset$update_policy %||% "",
-    update_channel = asset$update_channel %||% "",
     installed_version = asset$installed_version %||% "",
-    version = version, release_channel = release_channel,
-    mode = mode, override_channel = override_channel)
-  ac <- cops_update_channel_normalize(asset$update_channel)
-  rc <- cops_update_channel_normalize(release_channel)
+    version = version, mode = mode)
   detail <- switch(v$reason[1L],
     no_agent = "asset has no enrolled agent",
     status_ineligible = sprintf("status %s is not agent-updateable",
@@ -103,8 +78,6 @@ cops_update_eligibility <- function(asset, version, release_channel,
     policy_pinned = "asset update policy is pinned",
     policy_manual = "asset update policy is manual",
     policy_notify = "asset update policy is notify",
-    channel_mismatch = sprintf(
-      "release channel %s cannot reach asset channel %s", rc, ac),
     already_current = "installed version already matches",
     "")
   list(eligible = v$eligible[1L], reason = v$reason[1L], detail = detail)
@@ -115,20 +88,15 @@ cops_update_eligibility <- function(asset, version, release_channel,
 # instead of materializing a data.frame per row.  Same reason order as
 # the scalar contract.
 .cops_update_eligibility_vec <- function(agent_id, status, update_policy,
-                                         update_channel, installed_version,
-                                         version, release_channel,
-                                         mode, override_channel) {
+                                         installed_version, version, mode) {
   n <- max(length(agent_id), length(status), length(update_policy),
-           length(update_channel), length(installed_version), 1L)
+           length(installed_version), 1L)
   take <- function(x) rep_len(as.character(x %||% ""), n)
   agid <- take(agent_id)
   st <- tolower(take(status))
   pol <- vapply(take(update_policy), cops_update_policy_normalize,
                 character(1), USE.NAMES = FALSE)
-  ac <- vapply(take(update_channel), cops_update_channel_normalize,
-               character(1), USE.NAMES = FALSE)
   iv <- take(installed_version)
-  rc <- cops_update_channel_normalize(release_channel)
   reason <- rep("ok", n)
   set <- function(mask, value) {
     pending <- reason == "ok"
@@ -142,10 +110,6 @@ cops_update_eligibility <- function(asset, version, release_channel,
     set(pol == "manual", "policy_manual")
     set(pol == "notify", "policy_notify")
   }
-  mismatch <- !vapply(ac, function(x) cops_update_channel_allows(rc, x),
-                      logical(1), USE.NAMES = FALSE)
-  if (!(mode != "rollout" && isTRUE(override_channel)))
-    set(mismatch, "channel_mismatch")
   current <- !is.na(iv) & nzchar(iv) &
     vapply(iv, cops_agent_version_eq, logical(1), b = version,
            USE.NAMES = FALSE)
@@ -158,12 +122,12 @@ cops_update_eligibility <- function(asset, version, release_channel,
 #' Fleet-wide plan for one version — the single enumeration behind
 #' Update-All, rollout rings, and the update preview.  Returns the
 #' eligible/excluded split with per-reason and per-ring counts.
+#' `release_channel`/`override_channel` arguments are accepted and
+#' ignored — there is one channel and nothing to override.
 cops_update_fleet_plan <- function(version, release_channel = NULL,
-                                   mode = "fleet", override_channel = FALSE,
+                                   mode = "fleet", override_channel = NULL,
                                    fleet = NULL) {
   version <- cops_or_dash(as.character(version %||% "")[1L], "")
-  release_channel <- cops_update_channel_normalize(
-    release_channel %||% cops_update_release_channel(version))
   if (is.null(fleet)) fleet <- cops_agent_fleet()
   cols <- c("asset_id", "hostname", "profile", "update_channel",
             "update_policy", "installed_version", "ring", "reason")
@@ -182,24 +146,21 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
                        col("os_hostname"))
     hostname[!nzchar(hostname) | is.na(hostname)] <-
       aid[!nzchar(hostname) | is.na(hostname)]
-    chn <- col("update_channel")
     el <- .cops_update_eligibility_vec(
       agent_id = col("agent_id"), status = col("status"),
-      update_policy = col("update_policy"), update_channel = chn,
+      update_policy = col("update_policy"),
       installed_version = col("installed_version"),
-      version = version, release_channel = release_channel,
-      mode = mode, override_channel = override_channel)
+      version = version, mode = mode)
     all <- data.frame(
       asset_id = aid, hostname = hostname,
       profile = ifelse(nzchar(col("profile")), col("profile"), "auto"),
-      update_channel = vapply(chn, cops_update_channel_normalize,
-                              character(1), USE.NAMES = FALSE),
+      update_channel = "production",
       update_policy = vapply(col("update_policy"),
                              cops_update_policy_normalize,
                              character(1), USE.NAMES = FALSE),
       installed_version = col("installed_version"),
-      ring = mapply(cops_update_ring_for, col("profile"), chn,
-                    USE.NAMES = FALSE),
+      ring = vapply(col("profile"), cops_update_ring_for,
+                    character(1), USE.NAMES = FALSE),
       reason = el$reason,
       stringsAsFactors = FALSE)
     eligible <- all[el$eligible, , drop = FALSE]
@@ -214,8 +175,7 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
     rt <- table(eligible$ring)
     by_ring[names(rt)] <- as.integer(rt)
   }
-  list(version = version, channel = release_channel, mode = mode,
-       override_channel = isTRUE(override_channel),
+  list(version = version, channel = "production", mode = mode,
        eligible = eligible, excluded = excluded,
        counts = list(total = nrow(eligible) + nrow(excluded),
                      eligible = nrow(eligible),
@@ -225,10 +185,10 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
 }
 
 #' Select choices for the Agent Updates release picker: one entry per
-#' published wheel, newest first, labelled "<version> · <channel> ·
-#' <state>" from the releases registry (unregistered wheels are
-#' development releases) — plus a leading "latest" sentinel that resolves
-#' on the selected channel at dispatch time.
+#' published wheel, newest first, labelled "<version> · <state>" from
+#' the releases registry (unregistered wheels are unregistered builds)
+#' — plus a leading "latest" sentinel that resolves to the newest
+#' AVAILABLE production release at dispatch time.
 cops_agent_release_choices <- function() {
   pkg_dir <- file.path(
     Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
@@ -242,12 +202,10 @@ cops_agent_release_choices <- function() {
   lbl <- vapply(vers, function(v) {
     if (is.data.frame(rel) && nrow(rel) && v %in% rel$version) {
       i <- match(v, rel$version)
-      sprintf("%s · %s · %s", v,
-              cops_update_channel_normalize(rel$channel[i]),
-              cops_or_dash(rel$state[i], "AVAILABLE"))
+      sprintf("%s · %s", v, cops_or_dash(rel$state[i], "AVAILABLE"))
     } else {
-      sprintf("%s · development · unregistered", v)
+      sprintf("%s · unregistered", v)
     }
   }, character(1))
-  c("Latest on channel" = "latest", stats::setNames(vers, lbl))
+  c("Latest release" = "latest", stats::setNames(vers, lbl))
 }

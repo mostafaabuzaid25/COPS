@@ -160,25 +160,13 @@ cops_job_child_write <- function(con, jc, child_id, asset_id, state,
 
 cops_job_run_agent_update_all <- function(jc) {
   version <- cops_or_dash(jc$parameters$version, "latest")
-  channel <- cops_or_dash(jc$parameters$channel, "production")
-  override_channel <- isTRUE(jc$parameters$override_channel)
-  gate <- cops_agent_update_resolve_version(version, channel)
+  gate <- cops_agent_update_resolve_version(version)
   if (!isTRUE(gate$ok))
     return(list(state = "failed", error_code = gate$error_code,
                 message = gate$reason))
   version <- gate$version
-  channel <- cops_or_dash(gate$channel, channel)
-  plan <- cops_update_fleet_plan(version, release_channel = channel,
-                                 mode = "fleet",
-                                 override_channel = override_channel)
-  if (isTRUE(override_channel)) {
-    tryCatch(cops_audit_log(
-      "agent.update_all.channel_override", target = jc$job_id,
-      reason = sprintf("version=%s release_channel=%s",
-                       version, plan$channel),
-      result = "sweep", actor = jc$actor, email = FALSE),
-      error = function(e) NULL)
-  }
+  plan <- cops_update_fleet_plan(version, release_channel = "production",
+                                 mode = "fleet")
   if (!plan$counts$total)
     return(list(state = "failed", error_code = "EMPTY_FLEET",
                 message = "no enrolled agents"))
@@ -198,9 +186,8 @@ cops_job_run_agent_update_all <- function(jc) {
         jc$emit("node_started", sprintf("update dispatch: %s", aid),
                 "DISPATCHING")
         r <- tryCatch(cops_svc_agent_update(
-          aid, version, channel, actor = jc$actor,
+          aid, version, "production", actor = jc$actor,
           group_id = jc$job_id,
-          override_channel = override_channel,
           clean = TRUE), error = function(e)
           list(ok = FALSE, error = list(message = conditionMessage(e))))
         if (isTRUE(r$ok)) {
@@ -226,7 +213,7 @@ cops_job_run_agent_update_all <- function(jc) {
   list(state = "waiting", stage = "VERIFYING",
        message = sprintf("dispatched %d/%d update jobs — children verify via heartbeat",
                          res$done - res$failed, res$total),
-       result = list(version = version, channel = channel,
+       result = list(version = version, channel = "production",
                      dispatched = res$done - res$failed,
                      failed = res$failed, skipped = skipped,
                      by_reason = plan$counts$by_reason,
@@ -240,15 +227,12 @@ cops_job_run_agent_update_all <- function(jc) {
 cops_job_run_agent_update <- function(jc) {
   aid <- cops_or_dash(jc$parameters$asset_id, jc$asset_id)
   version <- cops_or_dash(jc$parameters$version, "latest")
-  channel <- cops_or_dash(jc$parameters$channel, "production")
   if (!nzchar(aid))
     return(list(state = "failed", error_code = "INVALID_REQUEST",
                 message = "asset_id required"))
   jc$set_stage("DISPATCHING", sprintf("update %s -> %s", aid, version))
-  r <- cops_svc_agent_update(aid, version, channel, actor = jc$actor,
-                             parent_id = jc$job_id,
-                             override_channel =
-                               isTRUE(jc$parameters$override_channel))
+  r <- cops_svc_agent_update(aid, version, "production", actor = jc$actor,
+                             parent_id = jc$job_id)
   if (!isTRUE(r$ok))
     return(list(state = "failed",
                 error_code = cops_or_dash(r$data$error_code, "DISPATCH"),

@@ -129,31 +129,30 @@ cops_svc_repo_key_revoke <- function(key, actor = "") {
   list(ok = TRUE, data = list(revoked = TRUE))
 }
 
-#' Set an asset's update policy + channel (fleet Policies tab).
-cops_svc_agent_policy <- function(asset_id, policy, channel, actor = "") {
+#' Set an asset's update policy (fleet Policies tab).  One update
+#' channel — production — so the write also normalizes the stored
+#' channel on assets carrying a legacy canary/development value.
+cops_svc_agent_policy <- function(asset_id, policy, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage)) {
     return(cops_error("forbidden", "Permission denied: agent.manage"))
   }
-  policy <- as.character(policy)[1L]
-  channel <- as.character(channel)[1L]
-  if (!policy %in% c("manual", "notify", "canary", "automatic", "pinned")) {
+  policy <- tolower(trimws(as.character(policy %||% "")[1L]))
+  # Legacy "canary" policy folds to automatic — early-wave semantics
+  # died with the channel.
+  if (identical(policy, "canary")) policy <- "automatic"
+  if (!policy %in% COPS_UPDATE_POLICIES) {
     return(cops_error("invalid_request", "unknown update policy"))
-  }
-  if (!channel %in% c("production", "canary", "development")) {
-    return(cops_error("invalid_request", "unknown channel"))
   }
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
   cops_registry_upsert_asset(list(
     asset_id = asset$asset_id, update_policy = policy,
-    update_channel = channel))
+    update_channel = "production"))
   tryCatch(cops_audit_api_action(actor, asset$asset_id, "agent.policy",
-                                 "agent.fleet", "ok",
-                                 sprintf("%s/%s", policy, channel)),
+                                 "agent.fleet", "ok", policy),
            error = function(e) NULL)
   list(ok = TRUE, data = list(asset_id = asset$asset_id,
-                              update_policy = policy,
-                              update_channel = channel))
+                              update_policy = policy))
 }
 
 #' Heartbeat intake — no UI permission (the agent authenticates by

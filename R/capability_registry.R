@@ -124,11 +124,8 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "config/agents",
        control = "upd_preview",
        browser_test = "cops-ui-verify:agents"),
-  list(id = "agent.update.channel_override", user_facing = TRUE,
-       permission = "agent.update",
-       ui_surface = "config/agents",
-       control = "upd_override",
-       browser_test = "cops-ui-verify:agents"),
+  # (agent.update.channel_override retired — one production channel, no
+  # override control exists to expose)
   # Users & Workloads workspace (Phase 5a backend; UI lands next
   # handoff).  Controls are declared in R/workload_ui.R's stub surface;
   # browser coverage arrives with the workloads-basic scenario.

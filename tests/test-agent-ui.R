@@ -82,12 +82,13 @@ expect(nrow(fleet) == 3L, sprintf("fleet must have 3 assets, got %d",
                                   nrow(fleet)))
 disp <- cops_agent_fleet_display(fleet, cops_agent_alias_map())
 expect(all(c("Node", "Profile", "Location", "State", "Agent", "Installed",
-             "Release", "Channel", "Policy", "Last Seen", "Cluster",
+             "Release", "Policy", "Last Seen", "Cluster",
              "Slurm Name", "SSH Host", "Certificate", "Update",
              "Identities") %in% names(disp)),
        "fleet display must expose the spec column set")
-expect(!any(c("Role", "Detected", "Effective", "Mode") %in% names(disp)),
-       "no parallel classification columns may remain")
+expect(!any(c("Role", "Detected", "Effective", "Mode", "Channel")
+            %in% names(disp)),
+       "no parallel classification or channel columns may remain")
 row <- disp[disp$Node == "alpha01", ]
 expect(nrow(row) == 1L, "alpha01 must appear once in the fleet table")
 expect(identical(row$`Slurm Name`, "worker-Z9"),
@@ -140,9 +141,9 @@ expect(grepl("Agent version", detail_html, fixed = TRUE) &&
 expect(grepl("Certificate", detail_html, fixed = TRUE) &&
        grepl("Valid", detail_html, fixed = TRUE),
        "detail UI must show certificate state")
-expect(grepl("Update channel", detail_html, fixed = TRUE) &&
-       grepl("production", detail_html, fixed = TRUE),
-       "detail UI must show update channel/policy")
+expect(grepl("Update policy", detail_html, fixed = TRUE) &&
+       !grepl("Update channel", detail_html, fixed = TRUE),
+       "detail UI must show update policy only — one channel exists")
 expect(grepl("agent_update_node", detail_html, fixed = TRUE),
        "detail UI must render the Update Agent action")
 expect(!grepl("agent_reboot", detail_html, fixed = TRUE),
@@ -365,31 +366,37 @@ cops_registry_close(con)
 
 choices <- cops_agent_release_choices()
 expect(is.character(choices) && unname(choices)[1] == "latest" &&
-       identical(names(choices)[1], "Latest on channel"),
-       "release choices must lead with 'Latest on channel'")
+       identical(names(choices)[1], "Latest release"),
+       "release choices must lead with 'Latest release'")
 vers <- unname(choices[choices != "latest"])
 expect(identical(vers, c("1.2.1", "1.2.0", "1.1.9")),
        "release choices must order newest wheel first")
-expect(grepl("development · unregistered", names(choices)[2],
-             fixed = TRUE),
-       "unregistered wheels must label as development")
-expect(grepl("production · AVAILABLE", names(choices)[3], fixed = TRUE),
-       "registered wheels must label with channel and state")
+expect(grepl("unregistered", names(choices)[2], fixed = TRUE),
+       "unregistered wheels must label as unregistered")
+expect(grepl("1.2.0 · AVAILABLE", names(choices)[3], fixed = TRUE),
+       "registered wheels must label with version and state")
+expect(!any(grepl("channel|canary|development", names(choices),
+                  ignore.case = TRUE)),
+       "release labels carry no channel text — one channel exists")
 
 ui_html <- as.character(cops_agent_ui("agents"))
 for (id in c("agents-upd_release", "agents-upd_mode",
-             "agents-upd_override", "agents-upd_preview",
+             "agents-upd_preview",
              "agents-upd_go_ui")) {
   expect(grepl(id, ui_html, fixed = TRUE),
          paste("Updates workspace must render control", id))
 }
-expect(!grepl("agents-upd_version", ui_html, fixed = TRUE),
-       "free-text version input must be gone from the Updates workspace")
+for (id in c("agents-upd_channel", "agents-upd_override",
+             "agents-upd_channel_note", "agents-upd_version",
+             "agents-pol_channel")) {
+  expect(!grepl(id, ui_html, fixed = TRUE),
+         paste("retired channel control must NOT render:", id))
+}
 
 # Policies merged into the Fleet tab — the panel renders, the standalone
 # "Policies" tab is gone, and policy controls sit after the fleet table.
 for (id in c("agents-pol_asset_ui", "agents-pol_policy",
-             "agents-pol_channel", "agents-pol_apply")) {
+             "agents-pol_apply")) {
   expect(grepl(id, ui_html, fixed = TRUE),
          paste("Update-policy control must render in Fleet tab:", id))
 }

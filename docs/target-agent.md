@@ -480,32 +480,30 @@ a `pending apply` marker appears under the selector while desired and
 reported values differ.
 
 **Release policy** lives in `R/services/agent_release_policy.R` — the one
-authority every update surface resolves through.  Channels are
-`production`, `canary`, `development` with an audience lattice: a release
-reaches assets at or below its stability (production → all channels,
-canary → canary + development, development → development only; a
-development release never reaches production).  **`production` is the
-default channel**: enrollment and re-enrollment seed blank asset
-channels to `production`, and `cops_update_channel_normalize()` maps a
-blank or unrecognized value back to `production` — an asset can never
-sit in an "unassigned" channel state.  `latest` resolves
-per-channel — the newest registered `AVAILABLE` release on that channel
-whose wheel exists in the package index; `development` falls back to the
-newest wheel overall since dev wheels are never registered.
+authority every update surface resolves through.  **One channel exists:
+`production`.**  Development happens on the Development git branch and
+ships as `.devN` wheels; a registered release is production by
+definition, and `cops_update_channel_normalize()` maps every spelling —
+including legacy `canary`/`development` rows — back to `production`.
+There are no channel pickers, no audience lattice, and no
+channel-override path.  `latest` resolves to the newest registered
+`AVAILABLE` release whose wheel exists in the package index — an
+unregistered wheel is never the `latest` target, but it IS dispatchable
+by exact version (the deliberate dev-canary escape hatch: build a
+`.devN` wheel, push it to a canary node by name, then register the
+production release).  Per-asset update *policies* remain
+(`manual`, `notify`, `automatic`, `pinned`) — they decide who a fleet
+sweep reaches; a legacy `canary` policy folds to `automatic` (its
+early-wave semantics died with the channel).
 
 `cops_update_eligibility()` returns the verdict for single-asset update,
 Update-All, and the rollout engine: `no_agent`, `status_ineligible`
-(enrollment_pending / inventory_only / slurm_only), `policy_pinned`
-(excluded everywhere — overrides never apply), `policy_manual` /
-`policy_notify` (excluded from fleet + rollout, allowed for a manual
-single-asset update), `channel_mismatch` (overridable in manual + fleet
-with `override_channel`, never in rollout), and `already_current`
+(enrollment_pending / inventory_only / slurm_only), `policy_pinned`,
+`policy_manual` / `policy_notify` (excluded from fleet + rollout,
+allowed for a manual single-asset update), and `already_current`
 (excluded from fleet + rollout; manual mode stays eligible so the
-node-side stager can repair a corrupt same-version install).  An
-override dispatch is audited (`agent.update.channel_override`, once per
-Update-All sweep as `agent.update_all.channel_override`) and persisted
-as `channel_override = 1` on the update_jobs row; the job's recorded
-`channel` is always the release's registered channel.
+node-side stager can repair a corrupt same-version install).
+`channel_mismatch` is retired — one channel can never mismatch.
 `cops_update_fleet_plan()` is the shared fleet enumeration — the
 Update-All worker, the `agent.update_all` job handler, and the
 `agents.update_preview` API route all read the same eligible/excluded
@@ -513,11 +511,11 @@ split with per-reason and per-ring counts.
 
 Rollout rings advance automatically: `cops-refresh` runs
 `cops-collect rollout-tick` each cycle, which iterates the newest
-AVAILABLE registered release per channel (`cops_agent_rollout_targets`)
-and dispatches each release to the first incomplete ring of its own
-channel-eligible plan only (ring0 unresolved/auto → ring1 canary-channel
-servers → ring2 cpu/gpu/smp/storage/dtn → ring4
-cluster-login/management → ring5 cluster-head/controller).
+AVAILABLE registered release (`cops_agent_rollout_targets`) and
+dispatches to the first incomplete profile-derived ring (ring0
+unresolved/auto → ring2 cpu/gpu/smp/storage/dtn → ring4
+cluster-login/management → ring5 cluster-head/controller — the
+canary-channel early wave is gone with the channel).
 A non-AVAILABLE release never dispatches.  Completion is evidenced by
 heartbeats (`installed_version` + healthy), one attempt per asset per
 version — a failed ring stalls for operator review instead of retrying.
@@ -527,33 +525,32 @@ version — a failed ring stalls for operator review instead of retrying.
 One workspace drives the whole update flow, top to bottom:
 
 - **Release & target** — a release picker listing every published wheel
-  newest-first as `<version> · <channel> · <state>` (unregistered wheels
-  label `development · unregistered`), led by `Latest on channel`.
-  `latest` resolves on the selected channel; an exact release pins the
-  channel display to the release's registered channel.  `Target` picks
-  a single agent (asset picker) or `Fleet (Update All)`, and actors with
-  `agent.update` get an `Override channel policy (audited)` checkbox.
+  newest-first as `<version> · <state>` (unregistered wheels label
+  `<version> · unregistered`), led by `Latest release`.  `latest`
+  resolves to the newest AVAILABLE production release.  `Target` picks
+  a single agent (asset picker) or `Fleet (Update All)`.  No channel or
+  override controls exist — there is exactly one update route.
 - **Eligibility preview** — a debounced (300 ms) call to
-  `agents.update_preview` renders the resolved version/channel, package
+  `agents.update_preview` renders the resolved version, package
   availability, Eligible/Excluded/Already-current KPIs, an expandable
   per-reason exclusion list, and a bounded table of the first 50
-  affected assets (hostname, profile, channel, policy, installed →
+  affected assets (hostname, profile, policy, installed →
   target, ring, reason).  A failed release gate (e.g.
   `PACKAGE_RELEASE_UNAVAILABLE`) shows the error and disables dispatch.
 - **Dispatch** — one confirm-gated button (`Update agent` / `Update N
   agents`).  Both modes stage a nonce-confirmed action through the
-  shared confirmation overlay; an override dispatch warns in red in the
-  confirm body, re-checks `agent.update` at execution, and is audited +
-  persisted (`channel_override = 1`).  Fleet dispatch submits the
-  `agent.update_all` parent job; Update-All stays gated by
+  shared confirmation overlay and re-check `agent.update` at
+  execution.  Fleet dispatch submits the `agent.update_all` parent job;
+  every child dispatches a clean reinstall.  Update-All stays gated by
   `cops_agent_update_all_enabled()`.
-- **Rollout progress** — the newest AVAILABLE release per channel with a
+- **Rollout progress** — the newest AVAILABLE release with a
   ring strip (ring0–ring5: current/total, in-flight, failed).
-- **Update jobs** — per-asset jobs with attempt, channel, OVERRIDE pill,
-  classified failure (`error_code`), and a retry control.
+- **Update jobs** — per-asset jobs with attempt, classified failure
+  (`error_code`), and a retry control.
 
-The Policies tab applies channel/policy to multiple assets at once via
-a bounded, searchable multi-select; each asset reports its own result.
+The policy panel applies the update policy to multiple assets at once
+via a bounded, searchable multi-select; each asset reports its own
+result.
 
 ### Wheel build + index publish
 

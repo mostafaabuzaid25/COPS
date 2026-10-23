@@ -5098,8 +5098,8 @@ server <- function(input, output, session) {
   # are intentionally NOT exposed in the Maintenance UI; the single canonical
   # lifecycle surface is the OOB LANplus power control.
 
-  # Drawer "Update Agent" → explicit modal (installed/target/channel), then
-  # a tracked update job through the service layer.  No editable commands.
+  # Drawer "Update Agent" → a tracked update job through the service
+  # layer.  No editable commands.
   agent_update_job <- reactiveVal(NULL)
   observeEvent(input$agent_update_node, {
     if (!cops_guard_capability(authenticated, session_user, "agent:update",
@@ -5115,8 +5115,6 @@ server <- function(input, output, session) {
     res <- cops_svc_agent_update(det$asset$asset_id,
                                  cops_or_dash(det$asset$desired_version,
                                               "latest"),
-                                 cops_or_dash(det$asset$update_channel,
-                                              "production"),
                                  actor = actor)
     if (isTRUE(res$ok)) {
       # already_current returns ok with NO job_id — there is nothing to

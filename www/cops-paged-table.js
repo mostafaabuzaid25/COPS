@@ -681,7 +681,6 @@
         '<td>' + esc(s(r.agent_version)) + '</td>' +
         '<td>' + esc(s(r.installed_version)) + '</td>' +
         '<td>' + esc(rel) + '</td>' +
-        '<td>' + esc(s(r.update_channel)) + '</td>' +
         '<td>' + esc(s(r.update_policy)) + '</td>' +
         '<td>' + esc(seenAge(r.last_seen)) + '</td>' +
         '<td>' + esc(s(r.cluster)) + '</td>' +

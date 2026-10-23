@@ -417,7 +417,9 @@ class AgentConfig(object):
                                      DEFAULT_UPDATER_PORT) or
                                 DEFAULT_UPDATER_PORT)
 
-        # Update policy.
+        # Update policy.  update_channel is retained for agent.yml/env
+        # compat only — one channel exists (production) and nothing
+        # reads this value for a routing decision.
         self.update_channel = str(pick(["COPS_AGENT_UPDATE_CHANNEL"],
                                        ["update_channel"], "production"))
         self.package_name = "cops-agent"

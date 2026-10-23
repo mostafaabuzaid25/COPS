@@ -13,6 +13,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Single production update channel (registry schema v18)
+
+**User-visible changes**
+
+- **One update channel: `production`.** `canary` and `development` are
+  retired as agent update channels — development happens on the
+  Development git branch and ships as `.devN` wheels; a *registered*
+  release is production by definition.  There is exactly one update
+  route for single-agent update, Update-All, the detached fleet worker,
+  and the rollout engine.
+- **Channel choice removed from Agent Management.** The release picker
+  labels entries `<version> · <state>` (unregistered wheels
+  `<version> · unregistered`) led by `Latest release`; the channel
+  selector, per-asset channel column, override checkbox, and the policy
+  panel's channel selector are gone.  `latest` resolves to the newest
+  registered `AVAILABLE` production release whose wheel exists in the
+  package index — an unregistered wheel is never the `latest` target
+  but stays dispatchable by exact version (the dev-canary escape
+  hatch: build, push to a canary node by name, then register).
+- **Update policies unchanged where meaningful.** `manual`, `notify`,
+  `automatic`, `pinned` remain per-asset fleet-sweep policy; a stored
+  `canary` policy folds to `automatic` (its early-wave semantics died
+  with the channel).
+- **Migration is non-destructive (schema v18).** Stored
+  `update_channel` values of `canary`/`development`/blank normalize to
+  `production` on init; release rows normalize the same way; the
+  `canary` policy folds to `automatic`.  Nothing is deleted.
+- **API compatibility.** `channel`/`override_channel` request fields on
+  `agents.update` and the fleet preview are accepted and ignored — they
+  decide nothing.  `releases.register` writes `production` regardless
+  of caller input.  `agent.update.channel_override` is retired from the
+  capability registry.
+
 ### Profile/virtualization separation (registry schema v17)
 
 **User-visible changes**

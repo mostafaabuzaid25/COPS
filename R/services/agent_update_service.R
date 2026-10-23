@@ -53,26 +53,27 @@ AGENT_UPDATE_ERROR_CODES <- c(
 )
 
 #' Resolve the deployable exact version: "latest"/"" maps to the newest
-#' published wheel — never dispatched literally.  Returns
-#' list(ok, version, error_code, reason).
+#' registered AVAILABLE release whose wheel is published — never
+#' dispatched literally.  One channel (production); the `channel`
+#' argument is accepted for compatibility and never steers resolution.
+#' An unregistered wheel is still dispatchable by EXACT version — that
+#' is the deliberate dev-canary escape hatch (build a .dev wheel, push
+#' it to compt340 by name, then register the production release).
+#' Returns list(ok, version, error_code, reason).
 cops_agent_update_resolve_version <- function(desired_version,
                                               channel = NULL) {
   want <- cops_registry_str(desired_version %||% "")
   if (is.na(want) || !nzchar(want) || identical(want, "latest")) {
-    want <- if (is.null(channel)) cops_agent_latest_published_version()
-      else cops_agent_update_latest_for_channel(channel)
+    want <- cops_agent_update_latest_for_channel()
     if (!nzchar(cops_or_dash(want, ""))) {
       # Diagnostic: registered-but-unbuilt releases are the common cause —
       # name them so the operator sees the publish step, not a mystery.
       pending <- tryCatch({
         con <- cops_registry_db(); cops_registry_init(con)
         on.exit(cops_registry_close(con))
-        cops_registry_query(con, paste0(
+        cops_registry_query(con,
           "SELECT version FROM releases WHERE state = 'AVAILABLE'",
-          if (!is.null(channel))
-            sprintf(" AND channel = '%s'",
-                    gsub("'", "", cops_update_channel_normalize(channel)))
-          else ""))$version
+          list())$version
       }, error = function(e) character(0))
       hint <- if (length(pending)) sprintf(
         paste0(" (release %s registered AVAILABLE but its wheel was never ",
@@ -90,14 +91,11 @@ cops_agent_update_resolve_version <- function(desired_version,
   res
 }
 
-#' Newest deployable version for a channel: a registered AVAILABLE release
-#' whose wheel exists in the package index.  Development wheels are never
-#' registered, so the development channel resolves to the newest published
-#' wheel overall.  "" when nothing qualifies.
-cops_agent_update_latest_for_channel <- function(channel) {
-  ch <- cops_update_channel_normalize(channel)
-  if (identical(ch, "development"))
-    return(cops_agent_latest_published_version())
+#' Newest deployable version: the newest registered AVAILABLE release
+#' whose wheel exists in the package index.  One channel (production) —
+#' the `channel` argument is accepted and ignored.  "" when nothing
+#' qualifies.
+cops_agent_update_latest_for_channel <- function(channel = NULL) {
   pkg_dir <- file.path(
     Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
     "pypi", "packages")
@@ -108,7 +106,8 @@ cops_agent_update_latest_for_channel <- function(channel) {
     on.exit(cops_registry_close(con))
     cops_registry_query(con,
       paste0("SELECT version FROM releases ",
-             "WHERE channel = ? AND state = 'AVAILABLE'"), list(ch))
+             "WHERE channel = 'production' AND state = 'AVAILABLE'"),
+      list())
   }, error = function(e) data.frame())
   if (!is.data.frame(rel) || !nrow(rel)) return("")
   vers <- intersect(as.character(rel$version), have)
@@ -329,44 +328,27 @@ cops_agent_update_preflight <- function(asset, desired_version) {
 cops_svc_agent_update <- function(asset_id, desired_version = "latest",
                                   channel = "production", actor = "",
                                   parent_id = NULL, attempt = 1L,
-                                  group_id = NULL, override_channel = FALSE,
+                                  group_id = NULL,
                                   clean = FALSE) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
   }
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
-  # Exact version is mandatory — resolve "latest" against the asset's own
-  # channel and verify the release gate before any job exists.  The job's
-  # recorded channel is always the release's registered channel — the
-  # `channel` argument is API surface only and decides nothing.
-  dv <- cops_registry_str(desired_version %||% "")
-  resolve_ch <- if (is.na(dv) || !nzchar(dv) || identical(dv, "latest"))
-    cops_update_channel_normalize(asset$update_channel) else NULL
-  gate <- cops_agent_update_resolve_version(desired_version, resolve_ch)
+  # Exact version is mandatory — resolve "latest" against the one
+  # (production) channel and verify the release gate before any job
+  # exists.  The `channel` argument is API surface only — one channel
+  # means it decides nothing.
+  gate <- cops_agent_update_resolve_version(desired_version)
   if (!isTRUE(gate$ok)) {
     return(cops_error("invalid_request",
                       sprintf("%s: %s", gate$error_code, gate$reason),
                       data = list(error_code = gate$error_code)))
   }
   version <- gate$version
-  rc <- cops_or_dash(gate$channel, cops_update_release_channel(version))
-  override_used <- isTRUE(override_channel) &&
-    !cops_update_channel_allows(rc, asset$update_channel)
-  el <- cops_update_eligibility(asset, version, rc, mode = "manual",
-                                override_channel = override_channel)
+  rc <- "production"
+  el <- cops_update_eligibility(asset, version, rc, mode = "manual")
   if (!isTRUE(el$eligible)) {
-    if (identical(el$reason, "channel_mismatch"))
-      return(cops_error(
-        "channel_mismatch",
-        sprintf("release %s is on the %s channel; asset %s is on %s",
-                version, rc,
-                cops_or_dash(asset$asset_id, asset_id),
-                cops_update_channel_normalize(asset$update_channel)),
-        data = list(error_code = "CHANNEL_MISMATCH",
-                    release_channel = rc,
-                    asset_channel = cops_update_channel_normalize(
-                      asset$update_channel))))
     if (identical(el$reason, "policy_pinned"))
       return(cops_error(
         "policy_pinned",
@@ -396,21 +378,10 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
       request_id = cops_or_dash(existing$request_id, existing$job_id),
       message = "Already running")))
   }
-  if (isTRUE(override_used)) {
-    tryCatch(cops_audit_log(
-      "agent.update.channel_override",
-      target = cops_or_dash(asset$asset_id, asset_id),
-      reason = sprintf("version=%s release_channel=%s asset_channel=%s",
-                       version, rc,
-                       cops_update_channel_normalize(asset$update_channel)),
-      result = "dispatched", actor = actor, email = FALSE),
-      error = function(e) NULL)
-  }
   job_id <- cops_agent_update_job_create(asset_id, actor, version, rc,
                                          parent_id = parent_id,
                                          attempt = attempt,
-                                         group_id = group_id,
-                                         channel_override = override_used)
+                                         group_id = group_id)
   # PREFLIGHT — verify route/TLS/trust before anything is dispatched.
   cops_agent_update_job_state(job_id, "PREFLIGHT")
   pf <- cops_agent_update_preflight(asset, version)
@@ -565,8 +536,7 @@ cops_agent_update_all_journal <- function(group_id, version, actor, status,
 #' journaling — then spawns the worker and returns the group handle.
 #' Disabled by default — single-node update must prove reproducible first.
 cops_svc_agent_update_all <- function(desired_version = "latest",
-                                      channel = "production", actor = "",
-                                      override_channel = FALSE) {
+                                      channel = "production", actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
   }
@@ -575,8 +545,7 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
       "fleet Update-All is gated off until single-node update is proven ",
       "reproducible (set COPS_AGENT_UPDATE_ALL=1 to enable)")))
   }
-  gate <- cops_agent_update_resolve_version(
-    desired_version, cops_update_channel_normalize(channel))
+  gate <- cops_agent_update_resolve_version(desired_version)
   if (!isTRUE(gate$ok)) {
     return(cops_error("invalid_request",
                       sprintf("%s: %s", gate$error_code, gate$reason),
@@ -641,8 +610,7 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
     dir.create(paths$dir, recursive = TRUE, showWarnings = FALSE)
     payload <- jsonlite::toJSON(list(
       group_id = group_id, version = gate$version,
-      channel = cops_or_dash(gate$channel, channel), actor = actor,
-      override_channel = isTRUE(override_channel)), auto_unbox = TRUE)
+      channel = "production", actor = actor), auto_unbox = TRUE)
     writeLines(as.character(payload), paths$payload)
     cmd <- sprintf("COPS_ACTOR=%s %s agent-update-all-run %s",
                    shQuote(cops_or_dash(actor, "")),
@@ -675,24 +643,14 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
 #' preflight + POST to the node updater), journaling parent-row progress
 #' periodically so the UI sees live counts.  Node-side updater concurrency
 #' does the parallelism — the edge only ever dispatches.
-cops_agent_update_all_run <- function(group_id, version, channel, actor,
-                                      override_channel = FALSE) {
+cops_agent_update_all_run <- function(group_id, version, channel, actor) {
   group_id <- cops_or_dash(group_id, "")
   version <- cops_or_dash(version, "")
   if (!nzchar(group_id) || !nzchar(version)) {
     return(cops_error("invalid_request", "group_id and version required"))
   }
-  plan <- cops_update_fleet_plan(version, release_channel = channel,
-                                 mode = "fleet",
-                                 override_channel = override_channel)
-  if (isTRUE(override_channel)) {
-    tryCatch(cops_audit_log(
-      "agent.update_all.channel_override", target = group_id,
-      reason = sprintf("version=%s release_channel=%s",
-                       version, plan$channel),
-      result = "sweep", actor = actor, email = FALSE),
-      error = function(e) NULL)
-  }
+  plan <- cops_update_fleet_plan(version, release_channel = "production",
+                                 mode = "fleet")
   if (!nrow(plan$eligible) && plan$counts$total == 0L) {
     cops_agent_update_all_journal(group_id, version, actor, "failed", 1,
                                   "no enrolled agents")
@@ -712,9 +670,8 @@ cops_agent_update_all_run <- function(group_id, version, channel, actor,
     # installed package, purges runtime state, and reinstalls the
     # desired version clean (pending desired_profile rides the dispatch
     # so a profile change lands during the reinstall).
-    res <- cops_svc_agent_update(aid, version, channel, actor = actor,
+    res <- cops_svc_agent_update(aid, version, "production", actor = actor,
                                  group_id = group_id,
-                                 override_channel = override_channel,
                                  clean = TRUE)
     if (isTRUE(res$ok)) {
       if (isTRUE(res$already_current)) already <- already + 1L
@@ -1807,7 +1764,7 @@ cops_agent_update_jobs_reconcile <- function(max_assets = 32L,
 
 #' Newest cops-agent version published to the package repo — the source
 #' of truth for "latest" on dev builds (the releases table only tracks
-#' registered production/canary releases).  "" when unreadable.
+#' registered production releases).  "" when unreadable.
 cops_agent_latest_published_version <- function() {
   pkg_dir <- file.path(
     Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
@@ -1855,10 +1812,11 @@ cops_svc_release_register <- function(version, channel = "production",
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
   }
-  cops_agent_release_register(version, channel, notes, actor, state)
-  list(ok = TRUE, data = list(version = version, channel = channel,
-                              rollout = cops_agent_rollout_plan(version,
-                                                                channel)))
+  # One channel — every registered release is production, whatever the
+  # caller passed.
+  cops_agent_release_register(version, "production", notes, actor, state)
+  list(ok = TRUE, data = list(version = version, channel = "production",
+                              rollout = cops_agent_rollout_plan(version)))
 }
 
 #' Rollout plan: which rings/assets a release should update — the rollout
@@ -1945,26 +1903,22 @@ cops_agent_rollout_tick <- function(version, channel = "production",
   invisible(NULL)
 }
 
-#' Rollout targets for the collector tick: the newest AVAILABLE registered
-#' release per channel — one row per channel, possibly empty.
+#' Rollout target for the collector tick: the newest AVAILABLE registered
+#' release — one channel (production), so at most one row, possibly none.
 cops_agent_rollout_targets <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
   rel <- cops_registry_query(con,
-    "SELECT version, channel FROM releases WHERE state = 'AVAILABLE'")
-  empty <- data.frame(version = character(0), channel = character(0),
-                      stringsAsFactors = FALSE)
-  if (!nrow(rel)) return(empty)
-  rel$channel <- vapply(rel$channel, cops_update_channel_normalize,
-                        character(1))
-  do.call(rbind, lapply(split(rel, rel$channel), function(d) {
-    vers <- as.character(d$version)
-    top <- vers[order(numeric_version(
-      sub("\\.dev(\\d+)$", ".0.\\1", vers)), decreasing = TRUE)][1]
-    data.frame(version = top, channel = d$channel[1L],
-               stringsAsFactors = FALSE)
-  }))
+    "SELECT version FROM releases WHERE state = 'AVAILABLE'")
+  if (!nrow(rel)) return(data.frame(version = character(0),
+                                    channel = character(0),
+                                    stringsAsFactors = FALSE))
+  vers <- as.character(rel$version)
+  top <- vers[order(numeric_version(
+    sub("\\.dev(\\d+)$", ".0.\\1", vers)), decreasing = TRUE)][1]
+  data.frame(version = top, channel = "production",
+             stringsAsFactors = FALSE)
 }
 
 #' Rollout progress snapshot for the UI: per-ring counts for a version.

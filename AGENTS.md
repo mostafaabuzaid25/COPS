@@ -904,7 +904,7 @@ journalctl -u cops-hpc-ops-websockify -f
   "Target Agent / Enroll Node" modal (`cfg_install_exporter`) was removed —
   enrollment lives only in Agents > Enrollment.
 - Agent Management UI: `R/agent_ui.R` (Config > Infrastructure > Agents).
-  Fleet table carries Node/Role/State/Agent/Installed/Release/Channel/
+  Fleet table carries Node/Role/State/Agent/Installed/Release/
   Policy + a per-row Update button (`data-agent-update` →
   `www/agent-fleet.js` → `input$row_update` → `cops_svc_agent_update`).
   The Role cell is a profile dropdown for enrolled agents and the

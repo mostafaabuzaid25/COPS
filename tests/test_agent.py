@@ -860,6 +860,36 @@ class DesiredStateTests(unittest.TestCase):
             (upd.updater_available, upd.job_status,
              upd.update_agent) = saved
 
+    def test_auto_pending_while_locked(self):
+        # desired "auto" = clear the operator lock.  A locked node is
+        # pending even when its effective profile already differs.
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t")
+            self.assertEqual(cfg.profile_mode, "locked")
+            cli._apply_desired_state(cfg, None, {"profile": "auto"})
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0][1].get("clean"))
+            self.assertEqual(calls[0][1].get("profile"), "auto")
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
+    def test_auto_converged_when_already_auto(self):
+        # An auto-mode node whose detected role differs from nothing —
+        # desired "auto" is satisfied by the mode itself; reprovisioning
+        # would reinstall onto the same role for no effect.
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t",
+                           COPS_AGENT_PROFILE_MODE="auto")
+            self.assertEqual(cfg.profile_mode, "auto")
+            cli._apply_desired_state(cfg, None, {"profile": "auto"})
+            self.assertEqual(calls, [])
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

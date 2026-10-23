@@ -502,7 +502,12 @@ cops_registry_schema <- function() {
 #           on agent_bmc_ip), and csv_sync_events becomes the durable
 #           outbox guaranteeing a committed placement change is followed
 #           by a racks.csv export even when the post-commit write fails.
-COPS_REGISTRY_SCHEMA_VERSION <- 17L
+# v18 — one update channel: legacy `assets.update_channel` values
+#           (canary/development) fold to 'production', a `canary`
+#           update_policy becomes 'automatic', and every registered
+#           release is 'production'.  The channel column stays for
+#           schema/back-compat; nothing downstream branches on it.
+COPS_REGISTRY_SCHEMA_VERSION <- 18L
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -558,7 +563,19 @@ cops_registry_init <- function(con = NULL) {
         params = as.list(c(retired, retired, retired)))$n[1])
       n > 0L
     }, error = function(e) FALSE)
-    if (!torn && !stale_prof) return(invisible(TRUE))
+    # v18 stamp without the channel sweep: a version stamped before the
+    # migration body ran (or data written by an older binary) still
+    # carries non-production channel/policy values — repair on sight.
+    stale_chan <- cur >= 18L && tryCatch({
+      n <- as.integer(DBI::dbGetQuery(con, paste0(
+        "SELECT (SELECT COUNT(*) FROM assets WHERE ",
+        "lower(COALESCE(update_channel,'')) NOT IN ('','production') OR ",
+        "lower(COALESCE(update_policy,'')) = 'canary') + ",
+        "(SELECT COUNT(*) FROM releases WHERE ",
+        "lower(COALESCE(channel,'')) NOT IN ('','production')) n"))$n[1])
+      n > 0L
+    }, error = function(e) FALSE)
+    if (!torn && !stale_prof && !stale_chan) return(invisible(TRUE))
   }
 
   # 1) Tables (idempotent CREATE TABLE IF NOT EXISTS — raises on error).
@@ -782,6 +799,26 @@ cops_registry_init <- function(con = NULL) {
   }
   if (needs_v17) {
     cops_registry_migrate_v17(con)
+  }
+
+  # v18: single production channel — fold stored canary/development
+  # channel values and the canary early-wave policy (→ automatic) to
+  # the one surviving route.  Self-healing like v17: a stamped v18
+  # database that still carries legacy channel values re-runs.
+  needs_v18 <- cur < 18L
+  if (!needs_v18) {
+    needs_v18 <- tryCatch({
+      n <- as.integer(DBI::dbGetQuery(con, paste0(
+        "SELECT (SELECT COUNT(*) FROM assets WHERE ",
+        "lower(COALESCE(update_channel,'')) NOT IN ('','production') OR ",
+        "lower(COALESCE(update_policy,'')) = 'canary') + ",
+        "(SELECT COUNT(*) FROM releases WHERE ",
+        "lower(COALESCE(channel,'')) NOT IN ('','production')) n"))$n[1])
+      n > 0L
+    }, error = function(e) FALSE)
+  }
+  if (needs_v18) {
+    cops_registry_migrate_v18(con)
   }
 
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
@@ -1756,6 +1793,45 @@ cops_registry_migrate_v17 <- function(con) {
           error = function(e) NULL)
     }
   }
+  invisible(TRUE)
+}
+
+# v18 — one update channel.  Legacy channel spellings fold to
+# 'production'; the canary early-wave policy folds to 'automatic'
+# (its early-release semantics died with the channel).  Releases are
+# stamped production across the board.  Job-history channel values are
+# audit truth and are NOT rewritten.
+cops_registry_migrate_v18 <- function(con) {
+  now <- cops_registry_now()
+  rows <- cops_registry_query(con, paste0(
+    "SELECT asset_id, update_channel, update_policy, canonical_hostname",
+    "  FROM assets WHERE lower(COALESCE(update_channel,'')) NOT IN",
+    "   ('','production')",
+    "     OR lower(COALESCE(update_policy,'')) = 'canary'"), list())
+  for (i in seq_len(nrow(rows))) {
+    r <- rows[i, ]
+    ch <- tolower(cops_registry_str(r$update_channel))
+    pol <- tolower(cops_registry_str(r$update_policy))
+    upd <- list(asset_id = r$asset_id)
+    if (!identical(ch, "production")) upd$update_channel <- "production"
+    if (identical(pol, "canary")) upd$update_policy <- "automatic"
+    if (length(upd) > 1L) {
+      cops_registry_upsert_asset(upd, con = con)
+      if (exists(".cops_asset_history_row", mode = "function"))
+        tryCatch(.cops_asset_history_row(con, r$asset_id,
+          "channel_migrated",
+          list(hostname = cops_registry_str(r$canonical_hostname),
+               old_channel = cops_registry_str(r$update_channel),
+               old_policy = cops_registry_str(r$update_policy),
+               new_channel = "production",
+               new_policy = cops_registry_str(upd$update_policy)),
+          "v18-migration", "single-channel collapse", now),
+          error = function(e) NULL)
+    }
+  }
+  cops_registry_exec(con, paste0(
+    "UPDATE releases SET channel = 'production'",
+    " WHERE lower(COALESCE(channel,'')) != 'production'"), list())
   invisible(TRUE)
 }
 
