@@ -445,4 +445,42 @@ expect_equal(tolower(jrow("job-agent-update-all-t1")$state), "cancelled",
              "sweep did not seal the childless cancelling parent")
 DBI::dbDisconnect(con)
 
+# --- deferred parent rollup ----------------------------------------------------
+con <- cops_job_db()
+cops_engine_job_insert(con, list(id = "par-defer",
+                                 job_type = "agent.update_all",
+                                 actor = "tester"))
+DBI::dbExecute(con, "UPDATE jobs SET state='waiting', status='running'
+                     WHERE id='par-defer'")
+cops_jobs_parent_defer("par-defer")
+expect(cops_jobs_parent_is_deferred("par-defer"),
+       "defer did not mark the parent")
+cops_job_row_write(con, list(id = "par-defer-c1",
+  parent_job_id = "par-defer", type = "agent",
+  command = "AGENT UPDATE", status = "done", progress = 1,
+  finished_at = Sys.time()))
+cops_jobs_parent_flush()
+expect(!cops_jobs_parent_is_deferred("par-defer"),
+       "flush left the parent marked")
+expect_equal(tolower(jrow("par-defer")$state), "completed",
+             "flushed rollup did not seal the terminal parent")
+cops_jobs_parent_defer("par-defer")
+cops_jobs_parent_undefer("par-defer")
+expect(!cops_jobs_parent_is_deferred("par-defer"),
+       "undefer did not clear the mark")
+DBI::dbDisconnect(con)
+
+# --- journal compact throttle ---------------------------------------------------
+# Per-write compaction amplified a fleet fanout's WAL churn; the
+# throttled wrapper enforces a per-process cadence without losing the
+# retention sweep.
+con <- cops_job_db()
+.cops_journal_compact_last <- Sys.time()
+expect(!isTRUE(cops_jobs_journal_compact_throttled(con)),
+       "fresh compact ran inside the throttle window")
+.cops_journal_compact_last <- Sys.time() - (COPS_JOBS_JOURNAL_COMPACT_MIN_S + 5)
+expect(isTRUE(cops_jobs_journal_compact_throttled(con)),
+       "expired window did not run the compact")
+DBI::dbDisconnect(con)
+
 cat("jobs engine tests: OK\n")

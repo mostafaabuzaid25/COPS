@@ -322,7 +322,7 @@ cops_job_journal_write <- function(job) {
         last_err <- "job row not written (empty record id)"
         break
       }
-      tryCatch(cops_jobs_journal_compact(con), error = function(e) NULL)
+      cops_jobs_journal_compact_throttled(con)
       return(list(ok = TRUE, retried = retried, error = NULL))
     }
     last_err <- conditionMessage(res0)
@@ -517,6 +517,26 @@ cops_jobs_journal_compact <- function(con) {
          (SELECT job_id FROM jobs UNION SELECT id FROM jobs)", tbl)),
       error = function(e) NULL)
   }
+  invisible(TRUE)
+}
+
+# Journal hygiene is housekeeping, never correctness — a fleet fanout
+# fires thousands of journal writes back-to-back, and five DELETE scans
+# per write amplified the WAL churn readers contend with.  One compact
+# per process per minute keeps retention intact without the write
+# amplification.
+.cops_journal_compact_last <- NULL
+COPS_JOBS_JOURNAL_COMPACT_MIN_S <- 60
+
+cops_jobs_journal_compact_throttled <- function(con) {
+  last <- .cops_journal_compact_last
+  if (!is.null(last) &&
+      as.numeric(difftime(Sys.time(), last, units = "secs")) <
+        COPS_JOBS_JOURNAL_COMPACT_MIN_S) {
+    return(invisible(FALSE))
+  }
+  .cops_journal_compact_last <<- Sys.time()
+  tryCatch(cops_jobs_journal_compact(con), error = function(e) NULL)
   invisible(TRUE)
 }
 

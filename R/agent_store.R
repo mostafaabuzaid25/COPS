@@ -1474,9 +1474,13 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
     # agent.update_all job carry group_id = parent job id.  The mirror
     # write above bypasses the engine transition path, so refresh the
     # parent's derived progress/terminal state here — a waiting parent
-    # seals the moment its last child lands.
+    # seals the moment its last child lands.  During the dispatching
+    # worker's own fanout the parent is deferred: its rollup is flushed
+    # per chunk + at loop end instead of per child write.
     if (exists("cops_jobs_parent_refresh", mode = "function") &&
-        nzchar(gid)) {
+        nzchar(gid) &&
+        !(exists("cops_jobs_parent_is_deferred", mode = "function") &&
+          cops_jobs_parent_is_deferred(gid))) {
       jcon <- tryCatch(cops_job_db(), error = function(e) NULL)
       if (!is.null(jcon)) {
         tryCatch(cops_jobs_parent_refresh(jcon, gid),

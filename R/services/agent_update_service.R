@@ -26,6 +26,26 @@ AGENT_UPDATE_STATES <- c("QUEUED", "PREFLIGHT", "DISPATCHED", "ACCEPTED",
 # and are accepted everywhere COMPLETED is.
 AGENT_UPDATE_SUCCESS <- c("COMPLETED", "SUCCESS")
 
+# Interactive reconcile guards — cops_agent_update_jobs_refresh() is
+# called from serving processes (Shiny event loop, API handlers) on
+# every agent-detail view and job-status poll.  During a fleet update
+# most agents are mid-reinstall and dark, so unbounded probes turned
+# every poll into stacked connect timeouts that stalled the whole app.
+# Interactive calls get a wall-clock probe budget; an asset whose round
+# produced zero contact cools off for COPS_AGENT_PROBE_COOLDOWN_S so
+# repeated polls serve registry state instead of re-timing-out.
+COPS_AGENT_PROBE_BUDGET_S <- 5
+COPS_AGENT_PROBE_COOLDOWN_S <- 15
+.cops_agent_probe_cool <- new.env(parent = emptyenv())
+
+cops_agent_probe_cooling <- function(asset_id) {
+  stamp <- .cops_agent_probe_cool[[cops_registry_str(asset_id %||% "")]]
+  if (is.null(stamp)) return(FALSE)
+  left <- COPS_AGENT_PROBE_COOLDOWN_S -
+    as.numeric(difftime(Sys.time(), stamp, units = "secs"))
+  is.finite(left) && left > 0
+}
+
 #' Stable error codes — every stage failure maps to exactly one code so
 #' Jobs can show a concise classified message instead of raw curl text.
 AGENT_UPDATE_ERROR_CODES <- c(
@@ -191,22 +211,28 @@ cops_agent_update_classify_failure <- function(output, what = "updater") {
 
 #' Endpoint-aware GET across an asset's verified route endpoints — tries
 #' each (tls_server_name + connect_address via --resolve) in preference
-#' order.  Returns list(ok, output, endpoint, error_code).
+#' order.  `budget_s` caps total wall-clock across candidates — an
+#' unreachable asset with several routes costs at most the budget, not
+#' candidates × timeout.  Returns list(ok, output, endpoint, error_code).
 cops_agent_fetch_first <- function(asset, path, timeout = 8L, query = "",
-                                   port = NULL) {
+                                   port = NULL, budget_s = NULL) {
   tls <- cops_agent_tls(asset)
   eps <- cops_agent_endpoint_candidates(asset, path, port = port)
   if (!length(eps)) {
     return(list(ok = FALSE, output = "no agent route",
                 error_code = "AGENT_UNAVAILABLE", endpoint = NULL))
   }
+  deadline <- if (is.null(budget_s)) Inf else
+    as.numeric(Sys.time()) + as.numeric(budget_s)
   last <- list(ok = FALSE, output = "no agent route",
                error_code = "UPDATER_UNREACHABLE", endpoint = NULL)
   for (ep in eps) {
+    if (as.numeric(Sys.time()) >= deadline) break
+    left <- deadline - as.numeric(Sys.time())
     u <- if (nzchar(query)) sprintf("%s?%s", ep$url, query) else ep$url
     res <- cops_curl_get_json(u, token = cops_exporter_token(),
-                              timeout = timeout, ca = tls$ca,
-                              cert = tls$cert, key = tls$key,
+                              timeout = min(timeout, max(1, ceiling(left))),
+                              ca = tls$ca, cert = tls$cert, key = tls$key,
                               resolve = ep$resolve)
     res$endpoint <- ep
     if (isTRUE(res$ok) || is.list(res$output)) {
@@ -224,9 +250,9 @@ cops_agent_fetch_first <- function(asset, path, timeout = 8L, query = "",
 #' GET an agent endpoint trying every route candidate in turn — kept for
 #' legacy call sites; new code should use cops_agent_fetch_first.
 cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
-                                 port = NULL) {
+                                 port = NULL, budget_s = NULL) {
   cops_agent_fetch_first(asset, path, timeout = timeout, query = query,
-                         port = port)
+                         port = port, budget_s = budget_s)
 }
 
 #' Updater preflight — runs BEFORE any dispatch.  Probes the updater
@@ -570,14 +596,17 @@ cops_svc_agent_update_all_status <- function(group_id, actor = "") {
 #' Fetch a job record — cops-updater /api/job-status first (pip fleet),
 #' then the agent's action-status (transition agents still proxying to
 #' the old broker).  Same record shape either way.
-cops_updater_job_status <- function(asset, request_id, timeout = 8L) {
+cops_updater_job_status <- function(asset, request_id, timeout = 8L,
+                                    budget_s = NULL) {
   q <- sprintf("request_id=%s",
                utils::URLencode(as.character(request_id)))
   res <- cops_agent_get_first(asset, "/api/job-status", timeout = timeout,
-                              query = q, port = cops_updater_port())
+                              query = q, port = cops_updater_port(),
+                              budget_s = budget_s)
   if (!isTRUE(res$ok)) {
     res <- cops_agent_get_first(asset, "/api/v1/agent/action-status",
-                                timeout = timeout, query = q)
+                                timeout = timeout, query = q,
+                                budget_s = budget_s)
   }
   res
 }
@@ -1275,7 +1304,18 @@ cops_agent_verify_update <- function(asset_id, job_id,
 #'   queued -> ACCEPTED, running -> INSTALLING, success -> SUCCESS (after a
 #'   one-shot version+health check), failed -> FAILED, no record older than
 #'   600s -> UNCONFIRMED.
-cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
+#'
+#' `interactive = TRUE` bounds the reconcile for serving processes (the
+#' Shiny event loop, API handlers): heartbeat/registry evidence is
+#' evaluated BEFORE any agent HTTP, probes use short timeouts under a
+#' wall-clock budget, and an asset whose probe round produced zero
+#' contact cools off so repeated polls serve registry state instead of
+#' stacking connect timeouts while the agent is mid-reinstall.
+#' The daemon sweep keeps the unbounded defaults — it is the
+#' authoritative reconciler; interactive calls are only ever a
+#' freshness accelerator.
+cops_agent_update_jobs_refresh <- function(asset, con = NULL,
+                                           interactive = FALSE) {
   if (is.null(asset)) return(invisible(FALSE))
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
@@ -1285,23 +1325,21 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
   open <- jobs[!jobs$state %in% AGENT_UPDATE_TERMINAL, , drop = FALSE]
   if (!nrow(open)) return(invisible(FALSE))
   now <- Sys.time()
+  probe_timeout <- if (isTRUE(interactive)) 3L else 8L
+  probe_deadline <- if (isTRUE(interactive))
+    as.numeric(now) + COPS_AGENT_PROBE_BUDGET_S else Inf
+  cooling <- isTRUE(interactive) &&
+    cops_agent_probe_cooling(asset$asset_id)
+  attempted <- FALSE; contacted <- FALSE
+  parse_ts <- function(x) {
+    t <- suppressWarnings(as.POSIXct(x, format = "%Y-%m-%dT%H:%M:%OSZ",
+                                     tz = "UTC"))
+    if (is.na(t)) t <- suppressWarnings(as.POSIXct(
+      x, format = "%Y-%m-%d %H:%M:%OS", tz = "UTC"))
+    t
+  }
   for (i in seq_len(nrow(open))) {
     job <- as.list(open[i, , drop = FALSE])
-    res <- cops_updater_job_status(asset, job$job_id, timeout = 8L)
-    # Updater envelope is {ok, data:{job}}; the legacy action-status
-    # endpoint returned {ok, job} — accept either nesting.
-    pj <- if (isTRUE(res$ok))
-      res$output$job %||% res$output$data$job %||% NULL else NULL
-    # Registry timestamps are ISO ("YYYY-MM-DDTHH:MM:SS[.fff]Z" — the
-    # job-state writer stamps %OS3); rows touched by raw SQL may carry
-    # sqlite's "YYYY-MM-DD HH:MM:SS" — %OS accepts the optional fraction.
-    parse_ts <- function(x) {
-      t <- suppressWarnings(as.POSIXct(x, format = "%Y-%m-%dT%H:%M:%OSZ",
-                                     tz = "UTC"))
-      if (is.na(t)) t <- suppressWarnings(as.POSIXct(
-        x, format = "%Y-%m-%d %H:%M:%OS", tz = "UTC"))
-      t
-    }
     dispatched_at <- parse_ts(job$dispatched_at %||% job$created_at %||% NA)
     age <- if (is.na(dispatched_at)) Inf else
       as.numeric(difftime(now, dispatched_at, units = "secs"))
@@ -1323,15 +1361,35 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         sprintf("heartbeat verified version=%s", iv), con = con)
       next
     }
+    # Evidence did not settle the job — only now is agent HTTP worth
+    # paying for.  Interactive callers probe within the remaining budget;
+    # a cooling asset and an exhausted budget both degrade to the
+    # registry-evidence branches below, never to fabricated states.
+    probing <- !cooling && as.numeric(Sys.time()) < probe_deadline
+    res <- if (probing) {
+      attempted <- TRUE
+      cops_updater_job_status(asset, job$job_id,
+        timeout = probe_timeout,
+        budget_s = if (isTRUE(interactive))
+          max(0, probe_deadline - as.numeric(Sys.time())) else NULL)
+    } else list(ok = FALSE)
+    contacted <- contacted || isTRUE(res$ok)
+    # Updater envelope is {ok, data:{job}}; the legacy action-status
+    # endpoint returned {ok, job} — accept either nesting.
+    pj <- if (isTRUE(res$ok))
+      res$output$job %||% res$output$data$job %||% NULL else NULL
     if (is.null(pj)) {
       # No updater record.  Two causes: the job never reached the node, or
       # the updater restarted mid-flight and the transient unit's record
       # was not written.  Verify the agent's own API answer and heartbeat
       # evidence before deciding anything.
-      ver <- cops_agent_get_first(asset, "/api/v1/agent/version",
-                                  timeout = 8L)
-      health <- cops_agent_get_first(asset, "/api/v1/agent/health",
-                                     timeout = 8L)
+      ver <- if (probing)
+        cops_agent_get_first(asset, "/api/v1/agent/version",
+                             timeout = probe_timeout) else list(ok = FALSE)
+      health <- if (probing)
+        cops_agent_get_first(asset, "/api/v1/agent/health",
+                             timeout = probe_timeout) else list(ok = FALSE)
+      contacted <- contacted || isTRUE(ver$ok) || isTRUE(health$ok)
       agent_up <- isTRUE(ver$ok) && isTRUE(health$ok)
       if (agent_up) {
         v <- as.character(ver$output$version %||%
@@ -1488,10 +1546,13 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       cops_agent_update_job_state(job$job_id, mstate, detail,
                                   con = con, error_code = ucode)
     } else if (st == "success") {
-      ver <- cops_agent_get_first(asset, "/api/v1/agent/version",
-                                  timeout = 8L)
-      health <- cops_agent_get_first(asset, "/api/v1/agent/health",
-                                     timeout = 8L)
+      ver <- if (probing)
+        cops_agent_get_first(asset, "/api/v1/agent/version",
+                             timeout = probe_timeout) else list(ok = FALSE)
+      health <- if (probing)
+        cops_agent_get_first(asset, "/api/v1/agent/health",
+                             timeout = probe_timeout) else list(ok = FALSE)
+      contacted <- contacted || isTRUE(ver$ok) || isTRUE(health$ok)
       if (isTRUE(ver$ok) && isTRUE(health$ok)) {
         v <- as.character(ver$output$version %||%
                           ver$output$data$version %||% "")
@@ -1527,6 +1588,18 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       } else {
         cops_agent_update_job_state(job$job_id, "VERIFYING", "", con = con)
       }
+    }
+  }
+  # Interactive probe cooldown bookkeeping: one silent round marks the
+  # asset so the next calls stay evidence-only until the stamp expires;
+  # any contact clears it immediately.
+  if (isTRUE(interactive)) {
+    aid <- cops_registry_str(asset$asset_id %||% "")
+    if (isTRUE(contacted)) {
+      if (exists(aid, envir = .cops_agent_probe_cool))
+        rm(list = aid, envir = .cops_agent_probe_cool)
+    } else if (isTRUE(attempted)) {
+      assign(aid, Sys.time(), envir = .cops_agent_probe_cool)
     }
   }
   invisible(TRUE)
@@ -1624,7 +1697,11 @@ cops_svc_agent_update_status <- function(job_id, actor = "") {
   if (nrow(df) == 0L) return(cops_error("not_found", "unknown job"))
   if (!df$state[1L] %in% AGENT_UPDATE_TERMINAL) {
     asset <- cops_registry_get_asset(df$asset_id[1L], con)
-    tryCatch(cops_agent_update_jobs_refresh(asset, con = con),
+    # The 2.5s UI poll drives this — bounded probes keep a dark,
+    # mid-reinstall agent from stacking connect timeouts on the event
+    # loop during a fleet fanout.
+    tryCatch(cops_agent_update_jobs_refresh(asset, con = con,
+                                            interactive = TRUE),
              error = function(e) NULL)
     df <- cops_registry_query(con,
       "SELECT * FROM update_jobs WHERE job_id = ?", list(job_id))

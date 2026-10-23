@@ -194,6 +194,14 @@ for engine handlers.
   its mirrors from the authoritative subsystem ledger
   (`child_resync` spec — `update_jobs`/`profile_jobs`) before rolling
   up, so a purged or lost mirror can never strand the parent.
+  Fleet dispatch handlers defer their own parent's rollup
+  (`cops_jobs_parent_defer`/`cops_jobs_parent_flush`): mirror writes
+  during the fanout loop skip the per-write child scan, and the rollup
+  is replayed per chunk boundary plus once at exit — reconcile-path
+  mirrors are never deferred, so the last terminal child still seals
+  the parent immediately.  Journal compaction is housekeeping and runs
+  on a per-process cadence (`COPS_JOBS_JOURNAL_COMPACT_MIN_S`), not per
+  write.
 - **Migrated flows**: FETCH DATA (`collection.full`),
   profile batch (`profile.batch` → per-asset mirror children), and
   fleet Update All (`agent.update_all` → per-asset `agent.update`

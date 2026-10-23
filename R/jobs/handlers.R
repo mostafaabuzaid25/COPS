@@ -52,8 +52,17 @@ cops_job_run_profile_batch <- function(jc) {
     paste(sprintf("'%s'", COPS_PROFILE_JOB_ACTIVE), collapse = ",")),
     list(lineage, profile))$asset_id, error = function(e) character(0))
   todo <- setdiff(asset_ids, as.character(done_ids))
+  # Same deferred rollup as agent.update_all — child_write mirrors fire
+  # per transition; refresh once per chunk + once at exit.
+  cops_jobs_parent_defer(jc$job_id)
+  on.exit({
+    tryCatch(cops_jobs_parent_flush(), error = function(e) NULL)
+    cops_jobs_parent_undefer(jc$job_id)
+  }, add = TRUE)
   res <- cops_run_chunked(jc, todo, stage = "DISPATCHING",
     resumable = FALSE,
+    on_chunk = function(jc, ci, res, state)
+      tryCatch(cops_jobs_parent_flush(), error = function(e) NULL),
     fn = function(chunk, jc, state) {
       dispatched <- 0L; fail <- 0L
       for (aid in as.character(chunk)) {
@@ -145,8 +154,11 @@ cops_job_child_write <- function(con, jc, child_id, asset_id, state,
     finished_at = if (terminal) Sys.time() else NULL)),
     error = function(e) NULL)
   # The child transitioned outside the engine txn path — refresh the
-  # parent rollup directly.
-  tryCatch(cops_jobs_parent_refresh(con, jc$job_id), error = function(e) NULL)
+  # parent rollup directly.  During the parent's own dispatch loop the
+  # rollup is deferred and flushed per chunk instead of per child.
+  if (!cops_jobs_parent_is_deferred(jc$job_id))
+    tryCatch(cops_jobs_parent_refresh(con, jc$job_id),
+             error = function(e) NULL)
   invisible(child_id)
 }
 
@@ -184,7 +196,19 @@ cops_job_run_agent_update_all <- function(jc) {
                               by_reason = plan$counts$by_reason)))
   jc$set_stage("ENUMERATING", sprintf("%d eligible, %d skipped",
                                       length(eligible), skipped))
+  # Child mirrors journal ~4 rows per dispatched asset; refreshing the
+  # parent rollup per write repeated the child scan + parent update
+  # thousands of times and starved UI/API readers of the jobs store.
+  # Defer to chunk boundaries + one final flush — reconcile-path mirrors
+  # still refresh immediately, so the last terminal child seals us.
+  cops_jobs_parent_defer(jc$job_id)
+  on.exit({
+    tryCatch(cops_jobs_parent_flush(), error = function(e) NULL)
+    cops_jobs_parent_undefer(jc$job_id)
+  }, add = TRUE)
   res <- cops_run_chunked(jc, eligible, stage = "DISPATCHING",
+    on_chunk = function(jc, ci, res, state)
+      tryCatch(cops_jobs_parent_flush(), error = function(e) NULL),
     fn = function(chunk, jc, state) {
       dispatched <- 0L; fail <- 0L; current <- 0L; inflight <- 0L
       for (aid in as.character(chunk)) {

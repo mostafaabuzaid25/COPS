@@ -88,6 +88,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `memory_available_mb`, `ncpu`, `load_1/5/15`, `power_w`,
   `inlet_temp_c`, `cpu_temp_max_c`, GPU device fields).
 
+### Update-All fanout no longer stalls the UI
+
+**User-visible changes**
+
+- **Serving-path reconcile is bounded.** Agent-detail views and the
+  2.5s job-status poll ran the per-asset updater reconcile inline —
+  synchronous agent HTTP with 8s timeouts per open job, multiplied by
+  every route candidate.  During a fleet fanout most agents are
+  mid-reinstall and dark, so every poll stacked ~24s+ of connect
+  timeouts on the single Shiny event loop — the whole app lagged for
+  every session.  `cops_agent_update_jobs_refresh(interactive = TRUE)`
+  now evaluates heartbeat/registry evidence **before** any HTTP (a job
+  the heartbeat already proved costs zero probes), bounds probes to a
+  3s timeout under a 5s wall-clock budget
+  (`COPS_AGENT_PROBE_BUDGET_S`), and cools an unreachable asset off for
+  `COPS_AGENT_PROBE_COOLDOWN_S` so repeated polls serve registry state.
+  The rollout-tick daemon keeps the full timeouts — it remains the
+  authoritative reconciler; interactive calls are only a freshness
+  accelerator.
+- **Journal write amplification reduced.** `cops_job_journal_write`
+  ran the five-statement retention compaction on every write —
+  thousands of DELETE scans across a fleet fanout, churning the jobs
+  WAL that UI/API readers share.  Compaction now runs on a
+  per-process cadence (`COPS_JOBS_JOURNAL_COMPACT_MIN_S`, 60s) —
+  retention is housekeeping, never correctness.
+- **Parent rollup is coalesced during dispatch.** Mirrored child
+  writes refreshed the parent rollup per write (~4 child-scan +
+  parent-update passes per asset).  Fleet dispatch handlers
+  (`agent.update_all`, `profile.batch`) now defer their own parent's
+  rollup and flush once per chunk boundary plus once at exit; mirrors
+  from the reconcile path still refresh immediately, so the last
+  terminal child seals the parent without delay.
+
 ### Single production update channel (registry schema v18)
 
 **User-visible changes**

@@ -66,6 +66,7 @@ mock_reset <- function() {
   mock$get_calls <- character(0); mock$post_calls <- character(0)
   mock$post_bodies <- list()
   mock$resolves <- list()
+  mock$get_timeouts <- numeric(0)
 }
 mock_reset()
 
@@ -76,6 +77,7 @@ match_rule <- function(rules, url) {
 cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
                                cert = NULL, key = NULL, resolve = NULL) {
   mock$get_calls <- c(mock$get_calls, url)
+  mock$get_timeouts <- c(mock$get_timeouts, as.numeric(timeout))
   mock$resolves[[length(mock$resolves) + 1L]] <- resolve
   res <- match_rule(mock$gets, url)
   if (is.null(res)) {
@@ -891,6 +893,114 @@ expect(isTRUE(res$ok), "clear-terminal errored")
 expect(nrow(DBI::dbGetQuery(jcon,
   "SELECT 1 FROM jobs WHERE parent_job_id = ?", list(pgid))) == 2L,
   "clear-terminal purged children of a still-active parent")
+DBI::dbDisconnect(jcon)
+
+# ===========================================================================
+# 17. Interactive reconcile bounds — the Shiny/API serving path must
+#     never stall on agent HTTP during a fleet fanout
+# ===========================================================================
+# An open job on an unreachable agent: interactive refresh probes once
+# with the short timeout, then the asset cools off — later polls issue
+# zero HTTP and still advance heartbeat-evidence transitions.
+mock_reset()   # no rules -> every GET is a transport failure
+con <- cops_registry_db(); cops_registry_init(con)
+jid_d <- cops_agent_update_job_create("node-noca", "tester",
+  desired_version = "1.1.0.dev99", group_id = "")
+cops_registry_exec(con, sprintf(
+  "UPDATE update_jobs SET dispatched_at='%s' WHERE job_id='%s'",
+  iso(30), jid_d), list())
+asset_dead <- cops_registry_get_asset("node-noca", con)
+rm(list = ls(envir = .cops_agent_probe_cool),
+   envir = .cops_agent_probe_cool)
+cops_agent_update_jobs_refresh(asset_dead, con = con, interactive = TRUE)
+expect(length(mock$get_calls) >= 1L,
+       "interactive refresh probed the open job once")
+expect(all(mock$get_timeouts <= 3L),
+       "interactive probes use the short timeout")
+expect(cops_agent_probe_cooling("node-noca"),
+       "silent probe round did not cool the asset off")
+# Cooled: evidence still runs, HTTP does not.
+mock$get_calls <- character(0); mock$get_timeouts <- numeric(0)
+cops_agent_update_jobs_refresh(asset_dead, con = con, interactive = TRUE)
+expect(length(mock$get_calls) == 0L,
+       "cooled asset re-probed agent HTTP on the serving path")
+# Daemon mode is the authoritative reconciler — cooldown never applies
+# and the full timeout stays.
+mock$get_calls <- character(0); mock$get_timeouts <- numeric(0)
+cops_agent_update_jobs_refresh(asset_dead, con = con)
+expect(length(mock$get_calls) >= 1L &&
+       all(mock$get_timeouts >= 8L),
+       "daemon reconcile lost its full probe behavior")
+# Contact clears the cooldown immediately.
+mock_reset()
+mock$gets <- list(
+  rule("/api/job-status",
+       api_ok(list(job = list(state = "running", stage = "INSTALLING")))))
+rm(list = ls(envir = .cops_agent_probe_cool),
+   envir = .cops_agent_probe_cool)
+cops_agent_update_jobs_refresh(asset_dead, con = con, interactive = TRUE)
+expect(!cops_agent_probe_cooling("node-noca"),
+       "successful contact left the asset cooled")
+# Evidence-first: a heartbeat-proved job completes with ZERO agent HTTP
+# — even interactive, before any probe window.
+mock_reset()
+cops_registry_upsert_asset(list(
+  asset_id = "node-hb", os_hostname = "hb1",
+  agent_id = "agent-hb", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev16", status = "healthy",
+  last_seen = iso()), con)
+cops_registry_exec(con, sprintf(paste0(
+  "INSERT INTO update_jobs (job_id, asset_id, requested_by,",
+  " desired_version, channel, state, created_at, dispatched_at) VALUES ",
+  "('upd-hb-first','node-hb','t','1.1.0.dev16','production',",
+  "'DISPATCHED','%s','%s')"), iso(120), iso(120)), list())
+rm(list = ls(envir = .cops_agent_probe_cool),
+   envir = .cops_agent_probe_cool)
+cops_agent_update_jobs_refresh(
+  cops_registry_get_asset("node-hb", con), con = con,
+  interactive = TRUE)
+expect(length(mock$get_calls) == 0L,
+       "heartbeat-proved job still paid for agent HTTP")
+j <- cops_registry_query(con,
+  "SELECT state FROM update_jobs WHERE job_id = 'upd-hb-first'", list())
+expect_equal(j$state[1], "COMPLETED",
+             "evidence-first path did not complete the proved job")
+cops_registry_close(con)
+
+# Deferred parent rollup — the dispatching worker marks its parent so
+# per-child mirror writes skip the refresh; the chunk flush replays it.
+dgid <- "job-agent-update-all-defer"
+jcon <- cops_job_db()
+cops_engine_job_insert(jcon, list(id = dgid,
+    job_type = "agent.update_all", actor = "tester"))
+DBI::dbExecute(jcon,
+  "UPDATE jobs SET state='waiting', status='running' WHERE id = ?",
+  list(dgid))
+DBI::dbDisconnect(jcon)
+cops_jobs_parent_defer(dgid)
+jid_d2 <- cops_agent_update_job_create("node-good", "tester",
+  desired_version = "1.1.0.dev16", group_id = dgid)
+cops_agent_update_job_state(jid_d2, "DISPATCHED", "")
+jcon <- cops_job_db()
+prow <- DBI::dbGetQuery(jcon,
+  "SELECT progress_done, progress_total FROM jobs WHERE id = ?",
+  list(dgid))
+expect(is.na(prow$progress_total[1L]) || prow$progress_total[1L] == 0L,
+       "deferred parent refreshed during the dispatch loop")
+cops_jobs_parent_flush()
+prow <- DBI::dbGetQuery(jcon,
+  "SELECT progress_total FROM jobs WHERE id = ?", list(dgid))
+expect_equal(as.integer(prow$progress_total[1L]), 1L,
+             "chunk flush did not replay the deferred rollup")
+expect(!cops_jobs_parent_is_deferred(dgid),
+       "flush left the parent deferred")
+# Terminal child written while deferred still seals the parent on flush.
+cops_agent_update_job_state(jid_d2, "COMPLETED", "done")
+cops_jobs_parent_flush()
+prow <- DBI::dbGetQuery(jcon,
+  "SELECT state FROM jobs WHERE id = ?", list(dgid))
+expect_equal(tolower(prow$state[1L]), "completed",
+             "deferred flush did not seal the terminal parent")
 DBI::dbDisconnect(jcon)
 
 cat("agent update flow tests: OK\n")

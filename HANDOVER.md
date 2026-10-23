@@ -1631,6 +1631,45 @@ profile/inventory, login-node workloads, and performance.  Details:
   parents `cancelled` — exactly the repair the live DB needs on the
   next worker run.
 
+### Update-All fanout UI lag fix (2026-10-23)
+
+- **Incident**: during a 313-asset Update-All (~8 min serial dispatch)
+  the whole software lagged.  Two mechanisms: (a) every agent-detail
+  view + the 2.5s job-status poll ran
+  `cops_agent_update_jobs_refresh` **synchronously on the serving
+  path** — per-open-job agent HTTP at 8s timeouts × route candidates
+  against agents mid-reinstall (dark) → ~24s+ stalls on the single
+  Shiny event loop → all sessions froze; (b) worker-side write
+  amplification — ~4 mirror writes/asset each running a 5-statement
+  journal compact plus a full child-scan parent refresh.
+- **Bounded interactive reconcile**
+  (`cops_agent_update_jobs_refresh(interactive = TRUE)`): heartbeat /
+  registry evidence is evaluated BEFORE any agent HTTP — a job the
+  heartbeat already proved completes with zero probes.  Interactive
+  probes use `timeout = 3L` under a `COPS_AGENT_PROBE_BUDGET_S` (5s)
+  wall-clock budget threaded through `cops_agent_fetch_first`'s
+  new `budget_s` deadline, and an asset whose probe round produced
+  zero contact cools off for `COPS_AGENT_PROBE_COOLDOWN_S` (15s) —
+  repeated polls serve registry state.  `interactive = TRUE` wired
+  into `cops_svc_agent_get` + `cops_svc_agent_update_status` (the two
+  serving-path callers); `cops_agent_update_jobs_reconcile` (daemon)
+  keeps `interactive = FALSE` — full timeouts, no cooldown, it stays
+  the authoritative reconciler.
+- **Deferred parent rollup**: `cops_jobs_parent_defer /
+  _is_deferred / _flush / _undefer` (engine.R) — `agent.update_all`
+  and `profile.batch` defer their own parent across the
+  `cops_run_chunked` loop; `cops_agent_update_journal` +
+  `cops_job_child_write` skip the per-write refresh while deferred;
+  `on_chunk` + `on.exit` flush replay the rollup per chunk + once at
+  end.  Reconcile-path mirrors are never deferred → the last terminal
+  child still seals the parent immediately.
+- **Journal compact throttled**: `cops_jobs_journal_compact` now runs
+  via `cops_jobs_journal_compact_throttled` —
+  `COPS_JOBS_JOURNAL_COMPACT_MIN_S` (60s) per process instead of per
+  write.  Housekeeping cadence, not correctness.
+- **Also found**: `cops_agent_verify_update` (the 300s poll loop) is
+  dead code — zero callers — left in place, flagged.
+
 ## Important files
 
 | Path | Purpose |

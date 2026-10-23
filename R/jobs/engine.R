@@ -647,6 +647,54 @@ cops_jobs_parent_refresh <- function(con, parent_id) {
   invisible(TRUE)
 }
 
+# Deferred parent rollup — a fleet fanout (agent.update_all,
+# profile.batch) mirrors every child transition into the journal, and
+# refreshing the parent rollup per write repeated the child-scan +
+# parent-update thousands of times per dispatch loop.  A dispatch
+# handler marks its own parent deferred; mirror writers skip the
+# per-write refresh, and the handler flushes once per chunk boundary
+# plus once at the end.  Deferral is per-process and only ever set by
+# the dispatching worker itself — reconcilers and other writers still
+# refresh immediately, so the last terminal child always seals the
+# parent.
+.cops_jobs_parent_deferred <- new.env(parent = emptyenv())
+
+cops_jobs_parent_defer <- function(parent_id) {
+  pid <- cops_or_dash(parent_id, "")
+  if (nzchar(pid)) assign(pid, TRUE, envir = .cops_jobs_parent_deferred)
+  invisible(TRUE)
+}
+
+cops_jobs_parent_undefer <- function(parent_id) {
+  pid <- cops_or_dash(parent_id, "")
+  if (nzchar(pid) && exists(pid, envir = .cops_jobs_parent_deferred))
+    rm(list = pid, envir = .cops_jobs_parent_deferred)
+  invisible(TRUE)
+}
+
+cops_jobs_parent_is_deferred <- function(parent_id) {
+  pid <- cops_or_dash(parent_id, "")
+  nzchar(pid) && isTRUE(.cops_jobs_parent_deferred[[pid]] %||% FALSE)
+}
+
+#' Refresh every deferred parent once and clear the marks — called at
+#' chunk boundaries and on handler exit.  Failures stay non-fatal:
+#' refresh_waiting_parents + child_resync rebuild anything missed.
+cops_jobs_parent_flush <- function() {
+  pids <- ls(envir = .cops_jobs_parent_deferred)
+  if (!length(pids)) return(invisible(0L))
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  for (pid in pids) {
+    if (!is.null(con))
+      tryCatch(cops_jobs_parent_refresh(con, pid),
+               error = function(e) NULL)
+    cops_jobs_parent_undefer(pid)
+  }
+  if (!is.null(con))
+    tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+  invisible(length(pids))
+}
+
 #' Sweep pass for parents whose children changed outside the engine's
 #' txn path (e.g. rollout-tick mirrors update_jobs -> jobs rows).  Cheap:
 #' non-terminal parents that HAVE children are recomputed, plus

@@ -456,6 +456,18 @@ watching the Updates tab.  Updater job records live in
 `/var/lib/cops-updater/jobs` (never `/run`), so they survive the service
 restart a successful `agent.update` performs.
 
+Serving-path reconcile is bounded: `cops_agent_update_jobs_refresh`
+runs from the Shiny event loop and API handlers on every agent-detail
+view and job-status poll.  Interactive callers evaluate heartbeat and
+registry evidence **before** any agent HTTP, probe with a 3s timeout
+under a 5s wall-clock budget (`COPS_AGENT_PROBE_BUDGET_S`), and an
+asset whose probe round produced zero contact cools off for
+`COPS_AGENT_PROBE_COOLDOWN_S` — during a fleet update (most agents
+mid-reinstall and dark) repeated polls serve registry state instead of
+stacking connect timeouts on the event loop.  The daemon sweep keeps
+the full 8s/unbounded defaults — it remains the authoritative
+reconciler; interactive calls are only a freshness accelerator.
+
 `POST /api/v1/agents/<asset_id>/profile` (command `agent-set-profile`)
 dispatches the fixed `agent.set_profile` op — the agent validates the
 profile against its own allowlist, runs `cops-agent setup <profile>`,
