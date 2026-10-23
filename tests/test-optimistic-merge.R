@@ -60,8 +60,8 @@ ts_ago <- function(secs) format(Sys.time() - secs, "%Y-%m-%dT%H:%M:%SZ", tz = "U
 
 make_snapshot <- function(slurm_state = "IDLE", slurm_at = ts_ago(600),
                           power_state = "on", bmc_at = ts_ago(600)) {
-  list(nodes = list(comp340 = list(
-    hostname = "comp340", cluster = "pioneer",
+  list(nodes = list(node340 = list(
+    hostname = "node340", cluster = "pioneer",
     slurm = list(state = slurm_state, state_base = slurm_state,
                  state_flags = character(0), reason = "", collected_at = slurm_at),
     bmc = list(power_state = power_state, collected_at = bmc_at),
@@ -72,17 +72,17 @@ make_snapshot <- function(slurm_state = "IDLE", slurm_at = ts_ago(600),
 
 # --- stale backend keeps the optimistic label --------------------------------
 raw_snapshot(make_snapshot())
-cops_mark_optimistic("comp340", "slurm",
+cops_mark_optimistic("node340", "slurm",
                      values = list(state = "DRAINING", state_base = "DRAINING",
                                    state_flags = character(0), reason = "maint"),
                      previous = list(state = "IDLE", state_base = "IDLE",
                                      state_flags = character(0), reason = ""))
 merged <- cops_merge_optimistic(make_snapshot(slurm_at = ts_ago(600)))
-expect_equal(merged$nodes$comp340$slurm$state, "DRAINING",
+expect_equal(merged$nodes$node340$slurm$state, "DRAINING",
              "stale backend record must not overwrite the optimistic Slurm state")
-expect_equal(merged$nodes$comp340$modes$slurm$label, "DRAINING",
+expect_equal(merged$nodes$node340$modes$slurm$label, "DRAINING",
              "optimistic merge must sync the wrapped modes label used by rack tiles")
-expect_equal(merged$nodes$comp340$slurm$reason, "maint",
+expect_equal(merged$nodes$node340$slurm$reason, "maint",
              "optimistic drain reason must surface while the backend is stale")
 expect_equal(length(isolate(optimistic_states())), 1L,
              "override must survive while backend data is older than the action")
@@ -91,58 +91,58 @@ expect_equal(length(isolate(optimistic_states())), 1L,
 merged <- cops_merge_optimistic(make_snapshot(slurm_state = "DRAINED",
                                             slurm_at = format(Sys.time() + 60,
                                                               "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
-expect_equal(merged$nodes$comp340$slurm$state, "DRAINED",
+expect_equal(merged$nodes$node340$slurm$state, "DRAINED",
              "backend record newer than the action must apply")
 expect_equal(length(isolate(optimistic_states())), 0L,
              "override must clear once the backend postdates the action")
 
 # --- confirmed values still beat an older backend ----------------------------
-cops_mark_optimistic("comp340", "slurm",
+cops_mark_optimistic("node340", "slurm",
                      values = list(state = "DRAINING"),
                      previous = NULL)
-cops_update_optimistic_values("comp340", "slurm",
+cops_update_optimistic_values("node340", "slurm",
                               list(state = "DRAINED", state_base = "DRAINED",
                                    state_flags = character(0), reason = "maint"))
 merged <- cops_merge_optimistic(make_snapshot(slurm_at = ts_ago(600)))
-expect_equal(merged$nodes$comp340$slurm$state, "DRAINED",
+expect_equal(merged$nodes$node340$slurm$state, "DRAINED",
              "confirmed values must replace the expected values under the same timestamp")
 
 # --- power override splits bmc$power_state and top-level power ----------------
 raw_snapshot(make_snapshot())
-cops_mark_optimistic("comp340", "power",
+cops_mark_optimistic("node340", "power",
                      values = list(power_state = "off", power = "off"),
                      previous = list(power_state = "on", power = "on"))
 merged <- cops_merge_optimistic(make_snapshot(bmc_at = ts_ago(600)))
-expect_equal(merged$nodes$comp340$bmc$power_state, "off",
+expect_equal(merged$nodes$node340$bmc$power_state, "off",
              "stale backend must not overwrite the optimistic bmc power_state")
-expect_equal(merged$nodes$comp340$power, "off",
+expect_equal(merged$nodes$node340$power, "off",
              "stale backend must not overwrite the optimistic top-level power")
 merged <- cops_merge_optimistic(make_snapshot(power_state = "off",
                                             bmc_at = format(Sys.time() + 60,
                                                             "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
-expect_equal(merged$nodes$comp340$bmc$power_state, "off",
+expect_equal(merged$nodes$node340$bmc$power_state, "off",
              "fresh backend power record must apply")
-expect(is.null(isolate(optimistic_states())$comp340$power),
+expect(is.null(isolate(optimistic_states())$node340$power),
        "power override must clear once the backend postdates the action")
-cops_clear_optimistic("comp340")
+cops_clear_optimistic("node340")
 
 # --- failed action reverts the snapshot and the drawer copy -------------------
 snap <- make_snapshot()
 raw_snapshot(snap)
-node <- snap$nodes$comp340
+node <- snap$nodes$node340
 node_data(node)
-current_node("comp340")
-cops_mark_optimistic("comp340", "slurm",
+current_node("node340")
+cops_mark_optimistic("node340", "slurm",
                      values = list(state = "DRAINING", state_base = "DRAINING",
                                    state_flags = character(0), reason = "maint"),
                      previous = list(state = "IDLE", state_base = "IDLE",
                                      state_flags = character(0), reason = ""))
-snap$nodes$comp340$slurm$state <- "DRAINING"   # the trigger-time patch
+snap$nodes$node340$slurm$state <- "DRAINING"   # the trigger-time patch
 raw_snapshot(snap)
 nd <- isolate(node_data()); nd$slurm$state <- "draining"; node_data(nd)
 
-cops_revert_optimistic("comp340", "slurm")
-expect_equal(isolate(raw_snapshot())$nodes$comp340$slurm$state, "IDLE",
+cops_revert_optimistic("node340", "slurm")
+expect_equal(isolate(raw_snapshot())$nodes$node340$slurm$state, "IDLE",
              "failed action must restore the pre-action snapshot state")
 expect_equal(isolate(node_data())$slurm$state, "IDLE",
              "failed action must restore the pre-action drawer state")
@@ -160,30 +160,30 @@ expect_equal(length(isolate(optimistic_states())), 0L,
 # --- busy markers ride the snapshot so every view sees pending actions --------
 optimistic_states(list()); busy_nodes(list())
 raw_snapshot(make_snapshot()); node_data(NULL)
-cops_set_busy("comp340", "power", TRUE)
-expect(isTRUE(isolate(raw_snapshot())$nodes$comp340$cops_busy$power),
+cops_set_busy("node340", "power", TRUE)
+expect(isTRUE(isolate(raw_snapshot())$nodes$node340$cops_busy$power),
        "busy marker must be stamped on the snapshot node (rack view)")
 merged <- cops_merge_optimistic(make_snapshot())
-expect(isTRUE(merged$nodes$comp340$cops_busy$power),
+expect(isTRUE(merged$nodes$node340$cops_busy$power),
        "merge must re-apply busy markers while the action is pending")
-cops_set_busy("comp340", "power", FALSE)
-expect(is.null(isolate(raw_snapshot())$nodes$comp340$cops_busy),
+cops_set_busy("node340", "power", FALSE)
+expect(is.null(isolate(raw_snapshot())$nodes$node340$cops_busy),
        "clearing busy must remove the snapshot marker")
 merged <- cops_merge_optimistic(make_snapshot())
-expect(is.null(merged$nodes$comp340$cops_busy),
+expect(is.null(merged$nodes$node340$cops_busy),
        "merge must not resurrect cleared busy markers")
 
 # Backend confirmation drops the override and its busy marker together.
-cops_set_busy("comp340", "power", TRUE)
-cops_mark_optimistic("comp340", "power",
+cops_set_busy("node340", "power", TRUE)
+cops_mark_optimistic("node340", "power",
                      values = list(power_state = "off", power = "off"),
                      previous = list(power_state = "on", power = "on"))
 merged <- cops_merge_optimistic(make_snapshot(bmc_at = ts_ago(-10)))
-expect(is.null(merged$nodes$comp340$cops_busy),
+expect(is.null(merged$nodes$node340$cops_busy),
        "newer backend must clear the busy marker (backend confirmed)")
-expect_equal(merged$nodes$comp340$bmc$power_state, "on",
+expect_equal(merged$nodes$node340$bmc$power_state, "on",
              "newer backend must apply the confirmed state")
-expect(is.null(isolate(busy_nodes())$comp340),
+expect(is.null(isolate(busy_nodes())$node340),
        "backend confirmation must clear the busy registry entry")
 
 cat("optimistic merge tests: OK\n")

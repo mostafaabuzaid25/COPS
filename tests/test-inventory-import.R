@@ -104,11 +104,11 @@ source(file.path(base, "R", "migration_reachability.R"))
 
 # Stub the evidence providers — no live registry/SNMP in the sandbox.
 # (Defined AFTER the source so they override the real implementations.)
-# Agent states: comp340 live, comp341 stale; infra: pdu-a fresh, ups-x cold.
+# Agent states: node340 live, node341 stale; infra: pdu-a fresh, ups-x cold.
 .test_env <- new.env()
 .test_env$agent <- list(
-  comp340 = list(state = "Healthy", last_seen = Sys.time()),
-  comp341 = list(state = "Stale",
+  node340 = list(state = "Healthy", last_seen = Sys.time()),
+  node341 = list(state = "Stale",
                  last_seen = Sys.time() - 86400))
 cops_migration_agent_state <- function(hostname) {
   a <- .test_env$agent[[hostname]]
@@ -125,7 +125,7 @@ cops_site <- function() list(snmp_poll_normal_sec = 300)
 cops_agent_thresholds <- function() list(stale_sec = 900)
 
 inv <- data.frame(
-  hostname = c("comp340", "comp341", "ghost-node", "pdu-a", "ups-x", "dark-pdu"),
+  hostname = c("node340", "node341", "ghost-node", "pdu-a", "ups-x", "dark-pdu"),
   rack = rep("R1", 6), ru = as.character(1:6), height = rep("1", 6),
   profile = c("cpu", "cpu", "cpu", "pdu", "infrastructure", "pdu"),
   bmc_ip = rep("", 6), bmc_user = rep("", 6), bmc_check = rep("", 6),
@@ -133,14 +133,14 @@ inv <- data.frame(
 
 res <- cops_migration_reachability(inv)
 keep_hosts <- inv$hostname[res$keep]
-expect(identical(sort(keep_hosts), sort(c("comp340", "pdu-a"))),
+expect(identical(sort(keep_hosts), sort(c("node340", "pdu-a"))),
        "live agent + fresh SNMP survive; stale/missing evidence excluded")
 excl <- res$excluded
-expect(all(c("comp341", "ghost-node", "ups-x", "dark-pdu") %in% excl$hostname),
+expect(all(c("node341", "ghost-node", "ups-x", "dark-pdu") %in% excl$hostname),
        "stale agent, no-agent, cold SNMP all land in the excluded report")
 expect(all(nzchar(excl$reason)) && all(nzchar(excl$previous_placement)),
        "excluded report carries reason + previous placement")
-expect(identical(res$records$comp340$source, "agent") &&
+expect(identical(res$records$node340$source, "agent") &&
          identical(res$records$`pdu-a`$source, "snmp"),
        "evidence sources are agent for servers, snmp for infrastructure")
 
@@ -158,8 +158,8 @@ rj <- fromJSON(file.path(out, "reachability.json"), simplifyVector = FALSE)
 expect(length(rj$assets) == nrow(inv),
        "reachability.json records every asset")
 rk <- readLines(file.path(out, "racks.reachable.csv"), warn = FALSE)
-expect(length(rk) == 3L && any(grepl("comp340", rk)) &&
-         any(grepl("pdu-a", rk)) && !any(grepl("comp341|ghost|ups-x|dark", rk)),
+expect(length(rk) == 3L && any(grepl("node340", rk)) &&
+         any(grepl("pdu-a", rk)) && !any(grepl("node341|ghost|ups-x|dark", rk)),
        "reachable inventory holds only live-evidence rows")
 orig <- readLines(inv_csv, warn = FALSE)
 expect(length(orig) == nrow(inv) + 1L,

@@ -796,7 +796,8 @@ browser), sanity 58 PASS/0 FAIL.
   is genuinely fresh — the host's damaged cops_agent install was what
   the preflight was correctly repairing).
 - No SSH/pdsh anywhere in the rollout path; no live-fleet action was
-  taken.  A manual live canary is still required before fleet rollout.
+  taken.  A manual live check on one approved node is still required
+  before fleet rollout.
 
 ### False-GPU fix + clean reconciliation + immutable rollout (1.1.0.dev21)
 
@@ -1503,7 +1504,7 @@ profile/inventory, login-node workloads, and performance.  Details:
   (`config:admin`) and rendered in Config → API Health.
 - **Agent Updates workspace**: one channel/policy authority —
   release/channel/policy selectors, eligibility counts, preview,
-  per-agent progress, retry/resume, ring rollout, history.  Update
+  per-agent progress, retry/resume, rollout, history.  Update
   completes only on verified post-install recovery.
 - **Notification rule editor**: structured selectors (metric
   registry, clusters, nodes, racks, profiles, services, operators,
@@ -1567,7 +1568,7 @@ profile/inventory, login-node workloads, and performance.  Details:
 - **Eligibility has two semantics, one authority** (`agent_release_policy.R`):
   `manual` (operator dispatch — single update + Update-All; the `fleet`
   token folds to it) excludes only `no_agent`/`status_ineligible`;
-  `rollout` (unattended ring sweep) keeps `policy_pinned/manual/notify`
+  `rollout` (unattended sweep) keeps `policy_pinned/manual/notify`
   + `already_current`.  An explicit command is itself the policy —
   pinned assets and same-version nodes still dispatch (Update-All is a
   clean reprovision; the node-side stager decides ALREADY_CURRENT vs
@@ -1779,13 +1780,19 @@ profile/inventory, login-node workloads, and performance.  Details:
   hostname resolves, fatal where it doesn't.  Fixed with `set -a`
   around the source; regression test runs the real wrapper script and
   asserts the child env receives `EDGE_IP`.
-- **Canary protocol retired (2026-10-23)**: no blessed canary nodes —
-  the `compt340/344/349` sequence is gone from `global_rules.md`,
-  `AGENTS.md`, `RULE.md`; live validation is one explicitly approved
-  node at a time.  Runtime `canary` folds deleted from
-  `cops_update_policy_normalize` (now `manual` via the generic
-  unknown-path) and `cops_svc_agent_policy` (rejected outright); the
-  v18 migration remains as upgrade machinery for pre-v18 DBs.
+- **Canary protocol + ring rollout fully removed (2026-10-23)**: no
+  blessed nodes — the `compt340/344/349` sequence is gone from
+  `global_rules.md`, `AGENTS.md`, `RULE.md`; live validation is one
+  explicitly approved node at a time.  Runtime `canary` folds deleted
+  from `cops_update_policy_normalize` (unknown → `manual`) and
+  `cops_svc_agent_policy` (rejected outright).  The v18 channel/policy
+  migration is deleted too — stored legacy values are inert (channel
+  is never read; an unknown stored policy normalizes to `manual`).  The
+  profile-derived ring system (`COPS_UPDATE_RINGS`,
+  `cops_update_ring_for`, per-ring fleet-plan columns, ring-paced
+  rollout ticks, ring KPIs) is replaced by a flat sweep —
+  `rollout-tick` dispatches up to `max_dispatch` pending assets per
+  pass in hostname order.
 - **`1.1.0.dev25` published + registered (2026-10-23)**: carries the
   `EDGE_IP` export fix + `_sync_mgmt_hosts_pin`; `latest` resolves it
   (wheels ∩ releases-table rule — registration is what makes a

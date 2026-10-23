@@ -694,7 +694,7 @@ if grep -q "pip install" "$T/rerun.log"; then
     bad "same-version healthy re-run invoked pip install"
 else ok "same-version healthy re-run skipped pip entirely"; fi
 
-# Part J: same-version CORRUPT (compt298 class) -> REPAIR, never a
+# Part J: same-version CORRUPT (node298t class) -> REPAIR, never a
 # normal uninstall.  Remove the console script; the entry_points.txt
 # declaration makes the preflight judge the install corrupt, so the
 # rerun must repair via --ignore-installed and restore the script.

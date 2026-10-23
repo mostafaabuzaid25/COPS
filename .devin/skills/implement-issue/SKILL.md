@@ -23,7 +23,7 @@ tests are `Rscript --vanilla tests/test-*.R`; keep the working tree
 clean of unrelated changes.
 
 Verify via the ladder: unit test → headless `bin/cops-collect` →
-read-only live → `comp340` → batch.
+read-only live → one explicitly approved node → batch.
 
 ## After
 

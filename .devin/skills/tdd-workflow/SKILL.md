@@ -54,13 +54,13 @@ cat("my feature tests: OK\n")
 1. Reproduce the bug or write the failing test first.
 2. Implement the minimal fix.
 3. Run the file's test + the tests of callers.
-4. For infra-touching code: mock first, then verify live on `comp340`
+4. For infra-touching code: mock first, then verify live on one explicitly approved node
    (the designated test node) — never straight to fleet.
 
 ## Verification ladder for infra changes
 
 unit test → mock/stub → `Rscript` headless path (`bin/cops-collect`) →
-read-only live check (curl/ssh inspect) → `comp340` → small batch → fleet.
+read-only live check (curl/ssh inspect) → one approved node → small batch → fleet.
 
 Reboot/shutdown/power actions: mocks and dry-run only, always.
 

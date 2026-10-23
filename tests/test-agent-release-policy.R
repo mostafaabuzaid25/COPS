@@ -3,10 +3,10 @@
 # Release policy tests — the single production-channel eligibility
 # authority in R/services/agent_release_policy.R and its wiring through
 # cops_svc_agent_update, Update-All, and the rollout engine.  One
-# channel: channel tokens normalize to production, the canary
-# early-wave policy folds to automatic, and a stored legacy channel
-# value is inert (eligibility never reads it).  Everything runs
-# against a temp registry + fake wheel index; transports are mocked.
+# channel: every channel token normalizes to production, and a stored
+# legacy channel value is inert (eligibility never reads it).
+# Everything runs against a temp registry + fake wheel index;
+# transports are mocked.
 
 repo <- getwd()
 tmp <- tempfile("cops-release-policy-test-")
@@ -88,9 +88,8 @@ api_err <- function(msg) list(ok = FALSE,
                               output = list(error = list(message = msg)))
 
 # --- Fleet fixture ------------------------------------------------------------
-# legacy-cpu stores a canary channel/policy on purpose: the values are
-# inert — eligibility never reads the channel, and the v18 migration
-# folds the stored policy to automatic at init (no runtime special-case).
+# legacy-cpu stores a legacy channel token on purpose: the column is
+# inert — eligibility never reads it and nothing rewrites it.
 add_asset <- function(asset_id, profile, channel, policy) {
   cops_registry_upsert_asset(list(
     asset_id = asset_id, inventory_name = asset_id,
@@ -106,7 +105,7 @@ add_asset <- function(asset_id, profile, channel, policy) {
                                             "prod-gpu", "prod-login")))))
 }
 add_asset("prod-cpu",   "cpu",           "production",  "automatic")
-add_asset("legacy-cpu", "cpu",           "canary",      "canary")
+add_asset("legacy-cpu", "cpu",           "development", "automatic")
 add_asset("dev-gen",    "auto",          "development", "automatic")
 add_asset("prod-head",  "cluster-head",  "production",  "manual")
 add_asset("prod-gpu",   "gpu",           "production",  "pinned")
@@ -116,29 +115,20 @@ con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_exec(con,
   "INSERT INTO releases (version, channel, state, registered_at)
    VALUES ('1.2.0','production','AVAILABLE',datetime('now')),
-          ('1.2.1','canary','AVAILABLE',datetime('now')),
+          ('1.2.1','production','AVAILABLE',datetime('now')),
           ('1.1.9','production','RETIRED',datetime('now'))", list())
-# A legacy channel stamp survives an out-of-band write — the v18
-# self-healing gate normalizes it on the next init.
-cops_registry_init(con)
-rel_ch <- cops_registry_query(con,
-  "SELECT DISTINCT channel ch FROM releases")$ch
-expect_equal(rel_ch, "production",
-             "v18 self-heal normalizes legacy release channels")
 cops_registry_close(con)
 
 # ===========================================================================
-# Channel + policy normalize — one channel, canary policy -> automatic
+# Channel + policy normalize — one channel, unknown policy -> manual
 # ===========================================================================
-expect_equal(cops_update_channel_normalize(" Canary "), "production",
-             "legacy canary channel folds to production")
+expect_equal(cops_update_channel_normalize("anything"), "production",
+             "any channel token folds to production")
 expect_equal(cops_update_channel_normalize(""), "production",
              "blank channel is production")
-expect_equal(cops_update_channel_normalize("development"), "production",
-             "legacy development channel folds to production")
 expect_equal(COPS_UPDATE_CHANNELS, "production",
              "exactly one update channel exists")
-expect(isTRUE(cops_update_channel_allows("canary", "production")),
+expect(isTRUE(cops_update_channel_allows("x", "y")),
        "channel allows is a constant-TRUE compat shim")
 expect_equal(cops_update_release_channel("9.9.9"), "production",
              "release channel is always production")
@@ -146,13 +136,14 @@ expect_equal(cops_update_policy_normalize(" PINNED "), "pinned",
              "policy normalize trims/lowers")
 expect_equal(cops_update_policy_normalize(""), "manual",
              "blank policy is manual")
-expect_equal(cops_update_policy_normalize("canary"), "manual",
-             "a stray canary token falls through to manual (no special case)")
-expect(!"canary" %in% COPS_UPDATE_POLICIES,
-       "canary is no longer a selectable policy")
+expect_equal(cops_update_policy_normalize("legacy-x"), "manual",
+             "an unknown policy token falls through to manual")
+expect_equal(COPS_UPDATE_POLICIES,
+             c("manual", "notify", "automatic", "pinned"),
+             "policy vocabulary is exactly manual/notify/automatic/pinned")
 
 # ===========================================================================
-# Fleet plan — eligibility, reasons, rings (channel is inert)
+# Fleet plan — eligibility, reasons (channel is inert)
 #
 # Merged semantics: "manual" (operator dispatch — single + Update-All)
 # excludes only classes a dispatch cannot reach; the retired "fleet"
@@ -167,21 +158,15 @@ expect_equal(sort(plan$eligible$asset_id),
              "operator fleet sweep excludes no agent-bearing asset")
 expect_equal(nrow(plan$excluded), 0L,
              "no policy exclusions on an operator dispatch")
-expect_equal(plan$eligible$ring[plan$eligible$asset_id == "prod-cpu"],
-             "ring2", "cpu lands in ring2")
-expect_equal(plan$eligible$ring[plan$eligible$asset_id == "legacy-cpu"],
-             "ring2", "a stored canary channel no longer buys an early ring")
-expect_equal(plan$eligible$ring[plan$eligible$asset_id == "dev-gen"],
-             "ring0", "unresolved/auto lands in the sacrificial ring0")
+expect(!"ring" %in% names(plan$eligible),
+       "fleet plan rows carry no rollout ring")
 expect_equal(plan$counts$excluded, 0L, "excluded count matches")
 expect(!"channel_mismatch" %in% plan$excluded$reason,
        "channel_mismatch is retired — one channel can never mismatch")
 
 mp <- cops_update_fleet_plan("1.2.0", mode = "manual")
-expect_equal(mp$eligible$ring[mp$eligible$asset_id == "prod-head"],
-             "ring5", "cluster-head maps to ring5")
-expect_equal(mp$eligible$ring[mp$eligible$asset_id == "prod-login"],
-             "ring4", "cluster-login maps to ring4")
+expect_equal(sort(mp$eligible$asset_id), sort(plan$eligible$asset_id),
+             "manual mode matches the fleet sweep eligibility")
 
 # Unattended rollout keeps the policy gate — the engine never updates a
 # node the operator did not explicitly command.
@@ -200,9 +185,9 @@ rv <- cops_agent_update_resolve_version("latest")
 expect(isTRUE(rv$ok) && identical(rv$version, "1.2.1") &&
        identical(rv$channel, "production"),
        "latest resolves the newest AVAILABLE production release")
-rv <- cops_agent_update_resolve_version("latest", "canary")
+rv <- cops_agent_update_resolve_version("latest", "legacy-x")
 expect(isTRUE(rv$ok) && identical(rv$version, "1.2.1"),
-       "a legacy channel argument never steers resolution")
+       "a channel argument never steers resolution")
 
 # ===========================================================================
 # Single-asset service gate
@@ -227,11 +212,8 @@ j <- cops_registry_query(con,
 expect_equal(j$channel[1], "production",
              "job records the production channel")
 expect_equal(cops_registry_get_asset("legacy-cpu")$update_channel,
-             "production",
-             "the v18 self-heal rewrote the legacy channel on the asset")
-expect_equal(cops_registry_get_asset("legacy-cpu")$update_policy,
-             "automatic",
-             "the v18 self-heal folded the canary policy to automatic")
+             "development",
+             "the stored channel column is inert — dispatch never rewrites it")
 r <- cops_svc_agent_update("prod-gpu", desired_version = "1.2.0",
                            actor = "tester")
 expect(isTRUE(r$ok),

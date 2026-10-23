@@ -465,7 +465,7 @@ class TestSlurmRoleDetection(unittest.TestCase):
 
 class TestBmcGraphicsNotGpu(unittest.TestCase):
     """Part J (req 30-32): Matrox/ASPEED server-console VGA is display
-    inventory, NEVER a compute GPU.  compt401 class: a CPU worker with
+    inventory, NEVER a compute GPU.  node401t class: a CPU worker with
     only onboard Matrox video must detect cpu, not gpu."""
 
     def _sysfs(self, devices):

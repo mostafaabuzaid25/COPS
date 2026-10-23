@@ -9,8 +9,9 @@ description: Operational runbook for the COPS agent platform — ports, edges, f
 ## Safety (hard rules)
 
 - **Never reboot/shutdown/power-cycle** any server or VM — mocks/dry-run only.
-- Default live test node: `comp340` (canonical `compt340`). Fleet/other
-  nodes need explicit user approval.
+- No blessed live test node — name exactly ONE explicitly approved node
+  per check (`MANUAL LIVE TEST REQUIRED`); fleet/multi-node work needs
+  separate explicit approval.
 - Repo changes are free; external changes (services, /etc, packages,
   systemd, firewall) need approval. Read-only inspection is always fine.
 
@@ -35,7 +36,7 @@ fresh-install line; `https://` only once a CA is already staged).
 Inventory is canonical: `comptNNN`, `gputNNN`, `compNNN`, `gpuNNN`.
 Stale aliases seen: `compNNNt` ↔ `comptNNN`, `gpuNNNt` ↔ `gputNNN`,
 `compNNN` (agent-id digits) ↔ `comptNNN` (asset). TLS SANs cover the
-canonical name — `curl https://comp340` fails, `compt340` works.
+canonical name — `curl https://compNNN` fails, `comptNNN` works.
 Junk rows exist (`ssh_host=root`, NA inventory_name with os_hostname
 set) — fall back `ssh_host → inventory_name → os_hostname`, normalize
 `*t` suffixes, skip unresolvable names.

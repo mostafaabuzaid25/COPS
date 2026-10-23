@@ -42,4 +42,4 @@ override for this guard — do not create one.
   sync → CSV → `inventory_rows` → API → UI) demonstrated end to end on a
   fixture.
 - `MANUAL LIVE TEST REQUIRED` is reported, never executed, when a real
-  node check is needed (canaries: `compt340` → `compt344` → `compt349`).
+  node check is needed (name exactly ONE explicitly approved node).

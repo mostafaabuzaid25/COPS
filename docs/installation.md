@@ -85,7 +85,7 @@ LANplus action (power, SEL list/clear, SOL). Format:
 
 ```json
 {
-  "node_credentials": { "comp340": "idrac-default" },
+  "node_credentials": { "node340": "idrac-default" },
   "profiles": [
     { "id": "idrac-default", "username": "root", "password": "…" }
   ]

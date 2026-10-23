@@ -227,17 +227,17 @@ source(file.path(repo, "R", "rack_config.R"))
 expect_equal(cops_kind_from_profile("cpu", "cable-management-kh10-u39"),
              "device", "rack furniture classification")
 helper_path <- file.path(tmp, "inventory-helper.csv")
-helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
+helper <- data.frame(hostname = "node1", rack = "T", ru = "1", height = "1",
   profile = "cpu",
   bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "ipmi_inband",
   stringsAsFactors = FALSE)
 expect(cops_inventory_write(helper, helper_path), "canonical inventory atomic write")
 helper_read <- cops_inventory_frame(helper_path)
 # No fabricated routes: ssh_host stays empty until a verified route exists,
-# and matching is exact/alias-driven — 'compt1' does NOT match 'comp1'.
-expect_equal(which(cops_inventory_match(helper_read, "comp1")), 1L,
+# and matching is exact/alias-driven — 'node1t' does NOT match 'comp1'.
+expect_equal(which(cops_inventory_match(helper_read, "node1")), 1L,
              "inventory match resolves the canonical row verbatim")
-expect_equal(length(which(cops_inventory_match(helper_read, "compt1"))), 0L,
+expect_equal(length(which(cops_inventory_match(helper_read, "node1t"))), 0L,
              "no naming-convention match without a real alias")
 expect(!nzchar(helper_read$ssh_host[1]) || is.na(helper_read$ssh_host[1]),
        "ssh_host is not fabricated by a naming convention")
@@ -246,8 +246,8 @@ expect(!nzchar(helper_read$ssh_host[1]) || is.na(helper_read$ssh_host[1]),
 # desired state.  Observed BMC identity/check facts land in the registry
 # (asset fields + provenance) via cops_inventory_runtime_facts(); with no
 # registry asset resolved the function must leave the file byte-identical.
-cache_facts <- list(comp1 = list(
-  cluster = "test-live", ssh_host = "compt1",
+cache_facts <- list(node1 = list(
+  cluster = "test-live", ssh_host = "node1t",
   bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "ipmi_inband"))
 expect(!exists("cops_update_inventory_facts", mode = "function"),
        "cops_update_inventory_facts removed — no CSV write-back remains")
@@ -355,7 +355,7 @@ expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View po
 # parsed probe must cover every section without a second round trip.
 probe_out <- paste(
   "Warning! This is a private system.",   # login banner must be ignored
-  "__COPS_HOST__", "compt900",
+  "__COPS_HOST__", "node900t",
   "__COPS_OS__", 'ID="rhel"', 'VERSION_ID="8.10"', " 10:11:12 up 5 days,  3:02,  1 user",
   "__COPS_HW__", "40", "---",
   "              total        used        free      shared  buff/cache   available",
@@ -369,7 +369,7 @@ probe_out <- paste(
   "SERVICES", "NETWORK", "lo   UNKNOWN   127.0.0.1/8",
   sep = "\n")
 parts <- cops_parse_probe_sections(probe_out)
-expect_equal(trimws(parts$host), "compt900", "probe host section")
+expect_equal(trimws(parts$host), "node900t", "probe host section")
 expect_equal(cops_parse_os_release(parts$os)$name, "rhel", "probe OS id")
 expect_equal(cops_parse_os_release(parts$os)$version, "8.10", "probe OS version")
 expect_equal(cops_parse_ssh_hardware(parts$hw)$cpu_cores, 40L, "probe CPU cores")

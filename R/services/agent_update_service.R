@@ -1479,8 +1479,8 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL,
         HEARTBEAT_WAITING = "HEARTBEAT_WAITING",
         if (grepl("restarting", pjd)) "RESTARTING" else "INSTALLING")
       # G14: repair jobs carry their reason in the stage detail — a
-      # comp303-class node reads "repairing: installed_package_corrupt";
-      # a compt298-class node names the missing console entry point.
+      # node303-class node reads "repairing: installed_package_corrupt";
+      # a node298t-class node names the missing console entry point.
       if (identical(pst, "REPAIRING")) {
         rm <- cops_registry_str(pj$repair_mode %||% "repair")
         miss <- cops_registry_str(
@@ -1541,7 +1541,7 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL,
         if (grepl("pip|download|resolve|index", tolower(detail)))
           "PIP_FAILED" else "UPDATER_JOB_FAILED"
       # Missing-file/entry-point evidence rides the detail for
-      # comp303/compt298-class jobs.
+      # node303/node298t-class jobs.
       miss <- cops_registry_str(
         paste(utils::head(pj$missing_files %||% character(0), 3),
               collapse = ","))
@@ -1749,21 +1749,15 @@ cops_svc_release_register <- function(version, channel = "production",
                               rollout = cops_agent_rollout_plan(version)))
 }
 
-#' Rollout plan: which rings/assets a release should update — the rollout
-#' mode of cops_update_fleet_plan() grouped by canonical ring.
+#' Rollout plan: which assets a release should update — the rollout
+#' mode of cops_update_fleet_plan() as one flat eligible set (stable
+#' hostname order for a deterministic dispatch sequence).
 cops_agent_rollout_plan <- function(version, channel = "production") {
   plan <- cops_update_fleet_plan(version, release_channel = channel,
                                  mode = "rollout")
-  rings <- stats::setNames(rep(list(character(0)),
-                               length(COPS_UPDATE_RINGS)),
-                           COPS_UPDATE_RINGS)
   el <- plan$eligible
-  if (nrow(el)) {
-    for (r in intersect(COPS_UPDATE_RINGS, unique(el$ring))) {
-      rings[[r]] <- as.character(el$asset_id[el$ring == r])
-    }
-  }
-  rings
+  if (!nrow(el)) return(character(0))
+  as.character(el$asset_id[order(el$hostname, el$asset_id)])
 }
 
 # --- Automatic rollout advance ------------------------------------------------
@@ -1832,14 +1826,15 @@ cops_agent_update_job_for <- function(asset_id, version, con = NULL) {
   as.list(df[1L, , drop = FALSE])
 }
 
-#' Advance one rollout step: dispatch update jobs for the FIRST incomplete
-#' ring only.  Completion is evidenced by heartbeats (installed_version +
-#' healthy status), never by a zero exit code.  One attempt per asset per
-#' version — a FAILED/UNCONFIRMED job stalls the ring for operator review
-#' instead of retrying forever.  Called once per refresh cycle; each call is
-#' O(fleet) registry reads with no blocking verification.
+#' Advance one rollout step: dispatch update jobs for pending assets, up
+#' to `max_dispatch` per pass.  Completion is evidenced by heartbeats
+#' (installed_version + healthy status), never by a zero exit code.  One
+#' attempt per asset per version — a FAILED/UNCONFIRMED job stays put for
+#' operator review instead of retrying forever.  Called once per refresh
+#' cycle; each call is O(fleet) registry reads with no blocking
+#' verification.
 #'
-#' Returns the ring that was dispatched (or NULL when everything is done).
+#' Returns the number of jobs dispatched (or NULL when nothing to do).
 cops_agent_rollout_tick <- function(version, channel = "production",
                                     max_dispatch = 25L) {
   if (!nzchar(version %||% "")) return(invisible(NULL))
@@ -1849,36 +1844,34 @@ cops_agent_rollout_tick <- function(version, channel = "production",
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
   plan <- cops_agent_rollout_plan(version, channel)
+  if (!length(plan)) return(invisible(NULL))
   fleet <- cops_agent_fleet()
   cur <- if (is.data.frame(fleet) && nrow(fleet)) {
     stats::setNames(as.character(fleet$installed_version %||% ""),
                     as.character(fleet$asset_id))
   } else character(0)
+  pending <- Filter(Negate(is.null), lapply(plan, function(aid) {
+    if (identical(cur[[aid]], version)) return(NULL)   # already at version
+    job <- cops_agent_update_job_for(aid, version, con)
+    # One attempt per asset: any prior job (running or failed) stalls here.
+    if (!is.null(job)) return(NULL)
+    aid
+  }))
+  if (!length(pending)) return(invisible(NULL))
   dispatched <- 0L
-  for (ring in names(plan)) {
-    pending <- Filter(Negate(is.null), lapply(plan[[ring]], function(aid) {
-      if (identical(cur[[aid]], version)) return(NULL)   # already at version
-      job <- cops_agent_update_job_for(aid, version, con)
-      # One attempt per asset: any prior job (running or failed) stalls here.
-      if (!is.null(job)) return(NULL)
-      aid
-    }))
-    if (!length(pending)) next  # ring complete -> advance next tick
-    for (aid in pending) {
-      if (dispatched >= max_dispatch) break
-      asset <- cops_registry_get_asset(aid, con)
-      if (is.null(asset)) next
-      job_id <- cops_agent_update_job_create(aid, "rollout-engine",
-                                             version, channel)
-      d <- cops_agent_dispatch_update(asset, job_id, version, channel)
-      cops_agent_update_job_state(
-        job_id, if (isTRUE(d$ok)) "DISPATCHED" else "FAILED",
-        if (isTRUE(d$ok)) d$request_id %||% "" else d$message %||% "")
-      dispatched <- dispatched + 1L
-    }
-    return(invisible(ring))
+  for (aid in pending) {
+    if (dispatched >= max_dispatch) break
+    asset <- cops_registry_get_asset(aid, con)
+    if (is.null(asset)) next
+    job_id <- cops_agent_update_job_create(aid, "rollout-engine",
+                                           version, channel)
+    d <- cops_agent_dispatch_update(asset, job_id, version, channel)
+    cops_agent_update_job_state(
+      job_id, if (isTRUE(d$ok)) "DISPATCHED" else "FAILED",
+      if (isTRUE(d$ok)) d$request_id %||% "" else d$message %||% "")
+    dispatched <- dispatched + 1L
   }
-  invisible(NULL)
+  invisible(if (dispatched > 0L) dispatched else NULL)
 }
 
 #' Rollout target for the collector tick: the newest AVAILABLE registered
@@ -1899,9 +1892,9 @@ cops_agent_rollout_targets <- function(con = NULL) {
              stringsAsFactors = FALSE)
 }
 
-#' Rollout progress snapshot for the UI: per-ring counts for a version.
+#' Rollout progress snapshot for the UI: flat totals for a version.
 cops_agent_rollout_status <- function(version, channel = "production") {
-  plan <- cops_agent_rollout_plan(version, channel)
+  aids <- cops_agent_rollout_plan(version, channel)
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
   fleet <- cops_agent_fleet()
@@ -1909,17 +1902,14 @@ cops_agent_rollout_status <- function(version, channel = "production") {
     stats::setNames(as.character(fleet$installed_version %||% ""),
                     as.character(fleet$asset_id))
   } else character(0)
-  lapply(names(plan), function(ring) {
-    aids <- plan[[ring]]
-    jobs <- lapply(aids, function(aid)
-      cops_agent_update_job_for(aid, version, con))
-    states <- vapply(jobs, function(j) if (is.null(j)) "" else
-      as.character(j$state %||% ""), character(1))
-    list(
-      ring = ring, total = length(aids),
-      done = sum(vapply(aids, function(aid)
-        identical(cur[[aid]], version), logical(1))),
-      in_flight = sum(!states %in% c("", AGENT_UPDATE_TERMINAL)),
-      failed = sum(states %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")))
-  })
+  jobs <- lapply(aids, function(aid)
+    cops_agent_update_job_for(aid, version, con))
+  states <- vapply(jobs, function(j) if (is.null(j)) "" else
+    as.character(j$state %||% ""), character(1))
+  list(
+    total = length(aids),
+    done = sum(vapply(aids, function(aid)
+      identical(cur[[aid]], version), logical(1))),
+    in_flight = sum(!states %in% c("", AGENT_UPDATE_TERMINAL)),
+    failed = sum(states %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")))
 }

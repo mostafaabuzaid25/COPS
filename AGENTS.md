@@ -793,7 +793,7 @@ journalctl -u cops-hpc-ops-websockify -f
   consulted.  Compute GPU requires NVIDIA `0x10de` or AMD `0x1002`
   accelerator evidence — Matrox `0x102b`/ASPEED `0x1a03` BMC-console
   VGA and generic "3D controllers" are `display_devices`
-  (`compute_gpu: false`), never a `gpu` profile (compt401 class).
+  (`compute_gpu: false`), never a `gpu` profile (node401t class).
   `DETECTOR_SCHEMA_VERSION` (currently 2) is stored in profile state —
   a schema change invalidates detected/effective/candidate state
   (identity + operator fields survive) and forces re-detection;

@@ -939,7 +939,7 @@ if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
     if [ "$(_norm_ver "$_HAVE")" = "$(_norm_ver "$PIN_VER")" ]; then
         # Same version is only "current" when the package is HEALTHY —
         # a missing console script or RECORD gap means repair, never a
-        # normal uninstall (compt298/300/302 class).  The integrity
+        # normal uninstall (node298t/300t/302t class).  The integrity
         # preflight below makes that call; do not exit here.
         _SAME_VER=1
         log "installed $_HAVE == requested $PIN_VER — " \
@@ -1124,7 +1124,7 @@ else
     AGENT_SPEC="cops-agent"; UPDATER_SPEC="cops-updater"
 fi
 
-# Existing-install integrity preflight (comp303 class): an interrupted
+# Existing-install integrity preflight (node303 class): an interrupted
 # pip uninstall/install leaves RECORD-listed files missing and ~-prefixed
 # remnants behind; a plain --upgrade then inherits the damage.  Detect it
 # here — GENERIC RECORD check, no special-cased filenames — quarantine
@@ -1163,7 +1163,7 @@ if dis:
                     missing.append(arc)
     except OSError:
         pass
-# Console entry points (compt298 class): entry_points.txt declares the
+# Console entry points (node298t class): entry_points.txt declares the
 # scripts pip must lay down — a missing cops-agent binary is corrupt
 # even when every package file is present.
 eps = []

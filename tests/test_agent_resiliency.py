@@ -85,7 +85,7 @@ def make_site(root, version, drop=(), orphans=(), tamper=None,
     """Lay a fake site-packages: cops_agent/ + dist-info with RECORD.
 
     ``entry_points`` writes a real entry_points.txt; ``scripts`` lists
-    the console scripts that exist under <site>/../bin (the compt298
+    the console scripts that exist under <site>/../bin (the node298t
     fixture declares both but drops cops-agent)."""
     pkg = os.path.join(root, "cops_agent")
     os.makedirs(pkg)
@@ -109,7 +109,7 @@ def make_site(root, version, drop=(), orphans=(), tamper=None,
     for arc in sorted(allf):
         record.append("%s,%s,%d" % (arc, _b64sha(allf[arc]),
                                     len(allf[arc])))
-    # RECORD references files that were dropped -> the comp303 class.
+    # RECORD references files that were dropped -> the node303 class.
     for d in drop:
         rel = "cops_agent/" + d if not d.startswith("cops_agent/") else d
         record.append("%s,%s,%d" % (rel, _b64sha(b"x"), 2))
@@ -243,7 +243,7 @@ def fake_fetch(url, dest, timeout=120, headers=None):
 
 
 # ---------------------------------------------------------------------
-# Part A/H — comp303-class package corruption
+# Part A/H — node303-class package corruption
 # ---------------------------------------------------------------------
 
 class TestPackageIntegrity(unittest.TestCase):
@@ -259,7 +259,7 @@ class TestPackageIntegrity(unittest.TestCase):
         self.assertEqual(info["version"], "1.1.0.dev17")
         self.assertTrue(pi.installed_files_ok(info))
 
-    def test_comp303_corruption_detected(self):
+    def test_node303_corruption_detected(self):
         # H: scheduler.py deleted on disk, RECORD still references it,
         # and a pip remnant ~ops_agent sits beside the package.
         make_site(self.tmp, "1.1.0.dev17", drop=("scheduler.py",),
@@ -275,7 +275,7 @@ class TestPackageIntegrity(unittest.TestCase):
         # Shared-NFS fleet regression: /usr/local/lib64 -> lib means the
         # same site root reaches inspection under two spellings.  The
         # live dist-info must count ONCE — anything else makes
-        # DISTINFO_RECONCILING retire the live metadata (compt340).
+        # DISTINFO_RECONCILING retire the live metadata (node340t).
         site = os.path.join(self.tmp, "lib", "python3.6", "site-packages")
         make_site(site, "1.1.0.dev20", entry_points=True,
                   scripts=("cops-agent", "cops-exporter"))
@@ -334,7 +334,7 @@ class TestPackageIntegrity(unittest.TestCase):
         self.assertIn("~ops_agent", info["orphan_dirs"])
 
     def test_missing_console_script_is_corrupt(self):
-        # compt298 class (req 22): every cops_agent/*.py present, RECORD
+        # node298t class (req 22): every cops_agent/*.py present, RECORD
         # clean — but entry_points.txt declares cops-agent/cops-exporter
         # and the bin scripts are gone.  That is corrupt, not healthy:
         # pip's same-version uninstall dies on the missing script.
@@ -501,7 +501,7 @@ class TestStagedRollout(unittest.TestCase):
         self.assertTrue(runner.has("install", "--upgrade"))
         self.assertFalse(runner.has("--ignore-installed"))
 
-    def test_comp303_repair_path(self):
+    def test_node303_repair_path(self):
         # The production failure: missing scheduler.py + ~ops_agent
         # remnant -> REPAIRING, quarantine, --ignore-installed, verify,
         # COMPLETED.
@@ -606,7 +606,7 @@ class TestStagedRollout(unittest.TestCase):
     def test_same_version_healthy_skips_pip(self):
         # req 35/20: installed == desired AND integrity healthy ->
         # ALREADY_CURRENT.  pip install/uninstall is NEVER invoked
-        # (the compt298/300/302 uninstall cascade is impossible);
+        # (the node298t/300/302 uninstall cascade is impossible);
         # detection + profile reconciliation still run to COMPLETED.
         make_site(self.site, "1.1.0.dev19", entry_points=True,
                   scripts=("cops-agent", "cops-exporter"))

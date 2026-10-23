@@ -34,13 +34,13 @@ writeLines(toJSON(list(
                        password = "s3cret-not-in-argv",
                        vnc = list(enabled = TRUE, port = 5901L,
                                   password = "vnc-s3cret-different"))),
-  node_credentials = list(comp340 = "dell-idrac"),
+  node_credentials = list(node340 = "dell-idrac"),
   username = "fallback_user", password = ""
 ), auto_unbox = TRUE), creds_path)
 
 .test_env <- new.env()
 .test_env$inventory <- data.frame(
-  hostname = "comp340", bmc_ip = "10.0.0.40", bmc_user = "",
+  hostname = "node340", bmc_ip = "10.0.0.40", bmc_user = "",
   manufacturer = "Dell Inc.", bmc_check = "", stringsAsFactors = FALSE)
 
 cops_site <- function() {
@@ -90,7 +90,7 @@ cops_identity_inventory_lookup <- function(name, ...) {
   as.list(df[i, , drop = FALSE])
 }
 cops_asset_name_candidates <- function(node) node
-.test_env$bmc_map <- c(comp340 = "10.0.0.40")
+.test_env$bmc_map <- c(node340 = "10.0.0.40")
 cops_bmc_map_entries <- function(path = NULL) .test_env$bmc_map
 
 # Permissions: the test actor set is explicit — generic BMC capability names
@@ -143,7 +143,7 @@ record_runner <- function(rc = 0L, out = "") {
 # ---------------------------------------------------------------------------
 # 3. An explicit power request invokes ONLY the allowlisted power command.
 # ---------------------------------------------------------------------------
-res <- cops_oob_power("comp340", "on", actor = "op1",
+res <- cops_oob_power("node340", "on", actor = "op1",
                       runner = record_runner(0L, "Chassis Power Control: Up/On"))
 expect(isTRUE(res$ok), "explicit power on succeeds via provider")
 argv <- .test_env$last_argv
@@ -174,7 +174,7 @@ expect(!isTRUE(bad$ok) && identical(bad$error_code, "ipmi_command_failed"),
 # ---------------------------------------------------------------------------
 # 4. SEL list invokes only SEL commands.
 # ---------------------------------------------------------------------------
-res <- cops_oob_sel_list("comp340", actor = "op1",
+res <- cops_oob_sel_list("node340", actor = "op1",
                          runner = record_runner(0L, "1 | 01/01/2024 | x"))
 expect(isTRUE(res$ok), "OOB SEL list succeeds")
 expect(identical(tail(.test_env$last_argv, 2), c("sel", "elist")),
@@ -189,7 +189,7 @@ expect(length(res$data$events) >= 0L && !is.null(res$data$raw),
 # ---------------------------------------------------------------------------
 .test_env$granted <- setdiff(.test_env$allowed, "oob.sel.clear")
 .test_env$last_argv <- NULL
-denied <- cops_oob_sel_clear("comp340", actor = "op1",
+denied <- cops_oob_sel_clear("node340", actor = "op1",
                              runner = record_runner())
 expect(!isTRUE(denied$ok) &&
          identical(denied$error$status, "permission_denied"),
@@ -198,7 +198,7 @@ expect(is.null(.test_env$last_argv),
        "denied SEL clear spawns no ipmitool process")
 .test_env$granted <- .test_env$allowed
 
-res <- cops_oob_sel_clear("comp340", actor = "op1",
+res <- cops_oob_sel_clear("node340", actor = "op1",
                           runner = record_runner(0L, ""))
 expect(isTRUE(res$ok) &&
        identical(tail(.test_env$last_argv, 2), c("sel", "clear")),
@@ -225,24 +225,24 @@ dark <- cops_oob_endpoint("nodedark")
 expect(!isTRUE(dark$ok) && identical(dark$error_code, "bmc_address_missing"),
        "unbound asset fails with bmc_address_missing")
 
-no_cred <- cops_oob_credential_lookup("comp340",
+no_cred <- cops_oob_credential_lookup("node340",
                                       creds_path = file.path(tmp, "absent.json"))
 expect(!isTRUE(no_cred$ok) &&
          identical(no_cred$error_code, "credential_missing"),
        "missing credential store fails cleanly")
 
-res <- cops_oob_power("comp340", "status", actor = "op1",
+res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "Error: Unable to establish IPMI v2 / RMCP+ session"))
 expect(!isTRUE(res$ok) &&
          identical(res$error$status, "lanplus_unreachable"),
        "unreachable BMC normalizes to lanplus_unreachable")
 
-res <- cops_oob_power("comp340", "status", actor = "op1",
+res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "Error: authentication failed"))
 expect(identical(res$error$status, "lanplus_authentication_failed"),
        "auth failure normalizes to lanplus_authentication_failed")
 
-res <- cops_oob_power("comp340", "status", actor = "op1",
+res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "SOL payload already active"))
 expect(identical(res$error$status, "sol_already_active"),
        "already-active payload normalizes to sol_already_active")
@@ -252,18 +252,18 @@ expect(identical(res$error$status, "sol_already_active"),
 #     Vendor never gates it: the same verified endpoint serves Dell, HPE,
 #     Supermicro, generic and unknown vendors alike.
 # ---------------------------------------------------------------------------
-res <- cops_oob_bmc_web_url("comp340", actor = "op1")
+res <- cops_oob_bmc_web_url("node340", actor = "op1")
 expect(isTRUE(res$ok) && identical(res$data$url, "https://10.0.0.40/"),
        "OPEN BMC opens https://<verified-bmc>/ with no credentials in the URL")
 
 # The deprecated alias resolves identically for out-of-tree callers.
-alias_res <- cops_oob_idrac_url("comp340", actor = "op1")
+alias_res <- cops_oob_idrac_url("node340", actor = "op1")
 expect(isTRUE(alias_res$ok) &&
          identical(alias_res$data$url, res$data$url),
        "deprecated cops_oob_idrac_url alias still resolves the BMC web URL")
 
 .test_env$inventory$manufacturer <- "Supermicro"
-nondell <- cops_oob_bmc_web_url("comp340", actor = "op1")
+nondell <- cops_oob_bmc_web_url("node340", actor = "op1")
 expect(isTRUE(nondell$ok) &&
          identical(nondell$data$url, "https://10.0.0.40/"),
        "non-Dell asset gets generic BMC web navigation — no vendor gate")
@@ -282,7 +282,7 @@ cops_vnc_pipeline_available <- function(which_fn = NULL) TRUE
 
 # The bound profile carries vnc{enabled,port,password} — the console
 # descriptor reports endpoint/port/provider, never the secret.
-vnc <- cops_oob_vnc_console("comp340", actor = "op1")
+vnc <- cops_oob_vnc_console("node340", actor = "op1")
 expect(isTRUE(vnc$ok) && identical(vnc$data$provider, "vnc") &&
          identical(vnc$data$mode, "native_vnc") &&
          identical(vnc$data$launcher, "vnc_client") &&
@@ -294,7 +294,7 @@ expect(!grepl("vnc-s3cret", paste(capture.output(str(vnc)), collapse = "\n"),
        "the console descriptor never carries the VNC password")
 
 # The VNC availability descriptor — explicit config only.
-cfg <- cops_oob_vnc_config("comp340")
+cfg <- cops_oob_vnc_config("node340")
 expect(isTRUE(cfg$available) && isTRUE(cfg$enabled) &&
          identical(cfg$port, 5901L) && isTRUE(cfg$password_configured) &&
          identical(cfg$endpoint, "10.0.0.40:5901"),
@@ -303,7 +303,7 @@ expect(!"password" %in% names(cfg),
        "the config descriptor never carries the VNC password field")
 
 # Diagnostics are metadata only.
-diag <- cops_oob_vnc_diagnostics("comp340")
+diag <- cops_oob_vnc_diagnostics("node340")
 expect(identical(diag$provider, "vnc") && isTRUE(diag$available) &&
          identical(diag$port, 5901L) && isTRUE(diag$password_configured) &&
          !nzchar(diag$reason),
@@ -314,14 +314,14 @@ expect(!grepl("vnc-s3cret", paste(capture.output(str(diag)), collapse = "\n"),
 
 # Deprecated KVM shims resolve through the SAME VNC configuration —
 # never a separate provider, never bmc_web.
-kvm_alias <- cops_oob_kvm_console("comp340", actor = "op1")
+kvm_alias <- cops_oob_kvm_console("node340", actor = "op1")
 expect(isTRUE(kvm_alias$ok) && identical(kvm_alias$data$provider, "vnc"),
        "deprecated oob.kvm alias resolves the VNC console descriptor")
-prov <- cops_bmc_kvm_provider("comp340")
+prov <- cops_bmc_kvm_provider("node340")
 expect(isTRUE(prov$supported) && identical(prov$provider, "vnc") &&
          identical(prov$launcher, "vnc_client"),
        "deprecated cops_bmc_kvm_provider maps to the VNC descriptor")
-diag_kvm <- cops_bmc_kvm_diagnostics("comp340")
+diag_kvm <- cops_bmc_kvm_diagnostics("node340")
 expect(isTRUE(diag_kvm$available) && identical(diag_kvm$provider, "vnc"),
        "deprecated KVM diagnostics alias resolves the VNC diagnostics")
 
@@ -339,7 +339,7 @@ cops_console_start_x_session_bmc <- function(session_id, bmc_ip) {
   .test_env$web_calls <- .test_env$web_calls + 1L
   stop("BMC Web launcher must never serve a VNC session")
 }
-vnc_sess <- cops_console_start_vnc("comp340", "sess-vnc-1")
+vnc_sess <- cops_console_start_vnc("node340", "sess-vnc-1")
 expect(identical(.test_env$vnc_args$host, "10.0.0.40") &&
        identical(.test_env$vnc_args$port, 5901L) &&
        identical(.test_env$vnc_args$session_id, "sess-vnc-1") &&
@@ -349,8 +349,8 @@ expect(identical(.test_env$vnc_args$credential, "vnc-s3cret-different"),
        "the VNC secret resolves server-side for the launcher only")
 # The deprecated shim reaches the same VNC launcher.
 .test_env$vnc_args <- NULL
-ep_dell <- cops_oob_endpoint("comp340")
-invisible(cops_bmc_kvm_provider_start(prov, "comp340", ep_dell, "sess-kvm-1"))
+ep_dell <- cops_oob_endpoint("node340")
+invisible(cops_bmc_kvm_provider_start(prov, "node340", ep_dell, "sess-kvm-1"))
 expect(identical(.test_env$vnc_args$session_id, "sess-kvm-1") &&
        identical(.test_env$web_calls, 0L),
        "legacy KVM start dispatches the VNC launcher, never bmc_web")
@@ -392,10 +392,10 @@ expect(!isTRUE(c3$available) && identical(c3$reason, "vnc_port_missing"),
 c4 <- cops_oob_vnc_config("novnc4")
 expect(!isTRUE(c4$available) && identical(c4$reason, "vnc_password_missing"),
        "missing VNC password reports vnc_password_missing")
-c5 <- cops_oob_vnc_config("comp340", client_ok = FALSE)
+c5 <- cops_oob_vnc_config("node340", client_ok = FALSE)
 expect(!isTRUE(c5$available) && identical(c5$reason, "vnc_client_missing"),
        "missing native client reports vnc_client_missing")
-c6 <- cops_oob_vnc_config("comp340", runtime_ok = FALSE)
+c6 <- cops_oob_vnc_config("node340", runtime_ok = FALSE)
 expect(!isTRUE(c6$available) && identical(c6$reason, "provider_missing"),
        "missing Xvfb/x11vnc pipeline reports provider_missing")
 bad <- cops_oob_vnc_console("novnc1", actor = "op1")
@@ -408,11 +408,11 @@ expect(!isTRUE(bad$ok) && identical(bad$error$status, "vnc_not_configured"),
 # power/SEL/SOL need the bound credential.  NO vendor gate anywhere.
 # ---------------------------------------------------------------------------
 .test_env$inventory <- rbind(.test_env$inventory, data.frame(
-  hostname = "comp341", bmc_ip = "10.0.0.41", bmc_user = "",
+  hostname = "node341", bmc_ip = "10.0.0.41", bmc_user = "",
   manufacturer = "Dell Inc.", bmc_check = "", stringsAsFactors = FALSE))
-.test_env$bmc_map <- c(.test_env$bmc_map, comp341 = "10.0.0.41")
+.test_env$bmc_map <- c(.test_env$bmc_map, node341 = "10.0.0.41")
 
-caps <- cops_oob_capabilities("comp341", actor = "op1")
+caps <- cops_oob_capabilities("node341", actor = "op1")
 expect(is.list(caps) && isTRUE(caps$available),
        "endpoint-only Dell asset still reports the OOB surface")
 expect("bmc.web.open" %in% caps$caps,
@@ -431,7 +431,7 @@ expect(!isTRUE(caps$cred$ok) && !nzchar(cops_or_dash(caps$cred_profile, "")),
 
 # Full credential + VNC profile: everything an operator is permitted
 # becomes available, and the VNC descriptor rides the capability list.
-caps340 <- cops_oob_capabilities("comp340", actor = "op1")
+caps340 <- cops_oob_capabilities("node340", actor = "op1")
 expect(all(c("bmc.web.open", "bmc.vnc.open", "power.status", "sel.list",
              "sel.clear", "sol.open") %in% caps340$caps),
        "bound credential + VNC profile unlocks the LANplus and VNC caps")
@@ -446,8 +446,8 @@ expect(!grepl("vnc-s3cret",
 # Vendor never implies VNC: a Supermicro asset with a configured VNC
 # profile gets VNC; a Dell without one does not.
 .test_env$inventory$manufacturer[
-  .test_env$inventory$hostname == "comp340"] <- "Supermicro"
-caps_nd <- cops_oob_capabilities("comp340", actor = "op1")
+  .test_env$inventory$hostname == "node340"] <- "Supermicro"
+caps_nd <- cops_oob_capabilities("node340", actor = "op1")
 expect("bmc.web.open" %in% caps_nd$caps,
        "non-Dell keeps generic BMC web navigation")
 expect("bmc.vnc.open" %in% caps_nd$caps,
@@ -458,12 +458,12 @@ expect("power.status" %in% caps_nd$caps,
 # Unknown vendor: web navigation still works; an unconfigured asset reports
 # vnc_not_configured (explicit capability, never inferred from an address).
 .test_env$inventory$manufacturer[
-  .test_env$inventory$hostname == "comp340"] <- ""
+  .test_env$inventory$hostname == "node340"] <- ""
 .test_env$bmc_map2 <- .test_env$bmc_map
 creds_x <- fromJSON(creds_path, simplifyVector = FALSE)
-creds_x$node_credentials$comp340 <- NULL
+creds_x$node_credentials$node340 <- NULL
 writeLines(toJSON(creds_x, auto_unbox = TRUE), creds_path)
-caps_unk <- cops_oob_capabilities("comp340", actor = "op1")
+caps_unk <- cops_oob_capabilities("node340", actor = "op1")
 expect("bmc.web.open" %in% caps_unk$caps,
        "unknown-vendor asset still gets generic BMC web")
 expect(!"bmc.vnc.open" %in% caps_unk$caps &&
@@ -473,7 +473,7 @@ expect(!"bmc.vnc.open" %in% caps_unk$caps &&
 # restore the bound VNC profile
 writeLines(toJSON(creds_extra, auto_unbox = TRUE), creds_path)
 .test_env$inventory$manufacturer[
-  .test_env$inventory$hostname == "comp340"] <- "Dell Inc."
+  .test_env$inventory$hostname == "node340"] <- "Dell Inc."
 
 # Missing endpoint: every cap reports endpoint_missing.
 caps_dark <- cops_oob_capabilities("nodedark", actor = "op1")
@@ -484,7 +484,7 @@ expect(is.list(caps_dark) && !isTRUE(caps_dark$available) &&
 # Permission denial is a first-class reason; legacy grants satisfy the
 # generic permission through the alias map.
 .test_env$granted <- setdiff(.test_env$allowed, "bmc.web.open")
-caps_denied <- cops_oob_capabilities("comp340", actor = "op1")
+caps_denied <- cops_oob_capabilities("node340", actor = "op1")
 expect(identical(caps_denied$caps_detail$bmc.web.open$reason,
                  "permission_denied"),
        "missing permission reports permission_denied")
@@ -493,7 +493,7 @@ expect(identical(caps_denied$caps_detail$bmc.web.open$reason,
 # ---------------------------------------------------------------------------
 # 6. SOL uses only SOL subcommands; the launcher carries no secret.
 # ---------------------------------------------------------------------------
-ep <- cops_oob_endpoint("comp340")
+ep <- cops_oob_endpoint("node340")
 script <- cops_oob_sol_launcher(ep, creds_path)
 expect(grepl("sol activate", script, fixed = TRUE) &&
          !grepl("s3cret", script, fixed = TRUE),
@@ -501,12 +501,12 @@ expect(grepl("sol activate", script, fixed = TRUE) &&
 expect(!grepl("chassis|sel ", script), "SOL launcher invokes no power/SEL ops")
 
 .test_env$sol_pane <- "[SOL Session operational.]"
-sol <- cops_oob_sol_start("comp340", actor = "op1")
+sol <- cops_oob_sol_start("node340", actor = "op1")
 # tmux may be absent in the test sandbox — the classify path still applies.
 expect(is.list(sol) && !is.null(sol$session),
        "sol start returns a session handle")
 .test_env$sol_pane <- "Error: SOL payload already active"
-sol2 <- cops_oob_sol_start("comp340", actor = "op1")
+sol2 <- cops_oob_sol_start("node340", actor = "op1")
 expect(!isTRUE(sol2$ok) &&
          identical(sol2$state %||% sol2$error_code, "already_active") ||
          identical(sol2$error_code, "sol_already_active"),

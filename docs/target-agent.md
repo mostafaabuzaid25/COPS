@@ -406,8 +406,8 @@ deterministic and reproducible:
 (`cops_agent_route_endpoints`): enrolled identity names (os_hostname,
 fqdn) come first, then each name pinned to the agent's self-reported IPs
 via curl `--resolve` semantics (hostname verification stays ON), then
-bare IP routes, then display aliases last — a `compt340` inventory alias
-can no longer produce a curl(51) against a `comp340` cert.  TLS
+bare IP routes, then display aliases last — a `node340t` inventory alias
+can no longer produce a curl(51) against a `node340` cert.  TLS
 verification is never disabled to make a route work.
 
 **Attempts and request_id**: every attempt mints a fresh `request_id`
@@ -495,8 +495,8 @@ profile), so a saved-but-unapplied change stays visible across refresh.
 authority every update surface resolves through.  **One channel exists:
 `production`.**  Development happens on the Development git branch and
 ships as `.devN` wheels; a registered release is production by
-definition, and `cops_update_channel_normalize()` maps every spelling —
-including legacy `canary`/`development` rows — back to `production`.
+definition, and `cops_update_channel_normalize()` maps every spelling
+back to `production`.
 There are no channel pickers, no audience lattice, and no
 channel-override path.  `latest` resolves to the newest registered
 `AVAILABLE` release whose wheel exists in the package index — an
@@ -525,19 +525,18 @@ never updates a node the operator did not ask it to.
 `cops_update_fleet_plan()` is the shared fleet enumeration — the
 `agent.update_all` job handler, the rollout engine, and the
 `agents.update_preview` API route all read the same eligible/excluded
-split with per-reason and per-ring counts; `counts$current` reports
+split with per-reason counts; `counts$current` reports
 how many eligible assets already carry the target (informational —
 an operator sweep still reprovisions them).
 
-Rollout rings advance automatically: `cops-refresh` runs
+The rollout advances automatically: `cops-refresh` runs
 `cops-collect rollout-tick` each cycle, which iterates the newest
 AVAILABLE registered release (`cops_agent_rollout_targets`) and
-dispatches to the first incomplete profile-derived ring (ring0
-unresolved/auto → ring2 cpu/gpu/smp/storage/dtn → ring4
-cluster-login/management → ring5 cluster-head/controller).
+dispatches to pending assets, up to `max_dispatch` per pass.
 A non-AVAILABLE release never dispatches.  Completion is evidenced by
 heartbeats (`installed_version` + healthy), one attempt per asset per
-version — a failed ring stalls for operator review instead of retrying.
+version — a failed asset stays put for operator review instead of
+retrying.
 
 #### Agent Updates workspace (Config → Agents → Updates)
 
@@ -554,7 +553,7 @@ One workspace drives the whole update flow, top to bottom:
   availability, Eligible/Excluded/Already-current KPIs, an expandable
   per-reason exclusion list, and a bounded table of the first 50
   affected assets (hostname, profile, policy, installed →
-  target, ring, reason).  A failed release gate (e.g.
+  target, reason).  A failed release gate (e.g.
   `PACKAGE_RELEASE_UNAVAILABLE`) shows the error and disables dispatch.
 - **Dispatch** — one confirm-gated button (`Update agent` / `Update N
   agents`).  Both modes stage a nonce-confirmed action through the
@@ -562,7 +561,7 @@ One workspace drives the whole update flow, top to bottom:
   execution.  Fleet dispatch submits the `agent.update_all` parent job;
   every child dispatches a clean reinstall.
 - **Rollout progress** — the newest AVAILABLE release with a
-  ring strip (ring0–ring5: current/total, in-flight, failed).
+  fleet KPI (current/total, in-flight, failed).
 - **Update jobs** — per-asset jobs with attempt, classified failure
   (`error_code`), and a retry control.
 

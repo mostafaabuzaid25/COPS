@@ -42,7 +42,7 @@ tmp <- tempfile("infra-"); dir.create(tmp)
 racks_csv <- file.path(tmp, "racks.csv")
 writeLines(c(
   "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
-  "comp340,KH01,5,2,cpu,10.0.0.40,,",
+  "node340,KH01,5,2,cpu,10.0.0.40,,",
   "hpcc-pdu-KH06,KH06,1.1,1,pdu,10.0.239.27,,unknown",
   "hpcc_s3048_01,KH00,41,1,network,10.0.239.10,,"),
   racks_csv)
@@ -86,7 +86,7 @@ check(!is.null(a2) && isTRUE(a2$snmp_configured) &&
 a3 <- cops_infra_resolve_asset("hpcc_s3048_01")
 check(!is.null(a3) && identical(a3$device_class, "switch"),
       "3. network profile -> switch class")
-check(is.null(cops_infra_resolve_asset("comp340")),
+check(is.null(cops_infra_resolve_asset("node340")),
       "3. server profile -> NULL (never infra)")
 check(is.null(cops_infra_resolve_asset("ghost-device")),
       "3. unknown name -> NULL")

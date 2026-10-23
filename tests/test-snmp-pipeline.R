@@ -24,6 +24,7 @@ source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "snapshot_history.R"))
 source(file.path(base, "R", "notification_store.R"))
 source(file.path(base, "R", "notification_events.R"))
+source(file.path(base, "R", "notification_time.R"))
 source(file.path(base, "R", "notification_engine.R"))
 source(file.path(base, "R", "report_lifecycle.R"))
 source(file.path(base, "R", "report_analytics.R"))
@@ -56,7 +57,7 @@ pdu_metrics <- list(
 snap <- list(
   generated_at = now,
   nodes = list(
-    "comp340" = list(hostname = "comp340", profile = "cpu",
+    "node340" = list(hostname = "node340", profile = "cpu",
                      status = "up", cpu_pct = 12.5)),
   infrastructure = list(
     "hpcc-pdu-KH06" = list(
@@ -77,7 +78,7 @@ con <- cops_snapshot_db()
 cops_snapshot_record(snap, raw, reason = "collection", con = con)
 
 nh <- DBI::dbGetQuery(con, "SELECT node FROM node_history")
-check("comp340" %in% nh$node && !"hpcc-pdu-KH06" %in% nh$node,
+check("node340" %in% nh$node && !"hpcc-pdu-KH06" %in% nh$node,
       "node_history has the server, never the PDU")
 ih <- DBI::dbGetQuery(con, "SELECT * FROM infra_history")
 check(nrow(ih) == 1L && identical(ih$asset[1], "hpcc-pdu-KH06"),

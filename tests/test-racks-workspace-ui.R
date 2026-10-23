@@ -402,7 +402,7 @@ expect(grepl("power: no data (0/2 reporting)",
        "rack subtitle exposes 0/N coverage when draw is unavailable")
 unlink(sparse_csv)
 
-# Alias resolution (spec 4/5): inventory comp340 <-> snapshot compt340 through
+# Alias resolution (spec 4/5): inventory node340 <-> snapshot node340t through
 # the REAL registry — the same name-form divergence the live fleet carries.
 # identity_registry.R sits under R/identity/ (not in the flat source loop).
 if (file.exists("R/identity/identity_registry.R"))
@@ -415,50 +415,50 @@ if (exists("cops_registry_init", mode = "function")) {
   acon <- cops_registry_db()
   cops_registry_init(acon)
   cops_registry_upsert_asset(list(asset_id = "node-alias340",
-                                  inventory_name = "comp340",
-                                  os_hostname = "compt340",
-                                  slurm_name = "compt340",
-                                  fqdn = "compt340.example.test"), acon)
-  cops_registry_add_alias("node-alias340", "comp340", "test", "authoritative", acon)
-  cops_registry_add_alias("node-alias340", "compt340", "test", "authoritative", acon)
+                                  inventory_name = "node340",
+                                  os_hostname = "node340t",
+                                  slurm_name = "node340t",
+                                  fqdn = "node340t.example.test"), acon)
+  cops_registry_add_alias("node-alias340", "node340", "test", "authoritative", acon)
+  cops_registry_add_alias("node-alias340", "node340t", "test", "authoritative", acon)
   alias_csv <- tempfile(fileext = ".csv")
   writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
-               "comp340,KX1,10,1,cpu,,,",
-               "comp341,KX1,11,1,cpu,,,"), alias_csv)
+               "node340,KX1,10,1,cpu,,,",
+               "node341,KX1,11,1,cpu,,,"), alias_csv)
   alias_layout <- cops_load_local_racks(alias_csv)
   alias_nodes <- list(
-    compt340 = list(hostname = "compt340", bmc = list(power_state = "on",
+    node340t = list(hostname = "node340t", bmc = list(power_state = "on",
                     power_w = list(value = 412, status = "ok", unit = "W"))),
-    compt341 = list(hostname = "compt341", bmc = list(power_state = "on",
+    node341t = list(hostname = "node341t", bmc = list(power_state = "on",
                     power_w = list(value = 385, status = "ok", unit = "W"))))
   cops_registry_upsert_asset(list(asset_id = "node-alias341",
-                                  inventory_name = "comp341",
-                                  os_hostname = "compt341"), acon)
-  cops_registry_add_alias("node-alias341", "comp341", "test", "authoritative", acon)
+                                  inventory_name = "node341",
+                                  os_hostname = "node341t"), acon)
+  cops_registry_add_alias("node-alias341", "node341", "test", "authoritative", acon)
   amerge <- cops_merge_local_racks(list(nodes = alias_nodes), alias_layout)
   expect(identical(amerge$racks$KX1$power_w, 797),
          "rack aggregate resolves inventory compNNN to snapshot comptNNN via registry")
-  expect(identical(amerge$nodes$compt340$location$rack, "KX1") &&
-         identical(amerge$nodes$compt340$location$rack_unit, 10L),
+  expect(identical(amerge$nodes$node340t$location$rack, "KX1") &&
+         identical(amerge$nodes$node340t$location$rack_unit, 10L),
          "alias-resolved node gets its rack location, not location=NULL")
-  expect(!"compt340" %in% amerge$not_placed && !"compt341" %in% amerge$not_placed,
+  expect(!"node340t" %in% amerge$not_placed && !"node341t" %in% amerge$not_placed,
          "alias-resolved nodes must not be reported not-placed while racked")
   ac <- cops_power_contributors(amerge, alias_layout)
   ast <- stats::setNames(vapply(ac, function(r) r$resolution_status, ""),
                          vapply(ac, function(r) r$hostname, ""))
-  expect(identical(ast[["comp340"]], "OK") && identical(ast[["comp341"]], "OK"),
+  expect(identical(ast[["node340"]], "OK") && identical(ast[["node341"]], "OK"),
          "contributor trace resolves the alias pair to OK")
-  ac340 <- ac[[which(vapply(ac, function(r) r$hostname, "") == "comp340")]]
+  ac340 <- ac[[which(vapply(ac, function(r) r$hostname, "") == "node340")]]
   expect(identical(ac340$resolved_as, "os_hostname") &&
-         identical(ac340$node_key, "compt340") &&
+         identical(ac340$node_key, "node340t") &&
          identical(ac340$asset_id, "node-alias340") &&
-         identical(ac340$inventory_name, "comp340") &&
-         identical(ac340$os_hostname, "compt340") &&
-         identical(ac340$slurm_name, "compt340") &&
-         identical(ac340$fqdn, "compt340.example.test"),
+         identical(ac340$inventory_name, "node340") &&
+         identical(ac340$os_hostname, "node340t") &&
+         identical(ac340$slurm_name, "node340t") &&
+         identical(ac340$fqdn, "node340t.example.test"),
          "contributor row names the canonical field that resolved the alias")
   tbl <- cops_power_contributors_table(ac)
-  expect(grepl("comp340", tbl, fixed = TRUE) &&
+  expect(grepl("node340", tbl, fixed = TRUE) &&
          grepl("412", tbl, fixed = TRUE) && grepl("OK", tbl, fixed = TRUE),
          "contributor table renders the deterministic audit row")
 
@@ -467,18 +467,18 @@ if (exists("cops_registry_init", mode = "function")) {
   cops_registry_add_alias("node-alias340", "alt340", "test", "authoritative", acon)
   dup_csv <- tempfile(fileext = ".csv")
   writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
-               "comp340,KX1,10,1,cpu,,,",
+               "node340,KX1,10,1,cpu,,,",
                "alt340,KX1,11,1,cpu,,,"), dup_csv)
   dup_layout <- cops_load_local_racks(dup_csv)
   dup_merge <- cops_merge_local_racks(
-    list(nodes = list(compt340 = alias_nodes$compt340)), dup_layout)
+    list(nodes = list(node340t = alias_nodes$node340t)), dup_layout)
   expect(identical(dup_merge$racks$KX1$power_w, 412),
          "two inventory rows resolving to one node still contribute once")
   dc <- cops_power_contributors(dup_merge, dup_layout)
   dst <- vapply(dc, function(r) r$resolution_status, "")
   expect(identical(sum(dst == "DUPLICATE_IDENTITY"), 1L) &&
          identical(sum(dst == "OK"), 1L),
-         "exactly one row claims compt340; the other is DUPLICATE_IDENTITY")
+         "exactly one row claims node340t; the other is DUPLICATE_IDENTITY")
   unlink(dup_csv)
 
   # RACK_NOT_FOUND: a reporter whose claimed rack is absent from the layout.

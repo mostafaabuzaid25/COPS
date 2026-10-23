@@ -1006,19 +1006,17 @@ cops_agent_server <- function(id, actor) {
       }
       tagList(lapply(seq_len(nrow(targets)), function(i) {
         ver <- cops_or_dash(targets$version[i], "")
-        rings <- tryCatch(cops_agent_rollout_status(ver),
-                          error = function(e) list())
+        st <- tryCatch(cops_agent_rollout_status(ver),
+                       error = function(e) list())
         cops_ds_card(
           title = sprintf("Release %s", ver),
           compact = TRUE,
           div(class = "cops-ds-kpi-grid",
-            lapply(rings, function(r) {
-              cops_ds_kpi(toupper(cops_or_dash(r$ring, "")),
-                sprintf("%d/%d current", r$done %||% 0L, r$total %||% 0L),
-                note = sprintf("%d in flight · %d failed",
-                               r$in_flight %||% 0L, r$failed %||% 0L),
-                kind = if (isTRUE(r$failed > 0)) "warn" else "info")
-            })))
+            cops_ds_kpi("FLEET",
+              sprintf("%d/%d current", st$done %||% 0L, st$total %||% 0L),
+              note = sprintf("%d in flight · %d failed",
+                             st$in_flight %||% 0L, st$failed %||% 0L),
+              kind = if (isTRUE(st$failed > 0)) "warn" else "info")))
       }))
     })
 
@@ -1092,7 +1090,7 @@ cops_agent_server <- function(id, actor) {
           class = "table table-condensed cops-preview-table",
           shiny::tags$thead(shiny::tags$tr(lapply(
             c("Asset", "Profile", "Policy",
-              "Installed \u2192 Target", "Ring", "Reason"),
+              "Installed \u2192 Target", "Reason"),
             shiny::tags$th))),
           shiny::tags$tbody(lapply(seq_len(nrow(show)), function(i) {
             shiny::tags$tr(
@@ -1101,7 +1099,6 @@ cops_agent_server <- function(id, actor) {
               shiny::tags$td(cops_or_dash(show$update_policy[i])),
               shiny::tags$td(sprintf("%s \u2192 %s",
                 cops_or_dash(show$installed_version[i]), ver)),
-              shiny::tags$td(cops_or_dash(show$ring[i])),
               shiny::tags$td(cops_or_dash(show$reason[i])))
           }))))
       }

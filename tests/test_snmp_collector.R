@@ -46,7 +46,7 @@ pdu <- list(asset_id = "pdu-a1", hostname = "pdu-a1",
             firmware = "1.0", snmp_profile = "vertiv_liebert",
             snmp_version = "2c", snmp_credential_ref = "test-pdu",
             enabled = "1")
-server <- list(asset_id = "node-1", hostname = "comp340",
+server <- list(asset_id = "node-1", hostname = "node340",
                device_class = "", profile = "compute")
 
 # -- 1. PDU uses the SNMP provider ---------------------------------------

@@ -23,7 +23,7 @@ State machine (G2/Part J):
 
 ALREADY_CURRENT: installed == desired AND integrity healthy — pip is
 never invoked (no uninstall of a same-version distribution, the
-compt298/300/302 failure class).  Detection + profile reconciliation
+node298t/300t/302t failure class).  Detection + profile reconciliation
 still run.  A ``clean`` job NEVER takes this shortcut — reprovision
 means remove-then-reinstall even at the same version.
 
@@ -581,7 +581,7 @@ def run_staged(request_id, package, desired_version, server,
     # ALREADY_CURRENT (Part J): installed == desired AND integrity
     # healthy — pip is NEVER invoked.  A same-version --upgrade makes
     # pip uninstall the existing distribution first, which is exactly
-    # what kills compt298/300/302-class nodes (missing console script
+    # what kills node298t/300t/302t-class nodes (missing console script
     # -> uninstall dies mid-flight).  Detection + reconciliation below
     # still run.  A clean/reprofile job always reinstalls.
     already_current = (

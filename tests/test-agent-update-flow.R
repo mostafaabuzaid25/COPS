@@ -107,11 +107,11 @@ iso <- function(secs_ago = 0) {
 }
 
 # --- Fixtures ---------------------------------------------------------------
-# Enrolled dev15 asset: display alias "compt340" vs cert'd "comp340" — the
+# Enrolled dev15 asset: display alias "node340t" vs cert'd "node340" — the
 # legacy-name class (no string transform is allowed).
 cops_registry_upsert_asset(list(
-  asset_id = "node-good", inventory_name = "compt340",
-  os_hostname = "comp340", fqdn = "comp340.priv.example.edu",
+  asset_id = "node-good", inventory_name = "node340t",
+  os_hostname = "node340", fqdn = "node340.priv.example.edu",
   agent_id = "agent-good", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev15", status = "healthy",
   update_policy = "automatic",
@@ -137,27 +137,27 @@ cops_registry_upsert_asset(list(
 asset <- cops_registry_get_asset("node-good")
 eps <- cops_agent_route_endpoints(asset, port = 3837L)
 expect(length(eps) >= 4L, "identity + route + alias endpoints built")
-expect_equal(eps[[1]]$tls_server_name, "comp340",
+expect_equal(eps[[1]]$tls_server_name, "node340",
              "OS hostname is the first TLS server name (cert identity)")
-expect_equal(eps[[1]]$connect_address, "comp340",
+expect_equal(eps[[1]]$connect_address, "node340",
              "first endpoint connects by name")
 ip_ep <- Filter(function(e) identical(e$connect_address, "10.0.0.40") &&
-                identical(e$tls_server_name, "comp340"), eps)
+                identical(e$tls_server_name, "node340"), eps)
 expect(length(ip_ep) == 1L, "name pinned to registered IP route exists")
 expect_equal(ip_ep[[1]]$resolve$addr, "10.0.0.40",
              "--resolve pins TLS name to the connect IP")
 alias_eps <- Filter(function(e) identical(e$source, "alias"), eps)
 expect(length(alias_eps) >= 1L &&
        all(vapply(alias_eps, function(e) identical(
-         e$tls_server_name, "compt340"), logical(1))),
+         e$tls_server_name, "node340t"), logical(1))),
        "display alias is a last-resort endpoint only")
 expect_equal(eps[[length(eps)]]$source, "alias",
              "alias sorts strictly after verified endpoints")
 
-ra <- cops_curl_resolve_args(list(host = "comp340", port = 3837L,
+ra <- cops_curl_resolve_args(list(host = "node340", port = 3837L,
                                   addr = "10.0.0.40"))
 expect(length(ra) == 2L && grepl("--resolve", ra[1], fixed = TRUE) &&
-       grepl("comp340:3837:10.0.0.40", ra[2], fixed = TRUE),
+       grepl("node340:3837:10.0.0.40", ra[2], fixed = TRUE),
        "--resolve arg preserves TLS name + connects to IP")
 expect(length(cops_curl_resolve_args(NULL)) == 0L &&
        length(cops_curl_resolve_args(list(host = "a", port = 1L,
@@ -206,8 +206,8 @@ expect(isTRUE(r$ok), "update dispatches on a healthy asset")
 expect_equal(r$data$desired_version, "1.1.0.dev16",
              "exact desired version recorded on the job")
 job1 <- r$data$job_id
-expect(any(grepl("comp340", mock$get_calls)) &&
-       !any(grepl("compt340", mock$get_calls)),
+expect(any(grepl("node340", mock$get_calls)) &&
+       !any(grepl("node340t", mock$get_calls)),
        "preflight used the cert'd OS hostname, never the display alias")
 expect(any(grepl("/api/update-agent", mock$post_calls)),
        "dispatch POSTed to the updater update endpoint")
@@ -607,7 +607,7 @@ expect(!file.exists(file.path(repo, "packaging", "rpm",
 #     never exclude); only no-agent / status-ineligible rows skip.
 # ===========================================================================
 cops_registry_upsert_asset(list(
-  asset_id = "node-two", os_hostname = "comp341",
+  asset_id = "node-two", os_hostname = "node341",
   agent_id = "agent-two", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev15", status = "healthy",
   update_policy = "automatic",

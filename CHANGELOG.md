@@ -24,9 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   install could sit in `DISPATCHED`/`Updating` for up to a full cycle.
   A new flag file (`<cache_dir>/update-sweep-active`) is armed whenever
   an update or profile job exists; while armed, `cops-refresh` runs a
-  bounded `reconcile-tick` on every ~2-minute pass.  Ring-advance
-  pacing is unchanged (still gated to the node cycle via
-  `rollout-tick`).
+  bounded `reconcile-tick` on every ~2-minute pass.  The flat
+  rollout sweep still paces to the node cycle via `rollout-tick`.
 - **Placed nodes no longer mislabel "Unplaced".** The SQL state-label
   CASE compared `in_inventory` (a TEXT column) to integer `1`; under
   SQLite comparison rules `'1' != 1`, so every live placed asset got the
@@ -68,15 +67,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COMPLETED`, `agent_version=1.1.0` verified by post-update
   heartbeat).  The runtime pin in `cops-agent`'s heartbeat keeps the
   record fresh on the proven `edge_ip` going forward.
-- **Canary protocol retired.**  There are no blessed canary nodes —
-  live validation is one explicitly approved node at a time
-  (`MANUAL LIVE TEST REQUIRED` + name).  The runtime `canary` policy
-  special-cases are gone (`cops_update_policy_normalize` falls through
-  to `manual`, `cops_svc_agent_policy` rejects the token); the v18
-  schema migration that folds legacy stored values is retained as
-  upgrade machinery.  Rules/docs updated (`global_rules.md`,
-  `AGENTS.md`, `RULE.md`, `docs/target-agent.md`) — the
-  `compt340 → compt344 → compt349` sequence is no longer load-bearing.
+- **Canary protocol, ring rollout, and legacy compatibility
+  removed.**  There are no blessed canary nodes — live validation is
+  one explicitly approved node at a time (`MANUAL LIVE TEST REQUIRED`
+  + name).  The runtime `canary` policy special-cases are gone
+  (`cops_update_policy_normalize` falls through to `manual`,
+  `cops_svc_agent_policy` rejects the token), the v18 schema migration
+  that folded stored legacy channel/policy values is deleted (stored
+  values are inert — the channel column is never read and an unknown
+  stored policy normalizes to `manual`), and the profile-derived ring
+  system (`COPS_UPDATE_RINGS`, `cops_update_ring_for`, per-ring
+  fleet-plan columns and counts, ring-paced dispatch, ring KPIs) is
+  replaced by a flat sweep: `rollout-tick` dispatches up to
+  `max_dispatch` pending assets per pass in hostname order and the
+  rollout status is a single fleet KPI.  `live-drawer.js`,
+  `live.js`, and `live-fetch.js` now require `COPS_UI_LIVE_NODE`
+  explicitly — no blessed default.  Canary-era test fixtures are
+  renamed to neutral `node3NN`/`node3NNt` t-variant pairs (the
+  alias-collision class coverage is unchanged).  Rules/docs updated
+  (`global_rules.md`, `AGENTS.md`, `RULE.md`, `docs/target-agent.md`,
+  `docs/installation.md`).
 - **`1.1.0.dev25` published + registered.**  First wheel carrying the
   `EDGE_IP` export fix and the heartbeat hosts-pin self-heal;
   registered `AVAILABLE` on the production channel so `latest` and

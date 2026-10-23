@@ -273,7 +273,7 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     # Automatic rollout advance: one ring step per call for the newest
     # registered release.  cops-refresh invokes this after identity-refresh;
-    # it is a no-op when no release exists or every ring is complete.
+    # it is a no-op when no release exists or every asset is done.
     "rollout-tick" = tryCatch({
       # Reconcile open update jobs first — a DISPATCHED job is only as
       # fresh as the last time someone asked the agent about it.
@@ -288,17 +288,17 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
       tryCatch(cops_stale_jobs_reap(), error = function(e) 0L)
       targets <- cops_agent_rollout_targets()
       if (is.null(targets) || !nrow(targets)) {
-        list(ok = TRUE, data = list(ring = NULL, reason = "no releases",
+        list(ok = TRUE, data = list(dispatched = NULL, reason = "no releases",
                                     reconciled = reconciled))
       } else {
-        rings <- lapply(seq_len(nrow(targets)), function(i) {
+        dispatched <- lapply(seq_len(nrow(targets)), function(i) {
           cops_agent_rollout_tick(
             as.character(targets$version[i]),
             as.character(targets$channel[i]))
         })
-        names(rings) <- as.character(targets$channel)
+        names(dispatched) <- as.character(targets$channel)
         list(ok = TRUE, data = list(reconciled = reconciled,
-                                    rings = rings))
+                                    dispatched = dispatched))
       }
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     "release-register" = {

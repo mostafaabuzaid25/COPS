@@ -1033,7 +1033,7 @@ cops_agent_heartbeat <- function(payload) {
     # registry when nothing is known yet, but the controller identity-map
     # (authoritative provenance) owns slurm_* once populated.  Writing it
     # unconditionally made heartbeat and controller values flap on nodes
-    # where NodeName != os_hostname (e.g. comp340 vs compt340).
+    # where NodeName != os_hostname (e.g. node340 vs node340t).
     seed_field <- function(field, value) {
       cur <- cops_registry_str(asset_now[[field]])
       if (!is.na(cur) && nzchar(cur)) return(invisible(FALSE))

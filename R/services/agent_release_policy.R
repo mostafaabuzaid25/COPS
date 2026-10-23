@@ -12,7 +12,6 @@
 
 COPS_UPDATE_CHANNELS <- "production"
 COPS_UPDATE_POLICIES <- c("manual", "notify", "automatic", "pinned")
-COPS_UPDATE_RINGS <- paste0("ring", 0:5)
 
 #' Channel token: the fleet has exactly one channel — every spelling
 #' resolves to production.
@@ -38,19 +37,6 @@ cops_update_release_channel <- function(version, con = NULL) {
   "production"
 }
 
-#' Rollout ring for an asset: profile through the canonical registry
-#' (never a local alias map).  ring0 is the generic first-wave ring;
-#' infra/head profiles land in the high rings so they update last.
-#' `asset_channel` is accepted and ignored — one channel, one route.
-cops_update_ring_for <- function(profile, asset_channel = "production") {
-  p <- cops_profile_normalize(profile)
-  if (identical(p, "auto")) "ring0"
-  else if (p %in% c("cpu", "gpu", "smp", "storage", "dtn")) "ring2"
-  else if (p %in% c("cluster-login", "management")) "ring4"
-  else if (p %in% c("cluster-head", "controller")) "ring5"
-  else "ring2"
-}
-
 #' One eligibility verdict for every update surface.  `mode` selects the
 #' caller's semantics:
 #'
@@ -63,7 +49,7 @@ cops_update_ring_for <- function(profile, asset_channel = "production") {
 #'     a dispatch physically cannot reach are excluded: no enrolled
 #'     agent (no_agent) or a status with no live updater
 #'     (status_ineligible).
-#'   * "rollout" — the UNATTENDED ring sweep the collector tick drives.
+#'   * "rollout" — the UNATTENDED sweep the collector tick drives.
 #'     Operator policies govern it: pinned/manual/notify assets and
 #'     already-current nodes are excluded so the engine never updates a
 #'     node the operator did not explicitly ask it to.
@@ -146,8 +132,8 @@ cops_update_eligibility <- function(asset, version, release_channel,
 }
 
 #' Fleet-wide plan for one version — the single enumeration behind
-#' Update-All, rollout rings, and the update preview.  Returns the
-#' eligible/excluded split with per-reason and per-ring counts; `mode`
+#' Update-All, the rollout sweep, and the update preview.  Returns the
+#' eligible/excluded split with per-reason counts; `mode`
 #' carries the same operator/unattended semantics as
 #' cops_update_eligibility ("fleet" folds to "manual").  `counts$current`
 #' is informational — assets already at the target — because an operator
@@ -162,7 +148,7 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
   mode <- .cops_update_mode_normalize(mode)
   if (is.null(fleet)) fleet <- cops_agent_fleet()
   cols <- c("asset_id", "hostname", "profile", "update_channel",
-            "update_policy", "installed_version", "ring", "reason")
+            "update_policy", "installed_version", "reason")
   empty <- as.data.frame(stats::setNames(
     rep(list(character(0)), length(cols)), cols),
     stringsAsFactors = FALSE)
@@ -191,8 +177,6 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
                              cops_update_policy_normalize,
                              character(1), USE.NAMES = FALSE),
       installed_version = col("installed_version"),
-      ring = vapply(col("profile"), cops_update_ring_for,
-                    character(1), USE.NAMES = FALSE),
       reason = el$reason,
       stringsAsFactors = FALSE)
     eligible <- all[el$eligible, , drop = FALSE]
@@ -201,12 +185,6 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
   by_reason <- if (nrow(excluded)) {
     as.list(table(excluded$reason))
   } else list()
-  by_ring <- as.list(stats::setNames(integer(length(COPS_UPDATE_RINGS)),
-                                     COPS_UPDATE_RINGS))
-  if (nrow(eligible)) {
-    rt <- table(eligible$ring)
-    by_ring[names(rt)] <- as.integer(rt)
-  }
   # Informational already-at-target count — independent of eligibility
   # (an operator sweep dispatches these for a clean reprovision).
   current <- 0L
@@ -224,8 +202,7 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
                      eligible = nrow(eligible),
                      excluded = nrow(excluded),
                      current = as.integer(current),
-                     by_reason = lapply(by_reason, as.integer),
-                     by_ring = by_ring))
+                     by_reason = lapply(by_reason, as.integer)))
 }
 
 #' Select choices for the Agent Updates release picker: one entry per

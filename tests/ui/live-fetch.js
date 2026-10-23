@@ -23,7 +23,11 @@ const OUT = args[1] || 'tests/ui/results';
 const CONFIRM = args.includes('--confirm-fetch');
 const BROWSER = process.env.COPS_UI_BROWSER || '/usr/bin/chromium-browser';
 const TOKEN = process.env.COPS_UI_LIVE_TOKEN || '';
-const NODE = process.env.COPS_UI_LIVE_NODE || 'comp340';
+const NODE = process.env.COPS_UI_LIVE_NODE || '';
+if (!NODE) {
+  console.error('COPS_UI_LIVE_NODE is required — name the approved node explicitly');
+  process.exit(2);
+}
 const FETCH_TIMEOUT_MS = parseInt(process.env.COPS_UI_FETCH_TIMEOUT_MS || '420000', 10);
 
 const results = [];

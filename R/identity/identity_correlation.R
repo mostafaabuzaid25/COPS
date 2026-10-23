@@ -25,7 +25,7 @@ cops_serial_is_strong <- function(serial) {
   TRUE
 }
 
-# Name *similarity* (compt356 ~ comp356) is NEVER evidence — that is exactly
+# Name *similarity* (node356t ~ node356) is NEVER evidence — that is exactly
 # the heuristic this redesign removes.  inventory=blue-server-17,
 # OS=rhel-prod-a, slurm=computeXYZ correlate fine when evidence exists.
 

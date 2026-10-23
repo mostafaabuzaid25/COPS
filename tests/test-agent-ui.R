@@ -375,7 +375,7 @@ expect(grepl("unregistered", names(choices)[2], fixed = TRUE),
        "unregistered wheels must label as unregistered")
 expect(grepl("1.2.0 · AVAILABLE", names(choices)[3], fixed = TRUE),
        "registered wheels must label with version and state")
-expect(!any(grepl("channel|canary|development", names(choices),
+expect(!any(grepl("channel|development", names(choices),
                   ignore.case = TRUE)),
        "release labels carry no channel text — one channel exists")
 

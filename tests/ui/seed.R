@@ -49,11 +49,11 @@ dir.create(Sys.getenv("COPS_CACHE_DIR"), recursive = TRUE, showWarnings = FALSE)
 # scroller so the no-horizontal-overflow check exercises the intended
 # in-panel scroll instead of passing vacuously on a tiny fleet.
 rack_rows <- c(
-  "comp340,KH03,4,1,cpu,192.0.2.40,root,open",
-  "comp341,KH03,5,1,cpu,192.0.2.41,root,open",
+  "node340,KH03,4,1,cpu,192.0.2.40,root,open",
+  "node341,KH03,5,1,cpu,192.0.2.41,root,open",
   # DRAINED fixture node — verified BMC + bound credential below, so the
   # power interlock passes and the shared confirm modal can be exercised.
-  "comp342,KH03,8,1,cpu,192.0.2.42,root,open",
+  "node342,KH03,8,1,cpu,192.0.2.42,root,open",
   # Vendor-neutral BMC coverage: an HPE iLO asset and an unknown-vendor
   # asset — generic OPEN BMC must render for both; VNC is profile-gated.
   "hpe001,KH03,6,1,cpu,192.0.2.50,root,open",
@@ -71,11 +71,11 @@ rack_rows <- c(
   # hpcc-pdu-KH07 has an SNMP asset row but no snapshot -> first-poll state.
   "hpcc-pdu-KH06,KH06,1.1,1,pdu,10.0.239.27,,unknown",
   "hpcc-pdu-KH07,KH07,1.1,1,pdu,10.0.239.28,,unknown",
-  # R26 alias case: the INVENTORY name is comp345 but the snapshot/registry
-  # canonical form is compt345 — the compNNN<->comptNNN divergence the live
+  # R26 alias case: the INVENTORY name is node345 but the snapshot/registry
+  # canonical form is node345t — the compNNN<->comptNNN divergence the live
   # fleet carries.  Resolution must ride the registry alias, never a name
   # transform; the node's draw lands in KH05 and it is NOT unplaced.
-  "comp345,KH05,30,1,cpu,,,"
+  "node345,KH05,30,1,cpu,,,"
 )
 for (rk in 4:12) {
   for (d in 1:3) {
@@ -212,31 +212,31 @@ node <- function(h, power = "on", manufacturer = "", power_w = NULL,
                          source = "ipmi", collected_at = now)))
 }
 gen <- "gen-ui-fixture-0001"
-# comp340: Dell + verified BMC + bound credential (with VNC) -> full OOB
+# node340: Dell + verified BMC + bound credential (with VNC) -> full OOB
 #          surface incl. VNC CONSOLE.
-# comp341: Dell + verified BMC but NO credential -> BMC web available;
+# node341: Dell + verified BMC but NO credential -> BMC web available;
 #          VNC + LANplus power/SEL/SOL show 'credential missing'.
 # hpe001:  HPE vendor — proves OPEN BMC is not a Dell/iDRAC product lock.
 # gen001:  no vendor metadata -> vendor 'unknown'; OPEN BMC still renders
 #          but VNC must show 'credential missing' (no profile, not hidden).
 # Rack-power fixture (R25): KH03's five servers draw 250+300+180+220 = 950 W
-# over 4 reporting nodes — comp341 is OFF with no collected reading, so the
+# over 4 reporting nodes — node341 is OFF with no collected reading, so the
 # header shows "0.95 kW" with 4/5 coverage, never "0.95 kW" over a wrong
 # denominator and never a fake zero.
-nodes <- list(comp340 = node("comp340", manufacturer = "Dell Inc.",
+nodes <- list(node340 = node("node340", manufacturer = "Dell Inc.",
                              power_w = 250),
-              comp341 = node("comp341", "off", manufacturer = "Dell Inc."),
+              node341 = node("node341", "off", manufacturer = "Dell Inc."),
               hpe001 = node("hpe001", manufacturer = "HPE", power_w = 300),
               gen001 = node("gen001", power_w = 220),
-              # Snapshot key uses the canonical compt345 form while racks.csv
-              # says comp345 — the registry alias bridges them (seeded below).
-              compt345 = node("compt345", manufacturer = "Dell Inc.",
+              # Snapshot key uses the canonical node345t form while racks.csv
+              # says node345 — the registry alias bridges them (seeded below).
+              node345t = node("node345t", manufacturer = "Dell Inc.",
                               power_w = 310, rack = "KH05", ru = "30"))
-# comp342 — DRAINED + zero jobs + fresh Slurm evidence + bound credential:
+# node342 — DRAINED + zero jobs + fresh Slurm evidence + bound credential:
 # the only fixture node that passes the power safety interlock, used to
 # prove the shared confirmation modal stages OOB power correctly.
-nodes[["comp342"]] <- modifyList(
-  node("comp342", manufacturer = "Dell Inc.", power_w = 180),
+nodes[["node342"]] <- modifyList(
+  node("node342", manufacturer = "Dell Inc.", power_w = 180),
   list(slurm = list(status = "collected", collected_at = now,
                     source_state = "collected",
                     active_jobs = 0, safe_for_maintenance = TRUE,
@@ -255,7 +255,7 @@ nodes[["hpcc-pdu-KH07"]] <- modifyList(node("hpcc-pdu-KH07", "off"),
 if (seed_n > 0L) {
   jsonlite::write_json(list(
     clusters = list(
-      list(name = "ui-test", public_name = "ui-test", head_node = "comp340",
+      list(name = "ui-test", public_name = "ui-test", head_node = "node340",
            scheduler = "slurm", enabled = TRUE, color = "#A6C8FF"),
       list(name = "scale", public_name = "scale", head_node = "scale0001",
            scheduler = "slurm", enabled = TRUE, color = "#FFD19A"))),
@@ -329,12 +329,12 @@ seed_job <- function(id, type, target, command, status, message,
 seed_job("job-fetch-1", "fetch", "all", "FETCH DATA", "done",
          "Updated 533 nodes in 1.1 minutes", progress = 1,
          log = "collection complete")
-seed_job("job-sel-1", "sel", "comp340", "SEL CLEAR", "failed",
+seed_job("job-sel-1", "sel", "node340", "SEL CLEAR", "failed",
          "SEL clear timed out", progress = 0.4,
          log = "ipmitool sel clear\nError: timeout")
 seed_job("job-queue-1", "update", "fleet", "FLEET UPDATE", "queued",
          "Queued behind the running update", progress = 0)
-seed_job("job-verify-1", "collection", "comp340", "REFRESH NODE", "verifying",
+seed_job("job-verify-1", "collection", "node340", "REFRESH NODE", "verifying",
          "Verifying refreshed node state", progress = 0.9,
          log = "collector finished\nverifying merged snapshot")
 seed_job("job-fleet-1", "update", "fleet", "FLEET UPDATE", "running",
@@ -393,21 +393,21 @@ seed_asset <- function(asset_id, agent_id = "", host = "", status = "healthy",
 }
 now_s <- Sys.time()
 ago <- function(s) format(now_s - s, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-# Racked live agents bound to real racks.csv rows (comp340/341/342 +
+# Racked live agents bound to real racks.csv rows (node340/341/342 +
 # hpe001 + gen001 exist in the fixture CSV with bmc_ip configured).
-seed_asset("as-comp340", "agent-comp340", "comp340", status = "healthy",
+seed_asset("as-node340", "agent-node340", "node340", status = "healthy",
            last_seen = ago(60),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "4", height = "1",
            bmc_ip = "192.0.2.40", agent_bmc_ip = "192.0.2.40",
            detected_profile = "cpu")
-seed_asset("as-comp341", "agent-comp341", "comp341", status = "healthy",
+seed_asset("as-node341", "agent-node341", "node341", status = "healthy",
            last_seen = ago(120),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "5", height = "1",
            bmc_ip = "192.0.2.41", agent_bmc_ip = "192.0.2.41",
            detected_profile = "cpu", desired_version = "latest")
-seed_asset("as-comp342", "agent-comp342", "comp342", status = "healthy",
+seed_asset("as-node342", "agent-node342", "node342", status = "healthy",
            last_seen = ago(90),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH03", ru = "8", height = "1",
@@ -420,23 +420,23 @@ seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
            rack = "KH03", ru = "6", height = "1",
            bmc_ip = "192.0.2.50", agent_bmc_ip = "192.0.2.50",
            detected_profile = "cpu")
-# compt345: the canonical asset whose inventory row says comp345 — the
+# node345t: the canonical asset whose inventory row says node345 — the
 # registry alias is the ONLY bridge, matching the live compNNN/comptNNN
 # name-form divergence.  No naming-rule fallback exists by design.
-seed_asset("as-compt345", "agent-compt345", "compt345", status = "healthy",
+seed_asset("as-node345t", "agent-node345t", "node345t", status = "healthy",
            last_seen = ago(75),
            in_inventory = 1L, inventory_present = 1L,
            rack = "KH05", ru = "30", height = "1",
            detected_profile = "cpu")
-cops_registry_add_alias("as-compt345", "comp345", "fixture", "authoritative",
+cops_registry_add_alias("as-node345t", "node345", "fixture", "authoritative",
                         reg_con)
-cops_registry_add_alias("as-compt345", "compt345", "fixture", "authoritative",
+cops_registry_add_alias("as-node345t", "node345t", "fixture", "authoritative",
                         reg_con)
 # Stale-derivative regression (cops-placement-truth): a stale
-# inventory_state flag on an asset whose comp341 inventory row carries
+# inventory_state flag on an asset whose node341 inventory row carries
 # valid rack+RU must NOT list as Not placed — placement truth outranks
 # the retired derivative column.
-seed_asset("as-comp341", "agent-comp341", "comp341", status = "healthy",
+seed_asset("as-node341", "agent-node341", "node341", status = "healthy",
            last_seen = ago(65), inventory_state = "unracked",
            detected_profile = "cpu", agent_bmc_ip = "192.0.2.41")
 # Not-placed live agents — enough rows that limit=25 produces >= 2 pages.
@@ -628,7 +628,7 @@ if (nzchar(bmc_creds)) {
                          password = "fixture-bmc-pass-do-not-use",
                          vnc = list(enabled = TRUE, port = 5901L,
                                     password = "fixture-vnc-pass-do-not-use"))),
-    node_credentials = list(comp340 = "dell_idrac", comp342 = "dell_idrac")),
+    node_credentials = list(node340 = "dell_idrac", node342 = "dell_idrac")),
     bmc_creds, auto_unbox = TRUE)
   Sys.chmod(bmc_creds, mode = "0600")
 }

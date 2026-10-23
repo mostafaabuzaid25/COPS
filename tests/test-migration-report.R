@@ -3,7 +3,7 @@
 # Interrupted Target Agent rollout — read-only migration report tests.
 #
 # Covers the spec matrices:
-#   §29 legacy naming   — compt340/comp340 strong-match case, lookalike
+#   §29 legacy naming   — node340t/node340 strong-match case, lookalike
 #                         names with different immutable identity, recycled
 #                         inactive aliases
 #   §30 rollout fixtures A-H — legacy-only, half-installed, cert-issued-
@@ -48,27 +48,27 @@ stale <- format(Sys.time() - 7200, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
 # --- §30 fixtures ------------------------------------------------------------
 
 # A) Legacy asset with no agent record.
-mk(asset_id = "a-legacy", inventory_name = "compt310",
+mk(asset_id = "a-legacy", inventory_name = "node310t",
    status = "inventory_only", lifecycle_state = "active", in_inventory = 1)
 
 # B) New package installed, setup never completed (agent_id, no cert).
 mk(asset_id = "a-half", agent_id = "agent-zzz",
-   status = "enrollment_pending", inventory_name = "compt311")
+   status = "enrollment_pending", inventory_name = "node311t")
 
 # C) Cert issued, service stopped before first heartbeat.
 mk(asset_id = "a-cert", agent_id = "agent-cert",
    status = "enrollment_pending", certificate_fingerprint = "fp-cert",
-   certificate_serial = "42", inventory_name = "compt312")
+   certificate_serial = "42", inventory_name = "node312t")
 
 # D) Registered, heartbeat never arrived (and stays absent).
 mk(asset_id = "a-nosig", agent_id = "agent-nosig", status = "registered",
-   certificate_fingerprint = "fp-nosig", inventory_name = "compt313")
+   certificate_fingerprint = "fp-nosig", inventory_name = "node313t")
 
-# §29 core case: Slurm/inventory say compt340, the agent's OS says comp340,
+# §29 core case: Slurm/inventory say node340t, the agent's OS says node340,
 # immutable evidence binds them → one asset, rename PROPOSAL only.
 mk(asset_id = "a-live", agent_id = "agent-live", status = "healthy",
-   os_hostname = "comp340", canonical_hostname = "comp340",
-   inventory_name = "compt340", slurm_name = "compt340",
+   os_hostname = "node340", canonical_hostname = "node340",
+   inventory_name = "node340t", slurm_name = "node340t",
    certificate_fingerprint = "fp-live", machine_id_hash = "mid-live",
    product_uuid = "uuid-live", serial = "sn-live", last_seen = fresh)
 
@@ -82,12 +82,12 @@ mk(asset_id = "a-dup2", agent_id = "agent-d2", status = "registered",
 # G) Certificate binding broke (old cert still enrolled, new peer cert).
 mk(asset_id = "a-mismatch", agent_id = "agent-mm",
    status = "certificate_mismatch", certificate_fingerprint = "fp-mm",
-   inventory_name = "compt314")
+   inventory_name = "node314t")
 
 # H) Live agent, names agree, one preserved legacy alias — converged.
 mk(asset_id = "a-clean", agent_id = "agent-cl", status = "healthy",
-   os_hostname = "compt315", canonical_hostname = "compt315",
-   inventory_name = "compt315", serial = "sn-cl", last_seen = fresh)
+   os_hostname = "node315t", canonical_hostname = "node315t",
+   inventory_name = "node315t", serial = "sn-cl", last_seen = fresh)
 cops_registry_add_alias("a-clean", "old315", source = "migration",
                         confidence = "authoritative", con = con,
                         kind = "old_hostname")
@@ -95,24 +95,24 @@ cops_registry_add_alias("a-clean", "old315", source = "migration",
 # Registered but last heartbeat is stale (rollout stopped mid-flight).
 mk(asset_id = "a-stale", agent_id = "agent-stale", status = "healthy",
    certificate_fingerprint = "fp-stale", last_seen = stale,
-   inventory_name = "compt317")
+   inventory_name = "node317t")
 
 # Desired vs installed version drift on a live agent = interrupted update.
 mk(asset_id = "a-drift", agent_id = "agent-drift", status = "healthy",
    agent_version = "1.0", installed_version = "1.0",
    desired_version = "1.1", certificate_fingerprint = "fp-drift",
-   last_seen = fresh, inventory_name = "compt318")
+   last_seen = fresh, inventory_name = "node318t")
 
 # Retired tombstone — excluded from migration work.
 mk(asset_id = "a-ret", agent_id = "agent-ret", status = "retired",
-   lifecycle_state = "retired", inventory_name = "compt316")
+   lifecycle_state = "retired", inventory_name = "node316t")
 
 # Lookalike names, different immutable identity — two assets, NO merge.
 mk(asset_id = "a-look1", agent_id = "agent-l1", status = "healthy",
-   os_hostname = "compt320", canonical_hostname = "compt320",
+   os_hostname = "node320t", canonical_hostname = "node320t",
    machine_id_hash = "mid-one", serial = "sn-one", last_seen = fresh)
 mk(asset_id = "a-look2", agent_id = "agent-l2", status = "healthy",
-   os_hostname = "compt320a", canonical_hostname = "compt320a",
+   os_hostname = "node320ta", canonical_hostname = "node320ta",
    machine_id_hash = "mid-two", serial = "sn-two", last_seen = fresh)
 
 rep <- cops_migration_report(con)
@@ -144,8 +144,8 @@ expect_equal(cls[["a-ret"]], "RETIRED", "retired tombstone class")
 
 # §29: strong immutable match across name divergence → proposal, not action.
 expect_equal(cls[["a-live"]], "STRONG_MATCH_RENAME_AVAILABLE",
-             "comp340/compt340 strong-match class")
-expect(grepl("compt340", rep$evidence[rep$asset_id == "a-live"], fixed = TRUE),
+             "node340/node340t strong-match class")
+expect(grepl("node340t", rep$evidence[rep$asset_id == "a-live"], fixed = TRUE),
        "strong-match evidence names the inventory row")
 
 # §29: lookalike names with different immutable identity → two clean assets.

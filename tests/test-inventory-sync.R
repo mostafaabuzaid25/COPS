@@ -32,9 +32,9 @@ csv <- file.path(tmp, "racks.csv")
 # only the funnel/export path emits the 4-column contract.
 csv_lines <- c(
   "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check",
-  "comp340,RACK-01,24,1,CPU,,10.0.1.40,root,lanplus",
-  "comp341,RACK-01,23,1,CPU,cpu,10.0.1.41,root,lanplus",
-  "comp342,RACK-01,22,1,CPU,compute,10.0.1.99,root,lanplus",
+  "node340,RACK-01,24,1,CPU,,10.0.1.40,root,lanplus",
+  "node341,RACK-01,23,1,CPU,cpu,10.0.1.41,root,lanplus",
+  "node342,RACK-01,22,1,CPU,compute,10.0.1.99,root,lanplus",
   "sw-leaf-01,RACK-01,42,1,switch,,10.0.2.1,admin,lanplus",
   "pdu-01,RACK-01,,1,pdu,,,,"
 )
@@ -68,9 +68,9 @@ cops_registry_init(con)
 
 # A live agent bound by BMC key 10.0.1.40, reporting the gpu profile.
 cops_registry_upsert_asset(list(
-  asset_id = "node-sync0001", agent_id = "agent-comp340",
-  inventory_name = "comp340", os_hostname = "comp340",
-  canonical_hostname = "comp340", agent_bmc_ip = "10.0.1.40",
+  asset_id = "node-sync0001", agent_id = "agent-node340",
+  inventory_name = "node340", os_hostname = "node340",
+  canonical_hostname = "node340", agent_bmc_ip = "10.0.1.40",
   profile = "gpu", status = "healthy",
   last_seen = cops_registry_now()), con)
 # An OFFLINE agent — stale last_seen, ignored by live diagnostics.
@@ -82,10 +82,10 @@ cops_registry_upsert_asset(list(
   last_seen = format(Sys.time() - 7200, "%Y-%m-%dT%H:%M:%SZ",
                      tz = "UTC")), con)
 # A live agent bound by BMC key 10.0.1.99 — its canonical hostname is
-# comp342 at registration; the row binds by BMC key, never hostname.
+# node342 at registration; the row binds by BMC key, never hostname.
 cops_registry_upsert_asset(list(
-  asset_id = "node-alias001", agent_id = "agent-comp342",
-  os_hostname = "comp342", canonical_hostname = "comp342",
+  asset_id = "node-alias001", agent_id = "agent-node342",
+  os_hostname = "node342", canonical_hostname = "node342",
   agent_bmc_ip = "10.0.1.99",
   profile = "gpu", status = "healthy",
   last_seen = cops_registry_now()), con)
@@ -100,14 +100,14 @@ stopifnot(isTRUE(seed$ok))
 
 frame <- cops_inventory_frame(csv, mutate = TRUE)
 expect(!is.null(frame) && nrow(frame) >= 5L, "inventory frame loads")
-expect_equal(frame$profile[frame$hostname == "comp340"], "gpu",
+expect_equal(frame$profile[frame$hostname == "node340"], "gpu",
              "agent profile shows in the derived frame")
 expect_equal(frame$agent_asset_id[frame$bmc_ip == "10.0.1.99"],
              "node-alias001",
              "BMC key binds the row regardless of hostname")
-expect_equal(frame$hostname[frame$bmc_ip == "10.0.1.99"], "comp342",
+expect_equal(frame$hostname[frame$bmc_ip == "10.0.1.99"], "node342",
              "frame carries the live canonical hostname")
-expect_equal(frame$rack[frame$hostname == "comp342"], "RACK-01",
+expect_equal(frame$rack[frame$hostname == "node342"], "RACK-01",
              "operator rack survives binding")
 
 # THE CORE CONTRACT: reads/maintenance never write the file.
@@ -123,7 +123,7 @@ expect(!cops_asset_is_racked("node-offline1"),
 
 # Lifecycle mirror still binds rows to assets (registry runtime state).
 con <- cops_registry_db(); cops_registry_init(con)
-a340 <- cops_registry_find_asset("inventory_name", "comp340", con)
+a340 <- cops_registry_find_asset("inventory_name", "node340", con)
 cops_registry_close(con)
 expect(length(a340) >= 1L &&
        isTRUE(as.integer(a340[[1]]$in_inventory) == 1L),
@@ -142,9 +142,9 @@ expect(identical(file.info(csv)$mtime, mtime1),
 # -----------------------------------------------------------------------------
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
-  asset_id = "node-selfreg1", agent_id = "agent-comp555",
-  inventory_name = "comp555", os_hostname = "comp555",
-  canonical_hostname = "comp555", agent_bmc_ip = "10.0.5.55",
+  asset_id = "node-selfreg1", agent_id = "agent-node555",
+  inventory_name = "node555", os_hostname = "node555",
+  canonical_hostname = "node555", agent_bmc_ip = "10.0.5.55",
   profile = "cpu", status = "healthy",
   last_seen = cops_registry_now()), con)
 cops_registry_close(con)
@@ -163,11 +163,11 @@ on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
 expect_equal(names(on_disk), c("hostname", "KH", "RU", "H"),
              "export is the 4-column contract")
-expect(!any(on_disk$hostname == "comp555"),
+expect(!any(on_disk$hostname == "node555"),
        "unplaced assets are NOT exported — no CSV append")
 expect("bmc_ip" %in% names(on_disk) == FALSE,
        "no bmc_ip column in the external contract")
-r342 <- on_disk[on_disk$hostname == "comp342", , drop = FALSE]
+r342 <- on_disk[on_disk$hostname == "node342", , drop = FALSE]
 expect_equal(nrow(r342), 1L, "live hostname is the export truth")
 expect_equal(r342$RU, "22", "operator RU preserved by sync")
 r_sw <- on_disk[on_disk$hostname == "sw-leaf-01", , drop = FALSE]
@@ -185,16 +185,16 @@ expect_identical(paste(readLines(csv, warn = FALSE), collapse = "\n"),
 # A live hostname change flows through the asset into the export.
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
-  asset_id = "node-alias001", os_hostname = "comp999",
-  canonical_hostname = "comp999"), con)
+  asset_id = "node-alias001", os_hostname = "node999",
+  canonical_hostname = "node999"), con)
 cops_registry_close(con)
 rep3 <- cops_inventory_live_sync(csv)
 expect_true(rep3$changed, "live rename marks the export changed")
 on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
-expect("comp999" %in% on_disk$hostname,
+expect("node999" %in% on_disk$hostname,
        "export follows live canonical hostname")
-expect_equal(on_disk$RU[on_disk$hostname == "comp999"], "22",
+expect_equal(on_disk$RU[on_disk$hostname == "node999"], "22",
              "operator RU preserved across rename")
 
 # Placement truth: bound rows with rack+RU are placements.

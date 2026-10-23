@@ -24,10 +24,10 @@
 # Usage:
 #   cops_browser_confirm(session,
 #     title         = "Clear SEL?",
-#     message       = "Clear the SEL on compt340?",
+#     message       = "Clear the SEL on node340t?",
 #     confirm_label = "Clear SEL",
 #     severity      = "danger",
-#     details       = list(Node = "compt340", Evidence = "..."),
+#     details       = list(Node = "node340t", Evidence = "..."),
 #     capture       = c("retire_reason", "retire_ack"),  # inputs in `body`
 #     confirm_id    = "confirm_action",      # keep existing observers
 #     cancel_id     = "cancel_action",

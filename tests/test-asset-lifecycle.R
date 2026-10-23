@@ -219,42 +219,42 @@ cops_inventory_reconcile(cops_read_inventory(Sys.getenv("COPS_RACKS")),
 sc2 <- cops_asset_scope(cops_registry_get_asset(new_asset$asset_id, con))
 expect(isTRUE(sc2$in_inventory), "explicit commissioning works")
 
-# --- H. compt340 -> comp340 regression (one asset, strong evidence) -------
-racks340 <- data.frame(hostname = "compt340", rack = "KH03", ru = "4",
+# --- H. node340t -> node340 regression (one asset, strong evidence) -------
+racks340 <- data.frame(hostname = "node340t", rack = "KH03", ru = "4",
   height = "1", profile = "cpu", bmc_ip = "", bmc_user = "root",
   bmc_check = "open", stringsAsFactors = FALSE)
 cops_inventory_reconcile(racks340, actor = "operator", con = con)
 a340 <- cops_registry_get_asset(
-  cops_registry_alias_lookup("compt340", con)$asset_id, con)
+  cops_registry_alias_lookup("node340t", con)$asset_id, con)
 id340 <- a340$asset_id
 # Strong identity evidence lands on the commissioned asset (BMC/serial
 # discovery path) BEFORE the agent's OS hostname is known.
 cops_registry_upsert_asset(list(asset_id = id340, serial = "SN340ABC",
   machine_id_hash = "mid-340", product_uuid = "pu-340"), con)
-# The agent heartbeats first as comp340 (creates a stub), then correlates.
-cops_agent_heartbeat(list(agent_id = "agent-340", hostname = "comp340",
+# The agent heartbeats first as node340 (creates a stub), then correlates.
+cops_agent_heartbeat(list(agent_id = "agent-340", hostname = "node340",
   addresses = list("10.9.9.34"), version = "1.0.0"))
 cops_correlate_agent_identity(list(
-  agent_id = "agent-340", os = list(hostname = "comp340"),
+  agent_id = "agent-340", os = list(hostname = "node340"),
   asset = list(machine_id_hash = "mid-340", serial = "SN340ABC",
                product_uuid = "pu-340"),
   agent = list(profile = "cpu")), con = con)
 a340b <- cops_registry_get_asset(id340, con)
 expect_equal(cops_registry_str(a340b$agent_id), "agent-340",
              "agent bound to the commissioned asset")
-expect_equal(cops_registry_str(a340b$canonical_hostname), "comp340",
+expect_equal(cops_registry_str(a340b$canonical_hostname), "node340",
              "canonical hostname converges to agent OS name")
 expect_equal(cops_registry_str(a340b$rack), "KH03", "placement kept")
 expect_equal(cops_registry_str(a340b$ru), "4", "ru kept")
-stub <- cops_registry_find_asset("os_hostname", "comp340", con)
+stub <- cops_registry_find_asset("os_hostname", "node340", con)
 stub <- stub[vapply(stub, function(x)
   !identical(x$asset_id, id340), logical(1))]
 expect(length(stub) == 0L ||
          all(vapply(stub, function(x)
            cops_registry_str(x$status) == "merged", logical(1))),
-       "no second live asset for comp340")
+       "no second live asset for node340")
 als340 <- cops_registry_aliases_for(id340, con)
-expect("compt340" %in% tolower(als340$alias), "compt340 remains an alias")
+expect("node340t" %in% tolower(als340$alias), "node340t remains an alias")
 
 # --- I. Alias ownership -----------------------------------------------------
 cops_registry_upsert_asset(list(asset_id = "asset-x", status = "inventory_only"), con)
@@ -302,7 +302,7 @@ expect(isTRUE(cops_asset_scope(r340)$retired_in_inventory),
        "scope flags RETIRED/INVENTORY PRESENT")
 # Heartbeat on a retired asset writes no active lifecycle history.
 h_n <- nrow(cops_asset_history(id340, con))
-cops_agent_heartbeat(list(agent_id = "agent-340", hostname = "comp340x",
+cops_agent_heartbeat(list(agent_id = "agent-340", hostname = "node340x",
   addresses = list("10.9.9.34"), version = "1.0.0"))
 r340 <- cops_registry_get_asset(id340, con)
 expect_equal(cops_registry_str(r340$lifecycle_state), "retired",

@@ -780,20 +780,20 @@ async function waitBadge(page, re, timeout) {
     const el = document.getElementById('cfg_inventory_api_table');
     const rows = el ? el.querySelectorAll('tbody tr') : [];
     const txt = el ? el.innerText : '';
-    return { rows: rows.length, hasComp340: /comp340/.test(txt),
+    return { rows: rows.length, hasNode340: /node340/.test(txt),
              foot: !!(el && el.querySelector('.cops-paged-foot')),
              text: txt.slice(0, 200) };
-  }, { rows: 0, hasComp340: false, foot: false, text: '' });
+  }, { rows: 0, hasNode340: false, foot: false, text: '' });
   check('Active Inventory renders API rows', invInfo.rows > 0,
         JSON.stringify({ rows: invInfo.rows, foot: invInfo.foot }));
-  check('Active Inventory shows seeded comp340', invInfo.hasComp340,
+  check('Active Inventory shows seeded node340', invInfo.hasNode340,
         invInfo.text.slice(0, 80));
   check('Active Inventory pager renders', invInfo.foot);
   check('no horizontal overflow (Inventory)',
         await noHorizontalOverflow(page));
 
   // Record-health filter: "Needs attention only" narrows server-side —
-  // complete fixture rows (comp340) must leave while incomplete rows
+  // complete fixture rows (node340) must leave while incomplete rows
   // (pdu-kh03-b has no RU) stay.
   await setSelectize(page, 'cfg_inv_record_status', 'incomplete_only');
   await page.waitForTimeout(1500);
@@ -802,7 +802,7 @@ async function waitBadge(page, re, timeout) {
     return el ? el.innerText : '';
   }, '');
   check('Inventory record filter narrows server-side',
-        /pdu-kh03-b/.test(invFiltered) && !/comp340/.test(invFiltered),
+        /pdu-kh03-b/.test(invFiltered) && !/node340/.test(invFiltered),
         invFiltered.slice(0, 120));
   await setSelectize(page, 'cfg_inv_record_status', 'complete_first');
   await page.waitForTimeout(800);
@@ -1413,16 +1413,16 @@ async function waitBadge(page, re, timeout) {
   await page.waitForSelector('.cops-slot', { timeout: 30000 }).catch(() => null);
   await page.waitForTimeout(1500);
 
-  const slotSel = '.cops-slot[data-cops-value="comp341"]';
+  const slotSel = '.cops-slot[data-cops-value="node341"]';
   const slotStateText = () => evalSafe(page, sel => {
     const slot = document.querySelector(sel);
     if (!slot) return '';
     return Array.from(slot.querySelectorAll('.cops-slot-state'))
       .map(e => (e.innerText || '').trim()).join('|');
   }, '', 10000, slotSel);
-  const comp341Before = await slotStateText();
-  check('fixture slot comp341 starts OFF', /\bOFF\b/.test(comp341Before),
-        comp341Before || 'no slot');
+  const node341Before = await slotStateText();
+  check('fixture slot node341 starts OFF', /\bOFF\b/.test(node341Before),
+        node341Before || 'no slot');
 
   // Unverified vertical PDU (blank ru in the fixture racks.csv) must render
   // the PDU_BAY_REQUIRED notice and never claim a rail slot.
@@ -1445,7 +1445,7 @@ async function waitBadge(page, re, timeout) {
   // ---------- RACK POWER CONTRACT ----------------------------------------
   // The rack header must carry normalized snapshot watts plus honest
   // coverage: KH03 draws 250+300+180+220 = 950 W over 4 reporting of 5
-  // servers — comp341 is OFF with an explicit not_collected envelope, so
+  // servers — node341 is OFF with an explicit not_collected envelope, so
   // the header shows "0.95 kW" and "4/5", never a fake zero.  The header
   // must also survive mode switches, search, paging, and drawer toggles —
   // the production regression blanked it on any re-render.
@@ -1488,8 +1488,8 @@ async function waitBadge(page, re, timeout) {
   check('zero-reporter filler rack shows DRAW — with 0/3 reporting',
         /DRAW —/.test(kh04Power) && /0\/3 reporting/.test(kh04Power),
         kh04Power || 'no header');
-  // Alias case (spec CASE B): racks.csv says comp345 while the snapshot key
-  // and registry canonical form are compt345 — resolution must ride the
+  // Alias case (spec CASE B): racks.csv says node345 while the snapshot key
+  // and registry canonical form are node345t — resolution must ride the
   // registry alias, land the draw in KH05, and show 310 W of 4 servers.
   const kh05Power = await rackPowerText('KH05');
   check('alias-resolved rack KH05 carries numeric draw (0.31 kW, 1/4)',
@@ -1508,7 +1508,7 @@ async function waitBadge(page, re, timeout) {
   // Drawer open/close must not blank the header.  Close reliably — Escape
   // can race the drawer, and a lingering .modal/.modal-backdrop swallows
   // every subsequent click (the mode buttons sit under it).
-  await page.click('.cops-slot[data-cops-value="comp340"]').catch(() => null);
+  await page.click('.cops-slot[data-cops-value="node340"]').catch(() => null);
   await page.waitForSelector('.modal-dialog', { timeout: 15000 })
     .catch(() => null);
   await page.keyboard.press('Escape').catch(() => null);
@@ -1556,31 +1556,31 @@ async function waitBadge(page, re, timeout) {
   // Power draw mode: per-node watts; the OFF node stays unavailable —
   // it must never render a fake "0 W".
   await page.click('#mode_power').catch(() => null);
-  const drawUp = await waitKh03Slot(/comp340[\s\S]*250 W/);
+  const drawUp = await waitKh03Slot(/node340[\s\S]*250 W/);
   const drawSlots = await kh03Slots();
   check('Power draw mode shows per-node watts',
         drawUp &&
-        drawSlots.some(t => /comp340/.test(t) && /250 W/.test(t)) &&
+        drawSlots.some(t => /node340/.test(t) && /250 W/.test(t)) &&
         drawSlots.some(t => /hpe001/.test(t) && /300 W/.test(t)),
         drawSlots.join(' | '));
   check('Power draw mode keeps OFF node unavailable (no 0 W)',
-        drawSlots.some(t => /comp341/.test(t) && !/\d+ W/.test(t)),
+        drawSlots.some(t => /node341/.test(t) && !/\d+ W/.test(t)),
         drawSlots.join(' | '));
   check('draw header survives switch to Power draw mode',
         /0\.95 kW/.test(await kh03PowerText()), '');
 
   // Thermal round-trip — wait for each render to land before asserting.
   await page.click('#mode_temperature').catch(() => null);
-  await waitKh03Slot(/comp340[\s\S]*250 W/, false);
+  await waitKh03Slot(/node340[\s\S]*250 W/, false);
   await page.click('#mode_power').catch(() => null);
-  await waitKh03Slot(/comp340[\s\S]*250 W/);
+  await waitKh03Slot(/node340[\s\S]*250 W/);
   check('rack power survives Thermal→Draw round-trip',
         /0\.95 kW/.test(await kh03PowerText()), '');
   await page.click('#mode_overview').catch(() => null);
-  const ovUp = await waitKh03Slot(/comp340[\s\S]*250W/);
+  const ovUp = await waitKh03Slot(/node340[\s\S]*250W/);
   const ovSlots = await kh03Slots();
   check('Overview badge shows per-node watts (250W)',
-        ovUp && ovSlots.some(t => /comp340/.test(t) && /250W/.test(t)),
+        ovUp && ovSlots.some(t => /node340/.test(t) && /250W/.test(t)),
         ovSlots.join(' | '));
 
   // Search: wait for the filtered set before asserting.
@@ -1733,9 +1733,9 @@ async function waitBadge(page, re, timeout) {
 
     step('SYNC→LIVE: republish new generation, release interactive, hold scheduled');
     republish(j => {
-      if (j.nodes && j.nodes.comp341) {
-        j.nodes.comp341.power = 'on';
-        j.nodes.comp341.bmc = { power_state: 'on', status: 'ok',
+      if (j.nodes && j.nodes.node341) {
+        j.nodes.node341.power = 'on';
+        j.nodes.node341.bmc = { power_state: 'on', status: 'ok',
                                 collected_at: j.generated_at };
       }
     });
@@ -1745,8 +1745,8 @@ async function waitBadge(page, re, timeout) {
     check('badge LIVE after interactive released, scheduled held (no reload)',
           liveSeen);
 
-    // The new generation must invalidate the cached view: comp341 flips to ON.
-    let comp341After = '';
+    // The new generation must invalidate the cached view: node341 flips to ON.
+    let node341After = '';
     try {
       await page.waitForFunction(sel => {
         const slot = document.querySelector(sel);
@@ -1754,20 +1754,20 @@ async function waitBadge(page, re, timeout) {
         return Array.from(slot.querySelectorAll('.cops-slot-state'))
           .some(e => (e.innerText || '').trim() === 'ON');
       }, slotSel, { timeout: 20000, polling: 250 });
-      comp341After = await slotStateText();
-    } catch (e) { comp341After = await slotStateText(); }
-    check('republished generation reaches the view (comp341 OFF→ON, no reload)',
-          /\bON\b/.test(comp341After), comp341After || 'no slot');
+      node341After = await slotStateText();
+    } catch (e) { node341After = await slotStateText(); }
+    check('republished generation reaches the view (node341 OFF→ON, no reload)',
+          /\bON\b/.test(node341After), node341After || 'no slot');
     removeLease('.collect.lock.slurm');
     killSleepers();
   }
 
   // ---------- RACKS: delegated node click + action-busy proof ----------------
-  step('open node drawer (comp341)');
+  step('open node drawer (node341)');
   const slot = await page.$('.cops-slot[data-cops-input="node_click"]');
   check('rack slot exposes delegated node binding', slot !== null);
   if (slot) {
-    // Click comp341 specifically: the action-busy proof below uses its
+    // Click node341 specifically: the action-busy proof below uses its
     // REFRESH NODE button.
     await page.click(slotSel).catch(() => slot.click());
     // Drawer renders inside a modal; full nodes get .cops-node-hero,
@@ -1782,7 +1782,7 @@ async function waitBadge(page, re, timeout) {
     // ---------- P7 lazy drawer tabs ------------------------------------
     // Opening the drawer must render ONLY the selected tab; every other
     // pane is a uiOutput placeholder + skeleton until first activation.
-    step('lazy drawer tabs (comp341)');
+    step('lazy drawer tabs (node341)');
     const lazyInfo = await evalSafe(page, () => {
       const panes = Array.from(
         document.querySelectorAll('.modal .cops-node-tab-pane'));
@@ -1838,7 +1838,7 @@ async function waitBadge(page, re, timeout) {
 
     // action-busy must not swallow the Shiny click: REFRESH NODE is a real
     // cops_action_button(); proof is the SERVER-side effect — the handler
-    // emits "Refresh started for comp341" and journals the job, which only
+    // emits "Refresh started for node341" and journals the job, which only
     // happens if the input round-tripped before the button disabled.
     step('action-busy proof: click REFRESH NODE, wait for server notification');
     const refreshBtn = await page.$('#node_refresh');
@@ -1852,13 +1852,13 @@ async function waitBadge(page, re, timeout) {
       check('action click reached the server (Refresh notification)', notified);
     }
     // ---------- OOB: Maintenance tab capability surface -------------------
-    // comp341: Dell + verified BMC endpoint, NO bound credential ->
+    // node341: Dell + verified BMC endpoint, NO bound credential ->
     // OPEN BMC stays available (vendor-neutral navigation); VNC CONSOLE,
     // LANplus power/SOL are disabled with an explicit reason.
     // SEL is NOT here — it lives on the Node SEL tab / Hardware Issues.
     // OS lifecycle is NOT here — power is the single OOB LANplus surface.
     // Nothing is silently hidden.
-    step('Maintenance tab → Out-of-Band Management (comp341, no credential)');
+    step('Maintenance tab → Out-of-Band Management (node341, no credential)');
     const maintTab = await page.$(
       '.modal a[data-toggle="tab"][data-value="Maintenance"], ' +
       '.modal a[data-value="Maintenance"]');
@@ -1932,11 +1932,11 @@ async function waitBadge(page, re, timeout) {
     await page.waitForTimeout(500);
   }
 
-  // comp340: Dell + endpoint + bound dell_idrac profile -> the full OOB
+  // node340: Dell + endpoint + bound dell_idrac profile -> the full OOB
   // surface (navigation + LANplus) is enabled; power mutations still sit
   // behind the Slurm drain interlock.
-  step('Maintenance OOB with credential (comp340)');
-  const slot340 = '.cops-slot[data-cops-value="comp340"]';
+  step('Maintenance OOB with credential (node340)');
+  const slot340 = '.cops-slot[data-cops-value="node340"]';
   await page.click(slot340).catch(() => null);
   await page.waitForSelector('.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
     { timeout: 20000 }).catch(() => null);
@@ -1945,7 +1945,7 @@ async function waitBadge(page, re, timeout) {
     await mt340.click().catch(() => null);
     // The Maintenance body is a renderUI round-trip, may briefly show the
     // previous node's content, and inactive tab panes are display:none —
-    // wait on comp340's own BMC address and read textContent.
+    // wait on node340's own BMC address and read textContent.
     await page.waitForFunction(() => {
       const m = document.querySelector('.modal');
       return m && /192\.0\.2\.40/.test(m.textContent || '');
@@ -1954,41 +1954,41 @@ async function waitBadge(page, re, timeout) {
       const m = document.querySelector('.modal');
       return m ? m.textContent : '';
     }, '');
-    check('comp340 OOB section visible', /Out-of-Band Management/.test(t340));
-    check('comp340 credential profile shown', /dell_idrac/.test(t340));
+    check('node340 OOB section visible', /Out-of-Band Management/.test(t340));
+    check('node340 credential profile shown', /dell_idrac/.test(t340));
     const btn340 = async (id) => evalSafe(page, (i) => {
       const b = document.getElementById(i);
       return b ? { present: true, disabled: !!b.disabled } : { present: false };
     }, { present: false }, 8000, id);
-    check('comp340 STATUS enabled', (await btn340('oob_power_stat')).present &&
+    check('node340 STATUS enabled', (await btn340('oob_power_stat')).present &&
           !(await btn340('oob_power_stat')).disabled);
-    check('comp340 SERIAL CONSOLE enabled', (await btn340('sol_open_window')).present &&
+    check('node340 SERIAL CONSOLE enabled', (await btn340('sol_open_window')).present &&
           !(await btn340('sol_open_window')).disabled);
-    check('comp340 VNC CONSOLE enabled (profile VNC configured)',
+    check('node340 VNC CONSOLE enabled (profile VNC configured)',
           (await btn340('oob_vnc_console')).present &&
           !(await btn340('oob_vnc_console')).disabled);
-    check('comp340 VNC endpoint shown', /192\.0\.2\.40:5901/.test(t340));
-    check('comp340 no OOB SEL controls in Maintenance',
+    check('node340 VNC endpoint shown', /192\.0\.2\.40:5901/.test(t340));
+    check('node340 no OOB SEL controls in Maintenance',
           !(await btn340('oob_sel_view')).present &&
           !(await btn340('oob_sel_clear')).present);
-    check('comp340 no OS lifecycle controls',
+    check('node340 no OS lifecycle controls',
           !(await btn340('agent_reboot')).present &&
           !(await btn340('agent_shutdown')).present);
-    check('comp340 power ON gated by drain interlock',
+    check('node340 power ON gated by drain interlock',
           (await btn340('oob_power_on')).disabled);
     await page.screenshot({ path: path.join(OUT, 'maintenance-oob.png'),
                             timeout: 15000 })
       .catch(e => check('screenshot oob credentialed', false, e.message));
 
     // ---------- VNC console popup + Shift+Insert paste ---------------------
-    // comp340's bound profile enables VNC — the button launches a real
+    // node340's bound profile enables VNC — the button launches a real
     // console session (native vncviewer + Xvfb/x11vnc/websockify, noVNC
     // presentation only).  The popup must carry the VNC title, the PASTE
     // TEXT toolbar control, and never the VNC/BMC secrets.  Shift+Insert
     // tries the browser Clipboard API; when denied it must open the Paste
     // Text dialog — the pasted text is typed server-side and only a status
     // string (never the text) comes back.
-    step('VNC CONSOLE popup + paste surface (comp340)');
+    step('VNC CONSOLE popup + paste surface (node340)');
     const vncBtn = await evalSafe(page, () => {
       const b = document.getElementById('oob_vnc_console');
       return b ? { present: true, disabled: !!b.disabled } : { present: false };
@@ -2026,7 +2026,7 @@ async function waitBadge(page, re, timeout) {
         const ptext = await evalSafe(popup, () =>
           document.body ? document.body.textContent : '', '', 15000);
         const ptitle = await popup.title().catch(() => '');
-        check('VNC popup titled "VNC Console — comp340"',
+        check('VNC popup titled "VNC Console — node340"',
               /VNC Console/.test(ptitle) || /VNC Console/.test(ptext),
               ptitle);
         check('VNC popup has PASTE TEXT control',
@@ -2081,7 +2081,7 @@ async function waitBadge(page, re, timeout) {
       }
     } else {
       check('VNC CONSOLE opens a popup window', false,
-            'oob_vnc_console missing/disabled on comp340');
+            'oob_vnc_console missing/disabled on node340');
     }
 
     // Canonical per-node SEL surface: the SEL tab carries REFRESH /
@@ -2125,7 +2125,7 @@ async function waitBadge(page, re, timeout) {
         { state: 'detached', timeout: 10000 }).catch(() => null);
 
       const topBefore = await drawerBox();
-      const selAuditBefore = auditCount(/sel_clear.*comp340|comp340.*sel_clear/);
+      const selAuditBefore = auditCount(/sel_clear.*node340|node340.*sel_clear/);
       await page.click('#sel_clear_btn').catch(() => null);
       const hasModal = await page.waitForSelector('.cops-confirm-modal',
         { timeout: 8000 }).then(() => true).catch(() => false);
@@ -2144,7 +2144,7 @@ async function waitBadge(page, re, timeout) {
       check('CANCEL closes overlay; drawer stays',
             (await overlayCount()) === 0 && (await modalCount()) === 1);
       check('CANCEL stages nothing',
-            auditCount(/sel_clear.*comp340|comp340.*sel_clear/) ===
+            auditCount(/sel_clear.*node340|node340.*sel_clear/) ===
               selAuditBefore);
       // Reopen + confirm — exactly one audited request.
       await page.click('#sel_clear_btn').catch(() => null);
@@ -2153,14 +2153,14 @@ async function waitBadge(page, re, timeout) {
       await page.click('#confirm_action').catch(() => null);
       await overlayGone();
       await page.waitForTimeout(600);
-      const selAuditAfter = auditCount(/sel_clear.*comp340|comp340.*sel_clear/);
+      const selAuditAfter = auditCount(/sel_clear.*node340|node340.*sel_clear/);
       check('CLEAR SEL sent exactly one confirmed request',
             selAuditBefore >= 0 && selAuditAfter === selAuditBefore + 1);
     } else {
-      check('comp340 SEL tab exists', false);
+      check('node340 SEL tab exists', false);
     }
   } else {
-    check('comp340 Maintenance tab exists', false);
+    check('node340 Maintenance tab exists', false);
   }
   await page.click('.modal .modal-footer button, .modal-footer .btn')
     .catch(() => null);
@@ -2229,19 +2229,19 @@ async function waitBadge(page, re, timeout) {
         /BMC credential missing/.test(gen.text),
         gen.text.slice(0, 300));
 
-  // ---------- OOB power-cycle confirmation (comp342, DRAINED fixture) ----
-  // comp342 is the one fixture node that passes the power safety
+  // ---------- OOB power-cycle confirmation (node342, DRAINED fixture) ----
+  // node342 is the one fixture node that passes the power safety
   // interlock (DRAINED + zero jobs + fresh Slurm evidence + bound
   // credential) — its CYCLE must stage the shared overlay modal, cancel
   // without a request, then confirm exactly once.
   //
   // The Slurm evidence window is ~300s and the run reaches this point
-  // minutes after seeding — refresh comp342's evidence timestamps in the
+  // minutes after seeding — refresh node342's evidence timestamps in the
   // fixture snapshot so the interlock sees fresh DRAINED proof.  Both
   // merged artifacts are rewritten (RDS is preferred when the generation
   // marker matches); the unchanged generation_id + new mtime lets the
   // cache poller invalidate and re-read.
-  step('refresh comp342 Slurm evidence timestamps');
+  step('refresh node342 Slurm evidence timestamps');
   {
     const collDir = process.env.COPS_COLLECTION_DIR || '';
     let bumped = false;
@@ -2249,32 +2249,32 @@ async function waitBadge(page, re, timeout) {
       require('child_process').execFileSync('Rscript', ['--vanilla', '-e',
         `p <- file.path('${collDir}', 'merged', 'all.rds'); ` +
         `s <- readRDS(p); now <- format(Sys.time(), '%Y-%m-%dT%H:%M:%SZ', tz='UTC'); ` +
-        `n <- s$nodes$comp342; ` +
+        `n <- s$nodes$node342; ` +
         `n$collected_at <- now; n$slurm$collected_at <- now; ` +
         `n$sources$slurm$collected_at <- now; ` +
-        `s$nodes$comp342 <- n; saveRDS(s, p); ` +
+        `s$nodes$node342 <- n; saveRDS(s, p); ` +
         `jsonlite::write_json(s, file.path(dirname(p), 'all.json'), auto_unbox=TRUE, digits=NA)`],
         { timeout: 30000 });
       bumped = true;
     } catch (e) { /* asserted below */ }
-    check('comp342 evidence refreshed', bumped);
+    check('node342 evidence refreshed', bumped);
     await page.waitForTimeout(2500);  // cache poller picks up the new mtime
   }
-  step('OOB power cycle uses the shared overlay modal (comp342)');
-  const comp342Drawer = await page.click('.cops-slot[data-cops-value="comp342"]')
+  step('OOB power cycle uses the shared overlay modal (node342)');
+  const node342Drawer = await page.click('.cops-slot[data-cops-value="node342"]')
     .then(() => true).catch(() => false);
   const drawerOpen = await page.waitForSelector(
     '.cops-node-hero, .cops-ds-drawer-head, .cops-drawer-head',
     { timeout: 20000 }).then(() => true).catch(() => false);
-  check('comp342 drawer opened', drawerOpen,
-        `slotClick=${comp342Drawer}`);
-  check('drawer is comp342',
+  check('node342 drawer opened', drawerOpen,
+        `slotClick=${node342Drawer}`);
+  check('drawer is node342',
         await page.waitForFunction(() => {
           const m = document.querySelector('.modal');
-          return m && /comp342/.test(m.textContent || '');
+          return m && /node342/.test(m.textContent || '');
         }, { timeout: 20000, polling: 300 }).then(() => true).catch(() => false));
   const tab342 = await page.$('.modal a[data-value="Maintenance"]');
-  check('comp342 Maintenance tab present', !!tab342);
+  check('node342 Maintenance tab present', !!tab342);
   if (tab342) {
     await tab342.click().catch(() => null);
     await page.waitForFunction(() => {
@@ -2286,7 +2286,7 @@ async function waitBadge(page, re, timeout) {
     const b = document.getElementById('oob_power_cycle');
     return b ? { present: true, disabled: !!b.disabled } : { present: false };
   }, { present: false });
-  check('comp342 CYCLE enabled', cycBtn.present && !cycBtn.disabled,
+  check('node342 CYCLE enabled', cycBtn.present && !cycBtn.disabled,
         JSON.stringify(cycBtn));
   const auditP = process.env.COPS_AUDIT_LOG || '';
   // power_request audits at staging (each click); power_confirmation audits
@@ -2295,7 +2295,7 @@ async function waitBadge(page, re, timeout) {
   const pwrCount = (re) => {
     try {
       return fs.readFileSync(auditP, 'utf8').split('\n')
-        .filter(l => re.test(l) && /comp342/.test(l)).length;
+        .filter(l => re.test(l) && /node342/.test(l)).length;
     } catch (e) { return -1; }
   };
   const REQ = /power_request/, CONF = /power_confirmation.*"confirmed"/;
@@ -2342,7 +2342,7 @@ async function waitBadge(page, re, timeout) {
         await evalSafe(page, () => {
           const m = document.querySelector('.cops-confirm-modal');
           const t = m ? m.textContent : '';
-          return /comp342/.test(t) && /LANplus/.test(t);
+          return /node342/.test(t) && /LANplus/.test(t);
         }, false));
   // Cancel first — the staged request is audited but never executed.
   await page.click('#cancel_action').catch(() => null);
@@ -2384,7 +2384,7 @@ async function waitBadge(page, re, timeout) {
   await ovGone();
   check('retire CANCEL closes overlay; drawer stays',
         (await ovCount()) === 0 && (await mCount()) === 1);
-  // Close comp342 drawer.
+  // Close node342 drawer.
   await page.keyboard.press('Escape').catch(() => null);
   await page.waitForSelector('.modal', { state: 'detached', timeout: 6000 })
     .catch(() => null);
@@ -2395,13 +2395,13 @@ async function waitBadge(page, re, timeout) {
   await page.waitForTimeout(400);
 
   // ---------- rack power refresh on a new generation ----------------------
-  // comp340 250→512 W lifts KH03 to 1212 W.  The header must update in
+  // node340 250→512 W lifts KH03 to 1212 W.  The header must update in
   // place — same invalidation path as the OFF→ON flip — no reload, no
   // "DRAW —" flicker.  Runs here (drawer closed, grid settled) so the
   // generation bump cannot race a mid-open drawer re-render.
   step('republish power change, header updates without reload');
   republish(j => {
-    const n = j.nodes && j.nodes.comp340;
+    const n = j.nodes && j.nodes.node340;
     if (n && n.bmc && n.bmc.power_w) n.bmc.power_w.value = 512;
     if (n && n.modes && n.modes.power) n.modes.power.value = 512;
   });

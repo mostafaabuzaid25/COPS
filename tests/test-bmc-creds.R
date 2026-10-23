@@ -100,19 +100,19 @@ expect(identical(sprintf("%o", file.info(creds_path)$mode %% 512), "600"),
        "credential store is written mode 0600")
 
 # --- binding -----------------------------------------------------------------
-res <- cops_bmc_creds_bind(ADMIN, "comp340", "dell-nodes")
+res <- cops_bmc_creds_bind(ADMIN, "node340", "dell-nodes")
 expect(isTRUE(res$ok) &&
          identical(res$data$profile, "dell-nodes"),
        "asset binding to a known profile succeeds")
-bad <- cops_bmc_creds_bind(ADMIN, "comp341", "no-such-profile")
+bad <- cops_bmc_creds_bind(ADMIN, "node341", "no-such-profile")
 expect(!isTRUE(bad$ok) && identical(bad$error$status, "not_found"),
        "binding to an unknown profile is refused")
 
 # --- read-only test action ---------------------------------------------------
-.test_env$endpoint <- list(comp340 = list(
+.test_env$endpoint <- list(node340 = list(
   ok = TRUE, bmc_ip = "10.0.0.40", bmc_user = "ops_bmc2",
   cred = list(ok = TRUE, password = "s3cret-two", profile = "dell-nodes")))
-t <- cops_bmc_creds_test(ADMIN, "comp340")
+t <- cops_bmc_creds_test(ADMIN, "node340")
 expect(isTRUE(t$ok) && identical(t$data$status, "reachable"),
        "credential test reports reachable on success")
 expect(!grepl("s3cret-two", paste(capture.output(str(t)),
@@ -127,7 +127,7 @@ expect(isTRUE(t2$ok) && identical(t2$data$status, "unavailable"),
 
 # --- remove unbinds assets ---------------------------------------------------
 res <- cops_bmc_creds_remove(ADMIN, "dell-nodes")
-expect(isTRUE(res$ok) && "comp340" %in% res$data$unbound,
+expect(isTRUE(res$ok) && "node340" %in% res$data$unbound,
        "profile removal reports the unbound assets")
 lst <- cops_bmc_creds_list(ADMIN)
 expect(length(lst$data$profiles) == 0L &&

@@ -64,7 +64,7 @@ expect(!is.null(detail$fields) && length(detail$fields) > 0,
 
 # Search indexes must cover hostnames, IPs, and CIDRs.  The hostname is
 # taken from the live snapshot because agent-first identity normalizes
-# inventory names (e.g. comp361 -> compt361) — a hardcoded name goes stale.
+# inventory names (e.g. node361 -> node361t) — a hardcoded name goes stale.
 known_host <- cops_net_or(m$interfaces[[1]]$hostname, "")
 host_hits <- cops_network_tree_search(m, known_host)
 expect(length(host_hits) > 0, "search for a known hostname must return hits")

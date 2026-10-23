@@ -104,7 +104,7 @@ Use mocks/fixtures for destructive states.
 
 If live node-specific validation is needed:
 
-- use `comp340` only
+- use exactly ONE explicitly approved node
 - keep validation non-destructive
 - prefer read-only inspection and refresh operations
 
@@ -180,7 +180,7 @@ tests/
     ├── fixtures/
     │   ├── fleet.json
     │   ├── jobs.json
-    │   ├── comp340.json
+    │   ├── node340.json
     │   ├── aliases.json
     │   └── lifecycle.json
     ├── specs/
@@ -452,9 +452,9 @@ Verify active and historical aliases separately.
 Example expected state:
 
 ```text
-comp340.case.edu    fqdn          active
-192.168.209.241     ip            active
-compt340            old_hostname  historical
+node340.example.test  fqdn          active
+10.0.0.40           ip            active
+node340t            old_hostname  historical
 ```
 
 Assert:
@@ -857,7 +857,7 @@ LOGIN
   ->
 OPEN JOBS
   ->
-OPEN comp340
+OPEN node340
   ->
 OPEN OVERVIEW
   ->
@@ -919,7 +919,7 @@ Live smoke:
   PASS / FAIL / NOT RUN
 
 Node used:
-  comp340 / none
+  node340 / none
 
 Destructive operations:
   NONE

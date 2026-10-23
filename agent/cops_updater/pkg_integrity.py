@@ -1,6 +1,6 @@
 """Generic installed-package integrity inspection and repair helpers.
 
-This module exists because of the comp303 failure class: an interrupted
+This module exists because of the node303 failure class: an interrupted
 pip uninstall/install leaves a HALF package behind — RECORD still lists
 files that are gone (``cops_agent/scheduler.py``), pip's rename-based
 uninstall leaves ``~``-prefixed remnants (``~ops_agent``,
@@ -230,7 +230,7 @@ def _console_scripts(dist_info):
 
     Read from ``<dist-info>/entry_points.txt`` — the same metadata pip
     uses to lay the scripts down.  A missing ``cops-agent`` console
-    script is exactly the compt298/300/302 failure: pip's uninstall of
+    script is exactly the node298t/300t/302t failure: pip's uninstall of
     a damaged same-version distribution dies looking for it.
     """
     path = os.path.join(dist_info, "entry_points.txt")
@@ -318,7 +318,7 @@ def inspect_installation(dist="cops-agent", site_roots=None,
     corrupt  — files RECORD claims are missing/hashed-wrong, the
                package dir is absent while remnants/metadata remain,
                dist-info absent, a declared console entry point is
-               missing from the script dir (the compt298 class), or
+               missing from the script dir (the node298t class), or
                the package fails to import.
     absent   — no package, no dist-info, no remnants: a fresh node,
                not a damaged one.
@@ -379,7 +379,7 @@ def inspect_installation(dist="cops-agent", site_roots=None,
             if rel not in missing:
                 missing.append(rel)
 
-    # Console entry points (compt298 class): the distribution declares
+    # Console entry points (node298t class): the distribution declares
     # scripts in entry_points.txt — a missing cops-agent/cops-updater
     # binary is corruption even when every cops_*.py file is present,
     # because pip's normal uninstall dies on the absent script.

@@ -24,7 +24,11 @@ const BROWSER = process.env.COPS_UI_BROWSER || '/usr/bin/chromium-browser';
 const TOKEN = process.env.COPS_UI_LIVE_TOKEN || '';
 const USER = process.env.COPS_TEST_USER || '';
 const PASS = process.env.COPS_TEST_PASSWORD || '';
-const NODE = process.env.COPS_UI_LIVE_NODE || 'comp340';
+const NODE = process.env.COPS_UI_LIVE_NODE || '';
+if (!NODE) {
+  console.error('COPS_UI_LIVE_NODE is required — name the approved node explicitly');
+  process.exit(2);
+}
 
 const results = [];
 function check(name, ok, extra) {
