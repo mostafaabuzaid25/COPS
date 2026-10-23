@@ -484,7 +484,6 @@ cops_agent_ui <- function(id) {
                 subtitle = "Eligibility dry-run of the same fleet planner dispatch uses — exclusions and ring placement before anything is sent.",
                 icon_name = "search",
                 shiny::uiOutput(ns("upd_preview")),
-                shiny::uiOutput(ns("upd_all_gate")),
                 shiny::uiOutput(ns("upd_out")),
                 shiny::uiOutput(ns("upd_all_out"))))),
           cops_config_panel(
@@ -1064,11 +1063,13 @@ cops_agent_server <- function(id, actor) {
       if (identical(cur$mode, "manual") && nrow(all_rows)) {
         hit <- all_rows[all_rows$asset_id == cur$asset_id, , drop = FALSE]
         if (nrow(hit)) {
-          ok_row <- hit$reason[1L] %in% c("ok", "already_current")
+          ok_row <- identical(hit$reason[1L], "ok")
+          at_target <- nzchar(cops_or_dash(hit$installed_version[1L], "")) &&
+            isTRUE(cops_agent_version_eq(hit$installed_version[1L], ver))
           single_verdict <- cops_ds_alert(sprintf(
             "%s — %s", cops_or_dash(hit$hostname[1L], cur$asset_id),
-            if (ok_row && identical(hit$reason[1L], "already_current"))
-              "already current — dispatch only repairs/repairs reported drift"
+            if (ok_row && at_target)
+              "already current — dispatch still runs a clean reprovision"
             else if (ok_row) "eligible for update"
             else sprintf("excluded: %s", gsub("_", " ", hit$reason[1L]))),
             if (ok_row) "good" else "warn")
@@ -1077,7 +1078,9 @@ cops_agent_server <- function(id, actor) {
             "Selected asset is not in the fleet plan.", "warn")
         }
       }
-      already <- plan$counts$by_reason$already_current %||% 0L
+      # Informational already-at-target count — under operator semantics
+      # these dispatch for a clean reprovision, never an exclusion.
+      already <- plan$counts$current %||% 0L
       reason_rows <- NULL
       if (length(plan$counts$by_reason)) {
         reason_rows <- shiny::tags$details(
@@ -1206,23 +1209,11 @@ cops_agent_server <- function(id, actor) {
         return()
       }
       if (identical(staged$mode, "fleet")) {
-        # Standardized parent job: submits in <1s; a jobs-worker runs the
-        # chunked fleet dispatch and each per-asset update_jobs row links
-        # back via group_id.  The idempotency key makes a double-click or
-        # proxy retry attach to the same sweep instead of forking one.
-        res <- cops_job_submit("agent.update_all",
-          parameters = list(version = staged$version),
-          actor = who(),
-          idempotency_key = cops_job_idem_key("agent.update_all",
-            "fleet", staged$version))
-        res <- if (isTRUE(res$ok))
-          list(ok = TRUE, duplicate = isTRUE(res$duplicate),
-               data = list(group_id = res$job_id,
-                           desired_version = staged$version,
-                           channel = "production", state = "DISPATCHING"))
-          else list(ok = FALSE,
-                    error = list(message = cops_or_dash(res$message,
-                                                        "submit failed")))
+        # One entry point for every Update-All surface: the service
+        # submits the standardized parent job (a jobs-worker runs the
+        # chunked fleet dispatch); a double-click or proxy retry attaches
+        # to the same sweep via the idempotency key.
+        res <- cops_svc_agent_update_all(staged$version, actor = who())
         upd_all_state(res)
         gid <- cops_or_dash(res$data$group_id, "")
         if (isTRUE(res$ok) && nzchar(gid)) upd_all_group(gid)
@@ -1252,15 +1243,6 @@ cops_agent_server <- function(id, actor) {
         upd_all_group(NULL)
         refresh_all()
       }
-    })
-    output$upd_all_gate <- shiny::renderUI({
-      if (!identical(input$upd_mode, "fleet")) return(NULL)
-      if (isTRUE(tryCatch(cops_agent_update_all_enabled(),
-                          error = function(e) FALSE))) return(NULL)
-      cops_ds_alert(paste0(
-        "Fleet Update-All is gated off until single-node update is ",
-        "proven reproducible — use the per-asset Update button below."),
-        "warn")
     })
     output$upd_all_out <- shiny::renderUI({
       res <- upd_all_state()

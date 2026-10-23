@@ -24,11 +24,10 @@ for (v in c("1.1.0.dev15", "1.1.0.dev16")) {
 }
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_AGENT_REPO_DIR = file.path(tmp, "agent-repo"),
+           COPS_CACHE_DIR = file.path(tmp, "cache"),
            COPS_BASE = repo)
-Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
-# Hermetic site config — the repo's own config/site.yml enables
-# agent_update_all; the fleet-gate assertions need it off.
-writeLines('agent_update_all: "0"', file.path(tmp, "site.yml"))
+# Hermetic site config — no keys required.
+file.create(file.path(tmp, "site.yml"))
 Sys.setenv(COPS_SITE_CONFIG = file.path(tmp, "site.yml"))
 
 source(file.path(repo, "R", "site.R"))
@@ -46,6 +45,9 @@ source(file.path(repo, "R", "job_store.R"))
 source(file.path(repo, "R", "agent_store.R"))
 source(file.path(repo, "R", "services", "agent_release_policy.R"))
 source(file.path(repo, "R", "services", "agent_update_service.R"))
+source(file.path(repo, "R", "jobs", "engine.R"))
+source(file.path(repo, "R", "jobs", "chunks.R"))
+source(file.path(repo, "R", "jobs", "handlers.R"))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_equal <- function(actual, expected, message) {
@@ -483,18 +485,36 @@ expect_equal(j$state[1], "COMPLETED",
 cops_registry_close(con)
 
 # ===========================================================================
-# 12. Fleet Update-All is gated OFF by default
+# 12. Update-All submits ONE engine parent job — no feature gate, no
+#     detached worker.  The idempotency key dedupes a repeated click.
 # ===========================================================================
 r <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
-expect(!isTRUE(r$ok) && grepl("gated off|disabled",
-                              r$error$message %||% ""),
-       "Update-All is disabled until single-node update is proven")
-Sys.setenv(COPS_AGENT_UPDATE_ALL = "1")
-if (exists("COPS_SITE", envir = .GlobalEnv))
-  rm("COPS_SITE", envir = .GlobalEnv)
-expect(isTRUE(cops_agent_update_all_enabled()),
-       "COPS_AGENT_UPDATE_ALL=1 re-enables the fleet gate")
-Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
+expect(isTRUE(r$ok), "Update-All submit accepted")
+expect(identical(r$data$state, "DISPATCHING"),
+       "Update-All reports DISPATCHING, not a finished tally")
+gid <- r$data$group_id
+expect(nzchar(cops_or_dash(gid, "")) && grepl("^job-", gid),
+       "Update-All returns the engine job id as the group handle")
+jcon <- cops_job_db()
+jdf <- DBI::dbGetQuery(jcon,
+  "SELECT job_type, state, idempotency_key FROM jobs WHERE id = ?",
+  list(gid))
+DBI::dbDisconnect(jcon)
+expect(nrow(jdf) == 1L &&
+       identical(jdf$job_type[1L], "agent.update_all") &&
+       nzchar(cops_or_dash(jdf$idempotency_key[1L], "")),
+       "the agent.update_all parent job carries its idempotency key")
+r2 <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
+expect(isTRUE(r2$ok) && isTRUE(r2$duplicate),
+       "a second Update-All while in flight dedupes")
+expect_equal(r2$data$group_id, gid, "dedup returns the live group")
+st <- cops_svc_agent_update_all_status(gid, actor = "tester")
+expect(isTRUE(st$ok) && identical(st$data$state, "DISPATCHING"),
+       "engine parent polls as DISPATCHING")
+expect(!exists("cops_agent_update_all_enabled", mode = "function"),
+       "the Update-All feature gate is retired")
+expect(!exists("cops_agent_update_all_run", mode = "function"),
+       "the detached fleet worker is retired")
 
 # ===========================================================================
 # 13. Same-version — dispatch always reaches the node.  Management-side
@@ -580,150 +600,74 @@ expect(!file.exists(file.path(repo, "packaging", "rpm",
        "the RPM spec must be deleted")
 
 # ===========================================================================
-# 14. Fleet Update-All is ASYNC — the starter returns in <1s after spawning
-#     a detached agent-update-all-run worker; the UI polls journal/status
-#     rows instead of waiting on the fleet loop.  The spawn is stubbed —
-#     no real worker process may ever leave a unit test.
+# 14. Update-All engine handler — one fleet plan, operator semantics:
+#     every agent-bearing asset dispatches (policy and installed_version
+#     never exclude); only no-agent / status-ineligible rows skip.
 # ===========================================================================
-Sys.setenv(COPS_AGENT_UPDATE_ALL = "1",
-           COPS_CACHE_DIR = file.path(tmp, "cache"))
-if (exists("COPS_SITE", envir = .GlobalEnv))
-  rm("COPS_SITE", envir = .GlobalEnv)
-
-spawned <- new.env()
-spawned$calls <- list()
-spawned$live <- FALSE
-cops_start_background <- function(command, out, err, pidfile) {
-  spawned$calls[[length(spawned$calls) + 1L]] <-
-    list(command = command, out = out, err = err, pidfile = pidfile)
-  writeLines("99999999", pidfile)  # dead pid — never a live worker
-  TRUE
-}
-cops_agent_update_all_alive <- function(group_id) isTRUE(spawned$live)
-
 cops_registry_upsert_asset(list(
   asset_id = "node-two", os_hostname = "comp341",
   agent_id = "agent-two", certificate_serial = "0A1B",
   installed_version = "1.1.0.dev15", status = "healthy",
   update_policy = "automatic",
   last_seen = iso()))
-
-t0 <- proc.time()[3L]
-r <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
-elapsed <- proc.time()[3L] - t0
-expect(isTRUE(r$ok), "Update-All start accepted")
-expect(identical(r$data$state, "DISPATCHING"),
-       "start reports DISPATCHING, not a finished tally")
-expect(nzchar(cops_or_dash(r$data$group_id, "")),
-       "start returns the parent group_id")
-expect(elapsed < 10,
-       "starter returns without running the fleet loop (no per-node HTTP)")
-gid <- r$data$group_id
-expect(length(spawned$calls) == 1L, "exactly one detached worker spawned")
-expect(grepl("agent-update-all-run", spawned$calls[[1L]]$command,
-             fixed = TRUE),
-       "worker runs the agent-update-all-run subcommand")
-expect(grepl("COPS_ACTOR=", spawned$calls[[1L]]$command, fixed = TRUE),
-       "actor propagates to the worker environment")
-expect(file.exists(spawned$calls[[1L]]$pidfile),
-       "worker pidfile exists for liveness checks")
-
-jcon <- cops_job_db()
-jdf <- DBI::dbGetQuery(jcon,
-  "SELECT status, progress FROM jobs WHERE id = ?", list(gid))
-DBI::dbDisconnect(jcon)
-expect(nrow(jdf) == 1L && identical(jdf$status[1L], "running"),
-       "parent journal row is running the moment the starter returns")
-
-spawned$live <- TRUE
-st <- cops_svc_agent_update_all_status(gid, actor = "tester")
-expect(isTRUE(st$ok) && identical(st$data$state, "DISPATCHING"),
-       "live worker polls as DISPATCHING")
-expect(isTRUE(st$data$worker_alive), "status reports the worker alive")
-
-r2 <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
-expect(isTRUE(r2$ok) && isTRUE(r2$duplicate),
-       "a second click while dispatching dedupes")
-expect_equal(r2$data$group_id, gid, "dedup returns the live group")
-expect(length(spawned$calls) == 1L,
-       "dedup never forks a second worker")
-
-spawned$live <- FALSE
-st <- cops_svc_agent_update_all_status(gid, actor = "tester")
-expect(identical(st$data$state, "INTERRUPTED"),
-       "dead worker + running row reports INTERRUPTED, never stale running")
-
-r3 <- cops_svc_agent_update_all("1.1.0.dev16", actor = "tester")
-expect(isTRUE(r3$ok) && !isTRUE(r3$duplicate),
-       "an interrupted run does not block the next Update-All")
-expect(r3$data$group_id != gid, "a fresh group_id is minted")
-expect(length(spawned$calls) == 2L, "fresh run spawns a new worker")
-jcon <- cops_job_db()
-jdf <- DBI::dbGetQuery(jcon,
-  "SELECT status FROM jobs WHERE id = ?", list(gid))
-DBI::dbDisconnect(jcon)
-expect(identical(jdf$status[1L], "failed"),
-       "the interrupted parent row is sealed failed")
-
-# Worker sweep — same mock transport as single-node dispatch.
-mock_reset()
-mock$gets <- list(
-  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
-                                   api_version = "v1"))),
-  rule("/api/job-status", api_err("unknown request_id")))
-mock$posts <- list(
-  rule("/api/update-agent",
-       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
-                                          request_id = "rid-fleet")))))
-gid2 <- r3$data$group_id
-res <- cops_agent_update_all_run(gid2, "1.1.0.dev16", "production",
-                                 actor = "tester")
-expect(isTRUE(res$ok), "worker completes the fleet sweep")
-expect(res$data$dispatched >= 2L, "every enrolled asset dispatched")
-con <- cops_registry_db(); cops_registry_init(con)
-kids <- cops_registry_query(con,
-  "SELECT state, group_id FROM update_jobs WHERE group_id = ?",
-  list(gid2))
-expect(nrow(kids) >= 2L, "per-asset jobs carry the parent group_id")
-expect(all(kids$state == "DISPATCHED"),
-       "children reach DISPATCHED under the group")
-cops_registry_close(con)
-jcon <- cops_job_db()
-jdf <- DBI::dbGetQuery(jcon,
-  "SELECT status, progress FROM jobs WHERE id = ?", list(gid2))
-DBI::dbDisconnect(jcon)
-expect(identical(jdf$status[1L], "done") && jdf$progress[1L] == 1,
-       "worker seals the parent row done at progress 1")
-
-st <- cops_svc_agent_update_all_status(gid2, actor = "tester")
-expect(identical(st$data$state, "DONE"), "sealed parent reports DONE")
-expect(st$data$jobs_total >= 2L, "status counts the group's child jobs")
-expect(st$data$jobs_done >= 0L, "terminal counts are queryable")
-
-# Skip classes still hold inside the worker: no-agent / pending / pinned.
+# Status with no live updater — the only surviving exclusion class.
 cops_registry_upsert_asset(list(
   asset_id = "node-skip", inventory_name = "skipme",
+  agent_id = "agent-skip",
   installed_version = "1.1.0.dev15", status = "inventory_only",
   last_seen = iso()))
-mock_reset()
-mock$gets <- list(
-  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
-                                   api_version = "v1"))),
-  rule("/api/job-status", api_err("unknown request_id")))
-mock$posts <- list(
-  rule("/api/update-agent",
-       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
-                                          request_id = "rid-f2")))))
-res <- cops_agent_update_all_run("upd-all-test-skip", "1.1.0.dev16",
-                                 "production", actor = "tester")
-expect(isTRUE(res$ok) && res$data$skipped >= 1L,
-       "inventory_only asset is skipped inside the sweep")
+
+calls <- character(0)
+clean_flags <- logical(0)
+.cops_svc_update_real <- cops_svc_agent_update
+cops_svc_agent_update <- function(asset_id, ..., clean = FALSE) {
+  calls <<- c(calls, asset_id)
+  clean_flags <<- c(clean_flags, isTRUE(clean))
+  list(ok = TRUE, data = list(job_id = sprintf("job-%s", asset_id)))
+}
+jc <- list(
+  type = "agent.update_all",
+  parameters = list(version = "1.1.0.dev16"),
+  actor = "tester", job_id = "job-updall-1", checkpoint = NULL,
+  progress = function(...) invisible(NULL),
+  checkpoint_save = function(...) invisible(NULL),
+  set_stage = function(...) invisible(NULL),
+  emit = function(...) invisible(NULL),
+  cancelled = function() FALSE)
+res <- cops_job_run_agent_update_all(jc)
+cops_svc_agent_update <- .cops_svc_update_real
+expect(is.list(res) && identical(res$state, "waiting"),
+       "the engine parent goes waiting on heartbeat-verified children")
+expect(!"node-skip" %in% calls,
+       "an inventory_only asset is never dispatched")
+expect(all(c("node-good", "node-two", "node-alias", "node-noca") %in%
+             calls),
+       "every agent-bearing asset dispatches — no policy/version skips")
+expect(all(clean_flags),
+       "Update-All dispatches a clean reprovision to every asset")
+expect_equal(as.integer(res$result$skipped %||% 0L), 1L,
+             "the unreachable class is the only skip")
+expect_equal(as.integer(res$result$by_reason$status_ineligible %||% 0L),
+             1L, "the skip reason names the surviving exclusion class")
+
+# A legacy upd-all-* journal row reports INTERRUPTED — the spawn path is
+# gone, so a 'running' row can only be a dead worker.
+jcon <- cops_job_db()
+DBI::dbExecute(jcon,
+  paste0("INSERT INTO jobs (id, job_id, type, target, command, actor, ",
+         "status, progress, message) VALUES ('upd-all-legacy', ",
+         "'upd-all-legacy', 'agent', 'fleet', ",
+         "'AGENT UPDATE ALL -> 1.1.0.dev16', 'tester', 'running', 0.5, ",
+         "'dispatching per-asset update jobs')"))
+DBI::dbDisconnect(jcon)
+st <- cops_svc_agent_update_all_status("upd-all-legacy", actor = "tester")
+expect(isTRUE(st$ok) && identical(st$data$state, "INTERRUPTED"),
+       "a legacy running row reports INTERRUPTED, never stale running")
 
 # ===========================================================================
 # Clean reprovision — Update All removes + reinstalls; set-profile is a
 # clean reinstall that lands the new profile via `setup <profile>`.
 # ===========================================================================
-Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
 mock_reset()
 mock$gets <- list(
   rule("/api/version", api_ok(list(version = "1.1.0.dev15",
@@ -797,6 +741,53 @@ expect(nzchar(cops_or_dash(pb$desired_version, "")) &&
        grepl("^repo-", cops_or_dash(pb$repo_key, "")) &&
        grepl("^https?://", cops_or_dash(pb$server, "")),
        "reprovision carries reinstall version + edge + repo key")
-Sys.unsetenv("COPS_AGENT_UPDATE_ALL")
+
+# ===========================================================================
+# Proven-path pin — every staged-update dispatch carries edge_ip so the
+# node-side pip fetch dials the recorded index through the install-proven
+# edge (stale pip-repo.conf/agent.yml can never strand the package).
+# ===========================================================================
+cops_registry_upsert_asset(list(
+  asset_id = "node-edge", os_hostname = "edge1",
+  agent_id = "agent-edge", certificate_serial = "0A1B",
+  installed_version = "1.1.0.dev15", status = "healthy",
+  update_policy = "automatic",
+  last_seen = iso(),
+  network_json = paste0('{"ok":true,"edge_ip":"192.0.2.10",',
+                        '"mgmt_ip":"192.0.2.10"}')))
+expect_equal(cops_agent_edge_ip(cops_registry_get_asset("node-edge")),
+             "192.0.2.10", "edge_ip reads from heartbeat network_json")
+expect_equal(cops_agent_edge_ip(list(network_json = NULL)), "",
+             "no network facts -> no pin")
+expect_equal(cops_agent_edge_ip(
+               list(network_json = '{"edge_ip":"edge.example.edu"}')), "",
+             "a non-IPv4 edge value is never sent as the pin")
+seal_jobs("node-edge")
+mock$gets <- list(
+  rule("/api/version", api_ok(list(version = "1.1.0.dev15",
+                                   api_version = "v1"))),
+  rule("/api/job-status", api_err("unknown request_id")))
+mock$posts <- list(
+  rule("/api/update-agent",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-e1")))))
+r <- cops_svc_agent_update("node-edge", desired_version = "1.1.0.dev16",
+                           actor = "tester")
+expect(isTRUE(r$ok), "edge-pinned asset update dispatches")
+ub <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(identical(ub$edge_ip, "192.0.2.10") &&
+       grepl("^repo-", cops_or_dash(ub$repo_key, "")) &&
+       grepl("^https?://", cops_or_dash(ub$server, "")),
+       "dispatch body carries edge_ip + repo_key + server")
+mock$posts <- list(
+  rule("/api/agent/set-profile",
+       api_ok(list(ok = TRUE, data = list(accepted = TRUE,
+                                          request_id = "rid-e2")))))
+asset <- cops_registry_get_asset("node-edge")
+d <- cops_agent_dispatch_set_profile(asset, "gpu")
+expect(isTRUE(d$ok), "edge asset set-profile dispatch accepted")
+pb <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
+expect(identical(pb$edge_ip, "192.0.2.10"),
+       "set-profile reprovision carries edge_ip too")
 
 cat("agent update flow tests: OK\n")

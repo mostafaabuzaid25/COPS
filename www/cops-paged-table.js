@@ -121,7 +121,7 @@
   // cops_agent_profile_select() port — per-row profile dropdown that the
   // delegated data-agent-profile change handler forwards to Shiny.
   // `current` arrives pre-normalized server-side (canonical key).
-  function profileSelect(assetId, current, profiles, labels, pending) {
+  function profileSelect(assetId, current, profiles, labels) {
     var cur = String(current || '').toLowerCase();
     var opts = profiles.slice();
     if (cur && opts.indexOf(cur) < 0) opts.push(cur);
@@ -133,14 +133,9 @@
         (p === cur ? ' selected' : '') + '>' +
         esc(profileLabel(p, labels)) + '</option>';
     });
-    var sel = '<select class="cops-profile-select" data-agent-profile="' +
+    return '<select class="cops-profile-select" data-agent-profile="' +
       esc(assetId) + '" title="Assign agent profile — installs on the node">' +
       html + '</select>';
-    if (pending)
-      sel += '<div><small class="cops-profile-pending" ' +
-        'title="Desired profile saved — agent has not applied it yet">' +
-        'pending apply</small></div>';
-    return sel;
   }
   function jobPillKind(st) {
     var t = String(st || '').toLowerCase();
@@ -670,9 +665,7 @@
         '<td>' + (enrolled && ctl.cfg.canProfile
                   ? profileSelect(aid, r.desired_profile || r.profile,
                                   ctl.cfg.profiles,
-                                  ctl.cfg.profileLabels,
-                                  s(r.desired_profile) &&
-                                    s(r.desired_profile) !== s(r.profile))
+                                  ctl.cfg.profileLabels)
                   : esc(profileLabel(r.desired_profile || r.profile,
                                      ctl.cfg.profileLabels))) + '</td>' +
         '<td><span class="cops-asset-cell">' +
@@ -757,10 +750,7 @@
         '<td>' + (canProfile
                   ? profileSelect(aid, r.desired_profile ||
                                   r.agent_profile || r.profile,
-                                  ctl.cfg.profiles, ctl.cfg.profileLabels,
-                                  s(r.desired_profile) &&
-                                    s(r.desired_profile) !==
-                                      s(r.agent_profile || r.profile))
+                                  ctl.cfg.profiles, ctl.cfg.profileLabels)
                   : dashCell(profileLabel(r.desired_profile || r.profile,
                                           ctl.cfg.profileLabels),
                              true)) + '</td>' +

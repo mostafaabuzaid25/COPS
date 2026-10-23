@@ -54,17 +54,32 @@ cops_update_ring_for <- function(profile, asset_channel = "production") {
 }
 
 #' One eligibility verdict for every update surface.  `mode` selects the
-#' caller's strictness: "manual" (single-asset, operator-driven) allows
-#' manual/notify policies and an already-current dispatch; "fleet"
-#' (Update-All) drops manual/notify; "rollout" (engine) is the fleet
-#' sweep the collector tick drives.
+#' caller's semantics:
+#'
+#'   * "manual" — OPERATOR dispatch: the per-asset Update button and the
+#'     fleet Update-All sweep.  An explicit operator command is itself
+#'     the policy — manual/notify/pinned never exclude, and a node
+#'     already at the target still dispatches (Update-All is a clean
+#'     reprovision; the node-side stager is the same-version authority:
+#'     healthy -> ALREADY_CURRENT, corrupt -> REPAIRING).  Only classes
+#'     a dispatch physically cannot reach are excluded: no enrolled
+#'     agent (no_agent) or a status with no live updater
+#'     (status_ineligible).
+#'   * "rollout" — the UNATTENDED ring sweep the collector tick drives.
+#'     Operator policies govern it: pinned/manual/notify assets and
+#'     already-current nodes are excluded so the engine never updates a
+#'     node the operator did not explicitly ask it to.
+#'
+#' The legacy "fleet" token is accepted as "manual" — Update-All runs on
+#' operator semantics, so fleet-vs-manual is no longer a distinction.
 #'
 #' Returns list(eligible, reason, detail) with reason one of "ok",
 #' "no_agent", "status_ineligible", "policy_pinned", "policy_manual",
 #' "policy_notify", "already_current".
 cops_update_eligibility <- function(asset, version, release_channel,
-                                    mode = c("manual", "fleet", "rollout")) {
-  mode <- match.arg(mode)
+                                    mode = c("manual", "fleet",
+                                             "rollout")) {
+  mode <- .cops_update_mode_normalize(mode)
   v <- .cops_update_eligibility_vec(
     agent_id = asset$agent_id %||% "",
     status = asset$status %||% "",
@@ -83,12 +98,24 @@ cops_update_eligibility <- function(asset, version, release_channel,
   list(eligible = v$eligible[1L], reason = v$reason[1L], detail = detail)
 }
 
+#' Mode normalization — two semantics exist (operator vs unattended);
+#' the retired "fleet" mode folds to "manual" because Update-All is an
+#' operator dispatch now, not a policy-gated sweep.
+.cops_update_mode_normalize <- function(mode) {
+  mode <- tolower(cops_or_dash(as.character(mode %||% "manual")[1L],
+                               "manual"))
+  if (identical(mode, "fleet")) mode <- "manual"
+  if (!(mode %in% c("manual", "rollout"))) mode <- "manual"
+  mode
+}
+
 # Vector form of cops_update_eligibility — fleet sweeps and the preview
 # call it per asset, so the plan builds it once over column vectors
 # instead of materializing a data.frame per row.  Same reason order as
 # the scalar contract.
 .cops_update_eligibility_vec <- function(agent_id, status, update_policy,
                                          installed_version, version, mode) {
+  mode <- .cops_update_mode_normalize(mode)
   n <- max(length(agent_id), length(status), length(update_policy),
            length(installed_version), 1L)
   take <- function(x) rep_len(as.character(x %||% ""), n)
@@ -105,29 +132,36 @@ cops_update_eligibility <- function(asset, version, release_channel,
   set(is.na(agid) | !nzchar(agid), "no_agent")
   set(st %in% c("enrollment_pending", "inventory_only", "slurm_only"),
       "status_ineligible")
-  set(pol == "pinned", "policy_pinned")
-  if (mode %in% c("fleet", "rollout")) {
-    set(pol == "manual", "policy_manual")
-    set(pol == "notify", "policy_notify")
-  }
   current <- !is.na(iv) & nzchar(iv) &
     vapply(iv, cops_agent_version_eq, logical(1), b = version,
            USE.NAMES = FALSE)
-  set(current, "already_current")
-  eligible <- reason == "ok" |
-    (reason == "already_current" & rep(mode == "manual", n))
-  list(eligible = eligible, reason = reason)
+  if (identical(mode, "rollout")) {
+    # Unattended sweep: operator policies and no-op version matches gate
+    # it.  The operator path never sets these — an explicit dispatch is
+    # the policy, and same-version is the node-side repair decision.
+    set(pol == "pinned", "policy_pinned")
+    set(pol == "manual", "policy_manual")
+    set(pol == "notify", "policy_notify")
+    set(current, "already_current")
+  }
+  list(eligible = reason == "ok", reason = reason)
 }
 
 #' Fleet-wide plan for one version — the single enumeration behind
 #' Update-All, rollout rings, and the update preview.  Returns the
-#' eligible/excluded split with per-reason and per-ring counts.
+#' eligible/excluded split with per-reason and per-ring counts; `mode`
+#' carries the same operator/unattended semantics as
+#' cops_update_eligibility ("fleet" folds to "manual").  `counts$current`
+#' is informational — assets already at the target — because an operator
+#' sweep still dispatches them (clean reprovision) while the rollout
+#' excludes them.
 #' `release_channel`/`override_channel` arguments are accepted and
 #' ignored — there is one channel and nothing to override.
 cops_update_fleet_plan <- function(version, release_channel = NULL,
-                                   mode = "fleet", override_channel = NULL,
+                                   mode = "manual", override_channel = NULL,
                                    fleet = NULL) {
   version <- cops_or_dash(as.character(version %||% "")[1L], "")
+  mode <- .cops_update_mode_normalize(mode)
   if (is.null(fleet)) fleet <- cops_agent_fleet()
   cols <- c("asset_id", "hostname", "profile", "update_channel",
             "update_policy", "installed_version", "ring", "reason")
@@ -175,11 +209,23 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
     rt <- table(eligible$ring)
     by_ring[names(rt)] <- as.integer(rt)
   }
+  # Informational already-at-target count — independent of eligibility
+  # (an operator sweep dispatches these for a clean reprovision).
+  current <- 0L
+  if (is.data.frame(fleet) && nrow(fleet) && nzchar(version)) {
+    iv <- as.character(
+      if ("installed_version" %in% names(fleet)) fleet$installed_version
+      else rep("", nrow(fleet)))
+    current <- sum(nzchar(iv) & !is.na(iv) &
+      vapply(iv, cops_agent_version_eq, logical(1), b = version,
+             USE.NAMES = FALSE))
+  }
   list(version = version, channel = "production", mode = mode,
        eligible = eligible, excluded = excluded,
        counts = list(total = nrow(eligible) + nrow(excluded),
                      eligible = nrow(eligible),
                      excluded = nrow(excluded),
+                     current = as.integer(current),
                      by_reason = lapply(by_reason, as.integer),
                      by_ring = by_ring))
 }

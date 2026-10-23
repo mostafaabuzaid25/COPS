@@ -17,7 +17,7 @@ dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_CACHE_DIR = file.path(tmp, "cache"),
            COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_BASE = repo)
-writeLines('agent_update_all: "0"', file.path(tmp, "site.yml"))
+file.create(file.path(tmp, "site.yml"))
 Sys.setenv(COPS_SITE_CONFIG = file.path(tmp, "site.yml"))
 
 source(file.path(repo, "R", "site.R"))

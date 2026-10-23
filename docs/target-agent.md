@@ -380,12 +380,16 @@ deterministic and reproducible:
    settle `FAILED` with a stable `error_code` — pip never starts on a
    broken trust path.
 5. **DISPATCH** — the request goes to the ONE preflight-verified
-   endpoint.  The payload carries a **short-TTL repo key** minted per job
-   plus the canonical edge URL; the updater writes them into a root-only
-   job environment file the staged script sources, so the pip download is
-   always credentialed even when the node's on-disk
-   `repo.key`/`pip-repo.conf` is missing or stale — and the key never
-   appears in the UI or job detail.
+   endpoint.  The payload carries a **short-TTL repo key** minted per
+   job, the canonical edge URL, and `edge_ip` — the install-proven
+   management address the heartbeat persists on the asset
+   (`network_json`).  The updater writes them into a root-only job
+   environment file the staged script sources: the fresh key re-keys the
+   recorded index URL, and `EDGE_IP` pins both the pip index host and
+   the PEP503 curl fallback (`--resolve`/host rewrite) to a route known
+   to answer — a stale/expired `pip-repo.conf` key or a stale `agent.yml`
+   edge can never strand the package download (`PACKAGE_NOT_FOUND`
+   class).  The key never appears in the UI or job detail.
 6. **Execute** — the updater never runs pip in a request thread: it
    stages the update as a **transient systemd unit**
    (`cops-update-<request_id>`) that survives the service restart it
@@ -431,20 +435,18 @@ whose trust path is broken gets `TRUST_MIGRATION_REQUIRED` and the
 operator repairs it once with `install.sh --migrate`; every later update
 then flows through the authenticated updater API.
 
-Fleet **Update-All** is gated off by default until single-node update is
-proven reproducible (`COPS_AGENT_UPDATE_ALL=1` re-enables).  The dispatch
-is asynchronous: `cops_svc_agent_update_all` validates + journals the
-parent row (`upd-all-<ts>`) and returns in well under a second, while the
-per-asset preflight/POST loop runs in a detached
-`bin/cops-collect agent-update-all-run` worker — hundreds of serial
-updater preflights never block the Shiny event loop or the API dispatch
-thread.  The worker heartbeats the parent journal row as it goes;
-`agent-update-all-status` (or `cops_svc_agent_update_all_status`) reports
-live counts plus `DISPATCHING`/`DONE`/`FAILED`/`INTERRUPTED` — a
-"running" parent whose worker PID is gone reads INTERRUPTED, never a
-stale success.  A second Update-All click while the worker lives returns
-the same group (dedup); an interrupted run is sealed `failed` before a
-new group is minted.
+Fleet **Update-All** submits the standardized `agent.update_all` parent
+job through the jobs engine: `cops_svc_agent_update_all` resolves the
+release, submits the parent row, and returns in well under a second —
+the chunked per-asset preflight/POST loop runs in the engine worker,
+never on the Shiny event loop or the API dispatch thread.  An
+idempotency key attaches a repeated click to the in-flight sweep
+instead of forking a second one.  `agent-update-all-status` (or
+`cops_svc_agent_update_all_status`) reads the engine row plus per-asset
+`update_jobs` counts and reports `DISPATCHING`/`DONE`/`FAILED`/
+`INTERRUPTED`; a legacy `upd-all-*` row left "running" by the retired
+detached-worker path can only be a dead worker, so it reports
+INTERRUPTED rather than a stale success.
 
 Jobs are reconciled against updater records every refresh cycle
 (`rollout-tick` → `cops_agent_update_jobs_reconcile`), oldest-open-job
@@ -475,9 +477,7 @@ only itself.
 
 The profile selectors on both the Fleet and Active Inventory tables
 show `desired_profile` when set (falling back to the reported/effective
-profile), so a saved-but-unapplied change stays visible across refresh;
-a `pending apply` marker appears under the selector while desired and
-reported values differ.
+profile), so a saved-but-unapplied change stays visible across refresh.
 
 **Release policy** lives in `R/services/agent_release_policy.R` — the one
 authority every update surface resolves through.  **One channel exists:
@@ -492,22 +492,31 @@ unregistered wheel is never the `latest` target, but it IS dispatchable
 by exact version (the deliberate dev-canary escape hatch: build a
 `.devN` wheel, push it to a canary node by name, then register the
 production release).  Per-asset update *policies* remain
-(`manual`, `notify`, `automatic`, `pinned`) — they decide who a fleet
-sweep reaches; a legacy `canary` policy folds to `automatic` (its
-early-wave semantics died with the channel).
+(`manual`, `notify`, `automatic`, `pinned`) — they gate the unattended
+rollout sweep only; an explicit operator dispatch is itself the policy
+and reaches every enrolled asset.  A legacy `canary` policy folds to
+`automatic` (its early-wave semantics died with the channel).
 
-`cops_update_eligibility()` returns the verdict for single-asset update,
-Update-All, and the rollout engine: `no_agent`, `status_ineligible`
-(enrollment_pending / inventory_only / slurm_only), `policy_pinned`,
-`policy_manual` / `policy_notify` (excluded from fleet + rollout,
-allowed for a manual single-asset update), and `already_current`
-(excluded from fleet + rollout; manual mode stays eligible so the
-node-side stager can repair a corrupt same-version install).
+`cops_update_eligibility()` returns the verdict for every update
+surface, in two semantics.  **Operator dispatch** (mode `manual`;
+Update-All and single-asset Update — the legacy `fleet` token folds
+here) excludes only classes a dispatch physically cannot reach:
+`no_agent` and `status_ineligible` (enrollment_pending /
+inventory_only / slurm_only).  An explicit command is itself the
+policy — manual/notify/pinned never exclude, and a node already at the
+target still dispatches (Update-All is a clean reprovision; the
+node-side stager is the same-version authority: healthy →
+ALREADY_CURRENT, corrupt → REPAIRING).  **Unattended rollout**
+(mode `rollout`) keeps the operator-policy gates: `policy_pinned`,
+`policy_manual`, `policy_notify`, and `already_current` — the engine
+never updates a node the operator did not ask it to.
 `channel_mismatch` is retired — one channel can never mismatch.
 `cops_update_fleet_plan()` is the shared fleet enumeration — the
-Update-All worker, the `agent.update_all` job handler, and the
+`agent.update_all` job handler, the rollout engine, and the
 `agents.update_preview` API route all read the same eligible/excluded
-split with per-reason and per-ring counts.
+split with per-reason and per-ring counts; `counts$current` reports
+how many eligible assets already carry the target (informational —
+an operator sweep still reprovisions them).
 
 Rollout rings advance automatically: `cops-refresh` runs
 `cops-collect rollout-tick` each cycle, which iterates the newest
@@ -541,8 +550,7 @@ One workspace drives the whole update flow, top to bottom:
   agents`).  Both modes stage a nonce-confirmed action through the
   shared confirmation overlay and re-check `agent.update` at
   execution.  Fleet dispatch submits the `agent.update_all` parent job;
-  every child dispatches a clean reinstall.  Update-All stays gated by
-  `cops_agent_update_all_enabled()`.
+  every child dispatches a clean reinstall.
 - **Rollout progress** — the newest AVAILABLE release with a
   ring strip (ring0–ring5: current/total, in-flight, failed).
 - **Update jobs** — per-asset jobs with attempt, classified failure
@@ -876,9 +884,10 @@ Bulk enrollment tokens (`enr-`, `max_uses`/`ttl_sec`, renew via
 
 Fleet-wide update: `bin/cops-collect agent-update-all
 '{"desired_version":"latest"}'` or the **Fleet (Update All)** target in
-Agents → Updates.  Both return immediately with the parent `group_id`;
-progress is polled via `bin/cops-collect agent-update-all-status
-'{"group_id":"upd-all-…"}'` or the journal row in the Jobs tab.
+Agents → Updates.  Both return immediately with the parent `group_id`
+(the `agent.update_all` engine job id); progress is polled via
+`bin/cops-collect agent-update-all-status '{"group_id":"job-…"}'` or
+the job row in the Jobs tab.
 Version-derived fleet states (Updating /
 Update Failed / Stale) are always surfaced — the former
 `COPS_AGENT_VERSIONING` dev gate was removed.

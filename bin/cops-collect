@@ -175,8 +175,7 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       cops_svc_agent_update(p$asset_id %||% "",
                             desired_version = p$desired_version %||% "latest",
                             channel = p$channel %||% "production",
-                            actor = actor,
-                            override_channel = isTRUE(p$override_channel))
+                            actor = actor)
     },
     # Retry a terminal-failed update job — creates a NEW attempt with a
     # fresh request_id linked to the same parent chain, then dispatches
@@ -218,20 +217,7 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|
       p <- read_payload(args[2])
       cops_svc_agent_update_all(desired_version = p$desired_version %||% "latest",
                                 channel = p$channel %||% "production",
-                                actor = actor,
-                                override_channel = isTRUE(p$override_channel))
-    },
-    # Detached fleet-dispatch worker — spawned by cops_svc_agent_update_all
-    # (never invoked through the API: the per-node preflight loop outlives
-    # any single request budget).  The payload carries group_id so every
-    # child job and the journal parent stay linked.
-    "agent-update-all-run" = {
-      p <- read_payload(args[2])
-      cops_agent_update_all_run(p$group_id %||% "",
-                                p$version %||% p$desired_version %||% "latest",
-                                p$channel %||% "production",
-                                actor = p$actor %||% actor,
-                                override_channel = isTRUE(p$override_channel))
+                                actor = actor)
     },
     "agent-update-all-status" = {
       p <- read_payload(args[2])

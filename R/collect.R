@@ -3698,15 +3698,6 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   } else {
     ipmi_metric(cpu_pct, "percent")
   }
-  merged$os$memory_pct <- if (is.finite(agent_mem) && ssh_current) {
-    agent_metric(agent_mem, "percent")
-  } else if (is.finite(mem_pct)) {
-    ipmi_metric(mem_pct, "percent")
-  } else if (is.finite(agent_mem)) {
-    agent_metric(agent_mem, "percent")
-  } else {
-    ipmi_metric(mem_pct, "percent")
-  }
   hw_total <- metric_number(merged$hardware$memory_mb$total)
   hw_available_raw <- metric_number(merged$hardware$memory_mb$free)
   # Snapshots produced before the parser fix stored `used` in the legacy
@@ -3714,6 +3705,27 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   hw_available <- if (identical(merged$hardware$memory_mb$kind, "available")) hw_available_raw
     else if (is.finite(hw_total) && is.finite(hw_available_raw)) max(0, hw_total - hw_available_raw)
     else NA_real_
+  # A reported 0% is never an honest memory reading on a running host —
+  # Dell's iDRAC publishes a dead "MEM Usage | 0 percent" SDR row while
+  # the OS clearly uses memory.  When the free(1) counters collected
+  # beside it exist, the counter-derived percentage is the truth (same
+  # MemAvailable formula the agent reports), so OS counters outrank the
+  # chassis sensor; an SDR value nothing disproves stays an honest report.
+  mem_derived <- if (is.finite(hw_total) && hw_total > 0 &&
+                     is.finite(hw_available))
+    max(0, min(100, (1 - hw_available / hw_total) * 100)) else NA_real_
+  merged$os$memory_pct <- if (is.finite(agent_mem) && agent_mem > 0 &&
+                              ssh_current) {
+    agent_metric(agent_mem, "percent")
+  } else if (is.finite(mem_derived) && ssh_current) {
+    ssh_metric(mem_derived, "percent")
+  } else if (is.finite(mem_pct)) {
+    ipmi_metric(mem_pct, "percent")
+  } else if (is.finite(agent_mem)) {
+    agent_metric(agent_mem, "percent")
+  } else {
+    ipmi_metric(mem_pct, "percent")
+  }
   hw_cores <- metric_number(merged$hardware$cpu_cores)
   load_fields <- strsplit(cops_clean_scalar(merged$hardware$loadavg), "[[:space:]]+")[[1]]
   load_values <- suppressWarnings(as.numeric(head(load_fields, 3)))

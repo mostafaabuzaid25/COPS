@@ -13,6 +13,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Update-All consolidation, proven-path package fetch, memory-metric fix
+
+**User-visible changes**
+
+- **Update-All is a single jobs-engine path.** The detached
+  `agent-update-all-run` worker, the `COPS_AGENT_UPDATE_ALL` /
+  `agent_update_all` gate, and the `upd-all-*` journal protocol are
+  retired — `cops_svc_agent_update_all` submits the standardized
+  `agent.update_all` parent job, whose engine handler runs the one
+  fleet plan and fans out chunked per-asset dispatches.  A repeated
+  click attaches to the in-flight sweep via the idempotency key; a
+  legacy "running" `upd-all-*` row reports INTERRUPTED (dead worker),
+  never a stale success.
+- **An explicit Update-All excludes only what it cannot reach.** The
+  merged eligibility authority now has two semantics — operator
+  dispatch (`manual`; the retired `fleet` token folds to it) excludes
+  only `no_agent` and `status_ineligible` (enrollment_pending /
+  inventory_only / slurm_only).  Update policy and installed version
+  never exclude an agent-bearing node: the operator's click is itself
+  the policy, and a same-version node still dispatches a clean
+  reprovision (the node-side stager decides ALREADY_CURRENT vs repair).
+  The unattended rollout sweep keeps the policy gates
+  (pinned/manual/notify/already_current).
+- **Package fetch pins to the proven edge.** Every update/set-profile
+  dispatch now carries `edge_ip` — the install-proven management address
+  the heartbeat persists on the asset.  The node-side stager rewrites
+  the pip index host to it and `--resolve`-pins the PEP503 curl
+  fallback, while the fresh per-dispatch repo key re-keys the recorded
+  index URL — a stale/expired `pip-repo.conf` key or a stale `agent.yml`
+  edge can no longer strand the download (`PACKAGE_NOT_FOUND` class).
+- **Memory utilization no longer reports a fabricated 0.0%.** The
+  metric merge derives memory from the `free(1)` total/available
+  counters collected beside the hardware record — the same MemAvailable
+  formula the agent reports — and ranks them above the chassis SDR
+  reading.  Dell iDRAC's dead `MEM Usage | 0 percent` sensor (145 nodes
+  carried a real recorded zero) can no longer win over real OS
+  counters; a zero nothing disproves remains an honest report, and
+  stale/missing sources still render their status instead of a number.
+- **Sanity check validates node-card metrics.** A new section of
+  `bin/cops-sanity-check` audits the merged snapshot: every `ok`
+  envelope must carry a finite value, a 0% memory reading contradicted
+  by live counters is a FAIL, missing CPU/memory/GPU readings on
+  collected nodes report WARN, and envelope shape is verified for all
+  node-card fields (`cpu_pct`, `memory_pct`, `memory_total_mb`,
+  `memory_available_mb`, `ncpu`, `load_1/5/15`, `power_w`,
+  `inlet_temp_c`, `cpu_temp_max_c`, GPU device fields).
+
 ### Single production update channel (registry schema v18)
 
 **User-visible changes**
@@ -21,8 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retired as agent update channels — development happens on the
   Development git branch and ships as `.devN` wheels; a *registered*
   release is production by definition.  There is exactly one update
-  route for single-agent update, Update-All, the detached fleet worker,
-  and the rollout engine.
+  route for single-agent update, Update-All, and the rollout engine.
 - **Channel choice removed from Agent Management.** The release picker
   labels entries `<version> · <state>` (unregistered wheels
   `<version> · unregistered`) led by `Latest release`; the channel

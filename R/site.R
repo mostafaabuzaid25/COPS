@@ -67,11 +67,6 @@ COPS_SITE_DEFAULTS <- list(
   # prove node identity, management certs prove operator authority; the
   # two issuers are never interchangeable.
   mgmt_ca_dir = "/etc/cops-hpc-ops/mgmt-ca",
-  # Operator-recovery gate: "1" lets the update service fall back to the
-  # SSH installer when updater-API dispatch fails.  Default OFF — a failed
-  # API dispatch settles FAILED/UNCONFIRMED with a diagnostic, never a
-  # silent SSH.
-  agent_update_all = "0",
   # Fleet heartbeat cadence advised to agents in the heartbeat reply, and the
   # last_seen ages (seconds) at which an asset is labelled Stale / Offline.
   # Stale must exceed the largest expected interval plus jitter.
@@ -229,7 +224,6 @@ cops_site_env <- function() {
     exporter_token_file = Sys.getenv("COPS_EXPORTER_TOKEN_FILE", ""),
     collector_command = Sys.getenv("COPS_COLLECTOR", ""),
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
-    agent_update_all = Sys.getenv("COPS_AGENT_UPDATE_ALL", ""),
     oob_lanplus = Sys.getenv("COPS_OOB_LANPLUS", ""),
     sel_source = Sys.getenv("COPS_SEL_SOURCE", ""),
     bmc_console_insecure_tls = Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", ""),

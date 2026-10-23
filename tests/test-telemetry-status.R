@@ -276,4 +276,55 @@ html <- as.character(cops_metric_progress(
 expect(grepl("42.5%", html, fixed = TRUE),
        "metric progress renders the real agent percentage")
 
+# --- 10. Dead SDR zero yields to free(1) counters ----------------------------
+
+# 145 fleet nodes carried a real recorded memory_pct=0: Dell's iDRAC
+# publishes "MEM Usage | 0 percent" while the free(1) counters collected
+# beside it prove real utilization (total 2063751 / available 1927985
+# -> ~6.6%).  Counter-derived OS memory outranks the chassis sensor.
+hw_mem <- list(total = "2063751", free = "1927985", kind = "available")
+
+m0 <- mk_merged(utilization = NULL,
+                sdr_raw = "MEM Usage        | 0 percent         | ok")
+m0$hardware$memory_mb <- hw_mem
+m <- derive(m0)
+expect(is.finite(m$os$memory_pct$value) && m$os$memory_pct$value > 5,
+       "a dead SDR zero never beats the OS counters")
+expect(abs(m$os$memory_pct$value - 6.58) < 0.5,
+       "counter-derived memory_pct ~= (total-available)/total*100")
+expect_equal(m$os$memory_pct$status, "ok",
+             "counter-derived envelope reports ok")
+
+# Counters outrank even a live SDR reading — they are the same
+# MemAvailable formula the agent reports, on the OS's own books.
+m0 <- mk_merged(utilization = NULL, sdr_raw = sdr_cpu)  # SDR says 61%
+m0$hardware$memory_mb <- hw_mem
+m <- derive(m0)
+expect(abs(m$os$memory_pct$value - 6.58) < 0.5,
+       "OS counters outrank a live SDR reading too")
+
+# No counters and an undisputed SDR 0 — an honest zero stays a zero.
+m <- derive(mk_merged(utilization = NULL,
+                      sdr_raw = "MEM Usage        | 0 percent         | ok"))
+expect_equal(m$os$memory_pct$value, 0,
+             "a zero nothing disproves remains an honest report")
+
+# Stale OS record: counters age out with it — a live SDR reading wins.
+m0 <- mk_merged(utilization = NULL, sdr_raw = sdr_cpu, ssh_state = "stale")
+m0$hardware$memory_mb <- hw_mem
+m <- derive(m0, ssh_current = FALSE)
+expect_equal(m$os$memory_pct$value, 61,
+             "stale counters never beat a current SDR reading")
+
+# Bounds: available > total clamps to 0; missing counters stay unavailable.
+m0 <- mk_merged(utilization = NULL, sdr_raw = "")
+m0$hardware$memory_mb <- list(total = "100", free = "120", kind = "available")
+m <- derive(m0)
+expect_equal(m$os$memory_pct$value, 0, "derived memory clamps at 0")
+m0 <- mk_merged(utilization = NULL, sdr_raw = "")
+m0$hardware$memory_mb <- list(total = "0", free = "0", kind = "available")
+m <- derive(m0)
+expect_equal(m$os$memory_pct$status, "not_collected",
+             "a zero total never divides into a fake reading")
+
 cat("telemetry status tests: OK\n")

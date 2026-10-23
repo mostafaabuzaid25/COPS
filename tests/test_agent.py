@@ -247,6 +247,42 @@ class UpdaterOpsTests(unittest.TestCase):
         finally:
             sp.call = orig_call
 
+    def test_stage_update_env_carries_edge_pin(self):
+        # PACKAGE_NOT_FOUND fix: the install-proven edge address rides
+        # the job env file so the staged pip fetch pins the recorded
+        # index to a route that answers (stale pip-repo.conf/agent.yml
+        # can never strand the download).
+        import subprocess as sp
+        calls = []
+        orig_call = sp.call
+        sp.call = lambda argv, **kw: calls.append(argv) or 0
+
+        def go(jobs):
+            res = updater_jobs.stage_update(
+                "upd-edge", "cops-agent", "1.1.0",
+                "https://mgmt.example.edu:3836",
+                repo_key="repo-abcdef123456",
+                edge_ip="192.0.2.10")
+            self.assertTrue(res["accepted"])
+            with open(os.path.join(jobs, "upd-edge.env")) as f:
+                env = f.read()
+            self.assertIn("EDGE_IP=192.0.2.10", env)
+            self.assertIn("REPO_KEY=repo-abcdef123456", env)
+            # A malformed edge value is dropped, never written verbatim.
+            res = updater_jobs.stage_update(
+                "upd-edge2", "cops-agent", "1.1.0",
+                "https://mgmt.example.edu:3836",
+                repo_key="repo-abcdef123456",
+                edge_ip="edge.example.edu; rm -rf /")
+            self.assertTrue(res["accepted"])
+            with open(os.path.join(jobs, "upd-edge2.env")) as f:
+                env = f.read()
+            self.assertIn("EDGE_IP=\n", env)
+        try:
+            self._patch_jobs(go)
+        finally:
+            sp.call = orig_call
+
     def test_update_in_flight_guard(self):
         def go(jobs):
             updater_jobs.save_job("upd-busy", state="running",

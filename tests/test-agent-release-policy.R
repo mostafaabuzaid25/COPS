@@ -21,8 +21,9 @@ for (v in c("1.1.9", "1.2.0", "1.2.1", "1.2.2")) {
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_AGENT_REPO_DIR = file.path(tmp, "agent-repo"),
            COPS_AUDIT_LOG = file.path(tmp, "audit.log"),
+           COPS_CACHE_DIR = file.path(tmp, "cache"),
            COPS_BASE = repo)
-writeLines('agent_update_all: "0"', file.path(tmp, "site.yml"))
+file.create(file.path(tmp, "site.yml"))
 Sys.setenv(COPS_SITE_CONFIG = file.path(tmp, "site.yml"))
 
 source(file.path(repo, "R", "site.R"))
@@ -153,22 +154,27 @@ expect(!"canary" %in% COPS_UPDATE_POLICIES,
 
 # ===========================================================================
 # Fleet plan — eligibility, reasons, rings (channel is inert)
+#
+# Merged semantics: "manual" (operator dispatch — single + Update-All)
+# excludes only classes a dispatch cannot reach; the retired "fleet"
+# token folds to it.  "rollout" (unattended sweep) keeps the policy
+# exclusions — pinned/manual/notify/already_current.
 # ===========================================================================
 plan <- cops_update_fleet_plan("1.2.0", release_channel = "production",
                                mode = "fleet")
 expect_equal(sort(plan$eligible$asset_id),
-             c("dev-gen", "legacy-cpu", "prod-cpu"),
-             "production release reaches every asset — channel is inert")
-expect_equal(sort(plan$excluded$reason),
-             c("policy_manual", "policy_notify", "policy_pinned"),
-             "manual/notify/pinned excluded from a fleet sweep")
+             c("dev-gen", "legacy-cpu", "prod-cpu", "prod-gpu",
+               "prod-head", "prod-login"),
+             "operator fleet sweep excludes no agent-bearing asset")
+expect_equal(nrow(plan$excluded), 0L,
+             "no policy exclusions on an operator dispatch")
 expect_equal(plan$eligible$ring[plan$eligible$asset_id == "prod-cpu"],
              "ring2", "cpu lands in ring2")
 expect_equal(plan$eligible$ring[plan$eligible$asset_id == "legacy-cpu"],
              "ring2", "a stored canary channel no longer buys an early ring")
 expect_equal(plan$eligible$ring[plan$eligible$asset_id == "dev-gen"],
              "ring0", "unresolved/auto lands in the sacrificial ring0")
-expect_equal(plan$counts$excluded, 3L, "excluded count matches")
+expect_equal(plan$counts$excluded, 0L, "excluded count matches")
 expect(!"channel_mismatch" %in% plan$excluded$reason,
        "channel_mismatch is retired — one channel can never mismatch")
 
@@ -177,6 +183,16 @@ expect_equal(mp$eligible$ring[mp$eligible$asset_id == "prod-head"],
              "ring5", "cluster-head maps to ring5")
 expect_equal(mp$eligible$ring[mp$eligible$asset_id == "prod-login"],
              "ring4", "cluster-login maps to ring4")
+
+# Unattended rollout keeps the policy gate — the engine never updates a
+# node the operator did not explicitly command.
+rp <- cops_update_fleet_plan("1.2.0", mode = "rollout")
+expect_equal(sort(rp$eligible$asset_id),
+             c("dev-gen", "legacy-cpu", "prod-cpu"),
+             "rollout sweep dispatches only automatic-policy assets")
+expect_equal(sort(rp$excluded$reason),
+             c("policy_manual", "policy_notify", "policy_pinned"),
+             "rollout excludes manual/notify/pinned policies")
 
 # ===========================================================================
 # latest resolution — newest AVAILABLE registered release with a wheel
@@ -219,11 +235,12 @@ expect_equal(cops_registry_get_asset("legacy-cpu")$update_policy,
              "the v18 self-heal folded the canary policy to automatic")
 r <- cops_svc_agent_update("prod-gpu", desired_version = "1.2.0",
                            actor = "tester")
-expect(!isTRUE(r$ok) && identical(r$data$error_code, "POLICY_PINNED"),
-       "pinned asset refuses update in manual mode")
+expect(isTRUE(r$ok),
+       "an explicit operator dispatch reaches even a pinned asset")
 n <- cops_registry_query(con,
   "SELECT COUNT(*) AS n FROM update_jobs WHERE asset_id='prod-gpu'")$n[1]
-expect_equal(as.integer(n), 0L, "pinned refusal creates no update job")
+expect_equal(as.integer(n), 1L,
+             "operator dispatch creates the pinned asset's update job")
 
 # ===========================================================================
 # Rollout targets + engine gate — one production target
@@ -262,14 +279,14 @@ jc <- list(
   cancelled = function() FALSE)
 res <- cops_job_run_agent_update_all(jc)
 cops_svc_agent_update <- .cops_svc_update_real
-expect_equal(length(calls), 3L,
-             "update_all dispatches exactly the eligible assets")
-expect_equal(sort(calls), c("dev-gen", "legacy-cpu", "prod-cpu"),
-             "update_all dispatches the planned eligible set")
-expect_equal(res$result$skipped, 3L, "skipped count comes from the plan")
-expect_equal(res$result$by_reason$policy_manual, 1L)
-expect_equal(res$result$by_reason$policy_pinned, 1L)
-expect_equal(res$result$by_reason$policy_notify, 1L)
+expect_equal(length(calls), 6L,
+             "update_all dispatches every agent-bearing asset")
+expect_equal(sort(calls),
+             c("dev-gen", "legacy-cpu", "prod-cpu", "prod-gpu",
+               "prod-head", "prod-login"),
+             "update_all dispatches the full eligible set — no policy skips")
+expect_equal(res$result$skipped, 0L,
+             "skipped count comes from the plan — nothing excluded")
 
 cops_registry_close(con)
 cat("agent release policy tests: OK\n")

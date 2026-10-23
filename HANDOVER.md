@@ -471,9 +471,9 @@ e00f539d; live verification of the new behavior needs approved restarts.
   fleet installer.  API dispatch failure settles jobs
   FAILED/UNCONFIRMED with a classified `error_code`; broken trust paths
   get `TRUST_MIGRATION_REQUIRED` and the operator runs
-  `install.sh --migrate` once manually.  Update All is gated off by
-  default (`COPS_AGENT_UPDATE_ALL=1`) until single-node update is
-  proven reproducible.
+  `install.sh --migrate` once manually.  Update-All runs through the
+  jobs engine (`agent.update_all` parent) — the detached-worker path
+  and its `COPS_AGENT_UPDATE_ALL` gate are retired.
 - **No SSH collection fallback**: all management-side SSH/pdsh/IPMI
   collection paths are deleted — nodes the agent API misses are published
   as failed evidence, never retried over another transport.
@@ -1554,6 +1554,45 @@ profile/inventory, login-node workloads, and performance.  Details:
   files.  `tests/test-deployment-tools.R` sweeps day-old
   `Rtmp*/cops-deploy-*` dirs at startup (leaked trees once filled
   `/` to 100%).
+
+### Update-All consolidation + metric-integrity pass (2026-10-22)
+
+- **Update-All has one implementation**: `cops_svc_agent_update_all`
+  submits the `agent.update_all` engine parent job (idempotency key
+  dedupes repeated clicks); the detached `agent-update-all-run` worker,
+  `upd-all-*` journal protocol, `COPS_AGENT_UPDATE_ALL` /
+  `agent_update_all` gate, and the `/proc` liveness probe are deleted.
+  `cops_svc_agent_update_all_status` reads the engine row; a legacy
+  `upd-all-*` row still "running" reports INTERRUPTED.
+- **Eligibility has two semantics, one authority** (`agent_release_policy.R`):
+  `manual` (operator dispatch — single update + Update-All; the `fleet`
+  token folds to it) excludes only `no_agent`/`status_ineligible`;
+  `rollout` (unattended ring sweep) keeps `policy_pinned/manual/notify`
+  + `already_current`.  An explicit command is itself the policy —
+  pinned assets and same-version nodes still dispatch (Update-All is a
+  clean reprovision; the node-side stager decides ALREADY_CURRENT vs
+  repair).  `plan$counts$current` reports already-at-target count.
+- **PACKAGE_NOT_FOUND root cause + fix**: `pip-repo.conf`'s embedded
+  install-time repo key had expired (2026-09-20) and the conf/agent.yml
+  edge could be stale; the dispatch body now carries `edge_ip` (the
+  install-proven management address from heartbeat `network_json`) on
+  all three dispatch routes (update-agent, update-updater,
+  set-profile).  Node-side plumbing already existed — `_env_with_index`
+  rewrites `PIP_INDEX_URL` to the pin and `_default_fetch` adds
+  `--resolve`; jobs.py validates the IPv4 shape into the env file.
+  The fresh per-dispatch repo key re-keys the recorded index URL.
+- **Memory 0.0% fix**: `cops_derive_node_metrics` now derives
+  `os$memory_pct` from the `free(1)` total/available counters
+  (`hardware$memory_mb`, ssh domain) ahead of the IPMI SDR reading —
+  145 nodes carried a real recorded `MEM Usage | 0 percent` from a dead
+  Dell iDRAC SDR while OS counters showed ~6.6%.  Order: current agent
+  >0 → counter-derived → SDR → stale agent → unavailable.  Stale ssh
+  still yields explicit status, never a number.
+- **Sanity check**: new `Node-card metric integrity` section audits the
+  merged snapshot — every `ok` envelope carries a finite value,
+  counter-disproven memory zeros are FAIL, missing CPU/memory/GPU
+  readings on collected nodes are WARN.  65 PASS / 0 FAIL on the live
+  snapshot.
 
 ## Important files
 

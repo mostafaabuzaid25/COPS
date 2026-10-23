@@ -157,6 +157,11 @@ cops_job_child_write <- function(con, jc, child_id, asset_id, state,
 # policy, same-version ALREADY_CURRENT logic, and rollout-tick verify are
 # preserved wholesale.  The parent chunks the fleet and goes 'waiting';
 # the last terminal child seals it via cops_jobs_parent_refresh.
+#
+# Operator dispatch (mode "manual"): every asset with an enrolled agent
+# is eligible — update_policy and installed_version never exclude; only
+# classes a dispatch physically cannot reach (no agent, no live updater)
+# are skipped.  Exclusions apply only to the unattended rollout sweep.
 
 cops_job_run_agent_update_all <- function(jc) {
   version <- cops_or_dash(jc$parameters$version, "latest")
@@ -166,7 +171,7 @@ cops_job_run_agent_update_all <- function(jc) {
                 message = gate$reason))
   version <- gate$version
   plan <- cops_update_fleet_plan(version, release_channel = "production",
-                                 mode = "fleet")
+                                 mode = "manual")
   if (!plan$counts$total)
     return(list(state = "failed", error_code = "EMPTY_FLEET",
                 message = "no enrolled agents"))

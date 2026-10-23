@@ -509,6 +509,167 @@ check_connectivity <- function() {
   }
 }
 
+# ---------------------------------------------------------------------------
+# Node-card metric integrity — the node drawer renders these envelopes
+# verbatim: cpu_pct, memory_pct, memory_total_mb, memory_available_mb,
+# ncpu, load_1/5/15 (os.*), power_w, inlet_temp_c, cpu_temp_max_c (bmc.*).
+# A metric may honestly report a status (stale/not_collected/warming_up),
+# but it must never carry a fabricated value: status "ok" implies a
+# finite value, and a 0% memory reading is never honest on a running
+# host — Dell's iDRAC publishes a dead "MEM Usage | 0 percent" SDR row
+# while the free(1) counters collected beside it show real use.
+# ---------------------------------------------------------------------------
+check_metrics <- function() {
+  cat("\n--- Node-card metric integrity ---\n")
+  all_json <- if (!is.null(site$collection_merged_file) &&
+                  nzchar(as.character(site$collection_merged_file[1]))) {
+    as.character(site$collection_merged_file[1])
+  } else "/etc/cops-hpc-ops/collection/merged/all.json"
+  if (!file_exists(all_json)) {
+    return(skip("no merged snapshot for metric checks"))
+  }
+  mtime <- get_mtime(all_json)
+  age <- as.numeric(difftime(Sys.time(), mtime, units = "hours"))
+  if (is.na(age) || age > 24) {
+    return(skip("merged snapshot too old for metric checks (>24h)"))
+  }
+  d <- tryCatch(jsonlite::fromJSON(all_json, simplifyVector = FALSE),
+                error = function(e) NULL)
+  if (is.null(d) || is.null(d$nodes) || !length(d$nodes)) {
+    return(skip("merged snapshot has no $nodes for metric checks"))
+  }
+  env_status <- function(m) {
+    if (is.null(m)) return("absent")
+    if (is.list(m)) return(as.character(m$status %||% "not_collected")[1L])
+    v <- suppressWarnings(as.numeric(m)[1L])
+    if (length(v) && is.finite(v)) "ok" else "not_collected"
+  }
+  env_value <- function(m) {
+    if (is.list(m)) {
+      st <- as.character(m$status %||% "")[1L]
+      if (!identical(st, "ok")) return(NA_real_)
+      m <- m$value
+    }
+    v <- suppressWarnings(as.numeric(m)[1L])
+    if (length(v) && is.finite(v)) v else NA_real_
+  }
+  os_fields <- c("cpu_pct", "memory_pct", "memory_total_mb",
+                 "memory_available_mb", "ncpu", "load_1", "load_5",
+                 "load_15")
+  bmc_fields <- c("power_w", "inlet_temp_c", "cpu_temp_max_c")
+  n_collected <- 0L
+  inconsistent <- character(0)   # status ok but value not finite
+  bogus_mem0   <- character(0)   # {0, ok} while counters show real use
+  mem_missing  <- character(0)   # collected node, no usable memory value
+  cpu_missing  <- character(0)   # collected node, no usable cpu value
+  hw_missing   <- list()
+  gpu_missing  <- character(0)
+  for (nm in names(d$nodes)) {
+    n <- d$nodes[[nm]]
+    collected <- identical(as.character(n$sources$ssh$state %||% "")[1L],
+                           "collected")
+    if (collected) n_collected <- n_collected + 1L
+    # status "ok" must mean a finite value — every envelope everywhere.
+    for (fld in c(os_fields, bmc_fields)) {
+      sect <- if (fld %in% os_fields) n$os else n$bmc
+      m <- sect[[fld]]
+      if (is.list(m) && identical(as.character(m$status %||% "")[1L], "ok")) {
+        v <- suppressWarnings(as.numeric(m$value)[1L])
+        if (!length(v) || !is.finite(v)) {
+          inconsistent <- c(inconsistent, sprintf("%s:%s", nm, fld))
+        }
+      }
+    }
+    if (!collected) next
+    # Bogus-zero guard — the counter pair disproves a 0% reading.
+    tot <- env_value(n$os$memory_total_mb)
+    avl <- env_value(n$os$memory_available_mb)
+    mp  <- env_value(n$os$memory_pct)
+    derived <- if (is.finite(tot) && tot > 0 && is.finite(avl))
+      max(0, min(100, (1 - avl / tot) * 100)) else NA_real_
+    if (is.finite(mp) && mp <= 0 && is.finite(derived) && derived > 1) {
+      bogus_mem0 <- c(bogus_mem0, nm)
+    }
+    if (!is.finite(mp) && !is.finite(derived)) {
+      mem_missing <- c(mem_missing, nm)
+    }
+    if (!is.finite(env_value(n$os$cpu_pct))) {
+      cpu_missing <- c(cpu_missing, nm)
+    }
+    for (fld in c("memory_total_mb", "memory_available_mb", "ncpu",
+                  "load_1", "load_5", "load_15")) {
+      if (!is.finite(env_value(n$os[[fld]]))) {
+        hw_missing[[fld]] <- c(hw_missing[[fld]] %||% character(0), nm)
+      }
+    }
+    # GPU cards — flat numeric fields; every present device must carry
+    # utilization, memory and temperature readings.
+    if (identical(as.character(n$gpu$status %||% "")[1L], "ok") &&
+        length(n$gpu$devices)) {
+      for (dev in n$gpu$devices) {
+        for (fld in c("utilization_pct", "utilization_memory_pct",
+                      "temperature_c", "memory_total_mb")) {
+          v <- suppressWarnings(as.numeric(dev[[fld]])[1L])
+          if (!length(v) || !is.finite(v)) {
+            gpu_missing <- c(gpu_missing,
+                             sprintf("%s:gpu%s.%s", nm,
+                                     dev$index %||% "?", fld))
+          }
+        }
+      }
+    }
+  }
+  if (length(inconsistent)) {
+    fail(sprintf(paste0("%d metric envelope(s) claim status ok with no ",
+                        "finite value: %s"),
+                 length(inconsistent),
+                 paste(head(inconsistent, 8), collapse = ", ")))
+  } else {
+    pass("every 'ok' metric envelope carries a finite value")
+  }
+  if (length(bogus_mem0)) {
+    fail(sprintf(paste0("%d node(s) report memory_pct=0 while free(1) ",
+                        "counters show real use (dead-sensor class): %s"),
+                 length(bogus_mem0),
+                 paste(head(bogus_mem0, 8), collapse = ", ")))
+  } else {
+    pass("no fabricated 0% memory readings")
+  }
+  if (length(mem_missing)) {
+    warn(sprintf(paste0("%d collected node(s) have no usable memory ",
+                        "reading (status shown, no fabricated value): %s"),
+                 length(mem_missing),
+                 paste(head(mem_missing, 8), collapse = ", ")))
+  } else {
+    pass(sprintf("all %d collected nodes carry a memory reading",
+                 n_collected))
+  }
+  if (length(cpu_missing)) {
+    warn(sprintf("%d collected node(s) have no usable CPU reading: %s",
+                 length(cpu_missing),
+                 paste(head(cpu_missing, 8), collapse = ", ")))
+  } else {
+    pass(sprintf("all %d collected nodes carry a CPU reading",
+                 n_collected))
+  }
+  if (length(hw_missing)) {
+    for (fld in names(hw_missing)) {
+      warn(sprintf("%d collected node(s) missing os.%s: %s",
+                   length(hw_missing[[fld]]), fld,
+                   paste(head(hw_missing[[fld]], 6), collapse = ", ")))
+    }
+  } else {
+    pass("RAM totals/cores/load metrics present on collected nodes")
+  }
+  if (length(gpu_missing)) {
+    warn(sprintf("%d GPU field reading(s) absent or non-finite: %s",
+                 length(gpu_missing),
+                 paste(head(gpu_missing, 8), collapse = ", ")))
+  } else {
+    pass("GPU device metrics complete where devices are present")
+  }
+}
+
 check_snmp <- function() {
   cat("\n--- SNMP infrastructure collector ---\n")
 
@@ -625,6 +786,7 @@ check_r_sources()
 check_services()
 check_ports()
 check_connectivity()
+check_metrics()
 check_snmp()
 check_documentation()
 check_health()
