@@ -154,11 +154,7 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "Users & Workloads",
        control = "workload_finding_suppress",
        browser_test = "workloads-basic"),
-  list(id = "agent.policy.bulk_apply", user_facing = TRUE,
-       permission = "agent.manage",
-       ui_surface = "config/agents",
-       control = "pol_apply",
-       browser_test = "cops-ui-verify:agents"),
+
   # Notification template preview + authorized test send (Config →
   # Notifications → Templates).  Test mail still only goes to the configured
   # test recipient via cops_notify_send_test().

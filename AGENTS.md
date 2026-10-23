@@ -673,8 +673,8 @@ journalctl -u cops-hpc-ops-websockify -f
   transforms (`cops_slurm_name()`/`cops_legacy_name()`/prefix heuristics)
   are removed; `cops_bmc_map_migrate()` binds bmc_map.txt to assets.
 - `bin/cops-collect` gained `agent-*`/`identity-*`/`release-*` subcommands
-  plus `rollout-tick` (auto-advances the newest release's rings once per
-  refresh cycle); `bin/cops-api` gained `/api/v1/agents*` +
+  plus `rollout-tick` (reconciles open update/profile jobs once per
+  refresh cycle — updates are operator-dispatched only, never automatic); `bin/cops-api` gained `/api/v1/agents*` +
   `/api/v1/identity/*` routes and forwards `Authorization: Bearer` into
   the enroll payload.
 - pip packaging: `packaging/pypi/<dist>/pyproject.toml` holds per-dist

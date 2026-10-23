@@ -82,13 +82,13 @@ expect(nrow(fleet) == 3L, sprintf("fleet must have 3 assets, got %d",
                                   nrow(fleet)))
 disp <- cops_agent_fleet_display(fleet, cops_agent_alias_map())
 expect(all(c("Node", "Profile", "Location", "State", "Agent", "Installed",
-             "Release", "Policy", "Last Seen", "Cluster",
+             "Release", "Last Seen", "Cluster",
              "Slurm Name", "SSH Host", "Certificate", "Update",
              "Identities") %in% names(disp)),
        "fleet display must expose the spec column set")
-expect(!any(c("Role", "Detected", "Effective", "Mode", "Channel")
-            %in% names(disp)),
-       "no parallel classification or channel columns may remain")
+expect(!any(c("Role", "Detected", "Effective", "Mode", "Channel",
+              "Policy") %in% names(disp)),
+       "no parallel classification, channel, or policy columns may remain")
 row <- disp[disp$Node == "alpha01", ]
 expect(nrow(row) == 1L, "alpha01 must appear once in the fleet table")
 expect(identical(row$`Slurm Name`, "worker-Z9"),
@@ -141,9 +141,9 @@ expect(grepl("Agent version", detail_html, fixed = TRUE) &&
 expect(grepl("Certificate", detail_html, fixed = TRUE) &&
        grepl("Valid", detail_html, fixed = TRUE),
        "detail UI must show certificate state")
-expect(grepl("Update policy", detail_html, fixed = TRUE) &&
-       !grepl("Update channel", detail_html, fixed = TRUE),
-       "detail UI must show update policy only — one channel exists")
+expect(!grepl("Update channel", detail_html, fixed = TRUE) &&
+       !grepl("Update policy", detail_html, fixed = TRUE),
+       "detail UI shows no channel or policy rows — updates are manual")
 expect(grepl("agent_update_node", detail_html, fixed = TRUE),
        "detail UI must render the Update Agent action")
 expect(!grepl("agent_reboot", detail_html, fixed = TRUE),
@@ -393,19 +393,17 @@ for (id in c("agents-upd_channel", "agents-upd_override",
          paste("retired channel control must NOT render:", id))
 }
 
-# Policies merged into the Fleet tab — the panel renders, the standalone
-# "Policies" tab is gone, and policy controls sit after the fleet table.
+# The Policies machinery is gone — no standalone tab, no policy
+# controls, no policy column.
 for (id in c("agents-pol_asset_ui", "agents-pol_policy",
-             "agents-pol_apply")) {
-  expect(grepl(id, ui_html, fixed = TRUE),
-         paste("Update-policy control must render in Fleet tab:", id))
+             "agents-pol_apply", "agents-fleet_policy")) {
+  expect(!grepl(id, ui_html, fixed = TRUE),
+         paste("no update-policy control renders:", id))
 }
 expect(!grepl('tabPanel\\(\\s*"Policies"', paste(deparse(cops_agent_ui), collapse = "")),
-       "standalone Policies tab must be merged into Fleet")
-fleet_pos <- regexpr("Agent fleet", ui_html, fixed = TRUE)[1]
-pol_pos <- regexpr("Update policy", ui_html, fixed = TRUE)[1]
-expect(pol_pos > fleet_pos,
-       "Update policy panel must render after the fleet table")
+       "no Policies tab exists")
+expect(!grepl("Update policy", ui_html, fixed = TRUE),
+       "no Update policy panel renders")
 
 # ---------------------------------------------------------------------------
 # 12. PROFILE DIAGNOSTICS — detection evidence inside the identity card,

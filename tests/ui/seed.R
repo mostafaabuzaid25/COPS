@@ -413,7 +413,7 @@ seed_asset("as-node342", "agent-node342", "node342", status = "healthy",
            rack = "KH03", ru = "8", height = "1",
            bmc_ip = "192.0.2.42", agent_bmc_ip = "192.0.2.42",
            detected_profile = "cpu", update_channel = "production",
-           update_policy = "notify")
+           update_policy = "manual")
 seed_asset("as-hpe001", "agent-hpe001", "hpe001", status = "healthy",
            last_seen = ago(45),
            in_inventory = 1L, inventory_present = 1L,
@@ -490,7 +490,7 @@ seed_asset("as-certexp01", "agent-certexp01", "certexp01",
 
 # Agent Updates workspace fixture: two wheels in the fixture package index
 # (COPS_AGENT_REPO_DIR points inside $WORK) with two registered production
-# releases, so the eligibility preview can show policy exclusions against
+# releases, so the eligibility preview can show real exclusions against
 # the fleet.
 repo_dir <- file.path(Sys.getenv("COPS_AGENT_REPO_DIR"),
                       "pypi", "packages")
@@ -509,15 +509,13 @@ DBI::dbExecute(reg_con, paste0(
   "VALUES (?,?,?,?,?,?)"),
   params = list("1.2.1", "production", "ui fixture", "AVAILABLE",
                 "seed", now_fixture))
-# A notify-policy asset — eligible only for manual single-asset updates.
 seed_asset("as-notify01", "agent-notify01", "notify01", status = "healthy",
            last_seen = ago(40), detected_profile = "cpu",
-           update_channel = "production", update_policy = "notify",
+           update_channel = "production", update_policy = "manual",
            agent_bmc_ip = "198.51.100.72")
-# An automatic production asset — eligible for fleet Update All.
 seed_asset("as-auto01", "agent-auto01", "auto01", status = "healthy",
            last_seen = ago(35), detected_profile = "cpu",
-           update_channel = "production", update_policy = "automatic",
+           update_channel = "production", update_policy = "manual",
            agent_bmc_ip = "198.51.100.73")
 cops_registry_close(reg_con)
 

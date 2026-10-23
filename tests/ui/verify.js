@@ -1246,9 +1246,9 @@ async function waitBadge(page, re, timeout) {
 
   // ---------- Agents → Updates workspace ------------------------------------
   // One update channel (production): the fixture seeds wheels 1.2.0 and
-  // 1.2.1 (both production, AVAILABLE) plus notify/automatic assets, so
-  // the fleet preview excludes policy_manual/policy_notify/policy_pinned
-  // — and the channel picker + channel-override controls must NOT exist.
+  // 1.2.1 (both production, AVAILABLE).  Updates are operator-driven —
+  // the channel picker, channel-override, and policy controls must NOT
+  // exist.
   step('Agents → Updates workspace (preview, single channel)');
   await page.click('.cops-config-root a[data-value="Agents"]',
                    { timeout: 10000 }).catch(() => null);
@@ -1299,9 +1299,8 @@ async function waitBadge(page, re, timeout) {
     const el = document.getElementById('agent_mgmt-upd_preview');
     return el ? (el.innerText || '') : '';
   }, '');
-  check('preview shows policy-based exclusions',
-        /policy/i.test(prev1) && !/channel mismatch/i.test(prev1),
-        prev1.slice(0, 200));
+  check('preview shows no policy column',
+        !/\bpolicy\b/i.test(prev1), prev1.slice(0, 200));
   check('preview shows no channel column',
         !/\bchannel\b/i.test(prev1), prev1.slice(0, 200));
   const goEnabled = await evalSafe(page, () => {

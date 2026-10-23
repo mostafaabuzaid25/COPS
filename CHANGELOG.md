@@ -13,6 +13,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Operator-only updates — policy, ring, and canary machinery removed
+
+**User-visible changes**
+
+- **Updates are always operator-driven.**  The per-asset update-policy
+  surface is gone: no Policies panel, no fleet policy filter, no Policy
+  column in the fleet table or dispatch preview, no update-policy row in
+  the node drawer.  `agent.update` and `agent.update_all` dispatch
+  exactly what the operator selects.
+- **No unattended dispatch.**  `cops-collect rollout-tick` now only
+  reconciles open update/profile jobs and reaps stale journal rows — it
+  never fires an update.  The old ring-advance behavior is deleted.
+- **The Updates tab's rollout strip is now "Release adoption"** — a
+  read-only coverage readout for the newest registered release.
+- **The agent install command is one bare pipe.**  The
+  `--install-sig isg-<user>.<expiry>.<hmac>` operator-attribution tail
+  is gone: `{ curl -fsSL http://<mgmt>:3836/cops-agent.sh ||
+  curl -fsSL http://<mgmt-ip>:3836/cops-agent.sh; } | sudo bash`.
+  Install jobs now record the `agent-bootstrap` service principal; the
+  edge audit line keeps the node source address.
+
+**Backend**
+
+- `cops_update_eligibility()` has one semantics: an explicit command is
+  itself the policy; only `no_agent` / `status_ineligible` exclude.
+  Legacy `fleet`/`rollout` mode tokens fold to `manual`.
+- `cops_update_policy_normalize()` is an inert shim returning
+  `manual`; the stored `update_policy` column remains for schema
+  back-compat only (never read for gating).
+- `cops_svc_agent_policy()` (the policy write service) is deleted —
+  no route or UI consumed it.
+- Ring machinery removed earlier in this cycle stays removed; the
+  `releases.rollout` API route remains as a read-only eligibility plan.
+- Schema v18 canary/development channel folding and the stale-channel
+  self-heal are deleted — nothing reads the channel column and stored
+  values are inert.
+- The install-signature machinery is deleted end to end:
+  `cops_install_sig_mint/verify/key`, `COPS_AGENT_INSTALL_SIG_TTL`,
+  `install.sh --install-sig` / `COPS_INSTALL_SIG`, the
+  `install_sig` bootstrap-begin field, and the `installed_by` audit
+  enrichment.
+
 ### Fleet update drain, asset-name authority, and package-fetch diagnosis
 
 **User-visible changes**
@@ -87,10 +129,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alias-collision class coverage is unchanged).  Rules/docs updated
   (`global_rules.md`, `AGENTS.md`, `RULE.md`, `docs/target-agent.md`,
   `docs/installation.md`).
-- **`1.1.0.dev25` published + registered.**  First wheel carrying the
+- **`1.2.0` published + registered.**  First wheel carrying the
   `EDGE_IP` export fix and the heartbeat hosts-pin self-heal;
   registered `AVAILABLE` on the production channel so `latest` and
-  Update-All resolve to it.
+  Update-All resolve to it.  The interim `1.1.0.dev25` build was
+  superseded by this semver cut — its wheels and release row are
+  retired.
 
 ### One-line install command + /etc/hosts pin for DNS-less nodes
 

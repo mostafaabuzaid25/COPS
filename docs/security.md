@@ -205,18 +205,6 @@ no data-view grant receive an empty operational snapshot.
   resolver.  The deprecated
   `GET /cops-agent.sh/<bst-hex>` compatibility path remains for
   already-issued URLs only.
-- The rendered command also carries an **operator attribution
-  signature** (`--install-sig isg-<user>.<expiry>.<hmac>`): an
-  HMAC-SHA256 over the session username + expiry under a host-local key
-  (`<lib_dir>/install-sign.key`).  `install.sh` forwards it at
-  `bootstrap-begin`; the edge verifies it and records the signer on the
-  install job (`actor`/`requested_by`), bootstrap token `created_by`,
-  and edge audit line.  It is audit provenance only — not an install
-  credential, carries no authority, expires after 24 h, and a
-  missing/expired/forged signature never blocks the install (the job
-  lands unattributed as `agent-bootstrap`).  A node cannot self-declare
-  an installer username — only a signature minted by the management
-  host verifies.
 - The in-process browser-facing `/api/v1` surface (served inside Shiny
   by `cops_http_api`) centralizes mutation guards for
   `POST`/`PUT`/`PATCH`/`DELETE` after session auth + per-route

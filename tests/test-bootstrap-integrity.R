@@ -120,8 +120,7 @@ sh_src <- src("packaging/agent-repo/install.sh")
 header <- paste(grep("^#", strsplit(sh_src, "\n")[[1]], value = TRUE),
                 collapse = "\n")
 for (flag in c("--server", "--key", "--enroll-token", "--ca", "--ca-fp",
-               "--version", "--upgrade", "--migrate", "--bootstrap",
-               "--install-sig")) {
+               "--version", "--upgrade", "--migrate", "--bootstrap")) {
   expect_match(header, gsub("-", "\\-", flag, fixed = TRUE),
                paste("install.sh header must document", flag))
   expect_match(sh_src, gsub("-", "\\-", flag, fixed = TRUE),

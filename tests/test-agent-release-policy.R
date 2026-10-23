@@ -132,23 +132,19 @@ expect(isTRUE(cops_update_channel_allows("x", "y")),
        "channel allows is a constant-TRUE compat shim")
 expect_equal(cops_update_release_channel("9.9.9"), "production",
              "release channel is always production")
-expect_equal(cops_update_policy_normalize(" PINNED "), "pinned",
-             "policy normalize trims/lowers")
+expect_equal(cops_update_policy_normalize(" PINNED "), "manual",
+             "stored policy is inert — always manual")
 expect_equal(cops_update_policy_normalize(""), "manual",
              "blank policy is manual")
 expect_equal(cops_update_policy_normalize("legacy-x"), "manual",
-             "an unknown policy token falls through to manual")
-expect_equal(COPS_UPDATE_POLICIES,
-             c("manual", "notify", "automatic", "pinned"),
-             "policy vocabulary is exactly manual/notify/automatic/pinned")
+             "any stored token resolves to manual")
 
 # ===========================================================================
-# Fleet plan — eligibility, reasons (channel is inert)
+# Fleet plan — eligibility, reasons (channel + policy are inert)
 #
-# Merged semantics: "manual" (operator dispatch — single + Update-All)
-# excludes only classes a dispatch cannot reach; the retired "fleet"
-# token folds to it.  "rollout" (unattended sweep) keeps the policy
-# exclusions — pinned/manual/notify/already_current.
+# One semantics: operator dispatch (single + Update-All) excludes only
+# classes a dispatch cannot reach.  The retired "fleet"/"rollout" mode
+# tokens fold to the same verdict.
 # ===========================================================================
 plan <- cops_update_fleet_plan("1.2.0", release_channel = "production",
                                mode = "fleet")
@@ -157,7 +153,7 @@ expect_equal(sort(plan$eligible$asset_id),
                "prod-head", "prod-login"),
              "operator fleet sweep excludes no agent-bearing asset")
 expect_equal(nrow(plan$excluded), 0L,
-             "no policy exclusions on an operator dispatch")
+             "no exclusions on an operator dispatch")
 expect(!"ring" %in% names(plan$eligible),
        "fleet plan rows carry no rollout ring")
 expect_equal(plan$counts$excluded, 0L, "excluded count matches")
@@ -168,15 +164,13 @@ mp <- cops_update_fleet_plan("1.2.0", mode = "manual")
 expect_equal(sort(mp$eligible$asset_id), sort(plan$eligible$asset_id),
              "manual mode matches the fleet sweep eligibility")
 
-# Unattended rollout keeps the policy gate — the engine never updates a
-# node the operator did not explicitly command.
+# The retired "rollout" token folds to the same operator verdict — no
+# unattended dispatch exists; updates are always manual.
 rp <- cops_update_fleet_plan("1.2.0", mode = "rollout")
-expect_equal(sort(rp$eligible$asset_id),
-             c("dev-gen", "legacy-cpu", "prod-cpu"),
-             "rollout sweep dispatches only automatic-policy assets")
-expect_equal(sort(rp$excluded$reason),
-             c("policy_manual", "policy_notify", "policy_pinned"),
-             "rollout excludes manual/notify/pinned policies")
+expect_equal(sort(rp$eligible$asset_id), sort(plan$eligible$asset_id),
+             "the retired rollout token folds to the manual verdict")
+expect_equal(nrow(rp$excluded), 0L,
+             "no rollout exclusions — policies no longer gate")
 
 # ===========================================================================
 # latest resolution — newest AVAILABLE registered release with a wheel
@@ -230,15 +224,8 @@ targets <- cops_agent_rollout_targets()
 expect_equal(nrow(targets), 1L, "one rollout target — the production row")
 expect_equal(targets$version[1L], "1.2.1",
              "production rollout target is the newest AVAILABLE release")
-dispatched <- 0L
-.cops_dispatch_real <- cops_agent_dispatch_update
-cops_agent_dispatch_update <- function(...) {
-  dispatched <<- dispatched + 1L
-  list(ok = TRUE, request_id = "rid-roll")
-}
-cops_agent_rollout_tick("1.1.9", "production")
-expect_equal(dispatched, 0L, "RETIRED release never reaches the rollout engine")
-cops_agent_dispatch_update <- .cops_dispatch_real
+expect(!exists("cops_agent_rollout_tick"),
+       "no unattended dispatch function — updates are operator-driven")
 
 # ===========================================================================
 # update_all job handler — one eligibility authority, by_reason reporting
@@ -265,7 +252,7 @@ expect_equal(length(calls), 6L,
 expect_equal(sort(calls),
              c("dev-gen", "legacy-cpu", "prod-cpu", "prod-gpu",
                "prod-head", "prod-login"),
-             "update_all dispatches the full eligible set — no policy skips")
+             "update_all dispatches the full eligible set — no skips")
 expect_equal(res$result$skipped, 0L,
              "skipped count comes from the plan — nothing excluded")
 

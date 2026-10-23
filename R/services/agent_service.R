@@ -133,29 +133,6 @@ cops_svc_repo_key_revoke <- function(key, actor = "") {
   list(ok = TRUE, data = list(revoked = TRUE))
 }
 
-#' Set an asset's update policy (fleet Policies tab).  One update
-#' channel — production — so the write also normalizes the stored
-#' channel on assets carrying a legacy channel value.
-cops_svc_agent_policy <- function(asset_id, policy, actor = "") {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage)) {
-    return(cops_error("forbidden", "Permission denied: agent.manage"))
-  }
-  policy <- tolower(trimws(as.character(policy %||% "")[1L]))
-  if (!policy %in% COPS_UPDATE_POLICIES) {
-    return(cops_error("invalid_request", "unknown update policy"))
-  }
-  asset <- cops_registry_get_asset(asset_id)
-  if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
-  cops_registry_upsert_asset(list(
-    asset_id = asset$asset_id, update_policy = policy,
-    update_channel = "production"))
-  tryCatch(cops_audit_api_action(actor, asset$asset_id, "agent.policy",
-                                 "agent.fleet", "ok", policy),
-           error = function(e) NULL)
-  list(ok = TRUE, data = list(asset_id = asset$asset_id,
-                              update_policy = policy))
-}
-
 #' Heartbeat intake — no UI permission (the agent authenticates by
 #' credential/mTLS at the transport boundary), but the payload is validated.
 cops_svc_agent_heartbeat <- function(payload) {

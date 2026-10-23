@@ -84,7 +84,7 @@ for (i in seq_len(60L))
     agent_id = sprintf("agent-%03d", i),
     profile = if (i %% 5L == 0L) "gpu" else "cpu",
     cluster = if (i %% 3L == 0L) "research" else "ui-test",
-    update_policy = if (i %% 6L == 0L) "pinned" else "manual",
+    update_policy = "manual",
     # BMC-key placement: assets 1-3 bind fixture inventory rows by
     # normalized in-band BMC IP (the only inventory identity).
     agent_bmc_ip = if (i %in% 1:4) sprintf("198.51.100.%d", i) else "",

@@ -1793,8 +1793,10 @@ profile/inventory, login-node workloads, and performance.  Details:
   rollout ticks, ring KPIs) is replaced by a flat sweep —
   `rollout-tick` dispatches up to `max_dispatch` pending assets per
   pass in hostname order.
-- **`1.1.0.dev25` published + registered (2026-10-23)**: carries the
-  `EDGE_IP` export fix + `_sync_mgmt_hosts_pin`; `latest` resolves it
+- **`1.2.0` published + registered (2026-10-23)**: carries the
+  `EDGE_IP` export fix + `_sync_mgmt_hosts_pin`; `latest` resolves it.
+  The interim `1.1.0.dev25` build was re-cut as the `1.2.0` semver —
+  dev25 wheels removed from the index, its release row RETIRED.
   (wheels ∩ releases-table rule — registration is what makes a
   published wheel the Update-All target).  `cops` node + the 5 extra
   NODNS hosts (`gpu036t`, `hpc11`, `hpc-db2`, `hpc-ww2`,

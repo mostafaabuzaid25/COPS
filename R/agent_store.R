@@ -2140,85 +2140,13 @@ cops_mgmt_ip <- function() {
 #' enrollment the agent is HTTPS/mTLS only — HTTP is never a transport.
 #' No bst-*/repo-*/enr-*/CA-fingerprint ever appears in a rendered
 #' command — credentials are minted inside the session, never pasted.
-#' Install-attribution signature validity window.  The rendered command
-#' is meant to be copied and run promptly; an expired signature never
-#' blocks the install — the session just lands unattributed.
-COPS_AGENT_INSTALL_SIG_TTL <- 86400L
-
-#' HMAC key for install-attribution signatures.  A random 32-byte secret
-#' stored beside the agent registry (host-local, mode 0600); generated
-#' on first use.  The signature proves "this command was rendered for
-#' <actor>" — it is attribution, never an enrollment credential.
-cops_install_sig_key <- function() {
-  dir <- if (exists("cops_registry_path"))
-    dirname(cops_registry_path()) else
-    cops_or_dash(cops_site()$lib_dir, "/var/lib/cops")
-  path <- file.path(dir, "install-sign.key")
-  if (!file.exists(path)) {
-    dir.create(dir, recursive = TRUE, showWarnings = FALSE)
-    writeBin(sodium::random(32), path)
-    Sys.chmod(path, mode = "0600", use_umask = TRUE)
-  }
-  readBin(path, "raw", n = 64)
-}
-
-#' Mint an install signature binding the rendered command to an actor:
-#' isg-<actor>.<expiry-epoch>.<hmac-sha256>.  Returns "" when the actor
-#' is blank/unsafe so unsigned output stays identical to legacy renders.
-cops_install_sig_mint <- function(actor,
-                                  ttl = COPS_AGENT_INSTALL_SIG_TTL) {
-  actor <- trimws(cops_or_dash(actor, ""))
-  if (!nzchar(actor) || identical(actor, "-")) return("")
-  if (!grepl("^[A-Za-z0-9._@-]{1,64}$", actor)) return("")
-  ttl <- suppressWarnings(as.numeric(ttl))
-  if (is.na(ttl)) ttl <- COPS_AGENT_INSTALL_SIG_TTL
-  exp <- format(floor(as.numeric(Sys.time()) + ttl),
-                scientific = FALSE, trim = TRUE)
-  msg <- charToRaw(paste("cops-install-sign", actor, exp, sep = "|"))
-  mac <- sodium::sha256(msg, key = cops_install_sig_key())
-  sprintf("isg-%s.%s.%s", actor, exp, sodium::bin2hex(mac))
-}
-
-#' Verify an install signature.  Returns list(ok, user, reason) —
-#' reason is one of missing|malformed|expired|no_key|bad_mac.  Never
-#' trusts a node-supplied username: only the MAC-bound name counts.
-cops_install_sig_verify <- function(sig) {
-  sig <- trimws(as.character(sig %||% ""))
-  if (!nzchar(sig)) return(list(ok = FALSE, user = "", reason = "missing"))
-  m <- regmatches(sig, regexec(
-    "^isg-([A-Za-z0-9._@-]{1,64})\\.([0-9]{6,15})\\.([0-9a-fA-F]{64})$",
-    sig))[[1]]
-  if (length(m) < 4L)
-    return(list(ok = FALSE, user = "", reason = "malformed"))
-  user <- m[2L]
-  exp <- suppressWarnings(as.numeric(m[3L]))
-  if (is.na(exp) || exp < as.numeric(Sys.time()))
-    return(list(ok = FALSE, user = "", reason = "expired"))
-  key <- tryCatch(cops_install_sig_key(), error = function(e) NULL)
-  if (is.null(key) || length(key) < 16L)
-    return(list(ok = FALSE, user = "", reason = "no_key"))
-  msg <- charToRaw(paste("cops-install-sign", user, m[3L], sep = "|"))
-  want <- sodium::bin2hex(sodium::sha256(msg, key = key))
-  got <- tolower(m[4L])
-  ok <- if (exists("cops_constant_time_eq"))
-    isTRUE(cops_constant_time_eq(want, got)) else identical(want, got)
-  list(ok = ok, user = if (ok) user else "",
-       reason = if (ok) "" else "bad_mac")
-}
-
-cops_agent_install_commands <- function(actor = "") {
+cops_agent_install_commands <- function() {
   edge <- cops_agent_edge_display()
   hp <- sub("^https?://", "", sub("/+$", "", edge))
   host <- sub(":.*$", "", hp)
   port <- sub("^[^:]*:?", "", hp)
   if (!nzchar(port)) port <- "3836"
   ip <- cops_mgmt_ip()
-  # Operator signature — attribution only, not a credential.  The
-  # installer forwards it at bootstrap-begin; the edge verifies the
-  # HMAC and journals who rendered the command on the install job.
-  sig <- cops_install_sig_mint(actor)
-  suffix <- if (nzchar(sig))
-    sprintf(" -s -- --install-sig %s", sig) else ""
   host_line <- sprintf(
     "curl -fsSL http://%s:%s/cops-agent.sh", host, port)
   ip_line <- if (nzchar(ip) && !identical(ip, host)) sprintf(
@@ -2229,8 +2157,8 @@ cops_agent_install_commands <- function(actor = "") {
     # fallback feed the same pipe — a failed first curl (DNS-less node)
     # can never deliver an empty script to bash.
     hostname = if (nzchar(ip_line)) sprintf(
-      "{ %s || %s; } | sudo bash%s", host_line, ip_line, suffix)
-    else sprintf("%s | sudo bash%s", host_line, suffix),
+      "{ %s || %s; } | sudo bash", host_line, ip_line)
+    else sprintf("%s | sudo bash", host_line),
     # No-DNS installs fetch the SAME installer by IP — the first GET is
     # HTTP so no TLS hostname verification is involved; the installer
     # learns the canonical mgmt name/IP from the served placeholders and
@@ -2239,25 +2167,21 @@ cops_agent_install_commands <- function(actor = "") {
     # installer also appends a tagged /etc/hosts record pinned to the
     # proven edge address.
     direct_ip = if (nzchar(ip)) sprintf(
-      "curl -fsSL http://%s:%s/cops-agent.sh | sudo bash%s",
-      ip, port, suffix) else "",
+      "curl -fsSL http://%s:%s/cops-agent.sh | sudo bash",
+      ip, port) else "",
     edge_https = edge, mgmt_ip = ip,
-    signed_by = if (nzchar(sig)) trimws(cops_or_dash(actor, "")) else "",
     version = cops_agent_install_version())
 }
 
-#' Render the copy/paste install command for the requested mode.
-#' `token` is a deprecated compatibility argument — the simple commands
-#' carry no credential; the bootstrap session is created by the
+#' Render the copy/paste install command for the requested mode.  The
+#' commands carry no credential; the bootstrap session is created by the
 #' installer/API protocol after the script starts (bootstrap-begin).
 #' Modes:  hostname  — http://<mgmt-host>:<port>/cops-agent.sh
 #'         resolve/direct-ip — http://<mgmt-ip>:<port>/cops-agent.sh
 #'         (the HTTP first fetch needs no SAN/hostname check; the
 #'         installer derives the verified HTTPS endpoint itself).
-cops_agent_install_command <- function(token = NULL, mode = "hostname",
-                                     edge = NULL, fingerprint = NULL,
-                                     actor = "") {
-  cmds <- cops_agent_install_commands(actor = actor)
+cops_agent_install_command <- function(mode = "hostname") {
+  cmds <- cops_agent_install_commands()
   mode <- match.arg(as.character(mode),
                     c("hostname", "resolve", "direct-ip"))
   cmd <- if (identical(mode, "hostname")) cmds$hostname else cmds$direct_ip
@@ -2296,7 +2220,7 @@ cops_agent_install_begin <- function(role = "auto", hostname = "",
       status = "journal_failure",
       message = wr$error %||% "job journal write failed")))
   }
-  cmd <- cops_agent_install_command(mode = mode, actor = actor)
+  cmd <- cops_agent_install_command(mode = mode)
   data <- list(
     job_id = job_id, request_id = job_id,
     mode = mode,
@@ -2320,8 +2244,7 @@ cops_agent_install_begin <- function(role = "auto", hostname = "",
 #' hostname is reused (same job lineage); other open install jobs for
 #' the same hostname are superseded so a re-run never leaves zombies.
 cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
-                                       role = "auto", network = NULL,
-                                       install_sig = "") {
+                                       role = "auto", network = NULL) {
   hostname <- trimws(cops_or_dash(hostname, ""))
   if (nzchar(hostname) &&
       !grepl("^[A-Za-z0-9._-]{1,64}$", hostname)) {
@@ -2336,19 +2259,10 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
   version <- cops_agent_install_version()
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
-  # Install attribution: the installer forwards the isg-* operator
-  # signature it received in the rendered command.  A valid MAC proves
-  # the command was generated for that user — it is audit provenance,
-  # never an authorization credential, so a rejected signature never
-  # blocks the install; the job just lands unattributed.
-  sig_in <- trimws(cops_or_dash(install_sig, ""))
-  sig_res <- cops_install_sig_verify(sig_in)
-  installed_by <- cops_or_dash(sig_res$user, "")
-  sig_note <- if (nzchar(sig_in) && !nzchar(installed_by))
-    sprintf(" — install signature rejected (%s)",
-            cops_or_dash(sig_res$reason, "invalid")) else ""
-  job_actor <- if (nzchar(installed_by)) installed_by else
-    "agent-bootstrap"
+  # Node-initiated installs are unattributed — the rendered command
+  # carries no credential or signature; the audit trail holds the node
+  # source address instead.
+  job_actor <- "agent-bootstrap"
 
   # Bind or create the install job.  Any open (non-terminal) install job
   # for this hostname is eligible — a re-run mid-install supersedes the
@@ -2391,15 +2305,9 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
       actor = job_actor, requested_by = job_actor,
       status = "queued", state = "WAITING_FOR_NODE",
       progress = cops_agent_install_stage_progress("WAITING_FOR_NODE"),
-      message = paste0("Bootstrap session opened by node",
-                       if (nzchar(installed_by))
-                         sprintf(" (install signed by %s)", installed_by)
-                       else "", sig_note),
+      message = "Bootstrap session opened by node",
       created_at = now, started_at = now, updated_at = now,
-      log = paste(now, "WAITING_FOR_NODE — node-initiated session",
-                  if (nzchar(installed_by))
-                    sprintf(" — install signed by %s", installed_by)
-                  else "", sig_note)))
+      log = paste(now, "WAITING_FOR_NODE — node-initiated session")))
     if (!isTRUE(wr$ok)) {
       return(list(ok = FALSE, error = list(
         status = "journal_failure",
@@ -2418,11 +2326,8 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
     version = version, created_by = job_actor, ttl_sec = 1800L)
   cops_agent_install_job_stage(
     job_id, "BOOTSTRAP_STARTED",
-    paste0(sprintf("bootstrap session opened from %s",
-                   if (nzchar(source_ip)) source_ip else "node"),
-           if (nzchar(installed_by))
-             sprintf(" — install signed by %s", installed_by)
-           else "", sig_note),
+    sprintf("bootstrap session opened from %s",
+            if (nzchar(source_ip)) source_ip else "node"),
     hostname = hostname)
   # Network facts ride the journal too — the Job shows which interface
   # the node selected (or why selection failed).
@@ -2457,7 +2362,6 @@ cops_agent_bootstrap_begin <- function(hostname = "", source_ip = "",
     job_id = job_id, token = bst$token,
     expires_at = bst$expires_at, expires_in = bst$expires_in,
     version = version, role = role,
-    installed_by = installed_by,
     edge = cops_agent_edge_display(),
     ca_b64 = cops_agent_ca_b64(),
     ca_fingerprint = cops_agent_ca_fingerprint(),
@@ -2520,7 +2424,7 @@ cops_agent_install_retry <- function(job_id, actor = "") {
   }
   # No token rides the command anymore — the node's own bootstrap-begin
   # call re-opens the session and binds to this re-armed job by hostname.
-  cmd <- cops_agent_install_command(actor = actor)
+  cmd <- cops_agent_install_command()
   list(ok = TRUE, data = list(
     job_id = job_id, request_id = job$request_id, attempt = attempt,
     command = if (isTRUE(cmd$ok)) cmd$command else "",

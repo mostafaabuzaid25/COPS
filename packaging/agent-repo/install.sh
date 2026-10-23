@@ -84,11 +84,6 @@
 #   --version V  install exactly version V of cops-agent + cops-updater
 #                (pip == pin; the run FAILS if that version is not what
 #                ends up installed)
-#   --install-sig S
-#                operator attribution signature (isg-...) baked into the
-#                UI-rendered install command — forwarded at bootstrap-begin
-#                so the install job records WHO rendered the command.
-#                Audit provenance only — never an install credential.
 #
 # Env overrides: COPS_SERVER (default = fetch host), COPS_REPO_KEY,
 # COPS_ENROLL_TOKEN, COPS_AGENT_PROFILE, COPS_CA_PEM / --ca <file> /
@@ -123,7 +118,6 @@ CA_PEM="${COPS_CA_PEM:-}"
 CA_FP=""
 CA_FILE=/etc/cops-agent/ca.crt
 BST="${COPS_BOOTSTRAP_TOKEN:-}"
-INSTALL_SIG="${COPS_INSTALL_SIG:-}"
 UPGRADE=0
 MIGRATE=0
 PIN_VER=""
@@ -152,7 +146,6 @@ while [ $# -gt 0 ]; do
         --ca)      CA_FILE="$2"; shift 2 ;;
         --ca-fp)   CA_FP="$2"; shift 2 ;;    # verify fetched CA by SHA-256
         --bootstrap) BST="$2"; shift 2 ;;    # one-command install session
-        --install-sig) INSTALL_SIG="$2"; shift 2 ;;  # install attribution
         --version) PIN_VER="$2"; shift 2 ;;  # exact package version to install
         --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
         --migrate) MIGRATE=1; UPGRADE=1; shift ;;  # RPM -> pip transition
@@ -566,11 +559,6 @@ if [ "$MODE" = "one_command" ]; then
     command -v python3 >/dev/null 2>&1 \
         || { log "python3 required for bootstrap"; exit 1; }
     _NET_BEGIN="{\"ok\":$([ -n "$NET_IFACE" ] && echo true || echo false),\"interface\":\"$NET_IFACE\",\"source_ip\":\"$NET_SRCIP\",\"network_cidr\":\"$NET_CIDR\",\"mgmt_ip\":\"$MGMT_IP\",\"edge_ip\":\"$NET_EDGE_IP\",\"mtu\":\"$NET_MTU\",\"latency_ms\":\"$NET_LAT\",\"error\":\"${NET_ERR:-}\"}"
-    # Operator attribution signature — charset-pinned before it enters
-    # the JSON body; the edge re-validates the HMAC server-side, so a
-    # pasted/edited name can never forge attribution (rejected sigs only
-    # lose the "installed_by" stamp, never the install itself).
-    INSTALL_SIG="$(printf '%s' "$INSTALL_SIG" | tr -cd 'A-Za-z0-9._=-')"
     log "opening bootstrap session on $SERVER"
     # -w captures the HTTP status WITHOUT -f so a policy refusal's JSON
     # body/status survives — a 403 is bootstrap_network_denied, not a
@@ -582,7 +570,7 @@ if [ "$MODE" = "one_command" ]; then
         _TRY=$((_TRY + 1))
         _BEGIN_RAW="$(curl -sS --max-time 15 "${CURL_NET[@]}" \
             -X POST -H "Content-Type: application/json" \
-            -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"install_sig\":\"$INSTALL_SIG\",\"network\":$_NET_BEGIN}" \
+            -d "{\"hostname\":\"$_HN\",\"role\":\"auto\",\"network\":$_NET_BEGIN}" \
             -w '\n%{http_code}' \
             "$SERVER/api/v1/bootstrap/begin" 2>"$_CERR")" && break
         # Jittered backoff — a fleet-wide install herd must decorrelate

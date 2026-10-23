@@ -388,33 +388,14 @@ cops_agent_ui <- function(id) {
                                     character(1)))))),
               shiny::div(class = "cops-agent-fleet-filter",
                 shiny::selectInput(
-                  ns("fleet_cluster"), "Cluster", choices = "All")),
-              shiny::div(class = "cops-agent-fleet-filter",
-                shiny::selectInput(
-                  ns("fleet_policy"), "Update policy",
-                  choices = c("All", COPS_UPDATE_POLICIES)))),
+                  ns("fleet_cluster"), "Cluster", choices = "All"))),
             shiny::uiOutput(ns("fleet_summary")),
             shiny::div(`data-update-input` = ns("row_update"),
                        `data-profile-input` = ns("profile_set"),
                        shiny::uiOutput(ns("fleet_table_ui"))),
             shiny::uiOutput(ns("row_update_out")),
             shiny::br(),
-            shiny::uiOutput(ns("fleet_detail"))),
-          cops_config_panel(
-            "Update policy",
-            subtitle = "Per-asset update policy. Controllers default to manual/pinned. Select one or more assets — the policy applies to each. All updates ship on the production channel.",
-            icon_name = "sliders-h",
-            shiny::fluidRow(
-              shiny::column(4, shiny::uiOutput(ns("pol_asset_ui"))),
-              shiny::column(2, shiny::selectInput(
-                ns("pol_policy"), "Policy",
-                choices = c("manual", "notify",
-                            "automatic", "pinned"))),
-              shiny::column(2, shiny::br(), shiny::actionButton(
-                ns("pol_apply"), "Apply",
-                icon = shiny::icon("save"),
-                class = "btn btn-sm btn-primary"))),
-            shiny::uiOutput(ns("pol_out")))),
+            shiny::uiOutput(ns("fleet_detail")))),
         shiny::tabPanel(
           "Enrollment",
           shiny::br(),
@@ -481,14 +462,14 @@ cops_agent_ui <- function(id) {
             shiny::div(class = "cops-agent-upd-review",
               cops_config_panel(
                 "Review & dispatch",
-                subtitle = "Eligibility dry-run of the same fleet planner dispatch uses — exclusions and ring placement before anything is sent.",
+                subtitle = "Eligibility dry-run of the same fleet planner dispatch uses — see exactly who will update before anything is sent.",
                 icon_name = "search",
                 shiny::uiOutput(ns("upd_preview")),
                 shiny::uiOutput(ns("upd_out")),
                 shiny::uiOutput(ns("upd_all_out"))))),
           cops_config_panel(
-            "Rollout progress",
-            subtitle = "Automatic ring rollout advances one ring per collector cycle; a failed/unconfirmed job stalls its ring for review.",
+            "Release adoption",
+            subtitle = "Fleet coverage for the newest registered release — read-only; updates dispatch only from an explicit operator action.",
             icon_name = "layer-group",
             shiny::uiOutput(ns("rollout_progress"))),
           cops_config_panel(
@@ -562,7 +543,6 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
         cops_or_dash(cops_agent_latest_published(), "latest")
       else cops_or_dash(v)
     }, character(1)),
-    Policy = cops_or_dash_vec(colv("update_policy")),
     `Last Seen` = vapply(seq_len(nrow(agents)), function(i)
       cops_agent_seen_age(agents$last_seen[i]), character(1)),
     Migration = vapply(seq_len(nrow(agents)), function(i) {
@@ -773,7 +753,7 @@ cops_agent_server <- function(id, actor) {
         choices = c("All", cops_asset_clusters()))
     })
 
-    # The Updates/Policies tabs bind lazily, so their pickers take their
+    # The Updates tab binds lazily, so its pickers take their
     # choices at render time — init-time updateSelectInput messages are
     # dropped for inputs that are not yet bound.
     output$upd_release_ui <- shiny::renderUI({
@@ -788,15 +768,6 @@ cops_agent_server <- function(id, actor) {
         choices = tryCatch(cops_asset_picker_choices(),
                            error = function(e) ""))
     })
-    output$pol_asset_ui <- shiny::renderUI({
-      shiny::selectizeInput(session$ns("pol_asset"), "Assets",
-        choices = tryCatch(cops_asset_picker_choices(),
-                           error = function(e) character(0)),
-        multiple = TRUE,
-        options = list(maxItems = 50,
-                       placeholder = "Search assets to update policy…"))
-    })
-
     output$fleet_summary <- shiny::renderUI({
       fleet_refresh()  # refresh button re-aggregates
       fc <- tryCatch(cops_fleet_label_counts(), error = function(e) NULL)
@@ -846,7 +817,6 @@ cops_agent_server <- function(id, actor) {
           list(key = "agent", label = "Agent", sort = "agent_version"),
           list(key = "installed", label = "Installed"),
           list(key = "release", label = "Release"),
-          list(key = "policy", label = "Policy"),
           list(key = "seen", label = "Last Seen", sort = "last_seen"),
           list(key = "cluster", label = "Cluster"),
           list(key = "slurm", label = "Slurm Name"),
@@ -859,9 +829,7 @@ cops_agent_server <- function(id, actor) {
                debounce = 280L),
           list(param = "state", sel = paste0("#", ns("fleet_state"))),
           list(param = "profile", sel = paste0("#", ns("fleet_profile"))),
-          list(param = "cluster", sel = paste0("#", ns("fleet_cluster"))),
-          list(param = "update_policy",
-               sel = paste0("#", ns("fleet_policy")))))
+          list(param = "cluster", sel = paste0("#", ns("fleet_cluster")))))
       tagList(
         shiny::div(id = ns("fleet_api_table"),
                    class = "cops-asset-table-wrap"),
@@ -892,13 +860,11 @@ cops_agent_server <- function(id, actor) {
     })
 
     # --- Enrollment --------------------------------------------------------
-    # The install commands carry no credential — only an isg-* operator
-    # signature (HMAC over your username + expiry, verified server-side)
-    # so the install job records WHO ran the install.  The node still
-    # creates its own bootstrap session via POST /api/v1/bootstrap/begin
-    # after the script starts; the Job appears when the node calls in.
+    # The install commands carry no credential — the node creates its
+    # own bootstrap session via POST /api/v1/bootstrap/begin after the
+    # script starts; the Job appears when the node calls in.
     output$install_out <- shiny::renderUI({
-      cmds <- tryCatch(cops_agent_install_commands(actor = who()),
+      cmds <- tryCatch(cops_agent_install_commands(),
                        error = function(e) NULL)
       if (is.null(cmds)) {
         return(cops_ds_alert("install commands unavailable", "warn"))
@@ -927,11 +893,7 @@ cops_agent_server <- function(id, actor) {
             shiny::tags$li("Management network: edge listener binding (upstream owns network policy)"),
             shiny::tags$li(sprintf("HTTPS edge: %s", cops_or_dash(cmds$edge_https))),
             shiny::tags$li(sprintf("Version: %s", cops_or_dash(cmds$version, "latest"))),
-            shiny::tags$li("The command carries no credential — the node opens its own session and is fingerprint/CA-verified before any install credential is issued"),
-            if (nzchar(cops_or_dash(cmds$signed_by, "")))
-              shiny::tags$li(sprintf(
-                "Signed for %s — the install job records you as the installing operator (attribution only, not a credential)",
-                cmds$signed_by)) else NULL)),
+            shiny::tags$li("The command carries no credential — the node opens its own session and is fingerprint/CA-verified before any install credential is issued"))),
         shiny::p(class = "cops-muted", style = "margin-top:8px",
           "Progress appears in Jobs as the node reports each stage ",
           "(network selection, profile detection, enrollment, verify)."))
@@ -1002,7 +964,7 @@ cops_agent_server <- function(id, actor) {
                           error = function(e) data.frame())
       if (!is.data.frame(targets) || !nrow(targets)) {
         return(shiny::p(class = "cops-muted",
-          "No registered AVAILABLE releases — nothing is rolling out."))
+          "No registered AVAILABLE releases."))
       }
       tagList(lapply(seq_len(nrow(targets)), function(i) {
         ver <- cops_or_dash(targets$version[i], "")
@@ -1089,14 +1051,13 @@ cops_agent_server <- function(id, actor) {
           shiny::tags$table(
           class = "table table-condensed cops-preview-table",
           shiny::tags$thead(shiny::tags$tr(lapply(
-            c("Asset", "Profile", "Policy",
+            c("Asset", "Profile",
               "Installed \u2192 Target", "Reason"),
             shiny::tags$th))),
           shiny::tags$tbody(lapply(seq_len(nrow(show)), function(i) {
             shiny::tags$tr(
               shiny::tags$td(cops_or_dash(show$hostname[i])),
               shiny::tags$td(cops_or_dash(show$profile[i])),
-              shiny::tags$td(cops_or_dash(show$update_policy[i])),
               shiny::tags$td(sprintf("%s \u2192 %s",
                 cops_or_dash(show$installed_version[i]), ver)),
               shiny::tags$td(cops_or_dash(show$reason[i])))
@@ -1422,37 +1383,6 @@ cops_agent_server <- function(id, actor) {
                       autoWidth = TRUE, scrollX = FALSE),
         escape = FALSE, rownames = FALSE, selection = "single")
 
-    # --- Policies ----------------------------------------------------------
-    pol_state <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$pol_apply, {
-      aids <- as.character(input$pol_asset %||% character(0))
-      if (!length(aids)) {
-        pol_state(list(per_asset = list(), msg = "select at least one asset"))
-        return()
-      }
-      per <- lapply(aids, function(aid) {
-        r <- cops_svc_agent_policy(aid, input$pol_policy, actor = who())
-        list(asset = aid, ok = isTRUE(r$ok),
-             message = cops_or_dash(r$error$message, ""))
-      })
-      pol_state(list(per_asset = per))
-      refresh_all()
-    })
-    output$pol_out <- shiny::renderUI({
-      res <- pol_state()
-      if (is.null(res)) return(NULL)
-      per <- res$per_asset %||% list()
-      if (!length(per)) {
-        return(cops_ds_alert(cops_or_dash(res$msg, "nothing applied"),
-                             "warn"))
-      }
-      tagList(lapply(per, function(p) {
-        cops_ds_alert(sprintf("%s — %s", cops_or_dash(p$asset),
-          if (isTRUE(p$ok)) "policy updated"
-          else cops_or_dash(p$message, "policy update failed")),
-          if (isTRUE(p$ok)) "good" else "bad")
-      }))
-    })
   })
 }
 
@@ -1513,7 +1443,6 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
     cops_ds_kv("Serial", cops_or_dash(a$certificate_serial)))
 
   update_dl <- cops_ds_dl(
-    cops_ds_kv("Update policy", cops_or_dash(a$update_policy)),
     cops_ds_kv("Installed", cops_or_dash(a$installed_version)),
     cops_ds_kv("Available", {
       dv <- cops_registry_str(a$desired_version %||% "")

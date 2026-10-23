@@ -503,24 +503,21 @@ channel-override path.  `latest` resolves to the newest registered
 unregistered wheel is never the `latest` target, but it IS dispatchable
 by exact version (the development escape hatch: build a `.devN` wheel
 and push it to a node by name before registering the production
-release).  Per-asset update *policies* remain
-(`manual`, `notify`, `automatic`, `pinned`) — they gate the unattended
-rollout sweep only; an explicit operator dispatch is itself the policy
-and reaches every enrolled asset.
+release).  Updates are always operator-driven — there are no
+per-asset update policies; the stored `update_policy` column is inert
+(schema back-compat only).
 
 `cops_update_eligibility()` returns the verdict for every update
-surface, in two semantics.  **Operator dispatch** (mode `manual`;
-Update-All and single-asset Update — the legacy `fleet` token folds
-here) excludes only classes a dispatch physically cannot reach:
-`no_agent` and `status_ineligible` (enrollment_pending /
-inventory_only / slurm_only).  An explicit command is itself the
-policy — manual/notify/pinned never exclude, and a node already at the
-target still dispatches (Update-All is a clean reprovision; the
-node-side stager is the same-version authority: healthy →
-ALREADY_CURRENT, corrupt → REPAIRING).  **Unattended rollout**
-(mode `rollout`) keeps the operator-policy gates: `policy_pinned`,
-`policy_manual`, `policy_notify`, and `already_current` — the engine
-never updates a node the operator did not ask it to.
+surface, in one semantics.  **Operator dispatch** (Update-All and
+single-asset Update — the legacy `fleet`/`rollout` tokens fold here)
+excludes only classes a dispatch physically cannot reach: `no_agent`
+and `status_ineligible` (enrollment_pending / inventory_only /
+slurm_only).  An explicit command is itself the policy — a node
+already at the target still dispatches (Update-All is a clean
+reprovision; the node-side stager is the same-version authority:
+healthy → ALREADY_CURRENT, corrupt → REPAIRING).  No unattended
+dispatch exists — `cops-collect rollout-tick` reconciles job state
+only.
 `channel_mismatch` is retired — one channel can never mismatch.
 `cops_update_fleet_plan()` is the shared fleet enumeration — the
 `agent.update_all` job handler, the rollout engine, and the
@@ -529,14 +526,12 @@ split with per-reason counts; `counts$current` reports
 how many eligible assets already carry the target (informational —
 an operator sweep still reprovisions them).
 
-The rollout advances automatically: `cops-refresh` runs
-`cops-collect rollout-tick` each cycle, which iterates the newest
-AVAILABLE registered release (`cops_agent_rollout_targets`) and
-dispatches to pending assets, up to `max_dispatch` per pass.
-A non-AVAILABLE release never dispatches.  Completion is evidenced by
-heartbeats (`installed_version` + healthy), one attempt per asset per
-version — a failed asset stays put for operator review instead of
-retrying.
+Job reconciliation advances automatically: `cops-refresh` runs
+`cops-collect rollout-tick` each cycle, which reconciles open
+update/profile jobs and reaps stale journal rows — it never
+dispatches.  Completion is evidenced by heartbeats
+(`installed_version` + healthy), one attempt per asset per version —
+a failed asset stays put for operator review instead of retrying.
 
 #### Agent Updates workspace (Config → Agents → Updates)
 
@@ -552,7 +547,7 @@ One workspace drives the whole update flow, top to bottom:
   `agents.update_preview` renders the resolved version, package
   availability, Eligible/Excluded/Already-current KPIs, an expandable
   per-reason exclusion list, and a bounded table of the first 50
-  affected assets (hostname, profile, policy, installed →
+  affected assets (hostname, profile, installed →
   target, reason).  A failed release gate (e.g.
   `PACKAGE_RELEASE_UNAVAILABLE`) shows the error and disables dispatch.
 - **Dispatch** — one confirm-gated button (`Update agent` / `Update N
@@ -564,10 +559,6 @@ One workspace drives the whole update flow, top to bottom:
   fleet KPI (current/total, in-flight, failed).
 - **Update jobs** — per-asset jobs with attempt, classified failure
   (`error_code`), and a retry control.
-
-The policy panel applies the update policy to multiple assets at once
-via a bounded, searchable multi-select; each asset reports its own
-result.
 
 ### Wheel build + index publish
 
@@ -619,15 +610,14 @@ a burst queues in cheap client sockets instead of fork-storming
 Rscript subprocesses.
 
 **Fresh install is one tokenless HTTP command.**  Config > Infrastructure >
-Agents → Enrollment renders **Install COPS Agent** with two static lines —
-no Generate step, no role picker, no credentials in the URL:
+Agents → Enrollment renders **Install COPS Agent** with one static line —
+no Generate step, no role picker, no credentials, flags, or signatures:
 
 ```bash
-# FRESH NODE — normal (hostname):
-curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash -s -- --install-sig isg-mxa1026.1782400000.ab12cd34…
-
-# NO DNS — same script, fetched by management IP:
-curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash -s -- --install-sig isg-mxa1026.1782400000.ab12cd34…
+# ONE LINE — works with or without DNS (hostname first, management-IP
+# fallback inside braces feeds the same pipe):
+{ curl -fsSL http://cops-mgmt:3836/cops-agent.sh || \
+    curl -fsSL http://10.0.0.5:3836/cops-agent.sh; } | sudo bash
 
 # MIGRATION — legacy RPM-era nodes only (Advanced → Legacy Migration;
 # identity + CA already staged; needs neither key nor token):
@@ -637,21 +627,8 @@ curl --cacert /etc/cops-agent/ca.crt -fsSL https://cops-mgmt:3836/install.sh | b
 The curl URL carries **no credential** — nothing leaks into shell history,
 URL logs, proxy logs, or browser history.  The operator never copies a
 repo key, enrollment token, CA fingerprint, package version, or profile.
-
-**Installs are signed for the operator who rendered them.**  The UI bakes
-an `isg-<user>.<expiry>.<hmac>` signature into the command
-(`--install-sig`, `install.sh` flag; `COPS_INSTALL_SIG` env override).
-The installer forwards it at `bootstrap-begin`; the edge verifies the
-HMAC-SHA256 against a host-local key (`<lib_dir>/install-sign.key`,
-auto-minted, mode 0600) and stamps the verified signer onto the
-`agent.install` job's `actor`/`requested_by`, the bootstrap token's
-`created_by`, the edge audit line, and the begin reply's `installed_by`.
-The signature is **attribution, never authorization** — it carries no
-install authority, expires after 24 h, and a missing/expired/forged
-signature never blocks the install: the job just lands unattributed
-(`agent-bootstrap`), with the rejection journaled honestly.  A node can
-never claim an arbitrary username — only a signature minted by this
-management host verifies.
+Node-initiated installs are unattributed (`agent-bootstrap` is the job
+actor); the edge audit line records the node source address.
 
 **The agent installs into a per-host virtualenv.**  `install.sh` creates
 `/<hostname>_cops_agent/` (`python3 -m venv`, Python ≥ 3.6) and installs
@@ -978,9 +955,9 @@ The agent surfaces live inside the existing COPS experience — no separate
 visual language:
 
 - **Config > Infrastructure > Agents** — fleet table (status pills, role/cluster/
-  policy filters, all-identity search, per-row Update button, installed/
-  release/channel columns), enrollment-token flow, release rollout by
-  channel, dated update jobs, update policies, and compatibility-fallback
+  filters, all-identity search, per-row Update button, installed/
+  release columns), enrollment-token flow, dated update jobs, and
+  compatibility-fallback
   telemetry.  There is no identity-conflict surface anywhere —
   agent discovery is authoritative and converges stale values on first
   contact.

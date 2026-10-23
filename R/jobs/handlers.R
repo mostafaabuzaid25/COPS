@@ -165,15 +165,15 @@ cops_job_child_write <- function(con, jc, child_id, asset_id, state,
 # --- agent.update_all ---------------------------------------------------------
 # Fleet Update All as a standardized parent job.  Children are the
 # existing per-asset update rows (update_jobs + journal mirror with
-# parent_job_id = this job) — the node-side updater lifecycle, ring
-# policy, same-version ALREADY_CURRENT logic, and rollout-tick verify are
+# parent_job_id = this job) — the node-side updater lifecycle,
+# same-version ALREADY_CURRENT logic, and rollout-tick verify are
 # preserved wholesale.  The parent chunks the fleet and goes 'waiting';
 # the last terminal child seals it via cops_jobs_parent_refresh.
 #
-# Operator dispatch (mode "manual"): every asset with an enrolled agent
-# is eligible — update_policy and installed_version never exclude; only
-# classes a dispatch physically cannot reach (no agent, no live updater)
-# are skipped.  Exclusions apply only to the unattended rollout sweep.
+# Every asset with an enrolled agent is eligible — installed_version
+# never excludes (the node-side stager owns same-version); only classes
+# a dispatch physically cannot reach (no agent, no live updater) are
+# skipped.
 
 cops_job_run_agent_update_all <- function(jc) {
   version <- cops_or_dash(jc$parameters$version, "latest")

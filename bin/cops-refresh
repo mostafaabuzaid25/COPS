@@ -193,9 +193,8 @@ run_cycle() {
       # metadata.  Pure sqlite work — never contacts a BMC.  Idempotent;
       # a no-op once all resolvable entries are bound.
       "$BASE/bin/cops-collect" bmc-map-migrate >/dev/null 2>&1 || true
-      # Advance the automatic agent-update rollout by one ring step.  No-op
-      # unless a release is registered and pending rings remain; policy
-      # manual/pinned/notify assets are never touched.
+      # Reconcile open agent-update/profile jobs + seal stale rows.
+      # Dispatch stays operator-driven — the tick never fires updates.
       "$BASE/bin/cops-collect" rollout-tick >/dev/null 2>&1 || true
     fi
   fi
