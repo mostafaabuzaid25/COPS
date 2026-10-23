@@ -81,9 +81,7 @@ cops_workload_ui <- function(id) {
         shiny::uiOutput(ns("workload_trends_body"))),
       shiny::tabPanel("Violations", value = "violations",
         shiny::uiOutput(ns("workload_violations_body"))),
-      shiny::tabPanel("User Directory", value = "userdir",
-        if (exists("cops_user_dir_ui", mode = "function"))
-          cops_user_dir_ui(ns("userdir")) else NULL),
+
       shiny::tabPanel("Warning Center", value = "warnings",
         if (exists("cops_user_warn_ui", mode = "function"))
           cops_user_warn_ui(ns("warncenter")) else NULL),
@@ -262,6 +260,8 @@ cops_workload_server <- function(id, authenticated, session_user,
         pageSizes = c(25L, 50L, 100L),
         sort = "cpu_pct", direction = "desc",
         emptyText = "No users on protected nodes in the latest sample.",
+        canProfile = session_capability_cached("user:profile:view"),
+        profileInput = ns("workload_finding_profile"),
         columns = list(
           list(key = "user", label = "User", sort = "user"),
           list(key = "node", label = "Node", sort = "node"),
@@ -306,6 +306,8 @@ cops_workload_server <- function(id, authenticated, session_user,
         pageSizes = c(25L, 50L, 100L),
         sort = "cpu_pct", direction = "desc",
         detailInput = ns("workload_proc_view"),
+        canProfile = session_capability_cached("user:profile:view"),
+        profileInput = ns("workload_finding_profile"),
         emptyText = "No processes match this filter.",
         columns = list(
           list(key = "user", label = "User", sort = "user"),
@@ -516,6 +518,8 @@ cops_workload_server <- function(id, authenticated, session_user,
                function(p) cops_or_dash(p$id, ""), character(1))
       else character(0)
       tagList(
+        if (exists("cops_user_dir_ui", mode = "function"))
+          cops_user_dir_ui(ns("userdir")) else NULL,
         div(class = "cops-workload-toolbar",
           selectInput(ns("workload_f_state"), "State",
             choices = c("Active (firing + recovering)" = "active",
@@ -679,8 +683,6 @@ cops_workload_server <- function(id, authenticated, session_user,
         return()
       }
       userdir_focus(res$data$canonical_user_id)
-      shiny::updateTabsetPanel(session, "workload_tabs",
-                             selected = "userdir")
     }, ignoreInit = TRUE)
 
     # Notify user: register (or reuse) a pending incident for the finding,
@@ -700,10 +702,14 @@ cops_workload_server <- function(id, authenticated, session_user,
                       error = function(e)
                         cops_error("failed", conditionMessage(e)))
       if (!isTRUE(res$ok)) {
+        err <- res$error
+        msg <- if (is.list(err))
+          paste(cops_or_dash(err$status, "error"),
+                cops_or_dash(err$message, ""), sep = ": ")
+        else cops_or_dash(err, "unknown error")
         shiny::showNotification(
-          paste("Cannot notify for this finding:",
-                cops_or_dash(res$error, "unknown error")),
-          type = "error", duration = 8)
+          paste("Cannot notify for this finding:", msg),
+          type = "error", duration = 10)
         return()
       }
       inc <- res$data$incident
@@ -715,10 +721,8 @@ cops_workload_server <- function(id, authenticated, session_user,
         return()
       }
       userdir_focus(cuid)
-      shiny::updateTabsetPanel(session, "workload_tabs",
-                             selected = "userdir")
       shiny::showNotification(
-        sprintf("Incident %s ready — review and send a warning from the user profile.",
+        sprintf("Incident %s registered — profile card opened; review and send from there.",
                 cops_or_dash(inc$incident_id, "?")),
         type = "message", duration = 6)
     }, ignoreInit = TRUE)

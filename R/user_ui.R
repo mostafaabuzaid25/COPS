@@ -20,8 +20,9 @@ cops_user_badge <- function(ok, yes = "VERIFIED", no = "UNVERIFIED") {
 
 cops_user_dir_ui <- function(id) {
   ns <- shiny::NS(id)
-  shiny::div(class = "cops-userdir",
-    shiny::uiOutput(ns("userdir_body")))
+  # Profile card only — there is no standalone directory page; the card
+  # opens inside the surface that requested it (e.g. Violations).
+  shiny::uiOutput(ns("userdir_card"))
 }
 
 cops_user_dir_server <- function(id, authenticated, session_user,
@@ -56,64 +57,9 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                             session_token = session_token)
     }
 
-    users_react <- shiny::reactive({
-      refresh()
-      res <- tryCatch(cops_svc_users_list(who(), input$userdir_search),
-                      error = function(e) NULL)
-      if (isTRUE(res$ok)) res$data$users else data.frame()
-    })
-
-    output$userdir_body <- shiny::renderUI({
-      if (!can_view())
-        return(cops_ds_card("User Directory",
-          div(class = "cops-muted",
-            "You do not have permission to view HPC user profiles.")))
-      shiny::tagList(
-        cops_ds_card("HPC User Directory",
-          div(class = "cops-inline-form",
-            shiny::textInput(ns("userdir_search"), NULL,
-              placeholder = "Search network id, name, or email"),
-            shiny::actionButton(ns("userdir_refresh"), "Refresh",
-                                icon = shiny::icon("sync")),
-            if (can_manage()) shiny::tagList(
-              shiny::textInput(ns("userdir_sync_name"), NULL,
-                placeholder = "username"),
-              shiny::textInput(ns("userdir_sync_node"), NULL,
-                placeholder = "node (agent host, required)"),
-              shiny::actionButton(ns("userdir_sync"), "Sync Identity"))),
-          shiny::uiOutput(ns("userdir_table"))),
-        shiny::uiOutput(ns("userdir_profile")))
-    })
-
-    output$userdir_table <- shiny::renderUI({
-      u <- users_react()
-      if (!is.data.frame(u) || !nrow(u))
-        return(div(class = "cops-muted",
-          "No canonical users yet — use Sync Identity or confirm a finding."))
-      rows <- lapply(seq_len(nrow(u)), function(i) {
-        r <- u[i, ]
-        sel <- paste0("Shiny.setInputValue('", ns("userdir_pick"), "','",
-                      r$canonical_user_id, "',{priority:'event'});return false;")
-        shiny::tags$tr(
-          shiny::tags$td(shiny::tags$a(href = "#", onclick = sel,
-                                       r$network_id)),
-          shiny::tags$td(cops_or_dash(r$display_name, "—")),
-          shiny::tags$td(cops_or_dash(r$email, "—")),
-          shiny::tags$td(cops_user_badge(as.integer(r$email_verified) == 1L)),
-          shiny::tags$td(as.character(r$reputation_credit)),
-          shiny::tags$td(cops_or_dash(r$directory_source, "—")))
-      })
-      shiny::tags$table(class = "table cops-table",
-        shiny::tags$thead(shiny::tags$tr(
-          shiny::tags$th("Network ID"), shiny::tags$th("Name"),
-          shiny::tags$th("Email"), shiny::tags$th("Verified"),
-          shiny::tags$th("Credit"), shiny::tags$th("Source"))),
-        shiny::tags$tbody(rows))
-    })
-
-    shiny::observeEvent(input$userdir_pick, {
-      selected(input$userdir_pick)
-    })
+    shiny::observeEvent(input$userdir_close, {
+      selected(NULL)
+    }, ignoreInit = TRUE)
 
     shiny::observeEvent(input$userdir_sync, {
       if (!svc_guard("user:profile:manage")) return()
@@ -140,7 +86,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     kv <- function(k, v) shiny::tags$tr(
       shiny::tags$th(k), shiny::tags$td(cops_or_dash(as.character(v), "—")))
 
-    output$userdir_profile <- shiny::renderUI({
+    output$userdir_card <- shiny::renderUI({
+      if (!can_view() || is.null(selected())) return(NULL)
       p <- profile()
       if (is.null(p)) return(NULL)
       u <- p$user
@@ -187,6 +134,11 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       }
       cops_ds_card(NULL, class = "cops-usercard-wrap",
         div(class = "cops-usercard",
+          shiny::tags$button(class = "cops-usercard-close", type = "button",
+            `aria-label` = "Close profile",
+            onclick = paste0("Shiny.setInputValue('", ns("userdir_close"),
+                             "',Date.now(),{priority:'event'});"),
+            "\u00d7"),
           div(class = "cops-usercard-head",
             div(class = "cops-usercard-avatar", initials),
             div(class = "cops-usercard-who",
@@ -271,7 +223,12 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                 div(class = "cops-inline-form",
                   shiny::textInput(ns("userdir_email"), NULL,
                     placeholder = "Verify email address"),
-                  shiny::actionButton(ns("userdir_verify"), "Verify Email"))),
+                  shiny::actionButton(ns("userdir_verify"), "Verify Email"),
+                  shiny::textInput(ns("userdir_sync_name"), NULL,
+                    placeholder = "username"),
+                  shiny::textInput(ns("userdir_sync_node"), NULL,
+                    placeholder = "node (agent host, required)"),
+                  shiny::actionButton(ns("userdir_sync"), "Sync Identity"))),
             shiny::tabPanel("Warnings", value = "warnings",
               div(class = "cops-inline-form",
                 if (can_send()) shiny::tagList(

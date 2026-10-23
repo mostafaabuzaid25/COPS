@@ -643,6 +643,20 @@
   };
 
   // ---------- per-table row renderers ---------------------------------------
+  // Render an attributed username as a profile link when the viewer holds
+  // user:profile:view — carries "username|node" via the row-input contract.
+  function userCell(r, ctl) {
+    var u = s(r.user, '—');
+    if (ctl && ctl.cfg && ctl.cfg.canProfile && ctl.cfg.profileInput &&
+        u && u !== '—') {
+      return '<button type="button" class="btn btn-link btn-xs ' +
+        'cops-finding-user" data-cops-input="' + esc(ctl.cfg.profileInput) +
+        '" data-cops-value="' + esc(u + '|' + s(r.node, '')) + '" ' +
+        'title="Open user profile">' + esc(u) + '</button>';
+    }
+    return esc(u);
+  }
+
   var renderers = {
     agents: function (r, ctl) {
       var aid = s(r.asset_id, '');
@@ -796,11 +810,14 @@
       '</tr>';
     },
 
-    workload_users: function (r) {
+  // Render an attributed username as a profile link when the viewer holds
+  // user:profile:view — carries "username|node" via the row-input contract.
+    workload_users: function (r, ctl) {
       var cpu = Number(r.cpu_pct) || 0;
       var rss = (Number(r.rss_bytes) || 0) / 1073741824;
+      var user = userCell(r, ctl);
       return '<tr>' +
-        '<td>' + esc(s(r.user, '—')) + '</td>' +
+        '<td>' + user + '</td>' +
         '<td>' + esc(s(r.node, '')) + '</td>' +
         '<td>' + esc(s(r.sessions, '0')) + '</td>' +
         '<td>' + esc(s(r.processes, '0')) + '</td>' +
@@ -834,7 +851,7 @@
              : secs >= 60 ? Math.floor(secs / 60) + 'm'
              : Math.floor(secs) + 's';
       return '<tr>' +
-        '<td>' + esc(s(r.user, '—')) + '</td>' +
+        '<td>' + userCell(r, ctl) + '</td>' +
         '<td>' + esc(s(r.node, '')) + '</td>' +
         '<td>' + esc(s(r.pid, '')) + '</td>' +
         '<td>' + esc(s(r.comm, '')) + '</td>' +
@@ -861,17 +878,10 @@
         measured = esc(String(ev.measured)) +
           (ev.threshold !== undefined ? ' / ' + esc(String(ev.threshold)) : '');
       if (!measured) measured = '—'; else measured = esc(measured);
-      var subject = esc(s(r.user, '—'));
+      var subject = userCell(r, ctl);
       if (s(r.comm, ''))
         subject += ' ' + esc(s(r.comm)) +
           (s(r.pid, '') ? ' (pid ' + esc(s(r.pid)) + ')' : '');
-      if (ctl.cfg.canProfile && ctl.cfg.profileInput && s(r.user, '')) {
-        var prof_val = s(r.user, '') + '|' + s(r.node, '');
-        subject = '<button type="button" class="btn btn-link btn-xs ' +
-          'cops-finding-user" data-cops-input="' + esc(ctl.cfg.profileInput) +
-          '" data-cops-value="' + esc(prof_val) + '" ' +
-          'title="Open user profile">' + subject + '</button>';
-      }
       var dur = '—';
       try {
         var t0 = Date.parse(s(r.first_seen, ''));

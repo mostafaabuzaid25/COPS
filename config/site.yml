@@ -76,3 +76,58 @@ cluster_prefix_map:
     - "^(class|comp|smp|dtn|cgpu|cradle)[0-9]"
   pioneer:
     - "^(gput|dgxt|cgput|aisct|aisciit|gpu)[0-9]"
+
+# Read-only CWRU LDAP directory adapter (user profile enrichment).
+# Anonymous bind serves the public attributes; set COPS_LDAP_BIND_DN /
+# COPS_LDAP_BIND_PASSWORD env vars only if a bound search is ever required.
+directory:
+  enabled: true
+  provider: cwru_ldap
+  host: ldap.case.edu
+  port: 636
+  tls: ldaps
+  base_dn: "ou=People,o=cwru.edu,o=isp"
+  bind_dn_env: COPS_LDAP_BIND_DN
+  bind_password_env: COPS_LDAP_BIND_PASSWORD
+  cache_ttl_seconds: 3600
+  timeout_seconds: 5
+  allowed_attributes:
+    - uid
+    - cn
+    - displayName
+    - givenName
+    - sn
+    - mail
+    - title
+    - department
+    - ou
+
+# Reputation credit engine — scoring rules are versioned; every ledger row
+# records the policy version that produced it.  observe_only records the
+# would-be deduction without moving balances until policy sign-off.
+reputation:
+  enabled: true
+  mode: observe_only
+  starting_credit: 100
+  minimum_credit: 0
+  maximum_credit: 100
+  severity_points:
+    INFO: 0
+    WARNING: 2
+    HIGH: 6
+    CRITICAL: 12
+  impact_multiplier:
+    policy_breach_only: 1.0
+    measured_degradation: 1.5
+    confirmed_disruption: 2.0
+  repeat_multiplier:
+    first: 1.0
+    second: 1.25
+    third_or_more: 1.5
+  repeat_window_days: 30
+  max_points_per_incident: 25
+  confirmation_required: true
+  automatic_sanctions: false
+  recovery:
+    enabled: true
+    requires_review: true

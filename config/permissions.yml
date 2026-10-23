@@ -109,6 +109,8 @@ default:
       - user:warning:history:view
       - reputation:credit:reset
       - reputation:incident:review
+      - reputation:incident:appeal
+      - reputation:groups:view
     cops-agent-viewer:
       - agent:read
       - identity:read
@@ -121,11 +123,15 @@ default:
       - "*"
     pioneer-users:
       - cluster:pioneer:view
+      - reputation:incident:appeal
     pioneer-operators:
       - cluster:pioneer:view
       - cluster:pioneer:operate
+      - reputation:incident:appeal
     markov3-users:
       - cluster:markov3:view
+      - reputation:incident:appeal
     markov3-operators:
       - cluster:markov3:view
       - cluster:markov3:operate
+      - reputation:incident:appeal

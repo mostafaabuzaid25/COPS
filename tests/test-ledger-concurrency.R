@@ -20,6 +20,11 @@ for (f in c("utils.R", "site.R", "auth.R", "auth_identity.R",
             "user_store.R", "reputation.R", "user_identity.R"))
   source(file.path(repo, "R", f))
 
+# This suite asserts real deductions — pin enforced mode (site.yml
+# ships observe_only for rollout).
+if (exists("COPS_SITE"))
+  COPS_SITE$reputation$mode <- "enforced"
+
 expect <- function(ok, msg) if (!isTRUE(ok)) stop(msg, call. = FALSE)
 expect_equal <- function(a, b, msg)
   if (!identical(a, b))

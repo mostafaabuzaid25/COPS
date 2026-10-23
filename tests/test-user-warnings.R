@@ -33,6 +33,11 @@ for (f in c("utils.R", "site.R", "auth.R", "auth_identity.R",
             "services/user_service.R", "api/routes_users.R"))
   source(file.path(repo, "R", f))
 
+# Deductions must actually move the balance in this suite — the shipped
+# site.yml rolls out in observe_only; pin enforcement here.
+if (exists("COPS_SITE"))
+  COPS_SITE$reputation$mode <- "enforced"
+
 expect <- function(ok, msg) if (!isTRUE(ok)) stop(msg, call. = FALSE)
 expect_equal <- function(a, b, msg)
   if (!identical(a, b))

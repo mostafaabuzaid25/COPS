@@ -22,18 +22,38 @@ Categories are private operational indicators visible only to authorized
 staff and the account owner. They are not a public leaderboard, and group
 membership never moves an individual's score.
 
+## Incident lifecycle
+
+```
+detected (pending) → under_review → confirmed | dismissed
+confirmed → appealed → upheld | overturned → closed | resolved
+```
+
+Only **confirmed** incidents move credits. Raw detection events, dry-run
+or suppressed findings, unverified signatures, and unattributed telemetry
+can never deduct. A dismissal requires a reason; an appeal can be filed
+by the affected user (`reputation:incident:appeal`) or any reviewer;
+upholding returns the incident to a confirmed-equivalent standing while
+overturning restores credits exactly once.
+
 ## How credits move
 
-Deductions happen only when a reviewer **confirms** a pending incident:
+Deductions happen only when a reviewer **confirms** an incident, scored
+by configurable rules (`reputation:` block in site.yml):
 
-| Incident severity | Default deduction |
-|---|---|
-| INFO | 0 (informational notice) |
-| WARNING | 2 |
-| HIGH | 6 |
-| CRITICAL | 12 |
+```
+points = severity_base × impact_multiplier × repeat_multiplier
+```
 
-A reviewed override is allowed but capped at **25 credits per incident**.
+| Severity | Base | | Impact class | × | | Repeat (30-day window) | × |
+|---|---|---|---|---|---|---|---|
+| INFO | 0 | | policy_breach_only | 1.0 | | first | 1.0 |
+| WARNING | 2 | | measured_degradation | 1.5 | | second | 1.25 |
+| HIGH | 6 | | confirmed_disruption | 2.0 | | third_or_more | 1.5 |
+| CRITICAL | 12 | | | | | | |
+
+The product is capped at `max_points_per_incident` (default **25**).
+A reviewed override is allowed but still capped.
 The change is written atomically: an immutable `credit_ledger` row and the
 updated balance commit together. Re-confirming the same incident is
 impossible — a per-incident dedupe key and an atomic status transition
@@ -50,12 +70,43 @@ Any account action follows normal university procedures separately.
 
 ## Identity
 
-Profile data comes only from **read-only LDAP/SSSD lookups on the
-protected node** via the agent's `user-lookup` API (`getent passwd`,
-`id`, `id -nG` on that node). COPS never queries campus LDAP directly,
-never guesses email addresses from a username, and never writes to the
-directory. An email address must be **verified** before any warning can
-be sent.
+Two read-only sources, each with its own provenance:
+
+- **Node agent `user-lookup`** (`getent passwd`, `id`, `id -nG` on the
+  protected node) supplies the unix identity — uid, gid, primary group,
+  group membership, Slurm context. This is the only NSS path; the
+  management host's own NSS is a dev/test escape hatch behind
+  `COPS_USERS_LOCAL_NSS`.
+- **CWRU LDAP** (`ldap.case.edu`, LDAPS, server-side via `ldapsearch`)
+  enriches the profile with `displayName`, `mail`, `title`, and
+  `department`/`ou`. Anonymous bind serves the public attributes; if a
+  bound search is ever required, set `COPS_LDAP_BIND_DN` /
+  `COPS_LDAP_BIND_PASSWORD` — the secret travels on stdin, never argv,
+  and is never committed to the repository. Filters are RFC4515-escaped,
+  responses are limited to the configured attribute allowlist, and
+  results cache for `cache_ttl_seconds`.
+
+Provenance rows (`user_identities`) record which source supplied what.
+COPS never guesses email addresses: a `mail` attribute provided by the
+directory is marked verified with its source; anything else must be
+verified explicitly before any warning can be sent.
+
+## Policy versioning & rollout
+
+Every ledger row records the **policy version** — a hash of the active
+rule set registered in `reputation_policies` — so historical deductions
+can be reconstructed under the rules that produced them. The shipped
+mode is `observe_only`: confirmations register an `observe` ledger row
+recording the would-be deduction (`ref: would_deduct:-N`) without moving
+the balance, for backtesting before written policy approval.
+
+## Group reliability (optional dashboard)
+
+`GET /api/v1/reputation/groups` aggregates confirmed incidents per
+verified membership group as **incidents per member** — a scale-free
+rate, since the fleet has no per-group job-hours denominator. Groups
+with fewer than 5 members are reported suppressed; group performance is
+operational context only and never moves an individual's credit.
 
 ## Warnings and notices
 
@@ -71,3 +122,16 @@ sent.
 From the Violations table, **Notify user** registers a pending incident
 for a finding and opens the user's profile, where review, confirm, and
 send live. Clicking an attributed user name opens the same profile card.
+
+## Rollback & backup
+
+The store is a single SQLite file (`site$users_db`, default
+`/var/lib/cops/users.sqlite`). **Backup:** `sqlite3 users.sqlite
+".backup users.sqlite.$(date +%F)"` — safe on a live database.
+
+Schema changes are additive (`ALTER TABLE … ADD COLUMN`, `CREATE TABLE
+IF NOT EXISTS`) and idempotent — rolling the code back never requires a
+data rollback. To revert schema additions on a restore: keep the backup,
+`sqlite3 users.sqlite ".dump"` to SQL, drop the added columns/table,
+re-import. The ledger is append-only — no migration ever rewrites it;
+score reconstruction replays `credit_ledger` per user in commit order.

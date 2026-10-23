@@ -166,14 +166,24 @@ cops_svc_incidents_from_finding <- function(actor, finding_id) {
 #' Confirm a pending incident: apply the credit deduction atomically, then
 #' run the automatic-notification rule for the mapped template.
 cops_svc_incident_confirm <- function(actor, incident_id,
-                                      deduction = NULL) {
+                                      deduction = NULL,
+                                      impact_class = NULL) {
   if (!cops_is_permitted(actor, "reputation.incident.review"))
     return(cops_error("forbidden", "reputation.incident.review required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  if (!identical(inc$status, "pending"))
+  if (!inc$status %in% c("pending", "under_review"))
     return(cops_error("invalid_request",
-                      paste0("incident is ", inc$status, " not pending")))
+                      paste0("incident is ", inc$status,
+                             " — not open for review")))
+  imp <- cops_or_dash(impact_class,
+                      cops_or_dash(inc$impact_class, "policy_breach_only"))
+  if (!imp %in% c("policy_breach_only", "measured_degradation",
+                  "confirmed_disruption"))
+    return(cops_error("invalid_request", paste0(
+      "impact_class must be policy_breach_only, measured_degradation, ",
+      "or confirmed_disruption")))
+  inc$impact_class <- imp
   txn <- cops_credit_deduct_incident(inc, actor = cops_actor_name(actor),
                                      override = deduction)
   if (cops_txn_failed(txn) &&
@@ -181,9 +191,10 @@ cops_svc_incident_confirm <- function(actor, incident_id,
     return(cops_error("failed", cops_txn_reason(txn)))
   # Atomic pending→confirmed claim: a racing confirm that already
   # transitioned the row makes this one fail instead of double-counting.
-  claimed <- cops_incident_transition(incident_id, "pending", "confirmed",
+  claimed <- cops_incident_transition(incident_id,
+    c("pending", "under_review"), "confirmed",
     list(confirmed_by = cops_actor_name(actor),
-         confirmed_at = cops_users_now(),
+         confirmed_at = cops_users_now(), impact_class = imp,
          credit_txn_id = if (!is.null(txn)) txn$txn_id else inc$credit_txn_id))
   if (!isTRUE(claimed))
     return(cops_error("invalid_request",
@@ -214,19 +225,20 @@ cops_svc_incident_overturn <- function(actor, incident_id, reason) {
     return(cops_error("invalid_request", "review reason is required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  if (!identical(inc$status, "confirmed"))
-    return(cops_error("invalid_request", "only confirmed incidents overturn"))
+  if (!inc$status %in% c("confirmed", "appealed", "upheld"))
+    return(cops_error("invalid_request",
+                      "only incidents holding a deduction overturn"))
   txn <- cops_credit_reverse(inc$canonical_user_id, incident_id,
                              actor = cops_actor_name(actor),
                              reason = reason)
   if (cops_txn_failed(txn) &&
       !identical(cops_txn_reason(txn), "duplicate"))
     return(cops_error("failed", cops_txn_reason(txn)))
-  # Atomic confirmed→overturned claim so a racing overturn cannot
-  # double-restore (the reverse|incident_id dedupe key backstops this).
-  claimed <- cops_incident_transition(incident_id, "confirmed",
-                                      "overturned",
-                                      list(review_reason = reason))
+  # Atomic claim so a racing overturn cannot double-restore
+  # (the reverse|incident_id dedupe key backstops this).
+  claimed <- cops_incident_transition(
+    incident_id, c("confirmed", "appealed", "upheld"), "overturned",
+    list(review_reason = reason))
   if (!isTRUE(claimed))
     return(cops_error("invalid_request",
                       "incident is no longer confirmed"))
@@ -268,6 +280,110 @@ cops_svc_incident_resolve <- function(actor, incident_id, summary = NULL) {
                               resolution_summary =
                                 cops_or_dash(summary, "Resolved.")),
                             actor = cops_actor_name(actor))
+  cops_ok(incident = cops_incident_get(incident_id))
+}
+
+# --- Extended incident lifecycle -------------------------------------------
+# detected(pending) → under_review → confirmed | dismissed
+# confirmed → appealed → upheld | overturned ; non-pending → closed
+
+cops_svc_incident_mark_review <- function(actor, incident_id) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  if (!cops_incident_transition(incident_id, "pending", "under_review"))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status,
+                             " — not pending")))
+  cops_ok(incident = cops_incident_get(incident_id))
+}
+
+#' Dismiss a finding-turned-incident (false positive / not a violation).
+cops_svc_incident_dismiss <- function(actor, incident_id, reason) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  if (!nzchar(cops_or_dash(reason, "")))
+    return(cops_error("invalid_request", "dismiss reason is required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  if (!cops_incident_transition(incident_id, c("pending", "under_review"),
+                                "dismissed",
+                                list(dismissed_reason = reason)))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status,
+                             " — not open for dismissal")))
+  tryCatch(cops_audit_log("reputation.incident.dismiss",
+                          actor = cops_actor_name(actor),
+                          target = incident_id, result = reason),
+           error = function(e) NULL)
+  cops_ok(incident = cops_incident_get(incident_id))
+}
+
+#' Appeal a confirmed incident — the affected user (self-service) or staff.
+cops_svc_incident_appeal <- function(actor, incident_id, reason) {
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  owner <- cops_user_get(canonical_user_id = inc$canonical_user_id)
+  is_owner <- !is.null(owner) &&
+    identical(tolower(cops_or_dash(owner$network_id, "")),
+              tolower(cops_actor_name(actor)))
+  if (!is_owner &&
+      !cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden",
+                      "only the affected user or a reviewer may appeal"))
+  if (!nzchar(cops_or_dash(reason, "")))
+    return(cops_error("invalid_request", "appeal reason is required"))
+  if (!cops_incident_transition(incident_id, "confirmed", "appealed",
+      list(appeal_reason = reason, appealed_at = cops_users_now())))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status,
+                             " — only confirmed incidents appeal")))
+  tryCatch(cops_audit_log("reputation.incident.appeal",
+                          actor = cops_actor_name(actor),
+                          target = incident_id, result = reason),
+           error = function(e) NULL)
+  cops_ok(incident = cops_incident_get(incident_id))
+}
+
+#' Uphold an appealed incident — deduction stands, lifecycle continues.
+cops_svc_incident_uphold <- function(actor, incident_id, reason = NULL) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  if (!cops_incident_transition(incident_id, "appealed", "upheld",
+                                list(review_reason = reason)))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status,
+                             " — only appealed incidents uphold")))
+  tryCatch(cops_audit_log("reputation.incident.uphold",
+                          actor = cops_actor_name(actor),
+                          target = incident_id,
+                          result = cops_or_dash(reason, "upheld")),
+           error = function(e) NULL)
+  cops_ok(incident = cops_incident_get(incident_id))
+}
+
+#' Close any finalized incident — terminal bookkeeping state.
+cops_svc_incident_close <- function(actor, incident_id, note = NULL) {
+  if (!cops_is_permitted(actor, "reputation.incident.review"))
+    return(cops_error("forbidden", "reputation.incident.review required"))
+  inc <- cops_incident_get(incident_id)
+  if (is.null(inc)) return(cops_error("not_found", "incident not found"))
+  if (!cops_incident_transition(
+      incident_id, c("under_review", "confirmed", "dismissed", "appealed",
+                     "upheld", "overturned", "resolved"), "closed",
+      list(closed_at = cops_users_now(),
+           review_reason = cops_or_dash(note, inc$review_reason))))
+    return(cops_error("invalid_request",
+                      paste0("incident is ", inc$status,
+                             " — cannot close a pending incident")))
+  tryCatch(cops_audit_log("reputation.incident.close",
+                          actor = cops_actor_name(actor),
+                          target = incident_id,
+                          result = cops_or_dash(note, "closed")),
+           error = function(e) NULL)
   cops_ok(incident = cops_incident_get(incident_id))
 }
 
@@ -481,4 +597,64 @@ cops_svc_users_focus <- function(actor, network_id, node = NULL) {
     return(cops_error("not_found", "identity lookup failed on node agent"))
   cops_ok(canonical_user_id = user$canonical_user_id,
           network_id = user$network_id)
+}
+
+# --- Phase 6/7: reputation reads, activity, review router ------------------
+
+cops_svc_user_activity <- function(actor, canonical_user_id) {
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  is_owner <- identical(tolower(cops_or_dash(user$network_id, "")),
+                        tolower(cops_actor_name(actor)))
+  if (!is_owner && !cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  cops_ok(activity = cops_user_activity(canonical_user_id))
+}
+
+cops_svc_user_reputation <- function(actor, canonical_user_id) {
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  is_owner <- identical(tolower(cops_or_dash(user$network_id, "")),
+                        tolower(cops_actor_name(actor)))
+  if (!is_owner && !cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  cops_ok(reputation = cops_user_reputation(canonical_user_id))
+}
+
+cops_svc_reputation_groups <- function(actor) {
+  if (!cops_is_permitted(actor, "reputation.groups.view"))
+    return(cops_error("forbidden", "reputation.groups.view required"))
+  cops_ok(groups = cops_reputation_groups(),
+          min_members = COPS_GROUP_MIN_MEMBERS)
+}
+
+cops_svc_reputation_policies <- function(actor) {
+  if (!cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  cops_ok(active = cops_reputation_cfg(),
+          active_version = cops_reputation_policy_version(),
+          versions = DBI::dbGetQuery(con,
+            "SELECT version, active, created_at FROM reputation_policies
+             ORDER BY created_at DESC"))
+}
+
+#' Combined review action — the spec's POST .../review surface.
+cops_svc_incident_review <- function(actor, incident_id, action,
+                                     reason = NULL, deduction = NULL,
+                                     impact_class = NULL) {
+  switch(tolower(cops_or_dash(action, "")),
+    review   = cops_svc_incident_mark_review(actor, incident_id),
+    confirm  = cops_svc_incident_confirm(actor, incident_id, deduction,
+                                         impact_class),
+    dismiss  = cops_svc_incident_dismiss(actor, incident_id, reason),
+    uphold   = cops_svc_incident_uphold(actor, incident_id, reason),
+    overturn = cops_svc_incident_overturn(actor, incident_id, reason),
+    resolve  = cops_svc_incident_resolve(actor, incident_id, reason),
+    close    = cops_svc_incident_close(actor, incident_id, reason),
+    cops_error("invalid_request", paste0(
+      "action must be review, confirm, dismiss, uphold, overturn, ",
+      "resolve, or close")))
 }

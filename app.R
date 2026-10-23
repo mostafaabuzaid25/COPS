@@ -83,6 +83,7 @@ COPS_R_SOURCES_LATE <- c(
   "R/notification_ui.R",
   "R/user_store.R",
   "R/reputation.R",
+  "R/directory_ldap.R",
   "R/user_identity.R",
   "R/user_warning_templates.R",
   "R/user_warning_engine.R",

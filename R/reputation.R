@@ -17,6 +17,64 @@ COPS_CREDIT_MAX_DEDUCTION_PER_INCIDENT <- 25L
 COPS_CREDIT_SEVERITY_DEDUCTION <- list(
   INFO = 0L, WARNING = 2L, HIGH = 6L, CRITICAL = 12L)
 
+# Effective scoring rules — site `reputation:` block overrides the spec
+# defaults.  Every deduction records the policy version that produced it,
+# so the ledger can be reconstructed under historical rules.
+cops_reputation_cfg <- function() {
+  cfg <- tryCatch(cops_site()$reputation, error = function(e) NULL)
+  if (!is.list(cfg)) cfg <- list()
+  num <- function(x, d) {
+    v <- suppressWarnings(as.numeric(x))
+    if (length(v) == 0 || is.na(v)) d else v
+  }
+  list(
+    enabled = !identical(cfg$enabled, FALSE),
+    mode = cops_or_dash(cfg$mode, "observe_only"),
+    starting_credit = num(cfg$starting_credit, 100),
+    minimum_credit = num(cfg$minimum_credit, 0),
+    maximum_credit = num(cfg$maximum_credit, 100),
+    severity_points = modifyList(
+      COPS_CREDIT_SEVERITY_DEDUCTION,
+      lapply(cfg$severity_points %||% list(), function(x) as.integer(x))),
+    impact_multiplier = c(list(
+      policy_breach_only = 1.0, measured_degradation = 1.5,
+      confirmed_disruption = 2.0),
+      lapply(cfg$impact_multiplier %||% list(), as.numeric)),
+    repeat_multiplier = c(list(
+      first = 1.0, second = 1.25, third_or_more = 1.5),
+      lapply(cfg$repeat_multiplier %||% list(), as.numeric)),
+    repeat_window_days = num(cfg$repeat_window_days, 30),
+    max_points_per_incident = num(cfg$max_points_per_incident, 25),
+    confirmation_required = !identical(cfg$confirmation_required, FALSE),
+    automatic_sanctions = isTRUE(cfg$automatic_sanctions),
+    recovery = c(list(enabled = TRUE, requires_review = TRUE),
+                 cfg$recovery %||% list()))
+}
+
+#' Stable version id for the active rule set — identical rules collapse to
+#' one version.  `con` reuses the caller's write transaction so the version
+#' row can never contend on a second connection under BEGIN IMMEDIATE.
+cops_reputation_policy_version <- function(con = NULL) {
+  cfg <- cops_reputation_cfg()
+  body <- jsonlite::toJSON(cfg[c(
+    "severity_points", "impact_multiplier", "repeat_multiplier",
+    "repeat_window_days", "max_points_per_incident",
+    "starting_credit", "minimum_credit", "maximum_credit")],
+    auto_unbox = TRUE)
+  ver <- substr(as.character(openssl::sha256(body)), 1, 12)
+  own <- is.null(con)
+  if (own) {
+    cops_users_init()
+    con <- cops_users_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+  }
+  DBI::dbExecute(con, paste0(
+    "INSERT OR IGNORE INTO reputation_policies ",
+    "(version, rules_json, active, created_at) VALUES (?,?,1,?)"),
+    list(ver, as.character(body), cops_users_now()))
+  ver
+}
+
 COPS_REPUTATION_CATEGORIES <- list(
   list(min = 90L, label = "Good Standing"),
   list(min = 75L, label = "Advisory"),
@@ -51,15 +109,56 @@ cops_credit_clamp <- function(v) {
   max(COPS_CREDIT_MIN, min(COPS_CREDIT_MAX, v))
 }
 
-cops_credit_deduction_for <- function(severity, override = NULL) {
+#' Score a confirmed incident: severity base × impact class × repeat count,
+#' clamped to the per-incident cap.  `impact_class` is one of
+#' policy_breach_only / measured_degradation / confirmed_disruption;
+#' `repeat_count` is the number of prior confirmed incidents inside
+#' repeat_window_days (0 = first).  A reviewed override wins outright.
+cops_credit_deduction_for <- function(severity, override = NULL,
+                                      impact_class = NULL,
+                                      repeat_count = 0L) {
+  cfg <- cops_reputation_cfg()
+  cap <- as.integer(cfg$max_points_per_incident)
   if (!is.null(override)) {
-    return(max(0L, min(COPS_CREDIT_MAX_DEDUCTION_PER_INCIDENT,
+    return(max(0L, min(cap,
                        suppressWarnings(as.integer(override)) %||% 0L)))
   }
   sev <- toupper(cops_or_dash(severity, "INFO"))
-  val <- COPS_CREDIT_SEVERITY_DEDUCTION[[sev]]
-  if (is.null(val)) val <- 0L
-  max(0L, min(COPS_CREDIT_MAX_DEDUCTION_PER_INCIDENT, as.integer(val)))
+  base <- cfg$severity_points[[sev]]
+  if (is.null(base)) base <- 0L
+  imp <- cops_or_dash(impact_class, "policy_breach_only")
+  imp_m <- cfg$impact_multiplier[[imp]]
+  if (is.null(imp_m)) imp_m <- cfg$impact_multiplier$policy_breach_only
+  rc <- suppressWarnings(as.integer(repeat_count)) %||% 0L
+  rep_key <- if (rc <= 0L) "first" else if (rc == 1L) "second"
+             else "third_or_more"
+  rep_m <- cfg$repeat_multiplier[[rep_key]]
+  if (is.null(rep_m)) rep_m <- 1.0
+  pts <- round(as.numeric(base) * as.numeric(imp_m) * as.numeric(rep_m))
+  max(0L, min(cap, as.integer(pts)))
+}
+
+#' Count of the user's confirmed incidents inside the repeat window —
+#' drives the repeat multiplier at confirm time.
+cops_incident_repeat_count <- function(canonical_user_id,
+                                       exclude_incident = NULL) {
+  cfg <- cops_reputation_cfg()
+  # Read-only path: open the store without running schema DDL so a caller
+  # racing another writer's IMMEDIATE txn never trips a spurious lock.
+  path <- tryCatch(cops_site()$users_db, error = function(e) "")
+  if (!nzchar(cops_or_dash(path, "")))
+    path <- file.path(tempdir(), "cops-users.sqlite")
+  con <- cops_sqlite_open(path)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  since <- format(Sys.time() - cfg$repeat_window_days * 86400,
+                  "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  row <- DBI::dbGetQuery(con, paste0(
+    "SELECT COUNT(*) n FROM incidents WHERE canonical_user_id = ? ",
+    "AND status IN ('confirmed','upheld') AND confirmed_at >= ? ",
+    "AND incident_id != ?"),
+    list(canonical_user_id, since,
+         cops_or_dash(exclude_incident, "")))
+  suppressWarnings(as.integer(row$n[1])) %||% 0L
 }
 
 #' Atomically apply a credit transaction.  `points` is the signed delta
@@ -74,7 +173,8 @@ cops_credit_apply <- function(canonical_user_id, kind, points,
                               dedupe_key = NULL, reverses_txn = NULL,
                               absolute = NULL) {
   if (!nzchar(cops_or_dash(canonical_user_id, ""))) return(NULL)
-  kind <- match.arg(kind, c("initial", "deduct", "adjust", "reset", "reverse"))
+  kind <- match.arg(kind, c("initial", "deduct", "adjust", "reset",
+                            "reverse", "observe"))
   cops_users_init()
   con <- cops_users_db()
   DBI::dbExecute(con, "BEGIN IMMEDIATE")
@@ -104,16 +204,18 @@ cops_credit_apply <- function(canonical_user_id, kind, points,
   applied <- as.integer(after - before)
   txn_id <- cops_users_txn_id("txn")
   now <- cops_users_now()
+  pver <- tryCatch(cops_reputation_policy_version(con),
+                   error = function(e) NULL)
   DBI::dbExecute(con, paste0(
     "INSERT INTO credit_ledger (txn_id, canonical_user_id, incident_id, ",
     "kind, points, credit_before, credit_after, actor, reason, ref, ",
-    "dedupe_key, reverses_txn, created_at) ",
-    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+    "dedupe_key, reverses_txn, policy_version, created_at) ",
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
     list(txn_id, canonical_user_id, cops_users_na(incident_id), kind,
          applied, before, after,
          cops_or_dash(actor, ""), cops_or_dash(reason, ""),
          cops_or_dash(ref, ""), cops_users_na(dedupe_key),
-         cops_users_na(reverses_txn), now))
+         cops_users_na(reverses_txn), cops_users_na(pver), now))
   DBI::dbExecute(con,
     "UPDATE users SET reputation_credit=?, updated_at=? WHERE canonical_user_id=?",
     list(after, now, canonical_user_id))
@@ -126,9 +228,24 @@ cops_credit_apply <- function(canonical_user_id, kind, points,
 }
 
 #' Deduct credit for a confirmed incident.  Idempotent per incident.
+#' In `observe_only` mode no balance moves — an `observe` ledger row pins
+#' the would-be deduction under the active policy version for backtesting.
 cops_credit_deduct_incident <- function(incident, actor = NULL,
                                       override = NULL) {
-  deduct <- cops_credit_deduction_for(incident$severity, override)
+  rc <- cops_incident_repeat_count(incident$canonical_user_id,
+                                   exclude_incident = incident$incident_id)
+  deduct <- cops_credit_deduction_for(
+    incident$severity, override,
+    impact_class = cops_or_dash(incident$impact_class, "policy_breach_only"),
+    repeat_count = rc)
+  if (identical(cops_reputation_cfg()$mode, "observe_only"))
+    return(cops_credit_apply(
+      incident$canonical_user_id, "observe", 0L,
+      incident_id = incident$incident_id, actor = actor,
+      reason = paste0("Confirmed incident ", incident$incident_id,
+                      " (observe_only — no deduction applied)"),
+      ref = paste0("would_deduct:", -deduct),
+      dedupe_key = paste0("deduct|", incident$incident_id)))
   cops_credit_apply(
     incident$canonical_user_id, "deduct", -deduct,
     incident_id = incident$incident_id, actor = actor,

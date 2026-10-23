@@ -205,3 +205,38 @@ cops_api_warn_resend <- function(params, actor, ctx, captures) {
 cops_api_warn_deliveries <- function(params, actor, ctx, captures) {
   cops_users_respond(cops_svc_warn_deliveries(actor, params$user_id), ctx)
 }
+
+# --- Phase 7: reputation/activity/review/appeal/groups/policies -------------
+
+cops_api_users_activity <- function(params, actor, ctx, captures) {
+  cops_users_respond(cops_svc_user_activity(actor, captures[[1L]]), ctx)
+}
+
+cops_api_users_reputation <- function(params, actor, ctx, captures) {
+  cops_users_respond(cops_svc_user_reputation(actor, captures[[1L]]), ctx)
+}
+
+cops_api_incidents_review <- function(params, actor, ctx, captures) {
+  body <- if (exists("cops_api_body", mode = "function"))
+    cops_api_body(ctx$req) else params
+  cops_users_respond(cops_svc_incident_review(
+    actor, captures[[1L]], body$action %||% params$action,
+    reason = body$reason %||% body$summary,
+    deduction = body$deduction,
+    impact_class = body$impact_class), ctx)
+}
+
+cops_api_incidents_appeal <- function(params, actor, ctx, captures) {
+  body <- if (exists("cops_api_body", mode = "function"))
+    cops_api_body(ctx$req) else params
+  cops_users_respond(cops_svc_incident_appeal(
+    actor, captures[[1L]], body$reason %||% params$reason), ctx)
+}
+
+cops_api_reputation_groups <- function(params, actor, ctx, captures) {
+  cops_users_respond(cops_svc_reputation_groups(actor), ctx)
+}
+
+cops_api_reputation_policies <- function(params, actor, ctx, captures) {
+  cops_users_respond(cops_svc_reputation_policies(actor), ctx)
+}

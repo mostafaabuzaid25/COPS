@@ -136,23 +136,88 @@ cops_user_identity_normalize <- function(rec, source = "", node = "",
     sync_status = "ok")
 }
 
-#' Resolve a user and upsert into the canonical registry.  Identity data
-#' is fetched only through the read-only agent user-lookup API on the
-#' protected node — the management host's own NSS is used solely when the
-#' deployment explicitly opts in via COPS_USERS_LOCAL_NSS (dev/test only).
+#' Resolve a user and upsert into the canonical registry.
+#'
+#' Source contract (provenance stays distinct per spec):
+#'  - unix identity (uid/gid/groups/slurm) comes only from the protected
+#'    node's agent user-lookup API — or management-host NSS when the
+#'    deployment explicitly opts in via COPS_USERS_LOCAL_NSS (dev/test).
+#'  - directory attributes (display name, mail, title, department) come from
+#'    the read-only CWRU LDAP adapter (site `directory:` block); a
+#'    directory-provided mail address is institutionally verified.
+#' A node-only unix record and a directory-only profile are both valid; a
+#' full profile merges both, each with its own provenance row.
 cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
-                           actor = NULL) {
-  rec <- if (!is.null(asset)) {
-    cops_user_lookup_agent(asset, username, fetch_fn = fetch_fn)
+                           ldap_fn = NULL, actor = NULL) {
+  err <- "agent_required"
+  rec <- NULL
+  if (!is.null(asset)) {
+    rec <- cops_user_lookup_agent(asset, username, fetch_fn = fetch_fn)
+    if (!cops_lookup_failed(rec)) err <- NULL
+    else err <- cops_lookup_error(rec)
   } else if (isTRUE(tryCatch(cops_site()$users_local_nss,
                              error = function(e) FALSE))) {
-    cops_user_lookup_local(username)
-  } else {
-    cops_lookup_fail("agent_required")
+    rec <- cops_user_lookup_local(username)
+    if (!cops_lookup_failed(rec)) err <- NULL
+    else err <- cops_lookup_error(rec)
   }
-  if (cops_lookup_failed(rec))
-    return(list(ok = FALSE, error_code = cops_lookup_error(rec)))
+  unix_src <- if (is.null(rec) || cops_lookup_failed(rec)) ""
+              else cops_or_dash(rec$directory_source, "")
+
+  ldap_ok <- FALSE
+  ldap_rec <- NULL
+  dcfg <- tryCatch(cops_directory_cfg(), error = function(e) NULL)
+  if (!is.null(dcfg) && isTRUE(dcfg$enabled)) {
+    existing <- cops_user_get(network_id = username)
+    age_s <- suppressWarnings(as.numeric(difftime(
+      Sys.time(),
+      as.POSIXct(cops_or_dash(existing$synced_at, ""),
+                 format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"),
+      units = "secs")))
+    fresh <- !is.null(existing) && !is.na(age_s) &&
+      age_s < dcfg$cache_ttl &&
+      grepl(cops_or_dash(dcfg$provider, "cwru_ldap"),
+            cops_or_dash(existing$directory_source, ""), fixed = TRUE)
+    if (!fresh) {
+      ldap_rec <- cops_directory_lookup(username, run_fn = ldap_fn)
+      ldap_ok <- !cops_lookup_failed(ldap_rec)
+    } else {
+      ldap_ok <- TRUE   # cached directory attributes still fresh
+    }
+  }
+  if (ldap_ok && !is.null(ldap_rec)) {
+    ldap_rec$enrich_only <- TRUE
+    if (is.null(rec) || cops_lookup_failed(rec)) {
+      rec <- ldap_rec                     # directory-only profile
+      err <- NULL
+    } else {
+      rec <- cops_directory_enrich(rec, ldap_rec)
+    }
+  }
+  if (is.null(rec) || cops_lookup_failed(rec)) {
+    # Both live sources failed — fall back to the stored profile if one
+    # exists (stale truth beats a hard failure for review workflows).
+    if (!is.null(existing))
+      return(list(ok = TRUE, stale = TRUE,
+                  canonical_user_id = existing$canonical_user_id,
+                  user = existing))
+    return(list(ok = FALSE, error_code = err))
+  }
+
   cuid <- cops_user_upsert(rec)
+  if (isTRUE(nzchar(cops_or_dash(cuid, "")))) {
+    if (nzchar(unix_src) && grepl("nss", unix_src))
+      cops_user_identity_link(
+        cuid, unix_src,
+        cluster = cops_or_dash(asset$cluster, ""), node = cops_or_dash(
+          asset$hostname, asset$name %||% ""),
+        uid = rec$uid, gid = rec$gid,
+        groups = tryCatch(jsonlite::fromJSON(rec$groups_json),
+                          error = function(e) character(0)))
+    if (ldap_ok)
+      cops_user_identity_link(cuid, cops_or_dash(
+        dcfg$provider, "cwru_ldap"))
+  }
   tryCatch(cops_audit_log("user.sync", actor = actor, target = username,
                           result = "ok"), error = function(e) NULL)
   list(ok = TRUE, canonical_user_id = cuid,

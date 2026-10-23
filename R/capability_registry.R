@@ -152,7 +152,7 @@ COPS_CAPABILITY_REGISTRY <- list(
   list(id = "user.profile.view", user_facing = TRUE,
        permission = "user.profile.view",
        ui_surface = "workloads/userdir",
-       control = "userdir_table",
+       control = "userdir_card",
        browser_test = "workloads-basic"),
   list(id = "user.profile.manage", user_facing = TRUE,
        permission = "user.profile.manage",

@@ -40,9 +40,10 @@ expect(grepl("cops_svc_incidents_from_finding\\(who\\(\\), fid\\)", ui_txt),
        "notify observer calls incidents_from_finding service")
 expect(grepl("userdir_focus\\(cuid\\)", ui_txt),
        "notify observer pushes canonical user id to userdir focus")
-expect(grepl('updateTabsetPanel\\(session, "workload_tabs",\\s*selected = "userdir"',
-             ui_txt),
-       "notify observer switches to the User Directory tab")
+expect(!grepl('value = "userdir"', ui_txt),
+       "standalone User Directory tab is gone")
+expect(grepl("cops_user_dir_ui\\(ns\\(\"userdir\"\\)\\)", ui_txt),
+       "profile card output is embedded in the violations body")
 expect(!grepl("cops_notify_queue|sendmail|cops_svc_warn_send\\(who\\(\\), fid",
               ui_txt),
        "notify observer never queues or sends mail directly")

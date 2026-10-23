@@ -98,6 +98,11 @@ cops_users_init <- function() {
       created_at TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_credit_ledger_user
       ON credit_ledger(canonical_user_id)",
+    "CREATE TABLE IF NOT EXISTS reputation_policies (
+      version TEXT PRIMARY KEY,
+      rules_json TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT)",
     "CREATE TABLE IF NOT EXISTS warning_templates (
       template_id TEXT PRIMARY KEY,
       name TEXT,
@@ -149,7 +154,20 @@ cops_users_migrate <- function(con) {
     if (!(col %in% cols)) DBI::dbExecute(con, ddl)
   }
   add_col("users", "training_json", "ALTER TABLE users ADD COLUMN training_json TEXT")
+  add_col("users", "ldap_dn", "ALTER TABLE users ADD COLUMN ldap_dn TEXT")
   add_col("incidents", "policy_name", "ALTER TABLE incidents ADD COLUMN policy_name TEXT")
+  add_col("incidents", "impact_class",
+          "ALTER TABLE incidents ADD COLUMN impact_class TEXT DEFAULT 'policy_breach_only'")
+  add_col("incidents", "appeal_reason",
+          "ALTER TABLE incidents ADD COLUMN appeal_reason TEXT")
+  add_col("incidents", "appealed_at",
+          "ALTER TABLE incidents ADD COLUMN appealed_at TEXT")
+  add_col("incidents", "dismissed_reason",
+          "ALTER TABLE incidents ADD COLUMN dismissed_reason TEXT")
+  add_col("incidents", "closed_at",
+          "ALTER TABLE incidents ADD COLUMN closed_at TEXT")
+  add_col("credit_ledger", "policy_version",
+          "ALTER TABLE credit_ledger ADD COLUMN policy_version TEXT")
   invisible(TRUE)
 }
 
@@ -250,10 +268,30 @@ cops_user_upsert <- function(rec) {
       email_verified <- existing$email_verified[1]
       email_source <- existing$email_source[1]
     }
+    if (isTRUE(rec$enrich_only)) {
+      # Directory enrichment fills only empty fields — never clobbers the
+      # unix/Slurm attributes the node agent owns.
+      DBI::dbExecute(con, paste0(
+        "UPDATE users SET ",
+        "display_name=COALESCE(NULLIF(?,''),display_name), ",
+        "email=?, email_verified=?, email_source=?, ",
+        "title=COALESCE(NULLIF(?,''),title), ",
+        "department=COALESCE(NULLIF(?,''),department), ",
+        "directory_source=?, ldap_dn=COALESCE(?,ldap_dn), ",
+        "synced_at=?, sync_status=?, updated_at=? ",
+        "WHERE canonical_user_id=?"),
+        list(cops_users_na(rec$display_name), cops_users_na(email),
+             email_verified, cops_users_na(email_source),
+             cops_users_na(rec$title), cops_users_na(rec$department),
+             cops_or_dash(rec$directory_source, ""),
+             cops_users_na(rec$ldap_dn),
+             now, cops_or_dash(rec$sync_status, "ok"), now, cuid))
+    } else {
     DBI::dbExecute(con, paste0(
       "UPDATE users SET display_name=?, email=?, email_verified=?, ",
       "email_source=?, title=?, department=?, uid=?, gid=?, primary_group=?, ",
       "groups_json=?, slurm_json=?, clusters_json=?, directory_source=?, ",
+      "ldap_dn=COALESCE(?,ldap_dn), ",
       "synced_at=?, sync_status=?, training_json=?, updated_at=? ",
       "WHERE canonical_user_id=?"),
       list(cops_users_na(rec$display_name), cops_users_na(email),
@@ -265,16 +303,18 @@ cops_user_upsert <- function(rec) {
            cops_or_dash(rec$slurm_json, "[]"),
            cops_or_dash(rec$clusters_json, "[]"),
            cops_or_dash(rec$directory_source, ""),
+           cops_users_na(rec$ldap_dn),
            now, cops_or_dash(rec$sync_status, "ok"),
            cops_or_dash(rec$training_json, "{}"), now, cuid))
+    }
   } else {
     DBI::dbExecute(con, paste0(
       "INSERT INTO users (canonical_user_id, network_id, display_name, ",
       "email, email_verified, email_source, title, department, uid, gid, ",
       "primary_group, groups_json, slurm_json, clusters_json, ",
-      "directory_source, synced_at, sync_status, training_json, ",
+      "directory_source, ldap_dn, synced_at, sync_status, training_json, ",
       "created_at, updated_at) ",
-      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       list(cuid, rec$network_id, cops_users_na(rec$display_name),
            cops_users_na(email), email_verified,
            cops_users_na(email_source), cops_users_na(rec$title),
@@ -284,11 +324,39 @@ cops_user_upsert <- function(rec) {
            cops_or_dash(rec$groups_json, "[]"),
            cops_or_dash(rec$slurm_json, "[]"),
            cops_or_dash(rec$clusters_json, "[]"),
-           cops_or_dash(rec$directory_source, ""), now,
+           cops_or_dash(rec$directory_source, ""),
+           cops_users_na(rec$ldap_dn), now,
            cops_or_dash(rec$sync_status, "ok"),
            cops_or_dash(rec$training_json, "{}"), now, now))
   }
   cuid
+}
+
+#' Record one verified identity-source observation (agent NSS on a node,
+#' institutional LDAP, or local NSS).  Provenance rows are keyed
+#' (canonical_user_id, source, cluster, node) and refreshed on sync.
+cops_user_identity_link <- function(canonical_user_id, source,
+                                    cluster = NULL, node = NULL,
+                                    uid = NULL, gid = NULL,
+                                    groups = character(0)) {
+  if (!nzchar(cops_or_dash(canonical_user_id, ""))) return(invisible(FALSE))
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbExecute(con, paste0(
+    "INSERT INTO user_identities (canonical_user_id, cluster, node, ",
+    "source, uid, gid, groups_json, synced_at) ",
+    "VALUES (?,?,?,?,?,?,?,?) ",
+    "ON CONFLICT(canonical_user_id, cluster, node) DO UPDATE SET ",
+    "source=excluded.source, uid=excluded.uid, gid=excluded.gid, ",
+    "groups_json=excluded.groups_json, synced_at=excluded.synced_at"),
+    list(canonical_user_id,
+         cops_or_dash(cluster, ""), cops_or_dash(node, ""),
+         cops_or_dash(source, ""), cops_users_naint(uid),
+         cops_users_naint(gid),
+         jsonlite::toJSON(groups %||% character(0), auto_unbox = TRUE),
+         cops_users_now()))
+  invisible(TRUE)
 }
 
 cops_user_set_email <- function(canonical_user_id, email, verified, source,
@@ -440,4 +508,99 @@ cops_incident_set_status <- function(incident_id, status, fields = list()) {
     paste0("UPDATE incidents SET ", sets, " WHERE incident_id = ?"),
     c(lapply(unname(fields), cops_users_na), list(incident_id)))
   invisible(TRUE)
+}
+
+# ---------------------------------------------------------------------------
+# Group reliability aggregates (Phase 6) — operational performance per verified
+# membership group, never personal compliance.  Small groups are suppressed so
+# aggregates can never single out an individual.
+
+COPS_GROUP_MIN_MEMBERS <- 5L
+
+#' Aggregate confirmed incidents and credit over each verified membership
+#' group (from user_identities groups_json + agent/NSS group claims).
+#' Rates are per member — the fleet lacks a per-group job-hours denominator
+#' today, so the standardized unit is incidents-per-member, which is
+#' scale-free and fair.  Groups below COPS_GROUP_MIN_MEMBERS are reported
+#' suppressed rather than exposed.
+cops_reputation_groups <- function() {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  rows <- DBI::dbGetQuery(con, paste0(
+    "SELECT canonical_user_id, groups_json FROM user_identities ",
+    "WHERE source IN ('agent_nss','local_nss')"))
+  members <- list()
+  if (nrow(rows)) for (i in seq_len(nrow(rows))) {
+    gs <- tryCatch(jsonlite::fromJSON(rows$groups_json[i]),
+                   error = function(e) character(0))
+    for (g in unique(gs))
+      members[[g]] <- unique(c(members[[g]], rows$canonical_user_id[i]))
+  }
+  out <- lapply(names(members), function(g) {
+    ids <- members[[g]]
+    n <- length(ids)
+    if (n < COPS_GROUP_MIN_MEMBERS)
+      return(list(group = g, members = n, suppressed = TRUE,
+                  confirmed_incidents = NA_integer_,
+                  incidents_per_member = NA_real_,
+                  mean_credit = NA_real_))
+    ph <- paste(rep("?", n), collapse = ",")
+    agg <- DBI::dbGetQuery(con, paste0(
+      "SELECT COUNT(*) inc, AVG(u.reputation_credit) mc ",
+      "FROM users u LEFT JOIN incidents i ",
+      "ON i.canonical_user_id = u.canonical_user_id ",
+      "AND i.status IN ('confirmed','upheld') ",
+      "WHERE u.canonical_user_id IN (", ph, ")"), as.list(ids))
+    credits <- DBI::dbGetQuery(con, paste0(
+      "SELECT reputation_credit FROM users WHERE canonical_user_id IN (",
+      ph, ")"), as.list(ids))
+    list(group = g, members = n, suppressed = FALSE,
+         confirmed_incidents = as.integer(agg$inc[1] %||% 0L),
+         incidents_per_member = round(
+           (agg$inc[1] %||% 0) / n, 3),
+         mean_credit = round(mean(credits$reputation_credit,
+                                  na.rm = TRUE), 1))
+  })
+  out[order(vapply(out, function(x) x$group, character(1)))]
+}
+
+#' One user's operational picture: findings, incidents, ledger, notices.
+cops_user_activity <- function(canonical_user_id, limit = 50) {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  inc <- DBI::dbGetQuery(con, paste0(
+    "SELECT incident_id, finding_id, policy_id, severity, status, node, ",
+    "created_at, confirmed_at FROM incidents WHERE canonical_user_id = ? ",
+    "ORDER BY created_at DESC LIMIT ?"),
+    list(canonical_user_id, as.integer(limit)))
+  notices <- DBI::dbGetQuery(con, paste0(
+    "SELECT notice_id, template_id, notice_severity, credit_before, ",
+    "credit_after, origin, status, queued_at FROM user_notice_log ",
+    "WHERE canonical_user_id = ? ORDER BY queued_at DESC LIMIT ?"),
+    list(canonical_user_id, as.integer(limit)))
+  list(incidents = inc, notices = notices,
+       ledger = cops_credit_history(canonical_user_id, limit))
+}
+
+#' Reputation summary: balance, category, counts, active policy version.
+cops_user_reputation <- function(canonical_user_id) {
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(NULL)
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  agg <- DBI::dbGetQuery(con, paste0(
+    "SELECT status, COUNT(*) n FROM incidents WHERE canonical_user_id = ? ",
+    "GROUP BY status"), list(canonical_user_id))
+  counts <- as.list(setNames(agg$n, agg$status))
+  list(canonical_user_id = canonical_user_id,
+       credit = as.integer(user$reputation_credit),
+       category = cops_reputation_category(user$reputation_credit),
+       confirmed_violations = as.integer(user$confirmed_violations),
+       incident_counts = counts,
+       policy_version = tryCatch(cops_reputation_policy_version(),
+                                 error = function(e) NULL),
+       policy_mode = cops_reputation_cfg()$mode)
 }

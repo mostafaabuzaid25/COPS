@@ -139,3 +139,10 @@
   .cops-usercard-grid { grid-template-columns: 1fr; }
   .cops-usercard-stats { gap: 20px; flex-wrap: wrap; }
 }
+.cops-usercard-wrap { position: relative; margin-bottom: 14px; }
+.cops-usercard-close {
+  position: absolute; top: 10px; right: 12px; z-index: 2;
+  border: 0; background: transparent; font-size: 18px; line-height: 1;
+  padding: 4px 8px; cursor: pointer; opacity: .55;
+}
+.cops-usercard-close:hover { opacity: 1; }
