@@ -726,14 +726,13 @@ async function waitBadge(page, re, timeout) {
   }, { n: 0, cmds: [], text: '' }, 15000);
   const hostCmd = genOut.cmds[0] || '';
   const ipCmd = genOut.cmds[1] || '';
-  check('hostname + IP install commands rendered', genOut.n === 2,
+  // One merged line is rendered — the name fetch with the management-IP
+  // fallback in the same pipe group covers DNS and no-DNS nodes.
+  check('single merged install command rendered', genOut.n === 1,
         genOut.n + ' pre blocks: ' + genOut.cmds.join(' ## ').slice(0, 160));
-  check('normal command is the plain HTTP line',
-        /^curl -fsSL http:\/\/\S+:3836\/cops-agent\.sh \| sudo bash$/.test(hostCmd.trim()),
-        hostCmd.slice(0, 140));
-  check('no-DNS command is the plain HTTP line by mgmt IP',
-        /^curl -fsSL http:\/\/10\.0\.0\.5:3836\/cops-agent\.sh \| sudo bash$/.test(ipCmd.trim()),
-        ipCmd.slice(0, 140));
+  check('merged command tries name then falls back to mgmt IP',
+        /^\{ curl -fsSL http:\/\/\S+:3836\/cops-agent\.sh \|\| curl -fsSL http:\/\/\d+\.\d+\.\d+\.\d+:3836\/cops-agent\.sh; \} \| sudo bash/.test(hostCmd.trim()),
+        hostCmd.slice(0, 160));
   check('no bst- token in rendered commands',
         !/bst-[0-9a-f]/i.test(genOut.text));
   check('no repo/enr token in rendered commands',
@@ -745,16 +744,16 @@ async function waitBadge(page, re, timeout) {
         !genOut.cmds.some(c => /etc\/hosts/.test(c)));
   check('commands stay short (one line each)',
         genOut.cmds.every(c => c.trim().split('\n').length === 1 &&
-                               c.trim().length < 120),
+                               c.trim().length < 170),
         genOut.cmds.map(c => c.length).join(','));
-  // Copy buttons exist for each rendered command.
+  // Copy buttons exist for the rendered command.
   const copyInfo = await evalSafe(page, () => {
     const btns = Array.from(document.querySelectorAll('[id*="install_out"] button'))
       .filter(b => /copy/i.test(b.innerText || '') &&
                    /clipboard/.test(b.getAttribute('onclick') || ''));
     return btns.length;
   }, 0, 10000);
-  check('copy buttons wired to clipboard', copyInfo >= 2,
+  check('copy buttons wired to clipboard', copyInfo >= 1,
         'count=' + copyInfo);
   // Copy handler smoke-test: the onclick payload is the command itself.
   const copyPayload = await evalSafe(page, () => {

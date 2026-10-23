@@ -927,5 +927,81 @@ class DesiredStateTests(unittest.TestCase):
              upd.update_agent) = saved
 
 
+class MgmtHostsPinTests(unittest.TestCase):
+    """heartbeat._sync_mgmt_hosts_pin — the tagged /etc/hosts record for
+    DNS-less nodes: append only when the name cannot resolve, refresh to
+    the current proven edge_ip, never touch untagged lines."""
+
+    def _cfg(self, server, edge_ip):
+        class _C(object):
+            pass
+        c = _C()
+        c.server = server
+        c.edge_ip = edge_ip
+        return c
+
+    def _hosts(self, lines=None):
+        fd, path = tempfile.mkstemp(prefix="cops-hosts-")
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines or ["127.0.0.1 localhost"]) + "\n")
+        self.addCleanup(os.unlink, path)
+        return path
+
+    def _read(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0,
+                         "hosts pin requires root")
+    def test_no_record_when_name_resolves(self):
+        from cops_agent import heartbeat
+        path = self._hosts()
+        heartbeat._sync_mgmt_hosts_pin(
+            self._cfg("https://localhost:3836", "10.9.9.9"), path)
+        self.assertNotIn("cops-agent", self._read(path))
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0,
+                         "hosts pin requires root")
+    def test_record_appended_when_name_unresolvable(self):
+        from cops_agent import heartbeat
+        path = self._hosts()
+        heartbeat._sync_mgmt_hosts_pin(
+            self._cfg("https://no-such-edge.invalid:3836", "10.9.9.9"),
+            path)
+        body = self._read(path)
+        self.assertIn("10.9.9.9\tno-such-edge.invalid # cops-agent",
+                      body)
+        self.assertIn("127.0.0.1 localhost", body)
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0,
+                         "hosts pin requires root")
+    def test_record_refreshes_to_new_edge_ip(self):
+        from cops_agent import heartbeat
+        path = self._hosts([
+            "127.0.0.1 localhost",
+            "10.9.9.8\tno-such-edge.invalid # cops-agent"])
+        heartbeat._sync_mgmt_hosts_pin(
+            self._cfg("https://no-such-edge.invalid:3836", "10.9.9.9"),
+            path)
+        body = self._read(path)
+        self.assertIn("10.9.9.9\tno-such-edge.invalid # cops-agent", body)
+        self.assertNotIn("10.9.9.8", body)
+        # Second call with the same proven IP is a no-op.
+        before = self._read(path)
+        heartbeat._sync_mgmt_hosts_pin(
+            self._cfg("https://no-such-edge.invalid:3836", "10.9.9.9"),
+            path)
+        self.assertEqual(before, self._read(path))
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0,
+                         "hosts pin requires root")
+    def test_no_edge_ip_never_writes(self):
+        from cops_agent import heartbeat
+        path = self._hosts()
+        heartbeat._sync_mgmt_hosts_pin(
+            self._cfg("https://no-such-edge.invalid:3836", ""), path)
+        self.assertNotIn("cops-agent", self._read(path))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

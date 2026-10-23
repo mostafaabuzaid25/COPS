@@ -913,20 +913,13 @@ cops_agent_server <- function(id, actor) {
         div(class = "cops-agent-install-hint",
           "Agent profile: Auto detect — the agent identifies its role from real machine facts (hardware, virtualization, storage, Slurm), never hostname patterns."),
         shiny::tags$p(class = "cops-muted",
-          shiny::tags$strong("Normal:")),
+          shiny::tags$strong("Install command (works with or without DNS):")),
         div(class = "cops-ds-code-block",
           shiny::tags$pre(class = "cops-agent-bootstrap",
                           cmds$hostname)),
         copy_btn(cmds$hostname),
         shiny::tags$p(class = "cops-muted", style = "margin-top:10px",
-          shiny::tags$strong("No DNS / direct IP:")),
-        if (nzchar(cmds$direct_ip)) tagList(
-          div(class = "cops-ds-code-block",
-            shiny::tags$pre(class = "cops-agent-bootstrap",
-                            cmds$direct_ip)),
-          copy_btn(cmds$direct_ip)) else
-          cops_ds_alert(
-            "No management IP configured — set site mgmt_ip for the no-DNS command.", "warn"),
+          "On a node with no DNS the installer pins a tagged /etc/hosts record to the proven edge address so the management name resolves."),
         shiny::tags$details(class = "cops-advanced", shiny::tags$summary(
           "How the first bootstrap is secured"),
           shiny::tags$ul(class = "cops-agent-adv",
@@ -941,8 +934,7 @@ cops_agent_server <- function(id, actor) {
                 cmds$signed_by)) else NULL)),
         shiny::p(class = "cops-muted", style = "margin-top:8px",
           "Progress appears in Jobs as the node reports each stage ",
-          "(network selection, profile detection, enrollment, verify). ",
-          "/etc/hosts is never touched."))
+          "(network selection, profile detection, enrollment, verify)."))
     })
 
     repokeys <- shiny::reactiveVal(data.frame())

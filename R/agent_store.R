@@ -2214,14 +2214,25 @@ cops_agent_install_commands <- function(actor = "") {
   sig <- cops_install_sig_mint(actor)
   suffix <- if (nzchar(sig))
     sprintf(" -s -- --install-sig %s", sig) else ""
+  host_line <- sprintf(
+    "curl -fsSL http://%s:%s/cops-agent.sh", host, port)
+  ip_line <- if (nzchar(ip) && !identical(ip, host)) sprintf(
+    "curl -fsSL http://%s:%s/cops-agent.sh", ip, port) else ""
   list(
-    hostname = sprintf(
-      "curl -fsSL http://%s:%s/cops-agent.sh | sudo bash%s",
-      host, port, suffix),
+    # ONE line for every node: fetch by name first, fall back to the
+    # management IP when the name does not resolve.  The braces make the
+    # fallback feed the same pipe — a failed first curl (DNS-less node)
+    # can never deliver an empty script to bash.
+    hostname = if (nzchar(ip_line)) sprintf(
+      "{ %s || %s; } | sudo bash%s", host_line, ip_line, suffix)
+    else sprintf("%s | sudo bash%s", host_line, suffix),
     # No-DNS installs fetch the SAME installer by IP — the first GET is
     # HTTP so no TLS hostname verification is involved; the installer
     # learns the canonical mgmt name/IP from the served placeholders and
-    # the bootstrap-begin response, then runs HTTPS from there.
+    # the bootstrap-begin response, then runs HTTPS from there.  On a
+    # node where the management name does not resolve at all the
+    # installer also appends a tagged /etc/hosts record pinned to the
+    # proven edge address.
     direct_ip = if (nzchar(ip)) sprintf(
       "curl -fsSL http://%s:%s/cops-agent.sh | sudo bash%s",
       ip, port, suffix) else "",

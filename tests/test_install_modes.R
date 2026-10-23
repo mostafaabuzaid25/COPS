@@ -47,15 +47,17 @@ check <- function(cond, label) {
 cops_agent_edge_display <- function() "https://mgmt.example.test:3836"
 cops_mgmt_ip <- function() "10.0.0.5"
 
-# -- 7. normal command is a single short line -----------------------------
+# -- 7. normal command is a single line that fits DNS and no-DNS ----------
 cmd_h <- cops_agent_install_command(mode = "hostname")
 check(isTRUE(cmd_h$ok), "7. hostname mode ok")
-check(nchar(cmd_h$command) < 120,
-      sprintf("7. normal command stays short (%d chars)",
+check(nchar(cmd_h$command) < 170,
+      sprintf("7. merged command stays one short line (%d chars)",
               nchar(cmd_h$command)))
+check(!grepl("\n", cmd_h$command, fixed = TRUE),
+      "7. merged command is a single line")
 check(identical(cmd_h$command,
-                "curl -fsSL http://mgmt.example.test:3836/cops-agent.sh | sudo bash"),
-      "7. normal command is the plain HTTP bootstrap line")
+    "{ curl -fsSL http://mgmt.example.test:3836/cops-agent.sh || curl -fsSL http://10.0.0.5:3836/cops-agent.sh; } | sudo bash"),
+      "7. merged command tries the name then falls back to the IP")
 check(grepl("| sudo bash", cmd_h$command, fixed = TRUE),
       "7. pipes to sudo bash")
 
@@ -86,15 +88,30 @@ cmd_r <- cops_agent_install_command(mode = "resolve")
 check(isTRUE(cmd_r$ok) && identical(cmd_r$command, cmd_d$command),
       "9. resolve mode aliases the IP command")
 
-# -- 10. installer never modifies /etc/hosts -------------------------------
+# -- 10. /etc/hosts pin is conditional, tagged, and confined ---------------
+# The installer may pin ONE tagged record ("<ip> <names> # cops-agent")
+# — but only on nodes whose resolver cannot answer the management name
+# at all.  All mutation lives inside cops_hosts_sync(); nowhere else may
+# the script touch the file.
 inst <- readLines(file.path(base, "packaging/agent-repo/install.sh"),
                   warn = FALSE)
 inst_txt <- paste(inst, collapse = "\n")
+fn_start <- grep("^cops_hosts_sync\\(\\)", inst)
+fn_end <- fn_start + grep("^}", inst[fn_start:length(inst)])[1] - 1L
+fn_body <- inst[fn_start:fn_end]
 mutating <- grep("(sed|echo|>>|>|tee|cp |mv ).*etc/hosts|etc/hosts.*(>>|tee)",
                  inst, value = TRUE)
-check(length(mutating) == 0,
-      sprintf("10. install.sh has no /etc/hosts mutation (%d suspect lines)",
-              length(mutating)))
+outside <- grep("(sed|echo|>>|>|tee|cp |mv ).*etc/hosts|etc/hosts.*(>>|tee)",
+                inst)
+outside_fn <- setdiff(outside, fn_start:fn_end)
+check(length(fn_start) == 1 && length(outside_fn) == 0,
+      "10. every /etc/hosts mutation lives inside cops_hosts_sync()")
+check(any(grepl("getent hosts", fn_body)),
+      "10. pin is skipped when the name already resolves")
+check(any(grepl("# cops-agent", fn_body, fixed = TRUE)),
+      "10. the pin record carries the cops-agent tag")
+check(any(grepl("sed -i.*# cops-agent", fn_body)),
+      "10. re-runs strip the old tag before re-probing (idempotent)")
 
 # -- 11. HTTP bootstrap limited to the enrollment surface ------------------
 api_src <- paste(readLines(file.path(base, "bin", "cops-api"),

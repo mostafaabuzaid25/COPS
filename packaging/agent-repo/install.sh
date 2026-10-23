@@ -15,10 +15,12 @@
 # trust); every call after that — claim, package index, CSR/enrollment,
 # progress, heartbeats — runs over the CA-verified HTTPS channel, and
 # the enrolled agent speaks HTTPS/mTLS only.  There is no -k/--insecure
-# anywhere and /etc/hosts is never modified.
+# anywhere.  /etc/hosts is written ONLY on DNS-less nodes: when the
+# management name does not resolve at all, one tagged record pins it to
+# the proven edge address (a working resolver is never shadowed).
 #
 # The script internally handles: management-interface selection (real
-# prefix math — never /etc/hosts or route edits), bootstrap begin,
+# prefix math — no route edits), bootstrap begin,
 # CA trust, claim, deterministic profile detection, package install,
 # enrollment, certificates, systemd, updater, first heartbeat, and
 # Jobs progress.
@@ -169,9 +171,9 @@ _norm_ver() { printf '%s' "$1" | sed 's/-0\.dev/.dev/; s/-/_/g'; }
 
 # Management endpoint facts — substituted by the edge when the script is
 # served via /cops-agent.sh[/<bst>].  The management NAME stays in the URL
-# so TLS verifies it; the IP below is only a resolver hint
-# (curl --resolve) and a network-selection target — it is NEVER written
-# to /etc/hosts.
+# so TLS verifies it; the IP below is a resolver hint (curl --resolve),
+# a network-selection target, and the /etc/hosts pin source on DNS-less
+# nodes (cops_hosts_sync).
 MGMT_NAME=__COPS_MGMT__
 case "$MGMT_NAME" in *COPS*MGMT*) MGMT_NAME=copsmgmt ;; esac
 MGMT_IP=__COPS_MGMT_IP__
@@ -434,7 +436,7 @@ fi
 # curl --resolve for EVERY edge call — fetch, begin, claim, wheels,
 # enrollment.  The name may re-resolve to another fabric mid-install
 # (multi-A DNS, stale records); the pin makes the whole install ride the
-# one path that was proven to connect.  /etc/hosts is NEVER modified.
+# one path that was proven to connect.
 # CURL_NET is a bash array — each flag/value occupies exactly one argv
 # slot, so a malformed or multi-word config value can never word-split
 # into extra curl arguments (the phantom-hostname failure class).
@@ -453,11 +455,45 @@ if [ -n "$PIN_IP" ] && [ -n "$MGMT_HOST" ] && ! _is_ipv4 "$MGMT_HOST"; then
     if getent hosts "$MGMT_HOST" >/dev/null 2>&1; then
         log "edge pinned: $MGMT_HOST -> $PIN_IP${NET_IFACE:+ via $NET_IFACE}${NET_MTU:+ mtu=$NET_MTU}${NET_LAT:+ ${NET_LAT}ms}"
     else
-        log "no DNS for $MGMT_HOST — using per-request --resolve (no /etc/hosts edits)"
+        log "no DNS for $MGMT_HOST — using per-request --resolve for edge calls"
     fi
 fi
 # All agent-edge curls share these flags.
 [ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
+
+# /etc/hosts pin — DNS-LESS nodes only.  When the resolver cannot answer
+# a management name at all, ONE tagged record ("<proven-ip> <names>
+# # cops-agent") is appended so the name resolves for every post-install
+# consumer.  Refresh is strip-then-probe: the tag is removed first so a
+# re-run measures REAL resolution — a name DNS now answers drops out of
+# the pin (a healed resolver is never shadowed), a still-unresolvable
+# name is re-pinned to the CURRENT proven edge address.  Nothing is
+# written when the name resolves on its own.  The running agent keeps
+# the record fresh via heartbeat (heartbeat.py _sync_mgmt_hosts_pin).
+cops_hosts_sync() {
+    _is_ipv4 "${PIN_IP:-}" || return 0
+    [ "$(id -u 2>/dev/null || echo 1)" = "0" ] || return 0
+    _HP="${COPS_HOSTS_FILE:-/etc/hosts}"
+    { [ -f "$_HP" ] && [ -w "$_HP" ]; } || return 0
+    _HP_NAMES=""
+    if grep -q ' # cops-agent$' "$_HP" 2>/dev/null; then
+        _HP_NAMES="$(grep ' # cops-agent$' "$_HP" \
+                     | sed 's/^[^ \t]*[ \t]*//; s/[ \t]*# cops-agent$//' \
+                     | tr '\n' ' ')"
+        sed -i '/ # cops-agent$/d' "$_HP" 2>/dev/null
+    fi
+    _HP_NEW=""
+    for n in ${_HHOST:-} $MGMT_FQDN $MGMT_NAME $MGMT_HOST $_HP_NAMES; do
+        [ -n "$n" ] || continue
+        _is_ipv4 "$n" && continue
+        case " $_HP_NEW " in *" $n "*) continue ;; esac
+        getent hosts "$n" >/dev/null 2>&1 && continue
+        _HP_NEW="$_HP_NEW $n"
+    done
+    [ -n "$_HP_NEW" ] || return 0
+    printf '%s\t%s # cops-agent\n' "$PIN_IP" "${_HP_NEW# }" >> "$_HP" \
+        && log "no DNS — /etc/hosts pinned:${_HP_NEW} -> $PIN_IP"
+}
 
 # Per-host install root: the agent + updater live in an isolated venv at
 # /<hostname>_cops_agent — each node owns its package tree (a shared NFS
@@ -620,8 +656,7 @@ print("BS_INSTALLED_BY=%s" % _s(x.get("installed_by"), "@"))')"
     # Switch to the verified channel for everything after this point.
     # Prefer the advertised HTTPS edge; else the canonical mgmt name
     # (covered by the edge cert SAN by construction); else the fetch
-    # host itself.  A name that does not resolve rides --resolve —
-    # /etc/hosts is never modified.
+    # host itself.  A name that does not resolve rides --resolve.
     _HBASE="${BS_EDGE:-}"
     if [ -z "$_HBASE" ] && [ -n "$MGMT_NAME" ]; then
         _HBASE="https://$MGMT_NAME:$_PORT"
@@ -642,12 +677,16 @@ print("BS_INSTALLED_BY=%s" % _s(x.get("installed_by"), "@"))')"
         CURL_NET+=(--resolve "$RESOLVE_SPEC")
         export COPS_MGMT_RESOLVE_IP="$PIN_IP"
         if ! getent hosts "$_HHOST" >/dev/null 2>&1; then
-            log "no DNS for $_HHOST — using per-request --resolve (no /etc/hosts edits)"
+            log "no DNS for $_HHOST — per-request --resolve + tagged /etc/hosts pin"
         fi
     fi
     [ -n "$NET_SRCIP" ] && CURL_NET+=(--interface "$NET_SRCIP")
     log "session $BST_JOB opened — switching to HTTPS"
 fi
+
+# Pin the canonical management name(s) into /etc/hosts on DNS-less
+# nodes — a no-op whenever the resolver answers on its own.
+cops_hosts_sync
 
 # 0. TLS trust when the server is https (self-signed COPS CA).  Explicit
 #    trust only — there is NO trust-on-first-use / --insecure path:

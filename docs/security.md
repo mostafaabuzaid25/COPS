@@ -199,8 +199,10 @@ no data-view grant receive an empty operational snapshot.
   claim/enroll is refused.  The agent private key is generated on the
   node and never transmitted; management signs the CSR and returns the
   certificate + CA chain.  No `-k`/`--insecure` exists in any generated
-  path; `/etc/hosts` is never modified (no-DNS mode rides per-request
-  `curl --resolve` hints).  The deprecated
+  path; no-DNS mode rides per-request `curl --resolve` hints, plus one
+  tagged `/etc/hosts` record (`# cops-agent`) written only when the
+  management name cannot resolve at all — never shadowing a working
+  resolver.  The deprecated
   `GET /cops-agent.sh/<bst-hex>` compatibility path remains for
   already-issued URLs only.
 - The rendered command also carries an **operator attribution

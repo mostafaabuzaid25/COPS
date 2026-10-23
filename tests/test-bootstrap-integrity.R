@@ -223,8 +223,14 @@ expect(isTRUE(one$ok), "one-command renders")
 one_cmd <- one$command
 expect_match(one_cmd, "edge-one\\.example\\.test:3836",
              "one-command uses the configured edge")
-expect_match(one_cmd, "^curl -fsSL http://edge-one\\.example\\.test:3836/cops-agent\\.sh \\| sudo bash$",
-             "one-command is the plain HTTP bootstrap line")
+# One line fits DNS and no-DNS nodes: the name is fetched first and the
+# management IP is the in-pipe fallback — `||` inside a braced group so a
+# failed first fetch can never hand bash an empty script.
+expect_match(one_cmd,
+    "^\\{ curl -fsSL http://edge-one\\.example\\.test:3836/cops-agent\\.sh \\|\\| curl -fsSL http://[0-9.]+:3836/cops-agent\\.sh; \\} \\| sudo bash",
+             "one-command is the merged name-or-IP bootstrap line")
+expect_match(one_cmd, "\\| sudo bash",
+             "one-command pipes to sudo bash")
 expect_no_match(one_cmd, "bst-|repo-|enr-|sha256//|--cacert|--pinnedpubkey|--ca-fp",
                 "no credential or TLS material anywhere in the command")
 expect_no_match(one_cmd, "-k\\b|--insecure",

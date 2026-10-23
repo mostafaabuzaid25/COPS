@@ -354,8 +354,9 @@ probes every resolved edge address through every candidate source
 address and picks the path that actually connects (pinned address first,
 then lowest connect latency).  A routed off-subnet edge is valid when
 TCP-proven.  Source-prefix restrictions belong to upstream network ACLs.
-`mgmt_ip` remains as an advertised-address hint only.  `/etc/hosts` and
-system routes are never modified.
+`mgmt_ip` remains as an advertised-address hint only.  System routes are
+never modified; `/etc/hosts` gets one tagged `# cops-agent` record only
+when the management name cannot resolve at all (DNS-less nodes).
 
 ## Validation
 

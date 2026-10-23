@@ -1684,6 +1684,34 @@ profile/inventory, login-node workloads, and performance.  Details:
 - **Also found**: `cops_agent_verify_update` (the 300s poll loop) is
   dead code — zero callers — left in place, flagged.
 
+### One-line install command + DNS-less /etc/hosts pin (2026-10-23)
+
+- **Merged install line**: `cops_agent_install_commands` now renders
+  ONE line — `{ curl -fsSL http://<name>:<port>/cops-agent.sh || curl
+  -fsSL http://<ip>:<port>/cops-agent.sh; } | sudo bash` — the braced
+  `||` group feeds one pipe, so a failed name fetch falls back to the
+  management IP without ever delivering an empty script to bash.
+  `cmds$hostname` carries the merged line; `cmds$direct_ip` keeps the
+  IP-only form; Agent Management renders one block.
+- **Tagged /etc/hosts pin (reverses the prior never-touch rule)**:
+  `cops_hosts_sync()` in `packaging/agent-repo/install.sh` appends
+  `<PIN_IP> <names> # cops-agent` ONLY when the name has no resolution
+  at all — a working resolver is never shadowed.  Refresh is
+  strip-then-probe: the tag is removed before re-checking so a healed
+  resolver drops out of the pin; still-unresolvable names re-pin to
+  the CURRENT proven edge IP.  `COPS_HOSTS_FILE` overrides the path
+  for tests.  Names covered: `_HHOST` (post-begin HTTPS edge),
+  `MGMT_FQDN`, `MGMT_NAME`, `MGMT_HOST`.
+- **Runtime maintenance**: `heartbeat.py:_sync_mgmt_hosts_pin` runs
+  each beat — appends the record when the configured edge name does
+  not resolve, rewrites it when the proven `edge_ip` moves, and never
+  writes when unchanged (no churn).  The agent never needs the record
+  itself (edge_ip per-request pin); it exists for every other consumer.
+- **Tests**: `test_install_modes.R` (merged shape, pin confinement +
+  conditional guard assertions), `test_agent.py` (MgmtHostsPinTests),
+  `test-bootstrap-integrity.R` (merged contract), `verify.js`
+  (single rendered command, length bound 120→170).
+
 ## Important files
 
 | Path | Purpose |

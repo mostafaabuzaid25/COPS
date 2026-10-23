@@ -158,16 +158,22 @@ The exporter fails closed for action endpoints when no token is configured.
 ### Operator installation
 
 Node bootstrap is manual operator work: Agent Management → Enrollment
-shows two static tokenless lines —
+shows ONE tokenless line that fits every node — the management name is
+fetched first and the management IP is the in-pipe fallback, so DNS and
+no-DNS nodes run the same command:
 
 ```bash
-curl -fsSL http://<mgmt>:3836/cops-agent.sh | sudo bash      # normal
-curl -fsSL http://<mgmt-ip>:3836/cops-agent.sh | sudo bash   # no DNS
+{ curl -fsSL http://<mgmt>:3836/cops-agent.sh || curl -fsSL http://<mgmt-ip>:3836/cops-agent.sh; } | sudo bash
 ```
 
 — with no token, fingerprint, pin, or credential in the URL (nothing
-leaks into shell history or proxy logs; no `-k`/`--insecure`; no
-`/etc/hosts` writes).  The script fetched over the plaintext
+leaks into shell history or proxy logs; no `-k`/`--insecure`).  On a
+node whose resolver cannot answer the management name at all the
+installer appends ONE tagged `/etc/hosts` record
+(`<proven-edge-ip> <names> # cops-agent`) so the name resolves for
+post-install consumers; a working resolver is never shadowed and the
+running agent keeps the pinned address current.  The script fetched
+over the plaintext
 bootstrap lane calls `POST /api/v1/bootstrap/begin` itself: the edge
 accepts the request on the listener binding (application-side CIDR
 policy is retired — upstream network ACLs own source policy), mints a

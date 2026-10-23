@@ -84,6 +84,87 @@ def _persist_server(cfg, url):
     _persist_cfg_key(cfg, "server", url)
 
 
+_HOSTS_TAG = "# cops-agent"
+_IP4_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+
+
+def _write_hosts(path, lines):
+    tmp = path + ".cops.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _sync_mgmt_hosts_pin(cfg, hosts_path="/etc/hosts"):
+    """Maintain the tagged /etc/hosts pin for the management name on a
+    DNS-less node.
+
+    A record is appended ONLY when the configured edge hostname does not
+    resolve at all — a working resolver is never shadowed.  When the
+    proven edge address (``cfg.edge_ip``) moves, the tagged line is
+    rewritten to the new address so the record can never pin a stale IP.
+    Lines not carrying the ``# cops-agent`` tag are never touched.  The
+    agent itself never needs the record — its edge calls ride the
+    edge_ip per-request pin — this exists for every other consumer
+    (operators, tools, name-based fetches) on nodes with no DNS.
+    """
+    try:
+        server = (getattr(cfg, "server", "") or "").rstrip("/")
+        hostport = server.split("://", 1)[-1].split("/", 1)[0]
+        host = hostport.rsplit(":", 1)[0] if ":" in hostport else hostport
+        host = host.strip("[]").strip()
+    except Exception:
+        return
+    ip = str(getattr(cfg, "edge_ip", "") or "").strip()
+    if not host or not _IP4_RE.match(ip) or _IP4_RE.match(host):
+        return
+    try:
+        if os.geteuid() != 0:
+            return
+    except (AttributeError, OSError):
+        return
+    try:
+        with open(hosts_path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    kept, pinned_names, pinned_ip = [], [], ""
+    for ln in lines:
+        if ln.rstrip().endswith(_HOSTS_TAG):
+            body = ln[:ln.rfind("#")].split()
+            if body:
+                pinned_ip = body[0]
+                pinned_names.extend(body[1:])
+        else:
+            kept.append(ln)
+    if pinned_ip or pinned_names:
+        # Our record exists — refresh it in place: the CURRENT proven
+        # edge IP plus the union of prior names and the configured one,
+        # so an edge move never leaves a stale pin behind.  No write at
+        # all when the record is already correct.
+        names = list(dict.fromkeys(pinned_names + [host]))
+        if pinned_ip == ip and names == pinned_names:
+            return
+        kept.append("%s\t%s %s" % (ip, " ".join(names), _HOSTS_TAG))
+        _write_hosts(hosts_path, kept)
+        return
+    # No record yet — append only when the name does not resolve at all.
+    try:
+        from .netselect import resolve_host
+        if resolve_host(host):
+            return
+    except Exception:
+        return
+    kept.append("%s\t%s %s" % (ip, host, _HOSTS_TAG))
+    _write_hosts(hosts_path, kept)
+
+
 def heartbeat_payload(cfg, identity_fn, health_fn):
     ident = identity_fn() or {}
     health = health_fn() or {}
@@ -307,6 +388,14 @@ class HeartbeatLoop(object):
                         "heartbeat recovered via repo edge %s\n" % alt)
                     self.cfg.server = alt
                     _persist_server(self.cfg, alt)
+        # The beat just re-proved the management path — keep the DNS-less
+        # /etc/hosts pin in step: append when the edge name cannot resolve
+        # at all, re-point when the proven edge address moved.  Never
+        # shadows a working resolver and never touches untagged lines.
+        try:
+            _sync_mgmt_hosts_pin(self.cfg)
+        except Exception:
+            pass
         if not reply:
             return
         # The payload build re-probed the management path — persist a new

@@ -13,6 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### One-line install command + /etc/hosts pin for DNS-less nodes
+
+**User-visible changes**
+
+- **One install line fits DNS and no-DNS nodes.** Agent Management now
+  renders a single command —
+  `{ curl -fsSL http://<mgmt>:<port>/cops-agent.sh || curl -fsSL http://<mgmt-ip>:<port>/cops-agent.sh; } | sudo bash`
+  — that fetches the installer by name first and falls back to the
+  management IP inside the same pipe group, so a failed DNS lookup can
+  never hand bash an empty script.  The separate "No DNS / direct IP"
+  line is folded in.
+- **`/etc/hosts` gets a tagged pin only when the name cannot resolve.**
+  The prior "never touch /etc/hosts" rule is narrowed: on a node where
+  the management name has no resolution at all, the installer appends
+  one tagged record (`<proven-edge-ip> <names> # cops-agent`) so the
+  name resolves for every post-install consumer.  Re-runs strip the
+  tag and re-probe first — a name that resolves on its own drops out
+  (a healed resolver is never shadowed), and the record is repinned to
+  the current proven edge address.  The running agent keeps the pin
+  fresh: each heartbeat rewrites the record when the proven `edge_ip`
+  moves.  The agent itself still never needs the record — its edge
+  calls ride the per-request `--resolve`-equivalent pin.
+
 ### Jobs Ledger parent/child integrity
 
 **User-visible changes**

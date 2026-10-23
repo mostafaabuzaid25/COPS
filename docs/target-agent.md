@@ -694,9 +694,12 @@ switches `SERVER` to `https://`, then claims the token at
 `POST /api/v1/bootstrap/claim` **over the CA-verified channel** — the edge
 returns scoped minted material (repo key + one-time enrollment token)
 valid for that job only.  The claim and every later call are TLS-only;
-plaintext claim/enroll is refused.  `/etc/hosts` is never modified —
-no-DNS installs carry the management name as a per-request curl
-`--resolve` hint.
+plaintext claim/enroll is refused.  No-DNS installs carry the
+management name as a per-request curl `--resolve` hint, and the
+installer appends one tagged `/etc/hosts` record
+(`# cops-agent`) pinned to the proven edge address only when the name
+cannot resolve at all — a working resolver is never shadowed, re-runs
+refresh the record, and the agent keeps it current at runtime.
 
 **Install modes are explicit, never inferred.**  The installer resolves
 its mode once at startup: `one_command` (credential-free curl|bash —
@@ -840,8 +843,10 @@ All node→management traffic goes over the management name only (resolved
 from `COPS_MGMT`, then `config/site.yml` `mgmt`, else the `copsmgmt`
 fabric alias).  The edge cert carries the management-name SANs, so CA
 fetch, keyed repo, enrollment, and heartbeats all verify under the stable
-name regardless of which fabric IP a node fetched through.  `/etc/hosts`
-is never written — pinning is per-request `--resolve` semantics.
+name regardless of which fabric IP a node fetched through.  Pinning is
+per-request `--resolve` semantics; on nodes where the name cannot
+resolve at all a single tagged `/etc/hosts` record additionally pins it
+for non-agent consumers.
 
 **Path selection is measured, not assumed.**  The management name can
 resolve to several addresses (multi-fabric DNS, stale records) and a
