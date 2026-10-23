@@ -188,7 +188,12 @@ for engine handlers.
 - **Parent/child**: child transitions recompute the parent rollup in the
   same transaction; journal-mirrored children (`profile_jobs`,
   `update_jobs`) call the parent-refresh hook so waiting parents seal
-  when their mirrors go terminal.
+  when their mirrors go terminal.  Purge paths (clear-terminal,
+  retention, journal compaction) keep terminal children while their
+  parent is still non-terminal, and a parent found childless rebuilds
+  its mirrors from the authoritative subsystem ledger
+  (`child_resync` spec — `update_jobs`/`profile_jobs`) before rolling
+  up, so a purged or lost mirror can never strand the parent.
 - **Migrated flows**: FETCH DATA (`collection.full`),
   profile batch (`profile.batch` → per-asset mirror children), and
   fleet Update All (`agent.update_all` → per-asset `agent.update`

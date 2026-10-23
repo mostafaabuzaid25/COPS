@@ -1594,6 +1594,43 @@ profile/inventory, login-node workloads, and performance.  Details:
   readings on collected nodes are WARN.  65 PASS / 0 FAIL on the live
   snapshot.
 
+### Jobs Ledger parent/child integrity (2026-10-23)
+
+- **Production incident**: two `agent.update_all` parents sat
+  `cancelling` forever with zero ledger children.  Root cause found in
+  `audit.log`: `job_records_clear` (the Jobs tab "Clear finished"
+  button) purged *every* terminal row — including `upd-*` mirror
+  children of still-running parents — then the operator cancelled the
+  parents.  `cops_jobs_parent_refresh` early-returns on zero children
+  and `cops_jobs_refresh_waiting_parents` only visits parents that
+  *have* children, so nothing could ever seal them.
+- **Purge guard**: `cops_jobs_purgeable_where()` (job_store.R) is the
+  shared predicate — terminal rows are purgeable only when they have
+  no non-terminal parent.  Applied to `cops_jobs_clear_terminal`,
+  `cops_jobs_retention`, and `cops_jobs_journal_compact` (all three
+  delete paths).
+- **Self-heal**: `cops_jobs_parent_refresh` on zero children now calls
+  `cops_jobs_parent_recover_children` — looks up the parent's
+  `job_type`, and for `child_resync` spec types rebuilds mirror rows
+  from the authoritative ledger (`agent.update_all` →
+  `cops_agent_update_journal_sync` over registry `update_jobs`;
+  `profile.batch` → `cops_profile_job_journal_sync` over
+  `profile_jobs`), then rolls up normally.  A `cancelling` parent with
+  truly no children seals `cancelled`; `queued`/`running` are left
+  alone (handler may still dispatch).  Mirror rows are
+  INSERT-OR-REPLACE keyed on job_id — resync is idempotent.
+- **Sweep reach**: `refresh_waiting_parents` unions child-parents with
+  non-terminal `child_resync` job_types, so the 15s worker pass
+  repairs already-stale parents without waiting for a child write.
+- **Diagnostics**: `cops_agent_update_journal` and
+  `cops_profile_job_journal_mirror` still never fail the caller, but a
+  mirror failure now emits `[jobs] … mirror failed` to the log.
+- **Verified on a production copy**: replaying the sweep over a copied
+  jobs.sqlite rebuilt all 8 `upd-*` children for the two stale groups
+  (`failed` + `[PACKAGE_NOT_FOUND]` detail preserved) and sealed both
+  parents `cancelled` — exactly the repair the live DB needs on the
+  next worker run.
+
 ## Important files
 
 | Path | Purpose |

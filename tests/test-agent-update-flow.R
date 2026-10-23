@@ -790,4 +790,107 @@ pb <- jsonlite::fromJSON(mock$post_bodies[[length(mock$post_bodies)]])
 expect(identical(pb$edge_ip, "192.0.2.10"),
        "set-profile reprovision carries edge_ip too")
 
+# ===========================================================================
+# 15. Parent/child ledger lifecycle — update children mirror into the
+#     jobs table with parent_job_id = group_id, the terminal rollup seals
+#     the parent, a purged mirror rebuilds from the authoritative
+#     registry update_jobs, and a cancelling childless parent seals
+#     'cancelled' instead of hanging.
+# ===========================================================================
+pgid <- "job-agent-update-all-tx"
+jcon <- cops_job_db()
+cops_engine_job_insert(jcon, list(id = pgid,
+    job_type = "agent.update_all", actor = "tester"))
+DBI::dbExecute(jcon, "UPDATE jobs SET state='waiting', status='running'
+                     WHERE id = ?", list(pgid))
+DBI::dbDisconnect(jcon)
+
+jid1 <- cops_agent_update_job_create("node-good", "tester",
+  desired_version = "1.1.0.dev16", group_id = pgid)
+jid2 <- cops_agent_update_job_create("node-two", "tester",
+  desired_version = "1.1.0.dev16", group_id = pgid)
+cops_agent_update_job_state(jid1, "FAILED", "staged update failed",
+                            error_code = "PACKAGE_NOT_FOUND")
+cops_agent_update_job_state(jid2, "COMPLETED", "update verified")
+
+jcon <- cops_job_db()
+kids <- DBI::dbGetQuery(jcon,
+  "SELECT id, parent_job_id, status, message FROM jobs
+   WHERE parent_job_id = ?", list(pgid))
+expect(nrow(kids) == 2L,
+       "update children did not mirror into the jobs ledger")
+expect(all(kids$id %in% c(jid1, jid2)),
+       "mirrored child ids do not match the registry update_jobs ids")
+expect(identical(sort(kids$status), c("done", "failed")),
+       "child mirror status does not reflect registry states")
+prow <- DBI::dbGetQuery(jcon,
+  "SELECT state, status FROM jobs WHERE id = ?", list(pgid))
+expect_equal(tolower(prow$state[1L]), "completed_with_errors",
+             "mixed child outcomes did not seal parent partial")
+
+# The production failure: children purged under a live parent — refresh
+# rebuilds the mirror from registry update_jobs and re-seals correctly.
+DBI::dbExecute(jcon, "DELETE FROM jobs WHERE parent_job_id = ?", list(pgid))
+DBI::dbExecute(jcon, paste0("UPDATE jobs SET state='waiting', ",
+  "status='running', progress=0, completed_at=NULL, finished_at=NULL, ",
+  "message='waiting' WHERE id = ?"), list(pgid))
+expect(nrow(DBI::dbGetQuery(jcon,
+  "SELECT 1 FROM jobs WHERE parent_job_id = ?", list(pgid))) == 0L,
+  "setup: mirror rows not deleted")
+cops_jobs_parent_refresh(jcon, pgid)
+kids2 <- DBI::dbGetQuery(jcon,
+  "SELECT id, status, message FROM jobs WHERE parent_job_id = ?",
+  list(pgid))
+expect(nrow(kids2) == 2L,
+       "purged mirror children were not rebuilt from the registry")
+expect(identical(sort(kids2$status), c("done", "failed")),
+       "rebuilt children carry wrong terminal status")
+expect(any(grepl("PACKAGE_NOT_FOUND", kids2$message)),
+       "rebuilt child lost its error_code detail")
+prow <- DBI::dbGetQuery(jcon,
+  "SELECT state FROM jobs WHERE id = ?", list(pgid))
+expect_equal(tolower(prow$state[1L]), "completed_with_errors",
+             "rebuilt rollup sealed the parent with the wrong state")
+# Idempotent: a second resync writes the same rows again, no dupes.
+n2 <- cops_agent_update_journal_sync(jcon, pgid)
+expect_equal(n2, 2L, "resync returned wrong child count")
+expect(nrow(DBI::dbGetQuery(jcon,
+  "SELECT 1 FROM jobs WHERE parent_job_id = ?", list(pgid))) == 2L,
+  "resync duplicated child rows")
+DBI::dbDisconnect(jcon)
+
+# A cancelling parent whose mirror rows were purged seals 'cancelled'
+# (rebuilt children roll up under the cancel flag).
+cgid <- "job-agent-update-all-tc"
+jcon <- cops_job_db()
+cops_engine_job_insert(jcon, list(id = cgid,
+    job_type = "agent.update_all", actor = "tester"))
+DBI::dbExecute(jcon, "UPDATE jobs SET state='waiting', status='running'
+                     WHERE id = ?", list(cgid))
+DBI::dbDisconnect(jcon)
+jid3 <- cops_agent_update_job_create("node-good", "tester",
+  desired_version = "1.1.0.dev16", group_id = cgid)
+cops_agent_update_job_state(jid3, "FAILED", "dispatch failed")
+jcon <- cops_job_db()
+DBI::dbExecute(jcon, paste0("UPDATE jobs SET state='cancelling', ",
+  "status='running', cancel_requested=1 WHERE id = ?"), list(cgid))
+DBI::dbExecute(jcon, "DELETE FROM jobs WHERE parent_job_id = ?", list(cgid))
+cops_jobs_parent_refresh(jcon, cgid)
+prow <- DBI::dbGetQuery(jcon,
+  "SELECT state FROM jobs WHERE id = ?", list(cgid))
+expect_equal(tolower(prow$state[1L]), "cancelled",
+             "cancelled parent did not seal after child rebuild")
+
+# The operator sweep also keeps those rebuilt children when it runs:
+# clear-terminal must not delete terminal children of a live parent.
+DBI::dbExecute(jcon, "UPDATE jobs SET state='waiting', status='running',
+                     cancel_requested=0, completed_at=NULL,
+                     finished_at=NULL WHERE id = ?", list(pgid))
+res <- cops_jobs_clear_terminal(actor = "tester")
+expect(isTRUE(res$ok), "clear-terminal errored")
+expect(nrow(DBI::dbGetQuery(jcon,
+  "SELECT 1 FROM jobs WHERE parent_job_id = ?", list(pgid))) == 2L,
+  "clear-terminal purged children of a still-active parent")
+DBI::dbDisconnect(jcon)
+
 cat("agent update flow tests: OK\n")

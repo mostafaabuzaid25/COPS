@@ -1060,8 +1060,56 @@ cops_profile_job_journal_mirror <- function(job_id, state, detail = "",
         tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL)
       }
     }
-  }, error = function(e) NULL)
+  }, error = function(e) {
+    message(sprintf("[jobs] profile-journal mirror failed for %s (%s): %s",
+                    as.character(job_id), as.character(state),
+                    conditionMessage(e)))
+  })
   invisible(TRUE)
+}
+
+#' Rebuild journal-mirror rows in `jobs` for every profile_jobs child of
+#' one batch group — the self-heal behind parent-refresh recovery when a
+#' terminal-record purge removed mirror rows under a live parent.  The
+#' profile_jobs ledger is authoritative; INSERT OR REPLACE keyed on
+#' job_id makes replay idempotent.  Returns children present.
+cops_profile_job_journal_sync <- function(jcon, group_id) {
+  if (is.null(jcon) || !inherits(jcon, "SQLiteConnection")) return(0L)
+  group_id <- cops_or_dash(group_id, "")
+  if (!nzchar(group_id)) return(0L)
+  rcon <- cops_registry_db(); cops_registry_init(rcon)
+  on.exit(cops_registry_close(rcon))
+  rows <- tryCatch(cops_registry_query(rcon,
+    "SELECT job_id, asset_id, requested_by, desired_profile, state,
+            detail, created_at, finished_at
+     FROM profile_jobs WHERE group_id = ?", list(group_id)),
+    error = function(e) NULL)
+  if (is.null(rows) || !nrow(rows)) return(0L)
+  for (i in seq_len(nrow(rows))) {
+    st <- as.character(rows$state[i])
+    status <- switch(st,
+      PROFILE_COMPLETED = "done", PROFILE_FAILED = "failed",
+      PROFILE_QUEUED = "queued", "running")
+    prog <- switch(st,
+      PROFILE_COMPLETED = 1, PROFILE_FAILED = 1,
+      PROFILE_VERIFYING = 0.9, PROFILE_HEARTBEAT_WAIT = 0.8,
+      PROFILE_APPLYING = 0.5, PROFILE_DISPATCHING = 0.2, 0.1)
+    tryCatch(cops_job_row_write(jcon, list(
+      id = as.character(rows$job_id[i]),
+      job_id = as.character(rows$job_id[i]),
+      parent_job_id = group_id,
+      type = "agent", target = as.character(rows$asset_id[i]),
+      command = sprintf("PROFILE -> %s",
+                        cops_or_dash(rows$desired_profile[i], "")),
+      actor = cops_or_dash(rows$requested_by[i], ""),
+      status = status, progress = prog,
+      message = cops_or_dash(rows$detail[i], tolower(st)),
+      started_at = rows$created_at[i],
+      finished_at = if (st %in% COPS_PROFILE_JOB_TERMINAL)
+        rows$finished_at[i] else NULL)),
+      error = function(e) NULL)
+  }
+  nrow(rows)
 }
 
 #' Reconcile open PROFILE_* jobs against heartbeat-reported effective

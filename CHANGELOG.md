@@ -13,6 +13,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Jobs Ledger parent/child integrity
+
+**User-visible changes**
+
+- **"Clear finished" can no longer orphan a live parent job.** All
+  terminal-record purge paths — the operator clear, the hourly
+  retention sweep, and the per-write journal compaction — now keep a
+  terminal child row while its parent is still non-terminal.  Those
+  rows are the parent's rollup input; deleting them stranded fleet
+  parents in `running`/`waiting`/`cancelling` forever (the two stale
+  `agent.update_all` sweeps observed in production).
+- **Parents self-heal from the authoritative ledgers.** A non-terminal
+  parent found with zero ledger children now rebuilds its mirror rows
+  from the subsystem truth — `agent.update_all` from registry
+  `update_jobs`, `profile.batch` from `profile_jobs` — before rolling
+  up, so a purged mirror re-seals with the correct terminal state
+  instead of hanging.  A `cancelling` parent with genuinely nothing in
+  flight seals `cancelled`; `queued`/`running` parents are untouched
+  (a live handler may still dispatch).
+- **The worker sweep reaches childless mirrored parents.** The 15s
+  `refresh_waiting_parents` pass now visits `child_resync`-typed
+  parents (`agent.update_all`, `profile.batch`) even when they have no
+  ledger children — stale parents repair on the next sweep instead of
+  persisting until a child happens to change.
+- **Mirror failures are logged, not swallowed.** The update/profile
+  journal mirrors still never fail the dispatch path, but a failed
+  write now emits a `[jobs]` diagnostic message.
+
 ### Update-All consolidation, proven-path package fetch, memory-metric fix
 
 **User-visible changes**

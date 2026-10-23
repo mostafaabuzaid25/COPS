@@ -545,4 +545,25 @@ expect_equal(nu, 1L, "per-user rows must land from the unwrapped users list")
 rm(cops_agent_url, cops_agent_url_candidates, cops_agent_tls,
    cops_agent_token, cops_curl_get_json)
 
+# --- Trend hour-bucket -> UI epoch contract ----------------------------------
+# workload_ui.R turns each trend row's `hour` (substr(collected_at,1,13)
+# -> "YYYY-MM-DDTHH") into a POSIXct epoch before charting; the literal-Z
+# format once used parsed every bucket to NA and the charts rendered
+# "No samples" despite live data.  Lock the exact parse idiom the UI uses.
+sid <- cops_workload_record_sample("trend-node", TRUE,
+  user_activity = list(session_count = 2L, active_users = 1L),
+  processes = NULL,
+  snapshot_node = list(load1 = 1.5, ncpu = 8L, memory_used_pct = 42.0),
+  collected_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+tr <- cops_workload_trend("trend-node", 24L)
+expect(is.data.frame(tr) && nrow(tr) >= 1L,
+       "trend returns hourly buckets for a sampled node")
+epoch <- suppressWarnings(as.numeric(as.POSIXct(
+  paste0(tr$hour, ":00:00"), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")))
+expect(all(is.finite(epoch)),
+       "every trend hour bucket parses to a finite epoch — never NA")
+expect(is.finite(as.numeric(tr$load1[1L])) &&
+       is.finite(as.numeric(tr$memory_used_pct[1L])),
+       "trend aggregates carry finite load/memory values")
+
 cat("workload policy tests: OK\n")

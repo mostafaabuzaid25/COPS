@@ -475,23 +475,38 @@ COPS_JOBS_JOURNAL_MAX_LINES <- 4000L
 COPS_JOBS_JOURNAL_KEEP      <- 500L
 COPS_JOBS_JOURNAL_MAX_AGE_DAYS <- 30L
 
+#' SQL predicate selecting terminal jobs rows EXCEPT children whose
+#' parent row is still non-terminal.  Those children are the parent's
+#' rollup input — every purge path (journal compact, retention sweep,
+#' operator clear-terminal) must keep them or the parent orphans in a
+#' live state forever.  Returns a WHERE fragment over alias `j`.
+cops_jobs_purgeable_where <- function(terminal_csv, alias = "j") {
+  sprintf(paste0("lower(COALESCE(%s.state,%s.status)) IN (%s) ",
+                 "AND NOT EXISTS (SELECT 1 FROM jobs p ",
+                 "WHERE p.id = %s.parent_job_id ",
+                 "AND lower(COALESCE(p.state,p.status)) NOT IN (%s))"),
+          alias, alias, terminal_csv, alias, terminal_csv)
+}
+
 cops_jobs_journal_compact <- function(con) {
   if (is.null(con) || !inherits(con, "SQLiteConnection"))
     return(invisible(FALSE))
   terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
+  purg <- cops_jobs_purgeable_where(terminal)
   tryCatch(DBI::dbExecute(con, sprintf(
     "DELETE FROM jobs WHERE id IN (
-       SELECT id FROM jobs WHERE lower(status) IN (%s)
-       ORDER BY started_at DESC LIMIT -1 OFFSET %d)",
-    terminal, COPS_JOBS_JOURNAL_KEEP)), error = function(e) NULL)
+       SELECT j.id FROM jobs j WHERE %s
+       ORDER BY j.started_at DESC LIMIT -1 OFFSET %d)",
+    purg, COPS_JOBS_JOURNAL_KEEP)), error = function(e) NULL)
   # Terminal rows also expire by age — count-based trimming alone leaves
   # stale records forever when job volume stays below KEEP for weeks.
   # datetime() normalizes the stored ISO-8601 "T...Z" stamps for a correct
   # comparison; a terminal row's retention clock starts at finish.
   tryCatch(DBI::dbExecute(con, sprintf(
-    "DELETE FROM jobs WHERE lower(status) IN (%s)
-       AND datetime(COALESCE(finished_at, updated_at, created_at))
-           < datetime('now', ?)", terminal),
+    "DELETE FROM jobs WHERE id IN (
+       SELECT j.id FROM jobs j WHERE %s
+       AND datetime(COALESCE(j.finished_at, j.updated_at, j.created_at))
+           < datetime('now', ?))", purg),
     params = list(sprintf("-%d days", COPS_JOBS_JOURNAL_MAX_AGE_DAYS))),
     error = function(e) NULL)
   # Drop child rows orphaned by the deletions above — job_id links carry

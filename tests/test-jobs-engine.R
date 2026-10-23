@@ -384,4 +384,65 @@ gone <- nrow(DBI::dbGetQuery(con, "SELECT 1 FROM jobs WHERE id = ?",
 expect(gone, "old terminal job not purged")
 DBI::dbDisconnect(con)
 
+# --- terminal-purge guard: children of ACTIVE parents survive -----------------
+
+con <- cops_job_db()
+cops_engine_job_insert(con, list(id = "par-purge", job_type = "",
+                                 actor = "tester"))
+DBI::dbExecute(con, "UPDATE jobs SET state='waiting', status='running'
+                     WHERE id='par-purge'")
+cops_engine_job_insert(con, list(id = "par-purge-c1", job_type = "",
+    parent_job_id = "par-purge", actor = "tester"))
+DBI::dbExecute(con, paste0("UPDATE jobs SET state='failed', ",
+  "status='failed', finished_at=?, updated_at=? WHERE id='par-purge-c1'"),
+  list(cops_job_now(), cops_job_now()))
+cops_job_journal_write(list(id = "purge-orphan", job_id = "purge-orphan",
+                            type = "agent", status = "done",
+                            state = "done", command = "OLD"))
+res <- cops_jobs_clear_terminal(actor = "tester")
+expect(isTRUE(res$ok), "clear-terminal errored")
+gone_orphan <- nrow(DBI::dbGetQuery(con,
+  "SELECT 1 FROM jobs WHERE id='purge-orphan'")) == 0L
+expect(gone_orphan, "clear-terminal kept an orphaned terminal row")
+kept_child <- nrow(DBI::dbGetQuery(con,
+  "SELECT 1 FROM jobs WHERE id='par-purge-c1'")) == 1L
+expect(kept_child,
+       "clear-terminal purged a child of a still-active parent")
+DBI::dbDisconnect(con)
+
+# --- childless-parent recovery -----------------------------------------------
+
+con <- cops_job_db()
+# Cancelling parent with zero children seals 'cancelled' — the stale-
+# ledger case (children purged under the old clear-terminal semantics).
+DBI::dbExecute(con, "UPDATE jobs SET state='cancelling', status='running',
+                     cancel_requested=1 WHERE id='par-purge'")
+DBI::dbExecute(con, "DELETE FROM jobs WHERE id='par-purge-c1'")
+cops_jobs_parent_refresh(con, "par-purge")
+expect_equal(tolower(jrow("par-purge")$state), "cancelled",
+             "childless cancelling parent did not seal")
+
+# Waiting parent with zero children is left alone — a live handler may
+# still dispatch children.
+cops_engine_job_insert(con, list(id = "par-wait", job_type = "",
+                                 actor = "tester"))
+DBI::dbExecute(con, "UPDATE jobs SET state='waiting', status='running'
+                     WHERE id='par-wait'")
+cops_jobs_parent_refresh(con, "par-wait")
+expect_equal(tolower(jrow("par-wait")$state), "waiting",
+             "childless waiting parent was sealed spuriously")
+
+# The sweep reaches childless mirror-ledger parents (agent.update_all is
+# a child_resync type; the resync fn is not loaded in this harness, so
+# the cancelling parent seals via the zero-children recovery path).
+cops_engine_job_insert(con, list(id = "job-agent-update-all-t1",
+    job_type = "agent.update_all", actor = "tester"))
+DBI::dbExecute(con, paste0("UPDATE jobs SET state='cancelling', ",
+  "status='running', cancel_requested=1 ",
+  "WHERE id='job-agent-update-all-t1'"))
+cops_jobs_refresh_waiting_parents(con)
+expect_equal(tolower(jrow("job-agent-update-all-t1")$state), "cancelled",
+             "sweep did not seal the childless cancelling parent")
+DBI::dbDisconnect(con)
+
 cat("jobs engine tests: OK\n")

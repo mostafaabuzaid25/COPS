@@ -60,6 +60,7 @@ cops_job_type_registry <- function() {
       cap = "agent:profile:manage", resumable = TRUE,
       cancellable = TRUE, chunk_size = 15L, max_attempts = 1L,
       inflight = 2L, implemented = TRUE,
+      child_resync = "cops_profile_job_journal_sync",
       handler = "cops_job_run_profile_batch"),
     "agent.update" = list(
       cap = "agent:update", resumable = TRUE,
@@ -70,6 +71,7 @@ cops_job_type_registry <- function() {
       cap = "agent:update", resumable = TRUE,
       cancellable = TRUE, chunk_size = 10L, max_attempts = 1L,
       inflight = 2L, implemented = TRUE,
+      child_resync = "cops_agent_update_journal_sync",
       handler = "cops_job_run_agent_update_all"),
     "collection.full" = list(
       cap = "collection:run", resumable = FALSE,
@@ -541,6 +543,42 @@ cops_workers_reap <- function(con) {
 
 # --- parent rollup -----------------------------------------------------------
 
+#' Zero-children recovery for a non-terminal parent.  Parents whose
+#' children are mirrors of an authoritative subsystem ledger
+#' (agent.update_all -> registry update_jobs, profile.batch ->
+#' profile_jobs) can lose their ledger rows to a terminal-record purge
+#' while still active — the subsystem ledger survives every jobs-table
+#' purge, so rebuild the mirror before declaring the parent childless.
+#' A cancelling parent with genuinely nothing in flight seals
+#' 'cancelled' here; queued/running parents are left alone because a
+#' live handler may still dispatch children.
+cops_jobs_parent_recover_children <- function(con, parent_id) {
+  prow <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT job_type, state, cancel_requested FROM jobs WHERE id = ?",
+    list(parent_id)), error = function(e) NULL)
+  if (is.null(prow) || !nrow(prow)) return(NULL)
+  pstate <- tolower(cops_or_dash(prow$state[1L], ""))
+  if (pstate %in% COPS_JOB_TERMINAL_STATES) return(NULL)
+  spec <- cops_job_type(prow$job_type[1L])
+  resync <- cops_or_dash(spec$child_resync, "")
+  if (nzchar(resync) && exists(resync, mode = "function")) {
+    tryCatch(get(resync, mode = "function")(con, parent_id),
+             error = function(e) NULL)
+    kids <- tryCatch(DBI::dbGetQuery(con,
+      "SELECT state, status, progress FROM jobs WHERE parent_job_id = ?",
+      list(parent_id)), error = function(e) NULL)
+    if (!is.null(kids) && nrow(kids)) return(kids)
+  }
+  if (identical(pstate, "cancelling") ||
+      isTRUE(as.integer(prow$cancel_requested[1L] %||% 0L) == 1L)) {
+    tryCatch(cops_engine_job_transition(con, parent_id, "cancelled",
+      stage = "CANCELLED", event_type = "cancelled",
+      message = "cancelled — no ledger children in flight"),
+      error = function(e) NULL)
+  }
+  NULL
+}
+
 #' Recompute a parent job's progress/state from its children and seal it
 #' when every child is terminal.  Terminal aggregation is deterministic:
 #'   all terminal + any failed    -> completed_with_errors
@@ -552,7 +590,10 @@ cops_jobs_parent_refresh <- function(con, parent_id) {
   kids <- tryCatch(DBI::dbGetQuery(con,
     "SELECT state, status, progress FROM jobs WHERE parent_job_id = ?",
     list(parent_id)), error = function(e) NULL)
-  if (is.null(kids) || !nrow(kids)) return(invisible(FALSE))
+  if (is.null(kids) || !nrow(kids)) {
+    kids <- cops_jobs_parent_recover_children(con, parent_id)
+    if (is.null(kids) || !nrow(kids)) return(invisible(FALSE))
+  }
   states <- tolower(vapply(seq_len(nrow(kids)), function(i)
     cops_or_dash(kids$state[i], kids$status[i]), ""))
   terminal <- states %in% COPS_JOB_TERMINAL_STATES
@@ -608,14 +649,23 @@ cops_jobs_parent_refresh <- function(con, parent_id) {
 
 #' Sweep pass for parents whose children changed outside the engine's
 #' txn path (e.g. rollout-tick mirrors update_jobs -> jobs rows).  Cheap:
-#' only parents that are non-terminal and HAVE children are recomputed.
+#' non-terminal parents that HAVE children are recomputed, plus
+#' mirror-ledger parent types (child_resync) even when childless — a
+#' purge can remove their mirror rows entirely, and refresh is what
+#' rebuilds + seals them.
 cops_jobs_refresh_waiting_parents <- function(con) {
+  terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
+  mirror_types <- names(Filter(function(s)
+    nzchar(cops_or_dash(s$child_resync, "")), cops_job_type_registry()))
+  mirror_sql <- if (length(mirror_types)) sprintf(
+    " UNION SELECT id AS p FROM jobs WHERE job_type IN (%s)",
+    paste0("'", gsub("[^A-Za-z0-9._:-]", "", mirror_types), "'",
+           collapse = ",")) else ""
   parents <- tryCatch(DBI::dbGetQuery(con, sprintf(
-    "SELECT DISTINCT parent_job_id p FROM jobs
-     WHERE parent_job_id != '' AND parent_job_id IN
-       (SELECT id FROM jobs WHERE lower(state) NOT IN (%s))",
-    paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ","))),
-    error = function(e) NULL)
+    "SELECT DISTINCT p FROM (
+       SELECT parent_job_id AS p FROM jobs WHERE parent_job_id != ''%s)
+     WHERE p IN (SELECT id FROM jobs WHERE lower(state) NOT IN (%s))",
+    mirror_sql, terminal)), error = function(e) NULL)
   if (is.null(parents) || !nrow(parents)) return(invisible(0L))
   for (p in parents$p)
     tryCatch(cops_jobs_parent_refresh(con, p), error = function(e) NULL)
@@ -787,12 +837,16 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
   cfg <- cops_jobs_cfg()
   if (is.null(batch)) batch <- cfg$retention_batch
   terminal <- paste0("'", COPS_JOB_TERMINAL_STATES, "'", collapse = ",")
+  # Terminal children of a STILL-ACTIVE parent must survive the purge —
+  # they are the parent's rollup input; deleting them orphans the parent
+  # in running/waiting/cancelling forever.
+  purg <- cops_jobs_purgeable_where(terminal)
   purged <- 0L
   repeat {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM job_events WHERE job_id IN (
-         SELECT id FROM jobs WHERE lower(COALESCE(state,status)) IN (%s)
-         LIMIT %d)", terminal, batch)), error = function(e) -1L)
+         SELECT j.id FROM jobs j WHERE %s
+         LIMIT %d)", purg, batch)), error = function(e) -1L)
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -800,8 +854,8 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
   repeat {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM jobs WHERE id IN (
-         SELECT id FROM jobs WHERE lower(COALESCE(state,status)) IN (%s)
-         LIMIT %d)", terminal, batch)), error = function(e) -1L)
+         SELECT j.id FROM jobs j WHERE %s
+         LIMIT %d)", purg, batch)), error = function(e) -1L)
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -848,10 +902,10 @@ cops_jobs_retention <- function(con) {
   repeat {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM jobs WHERE id IN (
-         SELECT id FROM jobs WHERE lower(COALESCE(state,status)) IN (%s)
-         AND COALESCE(completed_at, finished_at, updated_at) < ?
-         LIMIT %d)", terminal, batch), list(job_cut)),
-      error = function(e) -1L)
+         SELECT j.id FROM jobs j WHERE %s
+         AND COALESCE(j.completed_at, j.finished_at, j.updated_at) < ?
+         LIMIT %d)", cops_jobs_purgeable_where(terminal), batch),
+      list(job_cut)), error = function(e) -1L)
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break

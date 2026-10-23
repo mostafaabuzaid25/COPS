@@ -1401,9 +1401,54 @@ cops_agent_update_job_state <- function(job_id, state, detail = "",
   invisible(TRUE)
 }
 
+#' Build the jobs-table mirror record for one update_jobs row — shared
+#' by the live mirror write and the parent-recovery resync so both paths
+#' emit identical rows.  `job` is one update_jobs row (as.list) joined
+#' to assets for the display target.
+.cops_agent_update_journal_rec <- function(job, state, detail = "",
+                                           error_code = NULL,
+                                           finished_at = NULL) {
+  target <- cops_or_dash(job$inventory_name,
+    cops_or_dash(job$os_hostname, job$asset_id))
+  prog <- switch(as.character(state),
+    QUEUED = 0.05, DISPATCHED = 0.15, ACCEPTED = 0.25,
+    DOWNLOADING = 0.45, INSTALLING = 0.65, RESTARTING = 0.8,
+    VERIFYING = 0.9, HEARTBEAT_WAITING = 0.95,
+    COMPLETED = 1, SUCCESS = 1, 0.5)
+  status <- if (state %in% c("COMPLETED", "SUCCESS")) "done"
+    else if (state %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) "failed"
+    else if (state == "QUEUED") "queued"
+    else "running"
+  ver <- cops_registry_str(job$desired_version %||% "")
+  gid <- cops_registry_str(job$group_id %||% "")
+  list(
+    id = as.character(job$job_id),
+    job_id = as.character(job$job_id),
+    request_id = cops_or_dash(
+      cops_registry_str(job$request_id %||% ""), as.character(job$job_id)),
+    parent_job_id = if (!is.na(gid) && nzchar(gid)) gid else "",
+    type = "agent",
+    target = target,
+    command = sprintf("AGENT UPDATE%s",
+                      if (nzchar(ver) && !identical(ver, "latest"))
+                        sprintf(" -> %s", ver) else ""),
+    actor = cops_or_dash(job$requested_by, ""),
+    status = status,
+    progress = prog,
+    message = if (nzchar(cops_or_dash(error_code, ""))) {
+      sprintf("[%s] %s", error_code,
+              cops_or_dash(detail, tolower(state)))
+    } else {
+      cops_or_dash(detail, tolower(state))
+    },
+    started_at = job$created_at,
+    finished_at = finished_at)
+}
+
 #' Mirror an update-job state change into the Jobs-tab journal so agent
 #' updates appear in the dated job history alongside drains/fetches.
-#' Never fails the caller — the registry row remains authoritative.
+#' Never fails the caller — the registry row remains authoritative — but
+#' a mirror failure is logged, not swallowed.
 cops_agent_update_journal <- function(job_id, state, detail = "",
                                       con = NULL, error_code = NULL) {
   if (!exists("cops_job_journal_write")) return(invisible(FALSE))
@@ -1412,48 +1457,19 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
     if (own) { con <- cops_registry_db(); cops_registry_init(con) }
     on.exit(if (own) cops_registry_close(con))
     job <- cops_registry_query(con,
-      paste0("SELECT j.asset_id, j.requested_by, j.desired_version, ",
-             "j.request_id, j.parent_id, j.group_id, j.attempt, ",
-             "j.created_at, a.inventory_name, a.os_hostname ",
+      paste0("SELECT j.job_id, j.asset_id, j.requested_by, ",
+             "j.desired_version, j.request_id, j.parent_id, j.group_id, ",
+             "j.attempt, j.created_at, a.inventory_name, a.os_hostname ",
              "FROM update_jobs j LEFT JOIN assets a ON a.asset_id = j.asset_id ",
              "WHERE j.job_id = ?"), list(job_id))
     if (!nrow(job)) return(invisible(FALSE))
-    target <- cops_or_dash(job$inventory_name[1],
-      cops_or_dash(job$os_hostname[1], job$asset_id[1]))
-    prog <- switch(as.character(state),
-      QUEUED = 0.05, DISPATCHED = 0.15, ACCEPTED = 0.25,
-      DOWNLOADING = 0.45, INSTALLING = 0.65, RESTARTING = 0.8,
-      VERIFYING = 0.9, HEARTBEAT_WAITING = 0.95,
-      COMPLETED = 1, SUCCESS = 1, 0.5)
-    status <- if (state %in% c("COMPLETED", "SUCCESS")) "done"
-      else if (state %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) "failed"
-      else if (state == "QUEUED") "queued"
-      else "running"
-    ver <- cops_registry_str(job$desired_version[1] %||% "")
-    gid <- cops_registry_str(job$group_id[1] %||% "")
-    cops_job_journal_write(list(
-      id = as.character(job_id),
-      job_id = as.character(job_id),
-      request_id = cops_or_dash(
-        cops_registry_str(job$request_id[1] %||% ""), as.character(job_id)),
-      parent_job_id = if (!is.na(gid) && nzchar(gid)) gid else "",
-      type = "agent",
-      target = target,
-      command = sprintf("AGENT UPDATE%s",
-                        if (nzchar(ver) && !identical(ver, "latest"))
-                          sprintf(" -> %s", ver) else ""),
-      actor = cops_or_dash(job$requested_by[1], ""),
-      status = status,
-      progress = prog,
-      message = if (nzchar(cops_or_dash(error_code, ""))) {
-        sprintf("[%s] %s", error_code,
-                cops_or_dash(detail, tolower(state)))
-      } else {
-        cops_or_dash(detail, tolower(state))
-      },
-      started_at = job$created_at[1],
-      finished_at = if (status %in% c("done", "failed")) Sys.time()
-                    else NULL))
+    terminal <- state %in% c("COMPLETED", "SUCCESS", "FAILED",
+                             "UNCONFIRMED", "ROLLED_BACK")
+    rec <- .cops_agent_update_journal_rec(
+      as.list(job[1L, , drop = FALSE]), state, detail, error_code,
+      finished_at = if (terminal) Sys.time() else NULL)
+    cops_job_journal_write(rec)
+    gid <- cops_or_dash(rec$parent_job_id, "")
     # Engine-parent rollup: update children dispatched under an
     # agent.update_all job carry group_id = parent job id.  The mirror
     # write above bypasses the engine transition path, so refresh the
@@ -1468,8 +1484,45 @@ cops_agent_update_journal <- function(job_id, state, detail = "",
         tryCatch(DBI::dbDisconnect(jcon), error = function(e) NULL)
       }
     }
-  }, error = function(e) NULL)
+  }, error = function(e) {
+    message(sprintf("[jobs] update-journal mirror failed for %s (%s): %s",
+                    as.character(job_id), as.character(state),
+                    conditionMessage(e)))
+  })
   invisible(TRUE)
+}
+
+#' Rebuild journal-mirror rows in `jobs` for every update_jobs child of
+#' one fleet group — the self-heal behind parent-refresh recovery when a
+#' terminal-record purge removed mirror rows under a live parent.  The
+#' registry ledger is authoritative; INSERT OR REPLACE keyed on job_id
+#' makes replay idempotent.  Returns the number of children present.
+cops_agent_update_journal_sync <- function(jcon, group_id) {
+  if (is.null(jcon) || !inherits(jcon, "SQLiteConnection")) return(0L)
+  group_id <- cops_or_dash(group_id, "")
+  if (!nzchar(group_id)) return(0L)
+  rcon <- cops_registry_db(); cops_registry_init(rcon)
+  on.exit(cops_registry_close(rcon))
+  rows <- tryCatch(cops_registry_query(rcon, paste0(
+      "SELECT j.job_id, j.asset_id, j.requested_by, j.desired_version, ",
+      "j.request_id, j.parent_id, j.group_id, j.attempt, j.state, ",
+      "j.detail, j.error_code, j.created_at, j.finished_at, ",
+      "a.inventory_name, a.os_hostname ",
+      "FROM update_jobs j LEFT JOIN assets a ON a.asset_id = j.asset_id ",
+      "WHERE j.group_id = ?"), list(group_id)),
+    error = function(e) NULL)
+  if (is.null(rows) || !nrow(rows)) return(0L)
+  terminal <- c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED",
+                "ROLLED_BACK")
+  for (i in seq_len(nrow(rows))) {
+    rec <- .cops_agent_update_journal_rec(
+      as.list(rows[i, , drop = FALSE]), rows$state[i],
+      rows$detail[i], rows$error_code[i],
+      finished_at = if (rows$state[i] %in% terminal)
+        rows$finished_at[i] else NULL)
+    tryCatch(cops_job_row_write(jcon, rec), error = function(e) NULL)
+  }
+  nrow(rows)
 }
 
 cops_agent_update_jobs <- function(asset_id = NULL, con = NULL) {

@@ -220,7 +220,7 @@ cops_workload_server <- function(id, authenticated, session_user,
             if (is.data.frame(df) && nrow(df)) {
               epoch <- suppressWarnings(as.numeric(as.POSIXct(
                 paste0(df$hour, ":00:00"),
-                format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
+                format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")))
               hist <- data.frame(
                 observed_epoch = epoch,
                 load_1 = suppressWarnings(as.numeric(df$load1)),
@@ -410,7 +410,7 @@ cops_workload_server <- function(id, authenticated, session_user,
       if (!is.data.frame(tr) || !nrow(tr))
         return(div(class = "cops-muted", "No samples in range."))
       epoch <- suppressWarnings(as.numeric(as.POSIXct(
-        paste0(tr$hour, ":00:00"), format = "%Y-%m-%dT%H:%M:%SZ",
+        paste0(tr$hour, ":00:00"), format = "%Y-%m-%dT%H:%M:%S",
         tz = "UTC")))
       hist <- data.frame(observed_epoch = epoch,
                          load_1 = as.numeric(tr$load1),
