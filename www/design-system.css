@@ -500,3 +500,31 @@
 }
 .cops-diag-evidence[open] > summary::before { content: "\25BE"; }
 .cops-diag-evidence .cops-ds-dl { margin-top: var(--cops-ds-space-2); }
+
+/* --- Global interaction accessibility -------------------------------------
+   Catch-all focus ring: per-component :focus-visible rules cover the main
+   surfaces, but dynamic buttons/links inside cards, drawers and tables had
+   no ring at all — keyboard users lost position.  This is intentionally a
+   fallback (specific rules still win on specificity), so no element ends up
+   with two outlines. */
+a:focus-visible, button:focus-visible,
+[role="button"]:focus-visible, summary:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--cops-focus, var(--cops-ds-accent, #5ab0e8));
+  outline-offset: 2px;
+}
+/* Inputs keep their border treatment — outline inside only */
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Motion restraint (functionalist): instant state changes only.  Operators
+   who set reduced-motion get zero decorative animation app-wide. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

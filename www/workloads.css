@@ -33,7 +33,7 @@
   background: var(--cops-surface-alt, rgba(127,127,127,.15));
   overflow: hidden;
 }
-.cops-workload-bar-fill { height: 100%; background: #2f7df4; }
+.cops-workload-bar-fill { height: 100%; background: var(--cops-ds-info, #4aa6e6); }
 .cops-workload-bar-val { min-width: 70px; font-size: 12px; text-align: right; }
 .cops-workload-evidence {
   font-size: 12px; max-height: 260px; overflow: auto;
@@ -66,13 +66,13 @@
   letter-spacing: .12em; opacity: .55; margin-bottom: 3px;
 }
 .cops-usercard-avatar {
-  width: 56px; height: 56px; border-radius: 14px;
-  background: #2b2b2b; color: #fff;
+  width: 56px; height: 56px; border-radius: var(--cops-ds-radius-xl, 8px);
+  background: var(--cops-ds-raised, #2a3443); color: var(--cops-ds-text, #e8edf5);
   display: flex; align-items: center; justify-content: center;
   font-weight: 700; font-size: 18px; letter-spacing: .4px; flex: 0 0 56px;
 }
 [data-cops-theme="dark"] .cops-usercard-avatar,
-.cops-dark .cops-usercard-avatar { background: #e8e8e8; color: #111; }
+.cops-dark .cops-usercard-avatar { background: var(--cops-ds-text, #e8edf5); color: var(--cops-ds-text-invert, #0b1016); }
 .cops-usercard-name { font-size: 19px; font-weight: 700; line-height: 1.15; }
 .cops-usercard-title { font-size: 13px; opacity: .85; }
 .cops-usercard-net {
@@ -102,10 +102,10 @@
   background: var(--cops-surface-alt, rgba(127,127,127,.18)); overflow: hidden;
 }
 .cops-usercard-bar-fill {
-  height: 100%; border-radius: 6px; background: #1f9e5f;
+  height: 100%; border-radius: 6px; background: var(--cops-ds-good, #2fb46d);
 }
 .cops-usercard-stats {
-  display: flex; gap: 36px; padding: 4px 0 2px;
+  display: flex; gap: 32px; padding: 4px 0 2px;
 }
 .cops-usercard-stat-v { font-size: 20px; font-weight: 700; }
 .cops-usercard-stat-l { font-size: 11px; opacity: .62; }
@@ -121,7 +121,7 @@
   display: flex; justify-content: space-between; align-items: center;
   font-size: 13px; font-weight: 600; margin-top: 4px;
 }
-.cops-usercard-deduct { color: #c0392b; font-weight: 700; }
+.cops-usercard-deduct { color: var(--cops-ds-bad, #e54d4d); font-weight: 700; }
 .cops-usercard-latest-sub { font-size: 12px; opacity: .65; }
 .cops-usercard-note { font-size: 12px; margin: 8px 0; }
 .cops-usercard-srch {
@@ -135,17 +135,17 @@
   border-top: 1px solid var(--cops-border, rgba(127,127,127,.3));
 }
 .cops-usercard-btn-primary, .cops-usercard-btn {
-  flex: 1; border-radius: 10px; padding: 9px 12px; font-weight: 600;
+  flex: 1; border-radius: var(--cops-ds-radius-xl, 8px); padding: 9px 12px; font-weight: 600;
   border: 1px solid var(--cops-border, rgba(127,127,127,.35));
   background: transparent; color: inherit;
 }
 .cops-usercard-btn-primary {
-  background: #151515; color: #fff; border-color: #151515;
+  background: var(--cops-ds-text, #e8edf5); color: var(--cops-ds-text-invert, #0b1016); border-color: transparent;
 }
-.cops-usercard-btn-primary:hover { background: #2b2b2b; color: #fff; }
+.cops-usercard-btn-primary:hover { background: var(--cops-ds-surface-hover, #263140); color: var(--cops-ds-text, #e8edf5); }
 [data-cops-theme="dark"] .cops-usercard-btn-primary,
 .cops-dark .cops-usercard-btn-primary {
-  background: #eee; color: #111; border-color: #eee;
+  background: var(--cops-ds-text, #e8edf5); color: var(--cops-ds-text-invert, #0b1016); border-color: transparent;
 }
 .cops-finding-user { padding: 0; font-size: inherit; }
 @media (max-width: 640px) {
