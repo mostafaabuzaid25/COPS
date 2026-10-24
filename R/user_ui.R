@@ -84,20 +84,6 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       shiny::removeModal()
     }, ignoreInit = TRUE)
 
-    shiny::observeEvent(input$userdir_sync, {
-      if (!svc_guard("user:profile:manage")) return()
-      res <- cops_svc_users_sync(who(), input$userdir_sync_name,
-                                 node = input$userdir_sync_node)
-      if (isTRUE(res$ok)) {
-        selected(res$data$user$canonical_user_id)
-        refresh(refresh() + 1)
-      } else {
-        shiny::showNotification(
-          cops_or_dash(res$error$message, "identity sync failed"),
-          type = "error", duration = 8)
-      }
-    })
-
     profile <- shiny::reactive({
       cuid <- selected()
       if (is.null(cuid)) return(NULL)
@@ -154,13 +140,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       # unix identity (uid/gid/groups/Slurm); CWRU LDAP contributes
       # directory metadata only (name/mail/title/department).
       src <- cops_or_dash(u$directory_source, "")
-      has_agent <- grepl("nss", src)
-      has_ldap <- grepl("ldap", src, ignore.case = TRUE)
-      src_label <- if (has_agent && has_ldap)
-        "Node agent (identity) + CWRU LDAP (metadata)"
-      else if (has_ldap) "CWRU LDAP (directory metadata only)"
-      else if (has_agent) "Node agent (identity)"
-      else cops_or_dash(src, "—")
+      src_label <- if (nzchar(cops_or_dash(src, "")))
+        "Verified identity" else "Directory profile"
       cell <- function(lab, val)
         div(class = "cops-usercard-cell",
             div(class = "cops-usercard-lab", lab),
@@ -217,7 +198,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                  else "Pending sync"),
             cell("Provenance",
                  cops_ds_pill(src_label,
-                              if (has_agent) "good" else "neutral")),
+                              if (nzchar(cops_or_dash(src, ""))) "good"
+                              else "neutral")),
             cell("Department", cops_or_dash(u$department, "Pending sync")),
             cell("Clusters",
                  if (length(clusters)) paste(clusters, collapse = ", ")
@@ -263,66 +245,45 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                            cops_or_dash(latest$status, "?")))))
           },
           shiny::tabsetPanel(id = ns("userdir_ptab"), type = "pills",
-            shiny::tabPanel("Profile", value = "profile",
+            shiny::tabPanel("Profile", value = "profile", {
+              grp_all <- unique(c(
+                tryCatch(jsonlite::fromJSON(
+                  cops_or_dash(u$groups_json, "[]")),
+                  error = function(e) character(0)),
+                if (is.data.frame(links) && nrow(links)) unlist(lapply(
+                  seq_len(nrow(links)), function(i)
+                    tryCatch(jsonlite::fromJSON(
+                      cops_or_dash(links$groups_json[i], "[]")),
+                      error = function(e) character(0)))) else NULL))
+              sl <- tryCatch(jsonlite::fromJSON(
+                cops_or_dash(u$slurm_json, "[]"), simplifyVector = FALSE),
+                error = function(e) NULL)
+              slurm_line <- if (is.list(sl) && length(sl$accounts %||% NULL)) {
+                paste0(paste(sl$accounts, collapse = ", "),
+                       if (!is.null(sl$running_jobs))
+                         sprintf(" · %d running, %d pending",
+                                 sl$running_jobs, sl$pending_jobs %||% 0L))
+              } else if (is.data.frame(links) && nrow(links) &&
+                         any(nzchar(cops_or_dash(links$cluster, ""))))
+                "No Slurm accounts observed"
+              else NULL
               tags$table(class = "table cops-table cops-kv",
                 tags$tbody(
-                  kv("Canonical user", u$canonical_user_id),
                   kv("Title", u$title), kv("Department", u$department),
-                  kv("UID/GID", paste0(cops_or_dash(u$uid, "?"), "/",
-                                       cops_or_dash(u$gid, "?"))),
+                  kv("UID / GID", paste0(cops_or_dash(u$uid, "?"), "/",
+                                         cops_or_dash(u$gid, "?"))),
                   kv("Primary group", u$primary_group),
-                  kv("Slurm", u$slurm_json),
-                  kv("Provenance", src_label),
-                  kv("Last sync", u$synced_at),
-                  kv("Sync status", u$sync_status))),
-              if (is.data.frame(links) && nrow(links)) tagList(
-                div(class = "cops-usercard-srch",
-                    "Verified identity sources"),
-                tags$table(class = "table cops-table cops-table-sm",
-                  tags$thead(tags$tr(
-                    tags$th("Source"), tags$th("Node"),
-                    tags$th("Cluster"), tags$th("UID/GID"),
-                    tags$th("Groups"), tags$th("Synced"))),
-                  tags$tbody(lapply(seq_len(nrow(links)), function(i) {
-                    lk <- links[i, ]
-                    lg <- tryCatch(jsonlite::fromJSON(
-                      cops_or_dash(lk$groups_json, "[]")),
-                      error = function(e) character(0))
-                    src_kind <- if (grepl("nss", lk$source)) "good"
-                                else if (identical(lk$source,
-                                                   "agent_telemetry")) "info"
-                                else "neutral"
-                    src_lab <- switch(lk$source,
-                      agent_nss = "Node agent (NSS)",
-                      local_nss = "Node NSS",
-                      agent_telemetry = "Node telemetry",
-                      cwru_ldap = "CWRU LDAP (metadata)",
-                      lk$source)
-                    tags$tr(
-                      tags$td(cops_ds_pill(src_lab, src_kind)),
-                      tags$td(cops_or_dash(lk$node, "—")),
-                      tags$td(cops_or_dash(lk$cluster, "—")),
-                      tags$td(paste0(cops_or_dash(lk$uid, "?"), "/",
-                                     cops_or_dash(lk$gid, "?"))),
-                      tags$td(if (length(lg))
-                        paste(lg, collapse = ", ") else "—"),
-                      tags$td(cops_or_dash(lk$synced_at, "—")))
-                  })))),
-              div(class = "cops-muted cops-usercard-note",
-                "Unix identity, groups and Slurm membership come from ",
-                "the protected node's agent. CWRU LDAP contributes ",
-                "directory metadata only — name, email, title and ",
-                "department — and is read-only."),
-              if (can_manage())
-                div(class = "cops-inline-form",
-                  shiny::textInput(ns("userdir_email"), NULL,
-                    placeholder = "Verify email address"),
-                  shiny::actionButton(ns("userdir_verify"), "Verify Email"),
-                  shiny::textInput(ns("userdir_sync_name"), NULL,
-                    placeholder = "username"),
-                  shiny::textInput(ns("userdir_sync_node"), NULL,
-                    placeholder = "node (agent host, required)"),
-                  shiny::actionButton(ns("userdir_sync"), "Sync Identity"))),
+                  kv("Groups", if (length(grp_all))
+                    paste(sort(grp_all), collapse = ", ") else NULL),
+                  kv("Slurm", slurm_line),
+                  kv("Clusters", paste0(unique(c(
+                    tryCatch(jsonlite::fromJSON(
+                      cops_or_dash(u$clusters_json, "[]")),
+                      error = function(e) character(0)),
+                    if (is.data.frame(links) && nrow(links))
+                      links$cluster else NULL)), collapse = ", ")),
+                  kv("Identity verified", u$synced_at)))
+            }),
             shiny::tabPanel("Warnings", value = "warnings",
               div(class = "cops-inline-form",
                 if (can_send()) shiny::tagList(
@@ -563,13 +524,6 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       shiny::updateTabsetPanel(session, "userdir_ptab",
                                selected = "history")
     }, ignoreInit = TRUE)
-    shiny::observeEvent(input$userdir_verify, {
-      svc_guard("user:profile:manage")
-      cops_svc_users_verify_email(who(), selected(), input$userdir_email,
-                                  verified = TRUE)
-      refresh(refresh() + 1)
-    })
-
     # --- Send Warning Email: preview → confirm → queue ----------------------
     warn_preview <- shiny::reactiveVal(NULL)
     fire_preview <- function() {

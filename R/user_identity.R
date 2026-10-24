@@ -175,7 +175,31 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
   rec <- NULL
   if (!is.null(asset)) {
     rec <- cops_user_lookup_agent(asset, username, fetch_fn = fetch_fn)
-    if (!cops_lookup_failed(rec)) err <- NULL
+    if (!cops_lookup_failed(rec)) {
+      err <- NULL
+      # Slurm association data: the jobs endpoint carries the account
+      # per job — merge the observed accounts + live job counts into
+      # the profile's slurm_json alongside the agent NSS record.
+      sj <- tryCatch(
+        cops_user_agent_get(asset, "/api/v1/slurm/jobs",
+                            fetch_fn = fetch_fn, timeout = 15L),
+        error = function(e) NULL)
+      jobs <- tryCatch(sj$data$jobs, error = function(e) NULL)
+      if (!is.null(jobs) && length(jobs)) {
+        mine <- Filter(function(j)
+          identical(cops_or_dash(j$user, ""), username), jobs)
+        if (length(mine)) {
+          rec$slurm <- list(
+            accounts = sort(unique(vapply(
+              mine, function(j) cops_or_dash(j$account, ""), character(1)))),
+            running_jobs = sum(vapply(mine, function(j)
+              cops_or_dash(j$state, "") %in% c("RUNNING", "COMPLETING"),
+              logical(1))),
+            pending_jobs = sum(vapply(mine, function(j)
+              identical(cops_or_dash(j$state, ""), "PENDING"), logical(1))))
+        }
+      }
+    }
     else err <- cops_lookup_error(rec)
   } else if (isTRUE(tryCatch(cops_site()$users_local_nss,
                              error = function(e) FALSE))) {

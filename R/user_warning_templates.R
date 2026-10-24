@@ -23,7 +23,6 @@ This is an informational advisory intended to help you avoid potential policy vi
 Resource information
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-
 - Resource: {{resource_type}}
 - Observed usage: {{measured_value}}
 - Advisory threshold: {{threshold}}
@@ -60,7 +59,6 @@ Violation details
 - Policy: {{policy_display}}
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-
 - Severity: WARNING
 - Incident ID: {{incident_id}}
 - Date and time: {{incident_time}}
@@ -71,6 +69,7 @@ Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
+
 Credit assessment
 - Previous credit: {{credit_before}} / 100
 - Credit impact: {{credit_impact}}
@@ -111,11 +110,11 @@ Incident details
 - Confirmed impact: {{impact_summary}}
 - Incident ID: {{incident_id}}
 
-
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
+
 Reputation credit
 - Severity: HIGH
 - Credit before incident: {{credit_before}} / 100
@@ -146,7 +145,6 @@ Excessive memory consumption on shared login infrastructure can affect the perfo
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-
 - Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -154,11 +152,11 @@ Incident details
 - Confirmed shared-system impact: {{impact_summary}}
 - Incident ID: {{incident_id}}
 
-
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
+
 Reputation credit
 - Severity: HIGH
 - Credit impact: {{credit_impact}}
@@ -230,18 +228,17 @@ This notice concerns the specific policy described below, not AI usage in genera
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-
 - Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
 - Observed resource usage: {{measured_value}}
 - Incident ID: {{incident_id}}
 
-
 Process detected
 - Detected process: {{process_name}} (PID {{process_pid}})
 - Running for: {{process_duration}}
 - Detection confidence: {{detection_confidence}}
+
 Reputation credit
 - Severity: HIGH
 - Credit impact: {{credit_impact}}
