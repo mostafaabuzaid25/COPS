@@ -17,12 +17,13 @@ COPS_USER_WARNING_DEFAULTS <- list(
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS has identified resource activity associated with your HPC account that is approaching a configured operational threshold.
+RCCI has identified resource activity associated with your HPC account that is approaching a configured operational threshold.
 This is an informational advisory intended to help you avoid potential policy violations.
 
 Resource information
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+
 - Resource: {{resource_type}}
 - Observed usage: {{measured_value}}
 - Advisory threshold: {{threshold}}
@@ -30,7 +31,7 @@ Resource information
 
 Reputation credit
 - Severity: INFO
-- Credit deducted: 0
+- Credit impact: {{credit_impact}}
 - Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Account reputation: {{reputation_category}}
 
@@ -40,8 +41,6 @@ Recommended action
 {{recommended_action}}
 
 Please review your resource usage and move computational workloads to an appropriate Slurm allocation when required by cluster policy.
-
-Review details: {{incident_url}}
 
 Regards,
 RCCI Research Computing Operations
@@ -54,18 +53,24 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS is notifying you of a confirmed HPC usage policy violation associated with your account.
+RCCI is notifying you of a confirmed HPC usage policy violation associated with your account.
 This is a formal warning intended to explain the issue and help prevent similar incidents.
 
 Violation details
 - Policy: {{policy_display}}
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+
 - Severity: WARNING
 - Incident ID: {{incident_id}}
 - Date and time: {{incident_time}}
 - Description: {{violation_description}}
 
+
+Process detected
+- Detected process: {{process_name}} (PID {{process_pid}})
+- Running for: {{process_duration}}
+- Detection confidence: {{detection_confidence}}
 Credit assessment
 - Previous credit: {{credit_before}} / 100
 - Credit impact: {{credit_impact}}
@@ -78,8 +83,6 @@ Required corrective action
 Please review the relevant HPC usage guidelines before continuing the affected activity.
 If you believe this incident was classified incorrectly, you may request an administrative review.
 
-Review incident: {{incident_url}}
-
 Regards,
 RCCI Research Computing Operations
 Case Western Reserve University")),
@@ -91,13 +94,15 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS has recorded a confirmed violation of the HPC login-node CPU usage policy associated with your account.
+RCCI has recorded a confirmed violation of the HPC login-node CPU usage policy associated with your account.
 Login nodes are shared infrastructure intended primarily for access, job submission, file management, and lightweight interactive activity.
 Computationally intensive workloads should normally execute through Slurm allocations.
 
 Incident details
 - Cluster: {{cluster}}
 - Login node: {{hostname}}
+
+
 - Policy: {{policy_display}}
 - Process: {{process_name}}
 - Measured CPU usage: {{measured_value}}
@@ -106,6 +111,11 @@ Incident details
 - Confirmed impact: {{impact_summary}}
 - Incident ID: {{incident_id}}
 
+
+Process detected
+- Detected process: {{process_name}} (PID {{process_pid}})
+- Running for: {{process_duration}}
+- Detection confidence: {{detection_confidence}}
 Reputation credit
 - Severity: HIGH
 - Credit before incident: {{credit_before}} / 100
@@ -117,7 +127,6 @@ Recommended correction
 Stop initiating unauthorized computational workloads on login nodes and use the appropriate Slurm partition for subsequent work.
 Consult the HPC usage documentation for recommended submission procedures.
 
-Review incident: {{incident_url}}
 If the activity was authorized or the measurements are incorrect, you may request a review.
 
 Regards,
@@ -131,12 +140,13 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS has identified and confirmed memory usage associated with your account that violated the applicable shared-node resource policy.
+RCCI has identified and confirmed memory usage associated with your account that violated the applicable shared-node resource policy.
 Excessive memory consumption on shared login infrastructure can affect the performance and responsiveness available to other researchers.
 
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+
 - Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -144,6 +154,11 @@ Incident details
 - Confirmed shared-system impact: {{impact_summary}}
 - Incident ID: {{incident_id}}
 
+
+Process detected
+- Detected process: {{process_name}} (PID {{process_pid}})
+- Running for: {{process_duration}}
+- Detection confidence: {{detection_confidence}}
 Reputation credit
 - Severity: HIGH
 - Credit impact: {{credit_impact}}
@@ -154,7 +169,6 @@ Recommended action
 Review the memory requirements of your workload and submit it through a Slurm job requesting an appropriate memory allocation.
 Please avoid running memory-intensive analysis directly on shared login nodes unless specifically authorized.
 
-Incident details: {{incident_url}}
 You may request a review if you believe this determination is incorrect.
 
 Regards,
@@ -168,7 +182,7 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS has recorded a confirmed GPU resource usage policy violation associated with your HPC account.
+RCCI has recorded a confirmed GPU resource usage policy violation associated with your HPC account.
 GPU resources are shared research infrastructure and must be accessed according to the applicable Slurm allocation and cluster policies.
 
 Incident details
@@ -181,6 +195,11 @@ Incident details
 - Confirmed policy issue: {{violation_description}}
 - Incident ID: {{incident_id}}
 
+Process detected
+- Detected process: {{process_name}} (PID {{process_pid}})
+- Running for: {{process_duration}}
+- Detection confidence: {{detection_confidence}}
+
 Reputation credit
 - Severity: HIGH
 - Credit impact: {{credit_impact}}
@@ -191,7 +210,6 @@ Recommended action
 Use GPUs only through permitted reservations, partitions, or allocation procedures.
 Verify the requested GPU count, runtime, and memory before submitting your next job.
 
-View incident: {{incident_url}}
 If you have an approved exception or believe the allocation was incorrectly interpreted, request an administrative review.
 
 Regards,
@@ -205,19 +223,25 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS is notifying you of a confirmed HPC usage policy violation involving an AI-related workload associated with your account.
+RCCI is notifying you of a confirmed HPC usage policy violation involving an AI-related workload associated with your account.
 AI tools, inference workloads, and computational agents may be permitted on the university's research computing infrastructure when used within the applicable resource, security, and allocation policies.
 This notice concerns the specific policy described below, not AI usage in general.
 
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+
 - Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
 - Observed resource usage: {{measured_value}}
 - Incident ID: {{incident_id}}
 
+
+Process detected
+- Detected process: {{process_name}} (PID {{process_pid}})
+- Running for: {{process_duration}}
+- Detection confidence: {{detection_confidence}}
 Reputation credit
 - Severity: HIGH
 - Credit impact: {{credit_impact}}
@@ -229,7 +253,6 @@ Recommended action
 
 Please review the applicable AI workload and HPC usage requirements before resuming the affected activity.
 
-View incident: {{incident_url}}
 You may request a review if the workload was authorized or the finding was incorrect.
 
 Regards,
@@ -243,8 +266,8 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS has recorded another confirmed HPC usage policy violation associated with your account.
-Previous confirmed incidents and their corrective recommendations are available in your COPS history.
+RCCI has recorded another confirmed HPC usage policy violation associated with your account.
+Previous confirmed incidents and their corrective recommendations are available in your incident history.
 This notice is intended to help resolve recurring operational issues and prevent further disruption to shared research infrastructure.
 
 Current incident
@@ -254,6 +277,11 @@ Current incident
 - Incident ID: {{incident_id}}
 - Confirmed violations in the review window: {{repeat_count}}
 - Severity: HIGH
+
+Process detected
+- Detected process: {{process_name}} (PID {{process_pid}})
+- Running for: {{process_duration}}
+- Detection confidence: {{detection_confidence}}
 
 Reputation credit
 - Previous credit: {{credit_before}} / 100
@@ -265,7 +293,6 @@ Recommended next steps
 Please review the earlier notices, confirm that your workloads follow the appropriate Slurm usage procedures, and contact RCCI support if additional guidance is needed.
 A staff member may review repeated incidents to determine whether training or other assistance would be useful.
 
-View incident history: {{user_incidents_url}}
 You may request a review of any incident you believe was incorrectly recorded.
 
 Regards,
@@ -280,7 +307,7 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-COPS is notifying you of a confirmed critical HPC policy incident associated with your account.
+RCCI is notifying you of a confirmed critical HPC policy incident associated with your account.
 The incident involved documented impact on shared research computing services and has been classified for administrative review.
 
 Incident information
@@ -304,8 +331,6 @@ Required action
 Please avoid repeating the activity associated with this incident while it is being reviewed. Contact RCCI Research Computing if you need clarification or assistance using the appropriate resources.
 This notice does not itself mean that your university or HPC account has been suspended. Any access decision is handled separately under applicable university procedures.
 
-View incident and request review: {{incident_url}}
-
 Regards,
 RCCI Research Computing Operations
 Case Western Reserve University")),
@@ -317,7 +342,7 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-An approved reputation-credit adjustment has been recorded on your COPS user profile.
+An approved reputation-credit adjustment has been recorded on your user profile.
 
 Credit summary
 - Adjustment type: {{adjustment_type}}
@@ -329,7 +354,7 @@ Credit summary
 - Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
-You can review the complete history and supporting reason from your COPS user profile.
+You can review the complete history and supporting reason from your user profile.
 
 View credit history: {{credit_history_url}}
 
@@ -346,7 +371,7 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-An authorized COPS administrator has reset your HPC reputation-credit balance.
+An authorized RCCI administrator has reset your HPC reputation-credit balance.
 
 Credit reset summary
 - Severity: INFO
@@ -391,8 +416,6 @@ Updated reputation credit
 The incident remains in the audit history with its corrected status.
 No additional action is required.
 
-View review details: {{incident_url}}
-
 Regards,
 RCCI Research Computing Operations
 Case Western Reserve University")),
@@ -424,8 +447,6 @@ Resolution means the incident is no longer open. Any earlier credit deduction re
 
 Thank you for addressing the issue and helping maintain reliable shared research computing services.
 
-View incident: {{incident_url}}
-
 Regards,
 RCCI Research Computing Operations
 Case Western Reserve University"))
@@ -452,8 +473,9 @@ cops_user_warning_templates_seed <- function() {
       # version 1.
       stale <- !identical(as.character(have$subject[1]), d$subject) ||
                !identical(as.character(have$body_text[1]), d$body_text)
-      if (stale &&
-          (is.na(have$updated_by[1]) || !nzchar(have$updated_by[1]))) {
+      sys_row <- is.na(have$updated_by[1]) || !nzchar(have$updated_by[1]) ||
+                 grepl("^system", have$updated_by[1])
+      if (stale && sys_row) {
         DBI::dbExecute(con, paste0(
           "UPDATE warning_templates SET name=?, severity=?, ",
           "default_deduction=?, subject=?, body_text=?, version=2, ",

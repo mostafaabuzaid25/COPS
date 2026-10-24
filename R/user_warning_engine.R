@@ -165,6 +165,17 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     repeat_count = as.integer(cops_or_dash(inc$repeat_count, 0)),
     resource_type = cops_or_dash(inc$policy_type, "resource"),
     process_name = cops_or_dash(ev$comm, "not identified"),
+    process_pid = cops_or_dash(ev$pid, ""),
+    process_duration = {
+      ds <- suppressWarnings(as.numeric(cops_or_dash(ev$duration_s, "")))
+      if (is.na(ds)) cops_or_dash(inc$duration, "the observation window")
+      else if (ds >= 3600) sprintf("%.1f hours", ds / 3600)
+      else if (ds >= 60) sprintf("%.0f minutes", ds / 60)
+      else sprintf("%.0f seconds", ds)
+    },
+    detection_confidence = cops_or_dash(ev$confidence, ""),
+    classification_label = cops_humanize_id(
+      cops_or_dash(ev$label, ev$classification %||% "")),
     gpu_identifier = cops_or_dash(ev$gpu, "your Slurm GPU allocation"),
     allocation_reference = cops_or_dash(ev$allocation, "your Slurm allocation"),
     workload_classification = cops_or_dash(ev$classification,
