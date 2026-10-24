@@ -47,6 +47,54 @@ cops_uwarn_app_url <- function(fragment) {
   paste0(base, fragment)
 }
 
+#' Turn machine identifiers into readable copy for user-facing text:
+#' "login_ai_workload" -> "Login AI workload".  Keeps known acronyms
+#' uppercase; never leaks underscores into mail or UI.
+cops_humanize_id <- function(x) {
+  x <- cops_or_dash(x, "")
+  if (!nzchar(x)) return("")
+  acr <- c(ai = "AI", cpu = "CPU", gpu = "GPU", hpc = "HPC",
+           io = "I/O", ssh = "SSH", api = "API", uid = "UID",
+           gid = "GID", bmc = "BMC", vnc = "VNC", sel = "SEL",
+           slurm = "Slurm", rcci = "RCCI", cops = "COPS", ldap = "LDAP")
+  toks <- strsplit(gsub("[-_]+", " ", trimws(x)), "\\s+")[[1]]
+  toks <- vapply(toks, function(t) {
+    low <- tolower(t)
+    if (low %in% names(acr)) acr[[low]] else
+      paste0(toupper(substr(t, 1, 1)), tolower(substr(t, 2, nchar(t))))
+  }, character(1))
+  paste(toks, collapse = " ")
+}
+
+#' Directory names arrive as raw LDAP cn/displayName values such as
+#' "Abouzaid;Mostafa" or "Abouzaid, Mostafa" — normalize to "Mostafa
+#' Abouzaid" for greetings.  Values already in given-first order pass
+#' through unchanged.
+cops_uwarn_friendly_name <- function(display_name, fallback = "there") {
+  nm <- cops_or_dash(display_name, "")
+  if (!nzchar(nm)) return(cops_or_dash(fallback, "there"))
+  if (grepl(";", nm, fixed = TRUE)) {
+    parts <- trimws(strsplit(nm, ";", fixed = TRUE)[[1]])
+    nm <- paste(c(parts[-1], parts[1]), collapse = " ")
+  } else if (grepl(",", nm, fixed = TRUE)) {
+    parts <- trimws(strsplit(nm, ",", fixed = TRUE)[[1]])
+    nm <- paste(c(parts[-1], parts[1]), collapse = " ")
+  }
+  cops_or_dash(trimws(nm), fallback)
+}
+
+#' Resolve an incident's cluster label: stored value first, then the
+#' identity/prefix map via collect.R when it is loaded.
+cops_uwarn_cluster <- function(cluster, node = NULL) {
+  cl <- cops_or_dash(cluster, "")
+  if (nzchar(cl)) return(cl)
+  if (exists("cops_node_cluster", mode = "function")) {
+    cl <- tryCatch(cops_or_dash(cops_node_cluster(node), ""), error = function(e) "")
+    if (nzchar(cl)) return(cl)
+  }
+  "the HPC cluster"
+}
+
 #' Canonical template-data contract (Phase 7).  `txn` is the committed
 #' credit_ledger row for score-bearing notices; NULL for zero-deduction
 #' notices renders the current authoritative balance.
@@ -70,24 +118,30 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
   base <- list(
     user_id = cops_or_dash(user$canonical_user_id, ""),
     username = cops_or_dash(user$network_id, ""),
-    display_name = cops_or_dash(user$display_name, user$network_id %||% "user"),
+    display_name = cops_uwarn_friendly_name(
+      user$display_name, user$network_id %||% "there"),
     recipient_email = cops_or_dash(user$email, ""),
-    cluster = cops_or_dash(inc$cluster, "(cluster)"),
-    hostname = cops_or_dash(inc$node, "(node)"),
-    incident_id = cops_or_dash(inc$incident_id, "(none)"),
+    cluster = cops_uwarn_cluster(inc$cluster, inc$node),
+    hostname = cops_or_dash(inc$node, "your HPC login session"),
+    incident_id = cops_or_dash(inc$incident_id, "(not assigned)"),
     policy_id = cops_or_dash(inc$policy_id, ""),
     policy_name = cops_or_dash(inc$policy_name,
-                               cops_or_dash(inc$policy_id, "(policy)")),
+                               cops_or_dash(inc$policy_id, "cluster policy")),
+    policy_display = cops_humanize_id(cops_or_dash(
+      inc$policy_name, cops_or_dash(inc$policy_id, "cluster policy"))),
     incident_severity = toupper(cops_or_dash(inc$severity, "INFO")),
     notice_severity = notice_sev,
-    violation_description = cops_or_dash(inc$description,
-                                         "Policy violation confirmed."),
+    violation_description = {
+      pid <- cops_or_dash(inc$policy_id, "")
+      desc <- cops_or_dash(inc$description, "Policy violation confirmed.")
+      if (nzchar(pid)) gsub(pid, cops_humanize_id(pid), desc, fixed = TRUE) else desc
+    },
     incident_time = cops_or_dash(inc$created_at, cops_users_now()),
     status = cops_or_dash(inc$status, ""),
     evidence_collected_at = cops_or_dash(inc$updated_at, ""),
-    measured_value = cops_or_dash(inc$measured_value, "(see incident)"),
-    threshold = cops_or_dash(inc$threshold, "(policy threshold)"),
-    duration = cops_or_dash(inc$duration, "(see incident)"),
+    measured_value = cops_or_dash(inc$measured_value, "not recorded"),
+    threshold = cops_or_dash(inc$threshold, "the policy threshold"),
+    duration = cops_or_dash(inc$duration, "the observation window"),
     impact_summary = cops_or_dash(inc$impact_summary,
                                   "Shared-node resource policy impact."),
     recommended_action = cops_or_dash(
@@ -98,14 +152,23 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     signed_credit_change = sprintf("%+d", signed),
     credit_after = credit_after,
     credit_max = COPS_CREDIT_MAX,
+    credit_impact = if (points > 0L) {
+      sprintf("%d points deducted — balance now %d/%d (%s)",
+              points, credit_after, COPS_CREDIT_MAX,
+              tolower(cops_reputation_category(credit_after)))
+    } else {
+      sprintf("none — balance unchanged at %d/%d (%s)",
+              credit_after, COPS_CREDIT_MAX,
+              tolower(cops_reputation_category(credit_after)))
+    },
     reputation_category = cops_reputation_category(credit_after),
     repeat_count = as.integer(cops_or_dash(inc$repeat_count, 0)),
     resource_type = cops_or_dash(inc$policy_type, "resource"),
-    process_name = cops_or_dash(ev$comm, "(see incident)"),
-    gpu_identifier = cops_or_dash(ev$gpu, "(see allocation)"),
-    allocation_reference = cops_or_dash(ev$allocation, "(Slurm allocation)"),
+    process_name = cops_or_dash(ev$comm, "not identified"),
+    gpu_identifier = cops_or_dash(ev$gpu, "your Slurm GPU allocation"),
+    allocation_reference = cops_or_dash(ev$allocation, "your Slurm allocation"),
     workload_classification = cops_or_dash(ev$classification,
-                                           "(see incident evidence)"),
+                                           "not classified"),
     incident_url = cops_uwarn_app_url(paste0(
       "#workloads/incidents/", cops_or_dash(inc$incident_id, ""))),
     user_incidents_url = cops_uwarn_app_url(paste0(

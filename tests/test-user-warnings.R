@@ -83,7 +83,7 @@ data <- cops_user_warning_data(u, inc, NULL,
                                  "user_cpu_violation"))
 r <- cops_user_warning_render("user_cpu_violation", data)
 expect(grepl("\\[COPS\\]\\[HIGH\\]", r$subject), "severity-tagged subject")
-expect(grepl("Credits remaining: 100 / 100", r$text, fixed = TRUE),
+expect(grepl("Balance after this notice: 100 / 100", r$text, fixed = TRUE),
        "plaintext shows current authoritative balance")
 expect(grepl("Hello WUSER1", r$text, fixed = TRUE), "display name rendered")
 expect(grepl("<html", r$html, ignore.case = TRUE), "html document rendered")
@@ -144,9 +144,9 @@ expect_equal(nrow(ob), 1L, "one outbox row queued")
 body <- DBI::dbGetQuery(outbox,
   "SELECT body_text FROM outbox WHERE message_id = ?",
   list(snd$data$message_id))$body_text[1]
-expect(grepl("Deduction: 6 credits", body, fixed = TRUE),
+expect(grepl("Credit impact: 6 points deducted", body, fixed = TRUE),
        "email body shows the ledger deduction")
-expect(grepl("Credits remaining: 94 / 100", body, fixed = TRUE),
+expect(grepl("Balance after this notice: 94 / 100", body, fixed = TRUE),
        "email body shows the committed remaining credit")
 
 # Dedupe: same incident+template+recipient cannot queue twice.
@@ -247,7 +247,7 @@ rst_body <- DBI::dbGetQuery(outbox,
   list(rst_notice$message_id[1]))$body_text[1]
 expect(grepl("Previous credit: 70 / 100", rst_body, fixed = TRUE),
        "reset email shows previous balance")
-expect(grepl("Credits remaining: 100 / 100", rst_body, fixed = TRUE),
+expect(grepl("Balance after this notice: 100 / 100", rst_body, fixed = TRUE),
        "reset email shows new balance")
 
 # --- resend: new id, resend_of, audited ----------------------------------------

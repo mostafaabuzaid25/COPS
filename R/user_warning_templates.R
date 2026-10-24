@@ -13,7 +13,7 @@ COPS_USER_WARNING_DEFAULTS <- list(
   user_usage_advisory = list(
     name = "Usage Advisory (Informational)", severity = "INFO",
     default_deduction = 0L, auto_mode = "manual",
-    subject = "[COPS][INFO] HPC Resource Usage Advisory — {{cluster}}",
+    subject = "[COPS][INFO] HPC Resource Usage Advisory — {{hostname}}",
     body_text = paste0(
 "Hello {{display_name}},
 
@@ -31,7 +31,7 @@ Resource information
 Reputation credit
 - Severity: INFO
 - Credit deducted: 0
-- Credits remaining: {{credit_after}} / 100
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Account reputation: {{reputation_category}}
 
 No policy violation has been confirmed, and no credits have been deducted.
@@ -50,7 +50,7 @@ Case Western Reserve University")),
   user_first_warning = list(
     name = "First Formal Warning", severity = "WARNING",
     default_deduction = 2L, auto_mode = "manual",
-    subject = "[COPS][WARNING] HPC Usage Policy Warning — {{cluster}}",
+    subject = "[COPS][WARNING] HPC Usage Policy Warning — {{hostname}}",
     body_text = paste0(
 "Hello {{display_name}},
 
@@ -58,7 +58,7 @@ COPS is notifying you of a confirmed HPC usage policy violation associated with 
 This is a formal warning intended to explain the issue and help prevent similar incidents.
 
 Violation details
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Cluster: {{cluster}}
 - Node: {{hostname}}
 - Severity: WARNING
@@ -68,8 +68,8 @@ Violation details
 
 Credit assessment
 - Previous credit: {{credit_before}} / 100
-- Credit deducted: {{points_deducted}}
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Required corrective action
@@ -98,7 +98,7 @@ Computationally intensive workloads should normally execute through Slurm alloca
 Incident details
 - Cluster: {{cluster}}
 - Login node: {{hostname}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Process: {{process_name}}
 - Measured CPU usage: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -109,8 +109,8 @@ Incident details
 Reputation credit
 - Severity: HIGH
 - Credit before incident: {{credit_before}} / 100
-- Deduction: {{points_deducted}} credits
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Current category: {{reputation_category}}
 
 Recommended correction
@@ -137,7 +137,7 @@ Excessive memory consumption on shared login infrastructure can affect the perfo
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
 - Observation duration: {{duration}}
@@ -146,8 +146,8 @@ Incident details
 
 Reputation credit
 - Severity: HIGH
-- Credits deducted: {{points_deducted}}
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Recommended action
@@ -164,7 +164,7 @@ Case Western Reserve University")),
   user_gpu_violation = list(
     name = "GPU Usage Policy Violation", severity = "HIGH",
     default_deduction = 6L, auto_mode = "manual",
-    subject = "[COPS][HIGH] Confirmed GPU Usage Policy Violation — {{cluster}}",
+    subject = "[COPS][HIGH] Confirmed GPU Usage Policy Violation — {{hostname}}",
     body_text = paste0(
 "Hello {{display_name}},
 
@@ -174,7 +174,7 @@ GPU resources are shared research infrastructure and must be accessed according 
 Incident details
 - Cluster: {{cluster}}
 - GPU node: {{hostname}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - GPU resource: {{gpu_identifier}}
 - Recorded usage: {{measured_value}}
 - Applicable allocation: {{allocation_reference}}
@@ -183,8 +183,8 @@ Incident details
 
 Reputation credit
 - Severity: HIGH
-- Deduction: {{points_deducted}} credits
-- Remaining credit: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Recommended action
@@ -201,7 +201,7 @@ Case Western Reserve University")),
   user_ai_policy_violation = list(
     name = "AI Workload Policy Violation", severity = "HIGH",
     default_deduction = 6L, auto_mode = "manual",
-    subject = "[COPS][HIGH] Confirmed HPC AI Workload Policy Violation — {{cluster}}",
+    subject = "[COPS][HIGH] Confirmed HPC AI Workload Policy Violation — {{hostname}}",
     body_text = paste0(
 "Hello {{display_name}},
 
@@ -212,7 +212,7 @@ This notice concerns the specific policy described below, not AI usage in genera
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
 - Observed resource usage: {{measured_value}}
@@ -220,8 +220,8 @@ Incident details
 
 Reputation credit
 - Severity: HIGH
-- Credits deducted: {{points_deducted}}
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Recommended action
@@ -250,15 +250,15 @@ This notice is intended to help resolve recurring operational issues and prevent
 Current incident
 - Cluster: {{cluster}}
 - Node: {{hostname}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Incident ID: {{incident_id}}
 - Confirmed violations in the review window: {{repeat_count}}
 - Severity: HIGH
 
 Reputation credit
 - Previous credit: {{credit_before}} / 100
-- Current incident deduction: {{points_deducted}}
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Recommended next steps
@@ -286,7 +286,7 @@ The incident involved documented impact on shared research computing services an
 Incident information
 - Cluster: {{cluster}}
 - Affected node or service: {{hostname}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Severity: CRITICAL
 - Incident reference: {{incident_id}}
 - Confirmed operational impact: {{impact_summary}}
@@ -294,8 +294,8 @@ Incident information
 
 Reputation credit
 - Previous credit: {{credit_before}} / 100
-- Deduction: {{points_deducted}} credits
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Required action
@@ -326,7 +326,7 @@ Credit summary
 - Original incident severity: {{incident_severity}}
 - Previous credit: {{credit_before}} / 100
 - Credit change: {{signed_credit_change}}
-- Credits remaining: {{credit_after}} / 100
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 You can review the complete history and supporting reason from your COPS user profile.
@@ -352,7 +352,7 @@ Credit reset summary
 - Severity: INFO
 - Previous credit: {{credit_before}} / 100
 - Credit adjustment: {{signed_credit_change}}
-- Credits remaining: {{credit_after}} / 100
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 - Reset date: {{adjustment_time}}
 - Reason: {{adjustment_reason}}
@@ -385,7 +385,7 @@ Review details
 Updated reputation credit
 - Credit before correction: {{credit_before}} / 100
 - Credits restored: {{credits_restored}}
-- Credits remaining: {{credit_after}} / 100
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 The incident remains in the audit history with its corrected status.
@@ -408,7 +408,7 @@ The HPC policy incident associated with your account has been marked as resolved
 
 Incident details
 - Incident ID: {{incident_id}}
-- Policy: {{policy_name}}
+- Policy: {{policy_display}}
 - Cluster: {{cluster}}
 - Original severity: {{incident_severity}}
 - Resolution date: {{resolved_at}}
@@ -416,8 +416,8 @@ Incident details
 
 Current reputation credit
 - Severity of this notice: INFO
-- New credits deducted: 0
-- Credits remaining: {{credit_after}} / 100
+- Credit impact: {{credit_impact}}
+- Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
 Resolution means the incident is no longer open. Any earlier credit deduction remains recorded unless it has been separately reversed or adjusted.
@@ -440,10 +440,29 @@ cops_user_warning_templates_seed <- function() {
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   for (id in names(COPS_USER_WARNING_DEFAULTS)) {
     d <- COPS_USER_WARNING_DEFAULTS[[id]]
-    have <- DBI::dbGetQuery(con,
-      "SELECT template_id FROM warning_templates WHERE template_id = ?",
-      list(id))
-    if (nrow(have)) next
+    have <- DBI::dbGetQuery(con, paste0(
+      "SELECT template_id, subject, body_text, version, updated_by ",
+      "FROM warning_templates WHERE template_id = ?"), list(id))
+    if (nrow(have)) {
+      # Refresh only untouched seeds: no admin actor AND the stored copy
+      # still differs from the shipped default (i.e. an older deploy's
+      # seed).  Anything saved through the template editor (updated_by
+      # set) is operator copy and is never overwritten; rows already
+      # holding current defaults are left alone so fresh seeds keep
+      # version 1.
+      stale <- !identical(as.character(have$subject[1]), d$subject) ||
+               !identical(as.character(have$body_text[1]), d$body_text)
+      if (stale &&
+          (is.na(have$updated_by[1]) || !nzchar(have$updated_by[1]))) {
+        DBI::dbExecute(con, paste0(
+          "UPDATE warning_templates SET name=?, severity=?, ",
+          "default_deduction=?, subject=?, body_text=?, version=2, ",
+          "updated_at=?, updated_by='system' WHERE template_id=?"),
+          list(d$name, d$severity, d$default_deduction, d$subject,
+               d$body_text, cops_users_now(), id))
+      }
+      next
+    }
     DBI::dbExecute(con, paste0(
       "INSERT INTO warning_templates (template_id, name, severity, ",
       "default_deduction, subject, body_text, body_html, manual_enabled, ",
@@ -501,33 +520,74 @@ cops_user_warning_template_save <- function(template_id, fields, actor = NULL) {
 }
 
 #' Convert a rendered plaintext body into branded inner HTML:
-#' paragraphs on blank lines, "- item" lines become lists.
+#' paragraphs on blank lines, "- item" lines become lists, and a lone
+#' short title line directly above a list becomes a section heading.
+#' "- Label: value" bullets render the label in a dim mono face so the
+#' detail blocks scan like a definition list.
 cops_uwarn_text_to_html <- function(text) {
   esc <- cops_escape_html(cops_or_dash(text, ""))
   paras <- strsplit(esc, "\n[ \t]*\n", perl = TRUE)[[1]]
-  html <- vapply(paras, function(p) {
+  item_html <- function(ln) {
+    body <- sub("^- ", "", ln)
+    kv <- regmatches(body, regexpr("^[^:]{2,40}: ", body))
+    if (length(kv)) {
+      paste0("<li><span style=\"color:#6b7280;font-family:'JetBrains Mono',monospace;",
+             "font-size:12px;\">", kv, "</span>",
+             substring(body, nchar(kv) + 1L), "</li>")
+    } else paste0("<li>", body, "</li>")
+  }
+  is_header <- function(p) {
+    lns <- trimws(strsplit(p, "\n", fixed = TRUE)[[1]])
+    length(lns) == 1L && nzchar(lns) && nchar(lns) <= 48L &&
+      !grepl("[.!?]$", lns) && !grepl("^- ", lns) &&
+      grepl("^[A-Z0-9(]", lns)
+  }
+  hstyle <- "margin:18px 0 6px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#4b5563;border-bottom:1px solid #e5e7eb;padding-bottom:4px;"
+  ustyle <- "margin:4px 0;padding-left:20px;line-height:1.7;"
+  ul <- function(lns) paste0("<ul style=\"", ustyle, "\">",
+    paste0(vapply(lns, item_html, character(1)), collapse = ""), "</ul>")
+  render_para <- function(p) {
     lines <- strsplit(p, "\n", fixed = TRUE)[[1]]
     is_item <- grepl("^- ", lines)
-    if (all(is_item)) {
-      paste0("<ul>", paste0("<li>", sub("^- ", "", lines), "</li>",
-                            collapse = ""), "</ul>")
-    } else if (any(is_item)) {
-      # Mixed paragraph: keep line structure, bullets inline.
-      out <- character(0); buf <- character(0)
-      flush <- function() {
-        if (length(buf)) out <<- c(out, paste0("<p>",
-          paste(buf, collapse = "<br>"), "</p>")); buf <<- character(0)
+    if (all(is_item)) return(ul(lines))
+    if (!any(is_item))
+      return(paste0("<p>", paste(lines, collapse = "<br>"), "</p>"))
+    # Mixed paragraph: a single short lead line above items becomes the
+    # section heading; consecutive "- " lines merge into one list.
+    out <- character(0); buf <- character(0)
+    flush <- function(items_follow) {
+      if (!length(buf)) return(invisible(NULL))
+      if (items_follow && length(buf) == 1L &&
+          nchar(trimws(buf)) <= 48L && !grepl("[.!?]$", trimws(buf))) {
+        out <<- c(out, paste0("<div style=\"", hstyle, "\">",
+                              trimws(buf), "</div>"))
+      } else {
+        out <<- c(out, paste0("<p>", paste(buf, collapse = "<br>"), "</p>"))
       }
-      for (ln in lines) {
-        if (grepl("^- ", ln)) { flush()
-          out <- c(out, paste0("<ul><li>", sub("^- ", "", ln),
-                               "</li></ul>"))
-        } else buf <- c(buf, ln)
-      }
-      flush(); paste(out, collapse = "")
-    } else {
-      paste0("<p>", paste(lines, collapse = "<br>"), "</p>")
+      buf <<- character(0)
     }
+    i <- 1L
+    while (i <= length(lines)) {
+      if (is_item[i]) {
+        flush(items_follow = TRUE)
+        j <- i
+        while (j <= length(lines) && is_item[j]) j <- j + 1L
+        out <- c(out, ul(lines[i:(j - 1L)]))
+        i <- j
+      } else {
+        buf <- c(buf, lines[i]); i <- i + 1L
+      }
+    }
+    flush(items_follow = FALSE)
+    paste(out, collapse = "")
+  }
+  html <- vapply(seq_along(paras), function(i) {
+    p <- paras[[i]]
+    nxt <- if (i < length(paras)) paras[[i + 1]] else ""
+    if (is_header(p) && grepl("^- ", strsplit(nxt, "\n", fixed = TRUE)[[1]][1])) {
+      return(paste0("<div style=\"", hstyle, "\">", trimws(p), "</div>"))
+    }
+    render_para(p)
   }, character(1))
   paste0("<div class=\"uwarn-body\" style=\"font-size:14px;line-height:1.55;color:#374151;\">",
          paste(html, collapse = ""), "</div>")

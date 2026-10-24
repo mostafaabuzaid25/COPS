@@ -136,7 +136,7 @@ policies:
   min_confidence: medium
 - id: login_gpu
   type: gpu
-  enabled: yes
+  enabled: no
   severity: HIGH
   threshold: 20.0
   min_duration_s: 300.0
