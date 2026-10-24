@@ -106,11 +106,36 @@ cops_uwarn_cluster <- function(cluster, node = NULL) {
   "the shared login nodes (not a compute cluster)"
 }
 
+#' Fill missing directory fields from LDAP when the stored profile has
+#' gaps (e.g. a sync ran while the directory was unreachable).  Read-only
+#' enrichment: only empty fields are filled, existing values are never
+#' overwritten, and the fill is persisted so later renders reuse it.
+cops_uwarn_ldap_fill <- function(user) {
+  need <- any(vapply(c("display_name", "email", "title", "department"),
+                     function(f) !nzchar(cops_or_dash(user[[f]], "")),
+                     logical(1)))
+  if (!need) return(user)
+  dcfg <- tryCatch(cops_directory_cfg(), error = function(e) NULL)
+  if (is.null(dcfg) || !isTRUE(dcfg$enabled)) return(user)
+  rec <- tryCatch(
+    cops_directory_lookup(cops_or_dash(user$network_id, "")),
+    error = function(e) NULL)
+  if (is.null(rec) || cops_lookup_failed(rec)) return(user)
+  for (f in c("display_name", "email", "title", "department", "ldap_dn")) {
+    if (!nzchar(cops_or_dash(user[[f]], "")) &&
+        nzchar(cops_or_dash(rec[[f]], ""))) user[[f]] <- rec[[f]]
+  }
+  tryCatch(cops_user_record_upsert(rec, enrich_only = TRUE),
+           error = function(e) NULL)
+  user
+}
+
 #' Canonical template-data contract (Phase 7).  `txn` is the committed
 #' credit_ledger row for score-bearing notices; NULL for zero-deduction
 #' notices renders the current authoritative balance.
 cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                    template = NULL, extra = list()) {
+  user <- cops_uwarn_ldap_fill(user)
   balance <- suppressWarnings(as.integer(user$reputation_credit))
   # Never substitute a default balance when the authoritative ledger
   # value is unreadable — callers must fail the notice safely instead.
