@@ -1,0 +1,14 @@
+interface:
+  display_name: COPS Production Smoke Test and Leak Fix
+  short_description: Conservative repo fixes and production smoke tests
+  default_prompt: Use $cops-production-smoke-fix to audit COPS, fix verified leaks
+    conservatively within the repository, and run bounded production smoke tests.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
