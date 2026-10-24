@@ -80,5 +80,11 @@ deduct reputation credit. Running the same work through `srun`/`sbatch`
 puts it on hardware reserved for compute, under fair-share scheduling —
 and keeps your account in good standing.
 
+## Official documentation
+
+Full cluster documentation, partition details, and account policies:
+**https://sites.google.com/a/case.edu/hpcc/** (HPC Home — Research
+Computing & Cyberinfrastructure, Case Western Reserve University).
+
 Questions or allocation requests: contact RCCI Research Computing
 Operations.
