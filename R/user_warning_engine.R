@@ -86,7 +86,7 @@ cops_uwarn_friendly_name <- function(display_name, fallback = "there") {
 #' Resolve an incident's cluster label: stored value → identity/prefix
 #' map → configured head-node match → DNS login-tier names.  Login-tier
 #' nodes serve every cluster and are not members of one — say so plainly.
-cops_uwarn_cluster <- function(cluster, node = NULL) {
+cops_uwarn_cluster <- function(cluster, node = NULL, slurm_cluster = "") {
   cl <- cops_or_dash(cluster, "")
   if (nzchar(cl)) return(cl)
   if (exists("cops_node_cluster", mode = "function")) {
@@ -94,13 +94,28 @@ cops_uwarn_cluster <- function(cluster, node = NULL) {
                    error = function(e) "")
     if (nzchar(cl)) return(cl)
   }
+  # The node's own slurm client config names the cluster it actually
+  # submits to — the authoritative login-node -> cluster binding
+  # (hpc5/6/7 report "smaster2", i.e. Pioneer).
+  sc <- tolower(cops_or_dash(slurm_cluster, ""))
   base <- tolower(sub("\\..*$", "", cops_or_dash(node, "")))
-  if (nzchar(base) && exists("cops_load_clusters", mode = "function")) {
+  if (exists("cops_load_clusters", mode = "function")) {
     cls <- tryCatch(cops_load_clusters()$clusters, error = function(e) list())
-    for (c in cls %||% list()) {
-      if (identical(tolower(as.character(c$head_node %||% "")), base))
-        return(cops_or_dash(c$public_name, cops_or_dash(c$name, base)))
+    if (nzchar(sc)) {
+      for (c in cls %||% list()) {
+        if (identical(tolower(as.character(c$name %||% "")), sc))
+          return(cops_or_dash(c$public_name, sc))
+      }
+      return(sc)   # a real slurm name even when unmapped
     }
+    if (nzchar(base)) {
+      for (c in cls %||% list()) {
+        if (identical(tolower(as.character(c$head_node %||% "")), base))
+          return(cops_or_dash(c$public_name, cops_or_dash(c$name, base)))
+      }
+    }
+  } else if (nzchar(sc)) {
+    return(sc)
   }
   if (grepl("^(hpc|hpcc|login)", base)) return("the shared HPC login tier")
   "the shared login nodes (not a compute cluster)"
@@ -140,7 +155,8 @@ cops_uwarn_ldap_fill <- function(user, node = NULL) {
 #' no slurm client or the accounting endpoint is unavailable.
 cops_uwarn_slurm_info <- function(node, username) {
   out <- list(partition_list = "no partition data from this node",
-              partition_guide = "", slurm_access = "")
+              partition_guide = "", slurm_access = "",
+              cluster_name = "")
   if (!nzchar(cops_or_dash(node, ""))) return(out)
   asset <- tryCatch({
     a <- NULL
@@ -152,6 +168,13 @@ cops_uwarn_slurm_info <- function(node, username) {
     }
     a %||% list(hostname = node)
   }, error = function(e) list(hostname = node))
+  cn <- tryCatch(
+    cops_user_agent_get(asset, "/api/v1/slurm/cluster_name",
+                      timeout = 8L), error = function(e) NULL)
+  out$cluster_name <- cops_or_dash(tryCatch(
+    cn$payload$data$cluster_name %||% cn$payload$cluster_name %||%
+      cn$payload$data$name %||% cn$payload$name,
+    error = function(e) NULL), "")
   pr <- tryCatch(
     cops_user_agent_get(asset, "/api/v1/slurm/partitions",
                       timeout = 8L), error = function(e) NULL)
@@ -185,7 +208,8 @@ cops_uwarn_slurm_info <- function(node, username) {
                     utils::URLencode(username, reserved = TRUE)),
       timeout = 10L), error = function(e) NULL)
     asc <- tryCatch(
-      ua$payload$data$associations %||% ua$data$associations,
+      ua$payload$data$associations %||% ua$payload$associations %||%
+        ua$data$associations,
       error = function(e) NULL)
     if (length(asc)) {
       lines <- vapply(asc, function(a) {
@@ -261,7 +285,8 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     display_name = cops_uwarn_friendly_name(
       user$display_name, user$network_id %||% "there"),
     recipient_email = cops_or_dash(user$email, ""),
-    cluster = cops_uwarn_cluster(inc$cluster, inc$node),
+    cluster = cops_uwarn_cluster(inc$cluster, inc$node,
+                                 slurm_info$cluster_name),
     hostname = cops_or_dash(inc$node, "your HPC login session"),
     incident_id = cops_or_dash(inc$incident_id, "(not assigned)"),
     policy_id = cops_or_dash(inc$policy_id, ""),
