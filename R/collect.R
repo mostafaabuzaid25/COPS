@@ -1070,10 +1070,10 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     bmc_user <- unname(inventory_users[[host]])
   }
 
-  power_stdout <- if (nzchar(ipmi_raw$power_stdout_b64)) {
+  power_stdout <- if (nzchar(ipmi_raw$power_stdout_b64 %||% "")) {
     rawToChar(jsonlite::base64_dec(ipmi_raw$power_stdout_b64))
   } else ""
-  power_stderr <- if (nzchar(ipmi_raw$power_stderr_b64)) {
+  power_stderr <- if (nzchar(ipmi_raw$power_stderr_b64 %||% "")) {
     rawToChar(jsonlite::base64_dec(ipmi_raw$power_stderr_b64))
   } else ""
 
@@ -1103,7 +1103,9 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
       # In-band provenance: the agent ran `ipmitool -I open` locally.
       ipmi_rec$bmc_check <- "ipmi_inband"
 
-      read_b64 <- function(x) if (nzchar(x)) rawToChar(jsonlite::base64_dec(x)) else ""
+      read_b64 <- function(x) {
+        if (nzchar(x %||% "")) rawToChar(jsonlite::base64_dec(x)) else ""
+      }
       sdr_raw <- read_b64(ipmi_raw$sdr_stdout_b64)
       sensors_raw <- read_b64(ipmi_raw$sensors_stdout_b64)
       fru_raw <- read_b64(ipmi_raw$fru_stdout_b64)
@@ -1111,27 +1113,27 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
       mc_raw <- read_b64(ipmi_raw$mc_info_stdout_b64)
 
       ipmi_rec$sdr <- list(
-        status = as.integer(ipmi_raw$sdr_status),
+        status = as.integer(ipmi_raw$sdr_status %||% 255L),
         summary = cops_ipmi_sensor_summary(sdr_raw),
         raw = sdr_raw,
         fans = cops_ipmi_fans(sdr_raw))
       ipmi_rec$sensors <- list(
-        status = as.integer(ipmi_raw$sensors_status),
+        status = as.integer(ipmi_raw$sensors_status %||% 255L),
         raw = sensors_raw,
         temperatures = cops_ipmi_temperatures(sensors_raw))
       ipmi_rec$fru <- list(
-        status = as.integer(ipmi_raw$fru_status),
+        status = as.integer(ipmi_raw$fru_status %||% 255L),
         raw = fru_raw,
         product_name = cops_first_match("Product Name\\s*:\\s*(.+)", fru_raw, ""))
       sel_lines <- if (nzchar(sel_raw)) strsplit(sel_raw, "\n", fixed = TRUE)[[1]] else character(0)
       ipmi_rec$sel <- list(
-        status = as.integer(ipmi_raw$sel_status),
+        status = as.integer(ipmi_raw$sel_status %||% 255L),
         raw = sel_raw,
         bounded = TRUE,
         window = 50L,
         count = length(grep("\\|", sel_lines)))
       ipmi_rec$mc_info <- list(
-        status = as.integer(ipmi_raw$mc_info_status),
+        status = as.integer(ipmi_raw$mc_info_status %||% 255L),
         raw = mc_raw,
         manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", mc_raw, ""),
         fw = cops_first_match("FW Revision\\s*:\\s*(.+)", mc_raw, ""))
@@ -1163,13 +1165,14 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     power = power
   )
 
-  ssh_stdout <- if (nzchar(ssh_raw$stdout_b64)) {
+  ssh_stdout <- if (nzchar(ssh_raw$stdout_b64 %||% "")) {
     rawToChar(jsonlite::base64_dec(ssh_raw$stdout_b64))
   } else ""
-  ssh_stderr <- if (nzchar(ssh_raw$stderr_b64)) {
+  ssh_stderr <- if (nzchar(ssh_raw$stderr_b64 %||% "")) {
     rawToChar(jsonlite::base64_dec(ssh_raw$stderr_b64))
   } else ""
-  ssh_status <- if (!is.null(ssh_raw$status)) as.integer(ssh_raw$status) else -1L
+  ssh_status <- suppressWarnings(as.integer(ssh_raw$status))
+  if (length(ssh_status) == 0L || is.na(ssh_status)) ssh_status <- -1L
 
   if (identical(power, "off")) {
     ssh_rec$reachable <- FALSE
@@ -1181,7 +1184,11 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     ssh_rec$state <- "failed"
   } else if (ssh_status == 0L && grepl("__COPS_HOST__", ssh_stdout, fixed = TRUE)) {
     sections <- cops_parse_probe_sections(ssh_stdout)
-    reported <- if (!is.null(sections) && nzchar(sections$host)) trimws(sections$host) else cops_clean_scalar(ssh_raw$target)
+    reported <- if (!is.null(sections) && nzchar(sections$host %||% "")) {
+      trimws(sections$host)
+    } else {
+      cops_clean_scalar(ssh_raw$target)
+    }
     if (!nzchar(reported)) reported <- cops_clean_scalar(ssh_raw$target)
     ssh_rec <- cops_fill_ssh_record(ssh_rec, sections, reported, 0L)
   } else if (ssh_status == 0L) {

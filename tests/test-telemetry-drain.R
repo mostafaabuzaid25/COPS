@@ -151,5 +151,54 @@ expect_equal(applied2, 1L,
 left2 <- cops_registry_query(con, "SELECT COUNT(*) c FROM telemetry_queue")$c
 expect_equal(left2, 0L, "queue is empty after the retry succeeds")
 
+# --- Sparse record: optional fields absent -----------------------------------
+# A pushed record missing every *_b64 payload and scalar status field must
+# still drain — degraded to the same empty/unknown state a present-but-empty
+# record produces, never crashing the drain loop (nzchar(NULL) wedged the
+# live queue with "argument is of length zero").
+sparse_record <- list(
+  hostname = "node-sparse",
+  collected_at = NOW,
+  ipmi = list(bmc_ip = "local", credential_profile = "open",
+              power = "on"),
+  ssh = list(status = 1L, skipped = FALSE,
+             ssh_status = "not_attempted",
+             target = "node-sparse"))
+push(sparse_record)
+
+applied3 <- cops_agent_telemetry_drain(con = con)
+expect_equal(applied3, 1L, "sparse pushed record drains without crashing")
+left3 <- cops_registry_query(con, "SELECT COUNT(*) c FROM telemetry_queue")$c
+expect_equal(left3, 0L, "queue is empty after the sparse record drains")
+
+sparse_ipmi <- jsonlite::fromJSON(
+  file.path(COPS_IPMI_DIR, "node-sparse.json"), simplifyVector = FALSE)
+sparse_ssh <- jsonlite::fromJSON(
+  file.path(COPS_SSH_DIR, "node-sparse.json"), simplifyVector = FALSE)
+expect_equal(sparse_ipmi$hostname, "node-sparse",
+             "sparse record lands in ipmi/<host>.json")
+expect_equal(sparse_ipmi$state, "collected",
+             "sparse record with power=on still collects")
+expect_equal(sparse_ipmi$raw_stdout, "",
+             "absent power_stdout_b64 degrades to empty raw_stdout")
+expect_equal(sparse_ipmi$sdr$status, 255L,
+             "absent sdr_status degrades to the 255 sentinel")
+expect_equal(sparse_ssh$hostname, "node-sparse",
+             "sparse record lands in ssh/<host>.json")
+expect_equal(sparse_ssh$state, "failed",
+             "sparse ssh probe degrades to a failed state, not a crash")
+expect(nzchar(cops_or_dash(sparse_ssh$ssh_status, "")),
+       "sparse ssh record carries classified ssh_status evidence")
+
+# A near-empty record (hostname + collected_at only) also drains: every
+# ipmi/ssh subtree absent — must not wedge the queue.
+push(list(hostname = "node-bare", collected_at = NOW))
+applied4 <- cops_agent_telemetry_drain(con = con)
+expect_equal(applied4, 1L, "record with no ipmi/ssh blocks drains")
+bare_ipmi <- jsonlite::fromJSON(
+  file.path(COPS_IPMI_DIR, "node-bare.json"), simplifyVector = FALSE)
+expect_equal(bare_ipmi$state, "missing_bmc",
+             "absent ipmi block degrades to missing_bmc")
+
 cops_registry_close(con)
 cat("telemetry drain tests: OK\n")
