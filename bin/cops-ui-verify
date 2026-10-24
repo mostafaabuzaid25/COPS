@@ -113,6 +113,7 @@ export COPS_BMC_MAP_FILE="$WORK/bmc_map.txt"
 export COPS_LOG_DIR="$WORK/log"
 export COPS_CONSOLE_TOKEN_FILE="$WORK/console-tokens"
 export COPS_CONSOLE_LOG_DIR="$WORK/log"
+mkdir -p "$WORK/log"
 export COPS_REFRESH_LOG="$WORK/refresh.log"
 export COPS_REPORTS_DIR="$WORK/reports"
 export COPS_NOTIFY_SNAPSHOT="$WORK/notify-prev-snapshot.rds"
@@ -257,7 +258,7 @@ if [ "$SETUP" = 1 ]; then
   done
 fi
 
-for i in $(seq 1 60); do
+for i in $(seq 1 150); do
   if ! kill -0 "$APP_PID" 2>/dev/null; then
     echo "fixture app exited before serving :$PORT — if the port answers," \
          "a stale instance is holding it" >&2
@@ -265,7 +266,7 @@ for i in $(seq 1 60); do
   fi
   curl -sf "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break
   sleep 1
-  [ "$i" = 60 ] && { echo "app did not start"; tail -20 "$WORK/app.log"; exit 2; }
+  [ "$i" = 150 ] && { echo "app did not start"; tail -20 "$WORK/app.log"; exit 2; }
 done
 
 if [ "$SETUP" = 1 ]; then

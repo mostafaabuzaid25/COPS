@@ -634,4 +634,12 @@ vw_ord <- v[order(-v$wall_s, -v$findings), ]
 expect_equal(vf_ord$subject[1], "alice", "frequency ranks alice first")
 expect_equal(vw_ord$subject[1], "bob", "wall time ranks bob first")
 
+# Unfiltered scope — params=NULL on a ?-less query once silently zeroed
+# the rollup (empty params list errors in RSQLite).
+v_all <- cops_workload_top_violators(NULL, reveal_users = TRUE, con = con5)
+expect(is.data.frame(v_all) && nrow(v_all) >= 3L,
+       "unscoped rollup returns rows — no ? placeholders means params=NULL")
+expect("alice" %in% v_all$subject && "bob" %in% v_all$subject,
+       "unscoped rollup includes the seeded violators")
+
 cat("workload policy tests: OK\n")

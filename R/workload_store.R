@@ -469,7 +469,8 @@ cops_workload_top_violators <- function(node = NULL, reveal_users = FALSE,
     "      WHEN 'WARNING' THEN 2 WHEN 'INFO' THEN 1 ELSE 0 END) AS sev_rank ",
     "FROM workload_findings WHERE %s ",
     "  AND (COALESCE(user, '') != '' OR uid IS NOT NULL) ",
-    "GROUP BY subject"), wh), params = pr),
+    "GROUP BY subject"), wh),
+    params = if (length(pr)) pr else NULL),
     error = function(e) data.frame())
   if (!is.data.frame(df) || !nrow(df)) return(data.frame())
   sev_lbl <- c("—", "INFO", "WARNING", "HIGH", "CRITICAL")
