@@ -277,12 +277,16 @@ cops_user_upsert <- function(rec) {
         "email=?, email_verified=?, email_source=?, ",
         "title=COALESCE(NULLIF(?,''),title), ",
         "department=COALESCE(NULLIF(?,''),department), ",
+        # Node-observed uid (telemetry/agent) fills only when empty —
+        # a real verified uid is never overwritten by a weaker source.
+        "uid=COALESCE(?,uid), ",
         "directory_source=?, ldap_dn=COALESCE(?,ldap_dn), ",
         "synced_at=?, sync_status=?, updated_at=? ",
         "WHERE canonical_user_id=?"),
         list(cops_users_na(rec$display_name), cops_users_na(email),
              email_verified, cops_users_na(email_source),
              cops_users_na(rec$title), cops_users_na(rec$department),
+             cops_users_naint(rec$uid),
              cops_or_dash(rec$directory_source, ""),
              cops_users_na(rec$ldap_dn),
              now, cops_or_dash(rec$sync_status, "ok"), now, cuid))
@@ -357,6 +361,17 @@ cops_user_identity_link <- function(canonical_user_id, source,
          jsonlite::toJSON(groups %||% character(0), auto_unbox = TRUE),
          cops_users_now()))
   invisible(TRUE)
+}
+
+#' All identity-source rows for a user (NSS per node, LDAP, telemetry).
+cops_user_identity_links <- function(canonical_user_id) {
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbGetQuery(con, paste0(
+    "SELECT * FROM user_identities WHERE canonical_user_id = ? ",
+    "ORDER BY synced_at DESC"),
+    list(canonical_user_id))
 }
 
 cops_user_set_email <- function(canonical_user_id, email, verified, source,
@@ -439,8 +454,11 @@ cops_incident_from_finding <- function(finding, canonical_user_id) {
 #' Conditional status transition: updates the row only while it still sits
 #' in one of `from` — the atomic claim that prevents double review,
 #' double counter increments, and double credit effects.
-cops_incident_transition <- function(incident_id, from, to,
-                                     fields = list()) {
+# NOTE: named cops_user_incident_transition — incident_engine.R already
+# owns cops_incident_transition() (rule/observation signature) and it is
+# sourced after this file, so the names must not collide.
+cops_user_incident_transition <- function(incident_id, from, to,
+                                          fields = list()) {
   cops_users_init()
   con <- cops_users_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)

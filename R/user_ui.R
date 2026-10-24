@@ -125,6 +125,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       incidents <- p$incidents
       credits <- p$credits
       notices <- p$notices
+      links <- p$links
       confirmed_n <- suppressWarnings(as.integer(u$confirmed_violations))
       if (is.na(confirmed_n)) confirmed_n <- 0L
       pending_n <- if (is.data.frame(incidents) && nrow(incidents))
@@ -271,9 +272,42 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                                        cops_or_dash(u$gid, "?"))),
                   kv("Primary group", u$primary_group),
                   kv("Slurm", u$slurm_json),
-                  kv("Directory source", src_label),
+                  kv("Provenance", src_label),
                   kv("Last sync", u$synced_at),
                   kv("Sync status", u$sync_status))),
+              if (is.data.frame(links) && nrow(links)) tagList(
+                div(class = "cops-usercard-srch",
+                    "Verified identity sources"),
+                tags$table(class = "table cops-table cops-table-sm",
+                  tags$thead(tags$tr(
+                    tags$th("Source"), tags$th("Node"),
+                    tags$th("Cluster"), tags$th("UID/GID"),
+                    tags$th("Groups"), tags$th("Synced"))),
+                  tags$tbody(lapply(seq_len(nrow(links)), function(i) {
+                    lk <- links[i, ]
+                    lg <- tryCatch(jsonlite::fromJSON(
+                      cops_or_dash(lk$groups_json, "[]")),
+                      error = function(e) character(0))
+                    src_kind <- if (grepl("nss", lk$source)) "good"
+                                else if (identical(lk$source,
+                                                   "agent_telemetry")) "info"
+                                else "neutral"
+                    src_lab <- switch(lk$source,
+                      agent_nss = "Node agent (NSS)",
+                      local_nss = "Node NSS",
+                      agent_telemetry = "Node telemetry",
+                      cwru_ldap = "CWRU LDAP (metadata)",
+                      lk$source)
+                    tags$tr(
+                      tags$td(cops_ds_pill(src_lab, src_kind)),
+                      tags$td(cops_or_dash(lk$node, "—")),
+                      tags$td(cops_or_dash(lk$cluster, "—")),
+                      tags$td(paste0(cops_or_dash(lk$uid, "?"), "/",
+                                     cops_or_dash(lk$gid, "?"))),
+                      tags$td(if (length(lg))
+                        paste(lg, collapse = ", ") else "—"),
+                      tags$td(cops_or_dash(lk$synced_at, "—")))
+                  })))),
               div(class = "cops-muted cops-usercard-note",
                 "Unix identity, groups and Slurm membership come from ",
                 "the protected node's agent. CWRU LDAP contributes ",

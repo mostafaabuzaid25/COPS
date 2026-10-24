@@ -77,6 +77,8 @@ cops_svc_users_get <- function(actor, canonical_user_id) {
       list(user$network_id))
   }, error = function(e) data.frame())
   cops_ok(user = user,
+          links = tryCatch(cops_user_identity_links(canonical_user_id),
+                           error = function(e) data.frame()),
           incidents = cops_incident_list(canonical_user_id, limit = 50),
           notices = cops_uwarn_notice_history(canonical_user_id, 50),
           credits = cops_credit_history(canonical_user_id, 50),
@@ -94,7 +96,19 @@ cops_svc_users_sync <- function(actor, username, node = NULL,
       "node required — identity resolves via the node agent only"))
   asset <- NULL
   if (nzchar(cops_or_dash(node, ""))) {
-    asset <- list(hostname = node, cluster = "")
+    # Resolve the registered asset so the agent route (routes_json/fqdn)
+    # and TLS scheme (certificate_serial) come from the registry — a bare
+    # hostname reaches no_route before the lookup ever runs.
+    for (fld in c("canonical_hostname", "os_hostname", "slurm_hostname",
+                  "inventory_name", "fqdn")) {
+      hits <- tryCatch(cops_registry_find_asset(fld, node),
+                       error = function(e) NULL)
+      if (length(hits)) { asset <- hits[[1]]; break }
+    }
+    if (is.null(asset)) asset <- list(hostname = node, cluster = "")
+    asset$hostname <- cops_or_dash(asset$hostname,
+      cops_or_dash(asset$canonical_hostname, node))
+    asset$cluster <- cops_or_dash(asset$cluster, "")
   }
   res <- cops_user_sync(username, asset = asset, fetch_fn = fetch_fn,
                         actor = cops_actor_name(actor))
@@ -261,7 +275,7 @@ cops_svc_incident_confirm <- function(actor, incident_id,
     return(cops_error("failed", cops_txn_reason(txn)))
   # Atomic pending→confirmed claim: a racing confirm that already
   # transitioned the row makes this one fail instead of double-counting.
-  claimed <- cops_incident_transition(incident_id,
+  claimed <- cops_user_incident_transition(incident_id,
     c("pending", "under_review"), "confirmed",
     list(confirmed_by = cops_actor_name(actor),
          confirmed_at = cops_users_now(), impact_class = imp,
@@ -306,7 +320,7 @@ cops_svc_incident_overturn <- function(actor, incident_id, reason) {
     return(cops_error("failed", cops_txn_reason(txn)))
   # Atomic claim so a racing overturn cannot double-restore
   # (the reverse|incident_id dedupe key backstops this).
-  claimed <- cops_incident_transition(
+  claimed <- cops_user_incident_transition(
     incident_id, c("confirmed", "appealed", "upheld"), "overturned",
     list(review_reason = reason))
   if (!isTRUE(claimed))
@@ -335,7 +349,7 @@ cops_svc_incident_resolve <- function(actor, incident_id, summary = NULL) {
     return(cops_error("forbidden", "reputation.incident.review required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  claimed <- cops_incident_transition(
+  claimed <- cops_user_incident_transition(
     incident_id, c("pending", "confirmed"), "resolved",
     list(resolved_at = cops_users_now(), review_reason = summary))
   if (!isTRUE(claimed))
@@ -362,7 +376,7 @@ cops_svc_incident_mark_review <- function(actor, incident_id) {
     return(cops_error("forbidden", "reputation.incident.review required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  if (!cops_incident_transition(incident_id, "pending", "under_review"))
+  if (!cops_user_incident_transition(incident_id, "pending", "under_review"))
     return(cops_error("invalid_request",
                       paste0("incident is ", inc$status,
                              " — not pending")))
@@ -377,7 +391,7 @@ cops_svc_incident_dismiss <- function(actor, incident_id, reason) {
     return(cops_error("invalid_request", "dismiss reason is required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  if (!cops_incident_transition(incident_id, c("pending", "under_review"),
+  if (!cops_user_incident_transition(incident_id, c("pending", "under_review"),
                                 "dismissed",
                                 list(dismissed_reason = reason)))
     return(cops_error("invalid_request",
@@ -404,7 +418,7 @@ cops_svc_incident_appeal <- function(actor, incident_id, reason) {
                       "only the affected user or a reviewer may appeal"))
   if (!nzchar(cops_or_dash(reason, "")))
     return(cops_error("invalid_request", "appeal reason is required"))
-  if (!cops_incident_transition(incident_id, "confirmed", "appealed",
+  if (!cops_user_incident_transition(incident_id, "confirmed", "appealed",
       list(appeal_reason = reason, appealed_at = cops_users_now())))
     return(cops_error("invalid_request",
                       paste0("incident is ", inc$status,
@@ -422,7 +436,7 @@ cops_svc_incident_uphold <- function(actor, incident_id, reason = NULL) {
     return(cops_error("forbidden", "reputation.incident.review required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  if (!cops_incident_transition(incident_id, "appealed", "upheld",
+  if (!cops_user_incident_transition(incident_id, "appealed", "upheld",
                                 list(review_reason = reason)))
     return(cops_error("invalid_request",
                       paste0("incident is ", inc$status,
@@ -441,7 +455,7 @@ cops_svc_incident_close <- function(actor, incident_id, note = NULL) {
     return(cops_error("forbidden", "reputation.incident.review required"))
   inc <- cops_incident_get(incident_id)
   if (is.null(inc)) return(cops_error("not_found", "incident not found"))
-  if (!cops_incident_transition(
+  if (!cops_user_incident_transition(
       incident_id, c("under_review", "confirmed", "dismissed", "appealed",
                      "upheld", "overturned", "resolved"), "closed",
       list(closed_at = cops_users_now(),

@@ -101,15 +101,15 @@ expect_equal(a$incident_id, b$incident_id,
 
 # --- 5. Conditional transitions block double finalize ------------------------
 cops_incident_set_status(a$incident_id, "pending")
-expect(cops_incident_transition(a$incident_id, "pending", "confirmed"),
+expect(cops_user_incident_transition(a$incident_id, "pending", "confirmed"),
        "first pending->confirmed claim wins")
-expect(!cops_incident_transition(a$incident_id, "pending", "confirmed"),
+expect(!cops_user_incident_transition(a$incident_id, "pending", "confirmed"),
        "second pending->confirmed claim loses")
-expect(cops_incident_transition(a$incident_id, "confirmed", "overturned"),
+expect(cops_user_incident_transition(a$incident_id, "confirmed", "overturned"),
        "confirmed->overturned claim wins")
-expect(!cops_incident_transition(a$incident_id, "confirmed", "overturned"),
+expect(!cops_user_incident_transition(a$incident_id, "confirmed", "overturned"),
        "double overturn claim loses")
-expect(!cops_incident_transition(a$incident_id,
+expect(!cops_user_incident_transition(a$incident_id,
                                  c("pending", "confirmed"), "resolved"),
        "finalized incident cannot be resolved")
 

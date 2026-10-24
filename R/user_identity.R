@@ -136,6 +136,28 @@ cops_user_identity_normalize <- function(rec, source = "", node = "",
     sync_status = "ok")
 }
 
+#' Node-observed identity from agent telemetry.  The workload poller's
+#' `user-activity` samples carry (user, uid) per protected node — a real
+#' verified mapping from that node, distinct provenance from both NSS
+#' user-lookup and LDAP metadata.
+cops_user_telemetry_identity <- function(network_id) {
+  uname <- cops_or_dash(network_id, "")
+  if (!nzchar(uname)) return(NULL)
+  con <- tryCatch(cops_workload_db(), error = function(e) NULL)
+  if (is.null(con)) return(NULL)
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL),
+          add = TRUE)
+  row <- tryCatch(DBI::dbGetQuery(con, paste0(
+      "SELECT node, uid, MAX(collected_at) AS seen FROM workload_users ",
+      "WHERE user = ? AND uid IS NOT NULL GROUP BY node ",
+      "ORDER BY seen DESC LIMIT 1"),
+      list(uname)), error = function(e) NULL)
+  if (is.null(row) || !nrow(row)) return(NULL)
+  list(node = cops_or_dash(row$node[1], ""),
+       uid = suppressWarnings(as.integer(row$uid[1])),
+       seen_at = cops_or_dash(row$seen[1], ""))
+}
+
 #' Resolve a user and upsert into the canonical registry.
 #'
 #' Source contract (provenance stays distinct per spec):
@@ -204,6 +226,19 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
     return(list(ok = FALSE, error_code = err))
   }
 
+  # Node-observed unix uid from agent telemetry fills the identity layer
+  # when the agent's NSS user-lookup is not yet deployed — provenance
+  # stays 'agent_telemetry', never masquerading as NSS.
+  tel <- NULL
+  tel_uid <- function(x) {
+    v <- suppressWarnings(as.integer(x))
+    if (!length(v) || is.na(v[1])) NULL else v[1]
+  }
+  if (is.null(tel_uid(rec$uid))) {
+    tel <- cops_user_telemetry_identity(rec$network_id)
+    if (!is.null(tel_uid(tel$uid))) rec$uid <- tel_uid(tel$uid)
+  }
+
   cuid <- cops_user_upsert(rec)
   if (isTRUE(nzchar(cops_or_dash(cuid, "")))) {
     if (nzchar(unix_src) && grepl("nss", unix_src))
@@ -217,6 +252,9 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
     if (ldap_ok)
       cops_user_identity_link(cuid, cops_or_dash(
         dcfg$provider, "cwru_ldap"))
+    if (!is.null(tel_uid(tel$uid)))
+      cops_user_identity_link(cuid, "agent_telemetry",
+                            node = tel$node, uid = tel_uid(tel$uid))
   }
   tryCatch(cops_audit_log("user.sync", actor = actor, target = username,
                           result = "ok"), error = function(e) NULL)

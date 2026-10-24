@@ -124,6 +124,10 @@
 .cops-usercard-deduct { color: #c0392b; font-weight: 700; }
 .cops-usercard-latest-sub { font-size: 12px; opacity: .65; }
 .cops-usercard-note { font-size: 12px; margin: 8px 0; }
+.cops-usercard-srch {
+  font: 700 10px/1.4 var(--cops-ds-mono, monospace);
+  letter-spacing: .1em; opacity: .6; margin: 14px 0 4px;
+}
 .cops-usercard .nav-pills { margin-top: 8px; }
 .cops-usercard .tab-content { padding-top: 12px; }
 .cops-usercard-actions {

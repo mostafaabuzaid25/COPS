@@ -385,11 +385,18 @@ cops_workload_findings_page <- function(con = NULL, params = list(),
   if (nzchar(q)) {
     like <- paste0("%", q, "%")
     if (isTRUE(reveal_users)) {
-      wh <- c(wh, "(node LIKE ? OR policy_id LIKE ? OR comm LIKE ? OR user LIKE ?)")
-      pr <- c(pr, rep(list(like), 4L))
+      wh <- c(wh, paste0("(node LIKE ? OR policy_id LIKE ? OR comm LIKE ? ",
+                         "OR user LIKE ? OR evidence_json LIKE ? ",
+                         "OR CAST(uid AS TEXT) LIKE ?)"))
+      pr <- c(pr, rep(list(like), 6L))
     } else {
-      wh <- c(wh, "(node LIKE ? OR policy_id LIKE ? OR comm LIKE ?)")
-      pr <- c(pr, rep(list(like), 3L))
+      # Masked viewers search only fields the table exposes to them —
+      # the numeric uid (rendered as uid:NNNN) plus evidence/detail text,
+      # never the username column.
+      wh <- c(wh, paste0("(node LIKE ? OR policy_id LIKE ? OR comm LIKE ? ",
+                         "OR evidence_json LIKE ? ",
+                         "OR CAST(uid AS TEXT) LIKE ?)"))
+      pr <- c(pr, rep(list(like), 5L))
     }
   }
   where <- if (length(wh)) paste(wh, collapse = " AND ") else ""
