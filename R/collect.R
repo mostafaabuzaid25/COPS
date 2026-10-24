@@ -4163,7 +4163,14 @@ cops_merge_collection <- function() {
                  meta = meta),
             rds_tmp, compress = FALSE)
     file.rename(rds_tmp, rds_path)
-  }, error = function(e) unlink(rds_tmp))
+  }, error = function(e) {
+    # all.json below is still written unconditionally: it is the generation
+    # commit marker and R/cache.R falls back to JSON when the RDS generation
+    # mismatches, so the two-tier contract stays correct — but the stale RDS
+    # must never be silent.
+    cops_swallow_log("snapshot rds publish", e)
+    unlink(rds_tmp)
+  })
 
   # Hot-path projection: node records minus the heavyweight detail subtrees
   # that only lazy domain endpoints and detail drawers consume. The app

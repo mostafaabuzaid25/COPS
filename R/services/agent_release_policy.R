@@ -8,6 +8,16 @@
 # the Development git branch; published wheels are registered production
 # releases.  There are no other channels, no channel pickers, and no
 # channel-override path — the registered release is the only update route.
+#
+# Channel pins: every normalized channel token resolves to production, but
+# an asset's STORED update_channel can still carry a foreign token from a
+# legacy import or a manual pin.  The fleet sweep (Update-All) honors that
+# pin: a stored channel that is set and differs from the release channel
+# excludes the asset with reason "channel_mismatch" — the sweep never
+# pushes a production release onto a node an operator pinned elsewhere.
+# Unset/blank/"auto" stored channels follow the release channel.  The
+# single-asset service path never reads the pin — an explicit operator
+# dispatch is itself the override.
 # =============================================================================
 
 COPS_UPDATE_CHANNELS <- "production"
@@ -29,6 +39,16 @@ cops_update_policy_normalize <- function(x) {
 #' release may reach every asset.
 cops_update_channel_allows <- function(release_channel, asset_channel) {
   TRUE
+}
+
+#' Stored channel pin (vectorized): the RAW stored `update_channel`
+#' lowercased/trimmed.  "" means the asset follows the release channel —
+#' blank, NA, and the "auto" policy token are all followers.  Anything else
+#' is an operator pin the fleet sweep must not cross.
+.cops_update_channel_pin <- function(x) {
+  v <- tolower(trimws(as.character(x %||% "")))
+  v[is.na(v) | v %in% c("", "auto")] <- ""
+  v
 }
 
 #' Registered channel for an exact version — always production.
@@ -102,13 +122,20 @@ cops_update_eligibility <- function(asset, version, release_channel,
 #' "manual" — there is one semantics).  `counts$current` is
 #' informational — assets already at the target still dispatch (clean
 #' reprovision).
-#' `release_channel`/`override_channel` arguments are accepted and
-#' ignored — there is one channel and nothing to override.
+#'
+#' Channel pins are honored: an asset whose STORED `update_channel` is set
+#' to a token other than `release_channel` is excluded with reason
+#' "channel_mismatch" (counted as `skipped_channel_mismatch`) — the fleet
+#' sweep never pushes a release across an operator pin.  Blank/NA/"auto"
+#' stored channels follow the release channel.  `override_channel` is
+#' accepted for call-site compatibility and ignored.
 cops_update_fleet_plan <- function(version, release_channel = NULL,
                                    mode = "manual", override_channel = NULL,
                                    fleet = NULL) {
   version <- cops_or_dash(as.character(version %||% "")[1L], "")
   mode <- .cops_update_mode_normalize(mode)
+  release_channel <- tolower(cops_or_dash(
+    as.character(release_channel %||% "")[1L], "production"))
   if (is.null(fleet)) fleet <- cops_agent_fleet()
   cols <- c("asset_id", "hostname", "profile", "update_channel",
             "installed_version", "reason")
@@ -131,15 +158,26 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
       agent_id = col("agent_id"), status = col("status"),
       installed_version = col("installed_version"),
       version = version)
+    # Channel pin: a stored channel that is set and != release_channel
+    # excludes the row from the sweep.  Reachability reasons
+    # (no_agent/status_ineligible) win — a row already excluded keeps its
+    # first reason; only rows still "ok" can flip to channel_mismatch.
+    pin <- .cops_update_channel_pin(col("update_channel"))
+    mismatch <- nzchar(pin) & pin != release_channel
+    eligible_flag <- el$eligible
+    reason <- el$reason
+    flip <- eligible_flag & mismatch
+    eligible_flag[flip] <- FALSE
+    reason[flip] <- "channel_mismatch"
     all <- data.frame(
       asset_id = aid, hostname = hostname,
       profile = ifelse(nzchar(col("profile")), col("profile"), "auto"),
-      update_channel = "production",
+      update_channel = ifelse(nzchar(pin), pin, release_channel),
       installed_version = col("installed_version"),
-      reason = el$reason,
+      reason = reason,
       stringsAsFactors = FALSE)
-    eligible <- all[el$eligible, , drop = FALSE]
-    excluded <- all[!el$eligible, , drop = FALSE]
+    eligible <- all[eligible_flag, , drop = FALSE]
+    excluded <- all[!eligible_flag, , drop = FALSE]
   }
   by_reason <- if (nrow(excluded)) {
     as.list(table(excluded$reason))
@@ -155,12 +193,14 @@ cops_update_fleet_plan <- function(version, release_channel = NULL,
       vapply(iv, cops_agent_version_eq, logical(1), b = version,
              USE.NAMES = FALSE))
   }
-  list(version = version, channel = "production", mode = mode,
+  list(version = version, channel = release_channel, mode = mode,
        eligible = eligible, excluded = excluded,
        counts = list(total = nrow(eligible) + nrow(excluded),
                      eligible = nrow(eligible),
                      excluded = nrow(excluded),
                      current = as.integer(current),
+                     skipped_channel_mismatch =
+                       as.integer(by_reason$channel_mismatch %||% 0L),
                      by_reason = lapply(by_reason, as.integer)))
 }
 

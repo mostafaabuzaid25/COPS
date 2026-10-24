@@ -374,3 +374,10 @@ cops_bmc_ip_normalize <- function(ip) {
 }
 
 #' TRUE for a usable canonical BMC identity.
+
+#' Log a swallowed-error write failure without changing control flow.
+#' tryCatch sites that intentionally continue past a failed write call
+#' this from the error handler so the failure is never silent.
+cops_swallow_log <- function(tag, e) {
+  message(sprintf("[cops] %s failed: %s", tag, conditionMessage(e)))
+}

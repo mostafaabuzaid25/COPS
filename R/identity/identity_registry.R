@@ -1664,14 +1664,21 @@ cops_csv_sync_path <- function(path = NULL) {
   now <- cops_registry_now()
   key <- substr(cops_registry_sha256(
     paste(path, op, actor, now, sep = "\u001f")), 1L, 32L)
-  tryCatch(cops_registry_exec(con,
-    "INSERT OR IGNORE INTO csv_sync_events
-       (event_key, path, status, attempts, actor, op, created_at,
-        updated_at)
-     VALUES (?, ?, 'pending', 0, ?, ?, ?, ?)",
-    list(key, path, actor, op, now, now)),
-    error = function(e) NULL)
-  invisible(TRUE)
+  ok <- tryCatch({
+    cops_registry_exec(con,
+      "INSERT OR IGNORE INTO csv_sync_events
+         (event_key, path, status, attempts, actor, op, created_at,
+          updated_at)
+       VALUES (?, ?, 'pending', 0, ?, ?, ?, ?)",
+      list(key, path, actor, op, now, now))
+    TRUE
+  }, error = function(e) {
+    cops_swallow_log(sprintf("csv_sync_events insert (%s, %s)", op, path), e)
+    FALSE
+  })
+  # FALSE reports the durable outbox row was NOT queued — the caller can
+  # fall back to its dirty stamp instead of trusting a converged export.
+  invisible(isTRUE(ok))
 }
 
 #' v16 backfill: the pre-v16 operator-owned bmc_ip becomes the canonical

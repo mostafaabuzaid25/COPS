@@ -171,9 +171,11 @@ cops_job_child_write <- function(con, jc, child_id, asset_id, state,
 # the last terminal child seals it via cops_jobs_parent_refresh.
 #
 # Every asset with an enrolled agent is eligible — installed_version
-# never excludes (the node-side stager owns same-version); only classes
-# a dispatch physically cannot reach (no agent, no live updater) are
-# skipped.
+# never excludes (the node-side stager owns same-version); the only
+# skips are classes a dispatch physically cannot reach (no agent, no
+# live updater) and stored-channel pins that differ from the release
+# channel (channel_mismatch — a fleet sweep never crosses an operator's
+# channel pin; blank/auto stored channels follow the release channel).
 
 cops_job_run_agent_update_all <- function(jc) {
   version <- cops_or_dash(jc$parameters$version, "latest")
@@ -193,6 +195,8 @@ cops_job_run_agent_update_all <- function(jc) {
     return(list(state = "completed_with_errors",
                 message = sprintf("no eligible assets (%d skipped)", skipped),
                 result = list(skipped = skipped,
+                              skipped_channel_mismatch =
+                                plan$counts$skipped_channel_mismatch,
                               by_reason = plan$counts$by_reason)))
   jc$set_stage("ENUMERATING", sprintf("%d eligible, %d skipped",
                                       length(eligible), skipped))
@@ -245,6 +249,8 @@ cops_job_run_agent_update_all <- function(jc) {
        result = list(version = version, channel = "production",
                      dispatched = res$done - res$failed,
                      failed = res$failed, skipped = skipped,
+                     skipped_channel_mismatch =
+                       plan$counts$skipped_channel_mismatch,
                      by_reason = plan$counts$by_reason,
                      total = res$total))
 }

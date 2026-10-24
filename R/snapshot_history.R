@@ -77,10 +77,19 @@ cops_snapshot_effective_settings <- function() {
                                                minimum = 60L, settings_key = "restore_interval_s"),
     heartbeat_s = cops_snapshot_env_int("COPS_SNAPSHOT_HEARTBEAT", 300L,
                                         minimum = 30L, settings_key = "heartbeat_s"),
+    max_metric_rows = cops_snapshot_env_int("COPS_SNAPSHOT_MAX_METRIC_ROWS", 2000000L,
+                                            settings_key = "max_metric_rows"),
+    max_payload_bytes = cops_snapshot_env_int("COPS_SNAPSHOT_MAX_PAYLOAD_BYTES", 0L,
+                                              minimum = 0L, settings_key = "max_payload_bytes"),
+    prune_batch = cops_snapshot_env_int("COPS_SNAPSHOT_PRUNE_BATCH", 5000L,
+                                        settings_key = "prune_batch"),
     history_days_src = src("COPS_SNAPSHOT_HISTORY_DAYS", "history_days"),
     restore_days_src = src("COPS_SNAPSHOT_RESTORE_DAYS", "restore_days"),
     restore_interval_s_src = src("COPS_SNAPSHOT_RESTORE_INTERVAL", "restore_interval_s"),
     heartbeat_s_src = src("COPS_SNAPSHOT_HEARTBEAT", "heartbeat_s"),
+    max_metric_rows_src = src("COPS_SNAPSHOT_MAX_METRIC_ROWS", "max_metric_rows"),
+    max_payload_bytes_src = src("COPS_SNAPSHOT_MAX_PAYLOAD_BYTES", "max_payload_bytes"),
+    prune_batch_src = src("COPS_SNAPSHOT_PRUNE_BATCH", "prune_batch"),
     settings_path = cops_snapshot_settings_path(),
     db_path = cops_snapshot_db_path(),
     time_machine_dir = cops_snapshot_time_machine_dir()
@@ -160,7 +169,25 @@ cops_snapshot_init <- function(con = NULL) {
   tables <- tryCatch(DBI::dbGetQuery(con,
     "SELECT name FROM sqlite_master WHERE type='table'")$name,
     error = function(e) character(0))
-  if ("infra_latest" %in% tables) return(invisible(TRUE))
+  # Idempotent index upgrades — applied on every init so existing stores
+  # (which skip the one-time CREATE sweep below) still gain new indexes.
+  # idx_snapshot_recorded backs the snapshot_records ORDER BY recorded_at
+  # sort in cops_snapshot_list(); idx_node_history_lower_node is an SQLite
+  # expression index matching the lower(node) predicate used by
+  # cops_snapshot_node_history() without changing stored data.
+  index_upgrades <- c(
+    "CREATE INDEX IF NOT EXISTS idx_snapshot_recorded ON snapshot_records(recorded_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_node_history_lower_node ON node_history(lower(node))"
+  )
+  if ("infra_latest" %in% tables) {
+    for (sql in index_upgrades) DBI::dbExecute(con, sql)
+    return(invisible(TRUE))
+  }
+  # INCREMENTAL auto_vacuum only takes effect on databases created after the
+  # pragma is set — retrofitting an existing store requires a manual VACUUM
+  # and stays an operator step.  With it, per-prune incremental_vacuum
+  # trickles freed pages back to the OS.
+  DBI::dbExecute(con, "PRAGMA auto_vacuum = INCREMENTAL")
   statements <- c(
     "CREATE TABLE IF NOT EXISTS snapshot_records (
        snapshot_id TEXT PRIMARY KEY,
@@ -247,7 +274,8 @@ cops_snapshot_init <- function(con = NULL) {
        metric_hash TEXT NOT NULL,
        observed_epoch INTEGER NOT NULL,
        history_id INTEGER
-     )"
+     )",
+    index_upgrades
   )
   for (sql in statements) DBI::dbExecute(con, sql)
   invisible(TRUE)
@@ -448,6 +476,10 @@ cops_snapshot_infra_row <- function(infra, key, snapshot_id, observed_at,
   )
 }
 
+#' Bounded retention: payloads age out of the restore window, expired records
+#' and orphaned/dangling rows are deleted in fixed-size batches — never one
+#' unbounded DELETE, never a full VACUUM during active operation (mirrors
+#' cops_jobs_retention in R/jobs/engine.R).
 cops_snapshot_prune <- function(con = NULL, now_epoch = as.integer(Sys.time())) {
   own <- is.null(con)
   if (own) con <- cops_snapshot_db()
@@ -456,22 +488,102 @@ cops_snapshot_prune <- function(con = NULL, now_epoch = as.integer(Sys.time())) 
                                         settings_key = "history_days")
   restore_days <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_DAYS", 7L,
                                         settings_key = "restore_days")
+  max_metric_rows <- cops_snapshot_env_int("COPS_SNAPSHOT_MAX_METRIC_ROWS", 2000000L,
+                                           settings_key = "max_metric_rows")
+  # 0 = unlimited: existing deployments keep age-only payload retention.
+  max_payload_bytes <- cops_snapshot_env_int("COPS_SNAPSHOT_MAX_PAYLOAD_BYTES", 0L,
+                                             minimum = 0L,
+                                             settings_key = "max_payload_bytes")
+  batch <- cops_snapshot_env_int("COPS_SNAPSHOT_PRUNE_BATCH", 5000L,
+                                 settings_key = "prune_batch")
   history_cutoff <- now_epoch - history_days * 86400L
   restore_cutoff <- now_epoch - restore_days * 86400L
+  # Demote payloads that left the restore window (keeps the metadata row).
   DBI::dbExecute(con, paste(
     "UPDATE snapshot_records SET restorable=0, payload_encoding=NULL,",
     "payload_blob=NULL, compressed_bytes=NULL WHERE restorable=1 AND captured_epoch < ?"
   ), params = list(restore_cutoff))
-  DBI::dbExecute(con, "DELETE FROM snapshot_records WHERE captured_epoch < ?",
-                 params = list(history_cutoff))
-  DBI::dbExecute(con, paste(
-    "DELETE FROM node_latest WHERE node NOT IN",
-    "(SELECT node FROM node_history GROUP BY node)"
-  ))
-  DBI::dbExecute(con, paste(
-    "DELETE FROM infra_latest WHERE asset NOT IN",
-    "(SELECT asset FROM infra_history GROUP BY asset)"
-  ))
+  batched <- function(sql, params = NULL) {
+    repeat {
+      n <- tryCatch(
+        DBI::dbExecute(con, sprintf(sql, batch), params = params),
+        error = function(e) -1L)
+      if (!isTRUE(n > 0L)) break
+      if (n < batch) break
+    }
+    invisible(TRUE)
+  }
+  # Expired snapshot metadata.
+  batched(
+    "DELETE FROM snapshot_records WHERE snapshot_id IN (
+       SELECT snapshot_id FROM snapshot_records WHERE captured_epoch < ? LIMIT %d)",
+    params = list(history_cutoff))
+  # Orphaned metric rows — the FK cascade only fires on connections opened
+  # with foreign_keys=ON, so sweep explicitly on every connection.
+  batched(
+    "DELETE FROM node_history WHERE history_id IN (
+       SELECT history_id FROM node_history
+       WHERE snapshot_id NOT IN (SELECT snapshot_id FROM snapshot_records)
+       LIMIT %d)")
+  batched(
+    "DELETE FROM infra_history WHERE history_id IN (
+       SELECT history_id FROM infra_history
+       WHERE snapshot_id NOT IN (SELECT snapshot_id FROM snapshot_records)
+       LIMIT %d)")
+  # Row caps: drop the oldest metric rows once a table exceeds the cap.
+  for (table in c("node_history", "infra_history")) {
+    total <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", table))$n[1L]
+    excess <- as.integer(total) - max_metric_rows
+    while (excess > 0L) {
+      n <- tryCatch(DBI::dbExecute(con, sprintf(
+        "DELETE FROM %s WHERE history_id IN (
+           SELECT history_id FROM %s ORDER BY observed_epoch ASC, history_id ASC
+           LIMIT %d)", table, table, min(excess, batch))),
+        error = function(e) -1L)
+      if (!isTRUE(n > 0L)) break
+      excess <- excess - n
+    }
+  }
+  # Latest-pointer tables: drop rows whose node/asset vanished entirely or
+  # whose history_id target was pruned — the next record cycle repopulates.
+  batched(
+    "DELETE FROM node_latest WHERE node IN (
+       SELECT node FROM node_latest
+       WHERE node NOT IN (SELECT node FROM node_history GROUP BY node)
+          OR history_id IS NULL
+          OR history_id NOT IN (SELECT history_id FROM node_history)
+       LIMIT %d)")
+  batched(
+    "DELETE FROM infra_latest WHERE asset IN (
+       SELECT asset FROM infra_latest
+       WHERE asset NOT IN (SELECT asset FROM infra_history GROUP BY asset)
+          OR history_id IS NULL
+          OR history_id NOT IN (SELECT history_id FROM infra_history)
+       LIMIT %d)")
+  # Byte cap: demote the oldest restorable payloads until the stored blob
+  # total fits.  pre_restore:* backups are emergency rollback points and are
+  # exempt — they must survive to serve cops_snapshot_restore().
+  if (max_payload_bytes > 0L) {
+    repeat {
+      total <- DBI::dbGetQuery(con, paste(
+        "SELECT COALESCE(SUM(compressed_bytes),0) AS n FROM snapshot_records",
+        "WHERE restorable=1"))$n[1L]
+      if (is.na(total) || total <= max_payload_bytes) break
+      n <- tryCatch(DBI::dbExecute(con, sprintf(paste(
+        "UPDATE snapshot_records SET restorable=0, payload_encoding=NULL,",
+        "payload_blob=NULL, compressed_bytes=NULL WHERE snapshot_id IN (",
+        "  SELECT snapshot_id FROM snapshot_records",
+        "  WHERE restorable=1 AND (reason IS NULL OR reason NOT LIKE 'pre_restore:%%')",
+        "  ORDER BY captured_epoch ASC, snapshot_id ASC LIMIT %d)"), batch)),
+        error = function(e) -1L)
+      if (!isTRUE(n > 0L)) break
+    }
+  }
+  # Bounded page reclaim — trickles freed pages back to the OS when the DB
+  # was created with auto_vacuum=INCREMENTAL; a no-op otherwise.  Never a
+  # full VACUUM.
+  tryCatch(DBI::dbExecute(con, "PRAGMA incremental_vacuum(256)"),
+           error = function(e) NULL)
   invisible(TRUE)
 }
 

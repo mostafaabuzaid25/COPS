@@ -771,7 +771,10 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   if (!is.na(bs_job) && nzchar(bs_job)) {
     tryCatch(cops_agent_bootstrap_bind(bs_job, agent_id, asset_id,
                                      hostname = hostname),
-             error = function(e) NULL)
+             error = function(e)
+               cops_swallow_log(sprintf(
+                 "bootstrap session bind (job %s, agent %s)",
+                 bs_job, agent_id), e))
   }
   # A fresh enrollment may introduce a new live BMC key — mark inventory
   # dirty; the coalesced sync appends/binds the row.  No identity
@@ -1190,14 +1193,29 @@ cops_agent_heartbeat_drain <- function(con = NULL) {
     if (is.null(p)) "" else cops_or_dash(p$agent_id, "")
   }, character(1))
   keep <- !duplicated(agent_ids, fromLast = TRUE) & nzchar(agent_ids)
-  processed_ids <- rows$id
+  # Unparseable payloads and superseded duplicates are still cleared —
+  # they can never succeed.  Only ids whose merge actually applied are
+  # deleted below; a failed payload stays queued for the next drain
+  # instead of silently losing the identity/heartbeat merge.
+  done_ids <- rows$id[!keep]
   for (i in which(keep)) {
-    tryCatch(cops_agent_heartbeat(payloads[[i]]),
-             error = function(e) NULL)
+    res <- tryCatch(cops_agent_heartbeat(payloads[[i]]),
+                    error = function(e) e)
+    if (inherits(res, "error") || !isTRUE(res$ok)) {
+      cops_swallow_log(sprintf(
+        "heartbeat drain queue id %s (agent %s)",
+        rows$id[i], agent_ids[i]),
+        if (inherits(res, "error")) res
+        else simpleError(cops_or_dash(res$error$message %||%
+                                      res$error$status, "merge rejected")))
+    } else {
+      done_ids <- c(done_ids, rows$id[i])
+    }
   }
-  cops_registry_exec(con,
-    sprintf("DELETE FROM heartbeat_queue WHERE id IN (%s)",
-            paste(processed_ids, collapse = ",")))
+  if (length(done_ids))
+    cops_registry_exec(con,
+      sprintf("DELETE FROM heartbeat_queue WHERE id IN (%s)",
+              paste(done_ids, collapse = ",")))
   sum(keep)
 }
 
@@ -1864,6 +1882,7 @@ cops_stale_jobs_reap <- function(con = NULL) {
     list(cutoff_wait, cutoff_run, cutoff_run))
   if (is.null(stale) || !nrow(stale)) return(0L)
   n <- 0L
+  failed <- 0L
   for (i in seq_len(nrow(stale))) {
     jid <- cops_registry_str(stale$job_id[i])
     stg <- cops_registry_str(stale$state[i])
@@ -1883,9 +1902,15 @@ cops_stale_jobs_reap <- function(con = NULL) {
       "message = ?, error_code = ?, updated_at = ?, finished_at = ?, ",
       "log = COALESCE(log,'') || ? WHERE job_id = ? AND status != 'failed'"),
       list(msg, err, now, now, paste0("\n", now, " FAILED — ", msg), jid)),
-      error = function(e) FALSE)
-    if (isTRUE(ok > 0)) n <- n + 1L
+      error = function(e) {
+        cops_swallow_log(sprintf("stale-job reaper UPDATE for job %s", jid), e)
+        FALSE
+      })
+    if (isTRUE(ok > 0)) n <- n + 1L else failed <- failed + 1L
   }
+  if (failed > 0L)
+    message(sprintf("[jobs] stale-job reaper: %d reaped, %d UPDATE(s) failed",
+                    n, failed))
   n
 }
 

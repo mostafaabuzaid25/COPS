@@ -510,7 +510,7 @@ per-asset update policies; the stored `update_policy` column is inert
 `cops_update_eligibility()` returns the verdict for every update
 surface, in one semantics.  **Operator dispatch** (Update-All and
 single-asset Update — the legacy `fleet`/`rollout` tokens fold here)
-excludes only classes a dispatch physically cannot reach: `no_agent`
+excludes classes a dispatch physically cannot reach: `no_agent`
 and `status_ineligible` (enrollment_pending / inventory_only /
 slurm_only).  An explicit command is itself the policy — a node
 already at the target still dispatches (Update-All is a clean
@@ -518,7 +518,18 @@ reprovision; the node-side stager is the same-version authority:
 healthy → ALREADY_CURRENT, corrupt → REPAIRING).  No unattended
 dispatch exists — `cops-collect rollout-tick` reconciles job state
 only.
-`channel_mismatch` is retired — one channel can never mismatch.
+
+**Channel pins still gate the fleet sweep.**  `update_channel` is
+normalized to `production` at every service boundary, but a raw stored
+value can carry a foreign token (legacy import, manual pin).  The
+`agent.update_all` fleet plan excludes any asset whose stored channel
+is set and differs from the release channel — reason
+`channel_mismatch`, counted and reported as
+`skipped_channel_mismatch` in the parent job result, never silently
+dropped.  Blank/`auto`/unset stored channels follow the release
+channel and stay eligible.  The pin binds only the unattended sweep:
+a single-asset Update is itself the override and dispatches to a
+pinned asset.
 `cops_update_fleet_plan()` is the shared fleet enumeration — the
 `agent.update_all` job handler, the rollout engine, and the
 `agents.update_preview` API route all read the same eligible/excluded

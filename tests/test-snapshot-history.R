@@ -158,4 +158,98 @@ next_cohort <- cops_snapshot_record_file(COPS_COLLECTION_FILE, reason = "next-co
 expect(isTRUE(next_cohort$new) && isTRUE(next_cohort$restorable),
        "an unchanged fleet must create a fresh record at the restore interval")
 
+# --- retention caps, orphan sweeps, and bounded batches ----------------------
+con <- cops_snapshot_db()
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+now_epoch <- as.integer(Sys.time())
+
+# History rows whose parent snapshot is gone (FK cascade is per-connection)
+# must be swept by prune itself.
+DBI::dbExecute(con, paste(
+  "INSERT INTO node_history(snapshot_id,node,observed_at,observed_epoch,metric_hash)",
+  "VALUES('s2_orphan','orphan-node','2026-08-31T00:00:00Z',?,'h')"),
+  params = list(now_epoch - 100))
+DBI::dbExecute(con, paste(
+  "INSERT INTO infra_history(snapshot_id,asset,observed_at,observed_epoch,metric_hash)",
+  "VALUES('s2_orphan','orphan-pdu','2026-08-31T00:00:00Z',?,'h')"),
+  params = list(now_epoch - 100))
+cops_snapshot_prune(con, now_epoch = now_epoch)
+expect(DBI::dbGetQuery(con,
+  "SELECT COUNT(*) AS n FROM node_history WHERE snapshot_id='s2_orphan'")$n == 0L,
+  "prune must sweep node_history rows whose parent snapshot is gone")
+expect(DBI::dbGetQuery(con,
+  "SELECT COUNT(*) AS n FROM infra_history WHERE snapshot_id='s2_orphan'")$n == 0L,
+  "prune must sweep infra_history rows whose parent snapshot is gone")
+
+# Row cap honored with a deliberately tiny batch size: the DELETE … LIMIT
+# loop must reach the cap in multiple rounds and keep the newest rows.
+DBI::dbExecute(con, "DELETE FROM node_history")
+DBI::dbExecute(con, "DELETE FROM infra_history")
+parent <- DBI::dbGetQuery(con,
+  "SELECT snapshot_id FROM snapshot_records LIMIT 1")$snapshot_id[1L]
+for (i in seq_len(9)) {
+  DBI::dbExecute(con, paste(
+    "INSERT INTO node_history(snapshot_id,node,observed_at,observed_epoch,metric_hash)",
+    "VALUES(?,?,?,?,'h')"),
+    params = list(parent, sprintf("cap-node-%02d", i),
+                  "2026-08-31T00:00:00Z", now_epoch - 1000 + i))
+}
+DBI::dbExecute(con, paste(
+  "INSERT INTO infra_history(snapshot_id,asset,observed_at,observed_epoch,metric_hash)",
+  "VALUES(?,?,?,?,'h')"),
+  params = list(parent, "cap-pdu", "2026-08-31T00:00:00Z", now_epoch - 50))
+Sys.setenv(COPS_SNAPSHOT_MAX_METRIC_ROWS = "4", COPS_SNAPSHOT_PRUNE_BATCH = "2")
+cops_snapshot_prune(con, now_epoch = now_epoch)
+node_rows <- DBI::dbGetQuery(con, "SELECT node, observed_epoch FROM node_history")
+expect(nrow(node_rows) == 4L && min(node_rows$observed_epoch) == now_epoch - 994L,
+       "prune must batch-trim node_history to the row cap, keeping the newest rows")
+expect(DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM infra_history")$n == 1L,
+       "infra_history under the cap must be left untouched")
+expect(DBI::dbGetQuery(con, paste(
+  "SELECT COUNT(*) AS n FROM node_latest WHERE node NOT IN",
+  "(SELECT node FROM node_history)"))$n == 0L,
+  "prune must drop latest pointers whose nodes no longer have history")
+
+# Byte cap demotes the oldest restorable payloads but never pre_restore:*
+# emergency rollback points.
+mk_record <- function(id, reason, bytes, epoch) {
+  DBI::dbExecute(con, paste(
+    "INSERT OR REPLACE INTO snapshot_records",
+    "(snapshot_id,captured_at,captured_epoch,recorded_at,reason,node_count,",
+    "restorable,payload_encoding,payload_blob,raw_bytes,compressed_bytes)",
+    "VALUES(?,?,?,?,?,1,1,'gzip-json',?,1024,?)"),
+    params = list(id, "2026-08-31T00:00:00Z", epoch, "2026-08-31T00:00:00Z",
+                  reason, list(as.raw(rep(65, bytes))), bytes))
+}
+mk_record("s2_cap_old", "collection", 1000L, now_epoch - 200)
+mk_record("s2_cap_new", "collection", 1000L, now_epoch - 100)
+mk_record("s2_cap_keep", "pre_restore:test", 500L, now_epoch - 50)
+pre_sum <- DBI::dbGetQuery(con, paste(
+  "SELECT COALESCE(SUM(compressed_bytes),0) AS n FROM snapshot_records",
+  "WHERE restorable=1 AND reason LIKE 'pre_restore:%'"))$n[1L]
+Sys.setenv(COPS_SNAPSHOT_MAX_PAYLOAD_BYTES = as.character(pre_sum))
+cops_snapshot_prune(con, now_epoch = now_epoch)
+expect(DBI::dbGetQuery(con, paste(
+  "SELECT COUNT(*) AS n FROM snapshot_records WHERE restorable=1",
+  "AND (reason IS NULL OR reason NOT LIKE 'pre_restore:%')"))$n == 0L,
+  "byte cap must demote non-pre_restore payloads down to the cap")
+expect(DBI::dbGetQuery(con, paste(
+  "SELECT COUNT(*) AS n FROM snapshot_records",
+  "WHERE restorable=1 AND reason LIKE 'pre_restore:%'"))$n >= 1L,
+  "byte cap must preserve pre_restore emergency rollback payloads")
+expect(DBI::dbGetQuery(con,
+  "SELECT restorable FROM snapshot_records WHERE snapshot_id='s2_cap_keep'")$restorable == 1L,
+  "a fresh pre_restore payload must stay restorable under the byte cap")
+Sys.unsetenv(c("COPS_SNAPSHOT_MAX_METRIC_ROWS", "COPS_SNAPSHOT_PRUNE_BATCH",
+               "COPS_SNAPSHOT_MAX_PAYLOAD_BYTES"))
+DBI::dbDisconnect(con)
+
+# Expression index covering the lower(node) history predicate must exist.
+con <- cops_snapshot_db()
+indexes <- DBI::dbGetQuery(con,
+  "SELECT name FROM sqlite_master WHERE type='index'")$name
+expect(all(c("idx_snapshot_recorded", "idx_node_history_lower_node") %in% indexes),
+       "snapshot init must create the recorded_at and lower(node) indexes")
+DBI::dbDisconnect(con)
+
 cat("snapshot history and Time Machine tests: OK\n")

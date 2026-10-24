@@ -3,8 +3,10 @@
 # Release policy tests — the single production-channel eligibility
 # authority in R/services/agent_release_policy.R and its wiring through
 # cops_svc_agent_update, Update-All, and the rollout engine.  One
-# channel: every channel token normalizes to production, and a stored
-# legacy channel value is inert (eligibility never reads it).
+# channel: every channel token normalizes to production.  A stored
+# foreign channel token is an operator pin — it never blocks an
+# explicit single-asset dispatch, but the fleet sweep skips it as
+# channel_mismatch.
 # Everything runs against a temp registry + fake wheel index;
 # transports are mocked.
 
@@ -88,8 +90,9 @@ api_err <- function(msg) list(ok = FALSE,
                               output = list(error = list(message = msg)))
 
 # --- Fleet fixture ------------------------------------------------------------
-# legacy-cpu stores a legacy channel token on purpose: the column is
-# inert — eligibility never reads it and nothing rewrites it.
+# legacy-cpu + dev-gen store foreign channel tokens on purpose: the pin
+# never blocks an explicit single-asset dispatch and nothing rewrites
+# it, but the fleet sweep skips them as channel_mismatch.
 add_asset <- function(asset_id, profile, channel, policy) {
   cops_registry_upsert_asset(list(
     asset_id = asset_id, inventory_name = asset_id,
@@ -140,25 +143,30 @@ expect_equal(cops_update_policy_normalize("legacy-x"), "manual",
              "any stored token resolves to manual")
 
 # ===========================================================================
-# Fleet plan — eligibility, reasons (channel + policy are inert)
+# Fleet plan — eligibility, reasons (policy is inert; channel pins gate
+# the sweep)
 #
 # One semantics: operator dispatch (single + Update-All) excludes only
-# classes a dispatch cannot reach.  The retired "fleet"/"rollout" mode
-# tokens fold to the same verdict.
+# classes a dispatch cannot reach plus stored-channel pins that differ
+# from the release channel.  The retired "fleet"/"rollout" mode tokens
+# fold to the same verdict.
 # ===========================================================================
 plan <- cops_update_fleet_plan("1.2.0", release_channel = "production",
                                mode = "fleet")
 expect_equal(sort(plan$eligible$asset_id),
-             c("dev-gen", "legacy-cpu", "prod-cpu", "prod-gpu",
-               "prod-head", "prod-login"),
-             "operator fleet sweep excludes no agent-bearing asset")
-expect_equal(nrow(plan$excluded), 0L,
-             "no exclusions on an operator dispatch")
+             c("prod-cpu", "prod-gpu", "prod-head", "prod-login"),
+             "fleet sweep keeps every channel-matched agent-bearing asset")
+expect_equal(sort(plan$excluded$asset_id), c("dev-gen", "legacy-cpu"),
+             "assets pinned to a foreign channel are excluded")
+expect_equal(unique(plan$excluded$reason), "channel_mismatch",
+             "the skip reason names the channel pin")
 expect(!"ring" %in% names(plan$eligible),
        "fleet plan rows carry no rollout ring")
-expect_equal(plan$counts$excluded, 0L, "excluded count matches")
-expect(!"channel_mismatch" %in% plan$excluded$reason,
-       "channel_mismatch is retired — one channel can never mismatch")
+expect_equal(plan$counts$excluded, 2L, "excluded count matches")
+expect_equal(plan$counts$skipped_channel_mismatch, 2L,
+             "channel mismatches are counted and reported")
+expect_equal(as.integer(plan$counts$by_reason$channel_mismatch), 2L,
+             "by_reason reports channel_mismatch explicitly")
 
 mp <- cops_update_fleet_plan("1.2.0", mode = "manual")
 expect_equal(sort(mp$eligible$asset_id), sort(plan$eligible$asset_id),
@@ -169,8 +177,21 @@ expect_equal(sort(mp$eligible$asset_id), sort(plan$eligible$asset_id),
 rp <- cops_update_fleet_plan("1.2.0", mode = "rollout")
 expect_equal(sort(rp$eligible$asset_id), sort(plan$eligible$asset_id),
              "the retired rollout token folds to the manual verdict")
-expect_equal(nrow(rp$excluded), 0L,
-             "no rollout exclusions — policies no longer gate")
+expect_equal(nrow(rp$excluded), 2L,
+             "channel pins still gate the folded rollout verdict")
+
+# Unset/blank stored channel follows the release channel.
+cops_registry_upsert_asset(list(
+  asset_id = "chan-follow", inventory_name = "chan-follow",
+  agent_id = "agent-follow", certificate_serial = "0A1B",
+  installed_version = "1.0.0", status = "healthy",
+  update_channel = "", last_seen = iso(),
+  routes_json = '{"agent":["10.0.0.99"]}'))
+fp <- cops_update_fleet_plan("1.2.0")
+expect("chan-follow" %in% fp$eligible$asset_id,
+       "a blank stored channel follows the release channel")
+expect_equal(as.integer(fp$counts$skipped_channel_mismatch), 2L,
+             "followers do not add to the mismatch count")
 
 # ===========================================================================
 # latest resolution — newest AVAILABLE registered release with a wheel
