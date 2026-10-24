@@ -83,16 +83,26 @@ cops_uwarn_friendly_name <- function(display_name, fallback = "there") {
   cops_or_dash(trimws(nm), fallback)
 }
 
-#' Resolve an incident's cluster label: stored value, then the
-#' identity/prefix map via collect.R.  Login-tier nodes are not cluster
-#' members — say so plainly rather than inventing a cluster name.
+#' Resolve an incident's cluster label: stored value → identity/prefix
+#' map → configured head-node match → DNS login-tier names.  Login-tier
+#' nodes serve every cluster and are not members of one — say so plainly.
 cops_uwarn_cluster <- function(cluster, node = NULL) {
   cl <- cops_or_dash(cluster, "")
   if (nzchar(cl)) return(cl)
   if (exists("cops_node_cluster", mode = "function")) {
-    cl <- tryCatch(cops_or_dash(cops_node_cluster(node), ""), error = function(e) "")
+    cl <- tryCatch(cops_or_dash(cops_node_cluster(node), ""),
+                   error = function(e) "")
     if (nzchar(cl)) return(cl)
   }
+  base <- tolower(sub("\\..*$", "", cops_or_dash(node, "")))
+  if (nzchar(base) && exists("cops_load_clusters", mode = "function")) {
+    cls <- tryCatch(cops_load_clusters()$clusters, error = function(e) list())
+    for (c in cls %||% list()) {
+      if (identical(tolower(as.character(c$head_node %||% "")), base))
+        return(cops_or_dash(c$public_name, cops_or_dash(c$name, base)))
+    }
+  }
+  if (grepl("^(hpc|hpcc|login)", base)) return("the shared HPC login tier")
   "the shared login nodes (not a compute cluster)"
 }
 
@@ -147,13 +157,13 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                   "Shared-node resource policy impact."),
     recommended_action = cops_or_dash(
       extra$recommended_action,
-      paste0("Move computational work off the login node: run interactive ",
-             "sessions with srun --pty and submit longer jobs with sbatch, ",
-             "choosing the partition for the workload (high-memory -> smp, ",
-             "AI/GPU -> a GPU partition, general compute -> main). See ",
-             "'Running Jobs — srun & sbatch' under COPS Documentation, ",
-             "and the full cluster guides at ",
-             "https://sites.google.com/a/case.edu/hpcc/")),
+      paste0("Move computational work off the login node:\n",
+             "  - Interactive session: srun --pty --time=01:00:00 bash\n",
+             "  - Batch job: sbatch <your-job-script>\n",
+             "Pick the partition for the workload — high-memory -> smp, ",
+             "AI/GPU -> a GPU partition, general compute -> main.\n",
+             "Guide: 'Running Jobs — srun & sbatch' in COPS Documentation; ",
+             "full cluster docs: https://sites.google.com/a/case.edu/hpcc/")),
     credit_before = credit_before,
     points_deducted = points,
     signed_credit_change = sprintf("%+d", signed),
