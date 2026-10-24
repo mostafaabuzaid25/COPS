@@ -488,6 +488,9 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             "/api/v1/slurm/users": slurm_mod.api_slurm_users,
             "/api/v1/slurm/utilization": slurm_mod.api_slurm_utilization,
             "/api/v1/slurm/accounting": slurm_mod.api_slurm_accounting,
+            "/api/v1/slurm/user_access": lambda:
+                slurm_mod.api_slurm_user_access(
+                    params.get("username", "")),
         }
         handler = routes.get(path)
         if handler is not None:

@@ -171,6 +171,44 @@ def api_slurm_cluster_name():
     return api(True, {"cluster_name": name})
 
 
+_SLURM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}\$?$")
+
+
+def api_slurm_user_access(username):
+    """Per-user Slurm accounting associations — which clusters, accounts,
+    partitions and QOS a user may submit under — straight from sacctmgr.
+
+    Answers only where slurmdbd is configured (controller/login nodes);
+    everywhere else reports `unsupported` honestly rather than guessing.
+    """
+    username = (username or "").strip()
+    if not _SLURM_USERNAME_RE.match(username):
+        return api(False, status="invalid_request",
+                   message="invalid username syntax")
+    if not _slurm_available() or not have("sacctmgr"):
+        return api(False, status="unsupported",
+                   message="sacctmgr not present")
+    out, err = _slurm_rows(
+        ["sacctmgr", "-n", "-P", "list", "associations",
+         "user=%s" % username,
+         "format=cluster,account,partition,qos"], timeout=30)
+    if err:
+        low = err.lower()
+        code = ("accounting_unavailable"
+                if "accounting_storage" in low or "slurmdbd" in low
+                else "backend_failure")
+        return api(False, status=code, message=err)
+    assocs = []
+    for line in out.splitlines():
+        p = line.split("|")
+        if len(p) < 4 or not p[0]:
+            continue
+        assocs.append({"cluster": p[0], "account": p[1],
+                       "partition": p[2] or None,
+                       "qos": [q for q in p[3].split(",") if q] or []})
+    return api(True, {"associations": assocs, "count": len(assocs)})
+
+
 def api_slurm_accounting():
     if not _slurm_available() or not have("sacct"):
         return api(False, status="unsupported", message="sacct not present")

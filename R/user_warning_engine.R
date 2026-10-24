@@ -134,6 +134,80 @@ cops_uwarn_ldap_fill <- function(user, node = NULL) {
 #' Canonical template-data contract (Phase 7).  `txn` is the committed
 #' credit_ledger row for score-bearing notices; NULL for zero-deduction
 #' notices renders the current authoritative balance.
+#' Live Slurm view for a notice — real partition names and the user's
+#' accounting associations pulled from the incident node's agent.
+#' Every field degrades to honest "not recorded" text when the node has
+#' no slurm client or the accounting endpoint is unavailable.
+cops_uwarn_slurm_info <- function(node, username) {
+  out <- list(partition_list = "no partition data from this node",
+              partition_guide = "", slurm_access = "")
+  if (!nzchar(cops_or_dash(node, ""))) return(out)
+  asset <- tryCatch({
+    a <- NULL
+    for (fld in c("canonical_hostname", "os_hostname", "slurm_hostname",
+                  "inventory_name", "fqdn")) {
+      hits <- tryCatch(cops_registry_find_asset(fld, node),
+                       error = function(e) NULL)
+      if (length(hits)) { a <- hits[[1]]; break }
+    }
+    a %||% list(hostname = node)
+  }, error = function(e) list(hostname = node))
+  pr <- tryCatch(
+    cops_user_agent_get(asset, "/api/v1/slurm/partitions",
+                      timeout = 8L), error = function(e) NULL)
+  ps <- tryCatch(pr$payload$data$partitions %||% pr$payload$partitions,
+                 error = function(e) NULL)
+  if (length(ps)) {
+    names <- unique(vapply(ps, function(p)
+      cops_or_dash(p$partition, ""), character(1)))
+    names <- names[nzchar(names)]
+    # Cluster-internal partitions are real but irrelevant to the user.
+    visible <- setdiff(names, c("management"))
+    if (length(visible))
+      out$partition_list <- paste(visible, collapse = ", ")
+    grp <- function(pat) sort(visible[grepl(pat, visible,
+                                            ignore.case = TRUE)])
+    gpu  <- grp("gpu|aisc|sdle")
+    mem  <- grp("smp|mem|bigmem")
+    cpu  <- grp("batch|amd|main|cpu")
+    dev  <- grp("container|dev")
+    bits <- c(
+      if (length(gpu)) paste0("GPU/AI: ", paste(gpu, collapse = ", ")),
+      if (length(mem)) paste0("high-memory: ", paste(mem, collapse = ", ")),
+      if (length(cpu)) paste0("general compute: ",
+                              paste(cpu, collapse = ", ")),
+      if (length(dev)) paste0("containers: ", paste(dev, collapse = ", ")))
+    if (length(bits)) out$partition_guide <- paste(bits, collapse = " | ")
+  }
+  if (nzchar(cops_or_dash(username, ""))) {
+    ua <- tryCatch(cops_user_agent_get(
+      asset, paste0("/api/v1/slurm/user_access?username=",
+                    utils::URLencode(username, reserved = TRUE)),
+      timeout = 10L), error = function(e) NULL)
+    asc <- tryCatch(
+      ua$payload$data$associations %||% ua$data$associations,
+      error = function(e) NULL)
+    if (length(asc)) {
+      lines <- vapply(asc, function(a) {
+        paste0(cops_or_dash(a$cluster, "?"), " / account ",
+               cops_or_dash(a$account, "?"),
+               if (nzchar(cops_or_dash(a$partition, "")))
+                 paste0(" / partition ", a$partition) else "",
+               if (length(a$qos %||% NULL))
+                 paste0(" / qos ", paste(a$qos, collapse = ",")) else "")
+      }, character(1))
+      out$slurm_access <- paste(unique(lines), collapse = "; ")
+    } else if (isTRUE(ua$ok)) {
+      out$slurm_access <- "no Slurm accounting associations on record"
+    } else {
+      out$slurm_access <- paste0(
+        "Slurm accounting unavailable on this node (",
+        cops_or_dash(ua$error_code, "agent unreachable"), ")")
+    }
+  }
+  out
+}
+
 cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                    template = NULL, extra = list()) {
   # The incident's node is a login-tier agent — prefer its LDAP
@@ -160,6 +234,8 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
   uslurm <- tryCatch(jsonlite::fromJSON(
     cops_or_dash(user$slurm_json, "[]"), simplifyVector = FALSE),
     error = function(e) NULL)
+  slurm_info <- cops_uwarn_slurm_info(
+    cops_or_dash(inc$node, ""), cops_or_dash(user$network_id, ""))
   base <- list(
     user_id = cops_or_dash(user$canonical_user_id, ""),
     username = cops_or_dash(user$network_id, ""),
@@ -176,6 +252,12 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     slurm_accounts = if (is.list(uslurm) && length(uslurm$accounts %||% NULL))
       paste(uslurm$accounts, collapse = ", ") else
       "no Slurm accounts observed",
+    partition_list = slurm_info$partition_list,
+    partition_guide = cops_or_dash(
+      slurm_info$partition_guide, "see cluster documentation"),
+    slurm_access = cops_or_dash(
+      slurm_info$slurm_access,
+      "Slurm accounting not queried for this notice"),
     display_name = cops_uwarn_friendly_name(
       user$display_name, user$network_id %||% "there"),
     recipient_email = cops_or_dash(user$email, ""),
@@ -207,8 +289,12 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
       paste0("Move computational work off the login node:\n",
              "  - Interactive session: srun --pty --time=01:00:00 bash\n",
              "  - Batch job: sbatch <your-job-script>\n",
-             "Pick the partition for the workload — high-memory -> smp, ",
-             "AI/GPU -> a GPU partition, general compute -> main.\n",
+             if (nzchar(cops_or_dash(slurm_info$partition_guide, "")))
+               paste0("Partitions on this cluster — ",
+                      slurm_info$partition_guide, ".\n") else
+               "Pick the partition for the workload — high-memory -> smp, ",
+             if (!nzchar(cops_or_dash(slurm_info$partition_guide, "")))
+               "AI/GPU -> a GPU partition, general compute -> main.\n" else "",
              "Guide: 'Running Jobs — srun & sbatch' in COPS Documentation; ",
              "full cluster docs: https://sites.google.com/a/case.edu/hpcc/")),
     credit_before = credit_before,

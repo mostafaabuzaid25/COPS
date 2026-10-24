@@ -18,6 +18,7 @@ COPS_USER_WARNING_DEFAULTS <- list(
 "Hello {{display_name}},
 
 RCCI has identified resource activity associated with your HPC account that is approaching a configured operational threshold.
+
 This is an informational advisory intended to help you avoid potential policy violations.
 
 Resource information
@@ -25,6 +26,8 @@ Resource information
 - Node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 - Resource: {{resource_type}}
 - Observed usage: {{measured_value}}
 - Advisory threshold: {{threshold}}
@@ -55,6 +58,7 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI is notifying you of a confirmed HPC usage policy violation associated with your account.
+
 This is a formal warning intended to explain the issue and help prevent similar incidents.
 
 Violation details
@@ -63,6 +67,8 @@ Violation details
 - Node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 - Severity: WARNING
 - Incident ID: {{incident_id}}
 - Date and time: {{incident_time}}
@@ -98,7 +104,9 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI has recorded a confirmed violation of the HPC login-node CPU usage policy associated with your account.
+
 Login nodes are shared infrastructure intended primarily for access, job submission, file management, and lightweight interactive activity.
+
 Computationally intensive workloads should normally execute through Slurm allocations.
 
 Incident details
@@ -106,6 +114,8 @@ Incident details
 - Login node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 
 
 - Policy: {{policy_display}}
@@ -146,6 +156,7 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI has identified and confirmed memory usage associated with your account that violated the applicable shared-node resource policy.
+
 Excessive memory consumption on shared login infrastructure can affect the performance and responsiveness available to other researchers.
 
 Incident details
@@ -153,6 +164,8 @@ Incident details
 - Node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -189,6 +202,7 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI has recorded a confirmed GPU resource usage policy violation associated with your HPC account.
+
 GPU resources are shared research infrastructure and must be accessed according to the applicable Slurm allocation and cluster policies.
 
 Incident details
@@ -196,6 +210,8 @@ Incident details
 - GPU node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - GPU resource: {{gpu_identifier}}
 - Recorded usage: {{measured_value}}
@@ -232,7 +248,9 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI is notifying you of a confirmed HPC usage policy violation involving an AI-related workload associated with your account.
+
 AI tools, inference workloads, and computational agents may be permitted on the university's research computing infrastructure when used within the applicable resource, security, and allocation policies.
+
 This notice concerns the specific policy described below, not AI usage in general.
 
 Incident details
@@ -240,6 +258,8 @@ Incident details
 - Node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
@@ -276,7 +296,9 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI has recorded another confirmed HPC usage policy violation associated with your account.
+
 Previous confirmed incidents and their corrective recommendations are available in your incident history.
+
 This notice is intended to help resolve recurring operational issues and prevent further disruption to shared research infrastructure.
 
 Current incident
@@ -284,6 +306,8 @@ Current incident
 - Node: {{hostname}}
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
+- Cluster partitions: {{partition_list}}
+- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - Incident ID: {{incident_id}}
 - Confirmed violations in the review window: {{repeat_count}}
@@ -319,6 +343,7 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 RCCI is notifying you of a confirmed critical HPC policy incident associated with your account.
+
 The incident involved documented impact on shared research computing services and has been classified for administrative review.
 
 Incident information
@@ -410,6 +435,7 @@ Case Western Reserve University")),
 "Hello {{display_name}},
 
 The administrative review of your reported HPC policy incident has been completed.
+
 The incident was overturned, and the associated credit deduction has been reversed.
 
 Review details
