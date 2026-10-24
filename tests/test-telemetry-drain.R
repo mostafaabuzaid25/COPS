@@ -200,5 +200,22 @@ bare_ipmi <- jsonlite::fromJSON(
 expect_equal(bare_ipmi$state, "missing_bmc",
              "absent ipmi block degrades to missing_bmc")
 
+# --- Empty queue: no-op that never reaches the merge lease --------------------
+# The fast refresh loop drains every INTERVAL tick — an empty spool must be
+# cheap: the drain returns 0 before cops_merge_collection() is consulted, so
+# the merge lease is never acquired or even attempted.
+merge_touched <- FALSE
+real_merge <- if (exists("cops_merge_collection", mode = "function"))
+  cops_merge_collection else NULL
+cops_merge_collection <- function() {
+  merge_touched <<- TRUE
+  stop("merge must not run on an empty queue", call. = FALSE)
+}
+applied5 <- cops_agent_telemetry_drain(con = con)
+expect_equal(applied5, 0L, "empty telemetry_queue drains to zero applied")
+expect(!isTRUE(merge_touched),
+       "empty-queue drain never reaches cops_merge_collection")
+if (!is.null(real_merge)) cops_merge_collection <- real_merge
+
 cops_registry_close(con)
 cat("telemetry drain tests: OK\n")

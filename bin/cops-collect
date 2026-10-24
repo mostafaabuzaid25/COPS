@@ -128,10 +128,17 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
       }
     },
     # Standalone drain — the same pass cops_identity_refresh() runs each
-    # cycle; exposed for ops/debug so a stuck spool can be flushed by hand.
+    # cycle and cops-refresh ticks on the fast loop; exposed for ops/debug
+    # so a stuck spool can be flushed by hand.  Feature-gated like the
+    # push route itself.
     "agent-telemetry-drain" = {
-      n <- cops_agent_telemetry_drain()
-      list(ok = TRUE, data = list(applied = n))
+      if (!exists("cops_telemetry_push_enabled") ||
+          !isTRUE(cops_telemetry_push_enabled())) {
+        cops_error("not_found", "telemetry push is disabled")
+      } else {
+        n <- cops_agent_telemetry_drain()
+        list(ok = TRUE, data = list(applied = n))
+      }
     },
     # Bootstrap-token surface: the ONLY operations a bst-* can drive.
     # Claim redeems it for job-scoped install credentials; progress

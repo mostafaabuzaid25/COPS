@@ -59,6 +59,26 @@ REPORT_PREWARM_LOG="${COPS_REPORT_PREWARM_LOG:-/var/log/cops-hpc-ops/report-prew
 # timer; evaluation then happens after the collection lock is released.
 NOTIFY_AFTER_REFRESH="${COPS_NOTIFY_AFTER_REFRESH:-0}"
 
+# Opt-in agent telemetry PUSH drain.  Same flag contract as
+# cops_telemetry_push_enabled() (R/site.R): COPS_AGENT_TELEMETRY_PUSH env
+# wins, site.yml agent_telemetry_push is the file-level toggle.  Resolved
+# once at start — config changes take effect on the next daemon restart.
+telemetry_push_enabled() {
+  local v="${COPS_AGENT_TELEMETRY_PUSH:-}"
+  if [ -z "$v" ]; then
+    local yml="${COPS_SITE_CONFIG:-$BASE/config/site.yml}"
+    if [ -f "$yml" ]; then
+      v=$(sed -n 's/^[[:space:]]*agent_telemetry_push[[:space:]]*:[[:space:]]*\([A-Za-z0-9_-]*\).*/\1/p' "$yml" | head -n1)
+    fi
+  fi
+  case "${v,,}" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+TELEMETRY_PUSH=0
+telemetry_push_enabled && TELEMETRY_PUSH=1
+
 if ! [[ "$INTERVAL" =~ ^[0-9]+$ ]] || [ "$INTERVAL" -lt 5 ]; then
   INTERVAL=60
 fi
@@ -180,6 +200,17 @@ run_cycle() {
   # remains, so an idle fleet never pays for this spawn.
   if [ -e "$UPDATE_SWEEP_FLAG" ]; then
     "$BASE/bin/cops-collect" reconcile-tick >/dev/null 2>&1 || true
+  fi
+  # Pushed-agent telemetry drain: the edge spool only publishes when a
+  # drain runs — gating it on the node cycle alone would leave pushed
+  # records waiting out NODE_INTERVAL.  Opt-in feature flag only; an
+  # empty queue early-returns inside the drain before the merge lease is
+  # ever touched, and the bound keeps a stuck drain from stalling the
+  # fast loop.  Pure local sqlite + domain-file work — no node fan-out.
+  if [ "$TELEMETRY_PUSH" = "1" ]; then
+    if ! drain_out=$(timeout 60 "$BASE/bin/cops-collect" agent-telemetry-drain 2>&1); then
+      echo "$(date -Iseconds) [cops-refresh] telemetry drain failed: $drain_out" >&2
+    fi
   fi
   if run_node_cycle; then
     now=$(date +%s)
