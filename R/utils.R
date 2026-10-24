@@ -35,6 +35,25 @@ cops_or_dash <- function(x, dash = "") {
   if (is.na(v) || !nzchar(v)) as.character(dash) else v
 }
 
+#' Turn machine identifiers into readable copy for user-facing text:
+#' "login_ai_workload" -> "Login AI Workload".  Keeps known acronyms
+#' uppercase; never leaks underscores into mail or UI.
+cops_humanize_id <- function(x) {
+  x <- cops_or_dash(x, "")
+  if (!nzchar(x)) return("")
+  acr <- c(ai = "AI", cpu = "CPU", gpu = "GPU", hpc = "HPC",
+           io = "I/O", ssh = "SSH", api = "API", uid = "UID",
+           gid = "GID", bmc = "BMC", vnc = "VNC", sel = "SEL",
+           slurm = "Slurm", rcci = "RCCI", cops = "COPS", ldap = "LDAP")
+  toks <- strsplit(gsub("[-_]+", " ", trimws(x)), "\\s+")[[1]]
+  toks <- vapply(toks, function(t) {
+    low <- tolower(t)
+    if (low %in% names(acr)) acr[[low]] else
+      paste0(toupper(substr(t, 1, 1)), tolower(substr(t, 2, nchar(t))))
+  }, character(1))
+  paste(toks, collapse = " ")
+}
+
 #' Escape a subject line by removing CR/LF.
 cops_escape_subject <- function(x) {
   if (is.null(x)) return("")

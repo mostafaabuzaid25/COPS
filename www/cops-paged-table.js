@@ -38,6 +38,24 @@
       .replace(/\\/g, '\\\\').replace(/'/g, "\\'")
       .replace(/\n/g, ' ').replace(/\r/g, ' ');
   }
+  // cops_humanize_id() port — snake_case/kebab enum tokens render as
+  // English with the shared acronym table (AI, CPU, GPU, Slurm…).
+  function copsHumanize(x) {
+    var t = String(x === null || x === undefined ? '' : x)
+      .replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    var acr = { ai: 'AI', cpu: 'CPU', gpu: 'GPU', hpc: 'HPC', io: 'I/O',
+                ssh: 'SSH', api: 'API', uid: 'UID', gid: 'GID',
+                bmc: 'BMC', vnc: 'VNC', sel: 'SEL', slurm: 'Slurm',
+                rcci: 'RCCI', cops: 'COPS', ldap: 'LDAP', ipmi: 'IPMI',
+                snmp: 'SNMP', cas: 'CAS', ram: 'RAM', sql: 'SQL',
+                http: 'HTTP', https: 'HTTPS', tls: 'TLS', dns: 'DNS',
+                id: 'ID', pid: 'PID', oob: 'OOB', pdu: 'PDU', os: 'OS' };
+    return t.split(' ').map(function (w) {
+      var low = w.toLowerCase();
+      return acr[low] || low.charAt(0).toUpperCase() + low.slice(1);
+    }).join(' ');
+  }
   function pill(text, kind) {
     return '<span class="cops-ds-pill ' + esc(kind || 'neutral') + '">' +
       esc(text) + '</span>';
@@ -61,14 +79,14 @@
   }
   // cops_agent_pill() port — "AGENT <SHORT>" badge.
   function agentPill(label) {
-    var txt = String(label || '');
+    var txt = String(label || '').replace(/[_-]+/g, ' ');
     if (!txt) return '';
     var short = ({
       'healthy': 'OK', 'stale': 'STALE', 'offline': 'OFFLINE',
       'update available': 'UPDATE', 'updating': 'UPDATING',
       'update failed': 'UPD FAIL', 'certificate expiring': 'CERT',
       'enrollment pending': 'PENDING', 'incompatible': 'INCOMPAT'
-    })[txt.toLowerCase()] || txt.toUpperCase();
+    })[txt.toLowerCase()] || copsHumanize(txt).toUpperCase();
     return pill('AGENT ' + short, agentStateKind(txt));
   }
   // Profile labels come from the server-rendered cfg.profileLabels map —
@@ -801,10 +819,10 @@
         '<td>' + esc(fmtTs(s(r.finished_at, '') ? r.finished_at
                                                 : r.updated_at)) + '</td>' +
         '<td>' + esc(s(r.actor || r.requested_by, '')) + '</td>' +
-        '<td>' + esc(String(r.type || 'job').toUpperCase()) + '</td>' +
+        '<td>' + esc(copsHumanize(String(r.type || 'job'))) + '</td>' +
         '<td>' + esc(s(r.target, '')) + '</td>' +
         '<td>' + esc(s(r.command, '')) + '</td>' +
-        '<td>' + copsPill(st.toUpperCase(), jobPillKind(st)) + '</td>' +
+        '<td>' + copsPill(copsHumanize(st) || st.toUpperCase(), jobPillKind(st)) + '</td>' +
         '<td>' + jobProgress(Number(r.progress) || 0, st) + '</td>' +
         '<td>' + esc(s(r.message, '')) + '</td>' +
       '</tr>';
@@ -835,7 +853,7 @@
           'title="Possible AI workload — review required">' +
           'Possible AI workload' +
           (conf ? ' · ' + esc(conf) : '') + '</span>'
-        : pill(cls, cls === 'compute' ? 'info' : 'muted');
+        : pill(copsHumanize(cls) || cls, cls === 'compute' ? 'info' : 'muted');
       var st = s(r.finding_state, '');
       var stPill = st
         ? pill(st, st === 'firing' ? 'bad' :
@@ -859,6 +877,7 @@
         '<td>' + esc(rss.toFixed(1)) + ' GiB</td>' +
         '<td>' + esc(rt) + '</td>' +
         '<td>' + clsPill + '</td>' +
+        '<td>' + esc(s(r.workload, '—') || '—') + '</td>' +
         '<td>' + stPill + '</td>' +
         '<td><button type="button" class="btn btn-xs btn-default" ' +
           'data-cops-input="' + esc(ctl.cfg.detailInput) + '" ' +
@@ -897,6 +916,7 @@
       var stKind = { pending: 'muted', firing: 'bad', recovering: 'warn',
                      acknowledged: 'info', suppressed: 'muted',
                      resolved: 'good' }[st] || 'muted';
+      var stLabel = copsHumanize(st) || '—';
       var fid = s(r.finding_id, '');
       var actions = '';
       if (ctl.cfg.canManage) {
@@ -923,10 +943,11 @@
         '<td>' + esc(s(ev.label || r.policy_id, '—')) + '</td>' +
         '<td>' + esc(s(r.node, '')) + '</td>' +
         '<td>' + subject + '</td>' +
+        '<td>' + esc(s(r.workload_label, '') || s(ev.workload, '—')) + '</td>' +
         '<td>' + measured + '</td>' +
         '<td>' + esc(s(r.first_seen, '')) + '</td>' +
         '<td>' + esc(dur) + '</td>' +
-        '<td>' + pill(st, stKind) + '</td>' +
+        '<td>' + pill(stLabel, stKind) + '</td>' +
         '<td class="cops-asset-row-actions"><div class="cops-asset-action-buttons">' +
           '<button type="button" class="btn btn-xs btn-default" ' +
           'data-cops-input="' + esc(ctl.cfg.detailInput) + '" ' +

@@ -319,7 +319,8 @@ cops_workload_scope <- function(cfg, fleet = NULL) {
 cops_workload_classify <- function(procs, cfg) {
   n <- if (is.data.frame(procs)) nrow(procs) else 0L
   out <- data.frame(classification = rep("unknown", n),
-                    confidence = rep("", n), stringsAsFactors = FALSE)
+                    confidence = rep("", n),
+                    workload = rep("", n), stringsAsFactors = FALSE)
   if (!n) return(out)
   ex <- cfg$exemptions %||% list()
   uid_below <- suppressWarnings(as.numeric(ex$system_uid_below %||% 0))
@@ -341,10 +342,14 @@ cops_workload_classify <- function(procs, cfg) {
   }
   allow <- tolower(as.character(ex$commands %||% character(0)))
   sigs <- cfg$ai_signatures %||% list()
-  sig_conf <- vapply(tolower(procs$comm %||% rep("", n)), function(cm) {
-    for (s in sigs) if (identical(tolower(s$comm), cm)) return(s$confidence)
-    ""
-  }, character(1))
+  sig_hit <- lapply(tolower(procs$comm %||% rep("", n)), function(cm) {
+    for (s in sigs) if (identical(tolower(s$comm), cm)) return(s)
+    NULL
+  })
+  sig_conf <- vapply(sig_hit, function(s) cops_or_dash(s$confidence, ""),
+                     character(1))
+  sig_label <- vapply(sig_hit, function(s) cops_or_dash(s$label, ""),
+                      character(1))
 
   # slurmstepd ancestry only counts when the ppid chain is present.
   comm_col <- as.character(procs$comm %||% rep("", n))
@@ -392,6 +397,23 @@ cops_workload_classify <- function(procs, cfg) {
       out$classification[i] <- "compute"; next
     }
   }
+  # Human-readable workload class — the signature label for known AI
+  # tooling ("Ollama inference server"), a trait label for heavy compute,
+  # plain names for the non-violation classes.
+  out$workload <- vapply(seq_len(n), function(i) {
+    switch(out$classification[i],
+      slurm_step = "Slurm job step",
+      system = "System process",
+      interactive = "Interactive session",
+      ai_candidate = cops_or_dash(sig_label[i], "AI workload"),
+      compute = {
+        hi_cpu <- is.finite(cpu[i]) && cpu[i] >= 50
+        hi_mem <- is.finite(rss[i]) && rss[i] >= 1073741824
+        if (hi_cpu && hi_mem) "CPU- and memory-heavy process"
+        else if (hi_mem) "Memory-heavy process" else "CPU-bound process"
+      },
+      "Unclassified process")
+  }, character(1))
   out
 }
 
@@ -403,6 +425,7 @@ cops_workload_candidates <- function(pol, payload, node_gpu = NULL) {
                       pid = integer(0), comm = character(0),
                       measured = numeric(0), confidence = character(0),
                       duration_s = numeric(0), label = character(0),
+                      workload = character(0), classification = character(0),
                       stringsAsFactors = FALSE)
   procs <- payload$processes
   users <- payload$users
@@ -446,6 +469,9 @@ cops_workload_candidates <- function(pol, payload, node_gpu = NULL) {
       confidence = as.character(rows$confidence),
       duration_s = suppressWarnings(as.numeric(rows$elapsed_s)),
       label = cops_or_dash(pol$label, pol$id), threshold = thr,
+      workload = as.character(rows$workload %||% rep("", nrow(rows))),
+      classification = as.character(
+        rows$classification %||% rep("", nrow(rows))),
       stringsAsFactors = FALSE))
   }
   if (type %in% c("user_cpu", "user_memory")) {
@@ -465,7 +491,8 @@ cops_workload_candidates <- function(pol, payload, node_gpu = NULL) {
       pid = NA_integer_, comm = "",
       measured = val[keep], confidence = "",
       duration_s = mind, label = cops_or_dash(pol$label, pol$id),
-      threshold = thr, stringsAsFactors = FALSE))
+      threshold = thr, workload = "Aggregate user workload",
+      classification = "aggregate", stringsAsFactors = FALSE))
   }
   if (type == "gpu") {
     if (is.null(node_gpu)) return(empty)
@@ -475,7 +502,8 @@ cops_workload_candidates <- function(pol, payload, node_gpu = NULL) {
     return(data.frame(user = "", uid = NA_integer_, pid = NA_integer_,
                       comm = "gpu", measured = util, confidence = "",
                       duration_s = mind, label = cops_or_dash(pol$label, pol$id),
-                      threshold = thr, stringsAsFactors = FALSE))
+                      threshold = thr, workload = "GPU process",
+                      classification = "gpu", stringsAsFactors = FALSE))
   }
   empty
 }
@@ -816,9 +844,11 @@ cops_workload_notify <- function(transitions, cfg, con = NULL,
     who <- cops_or_dash(cand$user, "")
     proc <- cops_or_dash(cand$comm, "")
     pid <- suppressWarnings(as.integer(cand$pid))
+    wk <- cops_or_dash(cand$workload, "")
     subject <- if (is.finite(pid) && !is.na(pid)) {
       sprintf("%s %s (pid %d)", who, proc, pid)
     } else who
+    if (nzchar(wk)) subject <- paste0(subject, " — ", wk)
     summary <- sprintf("%s: %s — %s", node, label, subject)
     ev <- cops_notify_event(etype, "WORKLOAD", pol$severity,
       status = if (dry) "SUPPRESSED" else "OPEN",
@@ -842,6 +872,7 @@ cops_workload_notify <- function(transitions, cfg, con = NULL,
         pid = pid, comm = proc, user = who,
         username = who, process = proc,
         confidence = cops_or_dash(cand$confidence, ""),
+        workload_class = cops_or_dash(cand$workload, ""),
         finding_id = tr$finding_id,
         dry_run = dry))
     # Top-level fields the workload template renders directly (event
@@ -855,6 +886,7 @@ cops_workload_notify <- function(transitions, cfg, con = NULL,
     ev$duration_s <- suppressWarnings(as.numeric(cand$duration_s))
     ev$evidence_collected_at <- ev$metadata$evidence_collected_at
     ev$confidence <- cops_or_dash(cand$confidence, "")
+    ev$workload_class <- cops_or_dash(cand$workload, "")
     ev <- cops_notify_store_event(ev, con)
     if (!dry) cops_notify_queue_event(ev, con)
     DBI::dbExecute(con_w,

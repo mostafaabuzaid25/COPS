@@ -163,7 +163,8 @@ cops_workload_sweep <- function(cfg = NULL, now = NULL, fetch_fn = NULL,
       lapply(seq_len(nrow(cdf)), function(j)
         list(pid = suppressWarnings(as.integer(procs$pid[j])),
              classification = cdf$classification[j],
-             confidence = cdf$confidence[j]))
+             confidence = cdf$confidence[j],
+             workload = cdf$workload[j]))
     } else NULL
     sid <- cops_workload_record_sample(host, isTRUE(res$ok),
       res$user_activity, procs,

@@ -509,5 +509,7 @@ cops_notify_feed_label <- function(nm) {
              nm %in% names(COPS_NOTIFY_FEED_LABELS)) {
     COPS_NOTIFY_FEED_LABELS[[nm]]
   } else NULL
-  cops_or_dash(lab, gsub("_", " ", nm, fixed = TRUE))
+  cops_or_dash(lab,
+    if (exists("cops_humanize_id", mode = "function")) cops_humanize_id(nm)
+    else gsub("_", " ", nm, fixed = TRUE))
 }

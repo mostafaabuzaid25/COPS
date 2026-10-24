@@ -125,9 +125,10 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       # deduction-bearing templates); "none" renders an advisory.
       incident_choices <- c("No incident — advisory notice" = "")
       if (is.data.frame(incidents) && nrow(incidents)) {
-        lbl <- paste0(incidents$incident_id, " · ", incidents$status,
-                      " · ", cops_or_dash(incidents$policy_name,
-                                         incidents$policy_id))
+        lbl <- paste0(incidents$incident_id, " · ",
+                      cops_humanize_id(incidents$status),
+                      " · ", cops_humanize_id(cops_or_dash(
+                        incidents$policy_name, incidents$policy_id)))
         incident_choices <- c(incident_choices,
                               stats::setNames(incidents$incident_id, lbl))
       }
@@ -319,8 +320,10 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                         shiny::tags$td(paste0(
                           cops_or_dash(r$credit_before, "—"), " → ",
                           cops_or_dash(r$credit_after, "—"))),
-                        shiny::tags$td(r$origin),
-                        shiny::tags$td(r$status))})))
+                        shiny::tags$td(cops_humanize_id(
+                          cops_or_dash(r$origin, "—"))),
+                        shiny::tags$td(cops_humanize_id(
+                          cops_or_dash(r$status, "—"))))})))
               } else div(class = "cops-muted", "No notices yet.")),
             shiny::tabPanel("History", value = "history",
               shiny::uiOutput(ns("userdir_incidents")),
@@ -335,7 +338,9 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     function(i) {
                       r <- credits[i, ]
                       shiny::tags$tr(
-                        shiny::tags$td(r$created_at), shiny::tags$td(r$kind),
+                        shiny::tags$td(r$created_at),
+                        shiny::tags$td(cops_humanize_id(
+                          cops_or_dash(r$kind, "—"))),
                         shiny::tags$td(sprintf("%+d", as.integer(r$points))),
                         shiny::tags$td(as.character(r$credit_before)),
                         shiny::tags$td(as.character(r$credit_after)),
@@ -367,6 +372,16 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                 tagList(shiny::icon("envelope"), " Warning Email"),
                 class = "cops-usercard-btn-primary")
             else cops_ds_pill("user:warning:send required", "muted"),
+            if (can_send())
+              shiny::actionButton(ns("userdir_go_orient"),
+                tagList(shiny::icon("graduation-cap"), " Orientation"),
+                class = "cops-usercard-btn",
+                title = "Send the usage-policy orientation notice"),
+            if (can_manage())
+              shiny::actionButton(ns("userdir_sync"),
+                tagList(shiny::icon("arrows-rotate"), " Sync Identity"),
+                class = "cops-usercard-btn",
+                title = "Re-resolve identity via the node agent and directory"),
             if (can_reset())
               shiny::actionButton(ns("userdir_go_reset"),
                 tagList(shiny::icon("rotate-left"), " Reset Credit"),
@@ -390,8 +405,10 @@ cops_user_dir_server <- function(id, authenticated, session_user,
           r <- inc[i, ]
           shiny::tags$tr(
             shiny::tags$td(r$incident_id),
-            shiny::tags$td(r$severity), shiny::tags$td(r$status),
-            shiny::tags$td(cops_or_dash(r$policy_name, r$policy_id)),
+            shiny::tags$td(r$severity),
+            shiny::tags$td(cops_humanize_id(cops_or_dash(r$status, "—"))),
+            shiny::tags$td(cops_humanize_id(
+              cops_or_dash(r$policy_name, r$policy_id))),
             shiny::tags$td(r$node), shiny::tags$td(r$created_at),
             if (can_review()) shiny::tags$td(
               if (identical(r$status, "pending")) {
@@ -523,16 +540,49 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                                selected = "warnings")
       fire_preview()
     }, ignoreInit = TRUE)
+    # Orientation is an account-level notice — never attach an incident;
+    # the send would otherwise link an unrelated violation in the log.
+    shiny::observeEvent(input$userdir_go_orient, {
+      shiny::updateTabsetPanel(session, "userdir_ptab",
+                               selected = "warnings")
+      shiny::updateSelectInput(session, "userdir_tpl",
+                               selected = "user_orientation")
+      shiny::updateSelectInput(session, "userdir_warn_inc", selected = "")
+      fire_preview("user_orientation", "")
+    }, ignoreInit = TRUE)
+    # Registry-declared user.profile.manage control — re-runs the
+    # directory/node-agent identity chain for this user.
+    shiny::observeEvent(input$userdir_sync, {
+      if (!svc_guard("user:profile:manage")) return()
+      p <- profile()
+      u <- if (!is.null(p)) p$user else NULL
+      lk <- if (!is.null(p) && is.data.frame(p$links)) p$links else NULL
+      node <- if (!is.null(lk) && nrow(lk)) cops_or_dash(lk$node[1], "") else ""
+      res <- tryCatch(
+        cops_svc_users_sync(who(), cops_or_dash(u$network_id, ""),
+                            node = node),
+        error = function(e) list(ok = FALSE,
+                                 error = list(message = conditionMessage(e))))
+      shiny::showNotification(
+        if (isTRUE(res$ok))
+          sprintf("Identity synced — %s",
+                  cops_or_dash(res$data$user$display_name %||%
+                               res$data$user$network_id, "updated"))
+        else cops_or_dash(res$error$message, "sync failed"),
+        type = if (isTRUE(res$ok)) "message" else "error")
+      refresh(refresh() + 1L)
+    }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_go_reset, {
       shiny::updateTabsetPanel(session, "userdir_ptab",
                                selected = "history")
     }, ignoreInit = TRUE)
     # --- Send Warning Email: preview → confirm → queue ----------------------
     warn_preview <- shiny::reactiveVal(NULL)
-    fire_preview <- function() {
+    fire_preview <- function(tpl = input$userdir_tpl,
+                             inc = input$userdir_warn_inc) {
       if (!svc_guard("user:warning:send")) return()
-      res <- cops_svc_warn_preview(who(), selected(), input$userdir_tpl,
-                                   incident_id = input$userdir_warn_inc)
+      res <- cops_svc_warn_preview(who(), selected(), tpl,
+                                   incident_id = inc)
       if (isTRUE(res$ok)) warn_preview(res$data$preview)
       else warn_preview(list(error = cops_or_dash(res$error$message,
                                                   "preview failed")))
@@ -654,7 +704,7 @@ cops_user_warn_server <- function(id, authenticated, session_user,
               shiny::tags$small(class = "cops-muted", r$name)),
             shiny::tags$td(r$severity),
             shiny::tags$td(as.character(r$default_deduction)),
-            shiny::tags$td(r$auto_mode),
+            shiny::tags$td(cops_humanize_id(cops_or_dash(r$auto_mode, "—"))),
             shiny::tags$td(paste0("v", r$version)),
             shiny::tags$td(shiny::tags$a(href = "#", onclick = edit, "Edit")))
         })))
@@ -738,9 +788,10 @@ cops_user_warn_server <- function(id, authenticated, session_user,
             shiny::tags$td(r$template_id), shiny::tags$td(r$notice_severity),
             shiny::tags$td(paste0(cops_or_dash(r$credit_before, "—"), " → ",
                                   cops_or_dash(r$credit_after, "—"))),
-            shiny::tags$td(r$origin),
+            shiny::tags$td(cops_humanize_id(cops_or_dash(r$origin, "—"))),
             shiny::tags$td(r$notice_id),
-            shiny::tags$td(paste0(cops_or_dash(r$delivery_status, r$status),
+            shiny::tags$td(paste0(cops_humanize_id(
+                cops_or_dash(r$delivery_status, r$status)),
               if (!is.na(suppressWarnings(as.integer(r$delivery_attempts))))
                 paste0(" (", r$delivery_attempts, " tries)") else "")),
             shiny::tags$td(

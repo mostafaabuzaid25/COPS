@@ -555,7 +555,7 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
     }
     tags$details(class = "cops-notify-routing-group",
       tags$summary(
-        span(class = "cops-notify-routing-name", gsub("_", " ", nm, fixed = TRUE)),
+        span(class = "cops-notify-routing-name", cops_humanize_id(nm)),
         cops_ds_pill(if (!isTRUE(group$enabled)) "Disabled" else
           if (!length(addresses)) "No recipients" else paste(length(addresses), "recipient(s)"),
           if (!isTRUE(group$enabled)) "neutral" else if (!length(addresses)) "warn" else "good")),
@@ -591,7 +591,7 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
       choices = stats::setNames(choices, choices), selected = value,
       selectize = FALSE, width = "100%")
     pick$children[[2]]$attribs[["aria-label"]] <-
-      paste(nm, gsub("_", " ", field))
+      paste(cops_humanize_id(nm), cops_humanize_id(field))
     pick
   }
   rule_items <- lapply(names(COPS_NOTIFICATION_CFG$rules), function(nm) {
@@ -605,7 +605,7 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
       checkboxInput(paste0("cfg_notify_rule_", nm),
         if (identical(nm, "slurm_activity"))
           "Slurm activity (PLANNED/RESERVED/power transitions — digest only)"
-        else gsub("_", " ", nm, fixed = TRUE),
+        else cops_humanize_id(nm),
         value = isTRUE(rule$enabled)),
       if (length(description) && !is.na(description)) p(class = "cops-muted", description),
       div(class = "cops-notify-feed-interval",
@@ -832,7 +832,7 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
             a <- attempts[i, ]
             tags$tr(
               tags$td(cops_notify_ui_time(a$attempted_at)),
-              tags$td(a$status),
+              tags$td(cops_humanize_id(cops_or_dash(a$status, "—"))),
               tags$td(cops_or_dash(a$transport, "—")),
               tags$td(cops_or_dash(a$error_summary, "—")))
             })))

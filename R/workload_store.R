@@ -48,7 +48,7 @@ cops_workload_init_db <- function(con) {
            "sample_id INTEGER, node TEXT, collected_at TEXT, ",
            "user TEXT, uid INTEGER, pid INTEGER, ppid INTEGER, ",
            "comm TEXT, cpu_pct REAL, rss_bytes REAL, elapsed_s REAL, ",
-           "classification TEXT, confidence TEXT)"),
+           "classification TEXT, confidence TEXT, workload TEXT)"),
     "CREATE INDEX IF NOT EXISTS idx_wp_sample ON workload_processes(sample_id)",
     "CREATE INDEX IF NOT EXISTS idx_wp_node ON workload_processes(node, collected_at)",
     paste0("CREATE TABLE IF NOT EXISTS workload_findings (",
@@ -65,6 +65,14 @@ cops_workload_init_db <- function(con) {
     "CREATE INDEX IF NOT EXISTS idx_wf_fingerprint ON workload_findings(fingerprint)",
     "CREATE INDEX IF NOT EXISTS idx_wf_last_seen ON workload_findings(last_seen)")
   for (s in stmts) try(DBI::dbExecute(con, s), silent = TRUE)
+  # Column migrations for databases created before the workload column.
+  wp_cols <- tryCatch(
+    DBI::dbGetQuery(con, "PRAGMA table_info(workload_processes)")$name,
+    error = function(e) character(0))
+  if (length(wp_cols) && !("workload" %in% wp_cols))
+    try(DBI::dbExecute(con,
+      "ALTER TABLE workload_processes ADD COLUMN workload TEXT"),
+      silent = TRUE)
   if (!is.data.frame(ver) || !nrow(ver)) {
     DBI::dbExecute(con,
       "INSERT INTO workload_schema (key, value) VALUES ('version','1')")
@@ -142,13 +150,14 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
       hit <- classifications[vapply(classifications, function(x)
         identical(as.integer(x$pid), pid), logical(1))]
       if (length(hit)) hit[[1L]] else list(classification = "unknown",
-                                           confidence = "")
-    } else list(classification = "unknown", confidence = "")
+                                           confidence = "", workload = "")
+    } else list(classification = "unknown", confidence = "", workload = "")
     DBI::dbExecute(con, paste0(
       "INSERT INTO workload_processes ",
       "(sample_id, node, collected_at, user, uid, pid, ppid, comm, ",
-      "cpu_pct, rss_bytes, elapsed_s, classification, confidence) ",
-      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"), params = list(
+      "cpu_pct, rss_bytes, elapsed_s, classification, confidence, ",
+      "workload) ",
+      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"), params = list(
       sid, as.character(node), at,
       cops_or_dash(p$user %||% p$username, ""),
       suppressWarnings(as.integer(p$uid %||% NA)),
@@ -159,7 +168,8 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
       suppressWarnings(as.numeric(p$rss_bytes %||% p$rss %||% NA)),
       suppressWarnings(as.numeric(p$elapsed_s %||% p$elapsed %||% NA)),
       cops_or_dash(cls$classification, "unknown"),
-      cops_or_dash(cls$confidence, "")))
+      cops_or_dash(cls$confidence, ""),
+      cops_or_dash(cls$workload, "")))
   }
   sid
 }
@@ -424,6 +434,10 @@ cops_workload_findings_page <- function(con = NULL, params = list(),
       function(i) cops_workload_measure_label(
         page$rows$policy_type[i],
         ev[[i]]$measured %||% NA, ev[[i]]$threshold %||% NA),
+      character(1))
+    page$rows$workload_label <- vapply(seq_len(nrow(page$rows)),
+      function(i) cops_or_dash(
+        ev[[i]]$workload %||% ev[[i]]$workload_class, "—"),
       character(1))
   }
   page

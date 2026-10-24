@@ -124,7 +124,7 @@ expect_equal(r$status, 403L,
 r <- api("/api/v1/warnings/templates", token = tok_admin)
 expect_equal(r$status, 200L, "catalog allowed for admin")
 b <- body_of(r)
-expect_equal(length(b$data$templates), 12L, "12 templates via REST")
+expect_equal(length(b$data$templates), 13L, "13 templates via REST")
 
 r <- api("/api/v1/warnings/send", method = "POST", token = tok_view,
          body = list(user_id = cuid, template_id = "user_usage_advisory"))

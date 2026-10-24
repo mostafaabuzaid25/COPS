@@ -47,25 +47,6 @@ cops_uwarn_app_url <- function(fragment) {
   paste0(base, fragment)
 }
 
-#' Turn machine identifiers into readable copy for user-facing text:
-#' "login_ai_workload" -> "Login AI workload".  Keeps known acronyms
-#' uppercase; never leaks underscores into mail or UI.
-cops_humanize_id <- function(x) {
-  x <- cops_or_dash(x, "")
-  if (!nzchar(x)) return("")
-  acr <- c(ai = "AI", cpu = "CPU", gpu = "GPU", hpc = "HPC",
-           io = "I/O", ssh = "SSH", api = "API", uid = "UID",
-           gid = "GID", bmc = "BMC", vnc = "VNC", sel = "SEL",
-           slurm = "Slurm", rcci = "RCCI", cops = "COPS", ldap = "LDAP")
-  toks <- strsplit(gsub("[-_]+", " ", trimws(x)), "\\s+")[[1]]
-  toks <- vapply(toks, function(t) {
-    low <- tolower(t)
-    if (low %in% names(acr)) acr[[low]] else
-      paste0(toupper(substr(t, 1, 1)), tolower(substr(t, 2, nchar(t))))
-  }, character(1))
-  paste(toks, collapse = " ")
-}
-
 #' Directory names arrive as raw LDAP cn/displayName values such as
 #' "Abouzaid;Mostafa" or "Abouzaid, Mostafa" — normalize to "Mostafa
 #' Abouzaid" for greetings.  Values already in given-first order pass
@@ -252,6 +233,9 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     partition_list = slurm_info$partition_list,
     partition_guide = cops_or_dash(
       slurm_info$partition_guide, "see cluster documentation"),
+    workload = cops_or_dash(
+      ev$workload %||% ev$workload_class %||% NULL,
+      "unclassified process"),
     display_name = cops_uwarn_friendly_name(
       user$display_name, user$network_id %||% "there"),
     recipient_email = cops_or_dash(user$email, ""),
@@ -326,8 +310,8 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
       cops_or_dash(ev$label, ev$classification %||% "")),
     gpu_identifier = cops_or_dash(ev$gpu, "your Slurm GPU allocation"),
     allocation_reference = cops_or_dash(ev$allocation, "your Slurm allocation"),
-    workload_classification = cops_or_dash(ev$classification,
-                                           "not classified"),
+    workload_classification = cops_or_dash(cops_humanize_id(
+      ev$classification %||% ""), "not classified"),
     incident_url = cops_uwarn_app_url(paste0(
       "#workloads/incidents/", cops_or_dash(inc$incident_id, ""))),
     user_incidents_url = cops_uwarn_app_url(paste0(

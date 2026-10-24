@@ -562,7 +562,7 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
     Migration = vapply(seq_len(nrow(agents)), function(i) {
       cls <- migration_map[[agents$asset_id[i]]]
       if (is.null(cls)) return('<span class="cops-muted">—</span>')
-      lab <- gsub("_", " ", tolower(cls$class))
+      lab <- cops_humanize_id(cls$class)
       as.character(span(title = cls$recommendation,
         cops_ds_pill(lab, cops_migration_class_kind(cls$class))))
     }, character(1)),
@@ -1466,7 +1466,7 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
     cops_ds_kv("Profile", cops_agent_profile_label(a$profile)),
     if (nzchar(cops_or_dash(a$profile_source, "")))
       cops_ds_kv("Profile source",
-                 gsub("_", " ", cops_or_dash(a$profile_source, "")))
+                 cops_humanize_id(cops_or_dash(a$profile_source, "")))
     else NULL,
     if (nzchar(cops_or_dash(a$profile_previous, "")))
       cops_ds_kv("Previous profile",
@@ -1543,7 +1543,7 @@ cops_agent_aliases_card <- function(aliases = NULL) {
     r <- aliases[i, , drop = FALSE]
     tags$tr(
       tags$td(r$alias),
-      tags$td(cops_or_dash(gsub("_", " ", r$kind), "")),
+      tags$td(cops_humanize_id(r$kind)),
       tags$td(cops_or_dash(if (nzchar(cops_or_dash(r$interface, "")))
         r$interface else r$source, "")),
       tags$td(if (isTRUE(as.integer(r$active %||% 0L) == 1L))
@@ -1571,7 +1571,7 @@ cops_agent_history_card <- function(history = NULL) {
     r <- history[i, , drop = FALSE]
     tags$tr(
       tags$td(fmt_ts(r$valid_from)),
-      tags$td(cops_or_dash(gsub("_", " ", r$change_type), "")),
+      tags$td(cops_humanize_id(r$change_type)),
       tags$td(paste(c(cops_or_dash(r$hostname, ""),
                       if (nzchar(cops_or_dash(r$rack, "")))
                         sprintf("%s RU%s", r$rack, cops_or_dash(r$ru, "?"))),
@@ -1920,7 +1920,7 @@ cops_activity_body <- function(data) {
           tags$td(cops_or_dash(u$memory_mb)),
           tags$td(cops_or_dash(u$processes)),
           tags$td(cops_or_dash(u$longest_session)),
-          tags$td(cops_or_dash(u$source)))
+          tags$td(cops_humanize_id(cops_or_dash(u$source, "—"))))
       })
       div(class = "cops-table-wrap",
         tags$table(class = "table table-condensed cops-ds-table",

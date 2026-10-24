@@ -45,7 +45,7 @@ ai_signatures:
   confidence: high
   label: llama.cpp server
 - comm: llama-cli
-  confidence: medium
+  confidence: high
   label: llama.cpp CLI
 - comm: vllm
   confidence: high
@@ -60,13 +60,13 @@ ai_signatures:
   confidence: high
   label: KoboldCpp
 - comm: lmstudio
-  confidence: medium
+  confidence: high
   label: LM Studio
 - comm: localai
   confidence: high
   label: LocalAI
 - comm: claude
-  confidence: medium
+  confidence: high
   label: Claude Code agent
 - comm: codex
   confidence: high
@@ -125,7 +125,7 @@ policies:
 - id: login_ai_workload
   type: ai_workload
   enabled: yes
-  severity: WARNING
+  severity: HIGH
   threshold: 0.0
   min_duration_s: 120.0
   trigger_persistence_s: 300.0

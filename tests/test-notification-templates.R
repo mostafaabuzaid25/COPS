@@ -142,7 +142,7 @@ expect(rows_n == 8L, sprintf("digest table has %d rows, expected 8", rows_n))
 # Same-day window: cells are bare clock times ("2:00 PM"), zone lives in the
 # column header and the date lives in the eyebrow.
 time_cells <- regmatches(r$html, gregexpr(
-  'data-label="Time \\(UTC\\)"[^>]*>\\s*<span class="cops-cell-value">[^<]+', r$html))
+  'data-label="Time \\(UTC\\)"[^>]*>[^<]*(<span[^>]*>[^<]*</span>)*\\s*<span class="cops-cell-value">[^<]+', r$html))
 expect(length(time_cells[[1]]) == 8L,
        sprintf("digest table has %d time cells, expected 8", length(time_cells[[1]])))
 cell_vals <- gsub("&#8203;", "", sub(".*cops-cell-value\">", "", time_cells[[1]]),
@@ -208,5 +208,94 @@ expect(grepl("#b91c1c", r$html, fixed = TRUE),
        "daily digest: critical severity colour missing")
 expect(grepl("- [CRITICAL] comp118", r$text, fixed = TRUE),
        "daily digest: text fallback lost the notable events list")
+
+# --- Mono sections render their body exactly once ---------------------------
+sel <- cops_notification_render("sel_alert", samples$sel_alert, html = TRUE)
+raw_line <- "SEL raw"  # section title from the builder
+expect(length(gregexpr("sel_entry", sel$html, fixed = TRUE)[[1]]) <= 1L ||
+       !grepl("<p class=\"email-p\"[^>]*>.*sel", sel$html),
+       "mono body leaked into a paragraph duplicate")
+# Direct section render: mono body must appear only inside <pre>.
+sec_html <- cops_email_section_html(
+  cops_email_section("Raw", body = "line A\nline B", mono = TRUE), NULL)
+expect(!grepl("<p class=\"email-p\"", sec_html, fixed = TRUE),
+       "mono body also rendered as a paragraph")
+expect(length(gregexpr("line A\nline B", sec_html, fixed = TRUE)[[1]]) == 1L,
+       "mono body rendered more than once")
+
+# --- Event tables render identical evidence in HTML and plain text ----------
+msg <- cops_email_message("t", "T", "warning", "s",
+  sections = list(cops_email_section("Notable events",
+    events = data.frame(severity = c("CRITICAL", "WARNING"),
+                        node = c("comp1", "comp2"),
+                        event = c("psu fault", "high load"),
+                        stringsAsFactors = FALSE))))
+r <- cops_email_render(msg)
+expect(grepl("comp1", r$html) && grepl("psu fault", r$html) &&
+       grepl("CRITICAL</span>", r$html), "events missing from HTML")
+expect(grepl("comp1", r$text) && grepl("psu fault", r$text) &&
+       grepl("CRITICAL", r$text) && grepl("WARNING", r$text),
+       "events missing from plain text or severity words lost")
+expect(grepl("Severity", r$text) && grepl("Node", r$text) &&
+       grepl("Event", r$text), "text events table lacks its header row")
+
+# --- Missing values normalize; real 0/FALSE survive --------------------------
+msg <- cops_email_message("t", "T", "info", "s",
+  sections = list(cops_email_section("T", table = data.frame(
+    Node = c("a", "b", "c"),
+    Value = c(NA, 0, NaN), stringsAsFactors = FALSE))))
+r <- cops_email_render(msg)
+expect(!grepl(">NA<|>NaN<|>NULL<", r$html), "placeholder leaked into HTML table")
+expect(grepl(">—<|—</span>", r$html), "em-dash fallback missing in HTML table")
+expect(grepl(">0<|>0</span>", r$html), "real zero lost in HTML table")
+expect(!grepl("\\bNA\\b|\\bNaN\\b", r$text), "placeholder leaked into text table")
+msg2 <- cops_email_message("t", "T", "info", "s",
+  sections = list(cops_email_section("T", table = data.frame(
+    Flag = c(FALSE, TRUE), stringsAsFactors = FALSE))))
+r2 <- cops_email_render(msg2)
+expect(grepl("FALSE", r2$text, fixed = TRUE), "FALSE value lost in text table")
+
+# --- Column widths total exactly 100% ---------------------------------------
+for (labs in list(c("Node","Event"), c("Time (UTC)","Node","Summary","Severity"),
+                  c("a","b","c","d","e","f"))) {
+  w <- cops_email_col_widths(labs)
+  tot <- sum(as.numeric(sub("%", "", w)))
+  expect(abs(tot - 100) < 0.05,
+         sprintf("widths for %d cols total %.1f%%, not 100", length(labs), tot))
+}
+w <- cops_email_col_widths(c("Time (UTC)", "Node", "Summary", "Severity"))
+expect(as.numeric(sub("%","",w[3])) > as.numeric(sub("%","",w[4])),
+       "long-description column should outrank severity width")
+
+# --- Size-shrink keeps accurate omitted counts in HTML and text -------------
+big <- data.frame(Node = sprintf("n%04d", 1:200),
+                  Event = paste(rep("x", 900), collapse = "y"),
+                  stringsAsFactors = FALSE)
+msg <- cops_email_message("t", "T", "info", "s",
+  sections = list(cops_email_section("Big", table = big)),
+  link = cops_email_link("https://example.edu"))
+r <- cops_email_render(msg)
+expect(grepl("… and ", r$html, fixed = TRUE),
+       "oversized table lost its omitted-row note in HTML")
+expect(grepl("… and ", r$text, fixed = TRUE),
+       "oversized table lost its omitted-row note in text")
+n_html <- as.integer(sub(".*… and ([0-9]+) more.*", "\\1",
+                         regmatches(r$html, regexpr("… and [0-9]+ more", r$html))))
+n_text <- as.integer(sub(".*… and ([0-9]+) more.*", "\\1",
+                         regmatches(r$text, regexpr("… and [0-9]+ more", r$text))))
+# 200 rows → size-shrink banks 100, row-cap banks 60 → 160 total, both bodies.
+expect(n_html == n_text && n_html == 160L,
+       sprintf("omitted counts differ or wrong: html=%s text=%s (want 160)",
+               n_html, n_text))
+
+# --- Multiline content preserves hard breaks --------------------------------
+msg <- cops_email_message("t", "T", "info", "line one\nline two",
+  action = "step one\nstep two\nstep three")
+r <- cops_email_render(msg)
+expect(grepl("line one\n", r$text, fixed = TRUE) && grepl("line two", r$text, fixed = TRUE),
+       "multiline summary collapsed in text")
+expect(grepl("step one", r$text) && grepl("step two", r$text) &&
+       grepl("step three", r$text), "multiline action collapsed in text")
+expect(grepl("pre-wrap", r$html), "summary lost white-space:pre-wrap in HTML")
 
 cat("notification template tests: OK\n")

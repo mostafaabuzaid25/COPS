@@ -119,7 +119,7 @@ cops_bmc_creds_server <- function(input, output, session,
         tags$td(if (isTRUE(p$configured))
           cops_pill("CONFIGURED", "good") else cops_pill("EMPTY", "bad")),
         tags$td(vnc_cell),
-        tags$td(cops_or_dash(p$vendor_hint)),
+        tags$td(cops_humanize_id(cops_or_dash(p$vendor_hint, "—"))),
         tags$td(if (isTRUE(p$enabled)) "yes" else "no"),
         tags$td(
           actionButton(paste0("bmc_cred_edit__", p$id), "Edit",

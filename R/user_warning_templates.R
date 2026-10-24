@@ -1,7 +1,7 @@
 # =============================================================================
 # user_warning_templates.R — User Warning Email catalog.
 #
-# Twelve editable templates (Phase 6 contract).  Defaults live here; the
+# Thirteen editable templates (Phase 6 contract).  Defaults live here; the
 # warning_templates table carries the effective copy (subject / plaintext /
 # optional HTML override) with a version counter and last-modified actor.
 # body_html empty → the rendered plaintext is converted into a branded HTML
@@ -9,6 +9,59 @@
 # =============================================================================
 
 COPS_USER_WARNING_DEFAULTS <- list(
+
+  user_orientation = list(
+    name = "Account Orientation — Usage Policy & Credit", severity = "INFO",
+    default_deduction = 0L, auto_mode = "manual",
+    subject = "[COPS][INFO] Your HPC Account — Usage Policy, Violations & Reputation Credit",
+    body_text = paste0(
+"Hello {{display_name}},
+
+This is an orientation notice from RCCI explaining how the shared HPC login nodes are governed, what counts as a policy violation, and how your reputation credit works.
+
+No violation has been recorded against your account — this message is informational only.
+
+Your account
+- Username: {{username}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
+- Current credit balance: {{credit_after}} / {{credit_max}} ({{reputation_category}})
+
+How login nodes may be used
+The login nodes are shared entry points for preparing and submitting work.  Interactive editing, file transfer, job submission, and light compilation are acceptable use.
+
+Anything that sustains heavy CPU, memory, GPU, or AI inference load belongs on the compute nodes through Slurm.
+
+Run computational work on a compute node, not the login node:
+
+```
+srun --pty --time=01:00:00 bash     # interactive session
+sbatch <your-job-script>          # batch job
+```
+
+What counts as a violation
+- Sustained CPU use above the configured threshold on a login node
+- Memory consumption above the configured threshold
+- Long-running processes that should run under Slurm
+- AI inference servers, agents, or LLM tooling running on login nodes (for example ollama, llama.cpp, vLLM, or similar)
+- Aggregate per-user usage across sessions that exceeds the account limit
+
+Violations are detected automatically, reviewed by an operator, and confirmed before any penalty applies.  You may request a review or appeal if a confirmed finding is incorrect.
+
+How reputation credit works
+- Every account starts at {{credit_max}} points.
+- A confirmed violation deducts points according to its severity; advisories and informational notices deduct nothing.
+- Your current balance is {{credit_after}} / {{credit_max}}, category {{reputation_category}}.
+- Sustained clean usage restores credit; repeated confirmed violations deduct further and may escalate to account review.
+
+Where to see your record
+- Your profile, incidents, and full credit history: {{user_incidents_url}}
+
+Guide: 'Running Jobs — srun & sbatch' in COPS Documentation; full cluster docs: https://sites.google.com/a/case.edu/hpcc/
+
+Regards,
+RCCI Research Computing Operations
+Case Western Reserve University")),
 
   user_usage_advisory = list(
     name = "Usage Advisory (Informational)", severity = "INFO",
@@ -27,6 +80,7 @@ Resource information
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 - Resource: {{resource_type}}
 - Observed usage: {{measured_value}}
 - Advisory threshold: {{threshold}}
@@ -67,6 +121,7 @@ Violation details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 - Severity: WARNING
 - Incident ID: {{incident_id}}
 - Date and time: {{incident_time}}
@@ -113,6 +168,7 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 
 
 - Policy: {{policy_display}}
@@ -162,6 +218,7 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 - Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -207,6 +264,7 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 - Policy: {{policy_display}}
 - GPU resource: {{gpu_identifier}}
 - Recorded usage: {{measured_value}}
@@ -254,6 +312,7 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 - Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
@@ -301,6 +360,7 @@ Current incident
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
+- Detected workload: {{workload}}
 - Policy: {{policy_display}}
 - Incident ID: {{incident_id}}
 - Confirmed violations in the review window: {{repeat_count}}

@@ -72,7 +72,7 @@ cops_api_health_ui <- function(payload) {
           "last_heartbeat", "generation", "age_s",
           "backlog_oldest"))]), collapse = " ")),
       collapse = "  ")
-    list(gsub("_", " ", nm), .cops_health_pill(d$status),
+    list(cops_humanize_id(nm), .cops_health_pill(d$status),
          sprintf("%s ms", cops_or_dash(d$ms, "?")), trimws(detail))
   })
 

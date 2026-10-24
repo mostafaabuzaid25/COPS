@@ -61,10 +61,19 @@ cops_user_capabilities <- function(u) c(
 
 # --- catalog seed -------------------------------------------------------------
 tpls <- cops_user_warning_template_list()
-expect_equal(nrow(tpls), 12L, "12 catalog templates seeded")
+expect_equal(nrow(tpls), 13L, "13 catalog templates seeded")
 expect(all(c("user_first_warning", "user_credit_reset",
+             "user_orientation",
              "user_violation_overturned") %in% tpls$template_id),
        "required template ids present")
+orient <- cops_user_warning_template_get("user_orientation")
+expect_equal(as.integer(orient$default_deduction), 0L,
+             "orientation never deducts credit")
+expect_equal(as.integer(orient$manual_enabled), 1L,
+             "orientation is manually sendable")
+expect(!grepl("{{incident_id}}", orient$body_text, fixed = TRUE) &&
+       !grepl("{{violation_description}}", orient$body_text, fixed = TRUE),
+       "orientation must not depend on an incident")
 crit <- cops_user_warning_template_get("user_critical_violation")
 expect_equal(as.integer(crit$require_admin_confirm), 1L,
              "critical template requires admin confirmation")

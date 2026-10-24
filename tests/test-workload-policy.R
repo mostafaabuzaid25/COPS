@@ -185,6 +185,28 @@ conf <- setNames(cls$confidence, procs$comm)
 expect_equal(unname(conf["ollama"]), "high", "ollama high confidence")
 expect_equal(unname(conf["claude"]), "medium", "claude medium confidence")
 
+# workload labels — signature names reach findings/notices, not just
+# the bare enum.  compute splits by measured trait; non-violation
+# classes get honest plain names.
+wk <- setNames(cls$workload, procs$comm)
+expect_equal(unname(wk["ollama"]), "Ollama inference server",
+             "signature label must be the workload class")
+expect_equal(unname(wk["claude"]), "Claude Code agent",
+             "agent signature label")
+expect_equal(unname(wk["python3"]), "CPU-bound process",
+             "high-cpu generic runtime")
+expect_equal(unname(wk["idlething"]), "Unclassified process",
+             "idle procs are honestly unclassified")
+expect_equal(unname(wk["slurmtask"]), "Slurm job step",
+             "slurm-step class label")
+expect_equal(unname(wk["systemd"]), "System process", "system label")
+expect_equal(unname(wk["sshd"]), "Interactive session", "interactive label")
+mem_heavy <- cops_workload_classify(mk_procs(
+  proc(user = "bob", uid = 1001L, pid = 20L, comm = "bigmem",
+       cpu_pct = 5, rss_bytes = 5e9)), cls_cfg)
+expect_equal(mem_heavy$workload[1], "Memory-heavy process",
+             "rss-only trigger labels as memory-heavy")
+
 # slurm_step requires parent-chain evidence in the sample
 procs_no_parent <- mk_procs(
   proc(user = "bob", uid = 1001L, pid = 12L, ppid = 9999L,

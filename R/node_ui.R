@@ -582,7 +582,7 @@ cops_tab_cluster_summary <- function(node, detail = NULL) {
             lapply(names(counts), function(s)
               cops_ds_pill(sprintf("%s: %d", toupper(s), counts[[s]]),
                            cops_ds_state_kind(s))))
-      } else span(class = "cops-muted", "No jobs reported")),
+      } else span(class = "cops-muted", "No jobs reported.")),
     cops_ds_card(title = "Partitions", compact = TRUE,
       if (length(part_rows)) {
         tagList(lapply(part_rows, function(p) {
@@ -591,7 +591,7 @@ cops_tab_cluster_summary <- function(node, detail = NULL) {
           div(class = "cops-ds-flex-row",
               tags$code(nm), cops_ds_pill_state(st))
         }))
-      } else span(class = "cops-muted", "No partitions reported")))
+      } else span(class = "cops-muted", "No partitions reported.")))
 }
 
 cops_tab_slurm <- function(node) {
@@ -1370,7 +1370,6 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
   pw <- cops_power_label(node)
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
-  allowed <- cops_node_power_control_allowed(node)
   is_head <- cops_is_head_node(cops_or_dash(node$hostname, ""))
   bmc_ip <- cops_or_dash(node$bmc_ip, "")
   busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
@@ -1421,9 +1420,16 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
       cops_or_dash(d$reason, "unavailable"))
   }
   # OOB power runs the same Slurm interlock with the OOB transport check.
-  oob_pwr_allowed <- oob_on &&
-    isTRUE(tryCatch(cops_power_interlock(node, oob = TRUE)$allowed,
-                    error = function(e) FALSE))
+  # The UI-level verdict also honors the Time Machine gate that the
+  # dispatch wrapper (cops_power_decision) enforces server-side.
+  tm_active <- isTRUE(cops_cache_time_machine_active())
+  oob_pwr_decision <- if (oob_on)
+    tryCatch(cops_power_interlock(node, oob = TRUE),
+             error = function(e) NULL) else NULL
+  oob_pwr_allowed <- oob_on && !tm_active && isTRUE(oob_pwr_decision$allowed)
+  pwr_lock_reason <- if (!oob_on) "oob unavailable"
+    else if (tm_active) "time machine active"
+    else cops_or_dash(oob_pwr_decision$reason, "unavailable")
   # Capability pill + disabled control with the reason — the feature is
   # never silently hidden (rule: user-facing capability must have UI).
   oob_btn <- function(btn, enable) {
@@ -1583,9 +1589,11 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
             # --- Power control: the single canonical surface — OOB LANplus,
             # behind the Slurm drain interlock.  No OS lifecycle buttons here.
             cops_kv("Power State", cops_pill(pw$text, pw$kind)),
-            cops_kv("Safety interlock", if (allowed)
+            cops_kv("Safety interlock", if (isTRUE(oob_pwr_allowed))
               cops_pill("DRAINED · POWER CONTROL ENABLED", "good")
-              else cops_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
+              else cops_pill(
+                paste0("LOCKED · ", cops_humanize_id(pwr_lock_reason)),
+                "bad")),
             cops_control_row("Power Control",
               tagList(
                 cops_control_actions(
@@ -1609,7 +1617,8 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
                     paste0("unavailable — ", oob_cap_reason("power.status"))
                   else if (!oob_pwr_allowed &&
                            any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
-                    "power mutations unlock when the node is Slurm-drained"
+                    paste0("power mutations locked — ",
+                           cops_humanize_id(pwr_lock_reason))
                   else ""))),
             cops_kv("", uiOutput("oob_action_output")),
             cops_kv("", uiOutput("power_action_output"))
@@ -1643,11 +1652,6 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
       )
     )
   )
-}
-
-cops_node_power_control_allowed <- function(node) {
-  if (isTRUE(cops_cache_time_machine_active())) return(FALSE)
-  isTRUE(cops_power_interlock(node)$allowed)
 }
 
 # Shared profile choices for commission and edit modals — derived from the
@@ -1940,15 +1944,16 @@ cops_tab_services <- function(node) {
     tags$td(tags$code(row$name)),
     tags$td(cops_ds_pill(row$state, cops_status_kind(row$state))),
     tags$td(row$active), tags$td(row$sub), tags$td(row$load),
-    tags$td(row$enabled), tags$td(row$result)))
+    tags$td(row$enabled), tags$td(cops_humanize_id(
+      cops_or_dash(row$result, "—")))))
   tagList(
     div(class = "cops-banner cops-banner-info",
       strong("Read-only service inventory. "),
       paste0(length(normalized), " units discovered; last agent sweep ", cops_or_dash(checked, "unknown"), ".")),
     div(class = "cops-table-wrap",
       tags$table(class = "table table-condensed cops-ds-table cops-node-services-table",
-        tags$thead(tags$tr(tags$th("Service"), tags$th("State"), tags$th("ActiveState"),
-          tags$th("SubState"), tags$th("LoadState"), tags$th("Unit file"), tags$th("Result"))),
+        tags$thead(tags$tr(tags$th("Service"), tags$th("State"), tags$th("Active State"),
+          tags$th("Sub State"), tags$th("Load State"), tags$th("Unit file"), tags$th("Result"))),
         tags$tbody(rows))))
 }
 
