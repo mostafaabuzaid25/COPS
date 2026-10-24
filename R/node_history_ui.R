@@ -166,6 +166,9 @@ cops_history_chart_svg_multi <- function(history, metrics = c("load_1", "memory_
     epochs <- suppressWarnings(as.numeric(history$observed_epoch))
     keep <- is.finite(values) & is.finite(epochs)
     v <- values[keep]; e <- epochs[keep]
+    # Skip before min()/max() — an all-missing metric otherwise emits
+    # Inf/-Inf warnings on every render and builds a junk axis.
+    if (!length(v)) return(NULL)
     if (length(v) == 1L) { e <- c(e[1L] - 1, e[1L]); v <- rep(v, 2L) }
     ymin <- min(v); ymax <- max(v)
     if (!is.null(spec$floor)) ymin <- min(ymin, spec$floor)
@@ -175,7 +178,7 @@ cops_history_chart_svg_multi <- function(history, metrics = c("load_1", "memory_
     list(metric = m, spec = spec, values = v, epochs = e,
          ymin = ymin - pad, ymax = ymax + pad)
   })
-  series <- Filter(function(s) length(s$values) > 0, series)
+  series <- Filter(function(s) !is.null(s) && length(s$values) > 0, series)
   if (!length(series)) {
     return(tagList(
       div(class = "cops-node-history-chart-head",

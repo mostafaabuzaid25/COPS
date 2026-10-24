@@ -75,6 +75,15 @@ Keep live configuration and secrets outside git. Typical paths include:
 
 Use the narrowest owner/group permissions possible. BMC and exporter tokens must never be committed, copied into rack CSVs, placed in command argv, or returned to browsers.
 
+### Log rotation
+
+The application logs (`audit.log`, `session.log`, poller logs, console helper logs) are append-only and unbounded. Install the shipped logrotate policy so `/var/log` cannot fill:
+
+```bash
+cp packaging/logrotate.d/cops-hpc-ops /etc/logrotate.d/cops-hpc-ops
+logrotate -d /etc/logrotate.d/cops-hpc-ops   # dry-run verification
+```
+
 ## BMC credentials
 
 BMC credential files are required only when the explicit OOB control

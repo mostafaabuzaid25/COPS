@@ -38,9 +38,7 @@ cops_svc_users_reputation <- function(actor, network_ids) {
                                            reputation_credit = integer(0),
                                            reputation_category = character(0),
                                            confirmed_violations = integer(0))))
-  rows <- lapply(ids, function(nid)
-    cops_user_get(network_id = nid))
-  rows <- Filter(Negate(is.null), rows)
+  rows <- unname(cops_users_get_by_network_ids(ids))
   if (!length(rows))
     return(cops_ok(reputation = data.frame(network_id = character(0),
                                            reputation_credit = integer(0),

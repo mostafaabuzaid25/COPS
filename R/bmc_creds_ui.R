@@ -82,6 +82,17 @@ cops_bmc_creds_server <- function(input, output, session,
     cops_bmc_creds_list(actor, setup_token = stok())
   })
 
+  # Row-button observers register ONCE per input id — without this guard
+  # every creds() refresh stacked another once=FALSE observer on the same
+  # id, so one click fired the action N times (N = refresh count).
+  .obs_seen <- new.env(parent = emptyenv())
+  reg_button_observer <- function(input_id, expr) {
+    if (isTRUE(.obs_seen[[input_id]])) return(invisible(FALSE))
+    .obs_seen[[input_id]] <- TRUE
+    observeEvent(input[[input_id]], expr, ignoreInit = TRUE, once = FALSE)
+    invisible(TRUE)
+  }
+
   output$bmc_cred_table <- renderUI({
     res <- creds()
     if (!isTRUE(res$ok)) {
@@ -131,10 +142,10 @@ cops_bmc_creds_server <- function(input, output, session,
     for (p in res$data$profiles) {
       local({
         pid <- p$id
-        observeEvent(input[[paste0("bmc_cred_edit__", pid)]], {
+        reg_button_observer(paste0("bmc_cred_edit__", pid), {
           editing(pid)
-        }, ignoreInit = TRUE, once = FALSE)
-        observeEvent(input[[paste0("bmc_cred_rm__", pid)]], {
+        })
+        reg_button_observer(paste0("bmc_cred_rm__", pid), {
           if (!can_manage()) {
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
@@ -162,7 +173,7 @@ cops_bmc_creds_server <- function(input, output, session,
                 sprintf("%d — bound assets lose LANplus/VNC credential resolution", bound)
                 else "none",
               Store = "stored BMC and VNC passwords are removed with the profile"))
-        }, ignoreInit = TRUE, once = FALSE)
+        })
       })
     }
   }, ignoreNULL = TRUE)
@@ -307,7 +318,7 @@ cops_bmc_creds_server <- function(input, output, session,
     for (a in names(res$data$node_credentials)) {
       local({
         asset <- a
-        observeEvent(input[[paste0("bmc_cred_unbind__", asset)]], {
+        reg_button_observer(paste0("bmc_cred_unbind__", asset), {
           if (!can_manage()) {
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
@@ -319,9 +330,9 @@ cops_bmc_creds_server <- function(input, output, session,
                         sprintf("'%s' unbound", asset)
                         else cops_or_dash(res$error$message, "unbind failed")))
           creds_tick(creds_tick() + 1L)
-        }, ignoreInit = TRUE, once = FALSE)
+        })
         # TEST is read-only (chassis power status) — never mutating.
-        observeEvent(input[[paste0("bmc_cred_test__", asset)]], {
+        reg_button_observer(paste0("bmc_cred_test__", asset), {
           if (!can_manage()) {
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
@@ -348,11 +359,11 @@ cops_bmc_creds_server <- function(input, output, session,
           status(list(ok = identical(res$data$status, "reachable"),
                       message = sprintf("'%s': %s — %s",
                                         asset, label, res$data$detail)))
-        }, ignoreInit = TRUE, once = FALSE)
+        })
         # TEST VNC is read-only: TCP reachability (+ RFB banner when
         # visible) against the configured VNC port — no keyboard/mouse
         # input, never the VNC secret.
-        observeEvent(input[[paste0("bmc_cred_test_vnc__", asset)]], {
+        reg_button_observer(paste0("bmc_cred_test_vnc__", asset), {
           if (!can_manage()) {
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
@@ -383,7 +394,7 @@ cops_bmc_creds_server <- function(input, output, session,
                       message = sprintf("'%s': VNC %s — %s",
                                         asset, label,
                                         cops_or_dash(res$data$detail, ""))))
-        }, ignoreInit = TRUE, once = FALSE)
+        })
       })
     }
   }, ignoreNULL = TRUE)

@@ -227,6 +227,26 @@ cops_user_get <- function(canonical_user_id = NULL, network_id = NULL) {
   as.list(row[1, , drop = FALSE])
 }
 
+#' Bulk lookup by network_id — one connection + one IN() query instead of
+#' N cops_user_get() round-trips.  Returns a list keyed by lower(network_id).
+cops_users_get_by_network_ids <- function(network_ids) {
+  ids <- unique(tolower(trimws(cops_or_dash(network_ids, character(0)))))
+  ids <- ids[nzchar(ids)]
+  if (!length(ids)) return(list())
+  cops_users_init()
+  con <- cops_users_db()
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  ph <- paste(rep("?", length(ids)), collapse = ",")
+  df <- DBI::dbGetQuery(con, sprintf(
+    "SELECT * FROM users WHERE lower(network_id) IN (%s)", ph),
+    as.list(ids))
+  out <- list()
+  for (i in seq_len(nrow(df)))
+    out[[tolower(as.character(df$network_id[i]))]] <-
+      as.list(df[i, , drop = FALSE])
+  out
+}
+
 cops_user_list <- function(search = NULL, limit = 200) {
   cops_users_init()
   con <- cops_users_db()

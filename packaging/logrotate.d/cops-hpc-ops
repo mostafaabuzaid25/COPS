@@ -1,0 +1,34 @@
+# cops-hpc-ops — logrotate policy for the management node's application logs.
+#
+# Install:  cp packaging/logrotate.d/cops-hpc-ops /etc/logrotate.d/cops-hpc-ops
+# Verify:   logrotate -d /etc/logrotate.d/cops-hpc-ops   (dry run)
+#
+# Why this exists: audit.log, session.log, diagnostics.jsonl, the poller
+# logs and console helper logs are append-only — without rotation they grow
+# until /var/log fills.  copytruncate is used because the R process and the
+# systemd-journal helpers hold these files open continuously; signalling a
+# reopen is not supported on every writer.
+
+/var/log/cops-hpc-ops/*.log /var/log/cops/*.log {
+    weekly
+    rotate 8
+    maxsize 32M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0640 root cops
+}
+
+/var/log/cops-hpc-ops/diagnostics.jsonl {
+    weekly
+    rotate 4
+    maxsize 16M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0640 root cops
+}
