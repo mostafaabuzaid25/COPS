@@ -268,14 +268,90 @@ jc <- list(
   cancelled = function() FALSE)
 res <- cops_job_run_agent_update_all(jc)
 cops_svc_agent_update <- .cops_svc_update_real
-expect_equal(length(calls), 6L,
-             "update_all dispatches every agent-bearing asset")
+expect_equal(length(calls), 5L,
+             "update_all dispatches every eligible agent-bearing asset")
 expect_equal(sort(calls),
-             c("dev-gen", "legacy-cpu", "prod-cpu", "prod-gpu",
+             c("chan-follow", "prod-cpu", "prod-gpu",
                "prod-head", "prod-login"),
-             "update_all dispatches the full eligible set — no skips")
-expect_equal(res$result$skipped, 0L,
-             "skipped count comes from the plan — nothing excluded")
+             "update_all dispatches the eligible set — channel pins skip")
+expect_equal(res$result$skipped, 2L,
+             "skipped count comes from the plan — channel pins excluded")
+
+# ===========================================================================
+# Rollout pause gate — durable flag halts FUTURE dispatch only; in-flight
+# update jobs are never recalled.
+# ===========================================================================
+expect(!isTRUE(cops_agent_rollout_paused()$paused),
+       "rollout starts unpaused")
+pr <- cops_svc_agent_rollout_pause(TRUE, actor = "tester")
+expect(isTRUE(pr$ok) && isTRUE(pr$data$paused),
+       "pause service engages the durable flag")
+pst <- cops_agent_rollout_paused()
+expect(isTRUE(pst$paused) && identical(pst$paused_by, "tester"),
+       "paused state reads back actor + flag")
+expect(file.exists(cops_agent_rollout_pause_path()),
+       "pause flag file persists beside the agent registry")
+
+# In-flight jobs are untouched — pause never recalls dispatched work.
+con <- cops_registry_db(); cops_registry_init(con)
+open_jobs <- cops_registry_query(con,
+  "SELECT job_id, state FROM update_jobs WHERE state = 'DISPATCHED'")
+n_before <- cops_registry_query(con,
+  "SELECT COUNT(*) AS n FROM update_jobs")$n[1]
+
+# A paused single dispatch returns the structured paused result and
+# creates NO update_jobs row.
+r <- cops_svc_agent_update("prod-cpu", desired_version = "1.2.1",
+                           actor = "tester")
+expect(isTRUE(r$ok) && isTRUE(r$paused) &&
+       identical(as.integer(r$dispatched), 0L),
+       "paused dispatch reports paused + dispatched=0")
+expect(is.null(r$data$job_id), "paused dispatch creates no job")
+n_after <- cops_registry_query(con,
+  "SELECT COUNT(*) AS n FROM update_jobs")$n[1]
+expect_equal(as.integer(n_after), as.integer(n_before),
+             "paused dispatch writes no update_jobs row")
+
+# A paused Update-All never submits the sweep parent.
+r <- cops_svc_agent_update_all("1.2.1", actor = "tester")
+expect(isTRUE(r$ok) && isTRUE(r$paused) &&
+       identical(r$data$state, "PAUSED"),
+       "paused fleet submit reports PAUSED without a parent job")
+
+# An engine-claimed update_all job under a paused rollout dispatches
+# nothing and fails closed (no 'waiting' parent with zero children).
+res2 <- cops_job_run_agent_update_all(jc)
+expect(identical(res2$state, "failed") &&
+       identical(res2$error_code, "ROLLOUT_PAUSED"),
+       "paused sweep fails closed instead of waiting forever")
+expect_equal(as.integer(res2$result$paused), 5L,
+             "every eligible asset is counted paused, none dispatched")
+expect_equal(as.integer(res2$result$dispatched), 0L,
+             "paused sweep dispatches zero jobs")
+
+# In-flight jobs still read DISPATCHED — unchanged by the pause.
+still_open <- cops_registry_query(con,
+  "SELECT job_id, state FROM update_jobs WHERE state = 'DISPATCHED'")
+expect(nrow(still_open) >= nrow(open_jobs),
+       "in-flight update jobs survive the pause untouched")
+
+# Resume clears the flag and re-enables dispatch.
+rr <- cops_svc_agent_rollout_pause(FALSE, actor = "tester")
+expect(isTRUE(rr$ok) && !isTRUE(rr$data$paused),
+       "resume service clears the flag")
+expect(!isTRUE(cops_agent_rollout_paused()$paused),
+       "paused state reads clear after resume")
+r <- cops_svc_agent_update("prod-cpu", desired_version = "1.2.1",
+                           actor = "tester")
+expect(isTRUE(r$ok) && !isTRUE(r$paused %||% FALSE),
+       "dispatch works again after resume")
+
+# Pause/resume wrote audit entries.
+audit_lines <- readLines(Sys.getenv("COPS_AUDIT_LOG"), warn = FALSE)
+expect(any(grepl("agent_rollout_pause", audit_lines, fixed = TRUE)),
+       "pause writes an audit entry")
+expect(any(grepl("agent_rollout_resume", audit_lines, fixed = TRUE)),
+       "resume writes an audit entry")
 
 cops_registry_close(con)
 cat("agent release policy tests: OK\n")

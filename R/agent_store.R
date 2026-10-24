@@ -1219,6 +1219,97 @@ cops_agent_heartbeat_drain <- function(con = NULL) {
   sum(keep)
 }
 
+#' Drain the pushed-telemetry spool.  POST /api/v1/agents/telemetry (opt-in
+#' via COPS_AGENT_TELEMETRY_PUSH) spools the agent's raw node record — the
+#' same document the pull sweep's GET / fan-out returns — instead of
+#' processing it inline, so per-node domain files (collection/ipmi|ssh/
+#' <host>.json) land through the existing cops_process_raw_node_file()
+#' splitter and the merge lease still serializes publication.
+#'
+#' Delete-on-success only: a payload whose processing raises is kept (with
+#' attempts bumped) so a transient collector fault can never silently lose
+#' a pushed record.  Malformed payloads (unparseable JSON, missing
+#' hostname/collected_at) are poison — deleted immediately since they can
+#' never succeed, and logged rather than silently dropped.
+#'
+#' After at least one payload lands, one merge publish runs under the
+#' normal merge lease with COPS_COLLECTION_ORIGIN=scheduled so the UI
+#' badge stays LIVE.  A contended lease is NOT forced: applied domain
+#' files stay on disk and the next cycle publishes them.
+cops_agent_telemetry_drain <- function(limit = 25L, publish = TRUE,
+                                       con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  rows <- tryCatch(cops_registry_query(con, sprintf(
+    "SELECT id, payload, attempts FROM telemetry_queue ORDER BY id LIMIT %d",
+    as.integer(limit))), error = function(e) data.frame())
+  if (!nrow(rows)) return(0L)
+
+  applied <- 0L
+  done_ids <- integer(0)
+  retry_ids <- integer(0)
+  for (i in seq_len(nrow(rows))) {
+    payload <- tryCatch(
+      jsonlite::fromJSON(rows$payload[i], simplifyVector = FALSE),
+      error = function(e) NULL)
+    host <- cops_or_dash(payload$hostname %||% "", "")
+    collected_at <- cops_or_dash(payload$collected_at %||% "", "")
+    if (is.null(payload) || !nzchar(host) || !nzchar(collected_at)) {
+      # Poison record — can never succeed; drop it so it cannot wedge the
+      # queue, but never silently.
+      cops_swallow_log(sprintf(
+        "telemetry drain dropping malformed queue id %s (host '%s')",
+        rows$id[i], host),
+        simpleError("missing hostname/collected_at"))
+      done_ids <- c(done_ids, rows$id[i])
+      next
+    }
+    process_one <- function(p, host) {
+      tmp <- tempfile(pattern = paste0("cops-telemetry-", host, "-"),
+                      fileext = ".json")
+      on.exit(unlink(tmp))
+      jsonlite::write_json(p, tmp, auto_unbox = TRUE, null = "null")
+      cops_process_raw_node_file(tmp)
+    }
+    res <- tryCatch(process_one(payload, host), error = function(e) e)
+    if (inherits(res, "error")) {
+      cops_swallow_log(sprintf(
+        "telemetry drain queue id %s (host %s)", rows$id[i], host), res)
+      retry_ids <- c(retry_ids, rows$id[i])
+    } else {
+      done_ids <- c(done_ids, rows$id[i])
+      applied <- applied + 1L
+    }
+  }
+  if (length(done_ids))
+    cops_registry_exec(con,
+      sprintf("DELETE FROM telemetry_queue WHERE id IN (%s)",
+              paste(done_ids, collapse = ",")))
+  if (length(retry_ids))
+    cops_registry_exec(con,
+      sprintf("UPDATE telemetry_queue SET attempts = attempts + 1
+               WHERE id IN (%s)",
+              paste(retry_ids, collapse = ",")))
+
+  # Publish once, under the merge lease, as scheduled-origin work.  A
+  # contended lease surfaces as a busy error — honest: the domain files
+  # are already applied, the next cycle publishes them.
+  if (applied > 0L && isTRUE(publish) &&
+      exists("cops_merge_collection", mode = "function")) {
+    prev_origin <- Sys.getenv("COPS_COLLECTION_ORIGIN", unset = NA)
+    Sys.setenv(COPS_COLLECTION_ORIGIN = "scheduled")
+    on.exit(
+      if (is.na(prev_origin)) Sys.unsetenv("COPS_COLLECTION_ORIGIN")
+      else Sys.setenv(COPS_COLLECTION_ORIGIN = prev_origin),
+      add = TRUE)
+    tryCatch(cops_merge_collection(), error = function(e) {
+      cops_swallow_log("telemetry drain merge publish", e)
+    })
+  }
+  applied
+}
+
 # ---------------------------------------------------------------------------
 # Fleet view
 # ---------------------------------------------------------------------------

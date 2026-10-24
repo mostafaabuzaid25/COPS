@@ -170,6 +170,17 @@ cops_identity_refresh <- function(port = 3835L, token = "", actor = "") {
   queued <- if (exists("cops_agent_heartbeat_drain")) {
     tryCatch(cops_agent_heartbeat_drain(), error = function(e) 0L)
   } else 0L
+  # Opt-in telemetry push spool — pushed raw node records land through the
+  # same splitter as the pull sweep; the drain publishes under the merge
+  # lease so freshness beats the ~17-20 min sweep ceiling.  Disabled
+  # unless COPS_AGENT_TELEMETRY_PUSH is on (push supplements, never
+  # replaces, the pull sweep's authoritative reconciliation).
+  telemetry <- if (exists("cops_telemetry_push_enabled") &&
+                   isTRUE(tryCatch(cops_telemetry_push_enabled(),
+                                   error = function(e) FALSE)) &&
+                   exists("cops_agent_telemetry_drain")) {
+    tryCatch(cops_agent_telemetry_drain(), error = function(e) 0L)
+  } else 0L
   imported <- tryCatch(cops_identity_import_inventory(),
                        error = function(e) 0L)
   agents <- tryCatch(cops_identity_refresh_agents(port = port, token = token),
@@ -177,5 +188,6 @@ cops_identity_refresh <- function(port = 3835L, token = "", actor = "") {
   maps <- tryCatch(cops_identity_refresh_slurm_maps(port = port, token = token),
                    error = function(e) 0L)
   list(inventory_imported = imported, agents_refreshed = agents,
-       slurm_maps = maps, heartbeats_merged = queued)
+       slurm_maps = maps, heartbeats_merged = queued,
+       telemetry_merged = telemetry)
 }

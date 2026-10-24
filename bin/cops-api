@@ -369,6 +369,10 @@ COMMANDS = {
     # Agent-facing (credential is inside the payload, not X-COPS-Token):
     "agent-heartbeat": {"action": False, "payload": True,
                         "agent_facing": True},
+    "agent-telemetry": {"action": False, "payload": True,
+                        "agent_facing": True},
+    "agent-telemetry-drain": {"action": True, "payload": False,
+                              "perm": "collection.run"},
     "agent-enroll": {"action": False, "payload": True,
                      "agent_facing": True},
     # Bootstrap-token surface: a bst-* authorizes exactly two things —
@@ -564,6 +568,22 @@ READ_TOKEN = _load_read_token()
 INSECURE_DEV = os.environ.get("COPS_API_ALLOW_INSECURE_DEV", "") == "1"
 INSECURE_HEARTBEAT = os.environ.get(
     "COPS_AGENT_INSECURE_HEARTBEAT", "") == "1"
+
+
+def _truthy(value):
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Opt-in agent telemetry PUSH ingestion (POST /api/v1/agents/telemetry).
+# Default OFF — the pull sweep remains the authoritative reconciliation;
+# pushed records only supplement it by landing in the same collection
+# pipeline between sweeps.  Env var wins over site.yml agent_telemetry_push.
+TELEMETRY_PUSH = _truthy(os.environ.get("COPS_AGENT_TELEMETRY_PUSH", "")) or \
+    _truthy(_site_conf("agent_telemetry_push", ""))
+
+# Pushed node records carry full IPMI/SSH probe output — much larger than
+# a heartbeat body, so the route reads with its own 8 MiB cap.
+TELEMETRY_BODY_CAP = 8 << 20
 
 MGMT_CA_FILE = os.environ.get(
     "COPS_MGMT_CA_FILE", "/etc/cops-hpc-ops/mgmt-ca/ca.crt")
@@ -1819,6 +1839,86 @@ def agent_heartbeat(payload, peer_fp="", bearer_ok=False):
                                 actor="agent-heartbeat")
 
 
+def _edge_telemetry(payload, peer_fp=""):
+    """Hot-path telemetry push: spool the raw node record for the R drain.
+
+    The body is the same node record the agent's GET / handler produces
+    (hostname/collected_at/ipmi/ssh/utilization) plus ``agent_id`` and the
+    reported certificate_fingerprint for binding.  We do NOT process the
+    record here — cops_agent_telemetry_drain() pops the spool once per
+    refresh cycle and feeds each payload through
+    cops_process_raw_node_file(), so per-node domain files land through
+    the existing splitter and the merge lease still serializes publish.
+
+    Returns (envelope, http_code)."""
+    agent_id = str(payload.get("agent_id") or "").strip()
+    if not agent_id:
+        return envelope(False, status="invalid_request",
+                        message="agent_id required"), 200
+    hostname = str(payload.get("hostname") or "").strip()
+    if not hostname:
+        return envelope(False, status="invalid_request",
+                        message="hostname required"), 200
+    if not str(payload.get("collected_at") or "").strip():
+        return envelope(False, status="invalid_request",
+                        message="collected_at required"), 200
+    # The reported certificate_fingerprint must equal the TLS peer's —
+    # same contract as the heartbeat hot path.
+    reported_fp = str(payload.get("certificate_fingerprint") or "")
+    if peer_fp and reported_fp and reported_fp != peer_fp:
+        return envelope(
+            False, status="certificate_mismatch",
+            message="reported certificate_fingerprint does not match "
+                    "the TLS peer"), 403
+    con = sqlite3.connect(REGISTRY_DB, timeout=15)
+    try:
+        con.execute("PRAGMA busy_timeout = 15000")
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS telemetry_queue ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  payload TEXT NOT NULL,"
+            "  queued_at TEXT NOT NULL,"
+            "  attempts INTEGER NOT NULL DEFAULT 0)")
+        cur = con.execute(
+            "INSERT INTO telemetry_queue (payload, queued_at)"
+            " VALUES (?, ?)", (json.dumps(payload), _reg_now()))
+        con.commit()
+        qid = cur.lastrowid
+    finally:
+        con.close()
+    return envelope(True, data={"id": qid}), 202
+
+
+def agent_telemetry(payload, peer_fp="", bearer_ok=False):
+    """Telemetry push entry point: feature gate, peer-cert binding check,
+    then the spool fast path with an Rscript fallback on error.
+
+    Telemetry push is opt-in fleet posture (COPS_AGENT_TELEMETRY_PUSH):
+    when disabled the route does not exist — return the same not_found
+    shape as an unknown endpoint so the surface stays invisible."""
+    if not TELEMETRY_PUSH:
+        return envelope(False, status="not_found",
+                        message="agent-edge: route not served",
+                        detail="/api/v1/agents/telemetry"), 404
+    agent_id = str(payload.get("agent_id") or "").strip()
+    err = _heartbeat_peer_check(agent_id, peer_fp, bearer_ok)
+    if err is not None:
+        return err
+    try:
+        return _edge_telemetry(payload, peer_fp=peer_fp)
+    except Exception as e:
+        sys.stderr.write("edge telemetry fast path failed (%s); "
+                         "falling back to collector\n" % e)
+        if peer_fp or bearer_ok:
+            payload = dict(payload)
+            if peer_fp:
+                payload["_peer_cert_fingerprint"] = peer_fp
+            if bearer_ok:
+                payload["_peer_enrollment_cred"] = True
+        return dispatch_payload("agent-telemetry", payload,
+                                actor="agent-telemetry")
+
+
 def dispatch_payload(command, body, actor="", reason=""):
     """Dispatch a payload command: write JSON body to a private temp file,
     pass the path to the collector, then clean up.  Payloads (CSRs,
@@ -1962,6 +2062,17 @@ class Handler(BaseHTTPRequestHandler):
         bearer = authz[7:].strip() \
             if authz.lower().startswith("bearer ") else ""
         return agent_heartbeat(
+            req, peer_fp=self._peer_cert_fingerprint(),
+            bearer_ok=_enrollment_cred_ok(bearer))
+
+    def _handle_telemetry(self, req):
+        """Opt-in telemetry push — the raw record is large, so the handler
+        reads the body with TELEMETRY_BODY_CAP before landing here.  The
+        peer-cert binding mirrors the heartbeat contract exactly."""
+        authz = self.headers.get("Authorization", "")
+        bearer = authz[7:].strip() \
+            if authz.lower().startswith("bearer ") else ""
+        return agent_telemetry(
             req, peer_fp=self._peer_cert_fingerprint(),
             bearer_ok=_enrollment_cred_ok(bearer))
 
@@ -2129,11 +2240,11 @@ class Handler(BaseHTTPRequestHandler):
             self._cached_body = None
         return self._cached_body
 
-    def _read_body_or_413(self):
+    def _read_body_or_413(self, cap=1 << 20):
         """_read_body wrapper: answers 413 on overflow and returns a
         sentinel so call sites stay one line."""
         try:
-            return self._read_body()
+            return self._read_body(cap=cap)
         except BodyTooLarge:
             self._send(envelope(False, status="payload_too_large",
                                 message="request body exceeds limit"),
@@ -2291,6 +2402,16 @@ class Handler(BaseHTTPRequestHandler):
                     False, status="malformed_response",
                     message="request body is not JSON"), 400)
             obj, code = self._handle_heartbeat(req)
+            return self._send(obj, code)
+        if path == "/api/v1/agents/telemetry":
+            req = self._read_body_or_413(cap=TELEMETRY_BODY_CAP)
+            if req is _BODY_SENT:
+                return
+            if req is None:
+                return self._send(envelope(
+                    False, status="malformed_response",
+                    message="request body is not JSON"), 400)
+            obj, code = self._handle_telemetry(req)
             return self._send(obj, code)
         if not self._authorized():
             return self._unauthorized()
@@ -2670,11 +2791,15 @@ class AgentEdgeHandler(Handler):
                     "agent-bootstrap-progress", req,
                     actor="agent-bootstrap")
             return self._send(obj, code)
-        if path not in ("/api/v1/agents/enroll", "/api/v1/agents/heartbeat"):
+        telemetry = TELEMETRY_PUSH and \
+            path == "/api/v1/agents/telemetry"
+        if path not in ("/api/v1/agents/enroll",
+                        "/api/v1/agents/heartbeat") and not telemetry:
             return self._send(envelope(False, status="not_found",
                                        message="agent-edge: route not served",
                                        detail=path), 404)
-        req = self._read_body_or_413()
+        req = self._read_body_or_413(
+            cap=TELEMETRY_BODY_CAP if telemetry else 1 << 20)
         if req is _BODY_SENT:
             return
         if req is None:
@@ -2687,6 +2812,8 @@ class AgentEdgeHandler(Handler):
                 req.setdefault("token", authz[7:].strip())
             obj, code = dispatch_payload("agent-enroll", req,
                                          actor="agent-enroll")
+        elif telemetry:
+            obj, code = self._handle_telemetry(req)
         else:
             obj, code = self._handle_heartbeat(req)
         return self._send(obj, code)

@@ -359,6 +359,15 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
   }
+  # Operator rollout pause — halts FUTURE dispatch only.  Update jobs
+  # already DISPATCHED keep running and reconciling; pause never
+  # recalls in-flight work.
+  if (isTRUE(cops_agent_rollout_paused()$paused)) {
+    return(list(ok = TRUE, paused = TRUE, dispatched = 0L,
+                data = list(asset_id = asset_id, state = "PAUSED",
+                  message = paste0("rollout paused — update not ",
+                                   "dispatched; in-flight updates continue"))))
+  }
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
   # Exact version is mandatory — resolve "latest" against the one
@@ -489,6 +498,14 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
                                       channel = "production", actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
     return(cops_error("forbidden", "Permission denied: agent.update"))
+  }
+  # Paused rollout never submits the sweep — the parent job would only
+  # run a dispatch loop whose every child short-circuits anyway.
+  if (isTRUE(cops_agent_rollout_paused()$paused)) {
+    return(list(ok = TRUE, paused = TRUE, dispatched = 0L,
+      data = list(state = "PAUSED", dispatched = 0L,
+        message = paste0("rollout paused — fleet dispatch not started; ",
+                         "in-flight updates continue"))))
   }
   gate <- cops_agent_update_resolve_version(desired_version)
   if (!isTRUE(gate$ok)) {
@@ -1758,6 +1775,68 @@ cops_agent_rollout_plan <- function(version, channel = "production") {
   el <- plan$eligible
   if (!nrow(el)) return(character(0))
   as.character(el$asset_id[order(el$hostname, el$asset_id)])
+}
+
+# --- Rollout pause gate -------------------------------------------------------
+
+#' Durable operator pause for the agent-update rollout.  A one-line flag
+#' file beside the agent registry (`agent-rollout-paused`, contents
+#' "<iso-timestamp>\t<actor>") survives restarts, is a metadata read on
+#' every dispatch, and needs no schema or migration.  Pause halts
+#' FUTURE dispatch only — update_jobs already in flight keep running
+#' and reconciling; the flag never recalls or cancels them.
+cops_agent_rollout_pause_path <- function() {
+  dir <- tryCatch(dirname(cops_registry_path()), error = function(e) "")
+  if (!nzchar(dir)) return("")
+  file.path(dir, "agent-rollout-paused")
+}
+
+#' Cheap paused-state read — file existence plus the recorded actor /
+#' timestamp line, never a DB hit.  Safe on every dispatch and render.
+cops_agent_rollout_paused <- function() {
+  p <- cops_agent_rollout_pause_path()
+  if (!nzchar(p) || !file.exists(p)) {
+    return(list(paused = FALSE, paused_by = "", paused_at = ""))
+  }
+  ln <- tryCatch(readLines(p, warn = FALSE, n = 1L)[1L],
+                 error = function(e) "")
+  parts <- strsplit(cops_or_dash(ln, ""), "\t", fixed = TRUE)[[1L]]
+  list(paused = TRUE,
+       paused_at = cops_or_dash(parts[1L], ""),
+       paused_by = cops_or_dash(parts[2L], ""))
+}
+
+#' Set/clear the rollout pause (operator surface — UI + API route).
+#' Writes or removes the flag file and audits the transition.
+cops_svc_agent_rollout_pause <- function(paused = TRUE, actor = "",
+                                         reason = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
+    return(cops_error("forbidden", "Permission denied: agent.update"))
+  }
+  paused <- isTRUE(paused)
+  p <- cops_agent_rollout_pause_path()
+  if (!nzchar(p)) {
+    return(cops_error("backend_failure", "no registry path for pause flag"))
+  }
+  ok <- tryCatch({
+    if (paused) {
+      writeLines(sprintf("%s\t%s",
+        format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+        cops_or_dash(actor, "unknown")), p)
+    } else if (file.exists(p)) {
+      unlink(p)
+    }
+    TRUE
+  }, error = function(e) FALSE)
+  cops_audit_log(if (paused) "agent_rollout_pause" else "agent_rollout_resume",
+                 target = "fleet", reason = cops_or_dash(reason, ""),
+                 result = if (ok) "ok" else "failed", actor = actor)
+  if (!ok) {
+    return(cops_error("backend_failure",
+                      "could not write the rollout pause flag"))
+  }
+  list(ok = TRUE, data = c(cops_agent_rollout_paused(),
+                           list(action = if (paused) "paused" else "resumed")))
 }
 
 # --- Automatic rollout advance ------------------------------------------------

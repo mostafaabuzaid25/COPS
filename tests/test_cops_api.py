@@ -427,6 +427,119 @@ class HeartbeatBindingTests(unittest.TestCase):
         self.assertEqual(row, ("cpu", "auto"))
 
 
+class TelemetryPushTests(unittest.TestCase):
+    """Opt-in POST /api/v1/agents/telemetry — mTLS-bound spool insert.
+
+    The route only exists while COPS_AGENT_TELEMETRY_PUSH (module flag
+    TELEMETRY_PUSH) is on; pushed records land in telemetry_queue for the
+    R drain, never inline, and the same peer-fingerprint binding as the
+    heartbeat gates acceptance."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cops-api-tel-")
+        self.db = os.path.join(self.tmp, "reg.sqlite")
+        _registry(self.db)
+        self._saved = cops_api.REGISTRY_DB
+        cops_api.REGISTRY_DB = self.db
+        self.addCleanup(setattr, cops_api, "REGISTRY_DB", self._saved)
+        self._push = mock.patch.object(cops_api, "TELEMETRY_PUSH", True)
+        self._push.start()
+        self.addCleanup(self._push.stop)
+
+    def _seed_asset(self, agent_id, fp=None, asset_id="node-t1"):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO assets (asset_id, agent_id,"
+                    " certificate_fingerprint, status)"
+                    " VALUES (?,?,?,?)",
+                    (asset_id, agent_id, fp, "registered"))
+        con.commit()
+        con.close()
+
+    def _payload(self, agent_id="agent-t", hostname="node-t1"):
+        return {"agent_id": agent_id, "hostname": hostname,
+                "collected_at": "2026-10-22T12:00:00Z",
+                "ipmi": {"bmc_ip": "local", "power": "on"},
+                "ssh": {"status": 0}}
+
+    def _queued(self):
+        con = sqlite3.connect(self.db)
+        try:
+            rows = con.execute(
+                "SELECT payload, attempts FROM telemetry_queue"
+                " ORDER BY id").fetchall()
+        except sqlite3.OperationalError:
+            rows = []  # table only exists once a push is accepted
+        con.close()
+        return rows
+
+    def test_disabled_gate_returns_404(self):
+        with mock.patch.object(cops_api, "TELEMETRY_PUSH", False):
+            env, code = cops_api.agent_telemetry(
+                self._payload(), peer_fp="sha256:x")
+        self.assertEqual(code, 404)
+        self.assertEqual(env["error"]["status"], "not_found")
+
+    def test_valid_push_spools_record(self):
+        self._seed_asset("agent-t", fp="sha256:tcert")
+        env, code = cops_api.agent_telemetry(
+            self._payload(), peer_fp="sha256:tcert")
+        self.assertEqual(code, 202)
+        self.assertTrue(env["ok"])
+        self.assertIn("id", env["data"])
+        rows = self._queued()
+        self.assertEqual(len(rows), 1)
+        body = json.loads(rows[0][0])
+        self.assertEqual(body["hostname"], "node-t1")
+        self.assertEqual(body["collected_at"], "2026-10-22T12:00:00Z")
+        self.assertEqual(rows[0][1], 0)
+
+    def test_missing_agent_id_rejected(self):
+        env, code = cops_api.agent_telemetry(
+            {"hostname": "n", "collected_at": "t"}, peer_fp="")
+        self.assertEqual(env["error"]["status"], "authorization")
+
+    def test_missing_hostname_rejected(self):
+        self._seed_asset("agent-t", fp="sha256:tcert")
+        env, code = cops_api._edge_telemetry(
+            {"agent_id": "agent-t", "collected_at": "t"},
+            peer_fp="sha256:tcert")
+        self.assertEqual(env["error"]["status"], "invalid_request")
+        self.assertEqual(self._queued(), [])
+
+    def test_missing_collected_at_rejected(self):
+        self._seed_asset("agent-t", fp="sha256:tcert")
+        env, code = cops_api._edge_telemetry(
+            {"agent_id": "agent-t", "hostname": "n"},
+            peer_fp="sha256:tcert")
+        self.assertEqual(env["error"]["status"], "invalid_request")
+
+    def test_cert_bound_to_other_asset_rejected(self):
+        # A cert enrolled to asset A can never push a record claiming
+        # agent B — the same reverse binding as the heartbeat.
+        self._seed_asset("agent-a", fp="sha256:certA", asset_id="node-a")
+        env, code = cops_api.agent_telemetry(
+            self._payload(agent_id="agent-b", hostname="node-b"),
+            peer_fp="sha256:certA")
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "certificate_mismatch")
+        self.assertEqual(self._queued(), [])
+
+    def test_reported_fp_mismatch_rejected(self):
+        self._seed_asset("agent-t", fp="sha256:tcert")
+        p = self._payload()
+        p["certificate_fingerprint"] = "sha256:claimed"
+        env, code = cops_api.agent_telemetry(p, peer_fp="sha256:tcert")
+        self.assertEqual(code, 403)
+        self.assertEqual(self._queued(), [])
+
+    def test_enrolled_agent_without_cert_rejected(self):
+        self._seed_asset("agent-t", fp="sha256:tcert")
+        env, code = cops_api.agent_telemetry(
+            self._payload(), peer_fp="")
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "certificate_required")
+
+
 class ActorBindingTests(unittest.TestCase):
     """User identity must arrive over a validated channel.
 

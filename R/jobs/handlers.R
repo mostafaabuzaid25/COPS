@@ -215,6 +215,7 @@ cops_job_run_agent_update_all <- function(jc) {
       tryCatch(cops_jobs_parent_flush(), error = function(e) NULL),
     fn = function(chunk, jc, state) {
       dispatched <- 0L; fail <- 0L; current <- 0L; inflight <- 0L
+      paused <- 0L
       for (aid in as.character(chunk)) {
         jc$emit("node_started", sprintf("update dispatch: %s", aid),
                 "DISPATCHING")
@@ -223,7 +224,14 @@ cops_job_run_agent_update_all <- function(jc) {
           group_id = jc$job_id,
           clean = TRUE), error = function(e)
           list(ok = FALSE, error = list(message = conditionMessage(e))))
-        if (isTRUE(r$ok)) {
+        if (isTRUE(r$paused)) {
+          # Operator rollout pause — counted, not failed: the asset is
+          # simply not dispatched this sweep.
+          paused <- paused + 1L
+          jc$emit("node_completed",
+                  sprintf("%s: rollout paused — not dispatched", aid),
+                  "DISPATCHING")
+        } else if (isTRUE(r$ok)) {
           if (isTRUE(r$duplicate)) inflight <- inflight + 1L
           else dispatched <- dispatched + 1L
           jc$emit("node_completed",
@@ -239,16 +247,30 @@ cops_job_run_agent_update_all <- function(jc) {
         }
       }
       state$already <- (state$already %||% 0L) + inflight
+      state$paused <- (state$paused %||% 0L) + paused
+      state$dispatched <- (state$dispatched %||% 0L) + dispatched
       structure(invisible(length(chunk)),
                 counts = list(done = length(chunk), failed = fail))
     })
   if (isTRUE(res$cancelled)) return(list(state = "cancelled"))
+  paused <- as.integer(res$state$paused %||% 0L)
+  dispatched <- as.integer(res$state$dispatched %||% 0L)
+  # A sweep that dispatched nothing because the rollout is paused must
+  # not go 'waiting' — no children exist to ever seal the parent.
+  if (paused > 0L && dispatched == 0L) {
+    return(list(state = "failed", error_code = "ROLLOUT_PAUSED",
+                message = "rollout paused — no update jobs dispatched",
+                result = list(version = version, channel = "production",
+                              dispatched = 0L, paused = paused,
+                              total = res$total)))
+  }
   list(state = "waiting", stage = "VERIFYING",
        message = sprintf("dispatched %d/%d update jobs — children verify via heartbeat",
-                         res$done - res$failed, res$total),
+                         res$done - res$failed - paused, res$total),
        result = list(version = version, channel = "production",
-                     dispatched = res$done - res$failed,
+                     dispatched = res$done - res$failed - paused,
                      failed = res$failed, skipped = skipped,
+                     paused = paused,
                      skipped_channel_mismatch =
                        plan$counts$skipped_channel_mismatch,
                      by_reason = plan$counts$by_reason,
@@ -268,6 +290,9 @@ cops_job_run_agent_update <- function(jc) {
   jc$set_stage("DISPATCHING", sprintf("update %s -> %s", aid, version))
   r <- cops_svc_agent_update(aid, version, "production", actor = jc$actor,
                              parent_id = jc$job_id)
+  if (isTRUE(r$paused))
+    return(list(state = "failed", error_code = "ROLLOUT_PAUSED",
+                message = "rollout paused — update not dispatched"))
   if (!isTRUE(r$ok))
     return(list(state = "failed",
                 error_code = cops_or_dash(r$data$error_code, "DISPATCH"),

@@ -1003,13 +1003,33 @@ cops_agent_server <- function(id, actor) {
     # --- Updates -----------------------------------------------------------
     output$rollout_progress <- shiny::renderUI({
       fleet_refresh()
+      # Rollout pause is a visible control + status, never a hidden
+      # gate — the flag halts FUTURE dispatch; in-flight jobs continue.
+      paused <- tryCatch(cops_agent_rollout_paused(),
+                         error = function(e) list(paused = FALSE))
+      pause_ctl <- tagList(
+        if (isTRUE(paused$paused))
+          cops_ds_alert(sprintf(
+            "Rollout PAUSED%s — no new update jobs dispatch; in-flight updates keep running.",
+            if (nzchar(cops_or_dash(paused$paused_by)))
+              sprintf(" by %s", cops_or_dash(paused$paused_by)) else ""),
+            "warn") else NULL,
+        if (isTRUE(tryCatch(
+          cops_is_permitted(who(), COPS_PERMISSIONS$agent.update),
+          error = function(e) FALSE)))
+          cops_action_button(session$ns("rollout_pause_toggle"),
+            if (isTRUE(paused$paused)) "Resume rollout" else "Pause rollout",
+            icon = shiny::icon(if (isTRUE(paused$paused)) "play" else "pause"),
+            class = if (isTRUE(paused$paused))
+              "btn btn-sm btn-success" else "btn btn-sm btn-warning")
+        else NULL)
       targets <- tryCatch(cops_agent_rollout_targets(),
                           error = function(e) data.frame())
       if (!is.data.frame(targets) || !nrow(targets)) {
-        return(shiny::p(class = "cops-muted",
-          "No registered AVAILABLE releases."))
+        return(tagList(pause_ctl, shiny::p(class = "cops-muted",
+          "No registered AVAILABLE releases.")))
       }
-      tagList(lapply(seq_len(nrow(targets)), function(i) {
+      tagList(pause_ctl, lapply(seq_len(nrow(targets)), function(i) {
         ver <- cops_or_dash(targets$version[i], "")
         st <- tryCatch(cops_agent_rollout_status(ver),
                        error = function(e) list())
@@ -1024,6 +1044,17 @@ cops_agent_server <- function(id, actor) {
               kind = if (isTRUE(st$failed > 0)) "warn" else "info")))
       }))
     })
+
+    # Pause/resume writes the durable flag through the same service the
+    # API route uses (audited, agent.update-capability-gated).
+    shiny::observeEvent(input$rollout_pause_toggle, {
+      cur <- tryCatch(cops_agent_rollout_paused(),
+                      error = function(e) list(paused = FALSE))
+      tryCatch(cops_svc_agent_rollout_pause(!isTRUE(cur$paused),
+                                            actor = who()),
+               error = function(e) NULL)
+      refresh_all()
+    }, ignoreInit = TRUE)
 
     # Shared update request — debounced so preview + dispatch always see
     # the same release/mode/asset tuple.
@@ -1132,9 +1163,15 @@ cops_agent_server <- function(id, actor) {
     output$upd_go_ui <- shiny::renderUI({
       res <- upd_preview_res()
       ok <- isTRUE(res$ok)
+      paused <- isTRUE(tryCatch(cops_agent_rollout_paused()$paused,
+                                error = function(e) FALSE))
       fleet_mode <- identical(upd_inputs_d()$mode, "fleet")
       n <- if (ok && fleet_mode) res$data$counts$eligible %||% 0L else 0L
       shiny::tagList(
+        if (paused)
+          shiny::div(class = "cops-muted",
+            style = "margin-bottom:6px;font-size:10px;line-height:1.4;",
+            "Rollout paused — dispatch is held until resumed."),
         cops_action_button(session$ns("upd_go"),
           if (fleet_mode) sprintf("Update %d agents", n) else "Update agent",
           icon = shiny::icon("upload"), class = "btn btn-sm btn-primary",
@@ -1244,6 +1281,11 @@ cops_agent_server <- function(id, actor) {
         return(cops_ds_alert(res$error$message %||%
                                "fleet update failed", "bad"))
       }
+      if (identical(res$data$state, "PAUSED") || isTRUE(res$paused)) {
+        return(cops_ds_alert(cops_or_dash(res$data$message,
+          "Rollout paused — fleet dispatch not started; in-flight updates continue."),
+          "warn"))
+      }
       if (identical(res$data$state, "DISPATCHING")) {
         return(cops_ds_alert(sprintf(
           "Fleet update dispatching (%s) — %s",
@@ -1288,6 +1330,11 @@ cops_agent_server <- function(id, actor) {
         return(cops_ds_alert(res$error$message %||%
                                "update request failed", "bad"))
       }
+      if (isTRUE(res$paused)) {
+        return(cops_ds_alert(sprintf(
+          "%s not dispatched — rollout is paused; in-flight updates keep running.",
+          cops_or_dash(st$name, "agent")), "warn"))
+      }
       if (isTRUE(res$data$already_current) ||
           !nzchar(cops_or_dash(res$data$job_id, ""))) {
         return(cops_ds_alert(sprintf(
@@ -1322,6 +1369,11 @@ cops_agent_server <- function(id, actor) {
       if (!isTRUE(res$ok)) {
         return(cops_ds_alert(res$error$message %||%
                                "update request failed", "bad"))
+      }
+      if (isTRUE(res$paused)) {
+        return(cops_ds_alert(sprintf(
+          "%s not dispatched — rollout is paused; in-flight updates keep running.",
+          cops_or_dash(st$name, "agent")), "warn"))
       }
       if (identical(st$kind, "profile")) {
         if (isTRUE(res$data$pending)) {

@@ -113,6 +113,26 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
   if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
   result <- switch(cmd,
     "agent-heartbeat" = cops_svc_agent_heartbeat(read_payload(args[2])),
+    # Telemetry push fallback (only reachable when the edge spool write
+    # failed): the payload IS the raw node record, so it feeds straight
+    # through the same splitter the pull sweep uses.  No merge here —
+    # publication stays serialized under the merge lease on the next
+    # cycle, exactly like the spool drain's contract.
+    "agent-telemetry" = {
+      if (!exists("cops_telemetry_push_enabled") ||
+          !isTRUE(cops_telemetry_push_enabled())) {
+        cops_error("not_found", "telemetry push is disabled")
+      } else {
+        res <- cops_process_raw_node_file(args[2])
+        list(ok = TRUE, data = res)
+      }
+    },
+    # Standalone drain — the same pass cops_identity_refresh() runs each
+    # cycle; exposed for ops/debug so a stuck spool can be flushed by hand.
+    "agent-telemetry-drain" = {
+      n <- cops_agent_telemetry_drain()
+      list(ok = TRUE, data = list(applied = n))
+    },
     # Bootstrap-token surface: the ONLY operations a bst-* can drive.
     # Claim redeems it for job-scoped install credentials; progress
     # journals the node-side install stages.  Both are agent-facing —

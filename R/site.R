@@ -225,6 +225,7 @@ cops_site_env <- function() {
     agent_ca_dir = Sys.getenv("COPS_AGENT_CA_DIR", ""),
     mgmt_ca_dir = Sys.getenv("COPS_MGMT_CA_DIR", ""),
     agent_heartbeat_sec = as.integer(Sys.getenv("COPS_AGENT_HEARTBEAT_SEC", "0")),
+    agent_telemetry_push = Sys.getenv("COPS_AGENT_TELEMETRY_PUSH", ""),
     agent_stale_sec = as.integer(Sys.getenv("COPS_AGENT_STALE_SEC", "0")),
     agent_offline_sec = as.integer(Sys.getenv("COPS_AGENT_OFFLINE_SEC", "0")),
     api_base = Sys.getenv("COPS_API_BASE", ""),
@@ -333,6 +334,17 @@ cops_updater_port <- function() {
     port <- suppressWarnings(as.integer(cops_site()$updater_port))
   if (length(port) == 0L || is.na(port) || port < 1L) port <- 3837L
   port
+}
+
+#' Opt-in agent telemetry PUSH ingestion (POST /api/v1/agents/telemetry ->
+#' telemetry_queue spool -> cops_agent_telemetry_drain()).  Default OFF:
+#' push only supplements the pull sweep — the sweep remains the
+#' authoritative reconciliation path.  bin/cops-api honors the same flag
+#' (env var wins, site.yml agent_telemetry_push is the file-level toggle).
+cops_telemetry_push_enabled <- function() {
+  v <- Sys.getenv("COPS_AGENT_TELEMETRY_PUSH", "")
+  if (!nzchar(v)) v <- as.character(cops_site()$agent_telemetry_push %||% "")
+  tolower(trimws(v)) %in% c("1", "true", "yes", "on")
 }
 
 #' Path to a file inside the deployment configuration directory

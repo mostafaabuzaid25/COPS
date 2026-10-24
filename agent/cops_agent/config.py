@@ -434,6 +434,26 @@ class AgentConfig(object):
         except (TypeError, ValueError):
             self.heartbeat_sec = 300
 
+        # Opt-in telemetry PUSH (management-side COPS_AGENT_TELEMETRY_PUSH
+        # must also be on — the edge 404s otherwise).  When enabled the
+        # agent periodically posts the same raw node record its GET /
+        # handler produces to /api/v1/agents/telemetry so management
+        # freshness beats the pull-sweep interval.  The pull sweep stays
+        # the authoritative reconciliation; push only supplements it.
+        # telemetry_push_sec floors at 60s — a full collect_node() is
+        # real work (in-band ipmitool + OS probe), never a hot loop.
+        self.telemetry_push = str(pick(
+            ["COPS_AGENT_TELEMETRY_PUSH"], ["telemetry_push"],
+            "")).lower() in ("1", "true", "yes", "on")
+        try:
+            self.telemetry_push_sec = max(60, int(pick(
+                ["COPS_AGENT_TELEMETRY_PUSH_SEC"], ["telemetry_push_sec"],
+                0) or 0))
+        except (TypeError, ValueError):
+            self.telemetry_push_sec = 0
+        if self.telemetry_push and not self.telemetry_push_sec:
+            self.telemetry_push_sec = 300
+
         # Legacy policy thresholds (login profile process accounting).
         self.head_cpu_pct = int(pick(["COPS_AGENT_HEAD_CPU_PCT",
                                       "COPS_EXPORTER_HEAD_CPU_PCT"],

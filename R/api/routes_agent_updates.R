@@ -73,3 +73,17 @@ cops_route_release_rollout <- function(params, actor) {
   list(ok = TRUE, data = cops_agent_rollout_plan(
     as.character(params$version %||% "")[1L]))
 }
+
+#' Operator rollout pause/resume.  `paused` absent reads the durable
+#' flag; present sets it (agent.update capability).  Pause halts FUTURE
+#' dispatch only — update jobs already in flight keep running; nothing
+#' is recalled.
+cops_route_agents_rollout_pause <- function(params, actor) {
+  if (is.null(params$paused) || !length(params$paused)) {
+    return(list(ok = TRUE, data = cops_agent_rollout_paused()))
+  }
+  raw <- tolower(cops_or_dash(params$paused, ""))
+  cops_svc_agent_rollout_pause(
+    paused = raw %in% c("1", "true", "yes", "on", "paused"),
+    actor = actor)
+}

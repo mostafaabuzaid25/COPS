@@ -158,6 +158,7 @@ node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js
 Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
+Rscript --vanilla tests/test-telemetry-drain.R   # opt-in telemetry push spool/drain/merge-publish
 Rscript --vanilla tests/test-inventory-live-truth.R # live BMC-key inventory sync + placement preservation
 Rscript --vanilla tests/test-jobs-engine.R       # job engine: claim/lease/reaper/cancel/retry/rollup
 Rscript --vanilla tests/test-http-api.R          # in-process /api/v1 incl. job write routes + SSE

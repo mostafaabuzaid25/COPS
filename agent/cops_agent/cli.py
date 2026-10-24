@@ -111,6 +111,7 @@ def cmd_serve(args):
     state = server.agent_state
 
     hb = None
+    tp = None
     if cfg.server:
         from .actions import _canonical_body  # noqa: F401
 
@@ -137,6 +138,17 @@ def cmd_serve(args):
             profile_check_fn=_profile_check)
         hb.start()
 
+        # Opt-in telemetry push — supplements the pull sweep (which stays
+        # authoritative).  Only runs when both sides opted in: the node
+        # flag here, and COPS_AGENT_TELEMETRY_PUSH on the edge.
+        if getattr(cfg, "telemetry_push", False):
+            from .telemetry_push import TelemetryPushLoop
+            tp = TelemetryPushLoop(
+                cfg,
+                lambda: state.identity(
+                    max_age=max(600, int(cfg.heartbeat_sec) * 2)))
+            tp.start()
+
     scheduler.start()
     sys.stderr.write(
         "cops-agent listening on %s:%d (profile=%s version=%s updater=%s)\n"
@@ -150,6 +162,8 @@ def cmd_serve(args):
         scheduler.stop()
         if hb:
             hb.stop()
+        if tp:
+            tp.stop()
     return 0
 
 

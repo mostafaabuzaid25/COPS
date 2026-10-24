@@ -66,6 +66,7 @@ Modular Python package (`agent/cops_agent/`):
 | `actions.py` | action request validation: auth, target binding, expiry, replay |
 | `enroll.py` | `cops-agent setup` — profile + one-time-token enrollment, CSR |
 | `heartbeat.py` | periodic management heartbeat (desired-state pickup) |
+| `telemetry_push.py` | opt-in telemetry push loop (supplements the pull sweep) |
 | `legacy.py` | `GET /`, `/slurm`, `/health`, `/telemetry` compatibility |
 
 ### `cops-updater` (root)
@@ -360,6 +361,53 @@ and backs off 300s after a failure.  On the management side a terminal
 job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
 `desired_version`, stopping the push — retries require a new update job.
 
+### Telemetry push (opt-in, off by default)
+
+`POST /api/v1/agents/telemetry` accepts the SAME raw node record the
+pull sweep's `GET /` fan-out produces, pushed by the agent itself.  It
+exists to lower telemetry freshness below the pull-sweep ceiling —
+push *supplements* the sweep, never replaces it: the sweep remains the
+authoritative reconciliation path, and a dropped push is honest loss,
+never silently fatal.
+
+Both sides must opt in:
+
+- **Management**: `COPS_AGENT_TELEMETRY_PUSH=1` (env, or site.yml
+  `agent_telemetry_push`).  When off, the route returns the same 404
+  `not_found` shape as any unserved edge route — the surface is
+  invisible.
+- **Node**: `telemetry_push: true` in `agent.yml` (env
+  `COPS_AGENT_TELEMETRY_PUSH`) plus an optional `telemetry_push_sec`
+  (env `COPS_AGENT_TELEMETRY_PUSH_SEC`, default 300, floor 60s — a full
+  `collect_node()` runs in-band ipmitool + the OS probe, so it is real
+  work, never a hot loop).  Push cadence is jittered ±25% like the
+  heartbeat.
+
+The push is bound by the same mTLS peer-fingerprint contract as the
+heartbeat (a cert enrolled to asset A can never push as agent B; the
+reported `certificate_fingerprint` must equal the TLS peer's); a
+certificate-less push is accepted only for enrollment stubs presenting a
+valid enrollment credential, exactly like the heartbeat.  Request bodies
+are capped at 8 MiB (413).
+
+Ingestion is decoupled from acceptance: the edge spools each accepted
+record into `telemetry_queue` (agent-registry sqlite) and replies
+`202 {ok, id}`.  `cops_agent_telemetry_drain()` — run each
+`cops_identity_refresh` cycle, or standalone via
+`bin/cops-collect agent-telemetry-drain` — pops the spool, validates
+hostname/collected_at shape, and feeds each record through
+`cops_process_raw_node_file()`, so `collection/ipmi/<host>.json` and
+`collection/ssh/<host>.json` land through the identical splitter as the
+pull path.  A queue row is deleted ONLY on successful processing — a
+collector fault leaves the record queued with `attempts` bumped;
+malformed payloads are dropped (and logged) since they can never
+succeed.  After ≥1 record lands, the drain runs one merge publish under
+the normal `.collect.lock.merge` lease with
+`COPS_COLLECTION_ORIGIN=scheduled` (the UI badge stays LIVE); a
+contended lease is never forced — applied domain files simply publish
+on the next cycle.  Stale windows stamp from the record's
+`collected_at`, never write time.
+
 ### Agent updates
 
 `POST /api/v1/agents/<asset_id>/update` creates a registry job ATTEMPT
@@ -543,6 +591,26 @@ update/profile jobs and reaps stale journal rows — it never
 dispatches.  Completion is evidenced by heartbeats
 (`installed_version` + healthy), one attempt per asset per version —
 a failed asset stays put for operator review instead of retrying.
+
+**Rollout pause.**  The Updates workspace (`Release adoption` panel)
+carries a Pause/Resume rollout control — also reachable as the
+`agents.rollout_pause` API route (`paused` absent reads state) — that
+writes a durable flag file `agent-rollout-paused` beside the agent
+registry (`cops_agent_rollout_pause_path()` /
+`cops_agent_rollout_paused()` in
+`R/services/agent_update_service.R`).  While set, every dispatch
+funnel short-circuits: `cops_svc_agent_update` and
+`cops_svc_agent_update_all` return the structured
+`list(ok = TRUE, paused = TRUE, dispatched = 0)` result, and an
+in-flight `agent.update_all` sweep counts the remaining assets as
+`paused` instead of dispatching them (a fully paused sweep fails
+closed as `ROLLOUT_PAUSED` rather than waiting on children that were
+never created).  Pause halts FUTURE dispatch only — update jobs
+already DISPATCHED keep running and reconciling; the flag never
+recalls or cancels in-flight work.  Both transitions are
+`agent.update`-capability-gated and audited
+(`agent_rollout_pause` / `agent_rollout_resume`), and the paused
+state is always visible on the rollout status display.
 
 #### Agent Updates workspace (Config → Agents → Updates)
 

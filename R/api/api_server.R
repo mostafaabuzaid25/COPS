@@ -53,6 +53,7 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "agents.set_profile"     = cops_route_agents_set_profile(params, actor),
     "releases.register"      = cops_route_release_register(params, actor),
     "releases.rollout"       = cops_route_release_rollout(params, actor),
+    "agents.rollout_pause"   = cops_route_agents_rollout_pause(params, actor),
     # Login-node workload console + policy (Phase 5a)
     "workloads.overview"        = cops_route_workloads_overview(params, actor),
     "workloads.nodes"           = cops_route_workloads_nodes(params, actor),

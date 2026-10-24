@@ -185,6 +185,16 @@ cops_registry_schema <- function() {
       payload TEXT NOT NULL,
       queued_at TEXT NOT NULL
     )",
+    # Opt-in telemetry push spool (COPS_AGENT_TELEMETRY_PUSH): cops-api
+    # writes one row per accepted POST /api/v1/agents/telemetry record;
+    # cops_agent_telemetry_drain() feeds each through
+    # cops_process_raw_node_file() so the merge lease still owns publish.
+    "CREATE TABLE IF NOT EXISTS telemetry_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payload TEXT NOT NULL,
+      queued_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0
+    )",
     "CREATE TABLE IF NOT EXISTS provenance (
       asset_id TEXT NOT NULL REFERENCES assets(asset_id)
         ON DELETE CASCADE,
