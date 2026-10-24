@@ -153,6 +153,43 @@ cops_svc_users_credit_reset <- function(actor, canonical_user_id,
           user = cops_user_get(canonical_user_id = canonical_user_id))
 }
 
+#' Manual credit adjustment — positive or negative delta, ledger kind
+#' 'adjust', reason mandatory, balance clamped to [0,100].
+cops_svc_users_credit_adjust <- function(actor, canonical_user_id,
+                                         delta, reason = NULL, ref = NULL) {
+  if (!cops_is_permitted(actor, "reputation.credit.reset"))
+    return(cops_error("forbidden", "reputation.credit.reset required"))
+  if (!nzchar(cops_or_dash(reason, "")))
+    return(cops_error("invalid_request", "reason is required"))
+  delta <- suppressWarnings(as.integer(delta))
+  if (is.na(delta) || delta == 0L)
+    return(cops_error("invalid_request", "non-zero credit delta required"))
+  user <- cops_user_get(canonical_user_id = canonical_user_id)
+  if (is.null(user)) return(cops_error("not_found", "user not found"))
+  txn <- cops_credit_apply(canonical_user_id, "adjust", delta,
+                           actor = cops_actor_name(actor),
+                           reason = reason, ref = ref,
+                           dedupe_key = paste0(
+                             "adjust|", canonical_user_id, "|",
+                             format(Sys.time(), "%Y%m%d%H%M%OS6")))
+  if (cops_txn_failed(txn))
+    return(cops_error("failed", cops_txn_reason(txn)))
+  tryCatch(cops_audit_log("reputation.credit.adjust",
+                          actor = cops_actor_name(actor),
+                          target = user$network_id,
+                          result = sprintf("%+d: %d->%d", txn$points,
+                                           txn$credit_before,
+                                           txn$credit_after)),
+           error = function(e) NULL)
+  cops_uwarn_lifecycle_send(user, "user_credit_adjustment", txn,
+                            extra = list(
+                              adjustment_type = "Manual adjustment",
+                              adjustment_reason = reason),
+                            actor = cops_actor_name(actor))
+  cops_ok(txn = txn,
+          user = cops_user_get(canonical_user_id = canonical_user_id))
+}
+
 cops_svc_incidents_list <- function(actor, canonical_user_id = NULL,
                                     status = NULL) {
   if (!cops_is_permitted(actor, "user.profile.view"))
@@ -453,6 +490,15 @@ cops_svc_warn_preview <- function(actor, canonical_user_id, template_id,
     cops_incident_get(incident_id) else NULL
   txn <- cops_uwarn_txn_for(inc)
   prev <- cops_user_warning_preview(user, template_id, inc, txn)
+  tpl <- cops_user_warning_template_get(template_id)
+  if (!is.null(tpl) && as.integer(tpl$default_deduction) > 0L &&
+      (is.null(inc) || !identical(inc$status, "confirmed"))) {
+    prev$sendable <- FALSE
+    prev$gate_reason <- paste0(
+      "deduction-bearing notices require a confirmed incident",
+      if (!is.null(inc)) paste0(" (", inc$incident_id, " is ",
+                                inc$status, ")") else "")
+  }
   if (!isTRUE(prev$ok)) return(cops_error("failed", prev$reason))
   tryCatch(cops_audit_log("user.warning.preview",
                           actor = cops_actor_name(actor),

@@ -47,23 +47,33 @@
 .cops-workload-ai-table .cops-ds-form-row { margin: 4px 0; }
 .cops-workload-ai-comm { font-family: monospace; min-width: 180px; }
 
-/* --- Canonical user profile card ----------------------------------------- */
-.cops-usercard-wrap .cops-ds-card-body { padding: 0; }
-.cops-usercard {
-  padding: 22px 24px 18px; max-width: 760px;
+/* --- Canonical user profile card (modal overlay, node-hero style) --------- */
+.cops-usercard { padding: 6px 4px 2px; }
+.cops-usercard-hero {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 18px; padding-bottom: 16px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--cops-border, rgba(127,127,127,.3));
 }
-.cops-usercard-head {
-  display: flex; align-items: center; gap: 14px; margin-bottom: 16px;
+.cops-usercard-hero-left {
+  display: flex; align-items: center; gap: 16px; min-width: 0;
+}
+.cops-usercard-hero-right {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  flex: 0 0 auto;
+}
+.cops-usercard-eyebrow {
+  font: 700 9px/1.4 var(--cops-ds-mono, monospace);
+  letter-spacing: .12em; opacity: .55; margin-bottom: 3px;
 }
 .cops-usercard-avatar {
-  width: 52px; height: 52px; border-radius: 50%;
+  width: 56px; height: 56px; border-radius: 14px;
   background: #2b2b2b; color: #fff;
   display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 17px; letter-spacing: .4px; flex: 0 0 52px;
+  font-weight: 700; font-size: 18px; letter-spacing: .4px; flex: 0 0 56px;
 }
 [data-cops-theme="dark"] .cops-usercard-avatar,
 .cops-dark .cops-usercard-avatar { background: #e8e8e8; color: #111; }
-.cops-usercard-name { font-size: 17px; font-weight: 700; }
+.cops-usercard-name { font-size: 19px; font-weight: 700; line-height: 1.15; }
 .cops-usercard-title { font-size: 13px; opacity: .85; }
 .cops-usercard-net {
   font-size: 12px; opacity: .7; display: flex; align-items: center;
@@ -135,7 +145,8 @@
 }
 .cops-finding-user { padding: 0; font-size: inherit; }
 @media (max-width: 640px) {
-  .cops-usercard { padding: 16px 14px; }
+  .cops-usercard-hero { flex-direction: column; }
+  .cops-usercard-hero-right { align-items: flex-start; }
   .cops-usercard-grid { grid-template-columns: 1fr; }
   .cops-usercard-stats { gap: 20px; flex-wrap: wrap; }
 }

@@ -134,6 +134,16 @@ cops_user_dir_server <- function(id, authenticated, session_user,
              na.rm = TRUE) else 0L
       latest <- if (is.data.frame(incidents) && nrow(incidents))
         as.list(incidents[1, , drop = FALSE]) else NULL
+      # The notice can attach to an incident (required for
+      # deduction-bearing templates); "none" renders an advisory.
+      incident_choices <- c("No incident — advisory notice" = "")
+      if (is.data.frame(incidents) && nrow(incidents)) {
+        lbl <- paste0(incidents$incident_id, " · ", incidents$status,
+                      " · ", cops_or_dash(incidents$policy_name,
+                                         incidents$policy_id))
+        incident_choices <- c(incident_choices,
+                              stats::setNames(incidents$incident_id, lbl))
+      }
       name <- cops_or_dash(u$display_name, u$network_id)
       initials <- toupper(paste0(substr(
         strsplit(trimws(name), "\\s+")[[1L]], 1L, 1L), collapse = ""))
@@ -164,7 +174,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         hit <- credits[credits$txn_id == latest$credit_txn_id, ]
         if (nrow(hit)) latest_ded <- -as.integer(hit$points[1])
       }
-      cops_ds_card(NULL, class = "cops-usercard-wrap",
+      tagList(
         tags$script(HTML(paste0(
           "(function(){",
           "if(!window.jQuery||!window.Shiny)return;",
@@ -175,15 +185,28 @@ cops_user_dir_server <- function(id, authenticated, session_user,
           "Shiny.setInputValue('", ns("userdir_dismissed"),
           "',Math.random(),{priority:'event'});});})();"))),
         div(class = "cops-usercard",
-          div(class = "cops-usercard-head",
-            div(class = "cops-usercard-avatar", initials),
-            div(class = "cops-usercard-who",
-              div(class = "cops-usercard-name", name),
-              div(class = "cops-usercard-title",
-                  cops_or_dash(u$title, "HPC user")),
-              div(class = "cops-usercard-net",
-                  shiny::icon("user"), " ",
-                  cops_or_dash(u$network_id, "—")))),
+          div(class = "cops-usercard-hero",
+            div(class = "cops-usercard-hero-left",
+              div(class = "cops-usercard-avatar", initials),
+              div(class = "cops-usercard-who",
+                div(class = "cops-usercard-eyebrow",
+                    "USER OPERATIONS WORKSPACE"),
+                div(class = "cops-usercard-name", name),
+                div(class = "cops-usercard-title",
+                    cops_or_dash(u$title, "HPC user")),
+                div(class = "cops-usercard-net",
+                    shiny::icon("user"), " ",
+                    cops_or_dash(u$network_id, "—")))),
+            div(class = "cops-usercard-hero-right",
+              div(class = "cops-ds-flex-row cops-ds-drawer-badges",
+                cops_ds_pill(toupper(cat),
+                  if (credit >= 90L) "good" else if (credit >= 75L) "info"
+                  else if (credit >= 50L) "warn" else "bad"),
+                cops_ds_pill(if (verified) "EMAIL VERIFIED"
+                             else "EMAIL UNVERIFIED",
+                             if (verified) "good" else "warn"),
+                cops_ds_pill(toupper(cops_or_dash(u$sync_status, "ok")),
+                  if (identical(u$sync_status, "ok")) "good" else "warn")))),
           div(class = "cops-usercard-grid",
             cell("University email",
                  if (nzchar(cops_or_dash(u$email, ""))) tagList(
@@ -191,16 +214,17 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                    cops_ds_pill(if (verified) "verified" else "unverified",
                                 if (verified) "good" else "warn"))
                  else "Pending sync"),
-            cell("Directory source",
+            cell("Provenance",
                  cops_ds_pill(src_label,
-                              if (identical(u$directory_source, "agent_nss"))
-                                "good" else "neutral")),
+                              if (has_agent) "good" else "neutral")),
+            cell("Department", cops_or_dash(u$department, "Pending sync")),
             cell("Clusters",
                  if (length(clusters)) paste(clusters, collapse = ", ")
                  else "Pending sync"),
             cell("Unix groups",
                  if (length(groups)) paste(groups, collapse = ", ")
-                 else "Pending sync")),
+                 else "Pending sync"),
+            cell("Last sync", cops_or_dash(u$synced_at, "—"))),
           div(class = "cops-usercard-credit",
             div(class = "cops-usercard-credit-top",
               div(class = "cops-usercard-credit-left",
@@ -251,10 +275,10 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                   kv("Last sync", u$synced_at),
                   kv("Sync status", u$sync_status))),
               div(class = "cops-muted cops-usercard-note",
-                "Directory attributes come from authorized read-only ",
-                "LDAP/SSSD lookups on the protected node. Slurm ",
-                "memberships and workload history are synchronized ",
-                "separately."),
+                "Unix identity, groups and Slurm membership come from ",
+                "the protected node's agent. CWRU LDAP contributes ",
+                "directory metadata only — name, email, title and ",
+                "department — and is read-only."),
               if (can_manage())
                 div(class = "cops-inline-form",
                   shiny::textInput(ns("userdir_email"), NULL,
@@ -270,6 +294,11 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                 if (can_send()) shiny::tagList(
                   shiny::selectInput(ns("userdir_tpl"), "Template",
                     choices = cops_user_warning_template_choices()),
+                  shiny::selectInput(ns("userdir_warn_inc"), "Incident",
+                    choices = incident_choices,
+                    selected = if (is.data.frame(incidents) &&
+                                   nrow(incidents))
+                      incidents$incident_id[1] else ""),
                   shiny::actionButton(ns("userdir_warn"), "Preview & Send",
                                       class = "btn-primary"))
                 else cops_ds_pill(
@@ -322,6 +351,15 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                   shiny::numericInput(ns("userdir_reset_target"), "Target",
                                       100, 0, 100),
                   shiny::actionButton(ns("userdir_reset"), "Reset Credit",
+                                      class = "btn-warning")),
+              if (can_reset())
+                div(class = "cops-inline-form",
+                  shiny::numericInput(ns("userdir_adj_delta"), "Δ Credits",
+                                      0, -100, 100),
+                  shiny::textInput(ns("userdir_adj_reason"), NULL,
+                    placeholder = "Adjustment reason (required)"),
+                  shiny::actionButton(ns("userdir_adjust"),
+                                      "Apply Adjustment",
                                       class = "btn-warning"))
               else cops_ds_pill(
                 "Reset disabled — reputation:credit:reset required", "muted"))),
@@ -427,6 +465,61 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     shiny::observeEvent(input$userdir_reset_cancel, {
       reset_pending(NULL)
     }, ignoreInit = TRUE)
+
+    # --- Manual credit adjustment (+/-) --------------------------------------
+    adjust_pending <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$userdir_adjust, {
+      if (!svc_guard("reputation:credit:reset")) return()
+      reason <- trimws(cops_or_dash(input$userdir_adj_reason, ""))
+      if (!nzchar(reason)) {
+        shiny::showNotification("Adjustment reason is required.",
+                                type = "error")
+        return()
+      }
+      delta <- suppressWarnings(as.integer(input$userdir_adj_delta))
+      if (is.na(delta) || delta == 0L) {
+        shiny::showNotification("Enter a non-zero credit delta.",
+                                type = "error")
+        return()
+      }
+      u <- profile()$user
+      if (is.null(u)) return()
+      before <- as.integer(u$reputation_credit)
+      projected <- cops_credit_clamp(before + delta)
+      nonce <- cops_confirm_new_nonce()
+      adjust_pending(list(cuid = selected(), delta = delta,
+                          reason = reason, nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Adjust reputation credit",
+        message = sprintf(paste0(
+            "Adjust credit for %s by %+d (%d/100 -> %d/100)? The ledger ",
+            "records the adjustment permanently."),
+            cops_or_dash(u$network_id, "user"), delta, before, projected),
+        confirm_label = sprintf("Apply %+d", delta),
+        severity = "warning",
+        confirm_id = session$ns("userdir_adjust_confirm"),
+        cancel_id = session$ns("userdir_adjust_cancel"),
+        request_id = nonce)
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$userdir_adjust_confirm, {
+      st <- adjust_pending()
+      if (is.null(st) ||
+          !identical(cops_or_dash(input$userdir_adjust_confirm, ""),
+                     st$nonce)) return()
+      adjust_pending(NULL)
+      res <- cops_svc_users_credit_adjust(who(), st$cuid,
+        delta = st$delta, reason = st$reason)
+      shiny::showNotification(
+        if (isTRUE(res$ok))
+          sprintf("Credit adjusted %+d -> %d/100", res$data$txn$points,
+                  res$data$user$reputation_credit)
+        else cops_or_dash(res$error$message, "adjustment failed"),
+        type = if (isTRUE(res$ok)) "message" else "error")
+      refresh(refresh() + 1)
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$userdir_adjust_cancel, {
+      adjust_pending(NULL)
+    }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_go_warn, {
       shiny::updateTabsetPanel(session, "userdir_ptab",
                                selected = "warnings")
@@ -447,7 +540,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     warn_preview <- shiny::reactiveVal(NULL)
     fire_preview <- function() {
       if (!svc_guard("user:warning:send")) return()
-      res <- cops_svc_warn_preview(who(), selected(), input$userdir_tpl)
+      res <- cops_svc_warn_preview(who(), selected(), input$userdir_tpl,
+                                   incident_id = input$userdir_warn_inc)
       if (isTRUE(res$ok)) warn_preview(res$data$preview)
       else warn_preview(list(error = cops_or_dash(res$error$message,
                                                   "preview failed")))
@@ -480,7 +574,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     })
     shiny::observeEvent(input$userdir_send_confirm, {
       svc_guard("user:warning:send")
-      res <- cops_svc_warn_send(who(), selected(), input$userdir_tpl)
+      res <- cops_svc_warn_send(who(), selected(), input$userdir_tpl,
+                                incident_id = input$userdir_warn_inc)
       warn_preview(NULL)
       if (isTRUE(res$ok)) {
         shiny::showNotification(paste0("Queued ", res$data$message_id),
