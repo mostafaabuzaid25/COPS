@@ -79,7 +79,8 @@ if (scheduled) {
         res$snapshot %||% cops_snmp_failure_snapshot(
           asset, res$profile %||% "generic", res$error,
           cred_state = cops_or_dash(res$credential, "missing"))
-      tryCatch(cops_snmp_write_snapshot(snap), error = function(e) NULL)
+      tryCatch(cops_snmp_write_snapshot(snap), error = function(e)
+        cops_swallow_log("snmp snapshot write", e))
     }
     writeLines(format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
                stamp)

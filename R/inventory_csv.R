@@ -376,6 +376,7 @@ cops_racks_csv_import <- function(path, actor = "operator",
   }
   if (dry_run) return(rep)
 
+  hist_failed <- 0L
   DBI::dbWithTransaction(con, {
     for (p in plan) {
       .cops_placement_set_tx(con, p$asset_id, p$rack, p$ru, p$h,
@@ -389,7 +390,10 @@ cops_racks_csv_import <- function(path, actor = "operator",
           list(hostname = raw$hostname[p$i], rack = p$rack,
                ru = as.character(p$ru), height = as.character(p$h),
                lifecycle_state = "commissioned"),
-          actor, "", now), error = function(e) NULL)
+          actor, "", now), error = function(e) {
+            hist_failed <<- hist_failed + 1L
+            cops_swallow_log("csv import history row", e)
+          })
     }
     # One pending outbox event rides this commit — the file can never be
     # left stale by a crashed/failed post-commit export.
@@ -400,6 +404,7 @@ cops_racks_csv_import <- function(path, actor = "operator",
   sync <- cops_csv_sync_process(NULL, con = con, allow_empty = TRUE)
   rep$applied <- TRUE
   rep$csv_exported <- isTRUE(sync$ok)
+  rep$history_failed <- hist_failed
   rep
 }
 
@@ -495,7 +500,7 @@ cops_csv_sync_process <- function(path = NULL, con = NULL, lock = TRUE,
        WHERE id IN (%s)",
       paste(claimed, collapse = ",")),
       list(status, err_v, cops_registry_now(), proc_v)),
-      error = function(e) NULL)
+      error = function(e) cops_swallow_log("csv sync finish", e))
     invisible(TRUE)
   }
   release <- function() {
@@ -506,7 +511,8 @@ cops_csv_sync_process <- function(path = NULL, con = NULL, lock = TRUE,
       "UPDATE csv_sync_events SET status = 'pending',
           attempts = attempts - 1, updated_at = ?
        WHERE id IN (%s)", paste(claimed, collapse = ",")),
-      list(cops_registry_now())), error = function(e) NULL)
+      list(cops_registry_now())), error = function(e)
+        cops_swallow_log("csv sync release", e))
     invisible(TRUE)
   }
 

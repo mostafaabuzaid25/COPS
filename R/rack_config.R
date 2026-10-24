@@ -171,7 +171,8 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
                                     "device", "type", "KH", "RU", "H"))
   if (mutate && length(extras) &&
       exists("cops_identity_import_inventory", mode = "function")) {
-    tryCatch(cops_identity_import_inventory(frame), error = function(e) NULL)
+    tryCatch(cops_identity_import_inventory(frame), error = function(e)
+      cops_swallow_log("inventory identity import", e))
   }
   # racks.csv is the desired CURRENT inventory: reconcile it into the
   # registry (commission/placement/history/removal) during maintenance of
@@ -187,7 +188,8 @@ cops_inventory_frame <- function(path, mutate = FALSE) {
       as.integer(DBI::dbGetQuery(c, "PRAGMA user_version")[[1]])
     }, error = function(e) 0L)
     if (v < 15L)
-      tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
+      tryCatch(cops_inventory_reconcile(frame), error = function(e)
+        cops_swallow_log("inventory reconcile", e))
   }
   frame <- cops_inventory_derive(frame)
   for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
@@ -212,7 +214,8 @@ cops_inventory_maintenance <- function(path = NULL) {
   # hostname/profile.  Replaces the identity reconciliation sweep — one
   # local pass per dirty mark + interval, never a fleet job.
   if (exists("cops_inventory_live_sync_maybe", mode = "function")) {
-    tryCatch(cops_inventory_live_sync_maybe(path), error = function(e) NULL)
+    tryCatch(cops_inventory_live_sync_maybe(path), error = function(e)
+      cops_swallow_log("inventory live sync", e))
   }
   # Durable outbox drain (v16): any pending/failed csv_sync_events rows
   # — a funnel export that failed after its placement commit, a drained
@@ -221,7 +224,7 @@ cops_inventory_maintenance <- function(path = NULL) {
   # an empty placement set over a populated file.
   if (exists("cops_csv_sync_process", mode = "function")) {
     tryCatch(cops_csv_sync_process(path, allow_empty = FALSE),
-             error = function(e) NULL)
+             error = function(e) cops_swallow_log("csv sync drain", e))
   }
 }
 
@@ -397,7 +400,8 @@ cops_inventory_write <- function(frame, path) {
   # Keep the inventory_rows read model hot on writes — guarded because
   # read_models.R is not sourced in every collector context.
   if (ok && exists("cops_inventory_rows_refresh", mode = "function"))
-    tryCatch(cops_inventory_rows_refresh(path), error = function(e) NULL)
+    tryCatch(cops_inventory_rows_refresh(path), error = function(e)
+      cops_swallow_log("inventory rows refresh", e))
   ok
 }
 

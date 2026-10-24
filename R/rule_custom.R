@@ -422,7 +422,8 @@ cops_custom_rule_run <- function(rule, dry_run = NULL, test_mode = FALSE, con = 
                                    email$body_text, email$body_html,
                                    dedupe_key = paste0(rule$rule_id, ":", result$finished_at),
                                    con = con),
-                 error = function(e) NULL)
+                 error = function(e)
+                   cops_swallow_log("custom rule notify queue", e))
       }
     }
   } else if (!test_mode) {

@@ -407,7 +407,7 @@ cops_notify_agent_liveness <- function(con, assets, prev = NULL) {
         rec <- tryCatch(cops_notify_event_recovery(
           cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", name),
           paste0(name, " agent heartbeat resumed"), con),
-          error = function(e) NULL)
+          error = function(e) cops_swallow_log("notify event recovery", e))
         if (!is.null(rec)) {
           rec$asset_id <- id; rec$agent_id <- cops_or_dash(a$agent_id, "")
           rec$agent_last_seen <- cops_or_dash(a$last_seen, "")
@@ -425,7 +425,7 @@ cops_notify_agent_liveness <- function(con, assets, prev = NULL) {
     if (nzchar(p_host) && !identical(tolower(p_host), tolower(name))) {
       tryCatch(cops_notify_resolve_event(
         cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", p_host), con),
-        error = function(e) NULL)
+        error = function(e) cops_swallow_log("notify resolve rename", e))
     }
     if (identical(cur, "offline") && under_maintenance(name)) {
       # Freeze the tracked state while maintenance covers the node: the alert
@@ -469,7 +469,7 @@ cops_notify_agent_liveness <- function(con, assets, prev = NULL) {
       rec <- tryCatch(cops_notify_event_recovery(
         cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", name),
         paste0(name, " agent heartbeat resumed"), con),
-        error = function(e) NULL)
+        error = function(e) cops_swallow_log("notify event recovery", e))
       if (!is.null(rec)) {
         rec$asset_id <- id; rec$agent_id <- cops_or_dash(a$agent_id, "")
         rec$agent_last_seen <- cops_or_dash(a$last_seen, "")
@@ -487,7 +487,7 @@ cops_notify_agent_liveness <- function(con, assets, prev = NULL) {
     if (!nzchar(host)) next
     tryCatch(cops_notify_resolve_event(
       cops_notify_event_fingerprint("AGENT", "AGENT_OFFLINE", host), con),
-      error = function(e) NULL)
+      error = function(e) cops_swallow_log("notify resolve drop", e))
   }
   list(events = events, state = state)
 }

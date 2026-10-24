@@ -282,12 +282,15 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
     # on the node cycle (rollout-tick) so rollout pacing is unchanged.
     "reconcile-tick" = tryCatch({
       reconciled <- tryCatch(cops_agent_update_jobs_reconcile(),
-                             error = function(e) 0L)
+                             error = function(e) {
+        cops_swallow_log("update jobs reconcile", e); 0L })
       reconciled <- reconciled + tryCatch(
-        cops_agent_profile_jobs_reconcile(), error = function(e) 0L)
+        cops_agent_profile_jobs_reconcile(), error = function(e) {
+          cops_swallow_log("profile jobs reconcile", e); 0L })
       # Seal stale journal rows the lease reaper can't see: node-driven
       # agent.install stages and legacy 'running' rows with no lease.
-      tryCatch(cops_stale_jobs_reap(), error = function(e) 0L)
+      tryCatch(cops_stale_jobs_reap(), error = function(e) {
+        cops_swallow_log("stale jobs reap", e); 0L })
       list(ok = TRUE, data = list(reconciled = reconciled))
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     # Reconcile open update/profile jobs + reap stale journal rows.
@@ -297,14 +300,17 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
       # Reconcile open update jobs first — a DISPATCHED job is only as
       # fresh as the last time someone asked the agent about it.
       reconciled <- tryCatch(cops_agent_update_jobs_reconcile(),
-                             error = function(e) 0L)
+                             error = function(e) {
+        cops_swallow_log("update jobs reconcile", e); 0L })
       # Same pass drains PROFILE_* jobs — the heartbeat-reported effective
       # profile is the completion evidence.
       reconciled <- reconciled + tryCatch(
-        cops_agent_profile_jobs_reconcile(), error = function(e) 0L)
+        cops_agent_profile_jobs_reconcile(), error = function(e) {
+          cops_swallow_log("profile jobs reconcile", e); 0L })
       # Seal stale journal rows the lease reaper can't see: node-driven
       # agent.install stages and legacy 'running' rows with no lease.
-      tryCatch(cops_stale_jobs_reap(), error = function(e) 0L)
+      tryCatch(cops_stale_jobs_reap(), error = function(e) {
+        cops_swallow_log("stale jobs reap", e); 0L })
       list(ok = TRUE, data = list(reconciled = reconciled))
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     "release-register" = {
@@ -485,7 +491,8 @@ if (length(args) > 0 && identical(args[1], "snmp-poll")) {
     result <- cops_snmp_poll_asset(asset, cadence = "all")
     result$snapshot_path <- tryCatch(
       cops_snmp_write_snapshot(result$snapshot %||% result),
-      error = function(e) NULL)
+      error = function(e) {
+        cops_swallow_log("snmp snapshot write", e); NULL })
     result <- cops_redact_secrets(result)
   }
   out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE,

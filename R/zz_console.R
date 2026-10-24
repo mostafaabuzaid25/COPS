@@ -823,7 +823,7 @@ cops_vnc_paste_available <- function(which_fn = NULL) {
   tryCatch({
     writeLines(jsonlite::toJSON(meta, auto_unbox = TRUE), f)
     Sys.chmod(f, mode = "0600")
-  }, error = function(e) NULL)
+  }, error = function(e) cops_swallow_log("console session meta", e))
   invisible(f)
 }
 

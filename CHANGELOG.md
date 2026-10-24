@@ -13,6 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Swallowed-write visibility sweep (batch 2)
+
+- **Maintenance funnel and reconcile ticks**: `cops_identity_import_inventory`,
+  `cops_inventory_reconcile`, `cops_inventory_live_sync_maybe`,
+  `cops_csv_sync_process`, `cops_inventory_rows_refresh`,
+  `cops_snmp_write_snapshot`, and the `reconcile-tick`/`rollout-tick`
+  reconcile/reap calls now log failures via `cops_swallow_log` instead of
+  `error = function(e) NULL` — live-truth chain failures are no longer
+  invisible.
+- **Jobs engine**: a failed `cops_jobs_kick` surfaces `worker_spawn_error`
+  in the submit result; cancel-cascade and `profile.batch` ledger-write
+  failures emit warning job events; retention/rollup/seal/retry-lineage
+  writes log on failure.
+- **Fail-closed lock behavior**: `bin/cops-workload-poll` distinguishes
+  lock contention (normal skip) from acquire exceptions (logged + sweep
+  skipped — it can no longer run unlocked after an error).
+- **Honest result fields**: retire path reports `lifecycle_failed`,
+  CSV import reports `history_failed` — additive fields, no caller
+  breakage.
+- **Fixture fix**: `test-snapshot-history.R` stages FK orphans on a
+  non-FK connection (the real mechanism) instead of violating the
+  constraint on the test connection.
+
 ### Operator-only updates — policy, ring, and canary machinery removed
 
 **User-visible changes**

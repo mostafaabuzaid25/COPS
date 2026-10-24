@@ -345,7 +345,7 @@ cops_collection_lease_heartbeat <- function(lock_dir = NULL, phase = NULL,
     tryCatch({
       cops_write_json_atomic(lease, cops_collection_lease_path(d))
       .cops_lease_heartbeat_last[[d]] <- now
-    }, error = function(e) NULL)
+    }, error = function(e) cops_swallow_log("lease heartbeat", e))
   }
   invisible(TRUE)
 }
@@ -4185,7 +4185,10 @@ cops_merge_collection <- function() {
                  meta = meta),
             live_tmp, compress = FALSE)
     file.rename(live_tmp, file.path(COPS_MERGED_DIR, "live.rds"))
-  }, error = function(e) unlink(live_tmp))
+  }, error = function(e) {
+    cops_swallow_log("live rds publish", e)
+    unlink(live_tmp)
+  })
 
   cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
 
@@ -4448,7 +4451,8 @@ cops_inventory_runtime_facts <- function(nodes) {
         exists("cops_identity_merge_field", mode = "function")) {
       tryCatch(cops_identity_merge_field(asset$asset_id, "bmc_ip", bmc_ip,
                                          source = "agent"),
-               error = function(e) FALSE)
+               error = function(e) {
+                 cops_swallow_log("runtime bmc_ip merge", e); FALSE })
     }
     if (exists("cops_registry_provenance_set", mode = "function")) {
       for (f in c("bmc_user", "bmc_check")) {
@@ -4456,7 +4460,8 @@ cops_inventory_runtime_facts <- function(nodes) {
         if (nzchar(v)) {
           tryCatch(cops_registry_provenance_set(
             asset$asset_id, f, v, source = "agent",
-            confidence = "discovered"), error = function(e) FALSE)
+            confidence = "discovered"), error = function(e) {
+              cops_swallow_log("runtime provenance write", e); FALSE })
         }
       }
     }
@@ -4507,7 +4512,8 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   # written by runtime code.
   if (!slurm_only &&
       exists("cops_inventory_maintenance", mode = "function")) {
-    tryCatch(cops_inventory_maintenance(), error = function(e) NULL)
+    tryCatch(cops_inventory_maintenance(), error = function(e)
+      cops_swallow_log("inventory maintenance", e))
   }
 
   racks <- cops_read_inventory()

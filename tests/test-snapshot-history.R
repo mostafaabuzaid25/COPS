@@ -164,15 +164,26 @@ on.exit(DBI::dbDisconnect(con), add = TRUE)
 now_epoch <- as.integer(Sys.time())
 
 # History rows whose parent snapshot is gone (FK cascade is per-connection)
-# must be swept by prune itself.
-DBI::dbExecute(con, paste(
+# must be swept by prune itself.  Orphans arise when a parent is deleted on a
+# connection without foreign_keys=ON, so stage them that way honestly.
+con_nofk <- cops_sqlite_open(cops_snapshot_db_path())
+DBI::dbExecute(con_nofk, paste(
+  "INSERT INTO snapshot_records",
+  "(snapshot_id,captured_at,captured_epoch,recorded_at,node_count)",
+  "VALUES('s2_orphan','2026-08-31T00:00:00Z',?,'2026-08-31T00:00:00Z',1)"),
+  params = list(now_epoch - 100))
+DBI::dbExecute(con_nofk, paste(
   "INSERT INTO node_history(snapshot_id,node,observed_at,observed_epoch,metric_hash)",
   "VALUES('s2_orphan','orphan-node','2026-08-31T00:00:00Z',?,'h')"),
   params = list(now_epoch - 100))
-DBI::dbExecute(con, paste(
+DBI::dbExecute(con_nofk, paste(
   "INSERT INTO infra_history(snapshot_id,asset,observed_at,observed_epoch,metric_hash)",
   "VALUES('s2_orphan','orphan-pdu','2026-08-31T00:00:00Z',?,'h')"),
   params = list(now_epoch - 100))
+# Deleting the parent on this non-FK connection leaves the children orphaned.
+DBI::dbExecute(con_nofk,
+  "DELETE FROM snapshot_records WHERE snapshot_id='s2_orphan'")
+DBI::dbDisconnect(con_nofk)
 cops_snapshot_prune(con, now_epoch = now_epoch)
 expect(DBI::dbGetQuery(con,
   "SELECT COUNT(*) AS n FROM node_history WHERE snapshot_id='s2_orphan'")$n == 0L,

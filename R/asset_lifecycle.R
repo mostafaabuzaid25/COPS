@@ -306,7 +306,8 @@ cops_asset_recommission <- function(asset_id, actor = "", con = NULL) {
     idempotency_key = cops_job_idem_key("asset.recommission", asset_id),
     created_at = Sys.time(), started_at = Sys.time(),
     updated_at = Sys.time(), finished_at = Sys.time(),
-    message = "asset recommissioned")), error = function(e) NULL)
+    message = "asset recommissioned")), error = function(e)
+      cops_swallow_log("recommission journal write", e))
   # If the row is still in runtime racks.csv (the RETIRED/INVENTORY
   # PRESENT inconsistency), recommission restores inventory membership.
   still_present <- isTRUE(as.integer(a$inventory_present %||% 0L) == 1L)

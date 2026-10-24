@@ -464,6 +464,7 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
   # v15: retirement is a lifecycle transition — the registry asset is
   # decommissioned (cleared placement, never exported, never auto-placed),
   # not merely dropped from the frame.
+  lifecycle_failed <- 0L
   if (exists("cops_asset_lifecycle_set", mode = "function")) {
     con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
                     error = function(e) NULL)
@@ -481,17 +482,22 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
             tryCatch(cops_asset_lifecycle_set(aid, "decommissioned",
               cops_retired_text(actor, "unknown"),
               cops_retired_text(reason, "retired"), con = con),
-              error = function(e) NULL)
+              error = function(e) {
+                lifecycle_failed <<- lifecycle_failed + 1L
+                cops_swallow_log("retire lifecycle decommission", e)
+              })
         }
       }
       if (exists("cops_inventory_rows_refresh", mode = "function"))
         tryCatch(cops_inventory_rows_refresh(con = con, force = TRUE),
-                 error = function(e) NULL)
+                 error = function(e)
+                   cops_swallow_log("retire rows refresh", e))
     }
   }
   committed <- TRUE
   list(ok = TRUE, record = cops_retired_redact(record), path = path,
-       removed_rows = length(matched))
+       removed_rows = length(matched),
+       lifecycle_failed = lifecycle_failed)
 }
 
 cops_retired_node <- function(record) {

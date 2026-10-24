@@ -241,7 +241,8 @@ cops_engine_job_transition <- function(con, job_id, state, stage = NULL,
     "SELECT parent_job_id FROM jobs WHERE id = ?",
     list(job_id))$parent_job_id[1L], error = function(e) "")
   if (nzchar(cops_or_dash(pid, "")))
-    tryCatch(cops_jobs_parent_refresh(con, pid), error = function(e) NULL)
+    tryCatch(cops_jobs_parent_refresh(con, pid), error = function(e)
+      cops_swallow_log("job parent rollup", e))
   invisible(TRUE)
 }
 
@@ -321,8 +322,14 @@ cops_job_submit <- function(type, parameters = list(), actor = "",
     return(list(ok = FALSE, error = "store_error",
                 message = cops_or_dash(err, "job insert failed")))
   }
-  tryCatch(cops_jobs_kick(), error = function(e) NULL)
-  list(ok = TRUE, job_id = job_id, state = "queued")
+  kick_err <- NULL
+  tryCatch(cops_jobs_kick(), error = function(e) {
+    kick_err <<- conditionMessage(e)
+    cops_swallow_log("jobs worker kick", e)
+  })
+  res <- list(ok = TRUE, job_id = job_id, state = "queued")
+  if (!is.null(kick_err)) res$worker_spawn_error <- kick_err
+  res
 }
 
 # --- worker pool -------------------------------------------------------------
@@ -574,7 +581,7 @@ cops_jobs_parent_recover_children <- function(con, parent_id) {
     tryCatch(cops_engine_job_transition(con, parent_id, "cancelled",
       stage = "CANCELLED", event_type = "cancelled",
       message = "cancelled — no ledger children in flight"),
-      error = function(e) NULL)
+      error = function(e) cops_swallow_log("job cancelled seal", e))
   }
   NULL
 }
@@ -687,7 +694,7 @@ cops_jobs_parent_flush <- function() {
   for (pid in pids) {
     if (!is.null(con))
       tryCatch(cops_jobs_parent_refresh(con, pid),
-               error = function(e) NULL)
+               error = function(e) cops_swallow_log("job parent flush", e))
     cops_jobs_parent_undefer(pid)
   }
   if (!is.null(con))
@@ -716,7 +723,8 @@ cops_jobs_refresh_waiting_parents <- function(con) {
     mirror_sql, terminal)), error = function(e) NULL)
   if (is.null(parents) || !nrow(parents)) return(invisible(0L))
   for (p in parents$p)
-    tryCatch(cops_jobs_parent_refresh(con, p), error = function(e) NULL)
+    tryCatch(cops_jobs_parent_refresh(con, p), error = function(e)
+      cops_swallow_log("job waiting-parent refresh", e))
   invisible(nrow(parents))
 }
 
@@ -777,11 +785,27 @@ cops_job_cancel <- function(job_id, actor = "") {
       if (identical(ks, "queued")) {
         tryCatch(cops_engine_job_transition(con, kids$id[i], "cancelled",
           stage = "CANCELLED", event_type = "cancelled",
-          message = "parent cancelled"), error = function(e) NULL)
+          message = "parent cancelled"), error = function(e) {
+            cops_swallow_log("job cancel cascade", e)
+            tryCatch(cops_job_event(jid, event_type = "warning",
+              stage = "CANCELLING",
+              message = sprintf("cancel cascade failed for child %s: %s",
+                                kids$id[i], conditionMessage(e)),
+              con = con), error = function(e2) NULL)
+            NULL
+          })
       } else {
         tryCatch(cops_engine_job_update(con, kids$id[i], list(
           cancel_requested = 1L, updated_at = cops_job_now())),
-          error = function(e) NULL)
+          error = function(e) {
+            cops_swallow_log("job cancel cascade flag", e)
+            tryCatch(cops_job_event(jid, event_type = "warning",
+              stage = "CANCELLING",
+              message = sprintf("cancel flag failed for child %s: %s",
+                                kids$id[i], conditionMessage(e)),
+              con = con), error = function(e2) NULL)
+            NULL
+          })
       }
     }
   }
@@ -826,7 +850,8 @@ cops_job_retry <- function(job_id, actor = "") {
       tryCatch({
         cops_engine_job_update(con2, res$job_id,
           list(retry_of_job_id = as.character(j$id)))
-      }, error = function(e) NULL, finally = {
+      }, error = function(e) cops_swallow_log("job retry lineage", e),
+        finally = {
         tryCatch(DBI::dbDisconnect(con2), error = function(e) NULL)
       })
     }
@@ -894,7 +919,8 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM job_events WHERE job_id IN (
          SELECT j.id FROM jobs j WHERE %s
-         LIMIT %d)", purg, batch)), error = function(e) -1L)
+         LIMIT %d)", purg, batch)), error = function(e) {
+      cops_swallow_log("job clear events purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -903,7 +929,8 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM jobs WHERE id IN (
          SELECT j.id FROM jobs j WHERE %s
-         LIMIT %d)", purg, batch)), error = function(e) -1L)
+         LIMIT %d)", purg, batch)), error = function(e) {
+      cops_swallow_log("job clear jobs purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -912,7 +939,8 @@ cops_jobs_clear_terminal <- function(actor = "", batch = NULL) {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM job_events WHERE id IN (
          SELECT e.id FROM job_events e LEFT JOIN jobs j ON j.id = e.job_id
-         WHERE j.id IS NULL LIMIT %d)", batch)), error = function(e) -1L)
+         WHERE j.id IS NULL LIMIT %d)", batch)), error = function(e) {
+      cops_swallow_log("job clear orphan events purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -942,7 +970,8 @@ cops_jobs_retention <- function(con) {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM job_events WHERE id IN (
          SELECT id FROM job_events WHERE created_at < ? LIMIT %d)",
-      batch), list(ev_cut)), error = function(e) -1L)
+      batch), list(ev_cut)), error = function(e) {
+      cops_swallow_log("job retention events purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -953,7 +982,8 @@ cops_jobs_retention <- function(con) {
          SELECT j.id FROM jobs j WHERE %s
          AND COALESCE(j.completed_at, j.finished_at, j.updated_at) < ?
          LIMIT %d)", cops_jobs_purgeable_where(terminal), batch),
-      list(job_cut)), error = function(e) -1L)
+      list(job_cut)), error = function(e) {
+      cops_swallow_log("job retention jobs purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -963,7 +993,8 @@ cops_jobs_retention <- function(con) {
     n <- tryCatch(DBI::dbExecute(con, sprintf(
       "DELETE FROM job_events WHERE id IN (
          SELECT e.id FROM job_events e LEFT JOIN jobs j ON j.id = e.job_id
-         WHERE j.id IS NULL LIMIT %d)", batch)), error = function(e) -1L)
+         WHERE j.id IS NULL LIMIT %d)", batch)), error = function(e) {
+      cops_swallow_log("job retention orphan events purge", e); -1L })
     if (!isTRUE(n > 0L)) break
     purged <- purged + n
     if (n < batch) break
@@ -1136,14 +1167,18 @@ cops_worker_main <- function(worker_id = NULL, once = FALSE) {
     now_e <- cops_job_now_epoch()
     if (now_e - last_reap > 15) {
       last_reap <- now_e
-      tryCatch(cops_jobs_reap(con), error = function(e) NULL)
-      tryCatch(cops_workers_reap(con), error = function(e) NULL)
+      tryCatch(cops_jobs_reap(con), error = function(e)
+        cops_swallow_log("job reaper", e))
+      tryCatch(cops_workers_reap(con), error = function(e)
+        cops_swallow_log("worker reaper", e))
       tryCatch(cops_jobs_refresh_waiting_parents(con),
-               error = function(e) NULL)
+               error = function(e)
+                 cops_swallow_log("job waiting-parent sweep", e))
     }
     if (now_e - last_retention > 3600) {
       last_retention <- now_e
-      tryCatch(cops_jobs_retention(con), error = function(e) NULL)
+      tryCatch(cops_jobs_retention(con), error = function(e)
+        cops_swallow_log("job retention", e))
     }
     jid <- tryCatch(cops_jobs_claim(con, worker_id), error = function(e) NULL)
     if (is.null(jid)) {
@@ -1165,7 +1200,8 @@ cops_worker_main <- function(worker_id = NULL, once = FALSE) {
                  stage = "FAILED", event_type = "failed",
                  message = conditionMessage(e),
                  fields = list(error_code = "WORKER_ERROR")),
-                 error = function(e2) NULL)
+                 error = function(e2)
+                   cops_swallow_log("job failed-transition", e2))
              })
     cops_worker_heartbeat(con, worker_id)
     if (isTRUE(once)) break

@@ -8378,7 +8378,8 @@ server <- function(input, output, session) {
       if (!session_capability_allowed("inventory:view")) return()
       racks_path <- tryCatch(cops_racks_path(), error = function(e) NULL)
       tryCatch(cops_inventory_live_sync(racks_path),
-               error = function(e) NULL)
+               error = function(e)
+                 cops_swallow_log("export live sync", e))
       if (!is.null(racks_path) && file.exists(racks_path)) {
         writeLines(readLines(racks_path, warn = FALSE), file,
                    useBytes = TRUE)
@@ -8554,7 +8555,8 @@ server <- function(input, output, session) {
     q <- rep[rep$action == "QUARANTINE", , drop = FALSE]
     if (nrow(q)) {
       tryCatch(write.csv(q, paste0(path, ".quarantined.csv"),
-                         row.names = FALSE), error = function(e) NULL)
+                         row.names = FALSE), error = function(e)
+        cops_swallow_log("quarantine csv write", e))
     }
     removeModal()
     if (isTRUE(ok)) {
@@ -9589,7 +9591,8 @@ server <- function(input, output, session) {
     # longer carries the internal bmc_* cells — a file-derived frame
     # would clear assignments on write-back).
     tryCatch(cops_inventory_live_sync_maybe(racks_path, force = TRUE),
-             error = function(e) NULL)
+             error = function(e)
+               cops_swallow_log("edit-modal live sync", e))
     frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     # The live claim key is the AGENT-reported BMC (agent_bmc_ip, v16) —
     # the effective bmc_ip may be an operator assignment that

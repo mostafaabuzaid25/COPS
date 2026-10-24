@@ -34,7 +34,7 @@ cops_monitoring_integration_status <- function(token = "", timeout = 15L, rds = 
     tryCatch({
       saveRDS(df, tmp)
       if (file.exists(tmp)) file.rename(tmp, rds)
-    }, error = function(e) NULL)
+    }, error = function(e) cops_swallow_log("monitoring progress save", e))
   }
 
   empty <- data.frame(

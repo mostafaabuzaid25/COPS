@@ -24,7 +24,8 @@ cops_inventory_counts <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
-  tryCatch(cops_inventory_rows_refresh(con = con), error = function(e) NULL)
+  tryCatch(cops_inventory_rows_refresh(con = con), error = function(e)
+    cops_swallow_log("inventory rows refresh", e))
   r <- tryCatch(DBI::dbGetQuery(con, paste0(
     "SELECT COUNT(*) managed, ",
     "SUM(CASE WHEN COALESCE(rack,'') != '' AND COALESCE(ru,'') != '' ",
@@ -52,7 +53,8 @@ cops_inventory_placement_counts <- function(con = NULL) {
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
-  tryCatch(cops_inventory_rows_refresh(con = con), error = function(e) NULL)
+  tryCatch(cops_inventory_rows_refresh(con = con), error = function(e)
+    cops_swallow_log("inventory rows refresh", e))
   r <- tryCatch(DBI::dbGetQuery(con, paste0(
     "SELECT SUM(CASE WHEN COALESCE(rack,'') != '' ",
     "                  AND COALESCE(ru,'') != '' THEN 1 ELSE 0 END) placed, ",

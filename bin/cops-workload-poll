@@ -80,7 +80,13 @@ if (scheduled) {
   lock <- tryCatch(cops_collection_lock_acquire(
     file.path(COPS_COLLECTION_DIR, ".collect.lock.workload"),
     source = "workload", origin = "scheduled"),
-    error = function(e) NULL)
+    # Contention is a normal skip — another sweep already owns the lock.
+    cops_collection_busy = function(e) NULL,
+    # Any other lock failure must NOT run the sweep unlocked — fail
+    # closed and log it.
+    error = function(e) { cops_swallow_log("workload lock acquire", e)
+                          NULL })
+  if (is.null(lock)) quit(status = 0)
   res <- cops_workload_sweep(cfg = cfg)
   try(cops_collection_lock_release(lock), silent = TRUE)
   if (isTRUE(res$ok)) {
@@ -91,10 +97,26 @@ if (scheduled) {
   quit(status = 0)
 }
 
+lock_busy <- FALSE
 lock <- tryCatch(cops_collection_lock_acquire(
   file.path(COPS_COLLECTION_DIR, ".collect.lock.workload"),
   source = "workload", origin = "manual"),
-  error = function(e) NULL)
+  # Contention is a normal skip — another sweep already owns the lock.
+  cops_collection_busy = function(e) { lock_busy <<- TRUE; NULL },
+  # Any other lock failure must NOT run the sweep unlocked — fail
+  # closed and log it.
+  error = function(e) { cops_swallow_log("workload lock acquire", e)
+                        NULL })
+if (is.null(lock)) {
+  res <- list(ok = FALSE,
+              error = if (lock_busy) "busy" else "lock_unavailable",
+              message = if (lock_busy)
+                "workload sweep skipped — another collection holds the lock"
+                else "workload sweep skipped — collection lock unavailable")
+  if (as_json || !do_write)
+    cat(jsonlite::toJSON(res, auto_unbox = TRUE), "\n")
+  quit(status = if (lock_busy) 0L else 1L)
+}
 fleet <- tryCatch(cops_agent_fleet(), error = function(e) NULL)
 if (nzchar(want_node) && !is.null(fleet) && nrow(fleet)) {
   pick <- function(nm) {
