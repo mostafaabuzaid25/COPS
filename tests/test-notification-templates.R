@@ -197,4 +197,16 @@ for (bad in c("argv", "cmdline", "environment", "env_json", "environ")) {
          sprintf("workload template references %s", bad))
 }
 
+# --- Daily digest: notable events render as a color-coded severity table ----
+r <- cops_notification_render("daily_digest", samples$daily_digest, html = TRUE)
+expect(grepl("cops-table", r$html, fixed = TRUE),
+       "daily digest: notable events table missing")
+expect(grepl(">CRITICAL</span>", r$html, fixed = TRUE) &&
+       grepl(">WARNING</span>", r$html, fixed = TRUE),
+       "daily digest: severity badges missing")
+expect(grepl("#b91c1c", r$html, fixed = TRUE),
+       "daily digest: critical severity colour missing")
+expect(grepl("- [CRITICAL] comp118", r$text, fixed = TRUE),
+       "daily digest: text fallback lost the notable events list")
+
 cat("notification template tests: OK\n")

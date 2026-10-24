@@ -80,23 +80,36 @@ cops_notify_digest_node_counts <- function() {
   list(total = total, healthy = healthy, down = total - healthy)
 }
 
-# One line per currently-open incident with a populated summary, most
+# One row per currently-open incident with a populated summary, most
 # severe first — the "Notable events" section of digest templates.
+# Returns a data.frame (severity/node/event) for the color-coded table;
+# cops_notify_digest_notable_text() renders the same rows for text mail.
 cops_notify_digest_notable <- function(activity, limit = 5L) {
   events <- activity$events
   ok <- activity$open & !is.na(events$summary) & nzchar(events$summary)
   idx <- which(ok)
-  if (!length(idx)) return("No open incidents.")
+  if (!length(idx))
+    return(data.frame(severity = character(0), node = character(0),
+                      event = character(0), stringsAsFactors = FALSE))
   sev <- c(CRITICAL = 1L, HIGH = 2L, WARNING = 3L, INFO = 4L)
   rank <- sev[toupper(as.character(events$severity[idx]))]
   rank[is.na(rank)] <- 5L
   idx <- idx[order(rank, events$first_seen[idx],
                   decreasing = c(FALSE, TRUE), method = "radix")]
   idx <- utils::head(idx, limit)
-  paste(vapply(idx, function(i) {
-    host <- as.character(events$hostname[i])
-    if (is.na(host) || !nzchar(host)) host <- "fleet"
-    paste0("- [", events$severity[i], "] ", host, " — ", events$summary[i])
+  hosts <- as.character(events$hostname[idx])
+  hosts[is.na(hosts) | !nzchar(hosts)] <- "fleet"
+  data.frame(severity = toupper(as.character(events$severity[idx])),
+             node = hosts,
+             event = as.character(events$summary[idx]),
+             stringsAsFactors = FALSE)
+}
+
+cops_notify_digest_notable_text <- function(events_df) {
+  if (is.null(events_df) || !nrow(events_df)) return("No open incidents.")
+  paste(vapply(seq_len(nrow(events_df)), function(i) {
+    paste0("- [", events_df$severity[i], "] ", events_df$node[i],
+           " — ", events_df$event[i])
   }, character(1)), collapse = "\n")
 }
 
@@ -162,7 +175,8 @@ cops_notify_weekly_report <- function(send = FALSE, con = NULL, now = Sys.time()
       "Opened this week: ", count(activity$opened),
       " · Recovered: ", weekly$recovered, "\n",
       "Still open: ", weekly$critical, " critical / ",
-      weekly$high, " high / ", weekly$warning, " warnings\n", notable)
+      weekly$high, " high / ", weekly$warning, " warnings\n",
+      cops_notify_digest_notable_text(notable))
     clusters_summary <- paste(
       paste0("New SSH failures: ", weekly$ssh_failures),
       paste0("New BMC failures: ", weekly$bmc_failures),
@@ -221,8 +235,10 @@ cops_notify_daily_digest <- function(send = FALSE, con = NULL, now = Sys.time(),
     recovered = count(activity$recovered))
   if (isTRUE(send)) {
     nodes <- cops_notify_digest_node_counts()
-    daily_summary <- cops_notify_digest_notable(activity)
+    notable <- cops_notify_digest_notable(activity)
+    daily_summary <- cops_notify_digest_notable_text(notable)
     data <- list(date = today,
+      notable_events = notable,
       generated_at = cops_notify_timestamp(now),
       nodes_total = nodes$total, nodes_healthy = nodes$healthy,
       nodes_down = nodes$down,

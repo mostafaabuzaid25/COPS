@@ -268,7 +268,10 @@ COPS_NOTIFICATION_TEMPLATES <- list(
 #' data the delivery pipeline flattens into each template.
 cops_notify_template_samples <- function() {
   now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
-  common <- list(cops_url = "https://cops.example.edu",
+  sample_host <- tryCatch(as.character(cops_site()$fnd)[1L],
+                          error = function(e) "cops.example.edu")
+  if (!nzchar(sample_host)) sample_host <- "cops.example.edu"
+  common <- list(cops_url = paste0("https://", sample_host),
                  snapshot_timestamp = now, event_id = "EV-SAMPLE-001")
   list(
     access_approved = list(username = "abc123"),
@@ -333,7 +336,14 @@ cops_notify_template_samples <- function() {
       new_critical = "1", new_high = "3", new_warning = "14",
       open_critical = "1", open_high = "4", open_warning = "22",
       alerts_resolved = "9",
-      daily_summary = "1 critical PSU fault on comp118; 3 drained nodes pending review.")),
+      notable_events = data.frame(
+        severity = c("CRITICAL", "HIGH", "WARNING"),
+        node = c("comp118", "gpu07", "login01"),
+        event = c("PSU fault — node entered DOWN",
+                  "GPU utilisation above threshold",
+                  "high load average"),
+        stringsAsFactors = FALSE),
+      daily_summary = "- [CRITICAL] comp118 — PSU fault — node entered DOWN\n- [HIGH] gpu07 — GPU utilisation above threshold\n- [WARNING] login01 — high load average")),
     weekly_digest = c(common, list(
       week_start = format(Sys.Date() - 7, "%Y-%m-%d"),
       week_end = format(Sys.Date(), "%Y-%m-%d"),

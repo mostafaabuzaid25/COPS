@@ -57,10 +57,10 @@ cops_email_message <- function(kind, title, tone, summary,
 
 cops_email_section <- function(title, body = NULL, kv = NULL, table = NULL,
                                bullets = NULL, mono = FALSE, tone = NULL,
-                               tiles = NULL) {
+                               tiles = NULL, events = NULL) {
   list(title = cops_or_dash(title, ""), body = body, kv = kv,
        table = table, bullets = bullets, mono = isTRUE(mono), tone = tone,
-       tiles = tiles)
+       tiles = tiles, events = events)
 }
 
 cops_email_transport_footnote <- "Accepted by local sendmail — not a delivery confirmation"
@@ -113,6 +113,57 @@ cops_email_kv_clean <- function(kv) {
 # Break long separator-joined tokens so narrow cells never overlap.
 cops_email_breakable <- function(x) {
   gsub("([_/:.-])", "\\1&#8203;", cops_escape_html(as.character(x)), perl = TRUE)
+}
+
+#' Color-coded notable-events table: severity renders as a tone badge,
+#' node as a bold mono cell, event as wrapped text — same chrome as
+#' cops_email_table_html so digest tables read as one system.
+cops_email_events_html <- function(events_df) {
+  if (is.null(events_df) || !is.data.frame(events_df) ||
+      !nrow(events_df)) return(list(html = "", omitted = 0L))
+  sev_badge <- function(sev) {
+    t <- COPS_EMAIL_TONES[[cops_email_tone(sev)]] %||%
+      COPS_EMAIL_TONES$info
+    paste0("<span style=\"display:inline-block;padding:2px 8px;",
+      "border-radius:999px;background:", t$bg, ";color:", t$color,
+      ";border:1px solid ", t$border, ";font-size:10px;font-weight:700;",
+      "letter-spacing:.05em;white-space:nowrap\">",
+      cops_escape_html(toupper(cops_or_dash(sev, "?"))), "</span>")
+  }
+  th <- paste0("<th scope=\"col\" width=\"18%\" style=\"padding:8px 6px;",
+    "text-align:left;background:#e2e8f0;font-size:9px;text-transform:uppercase;",
+    "color:#475569\">Severity</th>",
+    "<th scope=\"col\" width=\"24%\" style=\"padding:8px 6px;text-align:left;",
+    "background:#e2e8f0;font-size:9px;text-transform:uppercase;color:#475569\">Node</th>",
+    "<th scope=\"col\" width=\"58%\" style=\"padding:8px 6px;text-align:left;",
+    "background:#e2e8f0;font-size:9px;text-transform:uppercase;color:#475569\">Event</th>")
+  rows <- vapply(seq_len(nrow(events_df)), function(i) {
+    bg <- if (i %% 2L == 0L) "#f8fafc" else "#ffffff"
+    cell <- function(label, content) paste0(
+      "<td data-label=\"", label, "\" style=\"padding:9px 6px;",
+      "border-bottom:1px solid #e2e8f0;white-space:normal;",
+      "overflow-wrap:anywhere;word-break:break-word;\">",
+      content, "</td>")
+    paste0("<tr style=\"background:", bg, "\">",
+      cell("Severity", sev_badge(events_df$severity[i])),
+      cell("Node", paste0("<span class=\"cops-cell-value\" style=\"font-weight:700;",
+                  "color:#0f172a;font-family:Consolas,'Liberation Mono',Menlo,",
+                  "monospace;font-size:12px\">",
+                  cops_escape_html(as.character(events_df$node[i])),
+                  "</span>")),
+      cell("Event", paste0("<span class=\"cops-cell-value\" style=\"color:#334155\">",
+                  cops_escape_html(as.character(events_df$event[i])),
+                  "</span>")),
+      "</tr>")
+  }, "")
+  list(html = paste0(
+    "<div style=\"overflow-x:auto\"><table class=\"cops-table\" role=\"table\"",
+    " width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"",
+    " style=\"width:100%;table-layout:fixed;border-collapse:separate;",
+    "border-spacing:0;border:1px solid #cbd5e1;border-radius:8px;",
+    "overflow:hidden;font-size:12px\"><thead><tr>", th,
+    "</tr></thead><tbody>", paste(rows, collapse = ""),
+    "</tbody></table></div>"), omitted = 0L)
 }
 
 #' A data table: th scope="col", zebra rows, data-label cells (the wrapper's
@@ -213,7 +264,10 @@ cops_email_section_html <- function(sec, link) {
       "overflow-x:auto;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere\">",
       cops_escape_html(as.character(sec$body)), "</pre>")
   }
-  if (!is.null(sec$table)) {
+  if (is.data.frame(sec$events) && nrow(sec$events) > 0L) {
+    tbl <- cops_email_events_html(sec$events)
+    parts <- paste0(parts, tbl$html)
+  } else if (!is.null(sec$table)) {
     tbl <- cops_email_table_html(sec$table)
     parts <- paste0(parts, tbl$html)
     omitted <- tbl$omitted + as.integer(cops_or_dash(sec$omitted, 0L))
@@ -766,7 +820,9 @@ cops_email_build_daily_digest <- function(data) {
       cops_email_section("Fleet", kv = list(
         `Total nodes` = data$nodes_total, Healthy = data$nodes_healthy,
         `Down/critical` = data$nodes_down)),
-      cops_email_section("Notable events", body = data$daily_summary)),
+      cops_email_section("Notable events",
+                         events = data$notable_events,
+                         body = data$daily_summary)),
     link = cops_email_link(data$cops_url),
     footnote = "Open counts include incidents that began before today.")
   msg$subject <- cops_email_subject(msg$tone, "DAILY",
