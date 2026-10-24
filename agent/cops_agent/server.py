@@ -6,6 +6,8 @@ adds the Agent Mode surface:
     GET  /api/v1/agent|health|version|profile|capabilities|identity
     GET  /api/v1/agent/user-activity          (login profile)
     GET  /api/v1/agent/user-lookup?username=  (login profile, read-only NSS)
+    GET  /api/v1/agent/directory-lookup       (read-only anonymous LDAP
+           ?username=&uri=&base=[&attrs=])     search from this node)
     GET  /api/v1/agent/action-status
     GET  /api/v1/slurm/identity|identity-map  (controller profile)
     GET  /api/v1/vms                          (virt_host collector)
@@ -406,6 +408,14 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/agent/user-lookup":
             username = params.get("username", "")
             return self._send_json(ul_mod.api_user_lookup(cfg, username))
+
+        if path == "/api/v1/agent/directory-lookup":
+            return self._send_json(ul_mod.api_directory_lookup(
+                cfg,
+                params.get("username", ""),
+                params.get("uri", ""),
+                params.get("base", ""),
+                params.get("attrs", "")))
 
         if path == "/api/v1/vms":
             return self._send_json(virt_mod.api_vms(cfg))

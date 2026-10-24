@@ -60,6 +60,35 @@ expect_equal(u$email, "jsmith@example.edu",
              "verified email survives directory resync")
 expect_equal(as.integer(u$email_verified), 1L, "verified flag survives")
 
+# --- realm change must not duplicate the same network_id ---------------------
+# Rows written under a different realm hash to a different canonical id;
+# re-sync must update that row (keeping its stored cuid, which incidents
+# and identity links reference) rather than INSERT a second row and die
+# on UNIQUE(network_id).
+rec2 <- cops_user_identity_normalize(
+  list(username = "kwang", uid = 5002, gid = 5002,
+       primary_group = "research", groups = c("research")),
+  source = "agent_nss", node = "login1", cluster = "pioneer")
+old_cuid <- cops_canonical_user_id("kwang", "legacy-realm-xyz")
+expect(old_cuid != cops_canonical_user_id("kwang"),
+       "fixture realms must produce different cuids")
+con <- cops_users_db()
+DBI::dbExecute(con, paste0(
+  "INSERT INTO users (canonical_user_id, network_id, display_name, ",
+  "sync_status, created_at, updated_at) VALUES (?,?,?,?,?,?)"),
+  list(old_cuid, "kwang", "K. Wang", "ok",
+       cops_users_now(), cops_users_now()))
+DBI::dbDisconnect(con)
+cuid2 <- cops_user_upsert(rec2)
+expect_equal(cuid2, old_cuid,
+             "upsert under new realm binds to the stored cuid")
+u2 <- cops_user_get(canonical_user_id = old_cuid)
+expect_equal(as.integer(u2$uid), 5002L, "realm-migrated row updated in place")
+expect_equal(u2$display_name, "K. Wang", "existing display_name kept")
+n2 <- DBI::dbGetQuery(cops_users_db(),
+  "SELECT COUNT(*) n FROM users WHERE lower(network_id)='kwang'")$n
+expect_equal(n2, 1L, "no duplicate row for the same network_id")
+
 # --- credit engine ------------------------------------------------------------
 expect_equal(cops_credit_balance(cuid), 100L, "balance reads 100")
 expect_equal(cops_reputation_category(100), "Good Standing", "category 100")

@@ -276,6 +276,20 @@ cops_user_upsert <- function(rec) {
   existing <- DBI::dbGetQuery(con,
     "SELECT canonical_user_id, email, email_verified, email_source FROM users
      WHERE canonical_user_id = ?", list(cuid))
+  if (nrow(existing) == 0) {
+    # Rows written under a different realm produce a different canonical
+    # id — match the same person by network_id and keep their stored id
+    # (incidents, identity links and notice logs reference it) rather
+    # than INSERT a duplicate row that violates UNIQUE(network_id).
+    alt <- DBI::dbGetQuery(con,
+      "SELECT canonical_user_id, email, email_verified, email_source FROM users
+       WHERE lower(network_id) = lower(?) LIMIT 1",
+      list(trimws(rec$network_id)))
+    if (nrow(alt)) {
+      existing <- alt
+      cuid <- alt$canonical_user_id[1]
+    }
+  }
   is_new <- nrow(existing) == 0
   # A directory/admin-verified email is never clobbered by a sync that
   # carries no email attribute.
@@ -311,14 +325,21 @@ cops_user_upsert <- function(rec) {
              cops_users_na(rec$ldap_dn),
              now, cops_or_dash(rec$sync_status, "ok"), now, cuid))
     } else {
+    # A username-shaped display_name (NSS with no gecos) is a fallback,
+    # not a fact — it must not overwrite a real stored name.
     DBI::dbExecute(con, paste0(
-      "UPDATE users SET display_name=?, email=?, email_verified=?, ",
+      "UPDATE users SET display_name=CASE WHEN NULLIF(?,'') IS NULL ",
+      "OR lower(?)=lower(network_id) THEN display_name ELSE ? END, ",
+      "email=?, email_verified=?, ",
       "email_source=?, title=?, department=?, uid=?, gid=?, primary_group=?, ",
       "groups_json=?, slurm_json=?, clusters_json=?, directory_source=?, ",
       "ldap_dn=COALESCE(?,ldap_dn), ",
       "synced_at=?, sync_status=?, training_json=?, updated_at=? ",
       "WHERE canonical_user_id=?"),
-      list(cops_users_na(rec$display_name), cops_users_na(email),
+      list(cops_users_na(rec$display_name),
+           cops_users_na(rec$display_name),
+           cops_users_na(rec$display_name),
+           cops_users_na(email),
            email_verified, cops_users_na(email_source),
            cops_users_na(rec$title), cops_users_na(rec$department),
            cops_users_naint(rec$uid), cops_users_naint(rec$gid),
