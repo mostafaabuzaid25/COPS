@@ -77,8 +77,6 @@ cops_workload_ui <- function(id) {
         shiny::uiOutput(ns("workload_users_body"))),
       shiny::tabPanel("Processes & Workloads", value = "processes",
         shiny::uiOutput(ns("workload_processes_body"))),
-      shiny::tabPanel("Resource Usage", value = "trends",
-        shiny::uiOutput(ns("workload_trends_body"))),
       shiny::tabPanel("Violations", value = "violations",
         shiny::uiOutput(ns("workload_violations_body"))),
 
@@ -196,11 +194,15 @@ cops_workload_server <- function(id, authenticated, session_user,
       scope_txt <- if (length(scope_parts))
         paste(scope_parts, collapse = " · ") else "scope: all profiles"
 
-      tagList(
+      hdr <- tagList(
         div(class = "cops-workload-toolbar",
           selectInput(ns("workload_node"), "Node",
                       choices = node_choices(), selected = sel_node,
                       width = "220px"),
+          selectInput(ns("workload_overview_hours"), "Window",
+                      choices = c("6 hours" = 6L, "24 hours" = 24L,
+                                  "7 days" = 168L),
+                      selected = 24L, width = "130px"),
           div(class = "cops-workload-freshness", freshness)),
         cops_ds_alert(
           "CPU % is ps lifetime-average of one core — 400 % ≈ 4 cores averaged over the process lifetime, not an instantaneous reading",
@@ -218,36 +220,173 @@ cops_workload_server <- function(id, authenticated, session_user,
           cops_ds_kpi("High-resource workloads", hi,
                       kind = if (hi > 0) "warn" else "good"),
           cops_ds_kpi("Active violations", active_viol,
-                      kind = if (active_viol > 0) "bad" else "good")),
-        # Per-node 24h history — one card per scope node (capped at 8;
-        # the Trends tab holds longer ranges and the full fleet).
+                      kind = if (active_viol > 0) "bad" else "good")))
+        # Per-node cards — descriptive stats over the selected window
+        # (capped at 8 nodes; Processes & Workloads carries the full
+        # fleet).  Window applies to the trend-derived figures; "now"
+        # values come from each node's latest sample.
+        hrs <- suppressWarnings(
+          as.integer(input$workload_overview_hours %||% 24L))
+        if (!is.finite(hrs) || hrs < 1L) hrs <- 24L
+        win_lbl <- if (hrs > 24L)
+          sprintf("%dd", hrs %/% 24L) else sprintf("%dh", hrs)
+
+        # Reputation lookup shared by the usage bars and the violator
+        # cards — keyed by network id; absent profiles render no pill.
+        rep_map <- new.env(parent = emptyenv())
+        rep_pill <- function(uname) {
+          if (!exists("map", envir = rep_map)) return(NULL)
+          m <- rep_map$map
+          hit <- m[tolower(cops_or_dash(m$network_id, "")) ==
+                   tolower(cops_or_dash(uname, "")), , drop = FALSE]
+          if (!nrow(hit)) return(NULL)
+          cr <- suppressWarnings(as.integer(hit$reputation_credit[1]))
+          if (is.na(cr)) return(NULL)
+          cat <- cops_reputation_category(cr)
+          cops_ds_pill(sprintf("%d %s", cr, cat),
+                       if (cr >= 90L) "good" else if (cr >= 75L) "info"
+                       else if (cr >= 50L) "warn" else "bad")
+        }
+        # Horizontal bar list — df rows carry a label column, a numeric
+        # value column, and a fmt(value, row) -> display string.
+        bar_list <- function(df, val, fmt, label_key = "user") {
+          if (!is.data.frame(df) || !nrow(df))
+            return(div(class = "cops-muted", "—"))
+          mx <- max(as.numeric(df[[val]]), na.rm = TRUE)
+          if (!is.finite(mx) || mx <= 0) mx <- 1
+          div(lapply(seq_len(nrow(df)), function(i) {
+            pct <- round(100 * as.numeric(df[[val]][i]) / mx)
+            div(class = "cops-workload-bar-row",
+              span(class = "cops-workload-bar-label",
+                   df[[label_key]][i], " ",
+                   rep_pill(df[[label_key]][i])),
+              div(class = "cops-workload-bar",
+                  div(class = "cops-workload-bar-fill",
+                      style = sprintf("width:%d%%", pct))),
+              span(class = "cops-workload-bar-val",
+                   fmt(as.numeric(df[[val]][i]), df[i, ])))
+          }))
+        }
+        fmt_wall <- function(s, row = NULL) {
+          s <- suppressWarnings(as.numeric(s))
+          if (!is.finite(s) || s < 0) return("—")
+          if (s >= 86400) sprintf("%dd %dh", floor(s / 86400),
+                                  floor(s %% 86400 / 3600))
+          else if (s >= 3600) sprintf("%dh %dm", floor(s / 3600),
+                                      floor(s %% 3600 / 60))
+          else if (s >= 60) sprintf("%dm", floor(s / 60))
+          else sprintf("%ds", floor(s))
+        }
+
+        node_cards <- NULL
         if (is.data.frame(latest) && nrow(latest)) {
-          hosts <- utils::head(unique(as.character(latest$node)), 8L)
-          cards <- lapply(hosts, function(h) {
-            tr <- tryCatch(cops_svc_workload_trend(who(), h, 24L),
+          hosts <- unique(as.character(latest$node))
+          hosts <- hosts[!is.na(hosts) & nzchar(hosts)]
+          node_cards <- lapply(utils::head(hosts, 8L), function(h) {
+            cur <- latest[latest$node == h, , drop = FALSE][1L, ]
+            tr <- tryCatch(cops_svc_workload_trend(who(), h, hrs),
                            error = function(e) NULL)
             df <- if (isTRUE(tr$ok)) tr$data$trend else data.frame()
-            hist <- NULL
-            if (is.data.frame(df) && nrow(df)) {
-              epoch <- suppressWarnings(as.numeric(as.POSIXct(
-                paste0(df$hour, ":00:00"),
-                format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")))
-              hist <- data.frame(
-                observed_epoch = epoch,
-                load_1 = suppressWarnings(as.numeric(df$load1)),
-                memory_pct = suppressWarnings(
-                  as.numeric(df$memory_used_pct)))
+            stat <- function(v, fmt_fn = identity, na = "—") {
+              v <- suppressWarnings(as.numeric(v))
+              v <- v[is.finite(v)]
+              if (!length(v)) na else fmt_fn(v)
             }
+            pct <- function(v) sprintf("%.0f %%", v)
+            ld <- function(v) format(round(v, 1), trim = TRUE)
+            rows <- list(
+              cops_ds_kv("Load now", stat(cur$load1, ld)),
+              cops_ds_kv("Memory now", stat(cur$memory_used_pct, pct)),
+              cops_ds_kv("Sessions",
+                         stat(cur$session_count, as.integer)),
+              cops_ds_kv("Active users",
+                         stat(cur$user_count, as.integer)))
+            if (is.data.frame(df) && nrow(df))
+              rows <- c(rows, list(
+                cops_ds_kv(sprintf("Avg load (%s)", win_lbl),
+                           stat(mean(df$load1, na.rm = TRUE), ld)),
+                cops_ds_kv(sprintf("Peak load (%s)", win_lbl),
+                           stat(max(df$load1, na.rm = TRUE), ld)),
+                cops_ds_kv(sprintf("Avg memory (%s)", win_lbl),
+                           stat(mean(df$memory_used_pct,
+                                     na.rm = TRUE), pct)),
+                cops_ds_kv(sprintf("Peak memory (%s)", win_lbl),
+                           stat(max(df$memory_used_pct,
+                                    na.rm = TRUE), pct))))
             div(class = "cops-workload-node-card",
               div(class = "cops-workload-node-card-head", strong(h)),
-              if (is.null(hist))
-                div(class = "cops-muted", "No samples yet.")
-              else tagList(
-                cops_history_chart_svg(hist, "load_1"),
-                cops_history_chart_svg(hist, "memory_pct")))
+              do.call(cops_ds_dl,
+                      c(rows, list(class = "cops-workload-node-stats"))),
+              if (!is.data.frame(df) || !nrow(df))
+                div(class = "cops-muted",
+                    sprintf("No samples in the %s window.", win_lbl)))
           })
-          div(class = "cops-workload-trend-grid", cards)
-        })
+        }
+
+        # Usage leaderboards — latest sample, selected scope.
+        tops <- tryCatch({
+          pg <- cops_workload_users_page(
+            params = list(node = sel_node, limit = 5,
+                          sort = "cpu_pct", direction = "desc"),
+            reveal_users = can_reveal())
+          pg$rows
+        }, error = function(e) data.frame())
+        rss <- tops
+        if (is.data.frame(rss) && nrow(rss))
+          rss <- rss[order(-as.numeric(rss$rss_bytes)), , drop = FALSE]
+
+        # Violator leaderboards — all findings in scope, ranked by
+        # frequency and by summed wall time.
+        viol <- tryCatch(
+          cops_workload_top_violators(sel_node, can_reveal()),
+          error = function(e) data.frame())
+        v_freq <- v_wall <- data.frame()
+        if (is.data.frame(viol) && nrow(viol)) {
+          viol$wall_s <- suppressWarnings(as.numeric(viol$wall_s))
+          viol$findings <- suppressWarnings(as.numeric(viol$findings))
+          v_freq <- utils::head(
+            viol[order(-viol$findings, -viol$wall_s), ], 5L)
+          v_wall <- utils::head(
+            viol[order(-viol$wall_s, -viol$findings), ], 5L)
+        }
+
+        # One reputation fetch covering every visible subject.
+        subj <- unique(c(if (is.data.frame(tops) && nrow(tops))
+                           cops_or_dash(tops$user, character(0)),
+                         if (is.data.frame(viol) && nrow(viol) &&
+                             can_reveal())
+                           cops_or_dash(viol$subject, character(0))))
+        subj <- subj[nzchar(subj)]
+        if (length(subj)) {
+          r <- tryCatch(cops_svc_users_reputation(who(), subj),
+                        error = function(e) NULL)
+          if (isTRUE(r$ok)) rep_map$map <- r$data$reputation
+        }
+
+        boards <- tagList(
+          if (length(node_cards))
+            div(class = "cops-workload-trend-grid", node_cards),
+          div(class = "cops-workload-trend-grid",
+            cops_ds_card(title = "Top users by CPU",
+              bar_list(tops, "cpu_pct",
+                       function(v, r) sprintf("%.0f %%", v))),
+            cops_ds_card(title = "Top users by RSS",
+              bar_list(rss, "rss_bytes",
+                       function(v, r) sprintf("%.1f GiB",
+                                              v / 1024^3)))),
+          div(class = "cops-workload-trend-grid",
+            cops_ds_card(title = "Top violators — frequency",
+              bar_list(v_freq, "findings", function(v, r)
+                sprintf("%d %s · %s", as.integer(v),
+                        if (as.integer(v) == 1L) "violation" else "violations",
+                        fmt_wall(r$wall_s)), label_key = "subject")),
+            cops_ds_card(title = "Top violators — wall time",
+              bar_list(v_wall, "wall_s", function(v, r)
+                sprintf("%s · %d %s", fmt_wall(v), as.integer(r$findings),
+                        if (as.integer(r$findings) == 1L)
+                          "violation" else "violations"),
+                label_key = "subject"))))
+        tagList(hdr, boards)
     })
 
     # -- Active Users ----------------------------------------------------------
@@ -392,104 +531,6 @@ cops_workload_server <- function(id, authenticated, session_user,
           if (nzchar(cops_or_dash(row$finding_state, "")))
             div(class = "cops-muted",
               sprintf("Policy state: %s", row$finding_state))))
-    })
-
-    # -- Resource Usage (trends) --------------------------------------------------
-    output$workload_trends_body <- shiny::renderUI({
-      req(input$workload_tabs == "trends")
-      tagList(
-        div(class = "cops-workload-toolbar",
-          selectInput(ns("workload_trend_node"), "Node",
-                      choices = node_choices(), width = "200px"),
-          selectInput(ns("workload_trend_hours"), "Range",
-                      choices = c("6 hours" = 6L, "24 hours" = 24L,
-                                  "7 days" = 168L),
-                      selected = 24L, width = "140px")),
-        div(class = "cops-muted",
-          paste("Whole-node load and memory are node-level aggregates;",
-                "per-user rows sum all of a user's processes;",
-                "per-process CPU % is the ps lifetime average, not an",
-                "instantaneous utilization reading.")),
-        uiOutput(ns("workload_trend_charts")))
-    })
-
-    output$workload_trend_charts <- shiny::renderUI({
-      req(input$workload_trend_node)
-      res <- tryCatch(cops_svc_workload_trend(who(),
-                        input$workload_trend_node,
-                        input$workload_trend_hours %||% 24L),
-                      error = function(e) NULL)
-      if (!isTRUE(res$ok))
-        return(cops_ds_alert(
-          res$error$message %||% "trend unavailable", "warn"))
-      tr <- res$data$trend
-      if (!is.data.frame(tr) || !nrow(tr))
-        return(div(class = "cops-muted", "No samples in range."))
-      epoch <- suppressWarnings(as.numeric(as.POSIXct(
-        paste0(tr$hour, ":00:00"), format = "%Y-%m-%dT%H:%M:%S",
-        tz = "UTC")))
-      hist <- data.frame(observed_epoch = epoch,
-                         load_1 = as.numeric(tr$load1),
-                         memory_pct = as.numeric(tr$memory_used_pct))
-      # Top-5 users from the node's latest sample.
-      tops <- tryCatch({
-        pg <- cops_workload_users_page(
-          params = list(node = input$workload_trend_node, limit = 5,
-                        sort = "cpu_pct", direction = "desc"),
-          reveal_users = can_reveal())
-        pg$rows
-      }, error = function(e) data.frame())
-      bar_list <- function(df, val, unit) {
-        if (!nrow(df)) return(div(class = "cops-muted", "—"))
-        mx <- max(as.numeric(df[[val]]), na.rm = TRUE)
-        if (!is.finite(mx) || mx <= 0) mx <- 1
-        div(lapply(seq_len(nrow(df)), function(i) {
-          pct <- round(100 * as.numeric(df[[val]][i]) / mx)
-          div(class = "cops-workload-bar-row",
-            span(class = "cops-workload-bar-label",
-                 df$user[i], " ", rep_pill(df$user[i])),
-            div(class = "cops-workload-bar",
-                div(class = "cops-workload-bar-fill",
-                    style = sprintf("width:%d%%", pct))),
-            span(class = "cops-workload-bar-val",
-                 sprintf("%s %s",
-                         format(round(as.numeric(df[[val]][i]), 1),
-                                trim = TRUE), unit)))
-        }))
-      }
-      rss <- tops
-      if (nrow(rss))
-        rss <- rss[order(-as.numeric(rss$rss_bytes)), , drop = FALSE]
-      # Reputation lookup for the users shown — keyed by network id; absent
-      # profiles simply render no pill (users may predate identity sync).
-      rep_map <- tryCatch({
-        r <- cops_svc_users_reputation(who(),
-                                       cops_or_dash(tops$user, character(0)))
-        if (isTRUE(r$ok)) r$data$reputation else NULL
-      }, error = function(e) NULL)
-      rep_pill <- function(uname) {
-        if (is.null(rep_map)) return(NULL)
-        hit <- rep_map[tolower(cops_or_dash(rep_map$network_id, "")) ==
-                       tolower(cops_or_dash(uname, "")), , drop = FALSE]
-        if (!nrow(hit)) return(NULL)
-        cr <- suppressWarnings(as.integer(hit$reputation_credit[1]))
-        if (is.na(cr)) return(NULL)
-        cat <- cops_reputation_category(cr)
-        cops_ds_pill(sprintf("%d %s", cr, cat),
-                     if (cr >= 90L) "good" else if (cr >= 75L) "info"
-                     else if (cr >= 50L) "warn" else "bad")
-      }
-      tagList(
-        div(class = "cops-workload-trend-grid",
-          div(class = "cops-node-history-chart-card",
-              cops_history_chart_svg_multi(hist,
-                                           c("load_1", "memory_pct")))),
-        div(class = "cops-workload-trend-grid",
-          cops_ds_card(title = "Top users by CPU", bar_list(tops, "cpu_pct", "%")),
-          cops_ds_card(title = "Top users by RSS",
-                       if (nrow(rss))
-                         bar_list(rss, "rss_bytes", "B") else
-                         div(class = "cops-muted", "—"))))
     })
 
     # -- Violations ---------------------------------------------------------------

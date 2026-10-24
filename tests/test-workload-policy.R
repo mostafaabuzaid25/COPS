@@ -588,4 +588,50 @@ expect(is.finite(as.numeric(tr$load1[1L])) &&
        is.finite(as.numeric(tr$memory_used_pct[1L])),
        "trend aggregates carry finite load/memory values")
 
+# --- Top violators rollup ---------------------------------------------------
+# Overview ranks users by finding frequency and summed wall time
+# (resolved_at|last_seen - first_seen).  Seed an isolated node so earlier
+# sweep findings can't pollute the rollup.
+con5 <- wdb()
+mk_finding <- function(id, user, uid, first, last, resolved = NA,
+                       sev = "HIGH", occ = 1L) {
+  DBI::dbExecute(con5, paste0(
+    "INSERT INTO workload_findings (finding_id, policy_id, policy_type, ",
+    "node, user, uid, pid, comm, state, severity, first_seen, last_seen, ",
+    "resolved_at, occurrences, evidence_json, fingerprint, event_id) ",
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+    params = list(id, "t_viol", "cpu", "v-node", user, uid, 1L, "x",
+                  if (is.na(resolved)) "firing" else "resolved",
+                  sev, first, last, resolved, occ, "{}", id, NA))
+}
+mk_finding("vf1", "alice", 101L, "2026-01-01T00:00:00Z",
+           "2026-01-01T02:00:00Z")              # 2h wall, firing
+mk_finding("vf2", "alice", 101L, "2026-01-02T00:00:00Z",
+           "2026-01-02T00:30:00Z", "2026-01-02T01:00:00Z")  # 1h resolved
+mk_finding("vf3", "bob", 102L, "2026-01-01T00:00:00Z",
+           "2026-01-01T10:00:00Z")              # 10h wall, 1 finding
+mk_finding("vf4", NA, 103L, "2026-01-01T00:00:00Z",
+           "2026-01-01T00:05:00Z")              # uid-only subject
+
+v <- cops_workload_top_violators("v-node", reveal_users = TRUE, con = con5)
+expect_equal(nrow(v), 3L, "rollup groups findings per subject")
+va <- v[v$subject == "alice", ]
+expect_equal(va$findings, 2L, "alice has two findings")
+expect_equal(as.numeric(va$wall_s), 3 * 3600,
+             "alice wall = 2h firing + 1h resolved")
+vb <- v[v$subject == "bob", ]
+expect_equal(as.numeric(vb$wall_s), 10 * 3600, "bob wall = 10h")
+expect_equal(vb$worst_severity, "HIGH", "worst severity surfaces")
+expect(v[v$uid == 103L, "subject"] == "uid:103",
+       "uid-only findings group under a uid: subject")
+vm <- cops_workload_top_violators("v-node", reveal_users = FALSE, con = con5)
+expect(all(grepl("^uid:", vm$subject)),
+       "masked rollup never leaks usernames")
+expect_equal(vm$subject[vm$uid == 101L], "uid:101",
+             "masked subject is uid:N like the findings table")
+vf_ord <- v[order(-v$findings, -v$wall_s), ]
+vw_ord <- v[order(-v$wall_s, -v$findings), ]
+expect_equal(vf_ord$subject[1], "alice", "frequency ranks alice first")
+expect_equal(vw_ord$subject[1], "bob", "wall time ranks bob first")
+
 cat("workload policy tests: OK\n")

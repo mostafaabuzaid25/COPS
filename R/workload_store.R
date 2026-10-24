@@ -443,6 +443,42 @@ cops_workload_findings_page <- function(con = NULL, params = list(),
   page
 }
 
+#' Per-user violation rollup for the Overview leaderboards.  Frequency is
+#' the count of distinct findings; wall time sums each finding's
+#' first_seen → resolved_at|last_seen span.  Masked viewers get uid:N
+#' subjects — the same mask the findings table renders.
+cops_workload_top_violators <- function(node = NULL, reveal_users = FALSE,
+                                        con = NULL) {
+  own <- is.null(con)
+  if (own) {
+    con <- cops_workload_db()
+    on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  }
+  cops_workload_init_db(con)
+  wh <- "1=1"; pr <- list()
+  node <- cops_or_dash(node, "")
+  if (nzchar(node)) { wh <- "node = ?"; pr <- list(as.character(node)) }
+  df <- tryCatch(DBI::dbGetQuery(con, sprintf(paste0(
+    "SELECT COALESCE(NULLIF(user, ''), 'uid:' || CAST(uid AS TEXT)) ",
+    "  AS subject, uid, COUNT(*) AS findings, ",
+    "  COALESCE(SUM(occurrences), 0) AS firings, ",
+    "  COALESCE(SUM(MAX(0, CAST(strftime('%%s', COALESCE(resolved_at, ",
+    "      last_seen)) AS INTEGER) - CAST(strftime('%%s', first_seen) ",
+    "      AS INTEGER))), 0) AS wall_s, ",
+    "  MAX(CASE severity WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 ",
+    "      WHEN 'WARNING' THEN 2 WHEN 'INFO' THEN 1 ELSE 0 END) AS sev_rank ",
+    "FROM workload_findings WHERE %s ",
+    "  AND (COALESCE(user, '') != '' OR uid IS NOT NULL) ",
+    "GROUP BY subject"), wh), params = pr),
+    error = function(e) data.frame())
+  if (!is.data.frame(df) || !nrow(df)) return(data.frame())
+  sev_lbl <- c("—", "INFO", "WARNING", "HIGH", "CRITICAL")
+  df$worst_severity <- sev_lbl[pmin(as.integer(df$sev_rank) + 1L, 5L)]
+  if (!isTRUE(reveal_users))
+    df$subject <- sprintf("uid:%s", ifelse(is.na(df$uid), "?", df$uid))
+  df
+}
+
 cops_workload_finding <- function(finding_id, con = NULL,
                                   reveal_users = FALSE) {
   own <- is.null(con)
