@@ -27,7 +27,8 @@ cops_svc_users_list <- function(actor, search = NULL) {
 }
 
 #' Lightweight reputation read-out for a set of network ids — used by the
-#' Resource Usage tab to annotate top consumers with credit standing.
+#' workload Overview leaderboards to annotate top consumers with credit
+#' standing.
 cops_svc_users_reputation <- function(actor, network_ids) {
   if (!cops_is_permitted(actor, "user.profile.view"))
     return(cops_error("forbidden", "user.profile.view required"))

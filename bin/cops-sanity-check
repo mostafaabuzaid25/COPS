@@ -320,6 +320,9 @@ check_r_sources <- function() {
     m <- gregexpr("(?:library|require)\\s*\\(\\s*([A-Za-z0-9.]+)", txt, perl = TRUE)
     m2 <- gregexpr("([A-Za-z0-9.]+)::", txt, perl = TRUE)
     for (i in seq_along(txt)) {
+      # Comment lines (roxygen or plain) cannot declare dependencies —
+      # e.g. `attr:: base64` in an LDIF docstring is not a package call.
+      if (grepl("^\\s*#", txt[i])) next
       reg <- regmatches(txt[i], m[i])[[1]]
       if (length(reg) > 0) {
         pkg <- sub("(?:library|require)\\s*\\(\\s*", "", reg[1], perl = TRUE)
