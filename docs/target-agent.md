@@ -612,6 +612,15 @@ recalls or cancels in-flight work.  Both transitions are
 (`agent_rollout_pause` / `agent_rollout_resume`), and the paused
 state is always visible on the rollout status display.
 
+**Rollout policy.**  Rollout dispatch targets only full release
+versions — `.devN`/prerelease builds are development/canary artifacts
+and are never fleet targets.  There is no canary staging sequence:
+when the operator orders a rollout the sweep dispatches, and
+verification compares outcomes after the fact.  Rollout reporting
+lists failures with their reasons and contrasts failed nodes against
+successful ones (version, environment, network deltas) for diagnosis —
+failed nodes are reported, never auto-fixed.
+
 #### Agent Updates workspace (Config → Agents → Updates)
 
 One workspace drives the whole update flow, top to bottom:

@@ -42,6 +42,29 @@ that touches real infrastructure.
 - Do not run infrastructure-changing tests on other nodes unless
   explicitly approved.
 
+### Rollout policy
+
+- **No dev-extension releases in rollouts.** Fleet/rollout dispatch
+  targets only full release versions (e.g. `1.2.0`) — never
+  `.devN`/prerelease builds.  Dev builds are for development/canary
+  experimentation only.
+- **No canary gating for rollouts.** This is a production hybrid
+  environment — rollout verification compares outcomes AFTER dispatch
+  rather than staging canary nodes first.  Fleet-wide changes still
+  require explicit operator authorization; what is dropped is the
+  canary SEQUENCE requirement when the operator orders a rollout.
+- **One code, one agent, one software.** One codebase, one agent
+  package, one update path — no parallel/legacy deployment mechanisms.
+- **Handle unusual production configs.** Code must degrade honestly
+  across mixed deployments (old agents, missing optional fields,
+  unusual network/DNS states) rather than assuming uniform config.
+- **Done/failed jobs are terminal.** Do not rework, re-run, or
+  silently retry finished jobs — clear them and report; new work goes
+  through new requests.
+- **Rollout reports list failures + reasons only.** Compare failed vs
+  successful nodes (version/env/network deltas) for diagnosis — do
+  not auto-fix failed nodes.
+
 ### COPS repository
 
 Normal development inside the COPS repository does **not** require

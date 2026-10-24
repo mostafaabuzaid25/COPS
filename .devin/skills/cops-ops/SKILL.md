@@ -68,6 +68,14 @@ Lifecycle: QUEUED DISPATCHED ACCEPTED DOWNLOADING INSTALLING RESTARTING
 VERIFYING HEARTBEAT_WAITING → COMPLETED | FAILED | UNCONFIRMED |
 ROLLED_BACK (legacy `SUCCESS` rows read as COMPLETED).
 
+**Rollout policy.** Fleet/rollout dispatch targets full release
+versions only — never `.devN`/prerelease builds (dev builds are
+dev/canary-only). No canary staging sequence: when the operator
+orders a rollout, dispatch and verify by comparing outcomes after —
+report failures + reasons, contrast failed vs successful nodes, never
+auto-fix failed nodes. Done/failed jobs are terminal; new work goes
+through new requests.
+
 ## Fleet migration
 
 Fleet deployment tooling is RETIRED — install/migrate is manual operator
