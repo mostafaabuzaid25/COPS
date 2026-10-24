@@ -231,6 +231,10 @@ cops_uwarn_gate <- function(user, origin = "manual", bypass_cooldown = FALSE) {
   if (isTRUE(cfg$require_verified_recipient) &&
       !isTRUE(as.integer(user$email_verified) == 1L))
     return(list(ok = FALSE, reason = "unverified_recipient"))
+  # Manual sends/resends are deliberate admin actions — never gated by
+  # cooldown or the daily cap.  Automatic notices keep both limits so a
+  # rule loop cannot spam a user.
+  if (identical(origin, "manual")) return(list(ok = TRUE, reason = ""))
   cops_users_init()
   con <- cops_users_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
@@ -261,6 +265,11 @@ cops_user_warning_queue <- function(user, template, data,
                                     note = NULL, trigger = NULL,
                                     resend_of = NULL, resend_id = NULL,
                                     reason = NULL) {
+  # Manual sends are deliberate one-off actions — every click queues a
+  # real notice, so the idempotency key gets a unique nonce instead of
+  # deduplicating against an earlier identical send.
+  if (identical(origin, "manual") && !nzchar(cops_or_dash(resend_id, "")))
+    resend_id <- cops_users_txn_id("clk")
   idem <- cops_uwarn_idem_key(incident_id, credit_txn_id,
                               template$template_id, user$email, resend_id)
   cops_users_init()

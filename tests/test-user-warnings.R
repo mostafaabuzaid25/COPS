@@ -149,17 +149,15 @@ expect(grepl("Credit impact: 6 points deducted", body, fixed = TRUE),
 expect(grepl("Balance after this notice: 94 / 100", body, fixed = TRUE),
        "email body shows the committed remaining credit")
 
-# Dedupe: same incident+template+recipient cannot queue twice.
+# Manual sends are deliberate: same incident+template+recipient queues a
+# fresh notice on every click (dedupe/cooldown only gate automatic ones).
 dup <- cops_svc_warn_send(actor, u$canonical_user_id,
                           "user_cpu_violation", inc1$incident_id)
-expect(!isTRUE(dup$ok) && identical(dup$error$status, "suppressed"),
-       "duplicate notice suppressed")
+expect(isTRUE(dup$ok), "manual resend on click is not suppressed")
 
-# Cooldown: a different template to the same user within 24h is gated.
 cd <- cops_svc_warn_send(actor, u$canonical_user_id,
                          "user_usage_advisory", inc1$incident_id)
-expect(!isTRUE(cd$ok) && identical(cd$error$status, "suppressed"),
-       "cooldown suppresses second notice to same user")
+expect(isTRUE(cd$ok), "manual send is not gated by cooldown")
 
 # --- incident confirm respects auto_mode ---------------------------------------
 u_a <- mkuser("autouser")
