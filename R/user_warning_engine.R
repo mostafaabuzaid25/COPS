@@ -151,9 +151,27 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     error = function(e) list())
   notice_sev <- toupper(cops_or_dash(
     if (!is.null(template)) template$severity else "", "INFO"))
+  ugroups <- tryCatch(jsonlite::fromJSON(
+    cops_or_dash(user$groups_json, "[]")), error = function(e) character(0))
+  uslurm <- tryCatch(jsonlite::fromJSON(
+    cops_or_dash(user$slurm_json, "[]"), simplifyVector = FALSE),
+    error = function(e) NULL)
   base <- list(
     user_id = cops_or_dash(user$canonical_user_id, ""),
     username = cops_or_dash(user$network_id, ""),
+    user_groups = {
+      # SSSD/NSS groups from the node agent first, then the primary
+      # group, then Slurm accounts when no unix group data exists.
+      if (length(ugroups)) paste(ugroups, collapse = ", ")
+      else if (nzchar(cops_or_dash(user$primary_group, "")))
+        user$primary_group
+      else if (is.list(uslurm) && length(uslurm$accounts %||% NULL))
+        paste(uslurm$accounts, collapse = ", ")
+      else "no group on record"
+    },
+    slurm_accounts = if (is.list(uslurm) && length(uslurm$accounts %||% NULL))
+      paste(uslurm$accounts, collapse = ", ") else
+      "no Slurm accounts observed",
     display_name = cops_uwarn_friendly_name(
       user$display_name, user$network_id %||% "there"),
     recipient_email = cops_or_dash(user$email, ""),

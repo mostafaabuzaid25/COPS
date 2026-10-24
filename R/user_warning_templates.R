@@ -23,6 +23,8 @@ This is an informational advisory intended to help you avoid potential policy vi
 Resource information
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 - Resource: {{resource_type}}
 - Observed usage: {{measured_value}}
 - Advisory threshold: {{threshold}}
@@ -59,6 +61,8 @@ Violation details
 - Policy: {{policy_display}}
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 - Severity: WARNING
 - Incident ID: {{incident_id}}
 - Date and time: {{incident_time}}
@@ -100,6 +104,8 @@ Computationally intensive workloads should normally execute through Slurm alloca
 Incident details
 - Cluster: {{cluster}}
 - Login node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 
 
 - Policy: {{policy_display}}
@@ -145,6 +151,8 @@ Excessive memory consumption on shared login infrastructure can affect the perfo
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 - Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -186,6 +194,8 @@ GPU resources are shared research infrastructure and must be accessed according 
 Incident details
 - Cluster: {{cluster}}
 - GPU node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 - Policy: {{policy_display}}
 - GPU resource: {{gpu_identifier}}
 - Recorded usage: {{measured_value}}
@@ -228,6 +238,8 @@ This notice concerns the specific policy described below, not AI usage in genera
 Incident details
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 - Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
@@ -270,6 +282,8 @@ This notice is intended to help resolve recurring operational issues and prevent
 Current incident
 - Cluster: {{cluster}}
 - Node: {{hostname}}
+- User groups: {{user_groups}}
+- Slurm accounts: {{slurm_accounts}}
 - Policy: {{policy_display}}
 - Incident ID: {{incident_id}}
 - Confirmed violations in the review window: {{repeat_count}}
