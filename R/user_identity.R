@@ -184,7 +184,19 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
         cops_user_agent_get(asset, "/api/v1/slurm/jobs",
                             fetch_fn = fetch_fn, timeout = 15L),
         error = function(e) NULL)
-      jobs <- tryCatch(sj$data$jobs, error = function(e) NULL)
+      jobs <- tryCatch(sj$payload$data$jobs %||% sj$data$jobs,
+                       error = function(e) NULL)
+      cn <- tryCatch(
+        cops_user_agent_get(asset, "/api/v1/slurm/cluster_name",
+                            fetch_fn = fetch_fn, timeout = 10L),
+        error = function(e) NULL)
+      cname <- tryCatch(cn$payload$data$cluster_name %||%
+                        cn$data$cluster_name %||% cn$payload$data$name,
+                        error = function(e) NULL)
+      if (nzchar(cops_or_dash(cname, "")) &&
+          !nzchar(cops_or_dash(rec$cluster, ""))) {
+        rec$cluster <- cname
+      }
       if (!is.null(jobs) && length(jobs)) {
         mine <- Filter(function(j)
           identical(cops_or_dash(j$user, ""), username), jobs)

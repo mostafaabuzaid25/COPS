@@ -83,8 +83,9 @@ cops_uwarn_friendly_name <- function(display_name, fallback = "there") {
   cops_or_dash(trimws(nm), fallback)
 }
 
-#' Resolve an incident's cluster label: stored value first, then the
-#' identity/prefix map via collect.R when it is loaded.
+#' Resolve an incident's cluster label: stored value, then the
+#' identity/prefix map via collect.R.  Login-tier nodes are not cluster
+#' members — say so plainly rather than inventing a cluster name.
 cops_uwarn_cluster <- function(cluster, node = NULL) {
   cl <- cops_or_dash(cluster, "")
   if (nzchar(cl)) return(cl)
@@ -92,7 +93,7 @@ cops_uwarn_cluster <- function(cluster, node = NULL) {
     cl <- tryCatch(cops_or_dash(cops_node_cluster(node), ""), error = function(e) "")
     if (nzchar(cl)) return(cl)
   }
-  "the HPC cluster"
+  "the shared login nodes (not a compute cluster)"
 }
 
 #' Canonical template-data contract (Phase 7).  `txn` is the committed
@@ -146,7 +147,11 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                   "Shared-node resource policy impact."),
     recommended_action = cops_or_dash(
       extra$recommended_action,
-      "Review HPC usage guidelines and use Slurm allocations for computational work."),
+      paste0("Move computational work off the login node: run interactive ",
+             "sessions with srun --pty and submit longer jobs with sbatch, ",
+             "choosing the partition for the workload (high-memory -> smp, ",
+             "AI/GPU -> a GPU partition, general compute -> main). See ",
+             "'Running Jobs — srun & sbatch' under COPS Documentation.")),
     credit_before = credit_before,
     points_deducted = points,
     signed_credit_change = sprintf("%+d", signed),
