@@ -161,6 +161,15 @@ status <- tryCatch({
       tryCatch(cops_notify_schedule_reports(con),
         error = function(error) eval_errors <<- c(eval_errors, conditionMessage(error)))
     }
+    # Telemetry spool drain — this worker is a fresh process every timer tick,
+    # so drain code changes always take effect here (the long-lived refresh
+    # daemon can otherwise keep running a stale drain).  Feature-gated like
+    # the push route; the drain early-returns on an empty queue and owns its
+    # own merge-lease handling, so this never adds a second merge trigger.
+    if (isTRUE(cops_telemetry_push_enabled())) {
+      tryCatch(cops_agent_telemetry_drain(),
+        error = function(error) eval_errors <<- c(eval_errors, conditionMessage(error)))
+    }
     if (!isTRUE(COPS_NOTIFICATION_CONFIG_STATUS$ok)) {
       eval_errors <- c(eval_errors, COPS_NOTIFICATION_CONFIG_STATUS$error)
     }
