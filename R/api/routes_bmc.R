@@ -28,6 +28,9 @@ cops_api_sel_read <- function(params, actor) {
 cops_api_sel_clear <- function(params, actor) {
   node <- cops_validate_node(params$node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$sel.clear)) {
+    return(cops_error("forbidden", "Permission denied: sel.clear"))
+  }
   cops_svc_sel_clear(node, actor)
 }
 

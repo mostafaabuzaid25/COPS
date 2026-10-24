@@ -30,6 +30,7 @@ source(file.path(repo, "R", "audit", "audit_logger.R"))
 source(file.path(repo, "R", "services", "monitoring_service.R"))
 source(file.path(repo, "R", "services", "slurm_service.R"))
 source(file.path(repo, "R", "services", "bmc_service.R"))
+source(file.path(repo, "R", "services", "sel_service.R"))
 source(file.path(repo, "R", "cache.R"))
 source(file.path(repo, "R", "zz_console.R"))
 source(file.path(repo, "R", "services", "console_service.R"))
@@ -115,8 +116,11 @@ expect(!power_res$ok, "unauthorized user cannot power a node")
 expect_match(power_res$output, "Permission denied", "power denial is explicit")
 
 clear_res <- cops_svc_sel_clear("node1", "guest")
-expect(!clear_res$ok, "unauthorized user cannot clear SEL")
-expect_match(clear_res$output, "Permission denied", "SEL clear denial is explicit")
+expect(!isTRUE(clear_res$ok), "unauthorized user cannot clear SEL")
+expect_match(clear_res$error$message %||% "", "Permission denied",
+             "SEL clear denial is explicit")
+expect(identical(clear_res$error$status, "forbidden"),
+       "SEL clear denial is a 403-class error")
 
 # --- console.open gates SSH sessions -----------------------------------------
 
