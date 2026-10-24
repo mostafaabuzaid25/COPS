@@ -27,7 +27,6 @@ Resource information
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 - Resource: {{resource_type}}
 - Observed usage: {{measured_value}}
 - Advisory threshold: {{threshold}}
@@ -68,7 +67,6 @@ Violation details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 - Severity: WARNING
 - Incident ID: {{incident_id}}
 - Date and time: {{incident_time}}
@@ -115,7 +113,6 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 
 
 - Policy: {{policy_display}}
@@ -165,7 +162,6 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - Memory observed: {{measured_value}}
 - Permitted threshold: {{threshold}}
@@ -211,7 +207,6 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - GPU resource: {{gpu_identifier}}
 - Recorded usage: {{measured_value}}
@@ -259,7 +254,6 @@ Incident details
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - Workload classification: {{workload_classification}}
 - Confirmed policy issue: {{violation_description}}
@@ -307,7 +301,6 @@ Current incident
 - User groups: {{user_groups}}
 - Slurm accounts: {{slurm_accounts}}
 - Cluster partitions: {{partition_list}}
-- Your Slurm access: {{slurm_access}}
 - Policy: {{policy_display}}
 - Incident ID: {{incident_id}}
 - Confirmed violations in the review window: {{repeat_count}}
@@ -584,6 +577,27 @@ cops_user_warning_template_save <- function(template_id, fields, actor = NULL) {
 #' "- Label: value" bullets render the label in a dim mono face so the
 #' detail blocks scan like a definition list.
 cops_uwarn_text_to_html <- function(text) {
+  chunks <- strsplit(cops_or_dash(text, ""), "```", fixed = TRUE)[[1]]
+  pre_style <- paste0("background:#0f172a;color:#e2e8f0;padding:12px 14px;",
+    "border-radius:8px;overflow-x:auto;font-family:'JetBrains Mono',monospace;",
+    "font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;",
+    "margin:8px 0;")
+  parts <- vapply(seq_along(chunks), function(i) {
+    chunk <- chunks[i]
+    if (i %% 2L == 0L) {
+      code <- sub("^\\s*\n", "", chunk)
+      code <- sub("\n\\s*$", "", code)
+      if (!nzchar(trimws(code))) return("")
+      return(paste0("<pre style=\"", pre_style, "\">",
+                    cops_escape_html(code), "</pre>"))
+    }
+    cops_uwarn_prose_to_html(chunk)
+  }, character(1))
+  paste0("<div class=\"uwarn-body\" style=\"font-size:14px;line-height:1.55;color:#374151;\">",
+         paste(parts, collapse = ""), "</div>")
+}
+
+cops_uwarn_prose_to_html <- function(text) {
   esc <- cops_escape_html(cops_or_dash(text, ""))
   paras <- strsplit(esc, "\n[ \t]*\n", perl = TRUE)[[1]]
   item_html <- function(ln) {
@@ -648,8 +662,7 @@ cops_uwarn_text_to_html <- function(text) {
     }
     render_para(p)
   }, character(1))
-  paste0("<div class=\"uwarn-body\" style=\"font-size:14px;line-height:1.55;color:#374151;\">",
-         paste(html, collapse = ""), "</div>")
+  paste(html, collapse = "")
 }
 
 #' Render a warning template against canonical data.

@@ -155,7 +155,7 @@ cops_uwarn_ldap_fill <- function(user, node = NULL) {
 #' no slurm client or the accounting endpoint is unavailable.
 cops_uwarn_slurm_info <- function(node, username) {
   out <- list(partition_list = "no partition data from this node",
-              partition_guide = "", slurm_access = "",
+              partition_guide = "",
               cluster_name = "")
   if (!nzchar(cops_or_dash(node, ""))) return(out)
   asset <- tryCatch({
@@ -201,33 +201,6 @@ cops_uwarn_slurm_info <- function(node, username) {
                               paste(cpu, collapse = ", ")),
       if (length(dev)) paste0("containers: ", paste(dev, collapse = ", ")))
     if (length(bits)) out$partition_guide <- paste(bits, collapse = " | ")
-  }
-  if (nzchar(cops_or_dash(username, ""))) {
-    ua <- tryCatch(cops_user_agent_get(
-      asset, paste0("/api/v1/slurm/user_access?username=",
-                    utils::URLencode(username, reserved = TRUE)),
-      timeout = 10L), error = function(e) NULL)
-    asc <- tryCatch(
-      ua$payload$data$associations %||% ua$payload$associations %||%
-        ua$data$associations,
-      error = function(e) NULL)
-    if (length(asc)) {
-      lines <- vapply(asc, function(a) {
-        paste0(cops_or_dash(a$cluster, "?"), " / account ",
-               cops_or_dash(a$account, "?"),
-               if (nzchar(cops_or_dash(a$partition, "")))
-                 paste0(" / partition ", a$partition) else "",
-               if (length(a$qos %||% NULL))
-                 paste0(" / qos ", paste(a$qos, collapse = ",")) else "")
-      }, character(1))
-      out$slurm_access <- paste(unique(lines), collapse = "; ")
-    } else if (isTRUE(ua$ok)) {
-      out$slurm_access <- "no Slurm accounting associations on record"
-    } else {
-      out$slurm_access <- paste0(
-        "Slurm accounting unavailable on this node (",
-        cops_or_dash(ua$error_code, "agent unreachable"), ")")
-    }
   }
   out
 }
@@ -279,9 +252,6 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     partition_list = slurm_info$partition_list,
     partition_guide = cops_or_dash(
       slurm_info$partition_guide, "see cluster documentation"),
-    slurm_access = cops_or_dash(
-      slurm_info$slurm_access,
-      "Slurm accounting not queried for this notice"),
     display_name = cops_uwarn_friendly_name(
       user$display_name, user$network_id %||% "there"),
     recipient_email = cops_or_dash(user$email, ""),
@@ -311,9 +281,12 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                   "Shared-node resource policy impact."),
     recommended_action = cops_or_dash(
       extra$recommended_action,
-      paste0("Move computational work off the login node:\n",
-             "  - Interactive session: srun --pty --time=01:00:00 bash\n",
-             "  - Batch job: sbatch <your-job-script>\n",
+      paste0("Move computational work off the login node — run it on a ",
+             "compute node via Slurm:\n\n",
+             "```\n",
+             "srun --pty --time=01:00:00 bash     # interactive session\n",
+             "sbatch <your-job-script>          # batch job\n",
+             "```\n\n",
              if (nzchar(cops_or_dash(slurm_info$partition_guide, "")))
                paste0("Partitions on this cluster — ",
                       slurm_info$partition_guide, ".\n") else
