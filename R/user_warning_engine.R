@@ -312,6 +312,7 @@ cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
     allocation_reference = cops_or_dash(ev$allocation, "your Slurm allocation"),
     workload_classification = cops_or_dash(cops_humanize_id(
       ev$classification %||% ""), "not classified"),
+    deduction_schedule = cops_uwarn_deduction_schedule(),
     incident_url = cops_uwarn_app_url(paste0(
       "#workloads/incidents/", cops_or_dash(inc$incident_id, ""))),
     user_incidents_url = cops_uwarn_app_url(paste0(

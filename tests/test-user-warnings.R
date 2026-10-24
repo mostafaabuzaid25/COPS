@@ -74,6 +74,24 @@ expect_equal(as.integer(orient$manual_enabled), 1L,
 expect(!grepl("{{incident_id}}", orient$body_text, fixed = TRUE) &&
        !grepl("{{violation_description}}", orient$body_text, fixed = TRUE),
        "orientation must not depend on an incident")
+expect(grepl("{{deduction_schedule}}", orient$body_text, fixed = TRUE),
+       "orientation explains the deduction schedule")
+sched <- cops_uwarn_deduction_schedule()
+expect(grepl("WARNING", sched, fixed = TRUE) &&
+       grepl("HIGH", sched, fixed = TRUE) &&
+       grepl("CRITICAL", sched, fixed = TRUE),
+       "deduction schedule covers every severity tier")
+expect(all(grepl("^- .+\\(\\w+\\): \\d+ point", readLines(
+    textConnection(sched)))),
+       "schedule renders as labeled point bullets")
+
+# End users never receive COPS links — no *_url placeholder or app
+# fragment may appear in any shipped user-facing body.
+for (tid in names(COPS_USER_WARNING_DEFAULTS)) {
+  b <- COPS_USER_WARNING_DEFAULTS[[tid]]$body_text
+  expect(!grepl("_url}}", b) && !grepl("#workloads", b, fixed = TRUE),
+         sprintf("template %s must not link users into COPS", tid))
+}
 crit <- cops_user_warning_template_get("user_critical_violation")
 expect_equal(as.integer(crit$require_admin_confirm), 1L,
              "critical template requires admin confirmation")

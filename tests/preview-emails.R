@@ -112,7 +112,7 @@ orient_data <- list(
   user_groups = "hpcstaff, rcci-interns",
   slurm_accounts = "hpcstaff",
   credit_after = 92L, credit_max = 100L, reputation_category = "Good",
-  user_incidents_url = "https://cops.example.edu/#workloads/users/usr_1")
+  deduction_schedule = cops_uwarn_deduction_schedule())
 orient_text <- cops_render_template(
   COPS_USER_WARNING_DEFAULTS$user_orientation$body_text, orient_data)
 emit("user_orientation",

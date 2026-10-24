@@ -50,14 +50,20 @@ Violations are detected automatically, reviewed by an operator, and confirmed be
 
 How reputation credit works
 - Every account starts at {{credit_max}} points.
-- A confirmed violation deducts points according to its severity; advisories and informational notices deduct nothing.
-- Your current balance is {{credit_after}} / {{credit_max}}, category {{reputation_category}}.
-- Sustained clean usage restores credit; repeated confirmed violations deduct further and may escalate to account review.
+- Informational notices and advisories deduct nothing.
+- Your current balance is {{credit_after}} / {{credit_max}} ({{reputation_category}}).
+- Sustained clean usage restores credit toward the maximum; repeated confirmed violations deduct further and may lead to an account review.
 
-Where to see your record
-- Your profile, incidents, and full credit history: {{user_incidents_url}}
+- Deductions apply only after operator confirmation — detection alone never costs credit.
 
-Guide: 'Running Jobs — srun & sbatch' in COPS Documentation; full cluster docs: https://sites.google.com/a/case.edu/hpcc/
+Deduction schedule
+{{deduction_schedule}}
+
+Points return gradually with sustained policy-compliant usage.
+
+If you believe a finding is incorrect, you may request an administrative review or appeal by replying to this notice or contacting RCCI.
+
+Cluster documentation: https://sites.google.com/a/case.edu/hpcc/
 
 Regards,
 RCCI Research Computing Operations
@@ -431,7 +437,7 @@ Case Western Reserve University")),
     body_text = paste0(
 "Hello {{display_name}},
 
-An approved reputation-credit adjustment has been recorded on your user profile.
+An approved reputation-credit adjustment has been recorded on your account.
 
 Credit summary
 - Adjustment type: {{adjustment_type}}
@@ -443,9 +449,7 @@ Credit summary
 - Balance after this notice: {{credit_after}} / {{credit_max}} ({{reputation_category}})
 - Reputation category: {{reputation_category}}
 
-You can review the complete history and supporting reason from your user profile.
-
-View credit history: {{credit_history_url}}
+You can request the complete history and supporting reason for any credit transaction from RCCI.
 
 If you believe this adjustment is incorrect, contact RCCI or use the available review process.
 
@@ -473,8 +477,6 @@ Credit reset summary
 
 This reset updates your current credit balance. It does not erase historical incidents or audit records.
 No action is required unless you have questions about the adjustment.
-
-View credit history: {{credit_history_url}}
 
 Regards,
 RCCI Research Computing Operations
@@ -631,6 +633,30 @@ cops_user_warning_template_save <- function(template_id, fields, actor = NULL) {
   cops_user_warning_template_get(template_id)
 }
 
+#' Deduction schedule derived from the catalog's default_deduction values —
+#' the orientation notice always quotes the real penalties, so the text can
+#' never drift from what templates actually deduct.  Renders as "- Tier:
+#' N points" bullets (kv-styled in HTML).
+cops_uwarn_deduction_schedule <- function() {
+  defs <- COPS_USER_WARNING_DEFAULTS
+  sev <- vapply(defs, function(d) cops_or_dash(d$severity, "INFO"),
+                character(1))
+  ded <- vapply(defs, function(d)
+    suppressWarnings(as.integer(d$default_deduction %||% 0L)), integer(1))
+  ded[is.na(ded)] <- 0L
+  lbl <- c(INFO = "Informational notices",
+           WARNING = "First formal warning",
+           HIGH = "Confirmed policy violations",
+           CRITICAL = "Critical-impact violations")
+  out <- character(0)
+  for (s in names(lbl)) {
+    pts <- max(ded[sev == s] %||% 0L, 0L)
+    out <- c(out, sprintf("- %s (%s): %d %s deducted", lbl[[s]], s, pts,
+                          if (pts == 1L) "point" else "points"))
+  }
+  paste(out, collapse = "\n")
+}
+
 #' Convert a rendered plaintext body into branded inner HTML:
 #' paragraphs on blank lines, "- item" lines become lists, and a lone
 #' short title line directly above a list becomes a section heading.
@@ -681,6 +707,9 @@ cops_uwarn_prose_to_html <- function(text) {
     paste0(vapply(lns, item_html, character(1)), collapse = ""), "</ul>")
   render_para <- function(p) {
     lines <- strsplit(p, "\n", fixed = TRUE)[[1]]
+    # strsplit("") yields character(0) and all(logical(0)) is TRUE — a
+    # blank paragraph would otherwise emit an empty <ul>.
+    if (!length(lines) || !any(nzchar(trimws(lines)))) return("")
     is_item <- grepl("^- ", lines)
     if (all(is_item)) return(ul(lines))
     if (!any(is_item))
