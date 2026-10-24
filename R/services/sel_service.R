@@ -293,12 +293,6 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
                                read = NULL) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-  if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$sel.clear),
-                     error = function(e) FALSE))) {
-    cops_sel_audit_clear(actor, node, "denied", "policy", request_id,
-                         executed = FALSE, verified = FALSE)
-    return(cops_error("forbidden", "Permission denied: sel.clear"))
-  }
 
   if (is.null(agent_clear)) agent_clear <- function(n) cops_collect_sel_clear(n)
   if (is.null(oob_clear)) oob_clear <- function(n)

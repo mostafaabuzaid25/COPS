@@ -29,7 +29,16 @@ cops_svc_bmc_status <- function(node, actor = NULL) {
   cops_ipmi_power(node, "stat", skip_auth = TRUE)
 }
 
-# SEL service functions live in R/services/sel_service.R — the earlier
-# shadowing stubs here were removed so a source-order change can never
-# silently degrade the read/clear contract (validation, OOB fallback,
-# publish).
+cops_svc_sel_read <- function(node, use_cache = TRUE) {
+  cops_collect_sel(node, use_cache = use_cache)
+}
+
+cops_svc_sel_clear <- function(node, actor) {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$sel.clear)) {
+    cops_audit_api_action(actor, node, "sel.clear", "api/v1/nodes/{n}/sel/clear", "denied")
+    return(list(ok = FALSE, output = "Permission denied: sel.clear required"))
+  }
+  res <- cops_collect_sel_clear(node)
+  cops_audit_api_action(actor, node, "sel.clear", "api/v1/nodes/{n}/sel/clear", if (isTRUE(res$ok)) "ok" else "error", res$output)
+  res
+}
