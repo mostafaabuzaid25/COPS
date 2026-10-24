@@ -48,6 +48,9 @@ lib_dir: "/var/lib/cops"
 # the legacy COPS_EXPORTER_PORT variable is still accepted).
 agent_port: 3835
 agent_registry: "/var/lib/cops/agent-registry.sqlite"
+# Opt-in agent telemetry push ingestion (POST /api/v1/agents/telemetry on the
+# agent edge). The pull sweep remains authoritative; push supplements freshness.
+agent_telemetry_push: true
 agent_ca_dir: "/etc/cops-hpc-ops/agent-ca"
 api_base: "http://127.0.0.1:8000"
 api_token_file: "/etc/cops-hpc-ops/api.token"
