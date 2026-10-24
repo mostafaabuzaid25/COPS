@@ -93,6 +93,14 @@ source(file.path(base, "R", "services", "oob_service.R"))
 # operator-triggered read/clear only — never the scheduled sweep.
 source(file.path(base, "R", "services", "sel_service.R"))
 
+# Jobs engine — `agent-update-all` submits the standardized
+# `agent.update_all` parent job here (cops_job_submit); the worker
+# (bin/cops-jobs-worker) claims and runs it.  Same source order as the
+# worker: engine before chunks before handlers.
+source(file.path(base, "R", "jobs", "engine.R"))
+source(file.path(base, "R", "jobs", "chunks.R"))
+source(file.path(base, "R", "jobs", "handlers.R"))
+
 # --- Target Agent subcommands ------------------------------------------------
 # These back the cops-api agent routes.  JSON payloads arrive via a temp
 # file (never argv) so request bodies can carry CSRs and multi-field
