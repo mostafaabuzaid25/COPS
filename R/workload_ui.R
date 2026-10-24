@@ -445,7 +445,8 @@ cops_workload_server <- function(id, authenticated, session_user,
         div(lapply(seq_len(nrow(df)), function(i) {
           pct <- round(100 * as.numeric(df[[val]][i]) / mx)
           div(class = "cops-workload-bar-row",
-            span(class = "cops-workload-bar-label", df$user[i]),
+            span(class = "cops-workload-bar-label",
+                 df$user[i], " ", rep_pill(df$user[i])),
             div(class = "cops-workload-bar",
                 div(class = "cops-workload-bar-fill",
                     style = sprintf("width:%d%%", pct))),
@@ -458,12 +459,30 @@ cops_workload_server <- function(id, authenticated, session_user,
       rss <- tops
       if (nrow(rss))
         rss <- rss[order(-as.numeric(rss$rss_bytes)), , drop = FALSE]
+      # Reputation lookup for the users shown — keyed by network id; absent
+      # profiles simply render no pill (users may predate identity sync).
+      rep_map <- tryCatch({
+        r <- cops_svc_users_reputation(who(),
+                                       cops_or_dash(tops$user, character(0)))
+        if (isTRUE(r$ok)) r$data$reputation else NULL
+      }, error = function(e) NULL)
+      rep_pill <- function(uname) {
+        if (is.null(rep_map)) return(NULL)
+        hit <- rep_map[tolower(cops_or_dash(rep_map$network_id, "")) ==
+                       tolower(cops_or_dash(uname, "")), , drop = FALSE]
+        if (!nrow(hit)) return(NULL)
+        cr <- suppressWarnings(as.integer(hit$reputation_credit[1]))
+        if (is.na(cr)) return(NULL)
+        cat <- cops_reputation_category(cr)
+        cops_ds_pill(sprintf("%d %s", cr, cat),
+                     if (cr >= 90L) "good" else if (cr >= 75L) "info"
+                     else if (cr >= 50L) "warn" else "bad")
+      }
       tagList(
         div(class = "cops-workload-trend-grid",
           div(class = "cops-node-history-chart-card",
-              cops_history_chart_svg(hist, "load_1")),
-          div(class = "cops-node-history-chart-card",
-              cops_history_chart_svg(hist, "memory_pct"))),
+              cops_history_chart_svg_multi(hist,
+                                           c("load_1", "memory_pct")))),
         div(class = "cops-workload-trend-grid",
           cops_ds_card(title = "Top users by CPU", bar_list(tops, "cpu_pct", "%")),
           cops_ds_card(title = "Top users by RSS",

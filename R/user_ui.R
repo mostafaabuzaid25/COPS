@@ -20,9 +20,9 @@ cops_user_badge <- function(ok, yes = "VERIFIED", no = "UNVERIFIED") {
 
 cops_user_dir_ui <- function(id) {
   ns <- shiny::NS(id)
-  # Profile card only — there is no standalone directory page; the card
-  # opens inside the surface that requested it (e.g. Violations).
-  shiny::uiOutput(ns("userdir_card"))
+  # Profile card opens as a node-style modal overlay — nothing is rendered
+  # inline, so clicking a username never reflows the page.
+  shiny::tagList()
 }
 
 cops_user_dir_server <- function(id, authenticated, session_user,
@@ -57,8 +57,31 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                             session_token = session_token)
     }
 
+    # The card lives in a Bootstrap modal — the same chrome the node
+    # drawer uses (Escape/backdrop + footer Close).  Opening a profile
+    # pushes the canonical id into `selected`; this observer fires the
+    # modal.  A hidden.bs.modal listener (emitted once inside the modal
+    # body, same pattern as the node drawer) reports dismissal so
+    # re-clicking the same user reopens it.
+    shiny::observe({
+      cuid <- selected()
+      if (is.null(cuid) || !nzchar(cuid)) return()
+      session$onFlushed(function() {
+        shiny::showModal(shiny::modalDialog(
+          title = NULL, size = "xl", easyClose = TRUE,
+          footer = shiny::modalButton("Close"),
+          div(`data-cops-user-drawer` = cuid,
+              shiny::uiOutput(ns("userdir_modal_body")))))
+      }, once = TRUE)
+    })
+
+    shiny::observeEvent(input$userdir_dismissed, {
+      selected(NULL)
+    }, ignoreInit = TRUE)
+
     shiny::observeEvent(input$userdir_close, {
       selected(NULL)
+      shiny::removeModal()
     }, ignoreInit = TRUE)
 
     shiny::observeEvent(input$userdir_sync, {
@@ -86,7 +109,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     kv <- function(k, v) shiny::tags$tr(
       shiny::tags$th(k), shiny::tags$td(cops_or_dash(as.character(v), "—")))
 
-    output$userdir_card <- shiny::renderUI({
+    output$userdir_modal_body <- shiny::renderUI({
       if (!can_view() || is.null(selected())) return(NULL)
       p <- profile()
       if (is.null(p)) return(NULL)
@@ -116,8 +139,17 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         strsplit(trimws(name), "\\s+")[[1L]], 1L, 1L), collapse = ""))
       initials <- substr(initials, 1L, 2L)
       verified <- isTRUE(as.integer(u$email_verified) == 1L)
-      src_label <- if (identical(u$directory_source, "agent_nss"))
-        "LDAP/SSSD via node agent" else cops_or_dash(u$directory_source, "—")
+      # Provenance labels are explicit about role: the node agent owns
+      # unix identity (uid/gid/groups/Slurm); CWRU LDAP contributes
+      # directory metadata only (name/mail/title/department).
+      src <- cops_or_dash(u$directory_source, "")
+      has_agent <- grepl("nss", src)
+      has_ldap <- grepl("ldap", src, ignore.case = TRUE)
+      src_label <- if (has_agent && has_ldap)
+        "Node agent (identity) + CWRU LDAP (metadata)"
+      else if (has_ldap) "CWRU LDAP (directory metadata only)"
+      else if (has_agent) "Node agent (identity)"
+      else cops_or_dash(src, "—")
       cell <- function(lab, val)
         div(class = "cops-usercard-cell",
             div(class = "cops-usercard-lab", lab),
@@ -133,12 +165,16 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         if (nrow(hit)) latest_ded <- -as.integer(hit$points[1])
       }
       cops_ds_card(NULL, class = "cops-usercard-wrap",
+        tags$script(HTML(paste0(
+          "(function(){",
+          "if(!window.jQuery||!window.Shiny)return;",
+          "jQuery(document).off('hidden.bs.modal.copsUser');",
+          "jQuery(document).on('hidden.bs.modal.copsUser',function(e){",
+          "var m=e.target;",
+          "if(!(m&&m.querySelector&&m.querySelector('[data-cops-user-drawer]')))return;",
+          "Shiny.setInputValue('", ns("userdir_dismissed"),
+          "',Math.random(),{priority:'event'});});})();"))),
         div(class = "cops-usercard",
-          shiny::tags$button(class = "cops-usercard-close", type = "button",
-            `aria-label` = "Close profile",
-            onclick = paste0("Shiny.setInputValue('", ns("userdir_close"),
-                             "',Date.now(),{priority:'event'});"),
-            "\u00d7"),
           div(class = "cops-usercard-head",
             div(class = "cops-usercard-avatar", initials),
             div(class = "cops-usercard-who",
@@ -394,6 +430,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     shiny::observeEvent(input$userdir_go_warn, {
       shiny::updateTabsetPanel(session, "userdir_ptab",
                                selected = "warnings")
+      fire_preview()
     }, ignoreInit = TRUE)
     shiny::observeEvent(input$userdir_go_reset, {
       shiny::updateTabsetPanel(session, "userdir_ptab",
@@ -408,12 +445,15 @@ cops_user_dir_server <- function(id, authenticated, session_user,
 
     # --- Send Warning Email: preview → confirm → queue ----------------------
     warn_preview <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$userdir_warn, {
-      svc_guard("user:warning:send")
+    fire_preview <- function() {
+      if (!svc_guard("user:warning:send")) return()
       res <- cops_svc_warn_preview(who(), selected(), input$userdir_tpl)
       if (isTRUE(res$ok)) warn_preview(res$data$preview)
       else warn_preview(list(error = cops_or_dash(res$error$message,
                                                   "preview failed")))
+    }
+    shiny::observeEvent(input$userdir_warn, {
+      fire_preview()
     })
     output$userdir_send_panel <- shiny::renderUI({
       pv <- warn_preview()

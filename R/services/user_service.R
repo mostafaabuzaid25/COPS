@@ -26,6 +26,39 @@ cops_svc_users_list <- function(actor, search = NULL) {
   cops_ok(users = cops_user_list(search = search))
 }
 
+#' Lightweight reputation read-out for a set of network ids — used by the
+#' Resource Usage tab to annotate top consumers with credit standing.
+cops_svc_users_reputation <- function(actor, network_ids) {
+  if (!cops_is_permitted(actor, "user.profile.view"))
+    return(cops_error("forbidden", "user.profile.view required"))
+  ids <- unique(tolower(cops_or_dash(network_ids, character(0))))
+  ids <- ids[nzchar(ids)]
+  if (!length(ids))
+    return(cops_ok(reputation = data.frame(network_id = character(0),
+                                           reputation_credit = integer(0),
+                                           reputation_category = character(0),
+                                           confirmed_violations = integer(0))))
+  rows <- lapply(ids, function(nid)
+    cops_user_get(network_id = nid))
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows))
+    return(cops_ok(reputation = data.frame(network_id = character(0),
+                                           reputation_credit = integer(0),
+                                           reputation_category = character(0),
+                                           confirmed_violations = integer(0))))
+  df <- data.frame(
+    network_id = vapply(rows, function(r) cops_or_dash(r$network_id, ""),
+                        character(1)),
+    reputation_credit = vapply(rows, function(r)
+      suppressWarnings(as.integer(r$reputation_credit)), integer(1)),
+    confirmed_violations = vapply(rows, function(r)
+      suppressWarnings(as.integer(r$confirmed_violations)), integer(1)),
+    stringsAsFactors = FALSE)
+  df$reputation_category <- vapply(df$reputation_credit,
+                                 cops_reputation_category, character(1))
+  cops_ok(reputation = df)
+}
+
 cops_svc_users_get <- function(actor, canonical_user_id) {
   if (!cops_is_permitted(actor, "user.profile.view"))
     return(cops_error("forbidden", "user.profile.view required"))
