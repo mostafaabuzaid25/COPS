@@ -131,7 +131,9 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         incident_choices <- c(incident_choices,
                               stats::setNames(incidents$incident_id, lbl))
       }
-      name <- cops_or_dash(u$display_name, u$network_id)
+      name <- if (exists("cops_uwarn_friendly_name", mode = "function"))
+        cops_uwarn_friendly_name(u$display_name, u$network_id)
+      else cops_or_dash(u$display_name, u$network_id)
       initials <- toupper(paste0(substr(
         strsplit(trimws(name), "\\s+")[[1L]], 1L, 1L), collapse = ""))
       initials <- substr(initials, 1L, 2L)
@@ -236,7 +238,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                 cops_ds_pill(sev, cops_or_dash(unname(sev_kind), "warn"))),
               div(class = "cops-usercard-latest-body",
                 div(class = "cops-usercard-latest-title",
-                  cops_or_dash(latest$policy_name, latest$policy_id),
+                  cops_humanize_id(cops_or_dash(
+                    latest$policy_name, latest$policy_id)),
                   if (latest_ded > 0L)
                     span(class = "cops-usercard-deduct",
                          sprintf("%+d credits", -latest_ded))),

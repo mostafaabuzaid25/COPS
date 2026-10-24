@@ -232,7 +232,14 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
       as.POSIXct(cops_or_dash(existing$synced_at, ""),
                  format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"),
       units = "secs")))
-    fresh <- !is.null(existing) && !is.na(age_s) &&
+    # "Fresh" means recently synced AND complete — a cached profile that
+    # is still missing directory fields must re-lookup LDAP, not keep
+    # blank title/department/email until the TTL expires.
+    complete <- !is.null(existing) &&
+      any(vapply(c("title", "department", "email"),
+                 function(f) nzchar(cops_or_dash(existing[[f]], "")),
+                 logical(1)))
+    fresh <- !is.null(existing) && !is.na(age_s) && complete &&
       age_s < dcfg$cache_ttl &&
       grepl(cops_or_dash(dcfg$provider, "cwru_ldap"),
             cops_or_dash(existing$directory_source, ""), fixed = TRUE)
