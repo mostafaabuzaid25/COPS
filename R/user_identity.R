@@ -170,7 +170,7 @@ cops_user_telemetry_identity <- function(network_id) {
 #' A node-only unix record and a directory-only profile are both valid; a
 #' full profile merges both, each with its own provenance row.
 cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
-                           ldap_fn = NULL, actor = NULL) {
+                           ldap_fn = NULL, actor = NULL, web_fn = NULL) {
   err <- "agent_required"
   rec <- NULL
   if (!is.null(asset)) {
@@ -244,7 +244,13 @@ cops_user_sync <- function(username, asset = NULL, fetch_fn = NULL,
       grepl(cops_or_dash(dcfg$provider, "cwru_ldap"),
             cops_or_dash(existing$directory_source, ""), fixed = TRUE)
     if (!fresh) {
-      ldap_rec <- cops_directory_lookup(username, run_fn = ldap_fn)
+      # Prefer the node's own LDAP reachability (agent directory-lookup)
+      # when an asset is in scope; the management-host ldapsearch is the
+      # fallback inside cops_directory_lookup.
+      ldap_rec <- cops_directory_lookup(username, run_fn = ldap_fn,
+                                        node = asset,
+                                        fetch_fn = fetch_fn,
+                                        web_fn = web_fn)
       ldap_ok <- !cops_lookup_failed(ldap_rec)
     } else {
       ldap_ok <- TRUE   # cached directory attributes still fresh

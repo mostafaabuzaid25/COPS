@@ -65,6 +65,9 @@ LDIF <- paste(c(
 
 ldap_ok <- function(args, stdin, to) list(status = 0L, stdout = LDIF,
                                           stderr = "")
+# Web directory stub — tests must never hit the live people-directory
+# site; a failed GET short-circuits the fill exactly like an outage.
+web_off <- function(u, t) list(status = 1L, stdout = "", stderr = "off")
 ldap_down <- function(args, stdin, to) list(status = 1L, stdout = "",
   stderr = "Can't contact LDAP server")
 ldap_empty <- function(args, stdin, to) list(status = 0L, stdout = "",
@@ -88,10 +91,12 @@ expect(grepl("uid=zzz9", rec$ldap_dn), "dn provenance recorded")
 ok("directory lookup returns verified profile attributes")
 
 expect_equal(cops_lookup_error(
-  cops_directory_lookup("nobody9", run_fn = ldap_empty)),
+  cops_directory_lookup("nobody9", run_fn = ldap_empty,
+                        web_fn = web_off)),
   "not_found", "empty result -> not_found")
 expect_equal(cops_lookup_error(
-  cops_directory_lookup("zzz9", run_fn = ldap_down)),
+  cops_directory_lookup("zzz9", run_fn = ldap_down,
+                        web_fn = web_off)),
   "directory_unreachable", "contact failure -> unreachable")
 expect_equal(cops_lookup_error(
   cops_directory_lookup("bad*)(uid=x")),
@@ -115,7 +120,7 @@ res <- cops_user_sync("zzz9",
   asset = list(hostname = "hpc5", cluster = "markov"),
   fetch_fn = function(a, p) list(ok = TRUE,
     data = list(status = "ok", user = fake_agent)),
-  ldap_fn = ldap_ok, actor = "test")
+  ldap_fn = ldap_ok, web_fn = web_off, actor = "test")
 expect(isTRUE(res$ok), "merged sync succeeds")
 u <- res$user
 expect_equal(as.integer(u$uid), 4242L, "unix uid from agent")
@@ -136,6 +141,7 @@ ok("agent unix identity + LDAP attributes merge with distinct provenance")
 res2 <- cops_user_sync("zzz10",
   asset = list(hostname = "hpc5"),
   fetch_fn = function(a, p) list(error_code = "http_404"),
+  web_fn = web_off,
   ldap_fn = function(a, s, t) list(status = 0L, stdout = gsub(
     "zzz9", "zzz10", LDIF), stderr = ""), actor = "test")
 expect(isTRUE(res2$ok), "directory-only profile resolves")
@@ -144,6 +150,55 @@ expect_equal(res2$user$directory_source, "cwru_ldap",
 expect(is.na(suppressWarnings(as.integer(res2$user$uid))),
        "no fabricated uid")
 ok("LDAP-only profile when the node agent cannot answer")
+
+# --- 4b. Node-side LDAP via the agent API is preferred when it answers ------
+# A genuine directory-lookup payload (source = node_ldap) is used without
+# consulting the management-host ldapsearch; any other record shape or an
+# unreachable agent falls back to the local runner.
+node_dir <- list(ok = TRUE, data = list(
+  status = "ok", source = "node_ldap",
+  user = list(username = "zzz11", display_name = "Node Person",
+              email = "zzz11@case.edu", title = "Graduate Student",
+              department = "EECS",
+              ldap_dn = "uid=zzz11,ou=People,o=cwru.edu,o=isp")))
+local_ran <- FALSE
+res3 <- cops_user_sync("zzz11",
+  asset = list(hostname = "hpc5"),
+  fetch_fn = function(a, p) {
+    if (grepl("directory-lookup", p)) return(node_dir)
+    list(ok = TRUE, data = list(status = "ok",
+      user = list(username = "zzz11", uid = 5555, gid = 5555,
+                  primary_group = "zzz11", groups = "zzz11")))
+  },
+  ldap_fn = function(a, s, t) { local_ran <<- TRUE; ldap_ok(a, s, t) },
+  web_fn = web_off,
+  actor = "test")
+expect(isTRUE(res3$ok), "node-ldap sync succeeds")
+expect_equal(res3$user$email, "zzz11@case.edu",
+             "email came from the node-side directory search")
+expect_equal(res3$user$title, "Graduate Student",
+             "title came from the node-side directory search")
+expect(!local_ran, "management-host ldapsearch not needed")
+
+# A response that is not a node_ldap record (e.g. an NSS-shaped payload
+# on the wrong route) must fall back to the local ldapsearch.
+res4 <- cops_user_sync("zzz12",
+  asset = list(hostname = "hpc5"),
+  fetch_fn = function(a, p) {
+    if (grepl("directory-lookup", p))
+      return(list(ok = TRUE, data = list(status = "ok",
+        user = list(username = "zzz12", uid = 6666))))
+    list(ok = TRUE, data = list(status = "ok",
+      user = list(username = "zzz12", uid = 6666, gid = 6666,
+                  primary_group = "zzz12", groups = "zzz12")))
+  },
+  web_fn = web_off,
+  ldap_fn = function(a, s, t) list(status = 0L, stdout = gsub(
+    "zzz9", "zzz12", LDIF), stderr = ""), actor = "test")
+expect(isTRUE(res4$ok), "fallback sync succeeds")
+expect_equal(res4$user$email, "zzz12@case.edu",
+             "NSS-shaped directory response rejected, local LDAP used")
+ok("node-side LDAP preferred; bad shapes fall back to local search")
 
 # --- 5. Lifecycle: pending → under_review → confirmed → appealed → upheld ---
 mkinc <- function(nid, fid) {

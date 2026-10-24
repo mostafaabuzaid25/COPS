@@ -110,7 +110,7 @@ cops_uwarn_cluster <- function(cluster, node = NULL) {
 #' gaps (e.g. a sync ran while the directory was unreachable).  Read-only
 #' enrichment: only empty fields are filled, existing values are never
 #' overwritten, and the fill is persisted so later renders reuse it.
-cops_uwarn_ldap_fill <- function(user) {
+cops_uwarn_ldap_fill <- function(user, node = NULL) {
   need <- any(vapply(c("display_name", "email", "title", "department"),
                      function(f) !nzchar(cops_or_dash(user[[f]], "")),
                      logical(1)))
@@ -118,7 +118,8 @@ cops_uwarn_ldap_fill <- function(user) {
   dcfg <- tryCatch(cops_directory_cfg(), error = function(e) NULL)
   if (is.null(dcfg) || !isTRUE(dcfg$enabled)) return(user)
   rec <- tryCatch(
-    cops_directory_lookup(cops_or_dash(user$network_id, "")),
+    cops_directory_lookup(cops_or_dash(user$network_id, ""),
+                          node = node),
     error = function(e) NULL)
   if (is.null(rec) || cops_lookup_failed(rec)) return(user)
   for (f in c("display_name", "email", "title", "department", "ldap_dn")) {
@@ -135,7 +136,10 @@ cops_uwarn_ldap_fill <- function(user) {
 #' notices renders the current authoritative balance.
 cops_user_warning_data <- function(user, incident = NULL, txn = NULL,
                                    template = NULL, extra = list()) {
-  user <- cops_uwarn_ldap_fill(user)
+  # The incident's node is a login-tier agent — prefer its LDAP
+  # reachability for the render-time directory fill.
+  user <- cops_uwarn_ldap_fill(
+    user, node = cops_or_dash(incident$node, ""))
   balance <- suppressWarnings(as.integer(user$reputation_credit))
   # Never substitute a default balance when the authoritative ledger
   # value is unreadable — callers must fail the notice safely instead.

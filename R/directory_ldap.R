@@ -31,7 +31,14 @@ cops_directory_cfg <- function() {
       cops_or_dash(cfg$timeout_seconds, 5L))),
     attrs = unique(as.character(cfg$allowed_attributes %||% c(
       "uid", "cn", "displayName", "givenName", "sn",
-      "mail", "title", "department", "ou"))))
+      "mail", "title", "department", "ou"))),
+    # Public people-directory scrape — fills fields LDAP lacks
+    # (affiliation category, student department gaps).  No credentials;
+    # the CAS-gated detail pages are never touched.
+    web_url = cops_or_dash(
+      cfg$web_lookup_url,
+      "https://webapps.case.edu/directory/lookup"),
+    web_enabled = !isFALSE(cfg$web_enabled))
 }
 
 cops_directory_enabled <- function() isTRUE(cops_directory_cfg()$enabled)
@@ -135,22 +142,213 @@ cops_ldap_search <- function(filter, attrs, run_fn = NULL) {
   cops_ldap_parse_ldif(r$stdout)
 }
 
-#' Look up one person by uid.  Returns a normalized identity record whose
-#' directory fields carry `cwru_ldap` provenance; unix/slurm fields stay
-#' empty — they belong to the node agent path.
-cops_directory_lookup <- function(username, run_fn = NULL) {
+#' Directory lookup proxied through a protected node's agent — the
+#' login nodes run ldapsearch locally, so the search works even where
+#' the management host cannot reach the directory.  The agent does an
+#' anonymous bind only; the configured bind credentials never leave the
+#' management host.
+cops_directory_lookup_agent <- function(asset, username,
+                                        fetch_fn = NULL) {
   uname <- trimws(cops_or_dash(username, ""))
   if (!nzchar(uname) || !grepl("^[a-zA-Z0-9._-]{1,64}\\$?$", uname))
     return(cops_lookup_fail("invalid_username"))
   cfg <- cops_directory_cfg()
   if (!cfg$enabled) return(cops_lookup_fail("directory_disabled"))
+  uri <- cops_or_dash(cfg$uri, "")
+  if (!nzchar(uri))
+    uri <- if (isTRUE(cfg$ldaps))
+      sprintf("ldaps://%s:%d", cfg$host, cfg$port)
+    else sprintf("ldap://%s:%d", cfg$host, cfg$port)
+  want <- intersect(cfg$attrs, c("uid", "cn", "displayName", "givenName",
+                                 "sn", "mail", "title", "department", "ou"))
+  path <- paste0(
+    "/api/v1/agent/directory-lookup?username=",
+    utils::URLencode(uname, reserved = TRUE),
+    "&uri=", utils::URLencode(uri, reserved = TRUE),
+    "&base=", utils::URLencode(cops_or_dash(cfg$base_dn, ""),
+                              reserved = TRUE),
+    "&attrs=", utils::URLencode(paste(want, collapse = ","),
+                               reserved = TRUE))
+  res <- cops_user_agent_get(asset, path, fetch_fn = fetch_fn,
+                             timeout = 20L)
+  if (!isTRUE(res$ok))
+    return(cops_lookup_fail(cops_or_dash(res$error_code, "fetch_error")))
+  data <- res$payload$data %||% res$payload %||% list()
+  # Only a genuine directory-lookup response is trusted — an agent that
+  # answers the route with any other record shape (e.g. an NSS record)
+  # is a bad response, not a directory miss.
+  if (!identical(cops_or_dash(data$source, ""), "node_ldap"))
+    return(cops_lookup_fail("bad_response"))
+  st <- cops_or_dash(data$status, "")
+  if (st == "not_found") return(NULL)
+  if (st != "ok" || is.null(data$user))
+    return(cops_lookup_fail(if (nzchar(st)) st else "directory_error"))
+  u <- data$user
+  dept <- cops_or_dash(u$department, "")
+  rec <- cops_user_identity_normalize(
+    list(username = cops_or_dash(u$username, uname),
+         display_name = cops_or_dash(u$display_name, uname),
+         email = u$email,
+         title = u$title,
+         department = if (nzchar(dept)) dept else NULL),
+    source = cops_or_dash(cfg$provider, "cwru_ldap"),
+    node = cops_or_dash(asset, ""), cluster = "")
+  rec$ldap_dn <- cops_or_dash(u$ldap_dn, "")
+  if (!is.null(rec$email) && nzchar(cops_or_dash(rec$email, ""))) {
+    rec$email_verified <- TRUE
+    rec$email_source <- cops_or_dash(cfg$provider, "cwru_ldap")
+  }
+  rec
+}
+
+#' Public CWRU people-directory lookup — plain GET on the unauthenticated
+#' `lookup` endpoint (the CAS-gated `moreinfo` pages are never fetched).
+#' Returns a normalized rec or a cops_lookup_fail / NULL.  Result rows are
+#' only trusted when the page reports exactly one match.
+cops_directory_lookup_web <- function(username, get_fn = NULL,
+                                      cfg = NULL) {
+  uname <- trimws(cops_or_dash(username, ""))
+  if (!nzchar(uname) || !grepl("^[a-zA-Z0-9._-]{1,64}\\$?$", uname))
+    return(cops_lookup_fail("invalid_username"))
+  cfg <- cfg %||% cops_directory_cfg()
+  if (!isTRUE(cfg$web_enabled)) return(cops_lookup_fail("web_disabled"))
+  url <- paste0(cfg$web_url, "?search_text=",
+                utils::URLencode(uname, reserved = TRUE),
+                "&category=all&search_method=regular")
+  get <- get_fn %||% function(u, to) {
+    bin <- Sys.which("curl")
+    if (!nzchar(bin)) return(list(status = 1L, stdout = "",
+                                  stderr = "no curl"))
+    # The lookup endpoint rejects cookieless hits with "Invalid Search
+    # Type" — a browser flow first touches the index to plant a session
+    # cookie, then submits the form.  Same two-step here, jar in a
+    # temp file, removed on exit.
+    jar <- tempfile("cops_dirjar_")
+    on.exit(unlink(jar), add = TRUE)
+    idx <- sub("/lookup$", "/", u)
+    tryCatch(system2(bin, c("-sS", "-m", "8", "-c", shQuote(jar), "-o",
+                            "/dev/null", shQuote(idx))),
+             error = function(e) NULL)
+    out <- tryCatch(system2(
+      bin, c("-sS", "-m", as.character(to), "--connect-timeout", "8",
+             "-b", shQuote(jar), "-e", shQuote(idx), shQuote(u)),
+      stdout = TRUE, stderr = TRUE), error = function(e)
+        structure(conditionMessage(e), status = 1L))
+    if (!is.null(attr(out, "status")))
+      return(list(status = as.integer(attr(out, "status")),
+                  stdout = "", stderr = paste(out, collapse = " ")))
+    list(status = 0L, stdout = out, stderr = "")
+  }
+  r <- tryCatch(get(url, suppressWarnings(as.integer(cfg$timeout)) + 10L),
+                error = function(e) list(status = 1L, stdout = "",
+                                         stderr = conditionMessage(e)))
+  if (r$status != 0 || !nzchar(cops_or_dash(r$stdout, "")))
+    return(cops_lookup_fail("web_unreachable"))
+  html <- paste(r$stdout, collapse = "\n")
+  # Single-match guard — a name search that returns several people is
+  # never authoritative for a netid-keyed profile.
+  m <- regmatches(html, regexpr(
+    "Displaying\\s+[0-9]+-[0-9]+\\s+of\\s+[0-9]+", html,
+    perl = TRUE))
+  if (!length(m) || !grepl("of\\s+1\\b", m[1]))
+    return(cops_lookup_fail("not_found"))
+  pick <- function(pat, group = 1L) {
+    mm <- regmatches(html, regexec(pat, html, perl = TRUE))[[1]]
+    if (length(mm) > group) mm[group + 1L] else ""
+  }
+  category <- toupper(pick("<th[^>]*colspan[^>]*>\\s*([A-Z]+)\\s*</th>"))
+  email <- pick("mailto:([^\"&<>]+)")
+  name <- pick("<td[^>]*>\\s*<b>([^<]+)</b>")
+  # The cell immediately after the mailto cell carries the department.
+  dm <- regmatches(html, regexec(
+    "mailto:[^\"&<>]+[^<]*</a></td>\\s*<td[^>]*>(.*?)</td>",
+    html, perl = TRUE))[[1]]
+  dept <- if (length(dm) > 1L) dm[2] else ""
+  dept <- trimws(gsub("&amp;", "&",
+                      gsub("<[^>]+>|&nbsp;?", "", dept)))
+  if (!nzchar(email)) return(cops_lookup_fail("not_found"))
+  catmap <- c(STAFF = "Staff", STUDENT = "Student", FACULTY = "Faculty",
+              EMERITI = "Emeritus")
+  cat_title <- unname(catmap[category])
+  if (length(cat_title) == 0 || is.na(cat_title)) cat_title <- NULL
+  rec <- cops_user_identity_normalize(
+    list(username = uname,
+         display_name = if (nzchar(name)) name else uname,
+         email = email,
+         # Students have no HR title anywhere — their affiliation
+         # category is the honest closest field for the profile card.
+         title = cat_title,
+         department = if (nzchar(dept)) dept else NULL),
+    source = "cwru_directory", node = "", cluster = "")
+  rec$email_verified <- TRUE
+  rec$email_source <- "cwru_directory"
+  rec$category <- tolower(category)
+  rec
+}
+
+#' Fill still-empty directory fields from the public people directory.
+#' Fill-only: never overwrites a value LDAP already supplied.
+cops_directory_web_fill <- function(rec, username, cfg = NULL,
+                                    get_fn = NULL) {
+  # No point paying the web round-trip when the directory record is
+  # already complete.
+  if (!is.null(rec) && !cops_lookup_failed(rec) &&
+      all(vapply(c("display_name", "email", "title", "department"),
+                 function(f) nzchar(cops_or_dash(rec[[f]], "")),
+                 logical(1))))
+    return(rec)
+  web <- tryCatch(cops_directory_lookup_web(username, get_fn = get_fn,
+                                            cfg = cfg),
+                  error = function(e) cops_lookup_fail("web_error"))
+  if (is.null(web) || cops_lookup_failed(web)) return(rec)
+  if (is.null(rec) || cops_lookup_failed(rec)) return(web)
+  for (f in c("display_name", "email", "title", "department")) {
+    if (!nzchar(cops_or_dash(rec[[f]], "")) &&
+        nzchar(cops_or_dash(web[[f]], ""))) rec[[f]] <- web[[f]]
+  }
+  if (!isTRUE(rec$email_verified) && isTRUE(web$email_verified)) {
+    rec$email_verified <- TRUE
+    rec$email_source <- "cwru_directory"
+  }
+  if (nzchar(cops_or_dash(web$category, ""))) rec$category <- web$category
+  rec
+}
+
+#' Look up one person by uid.  Returns a normalized identity record whose
+#' directory fields carry `cwru_ldap` provenance; unix/slurm fields stay
+#' empty — they belong to the node agent path.  When `node` is supplied
+#' the search runs on that node via the agent API first (login-tier LDAP
+#' reachability), falling back to the management-host ldapsearch.
+cops_directory_lookup <- function(username, run_fn = NULL, node = NULL,
+                                  fetch_fn = NULL, web_fn = NULL) {
+  uname <- trimws(cops_or_dash(username, ""))
+  if (!nzchar(uname) || !grepl("^[a-zA-Z0-9._-]{1,64}\\$?$", uname))
+    return(cops_lookup_fail("invalid_username"))
+  cfg <- cops_directory_cfg()
+  if (!cfg$enabled) return(cops_lookup_fail("directory_disabled"))
+  if (nzchar(cops_or_dash(node, ""))) {
+    rec <- tryCatch(
+      cops_directory_lookup_agent(node, uname, fetch_fn = fetch_fn),
+      error = function(e) cops_lookup_fail("fetch_error"))
+    # Node path is preferred but optional — only a definitive "found"
+    # or "not_found" short-circuits; transport/provider failures still
+    # fall through to the management-host ldapsearch below.
+    if (is.null(rec)) return(NULL)
+    if (!cops_lookup_failed(rec))
+      return(cops_directory_web_fill(rec, uname, cfg = cfg, get_fn = web_fn))
+  }
   want <- intersect(cfg$attrs, c("uid", "cn", "displayName", "givenName",
                                  "sn", "mail", "title", "department", "ou"))
   filter <- paste0("(uid=", cops_ldap_escape(uname), ")")
   res <- cops_ldap_search(filter, want, run_fn = run_fn)
-  if (is.null(res)) return(cops_lookup_fail("not_found"))
-  if (cops_lookup_failed(res))
+  if (is.null(res) || cops_lookup_failed(res)) {
+    # LDAP miss/outage — the public directory may still resolve the
+    # person (name, mail, affiliation category).
+    web <- cops_directory_web_fill(NULL, uname, cfg = cfg, get_fn = web_fn)
+    if (!is.null(web) && !cops_lookup_failed(web)) return(web)
+    if (is.null(res)) return(cops_lookup_fail("not_found"))
     return(cops_lookup_fail(cops_lookup_error(res)))
+  }
   pick <- function(...) {
     for (k in c(...)) {
       v <- res[[k]]
@@ -174,7 +372,9 @@ cops_directory_lookup <- function(username, run_fn = NULL) {
     rec$email_source <- cops_or_dash(cfg$provider, "cwru_ldap")
   }
   rec$ldap_dn <- res$dn %||% ""
-  rec
+  # Public directory fills whatever LDAP still lacks — notably the
+  # affiliation category (Student/Staff) used as an honest title.
+  cops_directory_web_fill(rec, uname, cfg = cfg, get_fn = web_fn)
 }
 
 #' Merge directory attributes into an existing identity record — fills only
