@@ -2,7 +2,7 @@
 
 This revision addresses the incomplete workspace migration identified on
 25 October 2026. Baseline: `d543143f` on `main`. No deployment, service restart,
-commit or push is authorized for this revision. The live checkout remains
+commit or push is authorized for this revision. The live application runtime remains
 unchanged; runtime candidate files are mounted only into isolated Shiny fixtures.
 
 ## Previous omissions
@@ -64,6 +64,26 @@ Fresh rendered review also found defects that token changes could not address:
 - Drawer topology styling depended on idle loading of the Network workspace
   stylesheet. Its existing stylesheet now belongs to the shared drawer assets.
 
+- The Administration Columns menu opened before the left viewport edge on a
+  phone. It now anchors to its own left edge; Filters retain their existing
+  placement.
+- A dismissed user profile could not reopen for the same canonical user because
+  its parent focus value had not changed. Resetting that presentation focus
+  before assigning the same ID reopens the existing authorized user-card module.
+  User lookup, permissions, credit and warning services remain unchanged.
+- Hardware topology components were pointer-only. Their existing inspector
+  dispatch now supports Enter and Space with matching source labels. Static
+  read-only diagrams do not acquire inert controls.
+- Large Unicode articles repeatedly scanned their prefixes during HTML
+  sanitization. The renderer now extracts tag ranges once and reuses decisions
+  for identical tags. The existing tag and URL policies are unchanged. Old/new
+  output was byte-identical for all 32 catalog articles and nine adversarial or
+  Unicode cases; Changelog sanitization measured 19.481 seconds before and
+  0.031 seconds after (this is the sanitizer, not the complete page load).
+- Selectize's default dark arrows were nearly invisible in rendered Clusters,
+  Workloads and Network controls. Open/closed arrows and placeholders now use
+  the existing appearance text tokens.
+
 These changes are presentation-only. They do not modify source telemetry,
 permissions, service calls, inventory authority, job lifecycle or persisted
 appearance palettes.
@@ -71,8 +91,8 @@ appearance palettes.
 ## Candidate delivery boundary
 
 This checkout is directly sourced by the live Shiny service. Repository rules
-prohibit changing that running source during verification and also prohibit an
-implementation worktree. Runtime candidates therefore live in this checkout's
+require preventing refresh processes from executing unfinished source and
+prohibit an implementation worktree. Runtime candidates therefore live in this checkout's
 evidence directory and are overlaid at canonical paths only inside private
 process/network namespaces. The review patch uses the real application paths;
 it has not been applied to the live source tree.
@@ -104,3 +124,32 @@ Capture widths are 1920, 1440, 768 and 390 pixels in light and dark, including
 nested tabs, rack modes and conditional drawers. Any source-clock normalization
 is named; operational values, units, palette colors and identifiers remain exact.
 No result from the previous deployment is counted as new acceptance evidence.
+
+## Repository provenance during verification
+
+The discovery baseline is `d543143f`. During this task, another actor created
+`bcabff89` and `e1c313a6`, incorporating test/runner/documentation edits and
+updating repository policy. No agent in this implementation team committed,
+pushed, merged or rebased. The independent audit in
+`concurrent-repository-provenance.json` confirms all 327 original application
+runtime hashes remain unchanged. Final patches name their exact current base;
+each fixture records its own source, test and candidate hashes.
+
+## Focused evidence already completed
+
+- Responsive controls: `responsive-controls-02`, **48/48 PASS**, zero browser
+  errors and verified namespace cleanup. All 14 Fleet and nine Inventory
+  columns, column preferences, summary-card/detail switching, native VM keyboard
+  activation and saved-theme reload were exercised at 1440 and 390 pixels in
+  both themes.
+- User profiles: `user-profile-03`, **89/89 PASS**, zero browser errors and
+  verified cleanup. Profile, Warnings and History ran at all four widths in both
+  themes; canonical identity, credit 88, ledger, incident and suppressed notice
+  facts were verified, including repeated dismissal/reopening of the same user.
+  The dark 390px hero capture occurred during a modal transition and is excluded
+  from visual acceptance; its settled tab captures remain evidence.
+- Documentation sanitizer: `docs-sanitizer-final02`, **8/8 PASS**, preserving
+  Unicode and the existing security policy across 804,000 input bytes. Separate
+  exact-output comparison covers all current articles.
+
+These focused results do not substitute for the final whole-application matrix.

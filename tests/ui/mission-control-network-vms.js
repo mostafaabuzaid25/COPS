@@ -1,6 +1,7 @@
 // Isolated real-app Network flow and virtualization verification. No live nodes.
 const fs=require('fs'),path=require('path'),http=require('http'),{spawnSync}=require('child_process');
 const {chromium}=require('playwright');
+const configureContext=require('./mission-control-browser-context');
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
 const OUT=path.join(RESULTS,'mission-control-network-vms');
 if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded loopback fixture required');
@@ -8,7 +9,7 @@ fs.mkdirSync(OUT,{recursive:true});
 const results=[],errors=[],captures=[],requests=[],flowMessages=[];
 const check=(name,ok,detail='')=>{results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));};
 const vmList={vms:[
-  {name:'vm-mcp01',state:'running',vcpus:4,memory_mb:8192,guest_agent:'connected',os:'Fixture Linux 9'},
+  {name:'vm-mcp01',state:'running',vcpus:4,memory_mb:8192,guest_agent:'connected',os:'Fixture Linux 9 (Research virtualization validation image build 20261025-long-identifier)'},
   {name:'vm-mcp02',state:'shut off',vcpus:2,memory_mb:4096,guest_agent:'not installed',os:'Fixture Linux 8'},
   {name:'vm-no-agent',state:'paused',vcpus:1,memory_mb:2048,guest_agent:'unknown',os:'Unknown'}]};
 const port=Number(process.env.COPS_AGENT_PORT);
@@ -55,13 +56,15 @@ async function closeDrawer(page){await page.locator('.modal.in').press('Escape')
   try{
     const seeded=spawnSync('Rscript',['--vanilla','tests/ui/mission-control-virtualization-seed.R',WORK],{encoding:'utf8',env:process.env});
     console.log(seeded.stdout);if(seeded.status!==0)throw Error(seeded.stderr);
+    const enriched=spawnSync('Rscript',['--vanilla','tests/ui/mission-control-long-values-seed.R',WORK],{encoding:'utf8',env:process.env});
+    console.log(enriched.stdout);if(enriched.status!==0)throw Error(enriched.stderr);
+    const longValues=JSON.parse(fs.readFileSync(path.join(WORK,'long-values-reference.json'),'utf8'));fs.writeFileSync(path.join(OUT,'long-values-reference.json'),JSON.stringify(longValues,null,2));
     browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']});
     for(const theme of ['light','dark']){
       context=await browser.newContext({viewport:{width:1440,height:900}});
-      await context.addInitScript(({token,theme})=>{localStorage.setItem('cops_session_token',token);localStorage.setItem('cops-theme',theme);},{token:TOKEN,theme});
+      await configureContext(context,errors,'network-vms-'+theme,{token:TOKEN,appearance:theme});
       await context.tracing.start({screenshots:true,snapshots:true});
       const page=await context.newPage();
-      page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
       page.on('websocket',ws=>ws.on('framereceived',f=>{try{const m=JSON.parse(f.payload);if(m.custom)for(const k of Object.keys(m.custom))if(k.startsWith('cops:flow'))flowMessages.push({theme,type:k,at:Date.now(),fingerprint:m.custom[k]?.fingerprint});}catch{}}));
       await page.goto(BASE+'/?tab=Racks',{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});
       await nav(page,'Network Topology');
@@ -92,11 +95,11 @@ async function closeDrawer(page){await page.locator('.modal.in').press('Escape')
       await page.setViewportSize({width:1440,height:900});
       await page.evaluate(()=>document.documentElement.style.zoom='1.25');await shot(page,theme,'network-expanded-zoom125');await page.evaluate(()=>document.documentElement.style.zoom='');
       const row=subnet.locator('.cops-net-flow-node').filter({has:page.locator('.cops-net-flow-node-name',{hasText:'hv-mcp01'})});
-      check(theme+' lazy node retains interface/address metadata',(await row.innerText()).includes('198.18.10.1')&&(await row.innerText()).includes('virt0'));
+      check(theme+' lazy node retains full long interface/address metadata',(await row.innerText()).includes('198.18.10.1')&&(await row.innerText()).includes(longValues.interface)&&(await row.innerText()).includes(longValues.ipv6));
       await row.focus();await page.keyboard.press('Enter');
       await page.waitForSelector('.modal.in #node_tabs',{timeout:20000});
       await page.waitForFunction(()=>document.querySelector('#node_tabs li.active a')?.dataset.value==='Topology',null,{timeout:15000});
-      check(theme+' network node opens matching NIC detail',await page.locator('.cops-topology-callout').innerText().then(text=>text.includes('virt0')));await shot(page,theme,'network-host-topology');
+      check(theme+' network node opens matching long NIC detail',await page.locator('.cops-topology-callout').innerText().then(text=>text.includes(longValues.interface)));await shot(page,theme,'network-host-topology');
       await closeDrawer(page);
       await nav(page,'VMs');await page.waitForSelector('.cops-vm-card',{timeout:20000});
       const board=await page.locator('.cops-vm-kanban').innerText();

@@ -42,13 +42,21 @@ async function rackEdges(label){
    slots:[...document.querySelectorAll('.cops-slot[data-cops-value]')].map(el=>({node:el.dataset.copsValue,title:el.title,style:el.getAttribute('style')}))};
  });
  const initial=await measure();check(label+' first chassis and its left rail start inside native canvas',!!initial.first&&initial.first.left>=initial.left-1,JSON.stringify(initial.first));
- const point=await panel.evaluate(el=>{const b=el.getBoundingClientRect();return{x:Math.max(b.left+20,Math.min(innerWidth-20,b.left+b.width/2)),y:Math.max(20,Math.min(innerHeight-80,b.top+100))};});
+ const point=await panel.evaluate(el=>{
+  const wrap=el.querySelector('.cops-rack-view-wrap'),b=wrap.getBoundingClientRect();
+  const left=Math.max(0,b.left),right=Math.min(innerWidth,b.right),top=Math.max(0,b.top),bottom=Math.min(innerHeight,b.bottom);
+  for(const y of [(top+bottom)/2,Math.max(top+24,180),bottom-40])for(const x of [(left+right)/2,left+24,right-24]){
+   const hit=document.elementFromPoint(x,y);if(hit&&wrap.contains(hit))return{x,y,hit:hit.className.baseVal||hit.className,valid:true};
+  }
+  return{x:(left+right)/2,y:(top+bottom)/2,valid:false};
+ });
+ check(label+' native pan targets the visible rack canvas',point.valid,JSON.stringify(point));
  await page.mouse.move(point.x,point.y);
  for(let n=0;n<5;n++){await page.mouse.wheel(5000,0);if(await page.waitForFunction(()=>{const p=document.querySelector('.cops-racks-panel-body'),r=[...document.querySelectorAll('.cops-rack-grid>.cops-rack-wrap')].at(-1);return r&&r.getBoundingClientRect().right<=p.getBoundingClientRect().right+1;},null,{timeout:500}).then(()=>true).catch(()=>false))break;}
  const right=await measure();check(label+' last chassis is reachable by native horizontal pan',!!right.last&&right.last.right<=right.right+1,JSON.stringify({last:right.last,scroll:right.scroll}));
  for(let n=0;n<5;n++){await page.mouse.wheel(-5000,0);if(await page.waitForFunction(()=>{const p=document.querySelector('.cops-racks-panel-body'),r=document.querySelector('.cops-rack-grid>.cops-rack-wrap');return r&&r.getBoundingClientRect().left>=p.getBoundingClientRect().left-1;},null,{timeout:500}).then(()=>true).catch(()=>false))break;}
  const left=await measure();check(label+' first chassis returns through native horizontal pan',!!left.first&&left.first.left>=left.left-1,JSON.stringify({first:left.first,scroll:left.scroll}));
- rackGeometry.push({label,initial,right,left});
+ rackGeometry.push({label,point,initial,right,left});
 }
 async function selectTab(value){await page.locator('.modal.in .nav a[data-value='+JSON.stringify(value)+']').click();await page.waitForFunction(v=>document.querySelector('.modal.in .nav li.active>a[data-value]')?.dataset.value===v,value);}
 async function back(){await page.locator('.modal.in #cops_topo_callout_close').click();await page.waitForSelector('.modal.in #cops_topo_callout .cops-topology-callout',{state:'hidden'});}
@@ -57,6 +65,15 @@ async function detail(component,method,label,expectedHtml){
  const item=page.locator(selector);const before=await page.evaluate(()=>window.__hardwareInputs.length);
  if(method==='pointer')await item.click();
  else{await item.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await page.keyboard.press(method);}
+ const dispatched=await page.waitForFunction(before=>window.__hardwareInputs.length>before,before,{timeout:2000}).then(()=>true).catch(()=>false);
+ if(!dispatched){
+  const diagnostic=await page.evaluate(()=>({bound:window.__copsTopologyClickBound,inputs:window.__hardwareInputs,targets:window.__hardwareTargets,
+   shinyValue:Shiny.shinyapp.$inputValues.cops_topo_click,
+   scripts:[...document.scripts].filter(s=>s.textContent.includes('__copsTopologyClickBound')).map(s=>s.textContent),
+   output:document.querySelector('.modal.in #cops_topo_callout')?.outerHTML}));
+  fs.writeFileSync(path.join(OUT,'component-dispatch-failure.json'),JSON.stringify({label,method,diagnostic},null,2));
+  check(label+' '+method+' reaches the existing Shiny input',false,JSON.stringify(diagnostic));
+ }
  await page.waitForSelector('.modal.in #cops_topo_callout .cops-topology-callout',{timeout:15000});
  const value=await page.evaluate(html=>{const expected=document.createElement('div');expected.innerHTML=html;return{inputs:window.__hardwareInputs.slice(),text:document.querySelector('.modal.in .cops-topology-callout')?.innerText,heading:document.querySelector('.modal.in .cops-topology-callout-header strong')?.textContent,detailText:document.querySelector('.modal.in .cops-topology-detail')?.textContent.replace(/\s+/g,''),expectedText:expected.textContent.replace(/\s+/g,'')};},expectedHtml);
  const expected={id:component.id,type:component.type,idx:component.index,label:component.label};
@@ -77,7 +94,9 @@ async function detail(component,method,label,expectedHtml){
   await context.tracing.start({screenshots:true,snapshots:false,sources:true});page=await context.newPage();
   await page.goto(BASE+'/?tab=Racks',{waitUntil:'domcontentloaded'});
   await page.waitForSelector('#rack_view .cops-rack-wrap',{timeout:90000});
-  await page.evaluate(()=>{window.__hardwareInputs=[];jQuery(document).on('shiny:inputchanged.hardwareProof',function(e){if(e.name==='cops_topo_click')window.__hardwareInputs.push(JSON.parse(JSON.stringify(e.value)));});});
+  await page.evaluate(()=>{window.__hardwareInputs=[];window.__hardwareTargets=[];
+   document.addEventListener('click',e=>{const el=e.target.closest&&e.target.closest('.cops-topo-component');if(el)window.__hardwareTargets.push({id:el.dataset.id,type:el.dataset.type,label:el.dataset.label,target:e.target.tagName});},true);
+   jQuery(document).on('shiny:inputchanged.hardwareProof',function(e){if(e.name==='cops_topo_click')window.__hardwareInputs.push(JSON.parse(JSON.stringify(e.value)));});});
   for(const width of [1920,1440,768,390])for(const appearance of ['light','dark']){
    await page.setViewportSize({width,height:width===390?844:width===768?1024:width===1920?1080:900});await theme(appearance);
    await page.locator('#rack_search').fill('');await page.waitForFunction(()=>document.querySelectorAll('.cops-rack-grid>.cops-rack-wrap').length>1);
@@ -88,19 +107,26 @@ async function detail(component,method,label,expectedHtml){
    for(const node of truth.nodes){
     await page.locator('.cops-slot[data-cops-value='+JSON.stringify(node.name)+']').click();
     await page.waitForSelector('.modal.in .cops-node-workspace',{timeout:30000});await selectTab('Overview');
+    await page.waitForSelector('.modal.in .tab-pane.active .cops-ds-card',{timeout:15000});
     const overview=await shot(appearance,width,node.name+'-Overview');
     const tabs=await page.locator('.modal.in .nav a[data-value]').evaluateAll(els=>els.map(el=>el.dataset.value));
     check(appearance+'/'+width+'/'+node.name+' complete conditional tab contract survives',JSON.stringify(tabs)===JSON.stringify(node.expected_tabs),JSON.stringify(tabs));
     check(appearance+'/'+width+'/'+node.name+' canonical identity and genuine zero remain visible',overview.text.includes(node.name)&&overview.text.includes('MC-HW / U'+node.ru)&&overview.text.includes('0%'),overview.text);
     await selectTab('Topology');await page.waitForSelector('.modal.in #cops_topology_main svg .cops-topo-component',{timeout:30000});
+    await page.waitForFunction(expected=>{
+     const svg=document.querySelector('.modal.in #cops_topology_main svg');if(!svg)return false;
+     const actual=[...svg.querySelectorAll(':scope>g.cops-topo-component')].map(g=>({id:g.dataset.id,type:g.dataset.type,index:g.dataset.idx,label:g.dataset.label,tooltip:g.querySelector(':scope>title')?.textContent||null}));
+     return JSON.stringify(actual)===JSON.stringify(expected);
+    },node.svg.components,{timeout:30000});
     const topology=await page.locator('.modal.in #cops_topology_main svg').evaluate(svg=>({
      width:svg.viewBox.baseVal.width,height:svg.viewBox.baseVal.height,
      components:[...svg.querySelectorAll(':scope>g.cops-topo-component')].map(g=>({id:g.dataset.id,type:g.dataset.type,index:g.dataset.idx,label:g.dataset.label,tooltip:g.querySelector(':scope>title')?.textContent||null,role:g.getAttribute('role'),tabindex:g.getAttribute('tabindex'),aria:g.getAttribute('aria-label')})),
      cssLoaded:[...document.styleSheets].some(s=>s.href?.includes('topology.css')),
+     commonCss:(window.COPS_ASSET_MANIFEST?.common?.css||[]).some(s=>s.includes('topology.css')),
      canvas:(()=>{const c=svg.closest('.cops-topology-canvas'),r=c.getBoundingClientRect();return{width:c.clientWidth,scrollWidth:c.scrollWidth,tabindex:c.getAttribute('tabindex'),overflow:getComputedStyle(c).overflowX,left:r.left,right:r.right,svgWidth:svg.getBoundingClientRect().width};})()
     }));
     const metadata=topology.components.map(({role,tabindex,aria,...values})=>values);
-    check(appearance+'/'+width+'/'+node.name+' topology loads before any Network visit',topology.cssLoaded&&topology.canvas.overflow==='auto',JSON.stringify(topology.canvas));
+    check(appearance+'/'+width+'/'+node.name+' topology loads in common bundle before any Network visit',topology.commonCss&&topology.cssLoaded&&topology.canvas.overflow==='auto',JSON.stringify({common:topology.commonCss,...topology.canvas}));
     check(appearance+'/'+width+'/'+node.name+' exact source SVG geometry and every component label/tooltip survive',topology.width===node.svg.width&&topology.height===node.svg.height&&JSON.stringify(metadata)===JSON.stringify(node.svg.components),topology.components.length+' components');
     await shot(appearance,width,node.name+'-Topology');
     const types=['cpu','dimm','gpu','nic','psu','fan','drive'].filter(t=>topology.components.some(c=>c.type===t));
@@ -141,9 +167,21 @@ async function detail(component,method,label,expectedHtml){
    check(appearance+'/'+width+' full registered Agent retains actual identity/version fields',
     [truth.full_agent.asset_id,truth.full_agent.agent_id,truth.full_agent.agent_version].every(v=>!!v&&agent.text.includes(v))&&
     ['Agent version','Certificate','Asset ID','Agent ID','Profile diagnostics'].every(v=>agent.text.toLowerCase().includes(v.toLowerCase())),agent.text);
+   await selectTab('Maintenance');await page.waitForSelector('.modal.in .tab-pane.active .cops-section',{timeout:15000});
+   await shot(appearance,width,'node340-Maintenance');
+   const maintenance=await page.locator('.modal.in .tab-pane.active .cops-node-tab-pane').evaluate(el=>{
+    const layout=el.querySelector(':scope>.shiny-html-output')||el;return{
+    display:getComputedStyle(layout).display,columns:getComputedStyle(layout).gridTemplateColumns,lazy:layout!==el,
+    sections:[...layout.querySelectorAll(':scope>.cops-section')].map(s=>{const b=s.getBoundingClientRect();return{title:s.querySelector('.cops-section-title')?.textContent,left:b.left,right:b.right,top:b.top,bottom:b.bottom};}),
+    ids:[...el.querySelectorAll('[id]')].map(n=>n.id)};});
+   const slurm=maintenance.sections.find(s=>s.title==='Slurm Maintenance'),oob=maintenance.sections.find(s=>s.title==='Out-of-Band Management');
+   check(appearance+'/'+width+' actual Maintenance sections use the intended responsive layout',!!slurm&&!!oob&&(width>=1440?
+    maintenance.display==='grid'&&oob.left>=slurm.right+8&&Math.abs(oob.top-slurm.top)<=1:
+    Math.abs(oob.left-slurm.left)<=1&&oob.top>=slurm.bottom-1),JSON.stringify(maintenance));
    await page.locator('.modal.in .modal-footer [data-dismiss="modal"]').click();await page.waitForSelector('.modal.in',{state:'hidden'});
    await page.locator('.cops-slot[data-cops-value="node341"]').click();
    await page.waitForSelector('.modal.in .cops-node-workspace',{timeout:30000});await selectTab('Overview');
+   await page.waitForSelector('.modal.in .tab-pane.active .cops-ds-card',{timeout:15000});
    const unavailable=await shot(appearance,width,'node341-Overview-unavailable');
    const power=await page.locator('.modal.in .tab-pane.active .cops-ds-card').filter({has:page.locator('.cops-ds-card-header',{hasText:/^Power$/})}).innerText();
    check(appearance+'/'+width+' powered-off no-reading state remains distinct from zero',
@@ -151,7 +189,8 @@ async function detail(component,method,label,expectedHtml){
     unavailable.text.toUpperCase().includes('OFF')&&power.toLowerCase().includes('not collected')&&!/\b0\s*W\b/.test(power),power);
    await page.locator('.modal.in .modal-footer [data-dismiss="modal"]').click();await page.waitForSelector('.modal.in',{state:'hidden'});
   }
- }catch(error){check('actual hardware workflow completes',false,error.stack);}
+ }catch(error){check('actual hardware workflow completes',false,error.stack);if(page){await page.screenshot({path:path.join(OUT,'failure.png'),animations:'disabled'}).catch(()=>{});
+  fs.writeFileSync(path.join(OUT,'failure-dom.html'),await page.content().catch(()=>''));}}
  finally{
   const audit=path.join(WORK,'hardware-placement-audit.json');if(fs.existsSync(audit))fs.copyFileSync(audit,path.join(OUT,'placement-audit.json'));
   if(context){await context.tracing.stop({path:path.join(OUT,'workflow.zip')});await context.close();}if(browser)await browser.close();

@@ -87,7 +87,7 @@ The three control baselines are defined in **NIST SP 800-53B** (October 2020):
 
 **Program Management (PM) controls** apply at the organizational level regardless of baseline — they are not allocated to individual systems.
 
-**Privacy baseline:** Systems that process PII must implement the privacy controls regardless of impact categorization. The PT family (12 controls) addresses consent, PII processing, data quality, and transparency.
+**Privacy baseline:** Systems that process PII must implement the privacy controls regardless of impact categorization. The PT family (8 controls) addresses consent, PII processing, data quality, and transparency.
 
 ---
 

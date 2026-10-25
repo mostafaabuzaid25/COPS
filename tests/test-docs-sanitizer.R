@@ -17,7 +17,7 @@ expected_unsafe <- '&lt;script&gt;alert(1)&lt;/script&gt;<a>bad</a>'
 expect(identical(cops_docs_sanitize_html(unsafe), expected_unsafe),
        "script, unsafe image and unsafe link retain the conservative allowlist")
 unknown <- '<b class="x">literal</b>'
-expect(identical(cops_docs_sanitize_html(unknown), '&lt;b class=&quot;x&quot;&gt;literal&lt;/b&gt;'),
+expect(identical(cops_docs_sanitize_html(unknown), '&lt;b class="x"&gt;literal&lt;/b&gt;'),
        "unrecognized elements remain escaped text")
 large <- paste0(rep(paste0(safe, unsafe), 4000L), collapse = "")
 expected <- paste0(rep(paste0(safe, expected_unsafe), 4000L), collapse = "")

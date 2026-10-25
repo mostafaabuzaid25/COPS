@@ -30,6 +30,8 @@ async function navigate(page,value){
     await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=users]').click();
     const link=page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first();await link.waitFor({state:'visible',timeout:45000});await link.click();
     await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
+    // Bootstrap emits the modal before its fade/slide transition has settled.
+    await page.waitForFunction(()=>{const modal=document.querySelector('.modal.in [data-cops-user-drawer]')?.closest('.modal');const dialog=modal?.querySelector('.modal-dialog');if(!modal||!dialog)return false;const matrix=new DOMMatrixReadOnly(getComputedStyle(dialog).transform);return getComputedStyle(modal).opacity==='1'&&Math.abs(matrix.m42)<.1;});
     const drawer=page.locator('.modal.in [data-cops-user-drawer]');
     // Capture the actual hero independently of the retained modal scroll position.
     await drawer.evaluate(el=>{for(let node=el;node;node=node.parentElement)if(node.scrollTop)node.scrollTop=0;});
@@ -54,6 +56,17 @@ async function navigate(page,value){
      if(tab==='history')check(prefix+': incident and credit ledger retain source facts',[reference.policy_label,'Synthetic historical adjustment','-12','100','88'].every(s=>state.sourceText.includes(s)),state.activeText);
      check(prefix+': bounded page and modal width',state.documentOverflow<=1&&state.modalOverflow<=1,JSON.stringify({document:state.documentOverflow,modal:state.modalOverflow}));
      await page.screenshot({path:path.join(destination,tab+'.png'),fullPage:false});fs.writeFileSync(path.join(destination,tab+'.json'),JSON.stringify(state,null,2));captures.push({mode,width,tab,path:mode+'/'+width+'/'+tab+'.png'});
+     if(tab!=='profile'&&width<=768){
+      const pane=drawer.locator('.tab-pane.active');
+      const geometry=await pane.evaluate(el=>({width:el.clientWidth,total:el.scrollWidth}));
+      if(geometry.total>geometry.width+1){
+       await pane.hover();await page.mouse.wheel(1200,0);await page.waitForTimeout(180);
+       const pan=await pane.evaluate(el=>({left:el.scrollLeft,right:el.scrollWidth-el.clientWidth-el.scrollLeft}));
+       check(prefix+': native horizontal pan reaches last columns',pan.left>0&&pan.right<=1,JSON.stringify(pan));
+       await page.screenshot({path:path.join(destination,tab+'-last-columns.png'),fullPage:false});captures.push({mode,width,tab:tab+'-last-columns',path:mode+'/'+width+'/'+tab+'-last-columns.png'});
+       await pane.evaluate(el=>{el.scrollLeft=0;});
+      }
+     }
     }
     const labels=await drawer.locator('.cops-usercard-actions button').allTextContents();
     check(mode+'/'+width+': permission-gated actions remain present',['Warning Email','Orientation','Sync Identity','Reset Credit'].every(s=>labels.some(l=>l.includes(s))),JSON.stringify(labels));
