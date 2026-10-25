@@ -14,7 +14,8 @@ At the start of every session, refresh memory before acting: read
 skill index (`.devin/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` —
 especially `cops-ops`, `r-code`, `tdd-workflow`, `session-guard`,
 `ai-debt-detector`, `visual-edit-precision`, `cops-inventory-live-truth`,
-`cops-change-verification`). Re-read after context
+`cops-change-verification`, `cops-software-wide-deep-review`,
+`cops-mission-control-pro`). Re-read after context
 compaction; do not trust memory for rules or prior decisions.
 
 **Policy precedence:** this file, `RULE.md`, and `HANDOVER.md` are the
@@ -137,6 +138,36 @@ from normal data collection.
 All web changes must work behind a reverse proxy: HTTPS termination,
 WebSockets/Shiny WebSockets, forwarded headers, sub-path deployment,
 auth redirects, cookies, API URLs. Do not assume `/` or ports 3838/3839.
+
+### Whole-application UI redesign and visible delivery
+
+The entire COPS frontend, not just Config, must follow one cohesive
+Mission Control Pro light/dark design. Scope includes the nine current
+top-level tabs (Racks, VMs, Clusters, Users & Workloads, Hardware
+Issues, Network Topology, Jobs, Documentation, Config), every nested
+view and dynamic role-based tab, Reports within Config, login/setup,
+node/PDU drawers, all tables, charts, modals, forms, alerts and reports.
+
+Before reporting complete, require per-surface old/new data and
+interaction parity, light/dark browser screenshots, responsive and
+accessible workflows, working busy/terminal states, all click wiring,
+and complete isolated browser + integration + regression evidence.
+Config-only work or passing a CSS token test alone is INCOMPLETE.
+
+The user requests all authorized improvements visible via
+https://cops.case.edu/ or an approved configured application preview
+URL. After fixture verification, a separately authorized release may
+publish through existing deployment procedures. The agent must verify
+the actual deployed revision, URL, Shiny WebSockets, authentication,
+CSS/JS refresh and all available tabs from an authenticated read-only
+browser. Do not substitute static HTML or a GitHub link. No deploy,
+restart, reverse-proxy, node, or BMC changes without the relevant
+explicit external-system approval and capability. If blocked, clearly
+report `URL DELIVERY BLOCKED` and `NOT DEPLOYED`; do not claim DONE.
+
+Follow `RULE.md` §24, the software-wide deep-review skill and the
+canonical full-app SWE prompt. Live browser observation is not a
+live-node verification gate, nor a substitute for isolated test runs.
 
 ### Documentation
 
