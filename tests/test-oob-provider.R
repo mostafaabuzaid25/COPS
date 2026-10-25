@@ -551,8 +551,10 @@ expect(!isTRUE(sol2$ok) &&
 # ---------------------------------------------------------------------------
 api_src <- paste(readLines(file.path(repo, "R", "api_client.R"), warn = FALSE),
                  collapse = "\n")
-expect(grepl("if (internal_stat) oob <- FALSE", api_src, fixed = TRUE),
-       "fleet/internal power stat can never ride the OOB plane")
+expect(grepl('internal_stat <- isTRUE(skip_auth) && identical(cmd, "stat")',
+            api_src, fixed = TRUE) &&
+       grepl('if (cmd != "stat")', api_src, fixed = TRUE),
+       "internal stat is read-only and can never reach OOB power ops")
 expect(grepl("cops_oob_power(key, cmd, actor = actor)", api_src, fixed = TRUE),
        "the ipmi_power OOB branch is explicit-only, behind the interlock")
 
@@ -599,6 +601,92 @@ for (p in list.files(file.path(repo, "bin"), full.names = TRUE)) {
     expect(!grepl("ipmitool .*-I *lan|ipmitool -H", src, ignore.case = TRUE),
            sprintf("%s spawns no network ipmitool", basename(p)))
   }
+}
+
+
+# --- binding authority: assignment/inventory/map only, never agent (batch) ---
+.test_env$asset <- NULL
+cops_resolve_asset <- function(name, ...) {
+  if (identical(name, "node340")) return(list(asset = .test_env$asset))
+  list(asset = NULL)
+}
+cops_identity_inventory_lookup <- function(name, ...) {
+  if (identical(name, "node340"))
+    return(.test_env$inventory[.test_env$inventory$hostname == name, ,
+           drop = FALSE][1L, ])
+  NULL
+}
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
+  data.frame(asset_id = character(0), hostname = character(0),
+             via = character(0), stringsAsFactors = FALSE)
+}
+# 1. agent-reported BMC only -> missing, never executable discovery
+.test_env$asset <- data.frame(asset_id = "a1", inventory_name = "node340",
+  bmc_ip_assigned = "", bmc_ip = "", agent_bmc_ip = "192.0.2.99",
+  bmc_user = "", stringsAsFactors = FALSE)
+.test_env$inventory$bmc_ip <- ""
+.test_env$bmc_map <- character(0)
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "bmc_address_missing"),
+       "agent_bmc_ip alone is never binding authority")
+# 2. bare registry bmc_ip only -> missing (not authority without assignment)
+.test_env$asset$agent_bmc_ip <- ""
+.test_env$asset$bmc_ip <- "192.0.2.98"
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "bmc_address_missing"),
+       "bare registry bmc_ip is not binding authority")
+# 3. valid assignment wins over a divergent agent hint
+.test_env$asset$bmc_ip_assigned <- "192.0.2.40"
+.test_env$asset$agent_bmc_ip <- "192.0.2.99"
+ep <- cops_oob_endpoint("node340")
+expect(isTRUE(ep$ok) && identical(ep$bmc_ip, "192.0.2.40") &&
+       identical(ep$binding_source, "assigned"),
+       "explicit assignment wins with assigned provenance")
+# 4. exact inventory binding when no assignment
+.test_env$asset$bmc_ip_assigned <- ""
+.test_env$inventory$bmc_ip <- "192.0.2.41"
+ep <- cops_oob_endpoint("node340")
+expect(isTRUE(ep$ok) && identical(ep$bmc_ip, "192.0.2.41") &&
+       identical(ep$binding_source, "inventory"),
+       "exact inventory bmc_ip binds with inventory provenance")
+# 5. exact operator bmc_map over recorded aliases
+.test_env$inventory$bmc_ip <- ""
+.test_env$bmc_map <- c(node340 = "192.0.2.42")
+ep <- cops_oob_endpoint("node340")
+expect(isTRUE(ep$ok) && identical(ep$bmc_ip, "192.0.2.42") &&
+       identical(ep$binding_source, "bmc_map"),
+       "exact bmc_map key binds with map provenance")
+# 6. differing aliases -> ambiguous, never first-wins
+cops_asset_name_candidates <- function(node) c("node340", "node340alt")
+.test_env$bmc_map <- c(node340 = "192.0.2.42", node340alt = "192.0.2.43")
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "bmc_binding_ambiguous"),
+       "distinct configured addresses across aliases fail ambiguous")
+cops_asset_name_candidates <- function(node) node
+# 7. nonempty invalid assignment fails, no fall-through
+.test_env$asset$bmc_ip_assigned <- "not-an-ip"
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "bmc_binding_invalid"),
+       "invalid assignment fails loudly, never retargets")
+# 8. duplicate canonical claim -> ambiguous
+.test_env$asset$bmc_ip_assigned <- "192.0.2.40"
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
+  data.frame(asset_id = "a2", hostname = "node341", via = "assigned",
+             stringsAsFactors = FALSE)
+}
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "bmc_binding_ambiguous"),
+       "cross-asset claim fails ambiguous")
+# 9. conflict-check error fails closed as binding_unavailable
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
+  stop("registry unavailable")
+}
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "binding_unavailable"),
+       "conflict-check failure fails closed binding_unavailable")
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
+  data.frame(asset_id = character(0), hostname = character(0),
+             via = character(0), stringsAsFactors = FALSE)
 }
 
 cat("OOB provider tests: OK\n")

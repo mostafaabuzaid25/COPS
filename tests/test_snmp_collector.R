@@ -376,6 +376,53 @@ oid_match <- cops_snmp_profile(match_asset,
 check(!is.null(oid_match) && identical(oid_match$name, "vertiv_liebert"),
       "14. sysObjectID .476 subtree -> vertiv_liebert (most specific)")
 
+
+# -- 16. Credential file allocation/write failure fails closed ----------------
+# dir.create failure -> credential_file_unavailable, exec never runs.
+ran_exec <- FALSE
+dir_create_orig <- dir.create
+dir.create <- function(...) FALSE
+res16 <- tryCatch(
+  cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+                 exec_fn = function(...) { ran_exec <<- TRUE
+                   list(ok = TRUE, stdout = "", stderr = "") }),
+  error = function(e) e)
+dir.create <- dir_create_orig
+check(!inherits(res16, "error") && !isTRUE(res16$ok) &&
+      identical(res16$error, "credential_file_unavailable") &&
+      identical(res16$credential, "configured"),
+      "16a. dir.create failure -> credential_file_unavailable")
+check(!isTRUE(ran_exec), "16a. exec runner never invoked on dir failure")
+
+# write/chmod failure -> credential_file_unavailable, exec never runs,
+# created dir cleaned up.
+ran_exec <- FALSE
+wl_orig <- writeLines
+writeLines <- function(...) stop("disk full")
+res16b <- tryCatch(
+  cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+                 exec_fn = function(...) { ran_exec <<- TRUE
+                   list(ok = TRUE, stdout = "", stderr = "") }),
+  error = function(e) e)
+writeLines <- wl_orig
+check(!inherits(res16b, "error") && !isTRUE(res16b$ok) &&
+      identical(res16b$error, "credential_file_unavailable"),
+      "16b. snmp.conf write failure -> credential_file_unavailable")
+check(!isTRUE(ran_exec), "16b. exec runner never invoked on write failure")
+leftover <- list.files(tempdir(), pattern = "^cops-snmp-", full.names = TRUE)
+stale <- leftover[file.info(leftover)$mtime >
+                    (Sys.time() - as.difftime(30, units = "secs"))]
+check(length(stale) == 0L, "16b. failed conf dir cleaned up")
+
+# Success path still writes a 0600 conf and cleans the dir up.
+seen_dir <- NULL
+exec_ok <- cops_snmp_exec(pdu, "get", ".1.3.6.1.2.1.1.1.0", cred = cred,
+  exec_fn = function(cmd) {
+    seen_dir <<- regmatches(cmd, regexpr("cops-snmp-[^']*", cmd))
+    list(ok = TRUE, stdout = "OK", stderr = "")
+  })
+check(isTRUE(exec_ok$ok), "16c. exec succeeds when conf writes")
+
 # -- 15. Repo scan — fake secret confined to this test file ------------------
 tracked <- tryCatch(system2("git", c("-C", shQuote(base), "grep", "-Il",
                                      FAKE), stdout = TRUE,

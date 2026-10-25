@@ -278,4 +278,43 @@ res <- cops_freeipmi_exec(bind, cred, "sel",
                           runner = rec(0L, "binary\x01\x02junk"))
 expect(is.list(res), "binary garbage output does not crash the adapter")
 
+
+# --- strict unicast-IPv4 endpoint contract (remediation batch) ----------------
+for (bad in c("bmc01", "node340.example", "fe80::1", "0.1.2.3", "127.0.0.1",
+              "169.254.10.20", "224.0.0.1", "239.255.1.1", "255.255.255.255",
+              "10.0.0.255", "10.0.0.300", "10.0.0", "10.0.0.1.5", "10.0..1",
+              "  ", "localhost")) {
+  v <- cops_freeipmi_validate_endpoint(
+    modifyList(bind, list(bmc_ip = bad)))
+  expect(!isTRUE(v$ok) && identical(v$reason_code, "bmc_not_mapped"),
+         sprintf("non-unicast/malformed endpoint '%s' rejected", bad))
+}
+# management-host address is never a valid BMC target
+cops_site <- function() list(mgmt_ip = "10.0.0.5")
+v <- cops_freeipmi_validate_endpoint(
+  modifyList(bind, list(bmc_ip = "10.0.0.5")))
+expect(!isTRUE(v$ok) && identical(v$reason_code, "bmc_not_mapped"),
+       "management address rejected as BMC endpoint")
+# valid TEST-NET unicast accepted
+v <- cops_freeipmi_validate_endpoint(
+  modifyList(bind, list(bmc_ip = "192.0.2.40")))
+expect(isTRUE(v$ok) && identical(v$driver, "LAN_2_0"),
+       "literal unicast IPv4 (TEST-NET) accepted with LAN_2_0 driver")
+v <- cops_freeipmi_validate_endpoint(
+  modifyList(bind, list(bmc_ip = "192.0.2.40", protocol = "ipmi15")))
+expect(isTRUE(v$ok) && identical(v$driver, "LAN"),
+       "ipmi15 explicit protocol preserved")
+# exec never runs against a rejected endpoint — runner must stay uncalled
+called <- FALSE
+res <- tryCatch(cops_freeipmi_exec(
+  modifyList(bind, list(bmc_ip = "node340.example")), cred, "sel",
+  runner = function(...) { called <<- TRUE; list(status = 0L, stdout = "", stderr = "") }),
+  error = function(e) NULL)
+expect(!isTRUE(called), "rejected endpoint never reaches the exec runner")
+res <- tryCatch(cops_freeipmi_exec(
+  modifyList(bind, list(bmc_ip = "127.0.0.1")), cred, "sel",
+  runner = function(...) { called <<- TRUE; list(status = 0L, stdout = "", stderr = "") }),
+  error = function(e) NULL)
+expect(!isTRUE(called), "loopback endpoint never reaches the exec runner")
+
 cat("FreeIPMI adapter tests: OK\n")

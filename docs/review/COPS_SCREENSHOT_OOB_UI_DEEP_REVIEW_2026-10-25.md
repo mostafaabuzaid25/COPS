@@ -59,7 +59,7 @@ GitHub recursive tree contains **60 PNG images under `tests/ui/results/`**. All 
 
 ### OOB-01 — Source of truth and endpoint validation (Critical)
 - `R/services/freeipmi_service.R` already documents an adapter-only FreeIPMI remote LAN boundary and denied local/in-band transports.
-- `R/services/oob_service.R` `cops_oob_endpoint()` precedence still includes `agent_bmc_ip` as a fallback; treat this as **discovery evidence only**. For every live action require explicit, validated, canonical BMC binding and credential association; avoid accidental fallback to OS host, management host, agent endpoint, guessed hostname or SSH address.
+- `R/services/oob_service.R` `cops_oob_endpoint()` precedence included `agent_bmc_ip` as a fallback at review time. **Resolved (same-day remediation):** executable discovery was removed — binding authority is now explicit assignment (`bmc_ip_assigned`) → exact inventory `bmc_ip` → exact operator `bmc_map` over recorded names/aliases, with `binding_source` provenance and fail-closed ambiguity/invalid/conflict outcomes. `agent_bmc_ip` remains **discovery/diagnostic metadata only**. For every live action require explicit, validated, canonical BMC binding and credential association; avoid accidental fallback to OS host, management host, agent endpoint, guessed hostname or SSH address.
 - `R/services/oob_collect_service.R` shares binding resolution and needs identical fail-closed routing.
 
 ### OOB-02 — SEL legacy transport (Critical)

@@ -132,8 +132,16 @@ async function capture(page, value, width, name) {
   await page.waitForTimeout(150);
   const settled = await page.waitForFunction(() => {
     const root = document.querySelector('.modal.in') || document.querySelector('#cops-main .tab-content > .tab-pane.active') || document.body;
+    const visible = el => el.getClientRects().length &&
+      getComputedStyle(el).visibility !== 'hidden' &&
+      !el.closest('.tab-pane:not(.active)');
+    if ([...root.querySelectorAll('.shiny-bound-output.recalculating')].some(visible)) return false;
+    // Paged tables can be empty while their first API request is pending,
+    // without rendering the literal "Loading..." string checked below.
+    if ([...root.querySelectorAll('.cops-asset-table-wrap')].filter(visible).some(el =>
+      !el._copsTable || el._copsTable.loading || !el.querySelector('tbody tr'))) return false;
     return !root.innerText.split('\n').some(line => /^Loading(?:\s.*)?(?:…|\.\.\.)$/.test(line.trim()));
-  }, null, {timeout:10000}).then(() => true).catch(() => false);
+  }, null, {timeout:30000}).then(() => true).catch(() => false);
   check(filename + ': data settled before capture', settled);
   if(name==='drawer-Topology'){await page.waitForFunction(()=>[...document.querySelectorAll('#cops_topology_main svg g[data-type=chassis] > title')].some(el=>el.textContent.trim()==='Dell Server 1 U chassis'),null,{timeout:30000});}
   const dom = await page.evaluate(() => {

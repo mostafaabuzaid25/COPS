@@ -40,6 +40,18 @@ expect(identical(cops_display_label("critical_alerts"), "Critical alerts"),
 expect(identical(cops_display_label("daily_digest"), "Daily digest"),
        "daily_digest maps to 'Daily digest'")
 
+# --- workload policy ids ----------------------------------------------------
+expect(identical(cops_display_label("login_cpu"), "Login node CPU usage"),
+       "login_cpu maps to 'Login node CPU usage'")
+expect(identical(cops_display_label("login_ai_workload"),
+                 "Login node AI workload"),
+       "login_ai_workload maps to 'Login node AI workload'")
+# policy ids/types stay verbatim backend values — labels never mutate them
+expect(identical(cops_display_label("cpu"), "CPU"),
+       "policy type 'cpu' humanizes to 'CPU' unchanged")
+expect(identical(cops_display_label("high"), "High"),
+       "severity 'high' maps to 'High'")
+
 # --- fallback humanizer ----------------------------------------------------
 expect(identical(cops_display_label("some_backend_field"),
                  "Some backend field"),

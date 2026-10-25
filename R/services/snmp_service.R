@@ -320,8 +320,15 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   if (!length(oids)) return(list(ok = FALSE, error = "no_oids"))
   cred_ok <- isTRUE(cred$ok)
   conf_dir <- tempfile("cops-snmp-")
-  dir.create(conf_dir, mode = "0700")
-  on.exit(unlink(conf_dir, recursive = TRUE), add = TRUE)
+  dir_ok <- tryCatch(
+    dir.create(conf_dir, mode = "0700", showWarnings = FALSE),
+    error = function(e) FALSE)
+  if (!isTRUE(dir_ok) || !dir.exists(conf_dir)) {
+    return(list(ok = FALSE, error = "credential_file_unavailable",
+                credential = "configured"))
+  }
+  created_dir <- conf_dir
+  on.exit(unlink(created_dir, recursive = TRUE), add = TRUE)
   args <- c()
   env_prefix <- ""
   if (cred_ok) {
@@ -331,8 +338,17 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
       return(list(ok = FALSE, error = "credential_incomplete",
                   credential = "configured"))
     }
-    writeLines(built$lines, file.path(conf_dir, "snmp.conf"))
-    Sys.chmod(file.path(conf_dir, "snmp.conf"), mode = "0600")
+    conf_file <- file.path(conf_dir, "snmp.conf")
+    write_ok <- tryCatch({
+      writeLines(built$lines, conf_file)
+      Sys.chmod(conf_file, mode = "0600")
+      file.exists(conf_file) &&
+        identical(file.info(conf_file)$mode, as.octmode("600"))
+    }, error = function(e) FALSE)
+    if (!isTRUE(write_ok)) {
+      return(list(ok = FALSE, error = "credential_file_unavailable",
+                  credential = "configured"))
+    }
     env_prefix <- sprintf("SNMPCONFPATH=%s", shQuote(conf_dir))
     args <- c(args, built$args)
   } else {

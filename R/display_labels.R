@@ -152,7 +152,15 @@ COPS_DISPLAY_LABELS <- c(
   audit_alerts = "Audit alerts",
   workload_alerts = "Workload alerts",
   daily_digest = "Daily digest",
-  weekly_report = "Weekly report")
+  weekly_report = "Weekly report",
+
+  # --- workload policy ids (config/workload_policies.yml) ------------------
+  login_cpu = "Login node CPU usage",
+  login_memory = "Login node memory usage",
+  login_long_running = "Login node long running process",
+  login_user_cpu = "Login node user CPU usage",
+  login_ai_workload = "Login node AI workload",
+  login_gpu = "Login node GPU usage")
 
 #' Resolve a backend key to its human-facing label.  Curated registry hit
 #' wins; otherwise a humanizer strips `_`/`-`, title-cases tokens, and

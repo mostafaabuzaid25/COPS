@@ -11861,8 +11861,10 @@ server <- function(input, output, session) {
         tags$td(cops_or_dash(j$message, ""))
       )
     })
-    tags$table(class = paste("table table-striped table-condensed",
-                             "cops-job-children-table"),
+    tags$div(class = "cops-job-children-wrap", tabindex = "0",
+             role = "region", `aria-labelledby` = "cops_job_children_title",
+      tags$table(class = paste("table table-striped table-condensed",
+                               "cops-job-children-table"),
       tags$thead(tags$tr(
         tags$th("Started"),
         tags$th("Finished / Updated"),
@@ -11875,6 +11877,7 @@ server <- function(input, output, session) {
         tags$th("Message")
       )),
       tags$tbody(rows)
+      )
     )
   }
 
@@ -11987,7 +11990,8 @@ server <- function(input, output, session) {
         shiny::actionButton("job_record_delete", "Delete record",
           icon = shiny::icon("trash"), class = "btn btn-sm btn-danger"),
       if (length(kids)) tagList(
-        h5(sprintf("Children (%d)", length(kids))),
+        h5(id = "cops_job_children_title",
+           sprintf("Children (%d)", length(kids))),
         cops_jobs_table_ui(kids)),
       # Live event stream — recent history server-rendered, deltas pushed
       # over the authenticated WS channel (REST after= fallback client-
@@ -12341,6 +12345,16 @@ server <- function(input, output, session) {
         list(param = "type", sel = "#jobs_type"),
         list(param = "status", sel = "#jobs_status")))
     tagList(
+      div(class = "cops-config-hero cops-jobs-hero",
+        div(class = "cops-config-hero-copy",
+          div(class = "cops-config-hero-icon", shiny::icon("list-check")),
+          div(
+            div(class = "cops-config-eyebrow", "Background operations"),
+            tags$h2("Jobs"),
+            tags$p("Inspect queued, running, and finished background jobs, their progress, children, and event streams.")
+          )
+        )
+      ),
       div(class = "cops-banner cops-banner-info",
         strong("Job history. "),
         "Background actions are journaled and dated — records persist across sessions and restarts."),

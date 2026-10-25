@@ -7,7 +7,7 @@ module.exports = async function configureContext(context, errors, prefix, seed) 
     if (window.top !== window) return;
     try {
       localStorage.setItem('cops_session_token', token);
-      localStorage.setItem('cops-theme', appearance);
+      if (localStorage.getItem('cops-theme') === null) localStorage.setItem('cops-theme', appearance);
     } catch (error) {
       if (location.href !== 'about:blank' || error.name !== 'SecurityError') throw error;
     }

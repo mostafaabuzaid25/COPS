@@ -1,5 +1,11 @@
 /* Users & Workloads workspace */
-.cops-workload { padding: 12px 14px; }
+.cops-workload { min-width: 0; padding: 12px 14px; }
+.cops-workload-hero { margin-bottom: 12px; }
+.cops-workload.cops-asset-tabs > .tabbable > .nav-tabs { flex-wrap: wrap; }
+.cops-workload.cops-asset-tabs > .tabbable > .tab-content { padding: 14px; }
+.cops-workload .tabbable { min-width: 0; }
+.cops-workload-policy-head { align-items: baseline; }
+.cops-workload-policy-id { margin: -4px 0 8px; font-size: 11px; }
 .cops-workload-toolbar {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end;
   margin: 10px 0;

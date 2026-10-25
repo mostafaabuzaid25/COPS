@@ -690,6 +690,10 @@ cops_user_warn_server <- function(id, authenticated, session_user,
       t <- tpls_react()
       if (!is.data.frame(t) || !nrow(t))
         return(div(class = "cops-muted", "No warning templates seeded."))
+      shiny::div(class = "cops-table-wrap", tabindex = "0", role = "region",
+        `aria-labelledby` = ns("warn_catalog_title"),
+      shiny::tags$span(id = ns("warn_catalog_title"), class = "sr-only",
+                       "Warning email catalog"),
       shiny::tags$table(class = "table cops-table",
         shiny::tags$thead(shiny::tags$tr(
           shiny::tags$th("Template"), shiny::tags$th("Severity"),
@@ -708,6 +712,7 @@ cops_user_warn_server <- function(id, authenticated, session_user,
             shiny::tags$td(paste0("v", r$version)),
             shiny::tags$td(shiny::tags$a(href = "#", onclick = edit, "Edit")))
         })))
+      )
     })
 
     shiny::observeEvent(input$warn_edit, { editing(input$warn_edit) })
@@ -770,6 +775,10 @@ cops_user_warn_server <- function(id, authenticated, session_user,
       d <- if (isTRUE(res$ok)) res$data$deliveries else data.frame()
       if (!is.data.frame(d) || !nrow(d))
         return(div(class = "cops-muted", "No warning deliveries yet."))
+      shiny::div(class = "cops-table-wrap", tabindex = "0", role = "region",
+        `aria-labelledby` = ns("warn_deliveries_title"),
+      shiny::tags$span(id = ns("warn_deliveries_title"), class = "sr-only",
+                       "Warning deliveries"),
       shiny::tags$table(class = "table cops-table",
         shiny::tags$thead(shiny::tags$tr(
           shiny::tags$th("Queued"), shiny::tags$th("Recipient"),
@@ -799,6 +808,7 @@ cops_user_warn_server <- function(id, authenticated, session_user,
                 shiny::tags$a(href = "#", onclick = resend, "Resend")
               else cops_or_dash(r$reason, "—")))
         })))
+      )
     })
 
     shiny::observeEvent(input$warn_resend, {

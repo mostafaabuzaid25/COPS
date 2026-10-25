@@ -1028,4 +1028,14 @@ expect_equal(tolower(prow$state[1L]), "completed",
              "deferred flush did not seal the terminal parent")
 DBI::dbDisconnect(jcon)
 
+
+# Retired helper: the synchronous 300s verify loop is gone — current
+# serving/reconcile paths use cops_agent_update_jobs_refresh/reconcile.
+expect(!exists("cops_agent_verify_update", mode = "function"),
+       "retired synchronous verify helper is no longer defined")
+svc_src <- readLines(file.path(repo, "R", "services",
+                               "agent_update_service.R"), warn = FALSE)
+expect(!any(grepl("cops_agent_verify_update", svc_src)),
+       "zero references to the retired verify helper remain in the service")
+
 cat("agent update flow tests: OK\n")

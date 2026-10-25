@@ -66,11 +66,23 @@ cops_workload_freshness_pill <- function(sample, poll_interval_s = 120L) {
     cops_ds_pill("LIVE", "good") else cops_ds_pill("STALE", "warn")
 }
 
-#' Module UI — one tabsetPanel of sub-tabs, each body lazy-rendered.
+#' Module UI — shared hero above one tabsetPanel of sub-tabs, each body
+#' lazy-rendered.
 cops_workload_ui <- function(id) {
   ns <- shiny::NS(id)
-  shiny::div(class = "cops-workload",
-    shiny::tabsetPanel(id = ns("workload_tabs"), type = "pills",
+  shiny::div(class = "cops-workload cops-asset-tabs",
+    shiny::div(class = "cops-config-hero cops-workload-hero",
+      shiny::div(class = "cops-config-hero-copy",
+        shiny::div(class = "cops-config-hero-icon", shiny::icon("users")),
+        shiny::div(
+          shiny::div(class = "cops-config-eyebrow",
+                     "Login-node workload monitoring"),
+          shiny::tags$h2("Users & Workloads"),
+          shiny::tags$p("Detection-only view of login-node activity: sessions, processes, policy violations, user warnings, and thresholds.")
+        )
+      )
+    ),
+    shiny::tabsetPanel(id = ns("workload_tabs"), type = "tabs",
       shiny::tabPanel("Overview", value = "overview",
         shiny::uiOutput(ns("workload_overview_body"))),
       shiny::tabPanel("Active Users", value = "users",
@@ -881,27 +893,32 @@ cops_workload_server <- function(id, authenticated, session_user,
       }, error = function(e) character(0))
       fleet <- fleet[nzchar(fleet)]
       prof_keys <- names(COPS_PROFILES)
-      prof_labels <- stats::setNames(
+      prof_labels <- stats::setNames(prof_keys,
         vapply(prof_keys, function(k)
-          cops_or_dash(COPS_PROFILES[[k]]$label, k), character(1)),
-        prof_keys)
+          cops_or_dash(COPS_PROFILES[[k]]$label, k), character(1)))
 
       policy_card <- function(p) {
         pid <- cops_or_dash(p$id, "policy")
         pre <- paste0("pol_", gsub("[^A-Za-z0-9_]", "_", pid), "_")
         unit <- cops_workload_threshold_unit(p$type)
+        severity <- cops_display_label(
+          tolower(cops_or_dash(p$severity, "WARNING")))
         div(class = "cops-workload-policy-card",
-          div(class = "cops-ds-form-row",
-            strong(sprintf("%s (%s)", pid, p$type)),
-            span(sprintf("severity %s · dry_run %s",
-                         cops_or_dash(p$severity, "WARNING"),
-                         if (isTRUE(p$dry_run)) "yes" else "no"))),
+          div(class = "cops-ds-form-row cops-workload-policy-head",
+            strong(cops_display_label(pid)),
+            span(class = "cops-muted",
+                 sprintf("Severity: %s · Dry-run mode: %s", severity,
+                         if (isTRUE(p$dry_run)) "On" else "Off"))),
+          div(class = "cops-muted cops-workload-policy-id",
+            sprintf("Policy ID: %s · Type: %s", pid,
+                    cops_or_dash(p$type, "—"))),
           if (manage) tagList(
             div(class = "cops-ds-form-row",
               checkboxInput(ns(paste0(pre, "enabled")), "Enabled",
                             value = isTRUE(p$enabled)),
               selectInput(ns(paste0(pre, "severity")), "Severity",
-                choices = c("INFO", "WARNING", "HIGH", "CRITICAL"),
+                choices = c("Info" = "INFO", "Warning" = "WARNING",
+                            "High" = "HIGH", "Critical" = "CRITICAL"),
                 selected = cops_or_dash(p$severity, "WARNING"),
                 width = "140px"),
               numericInput(ns(paste0(pre, "threshold")),
@@ -930,21 +947,24 @@ cops_workload_server <- function(id, authenticated, session_user,
                 width = "160px")),
             div(class = "cops-ds-form-row",
               checkboxInput(ns(paste0(pre, "dry_run")),
-                            "Dry run (no mail)", value = isTRUE(p$dry_run)),
+                            "Dry-run mode (no mail)", value = isTRUE(p$dry_run)),
               if (identical(p$type, "ai_workload"))
                 selectInput(ns(paste0(pre, "min_confidence")),
                   "Min confidence",
-                  choices = c("low", "medium", "high"),
+                  choices = c("Low" = "low", "Medium" = "medium",
+                              "High" = "high"),
                   selected = cops_or_dash(p$min_confidence, "medium"),
                   width = "140px")))
           else div(class = "cops-muted",
-            sprintf("enabled: %s · threshold %s %s · trigger %ss · recovery %ss · cooldown %ss · dry_run %s · recipients %s",
-                    isTRUE(p$enabled), p$threshold %||% 0, unit,
+            sprintf("Enabled: %s · Threshold: %s %s · Trigger after: %ss · Recovery after: %ss · Cooldown: %ss · Dry-run mode: %s · Recipients: %s",
+                    if (isTRUE(p$enabled)) "Yes" else "No",
+                    p$threshold %||% 0, unit,
                     p$trigger_persistence_s %||% 0,
                     p$recovery_persistence_s %||% 0,
                     p$cooldown_s %||% 0,
-                    if (isTRUE(p$dry_run)) "yes" else "no",
-                    cops_or_dash(p$recipient_group, "—"))))
+                    if (isTRUE(p$dry_run)) "On" else "Off",
+                    cops_display_label(
+                      cops_or_dash(p$recipient_group, "")))))
       }
 
       ex_users <- vapply(ex$users %||% list(),

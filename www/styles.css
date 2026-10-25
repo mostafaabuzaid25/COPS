@@ -1407,6 +1407,69 @@ table.dataTable thead .sorting_desc:after {
   color: var(--cops-text-dim); white-space: pre-wrap; word-break: break-all;
 }
 
+/* ==========================================================================
+   VMs workspace — hypervisor kanban board (guest discovery records)
+   ========================================================================== */
+
+.cops-vms-workspace { min-width: 0; padding: 12px 14px; }
+
+.cops-vm-kanban {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.cops-vm-col {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--cops-border);
+  border-radius: 8px;
+  background: var(--cops-surface);
+}
+
+.cops-vm-col-head {
+  margin: 2px 4px 8px;
+  font-weight: 600;
+}
+
+.cops-vm-card {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cops-vm-card:last-child { margin-bottom: 0; }
+.cops-vm-card:hover { border-color: var(--cops-accent); }
+.cops-vm-card:focus-visible {
+  outline: 2px solid var(--cops-focus);
+  outline-offset: 2px;
+}
+
+.cops-vms-hero { margin-bottom: 12px; }
+
+.cops-vm-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.cops-vm-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cops-vm-card-sub { display: block; margin-top: 4px; font-size: 11px; overflow-wrap: anywhere; }
+
 /* --- shiny overrides ---------------------------------------------------- */
 
 .nav-tabs { border-bottom: 1px solid var(--cops-border); }
@@ -2959,8 +3022,26 @@ hr { border-color: var(--cops-border); }
 }
 
 .cops-notify-titlebar {
+  flex-wrap: wrap;
   padding: 2px 2px 12px;
 }
+
+.cops-notify-titlebar > * { min-width: 0; }
+
+.cops-notify-shell .cops-ds-dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cops-notify-shell > .tabbable { min-width: 0; }
+
+.cops-notify-shell .nav-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.cops-notify-shell .nav-pills > li { float: none; margin: 0; }
 
 .cops-notify-titlebar h4,
 .cops-notify-heading h4 {
@@ -3983,6 +4064,7 @@ hr { border-color: var(--cops-border); }
 
 .cops-config-workspace {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
   padding: 2px 0 18px;
@@ -4110,6 +4192,7 @@ hr { border-color: var(--cops-border); }
 
 .cops-config-workspace-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 13px;
   min-width: 0;
 }
@@ -4176,7 +4259,7 @@ hr { border-color: var(--cops-border); }
   line-height: 1.4;
 }
 
-.cops-config-panel-body { min-width: 0; padding: 14px; }
+.cops-config-panel-body { min-width: 0; padding: 14px; overflow-wrap: break-word; }
 .cops-config-panel-footer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cops-border); }
 
 .cops-config-summary-grid {
@@ -4437,6 +4520,28 @@ hr { border-color: var(--cops-border); }
   background: color-mix(in srgb, var(--cops-accent) 10%, var(--cops-surface));
   border-left-color: var(--cops-accent);
 }
+/* Shared scroll region for wide data tables — keyboard-focusable so the
+   horizontal scroll is reachable without a pointer. */
+.dataTables_wrapper,
+.cops-table-wrap,
+.cops-job-children-wrap {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+.cops-table-wrap:focus-visible,
+.cops-job-children-wrap:focus-visible {
+  outline: 2px solid var(--cops-focus);
+  outline-offset: -2px;
+}
+.cops-table-wrap > table > thead > tr > th,
+.cops-job-children-wrap > table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--cops-surface);
+}
+
 .cops-job-timeline { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 .cops-job-stage { padding: 3px 10px; border-radius: 10px; font-size: 11px;
   letter-spacing: .04em; border: 1px solid var(--cops-border);

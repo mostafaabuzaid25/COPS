@@ -8,10 +8,21 @@
 
 #' UI shell for the VMs tab (kanban board).
 cops_vms_workspace_ui <- function() {
-  div(class = "cops-vms-workspace", style = "padding: 12px 14px;",
-    div(class = "cops-ds-flex-row", style = "margin-bottom: 10px;",
-        shiny::actionButton("vms_refresh", "Refresh",
-                            icon = shiny::icon("rotate"))),
+  div(class = "cops-vms-workspace",
+    div(class = "cops-config-hero cops-vms-hero",
+      div(class = "cops-config-hero-copy",
+        div(class = "cops-config-hero-icon", shiny::icon("desktop")),
+        div(
+          div(class = "cops-config-eyebrow", "Virtualization inventory"),
+          tags$h2("VMs"),
+          tags$p("Virtual machines discovered by enrolled agents, grouped by hypervisor. Select a guest card to open its node drawer.")
+        )
+      ),
+      div(class = "cops-config-hero-side",
+        div(class = "cops-config-hero-actions",
+          shiny::actionButton("vms_refresh", "Refresh",
+                              icon = shiny::icon("rotate"))))
+    ),
     shiny::uiOutput("vms_board"))
 }
 
@@ -69,27 +80,22 @@ cops_vms_board <- function(fleet) {
       "Shiny.setInputValue('node_click','%s',{priority:'event'})",
       gsub("'", "", nm))
     state <- cops_or_dash(fleet$state_label[i], "")
-    div(class = "cops-vm-card cops-ds-card", onclick = click,
-        style = "cursor:pointer;",
-        div(class = "cops-vm-card-title",
+    tags$button(type = "button",
+        class = "cops-vm-card cops-ds-card", onclick = click,
+        span(class = "cops-vm-card-title",
             shiny::icon("desktop"), tags$strong(nm)),
-        div(class = "cops-vm-card-meta",
+        span(class = "cops-vm-card-meta",
             span(class = "cops-muted",
                  cops_or_dash(virt[[i]]$type %||% virt[[i]]$hypervisor_type,
                               "vm")),
             cops_ds_pill(state, cops_agent_state_kind(state))),
-        div(class = "cops-muted cops-vm-card-sub",
+        span(class = "cops-muted cops-vm-card-sub",
             cops_or_dash(fleet$fqdn[i], "")))
   }
   div(class = "cops-vm-kanban",
-      style = "display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;",
       lapply(names(groups), function(g) {
         div(class = "cops-vm-col",
-            style = paste("min-width:220px; flex:1; max-width:320px;",
-                          "background:rgba(127,127,127,.06);",
-                          "border-radius:8px; padding:8px;"),
             div(class = "cops-vm-col-head",
-                style = "font-weight:600; margin:2px 4px 8px;",
                 shiny::icon("server"), " ", g,
                 span(class = "cops-muted",
                      sprintf(" (%d)", length(groups[[g]])))),

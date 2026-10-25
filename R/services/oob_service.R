@@ -60,9 +60,13 @@ cops_oob_enabled <- function() {
 # --- endpoint / credential resolution ---------------------------------------
 
 #' Resolve the verified OOB endpoint for a node.  Route authority is explicit
-#' relationships only: registry asset bmc_ip -> inventory bmc_ip -> exact-key
-#' bmc_map binding on canonical names/aliases.  NO string transforms, no
-#' drac-prefix guessing, no ssh_host.
+#' relationships only: operator assignment (bmc_ip_assigned) -> exact
+#' inventory bmc_ip -> exact-key operator bmc_map over recorded
+#' names/aliases.  NO string transforms, no drac-prefix guessing, no
+#' ssh_host, and NO executable discovery — the agent-reported agent_bmc_ip
+#' and bare registry bmc_ip are diagnostic metadata, never binding
+#' authority.  `binding_source` records which authority produced the
+#' selected address.
 cops_oob_endpoint <- function(node) {
   # Accept either a node name or the merged drawer record — the UI passes
   # the full record; normalize to the name for resolution.
@@ -75,44 +79,93 @@ cops_oob_endpoint <- function(node) {
     asset <- tryCatch(cops_resolve_asset(node)$asset, error = function(e) NULL)
   }
 
-  bmc_ip <- ""
-  if (!is.null(asset)) {
-    # v16 precedence: the canonical operator assignment
-    # (bmc_ip_assigned — mirrored to bmc_ip) wins; the agent-reported
-    # address is a transport fallback only.
-    for (f in c("bmc_ip_assigned", "bmc_ip", "agent_bmc_ip")) {
-      cand <- cops_registry_str(asset[[f]])
-      if (!is.na(cand) && cops_validate_bmc_ipv4(cand)) {
-        bmc_ip <- cand; break
-      }
+  # Route precedence — explicit relationships only, no executable
+  # discovery: operator assignment (bmc_ip_assigned) -> exact inventory
+  # bmc_ip -> exact-key operator bmc_map over the asset's recorded
+  # names/aliases.  Bare registry bmc_ip and the agent-reported
+  # agent_bmc_ip are diagnostic metadata only — never binding authority.
+  bmc_ip <- ""; binding_source <- ""
+  assigned <- if (!is.null(asset))
+    cops_registry_str(asset$bmc_ip_assigned) else NA_character_
+  if (!is.na(assigned) && nzchar(assigned)) {
+    # A nonempty assignment that cannot be used is an operator error —
+    # fail loudly instead of silently re-targeting a different address.
+    if (!cops_validate_bmc_ipv4(assigned)) {
+      return(list(ok = FALSE, error_code = "bmc_binding_invalid",
+              message = sprintf(paste0(
+                "assigned BMC address '%s' is not a valid remote IPv4 ",
+                "endpoint — fix or clear the assignment"), assigned)))
     }
+    bmc_ip <- assigned; binding_source <- "assigned"
   }
   inv <- NULL
-  if (!nzchar(bmc_ip) || !is.null(asset)) {
+  if (!nzchar(bmc_ip)) {
     inv <- tryCatch(cops_identity_inventory_lookup(node),
                     error = function(e) NULL)
-  }
-  if (!nzchar(bmc_ip) && !is.null(inv)) {
-    cand <- cops_clean_scalar(inv$bmc_ip)
-    if (cops_validate_bmc_ipv4(cand)) bmc_ip <- cand
+    cand <- if (!is.null(inv)) cops_clean_scalar(inv$bmc_ip) else ""
+    if (nzchar(cand) && cops_validate_bmc_ipv4(cand)) {
+      bmc_ip <- cand; binding_source <- "inventory"
+    }
   }
   if (!nzchar(bmc_ip)) {
     # Exact-key lookup over the asset's real names/aliases — an explicit
-    # operator-maintained binding, not a derived name.
+    # operator-maintained binding, not a derived name.  Distinct
+    # configured addresses across aliases are ambiguous, never first-wins.
     keys <- tolower(tryCatch(cops_asset_name_candidates(node),
                              error = function(e) node))
     bmc_map <- tryCatch(cops_bmc_map_entries(), error = function(e) character(0))
-    for (k in unique(keys[nzchar(keys)])) {
-      ip <- unname(bmc_map[k])
-      if (length(ip) && nzchar(ip) && cops_validate_bmc_ipv4(ip)) {
-        bmc_ip <- ip
-        break
-      }
+    hits <- unique(unname(bmc_map[unique(keys[nzchar(keys)])]))
+    hits <- hits[!is.na(hits) & nzchar(hits)]
+    hits <- hits[vapply(hits, cops_validate_bmc_ipv4, logical(1))]
+    if (length(hits) > 1L) {
+      return(list(ok = FALSE, error_code = "bmc_binding_ambiguous",
+              message = sprintf(paste0(
+                "multiple distinct BMC addresses are configured for this ",
+                "asset's names/aliases (%s) — resolve to one explicit binding"),
+                paste(hits, collapse = ", "))))
+    }
+    if (length(hits) == 1L) {
+      bmc_ip <- hits; binding_source <- "bmc_map"
     }
   }
   if (!nzchar(bmc_ip)) {
     return(list(ok = FALSE, error_code = "bmc_address_missing",
                     message = "no verified BMC address for this asset"))
+  }
+
+  # Shared fail-closed endpoint contract — web/VNC/SOL/power/SEL and the
+  # collector all enforce the same remote-unicast-IPv4 boundary.
+  if (exists("cops_freeipmi_validate_endpoint", mode = "function")) {
+    ep <- cops_freeipmi_validate_endpoint(list(bmc_ip = bmc_ip))
+    if (!isTRUE(ep$ok)) {
+      return(list(ok = FALSE,
+              error_code = cops_or_dash(ep$reason_code, "bmc_binding_invalid"),
+              message = cops_or_dash(ep$message,
+                "BMC endpoint rejected by remote endpoint validation")))
+    }
+  }
+
+  # Cross-asset claim check — a selected address already claimed by
+  # another asset is ambiguous, never silently bypassed.  Resolution
+  # failures fail closed as binding_unavailable.
+  asset_id <- cops_registry_str(asset$asset_id)
+  if (!is.na(asset_id) && nzchar(asset_id) &&
+      exists("cops_asset_bmc_conflicts", mode = "function")) {
+    hits <- tryCatch(
+      cops_asset_bmc_conflicts(bmc_ip, exclude_asset_id = asset_id),
+      error = function(e) e)
+    if (inherits(hits, "error")) {
+      return(list(ok = FALSE, error_code = "binding_unavailable",
+              message = sprintf("BMC binding conflict check failed: %s",
+                                conditionMessage(hits))))
+    }
+    if (is.data.frame(hits) && nrow(hits)) {
+      return(list(ok = FALSE, error_code = "bmc_binding_ambiguous",
+              message = sprintf(
+                "BMC %s is already claimed by %s (%s)", bmc_ip,
+                paste(hits$hostname, collapse = ", "),
+                paste(hits$via, collapse = ","))))
+    }
   }
 
   # BMC user: inventory/registry metadata field, then the credential profile's
@@ -130,6 +183,7 @@ cops_oob_endpoint <- function(node) {
   list(ok = TRUE, asset_id = cops_registry_str(asset$asset_id),
        hostname = cops_registry_str(asset$inventory_name) %||% node,
        bmc_ip = bmc_ip, bmc_user = bmc_user,
+       binding_source = binding_source,
        cred = cred)
 }
 

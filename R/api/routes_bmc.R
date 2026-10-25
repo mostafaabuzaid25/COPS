@@ -22,7 +22,7 @@ cops_api_sel_read <- function(params, actor) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$sel.read)) {
     return(cops_error("forbidden", "Permission denied: sel.read"))
   }
-  cops_svc_sel_read(node, use_cache = isTRUE(params$use_cache))
+  cops_svc_sel_read(node, use_cache = isTRUE(params$use_cache), actor = actor)
 }
 
 cops_api_sel_clear <- function(params, actor) {
