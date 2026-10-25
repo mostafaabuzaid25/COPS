@@ -125,28 +125,26 @@ Management-side endpoints (`bin/cops-api`):
 
 ## Hardware rides the agent boundary — BMC transports are retired
 
-Hardware telemetry now uses the *same* Target Agent boundary as node OS
-telemetry — the agent produces it on the node from OS-native sources and
-local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`).
+Hardware/BMC telemetry is produced **out-of-band on the management
+side** — `bin/cops-oob-collect` → `CopsFreeIpmiAdapter` issues remote
+IPMI 2.0 LAN calls to each asset's bound BMC. The Target Agent serves
+OS-native telemetry only and carries no IPMI path.
 
-- `GET /api/v1/hardware/<capability>` serves health/inventory/sensors/
-  thermal/power/firmware/fru/management with per-capability provenance
-  (`os_native`, `hwmon`, `ipmi_inband`).
-- `POST /api/v1/hardware/power` (allowlisted actions) and
-  `GET/POST /api/v1/sel` run local in-band IPMI on the node.
-- RETIRED and removed: Redfish, network IPMI telemetry (`ipmitool -H`
-  collection), the `bin/cops-bmc-redfish` helper, the `bin/cops-sel-oob`
-  fan-out, and management-side BMC sweeps.
-- An explicit OOB **control plane** now exists — `CopsOobProvider`
-  (`R/services/oob_service.R`) runs allowlisted `ipmitool -I lanplus`
-  operations (power status/on/off/reset/cycle, SEL list/elist/info/clear,
-  SOL info/activate/deactivate) strictly on operator action, behind
-  `oob.*` permissions, the maintenance interlock, Jobs journaling, and
-  audit. It is never a telemetry source or agent-offline fallback.
-- A powered-off host has no reachable agent — telemetry is honestly
-  unavailable, never retried through LANplus. OOB power controls remain
-  available for such hosts when BMC endpoint + credential + permission
-  exist.
+- `GET /api/v1/hardware/<capability>` serves OS-native capabilities
+  with per-capability provenance (`os_native`, `hwmon`); BMC-facing
+  capabilities report honest unsupported.
+- `POST /api/v1/hardware/power` and `GET/POST /api/v1/sel` are retired —
+  the agent returns unsupported; power/SEL live on the OOB plane.
+- RETIRED and removed: Redfish, raw `ipmitool -H` argv, the
+  `bin/cops-bmc-redfish` helper, the `bin/cops-sel-oob` fan-out,
+  management-side BMC sweeps, and agent in-band IPMI.
+- The OOB **control plane** — `CopsOobProvider`
+  (`R/services/oob_service.R`) — runs allowlisted FreeIPMI ops
+  (`ipmipower` on/off/reset/cycle/stat, `ipmi-sel` read/`--clear`,
+  `ipmiconsole` SOL) strictly on operator action, behind `oob.*`
+  permissions, the maintenance interlock, Jobs journaling, and audit.
+- A powered-off host's BMC is still reachable OOB: power controls
+  remain available when BMC binding + credential + permission exist.
 
 This is intentional: in-band-only removes the management host's BMC
 network trust boundary entirely — there are no BMC credentials on

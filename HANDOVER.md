@@ -29,7 +29,7 @@ Browser
 
 (No management-side BMC telemetry transport exists — no Redfish, no
 network IPMI collection.  Hardware is produced on each node by its agent.
-LANplus survives ONLY inside `CopsOobProvider` as an explicit,
+The OOB plane lives inside `CopsOobProvider` as an explicit,
 operator-triggered OOB control plane (power/SOL) and as the audited
 fallback lane inside `CopsSelService` (SEL read/clear when the agent
 path fails).  OPEN BMC (`bmc_web`) and VNC CONSOLE (`vnc`) are distinct
@@ -119,11 +119,11 @@ there is no management-side BMC transport at all.
 
 - `GET /api/v1/hardware/<capability>` serves health/inventory/sensors/
   thermal/power/firmware/fru/management from `OsNativeProvider`
-  (`/proc`, `/sys`, DMI, hwmon) and `IpmiInbandProvider`
-  (`ipmitool -I open` → `/dev/ipmi*`).
-- `POST /api/v1/hardware/power` (allowlisted on/off/cycle/reset) runs
-  `ipmitool -I open chassis power <action>` locally; the management-side
-  power path posts to this endpoint.
+  (`/proc`, `/sys`, DMI, hwmon) only — the agent carries no IPMI path;
+  BMC data comes from the management-side FreeIPMI OOB collector.
+- `POST /api/v1/hardware/power` is retired — the agent reports
+  unsupported; power is an OOB control-plane op (`cops_oob_exec` →
+  `ipmipower` over remote IPMI 2.0 LAN to the bound BMC).
 - RETIRED and removed: Redfish, network IPMI telemetry (`ipmitool -H`
   collection), `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, management-side
   BMC sweeps, the Redfish sweep UI.
@@ -136,20 +136,20 @@ there is no management-side BMC transport at all.
   `not_supported`, `hardware_unavailable`, ...) — never fabricated
   network errors, never retried through another transport.
 
-## OOB control plane (LANplus — explicit operator actions only)
+## OOB control plane (FreeIPMI — explicit operator actions only)
 
-`R/services/oob_service.R` (`CopsOobProvider`) is the single LANplus
+`R/services/oob_service.R` (`CopsOobProvider`) is the single FreeIPMI
 boundary: `cops_oob_exec()` runs only the fixed `COPS_OOB_LANPLUS_OPS`
 allowlist (power status/on/off/reset/cycle, sel list/elist/info/clear,
 sol info/activate/deactivate).  It is never a telemetry source, never an
-agent-offline fallback, never scheduled — no user action → no LANplus
+agent-offline fallback, never scheduled — no user action → no OOB
 call.
 
 - **BMC identity**: verified asset `bmc_ip` → inventory `bmc_ip` →
   exact-key `bmc_map` binding on canonical names/aliases.  No hostname
   transforms.  IPv4-validated.
 - **BMC-IP live inventory synchronization** (schema v16): the agent
-  reports its in-band `ipmitool lan print` BMC address
+  reports its agent-detected BMC address
   (`agent_bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at`);
   `cops_inventory_live_sync()` (R/inventory_live_sync.R) binds live
   agents to registry assets on the normalized BMC IP — the sole
@@ -177,7 +177,8 @@ call.
   (`COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`, default
   `/etc/cops-hpc/bmc_creds.json`) with `node_credentials` name→profile
   + `profiles[{id,username,password,vnc{enabled,port,password}}]`.  The
-  BMC password reaches `ipmitool` via `IPMI_PASSWORD`/`-E` only; the
+  BMC password reaches FreeIPMI via a per-execution 0600 `freeipmi.conf`
+  (0700 dir, deleted after exec) only; the
   independent VNC password reaches `vncviewer` via a per-session 0600
   file only — neither ever hits argv/Jobs/audit/API/browser.  List
   responses expose `password_configured`/`vnc.password_configured`
@@ -191,7 +192,7 @@ call.
 - **Power**: interlock `oob = TRUE` substitutes only agent-liveness;
   drain/zero-jobs/fresh evidence still required.  Mutations are
   journaled BEFORE dispatch (journal failure aborts) and audited.
-- **SEL**: LANplus `sel elist`/`sel clear` run only inside
+- **SEL**: FreeIPMI `ipmi-sel`/`ipmi-sel --clear` run only inside
   `CopsSelService` as the audited fallback lane (agent read/clear
   primary); the provider still self-checks `oob.sel.*`, archives first,
   journals, audits.
@@ -213,7 +214,7 @@ call.
   keystroke injection into the session display (`console.paste` route,
   owner-validated, byte-counted audit, ephemeral payload).
   Sessions key on `node + console_type` and
-  popup titles carry the type label.  No LANplus, no credentials in
+  popup titles carry the type label.  No BMC credentials in
   URLs, no unmanaged browser tabs.
 - **Dispatch**: `bin/cops-api` COMMANDS `oob-power-*`/`oob-sel*` →
   `bin/cops-collect` → provider (actor re-checked).  `sel`/`sel-clear`
@@ -261,12 +262,12 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
   (`R/services/sel_service.R`) — `read`/`clear`/`source_status`; the UI
   never picks a transport.
 - read: agent `GET /api/v1/sel` primary (bounded recent window, in-band
-  IPMI); LANplus `sel elist` fallback only on agent failure — never on a
+  agent lane); FreeIPMI `ipmi-sel` fallback only on agent failure — never on a
   successful empty read; records carry `source_type`/`transport`/
   `source_label` provenance and a SOURCE badge; recovered agent becomes
   preferred again on the next refresh.
 - clear: confirmation-gated `CopsSelService.clear()` — agent
-  `POST /api/v1/sel/clear` first, LANplus `sel clear` only on definitive
+  `POST /api/v1/sel/clear` first, FreeIPMI `ipmi-sel --clear` only on definitive
   non-execution (`agent_offline`/`unreachable`/`unsupported`,
   `not_supported`); `timeout` never falls back; exactly one provider
   executes; one verification re-read after a successful clear.  Three
@@ -366,9 +367,8 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   Updater privileged ops require a management-peer cert — an agent cert
   alone is not enough.  Heartbeats are bound to the enrolled cert
   fingerprint.
-- The agent exposes `/api/v1/hardware/*` (OS-native first, local
-  `ipmitool -I open` second; no network transport at all — no Redfish,
-  no LANplus, no `ipmitool -H`) with per-capability provenance — see
+- The agent exposes `/api/v1/hardware/*` (OS-native only — no IPMI path,
+  no `/dev/ipmi*` probing) with per-capability provenance — see
   `agent/cops_agent/collectors/hardware.py`.
 - Identity: `assets.profile` (agent runtime role) and
   `assets.physical_profile` (inventory class) are separate columns;
@@ -411,7 +411,7 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   and the job honestly FAILED.  Direct keyed-index `pip install
   --upgrade` + service restart completed the deploy; heartbeat confirms
   dev15 and `mgmt-ca.crt` self-healed on first boot.
-- `/api/v1/hardware/*` live on compt340: `ipmi_inband` serves
+- `/api/v1/hardware/*` live on compt340: `freeipmi_oob` serves
   health/sensors/thermal/power/fru/sel/management with provenance;
   `inventory`/`firmware` report ok=false where no provider applies
   (os_native now serves inventory).  No network transport.
@@ -440,7 +440,7 @@ Incomplete generations are `partial`; missing workers get current failure eviden
 - **OOB capability split**: `cops_oob_capabilities()` now returns
   `caps_detail` — BMC web needs endpoint+permission; VNC needs
   endpoint+permission+an explicit VNC-enabled credential profile;
-  power/SEL/SOL additionally need the bound LANplus credential.
+  power/SEL/SOL additionally need the bound BMC credential profile.
   Root cause of hidden iDRAC/KVM (now VNC) was twofold: every cap was
   gated behind
   `has_cred`, AND `cops_oob_endpoint()` rejected the merged node *record*

@@ -9,7 +9,7 @@
 #     "node_credentials": { "<asset/hostname>": "<profile_id>" } }
 #
 # The BMC/IPMI password and the VNC password are DISTINCT secrets: the BMC
-# credential drives the LANplus control plane (Power/SEL/SOL); the VNC
+# credential drives the FreeIPMI control plane (Power/SEL/SOL); the VNC
 # credential is consumed only by the VNC console launcher.  Both are
 # write-only and never leave this store except into the server-side
 # process that needs them — never to the browser, API, logs, or audit.
@@ -322,7 +322,7 @@ cops_bmc_creds_bind <- function(actor, asset, profile_id,
 }
 
 #' READ-ONLY credential test: runs the allowlisted `chassis power status`
-#' through the LANplus execution boundary.  Never mutates BMC state and
+#' through the FreeIPMI execution boundary.  Never mutates BMC state and
 #' never returns the password.  Status vocabulary: reachable |
 #' authentication_failed | unreachable | timeout | unavailable.
 cops_bmc_creds_test <- function(actor, asset, runner = NULL,

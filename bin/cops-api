@@ -318,7 +318,7 @@ COMMANDS = {
     "power-cycle": {"action": True, "perm": "bmc.control"},
     "power-reset": {"action": True, "perm": "bmc.control"},
     "power-stat": {"action": False, "perm": "bmc.read"},
-    # OOB control plane (CopsOobProvider / LANplus).  Explicit operator
+    # OOB control plane (CopsOobProvider / FreeIPMI).  Explicit operator
     # actions only — each command carries its own oob.* permission; the
     # collector subprocess re-checks it.  Never invoked by telemetry paths.
     "oob-power-on": {"action": True, "perm": "oob.power.on"},

@@ -102,9 +102,10 @@ Hardware collection rides the node agent boundary — there is no
 management-side BMC transport.
 
 - `cops_ipmi_power()` → Target Agent `POST /api/v1/hardware/power`;
-  the agent executes `ipmitool -I open chassis power <action>` locally.
+  `cops_oob_exec` drives `ipmipower` over remote IPMI 2.0 LAN to the bound BMC.
 - `GET /api/v1/hardware/<capability>` returns OS-native (`/proc`, `/sys`,
-  DMI, hwmon) and in-band IPMI (SEL, FRU, SDR) evidence with provenance.
+  DMI, hwmon) evidence; BMC-facing capabilities report unsupported —
+  SEL/FRU/SDR/chassis/DCMI come from the FreeIPMI OOB collector.
 - A capability the host cannot serve reports an explicit availability
   state (`tool_missing`, `device_missing`, `not_supported`,
   `agent_offline`, `oob_not_configured`, ...) — never a fabricated
@@ -113,11 +114,11 @@ management-side BMC transport.
   collection), `bin/cops-bmc-redfish`, `bin/cops-sel-oob`, management-side
   BMC sweeps.
 - An explicit OOB **control plane** exists: `R/services/oob_service.R`
-  (`CopsOobProvider`/LANplus) serves operator-triggered power, SEL
+  (`CopsOobProvider`/FreeIPMI) serves operator-triggered power, SEL
   list/clear, and SOL through a fixed allowlist — never telemetry, never
   an agent-offline fallback, never scheduled. `oob.*` permissions gate
-  every operation; the password reaches `ipmitool` via `IPMI_PASSWORD`
-  (`-E`), never argv.
+  every operation; the password reaches FreeIPMI via a per-execution
+  0600 `freeipmi.conf`, never argv.
 - Power-on of a fully powered-off host is available only through the
   explicit OOB power control (interlock still applies; only the
   agent-liveness check is substituted).
@@ -156,11 +157,11 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 - one service: `CopsSelService` (`R/services/sel_service.R`) —
   `read`/`clear`/`source_status`; the UI never picks a transport.
 - read: agent `GET /api/v1/sel` primary (bounded recent window, in-band
-  IPMI on the node); LANplus `sel elist` fallback only on agent failure
+  agent lane); FreeIPMI `ipmi-sel` fallback only on agent failure
   (never on a successful empty read).  Records carry
   `source_type`/`transport`/`source_label` provenance.
 - clear: `CopsSelService.clear()` — agent token-gated
-  `POST /api/v1/sel/clear` first (verified by re-read); LANplus
+  `POST /api/v1/sel/clear` first (verified by re-read); FreeIPMI
   `sel clear` only on definitive agent non-execution
   (`agent_offline`/`unreachable`/`unsupported`/`not_supported`);
   `timeout` never falls back; exactly one provider executes; one
@@ -220,7 +221,7 @@ audited beyond a byte count, stored, or echoed. `console_paste_max_bytes`
 `console_paste_key_delay_ms` bound the path; a session that closes
 mid-paste aborts with `console_session_closed`.
 
-Interactive SSH may legitimately execute an operator shell on the target. SOL runs through the LANplus OOB provider (`sol activate`/`deactivate` inside the existing tmux/noVNC session machinery; `oob.sol.open` + `sol:interactive` required, `sol_already_active` handled with an authorized deactivate). Console authorization/session isolation must remain separate from cache read permissions.
+Interactive SSH may legitimately execute an operator shell on the target. SOL runs through the FreeIPMI OOB provider (`ipmiconsole` activate/deactivate inside the existing tmux/noVNC session machinery; `oob.sol.open` + `sol:interactive` required, `sol_already_active` handled with an authorized deactivate). Console authorization/session isolation must remain separate from cache read permissions.
 
 ## Merge/cache boundary
 

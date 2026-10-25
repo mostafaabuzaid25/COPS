@@ -103,16 +103,16 @@ no data-view grant receive an empty operational snapshot.
 ### BMC credentials (OOB control plane)
 
 - All management-side BMC *telemetry* transports remain removed (Redfish,
-  network IPMI/LANplus collection). Hardware access for telemetry is
+  raw `ipmitool -H` argv). BMC access is management-side FreeIPMI
   in-band on each node through its Target Agent.
 - The one consumer of BMC credentials is the explicit OOB control plane:
   `CopsOobProvider` (`R/services/oob_service.R`) resolves a credential
   profile from the root-only store (`site$bmc_creds_file`, default
   `/etc/cops-hpc/bmc_creds.json`, env `COPS_BMC_CREDS_FILE`/`COPS_BMC_CREDS`)
-  only while dispatching an operator-initiated LANplus action.
-- The password travels to `ipmitool` exclusively through the
-  `IPMI_PASSWORD` environment variable (`-E`) — never on argv, never in
-  the process list. The R reference is dropped immediately after spawn.
+  only while dispatching an operator-initiated OOB FreeIPMI action.
+- The password travels to FreeIPMI exclusively through a per-execution
+  0600 `freeipmi.conf` inside a 0700 temp dir (deleted after exec) —
+  never on argv, never in the process list, never in an env var.
 - The credential store's `node_credentials` map binds asset name/alias →
   profile id; profiles carry `username`/`password`. Missing store,
   unreadable file, unbound asset, or empty password all fail closed as
@@ -252,10 +252,10 @@ no data-view grant receive an empty operational snapshot.
   repairs it once via `install.sh --migrate`, then every later update
   flows through the authenticated updater API).
 - The agent hardware API (`/api/v1/hardware/*`) uses OS-native sources
-  plus local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`) only.
-  No network transport exists in the agent hardware path — no Redfish,
-  no LANplus, no `ipmitool -H`. An unreachable agent means honestly
-  unavailable hardware, never a retry through another transport.
+  only — the agent carries no IPMI path. BMC-facing capabilities
+  report honest unsupported; the management-side FreeIPMI OOB
+  collector serves them. An unreachable agent means honestly
+  unavailable OS telemetry, never a retry through another transport.
 - Permission backends fail closed: an unreachable/errored permission store
   denies the request rather than falling back to a default role.
 - Vertical PDU bays are never inferred: a `pdu` inventory row with a blank
@@ -303,7 +303,7 @@ before the destructive clear workflow on both planes.
 Fleet SEL operations (`bin/cops-sel-live`) fan out over the node agents'
 `GET/POST /api/v1/sel` endpoints; agent-failed targets get one retry
 through `CopsSelService`, which applies its own fallback eligibility —
-LANplus `sel elist`/`sel clear` runs only as that audited service
+FreeIPMI `ipmi-sel`/`ipmi-sel --clear` runs only as that audited service
 fallback under `oob.sel.read`/`oob.sel.clear`, never as a second
 collector. A clear that executes without verification resolves to
 `sel_clear_unverified` (never a fake empty SEL, never retried); audit

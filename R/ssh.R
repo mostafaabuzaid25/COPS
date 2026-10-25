@@ -3,7 +3,7 @@
 # COPS runs on the COPS management node, which has direct access to BMC subnets, compute
 # nodes, and cluster head nodes.  Execution is split into three categories:
 #
-#   LOCAL EXECUTION      — ipmitool, tmux, local files/cache (system2)
+#   LOCAL EXECUTION      — freeipmi tools, tmux, local files/cache (system2)
 #   NODE FANOUT          — pdsh / xargs -P to many compute nodes at once
 #   CLUSTER REMOTE       — ssh to a Slurm head node (configured head nodes) for scheduler commands
 #
@@ -183,12 +183,12 @@ disconnect_remote <- function(session) {
 }
 
 # --- LOCAL EXECUTION -------------------------------------------------------
-# ipmitool, tmux, local file operations, and local helper scripts all run
+# FreeIPMI tools, tmux, local file operations, and local helper scripts all run
 # directly on the COPS management node via system2().  No SSH-to-self.
 
 #' Execute a command locally and return a structured result.
 #'
-#' @param command  executable name (e.g. "ipmitool", "tmux", "bash")
+#' @param command  executable name (e.g. "ipmipower", "tmux", "bash")
 #' @param args     character vector of arguments (never a shell string)
 #' @param timeout  timeout in seconds passed to system2()
 #' @param env      named character vector of environment variables
@@ -252,7 +252,8 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
 
 # --- NODE FANOUT -----------------------------------------------------------
 # pdsh and xargs -P are both available locally on the COPS management node.  The collectors
-# use xargs -P for IPMI (one ipmitool per BMC) and pdsh/ssh for compute-node
+# use xargs -P for OOB IPMI fanout (one FreeIPMI call per BMC) and pdsh/ssh
+# for compute-node
 # telemetry.  These wrappers keep the fanout logic in one place.
 
 #' Run a static command against a list of compute nodes via pdsh.

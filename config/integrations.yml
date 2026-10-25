@@ -33,7 +33,7 @@ slurm:
 bmc:
   enabled: true
   provider: ipmi
-  api_url: ""               # not used for ipmi; local ipmitool on the COPS management node
+  api_url: ""               # not used for ipmi; out-of-band FreeIPMI (IPMI 2.0 LAN) from the COPS management node to each bound BMC
   timeout: 10
 
 console:

@@ -9,7 +9,7 @@
 #
 # Provenance is explicit: infrastructure telemetry shows Source: SNMP;
 # server data is Source: Agent; server OOB control is OOB Provider:
-# LANplus.  A missing metric family renders its tab with an honest
+# FreeIPMI.  A missing metric family renders its tab with an honest
 # unavailable note — never a fabricated zero.
 # =============================================================================
 

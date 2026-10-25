@@ -2,8 +2,9 @@
 """cops-collect-http: fetch raw COPS node records from Target Agents.
 
 Managed-node telemetry arrives ONLY through the verified-HTTPS Target
-Agent API — the agent runs OS-native probes and local in-band
-`ipmitool -I open` itself.  There is exactly one transport:
+Agent API — the agent runs OS-native probes only (BMC data comes from
+the management-side FreeIPMI OOB collector).  There is exactly one
+agent transport:
 
     verified HTTPS, CA-validated, management client identity
 

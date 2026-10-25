@@ -3292,7 +3292,7 @@ server <- function(input, output, session) {
     res <- sel_data()
     nd <- node_data()
     # Canonical per-node SEL surface: the unified service reports which
-    # source served the data (Agent local IPMI primary, LANplus fallback);
+    # source served the data (FreeIPMI OOB primary, legacy agent fallback);
     # the table never changes with the transport.  A NULL result renders
     # the not-loaded state with the refresh control — the surface always
     # exposes its actions.
@@ -3631,7 +3631,7 @@ server <- function(input, output, session) {
   # SEL clear — destructive, confirmation-gated.  The capability is the
   # sel.clear permission's capability bridge (bmc:power), the same grant the
   # API boundary enforces on the sel-clear command; a bare "*" was wrong.
-  # Execution runs through the unified SEL service (agent-primary, LANplus
+  # Execution runs through the unified SEL service (OOB-primary, agent
   # fallback only when the agent provably never executed).
   observeEvent(input$sel_clear_btn, {
     node <- current_node()
@@ -5100,9 +5100,9 @@ server <- function(input, output, session) {
   sol_connected <- reactiveVal(FALSE)
   sol_error <- reactiveVal(NULL)
   sol_already_active <- reactiveVal(FALSE)
-  # OOB control plane (LANplus provider) — drawer async job state.
+  # OOB control plane (FreeIPMI provider) — drawer async job state.
   # OOB SEL is intentionally NOT staged here: SEL read/clear flows through
-  # the unified cops_sel service (agent-primary, LANplus backend fallback)
+  # the unified cops_sel service (OOB-primary, agent backend fallback)
   # on the canonical Node SEL / Hardware Issues surfaces.
   oob_stat_job <- reactiveVal(NULL)
   oob_stat_result <- reactiveVal(NULL)
@@ -5114,7 +5114,7 @@ server <- function(input, output, session) {
   # Target Agent host actions (graceful OS reboot/shutdown) remain available
   # through the API/service layer (R/services/host_action_service.R) — they
   # are intentionally NOT exposed in the Maintenance UI; the single canonical
-  # lifecycle surface is the OOB LANplus power control.
+  # lifecycle surface is the OOB FreeIPMI power control.
 
   # Drawer "Update Agent" → a tracked update job through the service
   # layer.  No editable commands.
@@ -5319,7 +5319,7 @@ server <- function(input, output, session) {
     if (act$type == "power") {
       labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset",
                   cycle = "Power Cycle")
-      plane <- if (isTRUE(act$oob)) "OOB (LANplus)" else "BMC"
+      plane <- if (isTRUE(act$oob)) "OOB (FreeIPMI)" else "BMC"
       desc <- switch(act$cmd,
         on = sprintf("Power ON %s?", node),
         off = sprintf("Power OFF %s? This will terminate any running OS.", node),
@@ -5337,7 +5337,7 @@ server <- function(input, output, session) {
           Evidence = cops_or_dash(act$evidence_id, "staged")))
     } else if (act$type == "sel_clear") {
       # Transport-neutral: the unified SEL service clears through the agent
-      # first and falls back to LANplus only when the agent provably never
+      # first and falls back to OOB only when the agent provably never
       # executed.  The operator confirms the operation, not the transport.
       cops_browser_confirm(session,
         title = sprintf("Clear SEL — %s", node),
@@ -5348,7 +5348,7 @@ server <- function(input, output, session) {
         details = list(
           Node = node,
           Effect = "Erases the system event log",
-          Transport = "Target Agent first; OOB LANplus fallback"),
+          Transport = "FreeIPMI OOB first; legacy agent fallback"),
         body = p(class = "cops-muted",
                  "The action is journaled and audited."))
     } else if (act$type == "maint") {
@@ -6074,7 +6074,7 @@ server <- function(input, output, session) {
     }
   })
 
-  # --- OOB control plane handlers (LANplus provider) -----------------------
+  # --- OOB control plane handlers (FreeIPMI provider) ----------------------
   # Every observer below is an explicit operator action: capability-gated at
   # the Shiny boundary, re-authorized at the API boundary, and re-checked in
   # the collector subprocess.  None of them run without a click.
@@ -6662,7 +6662,7 @@ server <- function(input, output, session) {
       do_power(act)
     } else if (act$type == "sel_clear") {
       # Unified SEL clear: cops-collect sel-clear -> cops_svc_sel_clear()
-      # chooses exactly one provider (agent-primary; LANplus only when the
+      # chooses exactly one provider (OOB-primary; agent only when the
       # agent provably never executed).  Journal + audit regardless.
       actor <- cops_or_dash(session_user(), "")
       cops_audit_log("sel_clear", target = act$node, result = "initiated",
@@ -7506,10 +7506,15 @@ server <- function(input, output, session) {
       cops_ds_kv("Recorded at", ts))
   })
 
-  output$admin_auth_audit_table <- DT::renderDT({
+  # renderUI (not renderDT): the surface swaps between cops_state_* shells
+  # (noperm / error / empty) and the captioned admin datatable — a DT output
+  # can only ever return a datatable.  These audit logs have no /api/v1
+  # keyset endpoint, so CopsAdminTable does not apply here.
+  output$admin_auth_audit_table <- renderUI({
     if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
                                session_token)) {
-      return(DT::datatable(data.frame(Note = "Requires the auth:audit:view capability.")))
+      return(cops_state_noperm("Authentication audit",
+        "Reading the authentication audit log requires the auth:audit:view capability."))
     }
     input$admin_audit_refresh
     f <- admin_audit_filters()
@@ -7517,14 +7522,22 @@ server <- function(input, output, session) {
       cops_auth_audit_query(target_user = f$actor, event = f$event,
                             result = f$result, days = f$days,
                             limit = 1000L),
-      error = function(e) data.frame(error = conditionMessage(e)))
-    if ("error" %in% names(df)) {
-      return(DT::datatable(data.frame(Error = df$error)))
+      error = function(e) e)
+    if (inherits(df, "error")) {
+      return(cops_state_error("Authentication audit",
+        detail = paste("The audit query failed — no events are shown.",
+                       "Retry before acting on this surface."),
+        retry_input = "admin_audit_refresh",
+        raw = conditionMessage(df)))
     }
     if (nzchar(f$search) && nrow(df)) {
       keep <- grepl(f$search, paste(df$reason, df$target_user, df$source_ip),
                     ignore.case = TRUE)
       df <- df[keep, , drop = FALSE]
+    }
+    if (!nrow(df)) {
+      return(cops_state_empty("Authentication audit",
+        "No audit events match the current filters — widen the date range or clear a field."))
     }
     meta <- df$metadata
     details <- vapply(seq_len(nrow(df)), function(i) {
@@ -7542,21 +7555,29 @@ server <- function(input, output, session) {
       Reason = cops_or_dash(df$reason, "—"),
       Details = details,
       stringsAsFactors = FALSE, check.names = FALSE)
-    DT::datatable(out, escape = setdiff(names(out), "Details"),
-                  rownames = FALSE,
-                  options = list(pageLength = 25,
-                                 order = list(list(0, "desc")),
-                                 scrollX = TRUE))
+    cops_admin_dt_table(out,
+      caption = "Authentication audit events — sign-in and security events, newest first",
+      escape = setdiff(names(out), "Details"),
+      options = list(order = list(list(0, "desc"))))
   })
 
-  output$admin_activity_audit_table <- DT::renderDT({
+  output$admin_activity_audit_table <- renderUI({
     if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
                                session_token)) {
-      return(DT::datatable(data.frame(Note = "Requires the auth:audit:view capability.")))
+      return(cops_state_noperm("Operational activity audit",
+        "Reading the operational activity log requires the auth:audit:view capability."))
     }
     input$admin_audit_refresh
     f <- admin_audit_filters()
-    df <- cops_audit_read_jsonl(limit = 2000L)
+    df <- tryCatch(cops_audit_read_jsonl(limit = 2000L),
+                   error = function(e) e)
+    if (inherits(df, "error")) {
+      return(cops_state_error("Operational activity audit",
+        detail = paste("The activity log could not be read — no events",
+                       "are shown. Retry before acting on this surface."),
+        retry_input = "admin_audit_refresh",
+        raw = conditionMessage(df)))
+    }
     if (nrow(df)) {
       if (nzchar(f$actor)) df <- df[grepl(f$actor, df$actor, ignore.case = TRUE), , drop = FALSE]
       if (nzchar(f$event)) df <- df[grepl(f$event, df$action, ignore.case = TRUE), , drop = FALSE]
@@ -7573,6 +7594,10 @@ server <- function(input, output, session) {
                       ignore.case = TRUE)
         df <- df[keep, , drop = FALSE]
       }
+    }
+    if (!nrow(df)) {
+      return(cops_state_empty("Operational activity audit",
+        "No recorded actions match the current filters — widen the date range or clear a field."))
     }
     # Node targets become drawer links; everything else is escaped by hand.
     data <- view_data()
@@ -7598,11 +7623,10 @@ server <- function(input, output, session) {
       Reason = cops_or_dash(df$reason, "—"),
       Details = details,
       stringsAsFactors = FALSE, check.names = FALSE)
-    DT::datatable(out, escape = setdiff(names(out), c("Target", "Details")),
-                  rownames = FALSE,
-                  options = list(pageLength = 25,
-                                 order = list(list(0, "desc")),
-                                 scrollX = TRUE))
+    cops_admin_dt_table(out,
+      caption = "Operational activity log — console, power, maintenance, SEL, and config actions, newest first",
+      escape = setdiff(names(out), c("Target", "Details")),
+      options = list(order = list(list(0, "desc"))))
   })
 
   output$admin_tm_projection <- renderUI({
@@ -10369,7 +10393,7 @@ server <- function(input, output, session) {
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
       inv_caption_placement,
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
-      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. ipmi_inband / os_native / unavailable"),
+      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. freeipmi_oob / os_native / unavailable"),
       inv_caption_bmc_cred
     ))
   })
@@ -10469,7 +10493,7 @@ server <- function(input, output, session) {
           "HOSTNAME | RACK | RU | HEIGHT | PROFILE | BMC IP | BMC USER | BMC Check"),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 16, width = "100%",
-        placeholder = "node01,RACK-01,24,1,cpu,10.0.0.1,root,ipmi_inband")
+        placeholder = "node01,RACK-01,24,1,cpu,10.0.0.1,root,freeipmi_oob")
     ))
   })
 

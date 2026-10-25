@@ -9,7 +9,7 @@ The current runtime architecture is **API-first**:
 - CPU/GPU/login-node telemetry is requested over HTTP from `cops-exporter`.
 - Linux inspection commands execute locally on the managed node.
 - Slurm collection/actions use the exporter on the configured head/login host; Slurm CLI executes locally there.
-- Hardware telemetry is collected **in-band on each node** by its Target Agent (OS-native sources + local `ipmitool -I open`). There is no management-side BMC transport — no Redfish, no LANplus, no network IPMI; an offline host reports an explicit unavailable state.
+- Hardware/BMC telemetry is collected **out-of-band on the management side** by GNU FreeIPMI over remote IPMI 2.0 LAN to each asset's bound BMC endpoint (sensors, SEL, FRU, chassis, DCMI, identity). The Target Agent serves OS/workload telemetry only — it carries no IPMI path. An unmapped or unreachable BMC reports an explicit normalized state, never a fake error.
 - Interactive SSH remains an explicit console workflow, not the default monitoring transport.
 - Legacy SSH/pdsh collection is removed entirely — `cops-collect --ssh`/`--ipmi` refuse with a retirement error; there is no opt-in.
 
@@ -70,7 +70,8 @@ COPS -> HTTP API -> head exporter -> local sinfo/scontrol/squeue/sacct
 For hardware:
 
 ```text
-COPS -> agent HTTP API -> on-node OS-native + ipmitool -I open
+COPS service -> BMC binding + credential profile -> FreeIPMI adapter
+            -> remote IPMI 2.0 LAN -> target BMC
 ```
 
 ## Data collection
@@ -121,11 +122,13 @@ not `State=RESUME`.
 
 ### Hardware (in-band)
 
-Hardware telemetry is produced on each node by its Target Agent:
-`GET /api/v1/hardware/<capability>` answers from OS-native sources
-(`/proc`, `/sys`, DMI, hwmon) and local in-band IPMI
-(`ipmitool -I open` → `/dev/ipmi*`) — chassis power state, sensors,
-FRU, SEL, and controller info — with per-capability provenance.
+Hardware telemetry is produced out-of-band by the management-side
+FreeIPMI collector (`bin/cops-oob-collect`) against each asset's bound
+BMC: `bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`,
+`ipmi-dcmi`, `ipmipower` — chassis power state, sensors, FRU, SEL,
+DCMI power, and identity — with `freeipmi_oob` provenance on every
+record.  The Target Agent answers OS-native capability requests
+(`/proc`, `/sys`, DMI, hwmon) only.
 
 A capability the host cannot serve reports an explicit availability
 state (`tool_missing`, `device_missing`, `not_supported`,
@@ -213,7 +216,7 @@ Typical management-host requirements include:
 - Python 3 with `ssl`/`urllib` (for the API edge and collectors)
 - OpenSSH client and `tmux` for explicit console/bootstrap workflows
 - GNU Parallel/pdsh only for retained legacy/administrative paths
-- `ipmitool` on managed nodes (in-band hardware collection only)
+- GNU FreeIPMI ≥ 1.6 on the management host (out-of-band BMC collection + control plane)
 - connectivity to native node exporters
 - local sendmail-compatible interface when email is enabled
 - Pandoc/Quarto/report dependencies when reports are enabled
@@ -235,6 +238,7 @@ Managed Linux nodes require the native `cops-exporter` to be deployed manually/a
 | [Network Topology](docs/network-topology.md) | Current network evidence/model |
 | [Notifications](docs/notifications.md) | Notification engine |
 | [Security](docs/security.md) | Security controls and review context |
+| [Administration Center](docs/admin-center.md) | Sectioned Config workspace: nav registry, draft/apply edits, tables, states |
 | [Installation](docs/installation.md) | Deployment procedures |
 | [Configuration](docs/configuration.md) | Runtime configuration |
 | [Changelog](CHANGELOG.md) | Implementation history |

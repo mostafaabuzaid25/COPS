@@ -1285,7 +1285,7 @@ cops_inventory_revision_fast <- function(path) {
 #' active placement in `inventory_rows`: non-empty rack AND non-empty ru,
 #' bound through the canonical BMC inventory key — the projected
 #' inventory_rows.asset_id (itself BMC-derived) or an exact normalized
-#' bmc_ip equality against the asset's in-band agent_bmc_ip.  No
+#' bmc_ip equality against the asset's agent-reported agent_bmc_ip.  No
 #' hostname/alias matching anywhere in inventory placement.
 cops_placement_exists_sql <- function(a = "a") {
   sprintf(paste0(

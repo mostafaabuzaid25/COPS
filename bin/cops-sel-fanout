@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cops-sel-fanout — verified-HTTPS fan-out for in-band SEL collect/clear.
+"""cops-sel-fanout — verified-HTTPS fan-out for legacy agent SEL collect/clear.
 
 Usage:
     cops-sel-fanout <targets_file> <out.txt> <err.txt> <rc_file> <action> [port]

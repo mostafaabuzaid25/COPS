@@ -1150,7 +1150,7 @@ cops_tab_sel <- function(node) {
 
 #' SEL provenance badge — which source served the current result.  The
 #' unified SEL service stamps source_type/transport/source_label on every
-#' read; an OOB fallback is honestly labelled (LANplus) while the event
+#' read; an OOB fallback is honestly labelled (FreeIPMI) while the event
 #' table and controls stay identical regardless of transport.
 cops_sel_source_badge <- function(result) {
   data <- if (is.list(result)) result$data else NULL
@@ -1483,20 +1483,20 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
         "Head/infrastructure node — Slurm drain/resume not applicable") else NULL
     ),
 
-    # --- Out-of-band management (BMC endpoint: web/VNC console + LANplus) --
+    # --- Out-of-band management (BMC endpoint: web/VNC console + FreeIPMI) --
     # The section is always rendered for OOB-eligible server classes; each
     # capability shows its own availability and reason rather than hiding.
-    # Power has ONE canonical surface: the LANplus OOB control below.  SEL
+    # Power has ONE canonical surface: the FreeIPMI OOB control below.  SEL
     # lives in the Node SEL tab / Hardware Issues — never duplicated here.
     if (oob_eligible && oob_view) {
       cops_section("Out-of-Band Management",
         p(class = "cops-muted",
-          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and VNC CONSOLE open inside the COPS noVNC console (VNC uses a real native VNC client on the management host); SERIAL CONSOLE and POWER run through the LANplus provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
+          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and VNC CONSOLE open inside the COPS noVNC console (VNC uses a real native VNC client on the management host); SERIAL CONSOLE and POWER run through the FreeIPMI provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
         if (is.null(oob)) {
           div(class = "cops-muted", "OOB provider is disabled on this deployment.")
         } else {
           div(class = "cops-control-grid",
-            cops_kv("Provider", cops_pill("LANplus", "info")),
+            cops_kv("Provider", cops_pill("FreeIPMI", "info")),
             cops_kv("BMC Address",
               if (oob_on)
                 tagList(
@@ -1568,7 +1568,7 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
             } else NULL,
 
             # --- Console surface — generic BMC Web navigation, the real
-            # VNC console, and the LANplus SOL payload, each with its own
+            # VNC console, and the FreeIPMI SOL payload, each with its own
             # availability reason.  VNC is reported separately from BMC
             # reachability: a bound password never marks it reachable.
             oob_cap_row("BMC Web", "bmc.web.open",
@@ -1586,7 +1586,7 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
               cops_action_button("sol_open_window", "SERIAL CONSOLE",
                                  class = "btn btn-sm btn-default")),
 
-            # --- Power control: the single canonical surface — OOB LANplus,
+            # --- Power control: the single canonical surface — OOB FreeIPMI,
             # behind the Slurm drain interlock.  No OS lifecycle buttons here.
             cops_kv("Power State", cops_pill(pw$text, pw$kind)),
             cops_kv("Safety interlock", if (isTRUE(oob_pwr_allowed))
@@ -1631,7 +1631,7 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     cops_section("Shell",
       p(class = "cops-muted",
         if (oob_on && "sol.open" %in% oob_caps)
-          "SSH terminal (interactive shell). The SOL serial console is available in the Out-of-Band section above — it runs through the LANplus provider as an explicit, audited console session."
+          "SSH terminal (interactive shell). The SOL serial console is available in the Out-of-Band section above — it runs through the FreeIPMI provider as an explicit, audited console session."
         else
           "SSH terminal. Requires admin role."),
       div(class = "cops-control-grid",
@@ -1713,7 +1713,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
         column(4, textInput("commission_bmc_user", "BMC User", value = "",
                             placeholder = "e.g. root")),
         column(4, textInput("commission_bmc_check", "BMC Check", value = "",
-                            placeholder = "e.g. ipmi_inband"))
+                            placeholder = "e.g. freeipmi_oob"))
       ),
       uiOutput("commission_result")
     )

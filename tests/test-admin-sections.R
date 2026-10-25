@@ -12,6 +12,7 @@ source("R/ui_components.R")
 source("R/admin_states.R")
 source("R/security_config.R")
 source("R/admin_sections.R")
+source("R/rule_ui.R")
 
 # UI-only helpers the section bodies call at build time.
 cops_action_button <- function(inputId, label, icon = NULL, ...)
@@ -183,9 +184,60 @@ expect(grepl('id="admin_auth_audit_table"', aa, fixed = TRUE) &&
        grepl('id="admin_audit_result"', aa, fixed = TRUE) &&
        grepl('id="admin_audit_range"', aa, fixed = TRUE),
        "auth audit section has the humanized table + result/range filters")
+expect(grepl('shiny-html-output', aa, fixed = TRUE),
+       "audit table is a renderUI slot (state shells swap with the table)")
 act <- html(cops_admin_activity_audit_ui())
 expect(grepl('id="admin_activity_audit_table"', act, fixed = TRUE),
        "activity audit mounts its own table id")
+
+# --- Shared admin datatable treatment ---------------------------------------------------------
+# Server-rendered tables (no /api/v1 keyset endpoint) get the state-shell +
+# caption + mobile-card treatment via cops_admin_dt_table — CopsAdminTable
+# only wraps the paged API controller, so it does not apply here.
+dtw <- cops_admin_dt_table(
+  data.frame(Timestamp = "t", Event = "Sign in", Details = "<details>x</details>",
+             stringsAsFactors = FALSE),
+  caption = "Authentication audit events",
+  escape = c("Timestamp", "Event"),
+  options = list(order = list(list(0, "desc"))))
+expect(inherits(dtw, "datatables") && inherits(dtw, "htmlwidget"),
+       "admin table helper returns a DT widget")
+expect(grepl("sr-only", dtw$x$caption, fixed = TRUE) &&
+       grepl("Authentication audit events", dtw$x$caption, fixed = TRUE),
+       "admin table carries a screen-reader caption")
+expect(inherits(dtw$x$options$drawCallback, "JS_EVAL") &&
+       grepl("data-label", dtw$x$options$drawCallback, fixed = TRUE),
+       "drawCallback stamps data-label for the <=560px card layout")
+expect(identical(dtw$x$options$pageLength, 25L) &&
+       isTRUE(dtw$x$options$scrollX) &&
+       grepl("cops-admin-dt", dtw$x$container, fixed = TRUE),
+       "admin table defaults apply (page size, scrollX, card class)")
+dtw2 <- cops_admin_dt_table(data.frame(A = 1), caption = "c",
+                            options = list(pageLength = 10L, dom = "tip"))
+expect(identical(dtw2$x$options$pageLength, 10L) &&
+       identical(dtw2$x$options$dom, "tip"),
+       "caller options merge over the defaults")
+dtw3 <- cops_admin_dt_table(data.frame(A = 1), caption = "c",
+                            elementId = "rule_table", selection = "single")
+expect(identical(dtw3$elementId, "rule_table"),
+       "elementId passes through (input$<id>_rows_selected contract)")
+
+# --- Rule catalog mount (flag gate) ------------------------------------------
+# Flag ON: the renderUI shell (state shells + captioned widget) replaces the
+# direct output element; flag OFF keeps the legacy DataTables mount untouched.
+Sys.setenv(COPS_ADMIN_CENTER = "true")
+rl_on <- html(cops_rule_list_ui())
+expect(grepl('id="rule_table_shell"', rl_on, fixed = TRUE) &&
+       grepl("shiny-html-output", rl_on, fixed = TRUE) &&
+       !grepl("html-widget-output", rl_on, fixed = TRUE),
+       "admin mode mounts the state-shell output for the rule catalog")
+Sys.setenv(COPS_ADMIN_CENTER = "false")
+rl_off <- html(cops_rule_list_ui())
+expect(grepl('id="rule_table"', rl_off, fixed = TRUE) &&
+       grepl("html-widget-output", rl_off, fixed = TRUE) &&
+       !grepl("rule_table_shell", rl_off, fixed = TRUE),
+       "flag OFF keeps the legacy DataTables mount for the rule catalog")
+Sys.setenv(COPS_ADMIN_CENTER = "true")
 
 Sys.unsetenv("COPS_ADMIN_CENTER")
 cat("admin section tests: OK\n")

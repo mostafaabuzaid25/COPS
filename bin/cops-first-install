@@ -74,10 +74,11 @@ ok "source tree: $COPS_SRC"
 
 # --------------------------------------------------------------------------
 phase "DEPENDENCY CHECK"
-for bin in Rscript python3 openssl sqlite3 ipmitool; do
+for bin in Rscript python3 openssl sqlite3 bmc-info ipmi-sensors ipmi-fru ipmi-sel ipmi-chassis ipmi-dcmi ipmipower ipmiconsole; do
   if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
     case "$bin" in
-      ipmitool) warn "ipmitool missing — OOB LANplus functions unavailable" ;;
+      bmc-info|ipmi-sensors|ipmi-fru|ipmi-sel|ipmi-chassis|ipmi-dcmi|ipmipower|ipmiconsole)
+        warn "$bin missing — FreeIPMI OOB collection/control unavailable" ;;
       sqlite3)  warn "sqlite3 missing — databases initialize lazily at first service start" ;;
       *) fail "missing required dependency: $bin" ;;
     esac

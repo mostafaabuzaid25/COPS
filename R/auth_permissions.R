@@ -44,7 +44,7 @@ cops_default_permission_map <- function() {
                         "workload:view"),
     "cops-power" = c("bmc:view", "bmc:power", "sol:view",
                      "sol:interactive", "bmc:console",
-                     # OOB control plane: full LANplus power/SEL/SOL surface.
+                     # OOB control plane: full FreeIPMI power/SEL/SOL surface.
                      "oob:view", "oob:power:status", "oob:power:on",
                      "oob:power:off", "oob:power:reset", "oob:power:cycle",
                      "oob:sel:read", "oob:sel:clear",

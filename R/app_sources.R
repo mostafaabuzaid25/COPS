@@ -140,7 +140,7 @@ COPS_R_SOURCES <- c(
 # whose writes are guaranteed by the durable csv_sync_events outbox.
 "R/inventory_csv.R",
 # Registry-authoritative inventory mutation + live sync — normalized
-# in-band BMC IP (agent-reported) is the only agent-inventory key;
+# agent-reported BMC IP is the only agent-inventory key;
 # placement lives in rack_placements, racks.csv is the derived export,
 # and the operator BMC assignment lives on assets.bmc_ip_assigned.
 "R/inventory_live_sync.R",

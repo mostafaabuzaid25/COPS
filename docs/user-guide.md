@@ -198,7 +198,7 @@ drawer and review provenance before acting.
 **Refresh SEL** performs a live read rather than redisplaying the cache.
 Each target's Target Agent answers `GET /api/v1/sel` from local in-band
 IPMI; where the agent cannot serve the read, `CopsSelService` may fall
-back to a LANplus `sel elist` against the verified BMC endpoint —
+back to a FreeIPMI `ipmi-sel` read against the verified BMC endpoint —
 audited, permission-gated, and only ever as a fallback inside the one
 normalized SEL pipeline.  The source badge on each record shows whether
 the data came from `AGENT` or `OOB LANPLUS`; the same table and the same
@@ -519,8 +519,9 @@ diagnose a background worker from browser state alone.
 
 - Never place credentials, CA private keys, password verifiers, session stores, live
   inventory, or generated reports in a public repository.
-- BMC passwords are read from root-protected files and passed to `ipmitool`
-  through protected environment handling, not command-line `-P` arguments.
+- BMC passwords are read from root-protected files and passed to
+  FreeIPMI through a per-execution 0600 `freeipmi.conf` (0700 dir,
+  deleted after exec), never command-line arguments or env vars.
 - Network discovery and reports do not apply configuration changes.
 - Missing, stale, inferred, and derived values are not equivalent to live
   evidence.
@@ -538,7 +539,7 @@ See [`security.md`](security.md) for the full model.
 | Login page unavailable | HTTPS server certificate, frontend proxy, tunnel, and Shiny listener |
 | Password sign-in fails | Account access/credential state, rate limit, and reset workflow |
 | Rack node missing | Inventory row, rack filter/page, merged snapshot, and hostname mapping |
-| IPMI unavailable | BMC route, credential profile, session limit, and `ipmitool` test |
+| IPMI unavailable | BMC binding, credential profile, session limit, and FreeIPMI reachability test |
 | SSH unavailable | Power state, SSH target/key, host key, firewall, and sshd |
 | Slurm empty | Cluster config, head-node SSH, Slurm CLI, and state file |
 | GPU missing | Expected GRES, power/SSH, driver, and `nvidia-smi` output |

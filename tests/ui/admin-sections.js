@@ -191,6 +191,26 @@ async function hscroll(page) {
         await page.$('#admin_auth_audit_table') !== null &&
         await page.$('#admin_audit_result') !== null &&
         await page.$('#admin_audit_range') !== null);
+  // renderUI mount: either a cops_state_* shell or the captioned datatable.
+  const authShell = await page.waitForSelector(
+    '#admin_auth_audit_table .cops-state, ' +
+    '#admin_auth_audit_table table.cops-admin-dt',
+    { timeout: 20000 }).then(() => true).catch(() => false);
+  check('auth audit: state shell or captioned table mounts', authShell);
+  const authTbl = await evalSafe(page, () => {
+    const t = document.querySelector(
+      '#admin_auth_audit_table table.cops-admin-dt');
+    if (!t) return { table: false };
+    const cap = t.querySelector('caption');
+    return { table: true,
+             caption: !!(cap && cap.textContent.trim().length),
+             labels: t.querySelectorAll('tbody td[data-label]').length };
+  }, { table: false });
+  if (authTbl.table) {
+    check('auth audit: sr caption + data-label hooks',
+          authTbl.caption && authTbl.labels > 0,
+          JSON.stringify(authTbl));
+  }
   check('auth audit: one h1', (await h1count(page)) === 1);
 
   // --- Activity audit ------------------------------------------------------------------
@@ -198,6 +218,11 @@ async function hscroll(page) {
   await gotoSection(page, 'activity-audit');
   check('activity audit: table renders',
         await page.$('#admin_activity_audit_table') !== null);
+  const actShell = await page.waitForSelector(
+    '#admin_activity_audit_table .cops-state, ' +
+    '#admin_activity_audit_table table.cops-admin-dt',
+    { timeout: 20000 }).then(() => true).catch(() => false);
+  check('activity audit: state shell or captioned table mounts', actShell);
   check('activity audit: one h1', (await h1count(page)) === 1);
 
   // --- Backups ----------------------------------------------------------------------------
@@ -223,6 +248,54 @@ async function hscroll(page) {
   const suppressed = gotoLinks.length && await evalSafe(page, () =>
     !!document.querySelector('[data-notify-status="SUPPRESSED"]'), false);
   check('comms overview: suppressed count present', !!suppressed);
+
+  step('section: comms-rules');
+  await gotoSection(page, 'comms-rules');
+  await page.waitForSelector('#notify_section', { timeout: 20000 })
+    .catch(() => null);
+  await page.waitForTimeout(1500);
+  // The inner pill must land on "rules" before the catalog render gate opens;
+  // nudge it the same way a user would if the url-state hint hasn't applied.
+  const rulesOn = await page.waitForFunction(() => {
+    const a = document.querySelector('#notify_section li.active a');
+    return a && a.getAttribute('data-value') === 'rules';
+  }, { timeout: 15000 }).then(() => true).catch(() => false);
+  if (!rulesOn) {
+    await evalSafe(page, () => {
+      const a = document.querySelector(
+        '#notify_section a[data-value="rules"]');
+      if (a) a.click();
+      return !!a;
+    }, false);
+    await page.waitForTimeout(1200);
+  }
+  // uiOutput("rule_table_shell"): noperm/error/empty shell or the captioned
+  // datatable whose widget keeps elementId rule_table.
+  const ruleShell = await page.waitForSelector(
+    '#rule_table_shell .cops-state, #rule_table_shell #rule_table',
+    { timeout: 30000 }).then(() => true).catch(() => false);
+  check('rules catalog: shell or rule_table widget mounts', ruleShell);
+  const ruleTbl = await evalSafe(page, () => {
+    const shell = document.getElementById('rule_table_shell');
+    const t = shell ? shell.querySelector('table.cops-admin-dt') : null;
+    // No duplicate legacy output: the direct shiny-datatable-output div
+    // must be absent — the widget owns the rule_table id.
+    const dup = document.querySelector(
+      '.html-widget-output#rule_table');
+    if (!t) return { table: false, dup: !!dup };
+    const cap = t.querySelector('caption');
+    return { table: true, dup: !!dup,
+             caption: !!(cap && cap.textContent.trim().length),
+             labels: t.querySelectorAll('tbody td[data-label]').length };
+  }, { table: false, dup: true });
+  check('rules catalog: no duplicate legacy output element',
+        ruleTbl.dup === false);
+  if (ruleTbl.table) {
+    check('rules catalog: sr caption + data-label hooks',
+          ruleTbl.caption && ruleTbl.labels > 0,
+          JSON.stringify(ruleTbl));
+  }
+  check('rules catalog: one h1', (await h1count(page)) === 1);
 
   step('section: comms-deliveries');
   await gotoSection(page, 'comms-deliveries');

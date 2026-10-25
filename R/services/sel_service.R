@@ -6,25 +6,28 @@
 # transport:
 #
 #   read(node):    Transport order is site$sel_source / COPS_SEL_SOURCE:
-#                  "oob_first" (default) runs OOB LANplus `sel elist`
-#                  first — an explicit control-plane use requiring the
-#                  verified BMC endpoint, a bound credential, and the
-#                  oob.sel.read permission — and falls back to the Target
-#                  Agent's local in-band `ipmitool -I open` read when
-#                  LANplus fails or is unavailable.  "agent_first" is the
+#                  "oob_first" (default) runs the FreeIPMI `ipmi-sel`
+#                  OOB read first — an explicit control-plane use
+#                  requiring the verified BMC endpoint, a bound
+#                  credential, and the oob.sel.read permission — and
+#                  falls back to the legacy agent lane when the OOB
+#                  read fails or is unavailable.  "agent_first" is the
 #                  legacy order; "oob_only"/"agent_only" pin a single
 #                  transport.  A successful read with ZERO events is a
 #                  valid result ("SEL EMPTY") and never triggers the
 #                  secondary transport.
 #
-#   clear(node):   Agent local clear is preferred.  LANplus `sel clear` runs
-#                  ONLY when the agent definitively could not execute
-#                  (agent_offline / unreachable / unsupported).  An explicit
-#                  authorization denial, archive failure, command failure, or
-#                  verification failure means the agent was reached — no
-#                  second destructive clear is ever dispatched.  Exactly one
-#                  provider executes per request; a single refresh read
-#                  follows a successful fallback clear.
+#   clear(node):   The legacy agent lane is attempted first; the OOB
+#                  `ipmi-sel --clear` control op runs ONLY when the agent
+#                  definitively could not execute (agent_offline /
+#                  unreachable / unsupported — retired agents always
+#                  report unsupported, so OOB is the effective clear
+#                  path).  An explicit authorization denial, archive
+#                  failure, command failure, or verification failure
+#                  means the agent was reached — no second destructive
+#                  clear is ever dispatched.  Exactly one provider
+#                  executes per request; a single refresh read follows
+#                  a successful fallback clear.
 #
 #   source_status(node): which source currently serves the node.
 #
@@ -36,10 +39,10 @@
 # source_label) is metadata; physical event identity for dedup stays on the
 # event fields (record id/timestamp/sensor/description).
 #
-# LANplus remains a control plane: every SEL read is operator-triggered
-# (UI refresh, API call, explicit cops-sel-live fan-out) — there is no
-# scheduled SEL sweep — so an oob_first order never becomes BMC polling
-# or telemetry.
+# The OOB lane remains a control plane: every SEL read is
+# operator-triggered (UI refresh, API call, explicit cops-sel-live
+# fan-out) — there is no scheduled SEL sweep — so an oob_first order
+# never becomes BMC polling or telemetry.
 # =============================================================================
 
 #' Stamp a read result with normalized source provenance.
@@ -190,15 +193,15 @@ cops_sel_store_mark <- function(node, fields) {
   invisible(cops_sel_store_patch(node, function(old) modifyList(old, fields)))
 }
 
-#' CopsSelService.read — OOB LANplus-primary SEL read with agent fallback.
+#' CopsSelService.read — FreeIPMI OOB-primary SEL read with agent fallback.
 #'
 #' Transport order is a site control: site$sel_source / COPS_SEL_SOURCE is
-#' "oob_first" (default — LANplus `sel elist` first, agent in-band read as
+#' "oob_first" (default — `ipmi-sel` OOB read first, legacy agent lane as
 #' fallback), "agent_first" (legacy order), "oob_only" or "agent_only".
-#' In-band `ipmitool -I open` can block for tens of seconds on some BMCs,
-#' which is why LANplus leads for explicit operator reads.  `agent_read`/
-#' `oob_read` are injectable so tests exercise the full decision tree
-#' without an agent, a BMC, or ipmitool.  The returned data carries
+#' Remote RMCP+ sessions have bounded timeouts, which is why OOB leads
+#' for explicit operator reads.  `agent_read`/`oob_read` are injectable
+#' so tests exercise the full decision tree without an agent, a BMC, or
+#' FreeIPMI.  The returned data carries
 #' source_type/transport/source_label provenance either way; a dual
 #' failure preserves both attempts under data$diagnostics.
 cops_svc_sel_read <- function(node, actor = "", use_cache = TRUE,
@@ -292,10 +295,12 @@ cops_svc_sel_read <- function(node, actor = "", use_cache = TRUE,
 #' CopsSelService.clear — destructive SEL clear through exactly one provider.
 #'
 #' Agent clear is attempted first (it archives evidence, POSTs the agent
-#' /api/v1/sel/clear, verifies, and re-reads).  LANplus `sel clear` runs only
-#' when the agent definitively never executed — offline, unreachable, or
-#' unsupported.  An authorization denial is terminal: no fallback.  After a
-#' successful fallback clear, ONE read refreshes the published state.
+#' /api/v1/sel/clear, verifies, and re-reads).  The OOB `ipmi-sel --clear`
+#' control op runs only when the agent definitively never executed —
+#' offline, unreachable, or unsupported (retired agents always report
+#' unsupported, making OOB the effective clear path).  An authorization
+#' denial is terminal: no fallback.  After a successful fallback clear,
+#' ONE read refreshes the published state.
 cops_svc_sel_clear <- function(node, actor = "", request_id = "",
                                agent_clear = NULL, oob_clear = NULL,
                                read = NULL) {
@@ -366,7 +371,7 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
     return(agent_res)
   }
 
-  # Agent definitively unavailable → one explicit OOB LANplus clear (the
+  # Agent definitively unavailable → one explicit OOB FreeIPMI clear (the
   # provider archives evidence, journals, and audits internally).
   oob_res <- tryCatch(oob_clear(node), error = function(e)
     cops_error("oob_unavailable", conditionMessage(e)))

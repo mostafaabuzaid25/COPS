@@ -26,9 +26,9 @@
     }
   ],
   "ipmi": {
-    "execution": "agent",
+    "execution": "management_oob",
     "creds_file": "",
-    "interface": "inband",
+    "interface": "freeipmi_oob",
     "timeout_s": 10,
     "max_workers": 64
   },

@@ -6,14 +6,16 @@
 #
 #   * Shiny NEVER parses raw infrastructure output. It calls cops_api_* and
 #     receives already-normalized objects.
-#   * Shiny NEVER runs scontrol / pdsh / ipmitool itself, and is never the
+#   * Shiny NEVER runs scontrol / pdsh / BMC tools itself, and is never the
 #     privileged execution engine (rule 56.10).
-#   * COPS runs on the COPS management node.  ALL node hardware access is
-#     through the per-node Target Agent API (OS-native collectors plus local
-#     `ipmitool -I open` on the node itself).  There is no management-side
-#     BMC transport — no network IPMI, no LANplus, no out-of-band client —
-#     and SOL/network power control of a powered-off host is honestly
-#     unavailable until a future dedicated OOB provider exists.
+#   * COPS runs on the COPS management node.  Node OS/workload telemetry
+#     goes through the per-node Target Agent API (OS-native collectors
+#     only — the agent carries no IPMI path).  ALL BMC access is
+#     management-side out-of-band FreeIPMI: `cops_oob_exec()` /
+#     `cops_freeipmi_exec()` issue remote IPMI 2.0 LAN calls against
+#     each asset's bound BMC endpoint with per-execution 0600
+#     credential config.  Power/SEL/SOL are explicit authorized
+#     control operations over that same plane.
 #
 # Security notes:
 #   * Commands are built as argument VECTORS for system2(), never as shell
@@ -85,13 +87,12 @@ cops_load_clusters <- function() {
   defaults <- list(
     clusters = list(),
     ipmi = list(
-      # In-band hardware collection via node agents.  `interface` is the
-      # local IPMI interface the AGENT uses; there is no network-BMC
-      # interface value.  creds_file is retained only as a deprecated
-      # pointer for legacy config compatibility — nothing reads it.
-      execution = "agent",
+      # Out-of-band hardware collection: the management-side FreeIPMI
+      # collector execs remote IPMI 2.0 LAN calls against each asset's
+      # bound BMC.  `interface` records the transport for provenance.
+      execution = "management_oob",
       creds_file = if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else "/etc/cops-hpc/bmc_creds.json",
-      interface = "inband",
+      interface = "freeipmi_oob",
       timeout_s = 10,
       max_workers = 24,
       collection_cycle_min = 10
@@ -151,7 +152,7 @@ cops_load_integrations <- function() {
   defaults <- list(
     monitoring = list(enabled = TRUE, api_url = "", timeout = 5),
     slurm = list(enabled = TRUE, api_url = "", timeout = 30),
-    bmc = list(enabled = TRUE, provider = "agent_inband", api_url = "", timeout = 10),
+    bmc = list(enabled = TRUE, provider = "freeipmi_oob", api_url = "", timeout = 10),
     console = list(enabled = TRUE, protocol = "ssh", idle_timeout_minutes = 15),
     inventory = list(enabled = TRUE, api_url = "", timeout = 30),
     network = list(enabled = TRUE, api_url = "", timeout = 30),
@@ -354,10 +355,11 @@ cops_validate_jobid <- function(jobid) {
 
 # --- Node power control (single-node) ----------------------------------------
 #
-# Power actions POST to the Target Agent's `/api/v1/hardware/power`, which
-# executes `ipmitool -I open chassis power <action>` locally on the node.
-# `stat` is a read-only GET of the same capability.  Only whitelisted
-# actions are accepted and the node name is validated before any request.
+# Power actions are authorized control-plane operations: `cops_oob_exec`
+# drives `ipmipower` over remote IPMI 2.0 LAN to the bound BMC.  `stat`
+# reads `ipmipower --stat`.  A legacy agent-endpoint fallback remains for
+# pre-migration agents under shadow/disabled collection mode.  Only
+# whitelisted actions are accepted and the node name is validated first.
 # A powered-off host has no reachable agent, so power-ON is honestly
 # unavailable — there is no out-of-band transport to fall back to.
 
@@ -1112,12 +1114,14 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
   if (nzchar(name)) name else NULL
 }
 
-#' Query the Target Agent in-band hardware API.
+#' Query the Target Agent hardware capability API.
 #'
 #' `GET /api/v1/hardware[/<capability>]` — the agent serves OS-native
-#' collectors plus local `ipmitool -I open` on its own host; this function
-#' never invokes a transport itself.  Per-capability `source`/`provenance`
-#' fields are preserved so callers can see which provider produced data.
+#' collectors only (`/proc`, `/sys`, DMI, hwmon); it carries no IPMI path
+#' and BMC-facing capabilities report an honest unsupported state.  This
+#' function never invokes a transport itself.  Per-capability
+#' `source`/`provenance` fields are preserved so callers can see which
+#' provider produced data.
 #'
 #' @param host     node hostname or IP to query.
 #' @param capability NULL for all, or one of health|inventory|sensors|
@@ -1292,8 +1296,9 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   # refreshes power state inside an already-authorized collection cycle,
   # so a UI maintenance lock must not blank fleet power data.  Control
   # commands always authorize the actor — this flag can never skip a
-  # power mutation.  Internal stat NEVER takes the OOB plane: LANplus is
-  # operator-triggered control only, never a telemetry fallback.
+  # power mutation.  Internal stat takes the OOB read path (ipmipower
+  # --stat) under enabled/shadow collection mode; the agent endpoint
+  # below is a legacy fallback for pre-migration agents only.
   internal_stat <- isTRUE(skip_auth) && identical(cmd, "stat")
   if (internal_stat) oob <- FALSE
   if (!internal_stat &&
@@ -1450,14 +1455,14 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
        exit_code = 0L)
 }
 
-# --- SOL console (Serial-over-LAN) — RETIRED ---------------------------------
+# --- SOL console (Serial-over-LAN) -------------------------------------------
 #
-# SOL required `ipmitool -I lanplus -H <bmc>` from the management host —
-# network IPMI, which this architecture prohibits.  There is no in-band
-# SOL path: the serial console payload lives behind the BMC and cannot be
-# reached through the OS.  The entry points below remain so stale callers
-# and session cleanup still work, but every start attempt reports an
-# honest unsupported state until a future dedicated OOB provider exists.
+# SOL is an interactive OOB console: an explicitly authorized operator
+# action launches `ipmiconsole -D LAN_2_0 --config-file <0600 conf>` inside
+# a node-keyed tmux PTY via `cops_oob_sol_start()` in oob_service.R.
+# There is no in-band SOL path — the serial console payload lives behind
+# the BMC and cannot be reached through the node OS.  The entry points
+# below delegate to the FreeIPMI OOB provider and own session teardown.
 
 #' Build the fixed remote wrapper for an encoded command.
 #'
@@ -1622,17 +1627,10 @@ cops_sol_session_name <- function(node) {
   paste0("cops-sol-", node)
 }
 
-#' Build the local bash command that runs ipmitool sol on the COPS management node.
+#' Return every name an asset may be keyed under in flat config files.
 #'
-#' For `op = "activate"` the command first deactivates any existing SOL session
-#' on the BMC, sleeps briefly, then activates.  This makes the Connect button
-#' idempotent: pressing it when SOL is already active does not error with
-#' "SOL payload already active" — it cleanly re-establishes the session.
-#'
-#' The returned string is a raw bash script body.  The Python one-liner that
-#' reads the root-only credential file is already `shQuote()`d so the shell
-#' parses it as a single argument.  The password is exported for `ipmitool -E`
-#' and never appears on a command line.
+#' Canonical asset name plus registry facts + aliases — used when resolving
+#' BMC bindings and credential profiles stored under historical names.
 cops_asset_name_candidates <- function(node) {
   # Every name an asset may be keyed under in flat config files
   # (bmc_map.txt, bmc_creds.json): canonical + registry facts + aliases.
@@ -1656,25 +1654,25 @@ cops_asset_name_candidates <- function(node) {
   unique(cands[!is.na(cands) & nzchar(cands)])
 }
 
-#' SOL runs through the LANplus OOB provider ONLY.
+#' SOL runs through the FreeIPMI OOB provider ONLY.
 #'
 #' Serial-over-LAN is an interactive console payload — it is never a
 #' telemetry transport and never runs without an explicit, authorized user
 #' action.  The single execution boundary is
-#' R/services/oob_service.R (CopsOobProvider): `ipmitool -I lanplus … sol
-#' activate` inside a node-keyed tmux PTY, credentials resolved from the
-#' root-only credential store by the spawned process itself.
+#' R/services/oob_service.R: `ipmiconsole -D LAN_2_0 --config-file <0600
+#' conf>` inside a node-keyed tmux PTY, credentials resolved server-side
+#' into a per-execution config that is deleted after the session.
 COPS_SOL_UNAVAILABLE <- paste(
   "SOL console unavailable: no out-of-band provider is enabled or no",
   "verified BMC endpoint/credential exists for this asset.")
 
 cops_sol_remote_command <- function(node, op = "activate") {
   # Retained signature for stale call sites — the raw-command helper is gone.
-  # All LANplus execution goes through cops_oob_exec() in oob_service.R.
+  # All FreeIPMI execution goes through cops_oob_exec() in oob_service.R.
   ""
 }
 
-#' Start a SOL session through the LANplus OOB provider.
+#' Start a SOL session through the FreeIPMI OOB provider.
 #'
 #' The tmux session keying is preserved (detachable console; reconnects
 #' reattach to the same node-keyed session).  Returns state "already_active"
@@ -1697,22 +1695,23 @@ cops_sol_start <- function(node, token = NULL, actor = "") {
 #' port is freed for other operators or future sessions.
 cops_sol_stop <- function(node, token = NULL) {
   session <- cops_sol_session_name(node)
-  # Stop ipmitool gracefully inside the tmux pane.  The '~.' escape sequence
-  # makes ipmitool exit the SOL session and sends the BMC a Deactivate Payload
-  # command, so the serial port is freed.  Give ipmitool a moment to exit, then
-  # tear down the tmux session if it is still present.
+  # Stop ipmiconsole gracefully inside the tmux pane.  The '&.' escape
+  # sequence (ipmiconsole's default escape is '&') makes it exit the SOL
+  # session and send the BMC a Deactivate Payload, so the serial port is
+  # freed.  Give it a moment to exit, then tear down the tmux session if it
+  # is still present.
   if (identical(as.integer(system2("tmux", c("has-session", "-t", session),
                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
-    system2("tmux", c("send-keys", "-t", session, "-l", "~."),
+    system2("tmux", c("send-keys", "-t", session, "-l", "&."),
             stdout = FALSE, stderr = FALSE, wait = TRUE)
     Sys.sleep(0.5)
     system2("tmux", c("kill-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = TRUE)
   }
   # Best-effort BMC-side deactivate in case the pane died without sending
-  # '~.' — frees the serial payload for future sessions.  Metadata-only
+  # '&.' — frees the serial payload for future sessions.  Metadata-only
   # credential resolution; the one-shot command goes through the provider
-  # boundary like every other LANplus call.
+  # boundary like every other OOB call.
   if (exists("cops_oob_endpoint", mode = "function") &&
       exists("cops_oob_exec", mode = "function")) {
     ep <- tryCatch(cops_oob_endpoint(node), error = function(e) NULL)
@@ -1771,7 +1770,7 @@ cops_sol_send <- function(node, key, literal = FALSE) {
        error = if (!ok && length(res)) paste(res, collapse = " ") else NULL)
 }
 
-#' Parse raw `ipmitool sel elist` text into a list of event objects.
+#' Parse raw `sel elist`-format text (legacy ipmitool/agent records) into a list of event objects.
 #'
 #' The IPMI collector stores SEL as `sel.raw` (raw text) with `sel.count`
 #' but does not always populate `sel.events`.  This parser converts the
@@ -2374,7 +2373,7 @@ cops_sel_async_check <- function(job) {
   list(running = FALSE, done = TRUE, timeout = FALSE, out = out, err = err)
 }
 
-#' Start an async OOB command (LANplus control plane) in the background.
+#' Start an async OOB command (FreeIPMI control plane) in the background.
 #' Dispatches through the backend API when reachable; falls back to the
 #' local collector binary — both paths authorize at the API boundary and
 #' re-check inside the collector.  `command` is one of the oob-* names in

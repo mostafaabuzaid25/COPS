@@ -290,6 +290,17 @@ check_commands <- function() {
     rc <- run_status("command", c("-v", c))
     if (rc == 0L) pass("command available: ", c) else warn("command missing or not in PATH: ", c)
   }
+  # GNU FreeIPMI — the out-of-band BMC transport.  The fleet collector and
+  # the control plane exec through these tools; a missing binary disables
+  # the corresponding capability, so each is an independent WARN.
+  for (t in c("bmc-info", "ipmi-sensors", "ipmi-fru", "ipmi-sel",
+              "ipmi-chassis", "ipmi-dcmi", "ipmipower", "ipmiconsole")) {
+    if (nzchar(Sys.which(t))) {
+      pass("freeipmi tool available: ", t)
+    } else {
+      warn("freeipmi tool missing: ", t)
+    }
+  }
 }
 
 check_r_sources <- function() {

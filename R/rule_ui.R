@@ -114,7 +114,14 @@ cops_rule_list_ui <- function() {
       ),
       div(class = "cops-ds-card-body",
         p(class = "cops-muted", "Select a rule to view state, delivery history, and actions."),
-        DT::dataTableOutput("rule_table"),
+        # Administration Center (flag ON): the state-shell renderUI swaps
+        # noperm/error/empty shells with the captioned datatable — the inner
+        # widget keeps elementId rule_table so input$rule_table_rows_selected
+        # is unchanged.  Flag OFF keeps the legacy direct DataTables output.
+        if (isTRUE(cops_admin_center_enabled()))
+          uiOutput("rule_table_shell")
+        else
+          DT::dataTableOutput("rule_table"),
         hr(),
         uiOutput("rule_detail_panel")
       )

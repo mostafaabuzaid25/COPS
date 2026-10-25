@@ -329,6 +329,50 @@ cops_admin_audit_filters <- function(actor_label = "Actor") {
                  class = "btn btn-sm btn-default"))
 }
 
+# --- Shared admin datatable treatment ------------------------------------------
+# CopsAdminTable (www/cops-admin-table.js) wraps CopsPagedTable, which is a
+# /api/v1 keyset-cursor controller — surfaces backed by DT::renderDT (audit
+# logs, the rule catalog) have no paged endpoint, so the unified wrapper does
+# not apply to them.  Server-rendered admin tables instead get the matching
+# subset of that chrome here:
+#   * a screen-reader-only <caption> (the aria caption paged tables already
+#     carry),
+#   * a drawCallback that stamps data-label on every cell so the <=560px
+#     CSS card layout (admin-center.css .cops-admin-dt) can label each
+#     stacked field (drawCallback, not rowCallback — DataTables fires the
+#     row callback before the <tr> is attached, so closest('table') would
+#     be null and the stamp would throw),
+#   * shared density/sort/scroll defaults.
+# State shells (noperm/error/empty) are emitted by the renderUI wrappers in
+# the server layer — a DT output itself can only ever return a datatable.
+COPS_ADMIN_DATALABEL_CB <- htmlwidgets::JS(paste(
+  "function() {",
+  "  var api = this.api();",
+  "  var ths = api.columns().header().toArray();",
+  "  api.rows().nodes().each(function(row) {",
+  "    Array.prototype.forEach.call(row.cells, function(td, i) {",
+  "      td.setAttribute('data-label', ths[i] ? ths[i].textContent : '');",
+  "    });",
+  "  });",
+  "}"))
+
+#' Admin-flavored DataTables widget — aria caption, card-layout hooks, and
+#' the shared defaults.  `options` merges over the defaults; `escape`,
+#' `selection`, and `elementId` pass straight through to DT::datatable.
+cops_admin_dt_table <- function(df, caption, escape = TRUE,
+                                selection = "none", elementId = NULL,
+                                class = "cops-admin-dt",
+                                options = list()) {
+  opts <- utils::modifyList(
+    list(pageLength = 25L, scrollX = TRUE,
+         drawCallback = COPS_ADMIN_DATALABEL_CB),
+    options)
+  DT::datatable(df,
+    caption = htmltools::tags$caption(class = "sr-only", caption),
+    class = class, rownames = FALSE, escape = escape,
+    selection = selection, elementId = elementId, options = opts)
+}
+
 #' "Technical details" disclosure cell — raw keys + metadata stay available
 #' behind a <details>, never inline.
 cops_admin_audit_details_cell <- function(pairs) {
@@ -363,8 +407,10 @@ cops_admin_auth_audit_ui <- function() {
     subtitle = "Append-only sign-in and security events — all values humanized; raw metadata lives behind each row's Technical details.",
     icon_name = "clipboard-list",
     cops_admin_audit_filters(actor_label = "Actor"),
+    # renderUI (not DTOutput): the server swaps between cops_state_* shells
+    # and the captioned datatable — a DT output can only emit a datatable.
     div(class = "cops-config-datatable",
-        DT::DTOutput("admin_auth_audit_table")))
+        uiOutput("admin_auth_audit_table")))
 }
 
 #' Activity audit section body — same shared table treatment for the
@@ -376,7 +422,7 @@ cops_admin_activity_audit_ui <- function() {
     icon_name = "user-clock",
     cops_admin_audit_filters(actor_label = "Actor"),
     div(class = "cops-config-datatable",
-        DT::DTOutput("admin_activity_audit_table")))
+        uiOutput("admin_activity_audit_table")))
 }
 
 # --- Operations & Recovery ---------------------------------------------------------

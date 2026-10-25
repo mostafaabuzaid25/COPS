@@ -1,9 +1,9 @@
 # R/services/bmc_service.R — node hardware administrative API service layer.
 #
-# All hardware access goes through the Target Agent API (in-band
-# `ipmitool -I open` on the node itself).  The management host holds no
-# BMC transport; "bmc.*" names below are permission/route labels kept for
-# API compatibility — the capabilities they gate are agent-served.
+# All BMC access goes through the management-side FreeIPMI OOB plane —
+# `cops_ipmi_power` → `cops_oob_exec` → `ipmipower` over remote IPMI 2.0
+# LAN to each asset's bound BMC.  The agent carries no IPMI path;
+# "bmc.*" names below are the permission/route labels for that plane.
 
 cops_svc_bmc_power <- function(node, cmd, actor) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$bmc.control)) {

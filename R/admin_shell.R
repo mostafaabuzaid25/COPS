@@ -49,7 +49,7 @@ COPS_ADMIN_SECTIONS <- list(
   `bmc-profiles` = list(
     key = "bmc-profiles", label = "BMC profiles", group = "Infrastructure",
     subgroup = "Hardware access", legacy = "Infrastructure",
-    purpose = "Out-of-band credential profiles for the LANplus control plane — write-only secrets."),
+    purpose = "Out-of-band credential profiles for the FreeIPMI control plane — write-only secrets."),
   `bmc-bindings` = list(
     key = "bmc-bindings", label = "Bindings", group = "Infrastructure",
     subgroup = "Hardware access", legacy = "Infrastructure",
@@ -435,7 +435,7 @@ cops_admin_section_body <- function(key) {
     `agents-updates` = cops_agent_ui("agent_mgmt"),
     `bmc-profiles` = cops_config_workspace(
       "BMC credential profiles",
-      "Out-of-band credential profiles for the LANplus control plane (Power/SEL/SOL). Secrets live in the root-only store and never reach the browser.",
+      "Out-of-band credential profiles for the FreeIPMI control plane (Power/SEL/SOL). Secrets live in the root-only store and never reach the browser.",
       icon_name = "key", eyebrow = "Hardware access",
       badges = tagList(
         cops_config_badge("Write-only secrets", "lock", "good"),
@@ -444,7 +444,7 @@ cops_admin_section_body <- function(key) {
       cops_bmc_creds_profiles_ui()),
     `bmc-bindings` = cops_config_workspace(
       "Asset bindings",
-      "Map an asset/hostname (or alias) to a credential profile. Out-of-band LANplus Power/SEL/SOL actions resolve the profile through this map.",
+      "Map an asset/hostname (or alias) to a credential profile. Out-of-band FreeIPMI Power/SEL/SOL actions resolve the profile through this map.",
       icon_name = "link", eyebrow = "Hardware access",
       class = "cops-config-bmc",
       cops_bmc_creds_bindings_ui()),

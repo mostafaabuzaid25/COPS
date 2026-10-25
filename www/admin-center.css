@@ -535,6 +535,45 @@
   .cops-admin-table .cops-card-list { display: block; }
 }
 
+/* --- Server-rendered admin tables (audit logs, rule catalog) --------------
+ * These are DT::datatable widgets — not CopsPagedTable cards — so the same
+ * <=560px treatment is done in pure CSS: rows become cards, each cell is
+ * labelled from its column header via the data-label attribute stamped by
+ * COPS_ADMIN_DATALABEL_CB (R/admin_sections.R).  Inline display:none from
+ * DataTables hidden-column defs still wins (no !important on display). */
+@media (max-width: 560px) {
+  .cops-admin-dt thead { display: none; }
+  .cops-admin-dt tbody tr {
+    display: block;
+    margin: 0 0 var(--cops-admin-space-1);
+    padding: var(--cops-admin-space-1);
+    border: 1px solid var(--cops-border);
+    border-radius: 8px;
+    background: var(--cops-ds-surface);
+  }
+  .cops-admin-dt tbody td {
+    display: block;
+    padding: 3px 6px;
+    border: 0;
+    background: transparent;
+    white-space: normal;
+  }
+  .cops-admin-dt tbody td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--cops-ds-text-mute);
+  }
+  .cops-admin-dt tbody td.dt-empty::before { content: none; }
+  .cops-admin-dt tbody tr > td:first-child {
+    padding-bottom: 6px;
+    font-weight: 600;
+    color: var(--cops-contrast);
+  }
+}
+
 /* --- Phase C: Infrastructure sections ------------------------------------- */
 /* Compact summary strip (replaces the tall KPI block). */
 .cops-admin-strip {

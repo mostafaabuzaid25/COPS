@@ -32,16 +32,26 @@ expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 html <- function(x) as.character(x)
 
 # --- A1: feature flag --------------------------------------------------------
+# Contract: env var wins over site.yml; absent both, the flag is OFF.  Pin a
+# minimal site config so the repo's shipped admin_center:true (default-on
+# ships via config/site.yml, not the code path) does not leak into the
+# contract check.
 Sys.unsetenv("COPS_ADMIN_CENTER")
+site_tmp <- tempfile("site", fileext = ".yml")
+writeLines("mgmt: test-host\n", site_tmp)
+Sys.setenv(COPS_SITE_CONFIG = site_tmp)
+if (exists("COPS_SITE", envir = .GlobalEnv)) rm(COPS_SITE, envir = .GlobalEnv)
 expect(!isTRUE(cops_admin_center_enabled()),
-       "admin center defaults to OFF")
+       "admin center defaults to OFF without env or site.yml toggle")
 Sys.setenv(COPS_ADMIN_CENTER = "true")
 expect(isTRUE(cops_admin_center_enabled()),
        "COPS_ADMIN_CENTER=true enables the shell")
 Sys.setenv(COPS_ADMIN_CENTER = "false")
 expect(!isTRUE(cops_admin_center_enabled()),
        "COPS_ADMIN_CENTER=false disables the shell")
-Sys.unsetenv("COPS_ADMIN_CENTER")
+Sys.unsetenv(c("COPS_ADMIN_CENTER", "COPS_SITE_CONFIG"))
+if (exists("COPS_SITE", envir = .GlobalEnv)) rm(COPS_SITE, envir = .GlobalEnv)
+unlink(site_tmp)
 
 # --- IA registry --------------------------------------------------------------
 sections <- names(COPS_ADMIN_SECTIONS)
@@ -77,7 +87,7 @@ expect(setequal(names(COPS_ADMIN_LEGACY_MAP),
                 c("Infrastructure", "Backup & Restore", "Auth Status",
                   "Security", "Users & Access", "User Activity",
                   "Notifications", "API Health", "Time Machine",
-                  "Color Scheme")),
+                  "Reports", "Color Scheme")),
        "legacy map covers all old config_tabs values")
 expect(all(unname(COPS_ADMIN_LEGACY_MAP) %in% sections),
        "legacy map targets registered sections")

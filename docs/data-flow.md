@@ -76,13 +76,14 @@ There is no alternate collector: `COPS_USE_HTTP_COLLECTOR` and `COPS_LEGACY_SSH_
 Hardware evidence is produced locally on each node by its Target Agent —
 `<COPS_MGMT>` requests `GET /api/v1/hardware/<capability>`; the agent
 answers from OS-native sources (`/proc`, `/sys`, DMI, hwmon) and local
-in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no
-management-side BMC transport: no Redfish, no LANplus, no `ipmitool -H`.
+out-of-band FreeIPMI (`ipmi-sensors`, `ipmi-sel`, `ipmi-fru`,
+`ipmi-chassis`, `ipmi-dcmi`, `bmc-info`, `ipmipower`) over remote
+IPMI 2.0 LAN from the management host to each asset's bound BMC.
 
 Typical capability requests:
 
 ```text
-GET /api/v1/hardware/power      # chassis power state (ipmi_inband)
+GET /api/v1/hardware/power      # chassis power state (freeipmi_oob)
 GET /api/v1/hardware/sensors    # SDR sensor sweep
 GET /api/v1/hardware/thermal    # hwmon + IPMI thermal evidence
 GET /api/v1/hardware/fru        # FRU product/serial identity

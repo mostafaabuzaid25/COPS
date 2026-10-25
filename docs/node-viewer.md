@@ -92,15 +92,15 @@ System Event Log — the canonical per-node SEL surface, loaded on demand:
 - **Cached data** from the last collection pass is shown initially
 - **Source badge** shows which provider served the data — `SOURCE: AGENT`
   (Target Agent local in-band IPMI, primary) or `SOURCE: OOB LANPLUS`
-  (explicit backend fallback when the agent read fails); `CopsSelService`
+  (explicit backend fallback when the OOB read fails); `CopsSelService`
   picks the transport — the UI never does
 - **Refresh SEL** triggers a live `CopsSelService.read(refresh = TRUE)` —
-  agent first, LANplus fallback only on failure; a successful empty read
-  is `SEL EMPTY`, never a fallback trigger
+  FreeIPMI OOB first, legacy agent fallback only on failure; a
+  successful empty read is `SEL EMPTY`, never a fallback trigger
 - **Export CSV** button downloads the SEL as a CSV file
 - **Clear SEL** button (admin, confirmation-gated) clears through
-  `CopsSelService.clear()` — agent local clear first, LANplus only when
-  the agent definitively did not execute; never both.  A clear that
+  `CopsSelService.clear()` — legacy agent lane first, `ipmi-sel --clear`
+  OOB only when the agent definitively did not execute; never both.  A clear that
   executed but could not be verified shows
   `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL — the previous
   events are kept marked `unknown_after_clear`, never replaced by a
@@ -143,7 +143,7 @@ OS reboot/shutdown section here.
 
 #### Out-of-Band Management
 
-Status grid: LANplus provider, verified BMC address, vendor, credential
+Status grid: FreeIPMI provider, verified BMC address, vendor, credential
 profile/state, OOB reachability, agent state, plus the power state pill
 (POWER ON / POWER OFF / BMC UNREACHABLE / POWER STATE UNAVAILABLE) and
 the drain safety-interlock indicator.
@@ -154,7 +154,7 @@ type-identified titles:
 - **OPEN BMC** (`bmc_web`) — the BMC's own web UI rendered in the
   embedded noVNC session (Xvfb + Chromium → `https://<bmc-ip>/` +
   x11vnc + websockify).  Needs a verified endpoint and permission — no
-  LANplus credential.
+  BMC credential.
 - **VNC CONSOLE** (`vnc`) — the BMC's real VNC service through a native
   VNC client (`vncviewer`) on the management host.  The client
   authenticates server-side to `<verified-bmc>:<vnc-port>` using the VNC
@@ -172,7 +172,7 @@ type-identified titles:
   `PASTE TEXT` toolbar button pastes clipboard text as server-side
   keystroke injection (xdotool into the session's Xvfb display) — it
   does not depend on the remote VNC clipboard protocol.
-- **SERIAL CONSOLE** (`sol`) — LANplus `sol activate` through
+- **SERIAL CONSOLE** (`sol`) — `ipmiconsole -D LAN_2_0` through
   `CopsOobProvider`.
 
 - SOL, SSH, VNC, and BMC Web grants are bound to the current bearer
@@ -192,8 +192,8 @@ type-identified titles:
     jobs
   - `SCHEDULING ACTIVE · POWER CONTROL LOCKED` (red) — for missing, stale,
     malformed, contradictory, draining, active-job, or control-plane evidence
-- **STATUS** / **ON** / **OFF** / **RESET** / **CYCLE** — LANplus
-  `chassis power` through `CopsOobProvider`; mutations only enabled when
+- **STATUS** / **ON** / **OFF** / **RESET** / **CYCLE** — FreeIPMI
+  `ipmipower` through `CopsOobProvider`; mutations only enabled when
   the drain interlock is satisfied
 - Shared browser confirmation overlay for dashboard power controls (danger
   severity, staged nonce + drain-interlock evidence re-validated server-side);

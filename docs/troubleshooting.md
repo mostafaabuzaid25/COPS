@@ -185,7 +185,7 @@ availability state rather than data.
 ### Meaning
 
 Hardware is collected **in-band** on each node by its Target Agent — there
-is no management-side BMC transport (no Redfish, no LANplus, no network
+BMC access is management-side FreeIPMI only (no Redfish, no raw
 IPMI). If the agent is unreachable, hardware is honestly unavailable:
 
 - `agent_offline` — the agent did not answer (host down, agent stopped,
@@ -194,38 +194,42 @@ IPMI). If the agent is unreachable, hardware is honestly unavailable:
   plane never substitutes for it, though explicit OOB power/SOL actions
   and the audited SEL fallback may still engage when BMC endpoint +
   credential + permission exist.
-- `tool_missing` — `ipmitool` is not installed on the node.
-- `device_missing` — no `/dev/ipmi*` interface (e.g. VM, container, or a
-  platform without a BMC exposed to the OS).
-- `permission_denied` — the agent cannot open the in-band device.
-- `not_supported`/`unsupported` — the platform doesn't serve the
-  capability through any local provider.
-- `oob_not_configured` — the request needed the OOB control plane but the
-  provider is disabled (`oob_lanplus`/`COPS_OOB_LANPLUS`), no VNC
-  configuration exists on the bound credential profile, or no BMC
-  endpoint exists.
+OOB FreeIPMI availability states (normalized):
+- `bmc_not_mapped` — no BMC endpoint binding for this asset.
+- `credential_missing` — no bound credential profile / empty secret.
+- `unreachable` / `connection_timeout` — RMCP+ session could not be
+  established to the bound BMC endpoint.
+- `authentication_failed` / `insufficient_privilege` — credential
+  rejected or lacks the needed privilege.
+- `bmc_busy` / `rate_limited` — session limit or rate limiting.
+- `unsupported_capability` — the BMC can't serve the op (e.g. no DCMI).
+- `oob_not_configured` — the provider is disabled
+  (`oob_lanplus`/`COPS_OOB_LANPLUS`), no VNC configuration exists on the
+  bound credential profile, or no BMC endpoint exists.
 
 ### Verify on the node (admin shell)
 
 ```bash
-sudo ipmitool -I open chassis power status
-sudo ipmitool -I open sel elist | tail
-ls /dev/ipmi*
+# from <COPS_MGMT>, against the bound BMC (secrets stay server-side):
+sudo ipmipower -h <bmc-ip> -D LAN_2_0 -u <user> -p '<pass>' --stat
+sudo ipmi-sel -h <bmc-ip> -D LAN_2_0 -u <user> -p '<pass>'
+sudo bmc-info -h <bmc-ip> -D LAN_2_0 -u <user> -p '<pass>'
 ```
 
-Only `agent_offline` is recoverable from `<COPS_MGMT>` (fix the host/agent/
-network). The `device_missing`/`tool_missing`/`permission_denied` states
-are fixed on the node itself — install `ipmitool`, load `ipmi_devintf`,
-or correct device permissions.
+BMC availability is recoverable from `<COPS_MGMT>` (fix the binding,
+credential profile, network route, or BMC session limit). Legacy
+agent-side `tool_missing`/`device_missing`/`permission_denied` states
+exist only on pre-migration historical records — current agents carry
+no IPMI path.
 
 ## Power action disabled / unavailable
 
-Chassis power runs `POST /api/v1/hardware/power` on the node agent, which
-executes `ipmitool -I open chassis power <action>` locally. Check:
+Chassis power is an OOB control-plane op — `cops_oob_exec` →
+`ipmipower` over remote IPMI 2.0 LAN to the bound BMC. Check:
 
-1. whether the node's agent is heartbeating (Agent Management table);
-2. the action's recorded availability reason (`agent_offline`,
-   `oob_not_configured`, ...);
+1. the asset's BMC binding + credential profile (BMC Credentials page);
+2. the action's recorded availability reason (`bmc_not_mapped`,
+   `credential_missing`, `unreachable`, `oob_not_configured`, ...);
 3. Slurm drain/job safety evidence and confirmation binding;
 4. whether the host is powered off — in-band power-ON is impossible
    (the agent is off too); use the explicit OOB power control in the

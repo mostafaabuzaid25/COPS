@@ -253,7 +253,7 @@ cops_inventory_derive <- function(frame) {
   }
   frame[is.na(frame)] <- ""
 
-  # Registry lookup keyed by normalized in-band BMC IP — the one
+  # Registry lookup keyed by normalized agent-reported BMC IP — the one
   # inventory identity.  A CSV row binds a live agent exactly when its
   # normalized bmc_ip equals the agent's discovered agent_bmc_ip.
   # Exception: an agent that reports NO BMC address has no BMC identity

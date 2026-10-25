@@ -86,7 +86,7 @@ A typical configuration may still contain sections such as:
 {
   "ipmi": {
     "execution": "local",
-    "interface": "ipmi_inband",
+    "interface": "freeipmi_oob",
     "timeout_s": 10,
     "max_workers": 24
   },
@@ -227,12 +227,12 @@ Do not place credentials in this CSV.
 
 The BMC map provides node→`bmc_ip` metadata fallback when the rack CSV
 lacks a usable address. `bmc_ip` is an inventory label for operator
-reference — no runtime path opens a BMC connection (all management-side
-BMC transports are retired; hardware access is in-band on each node).
+reference — the OOB FreeIPMI plane opens BMC connections from the
+management node; hardware access is never in-band on a managed node.
 
-`bmc_creds.json` is read at runtime by exactly one consumer: the OOB
-control plane (`R/services/oob_service.R`), only while dispatching an
-explicit operator LANplus action. The site key `oob_lanplus`
+`bmc_creds.json` is read at runtime by the OOB control plane
+(`R/services/oob_service.R`) while dispatching an explicit operator
+FreeIPMI action, and by the read-only OOB collector. The site key `oob_lanplus`
 (`COPS_OOB_LANPLUS`, default enabled) gates the provider; the credential
 path is `site$bmc_creds_file` / `COPS_BMC_CREDS_FILE` /
 `COPS_BMC_CREDS` (default `/etc/cops-hpc/bmc_creds.json`).

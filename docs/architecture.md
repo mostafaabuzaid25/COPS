@@ -5,8 +5,8 @@
 COPS — Cluster Operations Platform & Services uses a three-layer architecture:
 
 1. **Frontend / Access** — `<COPS_FND>` terminates browser HTTPS and the reverse tunnel. It does not collect infrastructure data and is not a compute jump host.
-2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, audit, reporting, notifications, and console helpers. Hardware data is *requested* through the Target Agent API; it is never collected by a management-side BMC client.
-3. **Managed Infrastructure** — compute/GPU/login nodes and Slurm head nodes running the COPS Target Agent. OS and Slurm telemetry are exposed through the agent HTTP API; hardware telemetry uses **OS-native sources plus local in-band IPMI on each node** (`ipmitool -I open` against `/dev/ipmi*`).
+2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, audit, reporting, notifications, console helpers, and the **management-side FreeIPMI OOB collector** (`bin/cops-oob-collect`), which issues remote IPMI 2.0 LAN calls to each asset's bound BMC.
+3. **Managed Infrastructure** — compute/GPU/login nodes and Slurm head nodes running the COPS Target Agent. OS and Slurm telemetry are exposed through the agent HTTP API; the agent serves **OS-native sources only** — it carries no IPMI path. BMC-facing data (SEL, FRU, sensors, chassis, DCMI) is produced out-of-band by the FreeIPMI collector.
 
 The central architectural rule is:
 
@@ -34,7 +34,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 | Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, agent API fan-out, merge/cache, reporting, notifications, audit, console helpers. **No BMC-network transport exists on this host.** |
 | Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally, plus local in-band IPMI where available. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
-| BMCs | iDRAC/BMC management controllers | **Explicit control plane only.** The `CopsOobProvider` (`R/services/oob_service.R`) opens a LANplus connection to a BMC only in response to an operator action (power, SOL) or a `CopsSelService` fallback (SEL read/clear when the agent path fails). Nothing on `<COPS_MGMT>` polls, sweeps, or collects telemetry from a BMC. Verified `bmc_ip` metadata + a credential profile + `oob.*` permission are all required before any control is even offered. |
+| BMCs | iDRAC/BMC management controllers | **OOB FreeIPMI plane.** `CopsOobProvider` (`R/services/oob_service.R`) opens a FreeIPMI session to a BMC in response to an operator action (power, SOL, SEL) or the read-only `bin/cops-oob-collect` sweep. Verified `bmc_ip` binding + a credential profile + `oob.*` permission are all required before any control is even offered. |
 | Network/facility devices | switches, PDUs, UPSs, environmental | Polled by the dedicated management-side SNMP collector (`R/services/snmp_service.R`, `bin/cops-snmp-poll`). Read-only `get`/`bulkwalk`; credentials resolved server-side by `snmp_credential_ref` and never enter argv/logs. SNMP is never inside the node agent. |
 
 ## Deployment and remote access
@@ -55,9 +55,11 @@ ONLINE HOST
        |
        +-- OS-native collectors  (/proc, /sys, DMI, lscpu, lsblk, hwmon, nvidia-smi, ...)
        |
-       +-- LOCAL / IN-BAND IPMI  (ipmitool -I open → /dev/ipmi*)
+OOB BMC COLLECTION (management-side, FreeIPMI)
                   |
-                  +-- SEL, FRU, sensors, chassis power
+                  +-- ipmi-sensors / ipmi-sel / ipmi-fru / ipmi-chassis
+                  +-- ipmi-dcmi / bmc-info / ipmipower --stat
+                  +-- remote IPMI 2.0 LAN → bound BMC endpoint
 
 OFFLINE HOST
 
@@ -72,7 +74,7 @@ OOB CONTROL PLANE (explicit, audited, journaled)
     User action
        -> capability/authorization (oob.* permissions)
        -> CopsOobProvider  (R/services/oob_service.R)
-       -> ipmitool -I lanplus   (allowlisted ops only)
+       -> FreeIPMI tools over remote IPMI 2.0 LAN   (allowlisted ops only)
        -> BMC
           +-- chassis power status/on/off/reset/cycle
           +-- sel list / elist / info / clear
@@ -100,7 +102,7 @@ OOB CONTROL PLANE (explicit, audited, journaled)
        BMC web console           = verified endpoint + console permission
        VNC console               = verified endpoint + console permission
                                    + explicit VNC credential profile
-       LANplus power/SEL/SOL     = verified endpoint + credential + permission
+       FreeIPMI power/SEL/SOL   = verified endpoint + credential + permission
     `cops_oob_capabilities()` reports each capability's availability and
     reason (endpoint_missing / credential_missing / vnc_not_configured /
     vnc_disabled / vnc_port_missing / vnc_password_missing /
@@ -113,11 +115,10 @@ OOB CONTROL PLANE (explicit, audited, journaled)
 ```
 
 Retired transports — **removed, not fallback**: Redfish, network
-IPMI telemetry (`ipmitool -H` sensor/FRU collection), management-side BMC
-sweeps, a standalone OOB SEL fan-out collector, and management-side
-compute-node SSH collection. LANplus survives ONLY inside
-`CopsOobProvider` as an explicit control plane and inside
-`CopsSelService` as the audited SEL fallback lane — it can never feed
+IPMI telemetry over raw `ipmitool -H` argv, management-side
+compute-node SSH collection, and the agent in-band IPMI path. The OOB
+plane lives in `CopsOobProvider` (FreeIPMI control ops) and the
+FreeIPMI collector (read-only telemetry) — it can never feed
 telemetry, freshness, or schedules. Historical records may still carry
 their labels; no runtime path can produce them.
 
@@ -150,8 +151,9 @@ executes bounded operations such as:
 - `hostname`, `nproc`, `df`, `systemctl`, sanitized `ps`
 - optional `ip`, `bridge`, `nmcli`, `lldpcli`, `ethtool`, `lscpu`, `dmidecode`, `lspci`, `lsblk`, `sensors`
 - `nvidia-smi` on GPU-capable nodes
-- `ipmitool -I open` for SEL, FRU, SDR/sensors, and chassis power where a
-  local IPMI device exists
+- BMC-facing capabilities (SEL, FRU, SDR/sensors, chassis power) are
+  NOT served by the agent — they report honest unsupported and are
+  produced by the management-side FreeIPMI OOB collector instead
 
 Shiny never parses those raw commands directly.
 
@@ -170,18 +172,18 @@ No runtime SSH to the head is required for normal scheduler collection or mainte
 
 ### Chassis power and SEL
 
-In-band power status reads `GET /api/v1/hardware/power`; mutations POST
-`/api/v1/hardware/power` with an allowlisted action (`on`, `off`, `cycle`,
-`reset`). The agent executes `ipmitool -I open chassis power <action>`
-locally. The single user-facing power surface is Maintenance →
-Out-of-Band Management → POWER CONTROL, which executes LANplus
-`chassis power` through `CopsOobProvider` behind the drain interlock;
+Power status reads `ipmipower --stat` over remote IPMI 2.0 LAN;
+mutations run `ipmipower --on/--off/--cycle/--reset` against the bound
+BMC. The agent's `/api/v1/hardware/power` endpoint is retired. The
+single user-facing power surface is Maintenance →
+Out-of-Band Management → POWER CONTROL, which executes FreeIPMI
+through `CopsOobProvider` behind the drain interlock;
 the Target Agent host-action backend (`reboot`/`shutdown`) remains an
 internal API with no drawer control.
 
 SEL is served by `CopsSelService` (`R/services/sel_service.R`): the agent
 `GET /api/v1/sel` read is primary, `POST /api/v1/sel/clear` is the
-primary clear, and `CopsOobProvider` LANplus `sel elist`/`sel clear` is
+primary clear, and `CopsOobProvider` `ipmi-sel`/`ipmi-sel --clear` is
 the audited fallback lane — engaged only on agent failure (reads) or
 definitive non-execution (`agent_offline`/`unreachable`/`unsupported`;
 clears). An empty healthy SEL never triggers fallback; a `timeout` never

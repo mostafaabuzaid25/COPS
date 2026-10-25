@@ -67,7 +67,7 @@ cops_inventory_live_dirty_pending <- function(path = NULL) {
 #'
 #' Only agents that pass cops_inventory_agent_live() (enrolled, not
 #' revoked/pending/offline, fresh heartbeat) participate, and only when
-#' they reported a usable in-band BMC address.
+#' they reported a usable agent-detected BMC address.
 #'
 #' COLLISION = FAIL SAFE: when two or more live agents claim the same
 #' normalized BMC IP, NO live mutation happens for that key — the claim

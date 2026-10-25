@@ -323,7 +323,7 @@ cops_notify_template_samples <- function() {
     power_alert = c(common, list(
       summary = "Power cycle issued", hostname = "comp221",
       cluster = "Pioneer", previous_value = "on", current_value = "reset",
-      details = "ipmitool chassis power reset — ok",
+      details = "ipmipower -h bmc -D LAN_2_0 --cycle — ok",
       recommendation = "Verify the node returns to service.")),
     audit_alert = c(common, list(
       summary = "Configuration change", event_type = "RULE_UPDATED",

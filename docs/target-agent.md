@@ -60,7 +60,7 @@ Modular Python package (`agent/cops_agent/`):
 | `collectors/slurm.py` | Slurm telemetry + authoritative `NodeName`/`NodeHostName`/`NodeAddr` identity map (controller profile) |
 | `collectors/user_activity.py` | login-profile sessions/CPU/RAM/auth events (privacy-bounded) |
 | `collectors/virt.py` | VM guest + hypervisor (libvirt provider) discovery |
-| `collectors/hardware.py` | hardware capability API — OS-native sources first, local in-band IPMI (`ipmitool -I open`), per-capability provenance |
+| `collectors/hardware.py` | hardware capability API — OS-native sources only (`/proc`, `/sys`, DMI, hwmon); BMC-facing capabilities report honest unsupported — BMC data is served by the management-side FreeIPMI OOB collector |
 | `mgmt_ca.py` | management-CA trust: peer-role classification + mgmt-CA fetch/persist |
 | `scheduler.py` | local collection cache — FAST/MEDIUM/SLOW/SLURM cadences |
 | `actions.py` | action request validation: auth, target binding, expiry, replay |
@@ -134,12 +134,12 @@ config boundary — the stored profile is always canonical.
 Provider order is **OS-native first** (`OsNativeProvider`: `/proc`,
 `/sys`, DMI, `lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`,
 `nvidia-smi`, `ethtool`, machine-id), then **local in-band IPMI**
-(`IpmiInbandProvider`: `ipmitool -I open` against `/dev/ipmi*`) for SEL,
+(the retired `IpmiInbandProvider` ran `ipmitool -I open`; removed) for SEL,
 FRU, SDR/sensors, and chassis power.  The hardware path has **no network
 transport at all** — no Redfish, no LANplus, no `ipmitool -H`, no
 management-side BMC credentials.  Chassis power actions
 (`POST /api/v1/hardware/power`, allowlisted `on`/`off`/`cycle`/`reset`)
-execute `ipmitool -I open chassis power <action>` locally; a powered-off
+ran `ipmitool -I open chassis power` — now retired; a powered-off
 host is unreachable and honestly reports `agent_offline` /
 `oob_not_configured`.  Every capability result carries `provider`,
 `transport`, and provenance detail; a capability the host cannot serve
@@ -225,7 +225,8 @@ behavior; `bin/cops-telemetry-audit` reports them as `no_agent_metric` /
   are skipped, never queued for operator adjudication.
 - **BMC-IP live inventory synchronization** (`R/inventory_live_sync.R`):
   the agent detects its own BMC address in-band (`bmc_detect.py` —
-  `ipmitool -I open lan print`, cached in `state_dir/bmc-ip.json`) and
+  agent-detected BMC address (DMI/`/dev/ipmi*` where present,
+  cached in `state_dir/bmc-ip.json`) and
   reports `bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` at enrollment and
   every heartbeat.  Management stores it on `agent_bmc_ip` (never
   overwriting the inventory `bmc_ip` column) and binds each live agent
@@ -379,7 +380,7 @@ Both sides must opt in:
 - **Node**: `telemetry_push: true` in `agent.yml` (env
   `COPS_AGENT_TELEMETRY_PUSH`) plus an optional `telemetry_push_sec`
   (env `COPS_AGENT_TELEMETRY_PUSH_SEC`, default 300, floor 60s — a full
-  `collect_node()` runs in-band ipmitool + the OS probe, so it is real
+  `collect_node()` runs OS-native probes + BMC detection, so it is real
   work, never a hot loop).  Push cadence is jittered ±25% like the
   heartbeat.
 

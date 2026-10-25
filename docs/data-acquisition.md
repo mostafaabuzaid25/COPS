@@ -8,9 +8,9 @@ The key rule is:
 
 > **API-first does not mean commands disappeared. It means remote collection is requested through an API and the commands execute locally on the system that owns the data.**
 
-For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the Target Agent (`cops-agent`, the evolution of `cops-exporter`) over HTTP(S); the agent reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. **Hardware data follows exactly the same model**: the agent answers `GET /api/v1/hardware/*` from OS-native sources and local in-band IPMI (`ipmitool -I open` → `/dev/ipmi*`). There is no management-side BMC telemetry transport — no Redfish, no network IPMI/LANplus collection, no out-of-band fallback. A powered-off host has no reachable agent, so its hardware is honestly unavailable.
+For normal OS telemetry COPS does not SSH to every compute node. The management host calls the Target Agent (`cops-agent`) over HTTP(S); the agent reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. **Hardware/BMC data is different**: it is collected out-of-band by the management-side FreeIPMI collector (`bin/cops-oob-collect` → `cops_oob_collect_fleet`), which issues remote IPMI 2.0 LAN calls (`ipmi-sensors`, `ipmi-sel`, `ipmi-fru`, `ipmi-chassis`, `ipmi-dcmi`, `bmc-info`, `ipmipower --stat`) to each asset's bound BMC. The agent carries no IPMI path. A host whose BMC is unmapped or unreachable reports the normalized OOB state — never a fake error.
 
-Separately, an explicit **OOB control plane** exists for operator actions only: `CopsOobProvider` (`R/services/oob_service.R`) drives `ipmitool -I lanplus` for power control and SOL, and `CopsSelService` uses it as the audited SEL read/clear fallback when the agent path fails — but only in response to a user action. It is never a telemetry source, never a fallback for an offline agent's telemetry, never scheduled, and never a sensor/FRU collector. No user action → no LANplus call.
+The same OOB plane serves explicit **control** operations: `CopsOobProvider` (`R/services/oob_service.R`) drives `ipmipower`/`ipmi-sel --clear`/`ipmiconsole` for power, SEL-clear, and SOL behind permission + confirmation + journal + audit — only in response to an operator action. Control ops can never run inside the scheduled collector: the collector's op set is intersected with `COPS_FREEIPMI_READ_OPS` before any exec.
 
 ## Runtime model
 
@@ -27,10 +27,10 @@ Separately, an explicit **OOB control plane** exists for operator actions only: 
 | Login / utility node | HTTP to `cops-agent` | Locally on that node | Current default |
 | Slurm head / controller | HTTP to head-node `cops-agent` | Slurm CLI executes locally on the head | Current default |
 | Agent update / reboot / shutdown | cops-updater API :3837 (mTLS) | Fixed ops locally on that node | Current default |
-| Hardware telemetry ("ipmi") | Target Agent `GET /api/v1/hardware/*` | Agent on each node: OS-native + local `ipmitool -I open` | Current default |
-| Chassis power action | COPS service → agent `POST /api/v1/hardware/power` | Agent runs `ipmitool -I open chassis power <action>` locally | Current default |
+| Hardware/BMC telemetry ("ipmi") | `bin/cops-oob-collect` → `CopsFreeIpmiAdapter` | Management-side FreeIPMI over remote IPMI 2.0 LAN to bound BMC | Current default |
+| Chassis power action | `cops_oob_exec` → `ipmipower` | FreeIPMI over remote IPMI 2.0 LAN to bound BMC (operator-gated) | Current default |
 | SEL read / verified clear | Agent `GET /api/v1/sel`, `POST /api/v1/sel/clear` | Agent runs local in-band IPMI | Current default |
-| BMC out-of-band control | `CopsOobProvider` → `ipmitool -I lanplus` | Explicit operator actions only: power status/on/off/reset/cycle, SEL list/clear, SOL | Control plane only — never telemetry |
+| BMC out-of-band control | `CopsOobProvider` → `ipmipower`/`ipmi-sel`/`ipmiconsole` | Explicit operator actions only: power, SEL clear, SOL | Control plane only |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
 | Switch | SNMP collector (`bin/cops-snmp-poll`) | Management-side `snmpget`/`bulkwalk`, vendor profile YAML | Implemented — credential-ref model, read-only |
@@ -279,9 +279,11 @@ POST /api/v1/hardware/power          # on | off | cycle | reset
 
 On the node, `OsNativeProvider` answers from `/proc`, `/sys`, DMI,
 `lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`, `nvidia-smi`, `ethtool`,
-machine-id — and `IpmiInbandProvider` answers SEL/FRU/SDR/chassis power
-through local `ipmitool -I open` against `/dev/ipmi*`. Responses carry a
-provenance label (`os_native`, `hwmon`, `ipmi_inband`).
+machine-id.  BMC-facing capabilities report honest unsupported;
+SEL/FRU/SDR/chassis/DCMI data is produced by the management-side
+FreeIPMI OOB collector instead.  Responses carry a provenance label
+(`os_native`, `hwmon`, `freeipmi_oob`; legacy `ipmi_inband` on
+historical records).
 
 Capabilities the host cannot serve return an explicit availability state
 (`tool_missing`, `device_missing`, `permission_denied`, `timeout`,
@@ -291,11 +293,12 @@ network error and never a retry through another transport.
 
 ### Power actions
 
-`POST /api/v1/hardware/power` accepts only `on`, `off`, `cycle`, `reset`
-and runs `ipmitool -I open chassis power <action>` locally.
+Power mutations run `ipmipower --on/--off/--cycle/--reset` over remote
+IPMI 2.0 LAN to the bound BMC through `cops_oob_exec` — the agent
+`/api/v1/hardware/power` endpoint is retired and reports unsupported.
 
-**Power-on from a fully powered-off host works only through the explicit
-OOB path**: the agent is offline too, so the in-band route cannot help.
+**Power-on from a fully powered-off host works only through the OOB
+path**: the agent is offline too, so no agent route could help.
 When the asset has a verified BMC endpoint, a bound credential profile,
 and the operator holds `oob.power.on`, the drawer shows the OOB plane as
 available and offers the power buttons. The action still passes the
@@ -318,7 +321,7 @@ One SEL service fronts two paths — `CopsSelService`
 - `POST /api/v1/sel/clear` (token-gated, verified by re-read) is the
   primary clear;
 - when the agent cannot serve the operation, the service may fall back
-  to LANplus `sel elist`/`sel clear` through `CopsOobProvider` — an
+  to FreeIPMI `ipmi-sel`/`ipmi-sel --clear` through `CopsOobProvider` — an
   audited control-plane fallback, never a telemetry transport.  A
   successful empty agent read never triggers fallback; a clear `timeout`
   never falls back (the POST may have executed); exactly one provider

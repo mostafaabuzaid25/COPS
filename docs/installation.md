@@ -25,7 +25,7 @@ Typical requirements include:
 - enterprise Linux 8/9 family or another tested Linux distribution;
 - R 4.3.3 or newer and packages restored from `renv.lock`;
 - `curl`;
-- Python 3 (stdlib only) for `bin/cops-api`, `bin/cops-collect-http`, and related helpers; `ipmitool` is needed only on managed nodes for in-band hardware collection (`-I open`);
+- Python 3 (stdlib only) for `bin/cops-api`, `bin/cops-collect-http`, and related helpers; GNU FreeIPMI ≥ 1.6 on the management host for out-of-band BMC collection (`bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`, `ipmi-dcmi`, `ipmipower`, `ipmiconsole`);
 - OpenSSH client + `tmux` for explicit console/bootstrap/tunnel workflows;
 - GNU Parallel/pdsh only for retained legacy/administrative paths;
 - report toolchain where reports are enabled;
@@ -36,7 +36,7 @@ Example RHEL-family package baseline:
 
 ```bash
 sudo dnf install -y R R-devel git gcc gcc-c++ make \
-  ipmitool parallel openssh-clients tmux curl jq openssl
+  freeipmi parallel openssh-clients tmux curl jq openssl
 ```
 
 Install `pdsh` only when the site needs the legacy collector/custom administrative workflows that use it.
@@ -86,11 +86,11 @@ logrotate -d /etc/logrotate.d/cops-hpc-ops   # dry-run verification
 
 ## BMC credentials
 
-BMC credential files are required only when the explicit OOB control
-plane is used. Management-side BMC *telemetry* transports stay retired —
-the file is read solely by `CopsOobProvider`
-(`R/services/oob_service.R`) while dispatching an operator-initiated
-LANplus action (power, SEL list/clear, SOL). Format:
+BMC credential files drive both OOB collection and the explicit
+control plane. The file is read by `CopsOobProvider`
+(`R/services/oob_service.R`) for operator-initiated FreeIPMI actions
+(power, SEL list/clear, SOL) and by the OOB collector for read-only
+sweeps. Format:
 
 ```json
 {

@@ -2,10 +2,10 @@
 # oob_service.R — CopsOobProvider: the explicit out-of-band control plane
 # =============================================================================
 #
-# LANplus is reintroduced ONLY as an operator-triggered control plane for
+# The OOB provider is an operator-triggered control plane for
 # explicit OOB functions: power control, SOL, SEL list/clear.  BMC web
 # console navigation is a vendor-neutral capability driven by verified BMC
-# endpoint metadata — it never requires a LANplus credential.  The VNC
+# endpoint metadata — it never requires a BMC credential.  The VNC
 # console is a separate capability: a REAL VNC session to the BMC endpoint
 # through a native VNC client, enabled ONLY by explicit VNC configuration
 # on the asset's bound credential profile — never inferred from vendor.
@@ -46,10 +46,11 @@ COPS_OOB_LANPLUS_OPS <- list(
 COPS_OOB_POWER_MUTATIONS <- c("power.on", "power.off", "power.reset",
                               "power.cycle")
 
-#' Whether the LANplus OOB provider is enabled site-wide.
-#' `oob_lanplus` in site.yml / COPS_OOB_LANPLUS env; default enabled —
-#' availability still requires a verified BMC endpoint + credential ref +
-#' capability grant per operation.
+#' Whether the FreeIPMI OOB provider is enabled site-wide.
+#' `oob_lanplus` in site.yml / COPS_OOB_LANPLUS env (key name retained
+#' for config compatibility); default enabled — availability still
+#' requires a verified BMC endpoint + credential ref + capability grant
+#' per operation.
 cops_oob_enabled <- function() {
   v <- tryCatch(cops_site()$oob_lanplus, error = function(e) NULL)
   v <- tolower(cops_or_dash(as.character(v)[1L] %||% "", "1"))
@@ -289,10 +290,10 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
 #'         + a native VNC client on this host — a BMC IP or vendor alone
 #'         never claims VNC
 #'
-#'   LANplus functions (power.*, sel.*, sol.open)
+#'   FreeIPMI functions (power.*, sel.*, sol.open)
 #'       = verified BMC endpoint + bound credential + permission
 #'
-#' Browser navigation never requires the LANplus credential.  Every
+#' Browser navigation never requires the BMC credential.  Every
 #' declared capability reports its own availability reason in
 #' `caps_detail` so the UI can show a disabled control with an
 #' explanation instead of hiding the feature.
@@ -489,7 +490,7 @@ cops_vnc_pipeline_available <- function(which_fn = NULL) {
 #' Resolve the VNC console configuration for a node from its bound BMC
 #' credential profile.  Returns the VNC secret in memory only — it is never
 #' written to Jobs, logs, audit, the API, or the browser.  Distinct from
-#' the LANplus credential: `password` here is the VNC password, not the
+#' the BMC credential: `password` here is the VNC password, not the
 #' BMC/IPMI account password.
 cops_oob_vnc_lookup <- function(node, creds_path = NULL) {
   if (is.list(node)) node <- cops_or_dash(node$hostname, node$node)
@@ -708,7 +709,7 @@ cops_oob_audit <- function(actor, node, op, result, ep = NULL, detail = "") {
     error = function(e) NULL)
 }
 
-#' Chassis power through the LANplus provider.  `action` is one of
+#' Chassis power through the FreeIPMI provider.  `action` is one of
 #' status/on/off/reset/cycle.  Mutations additionally require the caller to
 #' have passed the staged confirmation (handled by the UI/service boundary)
 #' and carry the matching oob:power:<action> capability.
@@ -737,7 +738,7 @@ cops_oob_power <- function(node, action, actor = "", request_id = "",
     # Journal intent BEFORE dispatch — a failed journal aborts the action.
     jid <- tryCatch(
       cops_oob_journal("oob.power", node, op, actor, "running",
-                       "LANplus power action dispatched", request_id,
+                       "FreeIPMI power action dispatched", request_id,
                        must_write = TRUE),
       error = function(e) {
         cops_oob_audit(actor, node, op, "denied", ep,
@@ -811,12 +812,12 @@ cops_oob_power_guarded <- function(node, cmd, actor = "", request_id = "",
                 state = cops_or_dash(res$error$status, ""), exit_code = -1L))
   }
   list(ok = TRUE, command = paste("oob power", cmd, decision$node),
-       output = sprintf("OOB (LANplus) power %s dispatched to %s",
+       output = sprintf("OOB (FreeIPMI) power %s dispatched to %s",
                         cmd, res$data$bmc),
        state = cops_or_dash(res$data$state, ""), exit_code = 0L)
 }
 
-#' Read the BMC SEL over LANplus (explicit operator action only — never a
+#' Read the BMC SEL over FreeIPMI OOB (explicit operator action only — never a
 #' background sweep).  Returns normalized events compatible with the SEL UI
 #' plus the raw BMC text for diagnostics.
 cops_oob_sel_list <- function(node, actor = "", elist = TRUE, runner = NULL) {
@@ -846,7 +847,7 @@ cops_oob_sel_list <- function(node, actor = "", elist = TRUE, runner = NULL) {
                               collected_at = cops_timestamp()))
 }
 
-#' Clear the BMC SEL over LANplus.  Caller must have passed the confirmation
+#' Clear the BMC SEL over FreeIPMI OOB.  Caller must have passed the confirmation
 #' dialog; the action is journaled and audited, and the caller is expected to
 #' refresh the SEL once afterwards.
 cops_oob_sel_clear <- function(node, actor = "", request_id = "", runner = NULL) {
@@ -874,7 +875,7 @@ cops_oob_sel_clear <- function(node, actor = "", request_id = "", runner = NULL)
   }
   jid <- tryCatch(
     cops_oob_journal("oob.sel", node, "sel.clear", actor, "running",
-                     "LANplus SEL clear dispatched", request_id,
+                     "FreeIPMI SEL clear dispatched", request_id,
                      must_write = TRUE),
     error = function(e) NULL)
   if (is.null(jid)) {
@@ -895,7 +896,7 @@ cops_oob_sel_clear <- function(node, actor = "", request_id = "", runner = NULL)
                               request_id = request_id))
 }
 
-#' TRUE when the LANplus control plane can reach a configured endpoint for
+#' TRUE when the OOB control plane can reach a configured endpoint for
 #' this asset — metadata only (registry/inventory/credential-file reads), NO
 #' BMC contact.  Used by the power interlock to substitute the agent-online
 #' transport check when the caller selected the OOB plane.
@@ -949,7 +950,7 @@ cops_oob_sol_launcher <- function(ep, creds_path) {
     " --serial-keepalive\n")
 }
 
-#' Start an interactive SOL session for a node through the LANplus provider.
+#' Start an interactive SOL session for a node through the FreeIPMI provider.
 #'
 #' Spawns ONE controlled PTY: a tmux session (keyed on the node, detachable)
 #' running the launcher above.  After spawn the pane is polled briefly and
@@ -1057,7 +1058,7 @@ cops_oob_sol_deactivate <- function(node, actor = "", runner = NULL) {
 
 #' Verified BMC web URL for an asset — generic, vendor-neutral.  This is
 #' pure browser navigation to the asset's verified BMC address: it is NOT a
-#' LANplus call and carries no credentials.  No vendor requirement — Dell,
+#' OOB call and carries no credentials.  No vendor requirement — Dell,
 #' HPE, Lenovo, Supermicro and generic BMCs all qualify on endpoint alone.
 cops_oob_bmc_web_url <- function(node, actor = "") {
   if (!isTRUE(tryCatch(cops_is_permitted(actor, COPS_PERMISSIONS$bmc.web.open),

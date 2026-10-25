@@ -18,7 +18,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 
 | Collector | Default path | Execution location | Legacy path | State / output |
 |---|---|---|---|---|
-| Hardware (in-band) | `<COPS_MGMT>` → agent `GET /api/v1/hardware/*` | agent on each node (`ipmitool -I open`, OS-native) | RETIRED — no BMC-network transport remains | `collection/ipmi/<host>.json`, `state/ipmi.json` |
+| Hardware (out-of-band) | `bin/cops-oob-collect` → `CopsFreeIpmiAdapter` → remote IPMI 2.0 LAN | COPS management services → bound BMC endpoints | FreeIPMI (`bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`, `ipmi-dcmi`, `ipmipower`) | `collection/ipmi/<host>.json` w/ `freeipmi_oob` provenance, `state/ipmi.json` |
 | Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
 | Slurm | `<COPS_MGMT>` → agent API → head-node `cops-agent` (HTTPS when enrolled) | locally on Slurm head | SSH head collection deleted | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
 
@@ -92,46 +92,45 @@ compatibility debt (a filesystem rename would be a risky schema migration
 with no functional benefit). Documentation and UI code must not infer "SSH"
 or "IPMI" was the collection transport from a domain name.
 
-## Hardware collector (in-band)
+## Hardware collector (out-of-band)
 
-`<COPS_MGMT>` never reaches a BMC network. The `ipmi` source refreshes by
-requesting the Target Agent hardware capability API on each node:
+`<COPS_MGMT>` reaches each BMC directly over the management/OOB network.
+The `ipmi` source refreshes through `bin/cops-oob-collect` —
+`cops_oob_collect_fleet()` resolves canonical BMC bindings, checks
+credential profiles, and execs FreeIPMI read-only ops
+(`bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`, `ipmi-chassis`,
+`ipmi-dcmi`, `ipmipower --stat`) over remote IPMI 2.0 LAN:
 
 ```text
-GET  /api/v1/hardware
-GET  /api/v1/hardware/<capability>   # health, inventory, sensors,
-                                     # thermal, power, firmware, fru,
-                                     # management
-GET  /api/v1/sel
-POST /api/v1/sel/clear
-POST /api/v1/hardware/power          # on | off | cycle | reset (allowlisted)
+cops_oob_collect_fleet → cops_bmc_binding → credential profile
+                      → cops_freeipmi_exec → BMC (LAN_2_0)
 ```
 
-On the node, `HardwareCollector` resolves two providers:
+The agent's SEL read/clear and hardware power endpoints are retired —
+they return honest `unsupported`/404.  On the node, `HardwareCollector`
+resolves OS-native providers only (`OsNativeProvider` — `/proc`, `/sys`,
+DMI, `lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`, `nvidia-smi`,
+`ethtool`, machine-id); there is no IPMI path in the agent.
 
-- `OsNativeProvider` — `/proc`, `/sys`, DMI, `lscpu`, `lsblk`, `lspci`,
-  `dmidecode`, `hwmon`, `nvidia-smi`, `ethtool`, machine-id — preferred
-  wherever Linux exposes the fact.
-- `IpmiInbandProvider` — local `ipmitool -I open` against `/dev/ipmi*` —
-  SEL, FRU, SDR/sensors, chassis power.
-
-Capabilities the host cannot serve return an explicit availability state
-(`tool_missing`, `device_missing`, `permission_denied`, `timeout`,
-`command_failed`, `not_supported`, `agent_offline`,
-`hardware_unavailable`, `oob_not_configured`) — never a fabricated
-network-BMC error and never a silent retry through another transport.
+BMC-facing capabilities are served by the management-side FreeIPMI
+collector (`bin/cops-oob-collect` → `cops_oob_collect_fleet`), which
+issues `bmc-info`, `ipmi-sensors`, `ipmi-fru`, `ipmi-sel`,
+`ipmi-chassis`, `ipmi-dcmi`, `ipmipower` over remote IPMI 2.0 LAN to
+each asset's bound BMC — normalized failures from
+`COPS_OOB_FAILURE_CATEGORIES` (`bmc_not_mapped`, `credential_missing`,
+`unreachable`, `connection_timeout`, `authentication_failed`,
+`insufficient_privilege`, `bmc_busy`, `unsupported_capability`,
+`partial_response`, `rate_limited`, `collection_cancelled`, …).
 
 ### Power actions
 
-Chassis power mutation POSTs `/api/v1/hardware/power` on the node agent,
-which executes `ipmitool -I open chassis power <action>` locally.
-
-Consequence: **power-on from a fully powered-off host is unavailable** —
-the agent is offline too, and no out-of-band provider is configured. The
-UI disables the action and explains why.
-
-Power mutation remains protected by authorization, LIVE evidence, Slurm
-drain/job safety checks, agent liveness, confirmation binding, and audit.
+Chassis power mutation is an explicit control-plane operation:
+authorized operator intent → `cops_oob_exec` → `ipmipower` over remote
+IPMI 2.0 LAN, behind permission + confirmation + journal + audit and
+the existing drain/job safety interlocks.  The scheduled collector can
+never invoke a control op — its op set is intersected with
+`COPS_FREEIPMI_READ_OPS` before any exec, and a `user`-privileged
+binding fails closed rather than silently escalating.
 
 ## GPU telemetry
 

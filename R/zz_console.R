@@ -82,9 +82,9 @@ cops_console_type_label <- function(type) {
 #'
 #' Supported types:
 #'   "ssh"     - SSH terminal in an xterm/websockify/noVNC window (interactive)
-#'   "sol"     - Serial-over-LAN through the LANplus OOB provider
+#'   "sol"     - Serial-over-LAN through the FreeIPMI OOB provider
 #'             (R/services/oob_service.R): one controlled tmux PTY running
-#'             `ipmitool -I lanplus … sol activate`.  Interactive console only —
+#'             `ipmiconsole -D LAN_2_0 …`.  Interactive console only —
 #'             never a telemetry path, never spawned without an explicit,
 #'             authorized user action.
 #'   "bmc_web" - embedded BMC web console: Xvfb + Chromium kiosk pointed at

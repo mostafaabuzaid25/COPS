@@ -816,7 +816,7 @@ cops_sanitize_error <- function(x, max_len = 2000L) {
   v <- gsub("(?i)basic[ \t]+[^ \t,;\"']+", "Basic [REDACTED]", v, perl = TRUE)
   v <- gsub("\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b",
             "[REDACTED-JWT]", v, perl = TRUE)
-  # ipmitool-style `-P <password>` command-line flags.
+  # ipmitool-style `-P <password>` command-line flags (historical records).
   v <- gsub("(^| )-P[ \t]+[^ \t]+", "\\1-P [REDACTED]", v, perl = TRUE)
   # key=value / key: value secret shapes (passwords, tokens, communities,
   # private keys, BMC and enrollment material).  Case-insensitive; the key

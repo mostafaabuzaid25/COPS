@@ -136,8 +136,8 @@ repository files.
 - Hardware visibility ends at the OS boundary: a powered-off host's agent
   is unreachable, so its hardware reports `agent_offline` /
   `oob_not_configured`. The explicit OOB control plane
-  (`CopsOobProvider`/LANplus) can still offer power control and SOL for
-  such hosts, and `CopsSelService` may serve the SEL over LANplus as its
+  (`CopsOobProvider`/FreeIPMI) can still offer power control and SOL for
+  such hosts, and `CopsSelService` may serve the SEL over OOB as its
   audited fallback — operator-initiated only; it never restores
   telemetry.
 - Rack placement is operator-maintained rather than auto-discovered.

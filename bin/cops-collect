@@ -10,10 +10,12 @@
 #   cops-collect sel-clear <node>
 #   cops-collect sel-export <node> [--no-cache]
 #
-# Managed-node telemetry arrives ONLY through the Target Agent HTTP(S) API —
-# the agent runs OS-native probes and local in-band `ipmitool -I open` on its
-# own host.  There is no management-side SSH/pdsh fan-out and no network
-# IPMI/Redfish path; the retired --ipmi/--ssh flags are refused, not run.
+# Managed-node OS telemetry arrives ONLY through the Target Agent HTTP(S)
+# API — the agent runs OS-native probes only and carries no IPMI path.
+# BMC data comes from the management-side FreeIPMI OOB collector over
+# remote IPMI 2.0 LAN.  There is no SSH/pdsh fan-out and no network
+# IPMI/Redfish path in the agent; the retired --ipmi/--ssh flags are
+# refused, not run.
 #
 # Data lands in <collection_dir>/{ipmi,ssh,slurm}/ — "ipmi" and "ssh" are the
 # agent-payload hardware/OS record DOMAINS, not transports — and is merged
@@ -84,12 +86,12 @@ source(file.path(base, "R", "notification_email.R"))
 source(file.path(base, "R", "auth_email.R"))
 source(file.path(base, "R", "auth_enrollment.R"))
 source(file.path(base, "R", "auth_core.R"))
-# OOB control plane (CopsOobProvider / LANplus) — explicit operator actions
-# only; never invoked by any collection path.
+# OOB control plane (CopsOobProvider / FreeIPMI) — explicit operator
+# actions only; never invoked by any collection path.
 source(file.path(base, "R", "services", "oob_service.R"))
 # CopsSelService — the source-agnostic SEL boundary.  The `sel`/`sel-clear`
-# subcommands route through it: Target Agent (local in-band IPMI) is the
-# primary source; the LANplus OOB provider is a backend fallback for the
+# subcommands route through it: the FreeIPMI OOB provider is the
+# primary source; the legacy agent lane is a fallback for the
 # operator-triggered read/clear only — never the scheduled sweep.
 source(file.path(base, "R", "services", "sel_service.R"))
 
@@ -534,8 +536,8 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
   if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
   result <- if (args[1] == "sel") {
     use_cache <- !("--no-cache" %in% args)
-    # Unified SEL service: agent-primary read, OOB LANplus backend fallback
-    # when the agent source fails.  The caller never selects a transport.
+    # Unified SEL service: OOB FreeIPMI-primary read, legacy agent lane
+    # fallback when the OOB source fails.  The caller never selects a transport.
     cops_svc_sel_read(node, actor = actor, use_cache = use_cache)
   } else if (args[1] == "sel-clear") {
     cops_svc_sel_clear(node, actor = actor)
@@ -546,7 +548,7 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
     cmd <- sub("^power-", "", args[1])
     cops_ipmi_power(node, cmd, actor = actor)
   } else if (grepl("^oob-power-", args[1])) {
-    # Explicit OOB control-plane dispatch: LANplus via CopsOobProvider.
+    # Explicit OOB control-plane dispatch: FreeIPMI via CopsOobProvider.
     # The interlock re-check (drain/zero-jobs/fresh evidence) and the
     # oob.power.* capability check both run inside cops_oob_power_guarded.
     cmd <- sub("^oob-power-", "", args[1])

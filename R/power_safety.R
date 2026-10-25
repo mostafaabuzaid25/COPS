@@ -120,21 +120,21 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
       hostname, evidence_id))
   }
 
-  # Transport check.  Default plane: the chassis power command executes on
-  # the node through its Target Agent (`ipmitool -I open`).  When the caller
-  # explicitly selected the OOB control plane (oob = TRUE), the in-band
-  # reachability check is replaced by OOB availability — a verified BMC
-  # endpoint + bound credential + enabled provider.  That check is
-  # metadata-only: it NEVER probes the BMC.  Every other interlock
-  # (fresh Slurm evidence, DRAINED, zero jobs, not a control-plane node)
-  # applies identically to both planes.
+  # Transport check.  Production plane: the chassis power command is an
+  # OOB control operation — `ipmipower` over remote IPMI 2.0 LAN to the
+  # bound BMC (oob = TRUE), gated on a verified BMC endpoint + bound
+  # credential + enabled provider (metadata-only — NEVER probes the BMC).
+  # The non-OOB branch is the legacy pre-migration agent path, retained
+  # only for shadow/disabled collection mode; it requires the agent up.
+  # Every other interlock (fresh Slurm evidence, DRAINED, zero jobs, not
+  # a control-plane node) applies identically to both planes.
   ssh <- if (is.list(node$ssh)) node$ssh else list()
   agent_up <- isTRUE(ssh$reachable) ||
     tolower(cops_or_dash(ssh$status, "")) %in% c("reachable", "collected", "partial")
   if (!isTRUE(oob) && !agent_up) {
     return(cops_power_denied(
       "agent_offline",
-      "Power is unavailable: the Target Agent is offline, so no in-band path exists. No out-of-band provider is configured.",
+      "Power is unavailable: the Target Agent is offline and no out-of-band FreeIPMI path was selected for this action.",
       hostname, evidence_id))
   }
   if (isTRUE(oob)) {
@@ -144,7 +144,7 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
     if (!oob_ok) {
       return(cops_power_denied(
         "oob_not_configured",
-        "OOB power is unavailable: no verified BMC endpoint or credential is bound to this asset, or the LANplus provider is disabled.",
+        "OOB power is unavailable: no verified BMC endpoint or credential is bound to this asset, or the FreeIPMI provider is disabled.",
         hostname, evidence_id))
     }
   }

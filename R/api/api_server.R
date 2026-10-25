@@ -19,7 +19,7 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "console.open"        = cops_api_console_open(params, actor, session),
     "console.close"       = cops_api_console_close(params, actor),
     "console.paste"       = cops_api_console_paste(params, actor, session),
-    # OOB control plane (LANplus provider) — explicit operator actions only.
+    # OOB control plane (FreeIPMI provider) — explicit operator actions only.
     "oob.capabilities"    = cops_api_oob_capabilities(params, actor),
     "oob.power"           = cops_api_oob_power(params, actor),
     "oob.status"          = cops_api_oob_status(params, actor),

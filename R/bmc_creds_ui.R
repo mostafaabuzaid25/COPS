@@ -35,7 +35,7 @@ cops_bmc_creds_profiles_ui <- function() {
 cops_bmc_creds_bindings_ui <- function() {
   cops_config_panel(
     "Asset bindings",
-    subtitle = "Map an asset/hostname (or alias) to a credential profile. Out-of-band LANplus Power/SEL/SOL actions resolve the profile through this map.",
+    subtitle = "Map an asset/hostname (or alias) to a credential profile. Out-of-band FreeIPMI Power/SEL/SOL actions resolve the profile through this map.",
     icon_name = "link",
     div(class = "cops-config-datatable", uiOutput("bmc_cred_bindings")),
     div(class = "cops-config-control-grid",
@@ -57,7 +57,7 @@ cops_bmc_creds_ui <- function(wrap = TRUE) {
   if (!wrap) return(body)
   cops_config_workspace(
     "BMC Credentials",
-    "Manage OOB credential profiles for the LANplus control plane (Power/SEL/SOL). Secrets live in the root-only store and never reach the browser.",
+    "Manage OOB credential profiles for the FreeIPMI control plane (Power/SEL/SOL). Secrets live in the root-only store and never reach the browser.",
     icon_name = "key",
     eyebrow = "Out-of-band control plane",
     badges = tagList(
@@ -237,7 +237,7 @@ cops_bmc_creds_server <- function(input, output, session,
             details = list(
               Profile = pid,
               `Bound assets` = if (bound > 0L)
-                sprintf("%d — bound assets lose LANplus/VNC credential resolution", bound)
+                sprintf("%d — bound assets lose OOB/VNC credential resolution", bound)
                 else "none",
               Store = "stored BMC and VNC passwords are removed with the profile"))
         })
@@ -465,7 +465,7 @@ cops_bmc_creds_server <- function(input, output, session,
           cops_browser_confirm(session,
             title = sprintf("Unbind '%s'?", asset),
             message = sprintf(
-              "Remove the credential binding for '%s'? Out-of-band LANplus Power/SEL/SOL actions on this asset will no longer resolve a credential profile.",
+              "Remove the credential binding for '%s'? Out-of-band FreeIPMI Power/SEL/SOL actions on this asset will no longer resolve a credential profile.",
               asset),
             confirm_label = "Unbind",
             severity = "danger",

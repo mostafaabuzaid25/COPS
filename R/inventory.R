@@ -73,7 +73,7 @@ cops_merge_item <- function(primary, secondary, fields) {
 #' Build a normalized inventory model from any available sources.
 #'
 #' Merges agent-collected inventory with FRU/SDR hardware and existing
-#' hardware/OS data.  Only real (live agent/in-band) items are returned in
+#' hardware/OS data.  Only real (live agent/OOB-collected) items are returned in
 #' the component lists;
 #' model-derived capacity estimates are kept under `capacity` so the UI can
 #' render them separately and never present a model default as live telemetry.

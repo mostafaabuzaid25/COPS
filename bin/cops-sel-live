@@ -132,7 +132,7 @@ SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
 SEL_DISCOVER="${COPS_SEL_DISCOVER:-$APP_DIR/bin/cops-sel-discover}"
 SEL_FANOUT="${COPS_SEL_FANOUT:-$APP_DIR/bin/cops-sel-fanout}"
 
-echo "[cops-sel-live] Starting verified live SEL ${ACTION} (in-band)..."
+echo "[cops-sel-live] Starting verified live SEL ${ACTION} (agent lane, OOB-eligible fallback)..."
 
 if [ "$ACTION" = "clear" ]; then
   echo "[cops-sel-live] Archiving SEL evidence before clear..."
@@ -164,8 +164,9 @@ fi
 # Every reachable node emits an explicit marker. This distinguishes a valid
 # empty SEL from an unreachable host or failed agent command.  The agent on
 # each node runs the collect/clear command locally (SEL_COLLECT_SCRIPT /
-# SEL_CLEAR_SCRIPT — `ipmitool -I open`, in-band only) and returns the raw
-# output with __COPS_*__ markers intact.
+# SEL_CLEAR_SCRIPT — the legacy in-band lane, retired on current agents,
+# which report unsupported) and returns the raw output with __COPS_*__
+# markers intact.
 
 if [ "${SEL_VIA_SERVICE:-0}" = "1" ]; then
   # --clear under oob_collection=enabled: one service dispatch per asset.
@@ -396,7 +397,7 @@ import concurrent.futures
 # The unified SEL service is the ONLY OOB fallback implementation: the
 # collector `sel`/`sel-clear` commands route through cops_svc_sel_read /
 # cops_svc_sel_clear, which re-check the agent first and then — only for
-# fallback-eligible failures — run the LANplus provider.  The service's own
+# fallback-eligible failures — run the FreeIPMI OOB provider.  The service's own
 # store-publish is best-effort and will skip while this script holds the
 # collection lock, so the normalized payload returned here is patched into
 # the snapshot below by the same write path the agent leg uses.
@@ -519,9 +520,9 @@ for target in targets:
 
 # --- Backend fallback pass -------------------------------------------------
 # Agent-failed targets get ONE retry through the unified service: it
-# re-checks the agent (cheap on a down agent), then applies its LANplus
+# re-checks the agent (cheap on a down agent), then applies its OOB
 # fallback eligibility rules.  Bounded parallelism keeps a mass agent
-# outage from turning into a serial LANplus sweep.
+# outage from turning into a serial OOB sweep.
 fallback_targets = [t for t in targets
                     if not node_results[t]["verified"]
                     and node_results[t]["canonical"] is not None]

@@ -27,23 +27,10 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     showModal(modal, session = session)
   }
 
-  # --- Rule table with statuses ---
-  output$rule_table <- DT::renderDT({
-    req(authorized("notifications:view"))
-    req(identical(input$config_tabs, "Notifications"),
-        identical(input$notify_section, "rules"),
-        identical(input$rule_section, "rule_catalog"))
-    rules_trigger()
-    con <- cops_notify_db()
-    on.exit(DBI::dbDisconnect(con), add = TRUE)
-    rules <- cops_rules_list(con)
-    if (nrow(rules) == 0) return(DT::datatable(data.frame(
-      Rule = character(0), Scope = character(0), Condition = character(0),
-      Type = character(0), Enabled = character(0), Health = character(0), Coverage = character(0), ConditionStatus = character(0),
-      EmailStatus = character(0), `Last Triggered` = character(0),
-      rule_id = character(0)
-    ), rownames = FALSE, selection = "single", options = list(dom = "tip", pageLength = 10)))
-
+  # Catalog frame shared by the legacy renderDT and the Admin Center
+  # renderUI — one source for the humanized columns/statuses so both paths
+  # stay in lockstep.
+  build_rule_frame <- function(rules, con) {
     health_html <- vapply(seq_len(nrow(rules)), function(i) {
       st <- rules$evaluation_status[i]
       st <- if (is.na(st) || !nzchar(st)) "NEVER" else st
@@ -81,6 +68,27 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
         df$EmailStatus[i] <- s$email_status[1]
       }
     }
+    df
+  }
+
+  # --- Rule table with statuses ---
+  output$rule_table <- DT::renderDT({
+    req(authorized("notifications:view"))
+    req(identical(input$config_tabs, "Notifications"),
+        identical(input$notify_section, "rules"),
+        identical(input$rule_section, "rule_catalog"))
+    rules_trigger()
+    con <- cops_notify_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    rules <- cops_rules_list(con)
+    if (nrow(rules) == 0) return(DT::datatable(data.frame(
+      Rule = character(0), Scope = character(0), Condition = character(0),
+      Type = character(0), Enabled = character(0), Health = character(0), Coverage = character(0), ConditionStatus = character(0),
+      EmailStatus = character(0), `Last Triggered` = character(0),
+      rule_id = character(0)
+    ), rownames = FALSE, selection = "single", options = list(dom = "tip", pageLength = 10)))
+
+    df <- build_rule_frame(rules, con)
 
     health_col <- which(names(df) == "Health")
     DT::datatable(df, rownames = FALSE, selection = "single",
@@ -91,6 +99,53 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
                                    list(targets = 0, title = "Rule")
                                  )))
   }, server = FALSE)
+
+  # --- Administration Center variant -------------------------------------------
+  # Flag ON mounts uiOutput("rule_table_shell") (R/rule_ui.R): the same
+  # catalog through the admin table treatment — cops_state_* shells for
+  # noperm/error/empty, a screen-reader caption, and data-label hooks for
+  # the <=560px card layout.  elementId = "rule_table" keeps
+  # input$rule_table_rows_selected wired; the wrapper owns rule_table_shell
+  # so no duplicate id exists.  The legacy DTOutput path above is untouched.
+  output$rule_table_shell <- renderUI({
+    req(cops_admin_center_enabled())
+    if (!isTRUE(authorized("notifications:view"))) {
+      return(cops_state_noperm("Rule catalog",
+        "Viewing notification rules requires the notifications:view capability."))
+    }
+    req(identical(input$config_tabs, "Notifications"),
+        identical(input$notify_section, "rules"),
+        identical(input$rule_section, "rule_catalog"))
+    rules_trigger()
+    df <- tryCatch({
+      con <- cops_notify_db()
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      rules <- cops_rules_list(con)
+      if (nrow(rules) == 0) {
+        return(cops_state_empty("Rule catalog",
+          "No notification rules are defined yet — Create Rule builds the first one."))
+      }
+      build_rule_frame(rules, con)
+    }, error = function(e) e)
+    if (inherits(df, "error")) {
+      return(cops_state_error("Rule catalog",
+        detail = paste("The rules database could not be read — the catalog",
+                       "is unavailable, not empty. Re-open the section or",
+                       "edit a rule to retry."),
+        raw = conditionMessage(df)))
+    }
+    health_col <- which(names(df) == "Health")
+    cops_admin_dt_table(df,
+      caption = "Notification rule catalog — name, scope, condition, severity, and delivery status",
+      elementId = "rule_table",
+      selection = "single",
+      escape = setdiff(seq_len(ncol(df)), health_col),
+      options = list(dom = "tip", pageLength = 10,
+                     columnDefs = list(
+                       list(targets = 10, visible = FALSE),
+                       list(targets = 0, title = "Rule"))))
+  })
+  outputOptions(output, "rule_table_shell", suspendWhenHidden = TRUE)
 
   # --- Rule editor modal title ---
   output$rule_editor_title <- renderUI({

@@ -1,19 +1,21 @@
-# R/collect.R — two sources: managed nodes (Target Agent API) and Slurm
+# R/collect.R — node telemetry (Target Agent API), OOB BMC (FreeIPMI), Slurm
 #
-# COPS runs on the COPS management node.  ALL node telemetry — OS data AND
-# in-band hardware (power, SDR/sensors, FRU, SEL, MC) — is fetched over the
-# per-node Target Agent HTTP(S) API.  The agent runs `ipmitool -I open` and
-# OS-native collectors locally on its own host; there is no management-side
-# BMC transport of any kind (no network IPMI, no LANplus, no Redfish, no
-# out-of-band client) and no SSH/pdsh fan-out.  A node whose agent is
-# unreachable is recorded offline/stale — never retried over another
-# transport.  Slurm is collected from the configured head nodes only.
+# COPS runs on the COPS management node.  OS/workload telemetry is fetched
+# over the per-node Target Agent HTTP(S) API (OS-native collectors only —
+# the agent carries no IPMI path).  BMC hardware data — power,
+# SDR/sensors, FRU, SEL, chassis, DCMI — is collected out-of-band by the
+# management-side FreeIPMI collector (`cops_oob_collect_fleet`) against
+# each asset's bound BMC endpoint over remote IPMI 2.0 LAN.  There is no
+# SSH/pdsh fan-out.  A node whose agent is unreachable is recorded
+# offline/stale — never retried over another transport.  Slurm is
+# collected from the configured head nodes only.
 #
 # Collection order and rules:
 #   1. The node sweep fetches each agent snapshot over the Agent API; the
-#      payload carries both the OS record ("ssh" domain) and the in-band
-#      hardware record ("ipmi" domain).  Those names are on-disk record
-#      DOMAINS, not transports.
+#      payload carries the OS record ("ssh" domain).  The "ipmi" record
+#      domain is owned by the OOB collector under oob_collection=enabled
+#      (agent payloads may not overwrite it).  Those names are on-disk
+#      record DOMAINS, not transports.
 #   2. When the agent reports power == "off" the OS record is marked
 #      "not_attempted_powered_off" — the agent is unreachable because the
 #      node is off, which is honest unavailability, not a failed collect.
@@ -64,7 +66,7 @@ COPS_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE",
                              Sys.getenv("COPS_RACKS", "/opt/COPS/config/racks.csv"))
 # Management-side BMC credential store path — used ONLY by the explicit
 # OOB control plane (R/services/oob_service.R) for operator-triggered
-# LANplus actions.  No telemetry/collection path reads it.
+# FreeIPMI OOB actions.  No telemetry/collection path reads it.
 COPS_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS_FILE",
                                                                                                                                                           Sys.getenv("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json"))
 
@@ -72,7 +74,7 @@ COPS_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("COPS_COLLECTION_
 if (is.na(COPS_MAX_AGE_SECONDS) || COPS_MAX_AGE_SECONDS < 1) COPS_MAX_AGE_SECONDS <- 300
 
 COPS_SOURCE_STATES <- c("collected", "partial", "missing", "failed", "not_configured")
-# Power readings plus normalized in-band availability states.  Historical
+# Power readings plus normalized BMC availability states.  Historical
 # records may still carry "bmc_unreachable"/"redfish_unavailable" — the
 # validators accept them, but no current producer emits them.
 COPS_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable",
@@ -1055,9 +1057,10 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
   if (is.null(inventory_users)) inventory_users <- cops_inventory_user_map()
 
   # ----- IPMI record ---------------------------------------------------------
-  # Keep the raw in-band marker before blanking: agents report
-  # bmc_ip="local" / credential_profile="open" for `ipmitool -I open`
-  # collection on the node itself.
+  # Keep the raw legacy in-band marker before blanking: pre-migration
+  # agents reported bmc_ip="local" / credential_profile="open" for local
+  # `ipmitool -I open` collection on the node itself.  Current records
+  # arrive from the OOB FreeIPMI collector with a real BMC IP.
   raw_bmc_ip <- cops_clean_scalar(ipmi_raw$bmc_ip)
   bmc_ip <- raw_bmc_ip
   if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- ""
@@ -1294,8 +1297,8 @@ cops_process_raw_node_batch <- function(paths, inventory_users = NULL) {
 #' Named map hostname -> bmc_user from the external racks.csv authority.
 #'
 #' bmc_user is inventory metadata only (operator documentation).  No
-#' credential file is read anywhere in the collection path — hardware
-#' access is the node's own in-band `ipmitool -I open`, which needs no
+#' credential file is read anywhere in the merge path — OOB credential
+#' resolution happens inside the FreeIPMI exec boundary, which needs no
 #' management-side credentials.
 cops_inventory_user_map <- function(df = NULL) {
   if (is.null(df)) df <- tryCatch(cops_read_inventory(), error = function(e) NULL)
@@ -1763,23 +1766,23 @@ cops_inventory_servers <- function(df, require_bmc = TRUE) {
 }
 
 # ---------------------------------------------------------------------------
-# In-band hardware collector (via node agents)
+# BMC power/availability state normalization
 # ---------------------------------------------------------------------------
 
-# Power/availability states the agent's in-band path can report.  "on"/"off"
-# are power readings; the rest are normalized local-IPMI availability states
-# (see agent/cops_agent/collectors/hardware.py).  No network-BMC state can
-# ever appear here — there is no out-of-band transport.
+# Power/availability states the BMC lanes can report.  "on"/"off" are
+# power readings; the rest are normalized availability states — legacy
+# agent in-band states (historical records only) plus the OOB
+# `unreachable`/`authentication_failed`/`unsupported` vocabulary.
 COPS_INBAND_STATES <- c("tool_missing", "device_missing", "permission_denied",
                         "timeout", "command_failed", "not_supported",
                         "unsupported", "oob_not_configured", "agent_offline",
                         "hardware_unavailable")
 
-#' Normalize ipmitool/agent output into a power/availability state.
+#' Normalize FreeIPMI/agent output into a power/availability state.
 #'
-#' Accepts raw `ipmitool -I open chassis power status` text OR an agent
-#' state string directly.  There is no BMC-network vocabulary here: an
-#' in-band failure describes the LOCAL device/tool, never a remote BMC.
+#' Accepts raw `ipmipower --stat` text, a legacy `ipmitool chassis power
+#' status` string (historical records), OR an availability state string
+#' directly.
 cops_ipmi_power_state <- function(out, err = "") {
   txt <- tolower(trimws(paste(out, err, collapse = " ")))
   if (grepl("chassis power is on|power is on", txt)) return("on")
@@ -2907,7 +2910,8 @@ cops_parse_ipmi_server_power <- function(sdr_raw) {
   NA_real_
 }
 
-# `ipmitool dcmi power reading` — most BMCs implement DCMI even when their SDR
+# `ipmi-dcmi --get-system-power-statistics` — most BMCs implement DCMI even
+# when their SDR
 # exposes no power sensor (e.g. Supermicro storage heads report only temps and
 # fans). Wording varies across vendors; prefer the instantaneous reading and
 # fall back to the sample-period average.
@@ -3615,7 +3619,7 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   server_power <- cops_parse_ipmi_server_power(sdr_raw)
   power_source <- "ipmi_sdr"
   if (!is.finite(server_power)) {
-    # No SDR power sensor — try the DCMI power reading collected in-band.
+    # No SDR power sensor — try the DCMI power reading collected OOB.
     dcmi_w <- cops_parse_dcmi_power(if (is.list(merged$dcmi_power)) merged$dcmi_power$raw else "")
     if (is.finite(dcmi_w)) {
       server_power <- dcmi_w
@@ -3860,8 +3864,8 @@ cops_merge_collection <- function() {
       )
     )
 
-    # Hardware domain ("ipmi" record — agent in-band data, authoritative
-    # for power state).
+    # Hardware domain ("ipmi" record — OOB FreeIPMI data, authoritative
+    # for power state; legacy records may carry agent in-band data).
     if (!is.null(ipmi) && !is.null(ipmi$state)) {
       merged$sources$ipmi <- list(
         state = cops_record_state(ipmi, cops_source_max_age("ipmi"),
@@ -4415,8 +4419,10 @@ cops_source_freshness_ui <- function(snap = NULL) {
   }
   if (is.null(srcs) || length(srcs) == 0L) srcs <- cops_snapshot_sources()
   if (length(srcs) == 0L) return(NULL)
-  # One agent sweep refreshes both payload domains (OS + in-band hardware), so
-  # a single Agent chip reports it; Slurm remains the independent fast source.
+  # One agent sweep refreshes the OS payload domain; a single Agent chip
+  # reports it.  Slurm remains the independent fast source; the "ipmi"
+  # domain is fed by the OOB collector (and legacy agent payloads under
+  # shadow/disabled mode).
   disp <- c(agent = "Agent", slurm = "Slurm")
   chips <- lapply(names(disp), function(key) {
     s <- srcs[[key]]
@@ -4500,12 +4506,11 @@ cops_inventory_runtime_facts <- function(nodes) {
 cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   cops_ensure_collection_dirs()
   # Source vocabulary: "nodes" is the managed-node sweep — a fan-out over the
-  # Target Agent HTTP(S) API (each agent produces OS telemetry AND in-band
-  # hardware data locally; `ipmitool -I open` on the node itself).  "slurm"
-  # is the independent scheduler source.  There is no management-side
-  # SSH/pdsh or network-IPMI transport — "ipmi"/"ssh" remain only as
-  # agent-payload record domains on disk and are normalized here in case a
-  # stale internal caller still passes them.
+  # Target Agent HTTP(S) API (each agent produces OS-native telemetry only;
+  # it carries no IPMI path).  "slurm" is the independent scheduler source.
+  # BMC data comes from the management-side FreeIPMI OOB collector —
+  # "ipmi"/"ssh" remain only as on-disk record domains and are normalized
+  # here in case a stale internal caller still passes them.
   if (is.null(sources)) sources <- c("nodes", "slurm")
   sources <- unique(ifelse(sources %in% c("ipmi", "ssh", "agent"), "nodes", sources))
 
@@ -4655,8 +4660,9 @@ cops_cached_sel <- function(node) {
   ))
 }
 
-#' Read a node's SEL through its Target Agent (in-band `ipmitool -I open`
-#' on the node itself).  Returns list(ok, raw, state, detail) — `state` is
+#' Read a node's SEL through its Target Agent (legacy lane — retired agents
+#' report unsupported; the FreeIPMI OOB lane is authoritative).  Returns
+#' list(ok, raw, state, detail) — `state` is
 #' a normalized availability state on failure: agent_offline,
 #' not_supported, command_failed, timeout, authorization.
 cops_agent_sel_read <- function(node) {
@@ -4709,7 +4715,7 @@ cops_collect_sel <- function(node, use_cache = TRUE) {
       return(cops_error("unsupported",
                         "SEL unsupported on this node",
                         cops_or_dash(res$detail,
-                                     "Local in-band IPMI is not available.")))
+                                     "The agent SEL lane is retired; use the OOB FreeIPMI read.")))
     }
     return(cops_error("agent_offline",
                       "Agent offline — in-band SEL unavailable",

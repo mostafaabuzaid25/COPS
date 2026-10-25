@@ -31,7 +31,7 @@ cops_api_sel_clear <- function(params, actor) {
   cops_svc_sel_clear(node, actor)
 }
 
-# --- OOB control plane (CopsOobProvider / LANplus) ---------------------------
+# --- OOB control plane (CopsOobProvider / FreeIPMI) --------------------------
 # Explicit operator actions only — each handler re-checks its own oob.*
 # permission inside the provider.  None of these feed the telemetry plane.
 
@@ -43,7 +43,7 @@ cops_api_oob_capabilities <- function(params, actor) {
   }
   list(ok = TRUE,
        data = cops_oob_capabilities(node, actor = actor) %||%
-         list(provider = "lanplus", available = FALSE, caps = character(0)))
+         list(provider = "freeipmi", available = FALSE, caps = character(0)))
 }
 
 cops_api_oob_power <- function(params, actor) {

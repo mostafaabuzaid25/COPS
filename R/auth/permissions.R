@@ -57,7 +57,7 @@ COPS_PERMISSIONS <- list(
   host.shutdown     = "host.shutdown",
   vm.read           = "vm.read",
   vm.control        = "vm.control",
-  # OOB control plane (CopsOobProvider / LANplus) — operator-triggered only.
+  # OOB control plane (CopsOobProvider / FreeIPMI) — operator-triggered only.
   oob.view          = "oob.view",
   oob.sel.read      = "oob.sel.read",
   oob.sel.clear     = "oob.sel.clear",
