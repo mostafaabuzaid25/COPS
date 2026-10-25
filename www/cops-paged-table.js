@@ -833,7 +833,6 @@
             'data-cops-input="' + esc(ctl.cfg.editInput) + '" ' +
             'data-cops-value="' + esc(host) + '">' +
             '<i class="fa fa-pen"></i> Edit</button>' +
-<<<<<<< live
           (ctl.cfg.profileActionInput && aid
             ? '<button type="button" class="btn btn-xs btn-default" ' +
               'data-cops-input="' + esc(ctl.cfg.profileActionInput) + '" ' +
@@ -841,8 +840,6 @@
               'title="Stage a profile change for review">' +
               '<i class="fa fa-id-badge"></i> Profile</button>'
             : '') +
-=======
->>>>>>> invworktree
           (ctl.cfg.canBmcAssign && aid
             ? '<button type="button" class="btn btn-xs btn-default" ' +
               'data-cops-input="' + esc(ctl.cfg.bmcAssignInput) + '" ' +

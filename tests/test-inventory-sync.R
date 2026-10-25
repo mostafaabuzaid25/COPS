@@ -163,19 +163,11 @@ on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
 expect_equal(names(on_disk), c("hostname", "KH", "RU", "H"),
              "export is the 4-column contract")
-<<<<<<< live
 expect(!any(on_disk$hostname == "node555"),
        "unplaced assets are NOT exported — no CSV append")
 expect("bmc_ip" %in% names(on_disk) == FALSE,
        "no bmc_ip column in the external contract")
 r342 <- on_disk[on_disk$hostname == "node342", , drop = FALSE]
-=======
-expect(!any(on_disk$hostname == "comp555"),
-       "unplaced assets are NOT exported — no CSV append")
-expect("bmc_ip" %in% names(on_disk) == FALSE,
-       "no bmc_ip column in the external contract")
-r342 <- on_disk[on_disk$hostname == "comp342", , drop = FALSE]
->>>>>>> invworktree
 expect_equal(nrow(r342), 1L, "live hostname is the export truth")
 expect_equal(r342$RU, "22", "operator RU preserved by sync")
 r_sw <- on_disk[on_disk$hostname == "sw-leaf-01", , drop = FALSE]
@@ -200,15 +192,9 @@ rep3 <- cops_inventory_live_sync(csv)
 expect_true(rep3$changed, "live rename marks the export changed")
 on_disk <- read.csv(csv, stringsAsFactors = FALSE,
                     colClasses = "character", check.names = FALSE)
-<<<<<<< live
 expect("node999" %in% on_disk$hostname,
        "export follows live canonical hostname")
 expect_equal(on_disk$RU[on_disk$hostname == "node999"], "22",
-=======
-expect("comp999" %in% on_disk$hostname,
-       "export follows live canonical hostname")
-expect_equal(on_disk$RU[on_disk$hostname == "comp999"], "22",
->>>>>>> invworktree
              "operator RU preserved across rename")
 
 # Placement truth: bound rows with rack+RU are placements.

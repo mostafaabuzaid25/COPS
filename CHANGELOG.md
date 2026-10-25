@@ -13,7 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< live
 ### Reports tab retired from global navigation
 
 - The main-nav **REPORTS** tab is retired. Its only unique surface — the
@@ -491,8 +490,6 @@ profile-aware dispatch bodies, stage mapping), `R/jobs/handlers.R`
 result), `tests/test-sel-service.R` (order matrix coverage),
 `docs/troubleshooting.md`.
 
-=======
->>>>>>> invworktree
 ### Canonical inventory addendum (registry schema v16)
 
 **User-visible changes**
@@ -531,7 +528,6 @@ result), `tests/test-sel-service.R` (order matrix coverage),
   assigned address, and queues an outbox event so a five-column file
   is rewritten to the four-column contract on the next drain.
 
-<<<<<<< live
 
 ### Agent heartbeat liveness notifications
 
@@ -604,8 +600,6 @@ sampled_at, warmup, cpu_status}` plus a top-level `cpu_status`
 (`ok`/`warming_up`/`error`).  An invalid `/proc/stat` interval (counter
 delta ≤ 0, e.g. after a reboot) yields `None`/`error` — never `0.0`.
 
-=======
->>>>>>> invworktree
 ### Canonical rack placement (registry schema v15)
 
 **User-visible changes**

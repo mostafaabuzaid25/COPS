@@ -6149,10 +6149,7 @@ server <- function(input, output, session) {
   # The inline input posts through cops_asset_bmc_assign() — the service
   # re-checks asset:bmc:manage, normalizes, collision-checks and audits.
   observeEvent(input$oob_bmc_assign_save, {
-<<<<<<< live
     if (cops_tm_blocked()) return()
-=======
->>>>>>> invworktree
     if (!cops_guard_capability(authenticated, session_user,
                                "asset:bmc:manage", session,
                                session_token)) return()
@@ -9011,12 +9008,8 @@ server <- function(input, output, session) {
       if (!session_capability_allowed("inventory:view")) return()
       racks_path <- tryCatch(cops_racks_path(), error = function(e) NULL)
       tryCatch(cops_inventory_live_sync(racks_path),
-<<<<<<< live
                error = function(e)
                  cops_swallow_log("export live sync", e))
-=======
-               error = function(e) NULL)
->>>>>>> invworktree
       if (!is.null(racks_path) && file.exists(racks_path)) {
         writeLines(readLines(racks_path, warn = FALSE), file,
                    useBytes = TRUE)
@@ -10019,15 +10012,9 @@ server <- function(input, output, session) {
       return()
     }
     inv_bmc_pending(list(asset_id = aid))
-<<<<<<< live
     hn <- cops_or_dash(a$inventory_name,
         cops_or_dash(a$canonical_hostname,
                      cops_or_dash(a$os_hostname, aid)))
-=======
-    hn <- cops_or_dash(a$canonical_hostname,
-        cops_or_dash(a$os_hostname,
-                     cops_or_dash(a$inventory_name, aid)))
->>>>>>> invworktree
     kv <- function(lbl, val) div(class = "cops-commission-row",
       style = "display:flex; justify-content:space-between; padding:2px 0;",
       span(class = "cops-muted", lbl), tags$code(
@@ -10059,10 +10046,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$inv_bmc_save, {
-<<<<<<< live
     if (cops_tm_blocked()) return()
-=======
->>>>>>> invworktree
     staged <- inv_bmc_pending()
     if (is.null(staged)) return()
     if (!session_capability_cached("asset:bmc:manage")) {
@@ -10403,12 +10387,8 @@ server <- function(input, output, session) {
     # longer carries the internal bmc_* cells — a file-derived frame
     # would clear assignments on write-back).
     tryCatch(cops_inventory_live_sync_maybe(racks_path, force = TRUE),
-<<<<<<< live
              error = function(e)
                cops_swallow_log("edit-modal live sync", e))
-=======
-             error = function(e) NULL)
->>>>>>> invworktree
     frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     # The live claim key is the AGENT-reported BMC (agent_bmc_ip, v16) —
     # the effective bmc_ip may be an operator assignment that
