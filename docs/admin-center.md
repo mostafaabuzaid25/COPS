@@ -122,7 +122,7 @@ Two table treatments exist, chosen by data source:
 - **Server-rendered admin tables** — surfaces with no paged endpoint
   (auth/activity audit logs, the rule catalog) keep `DT::datatable`
   through `cops_admin_dt_table()` (`R/admin_sections.R`): screen-reader
-  `<caption>`, shared `pageLength`/`scrollX` defaults, and a `rowCallback`
+  `<caption>`, shared `pageLength`/`scrollX` defaults, and a `drawCallback`
   stamping `data-label` per cell so `.cops-admin-dt` CSS renders the same
   ≤560 px card layout. Their mount points are `uiOutput`s whose renderers
   return `cops_state_*` shells for no-permission/error/empty instead of a

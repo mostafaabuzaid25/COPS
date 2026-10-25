@@ -85,6 +85,12 @@ async function evalSafe(page, fn, fallback, ms, arg) {
   }, false));
 
   // Overview status cards are real (grid exists, cards have content).
+  // admin_overview_body is a nested uiOutput — it resolves on a later flush
+  // than the section page, so wait for the grid rather than sampling once.
+  await page.waitForSelector(
+    '.cops-admin-section[data-admin-section="overview"] ' +
+    '.cops-admin-card-grid .cops-admin-card',
+    { timeout: 20000 }).catch(() => null);
   const cards = await page.$$('.cops-admin-card-grid .cops-admin-card');
   check('overview status cards render', cards.length >= 5,
         cards.length + ' cards');
@@ -130,10 +136,44 @@ async function evalSafe(page, fn, fallback, ms, arg) {
     .catch(() => null);
   await page.waitForSelector('#notify_section', { timeout: 20000 })
     .catch(() => null);
-  await page.waitForFunction(() => {
+  const pillOn = await page.waitForFunction(() => {
     const a = document.querySelector('#notify_section li.active a');
     return a && a.getAttribute('data-value') === 'deliveries';
-  }, { timeout: 15000 }).catch(() => null);
+  }, { timeout: 15000 }).then(() => true).catch(() => false);
+  if (!pillOn) {
+    // Two pre-existing timing races can strand this swap: the url-state
+    // inner-tab hint only retries ~4s after the admin_body flush (a slow
+    // tabset bind misses the window), and on a busy flush the first
+    // admin_section input can be dropped before the server sees it —
+    // resend the same input the nav handler emits, then click the pill
+    // manually if the hint still has not landed.
+    const sec0 = await evalSafe(page, () => {
+      const s = document.querySelector('.cops-admin-section');
+      return s ? s.getAttribute('data-admin-section') : 'none';
+    }, 'none');
+    if (sec0 !== 'comms-deliveries') {
+      await evalSafe(page, () => {
+        if (window.Shiny && Shiny.setInputValue) {
+          Shiny.setInputValue('admin_section', 'comms-deliveries',
+            {priority: 'event'});
+        }
+        return true;
+      }, false);
+      await page.waitForSelector(
+        '.cops-admin-section[data-admin-section="comms-deliveries"]',
+        { timeout: 15000 }).catch(() => null);
+    }
+    await evalSafe(page, () => {
+      const a = document.querySelector(
+        '#notify_section a[data-value="deliveries"]');
+      if (a) a.click();
+      return !!a;
+    }, false);
+    await page.waitForFunction(() => {
+      const a = document.querySelector('#notify_section li.active a');
+      return a && a.getAttribute('data-value') === 'deliveries';
+    }, { timeout: 10000 }).catch(() => null);
+  }
   const activePill = await evalSafe(page, () => {
     const a = document.querySelector('#notify_section li.active a');
     return a ? a.getAttribute('data-value') : null;

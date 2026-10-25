@@ -31,6 +31,9 @@ source("R/identity/identity_registry.R")
 source("R/profile_registry.R")
 source("R/rack_config.R")
 source("R/inventory_validator.R")
+# CSV layer first: the live-sync mutate/export path calls
+# cops_racks_csv_export() + cops_csv_sync_process() from it.
+source("R/inventory_csv.R")
 source("R/inventory_live_sync.R")
 source("R/jobs/engine.R")
 
@@ -115,9 +118,13 @@ writeLines(c(
   # and REFRESH PDU, never server fields.
   "hpcc-pdu-KH07,hpcc-pdu-KH07,10.0.239.28,pdu,Vertiv,MPX,,,vertiv_liebert,2c,liebert_ro,1,KH07,1"
 ), file.path(dirname(Sys.getenv("COPS_RACKS")), "snmp_assets.csv"))
-# Bay bindings for the production-shaped PDUs.
+# Bay bindings for the production-shaped PDUs.  KH03 owns the verified
+# rail: the placement model is integer-RU only, so the explicit bay lives
+# here in rack_pdus.csv (source="configured") rather than in
+# rack_placements.
 writeLines(c(
   '"rack","slot","device","amps","voltage","phase","feed","label"',
+  '"KH03","1","pdu-kh03-a","30","208","1","","pdu-kh03-a"',
   '"KH06","1","hpcc-pdu-KH06","60","240","3","","hpcc-pdu-KH06"',
   '"KH07","1","hpcc-pdu-KH07","60","240","3","","hpcc-pdu-KH07"'),
   file.path(dirname(Sys.getenv("COPS_RACKS")), "rack_pdus.csv"))
@@ -432,6 +439,15 @@ cops_registry_add_alias("as-node345t", "node345", "fixture", "authoritative",
                         reg_con)
 cops_registry_add_alias("as-node345t", "node345t", "fixture", "authoritative",
                         reg_con)
+# The authored "node345" row binds this asset through the alias and the
+# mutation funnel RENAMES the asset to the authored name — but the funnel
+# treats server hostnames as agent-owned and only renames infra assets.
+# The fixture's canonical name divergence (authored node345 vs OS-reported
+# node345t) is exactly the "unreconciled operator spelling" case, so the
+# asset is seeded as asset_kind='infra': the live agent_id keeps it in
+# the agents table while the funnel can reconcile the authored spelling.
+DBI::dbExecute(reg_con,
+  "UPDATE assets SET asset_kind = 'infra' WHERE asset_id = 'as-node345t'")
 # Stale-derivative regression (cops-placement-truth): a stale
 # inventory_state flag on an asset whose node341 inventory row carries
 # valid rack+RU must NOT list as Not placed — placement truth outranks
@@ -519,9 +535,10 @@ seed_asset("as-auto01", "agent-auto01", "auto01", status = "healthy",
            agent_bmc_ip = "198.51.100.73")
 cops_registry_close(reg_con)
 
-# Live-truth materialization — the same pass the app's maintenance tick
-# runs: live agents upsert into racks.csv by normalized BMC key (unplaced
-# agents land as Not-placed rows; offline/retired agents are ignored).
+# Live-truth maintenance pass — the same pass the app's maintenance tick
+# runs: refresh the inventory_rows projection and drain any pending
+# csv_sync_events exports.  At this point the outbox is empty, so this is
+# a no-op settle; the authoritative seed mutation below does the real work.
 tryCatch(cops_inventory_live_sync(Sys.getenv("COPS_RACKS")),
          error = function(e) NULL)
 
@@ -658,6 +675,34 @@ seed_asset("as-login02", "agent-login02", "login02", status = "healthy",
            last_seen = ago(7200), profile = "cluster-login",
            detected_profile = "cluster-login")
 cops_registry_close(wl_reg)
+
+# --- Fixture placements through the production mutation funnel ---------------
+# v15+: rack_placements is the only placement truth; racks.csv is a
+# controlled 4-column export, not authoritative storage.  The authored CSV
+# above is applied through cops_inventory_mutate() — the same funnel the
+# operator edit path uses — so every authored row binds an asset (BMC key,
+# hostname, or the node345->node345t alias), placements land in
+# rack_placements, inventory_rows is refreshed, and the controlled export
+# is re-written through the durable csv_sync_events outbox.  Agents seeded
+# without a row (unr*, login*, stale01, ...) hit the funnel's removals pass
+# and land as discovered — the live "unplaced agent" state — while the
+# parked retired01 asset stays retired.
+racks_path <- Sys.getenv("COPS_RACKS")
+seed_result <- cops_inventory_mutate(
+  racks_path,
+  function(pub) {
+    m <- cops_inventory_csv_read(racks_path)
+    # Vertical-PDU bay cells (1.1-1.4) are zero-U claims the integer-RU
+    # placement model cannot express — as.integer("1.1") would quarantine
+    # them as bogus U1 placements.  rack_pdus.csv owns the bay binding,
+    # so mirror the v15 migration's pdu_bay action: bind the asset,
+    # place nothing.
+    m$ru[grepl("^[0-9]+\\.[1-9][0-9]*$", m$ru)] <- ""
+    m
+  },
+  actor = "fixture", op = "seed", create_infra = TRUE)
+stopifnot(isTRUE(seed_result$ok))
+
 wl_con <- DBI::dbConnect(RSQLite::SQLite(), Sys.getenv("COPS_WORKLOAD_DB"))
 cops_workload_init_db(wl_con)
 DBI::dbExecute(wl_con, paste0(
