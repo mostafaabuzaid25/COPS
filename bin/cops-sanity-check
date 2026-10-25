@@ -100,10 +100,11 @@ get_mtime <- function(p) {
 check_repository <- function() {
   cat("\n--- Repository integrity ---\n")
 
-  # No conflict markers
+  # No conflict markers — git grep covers tracked files only, so regenerable
+  # untracked artifacts (tests/ui/results/*, build output) can't trip it.
   # `=======` is exactly 7 chars in a real conflict marker — longer `=` runs
   # are legitimate section separators (e.g. RULE.md).
-  rc <- run_status("grep", c("-RIn", "--exclude-dir=.git", "--exclude-dir=.venv-bootstrap", "--exclude-dir=email-previews", "--exclude=*.png", "--exclude=*.jpg", "--exclude=*.jpeg", "--exclude=*.zip", "-E", "^(<<<<<<<|>>>>>>>|=======$)", "."))
+  rc <- run_status("git", c("grep", "-In", "-E", "^(<<<<<<<|>>>>>>>|=======$)", "--", ".", ":(exclude)*.png", ":(exclude)*.jpg", ":(exclude)*.jpeg", ":(exclude)*.zip"))
   if (rc == 0L) fail("unresolved merge conflict markers found") else pass("no unresolved merge conflict markers")
 
   # Tracked but ignored files

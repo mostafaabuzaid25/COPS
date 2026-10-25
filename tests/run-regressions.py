@@ -53,13 +53,15 @@ OVERLAYS = []
 for spec in args.overlay:
     target, source = spec.split("=", 1)
     target_path, source_path = (REPO / target).resolve(), Path(source).resolve()
-    if not target_path.is_relative_to(REPO) or not source_path.is_file():
+    if (not target_path.is_relative_to(REPO) or not source_path.is_file() or
+            (not target_path.is_file() and not target_path.is_relative_to(REPO / "www"))):
         parser.error("invalid overlay: " + spec)
     OVERLAYS.append((source_path, target_path))
 MANDATORY = ["tests/test-racks-workspace-ui.R", "tests/test-clusters-ui.R", "tests/test-node-drawer-ui.R", "tests/test-theme-state.R", "tests/test-notification-ui.R", "tests/test-http-api.R"]
 EXCLUDED = {"tests/test-deployment-tools.R": "Copies deployment trees and can create multi-GB backups; requires a separately reviewed isolated deployment fixture."}
 FRONTEND = ["tests/test-theme-appearance.js", "tests/test-mission-control-css.js", "tests/test-mission-control-url-state.js", "tests/test-admin-row-menu.js", "tests/test-mission-control-network-ready.js", "tests/test-mission-control-vm-table.js"]
 ARTIFACT_DIRS = {
+ "tests/test-rack-foreground-contrast.R": "tests/ui/results/mission-control-rack-contrast",
  "tests/test-mission-control-collection-process.R": "tests/ui/results/mission-control-pro-gap-closure/collection-resource-proof",
  "tests/test-mission-control-renderers.R": "tests/ui/results/mission-control-pro-theme",
  "tests/test-notification-templates.R": "tests/results/email-previews",
@@ -159,7 +161,9 @@ def run_one(name, argv):
     logfile = directory / (safe_name + ".log")
     artifact = directory / (safe_name + ".artifacts")
     case_source = REPO / name
-    source_hash = digest(case_source) if case_source.is_file() else None
+    effective_case_source = next((source for source, target in OVERLAYS if target == case_source), case_source)
+    source_hash = digest(effective_case_source) if effective_case_source.is_file() else None
+    host_source_hash = digest(case_source) if case_source.is_file() else None
     with tempfile.TemporaryDirectory(prefix="cops-regression-") as temporary:
         root = Path(temporary)
         env = fixture_env(root)
@@ -172,7 +176,28 @@ def run_one(name, argv):
         command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", str(root), str(root), "--ro-bind", str(REPO), str(REPO), "--bind", str(OUT), str(OUT)]
         for target in ("/etc/cops-hpc-ops", "/etc/cops-hpc", "/etc/cops", "/var/lib/cops", "/var/lib/cops-auth", "/var/cache/cops-hpc-ops", "/var/log/cops-hpc-ops"):
             command.extend(["--ro-bind", str(root / "empty"), target])
-        for source, target in OVERLAYS: command.extend(["--ro-bind", str(source), str(target)])
+        # A new static asset has no mount point in the read-only checkout.
+        # Mirror only the small www tree in the private fixture, retain every
+        # existing byte, apply reviewed overlays, and mount it read-only.
+        private_www = None
+        if any(target.is_relative_to(REPO / "www") and not target.exists()
+               for source, target in OVERLAYS):
+            private_www = root / "runtime-www"
+            shutil.copytree(REPO / "www", private_www)
+            for original in (REPO / "www").rglob("*"):
+                if original.is_file() and digest(original) != digest(private_www / original.relative_to(REPO / "www")):
+                    raise RuntimeError("Private static-asset mirror differs from source")
+            for source, target in OVERLAYS:
+                if target.is_relative_to(REPO / "www"):
+                    copied = private_www / target.relative_to(REPO / "www")
+                    copied.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, copied)
+        for source, target in OVERLAYS:
+            if private_www is not None and target.is_relative_to(REPO / "www"):
+                continue
+            command.extend(["--ro-bind", str(source), str(target)])
+        if private_www is not None:
+            command.extend(["--ro-bind", str(private_www), str(REPO / "www")])
         if name in ARTIFACT_DIRS:
             (REPO / ARTIFACT_DIRS[name]).mkdir(parents=True, exist_ok=True)
             artifact.mkdir(parents=True, exist_ok=True)
@@ -191,7 +216,7 @@ def run_one(name, argv):
         status = "PASS" if code == 0 else "SKIP" if code == 77 else "FAIL"
         if code == 0 and re.search(r"(^|\n)SKIP[ :]", output) and not re.search(r"(^|\n).*(tests: OK|[1-9][0-9]* tests)", output): status = "SKIP"
         logfile.write_text("$ " + shlex.join(command) + "\n" + output + "\nexit=" + str(code) + " elapsed_s=" + str(elapsed) + "\n")
-        return {"name": name, "source_sha256": source_hash, "command": argv, "status": status, "exit_code": code, "elapsed_s": elapsed, "log": str(logfile), "artifacts": str(artifact) if artifact.exists() else None, "last_lines": output.splitlines()[-12:]}
+        return {"name": name, "source_sha256": source_hash, "host_source_sha256": host_source_hash, "effective_source": str(effective_case_source), "command": argv, "status": status, "exit_code": code, "elapsed_s": elapsed, "log": str(logfile), "artifacts": str(artifact) if artifact.exists() else None, "last_lines": output.splitlines()[-12:]}
 
 if args.mode == "explicit":
     names = ([args.case] if args.case else []) + args.case_paths

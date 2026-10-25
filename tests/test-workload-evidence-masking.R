@@ -3,6 +3,7 @@
 tmp <- tempfile("cops-evidence-"); dir.create(tmp)
 Sys.setenv(COPS_DEV_INSTANCE = "1", COPS_ENV = "development",
   COPS_LIB_DIR = tmp, COPS_CONFIG_DIR = file.path(tmp, "config"),
+  COPS_COLLECTION_DIR = file.path(tmp, "collection"),
   COPS_WORKLOAD_DB = file.path(tmp, "workload.sqlite"),
   COPS_AGENT_REGISTRY = file.path(tmp, "registry.sqlite"),
   COPS_AUTH_DB = file.path(tmp, "auth.sqlite"),
