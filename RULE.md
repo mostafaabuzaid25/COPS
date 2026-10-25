@@ -955,3 +955,110 @@ and all live-infrastructure safety limits.
 - Do not automatically `git commit` / `push` / `merge` / `rebase`
   without explicit request (mirrors AGENTS.md); when the operator asks
   for a commit, stage and commit on main directly.
+
+==================================================
+24. WHOLE-APPLICATION UI REDESIGN & VIEWABLE DELIVERY GATE
+==================================================
+
+Scope: COPS frontend redesigns, including Mission Control Pro.
+This gate supplements (does not weaken) the fixture-first engineering
+and separate external-deployment authorization rules above.
+
+A redesign is NOT complete when only Config / Administration or a
+shared CSS token file changes. ALL currently reachable top-level
+workspaces MUST be reviewed, implemented, and verified in BOTH
+light and dark modes:
+
+    Racks
+    VMs
+    Clusters
+    Users & Workloads
+    Hardware Issues
+    Network Topology
+    Jobs
+    Documentation
+    Config / Administration
+
+Also include Reports inside Administration (not a retired top-level
+Reports tab), Login/CAS, Setup, every role-dependent subtab, data
+table, alert, notification, chart, topology, rack/slot renderer,
+dropdown, toolbar, nested modal, Node/PDU drawer, report/export,
+busy/loading/error state, and mobile/navigation layout.
+
+For every screen, prove information parity and interaction parity:
+no dropped telemetry, fields, units, precise values, audit history,
+permissions, exports, diagrams, underlying event handlers, APIs,
+Slurm state, OOB/IPMI controls, or source-provenance fields. Visible
+labels must be grammatical English while machine identifiers remain
+byte-for-byte unchanged.
+
+Use ONE reusable design system; do not leave separate legacy visual
+languages on individual tabs. Test responsive desktop/tablet/mobile,
+theme persistence, keyboard focus, modal stacking, responsive tables,
+legends, contrast, blank/stale/loading states and fast click feedback.
+
+Current baseline: read docs/review/COPS_SCREENSHOT_OOB_UI_DEEP_REVIEW_2026-10-25.md
+(60 screenshot files examined). Refresh baseline screenshots with the
+actual current rendered main-branch fixture, not obsolete screenshots.
+
+REQUIRED ACCEPTANCE EVIDENCE FOR EVERY REACHABLE VIEW:
+
+    [ ] Light screenshot and visual/DOM check
+    [ ] Dark screenshot and visual/DOM check
+    [ ] Data field/value/units parity (per authorized role)
+    [ ] Table columns and exported details preserved
+    [ ] All buttons/selects/tabs/modals actually wired and functional
+    [ ] Busy states start on relevant async click, complete on terminal
+        job/response, prevent duplicates without blocking other controls
+    [ ] Console/page errors 0 (or narrowly documented external fault)
+    [ ] Desktop/tablet/mobile no unintended clipping/overflow
+    [ ] Regression tests and full COPS fixture browser suite pass
+
+No green check without actual evidence. Any unknown is NOT VERIFIED.
+A visually polished Config section is never evidence for other tabs.
+
+VIEWABLE DELIVERY REQUIREMENT (BROWSER-ACCESSIBLE RESULT):
+
+The operator wants to see all approved UI improvements using a real
+application URL, preferably https://cops.case.edu/ or an explicitly
+configured, operator-approved application preview URL. GitHub code,
+a static standalone HTML mockup, or fixture screenshots alone do not
+satisfy the delivery request.
+
+First prove correctness using isolated local/mock fixtures on main.
+Only THEN, if a separately authorized deployment method, target, and
+access are available, publish the tested build through the EXISTING
+deployment procedure and perform non-destructive authenticated browser
+smoke checks of ALL reachable tabs and both themes at that URL.
+
+Do not assume that a GitHub commit automatically publishes to the
+site. Verify the deployed revision/build fingerprint against the
+tested revision and check the actual site URL, TLS, reverse proxy,
+WebSockets, login/session flows, CSS/JS cache-busting, real
+server-rendered data, navigation and screenshots. Browser observation
+is not a live-node or infrastructure-probe verification gate and never
+substitutes for fixture regression. Never use production for load
+testing or unsafe actions.
+
+The request to see changes at a URL does not authorize unrelated
+external changes, production credential access, service restarts,
+reverse-proxy edits, network changes, or node/BMC mutations. If
+release/publish/restart permission or deployment access is missing:
+DO NOT claim that the site was updated. Say exactly:
+
+    IMPLEMENTED IN REPOSITORY — URL DELIVERY BLOCKED
+    Blocker: <specific missing approval/access/procedure>
+    Tested revision: <exact SHA>
+    Verified fixture coverage: <counts>
+    URL deployment status: NOT DEPLOYED / NOT VERIFIED
+
+Do not use DONE, COMPLETE, or PRODUCTION READY for the full UI
+redesign until both automated full-app verification AND authorized
+browser-accessible delivery evidence exist. Keep unresolved items
+visible in the report; do not silently stop after Config.
+
+Authoritative work plan:
+docs/prompts/COPS_SWE_SOFTWARE_WIDE_DEEP_REVIEW.md
+docs/prompts/COPS_MISSION_CONTROL_PRO_SWE.md
+.agents/skills/cops-software-wide-deep-review/SKILL.md
+==================================================
