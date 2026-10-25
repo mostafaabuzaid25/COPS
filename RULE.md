@@ -674,12 +674,15 @@ All automated software-wide verification runs against the primary
 Never use production as the integration test.
 
 ==================================================
-19. AUTOMATED EVIDENCE IS THE COMPLETE BAR
+19. AUTOMATED EVIDENCE IS THE SOURCE-VERIFICATION BAR
 ==================================================
 
-Verification is complete on automated evidence against `main` alone.
-There is no canary stage, no blessed node, and no required live-node
-check — do not request one.
+**Source/software verification** is complete on automated evidence against
+`main` alone. There is no canary stage, no blessed node, and no required
+live-node check — do not request one. A separately authorized **viewable
+UI delivery** request additionally requires read-only browser confirmation
+of the published application URL under Section 24. That observation
+verifies delivery only; it does not replace the automated software bar.
 
 Required order:
 
