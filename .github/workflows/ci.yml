@@ -53,14 +53,19 @@ jobs:
           # tests cannot be silently omitted.  Denylist ONLY tests that
           # require live infrastructure or are intentionally destructive.
           DENYLIST=" "
+          failed=0
           for f in tests/test-*.R; do
             t=$(basename "$f")
             case "$DENYLIST" in
               *" $t "*) echo "=== $t (skipped: requires live infra)"; continue;;
             esac
             echo "=== $t ==="
-            Rscript --vanilla "$f"
+            if ! Rscript --vanilla "$f"; then
+              echo "::error file=$f::R test failed"
+              failed=1
+            fi
           done
+          exit "$failed"
 
   python-tests:
     runs-on: ubuntu-latest

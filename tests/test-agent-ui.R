@@ -7,6 +7,8 @@ tmp <- tempfile("agent-ui-"); dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "registry.sqlite"))
 
 suppressPackageStartupMessages(library(shiny))
+# Site helpers must precede api_client.R, matching the application bootstrap.
+source("R/site.R")
 for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source(file)
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
