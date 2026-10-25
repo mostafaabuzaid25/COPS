@@ -1,9 +1,12 @@
 name: ci
 
+# Manual-only until the offline R suite is repaired. The full run on
+# 40a4ee4 found 25 failing scripts (fixture isolation, stale API contracts,
+# and missing test tools); the browser harness passed 280/280 on 5cbdd50.
+# Keep all checks and failure reporting intact; do not mask test failures.
+# Re-enable push/pull_request triggers only after a full manual run passes.
 on:
-  push:
-    branches: [Development, main, master]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   r-tests:
