@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-hist-028\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-022\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -597,7 +597,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 6m\n11:34 PM\nCAP"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 6m\n12:02 AM\nCAP"
   },
   {
     "name": "seeded profile listed",
