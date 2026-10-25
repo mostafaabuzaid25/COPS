@@ -688,5 +688,42 @@ cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
   data.frame(asset_id = character(0), hostname = character(0),
              via = character(0), stringsAsFactors = FALSE)
 }
+# 10. malformed (non-data.frame) conflict result fails closed — the claim
+#     space is unverified, never silently clean
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
+  list(asset_id = "a2", hostname = "node341", via = "assigned")
+}
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "binding_unavailable"),
+       "malformed conflict-check result fails closed binding_unavailable")
+cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL, ...) {
+  data.frame(asset_id = character(0), hostname = character(0),
+             via = character(0), stringsAsFactors = FALSE)
+}
+# 11. resolver exception fails closed — never falls through to the
+#     inventory/map tiers to bind a different authority
+cops_resolve_asset <- function(name, ...) stop("resolver backend unavailable")
+ep <- cops_oob_endpoint("node340")
+expect(!isTRUE(ep$ok) && identical(ep$error_code, "binding_unavailable") &&
+       grepl("resolver backend unavailable", ep$message, fixed = TRUE),
+       "resolver exception fails closed binding_unavailable — no fall-through")
+cops_resolve_asset <- function(name, ...) {
+  if (identical(name, "node340")) return(list(asset = .test_env$asset))
+  list(asset = NULL)
+}
+# 12. assigned route authority still reads inventory metadata — the
+#     inventory bmc_user fallback survives when the assignment supplies
+#     the address
+.test_env$asset$bmc_ip_assigned <- "192.0.2.40"
+.test_env$asset$bmc_user <- ""
+.test_env$inventory$bmc_user[
+  .test_env$inventory$hostname == "node340"] <- "inv_bmc_user"
+ep <- cops_oob_endpoint("node340")
+expect(isTRUE(ep$ok) && identical(ep$binding_source, "assigned") &&
+       identical(ep$bmc_ip, "192.0.2.40") &&
+       identical(ep$bmc_user, "inv_bmc_user"),
+       "assigned binding keeps the inventory bmc_user metadata fallback")
+.test_env$inventory$bmc_user[
+  .test_env$inventory$hostname == "node340"] <- ""
 
 cat("OOB provider tests: OK\n")

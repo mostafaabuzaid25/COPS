@@ -1,5 +1,19 @@
 server <- function(input, output, session) {
 
+  # --- Global action-busy contract -------------------------------------------
+  # Monotonic message sequence for the request-correlated busy contract
+  # (www/action-busy.js).  .cops_action_seq orders cops:action-state messages
+  # per session; .cops_flush_seq numbers the post-flush acknowledgements the
+  # client uses to free synchronous (unclaimed) controls.
+  .cops_action_seq <- 0L
+  .cops_flush_seq  <- 0L
+  session$onFlushed(function() {
+    .cops_flush_seq <<- .cops_flush_seq + 1L
+    tryCatch(
+      session$sendCustomMessage("cops:flush-ack", list(seq = .cops_flush_seq)),
+      error = function(e) NULL)
+  })
+
   # --- Login layer (Linux identity + COPS password) --------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
   # emailed temporary passwords, forced first-use change, and Linux groups.
@@ -750,6 +764,19 @@ server <- function(input, output, session) {
       nd$cops_busy <- if (length(cb)) cb else NULL
       node_data(nd)
     }
+    # Per-control contract (www/action-busy.js): for kinds with a stable
+    # owning control, echo the busy claim so the clicked control is marked
+    # server-side even before its journal job message lands.  Release is
+    # NEVER emitted here — the owning job's terminal transition (or an
+    # explicit action-state release) is the only honest unlock.
+    if (isTRUE(on)) {
+      cid <- switch(kind,
+        refresh = "node_refresh",
+        snmp    = "pdu_refresh",
+        sel     = "sel_refresh_btn",
+        "")
+      if (nzchar(cid)) cops_action_state(cid, "busy")
+    }
     invisible(TRUE)
   }
 
@@ -1185,7 +1212,7 @@ server <- function(input, output, session) {
                      cops_or_dash(state$snapshot_id, "unknown"),
                      cops_or_dash(cops_format_timestamp_12h(state$captured_at, fallback = state$captured_at),
                                   "at an unknown time")))),
-      actionButton("time_machine_return_live", "RETURN TO LIVE", icon = icon("tower-broadcast"),
+      cops_action_button("time_machine_return_live", "RETURN TO LIVE", icon = icon("tower-broadcast"),
                    class = "btn btn-sm btn-primary"))
   })
 
@@ -1434,7 +1461,7 @@ server <- function(input, output, session) {
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("add_rack_confirm", "Add", class = "btn btn-sm btn-success")
+        cops_action_button("add_rack_confirm", "Add", class = "btn btn-sm btn-success")
       ),
       easyClose = TRUE
     ))
@@ -1708,9 +1735,9 @@ server <- function(input, output, session) {
                               cops_js_string(dev)),
             shiny::icon("server"), "Open asset drawer"
           ),
-          if (can_admin) actionButton("rack_pdu_reset", "Reset override",
+          if (can_admin) cops_action_button("rack_pdu_reset", "Reset override",
                                       icon = icon("undo"), class = "btn btn-sm btn-default"),
-          if (can_admin) actionButton("rack_pdu_save", "Save PDU bay",
+          if (can_admin) cops_action_button("rack_pdu_save", "Save PDU bay",
                                       icon = icon("save"), class = "btn btn-sm btn-primary")
         )
       ))
@@ -1762,9 +1789,9 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Close"),
-        actionButton("rack_pdu_reset", "Reset override",
+        cops_action_button("rack_pdu_reset", "Reset override",
                      icon = icon("undo"), class = "btn btn-sm btn-default"),
-        actionButton("rack_pdu_save", "Save PDU bay",
+        cops_action_button("rack_pdu_save", "Save PDU bay",
                      icon = icon("save"), class = "btn btn-sm btn-primary")
       )
     ))
@@ -2217,7 +2244,8 @@ server <- function(input, output, session) {
     # Replace any existing entry for this node, then append the new one.
     cjob <- cops_job_add("asset", base, "COMMISSION",
       actor = cops_or_dash(session_user(), "operator"),
-      idempotency_key = cops_job_idem_key("asset.commission", base))
+      idempotency_key = cops_job_idem_key("asset.commission", base),
+      control_id = "commission_run")
     rack_file <- COPS_CONFIG$racks_file
     if (nzchar(rack_file)) {
       bmc_in <- trimws(cops_or_dash(input$commission_bmc_ip, ""))
@@ -2320,7 +2348,7 @@ server <- function(input, output, session) {
         cops_edit_ru_modal(node, "", 1, 2, "server", "", rack_opts),
         footer = tagList(
           modalButton("Cancel"),
-          actionButton("edit_ru_save", "Save", class = "btn btn-success")
+          cops_action_button("edit_ru_save", "Save", class = "btn btn-success")
         )
       ))
       updateTextInput(session, "edit_node_name", value = node)
@@ -2338,7 +2366,7 @@ server <- function(input, output, session) {
         cops_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$node_class, rack_opts),
         footer = tagList(
           modalButton("Cancel"),
-          actionButton("edit_ru_save", "Save", class = "btn btn-success")
+          cops_action_button("edit_ru_save", "Save", class = "btn btn-success")
         )
       ))
       updateTextInput(session, "edit_node_name", value = node)
@@ -2552,7 +2580,8 @@ server <- function(input, output, session) {
     }
     actor <- cops_or_dash(session_user(), "unknown")
     rjob <- cops_job_add("asset", node, "RETIRE", actor = actor,
-      idempotency_key = cops_job_idem_key("asset.retire", node))
+      idempotency_key = cops_job_idem_key("asset.retire", node),
+      control_id = cops_or_dash(input$retire_confirm$source, ""))
     result <- tryCatch(
       cops_retire_asset(node = node, inventory_path = COPS_CONFIG$racks_file,
                         snapshot = nd, actor = actor, reason = reason),
@@ -2774,7 +2803,7 @@ server <- function(input, output, session) {
         div(class = "cops-node-tab-error",
             div(class = "cops-ds-empty",
                 "This section failed to load."),
-            actionButton(retry_id, "Retry",
+            cops_action_button(retry_id, "Retry",
                          class = "btn btn-default btn-sm"))
       })
     })
@@ -2959,7 +2988,7 @@ server <- function(input, output, session) {
                         requested_at = as.numeric(Sys.time())))
   }, ignoreInit = TRUE)
 
-  do_snapshot_capture <- function() {
+  do_snapshot_capture <- function(source = "") {
     running <- node_snapshot_capture_proc()
     if (!is.null(running) && isTRUE(tryCatch(running$is_alive(), error = function(e) FALSE))) {
       showNotification("A restore-point capture is already running", type = "warning", duration = 4)
@@ -2976,7 +3005,8 @@ server <- function(input, output, session) {
     proc$journal_id <- cops_job_add("snapshot",
       cops_or_dash(current_node(), "all"), "CAPTURE RESTORE POINT",
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("snapshot.capture", "all"))
+      idempotency_key = cops_job_idem_key("snapshot.capture", "all"),
+      control_id = source)
     node_snapshot_capture_proc(proc)
     showNotification("Capturing a compressed restore point in the background", type = "message", duration = 4)
   }
@@ -3059,7 +3089,8 @@ server <- function(input, output, session) {
     cops_confirm_dismiss(session)
     rjob2 <- cops_job_add("snapshot", id, "RESTORE",
       actor = cops_or_dash(session_user(), "user"),
-      idempotency_key = cops_job_idem_key("snapshot.restore", id))
+      idempotency_key = cops_job_idem_key("snapshot.restore", id),
+      control_id = cops_or_dash(input$node_restore_confirm$source, ""))
     result <- tryCatch(cops_snapshot_restore(id, actor = cops_or_dash(session_user(), "user")),
                        error = function(e) e)
     cops_job_update(rjob2,
@@ -3431,8 +3462,8 @@ server <- function(input, output, session) {
   # Load SEL when the Refresh button is clicked (not on tab open to avoid
   # duplicate requests when reopening the modal)
   cops_sel_start <- function(node) {
-    if (isTRUE(sel_loading())) return()  # prevent duplicate refresh jobs
-    if (is.null(node)) return()
+    if (isTRUE(sel_loading())) return(NULL)  # prevent duplicate refresh jobs
+    if (is.null(node)) return(NULL)
     sel_loading(TRUE)
     sel_data(NULL)
     # 140s: worst case is OOB leg (60s) + agent leg (70s curl) — the UI
@@ -3443,10 +3474,11 @@ server <- function(input, output, session) {
     if (is.null(job)) {
       sel_loading(FALSE)
       sel_data(cops_error("invalid_request", "Invalid node name"))
-      return()
+      return(NULL)
     }
     cops_set_busy(node, "sel", TRUE)
     sel_job(job)
+    invisible(job)
   }
 
   # Poll the background SEL job every second and update the UI when it finishes.
@@ -3459,7 +3491,16 @@ server <- function(input, output, session) {
     sel_job(NULL)
     sel_loading(FALSE)
     cops_set_busy(job$node, "sel", FALSE)
-    sel_data(cops_sel_async_parse(check))
+    parsed <- cops_sel_async_parse(check)
+    # Terminal journal transition releases the requesting control through
+    # the action-state contract — never a client timer.
+    if (!is.null(job$journal_id))
+      cops_job_update(job$journal_id,
+        status = if (isTRUE(check$timeout)) "timeout" else
+          if (isTRUE(parsed$ok)) "done" else "failed",
+        progress = 1,
+        message = cops_or_dash(parsed$error$message, "sel refresh finished"))
+    sel_data(parsed)
     unlink(c(job$out, job$err, job$pidfile))
   })
 
@@ -3506,7 +3547,8 @@ server <- function(input, output, session) {
     }
     job$journal_id <- cops_job_add("collection", node, "REFRESH NODE",
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("node.refresh", node))
+      idempotency_key = cops_job_idem_key("node.refresh", node),
+      control_id = "node_refresh")
     node_refresh_job(job)
     cops_set_busy(node, "refresh", TRUE)
     showNotification(sprintf("Refresh started for %s", node), type = "message", duration = 3)
@@ -3559,7 +3601,8 @@ server <- function(input, output, session) {
     job$journal_id <- cops_job_add("collection", asset_id,
       sprintf("REFRESH %s", toupper(cops_or_dash(asset$device_class, "device"))),
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("snmp.poll", asset_id))
+      idempotency_key = cops_job_idem_key("snmp.poll", asset_id),
+      control_id = "pdu_refresh")
     pdu_refresh_job(job)
     cops_set_busy(asset_id, "snmp", TRUE)
     showNotification(sprintf("SNMP poll started for %s", asset_id),
@@ -3599,12 +3642,15 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
     node <- current_node()
-    j3 <- cops_job_add("sel", node, "SEL REFRESH",
+    job <- cops_sel_start(node)
+    if (is.null(job)) return()
+    # Journal the REAL async job: the requesting control stays busy until
+    # the poll observer reports the terminal transition above.
+    job$journal_id <- cops_job_add("sel", node, "SEL REFRESH",
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("sel.refresh", node))
-    cops_sel_start(node)
-    cops_job_update(j3, status = "done", progress = 1,
-                    message = "sel refresh requested")
+      idempotency_key = cops_job_idem_key("sel.refresh", node),
+      control_id = "sel_refresh_btn")
+    sel_job(job)
   }, ignoreInit = TRUE)
 
   # SEL CSV export
@@ -3999,7 +4045,7 @@ server <- function(input, output, session) {
       size = "xl", easyClose = FALSE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("retired_form_save",
+        cops_action_button("retired_form_save",
                      if (editing) "Save retired record" else "Add to retired archive",
                      icon = icon("save"), class = "btn btn-primary")
       ),
@@ -4728,10 +4774,10 @@ server <- function(input, output, session) {
 
   output$issues_action_buttons <- renderUI({
     running <- nzchar(cops_or_dash(issues_job_pidfile(), ""))
-    refresh_btn <- actionButton("issues_refresh_btn",
+    refresh_btn <- cops_action_button("issues_refresh_btn",
       if (running) "Collecting" else "Refresh SEL",
       icon = shiny::icon("sync"), class = "btn btn-sm btn-primary")
-    clear_btn <- actionButton("issues_clear_btn", "Clear All SEL",
+    clear_btn <- cops_action_button("issues_clear_btn", "Clear All SEL",
       icon = shiny::icon("trash"), class = "btn btn-sm btn-danger")
     if (running) {
       refresh_btn <- tagAppendAttributes(refresh_btn, disabled = "disabled")
@@ -4960,9 +5006,37 @@ server <- function(input, output, session) {
     sprintf("job-%d-%s", n, format(Sys.time(), "%Y%m%d%H%M%OS3"))
   }
 
+  # --- Request-correlated action state (www/action-busy.js) ------------------
+  # A control marked data-cops-busy="action" stays disabled until the server
+  # says so: cops:action-state carries a monotonic seq so the client can drop
+  # stale/duplicate messages, and busy clears ONLY on a terminal state (or an
+  # explicit server claim).  Never throws — the journal stays authoritative.
+  .cops_action_terminal_states <- c("done", "success", "failed", "timeout",
+    "cancelled", "canceled", "rejected", "interrupted", "completed",
+    "completed_with_errors", "rolled_back", "partial", "unconfirmed")
+  cops_action_state <- function(id, state, job_id = "", message = "") {
+    if (!nzchar(cops_or_dash(id, ""))) return(invisible(FALSE))
+    .cops_action_seq <<- .cops_action_seq + 1L
+    tryCatch(
+      session$sendCustomMessage("cops:action-state", list(
+        id      = as.character(id),
+        state   = as.character(state %||% "busy"),
+        job_id  = as.character(job_id %||% ""),
+        message = as.character(message %||% ""),
+        seq     = .cops_action_seq)),
+      error = function(e) NULL)
+    invisible(TRUE)
+  }
+  cops_action_state_for <- function(status) {
+    st <- tolower(cops_or_dash(status, "busy"))
+    if (!nzchar(st)) return("busy")
+    if (st %in% .cops_action_terminal_states) st else "busy"
+  }
+
   cops_job_add <- function(type, target, command, actor = "",
                          parent_job_id = "", request_id = "",
-                         idempotency_key = "", status = "running") {
+                         idempotency_key = "", status = "running",
+                         control_id = "") {
     # Idempotency / operation lock: an identical active operation returns
     # the existing job instead of forking a duplicate.
     if (nzchar(idempotency_key)) {
@@ -4972,6 +5046,10 @@ server <- function(input, output, session) {
         existing <- cops_job_active_find(idempotency_key)  # journal scan
       if (!is.null(existing)) {
         attr(existing, "duplicate") <- TRUE
+        if (nzchar(control_id))
+          cops_action_state(control_id, "busy",
+            job_id = existing$id %||% existing$job_id,
+            message = "already running")
         return(existing$id %||% existing$job_id)
       }
     }
@@ -4982,7 +5060,7 @@ server <- function(input, output, session) {
       id = id, job_id = id, type = type, target = target, command = command,
       actor = cops_or_dash(actor, "unknown"), requested_by = actor,
       parent_job_id = parent_job_id, request_id = request_id,
-      idempotency_key = idempotency_key,
+      idempotency_key = idempotency_key, control_id = control_id,
       status = status, state = status, progress = 0, message = "started",
       created_at = now, started_at = now, updated_at = now
     )
@@ -4996,6 +5074,10 @@ server <- function(input, output, session) {
       stop(sprintf("job persistence failed — operation not journaled (%s)",
                    res$error %||% "journal write failed"), call. = FALSE)
     }
+    # Server correlation: the clicked control stays busy until this job's
+    # terminal transition (or an explicit release) — never a blind timer.
+    if (nzchar(control_id))
+      cops_action_state(control_id, "busy", job_id = id)
     id
   }
 
@@ -5012,6 +5094,10 @@ server <- function(input, output, session) {
                                      " [journal write FAILED]")
         cops_session_jobs(jobs)
       }
+      cid <- cops_or_dash(jobs[[id]]$control_id, "")
+      if (nzchar(cid))
+        cops_action_state(cid, cops_action_state_for(status),
+          job_id = id, message = cops_or_dash(message, ""))
       # Parent rollup: a child transition refreshes the parent's derived
       # progress/status in the journal.
       pid <- jobs[[id]]$parent_job_id
@@ -5024,6 +5110,10 @@ server <- function(input, output, session) {
           pj$message <- sprintf("%d/%d", roll$done, roll$total)
           jj <- isolate(cops_session_jobs()); jj[[pid]] <- pj
           cops_session_jobs(jj); cops_job_journal_write(pj)
+          pcid <- cops_or_dash(pj$control_id, "")
+          if (nzchar(pcid))
+            cops_action_state(pcid, "busy", job_id = pid,
+              message = pj$message)
         }
       }
     }
@@ -5043,6 +5133,10 @@ server <- function(input, output, session) {
                                      " [journal write FAILED]")
         cops_session_jobs(jobs)
       }
+      cid <- cops_or_dash(jobs[[id]]$control_id, "")
+      if (nzchar(cid))
+        cops_action_state(cid, cops_action_state_for(status),
+          job_id = id, message = message)
     }
   }
 
@@ -5256,7 +5350,7 @@ server <- function(input, output, session) {
       return(tagList(
         div(class = "cops-ds-empty",
           "Activity is fetched on demand from the node agent."),
-        actionButton("activity_load", "Load Activity",
+        cops_action_button("activity_load", "Load Activity",
                      icon = icon("sync"), class = "btn btn-sm btn-default")))
     }
     d <- activity_data()
@@ -5279,7 +5373,7 @@ server <- function(input, output, session) {
       return(tagList(
         div(class = "cops-ds-empty",
           "VM inventory is fetched on demand from the hypervisor agent."),
-        actionButton("vms_load", "Load VMs",
+        cops_action_button("vms_load", "Load VMs",
                      icon = icon("sync"), class = "btn btn-sm btn-default")))
     }
     d <- vms_data()
@@ -5472,7 +5566,8 @@ server <- function(input, output, session) {
     job_id <- cops_job_add("power", node,
       paste0(if (isTRUE(act$oob)) "OOB " else "", toupper(cmd)), actor = actor,
       idempotency_key = cops_job_idem_key(
-        paste0(if (isTRUE(act$oob)) "oob.power." else "power.", cmd), node))
+        paste0(if (isTRUE(act$oob)) "oob.power." else "power.", cmd), node),
+      control_id = cops_or_dash(act$source, ""))
     target_state <- switch(cmd, on = "on", off = "off", "on")
     showNotification(paste(toupper(cmd), "power queued for", node), type = "message", duration = 2)
 
@@ -5757,7 +5852,8 @@ server <- function(input, output, session) {
     maint_running(TRUE)
     maint_result(NULL)
     job_id <- cops_job_add("slurm", node, toupper(action), actor = actor,
-      idempotency_key = cops_job_idem_key(paste0("slurm.", action), node))
+      idempotency_key = cops_job_idem_key(paste0("slurm.", action), node),
+      control_id = cops_or_dash(act$source, ""))
     target_drain <- action == "drain"
     showNotification(paste(toupper(action), "Slurm queued for", node), type = "message", duration = 2)
 
@@ -6658,6 +6754,12 @@ server <- function(input, output, session) {
     # single-use at the Shiny boundary even if a browser replays the input or
     # the executor raises an error.
     pending_action(NULL)
+    # Busy-contract correlation: the confirm overlay echoes back the control
+    # that staged it (www/confirm-modal.js claimPending).  Journaled jobs
+    # keep that control disabled until their terminal transition.
+    act$source <- cops_or_dash(
+      if (is.list(input$confirm_action)) input$confirm_action$source else NULL,
+      "")
     if (act$type == "power") {
       do_power(act)
     } else if (act$type == "sel_clear") {
@@ -6675,7 +6777,8 @@ server <- function(input, output, session) {
       } else {
         job$journal_id <- cops_job_add("sel", act$node, "SEL CLEAR",
           actor = actor,
-          idempotency_key = cops_job_idem_key("sel.clear", act$node))
+          idempotency_key = cops_job_idem_key("sel.clear", act$node),
+          control_id = cops_or_dash(act$source, ""))
         sel_loading(TRUE)
         sel_data(NULL)
         cops_set_busy(act$node, "sel", TRUE)
@@ -6694,11 +6797,11 @@ server <- function(input, output, session) {
     } else if (act$type == "inv_import") {
       do_inventory_import(act$datapath)
     } else if (act$type == "snapshot_capture") {
-      do_snapshot_capture()
+      do_snapshot_capture(source = act$source)
     } else if (act$type == "profile_set") {
       do_profile_set(act$asset, act$profile)
     } else if (act$type == "report_regen") {
-      do_report_regen()
+      do_report_regen(source = act$source)
     } else if (act$type == "tm_return") {
       do_tm_return()
     }
@@ -7179,7 +7282,7 @@ server <- function(input, output, session) {
         tags$td(class = "cops-config-table-actions",
           actionButton(paste0("cfg_edit_", cl$name), "Edit",
                        icon = icon("pen"), class = "btn btn-xs btn-default"),
-          actionButton(paste0("cfg_remove_", cl$name), "Remove",
+          cops_action_button(paste0("cfg_remove_", cl$name), "Remove",
                        icon = icon("trash"), class = "btn btn-xs btn-danger")
         )
       )
@@ -7291,7 +7394,7 @@ server <- function(input, output, session) {
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("cfg_tm_save", "Save", class = "btn btn-success")
+        cops_action_button("cfg_tm_save", "Save", class = "btn btn-success")
       )
     ))
   }, ignoreInit = TRUE)
@@ -7387,7 +7490,7 @@ server <- function(input, output, session) {
                           placeholder = "username")),
       column(4, textInput("activity_audit_action", "Action", value = "",
                           placeholder = "e.g. power_request")),
-      column(4, actionButton("activity_audit_refresh", "Refresh", class = "btn btn-sm"))
+      column(4, cops_action_button("activity_audit_refresh", "Refresh", class = "btn btn-sm"))
     )
   })
 
@@ -7460,7 +7563,7 @@ server <- function(input, output, session) {
                           placeholder = "username")),
       column(4, textInput("auth_audit_event", "Event type", value = "",
                           placeholder = "e.g. login")),
-      column(4, actionButton("auth_audit_refresh", "Refresh", class = "btn btn-sm"))
+      column(4, cops_action_button("auth_audit_refresh", "Refresh", class = "btn btn-sm"))
     )
   })
 
@@ -7807,13 +7910,13 @@ server <- function(input, output, session) {
           ),
           textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
           div(class = "cops-ds-flex-row",
-            actionButton("auth_user_caps_apply", "Apply capabilities",
+            cops_action_button("auth_user_caps_apply", "Apply capabilities",
                          class = "btn btn-primary"),
-            actionButton("auth_user_invite", if (state == "ALLOWED") "Re-invite" else "Invite / Allow", class = "btn btn-success"),
-            if (state == "ALLOWED") actionButton("auth_user_send_ca", "Email HTTPS CA", class = "btn btn-primary") else NULL,
-            actionButton("auth_user_ban", "Ban", class = "btn btn-danger"),
-            actionButton("auth_user_remove", "Remove", class = "btn btn-warning"),
-            actionButton("auth_user_revoke", "Revoke Sessions", class = "btn btn-secondary")
+            cops_action_button("auth_user_invite", if (state == "ALLOWED") "Re-invite" else "Invite / Allow", class = "btn btn-success"),
+            if (state == "ALLOWED") cops_action_button("auth_user_send_ca", "Email HTTPS CA", class = "btn btn-primary") else NULL,
+            cops_action_button("auth_user_ban", "Ban", class = "btn btn-danger"),
+            cops_action_button("auth_user_remove", "Remove", class = "btn btn-warning"),
+            cops_action_button("auth_user_revoke", "Revoke Sessions", class = "btn btn-secondary")
           )
         )
       } else NULL
@@ -8448,7 +8551,7 @@ server <- function(input, output, session) {
                     selectInput(inputId = cops_cfg_theme_input_id(sec$name), label = NULL,
                                 choices = COPS_CATEGORICAL_THEME_CHOICES,
                                 selected = theme, width = "180px", selectize = FALSE),
-                    actionButton(inputId = cops_cfg_reset_section_id(sec$name), label = "Reset",
+                    cops_action_button(inputId = cops_cfg_reset_section_id(sec$name), label = "Reset",
                                  class = "btn btn-sm btn-default")
                 )
             ),
@@ -8498,7 +8601,7 @@ server <- function(input, output, session) {
                     selectInput(inputId = cops_cfg_metric_theme_id(sec$name), label = NULL,
                                 choices = COPS_METRIC_THEME_CHOICES[[sec$name]],
                                 selected = theme, width = "180px", selectize = FALSE),
-                    actionButton(inputId = cops_cfg_reset_metric_id(sec$name), label = "Reset",
+                    cops_action_button(inputId = cops_cfg_reset_metric_id(sec$name), label = "Reset",
                                  class = "btn btn-sm btn-default")
                 )
             ),
@@ -8511,8 +8614,8 @@ server <- function(input, output, session) {
 
       br(),
       div(class = "cops-toolbar-left",
-          actionButton("cfg_color_save", "Save", class = "btn btn-sm btn-success"),
-          actionButton("cfg_color_reset", "Reset to defaults", class = "btn btn-sm btn-danger")
+          cops_action_button("cfg_color_save", "Save", class = "btn btn-sm btn-success"),
+          cops_action_button("cfg_color_reset", "Reset to defaults", class = "btn btn-sm btn-danger")
       ),
       br()
     )
@@ -8957,7 +9060,7 @@ server <- function(input, output, session) {
                                class = "btn btn-sm btn-primary", icon = icon("plus")),
                   actionButton("cfg_inv_bulk", "Bulk edit",
                                class = "btn btn-sm btn-default", icon = icon("table-list")),
-                  actionButton("cfg_inv_refresh", "Refresh data",
+                  cops_action_button("cfg_inv_refresh", "Refresh data",
                                class = "btn btn-sm btn-default", icon = icon("sync")),
                   downloadButton("cfg_inv_export_csv", "Export CSV",
                                  class = "btn btn-sm btn-default",
@@ -9140,7 +9243,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("cfg_inv_csv_apply", "Apply Normalized Rows",
+        cops_action_button("cfg_inv_csv_apply", "Apply Normalized Rows",
                      class = "btn btn-success")),
       div(class = "cops-muted",
           "Rows are normalized to the canonical schema. Ambiguous rows are ",
@@ -9149,7 +9252,7 @@ server <- function(input, output, session) {
                 multiple = FALSE),
       textAreaInput("cfg_inv_csv_text", "…or paste CSV",
                     rows = 8, width = "100%"),
-      actionButton("cfg_inv_csv_preview", "Preview",
+      cops_action_button("cfg_inv_csv_preview", "Preview",
                    class = "btn btn-sm btn-default"),
       uiOutput("cfg_inv_csv_preview_ui")
     ))
@@ -9313,7 +9416,7 @@ server <- function(input, output, session) {
     if (!valid) {
       return(HTML('<button type="button" class="btn btn-success" disabled title="Fill the required fields to enable">Add</button>'))
     }
-    actionButton("cfg_cluster_save", "Add", class = "btn btn-success")
+    cops_action_button("cfg_cluster_save", "Add", class = "btn btn-success")
   })
 
   observeEvent(input$cfg_cluster_save, {
@@ -9459,7 +9562,7 @@ server <- function(input, output, session) {
     if (!valid) {
       return(HTML('<button type="button" class="btn btn-success" disabled title="Fill the required fields to enable">Save</button>'))
     }
-    actionButton("cfg_edit_save", "Save", class = "btn btn-success")
+    cops_action_button("cfg_edit_save", "Save", class = "btn btn-success")
   })
 
   observeEvent(input$cfg_edit_save, {
@@ -9623,13 +9726,15 @@ server <- function(input, output, session) {
   # Queue FETCH DATA and poll in the background. Do not block the session.
   # `request_id` binds this job to the spawned collector's status records —
   # a stale fetch_status.json from a previous run can never finish this job.
-  cops_wait_for_fetch <- function(timeout = 3600, request_id = "") {
+  cops_wait_for_fetch <- function(timeout = 3600, request_id = "",
+                                  control_id = "") {
     status_path <- cops_config_file("fetch_status.json")
     start <- Sys.time()
     job_id <- cops_job_add("fetch", "all", "FETCH DATA",
       actor = cops_or_dash(session_user(), ""),
       request_id = request_id,
-      idempotency_key = cops_job_idem_key("collection.fetch", "all"))
+      idempotency_key = cops_job_idem_key("collection.fetch", "all"),
+      control_id = control_id)
     job_message <- ""
 
     o <- observe({
@@ -9752,7 +9857,14 @@ server <- function(input, output, session) {
     if (isTRUE(res$duplicate))
       showNotification("FETCH DATA is already running",
                        type = "warning", duration = 4)
+    # Engine job: correlate the clicked control — busy until the engine row
+    # reports a terminal state through cops_observe_job's terminal callback.
+    cops_action_state("cfg_initiate", "busy", job_id = res$job_id)
     cops_observe_job(session, res$job_id, on_terminal = function(job) {
+      cops_action_state("cfg_initiate",
+        cops_action_state_for(cops_or_dash(job$state, job$status)),
+        job_id = res$job_id,
+        message = cops_or_dash(job$message, ""))
       ok <- identical(tolower(cops_or_dash(job$state, job$status)), "completed") ||
             identical(tolower(cops_or_dash(job$status, "")), "done")
       if (ok) {
@@ -10054,7 +10166,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("inv_bmc_save", "Save assignment",
+        cops_action_button("inv_bmc_save", "Save assignment",
                      class = "btn btn-success")),
       div(class = "cops-muted",
           "The assignment is the canonical operator-owned BMC address — ",
@@ -10156,8 +10268,14 @@ server <- function(input, output, session) {
         toupper(staged$profile), length(staged$assets),
         if (length(staged$assets) == 1L) "" else "s", res$job_id),
         type = "message", duration = 6)
+      batch_src <- cops_or_dash(input$inv_batch_confirm$source, "")
+      if (nzchar(batch_src))
+        cops_action_state(batch_src, "busy", job_id = res$job_id)
       cops_observe_job(session, res$job_id, on_terminal = function(job) {
         st <- tolower(cops_or_dash(job$state, job$status))
+        if (nzchar(batch_src))
+          cops_action_state(batch_src, cops_action_state_for(st),
+            job_id = res$job_id, message = cops_or_dash(job$message, ""))
         showNotification(cops_or_dash(job$message, sprintf(
           "profile batch %s", st)), type = if (st %in% c(
             "completed", "done", "success")) "message" else "warning",
@@ -10249,7 +10367,7 @@ server <- function(input, output, session) {
         size = "s", easyClose = TRUE,
         footer = tagList(
           modalButton("Cancel"),
-          actionButton("admin_inv_profile_stage", "Stage change",
+          cops_action_button("admin_inv_profile_stage", "Stage change",
                        class = "btn btn-primary")),
         div(class = "cops-muted",
           "The change is staged — nothing is sent to the agent until ",
@@ -10383,7 +10501,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("inv_save", "Save", class = "btn btn-success")
+        cops_action_button("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "cops-muted",
           "Enter the inventory row below. Cluster, routes and identity are populated live by the enrolled agent."),
@@ -10490,7 +10608,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("inv_bulk_save", "Save", class = "btn btn-success")
+        cops_action_button("inv_bulk_save", "Save", class = "btn btn-success")
       ),
       live_ui,
       div(class = "cops-muted",
@@ -10543,7 +10661,8 @@ server <- function(input, output, session) {
       showNotification("Fetch Missing Data could not start", type = "error", duration = 5)
       return()
     }
-    cops_wait_for_fetch(request_id = request_id)
+    cops_wait_for_fetch(request_id = request_id,
+                        control_id = "cfg_inv_fetch")
   })
 
 
@@ -10971,7 +11090,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("inv_save", "Save", class = "btn btn-success")
+        cops_action_button("inv_save", "Save", class = "btn btn-success")
       ),
       if (!is.null(conflict_msg))
         div(class = "cops-commission-error", conflict_msg) else NULL,
@@ -11420,7 +11539,7 @@ server <- function(input, output, session) {
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("cfg_ipmi_save", "Save", class = "btn btn-success")
+        cops_action_button("cfg_ipmi_save", "Save", class = "btn btn-success")
       )
     ))
   })
@@ -11495,7 +11614,7 @@ server <- function(input, output, session) {
                         requested_at = as.numeric(Sys.time())))
   }, ignoreInit = TRUE)
 
-  do_report_regen <- function() {
+  do_report_regen <- function(source = "") {
     current <- report_regeneration_proc()
     if (!is.null(current) && isTRUE(tryCatch(current$is_alive(), error = function(error) FALSE))) {
       report_regeneration_state(list(
@@ -11522,7 +11641,8 @@ server <- function(input, output, session) {
     }
     proc$journal_id <- cops_job_add("report", "all", "REGENERATE REPORTS",
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = cops_job_idem_key("report.regenerate", "all"))
+      idempotency_key = cops_job_idem_key("report.regenerate", "all"),
+      control_id = source)
     report_regeneration_proc(proc)
     report_regeneration_state(list(
       status = "running",
@@ -11968,26 +12088,26 @@ server <- function(input, output, session) {
       # one-command for the operator.
       if (is_install && st %in% c("failed", "timeout", "cancelled"))
         tagList(
-          shiny::actionButton("job_install_retry",
+          cops_action_button("job_install_retry",
             "Retry — generate new install command",
             icon = shiny::icon("rotate-right"),
             class = "btn btn-sm btn-warning"),
           shiny::uiOutput("jobs_install_retry_out")),
       if (active_engine && !is.null(spec) && isTRUE(spec$cancellable) &&
           session_capability_cached(spec$cap))
-        shiny::actionButton("job_engine_cancel", "Cancel job",
+        cops_action_button("job_engine_cancel", "Cancel job",
           icon = shiny::icon("ban"), class = "btn btn-sm btn-danger"),
       if (!active_engine && nzchar(cops_or_dash(job$job_type, "")) &&
           job_state %in% COPS_JOB_TERMINAL_STATES &&
           !is.null(spec) && session_capability_cached(spec$cap))
-        shiny::actionButton("job_engine_retry", "Retry — new attempt",
+        cops_action_button("job_engine_retry", "Retry — new attempt",
           icon = shiny::icon("rotate-right"),
           class = "btn btn-sm btn-warning"),
       # Record delete — terminal rows only, jobs:manage.  Journal rows for
       # legacy (non-engine) jobs are deletable too.
       if (job_state %in% COPS_JOB_TERMINAL_STATES &&
           session_capability_cached("jobs:manage"))
-        shiny::actionButton("job_record_delete", "Delete record",
+        cops_action_button("job_record_delete", "Delete record",
           icon = shiny::icon("trash"), class = "btn btn-sm btn-danger"),
       if (length(kids)) tagList(
         h5(id = "cops_job_children_title",
@@ -12370,7 +12490,7 @@ server <- function(input, output, session) {
                       "verifying", "done", "partial", "failed",
                       "cancelled", "timeout", "interrupted")),
         if (isTRUE(session_capability_cached("jobs:manage")))
-          actionButton("jobs_clear_terminal", "Clear finished",
+          cops_action_button("jobs_clear_terminal", "Clear finished",
                        class = "btn btn-default btn-xs",
                        icon = icon("trash"))),
       div(id = "jobs_api_table"),

@@ -4737,6 +4737,28 @@ html, body { overflow-x: clip; }
   outline: 2px solid var(--cops-accent, #2f6e8f); outline-offset: -2px;
 }
 
+/* Global action-busy contract (www/action-busy.js):
+   delegated [data-cops-input] elements are marked pending without a
+   `disabled` property — pointer-events stops re-activation while the
+   capture-phase guard covers keyboard/programmatic paths. */
+.cops-busy-pending {
+  pointer-events: none;
+  opacity: 0.65;
+}
+.cops-busy-pending * {
+  pointer-events: none;
+}
+/* Honest "unknown" state after 120 s of server silence — the control is
+   usable again but flagged so the operator verifies before retrying. */
+[data-cops-unconfirmed="1"] {
+  outline: 1px dashed var(--cops-ds-warn, #b8860b);
+  outline-offset: 2px;
+}
+.cops-unconfirmed-note,
+.cops-action-status-caption {
+  font-style: italic;
+}
+
 /* ONE global reduced-motion rule — kills non-essential animation and
    transitions app-wide (spinners keep a minimal functional pulse). */
 @media (prefers-reduced-motion: reduce) {

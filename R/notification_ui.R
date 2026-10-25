@@ -246,12 +246,12 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "",
         worker. The outbox queue retries failed deliveries and enforces
         per-recipient caps before local sendmail is invoked.")),
     div(class = "cops-notify-actions",
-      if (can_test) actionButton("cfg_notify_test", "Send test email",
+      if (can_test) cops_action_button("cfg_notify_test", "Send test email",
         icon = icon("paper-plane"), class = "cops-ds-btn cops-ds-btn-primary"),
       if (can_manage) tagList(
-        actionButton("cfg_notify_process", "Process outbox", icon = icon("forward"),
+        cops_action_button("cfg_notify_process", "Process outbox", icon = icon("forward"),
                      class = "cops-ds-btn cops-ds-btn-outline"),
-        actionButton("cfg_notify_weekly", "Run weekly report", icon = icon("file-lines"),
+        cops_action_button("cfg_notify_weekly", "Run weekly report", icon = icon("file-lines"),
                      class = "cops-ds-btn cops-ds-btn-outline")),
       if (!can_test && !can_manage) span(class = "cops-muted", "Read-only access.")))
 
@@ -311,7 +311,7 @@ cops_notify_delivery_filterbar <- function() {
       choices = COPS_NOTIFY_DELIVERY_RANGE_CHOICES,
       selectize = FALSE, width = "150px"),
     div(class = "cops-notify-filter-actions",
-      actionButton("notify_delivery_refresh", "Refresh", icon = icon("sync"),
+      cops_action_button("notify_delivery_refresh", "Refresh", icon = icon("sync"),
                    class = "btn btn-default btn-sm")),
     # Saved filters — chips drive the existing status/range controls.
     div(class = "cops-admin-chip-row", role = "group",
@@ -479,7 +479,7 @@ cops_notify_templates_panel <- function(can_test = FALSE, selected = NULL) {
     div(class = "cops-ds-card-header", "Notification Templates",
       div(style = "margin-left:auto;",
         if (isTRUE(can_test)) {
-          actionButton("notify_template_test", "Send test email",
+          cops_action_button("notify_template_test", "Send test email",
             icon = icon("paper-plane"),
             class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-primary")
         })),
@@ -754,7 +754,7 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
         div(class = "cops-ds-card-header", "Recipient Groups"),
         div(class = "cops-ds-card-body", group_items))),
     div(class = "cops-notify-savebar",
-      actionButton("cfg_notify_save", "Save notification settings",
+      cops_action_button("cfg_notify_save", "Save notification settings",
                    class = "cops-ds-btn cops-ds-btn-primary"),
       div(class = "cops-notify-save-result", role = "status",
           `aria-live` = "polite",

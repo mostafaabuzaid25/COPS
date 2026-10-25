@@ -302,7 +302,7 @@ cops_security_config_server <- function(input, output, session,
                     v$port, v$fnd))),
         footer = tagList(
           modalButton("Keep editing"),
-          actionButton("sec_lockout_confirm",
+          cops_action_button("sec_lockout_confirm",
                        if (isFALSE(covered)) "Apply anyway — I understand the lockout risk"
                        else "Apply rules",
                        class = paste("btn",
@@ -332,9 +332,9 @@ cops_security_config_server <- function(input, output, session,
             status$message)
       },
       div(class = "cops-config-panel-actions",
-        actionButton("sec_save_apply", "Save & Apply",
+        cops_action_button("sec_save_apply", "Save & Apply",
                      icon = icon("check"), class = "btn btn-sm btn-primary"),
-        actionButton("sec_reset", "Reset",
+        cops_action_button("sec_reset", "Reset",
                      icon = icon("rotate-left"), class = "btn btn-sm btn-default")
       )
     )

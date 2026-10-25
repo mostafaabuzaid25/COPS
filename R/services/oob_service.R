@@ -66,7 +66,9 @@ cops_oob_enabled <- function() {
 #' ssh_host, and NO executable discovery — the agent-reported agent_bmc_ip
 #' and bare registry bmc_ip are diagnostic metadata, never binding
 #' authority.  `binding_source` records which authority produced the
-#' selected address.
+#' selected address.  A resolver exception or a malformed conflict-check
+#' result fails closed as binding_unavailable — resolution never falls
+#' through to a different authority on a lookup failure.
 cops_oob_endpoint <- function(node) {
   # Accept either a node name or the merged drawer record — the UI passes
   # the full record; normalize to the name for resolution.
@@ -76,7 +78,15 @@ cops_oob_endpoint <- function(node) {
 
   asset <- NULL
   if (exists("cops_resolve_asset", mode = "function")) {
-    asset <- tryCatch(cops_resolve_asset(node)$asset, error = function(e) NULL)
+    resolved <- tryCatch(cops_resolve_asset(node), error = function(e) e)
+    if (inherits(resolved, "error")) {
+      # A transient resolver failure must not fall through to the
+      # inventory/map tiers and silently bind a different authority.
+      return(list(ok = FALSE, error_code = "binding_unavailable",
+              message = sprintf("asset resolver failed: %s",
+                                conditionMessage(resolved))))
+    }
+    asset <- resolved$asset   # NULL = not found — resolution proceeds
   }
 
   # Route precedence — explicit relationships only, no executable
@@ -98,10 +108,16 @@ cops_oob_endpoint <- function(node) {
     }
     bmc_ip <- assigned; binding_source <- "assigned"
   }
+  # Read-only inventory metadata: the lookup runs whenever the route is
+  # still unresolved OR an asset exists — the row supplies a bmc_ip
+  # candidate only in the former case, and the bmc_user fallback in both.
+  # Assignment stays route authority; inventory can never override it.
   inv <- NULL
-  if (!nzchar(bmc_ip)) {
+  if (!nzchar(bmc_ip) || !is.null(asset)) {
     inv <- tryCatch(cops_identity_inventory_lookup(node),
                     error = function(e) NULL)
+  }
+  if (!nzchar(bmc_ip)) {
     cand <- if (!is.null(inv)) cops_clean_scalar(inv$bmc_ip) else ""
     if (nzchar(cand) && cops_validate_bmc_ipv4(cand)) {
       bmc_ip <- cand; binding_source <- "inventory"
@@ -134,15 +150,21 @@ cops_oob_endpoint <- function(node) {
   }
 
   # Shared fail-closed endpoint contract — web/VNC/SOL/power/SEL and the
-  # collector all enforce the same remote-unicast-IPv4 boundary.
-  if (exists("cops_freeipmi_validate_endpoint", mode = "function")) {
-    ep <- cops_freeipmi_validate_endpoint(list(bmc_ip = bmc_ip))
-    if (!isTRUE(ep$ok)) {
-      return(list(ok = FALSE,
-              error_code = cops_or_dash(ep$reason_code, "bmc_binding_invalid"),
-              message = cops_or_dash(ep$message,
-                "BMC endpoint rejected by remote endpoint validation")))
-    }
+  # collector all enforce the same remote-unicast-IPv4 boundary.  When the
+  # adapter validator is not loaded the contract cannot be checked: fail
+  # closed — never trust an unverified address.
+  if (!exists("cops_freeipmi_validate_endpoint", mode = "function")) {
+    return(list(ok = FALSE, error_code = "binding_unavailable",
+            message = paste0(
+              "remote endpoint validator is unavailable — refusing to ",
+              "trust an unverified BMC endpoint")))
+  }
+  ep <- cops_freeipmi_validate_endpoint(list(bmc_ip = bmc_ip))
+  if (!isTRUE(ep$ok)) {
+    return(list(ok = FALSE,
+            error_code = cops_or_dash(ep$reason_code, "bmc_binding_invalid"),
+            message = cops_or_dash(ep$message,
+              "BMC endpoint rejected by remote endpoint validation")))
   }
 
   # Cross-asset claim check — a selected address already claimed by
@@ -158,6 +180,15 @@ cops_oob_endpoint <- function(node) {
       return(list(ok = FALSE, error_code = "binding_unavailable",
               message = sprintf("BMC binding conflict check failed: %s",
                                 conditionMessage(hits))))
+    }
+    # Contract: NULL or an empty data.frame means the address is free; a
+    # populated data.frame is a conflict.  Any other return is malformed —
+    # the claim space is unverified, never silently clean.
+    if (!is.null(hits) && !is.data.frame(hits)) {
+      return(list(ok = FALSE, error_code = "binding_unavailable",
+              message = sprintf(paste0(
+                "BMC binding conflict check returned a malformed result ",
+                "(%s) — failing closed"), class(hits)[1L])))
     }
     if (is.data.frame(hits) && nrow(hits)) {
       return(list(ok = FALSE, error_code = "bmc_binding_ambiguous",

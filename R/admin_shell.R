@@ -326,7 +326,7 @@ cops_config_collection_ui <- function() {
       div(class = "cops-config-panel-footer",
         actionButton("cfg_add_cluster", "Add Group",
                      icon = icon("plus"), class = "btn btn-sm btn-primary"),
-        actionButton("cfg_initiate", "FETCH DATA",
+        cops_action_button("cfg_initiate", "FETCH DATA",
                      icon = icon("sync"), class = "btn btn-sm btn-success")
       ),
       uiOutput("cfg_cluster_form")

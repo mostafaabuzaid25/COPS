@@ -20,7 +20,7 @@ cops_vms_workspace_ui <- function() {
       ),
       div(class = "cops-config-hero-side",
         div(class = "cops-config-hero-actions",
-          shiny::actionButton("vms_refresh", "Refresh",
+          cops_action_button("vms_refresh", "Refresh",
                               icon = shiny::icon("rotate"))))
     ),
     shiny::uiOutput("vms_board"))

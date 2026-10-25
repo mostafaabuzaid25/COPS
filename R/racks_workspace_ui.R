@@ -277,7 +277,7 @@ cops_racks_workspace_ui <- function() {
       div(class = "cops-racks-control-group cops-racks-actions",
         actionButton("rack_add_btn", "Add rack", icon = icon("plus"),
                      class = "cops-ds-btn cops-ds-btn-outline"),
-        actionButton("rack_remove_btn", "Remove rack", icon = icon("minus"),
+        cops_action_button("rack_remove_btn", "Remove rack", icon = icon("minus"),
                      class = "cops-ds-btn cops-ds-btn-outline-danger"),
         downloadButton("rack_pdf_btn", "Color PDF", icon = icon("file-pdf"),
                        class = "cops-ds-btn cops-ds-btn-outline"),

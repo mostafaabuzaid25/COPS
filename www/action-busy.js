@@ -1,23 +1,58 @@
-// Immediate action feedback: disable the clicked action button and attach a
-// spinner the instant it is pressed, before the server round-trip completes.
+// Request-correlated global busy contract — replaces the old blind 30s
+// restore timer.
 //
-// Convention: any action control opts in by carrying data-cops-busy="action".
-// R emits it via cops_action_button(); JS-rendered controls can set the same
-// attribute.  No per-button id list is maintained here — new buttons get busy
-// feedback for free.
+// Convention: any action control opts in by carrying data-cops-busy="action"
+// (R emits it via cops_action_button()); delegated server-action elements
+// carry data-cops-input (rack slots, table rows, menu items — fired by
+// rack-interactions.js / the paged-table delegator).
 //
-// The server's busy-state re-render (cops_set_busy) replaces the button and
-// is authoritative for the operation lifecycle; this handler only covers the
-// click -> server gap.  If no re-render happens (e.g. a confirm dialog was
-// cancelled) a safety timer restores the button.
+// Lifecycle:
+//   click      -> mark(): disable + spinner + pending entry (microtask-deferred
+//                 so Shiny's binding dispatches the input first)
+//   server     -> 'cops:action-state' {id, state, job_id, message, seq}:
+//                 busy/staged keep the control disabled (job owns it);
+//                 a terminal state restores it.  Messages for controls that
+//                 are not pending are ignored; stale seq values are ignored.
+//   flush      -> 'cops:flush-ack': the server processed the input batch —
+//                 every still-unclaimed pending entry is restored.  Synchronous
+//                 handlers therefore get click->flush busy for free.
+//   confirm    -> cops_confirm claims the most recent pending control
+//                 (claimPending); cancel restores it, confirm hands it back
+//                 to the pending pool so the job's terminal message (or the
+//                 post-dispatch flush) owns the release.
+//   120s mute  -> a control that saw NO server contact at all is restored but
+//                 flagged data-cops-unconfirmed + an explanatory caption —
+//                 an honest "unknown" state, never a silent re-enable of a
+//                 possibly-dispatched mutation.
 //
-// Event ordering: the listener runs in the BUBBLE phase and the disable is
-// deferred to a microtask, so Shiny's delegated input binding always observes
-// the click before the control is disabled — disabling first can swallow the
-// event on some browsers and the click never reaches the server.
+// The server's busy-state re-render (cops_set_busy) remains authoritative
+// for node-level visuals; this module owns the per-control contract.
+//
+// Event ordering: the mark listener runs in the BUBBLE phase and disables in
+// a microtask so Shiny's delegated input binding always observes the click
+// first; a separate CAPTURE-phase guard swallows repeat activation while a
+// control is pending (covers delegated handlers and keyboard/programmatic
+// activation that pointer-events alone would miss).
 (function () {
-  var SELECTOR = '[data-cops-busy="action"]';
-  var RESTORE_MS = 30000;
+  var BUSY_SELECTOR = '[data-cops-busy="action"]';
+  var INPUT_SELECTOR = '[data-cops-input]';
+  var UNCONFIRMED_MS = 120000;
+
+  // Job/action statuses that release a control.  Session jobs use
+  // done/failed/timeout; the jobs engine adds completed/interrupted/etc —
+  // all spellings are treated as terminal here.
+  var TERMINAL = {
+    done: 1, failed: 1, timeout: 1, cancelled: 1, canceled: 1,
+    rejected: 1, interrupted: 1, completed: 1, completed_with_errors: 1,
+    success: 1, rolled_back: 1, partial: 1, unconfirmed: 1
+  };
+
+  var orderSeq = 0;
+  // control id -> entry {
+  //   els: [Element], order: int, claimed: null|'server'|'confirm',
+  //   lastSeq: int, timer: timeout id
+  // }
+  var pending = Object.create(null);
 
   function spinner() {
     var s = document.createElement('span');
@@ -27,27 +62,203 @@
     return s;
   }
 
-  function markBusy(btn) {
-    if (!document.contains(btn) || btn.dataset.copsBusy) return;
-    btn.dataset.copsBusy = '1';
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    var sp = spinner();
-    if (btn.parentNode) btn.parentNode.insertBefore(sp, btn.nextSibling);
-    setTimeout(function () {
-      if (!document.contains(btn)) return;
-      btn.disabled = false;
-      btn.removeAttribute('aria-busy');
-      delete btn.dataset.copsBusy;
-      if (sp.parentNode) sp.parentNode.removeChild(sp);
-    }, RESTORE_MS);
+  function controlId(el) {
+    if (!el) return null;
+    if (el.id) return el.id;
+    var v = el.getAttribute && el.getAttribute('data-cops-input');
+    return v && v.length ? v : null;
   }
 
+  function isDisableable(el) {
+    return ('disabled' in el) &&
+      /^(BUTTON|INPUT|SELECT|TEXTAREA|OPTGROUP|OPTION|FIELDSET)$/.test(el.tagName);
+  }
+
+  function removeNote(el, cls) {
+    var n = el.__copsBusyNodes && el.__copsBusyNodes[cls];
+    if (n && n.parentNode) n.parentNode.removeChild(n);
+    if (el.__copsBusyNodes) delete el.__copsBusyNodes[cls];
+  }
+
+  function insertAfter(el, node) {
+    if (el.parentNode) el.parentNode.insertBefore(node, el.nextSibling);
+  }
+
+  function addNote(el, cls, node) {
+    if (!el.__copsBusyNodes) el.__copsBusyNodes = {};
+    removeNote(el, cls);
+    el.__copsBusyNodes[cls] = node;
+    insertAfter(el, node);
+  }
+
+  function clearUnconfirmed(el) {
+    if (!el) return;
+    if (el.dataset && el.dataset.copsUnconfirmed)
+      delete el.dataset.copsUnconfirmed;
+    removeNote(el, 'unconfirmed');
+  }
+
+  function setCaption(entry, text) {
+    var el = entry.els[entry.els.length - 1];
+    if (!el || !document.contains(el)) return;
+    var cap = el.__copsBusyCaption;
+    if (!cap) {
+      cap = document.createElement('span');
+      cap.className = 'cops-muted cops-action-status-caption';
+      cap.style.cssText = 'margin-left:6px;font-size:11px;vertical-align:middle;';
+      el.__copsBusyCaption = cap;
+      insertAfter(el, cap);
+    }
+    cap.textContent = text || '';
+  }
+
+  function mark(el) {
+    if (!el || !document.contains(el)) return false;
+    var id = controlId(el);
+    if (!id) return false;
+    clearUnconfirmed(el);
+    if (el.__copsBusyId && pending[el.__copsBusyId]) return true;
+    var e = pending[id];
+    if (!e) {
+      e = pending[id] = {
+        els: [], order: ++orderSeq, claimed: null, lastSeq: 0, timer: 0
+      };
+      e.timer = setTimeout(function () { unconfirmed(id); }, UNCONFIRMED_MS);
+    }
+    e.els.push(el);
+    el.__copsBusyId = id;
+    if (isDisableable(el)) el.disabled = true;
+    el.setAttribute('aria-busy', 'true');
+    if (!isDisableable(el)) {
+      el.setAttribute('aria-disabled', 'true');
+      el.classList.add('cops-busy-pending');
+    }
+    addNote(el, 'spinner', spinner());
+    return true;
+  }
+
+  function unmarkElement(el) {
+    el.__copsBusyId = null;
+    removeNote(el, 'spinner');
+    if (el.__copsBusyCaption && el.__copsBusyCaption.parentNode)
+      el.__copsBusyCaption.parentNode.removeChild(el.__copsBusyCaption);
+    el.__copsBusyCaption = null;
+    if (isDisableable(el)) el.disabled = false;
+    el.removeAttribute('aria-busy');
+    el.removeAttribute('aria-disabled');
+    el.classList.remove('cops-busy-pending');
+  }
+
+  function restore(idOrEl) {
+    var id = (typeof idOrEl === 'string') ? idOrEl : controlId(idOrEl);
+    if (!id) return false;
+    var e = pending[id];
+    if (!e) return false;
+    if (e.timer) { clearTimeout(e.timer); e.timer = 0; }
+    for (var i = 0; i < e.els.length; i++) unmarkElement(e.els[i]);
+    delete pending[id];
+    return true;
+  }
+
+  // A control that received NO server contact at all — the input may never
+  // have been processed.  Restore the visuals but flag the honest unknown:
+  // the operator must verify in Jobs before assuming the action did not run.
+  function unconfirmed(id) {
+    var e = pending[id];
+    if (!e) return;
+    if (e.claimed !== null) {
+      // The server acknowledged this control (busy/staged) — the owning
+      // job's terminal message is the only honest release.  Keep it
+      // disabled rather than silently re-arming a dispatched mutation.
+      e.timer = 0;
+      return;
+    }
+    var els = e.els.slice();
+    restore(id);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el || !document.contains(el)) continue;
+      el.dataset.copsUnconfirmed = '1';
+      var note = document.createElement('span');
+      note.className = 'cops-muted cops-unconfirmed-note';
+      note.style.cssText = 'margin-left:6px;font-size:11px;vertical-align:middle;';
+      note.textContent = 'response unconfirmed — verify in Jobs before retrying';
+      addNote(el, 'unconfirmed', note);
+    }
+  }
+
+  function applyState(m) {
+    if (!m || !m.id) return;
+    var e = pending[m.id];
+    if (!e) return;                     // never accept unknown controls
+    var seq = (typeof m.seq === 'number') ? m.seq : 0;
+    if (seq && e.lastSeq && seq <= e.lastSeq) return;  // stale message
+    if (seq) e.lastSeq = seq;
+    var st = (m.state || '').toString().toLowerCase();
+    if (TERMINAL[st]) { restore(m.id); return; }
+    // busy / staged / any non-terminal state: the server owns the release.
+    e.claimed = 'server';
+    if (m.message) setCaption(e, m.message);
+  }
+
+  function flushAck() {
+    // The input batch was processed — anything the server did not claim by
+    // an action-state message or a confirm binding is free to re-arm.
+    for (var id in pending) {
+      if (pending[id] && pending[id].claimed === null) restore(id);
+    }
+  }
+
+  function claimPending() {
+    var best = null;
+    for (var id in pending) {
+      var e = pending[id];
+      if (e && e.claimed === null && (!best || e.order > best.order)) best = e;
+    }
+    if (!best) return null;
+    best.claimed = 'confirm';
+    return best.id;
+  }
+
+  function unclaim(id) {
+    var e = pending[id];
+    if (e && e.claimed === 'confirm') e.claimed = null;
+  }
+
+  window.CopsActionBusy = {
+    mark: mark,
+    restore: restore,
+    claimPending: claimPending,
+    unclaim: unclaim,
+    pending: pending
+  };
+
+  // CAPTURE-phase duplicate guard: a pending control must never re-fire —
+  // delegated handlers (data-cops-input rows, dynamically bound observers)
+  // cannot race a second activation through while the first is unanswered.
   document.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest ? e.target.closest(SELECTOR) : null;
-    if (!btn || btn.disabled || btn.dataset.copsBusy) return;
-    // Defer past the full event dispatch so the Shiny input binding fires first.
-    if (window.queueMicrotask) queueMicrotask(function () { markBusy(btn); });
-    else setTimeout(function () { markBusy(btn); }, 0);
+    var t = e.target && e.target.closest ?
+      e.target.closest(BUSY_SELECTOR + ',' + INPUT_SELECTOR) : null;
+    if (t && t.__copsBusyId && pending[t.__copsBusyId]) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ?
+      e.target.closest(BUSY_SELECTOR) : null;
+    if (!el && e.target && e.target.closest)
+      el = e.target.closest(INPUT_SELECTOR);
+    if (!el || el.__copsBusyId || el.disabled) return;
+    // Defer past the full event dispatch so the Shiny input binding fires
+    // first — disabling first can swallow the event on some browsers.
+    if (window.queueMicrotask) queueMicrotask(function () { mark(el); });
+    else setTimeout(function () { mark(el); }, 0);
   }, false);
+
+  if (window.Shiny && Shiny.addCustomMessageHandler) {
+    Shiny.addCustomMessageHandler('cops:action-state', applyState);
+    Shiny.addCustomMessageHandler('cops:flush-ack', function () { flushAck(); });
+  }
 })();

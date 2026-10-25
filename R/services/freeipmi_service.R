@@ -187,18 +187,22 @@ cops_freeipmi_validate_endpoint <- function(binding) {
     return(list(ok = FALSE, reason_code = "bmc_not_mapped",
                 message = "no BMC endpoint is bound to this asset"))
   }
-  # The supported BMC binding contract is a literal unicast IPv4 address —
-  # hostnames, IPv6, malformed/overflow octets, and non-unicast ranges all
-  # fail closed here before any exec is constructed.
+  # The supported BMC binding contract is a literal canonical unicast IPv4
+  # address — hostnames, IPv6, malformed/overflow octets, noncanonical
+  # leading-zero octets, and non-unicast ranges all fail closed here before
+  # any exec is constructed.
   octets <- strsplit(host, ".", fixed = TRUE)[[1L]]
   nums <- suppressWarnings(as.integer(octets))
   if (length(octets) != 4L || any(!grepl("^[0-9]{1,3}$", octets)) ||
+      any(grepl("^0[0-9]", octets)) ||
       any(is.na(nums) | nums < 0L | nums > 255L)) {
     return(list(ok = FALSE, reason_code = "bmc_not_mapped",
             message = "BMC endpoint must be a literal IPv4 address — hostnames, IPv6, and malformed values are not supported"))
   }
+  # No netmask is known here, so a .255 last octet is a legitimate host on
+  # any prefix wider than /24 — only the all-ones broadcast is rejected.
   if (nums[1L] == 0L || nums[1L] == 127L || nums[1L] >= 224L ||
-      (nums[1L] == 169L && nums[2L] == 254L) || nums[4L] == 255L) {
+      (nums[1L] == 169L && nums[2L] == 254L) || all(nums == 255L)) {
     return(list(ok = FALSE, reason_code = "bmc_not_mapped",
             message = "BMC endpoint is not a unicast target — this-network, loopback, link-local, multicast/reserved, and broadcast ranges are not valid OOB endpoints"))
   }

@@ -282,13 +282,27 @@ expect(is.list(res), "binary garbage output does not crash the adapter")
 # --- strict unicast-IPv4 endpoint contract (remediation batch) ----------------
 for (bad in c("bmc01", "node340.example", "fe80::1", "0.1.2.3", "127.0.0.1",
               "169.254.10.20", "224.0.0.1", "239.255.1.1", "255.255.255.255",
-              "10.0.0.255", "10.0.0.300", "10.0.0", "10.0.0.1.5", "10.0..1",
+              "10.0.0.300", "10.0.0", "10.0.0.1.5", "10.0..1",
               "  ", "localhost")) {
   v <- cops_freeipmi_validate_endpoint(
     modifyList(bind, list(bmc_ip = bad)))
   expect(!isTRUE(v$ok) && identical(v$reason_code, "bmc_not_mapped"),
          sprintf("non-unicast/malformed endpoint '%s' rejected", bad))
 }
+# noncanonical leading-zero octets — each octet is 1-3 digits with no
+# leading zero unless the octet is exactly "0"
+for (bad in c("010.0.0.1", "10.00.0.1", "10.0.0.01", "10.0.000.1")) {
+  v <- cops_freeipmi_validate_endpoint(
+    modifyList(bind, list(bmc_ip = bad)))
+  expect(!isTRUE(v$ok) && identical(v$reason_code, "bmc_not_mapped"),
+         sprintf("leading-zero octet endpoint '%s' rejected", bad))
+}
+# A bare .255 last octet is a legitimate host on any prefix wider than /24 —
+# only the all-ones broadcast is rejected.
+v <- cops_freeipmi_validate_endpoint(
+  modifyList(bind, list(bmc_ip = "10.0.0.255")))
+expect(isTRUE(v$ok) && identical(v$driver, "LAN_2_0"),
+       "10.0.0.255 is a valid unicast host — .255 is not per-octet broadcast")
 # management-host address is never a valid BMC target
 cops_site <- function() list(mgmt_ip = "10.0.0.5")
 v <- cops_freeipmi_validate_endpoint(

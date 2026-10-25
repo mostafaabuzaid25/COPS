@@ -353,7 +353,7 @@ cops_agent_ui <- function(id) {
         cops_config_badge("Fixed privileged ops", "shield-halved", "neutral")),
       class = "cops-config-agents",
       actions = tagList(
-        shiny::actionButton(ns("refresh_fleet"), "Refresh",
+        cops_action_button(ns("refresh_fleet"), "Refresh",
                             icon = shiny::icon("sync"),
                             class = "btn btn-sm btn-default")),
       shiny::tabsetPanel(
@@ -423,7 +423,7 @@ cops_agent_ui <- function(id) {
                         placeholder = "the node's real hostname")),
                     div(class = "cops-agent-fleet-filter",
                       shiny::br(),
-                      shiny::actionButton(ns("pre_register"),
+                      cops_action_button(ns("pre_register"),
                         "Register install", icon = shiny::icon("clipboard-check"),
                         class = "btn btn-sm btn-default"))),
                   shiny::uiOutput(ns("pre_register_out")))),
@@ -456,7 +456,7 @@ cops_agent_ui <- function(id) {
                     placeholder = "the node's real hostname")),
                 shiny::div(class = "cops-agent-fleet-filter",
                   shiny::br(),
-                  shiny::actionButton(ns("pre_register"),
+                  cops_action_button(ns("pre_register"),
                     "Register install", icon = shiny::icon("clipboard-check"),
                     class = "btn btn-sm btn-default"))),
               shiny::uiOutput(ns("pre_register_out"))))
@@ -478,7 +478,7 @@ cops_agent_ui <- function(id) {
               shiny::fluidRow(
                 shiny::column(3, shiny::textInput(
                   ns("rk_note"), "Note", placeholder = "e.g. prod fleet")),
-                shiny::column(3, shiny::br(), shiny::actionButton(
+                shiny::column(3, shiny::br(), cops_action_button(
                   ns("gen_repokey"), "Generate Repo Key",
                   icon = shiny::icon("key"),
                   class = "btn btn-sm btn-success"))),
@@ -567,7 +567,7 @@ cops_agent_ui <- function(id) {
             "Update jobs",
             subtitle = "Per-asset update jobs, newest first. Select a failed job to retry.",
             icon_name = "list",
-            actions = shiny::actionButton(
+            actions = cops_action_button(
               ns("job_retry"), "Retry selected job",
               icon = shiny::icon("redo"),
               class = "btn btn-sm btn-warning"),

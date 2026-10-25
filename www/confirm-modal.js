@@ -11,6 +11,13 @@
 // server drives dismissal via cops_confirm_dismiss once the staged action
 // is consumed, or re-enables the buttons via cops_confirm_reenable when a
 // validation check rejects the request (so the operator can retry).
+//
+// Busy-contract correlation: when the cops_confirm message arrives the most
+// recent pending action control (the button that staged this confirm) is
+// claimed via CopsActionBusy.claimPending() and recorded on the spec as
+// source_control.  sendConfirm echoes it back as payload.source so the
+// server can attach the dispatched job to the originating control; a
+// dismiss/cancel without CONFIRM restores it (www/action-busy.js).
 (function () {
   var overlay = null;
   var suspendedModal = null;
@@ -79,10 +86,16 @@
   }
 
   function dismiss() {
+    var spec = overlay ? overlay._copsSpec : null;
     if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
     overlay = null;
     document.removeEventListener('keydown', onKey, true);
     restoreModalFocusGuard();
+    // Dismissed without CONFIRM — release the staging control; on a confirm
+    // path the dispatched job (or the post-dispatch flush) owns the release.
+    if (spec && spec.source_control && !spec.confirmSent &&
+        window.CopsActionBusy && CopsActionBusy.restore)
+      CopsActionBusy.restore(spec.source_control);
   }
 
   function onKey(ev) {
@@ -110,9 +123,16 @@
       values[id] = (f.type === 'checkbox') ? !!f.checked : f.value;
     });
     setBusyState(true);
+    spec.confirmSent = true;
     Shiny.setInputValue(spec.confirm_id,
-      { nonce: spec.request_id || '', values: values },
+      { nonce: spec.request_id || '', values: values,
+        source: spec.source_control || null },
       { priority: 'event' });
+    // Hand the staging control back to the pending pool: the dispatched
+    // job's busy/terminal messages own it from here, or the post-dispatch
+    // flush-ack frees a synchronous confirm.
+    if (spec.source_control && window.CopsActionBusy && CopsActionBusy.unclaim)
+      CopsActionBusy.unclaim(spec.source_control);
   }
 
   function build(spec) {
@@ -208,6 +228,10 @@
 
   Shiny.addCustomMessageHandler('cops_confirm', function (spec) {
     dismiss();
+    // Correlate the staged confirm with the control that was clicked to
+    // stage it — the confirm payload echoes it back as `source`.
+    spec.source_control = (window.CopsActionBusy && CopsActionBusy.claimPending) ?
+      CopsActionBusy.claimPending() : null;
     overlay = build(spec);
     document.body.appendChild(overlay);
     suspendModalFocusGuard();

@@ -43,7 +43,7 @@ cops_bmc_creds_bindings_ui <- function() {
       selectInput("bmc_cred_bind_profile", "Credential profile",
                   choices = c("(none)" = ""), width = "220px"),
       div(class = "cops-config-panel-footer", style = "align-self:end;",
-        actionButton("bmc_cred_bind_save", "Bind",
+        cops_action_button("bmc_cred_bind_save", "Bind",
                      icon = icon("link"), class = "btn btn-sm btn-default"))),
     uiOutput("bmc_cred_status"))
 }
@@ -162,7 +162,7 @@ cops_bmc_creds_server <- function(input, output, session,
               div(
                 actionButton(paste0("bmc_cred_edit__", p$id), "Edit",
                              class = "btn btn-xs btn-default"),
-                actionButton(paste0("bmc_cred_rm__", p$id), "Remove",
+                cops_action_button(paste0("bmc_cred_rm__", p$id), "Remove",
                              class = "btn btn-xs btn-danger")))
           }))))
     }
@@ -191,7 +191,7 @@ cops_bmc_creds_server <- function(input, output, session,
         tags$td(
           actionButton(paste0("bmc_cred_edit__", p$id), "Edit",
                        class = "btn btn-xs btn-default"),
-          actionButton(paste0("bmc_cred_rm__", p$id), "Remove",
+          cops_action_button(paste0("bmc_cred_rm__", p$id), "Remove",
                        class = "btn btn-xs btn-danger")))
     })
     tagList(
@@ -327,7 +327,7 @@ cops_bmc_creds_server <- function(input, output, session,
           checkboxInput("bmc_cred_enabled", "Enabled",
                         value = if (is.null(cur)) TRUE else isTRUE(cur$enabled))),
         div(class = "cops-config-panel-footer",
-          actionButton("bmc_cred_profile_save", "Save Profile",
+          cops_action_button("bmc_cred_profile_save", "Save Profile",
                        icon = icon("check"), class = "btn btn-sm btn-primary"),
           actionButton("bmc_cred_cancel", "Cancel",
                        class = "btn btn-sm btn-default"))))
@@ -411,13 +411,13 @@ cops_bmc_creds_server <- function(input, output, session,
                      paste0(" · ", pid)),
           ),
         tags$td(menu_wrap(a,
-          actionButton(paste0("bmc_cred_test__", a), "Verify BMC connection",
+          cops_action_button(paste0("bmc_cred_test__", a), "Verify BMC connection",
                        class = "btn btn-xs btn-default cops-row-menu-item",
                        role = "menuitem"),
-          actionButton(paste0("bmc_cred_test_vnc__", a), "Test VNC",
+          cops_action_button(paste0("bmc_cred_test_vnc__", a), "Test VNC",
                        class = "btn btn-xs btn-default cops-row-menu-item",
                        role = "menuitem"),
-          actionButton(paste0("bmc_cred_unbind__", a), "Unbind",
+          cops_action_button(paste0("bmc_cred_unbind__", a), "Unbind",
                        class = "btn btn-xs btn-default cops-row-menu-item",
                        role = "menuitem"))))
     })

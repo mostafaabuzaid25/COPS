@@ -9,7 +9,7 @@ cops_custom_rules_ui <- function() {
         div(class = "cops-ds-flex-row",
           actionButton("custom_rule_create", "Create Rule", icon = icon("plus"),
                        class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-primary"),
-          actionButton("custom_rule_refresh", "Refresh", icon = icon("sync"),
+          cops_action_button("custom_rule_refresh", "Refresh", icon = icon("sync"),
                        class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")
         )
       ),
@@ -33,23 +33,23 @@ cops_custom_rule_detail_ui <- function(rule, result, can_admin = TRUE) {
   dry_run <- isTRUE(as.integer(rule$dry_run) == 1)
 
   action_btn <- if (enabled) {
-    actionButton("custom_rule_toggle", "Disable Rule", icon = icon("pause"),
+    cops_action_button("custom_rule_toggle", "Disable Rule", icon = icon("pause"),
                  class = "cops-ds-btn cops-ds-btn-outline")
   } else {
-    actionButton("custom_rule_toggle", "Enable Rule", icon = icon("play"),
+    cops_action_button("custom_rule_toggle", "Enable Rule", icon = icon("play"),
                  class = "cops-ds-btn cops-ds-btn-outline")
   }
 
   body <- if (can_admin) tagList(
     div(class = "cops-ds-flex-row",
-      actionButton("custom_rule_test", "Test Rule", icon = icon("bolt"),
+      cops_action_button("custom_rule_test", "Test Rule", icon = icon("bolt"),
                    class = "cops-ds-btn cops-ds-btn-primary"),
-      actionButton("custom_rule_test_email", "Send Test Email", icon = icon("envelope"),
+      cops_action_button("custom_rule_test_email", "Send Test Email", icon = icon("envelope"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
       actionButton("custom_rule_edit", "Edit Rule", icon = icon("edit"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
       action_btn,
-      actionButton("custom_rule_delete", "Delete Rule", icon = icon("trash"),
+      cops_action_button("custom_rule_delete", "Delete Rule", icon = icon("trash"),
                    class = "cops-ds-btn cops-ds-btn-danger")
     ),
     br(),
@@ -120,7 +120,7 @@ cops_custom_rule_editor_modal <- function() {
     easyClose = TRUE,
     footer = tagList(
       modalButton("Cancel"),
-      actionButton("custom_rule_save", "Save Rule", icon = icon("save"),
+      cops_action_button("custom_rule_save", "Save Rule", icon = icon("save"),
                    class = "cops-ds-btn cops-ds-btn-primary")
     ),
     div(class = "cops-ds-form",

@@ -49,7 +49,7 @@ cops_state_box <- function(kind = c("loading", "empty", "error", "stale",
       }),
     if (!is.null(retry_input)) {
       div(class = "cops-state-actions",
-        actionButton(retry_input, "Retry", icon = icon("rotate-right"),
+        cops_action_button(retry_input, "Retry", icon = icon("rotate-right"),
                      class = "btn btn-sm btn-default"))
     })
 }

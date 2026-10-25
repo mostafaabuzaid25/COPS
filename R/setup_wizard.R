@@ -239,7 +239,7 @@ cops_setup_wizard_server <- function(input, output, session,
         div(class = "cops-config-control-grid",
           passwordInput("setup_token", "Setup token", width = "320px"),
           div(class = "cops-config-panel-footer",
-            actionButton("setup_token_submit", "Continue",
+            cops_action_button("setup_token_submit", "Continue",
                          class = "btn btn-sm btn-primary"))),
         if (!is.null(status()))
           div(class = "cops-banner cops-banner-warn", status()$message)))
@@ -262,7 +262,7 @@ cops_setup_wizard_server <- function(input, output, session,
         textInput("setup_admin_user", "Administrator username", width = "260px"),
         p(class = "cops-muted",
           "A temporary credential is issued once and must be changed at first sign-in."),
-        actionButton("setup_admin_create", "Create Administrator",
+        cops_action_button("setup_admin_create", "Create Administrator",
                      class = "btn btn-sm btn-default"),
         uiOutput("setup_admin_result")),
       # 4 — Rack inventory import
@@ -270,7 +270,7 @@ cops_setup_wizard_server <- function(input, output, session,
         textAreaInput("setup_inv_csv",
                       "Paste inventory CSV (normalized + repaired; ambiguous rows are quarantined, never guessed)",
                       rows = 8, width = "100%"),
-        actionButton("setup_inv_preview", "Preview Import",
+        cops_action_button("setup_inv_preview", "Preview Import",
                      class = "btn btn-sm btn-default"),
         uiOutput("setup_inv_preview_ui")),
       # 5 — SNMP credentials
@@ -310,10 +310,10 @@ cops_setup_wizard_server <- function(input, output, session,
         if (s > 1L) actionButton("setup_back", "Back",
                                  class = "btn btn-sm btn-default"),
         if (s < length(COPS_SETUP_SECTIONS))
-          actionButton("setup_next", "Save & Continue",
+          cops_action_button("setup_next", "Save & Continue",
                        class = "btn btn-sm btn-primary")
         else
-          actionButton("setup_finish", "Complete Setup",
+          cops_action_button("setup_finish", "Complete Setup",
                        class = "btn btn-sm btn-success")),
       if (!is.null(status()))
         div(class = paste("cops-banner",

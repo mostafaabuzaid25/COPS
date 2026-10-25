@@ -128,7 +128,7 @@ cops_local_login_form <- function(prefill_username = "") {
     textInput("cops_login_username", "Username", value = prefill_username,
               placeholder = "root"),
     passwordInput("cops_login_password", "Password", placeholder = "COPS password"),
-    actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
+    cops_action_button("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
     uiOutput("cops_login_error")
   )
 }
@@ -155,7 +155,7 @@ cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()
         div(class = "cops-login-title", "COPS"),
         div(class = "cops-login-sub", "Sign in with your CWRU network ID"),
         div(class = "cops-login-form",
-          actionButton("cops_cas_login_btn", "Sign In with CWRU CAS",
+          cops_action_button("cops_cas_login_btn", "Sign In with CWRU CAS",
                        class = "btn btn-primary btn-block"),
           uiOutput("cops_login_error"),
           br(),
@@ -199,7 +199,7 @@ cops_first_time_password_ui <- function() {
       div(class = "cops-login-title", "First-time password setup"),
       div(class = "cops-login-sub", "Enter your Linux username. Approved users receive a temporary password by institutional email; new requests are sent for administrator review."),
       textInput("cops_enroll_username", "Username", placeholder = "Linux username"),
-      actionButton("cops_enroll_request", "Email Temporary Password", class = "btn btn-primary btn-block"),
+      cops_action_button("cops_enroll_request", "Email Temporary Password", class = "btn btn-primary btn-block"),
       uiOutput("cops_enroll_status"),
       br(),
       actionLink("cops_back_to_login", "Back to sign in")
@@ -214,7 +214,7 @@ cops_reset_ui <- function() {
       div(class = "cops-login-title", "Reset password"),
       div(class = "cops-login-sub", "Request a temporary password sent to your institutional email."),
       textInput("cops_reset_username", "Username", placeholder = "Linux username"),
-      actionButton("cops_reset_request", "Email Temporary Password", class = "btn btn-primary btn-block"),
+      cops_action_button("cops_reset_request", "Email Temporary Password", class = "btn btn-primary btn-block"),
       uiOutput("cops_reset_status"),
       br(),
       actionLink("cops_back_to_login3", "Back to sign in")
@@ -232,7 +232,7 @@ cops_password_change_ui <- function(username = "") {
                  ". Choose at least 15 characters. A session starts only after this change.")),
       passwordInput("cops_password_new", "New Password", placeholder = "At least 15 characters"),
       passwordInput("cops_password_confirm", "Confirm New Password", placeholder = "Re-enter new password"),
-      actionButton("cops_password_change_submit", "Save Password and Sign In",
+      cops_action_button("cops_password_change_submit", "Save Password and Sign In",
                    class = "btn btn-primary btn-block"),
       uiOutput("cops_password_change_status"),
       br(),
@@ -261,7 +261,7 @@ cops_user_access_ui <- function() {
         textInput("auth_add_user", "Linux username", value = "",
                   placeholder = "Type a Linux username"),
         div(class = "cops-config-control-actions",
-          actionButton("auth_user_add", "Add / Invite", icon = icon("user-plus"),
+          cops_action_button("auth_user_add", "Add / Invite", icon = icon("user-plus"),
                        class = "btn btn-sm btn-primary")
         ),
         textInput("auth_user_search", "Search existing users", value = "",
@@ -270,7 +270,7 @@ cops_user_access_ui <- function() {
                     choices = c("All states" = "all", "Pending" = "PENDING",
                                 "Allowed" = "ALLOWED", "Banned" = "BANNED")),
         div(class = "cops-config-control-actions is-end",
-          actionButton("auth_user_refresh", "Refresh", icon = icon("sync"),
+          cops_action_button("auth_user_refresh", "Refresh", icon = icon("sync"),
                        class = "btn btn-sm btn-default")
         )
       ),
@@ -311,9 +311,9 @@ cops_user_permissions_ui <- function() {
       textInput("perm_reason", "Reason", value = "", width = "100%",
                 placeholder = "Why are these permissions being granted?"),
       div(class = "cops-ds-flex-row",
-        actionButton("perm_grant", "Grant / Update", icon = icon("save"),
+        cops_action_button("perm_grant", "Grant / Update", icon = icon("save"),
                      class = "cops-ds-btn cops-ds-btn-primary"),
-        actionButton("perm_clear", "Clear Extra Permissions", icon = icon("eraser"),
+        cops_action_button("perm_clear", "Clear Extra Permissions", icon = icon("eraser"),
                      class = "cops-ds-btn cops-ds-btn-outline-danger")
       )
     ),
@@ -371,14 +371,14 @@ cops_invitations_ui <- function() {
       textInput("invite_reason", "Reason", value = "", width = "100%",
                 placeholder = "Why is this invitation being created?"),
       div(class = "cops-ds-flex-row",
-        actionButton("invite_create", "Create Invitation",
+        cops_action_button("invite_create", "Create Invitation",
                      class = "cops-ds-btn cops-ds-btn-primary")
       )
     ),
     uiOutput("invite_code_display"),
     hr(),
     div(class = "cops-toolbar",
-      actionButton("invite_revoke", "Revoke Selected",
+      cops_action_button("invite_revoke", "Revoke Selected",
                    class = "btn btn-sm btn-warning")
     ),
     DT::DTOutput("invitations_table")

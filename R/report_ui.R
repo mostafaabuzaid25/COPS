@@ -103,7 +103,7 @@ cops_reports_page_ui <- function() {
       cops_config_badge("Auto-published", "sync-alt", "info"),
       cops_config_badge("HTML + PDF", "file-arrow-down", "neutral")),
     actions = tagList(
-      actionButton("regenerate_reports", "Regenerate Reports",
+      cops_action_button("regenerate_reports", "Regenerate Reports",
         icon = shiny::icon("rotate"), class = "btn btn-primary cops-report-regenerate"),
       uiOutput("reports_generation_status", inline = TRUE)),
     class = "cops-reports-page",

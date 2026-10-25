@@ -20,7 +20,7 @@ cops_backup_ui <- function() {
     uiOutput("cops_backup_status"),
     uiOutput("cops_backup_table"),
     div(class = "cops-config-panel-footer",
-      actionButton("cops_backup_refresh", "Refresh",
+      cops_action_button("cops_backup_refresh", "Refresh",
                    icon = icon("sync"), class = "btn btn-sm btn-default"),
       cops_action_button("cops_backup_create", "Create backup",
                          icon = icon("plus"), class = "btn btn-sm btn-primary"))
@@ -82,7 +82,7 @@ cops_backup_server <- function(input, output, session,
         else
           span(class = "cops-pill cops-pill-bad", "NOT VERIFIED")),
         tags$td(
-          actionButton(paste0("cops_backup_verify__", bid), "Verify",
+          cops_action_button(paste0("cops_backup_verify__", bid), "Verify",
                        class = "btn btn-xs btn-default"),
           downloadButton(paste0("cops_backup_manifest__", bid), "Manifest",
                          class = "btn btn-xs btn-default"))

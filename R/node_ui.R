@@ -1181,10 +1181,10 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
   actions <- if (isTRUE(read_only)) {
     div(class = "cops-note", "Archived SEL evidence from the final active snapshot. Controls are disabled for retired assets.")
   } else {
-    refresh_btn <- actionButton("sel_refresh_btn",
+    refresh_btn <- cops_action_button("sel_refresh_btn",
       if (busy) "Collecting" else "Refresh", icon = icon("refresh"),
       class = "btn btn-sm")
-    clear_btn <- actionButton("sel_clear_btn", "Clear SEL", icon = icon("trash"),
+    clear_btn <- cops_action_button("sel_clear_btn", "Clear SEL", icon = icon("trash"),
                    class = "btn btn-sm btn-danger")
     if (busy) {
       refresh_btn <- tagAppendAttributes(refresh_btn, disabled = "disabled")

@@ -146,10 +146,10 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
   delivery_history <- cops_rule_delivery_history(outbox)
 
   action_btn <- if (enabled) {
-    actionButton("rule_toggle", "Disable Rule", icon = icon("pause"),
+    cops_action_button("rule_toggle", "Disable Rule", icon = icon("pause"),
                  class = "cops-ds-btn cops-ds-btn-outline")
   } else {
-    actionButton("rule_toggle", "Enable Rule", icon = icon("play"),
+    cops_action_button("rule_toggle", "Enable Rule", icon = icon("play"),
                  class = "cops-ds-btn cops-ds-btn-outline")
   }
 
@@ -158,7 +158,7 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       actionButton("rule_edit", "Edit Rule", icon = icon("edit"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
       action_btn,
-      actionButton("rule_delete", "Delete Rule", icon = icon("trash"),
+      cops_action_button("rule_delete", "Delete Rule", icon = icon("trash"),
                    class = "cops-ds-btn cops-ds-btn-danger")
     ),
     br(),
@@ -250,7 +250,7 @@ cops_rule_editor_modal <- function() {
     easyClose = TRUE,
     footer = tagList(
       modalButton("Cancel"),
-      actionButton("rule_save", "Save Rule", icon = icon("save"),
+      cops_action_button("rule_save", "Save Rule", icon = icon("save"),
                    class = "cops-ds-btn cops-ds-btn-primary")
     ),
     div(class = "cops-ds-form cops-rule-incident-editor",
@@ -422,10 +422,10 @@ cops_rule_editor_modal <- function() {
 
       section(9, "Test", "Evaluate the saved rule against current evidence or send a synthetic test mail to the authorized test recipient only.",
         div(class = "cops-ds-flex-row",
-          actionButton("rule_preview_current", "Evaluate Current State",
+          cops_action_button("rule_preview_current", "Evaluate Current State",
                        icon = icon("magnifying-glass-chart"),
                        class = "cops-ds-btn cops-ds-btn-outline"),
-          actionButton("rule_trigger", "Send Synthetic Test",
+          cops_action_button("rule_trigger", "Send Synthetic Test",
                        icon = icon("paper-plane"),
                        class = "cops-ds-btn cops-ds-btn-primary")),
         div(class = "cops-muted",
@@ -477,7 +477,7 @@ cops_rule_import_modal <- function() {
     easyClose = TRUE,
     footer = tagList(
       modalButton("Cancel"),
-      actionButton("rule_import_save", "Import", icon = icon("file-import"),
+      cops_action_button("rule_import_save", "Import", icon = icon("file-import"),
                    class = "cops-ds-btn cops-ds-btn-primary")
     ),
     fileInput("rule_import_file", "Rule JSON file", accept = c("application/json", ".json")),

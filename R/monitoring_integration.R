@@ -131,7 +131,7 @@ cops_monitoring_integration_ui <- function(id) {
     shiny::hr(),
     shiny::h3("Agent Status"),
     shiny::fluidRow(
-      shiny::column(3, shiny::actionButton(ns("refresh"), "Refresh Status", icon = shiny::icon("sync"))),
+      shiny::column(3, cops_action_button(ns("refresh"), "Refresh Status", icon = shiny::icon("sync"))),
       shiny::column(9, shiny::uiOutput(ns("summary")))
     ),
     shiny::br(),
@@ -140,7 +140,7 @@ cops_monitoring_integration_ui <- function(id) {
     shiny::h3("Test Connection"),
     shiny::fluidRow(
       shiny::column(4, shiny::textInput(ns("test_node"), "Node", value = "")),
-      shiny::column(2, shiny::actionButton(ns("test"), "Test Connection", icon = shiny::icon("plug")))
+      shiny::column(2, cops_action_button(ns("test"), "Test Connection", icon = shiny::icon("plug")))
     ),
     shiny::verbatimTextOutput(ns("test_result"))
   )

@@ -326,7 +326,7 @@ cops_admin_draft_server <- function(input, output, session,
         cops_draft_review_table(drafts)),
       footer = tagList(
         modalButton("Keep editing"),
-        actionButton("cops_pending_apply_confirm", "Apply changes",
+        cops_action_button("cops_pending_apply_confirm", "Apply changes",
                      class = "btn btn-primary"))))
   }, ignoreInit = TRUE)
 

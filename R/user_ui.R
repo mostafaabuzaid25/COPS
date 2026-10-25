@@ -298,7 +298,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     selected = if (is.data.frame(incidents) &&
                                    nrow(incidents))
                       incidents$incident_id[1] else ""),
-                  shiny::actionButton(ns("userdir_warn"), "Preview & Send",
+                  cops_action_button(ns("userdir_warn"), "Preview & Send",
                                       class = "btn-primary"))
                 else cops_ds_pill(
                   "Send disabled — user:warning:send required", "muted")),
@@ -353,7 +353,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     placeholder = "Reset reason (required)"),
                   shiny::numericInput(ns("userdir_reset_target"), "Target",
                                       100, 0, 100),
-                  shiny::actionButton(ns("userdir_reset"), "Reset Credit",
+                  cops_action_button(ns("userdir_reset"), "Reset Credit",
                                       class = "btn-warning")),
               if (can_reset())
                 div(class = "cops-inline-form",
@@ -361,24 +361,24 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                                       0, -100, 100),
                   shiny::textInput(ns("userdir_adj_reason"), NULL,
                     placeholder = "Adjustment reason (required)"),
-                  shiny::actionButton(ns("userdir_adjust"),
+                  cops_action_button(ns("userdir_adjust"),
                                       "Apply Adjustment",
                                       class = "btn-warning"))
               else cops_ds_pill(
                 "Reset disabled — reputation:credit:reset required", "muted"))),
           div(class = "cops-usercard-actions",
             if (can_send())
-              shiny::actionButton(ns("userdir_go_warn"),
+              cops_action_button(ns("userdir_go_warn"),
                 tagList(shiny::icon("envelope"), " Warning Email"),
                 class = "cops-usercard-btn-primary")
             else cops_ds_pill("user:warning:send required", "muted"),
             if (can_send())
-              shiny::actionButton(ns("userdir_go_orient"),
+              cops_action_button(ns("userdir_go_orient"),
                 tagList(shiny::icon("graduation-cap"), " Orientation"),
                 class = "cops-usercard-btn",
                 title = "Send the usage-policy orientation notice"),
             if (can_manage())
-              shiny::actionButton(ns("userdir_sync"),
+              cops_action_button(ns("userdir_sync"),
                 tagList(shiny::icon("arrows-rotate"), " Sync Identity"),
                 class = "cops-usercard-btn",
                 title = "Re-resolve identity via the node agent and directory"),
@@ -608,7 +608,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         shiny::tags$pre(class = "cops-mail-preview",
                         pv$rendered$text),
         if (isTRUE(pv$sendable))
-          shiny::actionButton(ns("userdir_send_confirm"),
+          cops_action_button(ns("userdir_send_confirm"),
             "Confirm — queue one notice", class = "btn-primary")
         else cops_ds_pill(
           paste0("Blocked: ", cops_or_dash(pv$gate_reason, "gate")), "warn"))
@@ -740,7 +740,7 @@ cops_user_warn_server <- function(id, authenticated, session_user,
           shiny::checkboxInput(ns("warn_admin_confirm"),
             "Require admin confirmation",
             value = as.integer(tpl$require_admin_confirm) == 1L),
-          shiny::actionButton(ns("warn_save"), "Save Template",
+          cops_action_button(ns("warn_save"), "Save Template",
                               class = "btn-primary")),
         div(class = "cops-muted",
           if (!can_tpl()) "Template editing requires user:warning:templates:manage"

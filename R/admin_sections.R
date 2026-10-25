@@ -247,7 +247,7 @@ cops_admin_user_access_ui <- function() {
                     choices = c("All states" = "all", "Pending" = "PENDING",
                                 "Allowed" = "ALLOWED", "Banned" = "BANNED")),
         div(class = "cops-config-control-actions is-end",
-          actionButton("auth_user_refresh", "Refresh", icon = icon("sync"),
+          cops_action_button("auth_user_refresh", "Refresh", icon = icon("sync"),
                        class = "btn btn-sm btn-default"))),
       div(class = "cops-config-datatable", DT::DTOutput("auth_user_table"))),
     cops_config_panel(
@@ -360,9 +360,9 @@ cops_admin_security_ui <- function(cfg, status = NULL, errors = list(),
             status$message)
       },
       div(class = "cops-config-panel-actions",
-        actionButton("sec_save_apply", "Save & Apply",
+        cops_action_button("sec_save_apply", "Save & Apply",
                      icon = icon("check"), class = "btn btn-sm btn-primary"),
-        actionButton("sec_reset", "Reset",
+        cops_action_button("sec_reset", "Reset",
                      icon = icon("rotate-left"), class = "btn btn-sm btn-default",
                      title = "Discard unsaved edits and reload the last applied rules from security.yml"))),
     cops_config_panel(
@@ -394,7 +394,7 @@ cops_admin_audit_filters <- function(actor_label = "Actor") {
       selectize = FALSE, width = "140px"),
     textInput("admin_audit_search", "Search", value = "",
               placeholder = "target or reason contains…", width = "200px"),
-    actionButton("admin_audit_refresh", "Refresh", icon = icon("sync"),
+    cops_action_button("admin_audit_refresh", "Refresh", icon = icon("sync"),
                  class = "btn btn-sm btn-default"))
 }
 
@@ -508,7 +508,7 @@ cops_admin_backup_ui <- function() {
       uiOutput("cops_backup_status"),
       uiOutput("cops_backup_table"),
       div(class = "cops-config-panel-footer",
-        actionButton("cops_backup_refresh", "Refresh",
+        cops_action_button("cops_backup_refresh", "Refresh",
                      icon = icon("sync"), class = "btn btn-sm btn-default"),
         cops_action_button("cops_backup_create", "Create backup",
                            icon = icon("plus"),

@@ -73,7 +73,7 @@ cops_admin_assets_ui <- function() {
               actionButton("cfg_inv_add", "Add asset",
                            class = "btn btn-sm btn-primary",
                            icon = icon("plus")),
-              actionButton("cfg_inv_refresh", "Refresh",
+              cops_action_button("cfg_inv_refresh", "Refresh",
                            class = "btn btn-sm btn-default",
                            icon = icon("sync")),
               cops_admin_bulk_menu(
