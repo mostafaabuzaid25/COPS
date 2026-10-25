@@ -14,6 +14,11 @@ path <- Sys.getenv("COPS_RACKS")
 snapshot_path <- file.path(Sys.getenv("COPS_COLLECTION_DIR"),"merged","all.rds")
 before <- readRDS(snapshot_path)
 con <- cops_registry_db()
+# The legacy base seed writes these asset rows directly, without the identity
+# aliases normally registered by enrollment. Add the canonical aliases through
+# the real registry API so the actual drawer can resolve their full Agent data.
+for(name in c("node340","node341"))
+  cops_registry_add_alias(paste0("as-",name),name,"fixture","authoritative",con)
 placements_before <- DBI::dbGetQuery(con,"SELECT asset_id,rack,ru,height FROM rack_placements ORDER BY asset_id")
 cops_registry_close(con)
 defs <- list(
@@ -80,7 +85,12 @@ nodes <- lapply(defs,function(d) {
       inlet_temp_c=metric(22.25,"C"),cpu_temp_max_c=metric(54.5,"C"),
       sdr=list(raw=sdr),collected_at=now),
     ssh=list(status="reachable",collected_at=now),
-    gpu=list(status=if(d$gpus>0)"ok"else"not_applicable",devices=gpu_devices),
+    gpu=if(d$gpus>0)list(status="ok",devices=gpu_devices,count=d$gpus,
+      model="NVIDIA A100-SXM4-40GB",driver_version="fixture-driver",
+      cuda_version="fixture-CUDA",utilization_pct=metric(33.625,"%"),
+      utilization_max_pct=67.25,temperature_max_c=62,
+      power_total_w=metric(212.5,"W"))else
+      list(status="not_applicable",devices=list()),
     slurm=list(status="collected",state="IDLE",state_base="IDLE",state_flags=list(),
       partitions="ui-test",active_jobs=0L,users=list(),collected_at=now),
     services=list(status="COLLECTED",services=list()),
@@ -110,7 +120,8 @@ canonical <- DBI::dbGetQuery(con,
  "SELECT a.canonical_hostname,a.profile,p.rack,p.ru,p.height FROM assets a JOIN rack_placements p ON p.asset_id=a.asset_id WHERE p.rack='MC-HW' ORDER BY a.canonical_hostname")
 cops_registry_close(con)
 old_after <- placements_after[match(placements_before$asset_id,placements_after$asset_id),,drop=FALSE]
-rownames(old_after) <- rownames(placements_before)
+rownames(old_after) <- NULL
+rownames(placements_before) <- NULL
 jsonlite::write_json(list(before=placements_before,after=placements_after,
   comparison=all.equal(placements_before,old_after)),
   file.path(work,"hardware-placement-audit.json"),auto_unbox=TRUE,pretty=TRUE,null="null")

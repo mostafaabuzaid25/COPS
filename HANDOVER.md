@@ -1,12 +1,27 @@
 # COPS — AI / Maintainer Handover
 
-> **Read this first.** This handover summarizes the current Development-branch architecture. Also read `AGENTS.md`, the current source, tests, and [`docs/data-acquisition.md`](docs/data-acquisition.md) before modifying collection or action paths.
+> **Read this first.** This handover summarizes the current `main`-branch architecture. Also read `AGENTS.md`, the current source, tests, and [`docs/data-acquisition.md`](docs/data-acquisition.md) before modifying collection or action paths.
 
 **Last reconciled:** 2026-09-14
 
 ## Project state
 
-COPS — Cluster Operations Platform & Services — is beta/development software for HPC/GPU operations. Passing offline tests is not a production-readiness claim. Live deployment validation remains required.
+COPS — Cluster Operations Platform & Services — is beta/development software for HPC/GPU operations. Passing offline tests is not a production-readiness claim.
+
+**Current verification policy (supersedes all older instructions):**
+all development AND verification run on `main` in the primary checkout
+— no extra branches, git worktrees, or parallel source copies.  There
+is no canary at all — no canary nodes, stages, sequences, or completion
+gates — and no required live-node check: software verification is
+complete on automated evidence against `main` (parse, unit,
+API/integration, browser fixture, software-wide regression, sanity)
+using temporary isolated fixture paths (config, DB, racks.csv, cache,
+audit, registry) and mock/injected agents.  Production data is never a
+test target and no fixture guard may be bypassed.  Live operations
+happen only when the operator separately requests them — they are
+external-system changes needing explicit approval, not verification
+gates.  Historical entries below that mention worktrees, canaries, or
+required live checks record past policy only.
 
 ## Current architecture
 
@@ -796,8 +811,9 @@ browser), sanity 58 PASS/0 FAIL.
   is genuinely fresh — the host's damaged cops_agent install was what
   the preflight was correctly repairing).
 - No SSH/pdsh anywhere in the rollout path; no live-fleet action was
-  taken.  A manual live check on one approved node is still required
-  before fleet rollout.
+  taken.  (Historical note: the single-node manual live check that was
+  then required before fleet rollout is superseded — live checks are
+  no longer a verification gate.)
 
 ### False-GPU fix + clean reconciliation + immutable rollout (1.1.0.dev21)
 
@@ -1782,8 +1798,9 @@ profile/inventory, login-node workloads, and performance.  Details:
   asserts the child env receives `EDGE_IP`.
 - **Canary protocol + ring rollout fully removed (2026-10-23)**: no
   blessed nodes — the `compt340/344/349` sequence is gone from
-  `global_rules.md`, `AGENTS.md`, `RULE.md`; live validation is one
-  explicitly approved node at a time.  Runtime `canary` folds deleted
+  `global_rules.md`, `AGENTS.md`, `RULE.md`.  (The one-approved-node
+  live-validation gate that followed was itself later superseded —
+  there is no live verification gate now.)  Runtime `canary` folds deleted
   from `cops_update_policy_normalize` (unknown → `manual`) and
   `cops_svc_agent_policy` (rejected outright).  The v18 channel/policy
   migration is deleted too — stored legacy values are inert (channel

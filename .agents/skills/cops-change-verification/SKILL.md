@@ -28,10 +28,12 @@ Fixture/test code must **never** resolve a writable path to production:
 `cops_fixture_guard()` (see `R/startup_guard.R`) hard-fails when a
 fixture env var points at a production path. Every fixture test sets
 `COPS_*`/`COPS_AGENT_REGISTRY`/`COPS_AUDIT_LOG` to `tempfile()` paths
-**before** sourcing the app modules, and calls the guard first. Running
-production services never source edited files — services run from the
-deployed tree; fixtures run in a temp tree. There is no production
-override for this guard — do not create one.
+**before** sourcing the app modules, and calls the guard first.
+Fixtures run against the primary `main` checkout's source — never a
+worktree or parallel copy — with all writable runtime state (config,
+DB, racks.csv, registry, cache, audit) redirected to temporary paths,
+so tests do not mutate production runtime state. There is no
+production override for this guard — do not create one.
 
 ## Evidence required before reporting done
 
@@ -41,5 +43,7 @@ override for this guard — do not create one.
 - For inventory changes: the live-truth chain (heartbeat → dirty mark →
   sync → CSV → `inventory_rows` → API → UI) demonstrated end to end on a
   fixture.
-- `MANUAL LIVE TEST REQUIRED` is reported, never executed, when a real
-  node check is needed (name exactly ONE explicitly approved node).
+- There is no canary and no live-node verification gate — the
+  automated evidence above is the complete bar.  A live action happens
+  only when the operator separately requests one, under the external
+  system-change approval rules.

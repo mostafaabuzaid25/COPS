@@ -31,6 +31,10 @@ async function navigate(page,value){
     const link=page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first();await link.waitFor({state:'visible',timeout:45000});await link.click();
     await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
     const drawer=page.locator('.modal.in [data-cops-user-drawer]');
+    // Capture the actual hero independently of the retained modal scroll position.
+    await drawer.evaluate(el=>{for(let node=el;node;node=node.parentElement)if(node.scrollTop)node.scrollTop=0;});
+    const destination=path.join(OUT,mode,String(width));fs.mkdirSync(destination,{recursive:true});
+    await page.screenshot({path:path.join(destination,'hero.png'),fullPage:false});captures.push({mode,width,tab:'hero',path:mode+'/'+width+'/hero.png'});
     check(mode+'/'+width+': real username opens canonical user',await drawer.getAttribute('data-cops-user-drawer')===reference.user.canonical_user_id);
     const identity=await drawer.innerText();
     check(mode+'/'+width+': identity/reputation facts match canonical store',[reference.user.display_name,reference.user.email,reference.user.department,'Reputation Credit','88','Pending review','Credits deducted'].every(s=>identity.includes(String(s))),identity.slice(0,1500));
@@ -40,14 +44,15 @@ async function navigate(page,value){
      await page.waitForTimeout(200);
      const state=await drawer.evaluate(el=>{
       const active=el.querySelector('.tab-pane.active'),modal=el.closest('.modal-content');
-      return{activeText:active?.innerText||'',sourceText:active?.textContent||'',headers:[...active.querySelectorAll('th')].map(x=>x.textContent.trim()),controls:[...el.querySelectorAll('button,input,select')].map(x=>({id:x.id,label:x.textContent.trim(),type:x.type,disabled:x.disabled})),documentOverflow:Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)-innerWidth,modalOverflow:modal.scrollWidth-modal.clientWidth};
+      const kv=active.querySelector('table.cops-kv');
+      return{activeText:active?.innerText||'',sourceText:active?.textContent||'',headers:[...active.querySelectorAll('th')].map(x=>x.textContent.trim()),controls:[...el.querySelectorAll('button,input,select')].map(x=>({id:x.id,label:x.textContent.trim(),type:x.type,disabled:x.disabled})),documentOverflow:Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)-innerWidth,modalOverflow:modal.scrollWidth-modal.clientWidth,kv:kv?{display:getComputedStyle(kv).display,width:kv.getBoundingClientRect().width,available:active.clientWidth}:null};
      });
      const prefix=mode+'/'+width+'/'+tab;
      if(tab==='profile')check(prefix+': every identity field and unit retained',['Title','Department','UID / GID','Primary group','Groups','Slurm','Clusters','Identity verified','1001/1001','ui-research','2 running, 1 pending'].every(s=>state.sourceText.includes(s)),state.activeText);
+     if(tab==='profile')check(prefix+': identity table occupies available width',state.kv?.display==='table'&&Math.abs(state.kv.width-state.kv.available)<=1,JSON.stringify(state.kv));
      if(tab==='warnings')check(prefix+': full suppressed-notice history retained',JSON.stringify(state.headers)===JSON.stringify(['Queued','Template','Severity','Credit','Origin','Status'])&&state.activeText.includes('user_cpu_violation')&&state.activeText.includes('Suppressed')&&state.activeText.includes('88'),state.activeText);
      if(tab==='history')check(prefix+': incident and credit ledger retain source facts',[reference.policy_label,'Synthetic historical adjustment','-12','100','88'].every(s=>state.sourceText.includes(s)),state.activeText);
      check(prefix+': bounded page and modal width',state.documentOverflow<=1&&state.modalOverflow<=1,JSON.stringify({document:state.documentOverflow,modal:state.modalOverflow}));
-     const destination=path.join(OUT,mode,String(width));fs.mkdirSync(destination,{recursive:true});
      await page.screenshot({path:path.join(destination,tab+'.png'),fullPage:false});fs.writeFileSync(path.join(destination,tab+'.json'),JSON.stringify(state,null,2));captures.push({mode,width,tab,path:mode+'/'+width+'/'+tab+'.png'});
     }
     const labels=await drawer.locator('.cops-usercard-actions button').allTextContents();

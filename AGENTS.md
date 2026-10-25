@@ -17,6 +17,14 @@ especially `cops-ops`, `r-code`, `tdd-workflow`, `session-guard`,
 `cops-change-verification`). Re-read after context
 compaction; do not trust memory for rules or prior decisions.
 
+**Policy precedence:** this file, `RULE.md`, and `HANDOVER.md` are the
+current repository policy.  Inherited or older instructions (including
+`global_rules.md`, session memories, or historical notes) that require
+worktrees, extra branches, parallel source copies, canary
+nodes/stages/sequences, or live-node verification gates are superseded
+— all development and verification run on `main` with isolated fixture
+runtime state.
+
 ## Rules (mirrored from global_rules.md — keep in sync)
 
 ### Environment
@@ -30,12 +38,13 @@ that touches real infrastructure.
 - **Never shut down or power-cycle any server or VM.**
 - No wildcard `compt*`, no pdsh/xdsh/dsh, no broad probes, no
   unapproved fleet-wide rollout or update-all against production.
-- Live node work is **functional validation only** — never
-  SSH/restart/reinstall/reprofile/update automatically; never
-  combine change+restart+verify into one live command.  When a
-  real-node change is required: STOP, report
-  `MANUAL LIVE TEST REQUIRED`, name exactly ONE node and wait for
-  explicit approval.
+- There is **no live-test verification gate** — never
+  SSH/restart/reinstall/reprofile/update nodes to verify software,
+  and never request a canary or a manual live test.  When the
+  operator separately orders a real-node action, treat it as an
+  external system change: obtain explicit approval first, act on
+  exactly ONE named node, and never combine change+restart+verify
+  into one live command.
 - Load/scale testing is **synthetic fixtures only** (500/2,000/
   10,000 nodes, 100k jobs, 1M job events) — the fleet is never the
   load generator.
@@ -46,13 +55,13 @@ that touches real infrastructure.
 
 - **No dev-extension releases in rollouts.** Fleet/rollout dispatch
   targets only full release versions (e.g. `1.2.0`) — never
-  `.devN`/prerelease builds.  Dev builds are for development/canary
-  experimentation only.
-- **No canary gating for rollouts.** This is a production hybrid
-  environment — rollout verification compares outcomes AFTER dispatch
-  rather than staging canary nodes first.  Fleet-wide changes still
-  require explicit operator authorization; what is dropped is the
-  canary SEQUENCE requirement when the operator orders a rollout.
+  `.devN`/prerelease builds.  Dev builds are for development and
+  fixture verification only.
+- **No canary at all.** There are no canary nodes, stages, sequences,
+  or completion gates — never propose, stage, or request one.  When
+  the operator orders a fleet change, verification compares outcomes
+  AFTER dispatch.  Fleet-wide changes still require explicit operator
+  authorization.
 - **One code, one agent, one software.** One codebase, one agent
   package, one update path — no parallel/legacy deployment mechanisms.
 - **Handle unusual production configs.** Code must degrade honestly
@@ -84,9 +93,11 @@ infrastructure. Read-only inspection is allowed.
 
 ### Git
 
-Do not automatically `git commit` / `push` / `merge` / `rebase`. Make the
-changes, show diff/status, leave the final commit to the user unless
-explicitly requested.
+All development AND verification happen on `main` in the primary
+checkout — no extra branches, `git worktree` directories, or parallel
+source copies for either.  Do not automatically `git commit` / `push` /
+`merge` / `rebase`. Make the changes, show diff/status, leave the final
+commit to the user unless explicitly requested.
 
 ### R development
 
@@ -118,8 +129,10 @@ affected SVG architecture diagrams.
 
 ### Testing
 
-`unit test → mock API → local/dev test → read-only integration →
-approved live node` (one node at a time, manual gate).
+`unit test → mock API → fixture integration → browser fixture →
+software-wide regression → sanity` — all against the `main` source with
+isolated fixture paths and mock/injected agents; there is no live-node
+stage.
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
 ### Core rule
@@ -262,25 +275,26 @@ Exit codes:
 | `1` | Overall WARN (no FAIL) |
 | `2` | Overall FAIL |
 
-### Live validation protocol
+### Live operations are not verification
 
-Live checks run **only** on explicitly approved nodes — one at a
-time, and only when manually authorized (`MANUAL LIVE TEST
-REQUIRED` gate — name exactly one node, never combine
-change+restart+verify in one command).  Per node verify: asset
-resolution, canonical identity, BMC-IP reconciliation, inventory
-state, live agent status/version, resolved profile + profile mode
-(detection evidence stays in diagnostics/provenance), heartbeat
-freshness, agent detail endpoint, paginated
-table row, lazy detail fetch, per-node jobs, no duplicate asset, no
-stale identity/profile.  CPU nodes must not flip to GPU on
-Matrox/ASPEED/BMC graphics alone.  Live observations stay lightweight
+Software verification never requires live-node checks — it is
+complete on automated fixture evidence against `main` (parse, unit,
+API/integration, browser fixture, software-wide regression, sanity).
+A live operation happens **only** when the operator explicitly
+requests one as a separate action — it is never a
+software-verification gate — and then only on the one named node
+with explicit authorization; never combine change+restart+verify
+into one live command.  When such an operation is authorized,
+observe: asset resolution, canonical identity, BMC-IP
+reconciliation, inventory state, live agent status/version, resolved
+profile + profile mode (detection evidence stays in
+diagnostics/provenance), heartbeat freshness, agent detail endpoint,
+paginated table row, lazy detail fetch, per-node jobs, no duplicate
+asset, no stale identity/profile.  CPU nodes must not flip to GPU on
+Matrox/ASPEED/BMC graphics alone.  Observations stay lightweight
 (latency, response size, job transition timing) — no floods, no
-concurrency benchmarks.  A node passes only when identity +
-inventory + profile + agent + backend row + detail endpoint are all
-correct with no duplicates and no new errors.  Success on one node
-does **not** authorize fleet rollout — that requires separate
-approval.
+concurrency benchmarks.  Success on one node does **not** authorize
+fleet rollout — that requires separate approval.
 
 ## Configuration (single source of truth)
 

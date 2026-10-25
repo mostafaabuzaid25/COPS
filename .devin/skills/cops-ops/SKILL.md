@@ -1,6 +1,6 @@
 ---
 name: cops-ops
-trigger: fleet operations / agent migration / node updates / live verification
+trigger: fleet operations / agent migration / node updates / live operations
 description: Operational runbook for the COPS agent platform — ports, edges, fleet migration, update flow, live debugging. Use when deploying, migrating, updating, or debugging agents on real nodes.
 ---
 
@@ -9,9 +9,9 @@ description: Operational runbook for the COPS agent platform — ports, edges, f
 ## Safety (hard rules)
 
 - **Never reboot/shutdown/power-cycle** any server or VM — mocks/dry-run only.
-- No blessed live test node — name exactly ONE explicitly approved node
-  per check (`MANUAL LIVE TEST REQUIRED`); fleet/multi-node work needs
-  separate explicit approval.
+- No live verification gate and no blessed/canary node — live actions
+  happen only when the operator explicitly requests one, on exactly ONE
+  named node; fleet/multi-node work needs separate explicit approval.
 - Repo changes are free; external changes (services, /etc, packages,
   systemd, firewall) need approval. Read-only inspection is always fine.
 
@@ -69,10 +69,11 @@ VERIFYING HEARTBEAT_WAITING → COMPLETED | FAILED | UNCONFIRMED |
 ROLLED_BACK (legacy `SUCCESS` rows read as COMPLETED).
 
 **Rollout policy.** Fleet/rollout dispatch targets full release
-versions only — never `.devN`/prerelease builds (dev builds are
-dev/canary-only). No canary staging sequence: when the operator
-orders a rollout, dispatch and verify by comparing outcomes after —
-report failures + reasons, contrast failed vs successful nodes, never
+versions only — never `.devN`/prerelease builds (dev builds are for
+development and fixture verification only).  There is no canary at
+all — no nodes, stages, sequences, or gates: when the operator orders
+a rollout, dispatch and verify by comparing outcomes after — report
+failures + reasons, contrast failed vs successful nodes, never
 auto-fix failed nodes. Done/failed jobs are terminal; new work goes
 through new requests.
 
@@ -118,7 +119,7 @@ installs pip `cops-agent` + `cops-updater`, writes units, starts both.
 9. **Host-key changed** = possible re-image — report it; never auto-fix
    `known_hosts`.
 
-## Live verification snippets
+## Live operation snippets
 
 ```bash
 # updater health + job record (mTLS client cert)

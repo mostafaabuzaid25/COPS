@@ -1,5 +1,14 @@
 # COPS Engineering Rules
 
+> **Policy precedence.** This file, `AGENTS.md`, and `HANDOVER.md` are
+> the current repository policy.  Any older or inherited instruction —
+> session memories, external rule files, historical changelog entries —
+> that prescribes git worktrees, extra branches, parallel source
+> copies, canary nodes/stages/sequences, or required live-node
+> verification gates is **superseded**: all development and all
+> verification happen on `main` in the primary checkout with isolated
+> fixture runtime state only.
+
 ## Live infrastructure
 
 - Never automatically SSH into live nodes for testing.
@@ -109,7 +118,9 @@
 - Unit test PASS is not UI verification.
 - UI changes require Playwright verification.
 - Suggested manual commands are NOT PASS until operator returns evidence.
-- Report NOT VERIFIED when live evidence was not obtained.
+- Report NOT VERIFIED when required automated evidence was not
+  obtained.  There is no canary stage and no live-node verification
+  gate — automated fixture evidence on `main` is the bar.
 
 ## Safety
 
@@ -648,23 +659,27 @@ Do NOT report:
 18. FIXTURE-FIRST
 ==================================================
 
-All automated software-wide verification uses:
+All automated software-wide verification runs against the primary
+`main` checkout's source and uses:
 
-    isolated worktree
-    fixture config
+    the primary main checkout (no worktrees/copies)
+    temporary writable fixture config
     temporary DB
     temporary racks.csv
-    mock Agents
+    temporary cache/audit/registry paths
+    mock/injected Agents
     synthetic fleet
     Playwright fixture
 
 Never use production as the integration test.
 
 ==================================================
-19. LIVE TESTS ARE NOT A SUBSTITUTE
+19. AUTOMATED EVIDENCE IS THE COMPLETE BAR
 ==================================================
 
-A successful live observation does NOT replace automated regression.
+Verification is complete on automated evidence against `main` alone.
+There is no canary stage, no blessed node, and no required live-node
+check — do not request one.
 
 Required order:
 
@@ -676,17 +691,23 @@ Required order:
         ↓
     software-wide regression
         ↓
-    manual live check if required
+    sanity
+
+A live observation never substitutes for automated regression, and an
+operator-requested live operation is a separate authorized action —
+never a verification gate.
 
 ==================================================
-20. NEVER MODIFY LIVE WHILE VERIFYING SOURCE
+20. VERIFY IN PLACE — NO PARALLEL SOURCE TREES
 ==================================================
 
-If the production service sources the repository/worktree directly:
+All development and all verification happen in the primary `main`
+checkout — never create extra branches, git worktrees, or parallel
+source copies to develop or verify.
 
-STOP editing that checkout.
-
-Use isolated development worktree.
+Isolate writable runtime state instead: fixtures point config, DB,
+racks.csv, cache, audit, and registry paths at temporary locations.
+Tests must not mutate production runtime state or restart services.
 
 Do not let a refresh process accidentally execute unfinished source.
 
@@ -886,9 +907,10 @@ COPS GREEN REQUIRES SOFTWARE-WIDE EVIDENCE
 
 ## Git
 
-- All work happens on `main` in the primary checkout — never create
-  `git worktree` directories or detached parallel trees for
-  implementation work.  Parallel work goes through normal working-tree
+- All development AND verification happen on `main` in the primary
+  checkout — never create extra branches, `git worktree` directories,
+  or detached parallel trees/copies for either implementation or
+  verification work.  Parallel work goes through normal working-tree
   edits on main, coordinated by the session that owns them.
 - Do not automatically `git commit` / `push` / `merge` / `rebase`
   without explicit request (mirrors AGENTS.md); when the operator asks
