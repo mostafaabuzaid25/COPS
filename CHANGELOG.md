@@ -13,6 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Reports tab retired from global navigation
+
+- The main-nav **REPORTS** tab is retired. Its only unique surface — the
+  two published assessment artifacts (Data Center + Network, HTML/PDF) and
+  the Regenerate action — moved to **Config → Reports** (Administration
+  Center → *Operations & Recovery → Reports*; legacy Config tabset →
+  **Reports** tab). The read gate (`inventory:view`) and regenerate gate
+  (`collection:run`) are unchanged.
+- `?tab=Reports` redirects in-place to `?tab=Config&section=Reports`
+  (browser Back/Forward keep working); stale stored navigation state
+  normalizes to Config.
+- Backend reporting is untouched: `bin/cops-report-prewarm` housekeeping,
+  the curated `/reports/` artifact resource, `reports:read` job types, and
+  weekly/digest email reporting all remain.
+
 ### Swallowed-write visibility sweep (batch 2)
 
 - **Maintenance funnel and reconcile ticks**: `cops_identity_import_inventory`,

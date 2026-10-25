@@ -324,7 +324,12 @@ cops_notify_delivery_filterbar <- function() {
         `data-delivery-status` = "SUPPRESSED", "Suppressed"),
       tags$button(type = "button", class = "cops-admin-chip",
         `data-delivery-status` = "ALL", `data-delivery-range` = "24h",
-        "Recent (24h)")))
+        "Recent (24h)")),
+    # Static honesty note — outside the lazy panel so it shows even when the
+    # outbox cannot be read.
+    div(class = "cops-muted cops-notify-acceptance-note",
+      icon("circle-info"),
+      " Transport acceptance by local sendmail confirms submission only — it is not an inbox-delivery guarantee."))
 }
 
 cops_notify_delivery_type_select <- function(current, template_choices) {

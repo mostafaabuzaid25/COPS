@@ -2823,7 +2823,7 @@ async function waitBadge(page, re, timeout) {
   check('old ?tab=Reports URL redirects to Config → Reports',
         /tab=Config/.test(redir) && /section=Reports/.test(redir), redir);
   let repState = { active: false, cards: 0, regen: false };
-  for (let i = 0; i < 20 && !repState.active; i++) {
+  for (let i = 0; i < 30 && !(repState.active && repState.cards === 2); i++) {
     await page.waitForTimeout(700);
     repState = await evalSafe(page, () => {
       const legacy = document.querySelector(
@@ -2835,7 +2835,7 @@ async function waitBadge(page, re, timeout) {
         cards: document.querySelectorAll('.cops-report-card').length,
         regen: !!document.getElementById('regenerate_reports')
       };
-    }, { active: false, cards: 0, regen: false }, 8000);
+    }, repState, 8000);
   }
   check('Reports section activated under Config', repState.active);
   check('migrated report cards render', repState.cards === 2,

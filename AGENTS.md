@@ -175,6 +175,11 @@ Rscript --vanilla tests/test-notification-engine.R
 Rscript --vanilla tests/test-notification-ui.R
 Rscript --vanilla tests/test-docs.R
 Rscript --vanilla tests/test-docs-ui.R
+Rscript --vanilla tests/test-report.R            # data center report + nav-order contract
+Rscript --vanilla tests/test-network-report.R    # network report artifact/download
+Rscript --vanilla tests/test-public-reports.R    # public report boundary + allowlist
+Rscript --vanilla tests/test-reports-retirement.R # Reports tab retirement/redirect contract
+Rscript --vanilla tests/test-app-authorization.R # app wiring capability contract
 Rscript --vanilla tests/test-public-docs.R
 node --check www/network-topology.js
 node --check www/docs.js

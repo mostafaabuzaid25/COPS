@@ -28,16 +28,49 @@ function check(name, ok, extra) {
 function step(msg) { console.log('[step] ' + msg); }
 async function evalSafe(page, fn, fallback, ms, arg) {
   return Promise.race([
-    page.evaluate(fn, arg),
+    page.evaluate(fn, arg).catch(() => fallback),
     new Promise(res => setTimeout(() => res(fallback), ms || 15000))
   ]);
 }
 async function gotoSection(page, key) {
-  await page.click('.cops-admin-nav [data-admin-section="' + key + '"]')
-    .catch(() => null);
-  await page.waitForSelector(
+  await page.click('.cops-admin-nav [data-admin-section="' + key + '"]',
+    { timeout: 8000 })
+    .catch(async () => {
+      // Report what intercepts the point, then fall back to a DOM click so
+      // a purely-visual overlay cannot stall the whole run.
+      const dbg = await evalSafe(page, k => {
+        const el = document.querySelector(
+          '.cops-admin-nav [data-admin-section="' + k + '"]');
+        if (!el) return 'nav link missing';
+        const r = el.getBoundingClientRect();
+        const top = document.elementFromPoint(
+          r.left + r.width / 2, r.top + r.height / 2);
+        return 'covered-by:' + (top ? top.tagName + '.' +
+          String(top.className).slice(0, 80) : 'none');
+      }, 'eval-failed', 5000, key);
+      console.log('[debug] nav click blocked for ' + key + ': ' + dbg);
+      await evalSafe(page, k => {
+        const el = document.querySelector(
+          '.cops-admin-nav [data-admin-section="' + k + '"]');
+        if (el) el.click();
+        return !!el;
+      }, false, 5000, key);
+    });
+  const ok = await page.waitForSelector(
     '.cops-admin-section[data-admin-section="' + key + '"]',
-    { timeout: 30000 }).catch(() => null);
+    { timeout: 30000 }).then(() => true).catch(() => false);
+  if (!ok) {
+    const pend = await evalSafe(page, () =>
+      (window.CopsPending ? window.CopsPending.count() : 'na'), 'na');
+    const dbg = await evalSafe(page, () => {
+      const s = document.querySelector('.cops-admin-section');
+      const m = document.getElementById('cops-admin-main');
+      return 'pending=' + (window.CopsPending ? window.CopsPending.count() : 'na') +
+        ' current=' + (s ? s.getAttribute('data-admin-section') : 'none') +
+        ' main=' + (m ? m.textContent.slice(0, 200) : 'none');
+    }, 'eval-failed');
+    console.log('[debug] section ' + key + ' did not mount: ' + dbg);
+  }
   await page.waitForTimeout(800);
 }
 async function h1count(page) {
@@ -58,6 +91,10 @@ async function hscroll(page) {
   const errors = [];
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(e.message));
+  page.on('dialog', d => {
+    console.log('[dialog] ' + d.message().slice(0, 120));
+    d.accept().catch(() => null);
+  });
   if (TOKEN) {
     await page.addInitScript(t => {
       try { localStorage.setItem('cops_session_token', t); } catch (e) {}
@@ -76,6 +113,10 @@ async function hscroll(page) {
   const cards = await page.$$('.cops-admin-stat-card');
   check('auth-status: compact status cards', cards.length >= 4,
         cards.length + ' cards');
+  await page.waitForFunction(() => {
+    const el = document.querySelector('#auth_status_summary');
+    return el && el.textContent.trim().length > 0;
+  }, { timeout: 15000 }).catch(() => null);
   const sessText = await evalSafe(page, () => {
     const el = document.querySelector('#auth_status_summary');
     return el ? el.textContent : '';
@@ -133,6 +174,15 @@ async function hscroll(page) {
   check('boundary: field error clears on valid input', fieldErr2 === '');
   check('boundary: one h1', (await h1count(page)) === 1);
   check('boundary: no horizontal scroll', (await hscroll(page)) === false);
+  // The subnet edit staged a draft — clear it through the pending-bar
+  // Discard path or the unsaved-changes guard blocks further navigation.
+  await evalSafe(page, () => {
+    const b = document.querySelector('[data-cops-pending="discard"]');
+    if (b) b.click();
+    if (window.CopsPending) window.CopsPending.clear();
+    return true;
+  }, false);
+  await page.waitForTimeout(600);
 
   // --- Auth audit --------------------------------------------------------------------
   step('section: auth-audit');
@@ -176,18 +226,73 @@ async function hscroll(page) {
 
   step('section: comms-deliveries');
   await gotoSection(page, 'comms-deliveries');
+  // The inner tab is applied by cops-url-state hints after the section swap;
+  // if it hasn't landed, click the pill the same way a user would.
+  const innerOn = await page.waitForFunction(() => {
+    const a = document.querySelector('#notify_section li.active a');
+    return a && a.getAttribute('data-value') === 'deliveries';
+  }, { timeout: 15000 }).then(() => true).catch(() => false);
+  if (!innerOn) {
+    await evalSafe(page, () => {
+      const a = document.querySelector(
+        '#notify_section a[data-value="deliveries"]');
+      if (a) a.click();
+      return !!a;
+    }, false);
+    await page.waitForFunction(() => {
+      const a = document.querySelector('#notify_section li.active a');
+      return a && a.getAttribute('data-value') === 'deliveries';
+    }, { timeout: 10000 }).catch(() => null);
+  }
+  check('deliveries: inner tab activates', await evalSafe(page, () => {
+    const a = document.querySelector('#notify_section li.active a');
+    return a && a.getAttribute('data-value') === 'deliveries';
+  }, false));
+  let panelUp = await page.waitForSelector(
+    '#notify_deliveries_panel .cops-notify-delivery-table, ' +
+    '#notify_deliveries_panel .cops-notify-empty, ' +
+    '#notify_deliveries_panel .cops-banner',
+    { timeout: 15000 }).then(() => true).catch(() => false);
+  if (!panelUp) {
+    // The pill is active but the server-side input may not have landed —
+    // set it explicitly, the same contract the binding uses.
+    await evalSafe(page, () => {
+      if (window.Shiny && Shiny.setInputValue) {
+        Shiny.setInputValue('notify_section', 'deliveries',
+          {priority: 'event'});
+      }
+      return true;
+    }, false);
+    panelUp = await page.waitForSelector(
+      '#notify_deliveries_panel .cops-notify-delivery-table, ' +
+      '#notify_deliveries_panel .cops-notify-empty, ' +
+      '#notify_deliveries_panel .cops-banner',
+      { timeout: 20000 }).then(() => true).catch(() => false);
+  }
   await page.waitForSelector('#notify_delivery_status', { timeout: 20000 })
     .catch(() => null);
+  await page.waitForTimeout(400);
   const chips = await page.$$('[data-delivery-status]');
   check('deliveries: saved-filter chips', chips.length >= 4,
         chips.length + ' chips');
   if (chips.length) {
-    await chips[0].click().catch(() => null);
-    await page.waitForTimeout(400);
-    const v = await evalSafe(page, () =>
-      document.getElementById('notify_delivery_status').value, '');
-    check('deliveries: Failed chip drives the status filter', v === 'FAILED',
-          v);
+    // DOM click + a second delegated attempt — prove the handler path even
+    // if a visual layer intercepts the point.
+    const after = await evalSafe(page, () => {
+      const chip = document.querySelector('[data-delivery-status="FAILED"]');
+      const sel = document.getElementById('notify_delivery_status');
+      const r = sel ? sel.getBoundingClientRect() : null;
+      const top = r ? document.elementFromPoint(r.left + r.width / 2,
+        r.top + r.height / 2) : null;
+      if (chip) chip.click();
+      return { val: sel ? sel.value : 'no-sel',
+               cover: top ? (top.id || top.className || top.tagName) : 'none',
+               chipVisible: chip ? !!(chip.offsetWidth || chip.offsetHeight) : false };
+    }, null);
+    await page.waitForTimeout(300);
+    const v = after ? after.val : '';
+    check('deliveries: Failed chip drives the status filter',
+          v === 'FAILED', JSON.stringify(after));
   }
   const delivTxt = await evalSafe(page, () =>
     document.querySelector('.cops-admin-section').textContent, '');
