@@ -1,88 +1,90 @@
-# Mission Control Pro (Light + Dark) — SWE Max / Codex / Devin Implementation Prompt
+# Mission Control Pro — Complete COPS Light/Dark Frontend Implementation
 
-**Repository:** `mostafaabuzaid25/COPS` on `Development` after reviewing the documentation branch `docs/mission-control-pro-ui-skill-20261025`.
+## Direct instruction to SWE / Devin / Codex
 
-**Mission:** Reproduce the **Mission Control Pro** light/dark preview's visual appearance **inside the current R Shiny COPS application**. Do this without removing, changing, hiding, simplifying, replacing, inventing or breaking **any** operational data or information, chart, telemetry, field, status, source identity, workflow, control, permission, table, graph, detail drawer, link, alert, report or export. Preserve the existing architecture and all backend/API contracts.
+Apply Mission Control Pro to the **entire current COPS application**, not just Configuration. **The user must be able to see the approved, fully reworked application at `https://cops.case.edu/` or a verified application URL**, after the required fixture tests and separately authorized release.
 
-## Mandatory skill activation
+Work on `mostafaabuzaid25/COPS` **main** per `RULE.md` §24. No side branches/worktrees; do not modify live infrastructure, bypass deployment approval, or claim code saved to GitHub means the site is updated.
 
-Read the following before making changes, in this order:
+### Primary task / mandatory references
 
-- `AGENTS.md`, `global_rules.md`, `RULE.md`
-- `.agents/skills/cops-mission-control-pro/SKILL.md` (**primary implementation contract**)
-- `.agents/skills/cops-ui-data-contract/SKILL.md`
-- `.agents/skills/cops-profile-contract/SKILL.md`
-- `.agents/skills/cops-theme-persistence/SKILL.md`
-- `.agents/skills/cops-change-verification/SKILL.md`
-- `.agent/skills/cops-ui-verification/SKILL.md`
-- `COPS_Brand_Kit_v1.1/COPS_AI_Agent_Brand_Brief_v1.1.txt`
+1. `RULE.md`, `AGENTS.md`, `global_rules.md`, `HANDOVER.md`
+2. `.agents/skills/cops-software-wide-deep-review/SKILL.md`
+3. `.agents/skills/cops-mission-control-pro/SKILL.md`
+4. `docs/prompts/COPS_SWE_SOFTWARE_WIDE_DEEP_REVIEW.md` (**canonical full system plan**)
+5. `docs/review/COPS_SCREENSHOT_OOB_UI_DEEP_REVIEW_2026-10-25.md`, all current `tests/ui/results/**/*.png` and current fixture-rendered UI.
+6. `.agent/skills/cops-ui-verification/SKILL.md`, `.agents/skills/cops-change-verification/SKILL.md`, `.agents/skills/cops-ui-data-contract/SKILL.md`, `.agents/skills/cops-theme-persistence/SKILL.md`, `COPS_Brand_Kit_v1.1/COPS_AI_Agent_Brand_Brief_v1.1.txt`.
 
-The **actual** live Shiny UI source is canonical for functionality and data. The previously shared Mission Control Pro light/dark HTML mockup is only the visual target; if supplied in the SWE workspace, study its layout, not its mocked content. Never embed fake values in COPS.
+**Do not stop at visual design notes. Make the actual R Shiny/CSS/JS source changes, keep every field, visualization, permission, filter, report and action working, and verify across all pages.**
 
-## Visual objective
+### Current navigation (verify actual `app.R` first)
 
-Implement a cohesive enterprise HPC operations console with a consistent top appbar, sticky horizontal tabs, compact hero headers, polished KPI rows, restrained cards, toolbars, dense accessible tables, physically accurate rack geometry, node full-screen drawer, network tree, notification controls, reports and administration navigation.
+1. Racks
+2. VMs
+3. Clusters
+4. Users & Workloads
+5. Hardware Issues
+6. Network Topology
+7. Jobs
+8. Documentation
+9. Config / Administration
 
-Dark: canvas `#0B1017`; surface `#121923`; raised `#192330`; border `#2B394A`; text `#F4F7FB`; muted `#9AA9BC`; active `#3B82F6`.
+Additional required sub-surfaces include Reports *within* Config, Fleet/Enrollment/Updates, BMC credentials, source collection, Auth/CAS/LDAP, Permissions/Audit, Notifications, user reputation/warning records, server/VM/PDU details, full Node drawer/SEL/Maintenance/Agent/History/Topology, setup wizard, login, global time machine and every modal.
 
-Light: canvas `#F3F7FB`; surface `#FFFFFF`; raised `#F9FBFE`; border `#D9E3EF`; text `#172638`; muted `#61768D`; active `#2463D8`.
+No separate Reports tab should be added merely because the older screenshot captures show it.
 
-Preserve official COPS rack logo and identity red `#D9252A` / blue `#155EEF`; preserve independent user-adjustable operational Slurm, health, profile, cluster, CPU, GPU, temperature and power colors. Inter/system UI text and JetBrains Mono for technical fields; sober consistent spacing/radii, AA contrast, keyboard focus and reduced motion.
+### Visual tokens
 
-## Hard requirements
+| Token | Dark | Light |
+| --- | --- | --- |
+| Canvas | `#0B1017` | `#F3F7FB` |
+| Surface | `#121923` | `#FFFFFF` |
+| Raised | `#192330` | `#F9FBFE` |
+| Border | `#2B394A` | `#D9E3EF` |
+| Primary text | `#F4F7FB` | `#172638` |
+| Secondary text | `#9AA9BC` | `#61768D` |
+| Accent | `#3B82F6` | `#2463D8` |
 
-1. **100% information and visualization parity:** All old facts shown in the old UI must remain rendered and retrievable in the redesigned UI with the same values, precision, units, meaning and source. No missing table columns, loss of details, clipped content without full-value access, fake totals, new zeros, lost tooltips/legends, broken pagination, detached metadata, broken links, or hidden actions.
-2. **100% interaction parity:** Keep every Shiny ID, server observer, role/capability boundary, selection, sort, filter, search, modal/drawer, edit/save validation, live refresh, error handling, history, active jobs, notifications and authorized action. No dummy frontend controls in actual application.
-3. **100% source authority:** Continue using Target Agent/API server data, SNMP infrastructure data, canonical inventory/profile/placement, current Slurm/job data, and real authorized collections. Keep null/unknown/offline/stale/not-collected/not-applicable/zero distinct.
-4. **No backend rewrite:** COPS stays R Shiny with its existing API-first and reverse-proxy-compatible architecture; don't touch canceled COPS-Python, schemas, auth, collection, Slurm/BMC semantics or production runtime.
-5. **No operational changes:** Do not reboot, power cycle, drain, retire, enroll, reprovision, change BMC configuration, alter networking, deploy or restart. Use isolated fixture data for tests. No automatic commit/push/merge from the implementation agent.
+Preserve COPS red/blue logo (`#D9252A` / `#155EEF`), and never override Slurm status colors, node profile palette, cluster colors or numerical heatmaps with brand accents. Fonts: Inter/system UI for readable interface and JetBrains Mono for technical values. 6–10 px radii, quiet borders, hierarchy by spacing and typography, accessible contrast, limited animation. Do not hide details for aesthetic simplicity.
 
-## Required audit before editing
+### Visual implementation requirements
 
-Enumerate all current outputs from `app.R`, `R/app_server.R`, `R/*_ui.R`, `www/*.css`, `www/*.js`, `www/cops-paged-table.js`, `R/read_models.R` and actual browser renders. Create a `before → after` parity matrix with:
+- **Shared shell:** compact responsive header, polished horizontal top nav, clear active states, honest snapshot/freshness, readable badges, persistent theme without initial flash; app URL/deep-link and auth consistency.
+- **Consistent components on every tab:** header/hero, KPI, cards, tables with internal scrolling and genuine paging, filters, buttons, selectize/dropdowns, forms, notifications, chart legends, loading/error/empty states, confirmation overlays, accessible focus and live regions. Visual tokens must be applied to real, dynamically rendered Shiny components.
+- **Racks:** all 8 view modes, precise rack/RU/unit geometry and side PDU rails, states/legends, telemetry, reports, paging, opening drawers.
+- **Nodes and agents:** rich hardware facts, CPU/GPU/thermal/network diagrams, Agent/BMC status with accurate source distinction, power/SEL/Maintenance role-dependent tabs, long details visible.
+- **Clusters, Workloads, Issues, Topology, Jobs:** **no** loss of source data, audit events, status flags, charts, filters, controls or tables. Tall job list should be bounded and internally paginated/virtualized without cutting data.
+- **Documentation and Config:** unify with same design language. Do not keep Admin as the only polished area.
+- **Plain English:** show `Login-node CPU usage`, `Severity: High · Dry-run mode: Off` instead of `login_cpu (cpu)`, `severity HIGH · dry_run no`; store/raw IDs unchanged.
+- **Fast busy feedback:** every async action shows instant local progress + server-backed terminal clearing, prevents duplicate dispatch, never freezes the whole Shiny page. Instant local navigation requires no spinner; lazy network output gets scoped loading state.
 
-`surface | permission | source file/API | visible fields (including units) | conditional states | controls/exports | baseline screenshot | dark screenshot | light screenshot | test result`
+### Non-negotiable preservation
 
-At minimum cover:
+Any authorized user must still access **exactly the same** operational truth: CPU, GPU, RAM, disk, temperature, power, BMC, SEL, Slurm, state, source timestamps, rack placement, source status, history, audit log, columns, exports and downloaded reports. Missing telemetry remains missing—not 0, healthy, or current. Do not change source API/schema/permission contracts to simplify UI. The Agent remains OS/compute telemetry, BMC/IPMI operations are OOB remote verified-BMC/FreeIPMI only, and infrastructure devices use SNMP where appropriate.
 
-- **App shell:** authenticated/unauthenticated login, CAS, COPS logo, time machine, freshness, global alerts, URL state, horizontal navigation.
-- **Racks:** all KPI fields, rack physical geometry, RU rows and zero-U PDU rails, status badges, Overview/Scheduler/Health/Power state/Thermal/Power draw/CPU/GPU modes, search, page navigation, 2/4/6/8 paging, PDFs, node opening and rack controls.
-- **VMs:** current conditional virtualization identity, inventory and full details.
-- **Clusters:** cluster/state filters, cards, capacity, node state table, active jobs, all table columns and badges.
-- **Users & Workloads:** Overview, Active Users, Processes & Workloads, Violations, Warning Center, Policies, individual user profile/warning/history and reputation.
-- **Hardware Issues:** every SEL event, severity, affected-node count, timestamps, search/filter/collection and node link.
-- **Network Topology:** discovery KPIs, subnets, interfaces, routes, BMC networks, health findings, search/filters, interactive network diagram, CSV/JSON exports and all detail fields.
-- **Reports:** data center/network HTML/PDF, generation status and freshness.
-- **Jobs:** all job lists, details/logs, controls, status, and active badge.
-- **Documentation:** all current contents and links.
-- **Config / Administration:** all groups (Infrastructure, Access & Security, Operations & Recovery, Communications, Appearance), including Fleet, Enrollment, Updates, inventory, BMC, notifications/rules/templates/delivery audit, color palettes, settings, pending changes.
-- **Full node drawer:** every current field, dynamically included tab (Overview, Agent, Cluster, Activity, Virtual Machines, History, Topology, Cluster/Groups or Group, Jobs, Services, SEL, Maintenance), all GPU/CPU/topology displays, diagnostics, audit and permissions.
+### Execution order (all modules required)
 
-Do not treat this list as exhaustive. Discover the actual source and include any additional fields.
+- Audit screenshots and source; capture fixture baseline for every tab in both modes; build field-and-click coverage manifest.
+- Refactor shared visual tokens/components and busy handler with no duplicate CSS design-system implementations.
+- Rework Racks + full node/PDU drawers.
+- Rework Clusters/VMs/Jobs.
+- Rework Workloads/User/Warn/Policies and Hardware Issues.
+- Rework Network Topology and all graphs/tables.
+- Rework Documentation, nested Administration, Notifications, Reports, Login and Setup.
+- Verify every touched screen, every field/interaction, light/dark and desktop/tablet/mobile (320,375,390,430,768,1024,1440,1920,2560).
+- Run entire fixture browser UI suite, affected R/Python/JS tests, OOB mock route tests, `node tests/test-mission-control-css.js`, `./bin/cops-ui-verify`, `./bin/cops-sanity-check`. Report actual pass/fail/skip, screenshots, and exact SHA/diff.
 
-## Execute in phases
+### Application URL validation, separate from tests
 
-**1. Foundation:** Audit selector conflicts and token ownership in `www/styles.css`, `www/design-system.css`, `www/theme.css` and per-feature CSS. Establish a clean dark/light token model mapped to existing `--cops-*` / `--cops-ds-*` usages. Preserve semantic palette configuration in `R/color_scheme.R`. Fix persistence: `www/theme.js` currently writes to localStorage but doesn't read that preference on load; `app.R` initializes light. Remove flash-of-wrong-theme, honor stored preference and Shiny dynamic rendering.
+After full fixture success, identify the existing approved release workflow and exact configured public app URL. If the responsible operator has **explicitly authorized** release and approved deployment access is available, use only that existing workflow. Verify served revision and HTML/CSS/JS cache-busting, login and Shiny WebSocket, then inspect each real app view at `https://cops.case.edu/` (or approved verified URL) in both themes via a non-destructive authenticated browser. Capture site screenshots and deployment evidence. Browser smoke is not license to change cluster/BMC/node state, and cannot replace fixture tests.
 
-**2. Shared shell:** Migrate appbar, top tabs, hero/KPIs, cards, forms, table shells, badges, banners, load/empty/error indicators and control hierarchy. Maintain currently bound IDs and functionality. Make accessibility and responsive behavior consistent.
+If deployment approval/access or browser access does not exist, do as much source/test work as possible, then report `IMPLEMENTED IN REPOSITORY — URL DELIVERY BLOCKED`, exact blocker, tested SHA and remaining authorization/release actions. **No claim of live visibility or complete deployment without evidence.**
 
-**3. All existing feature surfaces:** Progress incrementally through Racks + drawer → Clusters → VMs and Workloads → Hardware Issues → Network Topology → Reports/Jobs/Docs → Administration/Notifications/Appearance. For each: preserve full data/metadata, run targeted tests, compare browser DOM and screenshots dark/light before continuing.
+### Deliverables (create in docs/review)
 
-**4. Behavioral parity:** Validate each clickable workflow from DOM → Shiny/server handler → existing API/permission check → response → final UI. Test role-restricted, no-data, stale, offline, long hostnames, huge tables, slow refresh, dynamic rendering, modal focus/escape, paging and exports. Never test a destructive action on live infrastructure.
+- `UI_PARITY_MATRIX.md`: nine tabs + nested screens, field counts, every control, responsive, screenshots dark/light, evidence.
+- `APP_URL_DELIVERY.md`: public app URL, build SHA, authenticated read-only browser observations, date, screenshot filenames, and rollback details; or blocked status with explanation.
+- `GLOBAL_BUSY_STATE_TEST_MATRIX.md` and `UI_COPY_AUDIT.md`.
+- `DEEP_REVIEW_EXECUTION_RESULTS.md` and complete change/test log.
 
-**5. Final verification:** Run relevant R parse/syntax, JS syntax, `tests/test-racks-workspace-ui.R`, `tests/test-clusters-ui.R`, `tests/test-node-drawer-ui.R`, `tests/test-notification-ui.R`, `tests/test-theme-state.R`, `tests/test-http-api.R`, `./bin/cops-ui-verify`, `./bin/cops-sanity-check` and any other impacted tests actually found. Browser screenshots and DOM checks for *every* primary tab in **both** themes at 1920×1080 / 1440×900 / 768 / 390 px. Require zero unexplained browser console/page errors, no page-wide overflow except deliberately scrollable racks/tables, and no lost UI data fields.
-
-## Delivery / no-silent-loss gate
-
-Provide:
-1. The source-to-UI parity matrix (fields, controls, role scope, downloads).
-2. Actual, maintainable COPS frontend diff (not a static prototype).
-3. Before/after screenshots of both appearances and responsive views.
-4. Actual logs and pass/fail counts for executed tests.
-5. A `PRESERVED / CHANGED / NOT VERIFIED` report for each screen.
-6. Any deviations, information losses, or unverified cases for explicit approval.
-7. Updated documentation / diagrams if behavior or architecture truly changed.
-
-**Do not declare completion if a single existing data field, visualization, source detail, operational state, export, permission gate, or interactive workflow disappears.** If full browser testing isn't possible, say `UI NOT VERIFIED`. Do not deploy or commit implementation changes without explicit subsequent instruction.
-
-Begin with the phase-0 parity matrix, not CSS edits.
+**Your next response must indicate implemented code, current screen coverage, actual test evidence, whether the live app URL is verified, and the remaining work. No "complete" announcement after Config-only or token-only work. Continue until every surface is addressed, unless technically blocked; if blocked, disclose it rather than fabricating completion.**
