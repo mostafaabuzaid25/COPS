@@ -91,3 +91,35 @@ Real infrastructure change  → ask permission
 Reboot/shutdown             → never
 Git commit/push             → never automatically
 ```
+
+## Software-wide UI completion and approved URL visibility
+
+- For Mission Control Pro and any full frontend redesign, apply a single
+  polished, minimal, responsive light/dark design to **every** current
+  COPS top-level tab (Racks, VMs, Clusters, Users & Workloads,
+  Hardware Issues, Network Topology, Jobs, Documentation, Config),
+  plus all nested views, Reports inside Config, login/setup, drawers,
+  charts, tables, forms, alerts and modals. **Config-only is incomplete.**
+- Preserve all fields, telemetry, states, status/provenance, permission
+  gates, actions, search/sort/filter, exports, rack geometry and API
+  contracts. Plain-English labels must not change machine keys.
+- Provide per-screen light/dark screenshots, DOM/behavioral checks,
+  data/interaction parity, mobile coverage and actual full-fixture
+  regression results. Never mark an untested view complete.
+- The operator must be able to inspect the **authorized deployed result**
+  through https://cops.case.edu/ or a separately approved, configured app
+  preview URL. Code and static mockups do not establish live delivery.
+  Verify deployed revision, authentication, Shiny/WebSocket behavior,
+  CSS cache invalidation and every tab in a read-only browser smoke run.
+- All automated testing still runs on isolated fixtures in `main`.
+  **Production deployment, restart or changes outside the repository
+  remain separately permission-gated.** Do not infer deploy access or
+  success from a repository write. If unavailable, report
+  `URL DELIVERY BLOCKED` / `NOT DEPLOYED` and name the blocker; never
+  say DONE/PRODUCTION READY.
+- No real-node validation, fleet probing, canary, load test or unsafe
+  control-plane operation is needed to prove a visual redesign.
+
+Full authoritative contract: `RULE.md` §24. Implement through
+`.agents/skills/cops-software-wide-deep-review/SKILL.md` and
+`docs/prompts/COPS_SWE_SOFTWARE_WIDE_DEEP_REVIEW.md`.
