@@ -1,5 +1,7 @@
 # Mission Control Pro network and virtualization verification
 
+> Historical implementation evidence: the frontend and Inventory fix are now on main. See [the approved verification and deployment follow-up](mission-control-pro-deployment.md) for current source, test results, remaining limits and activation status. Counts and approval statements below describe the earlier run.
+
 The Network/VM gap checks pass **174/174 assertions**: **76/76** in the real fixture Shiny application, **67/67** against the actual network JavaScript, and **31/31** against the actual R VM-list renderer and repository styles. These are focused checks, separate from the complete application regression report.
 
 ## Verified fixes

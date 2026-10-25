@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -457,6 +458,12 @@ class TestStagedRollout(unittest.TestCase):
         self.jobs = os.path.join(self.root, "jobs")
         self.site = os.path.join(self.root, "site-packages")
         os.makedirs(self.site)
+        # inspect_installation intentionally verifies imports in a clean
+        # subprocess, outside FakeRunner. Import only this synthetic wheel
+        # tree, never a package installed on the test host.
+        fixture_imports = mock.patch.dict(os.environ, {"PYTHONPATH": self.site})
+        fixture_imports.start()
+        self.addCleanup(fixture_imports.stop)
         self.bin = os.path.join(self.root, "bin")
         self.state = os.path.join(self.root, "state")
         os.makedirs(self.state)
@@ -897,6 +904,12 @@ class TestCleanReprovision(unittest.TestCase):
         self.jobs = os.path.join(self.root, "jobs")
         self.site = os.path.join(self.root, "site-packages")
         os.makedirs(self.site)
+        # inspect_installation intentionally verifies imports in a clean
+        # subprocess, outside FakeRunner. Import only this synthetic wheel
+        # tree, never a package installed on the test host.
+        fixture_imports = mock.patch.dict(os.environ, {"PYTHONPATH": self.site})
+        fixture_imports.start()
+        self.addCleanup(fixture_imports.stop)
         self.state = os.path.join(self.root, "state")
         os.makedirs(self.state)
         self.config = os.path.join(self.root, "agent.yml")

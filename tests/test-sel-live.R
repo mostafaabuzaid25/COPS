@@ -26,7 +26,7 @@ write_executable <- function(path, lines) {
 # the HTTP layer: discovery returns the Slurm node list, and the fan-out
 # writes "node: <line>" output identical to what the real helper produces
 # from agent responses.  node04's agent is unreachable — there is no OOB
-# second transport, so it is simply a failed target.
+# successful fallback in this fixture, so it remains a failed target.
 write_executable(file.path(fake_bin, "cops-sel-discover"), c(
   "#!/bin/bash",
   "printf '%s\\n' \"$*\" >> \"$COPS_TEST_DISCOVER_ARGS\"",
@@ -66,6 +66,19 @@ write_executable(file.path(fake_bin, "cops-sel-fanout"), c(
   "  'node04: SEL has no entries' \\",
   "  'node04: __COPS_COLLECT_RC__=0' > \"$out\"",
   "exit 0"
+))
+
+# This test covers the retained agent-primary migration path explicitly.
+# The default mode now dispatches to the real unified service before the
+# mocked fan-out, so every subprocess boundary must be fixture-owned.
+for (helper in c("cops-sel-archive", "cops-lease-check")) {
+  expect(file.copy(file.path("bin", helper), file.path(fake_bin, helper),
+                   copy.mode = TRUE), paste("fixture copies", helper))
+}
+write_executable(file.path(fake_bin, "cops-collect"), c(
+  "#!/bin/bash",
+  "printf '%s\\n' \"$*\" >> \"$COPS_TEST_SERVICE_ARGS\"",
+  "printf '%s\\n' '__COPS_JSON_BEGIN__' '{\"ok\":false,\"error\":{\"message\":\"fixture fallback unavailable\"}}' '__COPS_JSON_END__'"
 ))
 
 clusters <- file.path(root, "clusters.json")
@@ -113,7 +126,8 @@ old_env <- Sys.getenv(c("PATH", "COPS_COLLECTION_DIR", "COPS_COLLECTION_FILE", "
                         "COPS_APP_DIR", "COPS_SEL_ARCHIVE_DIR", "COPS_SEL_LIVE_LOCK",
                         "COPS_SEL_DISCOVER", "COPS_SEL_FANOUT",
                         "COPS_TEST_DISCOVER_ARGS", "COPS_TEST_FANOUT_ARGS",
-                        "COPS_INTERACTIVE_REQUEST", "COPS_SEL_VERIFY_DELAY"),
+                        "COPS_INTERACTIVE_REQUEST", "COPS_SEL_VERIFY_DELAY",
+                        "COPS_TEST_SERVICE_ARGS", "COPS_OOB_COLLECTION"),
                       unset = NA_character_)
 on.exit({
   for (name in names(old_env)) {
@@ -128,7 +142,9 @@ Sys.setenv(
   COPS_COLLECTION_DIR = collection_dir,
   COPS_COLLECTION_FILE = snapshot,
   COPS_CLUSTERS_CONFIG = clusters,
-  COPS_APP_DIR = normalizePath("."),
+  COPS_APP_DIR = root,
+  COPS_OOB_COLLECTION = "disabled",
+  COPS_TEST_SERVICE_ARGS = file.path(root, "service.args"),
   COPS_SEL_ARCHIVE_DIR = file.path(root, "archive"),
   COPS_SEL_LIVE_LOCK = file.path(root, "sel-live.lock"),
   COPS_INTERACTIVE_REQUEST = file.path(root, "interactive.request"),
@@ -163,8 +179,8 @@ expect_equal(length(after_clear$nodes$node02$sel$events), 1L, "failed clear must
 expect_equal(after_clear$nodes$node03$sel$entries, 0L, "in-band clear must replace cached SEL evidence")
 expect_equal(after_clear$nodes$node03$sel$source, "ipmi_inband_live_verified",
              "in-band clear must identify its authoritative transport")
-# node04's agent is unreachable — no OOB transport exists to retry through,
-# so the clear is an explicit failure and prior evidence is preserved.
+# node04's agent and the injected unified service both fail; the clear
+# remains explicit and prior evidence is preserved.
 expect_equal(after_clear$nodes$node04$sel$status, "clear_failed",
              "unreachable agent fails the clear honestly")
 expect_equal(length(after_clear$nodes$node04$sel$events), 1L,
@@ -179,6 +195,10 @@ expect(file.exists(discover_args_log),
        "node discovery must go through the exporter discovery helper")
 expect(length(list.files(file.path(root, "archive"), recursive = TRUE)) > 0L,
        "clear must archive evidence first")
+
+service_calls <- readLines(file.path(root, "service.args"), warn = FALSE)
+expect_equal(sort(service_calls), c("sel-clear node02", "sel-clear node04"),
+             "only failed canonical targets reach the fixture unified service once")
 
 write_snapshot()
 refresh_output <- suppressWarnings(system2(script, stdout = TRUE, stderr = TRUE))

@@ -56,7 +56,16 @@ node <- function(cpu, jobs = 1L, collected_at = "2026-08-31T08:00:00Z") list(
   gpu = list(status = "not_applicable", devices = list())
 )
 
+# Keep the original, hour-aligned timeline inside the real retention window.
+# Fixed calendar dates eventually expire during record_file()'s normal prune,
+# turning a deduplication assertion into an unrelated retention failure.
+fixture_origin <- as.POSIXct("2026-08-31T08:00:00Z", format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+fixture_start <- as.POSIXct(floor(as.numeric(Sys.time()) / 3600) * 3600 - 7200,
+                           origin = "1970-01-01", tz = "UTC")
 write_snapshot <- function(time, cpu, jobs = 1L) {
+  offset <- as.numeric(difftime(as.POSIXct(time, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+                                fixture_origin, units = "secs"))
+  time <- format(fixture_start + offset, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   jsonlite::write_json(list(generated_at = time,
                        meta = list(node_count = 1L, generated_at = time),
                        nodes = list(node01 = node(cpu, jobs, time))),

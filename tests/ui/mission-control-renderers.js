@@ -83,6 +83,48 @@ function check(name, ok, detail = '') {
       fs.writeFileSync(path.join(OUT,appearance+'.json'),JSON.stringify(actual,null,2));
       await page.close();
     }
+    // Real output markup and late-loaded production CSS: all shipped presets
+    // plus exact custom boundaries, with every chip value and source key retained.
+    const contrastEvidence=[];
+    for(const fixture of expected.contrast_cases)for(const appearance of ['light','dark'])for(const width of [1440,390]) {
+      const page=await browser.newPage({viewport:{width,height:900}});
+      page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});
+      page.on('pageerror',err=>errors.push(err.message));
+      await page.setContent('<!doctype html><html data-theme="'+appearance+'"><head><meta charset="utf-8"></head><body>'+fixture.html+'</body></html>');
+      await page.addStyleTag({path:expected.bootstrap});
+      for(const stylesheet of ['design-system.css','styles.css','brand/cops-brand.css','theme.css','admin-center.css'])
+        await page.addStyleTag({path:path.join(source,'www',stylesheet)});
+      const actual=await page.evaluate(()=>{
+        const luminance=color=>color.match(/[\d.]+/g).slice(0,3).map(Number).map(n=>{const v=n/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+        return {overflow:document.documentElement.scrollWidth-innerWidth,blocks:[...document.querySelectorAll('.cops-admin-contrast-sec')].map(block=>({
+          surfaces:[...block.querySelectorAll('.cops-admin-contrast-surface')].map(surface=>({
+            mode:surface.classList.contains('is-dark')?'dark':'light',background:getComputedStyle(surface).backgroundColor,
+            chips:[...surface.querySelectorAll('.cops-admin-contrast-chip')].map(chip=>{
+              const style=getComputedStyle(chip),fg=luminance(style.color),bg=luminance(style.backgroundColor);
+              return {label:chip.textContent.trim(),title:chip.querySelector('span').getAttribute('title'),background:style.backgroundColor,foreground:style.color,ratio:(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)};
+            })
+          }))
+        }))};
+      });
+      const name='contrast/'+fixture.name+'/'+appearance+'/'+width;
+      const rgb=hex=>'rgb('+hex.replace('#','').match(/../g).map(v=>parseInt(v,16)).join(', ')+')';
+      check(name+' all palette RGBs, full labels and source keys preserved on both surfaces',
+        actual.blocks.length===fixture.palettes.length&&fixture.palettes.every((palette,i)=>{
+          const surfaces=actual.blocks[i].surfaces;
+          return surfaces.length===2&&['dark','light'].every(mode=>{
+            const surface=surfaces.find(s=>s.mode===mode);
+            return surface&&surface.background===(mode==='dark'?'rgb(11, 16, 23)':'rgb(243, 247, 251)')&&surface.chips.length===palette.chips.length&&palette.chips.every((chip,j)=>surface.chips[j].label===chip.label&&surface.chips[j].background===rgb(chip.color)&&(chip.label===chip.key||surface.chips[j].title===chip.key));
+          });
+        }));
+      const chips=actual.blocks.flatMap(block=>block.surfaces.flatMap(surface=>surface.chips));
+      check(name+' actual normal-size chip text passes AA without changing palette hues',
+        chips.length>0&&chips.every(chip=>chip.ratio>=4.5),JSON.stringify(chips.filter(chip=>chip.ratio<4.5)));
+      check(name+' every comparison surface fits the viewport',actual.overflow<=0,String(actual.overflow));
+      contrastEvidence.push({name,...actual});
+      if(['cops_default','custom-aa-boundaries'].includes(fixture.name))await page.screenshot({path:path.join(OUT,fixture.name+'-'+appearance+'-'+width+'.png'),fullPage:true});
+      await page.close();
+    }
+    fs.writeFileSync(path.join(OUT,'contrast-computed.json'),JSON.stringify(contrastEvidence,null,2));
     for(const screen of expected.auth) for(const appearance of ['light','dark']) for(const width of [1440,390]) {
       const name='auth/'+screen.name+'/'+appearance+'/'+width;
       const page=await browser.newPage({viewport:{width,height:900}});

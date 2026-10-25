@@ -1,5 +1,7 @@
 # Mission Control Pro implementation review
 
+> Historical implementation evidence: the frontend and Inventory fix are now on main. See [the approved verification and deployment follow-up](mission-control-pro-deployment.md) for current source, test results, remaining limits and activation status. Counts and approval statements below describe the earlier run.
+
 Acceptance status: **PARTIALLY VERIFIED**. Final comprehensive browser evidence is **280/280**, Templates **81/81**, and the maintained set **127/135** with eight explicit nonpasses. Collection cleanup passes **15/15** actual-process and **40/40** descendant-aware browser checks. Three inherited backend defects remain unchanged pending a scope or documented-exception decision: Inventory filter composition, Collection failure tally and restricted workload-overview evidence masking. The production checks below remain unverified; publication is on hold.
 
 Prepared in the isolated mission-control-pro worktree from 99059346. No implementation commit, main update, deployment or service restart has been performed by this migration. The user's later main-publication request is conditional on readiness.
@@ -18,7 +20,7 @@ There are **170 unchanged R source files and six presentation exceptions out of 
 
 The existing app asset order remains design system → shared styles → brand → theme, followed by lazily loaded feature styles. The existing manifest loads the affected R helpers and processx was already used by the application. No new backend service, route, schema or runtime dependency is introduced.
 
-[The independent runtime review](../tests/ui/results/mission-control-pro-gap-closure/final-runtime-review/source-review.json) records its earlier source snapshot. Its 189/189 browser assertions, six R parses and four JS syntax checks pass, with no additional material issue found within that scope. [Final source accounting](../tests/ui/results/mission-control-pro-gap-closure/whole-click-final-source-accounting.json) records the later Templates change and exact final CSS coverage.
+The independent runtime review (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-pro-gap-closure/final-runtime-review/source-review.json`) records its earlier source snapshot. Its 189/189 browser assertions, six R parses and four JS syntax checks pass, with no additional material issue found within that scope. Final source accounting (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-pro-gap-closure/whole-click-final-source-accounting.json`) records the later Templates change and exact final CSS coverage.
 
 The theme control keeps its existing ID and storage key, binds dynamic appbars once and leaves semantic palettes intact. Administration links retain route keys and the legacy config_tabs mirror. Ordinary input/button/tab clicks no longer resolve section-wrapper metadata as navigation.
 
@@ -76,7 +78,7 @@ Three inherited backend limitations are explicit and await scope approval:
 
 Neither Inventory browser run is reported as 20/20. None of the three defects is concealed by fabricated values, client-only filtering or a changed permission decision.
 
-[The review-only backend index](../tests/ui/results/mission-control-pro-backend-proposals/INDEX.md) provides all three unapplied patches and exact current/proposed comparisons: Inventory 3/12→12/12, Collection tally 8/20→20/20, and structured Workload evidence store 18/29→29/29 plus REST 12/15→15/15. The Workload proposal does not claim arbitrary prose, notification-history or search-inference privacy. These are approval choices, not applied application changes.
+The review-only backend index (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-pro-backend-proposals/INDEX.md`) provides all three unapplied patches and exact current/proposed comparisons: Inventory 3/12→12/12, Collection tally 8/20→20/20, and structured Workload evidence store 18/29→29/29 plus REST 12/15→15/15. The Workload proposal does not claim arbitrary prose, notification-history or search-inference privacy. These are approval choices, not applied application changes.
 
 ## FULL REGRESSION
 
@@ -105,6 +107,6 @@ Backend service algorithms remain unchanged. New source-backed [light](diagrams/
 - [Implementation diff](../tests/ui/results/mission-control-pro-delivery/implementation.diff), regenerated during final packaging.
 - [Light Racks screenshot](../tests/ui/results/mission-control-after/light/1920/Racks.png), [dark Racks screenshot](../tests/ui/results/mission-control-after/dark/1920/Racks.png) and [responsive gallery](../tests/ui/results/mission-control-pro-gallery.html).
 - [Light ten-field Collection screenshot](../tests/ui/results/mission-control-admin-async/light/1440/collection-fields-verified.png) and [dark counterpart](../tests/ui/results/mission-control-admin-async/dark/1440/collection-fields-verified.png).
-- Final worker verification [light fields](../tests/ui/results/mission-control-admin-resources/light/1440/collection-final-fields.png), [dark fields](../tests/ui/results/mission-control-admin-resources/dark/1440/collection-final-fields.png), [40/40 result](../tests/ui/results/mission-control-admin-resources/results.json) and [independent harness cleanup](../tests/ui/results/mission-control-admin-resources/harness-cleanup.json).
+- Final worker verification [light fields](../tests/ui/results/mission-control-admin-resources/light/1440/collection-final-fields.png), [dark fields](../tests/ui/results/mission-control-admin-resources/dark/1440/collection-final-fields.png), [40/40 result](../tests/ui/results/mission-control-admin-resources/results.json) and independent harness cleanup (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-admin-resources/harness-cleanup.json`).
 - [Parity/unverified ledger](mission-control-pro-parity.md), [regression results](mission-control-pro-regression.md), [implementation record](mission-control-pro-implementation.md) and [Network/VM report](mission-control-pro-network-vms.md).
 - [Evidence bundle](../tests/ui/results/mission-control-pro-delivery/mission-control-pro-evidence.tar.gz), regenerated during final packaging.

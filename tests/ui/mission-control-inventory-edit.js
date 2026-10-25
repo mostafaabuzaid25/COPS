@@ -2,6 +2,7 @@
 // All writes use existing visible UI/confirmation; no infrastructure action.
 const fs=require('fs'), path=require('path'), {execFileSync}=require('child_process');
 const {chromium}=require('playwright');
+const configureContext=require('./mission-control-browser-context');
 const BASE=process.argv[2],TOKEN=process.argv[3],WORK=process.argv[5];
 const APPEARANCE=process.env.COPS_UI_APPEARANCE||'light';
 if(!['light','dark'].includes(APPEARANCE))throw new Error('Fixture appearance must be light or dark');
@@ -58,8 +59,8 @@ async function screenshot(page,name){await page.screenshot({path:path.join(OUT,n
     browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',headless:true,args:['--no-sandbox']});
     context=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true});
     await context.tracing.start({screenshots:true,snapshots:true});
-    await context.addInitScript(({token,appearance})=>{localStorage.setItem('cops_session_token',token);localStorage.setItem('cops-theme',appearance);},{token:TOKEN,appearance:APPEARANCE});
-    page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
+    await configureContext(context,errors,'inventory/'+APPEARANCE,{token:TOKEN,appearance:APPEARANCE});
+    page=await context.newPage();
     const initial=(await inventory(context,'&q=unr001&placement=not_placed')).find(row=>row.hostname==='unr001');
     requireCheck('canonical fixture exposes unr001 through Not placed inventory filter',!!initial&&(!initial.rack||!initial.ru));
     evidence.before=initial;

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { chromium } = require('playwright');
+const configureContext = require('./mission-control-browser-context');
 const BASE = process.argv[2], WORK = process.argv[5];
 const OUT = path.join(process.argv[4], 'mission-control-roles');
 if (!WORK || !WORK.startsWith('/tmp/cops-ui-verify.') || process.env.COPS_DEV_INSTANCE !== '1') throw new Error('Roles driver requires isolated fixture harness');
@@ -109,12 +110,8 @@ async function verifyWorkloads(page, context, principal, appearance) {
         const prefix = principal.role + '/' + appearance;
         const context = await browser.newContext({ viewport:{width:1440,height:900} });
         await context.tracing.start({ screenshots:true, snapshots:true });
-        await context.addInitScript(({token,appearance}) => {
-          localStorage.setItem('cops_session_token', token); localStorage.setItem('cops-theme', appearance);
-        }, { token:principal.token, appearance });
+        await configureContext(context, errors, prefix, {token:principal.token, appearance});
         const page = await context.newPage();
-        page.on('pageerror', err => errors.push(prefix + ': ' + String(err)));
-        page.on('console', msg => { if (msg.type() === 'error') errors.push(prefix + ': ' + msg.text()); });
         await page.goto(BASE, { waitUntil:'domcontentloaded' });
         await page.waitForSelector('.cops-refresh-badge', {timeout:90000});
         await page.waitForSelector('.cops-slot-server', {timeout:30000});
@@ -156,10 +153,8 @@ async function verifyWorkloads(page, context, principal, appearance) {
     for (const appearance of ['light','dark']) {
       const context = await browser.newContext({viewport:{width:1440,height:900}});
       await context.tracing.start({screenshots:true,snapshots:true});
-      await context.addInitScript(({token,appearance}) => {localStorage.setItem('cops_session_token',token);localStorage.setItem('cops-theme',appearance);},{token:root.token,appearance});
+      await configureContext(context, errors, 'root/'+appearance, {token:root.token, appearance});
       const page = await context.newPage();
-      page.on('pageerror',err=>errors.push('root/'+appearance+': '+String(err)));
-      page.on('console',msg=>{if(msg.type()==='error')errors.push('root/'+appearance+': '+msg.text());});
       await page.goto(BASE,{waitUntil:'domcontentloaded'});
       await page.waitForSelector('.cops-refresh-badge',{timeout:90000});
       await verifyWorkloads(page,context,root,appearance);

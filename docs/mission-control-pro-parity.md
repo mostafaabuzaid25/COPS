@@ -1,5 +1,7 @@
 # Mission Control Pro source-to-UI parity ledger
 
+> Historical implementation evidence: the frontend and Inventory fix are now on main. See [the approved verification and deployment follow-up](mission-control-pro-deployment.md) for current source, test results, remaining limits and activation status. Counts and approval statements below describe the earlier run.
+
 Phase 0 records the existing application before frontend changes. The production application, including conditional outputs, is the functional authority. No preview was supplied in this session; the skill's specified tokens are the visual reference. Documentation provenance: skill `4a8eb966`, SWE prompt `7543757f`, implementation base `99059346`.
 
 Acceptance remains **PARTIALLY VERIFIED**. Final maintained evidence is 127/135, with seven baseline-reproduced nonpasses plus the new test exposing inherited Inventory filter composition. Comprehensive browser checks pass 280/280 with empty raw/unexpected/ignored error arrays; Templates passes 81/81 and Collection cleanup 15/15 actual-process plus 40/40 descendant-aware browser checks. The recorded final runs have finished; cold-start reliability remains an acceptance limitation. Three unchanged backend defects require a scope or documented-exception decision, and the production/browser/startup limitations below remain unverified.

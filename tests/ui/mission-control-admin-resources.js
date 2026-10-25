@@ -2,6 +2,7 @@
 // Existing Retry input drives controller reset; no operational action is sent.
 const fs=require('fs'),path=require('path'),{spawn}=require('child_process'),{chromium}=require('playwright');
 const suite=require('./mission-control-admin-async');
+const configureContext=require('./mission-control-browser-context');
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2),OUT=path.join(RESULTS,'mission-control-admin-resources');
 fs.mkdirSync(OUT,{recursive:true});
 const results=[],errors=[],jobs=[],captures=[],timings=[],cleanup=[];
@@ -48,7 +49,7 @@ async function cleanupOwnedWorkers(){
   reference=spawn('Rscript',['--vanilla','-e',expr,process.env.COPS_APP_DIR,truth],{env:process.env,stdio:'ignore'});let referenceExit;const referenceDone=new Promise(resolve=>reference.on('close',code=>{referenceExit=code;resolve();}));await sleep(100);referenceIdentity=suite.fixtureProcess(reference.pid);
   browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage','--disable-site-isolation-trials']});
   for(const theme of ['light','dark']){
-   context=await browser.newContext({viewport:{width:1440,height:900}});await context.addInitScript(({token,theme})=>{localStorage.setItem('cops_session_token',token);localStorage.setItem('cops-theme',theme);},{token:TOKEN,theme});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   context=await browser.newContext({viewport:{width:1440,height:900}});await configureContext(context,errors,'resources/'+theme,{token:TOKEN,appearance:theme});const page=await context.newPage();
    await page.goto(BASE+'/?tab=Config&admin=assets',{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-admin-section[data-admin-section="assets"]',{timeout:90000});
    await section(page,'collection',theme);await page.waitForSelector('#cfg_oob_summary .cops-state-loading',{timeout:10000});const first=await worker(theme,'reset');
    const elapsed=await section(page,'auth-status',theme);check(theme+' Collection → Auth remains responsive while worker runs',elapsed<8000&&!!suite.sameProcess(first),elapsed+'ms');

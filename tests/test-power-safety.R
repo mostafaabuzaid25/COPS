@@ -258,16 +258,30 @@ expect_equal(agent_calls, 0L,
 # The Shiny route is the one-shot replay boundary.  It must consume the
 # pending confirmation before calling do_power(), so a duplicate event sees
 # no staged action even if execution is still in progress.
-app_lines <- readLines(file.path(repo, "R/app_server.R"), warn = FALSE)
-handler_line <- grep("observeEvent(input$confirm_action", app_lines, fixed = TRUE)
-expect_equal(length(handler_line), 1L, "app has one power confirmation handler")
-handler_end <- min(length(app_lines), handler_line + 30L)
-handler_lines <- app_lines[handler_line:handler_end]
-consume_line <- grep("pending_action(NULL)", handler_lines, fixed = TRUE)
-execute_line <- grep("do_power(act)", handler_lines, fixed = TRUE)
-expect(length(consume_line) >= 1L && length(execute_line) == 1L,
+app_ast <- parse(file.path(repo, "R/app_server.R"), keep.source = FALSE)
+handlers <- list()
+find_confirmation <- function(expr) {
+  if (missing(expr)) return(invisible(NULL))
+  if (is.call(expr) && identical(expr[[1L]], as.name("observeEvent")) &&
+      length(expr) >= 3L &&
+      identical(expr[[2L]], quote(input$confirm_action))) {
+    handlers[[length(handlers) + 1L]] <<- expr[[3L]]
+  }
+  if (is.call(expr) || is.expression(expr) || is.pairlist(expr)) {
+    for (child in as.list(expr)) find_confirmation(child)
+  }
+}
+find_confirmation(app_ast)
+expect_equal(length(handlers), 1L, "app has one power confirmation handler")
+# Check complete top-level statements, not a line window: nonce/capability
+# checks may legitimately grow without changing this one-shot boundary.
+statements <- as.list(handlers[[1L]])[-1L]
+consume <- which(vapply(statements, identical, logical(1), quote(pending_action(NULL))))
+execute <- which(vapply(statements, function(expr)
+  grepl("do_power(act)", paste(deparse(expr), collapse = " "), fixed = TRUE), logical(1)))
+expect(length(consume) == 1L && length(execute) == 1L,
        "confirmation handler contains one-shot consumption and execution")
-expect(min(consume_line) < execute_line,
+expect(consume < execute,
        "confirmation must be consumed before power execution to reject replay")
 
 unlink(test_root, recursive = TRUE, force = TRUE)

@@ -26,7 +26,7 @@ COPS_CLUSTERS_CFG <- list()
 for (file in c("utils.R", "site.R", "startup_guard.R", "profile_registry.R",
                "display_labels.R", "color_scheme.R", "ui_components.R",
                "inventory.R", "api_client.R", "topology_detail.R", "topology.R",
-               "rack_pdu.R", "rack_config.R", "rack_ui.R")) {
+               "rack_pdu.R", "rack_config.R", "rack_ui.R", "admin_sections.R")) {
   source(file.path(source_repo, "R", file))
   if (identical(file, "startup_guard.R")) cops_fixture_guard()
 }
@@ -81,6 +81,47 @@ expected_palettes <- lapply(sections, function(section) {
     list(key = key, label = label, color = unname(palette[[key]]))
   }))
 })
+
+# Render every shipped categorical preset through the actual output body.
+# Include mid-gray values where the canonical rack helper alone falls below AA.
+contrast_cases <- lapply(setdiff(unname(COPS_CATEGORICAL_THEME_CHOICES), "custom"),
+                         function(theme) list(name = theme, theme = theme, colors = palettes))
+gray_colors <- c("#808080", "#777777", "#F03E3E", "#FFD43B", "#22D3EE", "#000000", "#FFFFFF")
+gray_palettes <- lapply(defaults, function(values)
+  stats::setNames(as.list(rep(gray_colors, length.out = length(values))), names(values)))
+contrast_cases <- c(contrast_cases,
+  list(list(name = "custom-source", theme = "custom", colors = palettes),
+       list(name = "custom-aa-boundaries", theme = "custom", colors = gray_palettes)))
+contrast_cases <- lapply(contrast_cases, function(case) {
+  scope$cfg_color_state <- lapply(case$colors, function(values)
+    list(theme = case$theme, colors = values))
+  rendered <- eval(body, scope)
+  expected <- lapply(sections, function(section) {
+    palette <- cops_categorical_palette(section, case$theme, case$colors[[section]])
+    list(section = section, chips = lapply(names(palette), function(key) {
+      label <- if (identical(section, "profiles")) cops_profile_label(key) else cops_display_label(key)
+      list(key = key, label = label, color = unname(palette[[key]]))
+    }))
+  })
+  list(name = case$name, html = as.character(rendered), palettes = expected)
+})
+check("all shipped presets and representative custom palettes use the actual renderer",
+      length(contrast_cases) == length(COPS_CATEGORICAL_THEME_CHOICES) + 1L)
+
+# Legacy/custom files may contain malformed colors. A contrast calculation
+# must never collapse the entire existing preview or rewrite that stored value.
+invalid_palettes <- palettes
+for (section in sections) invalid_palettes[[section]][[1L]] <- "not-a-color"
+scope$cfg_color_state <- lapply(invalid_palettes, function(values)
+  list(theme = "custom", colors = values))
+invalid_preview <- tryCatch(as.character(eval(body, scope)), error = function(error) "")
+check("malformed custom colors preserve the complete preview without renderer errors",
+      nzchar(invalid_preview) &&
+      lengths(regmatches(invalid_preview, gregexpr('BACKGROUND:NOT-A-COLOR;', toupper(invalid_preview),
+                                                    fixed = TRUE))) == 6L &&
+      all(vapply(expected_palettes, function(palette)
+        all(vapply(palette$chips, function(chip) grepl(chip$label, invalid_preview, fixed = TRUE),
+                   logical(1))), logical(1))))
 
 # Generate a real layout from a bounded synthetic inventory. All subsequent
 # expected components/labels/tooltips come from that layout, never copied SVG.
@@ -143,7 +184,7 @@ check("noncanonical unknown PDU claims no rail while verified sibling retains ba
         identical(slot$device, "pdu-kh03-b"), logical(1))))
 compat_html <- as.character(cops_render_rack(compat_rack, list(), "overview",
                                             agent_states = list()))
-expected <- list(palettes = expected_palettes,
+expected <- list(palettes = expected_palettes, contrast_cases = contrast_cases,
                  svg = list(width = layout$W, height = layout$H, components = components),
                  auth = auth_screens,
                  pdu_compat = list(html = compat_html, unknown = "pdu-kh03-b",

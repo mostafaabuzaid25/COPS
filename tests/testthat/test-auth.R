@@ -1,7 +1,15 @@
 library(testthat)
 
-# Set safe test paths
-Sys.setenv(COPS_AUTH_DB = file.path(tempdir(), "cops_auth_test.sqlite"))
+# Authentication intentionally fails closed when its mode file is absent.
+# These local-password tests require an explicit private NORMAL mode;
+# missing/corrupt-mode tests below still exercise LOCKDOWN independently.
+auth_fixture <- tempfile("cops-testthat-auth-")
+dir.create(auth_fixture)
+mode_file <- file.path(auth_fixture, "auth-mode.json")
+writeLines('{"version":1,"mode":"NORMAL"}', mode_file)
+Sys.setenv(COPS_AUTH_DB = file.path(auth_fixture, "auth.sqlite"),
+           COPS_AUTH_RUNTIME_DB = file.path(auth_fixture, "runtime.sqlite"),
+           COPS_AUTH_MODE_FILE = mode_file)
 
 source(file.path("..", "..", "R", "auth.R"))
 source(file.path("..", "..", "R", "auth_storage.R"))

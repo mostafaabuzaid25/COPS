@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "agent"))
@@ -39,6 +40,15 @@ def facts(**over):
     }
     base.update(over)
     return base
+
+
+def agent_config_fixture(environ):
+    """Construct against synthetic initial CPU facts and caller-owned state."""
+    from cops_agent import config
+    report = pd.detect_hardware_profile(facts=facts(), environ={},
+                                       marker="/nonexistent")
+    with mock.patch.object(pd, "detect_hardware_profile", return_value=report):
+        return config.AgentConfig(environ=environ, file_cfg={})
 
 
 def bays(total, occupied, source="sysfs_enclosure"):
@@ -271,21 +281,16 @@ class TestOverrideAndEvidence(unittest.TestCase):
     """13-15: configured>detected; no hostname regex; evidence stored."""
 
     def _agent_config(self, env):
-        from cops_agent import config
         env = dict(env)
-        env["COPS_AGENT_RUNTIME_DIR"] = tempfile.mkdtemp()
+        env["COPS_AGENT_STATE_DIR"] = tempfile.mkdtemp()
+        # Pin the actual persistence directory as well as the config file;
+        # COPS_AGENT_RUNTIME_DIR is not an AgentConfig setting.
         # Hermetic: the host's real /etc/cops-agent/agent.yml must never
         # leak into tests (a locked profile_mode on this machine would
         # break auto-mode assertions).
         env["COPS_AGENT_CONFIG"] = os.path.join(
-            env["COPS_AGENT_RUNTIME_DIR"], "agent.yml")
-        saved = os.environ.copy()
-        os.environ.update(env)
-        try:
-            return config.AgentConfig()
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
+            env["COPS_AGENT_STATE_DIR"], "agent.yml")
+        return agent_config_fixture(env)
 
     def test_configured_profile_wins(self):
         # 13 / Part I.9: an EXPLICIT lock keeps the configured profile
@@ -863,17 +868,10 @@ class TestGpuEvidenceV3(unittest.TestCase):
         # Cycle 1 gpu, cycle 2 all-probe-fail cpu(low) — hysteresis
         # refuses the demotion; cycle 3+ clean zero-GPU scans demote
         # only after PROFILE_HYSTERESIS_COUNT consecutive matches.
-        from cops_agent import config
-        env = {"COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp()}
+        env = {"COPS_AGENT_STATE_DIR": tempfile.mkdtemp()}
         env["COPS_AGENT_CONFIG"] = os.path.join(
-            env["COPS_AGENT_RUNTIME_DIR"], "agent.yml")
-        saved = os.environ.copy()
-        os.environ.update(env)
-        try:
-            cfg = config.AgentConfig()
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
+            env["COPS_AGENT_STATE_DIR"], "agent.yml")
+        cfg = agent_config_fixture(env)
         good = facts(gpu={"gpu_devices": [{"pci": "x",
                                            "class": "0x030200",
                                            "vendor": "0x10de"}],
@@ -904,24 +902,16 @@ class TestGpuEvidenceV3(unittest.TestCase):
     def test_schema_v3_invalidates_v2_state(self):
         # Persisted v2 detected/effective values are dropped on startup;
         # live detection re-runs — stale cpu on an H200 cannot survive.
-        from cops_agent import config
         state_dir = tempfile.mkdtemp()
         with open(os.path.join(state_dir, "profile-state.json"),
                   "w") as fh:
             json.dump({"detector_schema": 2, "detected": "cpu",
                        "effective": "cpu", "previous": "generic",
                        "previous_configured_profile": "management"}, fh)
-        env = {"COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp(),
-               "COPS_AGENT_STATE_DIR": state_dir}
+        env = {"COPS_AGENT_STATE_DIR": state_dir}
         env["COPS_AGENT_CONFIG"] = os.path.join(
-            env["COPS_AGENT_RUNTIME_DIR"], "agent.yml")
-        saved = os.environ.copy()
-        os.environ.update(env)
-        try:
-            cfg = config.AgentConfig()
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
+            env["COPS_AGENT_STATE_DIR"], "agent.yml")
+        cfg = agent_config_fixture(env)
         self.assertEqual(cfg.detector_schema, 4)
         st = cfg._load_profile_state()
         self.assertEqual(st.get("schema_reset_reason"),

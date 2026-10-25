@@ -402,7 +402,7 @@ if [ "\$1" = "-m" ] && [ "\$2" = "pip" ]; then
     case "\$1" in
         --version|"")
             # Must print a version: the installer's venv-pip gate reads
-            # `pip --version` to decide whether provisioning is needed —
+            # pip --version to decide whether provisioning is needed —
             # a silent exit 0 means "no pip" and triggers a wheel fetch.
             printf 'pip 25.1.1 from %s/pip (python 3.x)\n' "\$PYLIB"; exit 0 ;;
         show)

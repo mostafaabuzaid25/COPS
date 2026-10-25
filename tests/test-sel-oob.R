@@ -89,10 +89,11 @@ for (helper in c("bin/cops-sel-discover", "bin/cops-sel-fanout")) {
          sprintf("%s presents the management client identity", helper))
 }
 
-# The LANplus OOB provider is the ONLY network-IPMI surface, and it is
-# never a fan-out: the collector helpers and the SEL pipeline carry no
-# cops_oob_* calls, and the provider itself is invoked only by the
-# explicit oob-* dispatch commands and the console grant path.
+# The FreeIPMI OOB provider is the ONLY network-IPMI surface, and it is
+# never invoked from the collector/SEL pipeline: those files carry no
+# cops_oob_ exec/control calls.  The one permitted cops_oob_* reference is
+# the read-only `cops_oob_collection_mode()` gate in collect.R — it reads
+# the site mode to decide who owns the on-disk record, it never execs.
 oob_callers <- c("R/collect.R", "bin/cops-collect-http",
                  "bin/cops-refresh", "bin/cops-refresh-node",
                  "bin/cops-sel-live", "bin/cops-sel-discover",
@@ -100,6 +101,8 @@ oob_callers <- c("R/collect.R", "bin/cops-collect-http",
                  "R/monitoring_integration.R")
 for (p in oob_callers) {
   src <- scan_code(file.path(repo, p))
+  # strip the allowed mode-gate call before asserting
+  src <- gsub("cops_oob_collection_mode", "", src, fixed = TRUE)
   expect(!grepl("cops_oob_", src, fixed = TRUE),
          sprintf("%s never invokes the OOB provider", p))
 }

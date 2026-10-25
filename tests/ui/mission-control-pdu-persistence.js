@@ -1,6 +1,7 @@
 // Guarded fixture mutation -> actual API -> real rail/drawer, both appearances.
 const fs=require('fs'),path=require('path'),{execFileSync}=require('child_process');
 const {chromium}=require('playwright');
+const configureContext=require('./mission-control-browser-context');
 const BASE=process.argv[2],TOKEN=process.argv[3],WORK=process.argv[5];
 if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK?.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Isolated localhost fixture required');
 for(const key of ['COPS_AUTH_DB','COPS_AUTH_RUNTIME_DB','COPS_AGENT_REGISTRY','COPS_RACKS'])if(!process.env[key]?.startsWith(WORK+'/'))throw Error('Fixture path required: '+key);
@@ -10,7 +11,7 @@ function check(name,ok,detail=''){results.push({name,ok:!!ok,detail});console.lo
 async function api(context,route){const response=await context.request.get(BASE.replace(/\/$/,'')+'/api/v1/'+route,{headers:{'X-COPS-Session':TOKEN}});if(response.status()!==200)throw Error(route+' HTTP'+response.status());return response.json();}
 (async()=>{let browser,context,page;try{
   browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',headless:true,args:['--no-sandbox']});context=await browser.newContext({viewport:{width:1440,height:900}});await context.tracing.start({screenshots:true,snapshots:true});
-  await context.addInitScript(token=>{localStorage.setItem('cops_session_token',token);localStorage.setItem('cops-theme','light');},TOKEN);
+  await configureContext(context,errors,'pdu',{token:TOKEN,appearance:'light'});
   const before=(await api(context,'inventory?limit=100')).data;
   const beforeB=before.find(row=>row.hostname==='pdu-kh03-b');check('before mutation unknown PDU is canonical Not placed',beforeB?.profile==='pdu'&&!beforeB.rack&&!beforeB.ru);
   const output=execFileSync('Rscript',['--vanilla',path.join(__dirname,'mission-control-pdu-audit.R')],{encoding:'utf8',env:process.env});
@@ -20,7 +21,7 @@ async function api(context,route){const response=await context.request.get(BASE.
   check('after mutation unknown PDU stays Not placed with identity preserved',eB?.profile==='pdu'&&!eB.rack&&!eB.ru&&eB.asset_id===beforeB.asset_id);
   check('configured zero-U PDU has no fabricated integer placement',eA?.profile==='pdu'&&!eA.rack&&!eA.ru);
   check('edited asset placement reaches actual HTTP API',placed?.rack==='KH03'&&Number(placed.ru)===evidence.audit.placement.ru&&Number(placed.height)===1);
-  page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  page=await context.newPage();
   await page.goto(BASE+'/?tab=Racks',{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-slot[data-cops-value="node340"]',{timeout:90000});
   for(const theme of ['light','dark']){
     if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();

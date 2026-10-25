@@ -64,17 +64,30 @@ Collected and stored:
 Readers:
 
 - `workload.view` sees `user` masked to a deterministic `uid:<n>` handle
-  plus `comm`.  PIDs and usernames are hidden.
+  plus the existing PID, executable name and operational metrics.
 - `user.activity.read` or `workload.users.reveal` sees real usernames
-  and PIDs.  Every reveal is audited (`workload.users.view`, at most
+  instead of handles. Every reveal is audited (`workload.users.view`, at most
   once per actor per hour per service process).
+
+Finding readers apply the same identity rule to structured `user` and
+`username` fields inside evidence JSON, including nested objects and arrays.
+Handles use the nearest containing object's UID, then the finding UID; an
+unknown UID remains `uid:?`. Other evidence fields, numeric precision, zero,
+false and source metadata remain available. Authorized readers retain the
+original evidence bytes, and masking never rewrites the stored finding.
+
+Restricted finding searches exclude structured identity fields before signed
+cursor pagination, so a hidden username cannot be inferred from matching rows.
+Visible evidence, node, policy, executable and UID searches remain available.
+Malformed or ambiguous identity evidence fails closed. This boundary does not
+scrub arbitrary prose or change separately authorized notification history.
 
 ## Permissions
 
 | Permission | Capability | Grants |
 | --- | --- | --- |
 | `workload.view` | `workload:view` | Overview, nodes, trends, masked users/processes/findings, policy read |
-| `workload.users.reveal` | `workload:users:reveal` | Real usernames/PIDs (also granted by `user.activity.read`) |
+| `workload.users.reveal` | `workload:users:reveal` | Real usernames (also granted by `user.activity.read`) |
 | `workload.policy.manage` | `workload:policy:manage` | Policy save (PUT) |
 | `workload.finding.ack` | `workload:finding:ack` | Acknowledge findings |
 | `workload.finding.suppress` | `workload:finding:suppress` | Suppress/unsuppress findings |
@@ -167,8 +180,8 @@ standard no-permission card) hosts six sub-tabs:
 | **Violations** | Paginated findings with state/severity/node/policy/search filters; `workload:policy:manage` holders get per-row Acknowledge (note capture), Suppress (1h/4h/24h/7d), and Unsuppress actions behind the shared confirmation overlay; a detail panel shows pretty-printed evidence JSON plus event/outbox transport status (queued/sent/failed) |
 | **Policies** | `workload:policy:manage` holders edit scope (protected profiles/nodes, exclusions), exemptions (users with expiry, command allowlist), AI signatures, and per-policy cards (enabled/severity/type-aware threshold — "% of one core", "GiB", "% summed", "GPU %" — durations, dry-run, recipients, min confidence). "Test against latest sample" dry-runs the edited config against the selected node's stored sample — no state change, no mail. Other viewers see a read-only summary |
 
-Usernames render as `uid:N` masks everywhere unless the session holds
-`user:activity:read` (a lock pill explains the mask when active); every
+Usernames in workload tables and structured finding evidence render as `uid:N`
+unless the existing reveal permission is granted (a lock pill explains the mask); every
 reveal call is audited once per actor per hour. Mutations re-check the
 server-side capability — hidden controls are never the enforcement.
 

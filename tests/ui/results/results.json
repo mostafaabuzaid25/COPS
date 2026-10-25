@@ -572,12 +572,12 @@
   {
     "name": "preview shows no policy column",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n34\nALREADY CURRENT\n0\nSelected asset is not in the fleet plan.\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tRe"
+    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n34\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tReason\nnode340"
   },
   {
     "name": "preview shows no channel column",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n34\nALREADY CURRENT\n0\nSelected asset is not in the fleet plan.\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tRe"
+    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n34\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tReason\nnode340"
   },
   {
     "name": "Update button enabled after valid preview",
@@ -602,7 +602,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n06:38 AM\nCAP"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 3m\n09:52 AM\nCAP"
   },
   {
     "name": "seeded profile listed",
@@ -662,7 +662,7 @@
   {
     "name": "unverified PDU remains canonically Not placed after Inventory mutations",
     "ok": true,
-    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-25T10:41:05.905Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
+    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-25T13:54:17.190Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
   },
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
@@ -1307,7 +1307,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= 85|17637"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= ?|17632"
   },
   {
     "name": "rule editor cancel closes modal",

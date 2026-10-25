@@ -13,6 +13,7 @@ Sys.setenv(COPS_LIB_DIR = tmp,
            COPS_CACHE_DIR = file.path(tmp, "cache"),
            COPS_WORKLOAD_DB = file.path(tmp, "workload.sqlite"),
            COPS_WORKLOAD_POLICIES_CONFIG = file.path(tmp, "workload_policies.yml"),
+           COPS_NOTIFICATIONS_CONFIG = file.path(tmp, "notifications.yml"),
            COPS_AUDIT_LOG = file.path(tmp, "audit.log"),
            COPS_ENV = "development",
            COPS_CONFIG_DIR = file.path(tmp, "config"))
@@ -27,9 +28,15 @@ for (f in c("utils.R", "site.R", "profile_registry.R",
   source(file.path(repo, "R", f))
 invisible(cops_site())  # materialize COPS_SITE against the temp env
 
-# Route mail to a deterministic valid recipient so outbox rows form.
+# Isolate every recipient group from site configuration. Workload rules can
+# address administrators and operators/security, so replacing only admins
+# accidentally retains a second site recipient and changes outbox counts.
 invisible(cops_notify_config_refresh())
 ncfg <- get("COPS_NOTIFICATION_CFG", envir = .GlobalEnv)
+for (name in names(ncfg$groups)) {
+  ncfg$groups[[name]]$enabled <- FALSE
+  ncfg$groups[[name]]$recipients <- list()
+}
 ncfg$groups$administrators$enabled <- TRUE
 ncfg$groups$administrators$recipients <- list("ops@test.local")
 assign("COPS_NOTIFICATION_CFG", ncfg, envir = .GlobalEnv)

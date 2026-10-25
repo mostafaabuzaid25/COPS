@@ -259,9 +259,12 @@ copy_item() {
       local sdb srel ddb
       while IFS= read -r -d '' sdb; do
         srel="${sdb#$src/}"; ddb="$dest/$srel"
-        if sqlite_consistent_copy "$sdb" "$ddb"; then
-          rm -f "$ddb-wal" "$ddb-shm" "$ddb-journal"
-        fi
+        sqlite_consistent_copy "$sdb" "$ddb" || true
+        # Sidecars must never land in the manifest: a raw cp -a sibling is
+        # inconsistent with the consistent-copied main DB, and on a live
+        # DB its bytes can differ from the hash window.  Strip them
+        # whether or not the consistent copy succeeded.
+        rm -f "$ddb-wal" "$ddb-shm" "$ddb-journal"
       done < <(find "$src" -type f \( -name '*.sqlite' -o -name '*.db' -o -name '*.sqlite3' \) -print0 2>/dev/null)
     fi
   elif is_sqlite_file "$src"; then

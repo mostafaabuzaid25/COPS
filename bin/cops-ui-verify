@@ -54,12 +54,6 @@ if [ -z "$PORT" ]; then
   PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 fi
 
-# verify.js drives the LEGACY Config tabset (config_tabs + cfg_infra_tabs
-# pills).  Since site.yml now defaults admin_center: true, pin the flag
-# off unless a driver explicitly opts in — COPS_ADMIN_CENTER=1 runs
-# (admin-center/admin-*.js) still enable the new shell.
-export COPS_ADMIN_CENTER="${COPS_ADMIN_CENTER:-0}"
-
 RESULTS="$APP_DIR/tests/ui/results"
 mkdir -p "$RESULTS"
 

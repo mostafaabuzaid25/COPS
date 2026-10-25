@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const crypto = require('crypto');
 const BASE = process.argv[2], TOKEN = process.argv[3];
 const phase = process.env.COPS_MCP_PHASE || 'after';
 const isBaseline = /baseline$/.test(phase);
@@ -13,6 +14,7 @@ const pages = process.env.COPS_MCP_LOGIN_ONLY ? [] : process.env.COPS_MCP_SURFAC
 const widths = [1920, 1440, 768, 390];
 const themes = ['light', 'dark'];
 const results = [], captures = [], errors = [];
+const failedRequests = [];
 const controlCoverage = new Map(), drivenControls = new Map();
 // These are the only dynamic text normalizations. Operational numbers,
 // units, profile/status words, column labels and ordinary paths stay exact.
@@ -94,6 +96,7 @@ async function capture(page, value, width, name) {
     const nodes = selector => [...root.querySelectorAll(selector)].filter(active);
     return {
       theme: document.documentElement.dataset.theme,
+      activeDrawerTab: document.querySelector('.modal.in .nav li.active > a[data-value]')?.dataset.value || null,
       appearanceTokens: Object.fromEntries(['--cops-bg','--cops-surface','--cops-text','--cops-accent'].map(key => [key,getComputedStyle(document.documentElement).getPropertyValue(key).trim()])),
       text: root.innerText,
       ids: unique([...root.querySelectorAll('[id]')].map(el => el.id).filter(id => !/^(?:DataTables_Table_|datatable_|table[0-9]|tab-|node_lazy_)/.test(id))),
@@ -181,11 +184,22 @@ async function nested(page, value, width) {
 }
 (async () => {
   fs.mkdirSync(OUT, {recursive:true});
-  const browser = await chromium.launch({executablePath: process.env.COPS_UI_BROWSER || '/usr/bin/chromium-browser', args:['--no-sandbox', '--disable-dev-shm-usage']});
-  const page = await browser.newPage();
+  const cache = path.join(__dirname,'results','mission-control-preview-assets');
+  const asset = JSON.parse(fs.readFileSync(path.join(cache,'manifest.json'),'utf8'));
+  const assetBytes = fs.readFileSync(path.join(cache,asset.file));
+  if(crypto.createHash('sha256').update(assetBytes).digest('hex')!==asset.sha256)throw Error('Source public preview asset checksum mismatch');
+  const browser = await chromium.launch({executablePath: process.env.COPS_UI_BROWSER || '/usr/bin/chromium-browser', args:['--no-sandbox', '--disable-dev-shm-usage', '--disable-site-isolation-trials']});
+  async function observedContext(options={}) {
+    const context=await browser.newContext(options);
+    context.on('weberror',event=>errors.push({type:'pageerror',message:event.error().message,url:event.page()?.url()||''}));
+    context.on('console',message=>{if(message.type()==='error')errors.push({type:'console',message:message.text(),url:message.location().url});});
+    context.on('requestfailed',request=>failedRequests.push({url:request.url(),error:request.failure()?.errorText}));
+    await context.route(asset.url,route=>route.fulfill({status:200,contentType:'image/png',body:assetBytes}));
+    return context;
+  }
+  const mainContext=await observedContext();
+  const page = await mainContext.newPage();
   page.setDefaultTimeout(20000);
-  page.on('pageerror', error => errors.push({type:'pageerror', message:error.message}));
-  page.on('console', message => { if(message.type() === 'error') errors.push({type:'console', message:message.text()}); });
   await page.addInitScript(token => localStorage.setItem('cops_session_token', token), TOKEN);
   try {
     await page.goto(BASE, {waitUntil:'domcontentloaded'});
@@ -212,10 +226,15 @@ async function nested(page, value, width) {
           await slot.click();
           driven('delegated:node_click','real rack node341 slot click; drawer mounted');
           await page.waitForSelector('.modal.in .cops-node-hero, .modal.in .cops-drawer-head, .modal.in .cops-ds-drawer-head', {timeout:30000});
+          await page.locator('.modal.in .nav a[data-value="Overview"]').first().click();
+          await page.waitForSelector('.modal.in .nav li.active > a[data-value="Overview"]');
+          driven('tab:Overview','explicit real Overview tab click before each Overview-named capture');
           await capture(page, value, width, 'drawer-Overview');
           if (width === 1440) {
             const tabs = await page.locator('.modal.in .nav a[data-value]').evaluateAll(els => els.map(el => el.dataset.value));
-            for (const tab of tabs) {
+            // Overview was explicitly selected and captured above. Avoid
+            // overwriting that evidence path on the all-tab traversal.
+            for (const tab of tabs.filter(value => value !== 'Overview')) {
               await page.locator('.modal.in .nav a[data-value=' + JSON.stringify(tab) + ']').first().click();
               driven('tab:' + tab,'real node drawer tab click');
               await page.waitForTimeout(450);
@@ -245,7 +264,8 @@ async function nested(page, value, width) {
     }
     // Unauthenticated login is a separate context; never logout the fixture token.
     for (const value of themes) {
-      const login = await browser.newPage({viewport:{width:1440,height:900}});
+      const loginContext = await observedContext({viewport:{width:1440,height:900}});
+      const login = await loginContext.newPage();
       await login.addInitScript(value => localStorage.setItem('cops-theme',value),value);
       await login.goto(BASE, {waitUntil:'domcontentloaded'});
       await login.waitForSelector('#cops_login_username, .cops-login-overlay', {timeout:45000});
@@ -259,13 +279,13 @@ async function nested(page, value, width) {
         await login.setViewportSize({width,height:width===1920?1080:width===390?844:width===768?1024:900});
         await capture(login,value,width,'Login');
       }
-      await login.close();
+      await loginContext.close();
     }
   } catch(error) {
     check('driver completes', false, error.stack);
   } finally {
     check('zero browser console/page errors', errors.length === 0, JSON.stringify(errors));
-    fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({phase, results, captures, errors, unverified:['production/live workflows','exhaustive role combinations','fixture-absent conditional data states','all action semantics: see existing full fixture driver']},null,2));
+    fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({phase, results, captures, errors, failedRequests, assetReplay:{url:asset.url,sha256:asset.sha256,siteIsolation:'Disabled only in sealed fixture for exact opaque-frame public PNG replay; production/default browser isolation not verified.'}, unverified:['production/live workflows','exhaustive role combinations','fixture-absent conditional data states','all action semantics: see existing full fixture driver']},null,2));
     fs.writeFileSync(path.join(OUT,'control-coverage.json'),JSON.stringify({normalizations:normalizations.map(item => ({name:item.name,regex:String(item.pattern),replacement:item.replace})), drivenControls:Object.fromEntries(drivenControls), controls:[...controlCoverage].map(([key,item]) => ({key,...item,surfaces:[...new Set(item.surfaces)],driven:drivenControls.has(key),evidence:drivenControls.get(key) || 'NOT VERIFIED: discovered in DOM; semantics not exercised by screenshot sweep'}))},null,2));
     await browser.close();
     const failed = results.filter(result => !result.ok).length;
