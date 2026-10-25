@@ -15,6 +15,22 @@ jobs:
           r-version: '4.5.3'
           use-public-rspm: true
       - uses: r-lib/actions/setup-renv@v2
+      - name: Expose restored R libraries to test processes
+        shell: Rscript {0}
+        run: |
+          renv::load()
+          cat(
+            paste0(
+              "R_LIBS_USER=",
+              paste(.libPaths(), collapse = .Platform$path.sep),
+              "\n"
+            ),
+            file = Sys.getenv("GITHUB_ENV"),
+            append = TRUE
+          )
+      - name: Verify R test dependencies
+        run: |
+          Rscript --vanilla -e 'library(shiny); library(yaml); library(DBI)'
 
       - name: R parse checks
         run: |
@@ -94,6 +110,22 @@ jobs:
           r-version: '4.5.3'
           use-public-rspm: true
       - uses: r-lib/actions/setup-renv@v2
+      - name: Expose restored R libraries to test processes
+        shell: Rscript {0}
+        run: |
+          renv::load()
+          cat(
+            paste0(
+              "R_LIBS_USER=",
+              paste(.libPaths(), collapse = .Platform$path.sep),
+              "\n"
+            ),
+            file = Sys.getenv("GITHUB_ENV"),
+            append = TRUE
+          )
+      - name: Verify R test dependencies
+        run: |
+          Rscript --vanilla -e 'library(shiny); library(yaml); library(DBI)'
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
