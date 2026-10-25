@@ -24,12 +24,12 @@ Use this skill for any request to audit, clean, consolidate, or redesign **the e
 ## Nonnegotiable contracts
 
 1. **No feature/data loss:** Keep all current authorized visible fields, calculations, provenance, details, warnings, reports, status, export, charts, rack RU/PDU geometry, identifiers, sorting/paging/filtering, and action flows. A minimal UI can reorganize information but must never silently hide it.
-2. **No live infrastructure changes:** No reboot, shutdown, power cycle, Slurm drain, destructive SEL clear, live software deploy, service restart, changes outside the repository or dangerous tests. Isolated mock fixture tests only; if read-only live verification is needed, report `MANUAL LIVE TEST REQUIRED` and exactly one explicitly approved target.
+2. **Fixture-first; separately authorized UI delivery:** No node reboot, shutdown, power cycle, Slurm drain, destructive SEL clear, BMC mutation, unsafe live tests or unapproved service restart/deployment. Software tests always use isolated fixtures on main. After those pass, a separately authorized existing deployment may publish the UI to the approved app URL, followed by *read-only authenticated browser* observation of the web app. This is not live-node verification. If access/approval is missing, report `URL DELIVERY BLOCKED`, `NOT DEPLOYED`; do not claim complete.
 3. **R Shiny and API first:** No COPS-Python rewrite. Existing agent handles OS/server telemetry, infrastructure uses SNMP, all IPMI executes on management FreeIPMI against verified BMC endpoint, independent of OS/Agent availability.
 4. **No speculative deletion:** Audit callers, routes, CSS/JS asset manifests, Shiny dynamic outputs, feature flags, configurations, CLI, migrations, old deployments, tests, docs, and external/public API contracts before removing anything. Keep compatibility/migration material until release policy authorizes retirement. No deletion without proof, test and rollback.
 5. **No schema changes to fix display text:** Machine tokens/IDs are immutable; only labels/visible prose are localized/humanized. Do not alter API keys, HTML IDs, Shiny input IDs, exported raw IDs, audit IDs or DB columns.
 6. **No faux responsiveness:** Immediate feedback and duplicate protection must not block unrelated navigation, interactions or data updates. Never present an indeterminate spinner indefinitely; never imply success before server acknowledgement.
-7. **Git/production policy:** Work only in authorized main checkout per current RULE.md, without worktrees; no automatic commits/push/merge for implementation work. Updating this skill's documentation was explicitly requested, but implementation is a separate task.
+7. **Git/production policy:** Work only in authorized main checkout per current RULE.md, without worktrees; no automatic implementation commits/push/merge. Normal COPS code edits may proceed. Deployment/restart and changes outside the repository require explicit authorization, and must follow the existing rollback procedure.
 
 ## Phase 0 — Provenance and baseline
 
@@ -118,3 +118,17 @@ Acceptance artifacts:
 7. Changed files/diff, performance before/after (first paint, tab switch, click feedback, table interaction), documentation and SVG diagrams where affected.
 
 **Never claim 'all fixed' on static screenshots, unit-only tests, green colors or a subset of tabs. If browser verification cannot run, say `UI NOT VERIFIED`. If an OOB live check is needed, say `MANUAL LIVE TEST REQUIRED`; do not run it.**
+
+## Phase 7 — Whole-application acceptance and visible application URL
+
+**Do not stop after Config/Administration, token refactoring, or one sample page.** Track every reachable top-level view: Racks, VMs, Clusters, Users & Workloads, Hardware Issues, Network Topology, Jobs, Documentation, Config/Administration, plus Reports inside Config, nested role-dependent tabs, login/setup, user cards, forms, node/PDU drawers, tooltips, graphs, reporting and notifications.
+
+For each view and both themes collect a before/after screenshot and DOM/field/interaction parity record at desktop/tablet/mobile sizes. Every field, value/unit, status, source label, table column, export and authorized action must remain accessible. Verify common table/button/dropdown/typography primitives and color semantics are actually used by every view—not merely declared in CSS. There is no blanket 'n/a' for difficult screens: classify unauthorized/non-applicable using real permission conditions and test with authorized fixture identities.
+
+After all fixture/browser/API/regression tests pass, prepare an **existing-system, non-disruptive publication plan**: exact tested Git SHA, artifact/release ID, backup/rollback path, target configured public app URL, preflight checks, responsible approver and permission. The user prefers `https://cops.case.edu/`; discover any alternate application URL from existing configuration and verify it, never invent it.
+
+If the responsible operator has expressly approved release, and the runner has authorized deployment capability, publish through the existing process only—never edit nginx/Apache/reverse-proxy, systemd, TLS, firewall, inventory, node or BMC settings as a workaround. Compare deployed build SHA to tested SHA, invalidate versioned frontend assets through their ordinary release mechanism, and open the actual authenticated URL in a browser to verify every tab in light/dark, navigation, real (not seeded) server data, login, WebSockets and mobile responsiveness. **This is observation only; no production load test or state-changing button clicks.**
+
+If this agent cannot deploy, lacks permission, or cannot access the site, stop the *publication step* and report `IMPLEMENTED IN REPOSITORY — URL DELIVERY BLOCKED`, the exact blocker, revision and complete evidence. Do not call the entire task DONE/COMPLETE/PRODUCTION READY; do not assert the app URL is updated.
+
+The user explicitly asks that execution continues across *all software surfaces*. During implementation, proceed through all fixable modules and tests rather than concluding after a partial milestone. Completion gate is `RULE.md` §24.
