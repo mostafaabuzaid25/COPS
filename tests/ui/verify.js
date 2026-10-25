@@ -25,9 +25,48 @@ const COLL = WORK ? path.join(WORK, 'collection') : '';
 const BROWSER = process.env.COPS_UI_BROWSER || '/usr/bin/chromium-browser';
 
 const results = [];
+const browserErrors = [];
+let activePage = null;
+let activeBrowser = null;
 function check(name, ok, extra) {
   results.push({ name, ok: !!ok, extra: extra || '' });
   console.log((ok ? '  PASS ' : '  FAIL ') + name + (extra ? '  — ' + extra : ''));
+}
+// Administration Center is the current config surface. The legacy tabset
+// remains supported when that application feature is disabled.
+async function navConfigSection(page, key, legacy, ready) {
+  await page.locator('#main_nav a[data-value="Config"]').click({ timeout: 15000 });
+  await page.waitForSelector('.cops-admin-root, .cops-config-root', { timeout: 30000 });
+  if (await page.locator('.cops-admin-root').count()) {
+    const current = await page.locator('.cops-admin-section').getAttribute('data-admin-section').catch(() => null);
+    if (current !== key) {
+      const pending = await page.evaluate(() => window.CopsPending ? window.CopsPending.count() : 0);
+      let confirmed = false;
+      const onDialog = async dialog => {
+        if (dialog.type() === 'confirm' && /unsaved staged change/.test(dialog.message())) {
+          confirmed = true;
+          await dialog.accept();
+        } else await dialog.dismiss();
+      };
+      if (pending > 0) page.on('dialog', onDialog);
+      try {
+        const desktop = page.locator('.cops-admin-nav [data-admin-section="' + key + '"]');
+        if (await desktop.isVisible()) await desktop.click({ timeout: 10000 });
+        else {
+          const drawer = page.locator('.cops-admin-nav-drawer');
+          if ((await drawer.getAttribute('open')) === null) await page.locator('.cops-admin-nav-toggle').click();
+          await drawer.locator('[data-admin-section="' + key + '"]').click({ timeout: 10000 });
+        }
+      } finally { if (pending > 0) page.off('dialog', onDialog); }
+      if (pending > 0) check('staged fixture edits leave through the pending-changes confirmation', confirmed, 'staged=' + pending);
+    }
+    await page.waitForSelector('.cops-admin-section[data-admin-section="' + key + '"]', { timeout: 30000 });
+  } else {
+    for (const value of legacy) {
+      await page.locator('.cops-config-root a[data-value=' + JSON.stringify(value) + ']').click({ timeout: 10000 });
+    }
+  }
+  if (ready) await page.waitForSelector(ready, { timeout: 30000 });
 }
 async function navToColorScheme(page) {
   // Post-reload navigation must wait for full hydration — the badge is the
@@ -35,13 +74,8 @@ async function navToColorScheme(page) {
   // sourcing ~130 R files and the nav links are not yet bound).
   await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
   await page.waitForSelector('.cops-refresh-badge', { timeout: 90000 }).catch(() => null);
-  await page.waitForSelector('a[data-value="Config"]', { timeout: 20000 }).catch(() => null);
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('.cops-config-root a[data-value="Color Scheme"]',
-                             { timeout: 20000 }).catch(() => null);
-  await page.click('.cops-config-root a[data-value="Color Scheme"]',
-                   { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('#cfg_theme_profiles', { timeout: 20000 }).catch(() => null);
+  await navConfigSection(page, 'appearance-profiles', ['Color Scheme'], '.cops-color-section');
+  await page.waitForSelector('#cfg_theme_profiles', { state: 'attached', timeout: 20000 });
   await page.waitForTimeout(800);
 }
 
@@ -74,13 +108,51 @@ async function evalSafe(page, fn, fallback, ms, arg) {
 // paged-table controller's delegated filter listener consumes.
 function setSelectize(page, id, value) {
   return evalSafe(page, a => {
-    const sel = document.getElementById(a.id);
+    const sel = document.querySelector('.cops-admin-section #' + CSS.escape(a.id)) || document.getElementById(a.id);
     if (!sel) return 'no-el';
     if (sel.selectize) { sel.selectize.setValue(a.v); return 'selectize'; }
     sel.value = a.v;
     sel.dispatchEvent(new Event('change', { bubbles: true }));
     return 'native';
   }, 'err', 10000, { id, v: value });
+}
+
+async function inventoryIdle(page) {
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.cops-admin-section[data-admin-section="assets"] #cfg_inventory_api_table') || document.getElementById('cfg_inventory_api_table');
+    const mount = el && (el.querySelector('.cops-admin-table-mount') || el);
+    const ctl = mount && window.CopsPagedTable && window.CopsPagedTable.lookup(mount);
+    return ctl && !ctl.loading && Array.isArray(ctl.rows);
+  }, null, { timeout: 30000 });
+}
+
+// Administration exposes the current saved-filter chips; legacy Config
+// retains its selectize controls. Drive the controls actually rendered.
+async function inventoryPreset(page, kind, value) {
+  if (await page.locator('.cops-admin-assets').count()) {
+    const preset = value === 'not_placed' ? 'not_placed' :
+      value === 'incomplete_only' ? 'incomplete' : 'all';
+    await inventoryIdle(page);
+    await page.locator('.cops-admin-assets .cops-admin-chip[data-preset="' + preset + '"]').click();
+    await inventoryIdle(page);
+  } else {
+    await setSelectize(page, kind, value);
+    await inventoryIdle(page);
+  }
+}
+
+async function inventorySearch(page, query) {
+  const input = page.locator('.cops-admin-section[data-admin-section="assets"] #cfg_inv_search, .cops-config-root #cfg_inv_search');
+  if ((await input.inputValue()) !== query) {
+    const response = page.waitForResponse(res => {
+      const url = new URL(res.url());
+      return url.pathname.endsWith('/api/v1/inventory') &&
+        (url.searchParams.get('q') || '') === query && res.status() === 200;
+    }, { timeout: 30000 });
+    await input.fill(query);
+    await response;
+  }
+  await inventoryIdle(page);
 }
 
 // Page-context probe: computed colors of a plain STRIPED (odd) job row that
@@ -218,16 +290,47 @@ async function waitBadge(page, re, timeout) {
 }
 
 (async () => {
+  const assetCache = path.join(__dirname, 'results', 'mission-control-preview-assets');
+  const assetManifest = path.join(assetCache, 'manifest.json');
+  const sealedAssetReplay = !!WORK && fs.existsSync(assetManifest);
   // --disable-popup-blocking: console popups are opened from a Shiny
   // sendCustomMessage handler (server round-trip after the click), so the
   // transient user-activation window may already be gone by the time
   // window.open runs — the harness must not swallow that path.
+  // Chromium opaque-origin iframe requests bypass Playwright's interception
+  // when site isolation is enabled. This fixture-only process setting permits
+  // the exact public PNG to load in a network-sealed rule preview. Production
+  // browser settings, iframe sandboxes and template bytes stay unchanged.
+  const browserArgs = ['--no-sandbox', '--disable-popup-blocking'];
+  if (sealedAssetReplay) browserArgs.push('--disable-site-isolation-trials');
   const browser = await chromium.launch({ executablePath: BROWSER,
-    args: ['--no-sandbox', '--disable-popup-blocking'] });
+    args: browserArgs });
+  activeBrowser = browser;
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  activePage = page;
+  // Playwright DOM snapshots inject code into script-disabled email iframes
+  // and generate a Chromium sandbox error even for a script-free srcdoc.
+  // Keep action/screenshot traces; ordinary browser assertions inspect DOM.
+  await page.context().tracing.start({ screenshots: true, snapshots: false });
+  // A sealed fixture has no internet. Replay only this unchanged public
+  // template asset when the source-backed cache has been prepared.
+  if (sealedAssetReplay) {
+    const asset = JSON.parse(fs.readFileSync(assetManifest, 'utf8'));
+    const bytes = fs.readFileSync(path.join(assetCache, asset.file));
+    const digest = require('crypto').createHash('sha256').update(bytes).digest('hex');
+    if (digest !== asset.sha256) throw new Error('Preview asset cache checksum mismatch');
+    await page.context().route(asset.url, route => route.fulfill({
+      status: 200, contentType: 'image/png', body: bytes
+    }));
+  }
+  fs.writeFileSync(path.join(OUT, 'browser-configuration.json'), JSON.stringify({
+    arguments: browserArgs, trace: { screenshots: true, snapshots: false },
+    sealedPublicAssetReplay: sealedAssetReplay,
+    limitation: sealedAssetReplay ? 'Site isolation disabled only in this sealed fixture for opaque-iframe public image interception; default-isolation email resource loading is not verified by this run.' : ''
+  }, null, 2));
   page.setDefaultTimeout(45000);
   page.setDefaultNavigationTimeout(60000);
-  const errors = [];
+  const errors = browserErrors;
   page.on('console', m => {
     if (m.type() === 'error')
       errors.push(m.text() + ' @ ' + (m.location() ? m.location().url : ''));
@@ -619,17 +722,7 @@ async function waitBadge(page, re, timeout) {
 
   // ---------- CONFIG → AGENTS: legacy install surfaces gone ------------------
   step('nav → Config → Agents');
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('.cops-config-root, .cops-config-infrastructure',
-                             { timeout: 30000 }).catch(() => null);
-  await page.waitForTimeout(1500);
-  // Open the Agents pill inside the Infrastructure workspace.
-  await page.click('.cops-config-root a[data-value="Agents"]', { timeout: 10000 })
-    .catch(() => page.click('a[data-value="Agents"]').catch(() => null));
-  await page.waitForTimeout(2500);
-  // The manual bootstrap lives under the Enrollment sub-tab.
-  await page.click('a[data-value="Enrollment"]', { timeout: 10000 })
-    .catch(() => null);
+  await navConfigSection(page, 'agents-enrollment', ['Infrastructure', 'Agents', 'Enrollment'], '#agent_mgmt-install_out');
   await page.waitForTimeout(1500);
   const agentsText = await evalSafe(page, () =>
     document.body.innerText || '', '', 15000);
@@ -640,7 +733,7 @@ async function waitBadge(page, re, timeout) {
   // carry stable data-asset keys, the footer offers cursor navigation,
   // and the state filter drives a server-side label match.
   step('Agents fleet table (API-backed)');
-  await page.click('a[data-value="Fleet"]', { timeout: 5000 }).catch(() => null);
+  await navConfigSection(page, 'agents-fleet', ['Infrastructure', 'Agents', 'Fleet'], '#agent_mgmt-fleet_api_table');
   await page.waitForSelector('#agent_mgmt-fleet_api_table tr[data-asset], #agent_mgmt-fleet_api_table .cops-paged-empty',
     { timeout: 20000 }).catch(() => null);
   await page.waitForTimeout(800);
@@ -693,13 +786,17 @@ async function waitBadge(page, re, timeout) {
     await setSelectize(page, 'agent_mgmt-fleet_state', '');
     await page.waitForTimeout(1000);
   }
+  await navConfigSection(page, 'agents-enrollment', ['Infrastructure', 'Agents', 'Enrollment'], '#agent_mgmt-install_out');
   check('no cops-agent-deploy anywhere', !/cops-agent-deploy/i.test(agentsText));
   check('no Fleet install/migrate UI', !/Fleet (install|migrate)/i.test(agentsText) &&
         !/fleet deploy(?! tool)/i.test(agentsText));
   check('no 0.0.0.0 user-facing URL', !/0\.0\.0\.0/.test(agentsText));
   check('no :8001 legacy bootstrap', !/:8001/.test(agentsText));
   check('no -k in bootstrap', !/-fsSLk|curl -k\b/.test(agentsText));
-  check('Install COPS Agent card present', /Install COPS Agent/i.test(agentsText));
+  check('Install COPS Agent workflow present',
+        /Install COPS Agent/i.test(agentsText) ||
+        (/Install command/i.test(agentsText) && /Prerequisites/i.test(agentsText) &&
+         await page.locator('#agent_mgmt-install_out').isVisible()));
   // The install command is STATIC — no generate step, no role picker, no
   // credential anywhere in the operator surface.
   check('no Generate Install Command button',
@@ -768,20 +865,18 @@ async function waitBadge(page, re, timeout) {
         /cops-agent\.sh/.test(copyPayload) && !/bst-/.test(copyPayload));
 
   // ---------- CONFIG → Infrastructure → Inventory (P3 tables) ------------
-  // Active Inventory + Unracked Assets are browser-paginated API tables.
+  // Active Inventory is the canonical browser-paginated API table.
   step('Config → Infrastructure → Inventory');
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForTimeout(1000);
-  await page.click('.cops-config-root a[data-value="Infrastructure"]',
-                   { timeout: 10000 }).catch(() => null);
-  await page.waitForTimeout(800);
-  await page.click('.cops-config-root a[data-value="Inventory"]',
-                   { timeout: 10000 }).catch(() => null);
+  await navConfigSection(page, 'assets', ['Infrastructure', 'Inventory'], '#cfg_inventory_api_table');
   await page.waitForSelector('#cfg_inventory_api_table tr[data-asset], #cfg_inventory_api_table tr[data-host], #cfg_inventory_api_table .cops-paged-empty',
     { timeout: 20000 }).catch(() => null);
+  // The canonical fixture contains naturally sorted filler hosts before
+  // node340. Find the expected row through the real server-side search.
+  await inventorySearch(page, 'node340');
+  await page.waitForSelector('#cfg_inventory_api_table tr[data-host="node340"]', {timeout:20000});
   await page.waitForTimeout(800);
   const invInfo = await evalSafe(page, () => {
-    const el = document.getElementById('cfg_inventory_api_table');
+    const el = document.querySelector('.cops-admin-section[data-admin-section="assets"] #cfg_inventory_api_table') || document.getElementById('cfg_inventory_api_table');
     const rows = el ? el.querySelectorAll('tbody tr') : [];
     const txt = el ? el.innerText : '';
     return { rows: rows.length, hasNode340: /node340/.test(txt),
@@ -790,47 +885,40 @@ async function waitBadge(page, re, timeout) {
   }, { rows: 0, hasNode340: false, foot: false, text: '' });
   check('Active Inventory renders API rows', invInfo.rows > 0,
         JSON.stringify({ rows: invInfo.rows, foot: invInfo.foot }));
-  // node340 sorts deep under the default complete-first + natural-name
-  // order (33 fill* rows win page 1) — the server-side search makes the
-  // assertion deterministic regardless of fleet size.
-  await page.fill('#cfg_inv_search', 'node340').catch(() => null);
-  await page.waitForTimeout(1200);
-  const node340Info = await evalSafe(page, () => {
-    const el = document.getElementById('cfg_inventory_api_table');
-    return el ? el.innerText : '';
-  }, '');
-  check('Active Inventory shows seeded node340', /node340/.test(node340Info),
-        node340Info.slice(0, 80));
-  await page.fill('#cfg_inv_search', '').catch(() => null);
-  await page.waitForTimeout(800);
+  check('Active Inventory shows seeded node340', invInfo.hasNode340,
+        invInfo.text.slice(0, 80));
   check('Active Inventory pager renders', invInfo.foot);
   check('no horizontal overflow (Inventory)',
         await noHorizontalOverflow(page));
+  await inventorySearch(page, '');
+  await page.waitForTimeout(600);
 
   // Record-health filter: "Needs attention only" narrows server-side —
   // complete fixture rows (node340) must leave while incomplete rows
   // (pdu-kh03-b has no RU) stay.
-  await setSelectize(page, 'cfg_inv_record_status', 'incomplete_only');
+  await inventoryPreset(page, 'cfg_inv_record_status', 'incomplete_only');
   await page.waitForTimeout(1500);
   const invFiltered = await evalSafe(page, () => {
-    const el = document.getElementById('cfg_inventory_api_table');
+    const el = document.querySelector('.cops-admin-section[data-admin-section="assets"] #cfg_inventory_api_table') || document.getElementById('cfg_inventory_api_table');
     return el ? el.innerText : '';
   }, '');
   check('Inventory record filter narrows server-side',
         /pdu-kh03-b/.test(invFiltered) && !/node340/.test(invFiltered),
         invFiltered.slice(0, 120));
-  await setSelectize(page, 'cfg_inv_record_status', 'complete_first');
+  await inventoryPreset(page, 'cfg_inv_record_status', 'complete_first');
   await page.waitForTimeout(800);
 
   // Active Inventory — one managed-assets table: LOCATION column,
   // Placed/Not-placed filter, LIVE agent badges.  The separate Unracked
   // tab is gone; placement is a row property.
   step('Inventory → Active Inventory (placement + live badges)');
+  await inventorySearch(page, 'node340');
+  await page.waitForSelector('#cfg_inventory_api_table tr[data-host="node340"]', {timeout:20000});
   await page.waitForSelector('#cfg_inventory_api_table tr[data-host], #cfg_inventory_api_table .cops-paged-empty',
     { timeout: 20000 }).catch(() => null);
   await page.waitForTimeout(800);
   const inv2Info = await evalSafe(page, () => {
-    const el = document.getElementById('cfg_inventory_api_table');
+    const el = document.querySelector('.cops-admin-section[data-admin-section="assets"] #cfg_inventory_api_table') || document.getElementById('cfg_inventory_api_table');
     const rows = el ? el.querySelectorAll('tr[data-host]') : [];
     const txt = el ? el.innerText : '';
     const checks = el ? el.querySelectorAll('[data-profile-check]') : [];
@@ -840,9 +928,7 @@ async function waitBadge(page, re, timeout) {
              boxes: checks.length,
              cols: ths,
              hasUnr: /unr0\d\d/.test(txt),
-             // Any placed location proves the column — KH03 rows sit deep
-             // in the complete-first ordering, so don't pin page 1 to KH03.
-             placedLoc: /KH\d{2} \/ U\d+/.test(txt),
+             placedLoc: /KH03 \/ U\d+/.test(txt),
              retiredFree: !/retired01/.test(txt),
              // No Unracked tab anywhere in the nav
              noUnrackedTab: !document.querySelector(
@@ -863,12 +949,14 @@ async function waitBadge(page, re, timeout) {
   check('Active Inventory excludes retired lifecycle', !!inv2Info.retiredFree);
   check('Unracked tab + table removed',
         inv2Info.noUnrackedTab && inv2Info.noUnrackedTable);
+  await inventorySearch(page, '');
+  await page.waitForTimeout(600);
   // Placement filter: Not placed shows only blank-placement rows —
   // live-sync-appended unr* agents land here (blank rack/RU).
-  await setSelectize(page, 'cfg_inv_placement', 'not_placed');
+  await inventoryPreset(page, 'cfg_inv_placement', 'not_placed');
   await page.waitForTimeout(1200);
   const npInfo = await evalSafe(page, () => {
-    const el = document.getElementById('cfg_inventory_api_table');
+    const el = document.querySelector('.cops-admin-section[data-admin-section="assets"] #cfg_inventory_api_table') || document.getElementById('cfg_inventory_api_table');
     const txt = el ? el.innerText : '';
     const rows = el ? el.querySelectorAll('tr[data-host]') : [];
     return { rows: rows.length,
@@ -880,17 +968,31 @@ async function waitBadge(page, re, timeout) {
         npInfo.rows > 0 && npInfo.noPlaced && npInfo.hasNotPlaced,
         JSON.stringify(npInfo));
   check('Live-appended unr* rows are Not placed', !!npInfo.hasUnr);
-  await setSelectize(page, 'cfg_inv_placement', 'placed');
-  await page.waitForTimeout(1200);
-  const plInfo = await evalSafe(page, () => {
-    const el = document.getElementById('cfg_inventory_api_table');
-    const txt = el ? el.innerText : '';
-    const rows = el ? el.querySelectorAll('tr[data-host]') : [];
-    return { rows: rows.length, allPlaced: !/Not placed/i.test(txt) };
-  }, { rows: 0 });
-  check('Placed filter lists only racked rows',
-        plInfo.rows > 0 && plInfo.allPlaced, JSON.stringify(plInfo));
-  await setSelectize(page, 'cfg_inv_placement', '');
+  if (await page.locator('.cops-admin-assets').count()) {
+    // The current UI has All assets/Missing placement chips. Preserve the
+    // placed API contract check separately from the actual chip workflow.
+    const placed = await evalSafe(page, async () => {
+      const reply = await window.CopsApi.fetch('api/v1/inventory', { placement: 'placed', limit: 100 });
+      return reply.data;
+    }, [], 30000);
+    check('Placed API filter lists only racked rows', placed.length > 0 &&
+      placed.every(row => row.rack && row.ru), 'rows=' + placed.length);
+    await inventoryPreset(page, 'cfg_inv_placement', '');
+    await inventorySearch(page, 'node340');
+    const restored = await page.locator('#cfg_inventory_api_table tr[data-host="node340"]').innerText();
+    check('All assets restores the placed asset after Missing placement', /KH03 \/ U4/.test(restored), restored);
+    await inventorySearch(page, '');
+  } else {
+    await inventoryPreset(page, 'cfg_inv_placement', 'placed');
+    const plInfo = await evalSafe(page, () => {
+      const el = document.getElementById('cfg_inventory_api_table');
+      return { rows: el.querySelectorAll('tr[data-host]').length,
+        allPlaced: !/Not placed/i.test(el.innerText) };
+    }, { rows: 0 });
+    check('Placed filter lists only racked rows',
+      plInfo.rows > 0 && plInfo.allPlaced, JSON.stringify(plInfo));
+    await inventoryPreset(page, 'cfg_inv_placement', '');
+  }
   await page.waitForTimeout(800);
   check('no horizontal overflow (Active Inventory)',
         await noHorizontalOverflow(page));
@@ -900,11 +1002,16 @@ async function waitBadge(page, re, timeout) {
   // operator sets rack/RU, saves, reloads, the row lands in Rack View,
   // and Export CSV downloads the canonical racks.csv carrying the row.
   step('Active Inventory → placement edit → save+reload → Rack View → Export CSV');
-  await setSelectize(page, 'cfg_inv_placement', 'not_placed');
+  await inventoryPreset(page, 'cfg_inv_placement', 'not_placed');
+  await inventorySearch(page, 'unr001');
   await page.waitForTimeout(1200);
   const editSel = 'tr[data-host="unr001"] [data-cops-input="inv_edit_row"]';
   await page.waitForSelector(editSel, { timeout: 10000 }).catch(() => null);
   check('not-placed live row has an Edit control', !!(await page.$(editSel)));
+  const editMenu = page.locator('tr[data-host="unr001"] details.cops-row-menu');
+  if (await editMenu.count() && (await editMenu.getAttribute('open')) === null) {
+    await editMenu.locator('summary').click();
+  }
   await page.click(editSel).catch(() => null);
   await page.waitForSelector('#inv_form_rack', { timeout: 10000 }).catch(() => null);
   // RU renders inside a uiOutput — it binds one flush after the static
@@ -969,14 +1076,13 @@ async function waitBadge(page, re, timeout) {
   await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
   await page.waitForSelector('.cops-refresh-badge', { timeout: 90000 })
     .catch(() => null);
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.click('.cops-config-root a[data-value="Inventory"]',
-                   { timeout: 10000 }).catch(() => null);
+  await navConfigSection(page, 'assets', ['Infrastructure', 'Inventory'], '#cfg_inventory_api_table');
   await page.waitForSelector('#cfg_inventory_api_table tr[data-host]',
                              { timeout: 20000 }).catch(() => null);
+  await inventoryPreset(page, 'cfg_inv_placement', '');
   // unr001 sorts to page 2 of the placed filter — search is the reliable
   // lookup (server-side q param).
-  await page.fill('#cfg_inv_search', 'unr001').catch(() => null);
+  await inventorySearch(page, 'unr001');
   await page.waitForSelector('tr[data-host="unr001"]', { timeout: 20000 })
     .catch(() => null);
   const placedRow = await evalSafe(page, () => {
@@ -1002,9 +1108,11 @@ async function waitBadge(page, re, timeout) {
         rackSlot || 'KH03 wrap not found');
 
   // Export CSV: exact canonical racks.csv after a local live sync.
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.click('.cops-config-root a[data-value="Inventory"]',
-                   { timeout: 10000 }).catch(() => null);
+  await navConfigSection(page, 'assets', ['Infrastructure', 'Inventory'], '#cfg_inventory_api_table');
+  const bulkTools = page.locator('.cops-admin-assets details.cops-admin-bulk');
+  if (await bulkTools.count() && (await bulkTools.getAttribute('open')) === null) {
+    await bulkTools.locator('summary').click();
+  }
   await page.waitForSelector('#cfg_inv_export_csv', { timeout: 10000 })
     .catch(() => null);
   let csvOk = false, csvHead = '';
@@ -1016,8 +1124,6 @@ async function waitBadge(page, re, timeout) {
     await dl.saveAs(dest);
     csvHead = fs.readFileSync(dest, 'utf8').split('\n')[0];
     const body = fs.readFileSync(dest, 'utf8');
-    // v15+: the controlled artifact is the four-column export
-    // (hostname,KH,RU,H) — BMC metadata lives on the registry asset.
     csvOk = csvHead === 'hostname,KH,RU,H'
       && /unr001,KH02,35,/.test(body);
   } catch (e) { csvHead = 'download failed: ' + e.message; }
@@ -1028,10 +1134,18 @@ async function waitBadge(page, re, timeout) {
   // Profile control is a canonical-key <select> — 'auto' is a detection
   // policy, never a stored choice; aliases never appear.
   step('Active Inventory → offline row edit shows canonical profile select');
-  await page.fill('#cfg_inv_search', 'fill041').catch(() => null);
+  if (await bulkTools.count() && (await bulkTools.getAttribute('open')) !== null) {
+    await bulkTools.locator('summary').click();
+  }
+  await inventoryPreset(page, 'cfg_inv_placement', '');
+  await inventorySearch(page, 'fill041');
   await page.waitForSelector('tr[data-host="fill041"]', { timeout: 20000 })
     .catch(() => null);
   const offEditSel = 'tr[data-host="fill041"] [data-cops-input="inv_edit_row"]';
+  const offlineMenu = page.locator('tr[data-host="fill041"] details.cops-row-menu');
+  if (await offlineMenu.count() && (await offlineMenu.getAttribute('open')) === null) {
+    await offlineMenu.locator('summary').click();
+  }
   await page.click(offEditSel).catch(() => null);
   await page.waitForSelector('#inv_form_profile', { timeout: 10000 })
     .catch(() => null);
@@ -1060,18 +1174,15 @@ async function waitBadge(page, re, timeout) {
   await page.click('.modal .btn-default').catch(() => null);
   await page.waitForSelector('.modal', { state: 'detached', timeout: 8000 })
     .catch(() => null);
-  await page.fill('#cfg_inv_search', '').catch(() => null);
+  await inventorySearch(page, '');
   await page.waitForTimeout(600);
 
   // ---------- Config → Color Scheme → Profiles (theme persistence) ------
   // select preset -> preview changes immediately -> Save -> reload ->
   // preset still selected, palette unchanged (cops-theme-persistence).
   step('Config → Color Scheme → Profiles persistence');
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForTimeout(800);
-  await page.click('.cops-config-root a[data-value="Color Scheme"]',
-                   { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('#cfg_theme_profiles', { timeout: 15000 }).catch(() => null);
+  await navConfigSection(page, 'appearance-profiles', ['Color Scheme'], '.cops-color-section');
+  await page.waitForSelector('#cfg_theme_profiles', { state: 'attached', timeout: 15000 });
   await page.waitForTimeout(800);
   const csState = await evalSafe(page, () => {
     const heads = Array.from(document.querySelectorAll('.cops-color-section h4'))
@@ -1232,18 +1343,7 @@ async function waitBadge(page, re, timeout) {
 
   // Cluster "Add Group" modal: no SSH username, no naming-convention fields.
   // (The install-job flow above navigated to Jobs — return to Config first.)
-  // The Collection link lives in the Infrastructure sub-nav strip, which is
-  // hidden while a sibling tab (e.g. Color Scheme) is active — open
-  // Infrastructure first or the click can never become actionable.
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('.cops-config-root, .cops-config-infrastructure',
-                             { timeout: 30000 }).catch(() => null);
-  await page.waitForTimeout(1500);
-  await page.click('.cops-config-root a[data-value="Infrastructure"]',
-                   { timeout: 10000 }).catch(() => null);
-  await page.waitForTimeout(800);
-  await page.click('.cops-config-root a[data-value="Collection"]', { timeout: 10000 })
-    .catch(() => page.click('a[data-value="Collection"]').catch(() => null));
+  await navConfigSection(page, 'collection', ['Infrastructure', 'Collection'], '#cfg_add_cluster');
   await page.waitForSelector('#cfg_add_cluster', { timeout: 30000 }).catch(() => null);
   await page.click('#cfg_add_cluster', { timeout: 15000 }).catch(() => null);
   await page.waitForSelector('.modal-dialog', { timeout: 20000 }).catch(() => null);
@@ -1269,13 +1369,8 @@ async function waitBadge(page, re, timeout) {
   // the channel picker, channel-override, and policy controls must NOT
   // exist.
   step('Agents → Updates workspace (preview, single channel)');
-  await page.click('.cops-config-root a[data-value="Agents"]',
-                   { timeout: 10000 }).catch(() => null);
-  await page.waitForTimeout(800);
-  await page.click('a[data-value="Updates"]', { timeout: 8000 })
-    .catch(() => null);
-  await page.waitForSelector('#agent_mgmt-upd_release', { timeout: 15000 })
-    .catch(() => null);
+  await navConfigSection(page, 'agents-updates', ['Infrastructure', 'Agents', 'Updates'], '#agent_mgmt-upd_release_ui');
+  await page.waitForSelector('#agent_mgmt-upd_release', { state: 'attached', timeout: 15000 });
   // Single-channel contract — the retired controls are simply absent.
   check('no channel picker on the update form',
         await evalSafe(page,
@@ -1297,14 +1392,14 @@ async function waitBadge(page, re, timeout) {
     const s = document.getElementById('agent_mgmt-upd_release');
     return s && s.selectize ? s.selectize.getValue() : (s ? s.value : '');
   }, '');
-  if (relNow !== '1.2.1') {
-    // selectize missed the set — drive the Shiny input directly.
-    await evalSafe(page, () =>
-      Shiny.setInputValue('agent_mgmt-upd_release', '1.2.1'), null);
-  }
   check('updates release picker selects production release',
-        relNow === '1.2.1' || relPicked !== 'err',
+        relNow === '1.2.1',
         'selectize=' + relPicked + ' value=' + relNow);
+  // The current four-step planner checks eligibility on an explicit action;
+  // the legacy planner performs the same dry-run automatically.
+  if (await page.locator('.cops-admin-root').count()) {
+    await page.locator('#agent_mgmt-upd_check').click();
+  }
   // Wait for the debounced preview to render the release before
   // sampling — the round-trip is server-side and can outlive a fixed nap.
   await page.waitForFunction(
@@ -1351,14 +1446,7 @@ async function waitBadge(page, re, timeout) {
   // password as CONFIGURED (never the secret), and expose add/edit/remove/
   // bind controls — one component shared with the setup wizard.
   step('Config → Infrastructure → BMC Credentials');
-  await page.click('a[data-value="Config"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('.cops-config-root', { timeout: 30000 })
-    .catch(() => null);
-  await page.click('.cops-config-root a[data-value="Infrastructure"]',
-                   { timeout: 10000 }).catch(() => null);
-  await page.waitForTimeout(800);
-  await page.click('.cops-config-root a[data-value="BMC Credentials"]',
-                   { timeout: 10000 }).catch(() => null);
+  await navConfigSection(page, 'bmc-profiles', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_add');
   await page.waitForTimeout(1200);
   const credsText = await evalSafe(page, () =>
     document.body.innerText || '', '', 15000);
@@ -1369,16 +1457,19 @@ async function waitBadge(page, re, timeout) {
   check('password shown as CONFIGURED (never the secret)',
         /CONFIGURED/.test(credsText) &&
         !/fixture-bmc-pass-do-not-use/.test(credsText));
-  check('VNC shown as CONFIGURED with port (never the secret)',
-        /CONFIGURED\s*:5901/.test(credsText) &&
-        !/fixture-vnc-pass-do-not-use/.test(credsText));
   const credAdd = await evalSafe(page, () =>
     !!document.getElementById('bmc_cred_add'), false, 10000);
   check('Add Profile control present', credAdd);
+  if (await page.locator('.cops-admin-root').count()) {
+    await navConfigSection(page, 'bmc-bindings', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_bind_save');
+  }
   check('binding controls present',
         await evalSafe(page, () =>
           !!document.getElementById('bmc_cred_bind_asset') &&
           !!document.getElementById('bmc_cred_bind_save'), false, 10000));
+  if (await page.locator('.cops-admin-root').count()) {
+    await navConfigSection(page, 'bmc-profiles', ['Infrastructure', 'BMC Credentials'], '#bmc_cred_add');
+  }
   // Edit form: blank password must preserve the secret — the field carries
   // the 'unchanged' placeholder semantics, not the stored value.
   await page.click('#bmc_cred_edit__dell_idrac', { timeout: 10000 })
@@ -1395,7 +1486,8 @@ async function waitBadge(page, re, timeout) {
              idValue: id ? id.value : null, savePresent: !!save,
              vncEnabled: vncEn ? vncEn.checked : null,
              vncPort: vncPort ? vncPort.value : null,
-             vncPwPresent: !!vncPw, vncPwValue: vncPw ? vncPw.value : null };
+             vncPwPresent: !!vncPw, vncPwValue: vncPw ? vncPw.value : null,
+             vncPwPlaceholder: vncPw ? vncPw.placeholder : '' };
   }, {}, 10000);
   check('edit form opens for seeded profile', editForm.idValue === 'dell_idrac',
         JSON.stringify(editForm));
@@ -1406,14 +1498,17 @@ async function waitBadge(page, re, timeout) {
         JSON.stringify(editForm));
   check('edit form VNC password field blank (write-only)',
         editForm.vncPwPresent && editForm.vncPwValue === '');
+  check('VNC configured state and port inspectable (never the secret)',
+        (/CONFIGURED\s*:5901/.test(credsText) ||
+         (/VNC\s*:5901/.test(credsText) && editForm.vncPwPlaceholder === 'unchanged')) &&
+        !/fixture-vnc-pass-do-not-use/.test(credsText));
   await page.screenshot({ path: path.join(OUT, 'bmc-credentials.png'),
                           timeout: 15000 })
     .catch(e => check('screenshot bmc credentials', false, e.message));
 
   // ---------- CONFIG → Backup & Restore -------------------------------------
   step('Config → Backup & Restore');
-  await page.click('.cops-config-root a[data-value="Backup & Restore"]',
-                   { timeout: 10000 }).catch(() => null);
+  await navConfigSection(page, 'backups', ['Backup & Restore'], '#cops_backup_create');
   await page.waitForTimeout(1200);
   const backupText = await evalSafe(page, () =>
     document.body.innerText || '', '', 15000);
@@ -1442,16 +1537,16 @@ async function waitBadge(page, re, timeout) {
   check('fixture slot node341 starts OFF', /\bOFF\b/.test(node341Before),
         node341Before || 'no slot');
 
-  // Unverified vertical PDU (blank ru in the fixture racks.csv) must render
-  // the PDU_BAY_REQUIRED notice and never claim a rail slot.
-  const pduNotice = await evalSafe(page, () => {
-    const el = document.querySelector('.cops-pdu-bay-required');
-    if (!el) return '';
-    return (el.innerText || '').trim();
-  }, '', 10000);
-  check('unverified vertical PDU shows PDU BAY REQUIRED',
-        /PDU BAY REQUIRED/.test(pduNotice) && /pdu-kh03-b/.test(pduNotice),
-        pduNotice || 'no notice');
+  // A PDU without a verified bay stays canonically unplaced after Inventory
+  // mutations. Legacy rack-only warning rendering has separate R/browser
+  // coverage; do not insert an invalid rack_placements row to force it here.
+  const unplacedPdu = await evalSafe(page, async () => {
+    const reply = await window.CopsApi.fetch('api/v1/inventory', { q: 'pdu-kh03-b', limit: 100 });
+    return reply.data;
+  }, [], 30000);
+  check('unverified PDU remains canonically Not placed after Inventory mutations',
+        unplacedPdu.length === 1 && !unplacedPdu[0].rack && !unplacedPdu[0].ru,
+        JSON.stringify(unplacedPdu));
   const verifiedPdu = await evalSafe(page, () => {
     const els = document.querySelectorAll('.cops-vertical-pdu-name');
     return Array.from(els).map(e => (e.innerText || '').trim()).join('|');
@@ -2107,8 +2202,14 @@ async function waitBadge(page, re, timeout) {
     const selTab = await page.$('.modal a[data-value="SEL"]');
     if (selTab) {
       await selTab.click().catch(() => null);
-      await page.waitForSelector('#sel_refresh_btn', { timeout: 15000 })
-        .catch(() => null);
+      // The SEL pane is lazy-rendered like the other drawer tabs — under
+      // fixture load its first fill can outlast a short wait, and the
+      // presence probes below then sample an empty skeleton.  Wait for
+      // all three controls before asserting.
+      await page.waitForFunction(() =>
+        ['sel_refresh_btn', 'sel_clear_btn', 'sel_export_btn']
+          .every(id => !!document.getElementById(id)),
+        { timeout: 30000 }).catch(() => null);
       check('SEL tab shows REFRESH control',
             (await btn340('sel_refresh_btn')).present);
       check('SEL tab shows CLEAR SEL control',
@@ -2360,7 +2461,7 @@ async function waitBadge(page, re, timeout) {
         await evalSafe(page, () => {
           const m = document.querySelector('.cops-confirm-modal');
           const t = m ? m.textContent : '';
-          return /node342/.test(t) && /LANplus/.test(t);
+          return /node342/.test(t) && /FreeIPMI/.test(t);
         }, false));
   // Cancel first — the staged request is audited but never executed.
   await page.click('#cancel_action').catch(() => null);
@@ -2513,8 +2614,10 @@ async function waitBadge(page, re, timeout) {
   check('workloads processes shows Possible AI workload',
         /possible ai workload/i.test(wlProcTxt),
         wlProcTxt.replace(/\n/g, ' | ').slice(0, 120));
-  check('workloads processes masked uid cells',
-        /uid:\d+/.test(wlProcTxt) || /alice/.test(wlProcTxt),
+  // This harness authenticates root*. Restricted masking has its own actual
+  // API + DOM role suite; the authorized root sees the source username.
+  check('workloads processes reveal authorized root username',
+        /alice/i.test(wlProcTxt) && !/uid:\d+/.test(wlProcTxt),
         wlProcTxt.replace(/\n/g, ' | ').slice(0, 80));
   await page.screenshot({ path: path.join(OUT, 'workloads-processes.png'),
     timeout: 15000 }).catch(() => null);
@@ -2584,11 +2687,7 @@ async function waitBadge(page, re, timeout) {
     el.click();
     return true;
   }, sel).catch(() => false);
-  await page.click('a[data-value="Config"]', { timeout: 15000 }).catch(() => null);
-  await page.click('.cops-config-root a[data-value="Notifications"]',
-    { timeout: 15000 }).catch(() => null);
-  await page.waitForSelector('a[data-value="rules"]', { timeout: 20000 }).catch(() => null);
-  await page.click('a[data-value="rules"]', { timeout: 10000 }).catch(() => null);
+  await navConfigSection(page, 'comms-rules', ['Notifications', 'rules'], '#rule_create');
   let createVisible = await page.waitForSelector('#rule_create',
     { timeout: 30000 }).then(() => true).catch(() => false);
   if (!createVisible) {
@@ -2692,127 +2791,57 @@ async function waitBadge(page, re, timeout) {
     { state: 'detached', timeout: 8000 }).then(() => true).catch(() => false);
   check('rule editor cancel closes modal', editorGone);
 
-  // Templates tab — workload_policy_alert iframe renders the login-node copy.
-  await page.waitForSelector('a[data-value="templates"]', { timeout: 20000 }).catch(() => null);
-  await page.click('a[data-value="templates"]', { timeout: 10000 }).catch(() => null);
-  let tplFrame = await page.waitForSelector('iframe.cops-notify-template-frame',
-    { state: 'attached', timeout: 30000 }).then(() => true).catch(() => false);
-  if (!tplFrame) {
-    // config_view re-renders on the auth-refresh timer; the replaced
-    // #notify_templates_panel element can miss its Shiny output binding
-    // (suspended while hidden), leaving the pane blank. Rebind in a loop
-    // until a bound element survives, then drive notify_section directly.
-    for (let i = 0; i < 6 && !tplFrame; i++) {
-      await jsClick('a[data-value="templates"]');
-      await evalSafe(page, async () => {
-        try {
-          if (window.Shiny && Shiny.bindAll) await Shiny.bindAll(document.body);
-        } catch (e) { window.__copsBindErr = String(e && e.message || e); }
-        if (window.Shiny && Shiny.setInputValue)
-          Shiny.setInputValue('notify_section', 'templates');
-      }, null, 8000);
-      tplFrame = await page.waitForSelector(
-        'iframe.cops-notify-template-frame',
-        { state: 'attached', timeout: 6000 }).then(() => true).catch(() => false);
-    }
+  // Drive the current Templates controls through ordinary browser events.
+  await navConfigSection(page, 'comms-templates', ['Notifications', 'templates'],
+    'input[name="notify_template_choice"]');
+  await page.locator('input[name="notify_template_choice"][value="workload_policy_alert"]').check();
+  // The templates panel re-renders on notify_trigger() bumps; a re-render
+  // that lands between the radio change and the input echo can revert the
+  // selection and swap the preview back to daily_digest.  Scope the frame
+  // to the preview output and keep re-driving the radio until the
+  // workload_policy_alert srcdoc settles.
+  let lnSettled = false;
+  for (let i = 0; i < 45 && !lnSettled; i++) {
+    lnSettled = await evalSafe(page, () => {
+      const r = document.querySelector(
+        'input[name="notify_template_choice"][value="workload_policy_alert"]');
+      if (r && !r.checked) r.click();
+      const f = document.querySelector(
+        '#notify_template_preview iframe.cops-notify-template-frame');
+      return f && /login-node/i.test(f.getAttribute('srcdoc') || '');
+    }, false, 5000);
+    if (!lnSettled) await page.waitForTimeout(1000);
   }
-  const tplDiag = tplFrame ? '' : await evalSafe(page, async () => {
-    const link = document.querySelector('a[data-value="templates"]');
-    const pane = link && link.getAttribute('href')
-      ? document.querySelector(link.getAttribute('href')) : null;
-    const panel = document.getElementById('notify_templates_panel');
-    let bindRes = 'n/a';
-    const unbound = () => Array.prototype.slice.call(
-      document.querySelectorAll(
-        '.shiny-html-output:not(.shiny-bound-output),' +
-        ' .datatables:not(.shiny-bound-output)'))
-      .map(e => e.id || e.className.split(' ')[0]).slice(0, 40);
-    let unboundPre = [];
-    try { unboundPre = unbound(); } catch (e) { unboundPre = ['err']; }
-    let findErrs = [];
-    let dtVals = [];
-    try {
-      const dts = Array.prototype.slice.call(
-        document.querySelectorAll(
-          '.datatables:not(.shiny-bound-output)'));
-      const vals = (window.Shiny && Shiny.shinyapp && Shiny.shinyapp.$values) || {};
-      const errs = (window.Shiny && Shiny.shinyapp && Shiny.shinyapp.$errors) || {};
-      dtVals = dts.map(e => e.id + '=' +
-        (e.id in vals ? String(JSON.stringify(vals[e.id])).slice(0, 60)
-                      : 'no-val') +
-        (e.id in errs ? ' err:' + String(JSON.stringify(errs[e.id])).slice(0, 120)
-                      : ''));
-    } catch (e) { dtVals = ['probe-fail:' + e.message]; }
-    try {
-      const regs = (window.Shiny && Shiny.outputBindings &&
-                    Shiny.outputBindings.getBindings)
-        ? Shiny.outputBindings.getBindings() : [];
-      findErrs = regs.map(r => {
-        try { r.binding.find(jQuery(document.documentElement)); return null; }
-        catch (e) {
-          return (r.binding.name || r.name || '?') + ':' +
-                 String(e && e.message || e).slice(0, 80);
-        }
-      }).filter(Boolean);
-    } catch (e) { findErrs = ['probe-fail:' + e.message]; }
-    try {
-      if (window.Shiny && Shiny.bindAll) {
-        await Shiny.bindAll(document.body); bindRes = 'ran';
-      } else bindRes = 'no-fn shiny=' + typeof window.Shiny;
-    } catch (e) {
-      bindRes = 'threw:' + (e && e.stack || e.message || e).toString().slice(0, 200);
-    }
-    let paneRes = 'n/a';
-    try {
-      if (pane && window.Shiny && Shiny.bindAll) {
-        await Shiny.bindAll(pane); paneRes = 'ran';
-      }
-    } catch (e) { paneRes = 'threw:' + e.message.slice(0, 80); }
-    let unboundPost = [];
-    try { unboundPost = unbound(); } catch (e) { unboundPost = ['err']; }
-    return 'link=' + (link ? link.parentElement.className : 'none') +
-      ' pane=' + (pane ? pane.className : 'none') +
-      ' count=' + document.querySelectorAll('#notify_templates_panel').length +
-      ' bound=' + (panel ? panel.classList.contains('shiny-bound-output') : '?') +
-      ' bindAll=' + bindRes +
-      ' paneBind=' + paneRes +
-      ' boundAfter=' + (panel ? panel.classList.contains('shiny-bound-output') : '?') +
-      ' unboundPre=' + JSON.stringify(unboundPre) +
-      ' unboundPost=' + JSON.stringify(unboundPost) +
-      ' findErrs=' + JSON.stringify(findErrs) +
-      ' dtVals=' + JSON.stringify(dtVals) +
-      ' ovBound=' + ((document.getElementById('notify_overview_panel') || {})
-        .classList || { contains: () => '?' }).contains('shiny-bound-output') +
-      ' paneHtml=' + (pane ? JSON.stringify(pane.innerHTML.slice(0, 300)) : 'none');
-  }, 'eval-fail');
-  check('templates tab renders preview frame', tplFrame, tplDiag);
-  await page.waitForSelector('#notify_template_select',
-    { state: 'attached', timeout: 15000 }).catch(() => null);
-  await setSelectize(page, 'notify_template_select', 'workload_policy_alert');
-  let tplDoc = '';
-  for (let i = 0; i < 15 && !/login-node/i.test(tplDoc); i++) {
-    await page.waitForTimeout(1000);
-    tplDoc = await evalSafe(page, () => {
-      const f = document.querySelector('iframe.cops-notify-template-frame');
-      return f ? String(f.getAttribute('srcdoc')) : '';
-    }, '', 10000);
-  }
-  check('workload_policy_alert iframe shows Login-node',
-        /login-node/i.test(tplDoc), tplDoc.slice(0, 120));
-  // Dark preview background only affects the iframe, not the app theme.
-  await setSelectize(page, 'notify_template_theme', 'dark');
-  let tplBg = '';
-  for (let i = 0; i < 10 && !/0f172a/i.test(tplBg); i++) {
-    await page.waitForTimeout(800);
-    tplBg = await evalSafe(page, () => {
-      const f = document.querySelector('iframe.cops-notify-template-frame');
-      return f ? (f.getAttribute('style') || '') : '';
-    }, '', 5000);
-  }
-  check('template dark preview background', /0f172a/i.test(tplBg), tplBg);
+  const tplFrame = page.locator(
+    '#notify_template_preview iframe.cops-notify-template-frame');
+  check('templates tab renders preview frame', await tplFrame.isVisible());
+  check('workload_policy_alert iframe shows Login-node', lnSettled);
+  const appTheme = await page.locator('html').getAttribute('data-theme');
+  await page.locator('input[name="notify_template_width"][value="360"]').check();
+  await page.waitForFunction(() =>
+    document.querySelector('iframe.cops-notify-template-frame').style.width === '360px');
+  check('template Mobile 360 sets the actual frame width',
+    await tplFrame.evaluate(f => f.style.width === '360px'));
+  await page.locator('#notify_template_zoom').selectOption('1.25');
+  await page.waitForFunction(() =>
+    document.querySelector('iframe.cops-notify-template-frame').style.transform === 'scale(1.25)');
+  check('template 125% zoom reaches its existing preview handler',
+    await tplFrame.evaluate(f => f.style.transform === 'scale(1.25)'));
+  await page.locator('input[name="notify_template_mode"][value="text"]').check();
+  await page.locator('.cops-notify-template-text').waitFor({ state: 'visible' });
+  check('template Plain text reveals the complete source-backed text',
+    /login-node/i.test(await page.locator('.cops-notify-template-text').innerText()) &&
+    !(await tplFrame.isVisible()));
+  await page.locator('input[name="notify_template_mode"][value="html"]').check();
+  await tplFrame.waitFor({ state: 'visible' });
+  check('template HTML restores the sandboxed preview',
+    await tplFrame.getAttribute('sandbox') === 'allow-same-origin');
+  check('email preview controls preserve the app appearance',
+    await page.locator('html').getAttribute('data-theme') === appTheme);
+  await page.locator('input[name="notify_template_width"][value="680"]').check();
+  await page.locator('#notify_template_zoom').selectOption('1');
   await page.screenshot({ path: path.join(OUT, 'notification-templates.png'),
-    timeout: 15000 }).catch(() => null);
-  await setSelectize(page, 'notify_template_theme', 'light').catch(() => null);
+    timeout: 15000 });
 
   // ---------- Reports retirement ----------------------------------------------
   step('reports retirement');
@@ -2886,20 +2915,19 @@ async function waitBadge(page, re, timeout) {
   // ---------- Errors ----------------------------------------------------------
   // Known benign Shiny client race: rack_view re-renders while snapshot
   // hydration flips its progress state — internal progress mismatch only.
-  // A second benign race: a renderUI panel swap (e.g. switching notification
-  // sections) can detach a DataTables output while its renderValue is in
-  // flight — "Cannot read properties of null (reading 'lazyRender')" — the
-  // binding re-renders on the next bind, no data is lost.
   const SHINY_RACK_RACE = /rack_view[\s\S]*unexpected state|unexpected state[\s\S]*rack_view/;
-  const DT_DETACH_RACE = /lazyRender[\s\S]*datatables-binding|datatables-binding[\s\S]*lazyRender|Cannot read properties of null \(reading 'lazyRender'\)/;
   const realErrors = errors.filter(e =>
-    !/favicon|net::ERR_ABORTED|WebSocket.*(failed|closed)/i.test(e) &&
-    !(SHINY_RACK_RACE.test(e) && /rack_view/.test(e)) &&
-    !DT_DETACH_RACE.test(e));
+    !/favicon|net::ERR_ABORTED/i.test(e) &&
+    !(SHINY_RACK_RACE.test(e) && /rack_view/.test(e)));
   check('no browser console/page errors', realErrors.length === 0,
         realErrors.slice(0, 3).join(' | '));
+  fs.writeFileSync(path.join(OUT, 'browser-errors.json'), JSON.stringify({
+    raw: errors, unexpected: realErrors,
+    ignored: errors.filter(error => !realErrors.includes(error))
+  }, null, 2));
 
   killSleepers();
+  await page.context().tracing.stop({ path: path.join(OUT, 'full-click.zip') });
   await browser.close();
 
   const failed = results.filter(r => !r.ok);
@@ -2908,4 +2936,18 @@ async function waitBadge(page, re, timeout) {
   fs.writeFileSync(path.join(OUT, 'results.json'),
                    JSON.stringify(results, null, 2));
   process.exit(failed.length ? 1 : 0);
-})().catch(e => { console.error('DRIVER ERROR:', e.message); killSleepers(); process.exit(2); });
+})().catch(async e => {
+  console.error('DRIVER ERROR:', e.message);
+  fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 2));
+  fs.writeFileSync(path.join(OUT, 'incomplete.json'), JSON.stringify({
+    status: 'INCOMPLETE', error: e.stack, url: activePage ? activePage.url() : null,
+    browserErrors, executed: results.length
+  }, null, 2));
+  if (activePage) {
+    await activePage.screenshot({ path: path.join(OUT, 'failure.png'), timeout: 10000 }).catch(() => null);
+    await activePage.context().tracing.stop({ path: path.join(OUT, 'full-click.zip') }).catch(() => null);
+  }
+  killSleepers();
+  if (activeBrowser) await activeBrowser.close().catch(() => null);
+  process.exit(2);
+});

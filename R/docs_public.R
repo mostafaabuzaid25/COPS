@@ -122,6 +122,10 @@ cops_docs_public_index <- function(docs, version = "") {
     '<html lang="en" data-theme="light">\n',
     '<head>\n',
     '  <meta charset="utf-8">\n',
+    '  <style>html,body{margin:0;background:#0b1017;color:#f4f7fb}html[data-theme="light"],html[data-theme="light"] body{background:#f3f7fb;color:#172638}</style>\n',
+    # Match the app shell's prepaint preference restoration. The shared
+    # deferred theme script binds the control after this static page parses.
+    '  <script>(function(){var theme="light";try{var saved=localStorage.getItem("cops-theme");if(saved==="light"||saved==="dark")theme=saved;}catch(e){}document.documentElement.setAttribute("data-theme",theme);})();</script>\n',
     '  <meta name="viewport" content="width=device-width, initial-scale=1">\n',
     '  <meta name="description" content="Public operating and technical documentation for COPS — Cluster Operations Platform & Services.">\n',
     '  <meta name="robots" content="index,follow">\n',

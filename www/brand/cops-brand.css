@@ -170,16 +170,18 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .cops-slot-empty {
-  background: repeating-linear-gradient(45deg, #0f151b, #0f151b 4px,
-                                        #141b23 4px, #141b23 8px) !important;
+  background: repeating-linear-gradient(45deg,
+    var(--cops-rack-empty-1), var(--cops-rack-empty-1) 4px,
+    var(--cops-rack-empty-2) 4px, var(--cops-rack-empty-2) 8px) !important;
   border-color: var(--cops-border) !important;
-  color: var(--cops-text-mute);
+  color: var(--cops-rack-text-mute);
 }
 
 .cops-slot-nodata {
-  background: repeating-linear-gradient(45deg, #18202a, #18202a 5px,
-                                        #1e2734 5px, #1e2734 10px) !important;
-  color: var(--cops-text-mute);
+  background: repeating-linear-gradient(45deg,
+    var(--cops-rack-nodata-1), var(--cops-rack-nodata-1) 5px,
+    var(--cops-rack-nodata-2) 5px, var(--cops-rack-nodata-2) 10px) !important;
+  color: var(--cops-rack-text-dim);
 }
 
 
@@ -203,7 +205,8 @@ h1, h2, h3, h4, h5, h6,
 /* State labels are the strongest colour and must be filled. */
 .cops-slot-state.cops-slot-badge,
 .cops-slot-state {
-  color: #fff !important;
+  /* R's cops_slot_text_color() selects the foreground against the actual
+     configured fill, including bright/edited palettes. Do not override it. */
   font-weight: 800;
 }
 
@@ -211,9 +214,9 @@ h1, h2, h3, h4, h5, h6,
    7. Buttons — primary action uses Active Blue
    -------------------------------------------------------------------------- */
 .btn-primary, .btn-primary:focus {
-  background: var(--cops-active) !important;
+  background: var(--cops-action-fill, var(--cops-active)) !important;
   color: #fff !important;
-  border-color: var(--cops-active) !important;
+  border-color: var(--cops-action-fill, var(--cops-active)) !important;
 }
 
 .btn-success, .btn-warning, .btn-info, .btn-default {

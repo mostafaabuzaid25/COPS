@@ -65,6 +65,75 @@ cops_admin_stat_card <- function(title, icon_name = "circle-info",
     div(class = "cops-ds-card-body", ...))
 }
 
+# Collection coverage is a potentially expensive local read. Run the existing
+# service in a supervised child, just as the node telemetry presentation does,
+# so a section switch never waits for an inventory-wide identity resolution.
+# The child loads the canonical source order, not app.R (no app/server startup
+# or operational collection), and inherits the same site/fixture configuration.
+cops_admin_collection_status_start <- function(app_dir = cops_site()$app_dir) {
+  path <- tempfile("cops-collection-status-", fileext = ".rds")
+  expr <- paste0(
+    'args <- commandArgs(TRUE); setwd(args[1]); ',
+    'source("R/site.R"); source("R/utils.R"); source("R/startup_guard.R"); ',
+    'cops_production_guard(); cops_fixture_guard(); ',
+    'suppressPackageStartupMessages(library(shiny)); ',
+    # The app has already warmed its compiled cache. Preserve every canonical
+    # source expression/order, but do not fork warm-up workers inside a child
+    # that can be cancelled while parallel::mclapply is creating descendants.
+    'for (expr in parse("R/app_sources.R")) { ',
+    'if (is.call(expr) && identical(expr[[1L]], quote(cops_rbc_warm))) next; ',
+    'eval(expr, envir = .GlobalEnv) }; ',
+    'value <- tryCatch(list(ok = TRUE, data = cops_oob_collection_status()), ',
+    'error = function(e) list(ok = FALSE)); saveRDS(value, args[2])')
+  proc <- tryCatch(processx::process$new("Rscript",
+    c("--vanilla", "-e", expr, app_dir, path), wd = app_dir,
+    supervise = TRUE, stdout = NULL, stderr = NULL), error = function(e) NULL)
+  if (is.null(proc)) {
+    unlink(path)
+    return(NULL)
+  }
+  list(proc = proc, path = path, started = Sys.time())
+}
+
+cops_admin_collection_status_stop <- function(job) {
+  if (is.null(job)) return(invisible(NULL))
+  tryCatch({
+    if (job$proc$is_alive()) job$proc$kill_tree()
+    job$proc$wait(1000)
+  }, error = function(e) NULL)
+  unlink(job$path)
+  invisible(NULL)
+}
+
+# The field labels, units and formatting are shared verbatim with the original
+# synchronous renderer. Missing/failed reads never acquire fabricated counts.
+cops_admin_collection_status_ui <- function(st) {
+  cov <- st$coverage
+  last <- st$last_run %||% list()
+  failures <- st$failures_by_reason %||% list()
+  fail_txt <- if (length(failures)) {
+    paste(vapply(names(failures), function(k)
+      sprintf("%s: %s", cops_display_label(k), failures[[k]]),
+      character(1)), collapse = ", ")
+  } else "none"
+  div(class = "cops-config-kv-grid",
+    cops_ds_kv("FreeIPMI", sprintf("v%s%s",
+      cops_or_dash(st$freeipmi$version, "?"),
+      if (isTRUE(st$freeipmi$ok)) "" else " (incomplete)")),
+    cops_ds_kv("Collection mode", cops_display_label(st$mode)),
+    cops_ds_kv("BMC bindings", sprintf("%d of %d assets", cov$mapped, cov$total)),
+    cops_ds_kv("Credential coverage", sprintf("%d bound, %d missing",
+      cov$credentialed, cov$credential_missing)),
+    cops_ds_kv("Reachable BMCs", sprintf("%d", cov$reachable)),
+    cops_ds_kv("IPMI 2.0 / 1.5", sprintf("%d / %d",
+      st$protocol_coverage$ipmi20, st$protocol_coverage$ipmi15)),
+    cops_ds_kv("Last sweep", cops_or_dash(last$finished_at, "never")),
+    cops_ds_kv("Stale assets", sprintf("%d", length(st$stale_assets))),
+    cops_ds_kv("Failures", fail_txt),
+    cops_ds_kv("Concurrency", sprintf("%d workers, %ds per-BMC rate",
+      st$workers, st$rate_limit_bmc_sec)))
+}
+
 #' Per-field error slot; `field` names the control it annotates.
 cops_admin_field_error <- function(field, messages = NULL) {
   msgs <- messages %||% character(0)

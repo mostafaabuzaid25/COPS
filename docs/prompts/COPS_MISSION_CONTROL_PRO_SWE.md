@@ -4,7 +4,7 @@
 
 **Mission:** Reproduce the **Mission Control Pro** light/dark preview's visual appearance **inside the current R Shiny COPS application**. Do this without removing, changing, hiding, simplifying, replacing, inventing or breaking **any** operational data or information, chart, telemetry, field, status, source identity, workflow, control, permission, table, graph, detail drawer, link, alert, report or export. Preserve the existing architecture and all backend/API contracts.
 
-### Mandatory skill activation
+## Mandatory skill activation
 
 Read the following before making changes, in this order:
 
@@ -19,7 +19,7 @@ Read the following before making changes, in this order:
 
 The **actual** live Shiny UI source is canonical for functionality and data. The previously shared Mission Control Pro light/dark HTML mockup is only the visual target; if supplied in the SWE workspace, study its layout, not its mocked content. Never embed fake values in COPS.
 
-### Visual objective
+## Visual objective
 
 Implement a cohesive enterprise HPC operations console with a consistent top appbar, sticky horizontal tabs, compact hero headers, polished KPI rows, restrained cards, toolbars, dense accessible tables, physically accurate rack geometry, node full-screen drawer, network tree, notification controls, reports and administration navigation.
 
@@ -29,7 +29,7 @@ Light: canvas `#F3F7FB`; surface `#FFFFFF`; raised `#F9FBFE`; border `#D9E3EF`; 
 
 Preserve official COPS rack logo and identity red `#D9252A` / blue `#155EEF`; preserve independent user-adjustable operational Slurm, health, profile, cluster, CPU, GPU, temperature and power colors. Inter/system UI text and JetBrains Mono for technical fields; sober consistent spacing/radii, AA contrast, keyboard focus and reduced motion.
 
-### Hard requirements
+## Hard requirements
 
 1. **100% information and visualization parity:** All old facts shown in the old UI must remain rendered and retrievable in the redesigned UI with the same values, precision, units, meaning and source. No missing table columns, loss of details, clipped content without full-value access, fake totals, new zeros, lost tooltips/legends, broken pagination, detached metadata, broken links, or hidden actions.
 2. **100% interaction parity:** Keep every Shiny ID, server observer, role/capability boundary, selection, sort, filter, search, modal/drawer, edit/save validation, live refresh, error handling, history, active jobs, notifications and authorized action. No dummy frontend controls in actual application.
@@ -37,7 +37,7 @@ Preserve official COPS rack logo and identity red `#D9252A` / blue `#155EEF`; pr
 4. **No backend rewrite:** COPS stays R Shiny with its existing API-first and reverse-proxy-compatible architecture; don't touch canceled COPS-Python, schemas, auth, collection, Slurm/BMC semantics or production runtime.
 5. **No operational changes:** Do not reboot, power cycle, drain, retire, enroll, reprovision, change BMC configuration, alter networking, deploy or restart. Use isolated fixture data for tests. No automatic commit/push/merge from the implementation agent.
 
-### Required audit before editing
+## Required audit before editing
 
 Enumerate all current outputs from `app.R`, `R/app_server.R`, `R/*_ui.R`, `www/*.css`, `www/*.js`, `www/cops-paged-table.js`, `R/read_models.R` and actual browser renders. Create a `before → after` parity matrix with:
 
@@ -60,7 +60,7 @@ At minimum cover:
 
 Do not treat this list as exhaustive. Discover the actual source and include any additional fields.
 
-### Execute in phases
+## Execute in phases
 
 **1. Foundation:** Audit selector conflicts and token ownership in `www/styles.css`, `www/design-system.css`, `www/theme.css` and per-feature CSS. Establish a clean dark/light token model mapped to existing `--cops-*` / `--cops-ds-*` usages. Preserve semantic palette configuration in `R/color_scheme.R`. Fix persistence: `www/theme.js` currently writes to localStorage but doesn't read that preference on load; `app.R` initializes light. Remove flash-of-wrong-theme, honor stored preference and Shiny dynamic rendering.
 
@@ -72,7 +72,7 @@ Do not treat this list as exhaustive. Discover the actual source and include any
 
 **5. Final verification:** Run relevant R parse/syntax, JS syntax, `tests/test-racks-workspace-ui.R`, `tests/test-clusters-ui.R`, `tests/test-node-drawer-ui.R`, `tests/test-notification-ui.R`, `tests/test-theme-state.R`, `tests/test-http-api.R`, `./bin/cops-ui-verify`, `./bin/cops-sanity-check` and any other impacted tests actually found. Browser screenshots and DOM checks for *every* primary tab in **both** themes at 1920×1080 / 1440×900 / 768 / 390 px. Require zero unexplained browser console/page errors, no page-wide overflow except deliberately scrollable racks/tables, and no lost UI data fields.
 
-### Delivery / no-silent-loss gate
+## Delivery / no-silent-loss gate
 
 Provide:
 1. The source-to-UI parity matrix (fields, controls, role scope, downloads).

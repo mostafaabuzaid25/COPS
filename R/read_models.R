@@ -409,7 +409,7 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
     if (identical(st, "placed"))
       wh <- c(wh, "COALESCE(rack,'') != '' AND COALESCE(ru,'') != ''")
     else if (identical(st, "not_placed"))
-      wh <- c(wh, "COALESCE(rack,'') = '' OR COALESCE(ru,'') = ''")
+      wh <- c(wh, "(COALESCE(rack,'') = '' OR COALESCE(ru,'') = '')")
   }
   # Record-health filter — the Active Inventory "Record health" select.
   # complete = physical placement + role (mirrors inv_frame semantics:
@@ -426,7 +426,7 @@ cops_api_inventory_list <- function(params, actor, ctx, captures = list()) {
   if (identical(plc, "placed"))
     wh <- c(wh, "COALESCE(rack,'') != '' AND COALESCE(ru,'') != ''")
   else if (identical(plc, "not_placed"))
-    wh <- c(wh, "COALESCE(rack,'') = '' OR COALESCE(ru,'') = ''")
+    wh <- c(wh, "(COALESCE(rack,'') = '' OR COALESCE(ru,'') = '')")
   q <- trimws(cops_or_dash(params$q, ""))
   if (nzchar(q)) {
     like <- paste0("%", gsub("([%_])", "\\\\\\1", q), "%")

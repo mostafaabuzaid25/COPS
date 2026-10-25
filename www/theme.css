@@ -1,12 +1,22 @@
 /* ==========================================================================
-   COPS Theme System — dark/light tokens and light-mode overrides
+   COPS Mission Control Pro — authoritative appearance tokens
+   Loaded after design-system.css, styles.css and brand/cops-brand.css.
+   Deferred feature CSS consumes these variables without redefining them.
+   Operational palettes and R-generated data colors are independent.
    ========================================================================== */
 
 /* Default (dark) tokens ---------------------------------------------------- */
 :root {
   color-scheme: dark;
 
-  --cops-bg:          #0b1017;
+  /* Fixed reference surfaces let Appearance compare a custom data palette
+     against both canvases even when the surrounding application changes. */
+  --cops-appearance-dark-canvas: #0b1017;
+  --cops-appearance-light-canvas: #f3f7fb;
+  --cops-appearance-dark-muted: #9aa9bc;
+  --cops-appearance-light-muted: #61768d;
+
+  --cops-bg:          var(--cops-appearance-dark-canvas);
   --cops-bg-1:        #0b1017;
   --cops-bg-2:        #121923;
   --cops-bg-3:        #192330;
@@ -21,14 +31,26 @@
   --cops-border-3:    #4f5d6f;
 
   --cops-text:        #f4f7fb;
-  --cops-text-dim:    #9aa9bc;
-  --cops-text-mute:   #93a3b8;
+  --cops-text-dim:    var(--cops-appearance-dark-muted);
+  --cops-text-mute:   var(--cops-appearance-dark-muted);
   --cops-text-invert: #0b1017;
   --cops-contrast:    #ffffff;
 
   --cops-accent:      #3b82f6;
+  --cops-active:      var(--cops-accent);
   --cops-accent-dim:  #2b6fc7;
   --cops-focus:       #6ea8fe;
+  --cops-action-fill: #2463d8;
+  --cops-muted:       var(--cops-text-dim);
+  --cops-disabled:    var(--cops-text-mute);
+
+  --cops-ds-radius-sm: 6px;
+  --cops-ds-radius-md: 6px;
+  --cops-ds-radius-lg: 8px;
+  --cops-ds-radius-xl: 10px;
+  --cops-ds-shadow-sm: 0 1px 3px rgba(0, 0, 0, .16);
+  --cops-ds-shadow:    0 4px 12px rgba(0, 0, 0, .22);
+  --cops-ds-shadow-lg: 0 12px 28px rgba(0, 0, 0, .32);
 
   --cops-good:        #2fb344;
   --cops-warn:        #ffb020;
@@ -62,71 +84,74 @@
   --cops-ds-off:           #4a5260;
 
   /* Network / topology specific tokens */
-  --cops-net-bg:           #0d1117;
-  --cops-net-surface:      #161b22;
-  --cops-net-border:       #30363d;
-  --cops-net-border-2:     #21262d;
-  --cops-net-text:         #c9d1d9;
-  --cops-net-text-dim:     #8b949e;
-  --cops-net-text-mute:    #6f7d90;
-  --cops-net-invert:       #0d1117;
-  --cops-net-row:          #21262d;
-  --cops-net-elevated:     #30363d;
+  --cops-net-bg:           var(--cops-bg);
+  --cops-net-surface:      var(--cops-surface);
+  --cops-net-border:       var(--cops-border);
+  --cops-net-border-2:     var(--cops-border-2);
+  --cops-net-text:         var(--cops-text);
+  --cops-net-text-dim:     var(--cops-text-dim);
+  --cops-net-text-mute:    var(--cops-text-mute);
+  --cops-net-invert:       var(--cops-text-invert);
+  --cops-net-row:          var(--cops-elevated);
+  --cops-net-elevated:     var(--cops-elevated);
   --cops-net-shadow:       rgba(0, 0, 0, 0.38);
   --cops-net-accent-soft:  rgba(88, 166, 255, 0.14);
   --cops-net-accent-line:  rgba(88, 166, 255, 0.34);
 
-  --cops-topo-surface:     #21262d;
-  --cops-topo-inset:       #0d1117;
-  --cops-topo-border:      #30363d;
-  --cops-topo-border-2:    #2a3a4e;
-  --cops-topo-text:        #c9d1d9;
-  --cops-topo-text-dim:    #8b949e;
-  --cops-topo-muted:       #6c757d;
+  --cops-topo-surface:     var(--cops-elevated);
+  --cops-topo-inset:       var(--cops-bg);
+  --cops-topo-border:      var(--cops-border);
+  --cops-topo-border-2:    var(--cops-border-2);
+  --cops-topo-text:        var(--cops-text);
+  --cops-topo-text-dim:    var(--cops-text-dim);
+  --cops-topo-muted:       var(--cops-text-mute);
 
   /* Rack view — dark shades for the dark theme */
-  --cops-rack-bg:          #3a3a3a;
-  --cops-rack-border:      #5a5a5a;
-  --cops-rack-inner:       #4a4a4a;
-  --cops-rack-slot-bg:     #2d2d2d;
-  --cops-rack-slot-border: #3f3f3f;
-  --cops-rack-infra-bg:    #3a3a3a;
-  --cops-rack-empty-1:     #4a4a4a;
-  --cops-rack-empty-2:     #3a3a3a;
-  --cops-rack-nodata-1:    #2a2a2a;
-  --cops-rack-nodata-2:    #3a3a3a;
-  --cops-rack-text:        #f0f0f0;
-  --cops-rack-text-dim:    #b0b0b0;
-  --cops-rack-text-mute:   #808080;
+  --cops-rack-bg:          var(--cops-bg);
+  --cops-rack-border:      var(--cops-border-2);
+  --cops-rack-inner:       var(--cops-elevated);
+  --cops-rack-slot-bg:     var(--cops-surface);
+  --cops-rack-slot-border: var(--cops-border);
+  --cops-rack-infra-bg:    var(--cops-elevated);
+  --cops-rack-empty-1:     #0f151e;
+  --cops-rack-empty-2:     #141d28;
+  --cops-rack-nodata-1:    #202b3a;
+  --cops-rack-nodata-2:    #29374a;
+  --cops-rack-text:        var(--cops-text);
+  --cops-rack-text-dim:    var(--cops-text-dim);
+  --cops-rack-text-mute:   var(--cops-text-mute);
 }
 
 /* Light theme ------------------------------------------------------------- */
 html[data-theme="light"] {
   color-scheme: light;
 
-  --cops-bg:          #f6f8fa;
+  --cops-bg:          var(--cops-appearance-light-canvas);
   --cops-bg-1:        #ffffff;
-  --cops-bg-2:        #f3f4f6;
-  --cops-bg-3:        #e5e7eb;
-  --cops-bg-4:        #d1d5db;
+  --cops-bg-2:        #f9fbfe;
+  --cops-bg-3:        #eef3f9;
+  --cops-bg-4:        #e5edf7;
 
   --cops-surface:     #ffffff;
-  --cops-elevated:    #f3f4f6;
-  --cops-raised:      #e5e7eb;
+  --cops-elevated:    #f9fbfe;
+  --cops-raised:      #eef3f9;
 
-  --cops-border:      #d0d7de;
-  --cops-border-2:    #b4bcca;
-  --cops-border-3:    #9ca3af;
+  --cops-border:      #d9e3ef;
+  --cops-border-2:    #b9c9dc;
+  --cops-border-3:    #90a5bf;
 
-  --cops-text:        #1f2328;
-  --cops-text-dim:    #4b5563;
-  --cops-text-mute:   #6b7280;
+  --cops-text:        #172638;
+  --cops-text-dim:    var(--cops-appearance-light-muted);
+  --cops-text-mute:   var(--cops-appearance-light-muted);
   --cops-text-invert: #ffffff;
   --cops-contrast:    #0b1017;
 
-  --cops-accent:      #0969da;
-  --cops-accent-dim:  #0550ae;
-  --cops-focus:       #054da7;
+  --cops-accent:      #2463d8;
+  --cops-accent-dim:  #1d52b7;
+  --cops-focus:       #6ea8fe;
+  --cops-ds-shadow-sm: 0 1px 3px rgba(23, 38, 56, .045);
+  --cops-ds-shadow:    0 4px 12px rgba(23, 38, 56, .07);
+  --cops-ds-shadow-lg: 0 12px 28px rgba(23, 38, 56, .12);
 
   --cops-good:        #1a7f37;
   --cops-warn:        #9a6700;
@@ -137,52 +162,23 @@ html[data-theme="light"] {
   --cops-ds-unknown:  #6b7280;
   --cops-ds-off:      #9ca3af;
 
-  --cops-net-bg:           #ffffff;
-  --cops-net-surface:      #f6f8fa;
-  --cops-net-border:       #d0d7de;
-  --cops-net-border-2:     #e5e7eb;
-  --cops-net-text:         #1f2328;
-  --cops-net-text-dim:     #4b5563;
-  --cops-net-text-mute:    #6b7280;
-  --cops-net-invert:       #ffffff;
-  --cops-net-row:          #eaeef2;
-  --cops-net-elevated:     #f6f8fa;
   --cops-net-shadow:       rgba(31, 35, 40, 0.16);
   --cops-net-accent-soft:  rgba(9, 105, 218, 0.10);
   --cops-net-accent-line:  rgba(9, 105, 218, 0.28);
 
-  --cops-topo-surface:     #e5e7eb;
-  --cops-topo-inset:       #ffffff;
-  --cops-topo-border:      #d1d5db;
-  --cops-topo-border-2:    #d0d7de;
-  --cops-topo-text:        #1f2328;
-  --cops-topo-text-dim:    #4b5563;
-  --cops-topo-muted:       #6b7280;
-
   /* Rack view — light shades for the light theme */
-  --cops-rack-bg:          #e8e8e8;
-  --cops-rack-border:      #c0c0c0;
-  --cops-rack-inner:       #d0d0d0;
-  --cops-rack-slot-bg:     #d6d6d6;
-  --cops-rack-slot-border: #b0b0b0;
-  --cops-rack-infra-bg:    #c0c0c0;
-  --cops-rack-empty-1:     #f0f0f0;
-  --cops-rack-empty-2:     #e0e0e0;
-  --cops-rack-nodata-1:    #b0b0b0;
-  --cops-rack-nodata-2:    #c0c0c0;
-  --cops-rack-text:        #1f2328;
-  --cops-rack-text-dim:    #4b5563;
-  --cops-rack-text-mute:   #6b7280;
+  --cops-rack-bg:          #eaf0f7;
+  --cops-rack-inner:       #dce6f2;
+  --cops-rack-slot-bg:     #ffffff;
+  --cops-rack-empty-1:     #f3f7fb;
+  --cops-rack-empty-2:     #eaf0f7;
+  --cops-rack-nodata-1:    #d4dfed;
+  --cops-rack-nodata-2:    #c5d3e4;
+  --cops-rack-text-dim:    #40566e;
+  --cops-rack-text-mute:   #40566e;
 }
 
-/* App chrome (light-mode polish) ------------------------------------------ */
-html[data-theme="light"] .cops-appbar {
-  background:
-    linear-gradient(105deg, color-mix(in srgb, var(--cops-accent) 7%, transparent), transparent 34%),
-    var(--cops-surface);
-  border-bottom-color: var(--cops-border);
-}
-
+/* State-aware light surfaces retain their existing labels and semantics. */
 html[data-theme="light"] .cops-banner {
   border-left-color: var(--cops-warn);
   background: #fff8c5;
@@ -212,7 +208,7 @@ html[data-theme="light"] .cops-banner-bad {
 html[data-theme="light"] .cops-pill-good    { background: #dafbe1; color: #1a7f37; border-color: rgba(26,127,55,0.35); }
 html[data-theme="light"] .cops-pill-warn    { background: #fff8c5; color: #7d4e00; border-color: rgba(154,103,0,0.35); }
 html[data-theme="light"] .cops-pill-bad     { background: #ffebe9; color: #82071e; border-color: rgba(207,34,46,0.35); }
-html[data-theme="light"] .cops-pill-muted   { background: var(--cops-bg-3); color: var(--cops-text-dim); border-color: var(--cops-border); }
+html[data-theme="light"] .cops-pill-muted   { background: var(--cops-bg-3); color: var(--cops-text); border-color: var(--cops-border); }
 html[data-theme="light"] .cops-pill-neutral { background: var(--cops-bg-2); color: var(--cops-text-dim); border-color: var(--cops-border); }
 
 html[data-theme="light"] .cops-sel-card.critical { border-color: var(--cops-bad); }
@@ -271,7 +267,7 @@ html[data-theme="light"] .cops-ds-pill.bad         { background: #ffebe9; color:
 html[data-theme="light"] .cops-ds-pill.info        { background: #ddf4ff; color: var(--cops-info); border-color: rgba(9,105,218,0.35); }
 html[data-theme="light"] .cops-ds-pill.neutral,
 html[data-theme="light"] .cops-ds-pill.unknown,
-html[data-theme="light"] .cops-ds-pill.off          { background: var(--cops-bg-3); color: var(--cops-text-dim); border-color: var(--cops-border); }
+html[data-theme="light"] .cops-ds-pill.off          { background: var(--cops-bg-3); color: var(--cops-text); border-color: var(--cops-border); }
 
 html[data-theme="light"] .cops-ds-alert            { background: #fff8c5; color: var(--cops-text); }
 html[data-theme="light"] .cops-ds-alert.bad        { background: #ffebe9; border-left-color: var(--cops-bad); }
@@ -309,29 +305,5 @@ html[data-theme="light"] ::-webkit-scrollbar-track { background: var(--cops-bg-2
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: var(--cops-border-2); }
 html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: var(--cops-text-dim); }
 
-/* Rack empty units — explicit light fill so the variable is not lost to cache order */
-html[data-theme="light"] .cops-slot-empty,
-html[data-theme="light"] .cops-slot-empty:hover {
-  background: repeating-linear-gradient(45deg, #f0f0f0, #f0f0f0 4px, #e0e0e0 4px, #e0e0e0 8px) !important;
-  color: var(--cops-rack-text-mute);
-}
-
-/* Rack slot fills — explicit to avoid variable caching issues in light theme */
-html[data-theme="light"] .cops-slot {
-  background: #d6d6d6;
-  border-color: #b0b0b0;
-}
-html[data-theme="light"] .cops-slot-infra,
-html[data-theme="light"] .cops-slot-infra:hover {
-  background: #c0c0c0 !important;
-  border-color: #b0b0b0 !important;
-}
-html[data-theme="light"] .cops-slot-nodata,
-html[data-theme="light"] .cops-slot-nodata:hover {
-  background: repeating-linear-gradient(45deg, #b0b0b0, #b0b0b0 5px, #c0c0c0 5px, #c0c0c0 10px) !important;
-  color: var(--cops-rack-text-dim);
-}
-html[data-theme="light"] .cops-slot-server:hover {
-  filter: none;
-  background: #b0b0b0;
-}
+/* Rack geometry and data-driven fills remain owned by the rack renderer.
+   Shared rack chrome/hatching uses the tokens above in both appearances. */

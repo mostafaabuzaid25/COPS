@@ -214,6 +214,9 @@
   gap: var(--cops-admin-space-2);
 }
 .cops-admin-card .cops-config-panel-body { min-height: 64px; }
+/* Audit timestamps and session identifiers remain complete inside narrow
+   status cards. Wrapping preserves the full value without page overflow. */
+.cops-admin-auth-status .cops-ds-dd { overflow-wrap: anywhere; }
 .cops-admin-card-body {
   display: flex;
   flex-direction: column;
@@ -234,9 +237,11 @@
   border-radius: 8px;
   padding: var(--cops-admin-space-3) var(--cops-admin-space-2) var(--cops-admin-space-2);
 }
-.cops-admin-contrast-surface.is-dark { background: var(--cops-bg); }
+.cops-admin-contrast-surface.is-dark {
+  background: var(--cops-appearance-dark-canvas);
+}
 .cops-admin-contrast-surface.is-light {
-  background: #f6f8fa; /* mirrors html[data-theme=light] canvas in theme.css */
+  background: var(--cops-appearance-light-canvas);
 }
 .cops-admin-contrast-tag {
   position: absolute;
@@ -245,7 +250,8 @@
   font-size: 10px;
   color: var(--cops-ds-text-mute);
 }
-.cops-admin-contrast-surface.is-light .cops-admin-contrast-tag { color: #57606a; }
+.cops-admin-contrast-surface.is-dark .cops-admin-contrast-tag { color: var(--cops-appearance-dark-muted); }
+.cops-admin-contrast-surface.is-light .cops-admin-contrast-tag { color: var(--cops-appearance-light-muted); }
 .cops-admin-contrast-row {
   display: flex;
   flex-wrap: wrap;
@@ -448,6 +454,17 @@
   padding: 4px 0;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
+.cops-row-menu-list.is-floating {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+/* Fallback browsers without the Popover API still escape the scroller and
+   raise the active sticky cell above neighboring rows. */
+.cops-inv-table td.cops-row-menu-host { z-index: 6; }
 .cops-row-menu-item {
   display: block;
   width: 100%;

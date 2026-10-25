@@ -1456,7 +1456,7 @@ cops_server_svg <- function(layout) {
   })
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
-                 width = "100%", height = "auto",
+                 width = "100%", style = "height:auto;",
                  xmlns = "http://www.w3.org/2000/svg",
                  class = "cops-topology-svg"),
             comps))

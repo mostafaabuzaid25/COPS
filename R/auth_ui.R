@@ -102,7 +102,7 @@ cops_auth_token_ui <- function() {
 #' that boundary fails, do not expose a half-working login form whose handlers
 #' would fail differently (or appear stuck) on every click.
 cops_auth_unavailable_ui <- function() {
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
+  div(class = "cops-login-overlay",
     div(class = "cops-login-card",
       tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
                              cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
@@ -147,7 +147,7 @@ cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()
                       "Public documentation")
 
   if (identical(provider, "cas")) {
-    div(class = "cops-login-overlay", style = "background:#ffffff;",
+    div(class = "cops-login-overlay",
       div(class = "cops-login-card",
         tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
                                cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
@@ -161,10 +161,10 @@ cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()
           br(),
           docs_link,
           tags$details(class = "cops-login-emergency", style = "margin-top:18px;",
-            tags$summary(style = "cursor:pointer; color:#64748b; font-size:12px;",
+            tags$summary(style = "cursor:pointer; color:var(--cops-text-dim); font-size:12px;",
                          "Emergency root recovery"),
             div(style = "margin-top:12px;",
-              p(style = "color:#64748b; font-size:12px; margin:0 0 10px;",
+              p(style = "color:var(--cops-text-dim); font-size:12px; margin:0 0 10px;",
                 "Local password sign-in is restricted to the COPS root principal."),
               cops_local_login_form(prefill_username)
             )
@@ -173,7 +173,7 @@ cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()
       )
     )
   } else {
-    div(class = "cops-login-overlay", style = "background:#ffffff;",
+    div(class = "cops-login-overlay",
       div(class = "cops-login-card",
         tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
                                cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
@@ -181,7 +181,7 @@ cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()
         div(class = "cops-login-title", "COPS"),
         div(class = "cops-login-sub", "Local recovery mode — root sign-in only"),
         div(class = "cops-login-form",
-          p(style = "color:#64748b; font-size:13px; margin:0 0 12px;",
+          p(style = "color:var(--cops-text-dim); font-size:13px; margin:0 0 12px;",
             "Ordinary user accounts are preserved but cannot sign in while local mode is active."),
           cops_local_login_form(prefill_username),
           br(),
@@ -194,7 +194,7 @@ cops_login_ui <- function(prefill_username = "", provider = cops_auth_provider()
 
 #' First-time password request UI.
 cops_first_time_password_ui <- function() {
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
+  div(class = "cops-login-overlay",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "First-time password setup"),
       div(class = "cops-login-sub", "Enter your Linux username. Approved users receive a temporary password by institutional email; new requests are sent for administrator review."),
@@ -209,7 +209,7 @@ cops_first_time_password_ui <- function() {
 
 #' Password reset request UI.
 cops_reset_ui <- function() {
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
+  div(class = "cops-login-overlay",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Reset password"),
       div(class = "cops-login-sub", "Request a temporary password sent to your institutional email."),
@@ -224,7 +224,7 @@ cops_reset_ui <- function() {
 
 #' Mandatory password-change UI reached only after a valid temporary password.
 cops_password_change_ui <- function(username = "") {
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
+  div(class = "cops-login-overlay",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Create a new password"),
       div(class = "cops-login-sub",

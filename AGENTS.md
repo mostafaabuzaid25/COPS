@@ -217,6 +217,39 @@ Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + acc
 
 ### Sanity check
 
+Mission Control Pro appearance checks use the Playwright module and Chromium
+provisioning discovered by `bin/cops-ui-verify` (`NODE_PATH` and
+`COPS_UI_BROWSER`):
+
+```bash
+node tests/test-theme-appearance.js             # preference/prepaint/keyboard/dynamic appbar
+node tests/test-mission-control-css.js          # actual CSS cascade, palettes and AA contrast
+node tests/test-admin-row-menu.js               # pointer/keyboard menus, native/fallback, modal/remount cleanup
+node tests/test-mission-control-url-state.js    # real admin delegation, URL state and unsaved guards
+Rscript --vanilla tests/test-mission-control-renderers.R # actual contrast/topology/auth/PDU markup + browser
+Rscript --vanilla tests/test-mission-control-collection.R # async presentation lifecycle and permission cleanup
+Rscript --vanilla tests/test-mission-control-collection-process.R # actual bootstrap cancellation and descendant cleanup
+./bin/cops-ui-verify --driver mission-control-roles.js # isolated viewer/operator rendering + API gates
+./bin/cops-ui-verify --driver mission-control-inventory-edit.js # isolated placement/save/reload/CSV
+./bin/cops-ui-verify --driver mission-control-pdu-persistence.js # canonical edit preserves configured rails + SNMP drawer
+./bin/cops-ui-verify --driver mission-control-admin-resources.js # driver prepares guarded all-bound metadata fixture, then exact fields/worker cleanup
+python3.12 tests/ui/cache-preview-assets.py       # cache exact source-referenced public PNG with provenance/hash before sealed fixture
+COPS_TEMPLATE_PROOF_PHASE=after ./bin/cops-ui-verify --driver mission-control-templates.js # selection/HTML/text/sandbox, four widths, zoom and native scrolling; no mail sent
+```
+
+The Collection resources driver invokes `tests/ui/mission-control-collection-seed.R`
+with the harness WORK path before browser reads; an ordinary mixed fixture
+without that preparation encounters the unchanged failure-tally defect. Its
+independent post-harness PID/start/marker audit is retained in
+`tests/ui/results/mission-control-admin-resources/run.sh` and
+`harness-cleanup.json` in the evidence bundle. The sealed Templates fixture
+uses `--disable-site-isolation-trials` for genuine cached image interception
+and disables trace snapshots; production browser isolation is unchanged and
+default-isolation email-resource loading is not verified by this fixture.
+
+The before/after workspace screenshot procedure and source parity inventory
+are documented in `docs/mission-control-pro-parity.md`.
+
 ```bash
 ./bin/cops-sanity-check
 ```

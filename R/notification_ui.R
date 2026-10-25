@@ -576,11 +576,13 @@ cops_notify_template_preview <- function(template, rendered) {
       "var z=parseFloat(e.target.value)||1;",
       "if(f){f.style.transform='scale('+z+')';f.style.transformOrigin='top left';}}});}")),
     conditionalPanel("input.notify_template_mode !== 'text'",
-      tags$iframe(class = "cops-notify-template-frame",
-                  `aria-label` = paste(label, "HTML preview"),
-                  sandbox = "allow-same-origin",
-                  srcdoc = rendered$html,
-                  style = "width:680px;")),
+      div(class = "cops-notify-template-viewport", tabindex = "0",
+          role = "region", `aria-label` = paste(label, "HTML preview viewport"),
+        tags$iframe(class = "cops-notify-template-frame",
+                    `aria-label` = paste(label, "HTML preview"),
+                    sandbox = "allow-same-origin",
+                    srcdoc = rendered$html,
+                    style = "width:680px;"))),
     conditionalPanel("input.notify_template_mode === 'text'",
       tags$pre(class = "cops-notify-template-text", rendered$text)),
     div(class = "cops-notify-send-note",
@@ -1070,7 +1072,7 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
         identical(input$notify_section, "templates"))
     cops_notify_templates_panel(
       can_test = isTRUE(authorized("notifications:test")),
-      selected = input$notify_template_choice)
+      selected = isolate(input$notify_template_choice))
   })
 
   output$notify_template_preview <- renderUI({

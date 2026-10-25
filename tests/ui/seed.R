@@ -12,6 +12,10 @@ setwd(base)
 
 source("R/site.R")
 source("R/utils.R")
+if (!identical(Sys.getenv("COPS_DEV_INSTANCE"), "1"))
+  stop("UI fixture seed requires COPS_DEV_INSTANCE=1")
+source("R/startup_guard.R")
+cops_fixture_guard(app_dir = base)
 source("R/auth.R")
 source("R/auth_audit.R")
 source("R/auth_storage.R")
@@ -255,6 +259,29 @@ nodes[["hpcc-pdu-KH06"]] <- modifyList(node("hpcc-pdu-KH06", "off"),
                                      list(profile = "PDU"))
 nodes[["hpcc-pdu-KH07"]] <- modifyList(node("hpcc-pdu-KH07", "off"),
                                      list(profile = "PDU"))
+# Source-backed synthetic interface evidence for the network read model.
+# Without inventory$nics the topology fixture contains zero subnets and
+# cannot exercise network-tree expansion, interface units or route fields.
+network_hosts <- intersect(c("node340", "node341", "hpe001", "gen001"), names(nodes))
+for (i in seq_along(network_hosts)) {
+  host <- network_hosts[i]
+  nd <- nodes[[host]]
+  nd$inventory <- nd$inventory %||% list()
+  nd$inventory$nics <- list(
+    list(name = "eno1", state = "up", link_type = "ether",
+      ipv4 = c(sprintf("192.168.210.%d/24", i)), ipv6 = character(0),
+      gateway = "192.168.210.254", is_uplink = TRUE, speed = 10000,
+      mtu = 1500, mac = sprintf("02:00:00:00:00:%02x", i),
+      driver = "fixture-ethernet", duplex = "full", link_detected = TRUE,
+      source = "agent"),
+    list(name = "ib0", state = "up", link_type = "infiniband",
+      ipv4 = c(sprintf("192.0.2.%d/24", i)), ipv6 = character(0),
+      is_uplink = FALSE, speed = 100000, mtu = 2044, source = "agent"))
+  nd$ssh <- modifyList(nd$ssh %||% list(),
+    list(state = "collected", status = "reachable", collected_at = now))
+  nd$sources$ssh <- list(state = "collected", collected_at = now)
+  nodes[[host]] <- nd
+}
 # Scaled filler nodes for COPS_SEED_NODES — every other node carries one SEL
 # event (~N/2 issue rows) so the Hardware Issues table reaches production-like
 # row counts.  Nodes join a real seeded "scale" cluster with Slurm state and
@@ -323,8 +350,11 @@ jsonlite::write_json(snapshot[c("generation_id", "generated_at", "meta")],
 # --- Fixture Jobs journal ----------------------------------------------------
 seed_job <- function(id, type, target, command, status, message,
                      progress = 0, parent = "", log = "") {
-  t0 <- format(Sys.time() - 300, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-  t1 <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  # One seed clock keeps cursor ordering deterministic across runs; using
+  # Sys.time() per row makes a second boundary reshuffle the first page.
+  seeded_at <- as.POSIXct(now_fixture, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  t0 <- format(seeded_at - 300, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  t1 <- now_fixture
   cops_job_journal_write(list(
     id = id, job_id = id, parent_job_id = parent,
     type = type, target = target, command = command, actor = "root",
@@ -698,10 +728,53 @@ seed_result <- cops_inventory_mutate(
     # so mirror the v15 migration's pdu_bay action: bind the asset,
     # place nothing.
     m$ru[grepl("^[0-9]+\\.[1-9][0-9]*$", m$ru)] <- ""
+    # Register physical rack heights explicitly so empty capacity is
+    # tested — the add-rack path registers a rack through the same
+    # blank-hostname placeholder row (blank hostname + rack -> racks row).
+    for (rack in unique(m$rack[nzchar(m$rack)])) {
+      ph <- setNames(as.list(rep("", ncol(m))), names(m))
+      ph$rack <- rack; ph$ru <- "42"; ph$height <- "42"
+      m <- rbind(m, as.data.frame(ph, stringsAsFactors = FALSE))
+    }
     m
   },
   actor = "fixture", op = "seed", create_infra = TRUE)
 stopifnot(isTRUE(seed_result$ok))
+
+# Post-seed verification — the fixture proves its own contract before the
+# driver connects: authored rows produce real rack_placements, registered
+# racks carry their heights, no zero-U PDU ever acquires an integer-RU
+# placement, unplaced live agents land discovered with a blank placement
+# in the read model, and the operator BMC assignment survives the funnel.
+seed_con <- cops_registry_db()
+cops_inventory_rows_refresh(con = seed_con)
+stopifnot(
+  DBI::dbGetQuery(seed_con,
+    "SELECT COUNT(*) n FROM rack_placements")$n > 0L,
+  DBI::dbGetQuery(seed_con, "SELECT COUNT(*) n FROM racks")$n >= 10L,
+  DBI::dbGetQuery(seed_con, paste(
+    "SELECT COUNT(*) n FROM rack_placements p JOIN assets a USING(asset_id)",
+    "WHERE a.profile = 'pdu'"))$n == 0L)
+tryCatch({
+  for (host in c("unr001", "unr002", "unr003")) {
+    asset <- DBI::dbGetQuery(seed_con,
+      "SELECT asset_id FROM assets WHERE canonical_hostname = ?",
+      params = list(host))
+    stopifnot(nrow(asset) == 1L,
+      !cops_asset_is_racked(asset$asset_id[1], con = seed_con))
+    row <- DBI::dbGetQuery(seed_con,
+      "SELECT rack, ru FROM inventory_rows WHERE asset_id = ?",
+      params = list(asset$asset_id[1]))
+    stopifnot(nrow(row) == 1L, identical(row$rack[1], ""),
+      identical(row$ru[1], ""))
+  }
+  placed <- cops_asset_placement("as-node340", con = seed_con)
+  stopifnot(identical(placed$rack, "KH03"), as.integer(placed$ru) == 4L)
+  bmc <- DBI::dbGetQuery(seed_con, paste(
+    "SELECT COALESCE(NULLIF(bmc_ip_assigned,''),NULLIF(agent_bmc_ip,''),",
+    "NULLIF(bmc_ip,''),'') bmc FROM assets WHERE asset_id = 'as-node340'"))
+  stopifnot(nrow(bmc) == 1L, identical(bmc$bmc[1], "192.0.2.40"))
+}, finally = cops_registry_close(seed_con))
 
 wl_con <- DBI::dbConnect(RSQLite::SQLite(), Sys.getenv("COPS_WORKLOAD_DB"))
 cops_workload_init_db(wl_con)

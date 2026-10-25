@@ -39,7 +39,7 @@ const WORKSPACES = [
     name: 'network_topology' },
   { nav: 'Jobs',             sel: '.cops-jobs-workspace, .cops-ds-table, .cops-empty, #jobs_view *',
     name: 'jobs' },
-  { nav: 'Config',           sel: '.cops-config-root',
+  { nav: 'Config',           sel: '.cops-admin-root, .cops-config-root',
     name: 'config' },
   { nav: 'Racks',            sel: '.cops-rack-wrap, .cops-rack, .cops-empty',
     name: 'racks_revisit' }

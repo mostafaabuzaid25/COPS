@@ -7059,7 +7059,7 @@ server <- function(input, output, session) {
     cfg_color_preview_trigger()
     sec_labels <- c(slurm = "Slurm states", health = "Health states",
                     profiles = "Profiles")
-    chip_row <- function(pal) {
+    chip_row <- function(pal, sec) {
       div(class = "cops-admin-contrast-row",
         lapply(names(pal), function(nm) {
           lab <- if (identical(sec, "profiles"))
@@ -7079,9 +7079,9 @@ server <- function(input, output, session) {
         h4(sprintf("%s · theme %s", sec_labels[[sec]], theme)),
         div(class = "cops-admin-contrast-surfaces",
           div(class = "cops-admin-contrast-surface is-dark",
-              span(class = "cops-admin-contrast-tag", "dark"), chip_row(pal)),
+              span(class = "cops-admin-contrast-tag", "dark"), chip_row(pal, sec)),
           div(class = "cops-admin-contrast-surface is-light",
-              span(class = "cops-admin-contrast-tag", "light"), chip_row(pal))))
+              span(class = "cops-admin-contrast-tag", "light"), chip_row(pal, sec))))
     })
     cops_config_workspace(
       "Contrast previews",
@@ -11305,39 +11305,80 @@ server <- function(input, output, session) {
   # binding/credential coverage, last-sweep outcome, staleness, and the
   # configured concurrency/rate limits.  All values come from
   # cops_oob_collection_status() — pure metadata, no BMC contact.
+  cfg_oob_status <- reactiveVal(list(state = "idle"))
+  cfg_oob_job <- reactiveVal(NULL)
+  cfg_oob_generation <- 0L
+  cfg_oob_stop <- function() {
+    cops_admin_collection_status_stop(isolate(cfg_oob_job()))
+    cfg_oob_job(NULL)
+  }
+  session$onSessionEnded(cfg_oob_stop)
+
+  cfg_oob_reset <- function() {
+    cfg_oob_generation <<- cfg_oob_generation + 1L
+    cfg_oob_stop()
+    cfg_oob_status(list(state = "idle"))
+  }
+  observeEvent(config_reload(), cfg_oob_reset(), ignoreInit = TRUE)
+  observeEvent(input$cfg_oob_retry, cfg_oob_reset(), ignoreInit = TRUE)
+
+  observe({
+    allowed <- session_capability_cached("*")
+    if (!isTRUE(allowed)) {
+      cfg_oob_stop()
+      cfg_oob_status(list(state = "idle"))
+      return()
+    }
+    # Both legacy Config and Administration mount this same output. Start
+    # only when its real binding becomes visible, not for a hidden page.
+    if (!identical(session$clientData$output_cfg_oob_summary_hidden, FALSE) ||
+        !identical(cfg_oob_status()$state, "idle")) return()
+    job <- cops_admin_collection_status_start()
+    if (is.null(job)) {
+      cfg_oob_status(list(state = "error"))
+      return()
+    }
+    job$generation <- cfg_oob_generation
+    cfg_oob_job(job)
+    cfg_oob_status(list(state = "loading"))
+  })
+
+  observe({
+    job <- cfg_oob_job()
+    if (is.null(job)) return()
+    invalidateLater(250, session)
+    if (!isTRUE(session_capability_cached("*"))) {
+      cfg_oob_stop()
+      cfg_oob_status(list(state = "idle"))
+      return()
+    }
+    alive <- isTRUE(tryCatch(job$proc$is_alive(), error = function(e) FALSE))
+    expired <- as.numeric(difftime(Sys.time(), job$started, units = "secs")) > 180
+    if (alive && !expired) return()
+    exit <- tryCatch(job$proc$get_exit_status(), error = function(e) NULL)
+    value <- if (!expired && identical(exit, 0L))
+      tryCatch(suppressWarnings(readRDS(job$path)), error = function(e) NULL) else NULL
+    cfg_oob_stop()
+    # A cancelled generation cannot replace a newer configuration read.
+    if (!identical(job$generation, cfg_oob_generation)) return()
+    if (is.list(value) && isTRUE(value$ok) && is.list(value$data) &&
+        is.list(value$data$coverage) && is.list(value$data$freeipmi) &&
+        is.list(value$data$protocol_coverage)) {
+      cfg_oob_status(list(state = "ready", data = value$data))
+    } else cfg_oob_status(list(state = "error"))
+  })
+
   output$cfg_oob_summary <- renderUI({
     req(session_capability_cached("*"))
-    config_reload()
-    st <- tryCatch(cops_oob_collection_status(), error = function(e) NULL)
-    if (is.null(st)) {
-      return(div(class = "cops-config-kv-grid",
-        cops_ds_kv("Collector", "status unavailable")))
-    }
-    cov <- st$coverage
-    last <- st$last_run %||% list()
-    failures <- st$failures_by_reason %||% list()
-    fail_txt <- if (length(failures)) {
-      paste(vapply(names(failures), function(k)
-        sprintf("%s: %s", cops_display_label(k), failures[[k]]),
-        character(1)), collapse = ", ")
-    } else "none"
-    div(class = "cops-config-kv-grid",
-      cops_ds_kv("FreeIPMI", sprintf("v%s%s",
-        cops_or_dash(st$freeipmi$version, "?"),
-        if (isTRUE(st$freeipmi$ok)) "" else " (incomplete)")),
-      cops_ds_kv("Collection mode", cops_display_label(st$mode)),
-      cops_ds_kv("BMC bindings", sprintf("%d of %d assets", cov$mapped, cov$total)),
-      cops_ds_kv("Credential coverage", sprintf("%d bound, %d missing",
-        cov$credentialed, cov$credential_missing)),
-      cops_ds_kv("Reachable BMCs", sprintf("%d", cov$reachable)),
-      cops_ds_kv("IPMI 2.0 / 1.5", sprintf("%d / %d",
-        st$protocol_coverage$ipmi20, st$protocol_coverage$ipmi15)),
-      cops_ds_kv("Last sweep", cops_or_dash(last$finished_at, "never")),
-      cops_ds_kv("Stale assets", sprintf("%d", length(st$stale_assets))),
-      cops_ds_kv("Failures", fail_txt),
-      cops_ds_kv("Concurrency", sprintf("%d workers, %ds per-BMC rate",
-        st$workers, st$rate_limit_bmc_sec))
-    )
+    state <- cfg_oob_status()
+    if (identical(state$state, "ready"))
+      return(cops_admin_collection_status_ui(state$data))
+    if (identical(state$state, "error"))
+      return(cops_state_error("Out-of-band collection status",
+        "Collection status is unavailable. Retry to read the current metadata.",
+        retry_input = "cfg_oob_retry"))
+    cops_state_loading("Out-of-band collection status",
+      "Reading current binding, credential and collector metadata…")
   })
 
 

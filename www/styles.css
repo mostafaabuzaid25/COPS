@@ -57,7 +57,7 @@ body {
   background: var(--cops-bg-3) !important;
   color: var(--cops-text-dim) !important;
   border: 1px solid var(--cops-border-2) !important;
-  border-radius: 2px !important;
+  border-radius: var(--cops-ds-radius-sm) !important;
   font-size: 12px !important;
   letter-spacing: 0.04em !important;
   text-transform: uppercase !important;
@@ -89,10 +89,8 @@ body {
   gap: 18px;
   padding: 9px 14px;
   border-bottom: 1px solid var(--cops-border);
-  background:
-    linear-gradient(105deg, color-mix(in srgb, var(--cops-accent) 8%, transparent), transparent 34%),
-    var(--cops-surface);
-  box-shadow: 0 5px 18px rgba(3, 10, 20, .08);
+  background: var(--cops-surface);
+  box-shadow: var(--cops-ds-shadow-sm);
 }
 .cops-appbar-title {
   min-width: 0;
@@ -109,7 +107,7 @@ body {
 }
 .cops-appbar-brand-copy { display: grid; gap: 2px; }
 .cops-appbar-brand-copy strong {
-  color: var(--cops-accent);
+  color: var(--cops-text);
   font-size: 16px;
   font-weight: 850;
   letter-spacing: .11em;
@@ -206,8 +204,8 @@ body {
   overflow-x: auto;
   overflow-y: hidden;
   border-bottom: 1px solid var(--cops-border);
-  background: color-mix(in srgb, var(--cops-surface) 96%, var(--cops-accent));
-  box-shadow: 0 3px 10px rgba(3, 10, 20, .045);
+  background: var(--cops-surface);
+  box-shadow: var(--cops-ds-shadow-sm);
   scrollbar-width: thin;
 }
 .cops-main-navigation > .tabbable > .nav-tabs > li {
@@ -232,7 +230,8 @@ body {
   border-color: var(--cops-border-2) !important;
   background: var(--cops-bg-2) !important;
   color: var(--cops-text) !important;
-  outline: none;
+  outline: 2px solid var(--cops-focus);
+  outline-offset: -2px;
 }
 .cops-main-navigation > .tabbable > .nav-tabs > li.active > a,
 .cops-main-navigation > .tabbable > .nav-tabs > li.active > a:hover,
@@ -1811,12 +1810,9 @@ hr { border-color: var(--cops-border); }
 }
 
 /* --- Login page ---------------------------------------------------------- */
-.cops-login-overlay {
-  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-  background: #ffffff;
-  display: flex; align-items: center; justify-content: center;
-  z-index: 9999;
-}
+/* .cops-login-overlay chrome (fixed cover, centering, surface colour) lives
+   with the branded-splash block further down — it owns the rule so the
+   overlay always resolves to var(--cops-bg) in both appearances. */
 .cops-login-card {
   background: var(--cops-bg-2);
   border: 1px solid var(--cops-border-2);
@@ -3287,6 +3283,12 @@ hr { border-color: var(--cops-border); }
   align-items: start;
 }
 
+.cops-notify-template-preview { min-width: 0; }
+
+@media (max-width: 960px) {
+  .cops-notify-template-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 .cops-notify-template-list {
   display: flex;
   flex-direction: column;
@@ -3308,6 +3310,8 @@ hr { border-color: var(--cops-border); }
 .cops-notify-template-head h5 {
   margin-top: 0;
 }
+
+.cops-notify-template-head { overflow-wrap: anywhere; }
 
 .cops-notify-template-controls {
   display: flex;
@@ -3334,6 +3338,13 @@ hr { border-color: var(--cops-border); }
   border-radius: 6px;
   background: #fff;
 }
+
+.cops-notify-template-viewport {
+  max-width: 100%;
+  overflow: auto;
+}
+
+.cops-notify-template-viewport .cops-notify-template-frame { max-width: none; }
 
 .cops-notify-template-text {
   max-height: 60vh;
@@ -3579,7 +3590,7 @@ hr { border-color: var(--cops-border); }
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: #0b1017;
+  background: var(--cops-bg);
 }
 
 .cops-initial-splash {
@@ -3587,7 +3598,7 @@ hr { border-color: var(--cops-border); }
   inset: 0;
   z-index: 10000;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--cops-bg);
   opacity: 1;
   visibility: visible;
   transition: opacity 300ms ease, visibility 300ms ease;
@@ -3633,7 +3644,7 @@ hr { border-color: var(--cops-border); }
 }
 
 .cops-brand-splash-title {
-  color: #1f2328;
+  color: var(--cops-text);
   font-size: 48px;
   font-weight: 900;
   letter-spacing: .12em;
@@ -3641,7 +3652,7 @@ hr { border-color: var(--cops-border); }
 
 .cops-brand-splash-sub {
   margin-top: 10px;
-  color: #4b5563;
+  color: var(--cops-text-dim);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: .04em;
@@ -3976,6 +3987,11 @@ hr { border-color: var(--cops-border); }
   min-width: 0;
   padding: 2px 0 18px;
 }
+
+/* Nested agent tabsets must shrink to the workspace. Their dense tables
+   already scroll internally; an auto grid minimum spills all columns
+   beyond the page instead of keeping them in that scroll container. */
+.cops-config-workspace-body > .tabbable { min-width: 0; }
 
 .cops-config-hero {
   position: relative;

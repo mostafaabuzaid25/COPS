@@ -231,7 +231,7 @@
       return;
     }
     var link = document.querySelector(
-      '.cops-admin-root [data-admin-section="' + String(key).replace(/"/g, '\\"') + '"]');
+      '.cops-admin-root a[data-admin-section="' + String(key).replace(/"/g, '\\"') + '"]');
     var legacy = link ? (link.getAttribute('data-admin-legacy') || '') : '';
     // config_tabs mirror keeps server-side req(input$config_tabs == ...) and
     // legacy internal callers working under the new shell.
@@ -249,7 +249,7 @@
   function markAdminCurrent(key) {
     // Exactly one aria-current — fixes the "inactive items marked selected"
     // defect: every non-active link drops the attribute AND the class.
-    document.querySelectorAll('.cops-admin-root [data-admin-section]')
+    document.querySelectorAll('.cops-admin-root a[data-admin-section]')
       .forEach(function (a) {
         var on = a.getAttribute('data-admin-section') === key;
         a.classList.toggle('is-active', on);
@@ -321,8 +321,11 @@
   }
 
   document.addEventListener('click', function (ev) {
+    // Sections carry the same metadata for lazy rendering. Only the actual
+    // navigation links may dispatch navigation: input/button clicks inside
+    // a section must not remount its body and discard the operator's values.
     var a = ev.target.closest
-      ? ev.target.closest('[data-admin-section]') : null;
+      ? ev.target.closest('a[data-admin-section]') : null;
     if (a && adminShellActive()) {
       ev.preventDefault();
       var target = a.getAttribute('data-admin-section');

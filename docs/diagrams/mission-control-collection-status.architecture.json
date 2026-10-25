@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Collection status: supervised presentation",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1580,
+      620
+    ],
+    "locale": "en"
+  },
+  "components": [
+    {
+      "id": "visible-output",
+      "type": "frontend",
+      "label": "Visible + authorized output",
+      "pos": [
+        40,
+        170
+      ],
+      "size": [
+        230,
+        86
+      ]
+    },
+    {
+      "id": "status-child",
+      "type": "backend",
+      "label": "One supervised Rscript child",
+      "pos": [
+        350,
+        170
+      ],
+      "size": [
+        240,
+        86
+      ]
+    },
+    {
+      "id": "unchanged-service",
+      "type": "backend",
+      "label": "cops_oob_collection_status()",
+      "pos": [
+        670,
+        170
+      ],
+      "size": [
+        260,
+        86
+      ]
+    },
+    {
+      "id": "private-result",
+      "type": "database",
+      "label": "Private RDS result",
+      "pos": [
+        1010,
+        170
+      ],
+      "size": [
+        220,
+        86
+      ]
+    },
+    {
+      "id": "existing-fields",
+      "type": "frontend",
+      "label": "10 existing fields",
+      "pos": [
+        1310,
+        170
+      ],
+      "size": [
+        230,
+        86
+      ]
+    },
+    {
+      "id": "lifecycle-cleanup",
+      "type": "security",
+      "label": "Reset / Retry \u00b7 180 s \u00b7 auth loss \u00b7 session end: stop, reap, delete RDS",
+      "pos": [
+        350,
+        410
+      ],
+      "size": [
+        880,
+        86
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "start-visible-read",
+      "from": "visible-output",
+      "to": "status-child",
+      "label": "start once",
+      "variant": "emphasis"
+    },
+    {
+      "id": "call-same-service",
+      "from": "status-child",
+      "to": "unchanged-service",
+      "label": "local read"
+    },
+    {
+      "id": "save-read-result",
+      "from": "unchanged-service",
+      "to": "private-result",
+      "label": "saveRDS"
+    },
+    {
+      "id": "poll-and-render",
+      "from": "private-result",
+      "to": "existing-fields",
+      "label": "250 ms poll",
+      "variant": "emphasis"
+    },
+    {
+      "id": "session-owned-lifetime",
+      "from": "status-child",
+      "to": "lifecycle-cleanup",
+      "label": "session lifetime",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Honest presentation",
+      "items": [
+        "Loading while the read runs; Error with Retry on failure.",
+        "No operational collection, endpoint probe or operational job."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Result ownership",
+      "items": [
+        "Configuration reset cancels the prior generation.",
+        "Completed children are reaped and their RDS files removed."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Source",
+      "items": [
+        "R/app_server.R: visible + authorized cfg_oob_summary; 250 ms poll.",
+        "R/admin_sections.R: child lifecycle and unchanged ten-field formatter."
+      ]
+    }
+  ]
+}

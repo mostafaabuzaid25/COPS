@@ -164,8 +164,11 @@ fluidPage(
   tags$head(
     # Prevent a light browser canvas before external styles and Shiny outputs
     # arrive. The static splash below is present in the first HTML response.
-    tags$style(HTML("html,body{margin:0;background:#0b1017;color:#f4f7fb}html[data-theme=\"light\"],html[data-theme=\"light\"] body{background:#f6f8fa;color:#1f2328}")),
-    tags$script(HTML("document.documentElement.setAttribute('data-theme','light');")),
+    tags$style(HTML("html,body{margin:0;background:#0b1017;color:#f4f7fb}html[data-theme=\"light\"],html[data-theme=\"light\"] body{background:#f3f7fb;color:#172638}")),
+    # Restore the browser appearance before external CSS can paint. Storage
+    # may be unavailable (privacy policies); the existing light default stays
+    # usable, independently of the server-owned operational color palettes.
+    tags$script(HTML("(function(){var theme='light';try{var saved=localStorage.getItem('cops-theme');if(saved==='light'||saved==='dark')theme=saved;}catch(e){}document.documentElement.setAttribute('data-theme',theme);})();")),
     tags$link(rel = "icon", type = "image/svg+xml", href = paste0("brand/favicon/favicon.svg?v=", cops_asset_version("www/brand/favicon/favicon.svg"))),
     tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),

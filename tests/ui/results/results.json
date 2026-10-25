@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-hist-022\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-025\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -52,17 +52,17 @@
   {
     "name": "odd job row readable (light)",
     "ok": true,
-    "extra": "rgb(31, 35, 40) on rgb(243, 244, 246)"
+    "extra": "rgb(23, 38, 56) on rgb(249, 251, 254)"
   },
   {
     "name": "jobs table header readable (light)",
     "ok": true,
-    "extra": "rgb(31, 35, 40) on rgb(246, 248, 250)"
+    "extra": "rgb(23, 38, 56) on rgb(243, 247, 251)"
   },
   {
     "name": "Jobs row hover is light-theme aware",
     "ok": true,
-    "extra": "rgb(243, 244, 246)"
+    "extra": "rgb(249, 251, 254)"
   },
   {
     "name": "job row opens details",
@@ -75,9 +75,14 @@
     "extra": "rgb(26, 127, 55) on rgba(0, 0, 0, 0)"
   },
   {
+    "name": "job log readable (light)",
+    "ok": true,
+    "extra": "rgb(23, 38, 56) on rgb(249, 251, 254)"
+  },
+  {
     "name": "selected job row is visually distinct (light)",
     "ok": true,
-    "extra": "sel=color(srgb 0.903529 0.941176 0.98549) border=rgb(9, 105, 218)"
+    "extra": "sel=color(srgb 0.914118 0.938823 0.984706) border=rgb(36, 99, 216)"
   },
   {
     "name": "jobs search filter narrows to fleet rows",
@@ -240,7 +245,7 @@
     "extra": ""
   },
   {
-    "name": "Install COPS Agent card present",
+    "name": "Install COPS Agent workflow present",
     "ok": true,
     "extra": ""
   },
@@ -327,11 +332,11 @@
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":25,\"foot\":true}"
+    "extra": "{\"rows\":1,\"foot\":true}"
   },
   {
     "name": "Active Inventory shows seeded node340",
-    "ok": false,
+    "ok": true,
     "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACT"
   },
   {
@@ -347,12 +352,12 @@
   {
     "name": "Inventory record filter narrows server-side",
     "ok": true,
-    "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\nauto01\nAGENT OK\n\tNOT PLACED\t\nAuto"
+    "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\n—\n\tKH03 / U42 42U\tAuto\t—\t—\t—\t—\t\n "
   },
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":25,\"hasNode340\":false,\"foot\":true,\"text\":\"inventory table\\n\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\nfill041\\n\\tKH04 / U15 1U\\tCPU\\t—\\t—\\t—\\t—\\t\\n EDIT\\n BMC\\n REMOVE\\n\\n\\t\\nfill042\\n\\tKH04 / U20 1U\\tCPU\\t—\\t—\\t—\\t—\\t\\n EDIT\\n BMC\\n REMOVE\\n\"}"
+    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"inventory table\\n\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\nnode340\\nAGENT OK\\n\\tKH03 / U4 1U\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nCluster Head\\nCluster Login\\nManagement\\nController\\nDTN\\nStorage\\nOOB\"}"
   },
   {
     "name": "Active Inventory has LOCATION column",
@@ -366,7 +371,7 @@
   },
   {
     "name": "Active Inventory shows placed locations",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -562,7 +567,7 @@
   {
     "name": "updates release picker selects production release",
     "ok": true,
-    "extra": "selectize=no-el value="
+    "extra": "selectize=selectize value=1.2.1"
   },
   {
     "name": "preview shows no policy column",
@@ -597,7 +602,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n05:24 AM\nCAP"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n06:38 AM\nCAP"
   },
   {
     "name": "seeded profile listed",
@@ -606,11 +611,6 @@
   },
   {
     "name": "password shown as CONFIGURED (never the secret)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "VNC shown as CONFIGURED with port (never the secret)",
     "ok": true,
     "extra": ""
   },
@@ -627,7 +627,7 @@
   {
     "name": "edit form opens for seeded profile",
     "ok": true,
-    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\"}"
+    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\",\"vncPwPlaceholder\":\"unchanged\"}"
   },
   {
     "name": "edit form password field blank (write-only)",
@@ -637,10 +637,15 @@
   {
     "name": "edit form VNC fields present (enabled + port 5901)",
     "ok": true,
-    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\"}"
+    "extra": "{\"pwPresent\":true,\"pwValue\":\"\",\"idValue\":\"dell_idrac\",\"savePresent\":true,\"vncEnabled\":true,\"vncPort\":\"5901\",\"vncPwPresent\":true,\"vncPwValue\":\"\",\"vncPwPlaceholder\":\"unchanged\"}"
   },
   {
     "name": "edit form VNC password field blank (write-only)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "VNC configured state and port inspectable (never the secret)",
     "ok": true,
     "extra": ""
   },
@@ -655,9 +660,9 @@
     "extra": "OFF"
   },
   {
-    "name": "unverified vertical PDU shows PDU BAY REQUIRED",
-    "ok": false,
-    "extra": "no notice"
+    "name": "unverified PDU remains canonically Not placed after Inventory mutations",
+    "ok": true,
+    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-25T10:41:05.905Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
   },
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
@@ -1171,7 +1176,7 @@
   },
   {
     "name": "power modal shows node + plane detail",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -1245,8 +1250,8 @@
     "extra": "workload_processes table | User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tWorkload\tPolicy\t | ALICE\tlogin01\t4242\tollama\t25"
   },
   {
-    "name": "workloads processes masked uid cells",
-    "ok": false,
+    "name": "workloads processes reveal authorized root username",
+    "ok": true,
     "extra": "workload_processes table | User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tWorkloa"
   },
   {
@@ -1302,7 +1307,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= ?|17632"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= 85|17637"
   },
   {
     "name": "rule editor cancel closes modal",
@@ -1316,13 +1321,33 @@
   },
   {
     "name": "workload_policy_alert iframe shows Login-node",
-    "ok": false,
-    "extra": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width,ini"
+    "ok": true,
+    "extra": ""
   },
   {
-    "name": "template dark preview background",
-    "ok": false,
-    "extra": "width:680px;"
+    "name": "template Mobile 360 sets the actual frame width",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "template 125% zoom reaches its existing preview handler",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "template Plain text reveals the complete source-backed text",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "template HTML restores the sandboxed preview",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "email preview controls preserve the app appearance",
+    "ok": true,
+    "extra": ""
   },
   {
     "name": "REPORTS removed from main navigation tabset",

@@ -392,6 +392,7 @@
 
 .cops-pdu-bay-required {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 4px;
@@ -413,15 +414,17 @@
 .cops-pdu-bay-required-list {
   color: var(--cops-text);
   font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cops-pdu-bay-required-hint {
   color: var(--cops-text-mute);
   margin-left: auto;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cops-rack-pdu-summary {

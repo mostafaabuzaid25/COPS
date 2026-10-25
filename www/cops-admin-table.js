@@ -215,6 +215,73 @@
     return tr.getAttribute('data-asset') || tr.getAttribute('data-job-id') ||
            tr.getAttribute('data-host') || '';
   }
+  // A sticky action cell and an overflow scroller each establish boundaries
+  // an absolute menu cannot escape. Keep the real controls in their row, but
+  // float the open list in the viewport (top layer where supported).
+  function closeRowMenu(menu, focus) {
+    var list = menu.querySelector('.cops-row-menu-list');
+    if (list) {
+      if (typeof list.hidePopover === 'function') {
+        try { list.hidePopover(); } catch (e) {}
+      }
+      list.removeAttribute('popover');
+      list.classList.remove('is-floating');
+      ['left', 'top', 'right', 'bottom'].forEach(function (key) {
+        list.style.removeProperty(key);
+      });
+    }
+    var cell = menu.closest('td');
+    if (cell) cell.classList.remove('cops-row-menu-host');
+    menu.removeAttribute('open');
+    var summary = menu.querySelector('summary');
+    if (summary) {
+      summary.setAttribute('aria-expanded', 'false');
+      if (focus) summary.focus();
+    }
+  }
+  function positionRowMenu(menu) {
+    if (!menu.open) return;
+    var list = menu.querySelector('.cops-row-menu-list');
+    var summary = menu.querySelector('summary');
+    if (!list || !summary) return;
+    var anchor = summary.getBoundingClientRect();
+    if (anchor.bottom < 0 || anchor.top > window.innerHeight ||
+        anchor.right < 0 || anchor.left > window.innerWidth) {
+      closeRowMenu(menu);
+      return;
+    }
+    var box = list.getBoundingClientRect();
+    var left = Math.max(8, Math.min(anchor.right - box.width,
+                                   window.innerWidth - box.width - 8));
+    var top = anchor.bottom + 2;
+    if (top + box.height > window.innerHeight - 8)
+      top = anchor.top - box.height - 2;
+    top = Math.max(8, Math.min(top, window.innerHeight - box.height - 8));
+    list.style.left = left + 'px';
+    list.style.top = top + 'px';
+  }
+  function openRowMenu(menu) {
+    var list = menu.querySelector('.cops-row-menu-list');
+    if (!list) return;
+    document.querySelectorAll('.cops-row-menu[open]').forEach(function (other) {
+      if (other !== menu) closeRowMenu(other);
+    });
+    list.classList.add('is-floating');
+    var cell = menu.closest('td');
+    if (cell) cell.classList.add('cops-row-menu-host');
+    menu.querySelector('summary').setAttribute('aria-expanded', 'true');
+    if (typeof list.showPopover === 'function') {
+      list.setAttribute('popover', 'manual');
+      try { list.showPopover(); }
+      catch (e) { list.removeAttribute('popover'); }
+    }
+    positionRowMenu(menu);
+  }
+  function closeRowMenus() {
+    document.querySelectorAll('.cops-row-menu[open]').forEach(function (menu) {
+      closeRowMenu(menu);
+    });
+  }
   function collapseRowMenus(ctl) {
     var detailInput = ctl.cfg.detailInput;
     var min = ctl.cfg.rowMenuMin || 3;
@@ -256,6 +323,10 @@
       });
       box.textContent = '';
       box.appendChild(menu);
+      menu.addEventListener('toggle', function () {
+        if (menu.open) openRowMenu(menu);
+        else closeRowMenu(menu);
+      });
     });
   }
   // Menu keyboard roving + click-out close (delegated once).
@@ -268,21 +339,35 @@
     var idx = Array.prototype.indexOf.call(items, ev.target);
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
+      if (!menu.open) { menu.open = true; openRowMenu(menu); }
       items[Math.min(items.length - 1, idx + 1)].focus();
     } else if (ev.key === 'ArrowUp') {
       ev.preventDefault();
-      items[Math.max(0, idx - 1)].focus();
+      if (!menu.open) { menu.open = true; openRowMenu(menu); }
+      items[idx < 0 ? items.length - 1 : Math.max(0, idx - 1)].focus();
     } else if (ev.key === 'Escape') {
-      menu.removeAttribute('open');
-      menu.querySelector('summary').focus();
+      closeRowMenu(menu, true);
     }
   });
   document.addEventListener('click', function (ev) {
     if (ev.target.closest && ev.target.closest('.cops-row-menu')) return;
-    document.querySelectorAll('.cops-row-menu[open]').forEach(function (m) {
-      m.removeAttribute('open');
-    });
+    closeRowMenus();
   });
+  // Close before the existing delegated Shiny action can mount its modal;
+  // top-layer lists must never remain above a node drawer or editor.
+  document.addEventListener('click', function (ev) {
+    var item = ev.target.closest && ev.target.closest('.cops-row-menu-item');
+    var menu = item && item.closest('.cops-row-menu');
+    if (menu) closeRowMenu(menu);
+  }, true);
+  function repositionRowMenus() {
+    document.querySelectorAll('.cops-row-menu[open]').forEach(positionRowMenu);
+  }
+  document.addEventListener('scroll', repositionRowMenus, true);
+  window.addEventListener('resize', repositionRowMenus);
+  if (window.jQuery) {
+    jQuery(document).on('show.bs.modal.copsRowMenu', closeRowMenus);
+  }
 
   // ---------- mobile card mode -----------------------------------------------------
   function renderCards(ctl) {

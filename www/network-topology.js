@@ -514,6 +514,9 @@
     focus: {active: false, domains: [], subnets: [], nodes: {}},
     renderTimer: null,
     resizeObserver: null,
+    mountObserver: null,
+    mountOutput: null,
+    boundFrame: null,
     drag: null
   };
 
@@ -945,6 +948,21 @@
   }
 
   function bindFlow() {
+    // Shiny value events precede asynchronous renderUI DOM insertion. Watch
+    // only this workspace output and bind each new frame exactly once.
+    var output = document.getElementById('network_body');
+    if (output && output !== state.mountOutput && typeof MutationObserver === 'function') {
+      if (state.mountObserver) state.mountObserver.disconnect();
+      state.mountOutput = output;
+      state.mountObserver = new MutationObserver(function() {
+        var mounted = document.getElementById('cops-net-flow-frame');
+        if (mounted && mounted !== state.boundFrame) bindFlow();
+      });
+      state.mountObserver.observe(output, {childList: true, subtree: true});
+    }
+    var frame = document.getElementById('cops-net-flow-frame');
+    if (!frame) return;
+    state.boundFrame = frame;
     sizeFrameToViewport();
     bindViewport();
     if (state.model) renderFlow(state.model);
@@ -994,7 +1012,7 @@
   }
 
   $(document).on('shiny:value', function(event) {
-    if (event && (event.name === 'network_infographic' || event.name === 'main_app')) {
+    if (event && (event.name === 'network_infographic' || event.name === 'network_body' || event.name === 'main_app')) {
       requestAnimationFrame(bindFlow);
     }
   });
@@ -1010,6 +1028,9 @@
   });
   window.copsFlowZoom = zoom;
   window.copsFlowFit = fit;
+  // This bundle is deferred until first Network activation. Its tab/value
+  // events can precede script arrival, so bind the current DOM as well.
+  requestAnimationFrame(bindFlow);
 })();
 
 (function() {
