@@ -6,8 +6,9 @@ checkout; the starting revision is `ae1a867c0ba23324fff96ef57829e12fef613c41`.
 The previous implementation reports are historical evidence, not the status
 of this follow-up.
 
-Status: verification in progress; this follow-up has not activated runtime
-changes or restarted the application yet.
+Status: release verification is recorded below, including remaining failures
+and limits. Deployment observations are retained in the evidence directory and
+summarized here after activation.
 
 ## Change boundary
 
@@ -81,7 +82,7 @@ accurate for these read-boundary corrections.
 
 | Verification | Actual result |
 | --- | --- |
-| Maintained R/Python suites | 136 PASS / 137 executed; one original SEL static-contract failure retained |
+| Maintained R/Python suites | 137 PASS / 137 executed on recorded source versions; original failures and corrections retained |
 | Frontend behavior and actual CSS | 562 / 562 assertions across six suites |
 | Syntax | 177 R files and 21 browser JavaScript files; 22 check commands passed |
 | Final actual renderer contract | 11 / 11 R + 273 / 273 Chromium assertions; zero browser errors |
@@ -97,6 +98,8 @@ accurate for these read-boundary corrections.
 | Ordinary mixed Collection fixture | 20 / 20; all ten fields match independent per-session reads in both themes, unchanged input hashes, zero errors and verified cleanup |
 | Final PDU persistence workflow | 31 / 31; canonical edit → HTTP → configured rail → six-tab SNMP drawer; real fixture units, serial, power and unavailable humidity preserved |
 | Templates browser workflow | 81 / 81; selection, HTML/text preview, sandbox, zoom and scrolling; no mail sent |
+| Final Appearance, assets and Routing follow-up | 52 / 52; zero context errors or failed requests; exact image replay, saved/reloaded custom palette and hydrated routing controls |
+| Corrected Racks/Overview capture subsection | 48 / 48 core checks at all four widths in both themes; the later recorder failure in that attempt remains recorded |
 
 The final renderer checks include nine preset palettes and two custom sets in
 both appearances at 390 and 1440 px. They verify both comparison surfaces,
@@ -107,17 +110,24 @@ preview failed 44 contrast checks; the corrected preview passes them.
 `regression/aggregate.json` and `regression/maintained.csv` retain each suite,
 command, tested source hash, elapsed time, original failure, rerun and reason.
 The initial broad run had seven failures. Fixture path/date/recipient repairs
-and the approved runtime corrections resolved six; unsuccessful attempts were
-not deleted. The extra deployment-backup/restore tool suite was not run because
+and the approved runtime corrections resolved six. The final SEL test correction
+resolved the seventh static-test failure; unsuccessful attempts were not deleted. The extra deployment-backup/restore tool suite was not run because
 it copies real deployment trees; it needs its own isolated deployment fixture.
 
-The remaining original `tests/test-sel-oob.R` failure is a blanket prefix scan:
-it treats the read-only `cops_oob_collection_mode()` configuration getter as
-provider execution. A concurrent edit to that test is excluded from this
-release. There is also a pre-existing conflict between older hardware transport
-policy text and the shipped management FreeIPMI collection architecture. This
-release changes neither policy nor transport to make that test green. These
-results do not support an unqualified “COPS green” claim.
+The original `tests/test-sel-oob.R` failure was a blanket prefix scan:
+it treated the read-only `cops_oob_collection_mode()` configuration getter as
+provider execution. Concurrent commit `6b8366dc` published a test correction
+excluding that getter while retaining provider-call checks. Its exact committed
+version passes in the isolated four-candidate fixture; the original failure is
+retained. A pre-existing conflict remains between older hardware transport
+policy text and the shipped management FreeIPMI collection architecture.
+This release changes neither policy nor transport.
+
+That concurrent commit also published our shared test/documentation changes,
+independently authored backup-tool changes and tracked screenshots. It is
+preserved as the deployment's ancestor. The backup tool was reviewed but was
+not used or fully regression-tested in this deployment. Later unowned
+working-tree changes are excluded from our commits.
 
 The bounded workload benchmark used 1,000 synthetic findings and 100-row pages.
 The final masked-page maximum was 314 ms and visible-search maximum was 278 ms;
@@ -146,8 +156,8 @@ repeated on every final byte.
 A later role attempt could not start R when the host filesystem filled, and
 another mixed-data attempt lost its browser page during that pressure. Those
 attempts are retained and do not count as successful verification. No unrelated
-backup or production data was deleted. Remaining browser runs are serial, with
-free-space checks and cleanup limited to their own private fixture processes.
+backup or production data was deleted. Final browser runs completed after storage was freed externally. Launch free-space
+checks and cleanup were limited to their own private fixture processes.
 
 ## Verification limits
 
@@ -163,6 +173,12 @@ The scoped contrast-preview correction does not establish universal WCAG AA
 compliance for every existing rack label or custom operational palette. Mobile
 Jobs keeps the existing responsive column policy; a narrow screenshot does not
 show every column simultaneously, and full values use the existing detail flow.
+
+Remote email resource loading under default production browser isolation remains
+NOT VERIFIED: sealed image-replay fixtures used `--disable-site-isolation-trials`
+for exact cached public-image interception. Production browser isolation is
+unchanged. Historical baseline gaps and the 17 unverified raw workspace
+comparisons remain explicit in the per-surface report.
 
 The source-to-UI matrix remains in
 [the parity ledger](mission-control-pro-parity.md); its original lexical source

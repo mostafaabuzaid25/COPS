@@ -7066,8 +7066,13 @@ server <- function(input, output, session) {
             tryCatch(cops_profile_label(nm),
                      error = function(e) cops_display_label(nm))
             else cops_display_label(nm)
+          fg <- cops_slot_text_color(pal[[nm]])
+          if (isTRUE(cops_admin_contrast_ratio(fg, pal[[nm]]) < 4.5))
+            fg <- if (cops_admin_contrast_ratio("#000000", pal[[nm]]) >
+                      cops_admin_contrast_ratio("#ffffff", pal[[nm]]))
+              "#000000" else "#ffffff"
           div(class = "cops-admin-contrast-chip",
-              style = sprintf("background:%s;", pal[[nm]]),
+              style = sprintf("background:%s;color:%s;", pal[[nm]], fg),
               span(title = if (!identical(lab, nm)) nm else NULL, lab))
         }))
     }

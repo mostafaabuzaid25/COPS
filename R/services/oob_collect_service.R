@@ -503,7 +503,7 @@ cops_oob_collection_status <- function(bindings = NULL, creds_path = NULL,
     b <- bindings[[nm]]
     st <- cops_or_dash(b$status, "")
     if (st %in% c("ready", "reachable", "collected") || !nzchar(st)) next
-    by_reason[[st]] <- cops_or_dash(by_reason[[st]], 0L) + 1L
+    by_reason[[st]] <- (by_reason[[st]] %||% 0L) + 1L
     last_ok <- .cops_oob_ts(b$last_success)
     last_at <- .cops_oob_ts(b$last_attempt)
     if (is.finite(last_at) && (!is.finite(last_ok) ||

@@ -4,7 +4,8 @@
 # Samples land from the scheduled cops-workload-poll sweep; the evaluator
 # (R/workload_policy.R) turns them into findings.  Readers honour
 # `reveal_users` — the service layer decides from the caller's
-# capabilities, the store just masks `user` to "uid:<n>" when FALSE.
+# capabilities, the store masks `user` and structured evidence identities to
+# "uid:<n>" when FALSE; source evidence and authorized reads stay unchanged.
 # `comm` (executable name, never argv) stays visible in both modes.
 # =============================================================================
 
@@ -360,6 +361,46 @@ cops_workload_processes_page <- function(con = NULL, node = NULL,
   page
 }
 
+# Mask only structured identity fields, including nested objects/arrays. SQLite
+# edits the original JSON so unrelated numbers never round-trip through R's
+# double parser. No source row or free-form prose is rewritten.
+.cops_workload_mask_evidence <- function(evidence, uid, con) {
+  raw <- cops_or_dash(evidence, "{}")
+  if (!isTRUE(jsonlite::validate(raw))) return("{}")
+  tryCatch({
+    tree <- DBI::dbGetQuery(con, paste0(
+      "SELECT id, parent, CAST(key AS TEXT) key, fullkey, type, CAST(atom AS TEXT) atom ",
+      "FROM json_tree(?)"), params = list(raw))
+    keys <- tolower(as.character(tree$key))
+    identities <- which(keys %in% c("user", "username"))
+    if (!length(identities)) return(raw)
+    # json_set resolves the first matching key. Duplicate/escaped-equivalent
+    # paths are ambiguous, so never return a potentially unmasked sibling.
+    if (anyDuplicated(tree$fullkey) ||
+        anyDuplicated(paste(tree$parent, tree$key)))
+      return("{}")
+    handles <- rep(paste0("uid:", cops_or_dash(uid, "?")), nrow(tree))
+    for (i in seq_len(nrow(tree))) {
+      parent <- match(tree$parent[i], tree$id)
+      if (!is.na(parent)) handles[i] <- handles[parent]
+      if (!identical(tree$type[i], "object")) next
+      local <- which(tree$parent == tree$id[i] & keys %in% "uid" &
+        tree$type %in% c("integer", "text") &
+        !is.na(tree$atom) & grepl("^[0-9]+$", tree$atom))
+      if (length(local)) handles[i] <- paste0("uid:", tree$atom[tail(local, 1L)])
+    }
+    # Children first: replacing an identity object must not leave a later
+    # descendant edit able to recreate its private fields.
+    for (i in rev(identities)) {
+      parent <- match(tree$parent[i], tree$id)
+      handle <- if (is.na(parent)) handles[i] else handles[parent]
+      raw <- DBI::dbGetQuery(con, "SELECT json_set(?, ?, ?) evidence",
+        params = list(raw, tree$fullkey[i], handle))$evidence[[1L]]
+    }
+    raw
+  }, error = function(e) "{}")
+}
+
 #' Findings with optional node/state/policy filters — keyset paginated on
 #' (last_seen, finding_id).
 cops_workload_findings_page <- function(con = NULL, params = list(),
@@ -400,12 +441,27 @@ cops_workload_findings_page <- function(con = NULL, params = list(),
                          "OR CAST(uid AS TEXT) LIKE ?)"))
       pr <- c(pr, rep(list(like), 6L))
     } else {
-      # Masked viewers search only fields the table exposes to them —
-      # the numeric uid (rendered as uid:NNNN) plus evidence/detail text,
-      # never the username column.
+      # Remove structured identities from the search document before keyset
+      # pagination. SQLite keeps all other JSON literals intact, including
+      # numeric precision, so existing visible-evidence LIKE queries work.
+      # Unknown/malformed paths fail closed instead of matching private data.
+      visible_evidence <- paste0(
+        "EXISTS (WITH RECURSIVE source(value) AS (SELECT CASE ",
+        "WHEN json_valid(evidence_json) THEN evidence_json ELSE '{}' END), ",
+        "paths AS (SELECT id, fullkey FROM source, json_tree(source.value) ",
+        "WHERE LOWER(CAST(key AS TEXT)) IN ('user','username')), ",
+        "clean(id, value) AS (SELECT 0, value FROM source UNION ALL ",
+        "SELECT (SELECT MIN(id) FROM paths WHERE id > clean.id), ",
+        "json_remove(clean.value, (SELECT fullkey FROM paths ",
+        "WHERE id > clean.id ORDER BY id LIMIT 1)) FROM clean ",
+        "WHERE EXISTS (SELECT 1 FROM paths WHERE id > clean.id)) ",
+        "SELECT 1 FROM clean WHERE NOT EXISTS ",
+        "(SELECT 1 FROM paths WHERE id > clean.id) AND value LIKE ? ",
+        "AND NOT EXISTS (SELECT 1 FROM json_tree(clean.value) ",
+        "WHERE LOWER(CAST(key AS TEXT)) IN ('user','username')))")
       wh <- c(wh, paste0("(node LIKE ? OR policy_id LIKE ? OR comm LIKE ? ",
-                         "OR evidence_json LIKE ? ",
-                         "OR CAST(uid AS TEXT) LIKE ?)"))
+                         "OR ", visible_evidence, " ",
+                         "OR ('uid:' || COALESCE(CAST(uid AS TEXT),'?')) LIKE ?)"))
       pr <- c(pr, rep(list(like), 5L))
     }
   }
@@ -423,8 +479,12 @@ cops_workload_findings_page <- function(con = NULL, params = list(),
     cursor_fields = c(sort, "finding_id"),
     cursor = params$cursor, limit = params$limit,
     null_sentinels = c(FALSE, FALSE))
-  if (!isTRUE(reveal_users) && nrow(page$rows))
+  if (!isTRUE(reveal_users) && nrow(page$rows)) {
     page$rows$user <- sprintf("uid:%s", ifelse(is.na(page$rows$uid), "?", page$rows$uid))
+    page$rows$evidence_json <- vapply(seq_len(nrow(page$rows)), function(i)
+      .cops_workload_mask_evidence(page$rows$evidence_json[i],
+        page$rows$uid[i], con), character(1))
+  }
   if (nrow(page$rows)) {
     ev <- lapply(seq_len(nrow(page$rows)), function(i)
       tryCatch(jsonlite::fromJSON(
@@ -493,8 +553,11 @@ cops_workload_finding <- function(finding_id, con = NULL,
     params = list(as.character(finding_id)[1L])),
     error = function(e) data.frame())
   if (!is.data.frame(df) || !nrow(df)) return(NULL)
-  if (!isTRUE(reveal_users))
+  if (!isTRUE(reveal_users)) {
     df$user <- sprintf("uid:%s", ifelse(is.na(df$uid), "?", df$uid))
+    df$evidence_json <- .cops_workload_mask_evidence(df$evidence_json[1L],
+      df$uid[1L], con)
+  }
   as.list(df[1L, , drop = FALSE])
 }
 
