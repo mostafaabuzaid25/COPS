@@ -79,10 +79,18 @@ Visual language: a restrained sticky top bar and horizontal nav; compact hero pa
 7. Keep appearance choice separate from the `color_scheme` custom/preset save/reload logic (which updates Slurm, health, profile and metric colors via the R engine). Do not regress previously fixed theme persistence.
 8. Verify both normal and restricted roles; every control must still reach its existing authorized operation. Never test real destructive actions.
 
+## Mandatory application URL delivery and no-Config-only completion
+
+The current main branch exposes nine top-level tabs: Racks, VMs, Clusters, Users & Workloads, Hardware Issues, Network Topology, Jobs, Documentation and Config/Administration. Reports are inside Config. Inspect and restyle **all** reachable role-dependent pages, nested tabs, dialogs, Node/PDU drawers, Login and Setup, not only Config or a shared CSS file. Record complete data/interaction parity and actual light/dark screenshots for every surface.
+
+The user must see the changed **real application** at https://cops.case.edu/ or a verified approved app URL, after successful isolated fixture testing and a separately authorized release using the existing deployment path. Code in GitHub, test fixtures, or a standalone preview do not prove live visibility. After release verify deployed revision, authenticated browser rendering of every tab, responsive/light/dark interactions, Shiny WebSocket, asset versioning and zero console errors; read-only UI observation only, not live-node testing or destructive hardware actions.
+
+Never deploy/restart or alter reverse proxy/production infrastructure without explicit external-system approval and authorized access. If absent, report `IMPLEMENTED IN REPOSITORY — URL DELIVERY BLOCKED`, exact tested revision and blockers; do not claim complete. Full rules: `RULE.md` §24 and `docs/prompts/COPS_SWE_SOFTWARE_WIDE_DEEP_REVIEW.md`.
+
 ## Required validation / acceptance
 
 Use `.agent/skills/cops-ui-verification/SKILL.md` and `.agents/skills/cops-change-verification/SKILL.md` as binding verification procedures. Check parses + `node --check`, targeted R tests (including `tests/test-racks-workspace-ui.R`, `tests/test-clusters-ui.R`, `tests/test-node-drawer-ui.R`, `tests/test-theme-state.R`, `tests/test-notification-ui.R`, `tests/test-http-api.R`), `./bin/cops-ui-verify`, then `./bin/cops-sanity-check` where available. Report **actual** results.
 
 Fixture-based Playwright screenshot/DOM parity for every workspace **in both modes** at 1920×1080, 1440×900, ~768px and ~390px, plus zoom and keyboard-only. Test representative idle/mixed/allocated/down/drain, stale/offline/not-collected, no-data vs 0, role/permission states, custom palettes, reload and deep links. Inspect all drawers, tables, chart legends, long hostnames and high-volume synthetic fixture pages for clipping, lost fields and errors. No body overflow beyond intentional internally scrollable tables/rack canvases, no FOUC, no browser console/page errors, no false statuses.
 
-**Done only when** every live COPS fact, action, export, permission, and visualization is preserved and both appearances are browser-verified. If any UI or test cannot be checked, mark `UI NOT VERIFIED` with concrete blockers. Do not commit/push/merge/deploy implementation changes automatically; never modify live infrastructure or run destructive tests.
+**Done only when** every live COPS fact, action, export, permission, and visualization is preserved and both appearances are browser-verified. If any UI or test cannot be checked, mark `UI NOT VERIFIED` with concrete blockers. Do not commit/push/merge implementation changes automatically. Publish only through an explicitly authorized existing deployment procedure; never modify live infrastructure or run destructive tests solely for verification.
