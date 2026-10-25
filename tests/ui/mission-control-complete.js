@@ -20,7 +20,7 @@ const widths = (process.env.COPS_MCP_WIDTHS||'1920,1440,768,390').split(',').map
 const themes = ['light', 'dark'];
 const results = [], captures = [], errors = [];
 const failedRequests = [];
-const apiReads=[], pendingReads=[], computedCaptures=[], discoveredNested=[], fixtureRequests=[], selectizeProofs=[];
+const apiReads=[], pendingReads=[], computedCaptures=[], discoveredNested=[], fixtureRequests=[], selectizeProofs=[], childTableProofs=[];
 let fixtureServer;
 const vmList={vms:[{name:'vm-mcp01',state:'running',vcpus:4,memory_mb:8192,guest_agent:'connected',os:'Fixture Linux 9'},{name:'vm-mcp02',state:'shut off',vcpus:2,memory_mb:4096,guest_agent:'not installed',os:'Fixture Linux 8'},{name:'vm-no-agent',state:'paused',vcpus:1,memory_mb:2048,guest_agent:'unknown',os:'Unknown'}]};
 const controlCoverage = new Map(), drivenControls = new Map();
@@ -104,6 +104,21 @@ async function proveSelectize(page, value, width) {
   const opened=await field.evaluate(el=>el.classList.contains('dropdown-active'));
   check(value+': native cluster selector click opens existing options',opened);
   if(opened){await measure('open');const dest=path.join(OUT,value,String(width),'Slurm-select-open.png');fs.mkdirSync(path.dirname(dest),{recursive:true});await page.screenshot({path:dest,animations:'disabled'});await page.keyboard.press('Escape');await field.waitFor({state:'visible'});await page.waitForFunction(()=>!document.querySelector('#slurm_cluster_filter')?.selectize?.isOpen);}
+}
+async function proveChildTable(page, value, width) {
+  const region=page.locator('.cops-job-children-wrap');
+  check(value+': Fleet child table has named keyboard scroll region',await region.count()===1&&await region.getAttribute('tabindex')==='0'&&await region.getAttribute('role')==='region'&&await region.getAttribute('aria-labelledby')==='cops_job_children_title');
+  if(!await region.count())return;
+  const before=await region.evaluate(el=>({headers:[...el.querySelectorAll('th')].map(x=>x.textContent.trim()),rows:[...el.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(td=>td.textContent.trim()))}));
+  check(value+': Fleet all nine original child columns retained',JSON.stringify(before.headers)===JSON.stringify(['Started','Finished / Updated','User','Type','Target','Command','Status','Progress','Message']));
+  await region.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
+  const nativeFocus=await region.evaluate(el=>document.activeElement===el);check(value+': native Tab/ShiftTab returns to child table region',nativeFocus);
+  for(let i=0;i<60;i++){if(await region.evaluate(el=>el.scrollLeft>=el.scrollWidth-el.clientWidth-2))break;await page.keyboard.press('ArrowRight');await page.waitForTimeout(25);}
+  await page.waitForTimeout(250);
+  const result=await region.evaluate(el=>{const r=el.getBoundingClientRect(),cell=el.querySelector('tbody tr td:last-child'),c=cell?.getBoundingClientRect();return {scrollLeft:el.scrollLeft,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,region:{left:r.left,right:r.right},messageCell:c?{left:c.left,right:c.right,text:cell.textContent}:null,rows:[...el.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(td=>td.textContent.trim()))};});
+  check(value+': native ArrowRight exposes full last Message cell',result.scrollLeft>0&&result.messageCell&&result.messageCell.left>=result.region.left-1&&result.messageCell.right<=result.region.right+1,JSON.stringify(result));
+  check(value+': child table scrolling preserves every source cell',JSON.stringify(before.rows)===JSON.stringify(result.rows));
+  childTableProofs.push({theme:value,width,before,after:result});await region.screenshot({path:path.join(OUT,value,String(width),'Jobs-fleet-last-columns.png'),animations:'disabled'});
 }
 async function capture(page, value, width, name) {
   const filename = path.join(value, String(width), slug(name));
@@ -223,7 +238,7 @@ async function additionalScreens(page,theme,width){
   await page.locator('#docs_search').fill('agent');await page.locator('#docs_search').press('Tab');await page.waitForFunction(total=>{const n=document.querySelectorAll('#docs_navigation [data-doc-id]').length;return n>0&&n<total;},articles.length);await capture(page,theme,width,'Documentation-search-agent');await page.locator('.cops-doc-search-clear').click();await page.waitForFunction(total=>document.querySelectorAll('#docs_navigation [data-doc-id]').length===total,articles.length);
  }
  if(pages.includes('Jobs')){
-  await nav(page,'Jobs');await page.waitForSelector('tr[data-job-id]');for(const id of ['job-sel-1','job-fleet-1','job-fetch-1']){await page.locator('#jobs_search').fill(id);await page.locator('#jobs_search').press('Tab');await page.keyboard.press('Escape');const row=page.locator('tr[data-job-id='+JSON.stringify(id)+']');await row.waitFor({timeout:12000}).catch(()=>{});if(!await row.count()){check(theme+'/'+width+' Jobs representative '+id+' present',false);continue;}await row.click();await page.waitForTimeout(450);await capture(page,theme,width,'Jobs-detail-'+id);}await page.locator('#jobs_search').fill('');await page.locator('#jobs_search').press('Tab');await page.keyboard.press('Escape');
+  await nav(page,'Jobs');await page.waitForSelector('tr[data-job-id]');for(const id of ['job-sel-1','job-fleet-1','job-fetch-1']){await page.locator('#jobs_search').fill(id);await page.locator('#jobs_search').press('Tab');await page.keyboard.press('Escape');const row=page.locator('tr[data-job-id='+JSON.stringify(id)+']');await row.waitFor({timeout:12000}).catch(()=>{});if(!await row.count()){check(theme+'/'+width+' Jobs representative '+id+' present',false);continue;}await row.click();await page.waitForTimeout(450);await capture(page,theme,width,'Jobs-detail-'+id);if(!isBaseline&&width===390&&id==='job-fleet-1')await proveChildTable(page,theme,width);}await page.locator('#jobs_search').fill('');await page.locator('#jobs_search').press('Tab');await page.keyboard.press('Escape');
  }
  if(pages.includes('VMs')){
   await nav(page,'VMs');await page.waitForSelector('.cops-vm-card');check(theme+'/'+width+' populated VM host and standalone evidence',(await page.locator('.cops-vm-kanban').innerText()).includes('Standalone'));
@@ -386,6 +401,7 @@ async function nested(page, value, width) {
     fs.writeFileSync(path.join(OUT,'api-reads.json'),JSON.stringify(apiReads,null,2));
     fs.writeFileSync(path.join(OUT,'computed-styles.json'),JSON.stringify(computedCaptures,null,2));
     fs.writeFileSync(path.join(OUT,'selectize-proof.json'),JSON.stringify(selectizeProofs,null,2));
+    fs.writeFileSync(path.join(OUT,'child-table-proof.json'),JSON.stringify(childTableProofs,null,2));
     fs.writeFileSync(path.join(OUT,'nested-discovery.json'),JSON.stringify(discoveredNested,null,2));
     await mainContext.tracing.stop({path:path.join(OUT,'workflow.zip')}).catch(()=>{});
     await browser.close();

@@ -17,10 +17,12 @@ async function shot(mode,width,name){
   activeDrawerTab:document.querySelector('.modal.in .nav li.active>a[data-value]')?.dataset.value,
   documentOverflow:document.documentElement.scrollWidth-innerWidth,
   bodyOverflow:document.body.scrollWidth-document.body.clientWidth,
-  text:(document.querySelector('.modal.in')||document.querySelector('#cops-main .tab-content>.tab-pane.active')).innerText}));
+  text:(document.querySelector('.modal.in')||document.querySelector('#cops-main .tab-content>.tab-pane.active')).innerText,
+  drawerGeometry:(()=>{const body=document.querySelector('.modal.in .modal-body'),hero=document.querySelector('.modal.in .cops-node-hero'),inner=document.querySelector('.modal.in .cops-node-tabs .tab-content');if(!body||!hero)return null;const b=body.getBoundingClientRect(),h=hero.getBoundingClientRect();return{bodyTop:b.top,bodyBottom:b.bottom,heroTop:h.top,heroBottom:h.bottom,bodyScrollTop:body.scrollTop,bodyScrollHeight:body.scrollHeight,bodyClientHeight:body.clientHeight,innerScrollTop:inner?.scrollTop};})()}));
  await page.screenshot({path:path.join(folder,name+'.png'),animations:'disabled'});
  fs.writeFileSync(path.join(folder,name+'.json'),JSON.stringify(data,null,2));captures.push({theme:mode,width,name,file:mode+'/'+width+'/'+name+'.png',...data});
  check(mode+'/'+width+'/'+name+' body remains within viewport',data.documentOverflow<=1&&data.bodyOverflow<=1,JSON.stringify({document:data.documentOverflow,body:data.bodyOverflow}));
+ if(data.drawerGeometry)check(mode+'/'+width+'/'+name+' identity stays pinned above the inner scroller',data.drawerGeometry.heroTop>=data.drawerGeometry.bodyTop-1&&data.drawerGeometry.heroBottom<=data.drawerGeometry.bodyBottom+1,JSON.stringify(data.drawerGeometry));
  return data;
 }
 async function mode(value){
@@ -75,12 +77,34 @@ async function detail(component,method,label,expectedHtml){
   check(label+' '+method+' reaches the existing Shiny input',false,JSON.stringify(diagnostic));
  }
  await page.waitForSelector('.modal.in #cops_topo_callout .cops-topology-callout',{timeout:15000});
- const value=await page.evaluate(html=>{const expected=document.createElement('div');expected.innerHTML=html;return{inputs:window.__hardwareInputs.slice(),text:document.querySelector('.modal.in .cops-topology-callout')?.innerText,heading:document.querySelector('.modal.in .cops-topology-callout-header strong')?.textContent,detailText:document.querySelector('.modal.in .cops-topology-detail')?.textContent.replace(/\s+/g,''),expectedText:expected.textContent.replace(/\s+/g,'')};},expectedHtml);
+ const value=await page.evaluate(html=>{const expected=document.createElement('div');expected.innerHTML=html;const row=document.querySelector('.modal.in .cops-topology-callout>.row');return{inputs:window.__hardwareInputs.slice(),text:document.querySelector('.modal.in .cops-topology-callout')?.innerText,heading:document.querySelector('.modal.in .cops-topology-callout-header strong')?.textContent,detailText:document.querySelector('.modal.in .cops-topology-detail')?.textContent.replace(/\s+/g,''),expectedText:expected.textContent.replace(/\s+/g,''),layout:{viewport:innerWidth,before:getComputedStyle(row,'::before').display,after:getComputedStyle(row,'::after').display,columns:[...row.children].map(el=>{const b=el.getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom};})}};},expectedHtml);
  const expected={id:component.id,type:component.type,idx:component.index,label:component.label};
  check(label+' '+method+' dispatches exactly one unchanged component payload',value.inputs.length===before+1&&JSON.stringify(value.inputs.at(-1))===JSON.stringify(expected),JSON.stringify(value.inputs.slice(before)));
  check(label+' '+method+' actual server-rendered inspector matches component',value.heading===component.label&&!!value.text,JSON.stringify({heading:value.heading,label:component.label}));
  check(label+' '+method+' every source-backed detail label/value/unit remains exact',value.detailText===value.expectedText&&!value.text.includes('Error rendering details:'),value.detailText===value.expectedText?'Exact actual-renderer text retained':JSON.stringify({actual:value.detailText,expected:value.expectedText}));
+ const [zoom,fields]=value.layout.columns;
+ check(label+' '+method+' actual diagram and fields occupy the intended grid cells',value.layout.before==='none'&&value.layout.after==='none'&&!!zoom&&!!fields&&
+  (value.layout.viewport>760?Math.abs(zoom.top-fields.top)<=1&&fields.left>=zoom.right+8:Math.abs(zoom.left-fields.left)<=1&&fields.top>=zoom.bottom-1),JSON.stringify(value.layout));
  componentEvidence.push({label,method,expected,...value});return value;
+}
+async function drivePan(label){
+ const scroller=page.locator('.modal.in .cops-topology-detail .cops-section').filter({has:page.locator('table')}).last();
+ const before=await scroller.evaluate(el=>({overflow:getComputedStyle(el).overflowX,max:el.scrollWidth-el.clientWidth,
+  headers:[...el.querySelectorAll('th')].map(c=>c.textContent.trim()),cells:[...el.querySelectorAll('td')].map(c=>c.textContent)}));
+ check(label+' every drive table column is retained inside a native scroll region',before.overflow==='auto'&&JSON.stringify(before.headers)===JSON.stringify(['Name','Model','Vendor','Media','Size','State','Protocol','Serial']),JSON.stringify(before));
+ if(before.max>1){
+  await page.locator('.modal.in #cops_topo_callout_close').focus();await page.keyboard.press('Tab');
+  const focused=await scroller.evaluate(el=>document.activeElement===el);
+  if(focused){await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>{const t=document.querySelector('.modal.in .cops-topology-detail table');return t.closest('.cops-section').scrollLeft>0;},null,{timeout:2000});}
+  check(label+' dense drive table is reachable and pannable with native keyboard',focused);
+  await scroller.scrollIntoViewIfNeeded();
+  const point=await scroller.evaluate(el=>{const b=el.getBoundingClientRect(),l=Math.max(0,b.left),r=Math.min(innerWidth,b.right),t=Math.max(0,b.top),bottom=Math.min(innerHeight,b.bottom);for(const y of [(t+bottom)/2,t+30,bottom-30]){const x=(l+r)/2,hit=document.elementFromPoint(x,y);if(hit&&el.contains(hit))return{x,y};}return{x:(l+r)/2,y:(t+bottom)/2};});
+  await page.mouse.move(point.x,point.y);
+  for(let i=0;i<6;i++){await page.mouse.wheel(5000,0);if(await page.waitForFunction(()=>{const el=document.querySelector('.modal.in .cops-topology-detail table').closest('.cops-section');return el.scrollLeft>=el.scrollWidth-el.clientWidth-1;},null,{timeout:700}).then(()=>true).catch(()=>false))break;}
+  const after=await scroller.evaluate(el=>({left:el.scrollLeft,max:el.scrollWidth-el.clientWidth,right:el.getBoundingClientRect().right,
+   last:el.querySelector('th:last-child').getBoundingClientRect().right,cells:[...el.querySelectorAll('td')].map(c=>c.textContent)}));
+  check(label+' native pan reaches full Serial column with every cell unchanged',after.left>=after.max-1&&after.last<=after.right+1&&JSON.stringify(after.cells)===JSON.stringify(before.cells),JSON.stringify(after));
+ }
 }
 (async()=>{
  try{
@@ -134,6 +158,7 @@ async function detail(component,method,label,expectedHtml){
      const component=topology.components.find(c=>c.type===type);
      const label=appearance+'/'+width+'/'+node.name+'/'+type;
      await detail(component,'pointer',label,node.detail_html[component.id]);
+     if(node.profile==='storage'&&type==='drive')await drivePan(label);
      if(type==='cpu'||type==='gpu'||(node.profile==='storage'&&type==='drive'))await shot(appearance,width,node.name+'-'+type+'-detail');
      await back();
      if(type==='cpu'){
@@ -178,6 +203,9 @@ async function detail(component,method,label,expectedHtml){
    check(appearance+'/'+width+' actual Maintenance sections use the intended responsive layout',!!slurm&&!!oob&&(width>=1440?
     maintenance.display==='grid'&&oob.left>=slurm.right+8&&Math.abs(oob.top-slurm.top)<=1:
     Math.abs(oob.left-slurm.left)<=1&&oob.top>=slurm.bottom-1),JSON.stringify(maintenance));
+   const shell=maintenance.sections.find(s=>s.title==='Shell');
+   if(width>=1440)check(appearance+'/'+width+' Maintenance Shell follows Slurm without stretched rows',!!shell&&shell.top-slurm.bottom>=0&&shell.top-slurm.bottom<=20,JSON.stringify(maintenance.sections));
+   if(width===390){const keys=await page.locator('.modal.in .tab-pane.active .cops-control-grid>.cops-kv>.cops-kv-key').evaluateAll(els=>els.map(el=>({text:el.textContent,height:el.getBoundingClientRect().height,basis:getComputedStyle(el).flexBasis})));check(appearance+'/'+width+' Maintenance labels retain content without inherited desktop-height gaps',keys.length>0&&keys.every(k=>k.basis==='auto'&&k.height<90),JSON.stringify(keys));}
    await page.locator('.modal.in .modal-footer [data-dismiss="modal"]').click();await page.waitForSelector('.modal.in',{state:'hidden'});
    await page.locator('.cops-slot[data-cops-value="node341"]').click();
    await page.waitForSelector('.modal.in .cops-node-workspace',{timeout:30000});await selectTab('Overview');

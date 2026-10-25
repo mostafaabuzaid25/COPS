@@ -139,6 +139,8 @@ async function open(node){
  finally{
   if(context){await context.tracing.stop({path:path.join(OUT,'incomplete-workflow.zip')});await context.close();}if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));
   check('all mock Agent requests remain read-only',mockRequests.every(r=>r.method==='GET'),JSON.stringify(mockRequests));
+  check('actual Cluster renderer consumes all five Agent endpoints',Object.keys(cluster).every(p=>mockRequests.some(r=>r.path===p)),JSON.stringify(mockRequests.map(r=>r.path)));
+  check('authorized Activity control reaches the real Agent service transport',mockRequests.some(r=>r.path==='/api/v1/agent/user-activity'));
   check('entire-context console/page errors',errors.length===0,JSON.stringify(errors));check('no failed browser requests',failedRequests.length===0,JSON.stringify(failedRequests));
   fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({results,errors,failedRequests,mockRequests,captures,truth,limits:['Private canonical fixture only; no live identity/configuration or node was changed.','Only read requests reach the loopback mock Agent; archive creation occurs in guarded fixture preparation.','Root and existing default viewer capability maps are tested.']},null,2));
   console.log('Conditional drawer proof: '+results.filter(r=>r.ok).length+'/'+results.length+' passed');if(results.some(r=>!r.ok))process.exitCode=1;

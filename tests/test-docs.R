@@ -20,7 +20,10 @@ required <- c(
 for (path in required) if (!file.exists(path)) fail(paste("required file is missing:", path))
 
 markdown <- list.files(".", pattern = "\\.md$", recursive = TRUE, full.names = TRUE)
-markdown <- markdown[!grepl("^(?:\\./)?archive/", markdown)]
+# Archived material and generated browser evidence are not published source.
+# Evidence may contain individual immutable dependency blobs whose sibling
+# documents intentionally remain at their canonical repository paths.
+markdown <- markdown[!grepl("^(?:\\./)?(?:archive|tests/ui/results)/", markdown)]
 markdown <- unique(markdown[file.exists(markdown)])
 
 link_pattern <- "!?\\[[^]]*\\]\\(([^)[:space:]]+)(?:[[:space:]]+['\"][^)]*['\"])?\\)"

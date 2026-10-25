@@ -29,16 +29,51 @@ if(crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw 
     for(const id of ['user-guide','slurm-job-guide','data-acquisition']){
      const button=page.locator('#public-doc-nav [data-doc-id='+JSON.stringify(id)+']');await button.scrollIntoViewIfNeeded();await button.click();
      await page.waitForFunction(id=>new URL(location.href).searchParams.get('doc')===id&&!document.getElementById('public-doc-article').classList.contains('cops-public-docs-loading'),id);
-     await page.waitForTimeout(120);
+     await page.waitForTimeout(650);
      const data=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,article:new URL(location.href).searchParams.get('doc'),text:document.getElementById('public-doc-article').innerText,title:document.getElementById('public-doc-active').textContent,navCount:document.querySelectorAll('#public-doc-nav [data-doc-id]').length,bodyOverflow:document.body.scrollWidth-innerWidth,documentOverflow:document.documentElement.scrollWidth-innerWidth,toc:{count:document.querySelectorAll('#public-doc-toc a').length,visible:!!document.getElementById('public-doc-toc').getClientRects().length},brandLabelVisible:!!document.querySelector('.cops-public-brand small').getClientRects().length}));
      const dir=path.join(OUT,theme,String(width));fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:path.join(dir,id+'.png'),animations:'disabled'});fs.writeFileSync(path.join(dir,id+'.json'),JSON.stringify(data,null,2));captures.push({width,id,...data});
      check(theme+'/'+width+'/'+id+' exact selected article and complete library',data.article===id&&data.text.length>100&&data.navCount===catalog.length&&data.title===catalog.find(d=>d.id===id).title);
      check(theme+'/'+width+'/'+id+' no document overflow',data.bodyOverflow<=1&&data.documentOverflow<=1,JSON.stringify({body:data.bodyOverflow,document:data.documentOverflow}));
-     if(!baseline){check(theme+'/'+width+'/'+id+' contents navigation remains accessible',data.toc.count>0&&data.toc.visible);check(theme+'/'+width+'/'+id+' public brand metadata visible',data.brandLabelVisible);}
+     if(!baseline){
+      check(theme+'/'+width+'/'+id+' contents navigation remains accessible',data.toc.count>0&&data.toc.visible);
+      check(theme+'/'+width+'/'+id+' public brand metadata visible',data.brandLabelVisible);
+      if(process.env.COPS_MCP_BASELINE){
+       const prior=JSON.parse(fs.readFileSync(path.join(process.env.COPS_MCP_BASELINE,theme,String(width),id+'.json'),'utf8'));
+       const plain=x=>x.replace(/\s+/g,' ').trim();
+       check(theme+'/'+width+'/'+id+' exact complete baseline article text',plain(data.text)===plain(prior.text));
+      }
+      const link=page.locator('#public-doc-toc a').first();
+      if(await link.count()){
+       const href=await link.getAttribute('href');await link.click();await page.waitForTimeout(650);
+       const reached=await page.evaluate(h=>{const a=document.querySelector(h),bar=document.querySelector('.cops-docs-reader-toolbar');return {hash:location.hash,top:a?.getBoundingClientRect().top,barBottom:bar.getBoundingClientRect().bottom};},href);
+       check(theme+'/'+width+'/'+id+' native contents click reaches visible source anchor',reached.hash===href&&reached.top>=reached.barBottom-2&&reached.top<page.viewportSize().height,JSON.stringify(reached));
+      }
+      await page.evaluate(()=>scrollTo(0,0));await page.waitForTimeout(200);
+      await page.screenshot({path:path.join(dir,id+'-workspace.png'),animations:'disabled'});
+     }
     }
    }
    await page.locator('#public-doc-search').fill('agent');await page.waitForFunction(total=>document.querySelectorAll('#public-doc-nav [data-doc-id]').length<total,catalog.length);check(theme+' public search filters actual library',await page.locator('#public-doc-nav [data-doc-id]').count()>0);await page.locator('#public-doc-clear').click();await page.waitForFunction(total=>document.querySelectorAll('#public-doc-nav [data-doc-id]').length===total,catalog.length);
    await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('#public-doc-article .cops-public-article');check(theme+' public theme preference survives reload',await page.getAttribute('html','data-theme')===theme);
+  }
+  if(!baseline){
+   await page.setViewportSize({width:1440,height:900});
+   for(const doc of catalog){
+    await page.locator('#public-doc-nav [data-doc-id='+JSON.stringify(doc.id)+']').click();
+    await page.waitForFunction(id=>new URL(location.href).searchParams.get('doc')===id&&!document.getElementById('public-doc-article').classList.contains('cops-public-docs-loading'),doc.id);
+    const evidence=await page.evaluate(()=>{const headings=[...document.querySelectorAll('#public-doc-article h2,#public-doc-article h3')],links=[...document.querySelectorAll('#public-doc-toc a')];return {headings:headings.map(x=>x.textContent.trim()),links:links.map(x=>x.textContent.trim()),validTargets:links.every(x=>document.querySelector(x.getAttribute('href'))?.classList.contains('cops-doc-anchor'))};});
+    check(doc.id+' every source heading has its existing anchor in contents',JSON.stringify(evidence.headings)===JSON.stringify(evidence.links)&&evidence.validTargets,JSON.stringify(evidence));
+   }
+   await page.locator('#public-doc-nav [data-doc-id="user-guide"]').click();
+   await page.waitForFunction(()=>new URL(location.href).searchParams.get('doc')==='user-guide'&&!document.getElementById('public-doc-article').classList.contains('cops-public-docs-loading'));
+   await page.evaluate(()=>{window.__publicPrint=0;addEventListener('beforeprint',()=>window.__publicPrint++);});
+   await page.locator('#public-doc-print').click();
+   check('public Print dispatches native beforeprint',await page.evaluate(()=>window.__publicPrint>0));
+   await page.emulateMedia({media:'print'});
+   check('public print keeps the complete article visible',await page.locator('.cops-doc-markdown').evaluate(el=>getComputedStyle(el).visibility==='visible'&&[...el.querySelectorAll('h1,h2,h3,p,table,pre')].every(x=>getComputedStyle(x).visibility==='visible')));
+   check('public dark-theme print headings use readable print text',await page.locator('.cops-doc-markdown h1').evaluate(el=>getComputedStyle(el).color==='rgb(17, 17, 17)'));
+   await page.screenshot({path:path.join(OUT,'public-print.png'),animations:'disabled'});
+   await page.emulateMedia({media:'screen'});
   }
  }catch(e){check('public documentation workflow completes',false,e.stack);}
  finally{if(context)await context.close();if(browser)await browser.close();check('zero whole-context errors',errors.length===0,JSON.stringify(errors));fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({results,errors,captures,baseline},null,2));console.log('Public docs: '+results.filter(x=>x.ok).length+'/'+results.length+' passed');process.exitCode=results.every(x=>x.ok)?0:1;}

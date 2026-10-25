@@ -22,6 +22,7 @@ defs <- list(
 now <- format(Sys.time(),"%Y-%m-%dT%H:%M:%SZ",tz="UTC")
 for(d in defs){
   stopifnot(identical(cops_profile_normalize(d$profile),d$profile))
+  stopifnot(is.null(cops_registry_get_asset(paste0("as-",d$name),con)))
   cops_registry_upsert_asset(list(asset_id=paste0("as-",d$name),agent_id=paste0("agent-",d$name),
     canonical_hostname=d$name,os_hostname=d$name,inventory_name=d$name,
     fqdn=paste0(d$name,".ui.test"),ssh_host="127.0.0.1",profile=d$profile,
@@ -37,12 +38,17 @@ result <- cops_inventory_mutate(Sys.getenv("COPS_RACKS"),function(frame){
     row <- stats::setNames(as.list(rep("",length(COPS_INVENTORY_FILE_COLUMNS))),COPS_INVENTORY_FILE_COLUMNS)
     row$hostname <- d$name;row$rack <- "MC-COND";row$ru <- as.character(d$ru)
     row$height <- "2";row$profile <- d$profile
-    frame <- rbind(frame,as.data.frame(row,stringsAsFactors=FALSE))
+    found <- which(frame$hostname==d$name)
+    if(length(found)){
+      stopifnot(length(found)==1L)
+      frame[found,COPS_INVENTORY_FILE_COLUMNS] <- as.data.frame(row,stringsAsFactors=FALSE)
+    }else frame <- rbind(frame,as.data.frame(row,stringsAsFactors=FALSE))
   }
   row <- stats::setNames(as.list(rep("",length(COPS_INVENTORY_FILE_COLUMNS))),COPS_INVENTORY_FILE_COLUMNS)
   row$rack <- "MC-COND";row$ru <- "42";row$height <- "42"
   rbind(frame,as.data.frame(row,stringsAsFactors=FALSE))
 },actor="fixture-conditional",op="seed_conditional_drawers",create_infra=FALSE)
+if(!isTRUE(result$ok))print(result)
 stopifnot(isTRUE(result$ok))
 cfg <- cops_load_clusters();cfg$clusters[[length(cfg$clusters)+1L]] <- list(
   name="conditional-hardware",public_name="Fixture storage hardware group",kind="none",

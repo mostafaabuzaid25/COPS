@@ -63,6 +63,9 @@ async function downloadExact(page, locator, source, label) {
    await page.evaluate(()=>{window.__copsPrintEvents=0;addEventListener('beforeprint',()=>window.__copsPrintEvents++);});
    await page.locator('#docs_print').click();
    check(theme+' Print reaches native browser beforeprint event',await page.evaluate(()=>window.__copsPrintEvents>0));
+   await page.emulateMedia({media:'print'});
+   check(theme+' printed article and heading remain visible and legible',await page.locator('.cops-doc-markdown h1').first().evaluate(el=>getComputedStyle(el).visibility==='visible'&&getComputedStyle(el).color==='rgb(17, 17, 17)'));
+   await page.emulateMedia({media:'screen'});
    const internal=page.locator('.cops-doc-markdown a[href$=".md"]').first();
    check(theme+' article contains a real internal guide link',await internal.count()>0);
    if(await internal.count()) {

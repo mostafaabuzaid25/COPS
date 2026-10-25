@@ -13,6 +13,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### In-band IPMI fully purged — OOB FreeIPMI is the only BMC transport
+
+- **Breaking:** all agent in-band IPMI paths are removed, not just retired.
+  `cops_svc_sel_read`/`cops_svc_sel_clear` are OOB-only (no agent leg, no
+  `sel_source` knob); `cops_collect_sel`/`cops_collect_sel_clear`/
+  `cops_agent_sel_read` and the legacy agent power dispatch in
+  `cops_ipmi_power` are deleted; `bin/cops-sel-discover` and
+  `bin/cops-sel-fanout` are deleted; `bin/cops-sel-live` is OOB-only
+  (refresh = `cops-oob-collect --sel`, `--clear` = per-node service
+  clear).  Agent `bmc_detect` no longer runs `ipmitool -I open`.
+  A BMC unreachable on the management network reports `unreachable`
+  honestly — there is no in-band fallback.
+- `bin/cops-sel-discover`/`bin/cops-sel-fanout` deleted; tests/docs/SVGs
+  updated (`test-sel-service`, `test-sel-oob`, `test-sel-live`,
+  `test_agent_bmc_detect.py`, ipmi-oob-migration, architecture,
+  data-acquisition, troubleshooting, api-migration, sanity matrix).
+
+
 ### Reports tab retired from global navigation
 
 - The main-nav **REPORTS** tab is retired. Its only unique surface — the

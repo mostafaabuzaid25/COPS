@@ -89,6 +89,15 @@ Fresh rendered review also found defects that token changes could not address:
 - An empty topology inspector must remain measurable: hiding that Shiny output
   suspended its first response. The candidate's empty-output hiding rule was
   removed after the real pointer test exposed the problem.
+- Public Documentation overflowed by 36px at 1440/768px and 20px at 390px in
+  both themes. It lacked the box-sizing reset that the Shiny page receives from
+  Bootstrap. Its reader now contains its own layout, keeps narrow contents and
+  branding visible, and wraps the selected article title.
+- Public contents links were absent because CommonMark wraps the existing
+  anchor span in a paragraph. The existing client reader now resolves that
+  sanitized span without inventing headings or changing the sanitizer policy.
+  Browser print styles retain the public article and give headings readable
+  print colors independently of the selected screen appearance.
 
 These changes are presentation-only. They do not modify source telemetry,
 permissions, service calls, inventory authority, job lifecycle or persisted
@@ -134,7 +143,7 @@ No result from the previous deployment is counted as new acceptance evidence.
 ## Repository provenance during verification
 
 The discovery baseline is `d543143f`. During this task, another actor created
-`bcabff89`, `e1c313a6` and `1343fa40`, incorporating test/runner/documentation edits and
+`bcabff89`, `e1c313a6`, `1343fa40`, `12dfb780` and `320ebd0a`, incorporating test/runner/documentation edits and
 updating repository policy. No agent in this implementation team committed,
 pushed, merged or rebased. The independent audit in
 `concurrent-repository-provenance.json` confirmed all 327 original application
@@ -144,6 +153,9 @@ excluded from the frontend diff. Subsequent comparison fixtures pin affected
 dependencies to the original discovery bytes with an explicit dependency
 manifest. Every fixture records source, test and candidate hashes. Integration
 with the concurrently changing backend is not implied by those comparisons.
+The final candidate also preserves the later backend revision's SEL wording:
+the original UI-only hunks were applied to those current source bytes inside
+the evidence directory. The live files and Git index were not changed.
 
 ## Focused evidence already completed
 
@@ -158,8 +170,27 @@ with the concurrently changing backend is not implied by those comparisons.
   facts were verified, including repeated dismissal/reopening of the same user.
   The dark 390px hero capture occurred during a modal transition and is excluded
   from visual acceptance; its settled tab captures remain evidence.
+- Final profile companion: `user-profile-final-01`, **97/97 PASS**, with settled
+  hero captures, complete Profile/Warnings/History data and native horizontal
+  access to the final table columns at all four widths in both themes.
+- Role companion: `roles-final-01`, **163/163 PASS**, exercising actual fixture
+  API and DOM masking/reveal boundaries with verified cleanup and no source drift.
+- Rich hardware: `hardware-after-03`, **1,135/1,135 browser assertions**, zero
+  browser errors or failed requests. Actual inspector pointer/Enter/Space
+  responses, all rack modes, source values/units, Agent and unavailable states
+  ran at all four widths in both themes. Its wrapper correctly flagged concurrent
+  host-source edits; final layout polish still requires its focused successor.
 - Documentation sanitizer: `docs-sanitizer-final02`, **8/8 PASS**, preserving
   Unicode and the existing security policy across 804,000 input bytes. Separate
   exact-output comparison covers all current articles.
+- Public/documentation unit checks: actual build/security checks pass for all
+  32 curated guides; the current source link check passes for 69 Markdown files
+  and 88 SVGs. Generated, ignored browser evidence is excluded from published
+  source link validation; canonical documentation remains checked.
+
+Current-backend integration is not all green: the separate 20-case run records
+18 PASS and two FAIL (`test-oob-provider.R`, `test-power-safety.R`). Their prior
+agent-versus-OOB assertions conflict with the concurrent OOB-only transport
+rewrite. They were not weakened or repaired inside this frontend task.
 
 These focused results do not substitute for the final whole-application matrix.

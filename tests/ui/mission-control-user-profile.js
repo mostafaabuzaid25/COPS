@@ -31,7 +31,7 @@ async function navigate(page,value){
     const link=page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first();await link.waitFor({state:'visible',timeout:45000});await link.click();
     await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
     // Bootstrap emits the modal before its fade/slide transition has settled.
-    await page.waitForFunction(()=>{const modal=document.querySelector('.modal.in [data-cops-user-drawer]')?.closest('.modal');const dialog=modal?.querySelector('.modal-dialog');if(!modal||!dialog)return false;const matrix=new DOMMatrixReadOnly(getComputedStyle(dialog).transform);return getComputedStyle(modal).opacity==='1'&&Math.abs(matrix.m42)<.1;});
+    await page.waitForFunction(()=>{const modal=document.querySelector('.modal.in [data-cops-user-drawer]')?.closest('.modal');const dialog=modal?.querySelector('.modal-dialog');if(!modal||!dialog)return false;const transform=getComputedStyle(dialog).transform;return getComputedStyle(modal).opacity==='1'&&(transform==='none'||Math.abs(new DOMMatrixReadOnly(transform).m42)<.1);});
     const drawer=page.locator('.modal.in [data-cops-user-drawer]');
     // Capture the actual hero independently of the retained modal scroll position.
     await drawer.evaluate(el=>{for(let node=el;node;node=node.parentElement)if(node.scrollTop)node.scrollTop=0;});
