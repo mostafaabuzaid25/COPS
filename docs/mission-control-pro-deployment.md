@@ -6,9 +6,10 @@ checkout; the starting revision is `ae1a867c0ba23324fff96ef57829e12fef613c41`.
 The previous implementation reports are historical evidence, not the status
 of this follow-up.
 
-Status: release verification is recorded below, including remaining failures
-and limits. Deployment observations are retained in the evidence directory and
-summarized here after activation.
+Status: deployed to the configured frontend at `https://cops` on
+25 October 2026 at 15:18 UTC. Runtime commit
+`7a22d6d3a60ce3af41140d56c0be02693f735b01` was published to `main`.
+Fixture regression passes; the remaining verification limits below are explicit.
 
 ## Change boundary
 
@@ -182,5 +183,63 @@ comparisons remain explicit in the per-surface report.
 
 The source-to-UI matrix remains in
 [the parity ledger](mission-control-pro-parity.md); its original lexical source
-snapshot is preserved. Final counts, current screenshots, activation evidence
-and explicit remaining failures will be recorded here after verification.
+snapshot is preserved. The per-surface report distinguishes preserved fields,
+intentional presentation changes, corrected fixture captures and unverified
+comparisons without rewriting the original baseline results.
+
+## Deployment result
+
+Only the four frozen runtime candidates were applied. Their SHA256 values
+match the final browser and regression manifests. Original source bytes are
+retained under `rollback/`; no schema, production configuration, inventory,
+palette or operational data was changed. The user-authorized deployment
+restarted only `cops-hpc-ops-shiny.service`, at 15:18:18 UTC. The replacement
+process, PID 415727, became active and listened on its configured local port;
+the bounded startup journal records no startup error.
+
+The post-deployment TLS-verified HTTPS smoke passed **5/5**: login page, theme
+CSS, theme JavaScript and admin CSS returned 200; the unauthenticated Inventory
+API returned 401. Each served static asset matched its repository SHA256.
+This confirms deployment and the anonymous access boundary, not authenticated
+production workflows. See `service-activation.json`,
+`production-after.json` and `production-startup.log`.
+
+The read-only sanity run returned **73 PASS / 7 WARN / 0 FAIL / 2 SKIP**.
+Warnings are the concurrent uncommitted checker edit, absent legacy
+`development` and `production` branches, partial cached Slurm status, a
+duplicate virtual-bridge OS IP, six missing CPU readings and eight missing
+GPU field readings. GitLab and the development listener are not configured.
+These observations were reported without changing nodes or cached data.
+
+The first sanity wrapper inherited a read-only `/dev`, preventing R shell
+commands from redirecting stderr to `/dev/null`. Its 4 FAIL and 34 WARN were
+wrapper failures. A minimal lookup reproduced the error; private device
+mounts corrected it while keeping host files read-only. Both attempts and the
+diagnosis are retained. The exact concurrently edited checker is saved as
+`sanity-check-reviewed.R`; that unowned working-tree edit is not in this
+release's commits.
+
+GitHub's push response reported 10 dependency alerts (5 high, 3 moderate,
+2 low). Those alerts were not audited or remediated by this UI verification.
+This release is not a general security certification.
+
+## Delivery files
+
+The [follow-up implementation diff](../tests/ui/results/mission-control-approved-20261025/implementation-followup.patch)
+contains the 33 explicitly reviewed source, harness, test and documentation
+paths relative to the start of this follow-up. The
+[cumulative runtime diff](../tests/ui/results/mission-control-approved-20261025/mission-control-runtime-from-original.patch)
+also shows selected frontend changes from original baseline `99059346`;
+it includes earlier authors' work and is not attributed wholly to this session.
+The [evidence bundle](../tests/ui/results/mission-control-approved-20261025.zip)
+contains the detailed ledger, original attempts, baseline and final screenshots,
+source manifests and deployment receipts. Each archive entry is checked by
+byte count and SHA256 after writing.
+
+Representative final Rack screenshots:
+[light](../tests/ui/results/mission-control-approved-20261025/runs/candidate-workspace-followup-02/results/mission-control-workspace-followup/light/1440/Racks.png)
+and
+[dark](../tests/ui/results/mission-control-approved-20261025/runs/candidate-workspace-followup-02/results/mission-control-workspace-followup/dark/1440/Racks.png).
+The gallery includes 354 browser screenshots and 38 isolated renderer images;
+18 cached source images are separately classified. All 829 local gallery links
+resolve.
