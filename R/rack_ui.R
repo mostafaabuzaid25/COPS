@@ -96,6 +96,23 @@ cops_darken_color <- function(col, factor = 0.7) {
   grDevices::rgb(rgb[1], rgb[2], rgb[3], maxColorValue = 255)
 }
 
+#' Foreground (text) colour for a coloured slot/badge fill.
+#'
+#' Generalizes the power-state luminance guard to every slot badge and
+#' name pill: pick whichever of white / near-black yields the higher WCAG
+#' contrast ratio against the fill, so warn-bright fills (amber fills with
+#' white text used to land ~1.9:1) stay readable in both themes.
+cops_slot_text_color <- function(bg) {
+  rgb <- tryCatch(col2rgb(bg, alpha = FALSE), error = function(e) NULL)
+  if (is.null(rgb)) return("#fff")
+  chan <- as.numeric(rgb) / 255
+  lin <- ifelse(chan <= 0.03928, chan / 12.92, ((chan + 0.055) / 1.055)^2.4)
+  lum <- sum(c(0.2126, 0.7152, 0.0722) * lin)
+  white <- (1 + 0.05) / (lum + 0.05)
+  dark  <- (lum + 0.05) / (0.024 + 0.05)   # #14181f foreground
+  if (dark > white) "#14181f" else "#fff"
+}
+
 # Continuous metric and Slurm colours are now in R/color_scheme.R
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
@@ -622,19 +639,19 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
   ru_labels <- lapply(ru_numbers, function(u) span(sprintf("U%02d", u)))
 
   # --- empty unit ---
+  # Empty slots stay mouse-clickable (delegated rack_commission) but are
+  # NOT tabbable — ~320 focus stops per rack page made keyboard traversal
+  # unusable.  The workspace Commission toolbar button is the keyboard path.
   if (identical(slot$kind, "empty")) {
     payload <- sprintf("%s|%d|%d", cops_js_string(rack_name), ru, height)
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
       div(class = "cops-slot cops-slot-empty",
           style = style,
-          role = "button",
-          tabindex = "0",
-          `aria-label` = sprintf("Commission unit U%02d", ru),
-          title = "Click to commission this unit (press Enter)",
+          title = "Click to commission this unit",
           `data-cops-input` = "rack_commission",
           `data-cops-value` = payload,
-          icon("plus"))
+          icon("plus", `aria-hidden` = "true"))
     ))
   }
 
@@ -647,16 +664,17 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
       bg <- cops_darken_color(cc_infra)
+      fg <- cops_slot_text_color(bg)
       span(class = "cops-slot-badge cops-slot-cluster",
            title = sprintf("Cluster: %s", cluster_disp),
-           style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+           style = sprintf("color:%s;background:%s;border:1px solid %s;", fg, bg, bg),
            cluster_disp)
     } else NULL
     type_colour <- cops_profile_color(slot$kind)
     # Infrastructure type is shown by a coloured left border and a coloured
     # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
-    name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
+    name_style <- sprintf("color:%s;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", cops_slot_text_color(type_colour), type_colour)
     hit_class <- if (cops_rack_search_hit(device_name, search)) " cops-slot-search-hit" else ""
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
@@ -689,15 +707,16 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
   }
   cc <- cops_cluster_color(cluster_raw)
   bg <- cops_darken_color(cc)
+  fg_cluster <- cops_slot_text_color(bg)
   cluster_badge <- span(class = "cops-slot-badge cops-slot-cluster",
        title = sprintf("Cluster: %s", cluster_disp),
-       style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+       style = sprintf("color:%s;background:%s;border:1px solid %s;", fg_cluster, bg, bg),
        cluster_disp)
   node_profile <- if (!is.null(node) && !is.null(node$profile)) node$profile else
     if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- cops_profile_color(node_profile)
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
-  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
+  name_style <- sprintf("color:%s;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", cops_slot_text_color(type_colour), type_colour)
 
   if (identical(mode, "overview")) {
     overview <- cops_overview_badges(node, operating_state)
@@ -710,7 +729,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
     metric_spans <- lapply(overview$badges, function(b) {
       span(class = paste("cops-slot-badge cops-slot-state cops-slot-overview-metric",
                          paste0("is-", b$kind)),
-           style = sprintf("color:#fff;background:%s;border:1px solid %s;", b$colour, b$colour),
+           style = sprintf("color:%s;background:%s;border:1px solid %s;", cops_slot_text_color(b$colour), b$colour, b$colour),
            b$text)
     })
     tooltip <- cops_slot_tooltip(device_name, node, NULL, operating_state)
@@ -775,7 +794,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
       if (nzchar(cops_rack_scalar(look$text, ""))) {
         div(class = "cops-slot-value",
             span(class = "cops-slot-badge cops-slot-state",
-                 style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+                 style = sprintf("color:%s;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", cops_slot_text_color(look$colour), look$colour, look$colour),
                  look$text))
       } else NULL,
       if (slot_busy) span(class = "cops-slot-busy-dot",

@@ -75,8 +75,21 @@ cops_browser_confirm <- function(session,
                                  details = NULL,
                                  body = NULL,
                                  capture = character(0),
-                                 request_id = cops_confirm_new_nonce()) {
+                                 request_id = cops_confirm_new_nonce(),
+                                 tm_gate = TRUE) {
   severity <- match.arg(severity)
+  # Fail closed under Time Machine: every overlay confirm exists to gate a
+  # mutation, and mutations are disabled while viewing a historical
+  # snapshot.  Callers that ARE the exit path (return-to-live) pass
+  # tm_gate = FALSE explicitly.
+  if (isTRUE(tm_gate) &&
+      isTRUE(tryCatch(cops_cache_time_machine_active(),
+                      error = function(e) FALSE))) {
+    showNotification(
+      "You are viewing a historical snapshot — mutations are disabled. Return to live first.",
+      type = "warning", duration = 6)
+    return(invisible(NULL))
+  }
   spec <- list(
     title = as.character(title),
     message = if (is.null(message)) "" else as.character(message),

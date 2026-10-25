@@ -152,7 +152,8 @@
         esc(profileLabel(p, labels)) + '</option>';
     });
     return '<select class="cops-profile-select" data-agent-profile="' +
-      esc(assetId) + '" title="Assign agent profile — installs on the node">' +
+      esc(assetId) + '" title="Assign agent profile — installs on the node"' +
+      ' aria-label="Assign agent profile for ' + esc(assetId) + '">' +
       html + '</select>';
   }
   function jobPillKind(st) {
@@ -167,7 +168,10 @@
     var color = status === 'done' ? '#10b981' :
       status === 'failed' ? '#ef4444' : '#3b82f6';
     var w = Math.max(0, Math.min(100, (pct || 0) * 100));
-    return '<div style="width:120px;height:8px;background:#e5e7eb;' +
+    return '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" ' +
+      'aria-valuenow="' + w.toFixed(0) + '" ' +
+      'aria-label="Job progress, ' + w.toFixed(0) + ' percent" ' +
+      'style="width:120px;height:8px;background:#e5e7eb;' +
       'border-radius:4px;overflow:hidden;"><div style="width:' +
       w.toFixed(0) + '%;height:100%;background-color:' + color + ';"></div></div>';
   }
@@ -242,6 +246,9 @@
       '<div class="cops-paged-wrap">' +
         '<table class="table table-condensed cops-paged-table ' +
           esc(cfg.tableClass || '') + '">' +
+          '<caption class="sr-only">' +
+          esc(cfg.caption || (cfg.kind ? cfg.kind + ' table' : 'data table')) +
+          '</caption>' +
           '<thead></thead><tbody></tbody>' +
         '</table>' +
         '<div class="cops-paged-veil" hidden>' +
@@ -272,10 +279,14 @@
     this.showingEl = this.el.querySelector('.cops-paged-showing');
     this.sizeSel = this.el.querySelector('.cops-paged-size select');
     this.selEl = this.el.querySelector('.cops-paged-selected');
-    // Header cells — sortable columns carry data-sort.
+    // Header cells — sortable columns carry data-sort; `secondary` columns
+    // are the first to collapse under narrow viewports (data-priority).
     this.thead.innerHTML = '<tr>' + cfg.columns.map(function (c) {
-      var th = '<th';
-      if (c.sort) th += ' class="cops-paged-sort" data-sort="' + esc(c.sort) + '"';
+      var th = '<th scope="col"';
+      if (c.secondary) th += ' data-priority="secondary"';
+      if (c.sort) th += ' class="cops-paged-sort" data-sort="' + esc(c.sort) +
+        '" tabindex="0" aria-sort="none"' +
+        ' title="Sort by ' + esc(c.label) + '"';
       if (c.width) th += ' style="width:' + esc(c.width) + '"';
       return th + '>' + esc(c.label) + '</th>';
     }).join('') + '</tr>';
@@ -292,6 +303,15 @@
       var th = e.target && e.target.closest
         ? e.target.closest('th[data-sort]') : null;
       if (th) self.setSort(th.getAttribute('data-sort'));
+    });
+    // Keyboard sort activation — sortable headers are real focus targets.
+    this.thead.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var th = e.target && e.target.closest
+        ? e.target.closest('th[data-sort]') : null;
+      if (!th) return;
+      e.preventDefault();
+      self.setSort(th.getAttribute('data-sort'));
     });
     // Checkbox selection is controller-owned (a JS Set keyed by asset_id)
     // so it survives cursor navigation — DOM checkboxes only REFLECT it.
@@ -567,6 +587,21 @@
     this.tbody.innerHTML = rows.map(function (r) {
       return self.cfg.renderRow(r, self);
     }).join('');
+    // Compact viewports: mirror the header's `secondary` column flags onto
+    // body cells so the CSS priority collapse works without touching every
+    // row renderer.
+    var secondary = [];
+    this.thead.querySelectorAll('th').forEach(function (th, i) {
+      if (th.getAttribute('data-priority') === 'secondary') secondary.push(i);
+    });
+    if (secondary.length) {
+      this.tbody.querySelectorAll('tr').forEach(function (tr) {
+        secondary.forEach(function (i) {
+          var td = tr.children[i];
+          if (td) td.setAttribute('data-priority', 'secondary');
+        });
+      });
+    }
     if (this.selectedJob) {
       var sel = this.tbody.querySelector(
         'tr[data-job-id="' + this.selectedJob + '"]');
@@ -588,6 +623,9 @@
       var on = th.getAttribute('data-sort') === this.sort;
       th.classList.toggle('is-sorted', on);
       th.setAttribute('data-dir', on ? (this.direction || 'asc') : '');
+      th.setAttribute('aria-sort',
+        on ? (this.direction === 'desc' ? 'descending' : 'ascending')
+           : 'none');
     }, this);
     this.syncSelection();
   };
@@ -771,6 +809,7 @@
         '<td class="cops-inv-check">' +
           '<input type="checkbox" class="cops-inv-check" ' +
           'data-profile-check="' + esc(aid || host) + '"' +
+          ' aria-label="Select ' + esc(host) + ' for batch actions"' +
           (canProfile ? '' : ' disabled') + '></td>' +
         '<td class="cops-asset-identity-cell"><div class="cops-asset-identity">' +
           '<span class="cops-asset-device-icon"><i class="fa fa-server"></i></span>' +

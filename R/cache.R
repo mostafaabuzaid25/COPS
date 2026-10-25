@@ -103,7 +103,8 @@ cops_asset_manifest <- function() {
       css = v(c("racks.css", "node-drawer.css")),
       js  = v(c("sol_terminal.js", "action-busy.js", "confirm-modal.js",
                 "rack-interactions.js", "cops-api-client.js",
-                "cops-job-stream.js", "cops-paged-table.js"))),
+                "cops-job-stream.js", "cops-paged-table.js",
+                "cops-url-state.js"))),
     tabs = list(
       "Slurm" = list(css = v("clusters.css"), js = list()),
       "Hardware Issues" = list(css = v("issues.css"), js = v("issues.js")),

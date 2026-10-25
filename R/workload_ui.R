@@ -420,6 +420,7 @@ cops_workload_server <- function(id, authenticated, session_user,
         div(class = "cops-workload-toolbar",
           selectInput(ns("workload_users_node"), "Node",
                       choices = node_choices(), width = "200px"),
+          tags$label(class = "sr-only", `for` = ns("workload_users_q"), "Search users"),
           textInput(ns("workload_users_q"), NULL,
                     placeholder = "Search user/uid…", width = "200px"),
           if (!reveal)
@@ -482,6 +483,7 @@ cops_workload_server <- function(id, authenticated, session_user,
                         "AI candidate" = "ai_candidate",
                         "Compute" = "compute", "Unknown" = "unknown"),
             width = "160px"),
+          tags$label(class = "sr-only", `for` = ns("workload_proc_q"), "Search processes"),
           textInput(ns("workload_proc_q"), NULL,
                     placeholder = "Search command…", width = "180px"),
           numericInput(ns("workload_proc_mincpu"), "Min CPU %",
@@ -599,6 +601,7 @@ cops_workload_server <- function(id, authenticated, session_user,
                       choices = c("All" = "",
                                   stats::setNames(pol_ids, pol_ids)),
                       width = "180px"),
+          tags$label(class = "sr-only", `for` = ns("workload_f_q"), "Search findings"),
           textInput(ns("workload_f_q"), NULL,
                     placeholder = "Search…", width = "160px"),
           if (can_manage())
@@ -748,10 +751,11 @@ cops_workload_server <- function(id, authenticated, session_user,
       userdir_focus(res$data$canonical_user_id)
     }, ignoreInit = TRUE)
 
-    # Notify user: register (or reuse) a pending incident for the finding,
-    # then jump to the user's profile where review/confirm + Send Warning
-    # Email live. Incident review and credit safeguards stay in the service
-    # layer — this action never sends mail or deducts credit by itself.
+    # Notify user: confirm recipient + message preview + channel first, then
+    # register (or reuse) a pending incident for the finding and jump to the
+    # user's profile where review/confirm + Send Warning Email live.
+    # Incident review and credit safeguards stay in the service layer — this
+    # action never sends mail or deducts credit by itself.
     shiny::observeEvent(input$workload_finding_notify, {
       fid <- cops_registry_str(input$workload_finding_notify)
       req(nzchar(fid))
@@ -761,6 +765,36 @@ cops_workload_server <- function(id, authenticated, session_user,
           type = "warning")
         return()
       }
+      finding <- tryCatch({
+        con <- cops_workload_db()
+        on.exit(DBI::dbDisconnect(con), add = TRUE)
+        row <- DBI::dbGetQuery(con,
+          "SELECT user, node, policy_type, severity, state FROM workload_findings WHERE finding_id = ?",
+          list(fid))
+        if (nrow(row)) as.list(row[1, , drop = FALSE]) else NULL
+      }, error = function(e) NULL)
+      nonce <- cops_confirm_new_nonce()
+      staged(list(kind = "notify", id = fid, nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Notify user",
+        message = sprintf(
+          "Register an accountability incident for %s and open their profile for review? No warning e-mail is sent and no credit is deducted until you confirm it there.",
+          cops_or_dash(finding$user, "the attributed user")),
+        confirm_label = "Review incident",
+        severity = "warning",
+        confirm_id = session$ns("workload_confirm"),
+        cancel_id = session$ns("workload_confirm_cancel"),
+        request_id = nonce,
+        details = list(
+          Recipient = cops_or_dash(finding$user, "—"),
+          Node = cops_or_dash(finding$node, "—"),
+          Finding = sprintf("%s (%s)",
+                            cops_or_dash(finding$policy_type, fid),
+                            cops_or_dash(finding$severity, "—")),
+          Channel = "Warning e-mail via incident review — not sent yet"))
+    }, ignoreInit = TRUE)
+
+    workload_notify_run <- function(fid) {
       res <- tryCatch(cops_svc_incidents_from_finding(who(), fid),
                       error = function(e)
                         cops_error("failed", conditionMessage(e)))
@@ -788,7 +822,7 @@ cops_workload_server <- function(id, authenticated, session_user,
         sprintf("Incident %s registered — profile card opened; review and send from there.",
                 cops_or_dash(inc$incident_id, "?")),
         type = "message", duration = 6)
-    }, ignoreInit = TRUE)
+    }
 
     shiny::observeEvent(input$workload_confirm, {
       st <- staged()
@@ -809,10 +843,12 @@ cops_workload_server <- function(id, authenticated, session_user,
           cops_svc_workload_finding_suppress(st$id, until, who())
         }, error = function(e) NULL),
         unsuppress = tryCatch(cops_svc_workload_finding_unsuppress(
-          st$id, who()), error = function(e) NULL))
-      ok <- isTRUE(res$ok)
+          st$id, who()), error = function(e) NULL),
+        notify = { workload_notify_run(st$id); NULL })
+      ok <- isTRUE(res$ok) || identical(st$kind, "notify")
       showNotification(
-        if (ok) sprintf("Finding %s: %s", st$id, st$kind)
+        if (ok && identical(st$kind, "notify")) "Incident review opened"
+        else if (ok) sprintf("Finding %s: %s", st$id, st$kind)
         else sprintf("%s failed: %s", st$kind,
                      res$error$message %||% "error"),
         type = if (ok) "message" else "error", session = session)

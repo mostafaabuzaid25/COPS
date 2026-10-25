@@ -115,7 +115,7 @@
   margin: 0 0 4px;
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .065em;
   text-transform: uppercase;
@@ -148,7 +148,7 @@
   content: "All configured schedulers";
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .cops-clusters-selected .cops-slurm-cluster-row {
@@ -160,7 +160,7 @@
 
 .cops-clusters-selected .cops-cluster-dot { width: 10px; height: 10px; }
 .cops-clusters-selected .cops-cluster-indicator-name { font-size: 11px; }
-.cops-clusters-selected .cops-cluster-indicator-meta { font-size: 9px; }
+.cops-clusters-selected .cops-cluster-indicator-meta { font-size: 10px; }
 
 .cops-clusters-command-actions {
   display: flex;
@@ -184,7 +184,7 @@
   gap: 5px;
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
@@ -264,8 +264,8 @@
 
 .cops-cluster-card-head > div { display: grid; min-width: 0; gap: 2px; }
 .cops-cluster-card-head strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.cops-cluster-card-head > div span { overflow: hidden; color: var(--cops-text-mute); font-family: var(--cops-mono); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-.cops-cluster-card .cops-config-badge { padding: 4px 7px; font-size: 8px; }
+.cops-cluster-card-head > div span { overflow: hidden; color: var(--cops-text-mute); font-family: var(--cops-mono); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.cops-cluster-card .cops-config-badge { padding: 4px 7px; font-size: 10px; }
 
 .cops-cluster-card-metrics {
   display: grid;
@@ -285,7 +285,7 @@
 .cops-cluster-card-metrics span {
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: .05em;
   text-transform: uppercase;
 }
@@ -308,7 +308,7 @@
   background: var(--cops-bg-1);
   color: var(--cops-text-dim);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
@@ -328,7 +328,7 @@
   background: var(--cops-bg-3) !important;
   color: var(--cops-text-dim) !important;
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: .065em;
   text-transform: uppercase;
 }

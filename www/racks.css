@@ -120,7 +120,7 @@
   margin: 0 0 5px;
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .075em;
   text-transform: uppercase;
@@ -144,7 +144,7 @@
   border-radius: 4px !important;
   background: var(--cops-bg-1) !important;
   color: var(--cops-text-dim) !important;
-  font-size: 9px !important;
+  font-size: 10px !important;
   font-weight: 750 !important;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -215,7 +215,7 @@
   border-radius: 5px;
   background: var(--cops-bg-2);
   color: var(--cops-text-mute);
-  font: 700 8px/1.2 var(--cops-mono);
+  font: 700 10px/1.2 var(--cops-mono);
   letter-spacing: .035em;
   white-space: nowrap;
 }
@@ -250,7 +250,7 @@
   background: var(--cops-bg-1);
   color: var(--cops-text-dim);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
@@ -291,7 +291,7 @@
   max-width: none;
   padding: 1px 3px;
   overflow: visible;
-  font-size: 7px;
+  font-size: 10px;
   letter-spacing: .02em;
   text-overflow: clip;
 }
@@ -365,7 +365,7 @@
 
 .cops-vertical-pdu-rating {
   color: var(--cops-text);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 900;
   letter-spacing: .04em;
   white-space: nowrap;
@@ -374,7 +374,7 @@
 .cops-vertical-pdu-name {
   max-height: 390px;
   overflow: hidden;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 750;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -383,12 +383,12 @@
 .cops-vertical-pdu-meta {
   overflow: hidden;
   color: var(--cops-text-mute);
-  font-size: 7px;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cops-vertical-pdu .fa { font-size: 8px; }
+.cops-vertical-pdu .fa { font-size: 10px; }
 
 .cops-pdu-bay-required {
   display: flex;
@@ -400,7 +400,7 @@
   border-radius: 3px;
   background: color-mix(in srgb, var(--cops-warn) 8%, var(--cops-bg-2));
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .cops-pdu-bay-required-tag {
@@ -443,7 +443,7 @@
 .cops-rack-pdu-summary span {
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: .06em;
   text-transform: uppercase;
 }
@@ -536,7 +536,7 @@
   background: var(--cops-bg-1);
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 750;
   letter-spacing: .035em;
   white-space: nowrap;
@@ -569,7 +569,7 @@
   background: var(--cops-bg-1);
   color: var(--cops-text-dim);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 650;
   line-height: 1;
   white-space: nowrap;
@@ -613,7 +613,7 @@
   background: var(--cops-bg-1);
   color: var(--cops-text-dim);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
 }

@@ -62,7 +62,7 @@
   flex: 0 0 auto;
 }
 .cops-usercard-eyebrow {
-  font: 700 9px/1.4 var(--cops-ds-mono, monospace);
+  font: 700 10px/1.4 var(--cops-ds-mono, monospace);
   letter-spacing: .12em; opacity: .55; margin-bottom: 3px;
 }
 .cops-usercard-avatar {

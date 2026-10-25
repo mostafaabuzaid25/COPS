@@ -948,6 +948,20 @@
     sizeFrameToViewport();
     bindViewport();
     if (state.model) renderFlow(state.model);
+    else requestModel();
+  }
+
+  // Pull-based handshake: the server can flush cops:flow-model before this
+  // lazy bundle registers its handler (the message is then dropped and the
+  // frame would stay empty forever).  Once bound, ask for a re-send; the
+  // server replies with the current payload (throttled — one ask per 1.5s).
+  var lastModelAsk = 0;
+  function requestModel() {
+    if (typeof Shiny === 'undefined' || !Shiny.setInputValue) return;
+    var now = Date.now();
+    if (now - lastModelAsk < 1500) return;
+    lastModelAsk = now;
+    Shiny.setInputValue('cops_flow_model_request', String(now), {priority: 'event'});
   }
 
   if (typeof Shiny !== 'undefined' && Shiny.addCustomMessageHandler) {
@@ -959,9 +973,11 @@
         var root = document.getElementById('cops-net-flow-root');
         var domains = document.getElementById('cops-net-flow-domains');
         var connectors = document.getElementById('cops-net-flow-connectors');
+        var status = document.getElementById('cops-net-flow-status');
         if (root) root.textContent = '';
         if (domains) domains.textContent = '';
         if (connectors) connectors.textContent = '';
+        if (status) status.textContent = '';
         return;
       }
       bindFlow();
@@ -1029,7 +1045,11 @@
 
   function restoreNavigation(attempt) {
     var saved = readState();
-    var mainReady = restoreOne('main_nav', saved.main_nav);
+    // URL state wins over localStorage: cops-url-state.js already restored
+    // (or will restore) the ?tab= value — the saved tab only fills in when
+    // no tab param drove the restore.
+    var mainReady = window.__copsUrlTabHandled === true ||
+      restoreOne('main_nav', saved.main_nav);
     var networkReady = restoreOne('network_tabs', saved.network_tabs);
     attempt = attempt || 0;
     if ((!mainReady || !networkReady) && attempt < 20) {

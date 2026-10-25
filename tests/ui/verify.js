@@ -475,7 +475,11 @@ async function waitBadge(page, re, timeout) {
           /QUEUED/i.test(engQueued.state), engQueued.state);
     if (engQueued.cancel) {
       // queued -> cancelling -> cancelled resolves in-process (no worker).
+      // Cancel now stages the shared confirm overlay — confirm it.
       await page.click('#job_engine_cancel').catch(() => null);
+      await page.waitForSelector('.cops-confirm-overlay #confirm_action',
+                                 { timeout: 5000 }).catch(() => null);
+      await page.click('.cops-confirm-overlay #confirm_action').catch(() => null);
       await page.waitForTimeout(1400);
       const afterCancel = await evalSafe(page, () =>
         (document.querySelector('#cops-job-detail-state') || {}).textContent || '', '');

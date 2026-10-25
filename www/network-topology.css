@@ -528,7 +528,7 @@
   color: var(--cops-text-invert);
   background: var(--cops-warn);
   border-radius: 3px;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 900;
 }
 .cops-net-flow-cluster-summary .cops-net-flow-branch-icon { background: var(--cops-info); }
@@ -1261,7 +1261,7 @@
   margin-bottom: 4px;
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .065em;
   text-transform: uppercase;
@@ -1424,7 +1424,7 @@
   background: var(--cops-bg-3) !important;
   color: var(--cops-text-dim) !important;
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: .065em;
   text-transform: uppercase;
 }
@@ -1486,7 +1486,7 @@
   background: var(--cops-bg-2);
   color: var(--cops-text-dim);
   font-family: var(--cops-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
 }
 
@@ -1675,7 +1675,7 @@
   margin-bottom: 2px;
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .07em;
   text-transform: uppercase;
@@ -1775,7 +1775,7 @@
   .cops-network-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-network-filter-grid { grid-template-columns: minmax(0, 1fr); }
   .cops-network-export-actions { flex-wrap: wrap; }
-  .cops-network-tabs > .tabbable > .nav-tabs > li > a { padding: 8px 9px; font-size: 9px; }
+  .cops-network-tabs > .tabbable > .nav-tabs > li > a { padding: 8px 9px; font-size: 10px; }
   .cops-network-panel-head { align-items: flex-start; }
   .cops-network-panel-body { padding: 9px; }
   .cops-network-findings-summary { align-items: flex-start; flex-direction: column; }

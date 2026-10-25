@@ -41,6 +41,8 @@ const WORKSPACES = [
     name: 'reports' },
   { nav: 'Jobs',             sel: '.cops-jobs-workspace, .cops-ds-table, .cops-empty, #jobs_view *',
     name: 'jobs' },
+  { nav: 'Config',           sel: '.cops-config-root',
+    name: 'config' },
   { nav: 'Racks',            sel: '.cops-rack-wrap, .cops-rack, .cops-empty',
     name: 'racks_revisit' }
 ];
@@ -95,10 +97,17 @@ const WORKSPACES = [
     } catch (e) {
       ms = -1;
     }
-    const rows = await page.evaluate(() =>
-      document.querySelectorAll('table tbody tr').length).catch(() => -1);
-    timings.push({ workspace: ws.name, nav: ws.nav, ms, rows });
-    console.log(`  [perf] ${ws.name}: ${ms}ms (${rows} rows in DOM)`);
+    const stats = await page.evaluate(() => ({
+      rows: document.querySelectorAll('table tbody tr').length,
+      dom: document.querySelectorAll('body *').length,
+      focusable: document.querySelectorAll(
+        'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])').length
+    })).catch(() => ({ rows: -1, dom: -1, focusable: -1 }));
+    const rows = stats.rows;
+    timings.push({ workspace: ws.name, nav: ws.nav, ms, rows,
+                   dom: stats.dom, focusable: stats.focusable });
+    console.log(`  [perf] ${ws.name}: ${ms}ms ` +
+      `(${rows} rows, ${stats.dom} DOM, ${stats.focusable} focusable)`);
     check(`${ws.name} content renders`, ms >= 0, `${ms}ms`);
     if (ws.nav !== 'Racks') {
       check(`${ws.name} within warm budget`, ms >= 0 && ms <= WARM_BUDGET,

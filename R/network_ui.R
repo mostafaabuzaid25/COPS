@@ -478,7 +478,8 @@ cops_network_infographic_ui <- function() {
           div(class = "cops-net-flow-domains", id = "cops-net-flow-domains")
         )
       ),
-      div(class = "cops-net-flow-status", id = "cops-net-flow-status", role = "status", `aria-live` = "polite")
+      div(class = "cops-net-flow-status", id = "cops-net-flow-status", role = "status", `aria-live` = "polite",
+          "Loading network topology\u2026")
     )
   )
 }

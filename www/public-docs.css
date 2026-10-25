@@ -75,7 +75,7 @@ body.cops-public-docs {
 .cops-public-brand small {
   color: var(--cops-text-mute);
   font-family: var(--cops-ds-mono);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 750;
   letter-spacing: 0.11em;
 }
@@ -99,7 +99,7 @@ body.cops-public-docs {
   background: var(--cops-bg-2);
   color: var(--cops-text);
   font-family: var(--cops-ds-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 750;
   letter-spacing: 0.04em;
   text-decoration: none;
@@ -244,7 +244,7 @@ body.cops-public-docs {
   background: var(--cops-surface);
   color: var(--cops-text-mute);
   font-family: var(--cops-ds-mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }

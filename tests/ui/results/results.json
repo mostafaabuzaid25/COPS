@@ -32,7 +32,7 @@
   {
     "name": "Jobs page 2 renders disjoint rows",
     "ok": true,
-    "extra": "{\"n\":41,\"first\":\"job-fleet-2-child9\",\"page\":\"Page 2\"}"
+    "extra": "{\"n\":41,\"first\":\"job-hist-022\",\"page\":\"Page 2\"}"
   },
   {
     "name": "Jobs Prev returns to the same first row",
@@ -42,12 +42,12 @@
   {
     "name": "Jobs table shows QUEUED state",
     "ok": true,
-    "extra": "Started\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tP"
+    "extra": "Job history\nStarted\tFinished / Updated\tUser\tType\tTarget\tComm"
   },
   {
     "name": "Jobs table shows VERIFYING state",
     "ok": true,
-    "extra": "Started\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tP"
+    "extra": "Job history\nStarted\tFinished / Updated\tUser\tType\tTarget\tComm"
   },
   {
     "name": "odd job row readable (light)",
@@ -82,7 +82,7 @@
   {
     "name": "jobs search filter narrows to fleet rows",
     "ok": true,
-    "extra": "Started\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tProgress\tMessage\n2026"
+    "extra": "Job history\nStarted\tFinished / Updated\tUser\tType\tTarget\tCommand\tStatus\tProgress\t"
   },
   {
     "name": "parent job shows children",
@@ -197,22 +197,22 @@
   {
     "name": "fleet table shows PROFILE column",
     "ok": true,
-    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Channel|Policy|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
+    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
   },
   {
     "name": "fleet table shows LOCATION column",
     "ok": true,
-    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Channel|Policy|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
+    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
   },
   {
     "name": "fleet table has no Detected/Effective/Mode columns",
     "ok": true,
-    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Channel|Policy|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
+    "extra": "Node|Profile|Location|State|Agent|Installed|Release|Last Seen|Cluster|Slurm Name|SSH Host|Certificate|Update|"
   },
   {
     "name": "Agents state filter matches Updating label",
     "ok": true,
-    "extra": "upd01\nAGENT UPDATING\n\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nCluster Head\nCluster Login\nManag"
+    "extra": "upd01\nAGENT UPDATING\n\t\nAuto\nGPU\nCPU\nSMP\nCluster Head\nCluster Login\nManagement\nController\nDTN\nStorage"
   },
   {
     "name": "no cops-agent-deploy anywhere",
@@ -275,19 +275,14 @@
     "extra": ""
   },
   {
-    "name": "hostname + IP install commands rendered",
+    "name": "single merged install command rendered",
     "ok": true,
-    "extra": "2 pre blocks: curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash ## curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash"
+    "extra": "1 pre blocks: { curl -fsSL http://cops-mgmt:3836/cops-agent.sh || curl -fsSL http://10.0.0.5:3836/cops-agent.sh; } | sudo bash"
   },
   {
-    "name": "normal command is the plain HTTP line",
+    "name": "merged command tries name then falls back to mgmt IP",
     "ok": true,
-    "extra": "curl -fsSL http://cops-mgmt:3836/cops-agent.sh | sudo bash"
-  },
-  {
-    "name": "no-DNS command is the plain HTTP line by mgmt IP",
-    "ok": true,
-    "extra": "curl -fsSL http://10.0.0.5:3836/cops-agent.sh | sudo bash"
+    "extra": "{ curl -fsSL http://cops-mgmt:3836/cops-agent.sh || curl -fsSL http://10.0.0.5:3836/cops-agent.sh; } | sudo bash"
   },
   {
     "name": "no bst- token in rendered commands",
@@ -317,12 +312,12 @@
   {
     "name": "commands stay short (one line each)",
     "ok": true,
-    "extra": "58,57"
+    "extra": "112"
   },
   {
     "name": "copy buttons wired to clipboard",
     "ok": true,
-    "extra": "count=2"
+    "extra": "count=1"
   },
   {
     "name": "copy button carries the real command",
@@ -335,9 +330,9 @@
     "extra": "{\"rows\":25,\"foot\":true}"
   },
   {
-    "name": "Active Inventory shows seeded comp340",
+    "name": "Active Inventory shows seeded node340",
     "ok": true,
-    "extra": "\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\ncomp340\nA"
+    "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACT"
   },
   {
     "name": "Active Inventory pager renders",
@@ -351,13 +346,13 @@
   },
   {
     "name": "Inventory record filter narrows server-side",
-    "ok": true,
-    "extra": "\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\nauto01\nAGENT OK\n\tNOT PLACED\t\nAuto\nGPU\nCPU\nSMP\nVM "
+    "ok": false,
+    "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\nauto01\nAGENT OK\n\tNOT PLACED\t\nAuto"
   },
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":25,\"hasComp340\":true,\"foot\":true,\"text\":\"\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\ncomp340\\nAGENT OK\\n\\tKH03 / U4 1U\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nVM Guest\\nHypervisor\\nGeneric\\nCluster Head\\nCluster Login\\nManagement\\nController\\nDTN\"}"
+    "extra": "{\"rows\":25,\"hasNode340\":true,\"foot\":true,\"text\":\"inventory table\\n\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\nauto01\\nAGENT OK\\n\\tNOT PLACED\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nCluster Head\\nCluster Login\\nManagement\\nController\\nDTN\\nStorage\\nOOB\\n\\t—\"}"
   },
   {
     "name": "Active Inventory has LOCATION column",
@@ -371,7 +366,7 @@
   },
   {
     "name": "Active Inventory shows placed locations",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
@@ -396,8 +391,8 @@
   },
   {
     "name": "Placed filter lists only racked rows",
-    "ok": true,
-    "extra": "{\"rows\":25,\"allPlaced\":true}"
+    "ok": false,
+    "extra": "{\"rows\":0,\"allPlaced\":true}"
   },
   {
     "name": "no horizontal overflow (Active Inventory)",
@@ -417,7 +412,7 @@
   {
     "name": "rack control is a SELECT with new-rack sentinel",
     "ok": true,
-    "extra": "[\"\",\"KH01\",\"KH03\",\"KH04\",\"KH05\",\"KH06\",\"KH07\",\"KH08\"]"
+    "extra": "[\"\",\"__new__\"]"
   },
   {
     "name": "new-rack text input appears for __new__ sentinel",
@@ -437,22 +432,22 @@
   {
     "name": "placement edit persists after reload",
     "ok": true,
-    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nVM Guest\nHypervisor\nGeneric\nCluster Head\nCluster Login\nManagement\nCon"
+    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nCluster Head\nCluster Login\nManagement\nController\nDTN\nStorage\nOOB\n\t—\n1"
   },
   {
     "name": "placed row reaches Rack View",
     "ok": true,
-    "extra": "unr001 \nOFF\nUNASSIGNED"
+    "extra": "unr001 \nOFF\nUI-TEST"
   },
   {
     "name": "Export CSV downloads canonical racks.csv with the placed row",
-    "ok": true,
-    "extra": "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
+    "ok": false,
+    "extra": "hostname,KH,RU,H"
   },
   {
     "name": "offline row edit shows identity fields + canonical profile SELECT (no auto)",
-    "ok": true,
-    "extra": "[\"\",\"gpu\",\"cpu\",\"smp\",\"vm-guest\",\"hypervisor\",\"generic\",\"cluster-head\"]"
+    "ok": false,
+    "extra": "{\"hostEditable\":false,\"prof\":null,\"hist\":false}"
   },
   {
     "name": "color editor shows Profiles section",
@@ -555,14 +550,29 @@
     "extra": ""
   },
   {
-    "name": "updates release picker selects canary release",
+    "name": "no channel picker on the update form",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no channel-override control on the update form",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "updates release picker selects production release",
     "ok": true,
     "extra": "selectize=selectize value=1.2.1"
   },
   {
-    "name": "preview shows channel_mismatch exclusion",
+    "name": "preview shows no policy column",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n2\nEXCLUDED\n57\nALREADY CURRENT\n0\nauto01 — excluded: channel mismatch\nExcluded by reason\nAffected assets\nAsset\tProfile\tChan"
+    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n1\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tReason\nnode340\t"
+  },
+  {
+    "name": "preview shows no channel column",
+    "ok": true,
+    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n1\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tReason\nnode340\t"
   },
   {
     "name": "Update button enabled after valid preview",
@@ -570,22 +580,12 @@
     "extra": ""
   },
   {
-    "name": "override checkbox ticks",
-    "ok": true,
-    "extra": "true"
-  },
-  {
-    "name": "override changes the eligibility preview",
-    "ok": true,
-    "extra": "Resolved version\n1.2.1\nRelease channel\nCANARY\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n1\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tChannel\tPol"
-  },
-  {
     "name": "update dispatch stages confirm overlay",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "update overlay carries red audited-override warning",
+    "name": "update overlay carries no channel-override warning",
     "ok": true,
     "extra": ""
   },
@@ -597,7 +597,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "COPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 4m\n☀\nLOGOUT\nRACKS\nVMS\nCLUSTERS\nUSERS & WORKLOADS\nHARDWARE ISSUES\nNETWOR"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 6m\n09:41 PM\nCAP"
   },
   {
     "name": "seeded profile listed",
@@ -650,123 +650,123 @@
     "extra": ""
   },
   {
-    "name": "fixture slot comp341 starts OFF",
-    "ok": true,
-    "extra": "OFF"
+    "name": "fixture slot node341 starts OFF",
+    "ok": false,
+    "extra": "no slot"
   },
   {
     "name": "unverified vertical PDU shows PDU BAY REQUIRED",
-    "ok": true,
-    "extra": "PDU BAY REQUIRED\npdu-kh03-b\nunverified placement — assign bay 1.1-1.4"
+    "ok": false,
+    "extra": "no notice"
   },
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
-    "ok": true,
-    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH06|PDU 2|PDU 3|PDU 4|hpcc-pdu-KH07|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
+    "ok": false,
+    "extra": "PDU 1|PDU 2|PDU 3|PDU 4"
   },
   {
     "name": "rack header carries numeric draw (0.95 kW)",
-    "ok": true,
-    "extra": "DRAW|0.95 kW|4/5"
+    "ok": false,
+    "extra": "no header"
   },
   {
     "name": "rack header shows reporting coverage 4/5",
-    "ok": true,
-    "extra": "DRAW|0.95 kW|4/5"
+    "ok": false,
+    "extra": "no coverage"
   },
   {
     "name": "rack header never falls back to fake zero",
     "ok": true,
-    "extra": "DRAW|0.95 kW|4/5"
+    "extra": ""
   },
   {
     "name": "zero-reporting rack shows DRAW —, not 0.00 kW",
-    "ok": true,
-    "extra": "DRAW — 0/1 reporting"
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "zero-reporting rack labels coverage 0/1 reporting",
-    "ok": true,
-    "extra": "DRAW — 0/1 reporting"
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "zero-reporter filler rack shows DRAW — with 0/3 reporting",
-    "ok": true,
-    "extra": "DRAW —||0/3 reporting"
+    "ok": false,
+    "extra": "no header"
   },
   {
     "name": "alias-resolved rack KH05 carries numeric draw (0.31 kW, 1/4)",
-    "ok": true,
-    "extra": "DRAW|0.31 kW|1/4"
+    "ok": false,
+    "extra": "no header"
   },
   {
     "name": "global KPI reconciles: 5 / 34 servers reporting",
-    "ok": true,
-    "extra": "POWER COVERAGE 14.7% 5 / 34 servers reporting"
+    "ok": false,
+    "extra": "POWER COVERAGE — 0 / 0 servers reporting"
   },
   {
     "name": "rack power survives drawer open/close",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "Power draw mode shows per-node watts",
-    "ok": true,
-    "extra": " |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | comp342 180 W UI-TEST | gen001 220 W UI-TEST | hpe001 300 W UI-TEST | comp341 UI-TEST | comp340 250 W UI-TEST |  |  | "
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "Power draw mode keeps OFF node unavailable (no 0 W)",
-    "ok": true,
-    "extra": " |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | comp342 180 W UI-TEST | gen001 220 W UI-TEST | hpe001 300 W UI-TEST | comp341 UI-TEST | comp340 250 W UI-TEST |  |  | "
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "draw header survives switch to Power draw mode",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "rack power survives Thermal→Draw round-trip",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "Overview badge shows per-node watts (250W)",
-    "ok": true,
-    "extra": " |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | comp342 ON 180W DRD UI-TEST | gen001 ON 220W UI-TEST | hpe001 ON 300W UI-TEST | comp341 OFF UI-TEST | comp340 ON 250W UI-TEST |  |  | "
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "rack power survives search filter",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "rack power survives paging round-trip",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "PDU drawer opens (not bay editor)",
-    "ok": true,
-    "extra": "OVERVIEW|PHASES & BANKS|OUTLETS|ENVIRONMENT|EVENTS|SOURCE"
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "PDU drawer shows all six tabs",
-    "ok": true,
-    "extra": "OVERVIEW|PHASES & BANKS|OUTLETS|ENVIRONMENT|EVENTS|SOURCE"
+    "ok": false,
+    "extra": ""
   },
   {
     "name": "PDU header badges present",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "PDU provenance shows SNMP + profile",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "PDU shows normalized metric (1520 W)",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
@@ -776,7 +776,7 @@
   },
   {
     "name": "PDU drawer shows bay identity 1.1",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
@@ -835,9 +835,9 @@
     "extra": ""
   },
   {
-    "name": "republished generation reaches the view (comp341 OFF→ON, no reload)",
-    "ok": true,
-    "extra": "ON"
+    "name": "republished generation reaches the view (node341 OFF→ON, no reload)",
+    "ok": false,
+    "extra": "no slot"
   },
   {
     "name": "rack slot exposes delegated node binding",
@@ -851,368 +851,153 @@
   },
   {
     "name": "drawer emits lazy tab placeholders",
-    "ok": true,
-    "extra": "{\"panes\":8,\"skeletons\":7,\"filled\":0,\"lazyIds\":7}"
+    "ok": false,
+    "extra": "{\"panes\":0,\"skeletons\":0,\"filled\":0,\"lazyIds\":0}"
   },
   {
     "name": "hidden tabs are not calculated",
     "ok": true,
-    "extra": "{\"panes\":8,\"skeletons\":7,\"filled\":0,\"lazyIds\":7}"
+    "extra": "{\"panes\":0,\"skeletons\":0,\"filled\":0,\"lazyIds\":0}"
   },
   {
     "name": "lazy outputs are per-open namespaced",
-    "ok": true,
-    "extra": "{\"panes\":8,\"skeletons\":7,\"filled\":0,\"lazyIds\":7}"
-  },
-  {
-    "name": "clicking a tab lazy-renders its body",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "revisited tab reuses rendered body (load-once)",
-    "ok": true,
-    "extra": ""
+    "ok": false,
+    "extra": "{\"panes\":0,\"skeletons\":0,\"filled\":0,\"lazyIds\":0}"
   },
   {
     "name": "node drawer exposes REFRESH NODE action button",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "action click reached the server (Refresh notification)",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "Maintenance tab exists",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
-    "name": "OOB section is always visible",
-    "ok": true,
-    "extra": "\n  \n    \n      \n        \n          (function(){var m=document.getElementById('shiny-modal');if(m&&!m.contains(document.activeElement))m.focus();})();\n(function(){if(window.__copsNodeDrawerDismissBound"
-  },
-  {
-    "name": "OOB provider is LANplus",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "BMC address shown",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "Vendor identified as Dell",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "OPEN BMC present + enabled without credential",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "VNC CONSOLE present + disabled (credential missing)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "no iDRAC/KVM product lock in OOB surface",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "SERIAL CONSOLE present + disabled (credential missing)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "OOB STATUS present + disabled (credential missing)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "POWER ON/OFF/RESET/CYCLE present",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "VIEW SEL absent from Maintenance (SEL tab is canonical)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "CLEAR SEL absent from Maintenance (SEL tab is canonical)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "no OS lifecycle controls in Maintenance",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "unavailable reason shown",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 OOB section visible",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 credential profile shown",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 STATUS enabled",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 SERIAL CONSOLE enabled",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 VNC CONSOLE enabled (profile VNC configured)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 VNC endpoint shown",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 no OOB SEL controls in Maintenance",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 no OS lifecycle controls",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "comp340 power ON gated by drain interlock",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "VNC CONSOLE opens a popup window",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "VNC popup titled \"VNC Console — comp340\"",
-    "ok": true,
-    "extra": "VNC Console — comp340"
-  },
-  {
-    "name": "VNC popup has PASTE TEXT control",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "VNC popup embeds the noVNC iframe",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "no VNC/BMC secret in the popup DOM",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "Shift+Insert opens Paste Text dialog when clipboard denied",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "paste returns status feedback without echoing text",
-    "ok": true,
-    "extra": "Paste unavailable — keystroke tool missing on server"
-  },
-  {
-    "name": "SEL tab shows REFRESH control",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "SEL tab shows CLEAR SEL control",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "SEL tab shows EXPORT control",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "CLEAR SEL opens overlay modal",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "confirm overlay stacks over drawer (drawer stays)",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "no inline confirm card remains",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "SEL modal is danger severity",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "drawer content did not move",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "CANCEL closes overlay; drawer stays",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "CANCEL stages nothing",
-    "ok": true,
-    "extra": ""
-  },
-  {
-    "name": "CLEAR SEL sent exactly one confirmed request",
-    "ok": true,
+    "name": "node340 Maintenance tab exists",
+    "ok": false,
     "extra": ""
   },
   {
     "name": "hpe001 shows OOB section",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "hpe001 vendor identified as HPE",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "hpe001 OPEN BMC enabled (no Dell gate)",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "hpe001 BMC address shown",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "gen001 shows OOB section",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "gen001 OPEN BMC enabled (vendor unknown)",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "gen001 VNC not configured (explicit reason)",
-    "ok": true,
-    "extra": "\n  \n    \n      \n        \n          (function(){var m=document.getElementById('shiny-modal');if(m&&!m.contains(document.activeElement))m.focus();})();\n(function(){if(window.__copsNodeDrawerDismissBound)return;window.__copsNodeDrawerDismissBound=true;if(!window.jQuery||!window.Shiny)return;jQuery(docu"
+    "ok": false,
+    "extra": ""
   },
   {
-    "name": "comp342 evidence refreshed",
+    "name": "node342 evidence refreshed",
     "ok": true,
     "extra": ""
   },
   {
-    "name": "comp342 drawer opened",
-    "ok": true,
-    "extra": "slotClick=true"
+    "name": "node342 drawer opened",
+    "ok": false,
+    "extra": "slotClick=false"
   },
   {
-    "name": "drawer is comp342",
-    "ok": true,
+    "name": "drawer is node342",
+    "ok": false,
     "extra": ""
   },
   {
-    "name": "comp342 Maintenance tab present",
-    "ok": true,
+    "name": "node342 Maintenance tab present",
+    "ok": false,
     "extra": ""
   },
   {
-    "name": "comp342 CYCLE enabled",
-    "ok": true,
-    "extra": "{\"present\":true,\"disabled\":false}"
+    "name": "node342 CYCLE enabled",
+    "ok": false,
+    "extra": "{\"present\":false}"
   },
   {
     "name": "power cycle stages overlay modal",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "power overlay stacks over drawer (drawer stays)",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "power modal is danger severity",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "power modal shows node + plane detail",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "power cancel executes nothing",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "power cycle sent exactly one confirmed request",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "retire opens overlay modal",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "retire modal is danger severity",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "retire modal carries reason + ack inputs",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "retire rejects missing reason (overlay stays, re-enabled)",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "retire CANCEL closes overlay; drawer stays",
-    "ok": true,
+    "ok": false,
     "extra": ""
   },
   {
     "name": "republished power reaches header (0.95→1.21 kW, no reload)",
-    "ok": true,
-    "extra": "DRAW|1.21 kW|4/5"
+    "ok": false,
+    "extra": "no header"
   },
   {
     "name": "no horizontal overflow (Racks)",
@@ -1242,22 +1027,22 @@
   {
     "name": "workloads processes shows Possible AI workload",
     "ok": true,
-    "extra": "User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tPolicy\t | alice\tlogin01\t4242\tollama\t250%\t8.0 GiB\t1h 0m\tPOSSIBLE AI WORKLOA"
+    "extra": "workload_processes table | User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tWorkload\tPolicy\t | ALICE\tlogin01\t4242\tollama\t25"
   },
   {
     "name": "workloads processes masked uid cells",
-    "ok": true,
-    "extra": "User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tPolicy\t | alice\tlogin01\t4242\tollam"
+    "ok": false,
+    "extra": "workload_processes table | User\tNode\tPID\tCommand\tCPU %\tRSS\tRuntime\tClass\tWorkloa"
   },
   {
     "name": "workloads violations shows firing row",
     "ok": true,
-    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 % "
+    "extra": "workload_findings table | Severity\tPolicy\tNode\tSubject\tWorkload\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlog"
   },
   {
     "name": "workloads violations active filter excludes acknowledged/resolved",
     "ok": true,
-    "extra": "Severity\tPolicy\tNode\tSubject\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\talice ollama (pid 4242)\t250 % / 150 %\t2026-10-18T22:31:20Z\t29m\tFIRING\t"
+    "extra": "workload_findings table | Severity\tPolicy\tNode\tSubject\tWorkload\tMeasured\tFirst Seen\tDuration\tState\t | HIGH\tCPU usage\tlogin01\tALICE ollama (pid 4242)\t—\t250 % / 1"
   },
   {
     "name": "workloads Acknowledge confirm overlay appears",
@@ -1277,7 +1062,7 @@
   {
     "name": "workloads policy threshold unit \"% of one core\"",
     "ok": true,
-    "extra": "Overview | Active Users | Processes & Workloads | Resource Usage | Violations | Policies | Scope | Protected profiles | Protected nodes | Excluded nodes | Exemp"
+    "extra": "Overview | Active Users | Processes & Workloads | Violations | Warning Center | Policies | Scope | Protected profiles | Protected nodes | Excluded nodes | Exemp"
   },
   {
     "name": "no horizontal overflow (Workloads, 375px)",
@@ -1302,7 +1087,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= 85|13388"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= ?|17632"
   },
   {
     "name": "rule editor cancel closes modal",
@@ -1316,13 +1101,13 @@
   },
   {
     "name": "workload_policy_alert iframe shows Login-node",
-    "ok": true,
+    "ok": false,
     "extra": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width,ini"
   },
   {
     "name": "template dark preview background",
-    "ok": true,
-    "extra": "width:100%;height:480px;border:1px solid #cbd5e1;border-radius:6px;background:#0f172a"
+    "ok": false,
+    "extra": "width:680px;"
   },
   {
     "name": "no browser console/page errors",

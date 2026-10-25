@@ -238,6 +238,7 @@ cops_docs_ui <- function() {
       tags$aside(class = "cops-docs-sidebar",
         div(class = "cops-docs-search",
           icon("magnifying-glass"),
+          tags$label(class = "sr-only", `for` = "docs_search", "Search documentation"),
           textInput("docs_search", NULL, placeholder = "Search documentation…"),
           tags$button(type = "button", class = "cops-doc-search-clear",
                       title = "Clear search", `aria-label` = "Clear documentation search",

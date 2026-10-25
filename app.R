@@ -301,9 +301,54 @@ ui <- function(req) {
 }
 
 # --- Main app UI (rendered server-side after authentication) ---------------
+
+# Accessible loading placeholder for lazy top-level tab bodies: real text
+# (screen readers announce it) plus the shared spinner styling.  The
+# sibling rule in node-drawer.css hides it once the uiOutput fills.
+cops_tab_loading <- function(label) {
+  div(class = "cops-tab-loading", role = "status", `aria-live` = "polite",
+    div(class = "cops-spinner", `aria-hidden` = "true"),
+    span(sprintf("Loading %s\u2026", label)))
+}
+
+# Compact-viewport navigation: an accessible <details> menu that mirrors
+# the main_nav tabset — each item delegates to the real (hidden) tab link
+# so selection state, localStorage restore, and URL state stay single-
+# sourced on #main_nav.
+cops_nav_menu <- function(items) {
+  tags$details(class = "cops-nav-menu",
+    tags$summary(class = "cops-nav-toggle", `aria-label` = "Open navigation menu",
+      icon("bars"), span("Menu")),
+    tags$div(class = "cops-nav-menu-list", role = "menu",
+      `aria-label` = "Primary navigation",
+      lapply(items, function(it) {
+        tags$a(href = "#", role = "menuitem", `data-nav-value` = it[[2]],
+          onclick = paste0(
+            "var l=document.querySelector('#main_nav a[data-value=",
+            jsonlite::toJSON(it[[2]], auto_unbox = TRUE), "]');",
+            "if(l)l.click();",
+            "var d=this.closest('details');if(d)d.removeAttribute('open');",
+            "return false;"),
+          it[[1]])
+      })))
+}
+
 cops_main_app_ui <- function() {
+  nav_items <- list(
+    c("RACKS", "Racks"),
+    c("VMs", "VMs"),
+    c("CLUSTERS", "Slurm"),
+    c("USERS & WORKLOADS", "Workloads"),
+    c("Hardware Issues", "Hardware Issues"),
+    c("Network Topology", "Network Topology"),
+    c("REPORTS", "Reports"),
+    c("JOBS", "Jobs"),
+    c("DOCUMENTATION", "Documentation"),
+    c("Config", "Config"))
   tagList(
-    div(class = "cops-appbar",
+    tags$a(href = "#cops-main", class = "cops-skip-link", "Skip to main content"),
+    tags$h1(class = "sr-only", "COPS — Cluster Operations Platform"),
+    tags$header(class = "cops-appbar", role = "banner",
       div(class = "cops-appbar-title cops-appbar-brand",
         tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=", cops_asset_version("www/brand/logos/svg/cops-mark-light.svg")),
                  class = "cops-appbar-logo", alt = "COPS"),
@@ -315,12 +360,15 @@ cops_main_app_ui <- function() {
       div(class = "cops-appbar-meta",
         div(class = "cops-appbar-status",
           span(class = "cops-appbar-status-label", "Snapshot"),
-          uiOutput("cache_badge", inline = TRUE)
+          # The refresh badge is the only appbar live region (polite).
+          span(role = "status", `aria-live` = "polite",
+               uiOutput("cache_badge", inline = TRUE))
         ),
         uiOutput("time_machine_dropdown", inline = TRUE),
         div(class = "cops-appbar-actions",
           actionButton("cops-theme-toggle", label = NULL, icon = icon("adjust"),
                        title = "Toggle light/dark theme",
+                       `aria-label` = "Toggle light/dark theme",
                        class = "btn btn-sm cops-appbar-icon-btn"),
           actionButton("logout_btn", "Logout", icon = icon("right-from-bracket"),
                        class = "btn btn-sm cops-appbar-action cops-appbar-logout")
@@ -332,7 +380,10 @@ cops_main_app_ui <- function() {
     uiOutput("time_machine_banner"),
     uiOutput("global_cluster_indicator"),
 
-    div(class = "cops-main-navigation",
+    cops_nav_menu(nav_items),
+
+    tags$main(id = "cops-main", `aria-label` = "Workspace",
+      div(class = "cops-main-navigation",
       tabsetPanel(id = "main_nav", type = "tabs",
 
     # Racks is the default operational view (rule 52).  Its shell is static
@@ -341,41 +392,49 @@ cops_main_app_ui <- function() {
 
     # Hidden tabs are uiOutput shells: bodies build on first activation,
     # never during the authenticated first paint.
-    tabPanel("VMs", value = "VMs", uiOutput("vms_body")),
+    tabPanel("VMs", value = "VMs",
+      tagList(uiOutput("vms_body"), cops_tab_loading("virtual machines"))),
 
-    tabPanel("CLUSTERS", value = "Slurm", uiOutput("slurm_body")),
+    tabPanel("CLUSTERS", value = "Slurm",
+      tagList(uiOutput("slurm_body"), cops_tab_loading("clusters"))),
 
     tabPanel("USERS & WORKLOADS", value = "Workloads",
-      uiOutput("workload_body")),
+      tagList(uiOutput("workload_body"),
+              cops_tab_loading("users & workloads"))),
 
     tabPanel("Hardware Issues",
-      uiOutput("issues_view")
+      tagList(uiOutput("issues_view"),
+              cops_tab_loading("hardware issues"))
     ),
 
     tabPanel("Network Topology", value = "Network Topology",
-      uiOutput("network_body")
+      tagList(uiOutput("network_body"),
+              cops_tab_loading("network topology"))
     ),
 
     tabPanel("REPORTS", value = "Reports",
-      uiOutput("reports_page")
+      tagList(uiOutput("reports_page"), cops_tab_loading("reports"))
     ),
 
     tabPanel(tagList("JOBS", tags$span(id = "cops-jobs-active-badge",
                                      class = "cops-jobs-active-badge")),
            value = "Jobs",
-      uiOutput("jobs_view")
+      tagList(uiOutput("jobs_view"), cops_tab_loading("jobs"))
     ),
 
     tabPanel("DOCUMENTATION", value = "Documentation",
       div(style = "padding: 12px 14px;",
-        div(class = "cops-docs-tab", uiOutput("docs_view"))
+        div(class = "cops-docs-tab",
+          tagList(uiOutput("docs_view"), cops_tab_loading("documentation")))
       )
     ),
 
     tabPanel("Config",
-      div(style = "padding: 12px 14px;", uiOutput("config_view"))
+      div(style = "padding: 12px 14px;",
+        tagList(uiOutput("config_view"), cops_tab_loading("configuration")))
     )
       )  # tabsetPanel
+      )
     )
   )
 }

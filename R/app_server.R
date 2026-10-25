@@ -1181,7 +1181,8 @@ server <- function(input, output, session) {
       div(class = "cops-time-machine-banner-icon", icon("clock-rotate-left")),
       div(class = "cops-time-machine-banner-copy",
         strong("TIME MACHINE VIEW IS ACTIVE"),
-        span(sprintf("Showing the COPS fleet observation captured %s. Live collection and notifications continue separately; no infrastructure state was restored.",
+        span(sprintf("Showing snapshot %s captured %s. Mutations are disabled while viewing a historical snapshot; live collection and notifications continue separately — no infrastructure state was restored.",
+                     cops_or_dash(state$snapshot_id, "unknown"),
                      cops_or_dash(cops_format_timestamp_12h(state$captured_at, fallback = state$captured_at),
                                   "at an unknown time")))),
       actionButton("time_machine_return_live", "RETURN TO LIVE", icon = icon("tower-broadcast"),
@@ -1191,6 +1192,13 @@ server <- function(input, output, session) {
   observeEvent(input$time_machine_return_live, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
+    pending_action(list(type = "tm_return",
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_tm_return <- function() {
     previous <- cops_snapshot_time_machine_state()
     cops_snapshot_return_live()
     fresh <- cops_cache_read()
@@ -1206,7 +1214,7 @@ server <- function(input, output, session) {
       target = cops_or_dash(previous$snapshot_id, "live"), result = "success",
       actor = cops_or_dash(session_user(), "user"), session_id = session_id)
     showNotification("Returned COPS to the live collection snapshot", type = "message", duration = 5)
-  }, ignoreInit = TRUE)
+  }
 
   output$global_alerts <- renderUI({
     req(session_data_allowed("dashboard:view"))
@@ -1763,6 +1771,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_pdu_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     selected <- rack_pdu_selected()
@@ -2163,6 +2172,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$commission_run, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user,
                                "inventory:commission", session,
                                session_token)) return()
@@ -2357,6 +2367,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$edit_ru_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     node <- current_node()
@@ -2941,6 +2952,14 @@ server <- function(input, output, session) {
   observeEvent(input$node_snapshot_capture, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "snapshot_capture",
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_snapshot_capture <- function() {
     running <- node_snapshot_capture_proc()
     if (!is.null(running) && isTRUE(tryCatch(running$is_alive(), error = function(e) FALSE))) {
       showNotification("A restore-point capture is already running", type = "warning", duration = 4)
@@ -2960,7 +2979,7 @@ server <- function(input, output, session) {
       idempotency_key = cops_job_idem_key("snapshot.capture", "all"))
     node_snapshot_capture_proc(proc)
     showNotification("Capturing a compressed restore point in the background", type = "message", duration = 4)
-  }, ignoreInit = TRUE)
+  }
 
   observe({
     proc <- node_snapshot_capture_proc()
@@ -3474,6 +3493,7 @@ server <- function(input, output, session) {
   # --- per-node refresh ------------------------------------------------------
 
   observeEvent(input$node_refresh, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
     node <- current_node()
@@ -3523,6 +3543,7 @@ server <- function(input, output, session) {
   # through the API command surface — never a direct shell from the
   # observer, never the node/agent path.
   observeEvent(input$pdu_refresh, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
     asset <- pdu_drawer_asset()
@@ -3574,6 +3595,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$sel_refresh_btn, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
     node <- current_node()
@@ -4078,6 +4100,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$retired_form_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     fields <- list(
@@ -4782,6 +4805,7 @@ server <- function(input, output, session) {
   }
 
   observeEvent(input$issues_refresh_btn, {
+    if (cops_tm_blocked()) return()
     start_issues_job("", "Collecting SEL via node agents (in-band IPMI)...", "refresh")
   }, ignoreInit = TRUE)
 
@@ -4913,6 +4937,18 @@ server <- function(input, output, session) {
   maint_result <- reactiveVal(NULL)
   maint_running <- reactiveVal(FALSE)
   pending_action <- reactiveVal(NULL)
+
+  # Fail-closed historical-mode gate: while Time Machine is active every
+  # mutation path shows a notice and performs no action.  Applied at the
+  # staging points AND at the confirm consumer so a staged action armed
+  # before activation can never execute under a historical view.
+  cops_tm_blocked <- function() {
+    if (!isTRUE(cops_cache_time_machine_active())) return(FALSE)
+    showNotification(
+      "You are viewing a historical snapshot — mutations are disabled. Return to live first.",
+      type = "warning", duration = 6)
+    TRUE
+  }
 
   # --- Session job / task queue (Proxmox-style) ------------------------------
   cops_session_jobs <- reactiveVal(list())
@@ -5055,26 +5091,8 @@ server <- function(input, output, session) {
     invisible(TRUE)
   }
 
-  # Run a drain/resume action immediately without the confirmation box.
-  # The guard checks are the same ones the staged path used.
-  run_maintenance_action <- function(action, node = current_node()) {
-    capability <- if (identical(action, "drain")) "node:drain" else "node:resume"
-    if (!cops_guard_capability(authenticated, session_user, capability, session,
-                               session_token)) return(invisible(FALSE))
-    if (isTRUE(cops_cache_time_machine_active())) {
-      maint_result(list(ok = FALSE,
-                        output = "Maintenance actions are locked while Time Machine is active"))
-      return(invisible(FALSE))
-    }
-    clean <- cops_validate_node(node)
-    if (is.null(clean)) {
-      maint_result(list(ok = FALSE, output = "No valid node selected"))
-      return(invisible(FALSE))
-    }
-    do_maintain(list(type = "maint", action = action, node = clean,
-                     requested_by = cops_or_dash(session_user(), "")))
-    invisible(TRUE)
-  }
+  # Drain/resume always stage through the ONE confirm surface
+  # (pending_action) — no direct-execute path exists.
 
   # --- SOL console session state --------------------------------------------
   # The tmux session is keyed on the NODE name (Proxmox-style detachable
@@ -5090,8 +5108,8 @@ server <- function(input, output, session) {
   oob_stat_result <- reactiveVal(NULL)
   sol_timer <- reactiveTimer(500)
 
-  observeEvent(input$maint_drain, { run_maintenance_action("drain") })
-  observeEvent(input$maint_resume, { run_maintenance_action("resume") })
+  observeEvent(input$maint_drain, { stage_maintenance_action("drain") })
+  observeEvent(input$maint_resume, { stage_maintenance_action("resume") })
 
   # Target Agent host actions (graceful OS reboot/shutdown) remain available
   # through the API/service layer (R/services/host_action_service.R) — they
@@ -5102,6 +5120,7 @@ server <- function(input, output, session) {
   # layer.  No editable commands.
   agent_update_job <- reactiveVal(NULL)
   observeEvent(input$agent_update_node, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "agent:update",
                                session, session_token)) return()
     node <- current_node()
@@ -5289,6 +5308,13 @@ server <- function(input, output, session) {
       cops_confirm_dismiss(session)
       return(invisible(NULL))
     }
+    # Fail closed: Time Machine mode was activated after the action was
+    # staged — never show or execute a mutation under a historical view.
+    # tm_return is the exempt type: it is the way OUT of historical mode.
+    if (!identical(act$type, "tm_return") && cops_tm_blocked()) {
+      pending_action(NULL)
+      return(invisible(NULL))
+    }
     node <- act$node
     if (act$type == "power") {
       labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset",
@@ -5344,6 +5370,78 @@ server <- function(input, output, session) {
           request_id = act$nonce,
           details = list(Node = node))
       }
+    } else if (act$type == "job_cancel") {
+      cops_browser_confirm(session,
+        title = "Cancel job?",
+        message = sprintf("Cancel job %s? Queued children are cancelled outright; in-flight work exits at the next chunk boundary — node-side work already committed is never killed.", act$job_id),
+        confirm_label = "Cancel job",
+        severity = "warning",
+        request_id = act$nonce,
+        details = list(Job = act$job_id))
+    } else if (act$type == "job_retry") {
+      cops_browser_confirm(session,
+        title = "Retry job?",
+        message = sprintf("Submit a fresh job retrying %s?", act$job_id),
+        confirm_label = "Retry job",
+        severity = "warning",
+        request_id = act$nonce,
+        details = list(Job = act$job_id))
+    } else if (act$type == "install_retry") {
+      cops_browser_confirm(session,
+        title = "Re-arm install job?",
+        message = sprintf("Re-arm install job %s with a fresh bootstrap token? Every previous token for the job is retired.", act$job_id),
+        confirm_label = "Re-arm install",
+        severity = "warning",
+        request_id = act$nonce,
+        details = list(Job = act$job_id))
+    } else if (act$type == "inv_apply") {
+      cops_browser_confirm(session,
+        title = "Apply pasted inventory?",
+        message = "Replace racks.csv with the pasted rows? This overwrites the physical inventory (the mutation path keeps a backup).",
+        confirm_label = "Apply inventory",
+        severity = "danger",
+        request_id = act$nonce,
+        details = list(Scope = "entire physical inventory + BMC map merge"))
+    } else if (act$type == "inv_import") {
+      cops_browser_confirm(session,
+        title = "Import inventory bundle?",
+        message = "Import replaces the active inventory with the uploaded bundle's records.",
+        confirm_label = "Import bundle",
+        severity = "danger",
+        request_id = act$nonce,
+        details = list(File = cops_or_dash(act$name, "uploaded bundle")))
+    } else if (act$type == "snapshot_capture") {
+      cops_browser_confirm(session,
+        title = "Capture restore point?",
+        message = "Record a compressed restore point of the current fleet observation in the background?",
+        confirm_label = "Capture",
+        severity = "warning",
+        request_id = act$nonce)
+    } else if (act$type == "profile_set") {
+      cops_browser_confirm(session,
+        title = sprintf("Set profile — %s", cops_or_dash(act$asset, "asset")),
+        message = sprintf("Set profile '%s' on asset %s? The agent reconfigures and restarts; if unreachable the change applies on its next check-in.",
+                          cops_or_dash(act$profile, ""), cops_or_dash(act$asset, "")),
+        confirm_label = "Set profile",
+        severity = "warning",
+        request_id = act$nonce,
+        details = list(Asset = cops_or_dash(act$asset, ""),
+                       Profile = cops_or_dash(act$profile, "")))
+    } else if (act$type == "report_regen") {
+      cops_browser_confirm(session,
+        title = "Regenerate reports?",
+        message = "Regenerate the Data Center and Network reports in the background?",
+        confirm_label = "Regenerate",
+        severity = "warning",
+        request_id = act$nonce)
+    } else if (act$type == "tm_return") {
+      cops_browser_confirm(session,
+        title = "Return to live?",
+        message = "Switch the COPS display source back to the live collection snapshot for every signed-in operator?",
+        confirm_label = "Return to live",
+        severity = "warning",
+        request_id = act$nonce,
+        tm_gate = FALSE)
     }
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
 
@@ -6051,6 +6149,7 @@ server <- function(input, output, session) {
   # The inline input posts through cops_asset_bmc_assign() — the service
   # re-checks asset:bmc:manage, normalizes, collision-checks and audits.
   observeEvent(input$oob_bmc_assign_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user,
                                "asset:bmc:manage", session,
                                session_token)) return()
@@ -6521,17 +6620,36 @@ server <- function(input, output, session) {
   observeEvent(input$confirm_action, {
     act <- pending_action()
     if (is.null(act)) return()
+    # Fail closed even for actions staged before Time Machine activated:
+    # a confirmed mutation must never run under a historical view.
+    # tm_return is exempt — it is the way out of historical mode.
+    if (!identical(act$type, "tm_return") && cops_tm_blocked()) {
+      pending_action(NULL)
+      cops_confirm_dismiss(session)
+      return()
+    }
     # The overlay must echo the staged request nonce — a forged input is a
     # no-op, and a stale confirm from an old overlay is dismissed.
     if (!cops_confirm_ok(input$confirm_action, act$nonce)) {
       cops_confirm_dismiss(session)
       return()
     }
-    capability <- if (act$type == "power") {
-      if (isTRUE(act$oob)) paste0("oob:power:", act$cmd) else "bmc:power"
-    } else if (act$type == "sel_clear") "bmc:power" else
-      if (identical(act$action, "drain")) "node:drain" else "node:resume"
-    if (!cops_guard_capability(authenticated, session_user, capability, session,
+    # NULL capability = no additional shared guard; the executor keeps the
+    # same checks the pre-confirm code path always ran (service-layer
+    # authorization is unchanged).
+    capability <- switch(act$type,
+      power = if (isTRUE(act$oob)) paste0("oob:power:", act$cmd) else "bmc:power",
+      sel_clear = "bmc:power",
+      maint = if (identical(act$action, "drain")) "node:drain" else "node:resume",
+      inv_apply = "*",
+      inv_import = "*",
+      snapshot_capture = "*",
+      tm_return = "*",
+      report_regen = "collection:run",
+      profile_set = "agent:profile:manage",
+      NULL)
+    if (!is.null(capability) &&
+        !cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) {
       pending_action(NULL)
       return()
@@ -6565,6 +6683,24 @@ server <- function(input, output, session) {
       }
     } else if (act$type == "maint") {
       do_maintain(act)
+    } else if (act$type == "job_cancel") {
+      do_job_cancel(act$job_id)
+    } else if (act$type == "job_retry") {
+      do_job_retry(act$job_id)
+    } else if (act$type == "install_retry") {
+      do_install_retry(act$job_id)
+    } else if (act$type == "inv_apply") {
+      do_inventory_apply(act$text)
+    } else if (act$type == "inv_import") {
+      do_inventory_import(act$datapath)
+    } else if (act$type == "snapshot_capture") {
+      do_snapshot_capture()
+    } else if (act$type == "profile_set") {
+      do_profile_set(act$asset, act$profile)
+    } else if (act$type == "report_regen") {
+      do_report_regen()
+    } else if (act$type == "tm_return") {
+      do_tm_return()
     }
   })
 
@@ -6699,72 +6835,120 @@ server <- function(input, output, session) {
             ))
           )
         ),
-        tabPanel("Backup & Restore", cops_backup_ui()),
-        tabPanel("Auth Status", cops_auth_config_ui()),
-        tabPanel("Security", cops_security_config_ui()),
-        tabPanel("Users & Access", cops_user_access_ui()),
+        # Non-default subtabs are lazy placeholders — bodies build on first
+        # activation via the input$config_tabs observer below (P7 pattern;
+        # the Config landing only pays for Infrastructure).
+        tabPanel("Backup & Restore",
+          tagList(uiOutput("cfg_lazy_backup"),
+                  cops_tab_loading("backup & restore"))),
+        tabPanel("Auth Status",
+          tagList(uiOutput("cfg_lazy_auth_status"),
+                  cops_tab_loading("auth status"))),
+        tabPanel("Security",
+          tagList(uiOutput("cfg_lazy_security"),
+                  cops_tab_loading("security"))),
+        tabPanel("Users & Access",
+          tagList(uiOutput("cfg_lazy_users"),
+                  cops_tab_loading("users & access"))),
         tabPanel("User Activity",
-          cops_config_workspace(
-            "User Activity Audit",
-            "Review operational actions taken by signed-in users — console sessions, power requests, maintenance, SEL operations, and configuration changes.",
-            icon_name = "user-clock",
-            eyebrow = "Accountability",
-            badges = tagList(
-              cops_config_badge("Append-only log", "list-check", "info"),
-              cops_config_badge("Session-correlated", "link", "neutral"),
-              cops_config_badge("No secrets recorded", "shield-halved", "good")
-            ),
-            class = "cops-config-activity",
-            cops_config_panel(
-              "Operational activity log",
-              subtitle = "Newest entries first, read from the JSONL audit log. Filter by actor or action substring.",
-              icon_name = "clipboard-list",
-              div(class = "cops-config-filterbar", uiOutput("activity_audit_filters")),
-              div(class = "cops-config-datatable", DT::DTOutput("activity_audit_table"))
-            )
-          )
-        ),
-        tabPanel("Notifications", cops_notify_config_ui()),
-        tabPanel("API Health", uiOutput("api_health_body")),
+          tagList(uiOutput("cfg_lazy_user_activity"),
+                  cops_tab_loading("user activity"))),
+        tabPanel("Notifications",
+          tagList(uiOutput("cfg_lazy_notifications"),
+                  cops_tab_loading("notifications"))),
+        tabPanel("API Health",
+          tagList(uiOutput("cfg_lazy_api_health"),
+                  cops_tab_loading("api health"))),
 
         tabPanel("Time Machine",
-          cops_config_workspace(
-            "Time Machine",
-            "Tune snapshot-history retention, restore-point cadence, and metric heartbeats for the recorded fleet timeline.",
-            icon_name = "clock-rotate-left",
-            eyebrow = "Snapshot history",
-            badges = tagList(
-              cops_config_badge("SQLite history", "database", "info"),
-              cops_config_badge("Compressed restore points", "box-archive", "good"),
-              cops_config_badge("Read-only restore", "rotate-left", "neutral")
-            ),
-            class = "cops-config-time-machine",
-            uiOutput("cfg_time_machine")
-          )
-        ),
+          tagList(uiOutput("cfg_lazy_time_machine"),
+                  cops_tab_loading("time machine"))),
 
         tabPanel("Color Scheme",
-          cops_config_workspace(
-            "Color Scheme",
-            "Tune categorical and metric palettes with immediate previews, then apply a consistent theme across the entire interface.",
-            icon_name = "palette",
-            eyebrow = "Visual system",
-            badges = tagList(
-              cops_config_badge("Live preview", "eye", "info"),
-              cops_config_badge("Theme-aware", "adjust", "good"),
-              cops_config_badge("Custom palettes", "swatchbook", "neutral")
-            ),
-            class = "cops-config-colors",
-            cops_config_panel("Palette editor",
-              subtitle = "Preset changes update immediately. Manual color edits mark that section as Custom.",
-              icon_name = "paint-brush",
-              uiOutput("cfg_color_scheme")
-            )
-          )
-        )
+          tagList(uiOutput("cfg_lazy_color_scheme"),
+                  cops_tab_loading("color scheme")))
       )
     )
   })
+
+  # Config subtab bodies — load-once, built on first activation only
+  # (P7 lazy pattern).  Module server registrations stay eager via the
+  # agent_mgmt_ready observer on first Config open; only the tag trees
+  # defer, which is what costs ~9s on the cold Config open.
+  cfg_lazy_rendered <- new.env(parent = emptyenv())
+  cfg_lazy_bodies <- list(
+    "Backup & Restore" = "cfg_lazy_backup",
+    "Auth Status" = "cfg_lazy_auth_status",
+    "Security" = "cfg_lazy_security",
+    "Users & Access" = "cfg_lazy_users",
+    "User Activity" = "cfg_lazy_user_activity",
+    "Notifications" = "cfg_lazy_notifications",
+    "API Health" = "cfg_lazy_api_health",
+    "Time Machine" = "cfg_lazy_time_machine",
+    "Color Scheme" = "cfg_lazy_color_scheme")
+  observeEvent(input$config_tabs, {
+    key <- cfg_lazy_bodies[[input$config_tabs]]
+    if (is.null(key) || isTRUE(cfg_lazy_rendered[[key]])) return()
+    cfg_lazy_rendered[[key]] <- TRUE
+    output[[key]] <- renderUI({
+      switch(key,
+        cfg_lazy_backup = cops_backup_ui(),
+        cfg_lazy_auth_status = cops_auth_config_ui(),
+        cfg_lazy_security = cops_security_config_ui(),
+        cfg_lazy_users = cops_user_access_ui(),
+        cfg_lazy_user_activity = cops_config_workspace(
+          "User Activity Audit",
+          "Review operational actions taken by signed-in users — console sessions, power requests, maintenance, SEL operations, and configuration changes.",
+          icon_name = "user-clock",
+          eyebrow = "Accountability",
+          badges = tagList(
+            cops_config_badge("Append-only log", "list-check", "info"),
+            cops_config_badge("Session-correlated", "link", "neutral"),
+            cops_config_badge("No secrets recorded", "shield-halved", "good")
+          ),
+          class = "cops-config-activity",
+          cops_config_panel(
+            "Operational activity log",
+            subtitle = "Newest entries first, read from the JSONL audit log. Filter by actor or action substring.",
+            icon_name = "clipboard-list",
+            div(class = "cops-config-filterbar", uiOutput("activity_audit_filters")),
+            div(class = "cops-config-datatable", DT::DTOutput("activity_audit_table"))
+          )
+        ),
+        cfg_lazy_notifications = cops_notify_config_ui(),
+        cfg_lazy_api_health = uiOutput("api_health_body"),
+        cfg_lazy_time_machine = cops_config_workspace(
+          "Time Machine",
+          "Tune snapshot-history retention, restore-point cadence, and metric heartbeats for the recorded fleet timeline.",
+          icon_name = "clock-rotate-left",
+          eyebrow = "Snapshot history",
+          badges = tagList(
+            cops_config_badge("SQLite history", "database", "info"),
+            cops_config_badge("Compressed restore points", "box-archive", "good"),
+            cops_config_badge("Read-only restore", "rotate-left", "neutral")
+          ),
+          class = "cops-config-time-machine",
+          uiOutput("cfg_time_machine")
+        ),
+        cfg_lazy_color_scheme = cops_config_workspace(
+          "Color Scheme",
+          "Tune categorical and metric palettes with immediate previews, then apply a consistent theme across the entire interface.",
+          icon_name = "palette",
+          eyebrow = "Visual system",
+          badges = tagList(
+            cops_config_badge("Live preview", "eye", "info"),
+            cops_config_badge("Theme-aware", "adjust", "good"),
+            cops_config_badge("Custom palettes", "swatchbook", "neutral")
+          ),
+          class = "cops-config-colors",
+          cops_config_panel("Palette editor",
+            subtitle = "Preset changes update immediately. Manual color edits mark that section as Custom.",
+            icon_name = "paint-brush",
+            uiOutput("cfg_color_scheme")
+          )
+        ))
+    })
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
   # API Health panel — in-process metrics + dependency probes, refreshed
   # on demand (no polling loop; admin diagnostics stay operator-driven).
@@ -6950,6 +7134,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_tm_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     to_int <- function(v) suppressWarnings(as.integer(v))
@@ -7106,6 +7291,7 @@ server <- function(input, output, session) {
 
 
   observeEvent(input$auth_user_add, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
                                session_token)) return()
     u <- cops_validate_username(input$auth_add_user)
@@ -7443,6 +7629,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$auth_user_caps_apply, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
                                session_token)) return()
     d <- auth_user_detail_rv()
@@ -7513,6 +7700,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$perm_grant, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
                                session_token)) return()
     u <- cops_validate_username(input$perm_user_name)
@@ -7632,6 +7820,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$invite_create, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
                                session_token)) return()
     type <- cops_or_dash(input$invite_type, "")
@@ -8036,6 +8225,7 @@ server <- function(input, output, session) {
   # --- Save / Global reset -----------------------------------------------------
 
   observeEvent(input$cfg_color_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
 
@@ -8078,6 +8268,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_color_reset, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     defaults <- cops_default_color_scheme()
@@ -8101,6 +8292,7 @@ server <- function(input, output, session) {
 
   # --- Notification controls -------------------------------------------------
   observeEvent(input$cfg_notify_test, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "notifications:test", session,
                                session_token)) return()
     result <- tryCatch(cops_notify_send_test(), error = function(error) {
@@ -8120,6 +8312,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_process, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "notifications:manage", session,
                                session_token)) return()
     cops_notify_process_outbox(limit = 100)
@@ -8128,6 +8321,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_weekly, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "notifications:test", session,
                                session_token)) return()
     weekly <- cops_notify_weekly_report(send = FALSE)
@@ -8136,6 +8330,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "notifications:manage", session,
                                session_token)) return()
     save_state <- session$userData$notify_save_state
@@ -8431,7 +8626,17 @@ server <- function(input, output, session) {
     req(input$cfg_inv_import_file)
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
-    path <- input$cfg_inv_import_file$datapath
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "inv_import",
+                        datapath = input$cfg_inv_import_file$datapath,
+                        name = cops_or_dash(input$cfg_inv_import_file$name,
+                                            "uploaded bundle"),
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_inventory_import <- function(path) {
     ok <- tryCatch({
       result <- cops_inventory_import_bundle(path, actor = cops_or_dash(session_user(), "user"))
       result
@@ -8452,7 +8657,7 @@ server <- function(input, output, session) {
       cops_audit_log("inventory_import", actor = cops_or_dash(session_user(), "user"),
                      session_id = session_id, result = "success", target = "bundle")
     }
-  }, ignoreInit = TRUE)
+  }
 
   # --- CSV import with normalization preview --------------------------------
   # Explicit operator action: paste/upload a CSV, review the per-row
@@ -8529,6 +8734,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_inv_csv_apply, {
+    if (cops_tm_blocked()) return()
     res <- csv_import_state()
     if (is.null(res) || is.null(res$frame) || !nrow(res$frame)) {
       showNotification("Preview the import first — nothing to apply",
@@ -8647,6 +8853,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_cluster_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     public <- trimws(input$cfg_cluster_public)
@@ -8792,6 +8999,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_edit_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     old_name <- session$userData$cfg_editing
@@ -9059,6 +9267,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_initiate, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
     # --- One-button FETCH DATA --------------------------------------------
@@ -9333,6 +9542,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$inv_bmc_save, {
+    if (cops_tm_blocked()) return()
     staged <- inv_bmc_pending()
     if (is.null(staged)) return()
     if (!session_capability_cached("asset:bmc:manage")) {
@@ -9392,6 +9602,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$inv_batch_confirm, {
+    if (cops_tm_blocked()) return()
     staged <- inv_batch_stage()
     if (is.null(staged) ||
         !cops_confirm_ok(input$inv_batch_confirm, staged$nonce)) {
@@ -9443,6 +9654,14 @@ server <- function(input, output, session) {
     aid <- cops_or_dash(req_in$asset, "")
     prof <- cops_or_dash(req_in$profile, "")
     if (!nzchar(aid) || !nzchar(prof)) return()
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "profile_set", asset = aid, profile = prof,
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_profile_set <- function(aid, prof) {
     res <- tryCatch(
       cops_svc_agent_set_profile(aid, prof,
                                  actor = cops_or_dash(session_user(), "user")),
@@ -9459,7 +9678,7 @@ server <- function(input, output, session) {
                        type = "error", duration = 8)
     }
     inv_table_trigger(inv_table_trigger() + 1L)
-  }, ignoreInit = TRUE)
+  }
 
   # Track which inventory row is being edited
   inv_edit_idx <- reactiveVal(NULL)
@@ -9539,6 +9758,7 @@ server <- function(input, output, session) {
 
   # Add Entry button — opens modal with empty form
   observeEvent(input$cfg_inv_add, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     inv_edit_idx(NULL)
@@ -9581,6 +9801,7 @@ server <- function(input, output, session) {
 
   # Bulk Edit button — opens modal with full text area
   observeEvent(input$cfg_inv_bulk, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     inv_edit_idx(NULL)
@@ -9940,6 +10161,7 @@ server <- function(input, output, session) {
   # (hostname/bmc_ip/profile) are never taken from the form — the stored
   # BMC-key row keeps its key and the live overlay re-asserts the rest.
   observeEvent(input$inv_bulk_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     text <- cops_or_dash(input$inv_bulk_text, "")
@@ -10256,7 +10478,19 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_inventory_apply, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
+    if (cops_tm_blocked()) return()
     text <- input$cfg_inventory_bulk
+    if (is.null(text) || !nzchar(trimws(text))) {
+      showNotification("Paste inventory data first", type = "error")
+      return()
+    }
+    pending_action(list(type = "inv_apply", text = text,
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_inventory_apply <- function(text) {
     if (is.null(text) || !nzchar(trimws(text))) {
       showNotification("Paste inventory data first", type = "error")
       return()
@@ -10399,7 +10633,7 @@ server <- function(input, output, session) {
     })
     showNotification(sprintf("Applied %d devices to rack layout", length(rows)),
                      type = "message", duration = 3)
-  })
+  }
 
   # Clear all server entries from racks.csv
   inv_clear_pending <- reactiveVal(NULL)
@@ -10540,6 +10774,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_ipmi_save, {
+    if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     cfg <- cops_load_clusters()
@@ -10598,6 +10833,14 @@ server <- function(input, output, session) {
   observeEvent(input$regenerate_reports, {
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "report_regen",
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_report_regen <- function() {
     current <- report_regeneration_proc()
     if (!is.null(current) && isTRUE(tryCatch(current$is_alive(), error = function(error) FALSE))) {
       report_regeneration_state(list(
@@ -10634,7 +10877,7 @@ server <- function(input, output, session) {
     cops_audit_log("report_regeneration", target = "datacenter,network",
       result = "started", actor = cops_or_dash(session_user(), "user"),
       session_id = session_id, email = FALSE)
-  }, ignoreInit = TRUE)
+  }
 
   observe({
     proc <- report_regeneration_proc()
@@ -10695,6 +10938,18 @@ server <- function(input, output, session) {
     }
     session$sendCustomMessage("cops:flow-model", cops_network_flow_payload(network_flow_model()))
   }, ignoreNULL = TRUE)
+
+  # Pull-based re-send: the lazy topology bundle asks for the model once it
+  # has bound its handlers (the eager flush above can precede script
+  # registration, which would otherwise leave the frame permanently empty).
+  observeEvent(input$cops_flow_model_request, {
+    if (!session_data_allowed("nodes:view")) return()
+    if (!identical(input$main_nav, "Network Topology")) return()
+    if (!nzchar(isolate(network_flow_structure_id()))) return()
+    flow <- tryCatch(network_flow_model(), error = function(e) NULL)
+    session$sendCustomMessage("cops:flow-model",
+      if (is.null(flow)) NULL else cops_network_flow_payload(flow))
+  }, ignoreInit = TRUE)
 
   network_flow_focus <- reactive({
     req(session_data_allowed("nodes:view"))
@@ -11170,7 +11425,15 @@ server <- function(input, output, session) {
   # per-type capability.
   observeEvent(input$job_engine_cancel, {
     req(jobs_selected())
-    res <- tryCatch(cops_job_cancel(jobs_selected(),
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "job_cancel", job_id = jobs_selected(),
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_job_cancel <- function(job_id) {
+    res <- tryCatch(cops_job_cancel(job_id,
       actor = cops_or_dash(session_user(), "")), error = function(e)
       list(ok = FALSE, message = conditionMessage(e)))
     showNotification(
@@ -11178,11 +11441,19 @@ server <- function(input, output, session) {
         else paste("Cancel refused:", cops_or_dash(res$message, "error")),
       type = if (isTRUE(res$ok)) "message" else "error", duration = 5)
     jobs_selected_trigger(jobs_selected_trigger() + 1L)
-  }, ignoreInit = TRUE)
+  }
 
   observeEvent(input$job_engine_retry, {
     req(jobs_selected())
-    res <- tryCatch(cops_job_retry(jobs_selected(),
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "job_retry", job_id = jobs_selected(),
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_job_retry <- function(job_id) {
+    res <- tryCatch(cops_job_retry(job_id,
       actor = cops_or_dash(session_user(), "")), error = function(e)
       list(ok = FALSE, message = conditionMessage(e)))
     if (isTRUE(res$ok)) {
@@ -11195,7 +11466,7 @@ server <- function(input, output, session) {
                        type = "error", duration = 6)
     }
     jobs_selected_trigger(jobs_selected_trigger() + 1L)
-  }, ignoreInit = TRUE)
+  }
 
   # Clear all terminal records — bulk purge through the bounded-batch
   # engine helper; confirm overlay per the shared-confirmation rule.
@@ -11319,13 +11590,21 @@ server <- function(input, output, session) {
   jobs_retry_state <- reactiveVal(NULL)
   observeEvent(input$job_install_retry, {
     req(jobs_selected())
+    if (cops_tm_blocked()) return()
+    pending_action(list(type = "install_retry", job_id = jobs_selected(),
+                        nonce = cops_confirm_new_nonce(),
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+  }, ignoreInit = TRUE)
+
+  do_install_retry <- function(job_id) {
     res <- tryCatch(
-      cops_agent_install_retry(jobs_selected(),
+      cops_agent_install_retry(job_id,
                                actor = cops_or_dash(session_user(), "")),
       error = function(e) list(ok = FALSE, error = list(
         message = conditionMessage(e))))
     jobs_retry_state(res)
-  }, ignoreInit = TRUE)
+  }
   output$jobs_install_retry_out <- renderUI({
     res <- jobs_retry_state()
     if (is.null(res)) return(NULL)
@@ -11381,16 +11660,26 @@ server <- function(input, output, session) {
       emptyText = "No jobs match this filter.",
       emptyHint = "Try clearing the search or widening the state filter.",
       emptyIcon = "clock-rotate-left",
+      caption = "Job history",
       columns = list(
-        list(key = "started", label = "Started", sort = "started"),
+        # `secondary` columns collapse first on compact viewports —
+        # Started/Target/Status/Progress/Message stay visible.
+        list(key = "started", label = "Started", sort = "started",
+             width = "140px"),
         list(key = "finished", label = "Finished / Updated",
-             sort = "updated"),
-        list(key = "user", label = "User", sort = "user"),
-        list(key = "type", label = "Type", sort = "type"),
-        list(key = "target", label = "Target", sort = "target"),
-        list(key = "command", label = "Command", sort = "command"),
-        list(key = "status", label = "Status", sort = "status"),
-        list(key = "progress", label = "Progress", sort = "progress"),
+             sort = "updated", width = "140px", secondary = TRUE),
+        list(key = "user", label = "User", sort = "user", width = "90px",
+             secondary = TRUE),
+        list(key = "type", label = "Type", sort = "type", width = "110px",
+             secondary = TRUE),
+        list(key = "target", label = "Target", sort = "target",
+             width = "120px"),
+        list(key = "command", label = "Command", sort = "command",
+             width = "150px", secondary = TRUE),
+        list(key = "status", label = "Status", sort = "status",
+             width = "110px"),
+        list(key = "progress", label = "Progress", sort = "progress",
+             width = "140px"),
         list(key = "message", label = "Message", sort = "message")),
       bindFilters = list(
         list(param = "q", sel = "#jobs_search", debounce = 280L),
@@ -11402,8 +11691,11 @@ server <- function(input, output, session) {
         "Background actions are journaled and dated — records persist across sessions and restarts."),
       uiOutput("jobs_kpis"),
       div(class = "cops-jobs-filters form-inline",
+        tags$label(class = "sr-only", `for` = "jobs_search", "Search jobs"),
         textInput("jobs_search", NULL, placeholder = "Search jobs\u2026"),
+        tags$label(class = "sr-only", `for` = "jobs_type", "Filter by job type"),
         selectInput("jobs_type", NULL, choices = c("All types" = "", types)),
+        tags$label(class = "sr-only", `for` = "jobs_status", "Filter by job state"),
         selectInput("jobs_status", NULL,
           choices = c("All states" = "", "queued", "dispatched", "running",
                       "verifying", "done", "partial", "failed",
