@@ -1303,8 +1303,16 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
                 interlock_reason = "auth_mode_locked"))
   }
 
+  # Under oob_collection=enabled ALL BMC power is the out-of-band control
+  # plane (FreeIPMI ipmipower) — the agent in-band path is retired, so a
+  # powered-off host can still be powered on.  `oob_effective` folds the
+  # operator's explicit oob=TRUE choice with the retired-transport default.
+  oob_effective <- isTRUE(oob) ||
+    (exists("cops_oob_collection_mode", mode = "function") &&
+     identical(cops_oob_collection_mode(), "enabled"))
+
   if (cmd != "stat") {
-    if (isTRUE(oob)) {
+    if (oob_effective) {
       # OOB control plane: the dedicated oob.power.<cmd> permission, not
       # bmc:power.  The provider re-checks it at execution.
       perm <- COPS_PERMISSIONS[[paste0("oob.power.", cmd)]]
@@ -1318,7 +1326,7 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
         !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE))) {
       return(list(ok = FALSE, output = "Power action is not authorized."))
     }
-    decision <- cops_power_live_decision(node, oob = isTRUE(oob))
+    decision <- cops_power_live_decision(node, oob = oob_effective)
     if (!isTRUE(decision$allowed)) {
       return(list(ok = FALSE, output = decision$message,
                   interlock_reason = decision$reason))
@@ -1330,8 +1338,8 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
                   interlock_reason = "evidence_changed"))
     }
     key <- decision$node
-    if (isTRUE(oob)) {
-      # Explicit OOB dispatch — the single LanplusOobProvider boundary.
+    if (oob_effective) {
+      # Explicit OOB dispatch — the single FreeIPMI control-plane boundary.
       res <- cops_oob_power(key, cmd, actor = actor)
       if (!isTRUE(res$ok)) {
         err <- res$error
@@ -1343,7 +1351,7 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
       }
       return(list(ok = TRUE,
                   command = paste("oob power", cmd, key),
-                  output = sprintf("OOB (LANplus) power %s dispatched to %s",
+                  output = sprintf("OOB (FreeIPMI) power %s dispatched to %s",
                                    cmd, res$data$bmc),
                   state = cops_or_dash(res$data$state, ""),
                   exit_code = 0L))
@@ -1355,13 +1363,30 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
     }
     key <- cops_resolve_node(node, data$nodes)
     if (is.null(key)) return(list(ok = FALSE, output = "Node not in trusted inventory"))
+    if (oob_effective) {
+      # Read-only chassis status through the same FreeIPMI boundary.
+      res <- cops_oob_power(key, "status", actor = actor)
+      if (!isTRUE(res$ok)) {
+        err <- res$error
+        return(list(ok = FALSE,
+                    command = paste("oob power stat", key),
+                    output = cops_or_dash(err$message, "OOB power status failed"),
+                    state = cops_or_dash(err$status, "ipmi_command_failed"),
+                    exit_code = -1L))
+      }
+      return(list(ok = TRUE,
+                  command = paste("oob power stat", key),
+                  output = cops_or_dash(res$data$raw, ""),
+                  state = cops_or_dash(res$data$state, ""),
+                  exit_code = 0L))
+    }
   }
 
-  # Map power commands to agent chassis-power actions.  `stat` is a
-  # read-only GET; mutations POST to /api/v1/hardware/power, which the
-  # Target Agent executes via local in-band IPMI (`ipmitool -I open`).
-  # There is no management-side BMC transport — power ON from a fully
-  # powered-off host is unavailable by design (agent is offline too).
+  # LEGACY PATH (oob_collection shadow/disabled only): map power commands to
+  # agent chassis-power actions — `stat` GETs /api/v1/hardware/power and
+  # mutations POST to it.  This endpoint exists only on pre-migration agents;
+  # once the fleet upgrades, this branch can never succeed — the OOB plane
+  # above is the production path.
   agent_action <- switch(cmd,
     "on"     = "on",
     "off"    = "off",

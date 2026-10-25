@@ -821,7 +821,7 @@ cops_sanitize_error <- function(x, max_len = 2000L) {
   # key=value / key: value secret shapes (passwords, tokens, communities,
   # private keys, BMC and enrollment material).  Case-insensitive; the key
   # tolerates prefixes like smtp_/mail_/bmc_ (word chars bind them together).
-  v <- gsub("(?i)\\b[A-Za-z0-9_]*(pass(word|wd)?|pwd|secret|token|api[-_ ]?key|apikey|authorization|credential|community|private[-_ ]?key|access[-_ ]?key|lanplus|enroll(ment)?[-_ ]?key)[A-Za-z0-9_]*[ \t]*[:=][ \t]*[^ \t,;\"']+",
+  v <- gsub("(?i)\\b[A-Za-z0-9_]*(pass(word|wd)?|pwd|secret|token|api[-_ ]?key|apikey|authorization|credential|community|private[-_ ]?key|access[-_ ]?key|enroll(ment)?[-_ ]?key)[A-Za-z0-9_]*[ \t]*[:=][ \t]*[^ \t,;\"']+",
             "[REDACTED]", v, perl = TRUE)
   # Enrollment/repo token shapes.
   v <- gsub("\\b(enr|repo)-[0-9A-Za-z]{16,}\\b", "\\1-[REDACTED]", v, perl = TRUE)

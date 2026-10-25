@@ -1,8 +1,12 @@
 """Compatibility payloads carried over from bin/cops-exporter.
 
 The legacy probe reuses the same shell program the old COPS SSH collector ran,
-so the node-side parsers in R/collect.R continue to work unchanged.  Local
-``ipmitool -I open`` avoids any BMC network fan-out from the management host.
+so the node-side parsers in R/collect.R continue to work unchanged.
+
+BMC data is NOT collected here: in-band IPMI is retired.  BMC sensor, SEL,
+FRU, chassis and power telemetry come from the management-side FreeIPMI
+out-of-band collector; this agent's payload keeps the ``ipmi`` record shape
+populated with an honest retired marker so old consumers degrade cleanly.
 """
 
 import glob
@@ -13,7 +17,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .util import b64, have, now_iso, run
 
-IPMI_TIMEOUT = 45
 SSH_TIMEOUT = 240
 SLURM_TIMEOUT = 300
 
@@ -112,130 +115,30 @@ done
 """
 
 
-# In-band SEL commands — identical to the COLLECT_COMMAND/CLEAR_COMMAND
-# strings cops-sel-live used to push over pdsh/SSH.  Output keeps the
-# __COPS_*__ markers so downstream parsers consume it unchanged.
-#
-# `-I open` is explicit so these commands can never select a network
-# interface from IPMI_* environment or ipmitool defaults — in-band only.
-SEL_COLLECT_SCRIPT = (
-    'sel_output=$(ipmitool -I open sel elist 2>&1); sel_rc=$?; '
-    'printf "%s\\n" "$sel_output"; '
-    'printf "__COPS_COLLECT_RC__=%s\\n" "$sel_rc"; exit "$sel_rc"')
-
-SEL_CLEAR_SCRIPT = (
-    'clear_output=$(ipmitool -I open sel clear 2>&1); clear_rc=$?; '
-    'printf "%s\\n" "$clear_output"; '
-    'printf "__COPS_CLEAR_RC__=%s\\n" "$clear_rc"; '
-    'if [ "$clear_rc" -ne 0 ]; then exit "$clear_rc"; fi; '
-    'attempt=0; verify_rc=1; remaining=unknown; '
-    'while [ "$attempt" -lt 8 ]; do sleep 2; '
-    'verify_output=$(ipmitool -I open sel elist 2>&1); verify_rc=$?; '
-    'if [ "$verify_rc" -eq 0 ]; then '
-    'remaining=$(printf "%s\\n" "$verify_output" | grep -F "|" | '
-    'grep -Eiv "log area (reset|cleared)|sel.*(reset|cleared)" | wc -l); '
-    'if [ "$remaining" -eq 0 ]; then printf "%s\\n" "$verify_output"; '
-    'printf "__COPS_VERIFY_RC__=0\\n"; exit 0; fi; fi; '
-    'attempt=$((attempt + 1)); done; printf "%s\\n" "$verify_output"; '
-    'printf "__COPS_VERIFY_RC__=%s\\n" "$verify_rc"; '
-    'printf "__COPS_REMAINING__=%s\\n" "$remaining"; exit 22')
-
-
-def ipmi_power_state(stdout, stderr, rc):
-    """Normalize ``ipmitool -I open chassis power status`` output.
-
-    In-band only — failures describe the LOCAL device/tool state, never a
-    network BMC: tool_missing, device_missing, permission_denied,
-    timeout, command_failed, unknown.
-    """
-    text = (stdout + "\n" + stderr).lower()
-    if "chassis power is on" in text:
-        return "on"
-    if "chassis power is off" in text:
-        return "off"
-    if rc == 124 or "timed out" in text or "timeout" in text:
-        return "timeout"
-    if "permission denied" in text:
-        return "permission_denied"
-    if "could not open device" in text or "no such device" in text or \
-            "cannot open" in text:
-        return "device_missing"
-    if "command not found" in text or "no such file" in text:
-        return "tool_missing"
-    if "not supported" in text or "not implemented" in text:
-        return "not_supported"
-    if "error" in text or "failed" in text or "unable" in text:
-        return "command_failed"
-    return "unknown"
-
-
-def run_ipmi_open(*args):
-    return run(["/usr/bin/timeout", str(IPMI_TIMEOUT), "/usr/bin/ipmitool",
-                "-I", "open"] + list(args), timeout=IPMI_TIMEOUT + 5)
-
-
-def _ipmi_probe_state():
-    """Pre-flight check for in-band IPMI before running ipmitool.
-
-    Returns a normalized power-state string (tool_missing,
-    device_missing, permission_denied) or "" when the local interface
-    looks usable.
-    """
-    if not have("ipmitool"):
-        return "tool_missing"
-    devices = []
-    for path in glob.glob("/dev/ipmi*"):
-        try:
-            if stat.S_ISCHR(os.stat(path).st_mode):
-                devices.append(path)
-        except OSError:
-            continue
-    if not devices:
-        return "device_missing"
-    if not any(os.access(d, os.R_OK | os.W_OK) for d in devices):
-        return "permission_denied"
-    return ""
-
-
 def collect_ipmi():
+    """Retired in-band IPMI record — the agent never runs IPMI.
+
+    Keeps the historical payload shape so old management consumers degrade
+    honestly: every section reports status 255 and `power` carries the
+    "not_supported" availability token.  Real BMC data is collected
+    out-of-band by the management-side FreeIPMI sweep.
+    """
     rec = {
-        "bmc_ip": "local",
-        "credential_profile": "open",
-        "power": "unknown",
+        "bmc_ip": "",
+        "credential_profile": "",
+        "power": "not_supported",
         "power_status": 255,
         "power_stdout_b64": "",
         "power_stderr_b64": "",
+        "retired": True,
+        "retired_reason":
+            "in-band IPMI retired — BMC telemetry is collected out-of-band",
     }
-    probe = _ipmi_probe_state()
-    if probe:
-        rec["power"] = probe
-        rc, out, err = 255, "", ""
-    else:
-        rc, out, err = run_ipmi_open("chassis", "power", "status")
-        rec["power"] = ipmi_power_state(out, err, rc)
-    rec["power_status"] = rc
-    rec["power_stdout_b64"] = b64(out)
-    rec["power_stderr_b64"] = b64(err)
-
-    if rec["power"] in ("on", "off"):
-        for key, subcmd in [
-            ("sdr", ["sdr", "list"]),
-            ("sensors", ["sdr", "type", "temperature"]),
-            ("fru", ["fru", "print", "0"]),
-            ("sel", ["sel", "elist", "last", "50"]),
-            ("mc_info", ["mc", "info"]),
-            ("dcmi_power", ["dcmi", "power", "reading"]),
-            ("psu", ["sdr", "type", "power supply"]),
-        ]:
-            rc, out, err = run_ipmi_open(*subcmd)
-            rec["%s_status" % key] = rc
-            rec["%s_stdout_b64" % key] = b64(out)
-            rec["%s_stderr_b64" % key] = b64(err)
-    else:
-        for key in ["sdr", "sensors", "fru", "sel", "mc_info", "dcmi_power", "psu"]:
-            rec["%s_status" % key] = 255
-            rec["%s_stdout_b64" % key] = ""
-            rec["%s_stderr_b64" % key] = ""
+    for key in ["sdr", "sensors", "fru", "sel", "mc_info", "dcmi_power",
+                "psu"]:
+        rec["%s_status" % key] = 255
+        rec["%s_stdout_b64" % key] = ""
+        rec["%s_stderr_b64" % key] = ""
     return rec
 
 

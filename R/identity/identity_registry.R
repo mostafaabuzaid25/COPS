@@ -512,9 +512,13 @@ cops_registry_schema <- function() {
 #           on agent_bmc_ip), and csv_sync_events becomes the durable
 #           outbox guaranteeing a committed placement change is followed
 #           by a racks.csv export even when the post-commit write fails.
+<<<<<<< live
 # v18 — one update channel.  The channel column stays for
 #           schema/back-compat; nothing downstream branches on it.
 COPS_REGISTRY_SCHEMA_VERSION <- 18L
+=======
+COPS_REGISTRY_SCHEMA_VERSION <- 16L
+>>>>>>> invworktree
 
 # Schema statements split by phase: tables first (IF NOT EXISTS is safe on
 # any vintage), then the destructive alias rebuild, THEN indexes — on a
@@ -766,6 +770,7 @@ cops_registry_init <- function(con = NULL) {
     cops_registry_migrate_v16(con)
   }
 
+<<<<<<< live
   # v17: profile/virtualization separation.  `vm-guest`, `hypervisor` and
   # `generic` retired as canonical profiles — stored effective profiles
   # carrying them are recomputed: a valid detected_profile wins, else the
@@ -796,6 +801,8 @@ cops_registry_init <- function(con = NULL) {
     cops_registry_migrate_v17(con)
   }
 
+=======
+>>>>>>> invworktree
   # 4) Indexes — LAST.  They must come after the alias rebuild AND the
   # additive column migrations: on a pre-v4 database update_jobs has no
   # parent_id yet, so creating idx_update_jobs_parent earlier aborts init
@@ -1494,9 +1501,15 @@ cops_asset_bmc_conflicts <- function(nb, exclude_asset_id = NULL,
     if (identical(nb, cops_bmc_ip_normalize(
         cops_or_dash(rows$bmc_ip[i], "")))) via <- c(via, "inventory")
     if (length(via)) {
+<<<<<<< live
       hn <- cops_or_dash(rows$inventory_name[i],
           cops_or_dash(rows$canonical_hostname[i],
                        cops_or_dash(rows$os_hostname[i], "")))
+=======
+      hn <- cops_or_dash(rows$canonical_hostname[i],
+          cops_or_dash(rows$os_hostname[i],
+                       cops_or_dash(rows$inventory_name[i], "")))
+>>>>>>> invworktree
       hits[[length(hits) + 1L]] <- data.frame(
         asset_id = rows$asset_id[i], hostname = hn,
         via = paste(via, collapse = "+"), stringsAsFactors = FALSE)
@@ -1674,6 +1687,7 @@ cops_csv_sync_path <- function(path = NULL) {
   now <- cops_registry_now()
   key <- substr(cops_registry_sha256(
     paste(path, op, actor, now, sep = "\u001f")), 1L, 32L)
+<<<<<<< live
   ok <- tryCatch({
     cops_registry_exec(con,
       "INSERT OR IGNORE INTO csv_sync_events
@@ -1689,6 +1703,16 @@ cops_csv_sync_path <- function(path = NULL) {
   # FALSE reports the durable outbox row was NOT queued — the caller can
   # fall back to its dirty stamp instead of trusting a converged export.
   invisible(isTRUE(ok))
+=======
+  tryCatch(cops_registry_exec(con,
+    "INSERT OR IGNORE INTO csv_sync_events
+       (event_key, path, status, attempts, actor, op, created_at,
+        updated_at)
+     VALUES (?, ?, 'pending', 0, ?, ?, ?, ?)",
+    list(key, path, actor, op, now, now)),
+    error = function(e) NULL)
+  invisible(TRUE)
+>>>>>>> invworktree
 }
 
 #' v16 backfill: the pre-v16 operator-owned bmc_ip becomes the canonical
@@ -1718,6 +1742,7 @@ cops_registry_migrate_v16 <- function(con) {
   if (isTRUE(n > 0L))
     .cops_csv_sync_event_tx(con, cops_csv_sync_path(NULL),
                             "v16-migration", "contract-upgrade")
+<<<<<<< live
   invisible(TRUE)
 }
 
@@ -1775,6 +1800,8 @@ cops_registry_migrate_v17 <- function(con) {
           error = function(e) NULL)
     }
   }
+=======
+>>>>>>> invworktree
   invisible(TRUE)
 }
 

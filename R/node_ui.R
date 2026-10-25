@@ -1802,17 +1802,28 @@ cops_power_label <- function(node) {
          "off"  = list(text = "POWER OFF", kind = "bad"),
          "rebooting" = list(text = "REBOOTING", kind = "warn"),
          "bmc_unreachable" = list(text = "BMC UNREACHABLE", kind = "warn"),
-         # In-band availability vocabulary — distinct from power readings.
+         # Out-of-band BMC availability vocabulary — distinct from power
+         # readings.  Collection happens over remote FreeIPMI LAN; failure
+         # states describe the BMC path, never a local IPMI device.
          "agent_offline" = list(text = "AGENT OFFLINE", kind = "warn"),
          "hardware_unavailable" = list(text = "HARDWARE UNAVAILABLE", kind = "warn"),
-         "oob_not_configured" = list(text = "NO OUT-OF-BAND PROVIDER", kind = "warn"),
-         "tool_missing" = list(text = "LOCAL IPMI TOOL MISSING", kind = "warn"),
-         "device_missing" = list(text = "LOCAL IPMI DEVICE MISSING", kind = "warn"),
-         "permission_denied" = list(text = "LOCAL IPMI PERMISSION DENIED", kind = "warn"),
-         "not_supported" = list(text = "LOCAL IPMI NOT SUPPORTED", kind = "warn"),
+         "oob_not_configured" = list(text = "NO BMC BINDING", kind = "warn"),
+         "bmc_not_mapped" = list(text = "BMC NOT MAPPED", kind = "warn"),
+         "credential_missing" = list(text = "MISSING CREDENTIAL PROFILE", kind = "warn"),
+         "authentication_failed" = list(text = "BMC AUTHENTICATION FAILED", kind = "warn"),
+         "insufficient_privilege" = list(text = "BMC PRIVILEGE INSUFFICIENT", kind = "warn"),
+         "connection_timeout" = list(text = "BMC TIMEOUT", kind = "warn"),
+         "bmc_busy" = list(text = "BMC BUSY", kind = "warn"),
+         "unsupported_capability" = list(text = "BMC CAPABILITY UNSUPPORTED", kind = "warn"),
+         "partial_response" = list(text = "BMC PARTIALLY AVAILABLE", kind = "warn"),
+         "tool_missing" = list(text = "FREEIPMI MISSING", kind = "warn"),
+         "device_missing" = list(text = "BMC PATH UNAVAILABLE", kind = "warn"),
+         "permission_denied" = list(text = "BMC PERMISSION DENIED", kind = "warn"),
+         "not_supported" = list(text = "BMC UNSUPPORTED", kind = "warn"),
          "unsupported" = list(text = "HARDWARE UNSUPPORTED", kind = "warn"),
-         "timeout" = list(text = "LOCAL IPMI TIMEOUT", kind = "warn"),
-         "command_failed" = list(text = "LOCAL IPMI FAILED", kind = "warn"),
+         "timeout" = list(text = "BMC TIMEOUT", kind = "warn"),
+         "command_failed" = list(text = "BMC QUERY FAILED", kind = "warn"),
+         "stale" = list(text = "BMC DATA STALE", kind = "warn"),
          list(text = "POWER STATE UNAVAILABLE", kind = "warn"))
 }
 

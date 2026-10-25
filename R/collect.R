@@ -1151,10 +1151,17 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
   }
 
   ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
-  previous_ipmi <- if (cops_fs_exists(ipmi_path)) tryCatch(
-    jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
-  ipmi_rec <- cops_ipmi_with_last_known(ipmi_rec, previous_ipmi)
-  cops_write_json_atomic(ipmi_rec, ipmi_path)
+  # Retired in-band lane: under oob_collection=enabled the per-domain ipmi
+  # record is owned by the FreeIPMI out-of-band collector — an agent payload
+  # (pre-migration agents still emit one) must never overwrite it.
+  oob_authoritative <- exists("cops_oob_collection_mode", mode = "function") &&
+    identical(cops_oob_collection_mode(), "enabled")
+  if (!oob_authoritative) {
+    previous_ipmi <- if (cops_fs_exists(ipmi_path)) tryCatch(
+      jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
+    ipmi_rec <- cops_ipmi_with_last_known(ipmi_rec, previous_ipmi)
+    cops_write_json_atomic(ipmi_rec, ipmi_path)
+  }
 
   # ----- SSH record ----------------------------------------------------------
   ssh_rec <- list(

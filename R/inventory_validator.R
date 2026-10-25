@@ -42,6 +42,14 @@ COPS_BMC_STATES <- c("ipmi_inband", "os_native", "open", "unsupported",
                      "permission_denied", "agent_offline",
                      "hardware_unavailable", "oob_not_configured",
                      "command_failed", "timeout", "unknown",
+                     # out-of-band FreeIPMI states (current production)
+                     "freeipmi_oob", "bmc_not_mapped", "credential_missing",
+                     "authentication_failed", "insufficient_privilege",
+                     "connection_timeout", "bmc_busy", "ipmi_2_0_unavailable",
+                     "unsupported_cipher_suite", "unsupported_capability",
+                     "partial_response", "protocol_error", "rate_limited",
+                     "collection_cancelled", "stale", "bmc_disabled",
+                     "circuit_open", "ready", "reachable", "collecting",
                      # retired transports — historical rows only
                      "lanplus", "redfish", "redfish_unavailable",
                      "bmc_unreachable", "-")
@@ -616,11 +624,11 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       # Retired transports: a live check value can no longer be produced —
       # flag so operators normalize the row to an in-band/OS-native label.
       issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_check",
-                          sprintf("BMC CHECK '%s' is a retired transport label; use ipmi_inband/os_native or an availability state", bmc_check))
+                          sprintf("BMC CHECK '%s' is a retired transport label; use freeipmi_oob/os_native or an availability state", bmc_check))
     } else if (bmc_check %in% c("ipmi_inband", "os_native", "bmc_unreachable")) {
       if (!nzchar(bmc_ip)) {
         issues <- cops_issue(issues, "info", row$line_no, hostname, "bmc_ip",
-                            sprintf("BMC CHECK '%s' — BMC IP is optional metadata under in-band collection", bmc_check))
+                            sprintf("BMC CHECK '%s' — BMC IP is optional metadata under this collection mode", bmc_check))
       }
     }
 

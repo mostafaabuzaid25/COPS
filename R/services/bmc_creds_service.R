@@ -343,10 +343,22 @@ cops_bmc_creds_test <- function(actor, asset, runner = NULL,
       status = "unavailable",
       detail = cops_or_dash(ep$cred$message, "no credential profile bound"))))
   }
-  res <- cops_oob_exec(ep, "power.status", timeout = timeout, runner = runner)
+  # Verification is a non-mutating BMC identity request (bmc-info) — it
+  # proves reachability + authentication without touching chassis state.
+  res <- cops_oob_exec(ep, "bmc.info", timeout = timeout, runner = runner)
   status <- if (isTRUE(res$ok)) "reachable" else switch(
-    cops_or_dash(res$error_code, "ipmi_command_failed"),
-    # out-of-band transport error codes
+    cops_or_dash(res$error_code, "unknown_failure"),
+    # normalized out-of-band failure taxonomy
+    authentication_failed = "authentication_failed",
+    insufficient_privilege = "authentication_failed",
+    unsupported_cipher_suite = "unreachable",
+    ipmi_2_0_unavailable = "unreachable",
+    bmc_not_mapped = "unavailable",
+    credential_missing = "unavailable",
+    unreachable = "unreachable",
+    connection_timeout = "timeout",
+    bmc_busy = "timeout",
+    # legacy aliases retained while the UI migrates
     lanplus_authentication_failed = "authentication_failed",
     lanplus_unreachable = "unreachable",
     operation_timeout = "timeout",

@@ -46,7 +46,7 @@ class ProfileTests(unittest.TestCase):
     def test_compute_collectors(self):
         cols = make_cfg("compute").collectors()
         for c in ("identity", "system", "cpu", "memory", "storage",
-                  "network", "services", "processes", "ipmi"):
+                  "network", "services", "processes", "hardware"):
             self.assertIn(c, cols)
         self.assertIn("slurm_local", cols)
 
@@ -86,7 +86,7 @@ class ProfileTests(unittest.TestCase):
         cols = make_cfg("generic").collectors()
         for c in ("system", "cpu", "memory", "storage", "network", "gpu",
                   "services", "processes", "users", "utilization",
-                  "inventory", "ipmi", "telemetry"):
+                  "inventory", "hardware", "telemetry"):
             self.assertIn(c, cols, "generic profile keeps exporter parity")
 
     def test_profile_invalid_falls_back(self):

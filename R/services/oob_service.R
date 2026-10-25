@@ -10,32 +10,36 @@
 # through a native VNC client, enabled ONLY by explicit VNC configuration
 # on the asset's bound credential profile — never inferred from vendor.
 #
-# This is NOT a telemetry path.  Normal collection stays on the verified-HTTPS
-# Target Agent; the provider is never invoked by the collector, never as a
-# fallback for an offline agent, never on a schedule, and never for
-# sensor/FRU/rack telemetry.  No user action -> no LANplus call.
+# The OOB CONTROL plane is operator-triggered only: power control, SOL, SEL
+# clear.  Read-only BMC telemetry flows through the scheduled out-of-band
+# collector (R/services/oob_collect_service.R) — a different authorization
+# boundary, never this one.  No user action -> no control-plane call.
 #
-#   User action -> capability/authorization -> CopsOobProvider -> ipmitool -I
-#   lanplus -> BMC
+#   User action -> capability/authorization -> CopsOobProvider
+#     -> CopsFreeIpmiAdapter -> IPMI 2.0 LAN -> BMC
 #
-# All LANplus execution funnels through cops_oob_exec(); nothing else in the
-# codebase may spawn ipmitool with a network interface.
+# All OOB execution funnels through cops_oob_exec() -> cops_freeipmi_exec();
+# nothing else in the codebase may spawn an IPMI process with a network
+# interface, and no path may construct argv outside the adapter.
 
-#' The ONLY ipmitool argument tails the provider may emit.  Anything not on
-#' this list cannot be constructed — the allowlist IS the command surface.
+#' The OOB operation allowlist — every entry names a FreeIPMI capability in
+#' COPS_FREEIPMI_OPS (R/services/freeipmi_service.R).  Anything not on this
+#' list cannot be constructed — the allowlist IS the command surface, and the
+#' adapter is the only place argv is built.  IPMI 2.0 LAN (driver LAN_2_0) is
+#' the transport; IPMI 1.5 (driver LAN) is a documented compatibility
+#' fallback selected by the binding's protocol field.
 COPS_OOB_LANPLUS_OPS <- list(
-  power.status   = c("chassis", "power", "status"),
-  power.on       = c("chassis", "power", "on"),
-  power.off      = c("chassis", "power", "off"),
-  power.reset    = c("chassis", "power", "reset"),
-  power.cycle    = c("chassis", "power", "cycle"),
-  sel.list       = c("sel", "list"),
-  sel.elist      = c("sel", "elist"),
-  sel.info       = c("sel", "info"),
-  sel.clear      = c("sel", "clear"),
-  sol.info       = c("sol", "info"),
-  sol.activate   = c("sol", "activate"),
-  sol.deactivate = c("sol", "deactivate")
+  bmc.info       = "bmc_info",
+  power.status   = "power_status",
+  power.on       = "power_on",
+  power.off      = "power_off",
+  power.reset    = "power_reset",
+  power.cycle    = "power_cycle",
+  sel.list       = "sel",
+  sel.elist      = "sel",
+  sel.info       = "sel_info",
+  sel.clear      = "sel_clear",
+  sol.deactivate = "sol_deactivate"
 )
 
 #' Power ops that mutate state (require confirmation + a journaled Job).
@@ -183,34 +187,33 @@ cops_oob_credential_lookup <- function(node, creds_path = NULL) {
 
 # --- the single execution boundary ------------------------------------------
 
-#' Normalize an ipmitool failure into a stable OOB error code.
+#' Normalize a FreeIPMI failure into a stable OOB error code.  Kept for
+#' result-shape compatibility — the canonical classification now lives in
+#' cops_freeipmi_classify(); this wrapper maps the adapter's normalized
+#' taxonomy onto the historical OOB vocabulary for legacy consumers.
 cops_oob_classify_error <- function(rc, text) {
   err <- tolower(paste(text, collapse = " "))
   if (grepl("already active|payload already|session already|in use", err)) {
     return("sol_already_active")
   }
-  if (grepl("authentication|incorrect password|invalid user|privilege|ra.ok|\bauth", err)) {
-    return("lanplus_authentication_failed")
-  }
-  if (grepl("timed out|timeout", err)) return("operation_timeout")
-  if (grepl("unable to establish|no route|unreachable|connection refused|cannot connect|failed to open|could not", err)) {
-    return("lanplus_unreachable")
-  }
-  if (grepl("not supported|not implemented|invalid command|not available", err)) {
-    return("sol_unavailable")
-  }
-  "ipmi_command_failed"
+  cops_freeipmi_classify(rc, err)
 }
 
-#' Run ONE allowlisted ipmitool lanplus operation.  This is the only place a
-#' network IPMI process is spawned.  The secret travels exclusively through
-#' the IPMI_PASSWORD environment variable (ipmitool -E): never on argv, never
-#' in the process list, never in logs.  `args` must be one of the
-#' COPS_OOB_LANPLUS_OPS entries — arbitrary subcommands cannot be injected.
+#' Run ONE allowlisted out-of-band operation through the FreeIPMI adapter.
+#' This is the only place the control plane reaches a BMC; the actual argv
+#' and credential-conf construction lives in cops_freeipmi_exec().
+#'
+#' Transport: remote IPMI 2.0 LAN (driver LAN_2_0) against the binding's
+#' explicit BMC endpoint — never localhost, never an in-band driver, never
+#' auto-probe.  Credentials travel in a per-execution 0600 freeipmi.conf —
+#' never on argv, never in env, never in logs.
+#'
+#' `runner` (injectable for tests) takes the adapter signature
+#' (tool, argv, timeout) -> list(rc=, out=, err=).
 cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
-  args <- COPS_OOB_LANPLUS_OPS[[op]]
-  if (is.null(args)) {
-    return(list(ok = FALSE, error_code = "ipmi_command_failed",
+  freeipmi_op <- COPS_OOB_LANPLUS_OPS[[op]]
+  if (is.null(freeipmi_op)) {
+    return(list(ok = FALSE, error_code = "unsupported_capability",
                 message = sprintf("operation %s is not on the OOB allowlist", op),
                 stdout = "", stderr = ""))
   }
@@ -220,34 +223,56 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
                 message = ep$cred$message %||% ep$message %||% "no OOB credential",
                 stdout = "", stderr = ""))
   }
-  if (!nzchar(ep$bmc_user)) {
+  if (!nzchar(cops_or_dash(ep$bmc_user, "")) &&
+      !nzchar(cops_or_dash(ep$cred$username, ""))) {
     return(list(ok = FALSE, error_code = "credential_missing",
                 message = "no BMC username is bound to this asset",
                 stdout = "", stderr = ""))
   }
-  argv <- c("-I", "lanplus", "-H", ep$bmc_ip, "-U", ep$bmc_user,
-            "-E", "-N", "5", "-R", "1", args)
-  # The runner is injectable so tests can exercise the full boundary without
-  # a real ipmitool binary or BMC.
-  if (is.null(runner)) {
-    runner <- function(argv, env, timeout) {
-      out <- tryCatch(
-        system2("ipmitool", argv, stdout = TRUE, stderr = TRUE,
-                env = env, timeout = timeout),
-        error = function(e) structure(conditionMessage(e), status = 127L))
-      list(rc = as.integer(attr(out, "status") %||% 0L), out = out)
-    }
+  # Assemble the canonical binding — protocol/cipher/privilege/port policy
+  # may be overridden per-asset in the node_credentials entry.
+  binding <- list(
+    hostname = cops_or_dash(ep$hostname, ""),
+    asset_id = cops_or_dash(ep$asset_id, ""),
+    bmc_ip   = ep$bmc_ip,
+    bmc_port = 623L,
+    protocol = "ipmi20",
+    enabled  = TRUE)
+  if (exists(".cops_bmc_binding_overrides", mode = "function")) {
+    ov <- tryCatch(.cops_bmc_binding_overrides(binding$hostname),
+                   error = function(e) list())
+    for (f in names(ov)) binding[[f]] <- ov[[f]]
   }
-  env <- c(paste0("IPMI_PASSWORD=", ep$cred$password))
-  res <- runner(argv, env, timeout)
+  # Control ops need at least operator privilege on the BMC account; the
+  # adapter enforces the floor — an explicit user-level profile is refused,
+  # never silently escalated.
+  spec <- COPS_FREEIPMI_OPS[[freeipmi_op]]
+  binding$privilege <- if (isTRUE(spec$control)) "operator" else "user"
+  if (nzchar(cops_or_dash(ov$privilege, ""))) binding$privilege <- ov$privilege
+  cred <- ep$cred
+  if (!nzchar(cops_or_dash(cred$username, ""))) {
+    cred$username <- ep$bmc_user
+  }
+  res <- cops_freeipmi_exec(binding, cred, freeipmi_op,
+                            timeout = timeout, runner = runner)
   ep$cred$password <- NULL   # minimize secret lifetime in R memory
-  if (res$rc == 0L) {
-    return(list(ok = TRUE, stdout = paste(res$out, collapse = "\n"),
-                stderr = "", error_code = ""))
+  if (!isTRUE(res$ok)) {
+    return(list(ok = FALSE, error_code = res$error_code,
+                message = res$message, stdout = "", stderr = res$stderr))
   }
-  list(ok = FALSE, error_code = cops_oob_classify_error(res$rc, res$out),
-       message = paste(res$out, collapse = "\n"),
-       stdout = "", stderr = paste(res$out, collapse = "\n"))
+  # Normalize stdout to the historical contract where consumers parse it:
+  #   power.status -> "Chassis Power is on|off"
+  #   sel.list/elist -> "record_id | timestamp | sensor | event" lines
+  stdout <- res$stdout
+  if (identical(freeipmi_op, "power_status")) {
+    p <- cops_freeipmi_parse_power_status(stdout, binding$bmc_ip)
+    stdout <- sprintf("Chassis Power is %s", p$power)
+  } else if (identical(freeipmi_op, "sel")) {
+    parsed <- cops_freeipmi_parse_sel(stdout)
+    if (length(parsed$events)) stdout <- parsed$raw
+  }
+  list(ok = TRUE, stdout = stdout, stderr = res$stderr,
+       error_code = "", duration_ms = res$duration_ms %||% 0)
 }
 
 # --- capability model --------------------------------------------------------
@@ -338,7 +363,7 @@ cops_oob_capabilities <- function(node, actor = NULL) {
   names(detail) <- vapply(detail, `[[`, "", "name")
   caps <- names(detail)[vapply(detail, function(d) isTRUE(d$available), logical(1))]
 
-  list(provider = "lanplus",
+  list(provider = "freeipmi",
        available = isTRUE(ep$ok),
        agent = agent_state,
        bmc = if (isTRUE(ep$ok)) ep$bmc_ip else "",
@@ -653,8 +678,10 @@ cops_oob_journal <- function(type, node, op, actor, status, message,
   }
   job <- list(
     id = id, job_id = id, type = type, target = node,
-    command = sprintf("ipmitool -I lanplus %s",
-                      paste(COPS_OOB_LANPLUS_OPS[[op]], collapse = " ")),
+    command = sprintf("freeipmi %s %s",
+                      cops_or_dash(COPS_FREEIPMI_OPS[[
+                        cops_or_dash(COPS_OOB_LANPLUS_OPS[[op]], "")]]$tool,
+                        "?"), op),
     actor = actor, requested_by = actor, request_id = request_id,
     status = status, state = status, progress = if (status %in% "done") 1 else 0,
     message = message, created_at = Sys.time(), started_at = Sys.time(),
@@ -740,7 +767,7 @@ cops_oob_power <- function(node, action, actor = "", request_id = "",
     state <- cops_ipmi_power_state(res$stdout)
   }
   list(ok = TRUE, data = list(raw = res$stdout, state = state,
-                              provider = "lanplus", bmc = ep$bmc_ip,
+                              provider = "freeipmi", bmc = ep$bmc_ip,
                               asset_id = ep$asset_id, request_id = request_id))
 }
 
@@ -813,7 +840,7 @@ cops_oob_sel_list <- function(node, actor = "", elist = TRUE, runner = NULL) {
                      logical(1)))
   list(ok = TRUE, data = list(status = "ok", events = events,
                               entries = length(events), raw = res$stdout,
-                              source = "lanplus_oob", provider = "lanplus",
+                              source = "freeipmi_oob", provider = "freeipmi",
                               bmc = ep$bmc_ip, critical = crit,
                               warning = warn,
                               collected_at = cops_timestamp()))
@@ -864,7 +891,7 @@ cops_oob_sel_clear <- function(node, actor = "", request_id = "", runner = NULL)
   cops_oob_audit(actor, node, "sel.clear",
                  if (isTRUE(res$ok)) "ok" else "error", ep, res$message)
   if (!isTRUE(res$ok)) return(cops_error(res$error_code, res$message))
-  list(ok = TRUE, data = list(raw = res$stdout, provider = "lanplus",
+  list(ok = TRUE, data = list(raw = res$stdout, provider = "freeipmi",
                               request_id = request_id))
 }
 
@@ -889,24 +916,37 @@ cops_oob_sol_launcher <- function(ep, creds_path) {
   paste0(
     "#!/usr/bin/env bash\n",
     "set -u\n",
-    "export IPMI_PASSWORD=\"$(python3 - ", shQuote(creds_path), " ",
-    shQuote(profile), " <<'COPSPY'\n",
-    "import json, sys\n",
+    "CONFDIR=$(mktemp -d /tmp/cops-sol-conf-XXXXXXXX)\n",
+    "chmod 700 \"$CONFDIR\"\n",
+    "trap 'rm -rf \"$CONFDIR\"' EXIT\n",
+    "CONF=\"$CONFDIR/freeipmi.conf\"\n",
+    "umask 077\n",
+    "python3 - ", shQuote(creds_path), " ", shQuote(profile), " \"$CONF\" <<'COPSPY'\n",
+    "import json, sys, os\n",
     "try:\n",
     "    cfg = json.load(open(sys.argv[1]))\n",
     "    pid = sys.argv[2]\n",
+    "    out = sys.argv[3]\n",
     "    prof = {}\n",
     "    for p in cfg.get('profiles', []):\n",
     "        if p.get('id') == pid:\n",
     "            prof = p\n",
     "            break\n",
-    "    sys.stdout.write(str(prof.get('password') or cfg.get('password') or ''))\n",
+    "    user = str(prof.get('username') or cfg.get('username') or '')\n",
+    "    pw = str(prof.get('password') or cfg.get('password') or '')\n",
+    "    kg = str(prof.get('k_g') or cfg.get('k_g') or '')\n",
+    "    lines = ['username %s' % user, 'password %s' % pw,\n",
+    "             'privilege-level OPERATOR']\n",
+    "    if kg:\n",
+    "        lines.append('k_g %s' % kg)\n",
+    "    open(out, 'w').write('\\n'.join(lines) + '\\n')\n",
+    "    os.chmod(out, 0o600)\n",
     "except Exception:\n",
     "    pass\n",
     "COPSPY\n",
-    ")\"\n",
-    "exec ipmitool -I lanplus -H ", shQuote(ep$bmc_ip),
-    " -U ", shQuote(ep$bmc_user), " -E -N 5 -R 1 sol activate\n")
+    "exec ipmiconsole -h ", shQuote(ep$bmc_ip),
+    " -D LAN_2_0 --disable-auto-probe --config-file \"$CONF\"",
+    " --serial-keepalive\n")
 }
 
 #' Start an interactive SOL session for a node through the LANplus provider.
@@ -968,7 +1008,7 @@ cops_oob_sol_start <- function(node, actor = "") {
                     "-x", "200", "-y", "50",
                     paste0("bash ", shQuote(launcher))),
           stdout = FALSE, stderr = FALSE, wait = TRUE)
-  # Give ipmitool a moment to negotiate, then classify the early pane output.
+  # Give ipmiconsole a moment to negotiate, then classify the early pane output.
   Sys.sleep(2)
   early <- tryCatch(cops_sol_capture(node), error = function(e) "")
   early_txt <- tolower(cops_or_dash(early, ""))
@@ -995,7 +1035,7 @@ cops_oob_sol_start <- function(node, actor = "") {
   }
   cops_oob_audit(actor, cops_oob_node_name(node), "sol.activate", "ok", ep)
   list(ok = TRUE, session = session, state = "connected",
-       provider = "lanplus", bmc = ep$bmc_ip)
+       provider = "freeipmi", bmc = ep$bmc_ip)
 }
 
 #' One-shot `sol deactivate` — used by the authorized "kill the existing
@@ -1012,7 +1052,7 @@ cops_oob_sol_deactivate <- function(node, actor = "", runner = NULL) {
   cops_oob_audit(actor, node, "sol.deactivate",
                  if (isTRUE(res$ok)) "ok" else "error", ep, res$message)
   if (!isTRUE(res$ok)) return(cops_error(res$error_code, res$message))
-  list(ok = TRUE, data = list(raw = res$stdout, provider = "lanplus"))
+  list(ok = TRUE, data = list(raw = res$stdout, provider = "freeipmi"))
 }
 
 #' Verified BMC web URL for an asset — generic, vendor-neutral.  This is

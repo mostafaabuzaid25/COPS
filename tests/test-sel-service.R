@@ -98,7 +98,7 @@ oob_state$clears <- 0L
 oob_read <- function(n) {
   oob_state$reads <- oob_state$reads + 1L
   list(ok = TRUE, data = list(status = "ok", events = events1, entries = 1L,
-                              source = "lanplus_oob",
+                              source = "freeipmi_oob",
                               collected_at = cops_timestamp()))
 }
 oob_read_fail <- function(n) {
@@ -153,9 +153,9 @@ res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
 expect(isTRUE(res$ok), "OOB fallback read succeeds when agent is offline")
 expect(oob_state$reads == 1L, "exactly one LANplus read is attempted")
 expect(identical(res$data$source_type, "oob") &&
-       identical(res$data$transport, "lanplus") &&
-       identical(res$data$source_label, "OOB LANPLUS"),
-       "fallback read is stamped source=oob transport=lanplus")
+       identical(res$data$transport, "freeipmi_oob") &&
+       identical(res$data$source_label, "OOB FreeIPMI"),
+       "fallback read is stamped source=oob transport=freeipmi_oob")
 expect(identical(res$data$fallback_from, "agent_offline"),
        "fallback result records which agent failure triggered it")
 
@@ -183,8 +183,8 @@ res <- cops_svc_sel_read("node01", actor = "operator", use_cache = FALSE,
 expect(isTRUE(res$ok) && oob_state$reads == 1L,
        "oob_first serves the read over LANplus")
 expect(identical(res$data$source_type, "oob") &&
-       identical(res$data$transport, "lanplus"),
-       "oob_first result is stamped source=oob transport=lanplus")
+       identical(res$data$transport, "freeipmi_oob"),
+       "oob_first result is stamped source=oob transport=freeipmi_oob")
 
 # oob_first: OOB failure falls back to the agent exactly once
 agent_calls <- new.env(); agent_calls$n <- 0L
@@ -323,7 +323,7 @@ expect(identical(res2$data$source_type, "agent"),
 # --- provenance propagation through the cached snapshot path ------------------
 cops_cached_sel <- function(node) list(ok = TRUE, data = list(
   status = "ok", events = list(), entries = 0L, source = "snapshot",
-  source_type = "oob", transport = "lanplus", source_label = "OOB LANPLUS",
+  source_type = "oob", transport = "freeipmi_oob", source_label = "OOB FreeIPMI",
   collected_at = cops_timestamp(), cached = TRUE))
 res <- cops_svc_sel_read("node01", actor = "operator", use_cache = TRUE,
                          publish = FALSE)

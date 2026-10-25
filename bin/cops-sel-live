@@ -1,24 +1,20 @@
 #!/bin/bash
 #
-# cops-sel-live — refresh or clear data-center SEL through the compute-node OS.
+# cops-sel-live — fleet SEL refresh/clear.
 #
 # Usage: cops-sel-live [--clear]
 #   --clear  Archive current evidence, clear every reachable SEL, verify that
 #            only the expected reset record remains, and publish fresh data.
 #
-# The cluster head supplies Slurm node names and the in-band fan-out both go
-# over the Target Agent HTTP API — no SSH/pdsh transport remains.
+# TRANSPORTS under oob_collection=enabled (production): refresh dispatches
+# to the FreeIPMI out-of-band sweep (bin/cops-oob-collect --sel); --clear
+# runs cops_svc_sel_clear per asset, which uses the authorized OOB control
+# plane (ipmi-sel --clear) with evidence archive + journal + audit.
 #
-# TRANSPORTS: agent-primary.  Each node's own agent runs `ipmitool -I open`
-# locally (SEL_COLLECT_SCRIPT / SEL_CLEAR_SCRIPT).  This is an explicit
-# operator-triggered job (never scheduled telemetry), so a node whose agent
-# leg fails gets ONE backend fallback attempt through the unified SEL
-# service (`cops-collect sel`/`sel-clear` → cops_svc_sel_read/clear): the
-# service re-checks the agent, then — only for fallback-eligible failures —
-# runs the LANplus OOB provider (verified endpoint + bound credential +
-# oob.sel.* permission on COPS_ACTOR).  There is no second LANplus collector
-# implementation here; the fallback reuses the service wholesale.  Nodes
-# that fail both sources stay honestly marked failed/stale.
+# LEGACY path (oob_collection=shadow/disabled only): the agent-primary
+# fan-out below runs each node's own in-band SEL command and falls back
+# once through the unified SEL service.  It exists solely for the migration
+# window and is unreachable once the site cuts over.
 
 set -euo pipefail
 
@@ -38,6 +34,27 @@ elif [ "$#" -gt 0 ]; then
   echo "Usage: cops-sel-live [--clear]" >&2
   exit 64
 fi
+
+# Out-of-band collection is the production BMC transport: when the site has
+# cut over (oob_collection=enabled), the fleet SEL refresh is the FreeIPMI
+# sweep and --clear fans out through the unified SEL service — the service's
+# retired-agent path routes every clear to the OOB control plane (with its
+# own evidence-archive + journal + audit discipline).  The legacy
+# agent-primary script below only runs in shadow/disabled migration mode.
+_oob_mode="${COPS_OOB_COLLECTION:-}"
+if [ -z "$_oob_mode" ]; then
+  _oob_mode=$(sed -n 's/^[[:space:]]*oob_collection[[:space:]]*:[[:space:]]*"\?\([A-Za-z_-]*\)"\?.*/\1/p' \
+    "${COPS_SITE_CONFIG:-$APP_DIR/config/site.yml}" 2>/dev/null | head -n1)
+fi
+case "${_oob_mode,,}" in
+  ""|enabled)
+    if [ "$ACTION" = "refresh" ]; then
+      exec "$APP_DIR/bin/cops-oob-collect" --sel
+    fi
+    SEL_VIA_SERVICE=1
+    ;;
+  *) SEL_VIA_SERVICE=0 ;;
+esac
 
 AGENT_PORT="${COPS_AGENT_PORT:-${COPS_EXPORTER_PORT:-3835}}"
 
@@ -149,6 +166,34 @@ fi
 # each node runs the collect/clear command locally (SEL_COLLECT_SCRIPT /
 # SEL_CLEAR_SCRIPT — `ipmitool -I open`, in-band only) and returns the raw
 # output with __COPS_*__ markers intact.
+
+if [ "${SEL_VIA_SERVICE:-0}" = "1" ]; then
+  # --clear under oob_collection=enabled: one service dispatch per asset.
+  # cops_svc_sel_clear() archives evidence, journals the job, executes the
+  # FreeIPMI clear and verifies — the agent in-band leg is retired, so this
+  # loop never touches a node OS or local ipmitool.
+  mapfile -t SEL_NODES < <(python3 - "$SNAPSHOT" <<'PYNODES'
+import json, sys
+try:
+    snap = json.load(open(sys.argv[1]))
+    nodes = (snap.get("nodes") or snap.get("data", {}).get("nodes") or {})
+    for name in sorted(nodes):
+        if name:
+            print(name)
+except Exception:
+    pass
+PYNODES
+)
+  fails=0
+  for node in "${SEL_NODES[@]}"; do
+    if ! "$APP_DIR/bin/cops-collect" sel-clear "$node"; then
+      echo "[cops-sel-live] $node: service clear failed" >&2
+      fails=$((fails + 1))
+    fi
+  done
+  echo "[cops-sel-live] clear sweep complete: ${#SEL_NODES[@]} node(s), $fails failure(s)"
+  exit $((fails > 0))
+fi
 
 PIDS=""
 cluster_index=0

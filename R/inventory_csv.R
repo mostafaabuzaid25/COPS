@@ -161,6 +161,25 @@ cops_inventory_frame_strip_bmc <- function(frame, current = NULL) {
 # Import — 4-column contract, all-or-nothing
 # ---------------------------------------------------------------------------
 
+<<<<<<< live
+=======
+#' Read a racks.csv (4-column contract) into the canonical frame shape.
+#' Maps KH/RU/H -> rack/ru/height; returns NULL on a header mismatch —
+#' a 5-column file (the retired contract) or an 8-column legacy file
+#' both fail the identical() check and surface as NULL.
+cops_racks_csv_read <- function(path) {
+  if (!file.exists(path)) return(NULL)
+  df <- tryCatch(utils::read.csv(path, stringsAsFactors = FALSE,
+                                 colClasses = "character",
+                                 check.names = FALSE),
+                 error = function(e) NULL)
+  if (is.null(df)) return(NULL)
+  if (!identical(names(df), COPS_RACKS_CSV_COLUMNS)) return(NULL)
+  df$ru <- df$RU; df$height <- df$H; df$rack <- df$KH
+  df
+}
+
+>>>>>>> invworktree
 #' Import a 4-column racks.csv into rack_placements.
 #' dry_run=TRUE (default) validates + reports only.  With dry_run=FALSE the
 #' placements are applied inside one transaction through the same
@@ -404,7 +423,10 @@ cops_racks_csv_import <- function(path, actor = "operator",
   sync <- cops_csv_sync_process(NULL, con = con, allow_empty = TRUE)
   rep$applied <- TRUE
   rep$csv_exported <- isTRUE(sync$ok)
+<<<<<<< live
   rep$history_failed <- hist_failed
+=======
+>>>>>>> invworktree
   rep
 }
 
@@ -500,7 +522,11 @@ cops_csv_sync_process <- function(path = NULL, con = NULL, lock = TRUE,
        WHERE id IN (%s)",
       paste(claimed, collapse = ",")),
       list(status, err_v, cops_registry_now(), proc_v)),
+<<<<<<< live
       error = function(e) cops_swallow_log("csv sync finish", e))
+=======
+      error = function(e) NULL)
+>>>>>>> invworktree
     invisible(TRUE)
   }
   release <- function() {
@@ -511,8 +537,12 @@ cops_csv_sync_process <- function(path = NULL, con = NULL, lock = TRUE,
       "UPDATE csv_sync_events SET status = 'pending',
           attempts = attempts - 1, updated_at = ?
        WHERE id IN (%s)", paste(claimed, collapse = ",")),
+<<<<<<< live
       list(cops_registry_now())), error = function(e)
         cops_swallow_log("csv sync release", e))
+=======
+      list(cops_registry_now())), error = function(e) NULL)
+>>>>>>> invworktree
     invisible(TRUE)
   }
 

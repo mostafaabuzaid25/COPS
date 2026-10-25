@@ -331,12 +331,12 @@ cops_config_collection_ui <- function() {
       ),
       uiOutput("cfg_cluster_form")
     ),
-    cops_config_panel("In-band hardware coverage",
-      subtitle = "Hardware telemetry (power, sensors, SEL, FRU) is collected on each node by its Target Agent via local in-band IPMI and OS-native sources. There is no management-side BMC transport.",
+    cops_config_panel("Out-of-band hardware collection",
+      subtitle = "Hardware telemetry (identity, chassis, sensors, SEL, FRU, DCMI) is collected by the COPS management services over remote IPMI 2.0 LAN via GNU FreeIPMI — directly to each asset's bound BMC endpoint, never through the node OS or Target Agent.",
       icon_name = "microchip",
       div(class = "cops-muted",
-        "Nodes whose agent is offline report hardware as unavailable — no out-of-band provider is configured. Use FETCH DATA for a full fleet sweep."),
-      uiOutput("cfg_inband_summary")
+        "Every collected asset resolves to an explicit BMC binding and credential profile. A BMC that is unreachable or unbound reports its own honest state; one failure never fails the fleet."),
+      uiOutput("cfg_oob_summary")
     ))
 }
 

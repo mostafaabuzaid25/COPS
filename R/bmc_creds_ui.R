@@ -411,7 +411,7 @@ cops_bmc_creds_server <- function(input, output, session,
                      paste0(" · ", pid)),
           ),
         tags$td(menu_wrap(a,
-          actionButton(paste0("bmc_cred_test__", a), "Test",
+          actionButton(paste0("bmc_cred_test__", a), "Verify BMC connection",
                        class = "btn btn-xs btn-default cops-row-menu-item",
                        role = "menuitem"),
           actionButton(paste0("bmc_cred_test_vnc__", a), "Test VNC",
@@ -475,14 +475,16 @@ cops_bmc_creds_server <- function(input, output, session,
             details = list(Asset = asset,
               `Current profile` = if (nzchar(pid)) pid else "—"))
         })
-        # TEST is read-only (chassis power status) — never mutating.
+        # VERIFY is read-only: authenticates to the selected BMC with the
+        # bound credential profile and issues one non-mutating identity
+        # request (bmc-info).  It never mutates chassis or BMC state.
         reg_button_observer(paste0("bmc_cred_test__", asset), {
           if (!can_manage()) {
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
           }
           status(list(ok = TRUE,
-                      message = sprintf("Testing '%s' (read-only chassis power status)…",
+                      message = sprintf("Verifying '%s' — authenticating to its BMC and running a non-mutating identity request…",
                                         asset)))
           res <- tryCatch(
             cops_bmc_creds_test(cops_or_dash(session_user(), ""), asset,

@@ -1,0 +1,138 @@
+#!/usr/bin/env Rscript
+# cops-oob-collect — centralized out-of-band BMC collection sweep.
+#
+# Reads every managed asset's canonical BMC binding, resolves the bound
+# credential profile, and runs read-only FreeIPMI queries (bmc-info,
+# ipmi-chassis status, ipmi-sensors, ipmi-fru, ipmi-sel, ipmi-dcmi,
+# ipmipower --stat) over remote IPMI 2.0 LAN.  Records land in
+# <collection_dir>/ipmi/<asset>.json with provenance bmc_check=freeipmi_oob
+# — the same domain file the merge/render path already consumes — plus
+# per-binding contact state under <collection_dir>/oob/.
+#
+# This sweeper is strictly read-only: the op set is intersected with
+# COPS_FREEIPMI_READ_OPS inside the service; power/SEL-clear/config calls
+# can never be emitted from this process.
+#
+# Usage:
+#   cops-oob-collect              full read-only sweep (default)
+#   cops-oob-collect --sel        SEL-only sweep
+#   cops-oob-collect --identity   bmc-info/chassis only (canary verification)
+#   cops-oob-collect --status     print last-run summary, exit
+#
+# Cancellation: create $COPS_OOB_COLLECT_CANCEL (default
+# <collection_dir>/oob/CANCEL) to stop the sweep safely between targets.
+
+args <- commandArgs(trailingOnly = TRUE)
+mode <- "full"
+if ("--sel" %in% args) mode <- "sel"
+if ("--identity" %in% args) mode <- "identity"
+if ("--status" %in% args) mode <- "status"
+
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg)) sub("^--file=", "", file_arg[1]) else file.path(getwd(), "bin", "cops-oob-collect")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
+Sys.setenv(COPS_BASE = base)
+
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "startup_guard.R"))
+cops_production_guard()
+source(file.path(base, "R", "auth.R"))
+source(file.path(base, "R", "retired_assets.R"))
+source(file.path(base, "R", "api_client.R"))
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "inventory.R"))
+source(file.path(base, "R", "service_catalog.R"))
+source(file.path(base, "R", "collect.R"))
+source(file.path(base, "R", "cache.R"))
+source(file.path(base, "R", "snapshot_history.R"))
+source(file.path(base, "R", "power_safety.R"))
+source(file.path(base, "R", "auth_storage.R"))
+source(file.path(base, "R", "auth_identity.R"))
+source(file.path(base, "R", "auth_config.R"))
+source(file.path(base, "R", "auth_sessions.R"))
+source(file.path(base, "R", "auth_audit.R"))
+source(file.path(base, "R", "auth_access.R"))
+source(file.path(base, "R", "auth_password.R"))
+source(file.path(base, "R", "auth", "permissions.R"))
+source(file.path(base, "R", "auth_permissions.R"))
+source(file.path(base, "R", "identity", "identity_registry.R"))
+source(file.path(base, "R", "identity", "identity_resolver.R"))
+source(file.path(base, "R", "asset_lifecycle.R"))
+source(file.path(base, "R", "identity", "identity_correlation.R"))
+source(file.path(base, "R", "identity", "identity_discovery.R"))
+source(file.path(base, "R", "profile_registry.R"))
+source(file.path(base, "R", "rack_config.R"))
+source(file.path(base, "R", "job_store.R"))
+source(file.path(base, "R", "agent_store.R"))
+source(file.path(base, "R", "services", "agent_service.R"))
+source(file.path(base, "R", "services", "agent_release_policy.R"))
+source(file.path(base, "R", "services", "agent_update_service.R"))
+source(file.path(base, "R", "services", "identity_service.R"))
+source(file.path(base, "R", "inventory_validator.R"))
+source(file.path(base, "R", "inventory_live_sync.R"))
+source(file.path(base, "R", "services", "freeipmi_service.R"))
+source(file.path(base, "R", "services", "oob_service.R"))
+source(file.path(base, "R", "services", "oob_collect_service.R"))
+
+fmt_count <- function(x) formatC(x, format = "d")
+
+if (identical(mode, "status")) {
+  p <- file.path(Sys.getenv("COPS_COLLECTION_DIR",
+                            "/etc/cops-hpc-ops/collection"),
+                 "oob", "last-run.json")
+  if (file.exists(p)) cat(readLines(p, warn = FALSE), sep = "\n")
+  quit(save = "no", status = 0)
+}
+
+if (!isTRUE(cops_oob_collection_enabled())) {
+  cat("[cops-oob-collect] oob_collection is disabled — nothing to do\n")
+  quit(save = "no", status = 0)
+}
+
+cfg <- cops_oob_collection_config()
+ops <- switch(mode,
+  sel      = c("sel", "sel_info"),
+  identity = c("bmc_info", "chassis", "power_status"),
+  COPS_FREEIPMI_READ_OPS)
+
+origin <- Sys.getenv("COPS_COLLECTION_ORIGIN", "scheduled")
+cancel_file <- Sys.getenv(
+  "COPS_OOB_COLLECT_CANCEL",
+  file.path(Sys.getenv("COPS_COLLECTION_DIR",
+                       "/etc/cops-hpc-ops/collection"), "oob", "CANCEL"))
+
+cat(sprintf("[cops-oob-collect] sweep starting: mode=%s workers=%d timeout=%ds\n",
+            mode, cfg$workers, cfg$timeout_sec))
+
+res <- cops_oob_collect_fleet(
+  origin = origin, cancel_file = cancel_file,
+  worker_fn = function(binding, creds_path, cfg) {
+    cops_oob_collect_asset(binding, creds_path = creds_path,
+                           ops = ops, timeout = cfg$timeout_sec,
+                           retries = cfg$retries)
+  })
+
+# Publish: rebuild the merged snapshot so the fresh OOB records are visible
+# to every consumer (merge owns its own short lease internally).
+if (exists("cops_merge_collection", mode = "function")) {
+  tryCatch(cops_merge_collection(), error = function(e)
+    cat(sprintf("[cops-oob-collect] merge deferred: %s\n",
+                conditionMessage(e))))
+}
+
+codes <- vapply(res$results %||% list(), function(r)
+  cops_or_dash(r$code, "unknown_failure"), character(1))
+cat(sprintf(paste0(
+  "[cops-oob-collect] done: total=%s collected=%s partial=%s failed=%s ",
+  "skipped=%s cancelled=%s\n"),
+  fmt_count(res$total), fmt_count(res$collected), fmt_count(res$partial),
+  fmt_count(res$failed), fmt_count(res$skipped),
+  if (isTRUE(res$cancelled)) "yes" else "no"))
+if (length(codes)) {
+  by <- sort(table(codes), decreasing = TRUE)
+  for (nm in names(by)) {
+    cat(sprintf("  %-24s %s\n", nm, fmt_count(by[[nm]])))
+  }
+}
+quit(save = "no", status = if (isTRUE(res$ok)) 0L else 1L)

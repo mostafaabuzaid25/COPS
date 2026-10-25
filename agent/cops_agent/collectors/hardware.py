@@ -1,28 +1,18 @@
-"""In-band hardware acquisition for the COPS Target Agent.
+"""OS-native hardware acquisition for the COPS Target Agent.
 
 COPS asks the agent for CAPABILITIES and DATA; this module is the ONLY
-place provider details (OS-native sources, ipmitool invocations) live.
+place provider details live.
 
 Provider order per capability:
 
     1. OsNativeProvider     — /proc, /sys, hwmon for facts the OS already
        knows (system inventory, temperatures, sensor readings).
-    2. IpmiInbandProvider   — local in-band IPMI via
-       ``ipmitool -I open`` (OpenIPMI device interface).
 
-There is NO network BMC transport anywhere in this path — no
-``-I lanplus``, no ``-H <bmc-ip>``, no out-of-band client of any kind.
-A future dedicated COPS OOB provider (``CopsOobProvider``) can extend the
-provider list without changing consumers; nothing of the sort exists
-today.
-
-Provider availability is reported with normalized states:
-
-    AVAILABLE, NOT_SUPPORTED, DEVICE_MISSING, PERMISSION_DENIED,
-    TOOL_MISSING, TIMEOUT, COMMAND_FAILED
-
-so the management layer can distinguish "ipmitool not installed" from
-"no /dev/ipmi device" from "permission denied" without parsing stderr.
+There is NO IPMI path anywhere in this agent — no in-band ``ipmitool``
+invocation, no network BMC transport, no ``-H <bmc-ip>`` client of any
+kind.  BMC sensor, SEL, FRU, chassis and power data are collected
+out-of-band by the management-side FreeIPMI collector over remote IPMI
+LAN; the agent's contract is OS and workload telemetry only.
 
 Every capability result carries provenance — ``provider``, ``transport``
 and ``detail`` — so consumers can tell exactly which local mechanism
@@ -31,9 +21,8 @@ produced the data.
 
 import glob
 import os
-import stat
 
-from ..util import api, have, now_iso, run, to_num
+from ..util import api, now_iso, to_num
 
 # Capabilities the hardware API can serve.  Each maps to one or more
 # provider implementations below.
@@ -51,47 +40,6 @@ STATE_PERMISSION_DENIED = "permission_denied"
 STATE_TOOL_MISSING = "tool_missing"
 STATE_TIMEOUT = "timeout"
 STATE_COMMAND_FAILED = "command_failed"
-
-_IPMITOOL_TIMEOUT_RC = 124
-
-
-def _classify_ipmi_failure(rc, err):
-    """Map an ipmitool -I open failure to a normalized state."""
-    text = (err or "").lower()
-    if rc == _IPMITOOL_TIMEOUT_RC or "timed out" in text or \
-            "timeout" in text:
-        return STATE_TIMEOUT
-    if "permission denied" in text or "could not open" in text and \
-            "permission" in text:
-        return STATE_PERMISSION_DENIED
-    if "no such device" in text or "could not open device" in text or \
-            "no device" in text or "cannot open" in text:
-        return STATE_DEVICE_MISSING
-    if "not supported" in text or "not implemented" in text:
-        return STATE_NOT_SUPPORTED
-    return STATE_COMMAND_FAILED
-
-
-def _ipmi_device_state():
-    """Classify the local OpenIPMI device nodes before invoking ipmitool.
-
-    Returns (state, detail).  ``state`` is STATE_AVAILABLE when at least
-    one usable /dev/ipmi* node exists.
-    """
-    devices = []
-    for path in glob.glob("/dev/ipmi*"):
-        try:
-            if stat.S_ISCHR(os.stat(path).st_mode):
-                devices.append(path)
-        except OSError:
-            continue
-    if not devices:
-        return STATE_DEVICE_MISSING, "no /dev/ipmi* device nodes"
-    for dev in devices:
-        if os.access(dev, os.R_OK | os.W_OK):
-            return STATE_AVAILABLE, "usable device %s" % dev
-    return STATE_PERMISSION_DENIED, \
-        "no readable/writable /dev/ipmi* device"
 
 
 class HardwareProvider(object):
@@ -238,104 +186,6 @@ class OsNativeProvider(HardwareProvider):
         return True, {"temperatures": temps}, "hwmon"
 
 
-class IpmiInbandProvider(HardwareProvider):
-    """Local in-band IPMI via the OpenIPMI device interface.
-
-    ``ipmitool -I open`` talks to the on-board BMC through the kernel —
-    no network BMC address, no LANplus, no credentials on argv.
-    """
-    name = "ipmi_inband"
-    transport = "ipmi -I open"
-
-    _CMDS = {
-        "health":     (["mc", "info"], 20),
-        "management": (["mc", "info"], 20),
-        "power":      (["chassis", "power", "status"], 15),
-        "sensors":    (["sdr", "elist"], 45),
-        "thermal":    (["sdr", "type", "Temperature"], 45),
-        "fru":        (["fru", "print"], 30),
-        "sel":        (["sel", "elist", "last", "50"], 45),
-    }
-
-    def _ipmi(self, argv, timeout):
-        return run(["ipmitool", "-I", "open"] + argv, timeout=timeout)
-
-    def detect(self):
-        if not have("ipmitool"):
-            return STATE_TOOL_MISSING, "ipmitool not installed"
-        state, detail = _ipmi_device_state()
-        if state != STATE_AVAILABLE:
-            return state, detail
-        rc, out, err = self._ipmi(["mc", "info"], 15)
-        if rc != 0:
-            return _classify_ipmi_failure(rc, err), \
-                (err.strip() or "in-band IPMI device not available")
-        return STATE_AVAILABLE, "ipmitool -I open mc info ok"
-
-    def collect(self, capability):
-        spec = self._CMDS.get(capability)
-        if spec is None:
-            return False, None, "capability not supported by provider"
-        argv, timeout = spec
-        rc, out, err = self._ipmi(argv, timeout)
-        if rc != 0:
-            return False, None, (err.strip() or "ipmitool rc=%d" % rc)
-        parser = getattr(self, "_parse_%s" % capability, None)
-        data = parser(out) if parser else {"raw": out}
-        data["raw"] = data.get("raw", out)
-        return True, data, "ipmitool -I open %s" % " ".join(argv)
-
-    # -- minimal normalizers (full parsing is a service-layer concern) ----
-    def _parse_power(self, out):
-        return {"state": out.strip().split()[-1].lower()
-                if out.strip() else "unknown"}
-
-    def _parse_health(self, out):
-        fields = {}
-        for ln in out.splitlines():
-            k, _, v = ln.partition(":")
-            if v.strip():
-                fields[k.strip().lower().replace(" ", "_")] = v.strip()
-        return {"bmc": fields}
-
-    _parse_management = _parse_health
-    _parse_fru = None  # raw passthrough
-
-
-# Chassis power actions the agent will execute in-band.  "on" is listed
-# for completeness — while the agent is alive the host is already powered,
-# so it is a verified no-op, never a path to power up an off host (the
-# agent cannot be reached then; no OOB provider exists).
-POWER_ACTIONS = ("on", "off", "cycle", "reset")
-
-
-def ipmi_chassis_power(action):
-    """Execute ``ipmitool -I open chassis power <action>`` locally.
-
-    Returns (ok, data, detail).  ``action`` is validated against
-    POWER_ACTIONS before any command runs; this helper is the only place
-    power actions are executed so callers cannot inject arbitrary argv.
-    """
-    action = (action or "").strip().lower()
-    if action not in POWER_ACTIONS:
-        return False, {"state": STATE_NOT_SUPPORTED}, \
-            "power action '%s' not supported" % (action or "?")
-    if not have("ipmitool"):
-        return False, {"state": STATE_TOOL_MISSING}, \
-            "ipmitool not installed"
-    state, detail = _ipmi_device_state()
-    if state != STATE_AVAILABLE:
-        return False, {"state": state}, detail
-    rc, out, err = run(["ipmitool", "-I", "open",
-                        "chassis", "power", action], timeout=20)
-    if rc != 0:
-        state = _classify_ipmi_failure(rc, err)
-        return False, {"state": state, "rc": rc}, \
-            (err.strip() or out.strip() or "ipmitool rc=%d" % rc)
-    return True, {"state": "ok", "action": action, "raw": out}, \
-        "chassis power %s" % action
-
-
 class HardwareCollector(object):
     """Runs the provider chain per capability and records provenance."""
 
@@ -344,7 +194,6 @@ class HardwareCollector(object):
         env = os.environ if environ is None else environ
         self._providers = providers if providers is not None else [
             OsNativeProvider(),
-            IpmiInbandProvider(),
         ]
         self._detected = {}      # provider name -> (state, detail)
         self._cache = {"at": 0.0, "result": None}
@@ -363,7 +212,10 @@ class HardwareCollector(object):
         """Collect each capability through the provider chain.
 
         Returns {capabilities: {cap: {...}}, generated_at,
-        providers: [{name, transport, state, detail}]}.
+        providers: [{name, transport, state, detail}]}.  BMC-only
+        capabilities (power, sel, fru, firmware, health, management)
+        report ``state: not_supported`` — they are served by the
+        management-side FreeIPMI collector, not this agent.
         """
         import time
         caps = list(capabilities or HARDWARE_CAPABILITIES)
@@ -412,7 +264,7 @@ class HardwareCollector(object):
             result_caps.setdefault(cap, {
                 "ok": False, "source": None, "data": None,
                 "state": STATE_NOT_SUPPORTED,
-                "error": "no in-band provider available"})
+                "error": "BMC collection is out-of-band — not served by the agent"})
 
         out = {"generated_at": now_iso(),
                "capabilities": result_caps,
@@ -434,7 +286,7 @@ class HardwareCollector(object):
         return api(any_ok, result,
                    status="" if any_ok else "unsupported",
                    message="" if any_ok else
-                   "no in-band hardware provider available")
+                   "no OS-native hardware provider available")
 
 
 def api_hardware(cfg, capability=None, refresh=False, collector=None):

@@ -226,6 +226,15 @@ cops_inventory_maintenance <- function(path = NULL) {
     tryCatch(cops_csv_sync_process(path, allow_empty = FALSE),
              error = function(e) cops_swallow_log("csv sync drain", e))
   }
+  # Durable outbox drain (v16): any pending/failed csv_sync_events rows
+  # — a funnel export that failed after its placement commit, a drained
+  # import, a crashed writer — are retried here.  The automatic-pass
+  # guard (allow_empty = FALSE) still applies: maintenance never writes
+  # an empty placement set over a populated file.
+  if (exists("cops_csv_sync_process", mode = "function")) {
+    tryCatch(cops_csv_sync_process(path, allow_empty = FALSE),
+             error = function(e) NULL)
+  }
 }
 
 #' Populate the derived/live columns of an inventory frame.  The file only

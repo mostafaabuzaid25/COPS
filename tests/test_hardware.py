@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for the in-band hardware provider chain.
+"""Tests for the agent-side OS-native hardware provider chain.
 
-Covers: provider ordering (OS-native first, in-band IPMI second),
-per-capability provenance, normalized availability states, the
-in-band chassis power action, profile gating, and — critically —
-proof that the hardware path contains ZERO network IPMI, LANPLUS,
-and ZERO Redfish (retired transports).
+Covers: provider ordering, per-capability provenance, normalized
+availability states, profile gating, and — critically — proof that the
+hardware path contains ZERO IPMI of any kind (in-band open-driver and
+network transports are all retired: BMC sensor/SEL/FRU/power live in the
+management-side FreeIPMI out-of-band collector) and ZERO Redfish.
 """
 import os
 import sys
@@ -45,7 +45,7 @@ class CollectorChainTest(unittest.TestCase):
     def test_os_native_first_then_ipmi_fallback(self):
         osn = FakeProvider("os_native", caps={
             "inventory": {"model": "X"}, "thermal": {"temperatures": []}})
-        ipmi = FakeProvider("ipmi_inband", caps={
+        ipmi = FakeProvider("secondary_stub", caps={
             "sel": {"raw": "sel rows"}, "power": {"state": "on"},
             "inventory": {"model": "Y"}})
         col = hw.HardwareCollector(providers=[osn, ipmi],
@@ -55,21 +55,21 @@ class CollectorChainTest(unittest.TestCase):
         self.assertEqual(out["capabilities"]["inventory"]["source"],
                          "os_native")
         self.assertEqual(out["capabilities"]["power"]["source"],
-                         "ipmi_inband")
+                         "secondary_stub")
         self.assertEqual(out["capabilities"]["sel"]["source"],
-                         "ipmi_inband")
+                         "secondary_stub")
         self.assertEqual(
             out["capabilities"]["sel"]["provenance"]["transport"], "fake")
 
     def test_detect_failure_skips_provider(self):
         dead = FakeProvider("os_native", available=False,
                             caps={"health": {}})
-        ipmi = FakeProvider("ipmi_inband", caps={"health": {"bmc": {}}})
+        ipmi = FakeProvider("secondary_stub", caps={"health": {"bmc": {}}})
         col = hw.HardwareCollector(providers=[dead, ipmi],
                                    environ={"COPS_HARDWARE_TTL": "0"})
         out = col.collect(["health"])
         self.assertEqual(out["capabilities"]["health"]["source"],
-                         "ipmi_inband")
+                         "secondary_stub")
         self.assertEqual(dead.calls, [])
         meta = {p["name"]: p for p in out["providers"]}
         self.assertEqual(meta["os_native"]["state"],
@@ -80,13 +80,13 @@ class CollectorChainTest(unittest.TestCase):
         osn = FakeProvider("os_native",
                            caps={"sensors": {"sensors": []}},
                            fail_caps=("sensors",))
-        ipmi = FakeProvider("ipmi_inband",
+        ipmi = FakeProvider("secondary_stub",
                             caps={"sensors": {"raw": "sdr"}})
         col = hw.HardwareCollector(providers=[osn, ipmi],
                                    environ={"COPS_HARDWARE_TTL": "0"})
         out = col.collect(["sensors"])
         self.assertEqual(out["capabilities"]["sensors"]["source"],
-                         "ipmi_inband")
+                         "secondary_stub")
 
     def test_no_providers_reports_unsupported(self):
         col = hw.HardwareCollector(
@@ -100,17 +100,17 @@ class CollectorChainTest(unittest.TestCase):
 
     def test_provenance_fields_present(self):
         col = hw.HardwareCollector(
-            providers=[FakeProvider("ipmi_inband",
+            providers=[FakeProvider("secondary_stub",
                                     caps={"fru": {"serial": "X"}})],
             environ={"COPS_HARDWARE_TTL": "0"})
         cap = col.collect(["fru"])["capabilities"]["fru"]
         prov = cap["provenance"]
-        self.assertEqual(prov["provider"], "ipmi_inband")
+        self.assertEqual(prov["provider"], "secondary_stub")
         self.assertIn("transport", prov)
         self.assertIn("detail", prov)
 
     def test_cache_ttl(self):
-        prov = FakeProvider("ipmi_inband", caps={"health": {}})
+        prov = FakeProvider("secondary_stub", caps={"health": {}})
         col = hw.HardwareCollector(providers=[prov],
                                    environ={"COPS_HARDWARE_TTL": "3600"})
         col.collect()
@@ -119,63 +119,17 @@ class CollectorChainTest(unittest.TestCase):
         col.collect()
         self.assertEqual(len(prov.calls), first)  # cache hit, no re-collect
 
-    def test_default_provider_chain_has_no_redfish(self):
+    def test_default_provider_chain_is_os_native_only(self):
         col = hw.HardwareCollector(environ={"COPS_HARDWARE_TTL": "0"})
         names = [p.name for p in col._providers]
-        self.assertEqual(names, ["os_native", "ipmi_inband"])
+        self.assertEqual(names, ["os_native"])
+        self.assertNotIn("secondary_stub", names)
         self.assertNotIn("redfish_inband", names)
 
-
-class IpmiInbandTest(unittest.TestCase):
-    def test_commands_use_open_interface_only(self):
-        prov = hw.IpmiInbandProvider()
-        calls = []
-
-        def fake_run(cmd, timeout, **kw):
-            calls.append(cmd)
-            return 0, "Power is on", ""
-
-        orig_run, orig_have = hw.run, hw.have
-        orig_devstate = hw._ipmi_device_state
-        hw.run = fake_run
-        hw.have = lambda c: True
-        hw._ipmi_device_state = lambda: (hw.STATE_AVAILABLE, "dev ok")
-        try:
-            state, _ = prov.detect()
-            self.assertEqual(state, hw.STATE_AVAILABLE)
-            for cap in prov._CMDS:
-                prov.collect(cap)
-        finally:
-            hw.run, hw.have = orig_run, orig_have
-            hw._ipmi_device_state = orig_devstate
-        for cmd in calls:
-            self.assertIn("-I", cmd)
-            idx = cmd.index("-I")
-            self.assertEqual(cmd[idx + 1], "open")
-            # hard ban: no remote interface flags anywhere
-            for banned in ("lanplus", "lan", "-h", "-u", "-p"):
-                self.assertNotIn(banned, [c.lower() for c in cmd])
-                self.assertNotIn(banned, cmd)
-
-    def test_detect_without_ipmitool(self):
-        orig = hw.have
-        hw.have = lambda c: False
-        try:
-            state, detail = hw.IpmiInbandProvider().detect()
-        finally:
-            hw.have = orig
-        self.assertEqual(state, hw.STATE_TOOL_MISSING)
-
-    def test_detect_without_device(self):
-        orig_have, orig_devstate = hw.have, hw._ipmi_device_state
-        hw.have = lambda c: True
-        hw._ipmi_device_state = lambda: (hw.STATE_DEVICE_MISSING,
-                                         "no /dev/ipmi*")
-        try:
-            state, _ = hw.IpmiInbandProvider().detect()
-        finally:
-            hw.have, hw._ipmi_device_state = orig_have, orig_devstate
-        self.assertEqual(state, hw.STATE_DEVICE_MISSING)
+    def test_ipmi_symbols_retired(self):
+        for sym in ("IpmiInbandProvider", "ipmi_chassis_power",
+                    "_ipmi_device_state", "RedfishInbandProvider"):
+            self.assertFalse(hasattr(hw, sym), sym)
 
 
 class OsNativeTest(unittest.TestCase):
@@ -225,80 +179,11 @@ class OsNativeTest(unittest.TestCase):
         self.assertFalse(ok)
 
 
-class ChassisPowerActionTest(unittest.TestCase):
-    def test_action_allowlist(self):
-        ok, data, _ = hw.ipmi_chassis_power("reboot")
-        self.assertFalse(ok)
-        self.assertEqual(data["state"], hw.STATE_NOT_SUPPORTED)
-        ok, data, _ = hw.ipmi_chassis_power("")
-        self.assertFalse(ok)
-        self.assertEqual(data["state"], hw.STATE_NOT_SUPPORTED)
-        ok, data, _ = hw.ipmi_chassis_power("status; rm -rf /")
-        self.assertFalse(ok)
-        self.assertEqual(data["state"], hw.STATE_NOT_SUPPORTED)
-
-    def test_tool_missing(self):
-        orig = hw.have
-        hw.have = lambda c: False
-        try:
-            ok, data, detail = hw.ipmi_chassis_power("off")
-        finally:
-            hw.have = orig
-        self.assertFalse(ok)
-        self.assertEqual(data["state"], hw.STATE_TOOL_MISSING)
-
-    def test_device_missing(self):
-        orig_have, orig_dev = hw.have, hw._ipmi_device_state
-        hw.have = lambda c: True
-        hw._ipmi_device_state = lambda: (hw.STATE_DEVICE_MISSING, "gone")
-        try:
-            ok, data, _ = hw.ipmi_chassis_power("off")
-        finally:
-            hw.have, hw._ipmi_device_state = orig_have, orig_dev
-        self.assertFalse(ok)
-        self.assertEqual(data["state"], hw.STATE_DEVICE_MISSING)
-
-    def test_power_off_invokes_open_interface(self):
-        calls = []
-
-        def fake_run(cmd, timeout, **kw):
-            calls.append(cmd)
-            return 0, "Chassis Power Control: Down/Off", ""
-
-        orig_run, orig_have, orig_dev = hw.run, hw.have, hw._ipmi_device_state
-        hw.run = fake_run
-        hw.have = lambda c: True
-        hw._ipmi_device_state = lambda: (hw.STATE_AVAILABLE, "dev ok")
-        try:
-            ok, data, detail = hw.ipmi_chassis_power("off")
-        finally:
-            hw.run, hw.have, hw._ipmi_device_state = \
-                orig_run, orig_have, orig_dev
-        self.assertTrue(ok)
-        self.assertEqual(calls[0][:4], ["ipmitool", "-I", "open", "chassis"])
-        self.assertEqual(calls[0][-1], "off")
-
-    def test_failure_state_classified(self):
-        def fake_run(cmd, timeout, **kw):
-            return 124, "", "timeout"
-
-        orig_run, orig_have, orig_dev = hw.run, hw.have, hw._ipmi_device_state
-        hw.run = fake_run
-        hw.have = lambda c: True
-        hw._ipmi_device_state = lambda: (hw.STATE_AVAILABLE, "dev ok")
-        try:
-            ok, data, _ = hw.ipmi_chassis_power("reset")
-        finally:
-            hw.run, hw.have, hw._ipmi_device_state = \
-                orig_run, orig_have, orig_dev
-        self.assertFalse(ok)
-        self.assertEqual(data["state"], hw.STATE_TIMEOUT)
-
-
-class ZeroNetworkTransportProofTest(unittest.TestCase):
-    """Acceptance: the hardware path must never invoke network IPMI and
-    must contain ZERO Redfish (retired).  Scans module source for banned
-    constructs; docstrings are exempt because they document the ban."""
+class ZeroIpmiProofTest(unittest.TestCase):
+    """Acceptance: the agent hardware path must contain ZERO IPMI of any
+    kind — in-band open-driver and every network transport are retired;
+    BMC-facing data is collected out-of-band by the management-side
+    FreeIPMI collector.  Scans module source; docstrings are exempt."""
 
     def test_no_network_tokens_in_code_literals(self):
         import ast
@@ -312,7 +197,9 @@ class ZeroNetworkTransportProofTest(unittest.TestCase):
                     isinstance(body[0], ast.Expr) and \
                     isinstance(getattr(body[0], "value", None), ast.Str):
                 doc_ids.add(id(body[0].value))
-        banned = ("lanplus", "lan_plus", "redfish", '"-h"', "'-h'", "-h ")
+        banned = ("lanplus", "lan_plus", "redfish", '"-h"', "'-h'", "-h ",
+                  "ipmitool", "open driver", "-i open", '"/dev/ipmi"',
+                  "'/dev/ipmi'")
         for node in ast.walk(tree):
             if isinstance(node, ast.Str) and id(node) not in doc_ids:
                 low = node.s.lower()
@@ -322,19 +209,38 @@ class ZeroNetworkTransportProofTest(unittest.TestCase):
                         "banned transport token %r in literal %r"
                         % (tok, node.s))
 
-    def test_no_network_bmc_address_usage(self):
-        import re
+    def test_no_ipmi_anywhere(self):
         src = os.path.join(os.path.dirname(hw.__file__), "hardware.py")
         with open(src) as f:
-            text = f.read()
-        for m in re.finditer(r"ipmitool[^\n]*", text):
-            line = m.group(0)
-            self.assertNotIn("-H", line)
-            self.assertNotIn("lanplus", line.lower())
+            lines = f.read().splitlines()
+        # Blank out comments and triple-quoted docstring lines — they
+        # document the retirement.  What remains must contain no IPMI.
+        out = []
+        in_doc = False
+        for line in lines:
+            n = line.count('"""')
+            if in_doc:
+                if n >= 1:
+                    in_doc = False
+                continue
+            if n >= 2:
+                continue  # single-line docstring
+            if n == 1:
+                in_doc = True
+                continue
+            if line.lstrip().startswith("#"):
+                continue
+            out.append(line)
+        code = "\n".join(out)
+        self.assertNotIn("ipmitool", code)
+        self.assertNotIn("/dev/ipmi", code)
+        self.assertNotIn("ipmi_si", code)
 
     def test_no_retired_transport_symbols(self):
         self.assertFalse(hasattr(hw, "RedfishInbandProvider"))
         self.assertFalse(hasattr(hw, "REDFISH_INBAND_CANDIDATES"))
+        self.assertFalse(hasattr(hw, "IpmiInbandProvider"))
+        self.assertFalse(hasattr(hw, "ipmi_chassis_power"))
         src = os.path.join(os.path.dirname(hw.__file__), "hardware.py")
         with open(src) as f:
             text = f.read()
@@ -342,9 +248,9 @@ class ZeroNetworkTransportProofTest(unittest.TestCase):
         self.assertNotIn("ssl.", text)
         self.assertNotIn("COPS_REDFISH", text)
 
-    def test_module_docstring_documents_in_band_only(self):
-        self.assertIn("NO network BMC transport", hw.__doc__)
-        self.assertIn("lanplus", hw.__doc__.lower())
+    def test_module_docstring_documents_os_native_only(self):
+        self.assertIn("NO IPMI path", hw.__doc__)
+        self.assertIn("out-of-band", hw.__doc__)
 
 
 class ProfileGatingTest(unittest.TestCase):
@@ -352,7 +258,6 @@ class ProfileGatingTest(unittest.TestCase):
         cfg = cfg_mod.AgentConfig.__new__(cfg_mod.AgentConfig)
         cfg.profile = "cpu"
         self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware"))
-        self.assertTrue(cfg.endpoint_enabled("/api/v1/hardware/power"))
         # `auto` (unresolved — e.g. a VM guest pending detection) runs
         # the generic collector floor: os-native hardware stays (it
         # degrades honestly on guests).
@@ -364,7 +269,7 @@ class ProfileGatingTest(unittest.TestCase):
         cfg.profile = "cpu"
         caps = cfg.capabilities()
         self.assertIn("hardware.read", caps)
-        self.assertIn("hardware.sel", caps)
+        self.assertNotIn("hardware.sel", caps)
         cfg.profile = "auto"
         # hardware capability stays (honest-degrade collector) on the
         # unresolved generic floor too.

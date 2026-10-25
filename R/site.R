@@ -110,16 +110,38 @@ COPS_SITE_DEFAULTS <- list(
   snmp_poll_slow_sec = 1800,
   config_dir = "",
   node_hosts_file = "",
-  # "0"/"false"/"no"/"off" disables the LANplus OOB control plane entirely.
+  # "0"/"false"/"no"/"off" disables the out-of-band control plane entirely.
   # Default enabled; per-node availability still requires a verified BMC
-  # endpoint + credential binding + capability grant.
+  # endpoint + credential binding + capability grant.  Transport is
+  # FreeIPMI over remote IPMI LAN — never in-band.
   oob_lanplus = "",
-  # SEL read source order.  "oob_first" (default): explicit SEL reads try
-  # the LANplus provider first and fall back to the agent's in-band read —
-  # the in-band `ipmitool -I open` path can hang for tens of seconds on
-  # some BMCs.  "agent_first" is the legacy order; "oob_only"/"agent_only"
-  # pin a single transport.  SEL reads are operator-initiated only — no
-  # timer polls SEL — so LANplus-first never becomes BMC polling.
+  # Out-of-band BMC collection mode.  "enabled" (default): the management-
+  # side FreeIPMI collector is authoritative for sensor/FRU/SEL/chassis/
+  # identity data and no production path uses agent in-band IPMI.  "shadow"
+  # collects OOB records while the legacy agent in-band path remains
+  # authoritative (canary/compare window).  "disabled" is a migration-window
+  # compat mode only — no OOB collection runs.
+  oob_collection = "enabled",
+  # Fleet sweep tunables: bounded worker fan-out, per-op timeout (s),
+  # retry budget (transient codes only), per-BMC minimum interval (s),
+  # global dispatch floor (ms), circuit-breaker trip count + cooldown (s),
+  # stale marker age (s), SEL read window (records).
+  oob_collection_workers = 8L,
+  oob_collection_timeout_sec = 25L,
+  oob_collection_retries = 2L,
+  oob_collection_rate_bmc_sec = 60L,
+  oob_collection_rate_global_ms = 50L,
+  oob_collection_circuit_failures = 4L,
+  oob_collection_circuit_cooldown_sec = 900L,
+  oob_collection_stale_sec = 1800L,
+  oob_collection_sel_window = 50L,
+  # FreeIPMI SDR cache directory for ipmi-sensors (-s/--sdr-cache-dir is
+  # implicit via HOME; a managed dir keeps the cache owner-consistent).
+  freeipmi_sdr_cache_dir = "/var/cache/cops-hpc-ops/freeipmi-sdr",
+  # SEL read source order.  "oob_first" (default): explicit SEL reads use
+  # the out-of-band FreeIPMI provider first.  Under oob_collection=enabled
+  # the agent in-band lane is skipped entirely; "agent_first"/"agent_only"
+  # remain only for the "shadow"/"disabled" migration window.
   sel_source = "oob_first",
   # Embedded BMC console TLS posture.  FALSE (default): Chromium shows its
   # normal certificate warning for self-signed BMC certs — COPS never
@@ -235,6 +257,18 @@ cops_site_env <- function() {
     collector_command = Sys.getenv("COPS_COLLECTOR", ""),
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
     oob_lanplus = Sys.getenv("COPS_OOB_LANPLUS", ""),
+    oob_collection = Sys.getenv("COPS_OOB_COLLECTION", ""),
+    oob_collection_workers = as.integer(
+      Sys.getenv("COPS_OOB_COLLECTION_WORKERS", "0")),
+    oob_collection_timeout_sec = as.integer(
+      Sys.getenv("COPS_OOB_COLLECTION_TIMEOUT_SEC", "0")),
+    oob_collection_retries = as.integer(
+      Sys.getenv("COPS_OOB_COLLECTION_RETRIES", "0")),
+    oob_collection_rate_bmc_sec = as.integer(
+      Sys.getenv("COPS_OOB_COLLECTION_RATE_BMC_SEC", "0")),
+    oob_collection_circuit_failures = as.integer(
+      Sys.getenv("COPS_OOB_COLLECTION_CIRCUIT_FAILURES", "0")),
+    freeipmi_sdr_cache_dir = Sys.getenv("COPS_FREEIPMI_SDR_CACHE_DIR", ""),
     sel_source = Sys.getenv("COPS_SEL_SOURCE", ""),
     bmc_console_insecure_tls = Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", ""),
     vnc_default_port = as.integer(Sys.getenv("COPS_VNC_DEFAULT_PORT", "0")),

@@ -91,7 +91,7 @@ ROLE_PROFILE = {
 PROFILE_COLLECTORS = {
     "compute": ("system", "cpu", "memory", "storage", "network", "gpu",
                 "services", "processes", "users", "utilization",
-                "inventory", "ipmi", "identity", "policy", "slurm_local",
+                "inventory", "identity", "policy", "slurm_local",
                 "telemetry", "hardware", "virt_guest", "virt_host"),
     "login": ("system", "cpu", "memory", "storage", "network", "gpu",
               "services", "processes", "users", "utilization",
@@ -107,12 +107,13 @@ PROFILE_COLLECTORS = {
     # surface they always did.
     "generic": ("system", "cpu", "memory", "storage", "network", "gpu",
                 "services", "processes", "users", "utilization",
-                "inventory", "identity", "policy", "telemetry", "ipmi",
+                "inventory", "identity", "policy", "telemetry",
                 "slurm_local", "hardware", "virt_guest", "virt_host"),
-    # oob = out-of-band/management fabric nodes: host health + SEL only,
-    # no workload, user, or scheduler surface.
+    # oob = management-fabric nodes: host health only, no workload, user, or
+    # scheduler surface.  (SEL is served by the management OOB collector,
+    # never the agent.)
     "oob": ("system", "network", "inventory", "identity", "telemetry",
-            "ipmi", "hardware"),
+            "hardware"),
     # dtn = data transfer nodes (Globus/GridFTP movers): network/storage-
     # heavy surface, no scheduler, no interactive user-activity tracking.
     "dtn": ("system", "cpu", "memory", "storage", "network", "services",
@@ -132,7 +133,7 @@ ENDPOINT_COLLECTOR = {
     "/api/v1/utilization": "utilization",
     "/api/v1/inventory": "inventory",
     "/api/v1/policy/violations": "policy",
-    "/api/v1/sel": "ipmi",
+
     "/api/v1/slurm/health": "slurm_controller",
     "/api/v1/slurm/cluster_name": "slurm_controller",
     "/api/v1/slurm/nodes": "slurm_controller",
@@ -679,10 +680,8 @@ class AgentConfig(object):
             caps.append("slurm.local_identity")
         if self.collector_enabled("user_activity"):
             caps.append("user.activity.read")
-        if self.collector_enabled("ipmi"):
-            caps += ["sel.read", "sel.clear"]
         if self.collector_enabled("hardware"):
-            caps += ["hardware.read", "hardware.sel"]
+            caps += ["hardware.read"]
         if self.collector_enabled("virt_host"):
             caps += ["vm.read", "vm.control"]
         if self.collector_enabled("virt_guest"):

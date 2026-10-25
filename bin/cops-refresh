@@ -1,18 +1,20 @@
 #!/bin/bash
 # cops-refresh — single ordered refresh loop for the management node.
 #
-# Architecture: COPS is API-first.  Managed-node OS and hardware telemetry is
-# produced ON each node by its Target Agent (OS-native sources + local
-# in-band `ipmitool -I open`) and fetched through the Agent HTTP(S) API.
-# There is no management-side SSH/pdsh fan-out and no network IPMI/Redfish
-# sweep — a node whose agent is unreachable is reported offline/stale, never
-# collected through another transport.
+# Architecture: OS/workload telemetry is produced ON each node by its Target
+# Agent (OS-native sources only) and fetched through the Agent HTTP(S) API.
+# BMC hardware telemetry is collected OUT-OF-BAND by the management-side
+# FreeIPMI sweep (bin/cops-oob-collect) directly against each asset's bound
+# BMC endpoint — never through the node OS, Slurm, or the Target Agent.
+# There is no management-side SSH/pdsh fan-out and no in-band IPMI path —
+# a node whose agent is unreachable is reported offline/stale for OS
+# telemetry while BMC data continues independently over the OOB network.
 #
-# This daemon therefore schedules only the work that still belongs on the
-# management plane:
+# This daemon therefore schedules the management-plane work:
 #   * fast cycle   — Slurm/scheduler collection (its own cadence + lock scope)
 #   * node cycle   — Agent API telemetry sweep (slower cadence; the same
 #                    cops-collect-http fan-out FETCH DATA uses)
+#   * OOB cycle    — FreeIPMI BMC collection (node cadence; detached flock)
 #   * housekeeping — identity registry refresh, bmc-map migration,
 #                    agent-update rollout tick, report pre-render
 # All state transitions still flow through the shared atomic merge and the
@@ -100,6 +102,23 @@ start_report_prewarm() {
 SNMP_LOCK="${COPS_SNMP_LOCK:-/run/cops-snmp-poll.lock}"
 SNMP_LOG="${COPS_SNMP_POLL_LOG:-/var/log/cops-hpc-ops/snmp-poll.log}"
 
+# Out-of-band BMC telemetry: the management-side FreeIPMI sweep owns the
+# ipmi/ record domain when oob_collection is enabled.  Detached under its
+# own flock — a slow or unreachable BMC can never block the Slurm/node
+# cycle, and overlapping ticks collapse instead of stacking sweeps.
+OOB_LOCK="${COPS_OOB_LOCK:-/run/cops-oob-collect.lock}"
+OOB_LOG="${COPS_OOB_POLL_LOG:-/var/log/cops-hpc-ops/oob-collect.log}"
+
+run_oob_cycle() {
+  if [ ! -x "$BASE/bin/cops-oob-collect" ]; then
+    return 0
+  fi
+  (
+    flock -n 200 || exit 0
+    "$BASE/bin/cops-oob-collect" >>"$OOB_LOG" 2>&1
+  ) 200>"$OOB_LOCK" &
+}
+
 run_snmp_cycle() {
   if [ ! -x "$BASE/bin/cops-snmp-poll" ]; then
     return 0
@@ -155,6 +174,10 @@ run_node_cycle() {
   if "$BASE/bin/cops-collect" --nodes --force; then
     LAST_NODES=$now
     echo "$(date -Iseconds) [cops-refresh] node cycle complete"
+    # The OOB BMC sweep rides the node cadence — BMC telemetry no longer
+    # comes from the agent path, so the two run on the same clock but never
+    # share a transport.
+    run_oob_cycle
     return 0
   fi
   echo "$(date -Iseconds) [cops-refresh] node cycle failed" >&2
@@ -255,6 +278,9 @@ if [ "${1:-}" = "once" ]; then
   fi
   "$BASE/bin/cops-collect" --all --force
   rc=$?
+  if [ -x "$BASE/bin/cops-oob-collect" ]; then
+    "$BASE/bin/cops-oob-collect" || rc=1
+  fi
   flock -u 9
   exit "$rc"
 fi

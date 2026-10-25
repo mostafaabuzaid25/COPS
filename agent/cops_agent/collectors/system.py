@@ -466,23 +466,16 @@ def api_policy_violations(cfg):
 
 
 def api_sel():
-    """Read-only in-band SEL dump — same output as the legacy pdsh command."""
-    from ..legacy import SEL_COLLECT_SCRIPT
-    if not have("ipmitool"):
-        return api(False, status="unsupported",
-                   message="ipmitool not present")
-    rc, out, _ = run(["/bin/sh", "-c", SEL_COLLECT_SCRIPT], timeout=60)
-    return api(True, {"raw": out, "rc": rc})
+    """SEL is an out-of-band BMC capability — the agent never serves it.
+
+    Retired endpoint kept only as an honest failure: management reads SEL
+    through the FreeIPMI OOB collector/control plane.
+    """
+    return api(False, status="unsupported",
+               message="SEL is collected out-of-band — not served by the agent")
 
 
 def api_sel_clear():
-    """Token-gated in-band SEL clear with asynchronous-erase verification."""
-    from ..legacy import SEL_CLEAR_SCRIPT
-    if not have("ipmitool"):
-        return api(False, status="unsupported",
-                   message="ipmitool not present")
-    rc, out, err = run(["/bin/sh", "-c", SEL_CLEAR_SCRIPT], timeout=90)
-    ok = rc == 0
-    return api(ok, {"raw": out, "rc": rc},
-               status="command_failed" if not ok else "",
-               message="" if ok else (err.strip() or "SEL clear failed"))
+    """In-band SEL clear is retired — OOB control plane only."""
+    return api(False, status="unsupported",
+               message="SEL clear is an out-of-band operation — not served by the agent")

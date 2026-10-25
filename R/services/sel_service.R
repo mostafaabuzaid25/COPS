@@ -220,7 +220,7 @@ cops_svc_sel_read <- function(node, actor = "", use_cache = TRUE,
   }
 
   # Source order is a site control (site$sel_source / COPS_SEL_SOURCE):
-  # oob_first (default) — LANplus first, agent in-band fallback;
+  # oob_first (default) — FreeIPMI OOB first, agent in-band fallback;
   # agent_first — legacy order; oob_only / agent_only pin one transport.
   # An OOB permission denial or a missing BMC endpoint is a normal
   # fallback trigger under the *_first orders (only *_only is terminal).
@@ -234,17 +234,25 @@ cops_svc_sel_read <- function(node, actor = "", use_cache = TRUE,
     agent_first = c("agent", "oob"),
     oob_only    = "oob",
     agent_only  = "agent")
+  # Retired transport: under oob_collection=enabled the agent in-band lane
+  # no longer runs — BMC data comes only from FreeIPMI OOB sessions.  The
+  # agent legs remain selectable in "shadow"/"disabled" for the migration
+  # window only.
+  if (exists("cops_oob_collection_mode", mode = "function") &&
+      identical(cops_oob_collection_mode(), "enabled")) {
+    order <- "oob"
+  }
 
   meta <- list(agent = list(source = "agent", transport = "local_ipmi",
                             label = "AGENT", err_status = "agent_read_failed"),
-               oob   = list(source = "oob", transport = "lanplus",
-                            label = "OOB LANPLUS",
+               oob   = list(source = "oob", transport = "freeipmi_oob",
+                            label = "OOB FreeIPMI",
                             err_status = "oob_unavailable"))
   readers <- list(agent = agent_read, oob = oob_read)
   stamp <- list(agent = function(r)
     cops_sel_stamp_source(r, "agent", "local_ipmi", "AGENT"),
                 oob = function(r)
-    cops_sel_stamp_source(r, "oob", "lanplus", "OOB LANPLUS"))
+    cops_sel_stamp_source(r, "oob", "freeipmi_oob", "OOB FreeIPMI"))
 
   attempts <- list()
   first_err <- NULL
@@ -300,8 +308,18 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
   if (is.null(read)) read <- function(n)
     cops_svc_sel_read(n, actor = actor, use_cache = FALSE)
 
-  agent_res <- tryCatch(agent_clear(node), error = function(e)
-    cops_error("agent_clear_failed", conditionMessage(e)))
+  # Under oob_collection=enabled the agent in-band clear path is retired:
+  # SEL clear is an OOB control-plane operation only (ipmi-sel --clear via
+  # the FreeIPMI adapter) — the managed node's OS is never involved.
+  agent_retired <- exists("cops_oob_collection_mode", mode = "function") &&
+    identical(cops_oob_collection_mode(), "enabled")
+  agent_res <- if (agent_retired) {
+    cops_error("agent_offline",
+               "agent in-band SEL clear is retired — OOB control plane only")
+  } else {
+    tryCatch(agent_clear(node), error = function(e)
+      cops_error("agent_clear_failed", conditionMessage(e)))
+  }
   if (isTRUE(agent_res$ok)) {
     if (is.list(agent_res$data)) {
       agent_res$data$clear_source <- "agent"
@@ -364,7 +382,7 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
         primary = list(source = "agent", transport = "local_ipmi",
                        error = st,
                        message = cops_or_dash(agent_res$error$message, "")),
-        fallback = list(source = "oob", transport = "lanplus",
+        fallback = list(source = "oob", transport = "freeipmi_oob",
                         error = cops_or_dash(oob_res$error$status, "failed"),
                         message = cops_or_dash(oob_res$error$message, ""))))))
   }
@@ -403,7 +421,7 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
                     diagnostics = list(
                       primary = list(source = "agent", transport = "local_ipmi",
                                      error = st, message = ""),
-                      fallback = list(source = "oob", transport = "lanplus",
+                      fallback = list(source = "oob", transport = "freeipmi_oob",
                                       error = "verification_failed",
                                       message = sprintf("%d record(s) remained",
                                                         length(actionable)))))))
@@ -434,7 +452,7 @@ cops_svc_sel_clear <- function(node, actor = "", request_id = "",
                 diagnostics = list(
                   primary = list(source = "agent", transport = "local_ipmi",
                                  error = st, message = ""),
-                  fallback = list(source = "oob", transport = "lanplus",
+                  fallback = list(source = "oob", transport = "freeipmi_oob",
                                   error = cops_or_dash(refreshed$error$status,
                                                        "read_failed"),
                                   message = cops_or_dash(refreshed$error$message,

@@ -102,6 +102,10 @@ COPS_R_SOURCES <- c(
 "R/services/monitoring_service.R",
 "R/services/slurm_service.R",
 "R/services/bmc_service.R",
+# FreeIPMI adapter + OOB collection must precede oob_service: cops_oob_exec()
+# delegates all network IPMI execution to CopsFreeIpmiAdapter.
+"R/services/freeipmi_service.R",
+"R/services/oob_collect_service.R",
 "R/services/oob_service.R",
 "R/services/sel_service.R",
 "R/services/bmc_creds_service.R",

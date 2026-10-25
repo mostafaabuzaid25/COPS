@@ -4712,13 +4712,13 @@ server <- function(input, output, session) {
 
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
   #
-  # Both buttons run a LIVE SEL job (not cache) through each node's Target
-  # Agent — local `ipmitool -I open` on the node itself — with the unified
-  # SEL service as the only backend fallback: agent-failed targets get one
-  # LANplus attempt when its eligibility rules pass.  Clear archives
-  # evidence, clears, re-reads, and only then publishes the updated
-  # snapshot.  Nodes failing both sources are reported honestly as
-  # unavailable.  Jobs remain asynchronous so the UI stays responsive.
+  # Both buttons run a LIVE SEL job (not cache) through the unified SEL
+  # service.  Under the out-of-band architecture every read/clear goes
+  # through FreeIPMI remote IPMI LAN to each asset's bound BMC — the node
+  # OS and Target Agent are never involved.  Clear archives evidence,
+  # clears, re-reads, and only then publishes the updated snapshot.
+  # Unreachable or unbound BMCs are reported honestly as unavailable.
+  # Jobs remain asynchronous so the UI stays responsive.
 
   issues_refresh_trigger <- reactiveVal(0)
   issues_job_pidfile <- reactiveVal(NULL)
@@ -4806,7 +4806,7 @@ server <- function(input, output, session) {
 
   observeEvent(input$issues_refresh_btn, {
     if (cops_tm_blocked()) return()
-    start_issues_job("", "Collecting SEL via node agents (in-band IPMI)...", "refresh")
+    start_issues_job("", "Collecting SEL out-of-band via FreeIPMI...", "refresh")
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
@@ -4820,7 +4820,7 @@ server <- function(input, output, session) {
     issues_clear_pending(nonce)
     cops_browser_confirm(session,
       title = "Clear all reachable SEL logs?",
-      message = "COPS will archive current evidence, clear the SEL on each reachable node through its Target Agent (local in-band IPMI; the unified out-of-band service may use one audited LANplus fallback when an agent cannot execute), verify each result, and publish a fresh snapshot.",
+      message = "COPS will archive current evidence, clear the SEL on each asset's BMC through the authorized out-of-band FreeIPMI control plane, verify each result, and publish a fresh snapshot.",
       confirm_label = "Archive and Clear SEL",
       severity = "danger",
       confirm_id = "issues_clear_confirm",
@@ -6149,7 +6149,10 @@ server <- function(input, output, session) {
   # The inline input posts through cops_asset_bmc_assign() — the service
   # re-checks asset:bmc:manage, normalizes, collision-checks and audits.
   observeEvent(input$oob_bmc_assign_save, {
+<<<<<<< live
     if (cops_tm_blocked()) return()
+=======
+>>>>>>> invworktree
     if (!cops_guard_capability(authenticated, session_user,
                                "asset:bmc:manage", session,
                                session_token)) return()
@@ -7129,18 +7132,21 @@ server <- function(input, output, session) {
     req(session_capability_cached("*"))
     config_reload()
     cfg <- cops_load_clusters()
-    cops_config_panel("In-band hardware collection",
-      subtitle = paste0("Each node's Target Agent collects hardware locally on ",
-                        "its own host — OS-native sources plus `ipmitool -I open`. ",
-                        "No management-side BMC transport exists."),
+    cops_config_panel("Out-of-band hardware collection",
+      subtitle = paste0("COPS management services collect BMC hardware data ",
+                        "directly over remote IPMI 2.0 LAN using GNU FreeIPMI ",
+                        "(bmc-info, ipmi-sensors, ipmi-fru, ipmi-sel, ",
+                        "ipmi-dcmi, ipmipower) — never through the node OS, ",
+                        "Slurm, or the Target Agent. Read-only; control ",
+                        "operations use a separately authorized path."),
       icon_name = "microchip",
       actions = tagList(
         actionButton("cfg_edit_ipmi", "Edit Collection Settings",
                      icon = icon("cog"), class = "btn btn-sm btn-default")
       ),
       div(class = "cops-config-kv-grid",
-        cops_ds_kv("Execution", "Per-node Target Agent (in-band)"),
-        cops_ds_kv("Interface", "local / in-band (ipmitool -I open)"),
+        cops_ds_kv("Execution", "COPS management collector (out-of-band)"),
+        cops_ds_kv("Transport", "FreeIPMI remote IPMI 2.0 LAN"),
         cops_ds_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
         cops_ds_kv("Parallel workers", cfg$ipmi$max_workers),
         cops_ds_kv("BMC map (metadata)", cfg$bmc_map_file, wide = TRUE)
@@ -9005,8 +9011,12 @@ server <- function(input, output, session) {
       if (!session_capability_allowed("inventory:view")) return()
       racks_path <- tryCatch(cops_racks_path(), error = function(e) NULL)
       tryCatch(cops_inventory_live_sync(racks_path),
+<<<<<<< live
                error = function(e)
                  cops_swallow_log("export live sync", e))
+=======
+               error = function(e) NULL)
+>>>>>>> invworktree
       if (!is.null(racks_path) && file.exists(racks_path)) {
         writeLines(readLines(racks_path, warn = FALSE), file,
                    useBytes = TRUE)
@@ -10009,9 +10019,15 @@ server <- function(input, output, session) {
       return()
     }
     inv_bmc_pending(list(asset_id = aid))
+<<<<<<< live
     hn <- cops_or_dash(a$inventory_name,
         cops_or_dash(a$canonical_hostname,
                      cops_or_dash(a$os_hostname, aid)))
+=======
+    hn <- cops_or_dash(a$canonical_hostname,
+        cops_or_dash(a$os_hostname,
+                     cops_or_dash(a$inventory_name, aid)))
+>>>>>>> invworktree
     kv <- function(lbl, val) div(class = "cops-commission-row",
       style = "display:flex; justify-content:space-between; padding:2px 0;",
       span(class = "cops-muted", lbl), tags$code(
@@ -10043,7 +10059,10 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$inv_bmc_save, {
+<<<<<<< live
     if (cops_tm_blocked()) return()
+=======
+>>>>>>> invworktree
     staged <- inv_bmc_pending()
     if (is.null(staged)) return()
     if (!session_capability_cached("asset:bmc:manage")) {
@@ -10384,8 +10403,12 @@ server <- function(input, output, session) {
     # longer carries the internal bmc_* cells — a file-derived frame
     # would clear assignments on write-back).
     tryCatch(cops_inventory_live_sync_maybe(racks_path, force = TRUE),
+<<<<<<< live
              error = function(e)
                cops_swallow_log("edit-modal live sync", e))
+=======
+             error = function(e) NULL)
+>>>>>>> invworktree
     frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     # The live claim key is the AGENT-reported BMC (agent_bmc_ip, v16) —
     # the effective bmc_ip may be an operator assignment that
@@ -11272,49 +11295,54 @@ server <- function(input, output, session) {
 
 
 
-  # --- Config: in-band hardware coverage summary -----------------------------
+  # --- Config: out-of-band collection summary --------------------------------
   #
-  # The retired management-side BMC sweep (Redfish/LANplus) is gone — there
-  # is no out-of-band transport to test.  This panel summarizes what the
-  # last collection actually produced per node from agent in-band records.
-  output$cfg_inband_summary <- renderUI({
+  # Summarizes the management-side FreeIPMI collector: dependency health,
+  # binding/credential coverage, last-sweep outcome, staleness, and the
+  # configured concurrency/rate limits.  All values come from
+  # cops_oob_collection_status() — pure metadata, no BMC contact.
+  output$cfg_oob_summary <- renderUI({
     req(session_capability_cached("*"))
     config_reload()
-    snap <- isolate(raw_snapshot())
-    nodes <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
-    total <- length(nodes)
-    inband <- 0L
-    os_only <- 0L
-    offline <- 0L
-    for (nm in names(nodes)) {
-      ipmi_rec <- nodes[[nm]]$ipmi
-      power <- if (is.list(ipmi_rec)) cops_or_dash(ipmi_rec$power, "") else ""
-      state <- if (is.list(ipmi_rec)) cops_or_dash(ipmi_rec$state, "") else ""
-      if (power %in% c("on", "off")) {
-        inband <- inband + 1L
-      } else if (power %in% c("agent_offline", "hardware_unavailable") ||
-                 identical(state, "missing")) {
-        offline <- offline + 1L
-      } else {
-        os_only <- os_only + 1L
-      }
+    st <- tryCatch(cops_oob_collection_status(), error = function(e) NULL)
+    if (is.null(st)) {
+      return(div(class = "cops-config-kv-grid",
+        cops_ds_kv("Collector", "status unavailable")))
     }
+    cov <- st$coverage
+    last <- st$last_run %||% list()
+    failures <- st$failures_by_reason %||% list()
+    fail_txt <- if (length(failures)) {
+      paste(vapply(names(failures), function(k)
+        sprintf("%s: %s", cops_display_label(k), failures[[k]]),
+        character(1)), collapse = ", ")
+    } else "none"
     div(class = "cops-config-kv-grid",
-      cops_ds_kv("Nodes in snapshot", sprintf("%d", total)),
-      cops_ds_kv("In-band hardware OK", sprintf("%d", inband)),
-      cops_ds_kv("Agent online, no local IPMI", sprintf("%d", os_only)),
-      cops_ds_kv("Agent offline (hardware unavailable)", sprintf("%d", offline))
+      cops_ds_kv("FreeIPMI", sprintf("v%s%s",
+        cops_or_dash(st$freeipmi$version, "?"),
+        if (isTRUE(st$freeipmi$ok)) "" else " (incomplete)")),
+      cops_ds_kv("Collection mode", cops_display_label(st$mode)),
+      cops_ds_kv("BMC bindings", sprintf("%d of %d assets", cov$mapped, cov$total)),
+      cops_ds_kv("Credential coverage", sprintf("%d bound, %d missing",
+        cov$credentialed, cov$credential_missing)),
+      cops_ds_kv("Reachable BMCs", sprintf("%d", cov$reachable)),
+      cops_ds_kv("IPMI 2.0 / 1.5", sprintf("%d / %d",
+        st$protocol_coverage$ipmi20, st$protocol_coverage$ipmi15)),
+      cops_ds_kv("Last sweep", cops_or_dash(last$finished_at, "never")),
+      cops_ds_kv("Stale assets", sprintf("%d", length(st$stale_assets))),
+      cops_ds_kv("Failures", fail_txt),
+      cops_ds_kv("Concurrency", sprintf("%d workers, %ds per-BMC rate",
+        st$workers, st$rate_limit_bmc_sec))
     )
   })
 
 
-  # --- Config: edit in-band collection settings ------------------------------
+  # --- Config: edit out-of-band collection settings ----------------------------
   #
-  # The BMC credential-profile editor is retired: hardware access is
-  # in-band on each node (agent `ipmitool -I open` + OS-native sources),
-  # so there are no management-side BMC credentials, no transport
-  # interface to choose, and nothing to "test" against a remote BMC.
-  # Only agent-fan-out tuning remains configurable here.
+  # The management-side FreeIPMI collector talks to each asset's bound BMC
+  # endpoint over remote IPMI LAN; credentials live in the protected BMC
+  # credential profiles (separate pane), never here.  These settings tune
+  # the sweep's timeouts, concurrency and cadence only.
   observeEvent(input$cfg_edit_ipmi, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
@@ -11326,10 +11354,12 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       tagList(
         div(class = "cops-muted",
-            paste0("Hardware data is collected on each node by its Target ",
-                   "Agent (local in-band IPMI + OS-native sources). These ",
-                   "settings tune the agent fan-out and refresh cadence only — ",
-                   "no BMC credentials are used or stored.")),
+            paste0("BMC hardware data is collected out-of-band by the COPS ",
+                   "management services via FreeIPMI over remote IPMI LAN — ",
+                   "directly to each asset's bound BMC endpoint. These ",
+                   "settings tune sweep timeouts, concurrency and cadence; ",
+                   "BMC endpoints and credential profiles are managed under ",
+                   "BMC Credentials.")),
         numericInput("cfg_ipmi_timeout", "Timeout (seconds)",
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
@@ -11350,8 +11380,8 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     cfg <- cops_load_clusters()
-    cfg$ipmi$execution <- "agent"
-    cfg$ipmi$interface <- "inband"
+    cfg$ipmi$execution <- "management_oob"
+    cfg$ipmi$interface <- "freeipmi_oob"
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
     cfg$ipmi$collection_cycle_min <- as.integer(input$cfg_ipmi_cycle_min)

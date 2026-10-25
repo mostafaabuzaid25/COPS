@@ -1,13 +1,17 @@
 #!/usr/bin/env Rscript
-# tests/test-oob-provider.R — CopsOobProvider / LANplus control-plane contract.
+# tests/test-oob-provider.R — CopsOobProvider / FreeIPMI control-plane contract.
 #
-# LANplus exists ONLY as an explicit, operator-triggered OOB control plane.
-# These tests prove:
+# The OOB control plane exists ONLY as an explicit, operator-triggered
+# surface — executed by GNU FreeIPMI over remote IPMI 2.0 LAN.  These tests
+# prove:
 #   * the single execution boundary (allowlist, argv construction, secret
-#     hygiene) with an injected runner — no real ipmitool, no real BMC;
-#   * permission/confirmation gating and clean failure normalization;
+#     hygiene) with an injected runner — no real FreeIPMI tools, no real BMC;
+#   * credentials travel ONLY via a per-execution 0600 freeipmi.conf — never
+#     on argv, never in env, never in logs/jobs/audit;
+#   * permission/confirmation gating and clean failure normalization into
+#     the OOB failure taxonomy;
 #   * the telemetry plane never reaches the provider (static assertions);
-#   * iDRAC/BMC-web are verified-metadata browser navigation, not LANplus;
+#   * iDRAC/BMC-web are verified-metadata browser navigation, not IPMI;
 #   * VNC is a REAL native-client console gated by explicit credential-
 #     profile configuration — never inferred from vendor or BMC address,
 #     never the bmc_web launcher, and the VNC secret never leaves the
@@ -23,7 +27,7 @@ repo <- getwd()
 # --- Minimal harness --------------------------------------------------------
 # Stub the platform surface the provider consults: site config, identity,
 # permissions, audit, jobs.  Everything is in-memory; nothing touches the
-# network, the filesystem outside tempdir(), or a real ipmitool.
+# network, the filesystem outside tempdir(), or a real FreeIPMI binary.
 
 tmp <- tempfile("cops-oob-test-")
 dir.create(tmp, recursive = TRUE)
@@ -125,18 +129,30 @@ cops_sol_capture <- function(node) .test_env$sol_pane %||% ""
 cops_sol_stop <- function(node, token = NULL) list(ok = TRUE)
 cops_agent_for_node <- function(node_name, con = NULL) NULL
 
+source(file.path(repo, "R", "services", "freeipmi_service.R"))
+source(file.path(repo, "R", "services", "oob_collect_service.R"))
 source(file.path(repo, "R", "services", "oob_service.R"))
 # The real VNC console entry point — its launchers (x session, token file)
 # are stubbed below; the endpoint/credential/config resolution is real.
 source(file.path(repo, "R", "zz_console.R"))
 
-# Runner that records argv/env instead of spawning ipmitool.
+# Runner that records argv instead of spawning FreeIPMI.  The adapter
+# signature is (tool, argv, timeout) -> list(rc, out, err) — secrets are
+# delivered via the --config-file conf, never argv/env.  The runner also
+# captures the conf path so tests can prove it was 0600 + removed after.
 record_runner <- function(rc = 0L, out = "") {
   force(rc); force(out)
-  function(argv, env, timeout) {
+  function(tool, argv, timeout) {
+    .test_env$last_tool <- tool
     .test_env$last_argv <- argv
-    .test_env$last_env <- env
-    list(rc = rc, out = out)
+    cf <- argv[which(argv == "--config-file") + 1L]
+    .test_env$last_conf <- if (length(cf)) cf else NA_character_
+    if (length(cf) && file.exists(cf)) {
+      .test_env$last_conf_mode <- as.character(file.info(cf)$mode)
+      .test_env$last_conf_body <- paste(readLines(cf, warn = FALSE),
+                                        collapse = "\n")
+    }
+    list(rc = rc, out = out, err = if (rc == 0L) "" else out)
   }
 }
 
@@ -144,43 +160,51 @@ record_runner <- function(rc = 0L, out = "") {
 # 3. An explicit power request invokes ONLY the allowlisted power command.
 # ---------------------------------------------------------------------------
 res <- cops_oob_power("node340", "on", actor = "op1",
-                      runner = record_runner(0L, "Chassis Power Control: Up/On"))
+                      runner = record_runner(0L, "10.0.0.40: ok"))
 expect(isTRUE(res$ok), "explicit power on succeeds via provider")
 argv <- .test_env$last_argv
-expect(identical(tail(argv, 3), c("chassis", "power", "on")),
-       "power on emits exactly 'chassis power on'")
-expect("-I" %in% argv && argv[which(argv == "-I") + 1L] == "lanplus",
-       "argv uses the lanplus interface")
+expect(identical(basename(.test_env$last_tool), "ipmipower"),
+       "power on uses the ipmipower tool")
+expect("--on" %in% argv && tail(argv, 1) == "--on",
+       "power on emits exactly 'ipmipower --on'")
+expect("-D" %in% argv && argv[which(argv == "-D") + 1L] == "LAN_2_0",
+       "argv uses the IPMI 2.0 LAN driver")
 
 # ---------------------------------------------------------------------------
-# 7/8. No injection; argv carries -H/-U but NEVER the password; the secret
-# travels only in the IPMI_PASSWORD env entry.
+# 7/8. No injection; argv carries -h + -D but NEVER the password; the secret
+# travels only inside the per-execution 0600 freeipmi.conf, deleted after.
 # ---------------------------------------------------------------------------
-expect(grepl("-H", paste(.test_env$last_argv, collapse = " ")) &&
-       "10.0.0.40" %in% .test_env$last_argv &&
-       "cops_oob" %in% .test_env$last_argv,
-       "BMC host/user come from the verified endpoint")
+expect("-h" %in% argv && "10.0.0.40" %in% argv &&
+       "--disable-auto-probe" %in% argv &&
+       "--config-file" %in% argv,
+       "BMC host + remote driver + conf file shape the argv")
 expect(!any(grepl("s3cret", .test_env$last_argv, fixed = TRUE)),
        "password never appears on argv")
-expect(any(grepl("^IPMI_PASSWORD=s3cret-not-in-argv$", .test_env$last_env)),
-       "password travels via IPMI_PASSWORD env (ipmitool -E)")
+expect(!is.na(.test_env$last_conf) &&
+         grepl("s3cret-not-in-argv", .test_env$last_conf_body, fixed = TRUE),
+       "password travels inside the per-execution freeipmi.conf")
+expect(identical(.test_env$last_conf_mode, "600"),
+       "conf file is mode 0600")
+expect(!file.exists(.test_env$last_conf),
+       "per-execution conf is deleted after the run")
 
 bad <- cops_oob_exec(list(ok = TRUE, bmc_ip = "10.0.0.40", bmc_user = "u",
                           cred = list(ok = TRUE, password = "x")),
                      "raw; rm -rf /", runner = record_runner())
-expect(!isTRUE(bad$ok) && identical(bad$error_code, "ipmi_command_failed"),
+expect(!isTRUE(bad$ok) && identical(bad$error_code, "unsupported_capability"),
        "non-allowlisted subcommands cannot be injected")
 
 # ---------------------------------------------------------------------------
 # 4. SEL list invokes only SEL commands.
 # ---------------------------------------------------------------------------
 res <- cops_oob_sel_list("node340", actor = "op1",
-                         runner = record_runner(0L, "1 | 01/01/2024 | x"))
+                         runner = record_runner(0L, "1,SEL,01/01/2024,PSU,Power Supply,Asserted,Power supply failed,Nominal"))
 expect(isTRUE(res$ok), "OOB SEL list succeeds")
-expect(identical(tail(.test_env$last_argv, 2), c("sel", "elist")),
-       "SEL list emits exactly 'sel elist'")
-expect(identical(res$data$source, "lanplus_oob"),
-       "OOB SEL records are labelled lanplus_oob, not agent")
+expect(basename(.test_env$last_tool) == "ipmi-sel" &&
+       "--comma-separated-output" %in% .test_env$last_argv,
+       "SEL list uses ipmi-sel CSV output")
+expect(identical(res$data$source, "freeipmi_oob"),
+       "OOB SEL records are labelled freeipmi_oob, not agent")
 expect(length(res$data$events) >= 0L && !is.null(res$data$raw),
        "normalized events + raw BMC text are returned")
 
@@ -201,8 +225,9 @@ expect(is.null(.test_env$last_argv),
 res <- cops_oob_sel_clear("node340", actor = "op1",
                           runner = record_runner(0L, ""))
 expect(isTRUE(res$ok) &&
-       identical(tail(.test_env$last_argv, 2), c("sel", "clear")),
-       "authorized SEL clear emits exactly 'sel clear'")
+       basename(.test_env$last_tool) == "ipmi-sel" &&
+       "--clear" %in% .test_env$last_argv,
+       "authorized SEL clear emits exactly 'ipmi-sel --clear'")
 
 # ---------------------------------------------------------------------------
 # 9. Secrets never appear in Jobs/audit/API results.
@@ -214,7 +239,7 @@ expect(!grepl("s3cret-not-in-argv", blob, fixed = TRUE),
        "no secret material reaches Jobs, audit, or API results")
 job_cmds <- vapply(.test_env$jobs, function(j) cops_or_dash(j$command, ""),
                    character(1))
-expect(any(grepl("ipmitool -I lanplus sel clear", job_cmds, fixed = TRUE)),
+expect(any(grepl("freeipmi ipmi-sel sel.clear", job_cmds, fixed = TRUE)),
        "jobs record the allowlisted op, not argv or secrets")
 
 # ---------------------------------------------------------------------------
@@ -234,18 +259,18 @@ expect(!isTRUE(no_cred$ok) &&
 res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "Error: Unable to establish IPMI v2 / RMCP+ session"))
 expect(!isTRUE(res$ok) &&
-         identical(res$error$status, "lanplus_unreachable"),
-       "unreachable BMC normalizes to lanplus_unreachable")
+         identical(res$error$status, "unreachable"),
+       "unreachable BMC normalizes to unreachable")
 
 res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "Error: authentication failed"))
-expect(identical(res$error$status, "lanplus_authentication_failed"),
-       "auth failure normalizes to lanplus_authentication_failed")
+expect(identical(res$error$status, "authentication_failed"),
+       "auth failure normalizes to authentication_failed")
 
 res <- cops_oob_power("node340", "status", actor = "op1",
                       runner = record_runner(1L, "SOL payload already active"))
-expect(identical(res$error$status, "sol_already_active"),
-       "already-active payload normalizes to sol_already_active")
+expect(identical(res$error$status, "bmc_busy"),
+       "already-active payload normalizes to bmc_busy")
 
 # ---------------------------------------------------------------------------
 # 12. BMC web URL comes from verified asset BMC metadata — pure navigation.
@@ -495,10 +520,17 @@ expect(identical(caps_denied$caps_detail$bmc.web.open$reason,
 # ---------------------------------------------------------------------------
 ep <- cops_oob_endpoint("node340")
 script <- cops_oob_sol_launcher(ep, creds_path)
-expect(grepl("sol activate", script, fixed = TRUE) &&
+expect(grepl("ipmiconsole", script, fixed = TRUE) &&
+         grepl("-D LAN_2_0", script, fixed = TRUE) &&
+         grepl("--config-file", script, fixed = TRUE) &&
          !grepl("s3cret", script, fixed = TRUE),
-       "SOL launcher runs 'sol activate' and resolves the secret at exec time")
-expect(!grepl("chassis|sel ", script), "SOL launcher invokes no power/SEL ops")
+       "SOL launcher runs ipmiconsole over LAN_2_0 and resolves the secret at exec time via a per-execution conf")
+expect(grepl("chmod 700", script, fixed = TRUE) &&
+         grepl("0o600", script, fixed = TRUE) &&
+         grepl("trap 'rm -rf", script, fixed = TRUE),
+       "SOL launcher confines the conf to a 0700 dir, 0600 file, removed on exit")
+expect(!grepl("chassis |ipmi-sel|ipmipower", script),
+       "SOL launcher invokes no power/SEL ops")
 
 .test_env$sol_pane <- "[SOL Session operational.]"
 sol <- cops_oob_sol_start("node340", actor = "op1")
@@ -525,7 +557,9 @@ expect(grepl("cops_oob_power(key, cmd, actor = actor)", api_src, fixed = TRUE),
        "the ipmi_power OOB branch is explicit-only, behind the interlock")
 
 # ---------------------------------------------------------------------------
-# 1/14/15. Telemetry paths never reference the provider or LANplus.
+# 1/14/15. Telemetry/collection paths may consult the OOB collection
+# service (the authoritative out-of-band telemetry plane) but must never
+# invoke the CONTROL plane: power, sel-clear, sol, or raw cops_oob_exec.
 # ---------------------------------------------------------------------------
 scan_code <- function(path) {
   if (!file.exists(path)) path <- file.path(repo, path)
@@ -539,30 +573,25 @@ telemetry_files <- c("R/collect.R", "bin/cops-collect-http",
                      "R/monitoring_integration.R")
 for (p in telemetry_files) {
   src <- scan_code(p)
-  expect(!grepl("cops_oob_|CopsOobProvider|LanplusOobProvider", src),
-         sprintf("%s never calls the OOB provider", p))
+  expect(!grepl("cops_oob_power|cops_oob_sel_clear|cops_oob_sol|cops_oob_exec\\(|CopsOobProvider|LanplusOobProvider", src),
+         sprintf("%s never invokes the OOB control plane", p))
   expect(!grepl("lanplus|ipmitool -H|ipmitool -I lan", src,
                 ignore.case = TRUE),
          sprintf("%s contains no LANplus path", p))
 }
-# The LANplus execution boundary exists exactly once: oob_service.R.  The
-# word "lanplus" may legitimately appear elsewhere as a *name* (site key
-# oob_lanplus, audit reason labels, the historical bmc_check vocabulary,
-# user-facing help text) — what must be confined is EXECUTION: spawning
-# ipmitool and constructing the `-I lanplus` argv.
+# The FreeIPMI execution boundary exists exactly once: freeipmi_service.R.
+# Legacy LANplus/ipmitool argv construction must be gone from every R
+# source — the adapter owns all BMC execution now.
 all_r <- list.files(file.path(repo, "R"), pattern = "\\.R$",
                     recursive = TRUE, full.names = TRUE)
 spawn_hits <- vapply(all_r, function(p)
   grepl('system2\\("ipmitool"', scan_code(p)), logical(1))
-expect(identical(basename(all_r[spawn_hits]), "oob_service.R"),
-       "system2(ipmitool) exists only inside the oob_service provider boundary")
+expect(!any(spawn_hits),
+       "no R source spawns ipmitool — the FreeIPMI adapter owns BMC execution")
 argv_hits <- vapply(all_r, function(p)
   grepl('"-I"\\s*,\\s*"lanplus"', scan_code(p)), logical(1))
-expect(identical(basename(all_r[argv_hits]), "oob_service.R"),
-       "the '-I lanplus' argv exists only inside the provider boundary")
-oob_src <- scan_code(file.path(repo, "R", "services", "oob_service.R"))
-expect(length(gregexpr('system2\\("ipmitool"', oob_src)[[1]]) == 1L,
-       "exactly one ipmitool spawn point exists (cops_oob_exec)")
+expect(!any(argv_hits),
+       "the '-I lanplus' argv is retired — FreeIPMI -D LAN_2_0 replaces it")
 # bin/ executables may dispatch oob-* commands but never spawn ipmitool.
 for (p in list.files(file.path(repo, "bin"), full.names = TRUE)) {
   if (!file.info(p)$isdir && grepl("Rscript|env bash|env python|/bin/sh",
