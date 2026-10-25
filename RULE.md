@@ -883,3 +883,13 @@ PERSISTENCE REQUIRES SAVE-RELOAD EVIDENCE
 REMOVALS REQUIRE SOFTWARE-WIDE STALE-REFERENCE AUDIT
 EVERY NONTRIVIAL CHANGE REQUIRES CROSS-MODULE REGRESSION
 COPS GREEN REQUIRES SOFTWARE-WIDE EVIDENCE
+
+## Git
+
+- All work happens on `main` in the primary checkout — never create
+  `git worktree` directories or detached parallel trees for
+  implementation work.  Parallel work goes through normal working-tree
+  edits on main, coordinated by the session that owns them.
+- Do not automatically `git commit` / `push` / `merge` / `rebase`
+  without explicit request (mirrors AGENTS.md); when the operator asks
+  for a commit, stage and commit on main directly.
