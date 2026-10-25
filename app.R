@@ -171,7 +171,7 @@ fluidPage(
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
     # --- Minimal login bundle -------------------------------------------------
     # Only what the unauthenticated login shell needs.  Feature CSS/JS
-    # (topology, issues, docs, reports, agent admin) loads after
+    # (topology, issues, docs, agent admin) loads after
     # authentication via the COPS_ASSET_MANIFEST + cops-assets.js loader —
     # the login page must not wait on feature bundles it never runs.
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", cops_asset_version("www/design-system.css"))),
@@ -341,7 +341,6 @@ cops_main_app_ui <- function() {
     c("USERS & WORKLOADS", "Workloads"),
     c("Hardware Issues", "Hardware Issues"),
     c("Network Topology", "Network Topology"),
-    c("REPORTS", "Reports"),
     c("JOBS", "Jobs"),
     c("DOCUMENTATION", "Documentation"),
     c("Config", "Config"))
@@ -410,10 +409,6 @@ cops_main_app_ui <- function() {
     tabPanel("Network Topology", value = "Network Topology",
       tagList(uiOutput("network_body"),
               cops_tab_loading("network topology"))
-    ),
-
-    tabPanel("REPORTS", value = "Reports",
-      tagList(uiOutput("reports_page"), cops_tab_loading("reports"))
     ),
 
     tabPanel(tagList("JOBS", tags$span(id = "cops-jobs-active-badge",

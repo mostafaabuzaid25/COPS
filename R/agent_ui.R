@@ -365,6 +365,10 @@ cops_agent_ui <- function(id) {
             "Agent fleet",
             subtitle = "Registered Target Agents. Search matches every known identity — hostname, FQDN, SSH host, Slurm name, agent and asset ID.",
             icon_name = "server",
+            # Admin Center: compact health strip — each count is a
+            # clickable filter chip that drives the Status select's
+            # existing bound filter (flag OFF renders NULL).
+            shiny::uiOutput(ns("fleet_health")),
             shiny::div(class = "cops-agent-fleet-filters",
               shiny::div(class = "cops-agent-fleet-search",
                 shiny::textInput(ns("fleet_search"), "Search",
@@ -399,6 +403,44 @@ cops_agent_ui <- function(id) {
         shiny::tabPanel(
           "Enrollment",
           shiny::br(),
+          if (cops_admin_center_enabled()) {
+            # Numbered-step rebuild (Phase C): the SAME inputs/outputs
+            # inside a guided 1-2-3-4-5 flow; legacy administration lives
+            # in the collapsed "Advanced administration" below.
+            div(class = "cops-admin-steps",
+              cops_admin_step("1", "Prerequisites",
+                hint = "What you need before installing.",
+                tags$ul(class = "cops-admin-step-list",
+                  tags$li("A node that can reach the management edge listener over the management network"),
+                  tags$li("The node's real hostname — the agent reports it; it is never inferred"),
+                  tags$li("An account with the enroll capability for pre-registration (optional)"))),
+              cops_admin_step("2", "Select / pre-register node",
+                hint = "Optional — attributes the install job to you; the node claims it on bootstrap.",
+                tagList(
+                  div(class = "cops-agent-fleet-filters",
+                    div(class = "cops-agent-fleet-search",
+                      shiny::textInput(ns("pre_host"), "Node hostname",
+                        placeholder = "the node's real hostname")),
+                    div(class = "cops-agent-fleet-filter",
+                      shiny::br(),
+                      shiny::actionButton(ns("pre_register"),
+                        "Register install", icon = shiny::icon("clipboard-check"),
+                        class = "btn btn-sm btn-default"))),
+                  shiny::uiOutput(ns("pre_register_out")))),
+              cops_admin_step("3", "Install command",
+                hint = "Paste the command on the node — copying does not run the command.",
+                div(class = "cops-sensitive",
+                  shiny::uiOutput(ns("install_out")))),
+              cops_admin_step("4", "Monitor",
+                hint = "Progress appears in Jobs as the node reports each bootstrap stage. Assets below have called in but not completed enrollment.",
+                cops_config_panel(
+                  "Pending enrollment",
+                  icon_name = "hourglass-half",
+                  DT::dataTableOutput(ns("pending_table")))),
+              cops_admin_step("5", "Verify",
+                hint = "The node is enrolled when it heartbeats in — it appears in Fleet with a health state.",
+                shiny::uiOutput(ns("enroll_verify"))))
+          } else {
           cops_config_panel(
             "Install COPS Agent",
             subtitle = "Install the Target Agent on a new node — paste the command on the node, then watch progress in Jobs. No credential rides the command; the node opens its own bootstrap session.",
@@ -417,16 +459,18 @@ cops_agent_ui <- function(id) {
                   shiny::actionButton(ns("pre_register"),
                     "Register install", icon = shiny::icon("clipboard-check"),
                     class = "btn btn-sm btn-default"))),
-              shiny::uiOutput(ns("pre_register_out")))),
-          cops_config_panel(
-            "Pending enrollment",
-            subtitle = "Assets that heartbeated or were imported but have not completed enrollment.",
-            icon_name = "hourglass-half",
-            DT::dataTableOutput(ns("pending_table"))),
+              shiny::uiOutput(ns("pre_register_out"))))
+          },
+          if (!cops_admin_center_enabled())
+            cops_config_panel(
+              "Pending enrollment",
+              subtitle = "Assets that heartbeated or were imported but have not completed enrollment.",
+              icon_name = "hourglass-half",
+              DT::dataTableOutput(ns("pending_table"))),
           shiny::tags$details(
             class = "cops-advanced",
             shiny::tags$summary(
-              "Advanced — credential administration & legacy migration"),
+              "Advanced administration — repository keys & legacy migration"),
             cops_config_panel(
               "Repository keys",
               subtitle = "A repo key unlocks the pip package index only — it is not enrollment authority. The one-command install above mints short-lived credentials automatically; manual keys are for advanced flows only.",
@@ -457,6 +501,38 @@ cops_agent_ui <- function(id) {
         shiny::tabPanel(
           "Updates",
           shiny::br(),
+          if (cops_admin_center_enabled()) {
+            # Four-step planner (Phase C): release -> scope -> eligibility
+            # dry-run on an explicit click -> review & dispatch.  The
+            # Update button lives in step 4 and stays disabled until the
+            # dry-run ran — nothing dispatches before review.
+            div(class = "cops-admin-steps",
+              cops_admin_step("1", "Choose release",
+                hint = "Pick a published release, or let 'latest' resolve to the newest production release.",
+                shiny::uiOutput(ns("upd_release_ui"))),
+              cops_admin_step("2", "Choose scope",
+                hint = "Target a single agent or the whole fleet.",
+                tagList(
+                  shiny::selectInput(
+                    ns("upd_mode"), "Target",
+                    choices = c("Single agent" = "single",
+                                "Fleet (Update All)" = "fleet")),
+                  shiny::uiOutput(ns("upd_asset_ui")))),
+              cops_admin_step("3", "Check eligibility",
+                hint = "Dry-run of the same fleet planner dispatch uses — see exactly who will update before anything is sent.",
+                tagList(
+                  cops_action_button(ns("upd_check"), "Check eligibility",
+                    icon = shiny::icon("search"),
+                    class = "btn btn-sm btn-default"),
+                  shiny::uiOutput(ns("upd_preview")))),
+              cops_admin_step("4", "Review & dispatch",
+                hint = "Review the scope summary, then dispatch — the shared confirmation overlays the final send.",
+                tagList(
+                  shiny::uiOutput(ns("upd_review")),
+                  shiny::uiOutput(ns("upd_go_ui")),
+                  shiny::uiOutput(ns("upd_out")),
+                  shiny::uiOutput(ns("upd_all_out")))))
+          } else {
           # Guided two-column rollout flow: plan in the left rail, review
           # & dispatch on the right — plan → verify → send, left to right.
           shiny::div(class = "cops-agent-upd-grid",
@@ -480,7 +556,8 @@ cops_agent_ui <- function(id) {
                 icon_name = "search",
                 shiny::uiOutput(ns("upd_preview")),
                 shiny::uiOutput(ns("upd_out")),
-                shiny::uiOutput(ns("upd_all_out"))))),
+                shiny::uiOutput(ns("upd_all_out")))))
+          },
           cops_config_panel(
             "Release adoption",
             subtitle = "Fleet coverage for the newest registered release — read-only; updates dispatch only from an explicit operator action.",
@@ -807,10 +884,41 @@ cops_agent_server <- function(id, actor) {
                       kind = "neutral")))
     })
 
+    # Admin Center: compact health strip — each count is a clickable
+    # filter chip (data-fleet-chip -> the bound Status select).  Flag OFF
+    # returns NULL so the legacy fleet tab is unchanged.
+    output$fleet_health <- shiny::renderUI({
+      if (!isTRUE(cops_admin_center_enabled())) return(NULL)
+      fleet_refresh()
+      fc <- tryCatch(cops_fleet_label_counts(), error = function(e) NULL)
+      if (is.null(fc)) {
+        return(cops_state_error("Fleet health",
+          "Fleet counts are unavailable right now."))
+      }
+      if (!isTRUE(fc$total > 0)) return(NULL)
+      cnt <- function(...) sum(unlist(fc$counts[c(...)] %||% list(0L)))
+      sel <- paste0("#", session$ns("fleet_state"))
+      chip <- function(label, value, n) {
+        shiny::tags$button(type = "button", class = "cops-admin-chip",
+          `data-fleet-chip` = value, `data-target` = sel,
+          `aria-pressed` = "false",
+          label, shiny::span(class = "cops-admin-chip-count", n))
+      }
+      div(class = "cops-admin-strip cops-admin-chip-row", role = "group",
+          `aria-label` = "Fleet health filters",
+        chip("All", "All", fc$total),
+        chip("Healthy", "Healthy", cnt("Healthy")),
+        chip("Stale", "Stale", cnt("Stale")),
+        chip("Unreachable", "Offline", cnt("Offline")),
+        chip("Cert expiring", "Certificate Expiring",
+             cnt("Certificate Expiring")))
+    })
+
     # Server-paginated fleet table — JS fetches /api/v1/assets with the
     # filter inputs bound client-side; cursor stack lives in the browser.
     output$fleet_table_ui <- shiny::renderUI({
       ns <- session$ns
+      admin <- isTRUE(cops_admin_center_enabled())
       cfg <- list(
         kind = "agents",
         endpoint = "api/v1/assets",
@@ -844,15 +952,37 @@ cops_agent_server <- function(id, actor) {
           list(param = "state", sel = paste0("#", ns("fleet_state"))),
           list(param = "profile", sel = paste0("#", ns("fleet_profile"))),
           list(param = "cluster", sel = paste0("#", ns("fleet_cluster")))))
+      if (admin) {
+        cfg$key <- "admin-agents"
+        cfg$caption <- "Agent fleet"
+        cfg$description <- "Registered Target Agents — health, version, and last-seen at a glance."
+        cfg$rowMenuMin <- 2L   # Update + View collapse into the row menu
+      }
       tagList(
         shiny::div(id = ns("fleet_api_table"),
                    class = "cops-asset-table-wrap"),
         shiny::tags$script(shiny::HTML(sprintf(
           paste0("(function(){var el=document.getElementById(%s);",
-                 "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+                 "if(!el)return;",
+                 "var mk=(%s&&window.CopsAdminTable)?window.CopsAdminTable.create:window.CopsPagedTable?window.CopsPagedTable.create:null;",
+                 "if(!mk)return;",
+                 "var ctl=mk.call(%s?window.CopsAdminTable:window.CopsPagedTable,el,%s);",
+                 "if(%s&&ctl){ctl.cfg.card=function(r){",
+                 "var nm=r.inventory_name||r.canonical_hostname||r.os_hostname||r.fqdn||r.ssh_host||r.asset_id;",
+                 "return{title:nm||'—',status:r.state_label||r.status||'',",
+                 "freshness:(r.last_seen?('seen '+r.last_seen):''),",
+                 "fields:[",
+                 "{label:'Agent',value:(r.agent_version||'')},",
+                 "{label:'Installed',value:(r.installed_version||'')},",
+                 "{label:'Profile',value:(r.desired_profile||r.profile||'auto')},",
+                 "{label:'Cluster',value:(r.cluster||'')}],",
+                 "primaryAction:{label:'View details'}};};}",
                  "})();"),
           jsonlite::toJSON(ns("fleet_api_table"), auto_unbox = TRUE),
-          jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
+          if (admin) "true" else "false",
+          if (admin) "true" else "false",
+          jsonlite::toJSON(cfg, auto_unbox = TRUE),
+          if (admin) "true" else "false"))))
     })
 
     # Lazy detail — the View button carries asset_id through the delegated
@@ -1000,6 +1130,59 @@ cops_agent_server <- function(id, actor) {
                  check.names = FALSE, stringsAsFactors = FALSE)
     }, options = list(pageLength = 10, dom = "tip"), rownames = FALSE)
 
+    # Admin Center step 5 — recently enrolled agents as the verify
+    # signal (read-only registry read, newest heartbeats first).
+    output$enroll_verify <- shiny::renderUI({
+      fleet_refresh()
+      res <- cops_agent_api(
+        function() cops_svc_agent_list(who()),
+        "agent-list", actor = who())
+      if (!isTRUE(res$ok)) {
+        return(cops_state_error("Enrollment verify",
+          cops_or_dash(res$error$message %||% res$message,
+                       "fleet lookup failed")))
+      }
+      df <- cops_rows_to_df(res$data$agents %||% res$data)
+      if (!is.data.frame(df) || !nrow(df) || !("agent_id" %in% names(df))) {
+        return(cops_state_empty("Enrollment verify",
+          "No enrolled agents yet — run the install command on a node."))
+      }
+      enrolled <- df[cops_or_dash_vec(df$agent_id) != "—", , drop = FALSE]
+      # Fall back to status when agent_id presence is inconsistent.
+      if (!nrow(enrolled) && "status" %in% names(df)) {
+        enrolled <- df[df$status != "enrollment_pending", , drop = FALSE]
+      }
+      if (!nrow(enrolled)) {
+        return(cops_state_empty("Enrollment verify",
+          "No enrolled agents yet — run the install command on a node."))
+      }
+      last_seen <- if ("last_seen" %in% names(enrolled))
+        enrolled$last_seen else rep(NA, nrow(enrolled))
+      ord <- order(suppressWarnings(
+        as.POSIXct(last_seen, tz = "UTC")),
+        decreasing = TRUE, na.last = TRUE)
+      show <- enrolled[utils::head(ord, 5L), , drop = FALSE]
+      colv <- function(nm) if (nm %in% names(show)) show[[nm]] else
+        rep(NA, nrow(show))
+      nm <- function(i) cops_or_dash(
+        colv("inventory_name")[i],
+        cops_or_dash(colv("os_hostname")[i],
+                     cops_or_dash(colv("asset_id")[i], "—")))
+      tagList(
+        div(class = "cops-muted",
+            sprintf("%d enrolled agent%s — newest heartbeats first.",
+                    nrow(enrolled),
+                    if (nrow(enrolled) == 1L) "" else "s")),
+        tags$ul(class = "cops-admin-step-list",
+          lapply(seq_len(nrow(show)), function(i) {
+            tags$li(
+              span(class = "cops-ds-value-mono", nm(i)), " ",
+              cops_agent_pill(cops_or_dash(colv("state_label")[i])),
+              " ", span(class = "cops-muted",
+                cops_agent_seen_age(colv("last_seen")[i])))
+          })))
+    })
+
     # --- Updates -----------------------------------------------------------
     output$rollout_progress <- shiny::renderUI({
       fleet_refresh()
@@ -1066,6 +1249,17 @@ cops_agent_server <- function(id, actor) {
     })
     upd_inputs_d <- shiny::debounce(upd_inputs, 300)
 
+    # Admin Center: the eligibility dry-run runs on an explicit click
+    # ("Check eligibility"), not on every picker change — the Update
+    # button stays inert until a dry-run result exists for review.
+    upd_checked <- shiny::reactiveVal(0L)
+    shiny::observeEvent(input$upd_check, {
+      upd_checked(shiny::isolate(upd_checked()) + 1L)
+    }, ignoreInit = TRUE)
+    upd_can_review <- function() {
+      !isTRUE(cops_admin_center_enabled()) || upd_checked() > 0L
+    }
+
     upd_preview_res <- shiny::reactive({
       p <- upd_inputs_d()
       cops_route_agents_update_preview(
@@ -1073,6 +1267,11 @@ cops_agent_server <- function(id, actor) {
     })
 
     output$upd_preview <- shiny::renderUI({
+      if (!upd_can_review()) {
+        return(cops_state_empty("Eligibility check",
+          "Run Check eligibility to dry-run the plan — nothing is dispatched."))
+      }
+      upd_checked()   # re-render on every explicit dry-run click
       res <- upd_preview_res()
       if (!isTRUE(res$ok)) {
         return(cops_ds_alert(cops_or_dash(
@@ -1160,8 +1359,39 @@ cops_agent_server <- function(id, actor) {
         affected)
     })
 
-    output$upd_go_ui <- shiny::renderUI({
+    # Step 4 scope summary — the N-nodes/release/risks sentence the
+    # operator reads before dispatch (Admin Center only).
+    output$upd_review <- shiny::renderUI({
+      if (!isTRUE(cops_admin_center_enabled())) return(NULL)
+      if (!upd_can_review()) return(NULL)
       res <- upd_preview_res()
+      if (!isTRUE(res$ok)) return(NULL)
+      plan <- res$data
+      cur <- upd_inputs_d()
+      ver <- cops_or_dash(plan$version, "")
+      eligible <- plan$counts$eligible %||% 0L
+      excluded <- plan$counts$excluded %||% 0L
+      paused <- isTRUE(tryCatch(cops_agent_rollout_paused()$paused,
+                                error = function(e) FALSE))
+      cops_ds_card(title = "Review scope", compact = TRUE,
+        cops_ds_dl(
+          cops_ds_kv("Release", cops_ds_pill(ver, "info")),
+          cops_ds_kv("Scope", if (identical(cur$mode, "fleet"))
+            sprintf("Fleet — %d eligible agent%s", eligible,
+                    if (eligible == 1L) "" else "s")
+            else sprintf("Single agent — %s",
+              cops_or_dash(cur$asset_id, "(none selected)"))),
+          cops_ds_kv("Excluded", as.character(excluded)),
+          cops_ds_kv("Risks", paste0(
+            "Each target removes its installed agent and reinstalls ",
+            ver, " fresh — identity and enrollment survive.",
+            if (paused) " Rollout is PAUSED — dispatch held."))))
+    })
+
+    output$upd_go_ui <- shiny::renderUI({
+      checked <- upd_can_review()
+      upd_checked()   # track the dry-run click so the button re-arms
+      res <- if (checked) upd_preview_res() else list(ok = FALSE)
       ok <- isTRUE(res$ok)
       paused <- isTRUE(tryCatch(cops_agent_rollout_paused()$paused,
                                 error = function(e) FALSE))
@@ -1178,7 +1408,8 @@ cops_agent_server <- function(id, actor) {
           disabled = !ok),
         if (!ok)
           shiny::div(class = "cops-muted", style = "margin-top:8px;font-size:10px;line-height:1.4;",
-            cops_or_dash(res$error$message %||% res$message,
+            if (!checked) "Run Check eligibility first — dispatch is unavailable until the dry-run is reviewed."
+            else cops_or_dash(res$error$message %||% res$message,
                          "release cannot be resolved — update dispatch unavailable")))
     })
 
@@ -1191,6 +1422,9 @@ cops_agent_server <- function(id, actor) {
     upd_all_group <- shiny::reactiveVal(NULL)
 
     shiny::observeEvent(input$upd_go, {
+      # Admin Center: no dispatch without a completed eligibility review —
+      # a forged/early input dies here even if the button was enabled.
+      if (!upd_can_review()) return()
       res <- upd_preview_res()
       if (!isTRUE(res$ok)) return()
       p <- upd_inputs_d()

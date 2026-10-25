@@ -6838,6 +6838,13 @@ server <- function(input, output, session) {
           tagList(uiOutput("cfg_lazy_time_machine"),
                   cops_tab_loading("time machine"))),
 
+        # Retired main-nav REPORTS tab remounted here — same body the
+        # Administration Center "reports" section renders (uiOutput suspends
+        # while the tab is inactive, so the mount stays lazy).
+        tabPanel("Reports",
+          tagList(uiOutput("reports_body"),
+                  cops_tab_loading("reports"))),
+
         tabPanel("Color Scheme",
           tagList(uiOutput("cfg_lazy_color_scheme"),
                   cops_tab_loading("color scheme")))
@@ -6908,6 +6915,14 @@ server <- function(input, output, session) {
     if (length(n) == 0L || is.na(n) || n < 0L) n <- 0L
     cops_admin_pending_bar(n)
   })
+
+  # Phase B draft/diff/apply model (R/admin_draft.R + www/admin-pending.js):
+  # opted-in controls stage edits server-side, the pending bar's Apply
+  # opens a review modal, and confirm dispatches each page's registered
+  # EXISTING save path — no backend semantics here.
+  cops_admin_draft_server(input, output, session,
+    can_apply = function() isTRUE(authenticated()),
+    actor = session_user)
 
   # Overflow "Reload section data" — bumps admin_section re-render by
   # re-emitting the same section (the body outputs refresh themselves).
@@ -7047,9 +7062,13 @@ server <- function(input, output, session) {
     chip_row <- function(pal) {
       div(class = "cops-admin-contrast-row",
         lapply(names(pal), function(nm) {
+          lab <- if (identical(sec, "profiles"))
+            tryCatch(cops_profile_label(nm),
+                     error = function(e) cops_display_label(nm))
+            else cops_display_label(nm)
           div(class = "cops-admin-contrast-chip",
               style = sprintf("background:%s;", pal[[nm]]),
-              span(nm))
+              span(title = if (!identical(lab, nm)) nm else NULL, lab))
         }))
     }
     blocks <- lapply(names(sec_labels), function(sec) {
@@ -7085,13 +7104,22 @@ server <- function(input, output, session) {
                         error = function(e)
                           list(error = conditionMessage(e)))
     if (!is.null(payload$error)) {
+      # Phase B state kit: name the failed subsystem, give a timestamp,
+      # never fabricate the metrics — the raw failure rides a disclosure.
       return(cops_config_workspace(
         "API Health",
-        "In-process /api/v1 diagnostics unavailable.",
+        "In-process /api/v1 diagnostics.",
         icon_name = "heart-pulse",
-        div(class = "cops-banner cops-banner-bad",
-            icon("triangle-exclamation"),
-            sprintf(" Metrics payload failed: %s", payload$error))))
+        cops_state_error(
+          "In-process metrics subsystem",
+          detail = paste0(
+            "The /api/v1 metrics payload could not be produced at ",
+            format(Sys.time(), "%H:%M:%S"),
+            ". Counters, probes, and latencies are unavailable — this is a ",
+            "read-path failure, not evidence of API downtime. Retry to ",
+            "re-run the payload collector."),
+          retry_input = "api_health_refresh",
+          raw = payload$error)))
     }
     cops_api_health_ui(payload)
   })
@@ -7174,8 +7202,9 @@ server <- function(input, output, session) {
     stats <- tryCatch(cops_snapshot_storage_stats(), error = function(e) NULL)
     active <- tryCatch(cops_snapshot_time_machine_state(), error = function(e) NULL)
     src_pill <- function(src) {
-      cops_ds_pill(src, switch(src, "settings file" = "info",
-                             "environment" = "warn", "neutral"))
+      cops_ds_pill(cops_display_label(src),
+                   switch(src, "settings file" = "info",
+                          "environment" = "warn", "neutral"))
     }
     setting_row <- function(label, value, src) {
       cops_ds_kv(label, tagList(
@@ -7228,6 +7257,9 @@ server <- function(input, output, session) {
       title = "Edit Time Machine Settings",
       size = "m", easyClose = TRUE,
       tagList(
+        # Phase B draft scope — edits inside this modal stage drafts instead
+        # of relying on a bare Save; Apply reviews then calls the same save.
+        div(`data-cops-draft-scope` = "time-machine",
         div(class = "cops-muted",
             "Saved values apply to the app and to the snapshot recorder on the next cycle. ",
             "A COPS_SNAPSHOT_* environment variable, when set, always wins."),
@@ -7247,6 +7279,7 @@ server <- function(input, output, session) {
                      value = eff$prune_batch, min = 1, width = "200px"),
         div(class = "cops-muted",
             sprintf("Saved to %s (mode 0600).", cops_snapshot_settings_path()))
+        )
       ),
       footer = tagList(
         modalButton("Cancel"),
@@ -7255,18 +7288,17 @@ server <- function(input, output, session) {
     ))
   }, ignoreInit = TRUE)
 
-  observeEvent(input$cfg_tm_save, {
-    if (cops_tm_blocked()) return()
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
+  # Shared save core — used by the modal Save button AND the Phase B draft
+  # apply handler (staged values arrive as the same named list).
+  cops_tm_apply_values <- function(vals) {
     to_int <- function(v) suppressWarnings(as.integer(v))
-    history_days <- to_int(input$cfg_tm_history_days)
-    restore_days <- to_int(input$cfg_tm_restore_days)
-    restore_interval <- to_int(input$cfg_tm_restore_interval)
-    heartbeat <- to_int(input$cfg_tm_heartbeat)
-    max_metric_rows <- to_int(input$cfg_tm_max_metric_rows)
-    max_payload_bytes <- to_int(input$cfg_tm_max_payload_bytes)
-    prune_batch <- to_int(input$cfg_tm_prune_batch)
+    history_days <- to_int(vals$history_days)
+    restore_days <- to_int(vals$restore_days)
+    restore_interval <- to_int(vals$restore_interval)
+    heartbeat <- to_int(vals$heartbeat)
+    max_metric_rows <- to_int(vals$max_metric_rows)
+    max_payload_bytes <- to_int(vals$max_payload_bytes)
+    prune_batch <- to_int(vals$prune_batch)
     if (length(history_days) != 1L || is.na(history_days) || history_days < 1L ||
         length(restore_days) != 1L || is.na(restore_days) || restore_days < 1L ||
         length(restore_interval) != 1L || is.na(restore_interval) || restore_interval < 60L ||
@@ -7305,7 +7337,36 @@ server <- function(input, output, session) {
     removeModal()
     config_reload(config_reload() + 1)
     showNotification("Time Machine settings saved", type = "message", duration = 4)
+  }
+
+  observeEvent(input$cfg_tm_save, {
+    if (cops_tm_blocked()) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    cops_tm_apply_values(list(
+      history_days = input$cfg_tm_history_days,
+      restore_days = input$cfg_tm_restore_days,
+      restore_interval = input$cfg_tm_restore_interval,
+      heartbeat = input$cfg_tm_heartbeat,
+      max_metric_rows = input$cfg_tm_max_metric_rows,
+      max_payload_bytes = input$cfg_tm_max_payload_bytes,
+      prune_batch = input$cfg_tm_prune_batch))
   }, ignoreInit = TRUE)
+
+  # Phase B draft apply: staged Time Machine edits arrive keyed by input id
+  # (the review modal replaced the edit modal, so no DOM trigger exists) —
+  # translate keys and call the SAME save core the Save button uses.
+  cops_draft_register_apply(session, "time-machine",
+    source = "settings file (snapshot settings)",
+    handler = function(vals, sess) {
+      if (cops_tm_blocked()) return()
+      if (!cops_guard_capability(authenticated, session_user, "*", sess,
+                                 session_token)) return()
+      strip <- function(k) sub("^cfg_tm_", "", k)
+      mapped <- list()
+      for (k in names(vals)) mapped[[strip(k)]] <- vals[[k]]
+      cops_tm_apply_values(mapped)
+    })
 
   # --- Auth & Users config outputs -------------------------------------------
   # --- User activity audit (operational JSONL log) ---------------------------
@@ -7353,11 +7414,19 @@ server <- function(input, output, session) {
                                session_token)) return(NULL)
     user <- cops_or_dash(session_user(), "unknown")
     caps <- tryCatch(cops_user_capabilities(user), error = function(e) NULL)
+    # Session display is masked: never render a raw session_id or token —
+    # "Active session" plus the expiry when the store reports it.
+    expiry <- tryCatch({
+      ctx <- cops_auth_session_context(session_token(),
+                                       source_ip = session$request$REMOTE_ADDR)
+      cops_or_dash(ctx$row$expires_at %||% ctx$ctx$expires_at, "")
+    }, error = function(e) "")
     tagList(
       cops_ds_kv("Signed in as", user),
-      cops_ds_kv("Role", cops_or_dash(session_role(), "viewer")),
+      cops_ds_kv("Role", cops_display_label(cops_or_dash(session_role(), "viewer"))),
       cops_ds_kv("Capabilities", if (length(caps)) paste0(length(caps), " granted") else "—"),
-      cops_ds_kv("Session", substr(cops_or_dash(session_id, "—"), 1, 12))
+      cops_ds_kv("Session", "Active session"),
+      if (nzchar(expiry)) cops_ds_kv("Session expires", expiry) else NULL
     )
   })
 
@@ -7366,7 +7435,7 @@ server <- function(input, output, session) {
                                session_token)) return(NULL)
     mail <- tryCatch(cops_discover_mail(), error = function(e) list(reason = conditionMessage(e)))
     tagList(
-      cops_ds_kv("Transport", cops_or_dash(mail$transport, "unavailable")),
+      cops_ds_kv("Transport", cops_display_label(cops_or_dash(mail$transport, "unavailable"))),
       cops_ds_kv("Send capable", if (isTRUE(mail$send_capable)) "Yes" else "No"),
       cops_ds_kv("Sendmail", cops_or_dash(mail$sendmail_path, "—")),
       cops_ds_kv("Postfix", paste(if (isTRUE(mail$postfix_active)) "active" else "inactive",
@@ -7401,6 +7470,167 @@ server <- function(input, output, session) {
                   options = list(pageLength = 25,
                                  order = list(list(0, "desc")),
                                  scrollX = TRUE))
+  })
+
+  # --- Admin Center audit surfaces (flag ON only) -----------------------------
+  # Shared filter inputs (admin_audit_*) — only one audit section is mounted
+  # at a time, so both renderers may read the same ids.
+
+  admin_audit_filters <- function() {
+    list(
+      actor  = trimws(cops_or_dash(input$admin_audit_actor, "")),
+      event  = trimws(cops_or_dash(input$admin_audit_event, "")),
+      result = cops_or_dash(input$admin_audit_result, ""),
+      days   = cops_or_dash(input$admin_audit_range, ""),
+      search = trimws(cops_or_dash(input$admin_audit_search, "")))
+  }
+
+  output$admin_auth_audit_fresh <- renderUI({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) {
+      return(cops_state_noperm("Audit freshness"))
+    }
+    last <- tryCatch(cops_auth_audit_query(limit = 1L), error = function(e) NULL)
+    if (is.null(last) || !nrow(last)) {
+      return(cops_ds_kv("Last event", "unavailable — no audit events recorded"))
+    }
+    ts <- cops_or_dash(last$timestamp[1], "")
+    age <- cops_admin_time_ago(ts)
+    cops_ds_dl(
+      cops_ds_kv("Last event",
+        paste(cops_display_label(cops_or_dash(last$event[1], "event")),
+              if (!is.null(age)) paste0("· ", age) else "")),
+      cops_ds_kv("Recorded at", ts))
+  })
+
+  output$admin_auth_audit_table <- DT::renderDT({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) {
+      return(DT::datatable(data.frame(Note = "Requires the auth:audit:view capability.")))
+    }
+    input$admin_audit_refresh
+    f <- admin_audit_filters()
+    df <- tryCatch(
+      cops_auth_audit_query(target_user = f$actor, event = f$event,
+                            result = f$result, days = f$days,
+                            limit = 1000L),
+      error = function(e) data.frame(error = conditionMessage(e)))
+    if ("error" %in% names(df)) {
+      return(DT::datatable(data.frame(Error = df$error)))
+    }
+    if (nzchar(f$search) && nrow(df)) {
+      keep <- grepl(f$search, paste(df$reason, df$target_user, df$source_ip),
+                    ignore.case = TRUE)
+      df <- df[keep, , drop = FALSE]
+    }
+    meta <- df$metadata
+    details <- vapply(seq_len(nrow(df)), function(i) {
+      cops_admin_audit_details_cell(list(
+        list("Session", df$session_id[i]),
+        list("Source IP", df$source_ip[i]),
+        list("Metadata", meta[i])))
+    }, character(1))
+    out <- data.frame(
+      Timestamp = df$timestamp,
+      Actor = cops_or_dash(df$actor, "—"),
+      Event = vapply(df$event, cops_display_label, character(1)),
+      `Target user` = cops_or_dash(df$target_user, "—"),
+      Result = vapply(df$result, cops_display_label, character(1)),
+      Reason = cops_or_dash(df$reason, "—"),
+      Details = details,
+      stringsAsFactors = FALSE, check.names = FALSE)
+    DT::datatable(out, escape = setdiff(names(out), "Details"),
+                  rownames = FALSE,
+                  options = list(pageLength = 25,
+                                 order = list(list(0, "desc")),
+                                 scrollX = TRUE))
+  })
+
+  output$admin_activity_audit_table <- DT::renderDT({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) {
+      return(DT::datatable(data.frame(Note = "Requires the auth:audit:view capability.")))
+    }
+    input$admin_audit_refresh
+    f <- admin_audit_filters()
+    df <- cops_audit_read_jsonl(limit = 2000L)
+    if (nrow(df)) {
+      if (nzchar(f$actor)) df <- df[grepl(f$actor, df$actor, ignore.case = TRUE), , drop = FALSE]
+      if (nzchar(f$event)) df <- df[grepl(f$event, df$action, ignore.case = TRUE), , drop = FALSE]
+      if (nzchar(f$result)) df <- df[tolower(df$result) == tolower(f$result), , drop = FALSE]
+      if (nzchar(f$days)) {
+        d <- suppressWarnings(as.integer(f$days))
+        if (!is.na(d) && d > 0L) {
+          ts <- suppressWarnings(as.POSIXct(df$timestamp, tz = "UTC"))
+          df <- df[!is.na(ts) & ts >= (Sys.time() - d * 86400), , drop = FALSE]
+        }
+      }
+      if (nzchar(f$search)) {
+        keep <- grepl(f$search, paste(df$reason, df$target, df$cluster),
+                      ignore.case = TRUE)
+        df <- df[keep, , drop = FALSE]
+      }
+    }
+    # Node targets become drawer links; everything else is escaped by hand.
+    data <- view_data()
+    nodes <- if (!is.null(data) && is.list(data$nodes)) data$nodes else list()
+    target_cells <- vapply(df$target, function(t) {
+      resolved <- if (length(nodes)) cops_resolve_node(t, nodes) else NULL
+      if (is.null(resolved)) htmltools::htmlEscape(cops_or_dash(t, "—"))
+      else cops_cluster_node_link(resolved)
+    }, character(1))
+    details <- vapply(seq_len(nrow(df)), function(i) {
+      cops_admin_audit_details_cell(list(
+        list("Session", df$session_id[i]),
+        list("Cluster", df$cluster[i]),
+        list("Raw action", df$action[i]),
+        list("Raw result", df$result[i])))
+    }, character(1))
+    out <- data.frame(
+      Timestamp = df$timestamp,
+      Actor = cops_or_dash(df$actor, "—"),
+      Action = vapply(df$action, cops_display_label, character(1)),
+      Target = target_cells,
+      Result = vapply(df$result, cops_display_label, character(1)),
+      Reason = cops_or_dash(df$reason, "—"),
+      Details = details,
+      stringsAsFactors = FALSE, check.names = FALSE)
+    DT::datatable(out, escape = setdiff(names(out), c("Target", "Details")),
+                  rownames = FALSE,
+                  options = list(pageLength = 25,
+                                 order = list(list(0, "desc")),
+                                 scrollX = TRUE))
+  })
+
+  output$admin_tm_projection <- renderUI({
+    req(session_capability_cached("*"))
+    config_reload()
+    stats <- tryCatch(cops_snapshot_storage_stats(), error = function(e) NULL)
+    eff <- tryCatch(cops_snapshot_effective_settings(), error = function(e) NULL)
+    if (is.null(stats) || is.null(eff)) {
+      return(cops_state_empty("Projected storage",
+        "Snapshot storage statistics are unavailable — no estimate is shown."))
+    }
+    cops_admin_tm_projection(stats, eff)
+  })
+
+  # Appearance live preview — current draft palettes (unsaved) rendered as
+  # sample widgets; the CVD toggle is preview-only and never mutates state.
+  output$admin_appearance_preview <- renderUI({
+    req(session_capability_cached("*"))
+    cfg_color_preview_trigger()
+    slurm_pal <- as.list(cfg_color_state$slurm$colors)
+    health_pal <- as.list(cfg_color_state$health$colors)
+    profile_pal <- as.list(cfg_color_state$profiles$colors)
+    metric_stops <- tryCatch(
+      cops_metric_palette("cpu",
+                          isolate(cfg_color_state$metrics$cpu$theme %||% "green_red"),
+                          n = 12),
+      error = function(e) cops_metric_palette("cpu", "green_red", n = 12))
+    if (is.null(metric_stops)) metric_stops <- c("#22c55e", "#eab308", "#ef4444")
+    cops_admin_appearance_preview(slurm_pal, health_pal, profile_pal,
+                                  metric_stops,
+                                  cvd = cops_or_dash(input$admin_cvd_mode, "none"))
   })
 
   # --- Users & Access admin --------------------------------------------------
@@ -7514,7 +7744,13 @@ server <- function(input, output, session) {
     choice_names <- lapply(all_caps, function(cap) {
       prefix <- sub(":.*$", "", cap)
       suffix <- sub("^[^:]*:", "", cap)
-      HTML(paste0("<span class='cops-capability-prefix'>", prefix, "</span>", suffix))
+      desc <- tryCatch(cops_capability_description(cap),
+                       error = function(e) "")
+      HTML(paste0("<span class='cops-capability-prefix'>", prefix, "</span>",
+                  suffix,
+                  if (nzchar(desc))
+                    paste0("<span class='cops-capability-desc'>",
+                           htmltools::htmlEscape(desc), "</span>") else ""))
     })
 
     tagList(
@@ -8189,8 +8425,18 @@ server <- function(input, output, session) {
                   id <- cops_color_input_id(sec$name, state)
                   val <- toupper(current[[state]])
                   preset_val <- toupper(preset[[state]])
+                  # Profile keys render as human profile names (the raw-key
+                  # leak was a noted defect); other sections keep state names.
+                  state_label <- if (identical(sec$name, "profiles"))
+                    tryCatch(cops_profile_label(state),
+                             error = function(e) cops_display_label(state))
+                    else state
                   div(class = "cops-color-row",
-                      span(class = "cops-color-row-label", state),
+                      span(class = "cops-color-row-label",
+                           title = if (!identical(state_label, state)) state else NULL,
+                           state_label),
+                      if (isTRUE(cops_admin_center_enabled()))
+                        cops_admin_contrast_chip(val) else NULL,
                       span(class = "cops-color-swatch",
                            style = sprintf("display:inline-block;width:24px;height:18px;background:%s;border:1px solid #555;border-radius:3px;vertical-align:middle;", val)),
                       tags$input(id = id, type = "color", value = val,
@@ -8389,10 +8635,69 @@ server <- function(input, output, session) {
     }
   }, ignoreInit = TRUE)
 
+  cfg_color_reset_pending <- reactiveVal(NULL)
+
+  observeEvent(input$cfg_color_reset_cancel, {
+    cfg_color_reset_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_color_reset_confirm, {
+    staged <- cfg_color_reset_pending()
+    cfg_color_reset_pending(NULL)
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$cfg_color_reset_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    cops_confirm_dismiss(session)
+    if (cops_tm_blocked()) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    defaults <- cops_default_color_scheme()
+    cfg_color_state$slurm    <- defaults$slurm
+    cfg_color_state$health   <- defaults$health
+    cfg_color_state$profiles <- defaults$profiles
+    cfg_color_state$metrics  <- defaults$metrics
+    cops_theme_log("global reset to default color scheme")
+    cops_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
+    cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
+
+    cfg <- cops_load_clusters()
+    cfg <- cops_save_color_scheme(cfg, defaults)
+    if (isTRUE(cops_save_clusters(cfg))) {
+      config_reload(config_reload() + 1)
+      showNotification("Color scheme reset to defaults", type = "message", duration = 3)
+    } else {
+      showNotification("Failed to reset color scheme", type = "error", duration = 5)
+    }
+  }, ignoreInit = TRUE)
+
   observeEvent(input$cfg_color_reset, {
     if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
+    # Admin Center: destructive reset goes through the confirm funnel with
+    # a readable diff of what each palette becomes.
+    if (isTRUE(cops_admin_center_enabled())) {
+      defaults <- cops_default_color_scheme()
+      nonce <- cops_confirm_new_nonce()
+      cfg_color_reset_pending(list(nonce = nonce))
+      cops_browser_confirm(session,
+        title = "Reset all palettes to defaults",
+        message = "Every palette — status, profiles, and all metric ramps — is replaced by its default theme and saved immediately.",
+        confirm_label = "Reset all to defaults",
+        severity = "danger",
+        confirm_id = "cfg_color_reset_confirm",
+        cancel_id = "cfg_color_reset_cancel",
+        request_id = nonce,
+        details = list(
+          "Slurm states" = cops_or_dash(defaults$slurm$theme, "default"),
+          "Health states" = cops_or_dash(defaults$health$theme, "default"),
+          "Profiles" = cops_or_dash(defaults$profiles$theme, "default"),
+          "Metric ramps" = "green_red"))
+      return()
+    }
     defaults <- cops_default_color_scheme()
     cfg_color_state$slurm    <- defaults$slurm
     cfg_color_state$health   <- defaults$health
@@ -8573,6 +8878,11 @@ server <- function(input, output, session) {
 
   output$inventory_view <- renderUI({
     req(session_capability_cached("inventory:view"))
+    # Administration Center (Phase C): Infra > Assets mounts the rebuilt
+    # body — compact strip, saved-filter chips, Bulk tools menu.  The
+    # flag-OFF legacy markup below is untouched.
+    if (isTRUE(cops_admin_center_enabled()))
+      return(cops_admin_assets_ui())
     div(class = "cops-asset-shell",
       div(class = "cops-asset-hero",
         div(class = "cops-asset-hero-copy",
@@ -9529,6 +9839,42 @@ server <- function(input, output, session) {
     )
   })
 
+  # Admin Center Assets strip — one slim status row carrying the same
+  # counts the legacy KPI grid shows (never fabricated: SQL aggregates on
+  # the read models, "—" when a source is unavailable).
+  output$admin_inv_strip <- renderUI({
+    inv <- tryCatch(cops_inventory_counts(), error = function(e) NULL)
+    plc <- tryCatch(cops_inventory_placement_counts(),
+                    error = function(e) NULL)
+    fc <- tryCatch(cops_fleet_label_counts(), error = function(e) NULL)
+    item <- function(label, value, tone = NULL) {
+      span(class = paste("cops-admin-strip-item",
+                         if (!is.null(tone)) paste0("is-", tone)),
+        strong(value), span(class = "cops-admin-strip-label", label))
+    }
+    num <- function(x) if (is.null(x)) "—" else
+      format(as.integer(x), big.mark = ",")
+    managed <- if (is.null(inv)) NULL else as.integer(inv$managed)
+    placed <- if (is.null(plc)) NULL else as.integer(plc$placed)
+    unplaced <- if (is.null(plc)) NULL else as.integer(plc$not_placed)
+    live <- if (is.null(fc)) NULL else as.integer(fc$total)
+    attention <- if (is.null(inv)) NULL else as.integer(inv$attention)
+    if (is.null(inv) && is.null(plc)) {
+      return(cops_state_error("Inventory summary",
+        "The inventory read model did not answer — counts are unknown.",
+        retry_input = "cfg_inv_refresh"))
+    }
+    div(class = "cops-admin-strip", role = "status",
+        `aria-label` = "Inventory summary",
+      item("managed", num(managed)),
+      item("placed", num(placed)),
+      item("unplaced", num(unplaced),
+           if (!is.null(unplaced) && unplaced > 0L) "warn"),
+      item("live agents", num(live)),
+      item("needs attention", num(attention),
+           if (!is.null(attention) && attention > 0L) "warn"))
+  })
+
   # Render the inventory table — API-backed paged container.  The browser
   # fetches /api/v1/inventory pages (SQL filters + keyset cursors); the
   # server keeps no full frame for display.  Edit/Remove carry the row's
@@ -9539,6 +9885,7 @@ server <- function(input, output, session) {
     # No inv_table_trigger() here — the observeEvent below fans it out via
     # cops_paged_refresh (same-cursor revalidate).  Depending on it would
     # recreate the table and reset page/filter selection on every mutation.
+    admin_mode <- isTRUE(cops_admin_center_enabled())
     cfg <- list(
       kind = "inventory",
       endpoint = "api/v1/inventory",
@@ -9547,7 +9894,11 @@ server <- function(input, output, session) {
       sort = "", direction = "",
       tableClass = "cops-inv-table",
       selectable = TRUE,
-      canProfile = isTRUE(session_capability_cached("agent:profile:manage")),
+      # Admin Center: no inline profile mutation in rows — the profile
+      # change is a staged action (row menu -> draft -> review -> apply
+      # via the existing inv_profile_set -> pending_action path).
+      canProfile = !admin_mode &&
+        isTRUE(session_capability_cached("agent:profile:manage")),
       profiles = as.list(COPS_AGENT_PROFILES),
       profileLabels = as.list(cops_profile_label_map()),
       canBmcAssign = isTRUE(session_capability_cached("asset:bmc:manage")),
@@ -9570,14 +9921,42 @@ server <- function(input, output, session) {
         list(param = "q", sel = "#cfg_inv_search", debounce = 280L),
         list(param = "record", sel = "#cfg_inv_record_status"),
         list(param = "placement", sel = "#cfg_inv_placement")))
+    # Admin-only table options: shared chrome, row `...` menu with the
+    # node drawer first, "Change profile" staged action, mobile cards.
+    if (admin_mode) {
+      cfg$key <- "admin-assets"
+      cfg$caption <- "Managed assets"
+      cfg$description <- paste0(
+        "Canonical rack inventory — placement and the operator BMC ",
+        "assignment are operator-owned; live agents report identity.")
+      cfg$detailInput <- "node_click"
+      cfg$detailAttr <- "data-host"
+      if (isTRUE(session_capability_cached("agent:profile:manage")))
+        cfg$profileActionInput <- "admin_inv_profile_open"
+    }
     tagList(
       div(id = "cfg_inventory_api_table", class = "cops-asset-table-wrap"),
       tags$script(HTML(sprintf(
         paste0("(function(){var el=document.getElementById(",
                "'cfg_inventory_api_table');",
-               "if(el&&window.CopsPagedTable)CopsPagedTable.create(el,%s);",
+               "if(!el)return;",
+               "var mk=(%s&&window.CopsAdminTable)?window.CopsAdminTable.create:window.CopsPagedTable?window.CopsPagedTable.create:null;",
+               "if(!mk)return;",
+               "var ctl=mk.call(%s?window.CopsAdminTable:window.CopsPagedTable,el,%s);",
+               "if(%s&&ctl){ctl.cfg.card=function(r){",
+               "return{title:r.hostname||'—',",
+               "status:r.agent_state?String(r.agent_state):'',",
+               "fields:[",
+               "{label:'Placement',value:(r.rack&&r.ru)?(r.rack+' / U'+r.ru):'Not placed'},",
+               "{label:'Profile',value:(r.desired_profile||r.agent_profile||r.profile||'auto')},",
+               "{label:'BMC IP',value:(r.bmc_ip_assigned||r.bmc_ip||r.agent_bmc_ip||'')},",
+               "{label:'Cluster',value:(r.cluster||'')}],",
+               "primaryAction:{label:'View details'}};};}",
                "})();"),
-        jsonlite::toJSON(cfg, auto_unbox = TRUE)))))
+        if (admin_mode) "true" else "false",
+        if (admin_mode) "true" else "false",
+        jsonlite::toJSON(cfg, auto_unbox = TRUE),
+        if (admin_mode) "true" else "false"))))
   })
 
   # Durable racks.csv outbox state (schema v16): a committed placement
@@ -9800,6 +10179,77 @@ server <- function(input, output, session) {
                        type = "error", duration = 8)
     }
     inv_table_trigger(inv_table_trigger() + 1L)
+  }
+
+  # --- Admin Center: staged profile changes (draft -> review -> apply) ----
+  # Rows carry no inline mutation under the Admin Center — the row menu's
+  # "Profile" item opens a focused staging dialog; Stage records a draft
+  # (page "assets"), the pending bar's Apply reviews the diff, and the
+  # registered handler dispatches each change through do_profile_set —
+  # the same path inv_profile_set -> pending_action executes.
+  if (isTRUE(cops_admin_center_enabled())) {
+    cops_draft_register_apply(session, page = "assets",
+      source = "inventory",
+      handler = function(vals, sess) {
+        if (cops_tm_blocked()) return()
+        for (fld in names(vals)) {
+          aid <- sub("^profile:", "", fld)
+          prof <- as.character(vals[[fld]])
+          if (nzchar(aid) && nzchar(prof)) do_profile_set(aid, prof)
+        }
+      })
+
+    inv_profile_stage_target <- reactiveVal(NULL)
+    observeEvent(input$admin_inv_profile_open, {
+      if (!session_capability_cached("agent:profile:manage")) return()
+      raw <- cops_or_dash(as.character(input$admin_inv_profile_open)[1L], "")
+      parts <- strsplit(raw, "|", fixed = TRUE)[[1]]
+      aid <- cops_or_dash(parts[1L], "")
+      host <- cops_or_dash(parts[2L], aid)
+      if (!nzchar(aid)) return()
+      a <- tryCatch(cops_registry_get_asset(aid), error = function(e) NULL)
+      cur <- cops_or_dash(a$desired_profile,
+                          cops_or_dash(a$profile, "auto"))
+      inv_profile_stage_target(list(asset_id = aid, host = host,
+                                    current = cur))
+      showModal(modalDialog(
+        title = sprintf("Stage profile change — %s", host),
+        size = "s", easyClose = TRUE,
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton("admin_inv_profile_stage", "Stage change",
+                       class = "btn btn-primary")),
+        div(class = "cops-muted",
+          "The change is staged — nothing is sent to the agent until ",
+          "you review and apply it from the pending-changes bar."),
+        selectInput("admin_inv_profile_choice", "New profile",
+          choices = stats::setNames(
+            COPS_AGENT_PROFILES,
+            vapply(COPS_AGENT_PROFILES, cops_agent_profile_label,
+                   character(1))),
+          selected = if (cur %in% COPS_AGENT_PROFILES) cur else "auto"),
+        div(class = "cops-muted",
+            sprintf("Current profile: %s", cops_agent_profile_label(cur)))))
+    }, ignoreInit = TRUE)
+
+    observeEvent(input$admin_inv_profile_stage, {
+      tgt <- inv_profile_stage_target()
+      prof <- cops_or_dash(input$admin_inv_profile_choice, "")
+      if (is.null(tgt) || !nzchar(prof)) return()
+      cops_draft_stage(session, page = "assets",
+        field = paste0("profile:", tgt$asset_id),
+        value = prof,
+        input_id = paste0("profile:", tgt$asset_id),
+        current = tgt$current,
+        source = "inventory")
+      session$sendCustomMessage("cops:pending-sync",
+                              list(count = cops_draft_count(session)))
+      inv_profile_stage_target(NULL)
+      removeModal()
+      showNotification(sprintf(
+        "Profile change staged for %s — review it in the pending bar.",
+        tgt$host), type = "message", duration = 5)
+    }, ignoreInit = TRUE)
   }
 
   # Track which inventory row is being edited
@@ -10929,8 +11379,11 @@ server <- function(input, output, session) {
     req(session_data_allowed("nodes:view"))
     cops_network_infographic_ui()
   })
-  output$reports_page <- renderUI({
-    req(input$main_nav == "Reports")
+  # Reports live under Config → Reports (legacy config tab + Administration
+  # Center "Operations & Recovery" section both mount this one output).  The
+  # retired main-nav tab redirects client-side — keep the same read gate and
+  # the post-regeneration/poll refresh trigger it relied on.
+  output$reports_body <- renderUI({
     req(session_capability_cached("inventory:view"))
     report_assets_trigger()
     invalidateLater(30000, session)

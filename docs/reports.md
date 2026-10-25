@@ -11,8 +11,9 @@ Network Topology.
 
 ## Report Center
 
-Open the main **Reports** tab. Each product card shows readiness, generated
-time, and file size, with controls to:
+Open **Config → Reports** (Administration Center → *Operations & Recovery →
+Reports*; in the legacy Config tabset, the **Reports** tab). Each product card
+shows readiness, generated time, and file size, with controls to:
 
 - open the current HTML report;
 - download the HTML report repeatedly;

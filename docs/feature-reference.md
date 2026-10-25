@@ -86,7 +86,9 @@ interface. It provides:
 
 ## Reports
 
-The Report Center publishes two cached products after full collection:
+The Report Center — **Config → Reports** (Administration Center →
+*Operations & Recovery → Reports*) — publishes two cached products after full
+collection:
 
 - **Data Center Technical Assessment** — fleet/rack/cluster totals, capacity,
   health, evidence quality, and a conservative snapshot-based lifecycle screen.

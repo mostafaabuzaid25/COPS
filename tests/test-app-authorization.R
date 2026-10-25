@@ -24,9 +24,10 @@ expect(grepl('observeEvent(input$node_click, {\n    if (!session_data_allowed("n
 expect(grepl('observeEvent(input$network_subnet_click, {\n    if (!session_data_allowed("nodes:view")) return()',
              app, fixed = TRUE),
        "direct network-detail injection is capability guarded")
-expect(grepl('output$reports_page <- renderUI({\n    req(input$main_nav == "Reports")\n    req(session_capability_cached("inventory:view"))',
-             app, fixed = TRUE),
-       "report center requires its read capability and is lazy to its tab")
+expect(grepl('output$reports_body <- renderUI({\n    req(session_capability_cached("inventory:view"))',
+             app, fixed = TRUE) &&
+       !grepl('output$reports_page', app, fixed = TRUE),
+       "report center keeps its read capability after the Config → Reports remount")
 expect(grepl('session_data_allowed_fresh <- function', app, fixed = TRUE) &&
        grepl('session_capability_cached("sensors:view")', app, fixed = TRUE),
        "read-only polling uses session-cached capabilities with a separate fresh guard")
@@ -54,7 +55,7 @@ expect(grepl('output$export_report_btn <- downloadHandler(', app, fixed = TRUE) 
        grepl('if (!session_capability_allowed("inventory:view")) stop("Not authorized")',
              app, fixed = TRUE),
        "data-center report downloads revalidate exact authorization")
-expect(grepl('observeEvent(input$cfg_inv_bulk, {\n    if (!cops_guard_capability',
+expect(grepl('observeEvent(input$cfg_inv_bulk, {\n    if (cops_tm_blocked()) return()\n    if (!cops_guard_capability',
              app, fixed = TRUE),
        "inventory bulk editor rejects direct unauthorized input")
 expect(!grepl('addResourcePath("reports", cops_site()$reports_dir)', app, fixed = TRUE),

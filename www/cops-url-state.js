@@ -68,11 +68,33 @@
     }
   }
 
+  // Retired main-nav values → closest replacement. The redirect rewrites
+  // the current history entry (replaceState) so Back/Forward keep working
+  // and a retired URL never produces a dead pane. `section` deep-links the
+  // replacement inside Config — the admin shell resolves it through
+  // ADMIN_LEGACY_MAP, the legacy config tabset through applyLegacySection.
+  var RETIRED_TAB_REDIRECTS = {
+    'reports': {tab: 'Config', section: 'Reports'}
+  };
+
+  function retireTabIfNeeded() {
+    var t = urlTab();
+    var hit = t ? RETIRED_TAB_REDIRECTS[String(t).toLowerCase()] : null;
+    if (!hit) return t;
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.set('tab', hit.tab);
+      u.searchParams.set('section', hit.section);
+      history.replaceState({copsTab: hit.tab, copsSection: hit.section}, '', u);
+    } catch (e) {}
+    return hit.tab;
+  }
+
   // Wait for the post-auth shell to exist, then restore: URL param first,
   // localStorage fallback stays in network-topology.js (it skips when the
   // tab param already drove the restore — see __copsUrlTabHandled).
   function restoreWhenReady(attempt) {
-    var tab = urlTab();
+    var tab = retireTabIfNeeded();
     var navReady = !!document.querySelector('#main_nav a[data-value]');
     if (!navReady && (attempt || 0) < 40) {
       window.setTimeout(function () { restoreWhenReady((attempt || 0) + 1); }, 100);
@@ -83,6 +105,7 @@
       window.__copsUrlTabHandled = true;   // localStorage restore must defer
     }
     consumeDeepLinks();
+    applyLegacySection(0);
   }
 
   // Track selection: push a history entry per manual tab switch (skip the
@@ -98,8 +121,9 @@
   }
 
   window.addEventListener('popstate', function () {
-    var tab = urlTab();
+    var tab = retireTabIfNeeded();
     if (tab) showTab(tab);
+    applyLegacySection(0);
   });
 
   // The menu mirrors main_nav — mark the current item after each switch.
@@ -147,6 +171,7 @@
     'Notifications': 'comms-overview',
     'API Health': 'api-health',
     'Time Machine': 'time-machine',
+    'Reports': 'reports',
     'Color Scheme': 'appearance-status'
   };
 
@@ -160,6 +185,36 @@
 
   function adminShellActive() {
     return !!document.querySelector('.cops-admin-root');
+  }
+
+  // ?section=<config_tabs value> also deep-links the LEGACY config tabset —
+  // retired-tab redirects rely on it when the admin shell is disabled.  Only
+  // retry while Config is the selected main tab (the tabset mounts lazily
+  // on first activation); a stale section param on another tab inertly
+  // expires instead of hijacking navigation.
+  function applyLegacySection(attempt) {
+    var sec = params().get('section');
+    if (!sec || adminShellActive()) return;
+    var link = document.querySelector(
+      '#config_tabs a[data-value="' + String(sec).replace(/"/g, '\\"') + '"]');
+    if (!link) {
+      if (urlTab() === 'Config' && (attempt || 0) < 60) {
+        window.setTimeout(function () {
+          applyLegacySection((attempt || 0) + 1);
+        }, 250);
+      }
+      return;
+    }
+    var active = document.querySelector('#config_tabs li.active a');
+    var cur = active ? active.getAttribute('data-value') : null;
+    if (cur !== sec) {
+      // Bootstrap's tab plugin — same reasoning as applyAdminSectionHints.
+      if (window.jQuery && jQuery.fn && jQuery.fn.tab) {
+        jQuery(link).tab('show');
+      } else {
+        link.click();
+      }
+    }
   }
 
   function setAdminSection(key, opts, attempt) {
@@ -270,9 +325,28 @@
       ? ev.target.closest('[data-admin-section]') : null;
     if (a && adminShellActive()) {
       ev.preventDefault();
+      var target = a.getAttribute('data-admin-section');
+      var cur = document.querySelector('.cops-admin-section');
+      var curKey = cur ? cur.getAttribute('data-admin-section') : null;
+      // Unsaved-changes guard (Phase B): staged drafts would be orphaned by
+      // a section switch, so confirm before leaving the page.
+      if (target !== curKey && window.CopsPending &&
+          window.CopsPending.count() > 0) {
+        var leave = window.confirm(
+          'You have ' + window.CopsPending.count() +
+          ' unsaved staged change(s). Discard them and leave this section?');
+        if (!leave) return;
+        // Route through the server discard observer so the draft registry
+        // clears and controls revert — not just the client counter.
+        if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
+          Shiny.setInputValue('cops_pending_discard', Date.now(),
+            {priority: 'event'});
+        }
+        window.CopsPending.clear();
+      }
       var d = a.closest('details');
       if (d) d.removeAttribute('open');
-      setAdminSection(a.getAttribute('data-admin-section'));
+      setAdminSection(target);
       return;
     }
     var ov = ev.target.closest
@@ -348,7 +422,10 @@
   });
   if (window.jQuery) {
     jQuery(document).on('shiny:value', function (event) {
-      if (event && event.name === 'config_view') restoreAdmin(0);
+      if (event && event.name === 'config_view') {
+        restoreAdmin(0);
+        if (!adminShellActive()) applyLegacySection(0);
+      }
       if (event && event.name === 'admin_body' && adminFromUrl()) {
         // Keep the nav marker honest on deep-link restores.
         markAdminCurrent(adminFromUrl());

@@ -22,7 +22,11 @@ cops_security_config_ui <- function() div(id = "sec_cfg_stub")
 cops_backup_ui <- function() div(id = "backup_stub")
 
 source("R/bmc_creds_ui.R")
+source("R/admin_states.R")
 source("R/admin_shell.R")
+# Phase C section bodies — pure UI builders; backend calls inside are
+# tryCatch-guarded so the stubs above suffice.
+source("R/admin_sections.R")
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 html <- function(x) as.character(x)

@@ -1045,6 +1045,8 @@
 
   function restoreNavigation(attempt) {
     var saved = readState();
+    // Retired main-nav values restore to their closest replacement.
+    if (saved.main_nav === 'Reports') saved.main_nav = 'Config';
     // URL state wins over localStorage: cops-url-state.js already restored
     // (or will restore) the ?tab= value — the saved tab only fills in when
     // no tab param drove the restore.

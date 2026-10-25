@@ -103,11 +103,11 @@ for (needle in c("docs_select_id", "docs_link", "cops:docs-selected", "window.pr
 for (needle in c("docs.css", "docs.js", "documentation-assets", "docs_download")) {
   assert(grepl(needle, app, fixed = TRUE), paste("application wiring missing", needle))
 }
-reports_nav <- regexpr('tabPanel("REPORTS"', app, fixed = TRUE)[1L]
+jobs_nav <- regexpr('value = "Jobs"', app, fixed = TRUE)[1L]
 documentation_nav <- regexpr('tabPanel("DOCUMENTATION"', app, fixed = TRUE)[1L]
 config_nav <- regexpr('tabPanel("Config"', app, fixed = TRUE)[1L]
-assert(reports_nav > 0L && reports_nav < documentation_nav && documentation_nav < config_nav,
-       "Documentation must be a main navigation tab directly after Reports")
+assert(jobs_nav > 0L && jobs_nav < documentation_nav && documentation_nav < config_nav,
+       "Documentation must be a main navigation tab directly after JOBS")
 assert(!grepl('tabPanel("Documentation"', app, fixed = TRUE),
        "Documentation must not remain restricted to the Config tabset")
 

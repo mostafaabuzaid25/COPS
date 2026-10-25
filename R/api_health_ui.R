@@ -72,7 +72,7 @@ cops_api_health_ui <- function(payload) {
           "last_heartbeat", "generation", "age_s",
           "backlog_oldest"))]), collapse = " ")),
       collapse = "  ")
-    list(cops_humanize_id(nm), .cops_health_pill(d$status),
+    list(cops_display_label(nm), .cops_health_pill(d$status),
          sprintf("%s ms", cops_or_dash(d$ms, "?")), trimws(detail))
   })
 
@@ -125,6 +125,9 @@ cops_api_health_ui <- function(payload) {
       subtitle = lim_note,
       icon_name = "gauge-high",
       overview,
+      div(class = "cops-muted",
+          sprintf("Metrics composed at %s — in-process counters since startup; no data is fabricated when a probe fails.",
+                  format(Sys.time(), "%Y-%m-%d %H:%M:%S"))),
       div(class = "cops-config-panel-footer",
           cops_action_button("api_health_refresh", "Refresh",
                              icon = icon("sync"),

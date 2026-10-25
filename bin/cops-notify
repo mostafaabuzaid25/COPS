@@ -51,6 +51,14 @@ suppressPackageStartupMessages({
   source("R/mail_discovery.R")
   source("R/notification_config.R")
   source("R/notification_time.R")
+  # Telemetry-push drain dependencies — cops_agent_telemetry_drain()
+  # (agent_store.R) feeds each spooled record through
+  # cops_process_raw_node_file() and publishes via cops_merge_collection();
+  # both live in collect.R, which needs the profile registry at merge time.
+  # Same relative order as R/app_sources.R (profile_registry -> collect ->
+  # identity -> agent_store).
+  source("R/profile_registry.R")
+  source("R/collect.R")
   # Agent registry liveness helpers — the heartbeat pass reuses the shared
   # cops_agent_status_label() / cops_agent_thresholds() contract.
   source("R/identity/identity_registry.R")

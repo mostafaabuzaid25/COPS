@@ -250,7 +250,8 @@ NetworkManager, switches, or BMC network settings.
 
 ## Reports
 
-Open the **Reports** tab to use the Report Center.
+Open **Config → Reports** to use the Report Center (Administration Center →
+*Operations & Recovery → Reports*). Old `?tab=Reports` links redirect there.
 
 ### Data Center Technical Assessment
 

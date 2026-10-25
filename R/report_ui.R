@@ -90,24 +90,27 @@ cops_report_card <- function(kind, eyebrow, title, description, highlights,
   )
 }
 
-#' Report Center page shown in the main REPORTS tab.
+#' Report workspace body — mounted under Config → Reports (both the legacy
+#' config tabset and the Administration Center "Operations & Recovery"
+#' section).  The retired main-nav REPORTS tab redirects there.
 cops_reports_page_ui <- function() {
-  div(class = "cops-reports-page",
-    div(class = "cops-reports-hero",
-      div(
-        div(class = "cops-reports-kicker", "COPS · REPORT CENTER"),
-        h2("Data Center & Network Reports"),
-        p("Concise operational reports generated from the latest completed collection snapshot. ",
-          "Open them in the browser for interactive review or download a portable copy.")
-      ),
-      div(class = "cops-reports-controls",
-        div(class = "cops-reports-refresh-note",
-          shiny::icon("sync-alt"),
-          div(tags$strong("Automatic publishing"), span("Updated after each full collection"))
-        ),
-        actionButton("regenerate_reports", "Regenerate Reports",
-          icon = shiny::icon("rotate"), class = "btn btn-primary cops-report-regenerate"),
-        uiOutput("reports_generation_status")
+  cops_config_workspace(
+    "Reports",
+    "Concise operational reports generated from the latest completed collection snapshot. Open them in the browser for interactive review or download a portable copy.",
+    icon_name = "file-lines",
+    eyebrow = "Operations & recovery",
+    badges = tagList(
+      cops_config_badge("Auto-published", "sync-alt", "info"),
+      cops_config_badge("HTML + PDF", "file-arrow-down", "neutral")),
+    actions = tagList(
+      actionButton("regenerate_reports", "Regenerate Reports",
+        icon = shiny::icon("rotate"), class = "btn btn-primary cops-report-regenerate"),
+      uiOutput("reports_generation_status", inline = TRUE)),
+    class = "cops-reports-page",
+    div(class = "cops-reports-controls",
+      div(class = "cops-reports-refresh-note",
+        shiny::icon("sync-alt"),
+        div(tags$strong("Automatic publishing"), span("Updated after each full collection"))
       )
     ),
     div(class = "cops-reports-grid",

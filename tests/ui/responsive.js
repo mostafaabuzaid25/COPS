@@ -38,7 +38,6 @@ const PAGES = [
   { name: 'Slurm',    nav: 'a[data-value="Slurm"]' },
   { name: 'Issues',   nav: 'a[data-value="Hardware Issues"]' },
   { name: 'Network',  nav: 'a[data-value="Network Topology"]' },
-  { name: 'Reports',  nav: 'a[data-value="Reports"]' },
   { name: 'Jobs',     nav: 'a[data-value="Jobs"]' },
   { name: 'Config',   nav: 'a[data-value="Config"]' },
 ];

@@ -9,6 +9,13 @@
 # atomic 0600 write, audit).  Passwords are write-only: the list view shows
 # CONFIGURED and the edit field left blank preserves the existing secret.
 
+#' Add HTML attributes to the first tag matching `sel` inside a rendered
+#' input — used for aria-describedby / data-* hooks Shiny's input
+#' constructors don't expose.
+.cops_tag_attrs <- function(tag, sel, ...) {
+  htmltools::tagQuery(tag)$find(sel)$addAttrs(...)$allTags()
+}
+
 #' Credential-profiles panel — also mounted standalone by the
 #' Administration Center's Hardware access > BMC profiles section.
 cops_bmc_creds_profiles_ui <- function() {
@@ -77,6 +84,9 @@ cops_bmc_creds_server <- function(input, output, session,
   # Server-side stage for the remove confirmation — a forged confirm input
   # with nothing staged is a no-op.
   creds_rm_pending <- reactiveVal(NULL)
+  # Server-side stage for the unbind confirmation — the staged asset +
+  # nonce are re-checked before the write so a forged confirm is a no-op.
+  bmc_unbind_pending <- reactiveVal(NULL)
 
   can_manage <- function() {
     if (is.function(authorized)) return(isTRUE(authorized()))
@@ -105,10 +115,58 @@ cops_bmc_creds_server <- function(input, output, session,
   output$bmc_cred_table <- renderUI({
     res <- creds()
     if (!isTRUE(res$ok)) {
+      if (isTRUE(cops_admin_center_enabled())) {
+        return(cops_state_error("Credential profiles",
+          cops_or_dash(res$error$message,
+                       "credential store unavailable")))
+      }
       return(div(class = "cops-muted",
                  cops_or_dash(res$error$message, "credential store unavailable")))
     }
     profs <- res$data$profiles
+
+    # Administration Center: card list — display name, bound-asset scope,
+    # secret/VNC posture.  Raw profile id stays visible as a technical
+    # detail; Edit/Remove keep their existing per-row inputs.
+    if (isTRUE(cops_admin_center_enabled())) {
+      binds <- res$data$node_credentials %||% list()
+      bound_n <- vapply(profs, function(p)
+        sum(vapply(binds, function(x) identical(as.character(x), p$id),
+                   logical(1))), integer(1))
+      if (!length(profs)) {
+        return(cops_state_empty("Credential profiles",
+          "No credential profiles yet — Add Profile creates the first write-only secret."))
+      }
+      return(tagList(
+        div(class = "cops-muted", style = "margin-bottom:6px;",
+            sprintf("Store: %s (owner %s, mode %s)",
+                    res$data$path, res$data$owner, res$data$mode)),
+        div(class = "cops-admin-card-grid",
+          lapply(seq_along(profs), function(i) {
+            p <- profs[[i]]
+            vnc <- p$vnc %||% list()
+            cops_ds_card(
+              title = cops_display_label(p$id), compact = TRUE,
+              tags$small(class = "cops-muted cops-ds-value-mono", p$id),
+              div(class = "cops-ds-kpi-grid",
+                cops_ds_kpi("Bound assets", bound_n[i], kind = "neutral"),
+                cops_ds_kpi("Secret",
+                  if (isTRUE(p$configured)) "CONFIGURED" else "EMPTY",
+                  kind = if (isTRUE(p$configured)) "good" else "bad")),
+              div(class = "cops-muted",
+                sprintf("User %s · VNC %s · %s",
+                  cops_or_dash(p$username, "—"),
+                  if (isTRUE(vnc$enabled))
+                    sprintf(":%s", cops_or_dash(vnc$port, "?")) else "off",
+                  if (isTRUE(p$enabled)) "enabled" else "disabled")),
+              div(
+                actionButton(paste0("bmc_cred_edit__", p$id), "Edit",
+                             class = "btn btn-xs btn-default"),
+                actionButton(paste0("bmc_cred_rm__", p$id), "Remove",
+                             class = "btn btn-xs btn-danger")))
+          }))))
+    }
+
     header <- tags$tr(tags$th("Profile ID"), tags$th("BMC Username"),
                     tags$th("BMC Password"), tags$th("VNC"),
                     tags$th("Vendor Hint"), tags$th("Enabled"), tags$th(""))
@@ -236,10 +294,15 @@ cops_bmc_creds_server <- function(input, output, session,
           textInput("bmc_cred_id", "Profile ID", value = pid, width = "220px"),
           textInput("bmc_cred_user", "BMC Username",
                     value = cops_or_dash(cur$username, ""), width = "220px"),
-          passwordInput("bmc_cred_pass", "BMC Password",
-                        value = "", placeholder =
-                          if (nzchar(pid)) "unchanged" else "required",
-                        width = "220px"),
+          tagList(
+            .cops_tag_attrs(
+              passwordInput("bmc_cred_pass", "BMC Password",
+                            value = "", placeholder =
+                              if (nzchar(pid)) "unchanged" else "required",
+                            width = "220px"),
+              "input", `aria-describedby` = "bmc_cred_pass_help"),
+            div(id = "bmc_cred_pass_help", class = "cops-muted",
+                "Leave blank to keep the existing secret.")),
           checkboxInput("bmc_cred_vnc_enabled", "VNC Console enabled",
                         value = if (is.null(cur)) FALSE
                                 else isTRUE(cur$vnc$enabled)),
@@ -247,11 +310,16 @@ cops_bmc_creds_server <- function(input, output, session,
                     value = cops_or_dash(cur$vnc$port,
                                          cops_bmc_vnc_default_port()),
                     width = "220px"),
-          passwordInput("bmc_cred_vnc_pass", "VNC Password",
-                        value = "", placeholder =
-                          if (nzchar(pid) && isTRUE(cur$vnc$password_configured))
-                            "unchanged" else "optional",
-                        width = "220px"),
+          tagList(
+            .cops_tag_attrs(
+              passwordInput("bmc_cred_vnc_pass", "VNC Password",
+                            value = "", placeholder =
+                              if (nzchar(pid) && isTRUE(cur$vnc$password_configured))
+                                "unchanged" else "optional",
+                            width = "220px"),
+              "input", `aria-describedby` = "bmc_cred_vnc_pass_help"),
+            div(id = "bmc_cred_vnc_pass_help", class = "cops-muted",
+                "Leave blank to keep the existing secret.")),
           textInput("bmc_cred_vendor", "Vendor Hint",
                     value = cops_or_dash(cur$vendor_hint, ""),
                     placeholder = "dell / hpe / lenovo / supermicro / generic",
@@ -292,33 +360,87 @@ cops_bmc_creds_server <- function(input, output, session,
     creds_tick(creds_tick() + 1L)
   })
 
+  # Admin Center bindings list caps its initial DOM render — large maps
+  # page in on demand ("Show remaining"), keeping the section fast.
+  bmc_bind_show_all <- reactiveVal(FALSE)
+  observeEvent(input$bmc_cred_bind_more, {
+    bmc_bind_show_all(TRUE)
+  }, ignoreInit = TRUE)
+
   output$bmc_cred_bindings <- renderUI({
     res <- creds()
-    if (!isTRUE(res$ok)) return(NULL)
+    admin <- isTRUE(cops_admin_center_enabled())
+    if (!isTRUE(res$ok)) {
+      if (admin) return(cops_state_error("Asset bindings",
+        "The credential store did not answer — bindings are unknown."))
+      return(NULL)
+    }
     binds <- res$data$node_credentials
     choices <- c("(none)" = "",
                  stats::setNames(vapply(res$data$profiles, `[[`, "", "id"),
                                  vapply(res$data$profiles, `[[`, "", "id")))
     updateSelectInput(session, "bmc_cred_bind_profile", choices = choices)
     if (!length(binds)) {
+      if (admin) return(cops_state_empty("Asset bindings",
+        "No asset bindings yet — profiles are unbound. Map an asset below to resolve credentials for out-of-band actions."))
       return(div(class = "cops-muted", "No asset bindings — profiles are unbound."))
     }
-    header <- tags$tr(tags$th("Asset / host"), tags$th("Profile"),
-                    tags$th(""))
-    rows <- lapply(names(binds), function(a) {
-      tags$tr(
+    names_sorted <- sort(names(binds))
+    cap <- if (admin && !isTRUE(bmc_bind_show_all())) 50L else
+      length(names_sorted)
+    shown <- utils::head(names_sorted, cap)
+    menu_wrap <- function(asset, ...) {
+      if (!admin) return(tagList(...))
+      tags$details(class = "cops-row-menu",
+        tags$summary(class = "btn btn-xs btn-default",
+          `aria-haspopup` = "menu", `aria-label` = "Row actions",
+          HTML("&#8943;")),
+        div(class = "cops-row-menu-list", role = "menu",
+          tags$button(type = "button", class = "cops-row-menu-item",
+            role = "menuitem", `data-cops-input` = "bmc_cred_view",
+            `data-cops-value` = asset, "View details"),
+          ...))
+    }
+    rows <- lapply(shown, function(a) {
+      pid <- binds[[a]]
+      tags$tr(`data-asset` = a,
         tags$td(span(class = "cops-ds-value-mono", a)),
-        tags$td(binds[[a]]),
         tags$td(
+          span(cops_display_label(pid)),
+          tags$small(class = "cops-muted",
+                     paste0(" · ", pid)),
+          ),
+        tags$td(menu_wrap(a,
           actionButton(paste0("bmc_cred_test__", a), "Test",
-                       class = "btn btn-xs btn-default"),
+                       class = "btn btn-xs btn-default cops-row-menu-item",
+                       role = "menuitem"),
           actionButton(paste0("bmc_cred_test_vnc__", a), "Test VNC",
-                       class = "btn btn-xs btn-default"),
+                       class = "btn btn-xs btn-default cops-row-menu-item",
+                       role = "menuitem"),
           actionButton(paste0("bmc_cred_unbind__", a), "Unbind",
-                       class = "btn btn-xs btn-default")))
+                       class = "btn btn-xs btn-default cops-row-menu-item",
+                       role = "menuitem"))))
     })
-    tags$table(class = "table table-condensed",
-               tags$thead(header), tags$tbody(rows))
+    tbl <- tags$table(class = "table table-condensed",
+      tags$thead(tags$tr(tags$th("Asset / host"), tags$th("Profile"),
+                         tags$th(""))),
+      tags$tbody(rows))
+    if (!admin) return(tbl)
+    remaining <- length(names_sorted) - length(shown)
+    div(class = "cops-bmc-bindings",
+      div(class = "cops-admin-bind-tools",
+        .cops_tag_attrs(
+          textInput("bmc_cred_bind_filter", "Search bindings",
+                    placeholder = "Asset or profile…", width = "240px"),
+          "input", `data-bmc-bind-filter` = "1"),
+        span(class = "cops-muted",
+          sprintf("%d binding%s", length(binds),
+                  if (length(binds) == 1L) "" else "s"))),
+      tbl,
+      if (remaining > 0L)
+        actionButton("bmc_cred_bind_more",
+          sprintf("Show remaining %d bindings", remaining),
+          class = "btn btn-sm btn-default"))
   })
 
   observeEvent(creds(), {
@@ -327,18 +449,31 @@ cops_bmc_creds_server <- function(input, output, session,
     for (a in names(res$data$node_credentials)) {
       local({
         asset <- a
+        # Unbind is destructive for the control plane (Power/SEL/SOL lose
+        # credential resolution) — it always stages through the shared
+        # confirm overlay before the bind write.
         reg_button_observer(paste0("bmc_cred_unbind__", asset), {
           if (!can_manage()) {
             status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
             return()
           }
-          res <- cops_bmc_creds_bind(cops_or_dash(session_user(), ""),
-                                     asset, "", setup_token = stok())
-          status(list(ok = isTRUE(res$ok),
-                      message = if (isTRUE(res$ok))
-                        sprintf("'%s' unbound", asset)
-                        else cops_or_dash(res$error$message, "unbind failed")))
-          creds_tick(creds_tick() + 1L)
+          res <- creds()
+          pid <- if (isTRUE(res$ok))
+            cops_or_dash(res$data$node_credentials[[asset]], "") else ""
+          nonce <- cops_confirm_new_nonce()
+          bmc_unbind_pending(list(asset = asset, nonce = nonce))
+          cops_browser_confirm(session,
+            title = sprintf("Unbind '%s'?", asset),
+            message = sprintf(
+              "Remove the credential binding for '%s'? Out-of-band LANplus Power/SEL/SOL actions on this asset will no longer resolve a credential profile.",
+              asset),
+            confirm_label = "Unbind",
+            severity = "danger",
+            confirm_id = "bmc_cred_unbind_confirm",
+            cancel_id = "bmc_cred_unbind_cancel",
+            request_id = nonce,
+            details = list(Asset = asset,
+              `Current profile` = if (nzchar(pid)) pid else "—"))
         })
         # TEST is read-only (chassis power status) — never mutating.
         reg_button_observer(paste0("bmc_cred_test__", asset), {
@@ -407,6 +542,64 @@ cops_bmc_creds_server <- function(input, output, session,
       })
     }
   }, ignoreNULL = TRUE)
+
+  # Confirm consumes the staged unbind — same write as before, still
+  # permission-gated.
+  observeEvent(input$bmc_cred_unbind_confirm, {
+    staged <- bmc_unbind_pending()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$bmc_cred_unbind_confirm, staged$nonce)) {
+      cops_confirm_dismiss(session)
+      return()
+    }
+    bmc_unbind_pending(NULL)
+    cops_confirm_dismiss(session)
+    if (!can_manage()) return()
+    res <- cops_bmc_creds_bind(cops_or_dash(session_user(), ""),
+                               staged$asset, "", setup_token = stok())
+    status(list(ok = isTRUE(res$ok),
+                message = if (isTRUE(res$ok))
+                  sprintf("'%s' unbound", staged$asset)
+                  else cops_or_dash(res$error$message, "unbind failed")))
+    creds_tick(creds_tick() + 1L)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$bmc_cred_unbind_cancel, {
+    bmc_unbind_pending(NULL)
+    cops_confirm_dismiss(session)
+  }, ignoreInit = TRUE)
+
+  # Row "View details" — read-only resolution summary for one binding.
+  observeEvent(input$bmc_cred_view, {
+    asset <- cops_or_dash(as.character(input$bmc_cred_view)[1L], "")
+    if (!nzchar(asset)) return()
+    res <- creds()
+    pid <- if (isTRUE(res$ok))
+      cops_or_dash(res$data$node_credentials[[asset]], "") else ""
+    prof <- NULL
+    if (isTRUE(res$ok)) {
+      for (p in res$data$profiles) if (identical(p$id, pid)) prof <- p
+    }
+    showModal(modalDialog(
+      title = sprintf("Binding — %s", asset),
+      size = "m", easyClose = TRUE, footer = modalButton("Close"),
+      cops_ds_dl(
+        cops_ds_kv("Asset", span(class = "cops-ds-value-mono", asset)),
+        cops_ds_kv("Profile",
+          if (nzchar(pid)) tagList(
+            cops_display_label(pid),
+            tags$small(class = "cops-muted", paste0(" · ", pid)))
+          else span(class = "cops-ds-na", "—")),
+        cops_ds_kv("BMC username", cops_or_dash(prof$username, "—")),
+        cops_ds_kv("Secret",
+          if (isTRUE(prof$configured)) "configured (write-only)"
+          else "not configured"),
+        cops_ds_kv("VNC", if (isTRUE(prof$vnc$enabled))
+          sprintf("enabled :%s", cops_or_dash(prof$vnc$port, "?"))
+          else "disabled"),
+        cops_ds_kv("Profile enabled",
+          if (isTRUE(prof$enabled)) "yes" else "no"))))
+  }, ignoreInit = TRUE)
 
   observeEvent(input$bmc_cred_bind_save, {
     if (!can_manage()) {

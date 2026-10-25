@@ -195,6 +195,7 @@ cops_security_config_server <- function(input, output, session,
     cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
   authorized <- if (is.function(cached_authorized)) cached_authorized else fresh_authorized
+
   guard <- function(capability) {
     cops_guard_capability(authenticated, session_user, capability, session, session_token)
   }
@@ -202,12 +203,122 @@ cops_security_config_server <- function(input, output, session,
   security_cfg <- reactiveVal(cops_security_config())
   security_status <- reactiveVal(NULL)
   security_busy <- reactiveVal(FALSE)
+  # Per-field validation messages — populated by the save path so a server
+  # rejection lands beside the field, not just in a banner.
+  security_field_errors <- reactiveVal(list())
+  # Candidate ruleset staged by the lockout-review modal.
+  security_staged <- reactiveVal(NULL)
+
+  #' Shared apply core — used by the direct Save & Apply observer AND the
+  #' admin draft/lockout review path.  Assumes `subnets` already validated.
+  security_do_apply <- function(fnd, subnets, port) {
+    security_busy(TRUE)
+    on.exit(security_busy(FALSE), add = TRUE)
+    cfg <- security_cfg()
+    cfg$fnd <- trimws(as.character(fnd))
+    cfg$allowed_subnets <- subnets
+    cfg$internal_proxy_port <- as.integer(port)
+    res <- tryCatch(cops_security_apply(cfg), error = function(e) {
+      list(ok = FALSE, message = paste("Apply failed:", conditionMessage(e)))
+    })
+    security_status(res)
+    if (isTRUE(res$ok)) security_cfg(cfg)
+  }
+
+  #' Validate the raw form values into a candidate cfg or an error map.
+  security_parse_form <- function(fnd, subnets_text, port) {
+    errors <- list()
+    fnd <- trimws(as.character(fnd %||% ""))
+    if (!nzchar(fnd)) {
+      errors$fnd <- "Frontend host is required."
+    }
+    port_i <- suppressWarnings(as.integer(port))
+    if (is.na(port_i) || port_i < 1L || port_i > 65535L) {
+      errors$internal_proxy_port <- "Port must be between 1 and 65535."
+    }
+    raw_subnets <- unlist(strsplit(as.character(subnets_text %||% ""),
+                                   "\n", fixed = TRUE))
+    validated <- tryCatch(cops_security_validate_cidrs(raw_subnets),
+                          error = function(e) e)
+    if (inherits(validated, "error")) {
+      errors$allowed_subnets <- conditionMessage(validated)
+    }
+    list(errors = errors,
+         value = if (length(errors)) NULL
+                 else list(fnd = fnd, subnets = validated, port = port_i))
+  }
+
+  # Phase B/C draft model: the pending-bar Apply reviews the diff, then this
+  # handler runs the lockout check against the STAGED ruleset before the
+  # real save path runs — network boundary never writes blind.
+  cops_draft_register_apply(session, "network-boundary",
+    source = "settings file (security.yml)",
+    handler = function(vals, sess) {
+      if (!guard("security:manage")) return()
+      parsed <- security_parse_form(
+        cops_or_dash(vals$sec_fnd, isolate(security_cfg()$fnd)),
+        cops_or_dash(vals$sec_allowed_subnets,
+                     paste(isolate(security_cfg()$allowed_subnets),
+                           collapse = "\n")),
+        cops_or_dash(vals$sec_internal_proxy_port,
+                     isolate(security_cfg()$internal_proxy_port)))
+      if (length(parsed$errors)) {
+        security_field_errors(parsed$errors)
+        security_status(list(ok = FALSE,
+          message = "Staged changes contain invalid values — fix the highlighted fields."))
+        return()
+      }
+      security_field_errors(list())
+      security_review_apply(parsed$value, sess)
+    })
+
+  #' Lockout review modal for a validated candidate — shared by the draft
+  #' handler and the direct Save & Apply path under the admin flag.
+  security_review_apply <- function(v, sess) {
+      src_ip <- cops_admin_source_ip(sess)
+      covered <- cops_security_lockout_check(v$subnets, src_ip)
+      security_staged(v)
+      showModal(modalDialog(
+        title = "Apply network boundary",
+        size = "m", easyClose = FALSE,
+        tagList(
+          div(class = "cops-banner cops-banner-warn",
+            icon("triangle-exclamation"),
+            " This rewrites the frontend access list and reloads the web tier immediately."),
+          if (isTRUE(covered)) {
+            div(class = "cops-banner cops-banner-ok",
+              sprintf("Your current source address %s remains allowed.", src_ip))
+          } else if (is.na(covered)) {
+            div(class = "cops-banner cops-banner-warn",
+              "Your source address could not be determined — coverage cannot be verified. A ruleset that excludes it will lock you out.")
+          } else {
+            div(class = "cops-banner cops-banner-warn",
+              sprintf("LOCKOUT WARNING: your current source address %s is NOT in the new ruleset — applying will lock you out.", src_ip))
+          },
+          p(class = "cops-muted",
+            sprintf("%d allowed entr%s, internal proxy port %d, frontend host %s.",
+                    length(v$subnets),
+                    if (length(v$subnets) == 1L) "y" else "ies",
+                    v$port, v$fnd))),
+        footer = tagList(
+          modalButton("Keep editing"),
+          actionButton("sec_lockout_confirm",
+                       if (isFALSE(covered)) "Apply anyway — I understand the lockout risk"
+                       else "Apply rules",
+                       class = paste("btn",
+                         if (isFALSE(covered)) "btn-danger" else "btn-primary")))))
+  }
 
   output$security_config_view <- renderUI({
     req(authorized("security:manage"))
     cfg <- security_cfg()
     status <- security_status()
+    if (isTRUE(cops_admin_center_enabled())) {
+      return(cops_admin_security_ui(cfg, status, security_field_errors(),
+                                    source_ip = cops_admin_source_ip(session)))
+    }
     div(class = "cops-security-config",
+        `data-cops-draft-scope` = "network-boundary",
       div(class = "cops-config-control-grid",
         textInput("sec_fnd", "Frontend host", value = cfg$fnd, width = "100%"),
         numericInput("sec_internal_proxy_port", "Internal proxy port",
@@ -229,34 +340,40 @@ cops_security_config_server <- function(input, output, session,
     )
   })
 
+  observeEvent(input$sec_lockout_confirm, {
+    staged <- security_staged()
+    security_staged(NULL)
+    removeModal()
+    if (is.null(staged)) return()
+    if (!guard("security:manage")) return()
+    security_do_apply(staged$fnd, staged$subnets, staged$port)
+  }, ignoreInit = TRUE)
+
   observeEvent(input$sec_reset, {
     if (!guard("security:manage")) return()
     security_status(NULL)
+    security_field_errors(list())
     security_cfg(cops_security_config())
   }, ignoreInit = TRUE)
 
   observeEvent(input$sec_save_apply, {
     if (!guard("security:manage")) return()
-    security_busy(TRUE)
-    on.exit(security_busy(FALSE), add = TRUE)
-
-    raw_subnets <- unlist(strsplit(as.character(input$sec_allowed_subnets), "\n", fixed = TRUE))
-    validated <- tryCatch(cops_security_validate_cidrs(raw_subnets), error = function(e) e)
-    if (inherits(validated, "error")) {
-      security_status(list(ok = FALSE, message = conditionMessage(validated)))
+    parsed <- security_parse_form(input$sec_fnd, input$sec_allowed_subnets,
+                                  input$sec_internal_proxy_port)
+    security_field_errors(parsed$errors)
+    if (length(parsed$errors)) {
+      security_status(list(ok = FALSE,
+        message = paste(parsed$errors, collapse = " ")))
       return()
     }
-
-    cfg <- security_cfg()
-    cfg$fnd <- trimws(as.character(input$sec_fnd))
-    cfg$allowed_subnets <- validated
-    cfg$internal_proxy_port <- as.integer(input$sec_internal_proxy_port)
-
-    res <- tryCatch(cops_security_apply(cfg), error = function(e) {
-      list(ok = FALSE, message = paste("Apply failed:", conditionMessage(e)))
-    })
-    security_status(res)
-    if (isTRUE(res$ok)) security_cfg(cfg)
+    v <- parsed$value
+    # Under the admin flag, Save & Apply routes through the same lockout
+    # review as the draft apply — the network boundary never writes blind.
+    if (isTRUE(cops_admin_center_enabled())) {
+      security_review_apply(v, session)
+      return()
+    }
+    security_do_apply(v$fnd, v$subnets, v$port)
   }, ignoreInit = TRUE)
 
   outputOptions(output, "security_config_view", suspendWhenHidden = TRUE)

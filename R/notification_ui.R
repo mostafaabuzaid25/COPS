@@ -181,7 +181,15 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "",
     if (nzchar(cops_or_dash(worker$detail, "")))
       p(class = "cops-muted", worker$detail))
 
-  # Delivery backlog
+  # Delivery backlog — each count links through to the Deliveries section
+  # (data-notify-goto resolved by www/admin-sections.js).
+  backlog_link <- function(value, label, status_key) {
+    tags$a(href = "#", class = "cops-ds-kpi cops-kpi-link",
+      `data-notify-goto` = "deliveries",
+      `data-notify-status` = status_key,
+      span(class = "cops-ds-kpi-value", value),
+      span(class = "cops-ds-kpi-label", label))
+  }
   backlog_card <- cops_notify_overview_card("Delivery backlog",
     badge = if (counts$failed > 0L) cops_notify_state_pill("bad", paste(counts$failed, "FAILED"))
             else cops_notify_state_pill("good", "HEALTHY"),
@@ -190,21 +198,25 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "",
           sprintf("Database unavailable: %s", db_error))
     } else {
       div(class = "cops-ds-kpi-grid",
-        div(class = "cops-ds-kpi", span(class = "cops-ds-kpi-value", counts$pending), span(class = "cops-ds-kpi-label", "Pending")),
-        div(class = "cops-ds-kpi", span(class = "cops-ds-kpi-value", counts$retrying), span(class = "cops-ds-kpi-label", "Retrying")),
-        div(class = "cops-ds-kpi", span(class = "cops-ds-kpi-value", counts$sending), span(class = "cops-ds-kpi-label", "Sending")),
-        div(class = "cops-ds-kpi", span(class = "cops-ds-kpi-value", counts$failed), span(class = "cops-ds-kpi-label", "Failed")))
+        backlog_link(counts$pending, "Pending", "PENDING"),
+        backlog_link(counts$retrying, "Retrying", "RETRY"),
+        backlog_link(counts$sending, "Sending", "SENDING"),
+        backlog_link(counts$failed, "Failed", "FAILED"),
+        backlog_link(counts$suppressed, "Suppressed", "SUPPRESSED"))
     })
 
-  # Rules health
+  # Rules health — counts link to the Rules section.
   rules_card <- cops_notify_overview_card("Rules health",
     badge = if (counts$unhealthy_rules > 0L) cops_notify_state_pill("warn", "UNHEALTHY")
             else cops_notify_state_pill("good", "HEALTHY"),
     if (db_failed) div(class = "cops-muted", "—") else {
-      cops_ds_dl(
-        cops_ds_kv("Enabled rules", as.character(counts$enabled_rules)),
-        cops_ds_kv("Unhealthy", as.character(counts$unhealthy_rules)),
-        cops_ds_kv("Pending transitions", as.character(counts$scope_pending)))
+      tagList(
+        cops_ds_dl(
+          cops_ds_kv("Enabled rules", as.character(counts$enabled_rules)),
+          cops_ds_kv("Unhealthy", as.character(counts$unhealthy_rules)),
+          cops_ds_kv("Pending transitions", as.character(counts$scope_pending))),
+        tags$a(href = "#", class = "cops-notify-goto cops-muted",
+               `data-notify-goto` = "rules", "Open the rule catalog →"))
     })
 
   # Recent activity — last 8 outbox rows
@@ -223,7 +235,7 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "",
         r <- recent[i, ]
         tags$tr(
           tags$td(na(cops_notify_ui_time(r$created_at))),
-          tags$td(na(r$recipient)),
+          tags$td(na(cops_admin_mask_recipient(r$recipient))),
           tags$td(na(r$subject)),
           tags$td(cops_notify_status_pill(r$status)))
       }))))
@@ -300,7 +312,19 @@ cops_notify_delivery_filterbar <- function() {
       selectize = FALSE, width = "150px"),
     div(class = "cops-notify-filter-actions",
       actionButton("notify_delivery_refresh", "Refresh", icon = icon("sync"),
-                   class = "btn btn-default btn-sm")))
+                   class = "btn btn-default btn-sm")),
+    # Saved filters — chips drive the existing status/range controls.
+    div(class = "cops-admin-chip-row", role = "group",
+        `aria-label` = "Saved filters",
+      tags$button(type = "button", class = "cops-admin-chip",
+        `data-delivery-status` = "FAILED", "Failed"),
+      tags$button(type = "button", class = "cops-admin-chip",
+        `data-delivery-status` = "RETRY", "Retrying"),
+      tags$button(type = "button", class = "cops-admin-chip",
+        `data-delivery-status` = "SUPPRESSED", "Suppressed"),
+      tags$button(type = "button", class = "cops-admin-chip",
+        `data-delivery-status` = "ALL", `data-delivery-range` = "24h",
+        "Recent (24h)")))
 }
 
 cops_notify_delivery_type_select <- function(current, template_choices) {
@@ -357,7 +381,7 @@ cops_notify_delivery_panel <- function(rows, total = nrow(rows), offset = 0L,
             SENDING = "In flight", "—")
           transport_cell <- if (nzchar(cops_or_dash(r$transport, ""))) {
             tagList(
-              div(r$transport),
+              div(cops_display_label(r$transport)),
               if (nzchar(cops_or_dash(r$transport_id, "")))
                 tags$small(class = "cops-muted",
                            style = "font-family:var(--cops-mono);",
@@ -381,11 +405,13 @@ cops_notify_delivery_panel <- function(rows, total = nrow(rows), offset = 0L,
                        mid), "Retry"))
           tags$tr(
             tags$td(cops_notify_ui_time(r$created_at)),
-            tags$td(span(title = r$recipient, r$recipient)),
+            # List rows show a masked recipient — the full address is only
+            # inside the per-row Details modal (never in title/aria).
+            tags$td(cops_admin_mask_recipient(r$recipient)),
             tags$td(span(title = r$subject,
                          if (nchar(cops_or_dash(r$subject, "")) > 70)
                            paste0(substr(r$subject, 1, 67), "…") else r$subject)),
-            tags$td(cops_or_dash(r$template, "—")),
+            tags$td(cops_notify_feed_label(r$template)),
             tags$td(cops_notify_status_pill(status)),
             tags$td(suppressWarnings(
               ifelse(is.na(as.integer(r$attempt_count)), 0L,
@@ -483,12 +509,31 @@ cops_notify_template_checks <- function(rendered) {
          title = detail,
          paste0(if (isTRUE(ok)) "PASS" else "FAIL", " · ", label))
   }
+  checks <- list(
+    list(ok = size_kb < 200, label = sprintf("HTML %.1f KB", size_kb),
+         detail = "HTML body under 200 KB"),
+    list(ok = tone_present, label = "tone label",
+         detail = "Branded tone label present in the HTML"),
+    list(ok = no_entities, label = "text has no HTML entities",
+         detail = "Plain-text body is entity-free"),
+    list(ok = nchar(subject) <= 120,
+         label = sprintf("subject %d ≤ 120", nchar(subject)),
+         detail = "Subject line within the 120-char guideline"),
+    list(ok = link_ok,
+         label = if (length(link_hosts)) paste("link host", link_hosts[1])
+                 else "no links",
+         detail = "All links point at this deployment's host"))
+  passed <- Filter(function(c) isTRUE(c$ok), checks)
+  failed <- Filter(function(c) !isTRUE(c$ok), checks)
+  group <- function(title, items, cls) {
+    if (!length(items)) return(NULL)
+    div(class = paste("cops-tpl-check-group", cls),
+      div(class = "cops-tpl-check-group-label", title),
+      tagList(lapply(items, function(c) pill(c$ok, c$label, c$detail))))
+  }
   tagList(
-    pill(size_kb < 200, sprintf("HTML %.1f KB", size_kb)),
-    pill(tone_present, "tone label"),
-    pill(no_entities, "text has no HTML entities"),
-    pill(nchar(subject) <= 120, sprintf("subject %d ≤ 120", nchar(subject))),
-    pill(link_ok, if (length(link_hosts)) paste("link host", link_hosts[1]) else "no links"))
+    group("Warnings & errors", failed, "is-fail"),
+    group("Passing", passed, "is-pass"))
 }
 
 cops_notify_template_preview <- function(template, rendered) {
@@ -504,7 +549,11 @@ cops_notify_template_preview <- function(template, rendered) {
         selected = "html", inline = TRUE),
       radioButtons("notify_template_width", "Width",
         choices = c("Desktop 680" = "680", "Mobile 360" = "360"),
-        selected = "680", inline = TRUE)),
+        selected = "680", inline = TRUE),
+      selectInput("notify_template_zoom", "Zoom",
+        choices = c("50%" = "0.5", "75%" = "0.75", "100%" = "1",
+                    "125%" = "1.25", "150%" = "1.5"),
+        selected = "1", selectize = FALSE, width = "90px")),
     div(class = "cops-notify-template-checks",
         `aria-label` = "Rendered output checks",
         cops_notify_template_checks(rendered)),
@@ -514,6 +563,13 @@ cops_notify_template_preview <- function(template, rendered) {
       "if(e.target&&e.target.name==='notify_template_width'){",
       "var f=document.querySelector('.cops-notify-template-frame');",
       "if(f){f.style.width=e.target.value+'px';}}});}")),
+    tags$script(HTML(
+      "if(!window.__copsNotifyTplZoom){window.__copsNotifyTplZoom=true;",
+      "document.addEventListener('change',function(e){",
+      "if(e.target&&e.target.id==='notify_template_zoom'){",
+      "var f=document.querySelector('.cops-notify-template-frame');",
+      "var z=parseFloat(e.target.value)||1;",
+      "if(f){f.style.transform='scale('+z+')';f.style.transformOrigin='top left';}}});}")),
     conditionalPanel("input.notify_template_mode !== 'text'",
       tags$iframe(class = "cops-notify-template-frame",
                   `aria-label` = paste(label, "HTML preview"),
@@ -522,8 +578,9 @@ cops_notify_template_preview <- function(template, rendered) {
                   style = "width:680px;")),
     conditionalPanel("input.notify_template_mode === 'text'",
       tags$pre(class = "cops-notify-template-text", rendered$text)),
-    p(class = "cops-muted",
-      "Test send is always addressed to the pinned test recipient"))
+    div(class = "cops-notify-send-note",
+      icon("circle-info"),
+      " Preview renders sample data only. Send test email is a separate action that sends real mail to the pinned test recipient — it never previews."))
 }
 
 # --- Settings & Routing -------------------------------------------------------
@@ -555,7 +612,7 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
     }
     tags$details(class = "cops-notify-routing-group",
       tags$summary(
-        span(class = "cops-notify-routing-name", cops_humanize_id(nm)),
+        span(class = "cops-notify-routing-name", cops_display_label(nm)),
         cops_ds_pill(if (!isTRUE(group$enabled)) "Disabled" else
           if (!length(addresses)) "No recipients" else paste(length(addresses), "recipient(s)"),
           if (!isTRUE(group$enabled)) "neutral" else if (!length(addresses)) "warn" else "good")),
@@ -584,6 +641,12 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
     workload_alerts = "Login-node workload policy findings.",
     daily_digest = "Scheduled daily activity summary.",
     weekly_report = "Scheduled weekly incident report.")
+  # Any enabled feed with no enabled recipient group that has addresses can
+  # never deliver — flag it on the feed card instead of failing silently.
+  any_recipients <- any(vapply(COPS_NOTIFICATION_CFG$groups, function(g) {
+    isTRUE(g$enabled) &&
+      length(trimws(as.character(unlist(g$recipients %||% list())))) > 0
+  }, logical(1)))
   feed_pick <- function(nm, field, choices, rule) {
     value <- suppressWarnings(as.integer(rule[[field]] %||% 0L))[1]
     if (is.na(value) || !value %in% choices) value <- 0L
@@ -591,22 +654,37 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
       choices = stats::setNames(choices, choices), selected = value,
       selectize = FALSE, width = "100%")
     pick$children[[2]]$attribs[["aria-label"]] <-
-      paste(cops_humanize_id(nm), cops_humanize_id(field))
+      paste(cops_display_label(nm), cops_display_label(field))
     pick
   }
   rule_items <- lapply(names(COPS_NOTIFICATION_CFG$rules), function(nm) {
     rule <- COPS_NOTIFICATION_CFG$rules[[nm]]
     description <- unname(feed_descriptions[nm])
     is_report <- nm %in% c("daily_digest", "weekly_report")
+    interval_s <- tryCatch(cops_notify_rule_interval_s(rule),
+                           error = function(e) 0)
+    overridden <- is.finite(interval_s) && interval_s > 0
     preset <- cops_notify_interval_preset(rule$repeat_days, rule$repeat_hours,
                                           rule$repeat_minutes)
     preset_id <- paste0("cfg_notify_rule_", nm, "_preset")
-    div(class = "cops-notify-feed",
-      checkboxInput(paste0("cfg_notify_rule_", nm),
-        if (identical(nm, "slurm_activity"))
-          "Slurm activity (PLANNED/RESERVED/power transitions — digest only)"
-        else cops_humanize_id(nm),
-        value = isTRUE(rule$enabled)),
+    div(class = paste("cops-notify-feed",
+          if (isTRUE(rule$enabled) && !any_recipients) "is-warning" else ""),
+      div(class = "cops-notify-feed-head",
+        checkboxInput(paste0("cfg_notify_rule_", nm),
+          if (identical(nm, "slurm_activity"))
+            "Slurm activity (PLANNED/RESERVED/power transitions — digest only)"
+          else cops_display_label(nm),
+          value = isTRUE(rule$enabled)),
+        span(class = paste("cops-pill",
+              if (overridden) "cops-pill-info" else "cops-pill-muted"),
+             title = if (overridden)
+               "This feed overrides its native schedule with a digest interval."
+               else "This feed uses its native behavior (immediate for event feeds, built-in clock for reports).",
+             if (overridden) "Digest interval" else "Native schedule"),
+        if (isTRUE(rule$enabled) && !any_recipients)
+          span(class = "cops-pill cops-pill-bad",
+               title = "This feed is enabled but no enabled recipient group has any address — it can never deliver.",
+               "No recipients")),
       if (length(description) && !is.na(description)) p(class = "cops-muted", description),
       div(class = "cops-notify-feed-interval",
         span(class = "cops-notify-feed-interval-label", "Repeat"),
@@ -639,6 +717,7 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
       "Choose which events generate mail, where they go, and how many messages each recipient can receive."),
     cops_notify_config_status_ui(),
     div(class = "cops-notify-settings-grid",
+        `data-cops-draft-scope` = "comms-routing",
       div(class = "cops-ds-card compact",
         div(class = "cops-ds-card-header", "General & Flood Protection"),
         div(class = "cops-ds-card-body",
@@ -707,6 +786,14 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
                                       authenticated, session_user, session_token,
                                       authorized) {
 
+  # Phase B draft model: edits inside the Settings & Routing panel stage
+  # drafts (data-cops-draft-scope on the panel root); the pending bar's
+  # Apply reviews the diff, then fires the EXISTING save button — this
+  # registration is the only wiring the draft layer needs.
+  cops_draft_register_apply(session, "comms-routing",
+                            input = "cfg_notify_save",
+                            source = "settings file (notifications)")
+
   if (is.null(session$userData$notify_save_state)) {
     session$userData$notify_save_state <-
       reactiveVal(list(ok = NULL, errors = list(), detail = character(0)))
@@ -728,22 +815,37 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
   }, ignoreInit = TRUE)
 
   output$notify_overview_panel <- renderUI({
-    req(authorized("notifications:view"))
-    req(identical(input$config_tabs, "Notifications"),
-        identical(input$notify_section, "overview"))
+    # Phase B state kit — the panel previously rendered literally blank
+    # when a silent req() gate was unmet; every gate now says why.
+    if (!isTRUE(authorized("notifications:view"))) {
+      return(cops_state_noperm("Notification overview"))
+    }
+    if (!identical(input$config_tabs, "Notifications") ||
+        !identical(input$notify_section, "overview")) {
+      return(cops_state_loading("Notification overview",
+        "Waiting for the Overview tab to activate…"))
+    }
+    input$notify_overview_retry   # retry button dependency
     notify_trigger()
-    mail <- cops_discover_mail()
-    worker <- cops_notify_worker_status_read()
-    db_error <- ""
-    snapshot <- tryCatch(
-      cops_notify_ui_snapshot(include_recent = TRUE, limit = 8L),
-      error = function(e) {
-        db_error <<- conditionMessage(e)
-        list(counts = cops_notify_empty_counts(), recent = data.frame())
-      })
-    cops_notify_overview_panel(snapshot, mail, worker, db_error,
-      can_test = isTRUE(authorized("notifications:test")),
-      can_manage = isTRUE(authorized("notifications:manage")))
+    tryCatch({
+      mail <- cops_discover_mail()
+      worker <- cops_notify_worker_status_read()
+      db_error <- ""
+      snapshot <- tryCatch(
+        cops_notify_ui_snapshot(include_recent = TRUE, limit = 8L),
+        error = function(e) {
+          db_error <<- conditionMessage(e)
+          list(counts = cops_notify_empty_counts(), recent = data.frame())
+        })
+      cops_notify_overview_panel(snapshot, mail, worker, db_error,
+        can_test = isTRUE(authorized("notifications:test")),
+        can_manage = isTRUE(authorized("notifications:manage")))
+    }, error = function(e) {
+      cops_state_error("Notification overview",
+        detail = "The notification snapshot could not be assembled — worker, transport, and delivery state are unknown, not healthy.",
+        retry_input = "notify_overview_retry",
+        raw = conditionMessage(e))
+    })
   })
 
   output$notify_deliveries_panel <- renderUI({
@@ -815,10 +917,17 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
       size = "l", easyClose = TRUE,
       cops_ds_dl(
         cops_ds_kv("Queued", cops_notify_ui_time(row$created_at)),
-        cops_ds_kv("Recipient", row$recipient),
+        cops_ds_kv("Recipient", cops_admin_mask_recipient(row$recipient)),
         cops_ds_kv("Subject", row$subject),
-        cops_ds_kv("Type", cops_or_dash(row$template, "—")),
+        cops_ds_kv("Type", cops_notify_feed_label(row$template)),
         cops_ds_kv("Status", cops_notify_status_pill(row$status))),
+      tags$details(class = "cops-audit-tech",
+        tags$summary("Technical details"),
+        cops_ds_dl(
+          cops_ds_kv("Full recipient", row$recipient),
+          cops_ds_kv("Message ID", row$message_id),
+          cops_ds_kv("Transport", cops_display_label(cops_or_dash(row$transport, "—"))),
+          cops_ds_kv("Transport ID", cops_or_dash(row$transport_id, "—")))),
       h5("Delivery attempts"),
       if (nrow(attempts) == 0) {
         div(class = "cops-muted", "No attempts recorded yet.")
@@ -832,8 +941,8 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
             a <- attempts[i, ]
             tags$tr(
               tags$td(cops_notify_ui_time(a$attempted_at)),
-              tags$td(cops_humanize_id(cops_or_dash(a$status, "—"))),
-              tags$td(cops_or_dash(a$transport, "—")),
+              tags$td(cops_display_label(cops_or_dash(a$status, "—"))),
+              tags$td(cops_display_label(cops_or_dash(a$transport, "—"))),
               tags$td(cops_or_dash(a$error_summary, "—")))
             })))
       },
@@ -872,7 +981,7 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
           cops_ds_dl(
             cops_ds_kv("Event", ev$event_id),
             cops_ds_kv("Type", cops_or_dash(ev$event_type, "—")),
-            cops_ds_kv("Severity", cops_or_dash(ev$severity, "—")),
+            cops_ds_kv("Severity", cops_display_label(cops_or_dash(ev$severity, "—"))),
             cops_ds_kv("Status", cops_or_dash(ev$status, "—")),
             cops_ds_kv("Node", cops_or_dash(ev$hostname, "—")),
             cops_ds_kv("First seen", cops_notify_ui_time(ev$first_seen)),
@@ -985,12 +1094,23 @@ cops_notify_config_server <- function(input, output, session, notify_trigger,
     template <- cops_or_dash(input$notify_template_choice, "daily_digest")
     nonce <- cops_confirm_new_nonce()
     template_test_staged(list(template = template, nonce = nonce))
-    cops_browser_confirm(session, title = "Send template test",
-      message = sprintf("Send a '%s' test email to %s?", template,
-                        cops_notify_test_recipient()),
-      confirm_label = "Send test", severity = "info",
+    subject <- tryCatch({
+      samples <- cops_notify_template_samples()
+      cops_or_dash(
+        cops_notification_render(template,
+                                 samples[[template]] %||% list())$subject,
+        "(rendered at send)")
+    }, error = function(e) "(rendered at send)")
+    cops_browser_confirm(session, title = "Send test email — real mail",
+      message = paste0(
+        "This sends a real email through the configured transport to the ",
+        "pinned test recipient. It is not a preview."),
+      confirm_label = "Send real test email", severity = "warning",
       confirm_id = "notify_template_test_confirm",
       cancel_id = "notify_template_test_cancel",
+      details = list(Template = cops_notify_feed_label(template),
+                     Recipient = cops_notify_test_recipient(),
+                     Subject = subject),
       request_id = nonce)
   }, ignoreInit = TRUE)
 

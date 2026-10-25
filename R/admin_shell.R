@@ -89,6 +89,10 @@ COPS_ADMIN_SECTIONS <- list(
     key = "time-machine", label = "Time Machine",
     group = "Operations & Recovery", legacy = "Time Machine",
     purpose = "Snapshot-history retention, restore-point cadence, and the recorded fleet timeline."),
+  reports = list(
+    key = "reports", label = "Reports", group = "Operations & Recovery",
+    legacy = "Reports",
+    purpose = "Published Data Center & Network assessment artifacts — open, download, or regenerate on demand."),
   `api-health` = list(
     key = "api-health", label = "API health", group = "Operations & Recovery",
     legacy = "API Health",
@@ -135,7 +139,7 @@ COPS_ADMIN_NAV <- list(
     "auth-status", "users-capabilities", "network-boundary",
     "auth-audit", "activity-audit")),
   list(group = "Operations & Recovery", items = list(
-    "backups", "time-machine", "api-health")),
+    "backups", "time-machine", "reports", "api-health")),
   list(group = "Communications", items = list(
     "comms-overview", "comms-rules", "comms-deliveries",
     "comms-templates", "comms-routing")),
@@ -172,6 +176,7 @@ COPS_ADMIN_LEGACY_MAP <- c(
   "Notifications" = "comms-overview",
   "API Health" = "api-health",
   "Time Machine" = "time-machine",
+  "Reports" = "reports",
   "Color Scheme" = "appearance-status")
 
 cops_admin_section <- function(key) {
@@ -444,18 +449,21 @@ cops_admin_section_body <- function(key) {
       class = "cops-config-bmc",
       cops_bmc_creds_bindings_ui()),
     collection = cops_config_collection_ui(),
-    `auth-status` = cops_auth_config_ui(),
-    `users-capabilities` = cops_user_access_ui(),
-    `network-boundary` = cops_security_config_ui(),
-    `auth-audit` = cops_auth_audit_section_ui(),
-    `activity-audit` = cops_activity_audit_ui(),
-    backups = cops_config_workspace(
-      "Backups",
-      "Verified, root-only rollback archives created by bin/cops-deployment-backup.",
-      icon_name = "box-archive", eyebrow = "Operations & recovery",
-      class = "cops-config-backup",
-      cops_backup_ui()),
-    `time-machine` = cops_time_machine_ui(),
+    `auth-status` = cops_admin_auth_status_ui(),
+    `users-capabilities` = cops_admin_user_access_ui(),
+    `network-boundary` = cops_config_workspace(
+      "Frontend access control",
+      subtitle = "Restrict browser access to trusted subnets and set the internal proxy port.",
+      icon_name = "network-wired", eyebrow = "Network boundary",
+      class = "cops-config-security",
+      cops_config_panel("Allowed subnets", uiOutput("security_config_view"))),
+    `auth-audit` = cops_admin_auth_audit_ui(),
+    `activity-audit` = cops_admin_activity_audit_ui(),
+    backups = cops_admin_backup_ui(),
+    `time-machine` = cops_admin_time_machine_ui(),
+    # Retired main-nav REPORTS tab — same mounted output the legacy config
+    # tab uses; regeneration status/actions live inside the body.
+    reports = uiOutput("reports_body"),
     `api-health` = cops_config_workspace(
       "API Health", "In-process /api/v1 diagnostics — request metrics, dependency probes, route latencies.",
       icon_name = "heart-pulse", eyebrow = "Operations & recovery",
@@ -464,7 +472,8 @@ cops_admin_section_body <- function(key) {
     `comms-overview` = , `comms-rules` = , `comms-deliveries` = ,
     `comms-templates` = , `comms-routing` = cops_notify_config_ui(),
     `appearance-status` = , `appearance-profiles` = ,
-    `appearance-metrics` = cops_color_scheme_ui(),
+    `appearance-metrics` = cops_admin_appearance_ui(),
     `appearance-contrast` = uiOutput("admin_contrast_preview"),
-    div(class = "cops-muted", "Unknown administration section."))
+    cops_state_empty("Unknown administration section",
+      "This section key is not registered — pick a section from the Administration nav."))
 }

@@ -112,10 +112,12 @@ cops_asset_manifest <- function() {
         css = v(c("topology.css", "network-topology.css")),
         js  = v("network-topology.js")),
       "Workloads" = list(css = v("workloads.css"), js = list()),
-      "Reports" = list(css = v("reports.css"), js = list()),
       "Documentation" = list(css = v("docs.css"), js = v("docs.js")),
-      "Config" = list(css = v(c("rule-editor.css", "admin-center.css")),
-                      js = v(c("agent-fleet.js", "rule-editor.js")))))
+      "Config" = list(css = v(c("rule-editor.css", "admin-center.css",
+                                "reports.css")),
+                      js = v(c("agent-fleet.js", "rule-editor.js",
+                               "admin-pending.js", "cops-admin-table.js",
+                               "admin-infra.js", "admin-sections.js")))))
 }
 
 cops_snapshot_cache_key <- function(path) {

@@ -37,8 +37,6 @@ const WORKSPACES = [
     name: 'clusters' },
   { nav: 'Network Topology', sel: '.cops-network-workspace svg, .cops-network-workspace .cops-net, .cops-network-workspace table tbody tr, .cops-empty',
     name: 'network_topology' },
-  { nav: 'Reports',          sel: '.cops-reports-workspace, .cops-report, .cops-empty, #reports_page *',
-    name: 'reports' },
   { nav: 'Jobs',             sel: '.cops-jobs-workspace, .cops-ds-table, .cops-empty, #jobs_view *',
     name: 'jobs' },
   { nav: 'Config',           sel: '.cops-config-root',

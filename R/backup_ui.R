@@ -42,6 +42,12 @@ cops_backup_server <- function(input, output, session,
     res$data
   })
 
+  # Admin Center readiness card — mounts only when the flag-ON body is
+  # present; NULL output is a no-op on the legacy surface.
+  output$cops_backup_readiness <- renderUI({
+    cops_admin_backup_readiness(backups(), isTRUE(authorized()))
+  })
+
   output$cops_backup_status <- renderUI({
     if (!isTRUE(authorized())) {
       return(div(class = "cops-banner cops-banner-warn",

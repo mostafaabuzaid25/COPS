@@ -506,8 +506,9 @@ cache-bust made every reload re-download every asset.
 `www/cops-assets.js` reads `window.COPS_ASSET_MANIFEST`
 (`cops_asset_manifest()`): the `common` bundle (app CSS + core JS)
 injects after `shiny:sessioninitialized` for authenticated sessions,
-tab-scoped bundles (network-topology.js, docs.js, report-center.js,
-config.css, …) lazy-load on `tabshown` and idle-preload afterwards.
+tab-scoped bundles (network-topology.js, docs.js, the Config bundle
+with admin-center/reports assets, …) lazy-load on `tabshown` and
+idle-preload afterwards.
 Anonymous sessions never download the authenticated bundles.
 
 ### Auth context — one identity pass

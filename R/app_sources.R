@@ -184,6 +184,20 @@ COPS_R_SOURCES <- c(
 # remount the legacy config surfaces, pending-changes bar.  Flag-gated by
 # cops_admin_center_enabled() (R/site.R).
 "R/admin_shell.R",
+# Administration Center Phase B — shared draft/diff/apply model
+# (admin_draft.R) and the loading/error-state kit (admin_states.R) consumed
+# by section rebuilds; both are presentation plumbing only.
+"R/admin_states.R",
+"R/admin_draft.R",
+# Administration Center Phase C — rebuilt Infrastructure section bodies
+# (assets, agents fleet/enrollment/updates helpers).  Presentation only;
+# every control keeps its existing input id + observer.
+"R/admin_infra.R",
+# Administration Center Phase C — rebuilt Access & Security, Operations,
+# Communications, and Appearance section bodies (masking, audit
+# humanization, boundary lockout preview, backup readiness, appearance
+# preview).  Presentation only; same input ids + observers.
+"R/admin_sections.R",
 "R/monitoring_integration.R"
 )
 

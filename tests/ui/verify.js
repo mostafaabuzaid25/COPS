@@ -2799,6 +2799,75 @@ async function waitBadge(page, re, timeout) {
     timeout: 15000 }).catch(() => null);
   await setSelectize(page, 'notify_template_theme', 'light').catch(() => null);
 
+  // ---------- Reports retirement ----------------------------------------------
+  step('reports retirement');
+  const navGone = await evalSafe(page, () => ({
+    tab: !!document.querySelector('#main_nav a[data-value="Reports"]'),
+    menu: !!document.querySelector('.cops-nav-menu-list a[data-nav-value="Reports"]')
+  }), { tab: true, menu: true }, 10000);
+  check('REPORTS removed from main navigation tabset', !navGone.tab);
+  check('Reports removed from nav menu / a11y tree', !navGone.menu);
+
+  // Old ?tab=Reports URLs rewrite to Config → Reports in-place, so the
+  // current history entry stays canonical and Back/Forward keep working.
+  const baseNoSlash = BASE.replace(/\/+$/, '');
+  await page.goto(baseNoSlash + '/?tab=Racks', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#main_nav li.active a[data-value="Racks"]',
+    { timeout: 20000 }).catch(() => null);
+  await page.goto(baseNoSlash + '/?tab=Reports', { waitUntil: 'domcontentloaded' });
+  let redir = '';
+  for (let i = 0; i < 25 && !/section=Reports/.test(redir); i++) {
+    await page.waitForTimeout(400);
+    redir = await evalSafe(page, () => window.location.search, '', 5000);
+  }
+  check('old ?tab=Reports URL redirects to Config → Reports',
+        /tab=Config/.test(redir) && /section=Reports/.test(redir), redir);
+  let repState = { active: false, cards: 0, regen: false };
+  for (let i = 0; i < 20 && !repState.active; i++) {
+    await page.waitForTimeout(700);
+    repState = await evalSafe(page, () => {
+      const legacy = document.querySelector(
+        '#config_tabs li.active a[data-value="Reports"]');
+      const admin = document.querySelector(
+        '.cops-admin-section[data-admin-section="reports"]');
+      return {
+        active: !!(legacy || admin),
+        cards: document.querySelectorAll('.cops-report-card').length,
+        regen: !!document.getElementById('regenerate_reports')
+      };
+    }, { active: false, cards: 0, regen: false }, 8000);
+  }
+  check('Reports section activated under Config', repState.active);
+  check('migrated report cards render', repState.cards === 2,
+        'cards=' + repState.cards);
+  check('regenerate control preserved in migrated workspace', repState.regen);
+
+  await page.goBack({ waitUntil: 'domcontentloaded' });
+  let backState = { tab: '', url: '' };
+  for (let i = 0; i < 20 && backState.tab !== 'Racks'; i++) {
+    await page.waitForTimeout(700);
+    backState = await evalSafe(page, () => {
+      const a = document.querySelector('#main_nav li.active a');
+      return { tab: a ? a.getAttribute('data-value') : '',
+               url: window.location.search };
+    }, backState, 8000);
+  }
+  check('Back from redirect lands on the previous tab',
+        backState.tab === 'Racks', JSON.stringify(backState));
+  await page.goForward({ waitUntil: 'domcontentloaded' });
+  let fwdState = { tab: '', url: '' };
+  for (let i = 0; i < 20 && fwdState.tab !== 'Config'; i++) {
+    await page.waitForTimeout(700);
+    fwdState = await evalSafe(page, () => {
+      const a = document.querySelector('#main_nav li.active a');
+      return { tab: a ? a.getAttribute('data-value') : '',
+               url: window.location.search };
+    }, fwdState, 8000);
+  }
+  check('Forward returns to Config with Reports section state',
+        fwdState.tab === 'Config' && /section=Reports/.test(fwdState.url),
+        JSON.stringify(fwdState));
+
   // ---------- Errors ----------------------------------------------------------
   // Known benign Shiny client race: rack_view re-renders while snapshot
   // hydration flips its progress state — internal progress mismatch only.
