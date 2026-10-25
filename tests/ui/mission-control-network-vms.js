@@ -3,10 +3,11 @@ const fs=require('fs'),path=require('path'),http=require('http'),{spawnSync}=req
 const {chromium}=require('playwright');
 const configureContext=require('./mission-control-browser-context');
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
-const OUT=path.join(RESULTS,'mission-control-network-vms');
+const controlsOnly=process.env.COPS_MCP_SURFACES==='workspace-controls';
+const OUT=path.join(RESULTS,controlsOnly?'mission-control-workspace-controls':'mission-control-network-vms');
 if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded loopback fixture required');
 fs.mkdirSync(OUT,{recursive:true});
-const results=[],errors=[],captures=[],requests=[],flowMessages=[];
+const results=[],errors=[],captures=[],requests=[],flowMessages=[],panEvidence=[],profileKeyboardEvidence=[],toolbarEvidence=[],policyEvidence=[];
 const check=(name,ok,detail='')=>{results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));};
 const vmList={vms:[
   {name:'vm-mcp01',state:'running',vcpus:4,memory_mb:8192,guest_agent:'connected',os:'Fixture Linux 9 (Research virtualization validation image build 20261025-long-identifier)'},
@@ -51,15 +52,73 @@ async function nav(page,value){
 }
 async function closeDrawer(page){await page.locator('.modal.in').press('Escape');await page.waitForSelector('.modal.in',{state:'detached',timeout:15000});}
 async function nativeReveal(page,wrap,cell){
-  let leftSeen=false,rightSeen=false;
+  await wrap.waitFor({state:'visible'});await cell.waitFor({state:'visible'});
+  let leftSeen=false,rightSeen=false;const evidence={text:await cell.textContent(),steps:[]};
   for(let step=0;step<32;step++){
     const outer=await wrap.boundingBox(),inner=await cell.boundingBox();
+    if(!outer||!inner){await cell.waitFor({state:'visible',timeout:10000});continue;}
+    evidence.steps.push({outer,inner,scrollLeft:await wrap.evaluate(el=>el.scrollLeft)});
     leftSeen=leftSeen||(inner.x>=outer.x-1&&inner.x<=outer.x+outer.width);
     rightSeen=rightSeen||(inner.x+inner.width<=outer.x+outer.width+1&&inner.x+inner.width>=outer.x);
-    if(leftSeen&&rightSeen)return true;
+    if(leftSeen&&rightSeen){evidence.complete=true;panEvidence.push(evidence);return true;}
     await wrap.hover();await page.mouse.wheel(!leftSeen&&inner.x<outer.x?-180:180,0);await page.waitForTimeout(50);
   }
-  return false;
+  evidence.complete=false;panEvidence.push(evidence);return false;
+}
+function policyState(mode='read'){
+  const state=spawnSync('Rscript',['--vanilla','tests/ui/mission-control-policy-state.R',WORK,mode],{encoding:'utf8',env:process.env,timeout:30000});
+  console.log(state.stdout);if(state.status!==0)throw Error(state.stderr||'Guarded policy state read failed');
+  return JSON.parse(fs.readFileSync(path.join(WORK,'policy-state-reference.json'),'utf8'));
+}
+function canonical(value){
+  if(Array.isArray(value))return value.map(canonical);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])]));
+  return value;
+}
+async function policyApi(context){
+  const response=await context.request.get(new URL('api/v1/workloads/policies',BASE.endsWith('/')?BASE:BASE+'/').href,{headers:{'X-COPS-Session':TOKEN}});
+  const body=await response.json();if(response.status()!==200||body.ok!==true)throw Error('Workload policy GET failed: '+response.status());
+  return body.data;
+}
+async function openPolicies(page){
+  await page.setViewportSize({width:1440,height:900});await nav(page,'Workloads');
+  await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=policies]').click();
+  await page.waitForSelector('#workloads-pol_login_cpu_threshold',{timeout:30000});
+  await page.waitForFunction(()=>!document.documentElement.classList.contains('shiny-busy'));
+}
+async function verifyPolicyRoundtrip(page,context,theme){
+  await openPolicies(page);
+  const before=await policyApi(context),fileBefore=policyState(),original=before.policies.policies.find(policy=>policy.id==='login_cpu').threshold;
+  const input=page.locator('#workloads-pol_login_cpu_threshold'),changed=Number(original)+1;
+  const scope=await page.locator('#workloads-workload_scope_profiles').evaluate(el=>{
+    const selectize=el.selectize;
+    return {values:selectize?selectize.getValue():[...el.selectedOptions].map(option=>option.value),
+      choices:selectize?Object.values(selectize.options).map(option=>({value:option[selectize.settings.valueField],label:option[selectize.settings.labelField]})):[...el.options].map(option=>({value:option.value,label:option.text}))};
+  });
+  const expectedProfiles=[].concat(before.policies.scope.protected_profiles||[]);
+  check(theme+' policy scope keeps selected canonical profile keys',JSON.stringify([].concat(scope.values).sort())===JSON.stringify(expectedProfiles.sort()),JSON.stringify(scope));
+  check(theme+' policy scope preserves every registry choice and human label',scope.choices.length===fileBefore.profile_keys.length&&fileBefore.profile_keys.every((value,index)=>scope.choices.some(option=>option.value===value&&option.label===fileBefore.profile_labels[index])),JSON.stringify(scope.choices));
+  check(theme+' policy form and private source initially agree',Number(await input.inputValue())===Number(original)&&JSON.stringify(canonical(before.policies))===JSON.stringify(canonical(fileBefore.policies)));
+  check(theme+' workload policy fixture cannot deliver mail',before.policies.enabled===false&&before.policies.policies.every(policy=>policy.dry_run===true)&&fileBefore.notifications_enabled===false);
+  const save=async value=>{
+    await input.fill(String(value));await input.press('Tab');await page.locator('#workloads-workload_policies_save').click();
+    await page.waitForFunction(()=>[...document.querySelectorAll('.shiny-notification')].some(el=>el.textContent.includes('Workload policies saved.')),null,{timeout:15000});
+    const deadline=Date.now()+15000;let api;
+    do{api=await policyApi(context);if(Number(api.policies.policies.find(policy=>policy.id==='login_cpu').threshold)===Number(value))return api;await page.waitForTimeout(100);}while(Date.now()<deadline);
+    throw Error('Native policy Save did not persist expected threshold');
+  };
+  let after,restored,reloaded,fileAfter,fileRestored;
+  try{
+    after=await save(changed);fileAfter=policyState();
+    check(theme+' native policy Save persists exact threshold to file and API',Number(fileAfter.policies.policies.find(policy=>policy.id==='login_cpu').threshold)===changed&&JSON.stringify(canonical(after.policies))===JSON.stringify(canonical(fileAfter.policies)));
+    await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});await openPolicies(page);
+    reloaded=Number(await input.inputValue());check(theme+' policy threshold survives actual browser reload',reloaded===changed,String(reloaded));
+    await shot(page,theme,'Policies-saved-reloaded-1440');
+  }finally{
+    restored=await save(original);fileRestored=policyState();
+    check(theme+' native policy Save restores complete original configuration',JSON.stringify(canonical(restored.policies))===JSON.stringify(canonical(before.policies))&&JSON.stringify(canonical(fileRestored.policies))===JSON.stringify(canonical(fileBefore.policies)));
+    policyEvidence.push({theme,original,changed,scope,before,fileBefore,after,fileAfter,reloaded,restored,fileRestored});
+  }
 }
 (async()=>{
   let browser,context;
@@ -70,14 +129,19 @@ async function nativeReveal(page,wrap,cell){
     const enriched=spawnSync('Rscript',['--vanilla','tests/ui/mission-control-long-values-seed.R',WORK],{encoding:'utf8',env:process.env});
     console.log(enriched.stdout);if(enriched.status!==0)throw Error(enriched.stderr);
     const longValues=JSON.parse(fs.readFileSync(path.join(WORK,'long-values-reference.json'),'utf8'));fs.writeFileSync(path.join(OUT,'long-values-reference.json'),JSON.stringify(longValues,null,2));
+    const users=spawnSync('Rscript',['--vanilla','tests/ui/mission-control-user-profile-seed.R',WORK],{encoding:'utf8',env:process.env});
+    console.log(users.stdout);if(users.status!==0)throw Error(users.stderr);
+    policyState('prepare');
     browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']});
     for(const theme of ['light','dark']){
       context=await browser.newContext({viewport:{width:1440,height:900}});
       await configureContext(context,errors,'network-vms-'+theme,{token:TOKEN,appearance:theme});
       await context.tracing.start({screenshots:true,snapshots:true});
       const page=await context.newPage();
+      try{
       page.on('websocket',ws=>ws.on('framereceived',f=>{try{const m=JSON.parse(f.payload);if(m.custom)for(const k of Object.keys(m.custom))if(k.startsWith('cops:flow'))flowMessages.push({theme,type:k,at:Date.now(),fingerprint:m.custom[k]?.fingerprint});}catch{}}));
       await page.goto(BASE+'/?tab=Racks',{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});
+      if(!controlsOnly){
       await nav(page,'Network Topology');
       await page.waitForSelector('#cops-net-flow-frame',{timeout:30000});
       const initial=await page.waitForFunction(()=>document.querySelectorAll('.cops-net-flow-domain').length>0,null,{timeout:12000}).then(()=>true).catch(()=>false);
@@ -172,15 +236,94 @@ async function nativeReveal(page,wrap,cell){
           await shot(page,theme,'VM-host-list-390-final-columns');
         }
       }await page.setViewportSize({width:1440,height:900});await closeDrawer(page);
-      await context.tracing.stop({path:path.join(OUT,theme,'workflow.zip')});await context.close();context=null;
+      }
+      await nav(page,'Config');await page.waitForSelector('.cops-admin-root');
+      for(const [key,selector] of [['agents-fleet','[id$="fleet_api_table"]'],['assets','#cfg_inventory_api_table']]){
+        await page.setViewportSize({width:1440,height:900});await page.locator('.cops-admin-nav a[data-admin-section='+JSON.stringify(key)+']').click();
+        await page.waitForFunction(sel=>{const root=document.querySelector(sel),mount=root?.querySelector('.cops-admin-table-mount'),ctl=mount&&window.CopsPagedTable?.lookup(mount);return ctl&&!ctl.loading&&root.querySelector('.cops-table-view');},selector,{timeout:45000});
+        await page.setViewportSize({width:390,height:844});const root=page.locator(selector);
+        const fullTable=await root.locator('.cops-paged-table thead th').evaluateAll(cells=>cells.map(cell=>({label:cell.textContent.replace(/[↑↓↕]/g,'').trim(),visible:getComputedStyle(cell).display!=='none'})));
+        const expectedHeaders=key==='assets'?['','HOSTNAME','LOCATION','PROFILE','BMC IP','BMC USER','BMC Check','CLUSTER','Actions']:['Node','Profile','Location','State','Agent','Installed','Release','Last Seen','Cluster','Slurm Name','SSH Host','Certificate','Update',''];
+        check(theme+'/'+key+' phone full table retains every original column',fullTable.every(cell=>cell.visible)&&JSON.stringify(fullTable.map(cell=>cell.label))===JSON.stringify(expectedHeaders),JSON.stringify(fullTable));
+        const toolbar=await root.locator('.cops-table-view').evaluate(el=>({buttons:[...el.querySelectorAll('button')].map(button=>{const r=button.getBoundingClientRect();return{label:button.textContent.trim(),left:r.left,right:r.right,overflow:button.scrollWidth-button.clientWidth,pressed:button.getAttribute('aria-pressed'),shadow:getComputedStyle(button).boxShadow};})}));
+        toolbarEvidence.push({theme,key,...toolbar});
+        check(theme+'/'+key+' complete view labels fit phone',toolbar.buttons.every(button=>button.left>=0&&button.right<=391&&button.overflow<=1),JSON.stringify(toolbar));
+        check(theme+'/'+key+' pressed view has real visual marker',toolbar.buttons.find(button=>button.pressed==='true').shadow!==toolbar.buttons.find(button=>button.pressed==='false').shadow,JSON.stringify(toolbar));
+        await root.locator('[data-admin-view=cards]').click();check(theme+'/'+key+' native alternate view remains usable',await root.locator('.cops-card-list').isVisible()&&await root.locator('[data-admin-view=cards]').getAttribute('aria-pressed')==='true');
+        if(key==='assets'){
+          const original=await root.locator('.cops-admin-table-mount').evaluate(mount=>{
+            const ctl=window.CopsPagedTable.lookup(mount);let index=ctl.rows.findIndex(row=>row.agent_state==='inventory_only');
+            const found=index>=0;if(!found)index=0;
+            const row=ctl.rows[index],tableRow=ctl.tbody.rows[index];
+            return {index,found,card:ctl.cfg.card(row),sourceStatus:row.agent_state,tableTarget:tableRow.getAttribute(ctl.cfg.detailAttr),detailInput:ctl.cfg.detailInput};
+          });
+          const card=root.locator('.cops-card').nth(original.index);
+          check(theme+' Assets original inventory_only status remains reachable in Summary cards',original.found&&await card.locator('.cops-card-status').textContent()===original.sourceStatus,JSON.stringify(original));
+          await card.click();const sheet=page.locator('.cops-table-sheet');await sheet.waitFor();
+          const sheetFields=await sheet.locator('.cops-card-field').evaluateAll(fields=>fields.map(field=>({label:field.querySelector('dt').textContent,value:field.querySelector('dd').textContent})));
+          check(theme+' Assets summary sheet retains all original source fields',JSON.stringify(sheetFields)===JSON.stringify(original.card.fields),JSON.stringify(sheetFields));
+          const detail=sheet.locator('[data-cops-input]');
+          check(theme+' Assets card detail uses exact existing table action target',await detail.getAttribute('data-cops-input')===original.detailInput&&await detail.getAttribute('data-cops-value')===original.tableTarget,JSON.stringify(original));
+          await shot(page,theme,'Assets-inventory-only-summary-sheet-390');await detail.click();
+          await page.waitForFunction(title=>{const modal=document.querySelector('.modal.in');return modal?.innerText.includes(title)&&!!modal.querySelector('#node_tabs,.cops-drawer-head');},original.card.title,{timeout:30000});
+          const cardDetails=await page.locator('.modal.in').innerText();
+          check(theme+' native Assets card View details opens same source node',await page.locator('.cops-table-sheet').count()===0&&cardDetails.includes(original.card.title),original.card.title);
+          check(theme+' inventory-only card preserves honest absent-snapshot state',cardDetails.includes('NOT IN SNAPSHOT')&&cardDetails.includes('Node not found in current snapshot.')&&cardDetails.toUpperCase().includes('LOCATION & IDENTITY'),cardDetails);
+          await shot(page,theme,'Assets-card-detail-390');await closeDrawer(page);
+          await root.locator('[data-admin-view=table]').click();
+          const row=root.locator('.cops-paged-table tbody tr').filter({has:page.locator('[data-cops-input='+JSON.stringify(original.detailInput)+'][data-cops-value='+JSON.stringify(original.tableTarget)+']')}).first();
+          await row.locator('.cops-row-menu>summary').scrollIntoViewIfNeeded();await row.locator('.cops-row-menu>summary').click();
+          await row.locator('[data-cops-input='+JSON.stringify(original.detailInput)+']').click();
+          await page.waitForFunction(title=>{const modal=document.querySelector('.modal.in');return modal?.innerText.includes(title)&&!!modal.querySelector('#node_tabs,.cops-drawer-head');},original.card.title,{timeout:30000});
+          const tableDetails=await page.locator('.modal.in').innerText();
+          check(theme+' existing Assets full-table detail path still opens same node',tableDetails.includes(original.card.title)&&tableDetails===cardDetails,original.card.title);
+          await closeDrawer(page);toolbarEvidence.push({theme,key,summarySource:original,sheetFields,cardDetails,tableDetails});
+        }
+        await root.locator('[data-admin-view=table]').click();await shot(page,theme,'Admin-'+key+'-toolbar-390');
+      }
+      for(const width of [1440,390]){
+        await page.setViewportSize({width:1440,height:900});await nav(page,'Workloads');
+        await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=users]').click();
+        await page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first().click();
+        await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
+        await page.waitForFunction(()=>{const modal=document.querySelector('.modal.in [data-cops-user-drawer]')?.closest('.modal'),dialog=modal?.querySelector('.modal-dialog');return modal&&dialog&&!document.documentElement.classList.contains('shiny-busy')&&getComputedStyle(modal).opacity==='1'&&(getComputedStyle(dialog).transform==='none'||Math.abs(new DOMMatrixReadOnly(getComputedStyle(dialog).transform).m42)<.1);});
+        await page.setViewportSize({width,height:900});const drawer=page.locator('.modal.in [data-cops-user-drawer]');await drawer.locator('.nav a[data-value=history]').click();
+        await page.waitForFunction(()=>document.querySelector('.modal.in [id$="userdir_ptab"] li.active a')?.dataset.value==='history'&&!document.documentElement.classList.contains('shiny-busy'));await page.waitForTimeout(200);
+        const pane=drawer.locator('.tab-pane.active');const before=await pane.evaluate(el=>({id:el.id,width:el.clientWidth,total:el.scrollWidth,left:el.scrollLeft}));const focus=[];
+        if(before.total>before.width+1){
+          for(let step=0;step<32;step++){
+            await page.keyboard.press('Tab');const active=await pane.evaluate(el=>({inside:el.contains(document.activeElement),tag:document.activeElement.tagName,label:document.activeElement.textContent.trim(),id:document.activeElement.id}));focus.push(active);
+            if(active.inside&&(active.id===before.id||['A','BUTTON'].includes(active.tag)))break;
+          }
+          for(let step=0;step<24;step++){await page.keyboard.press('ArrowRight');await page.waitForTimeout(15);}await page.waitForTimeout(180);
+        }
+        const after=await pane.evaluate(el=>({id:el.id,width:el.clientWidth,total:el.scrollWidth,left:el.scrollLeft,right:el.scrollWidth-el.clientWidth-el.scrollLeft,tab:el.closest('[data-cops-user-drawer]').querySelector('[id$="userdir_ptab"] li.active a')?.dataset.value}));profileKeyboardEvidence.push({theme,width,before,after,focus});
+        check(theme+'/'+width+' profile history columns accessible by native keyboard',after.tab==='history'&&before.id===after.id&&(before.total<=before.width+1||(after.left>0&&after.right<=1)),JSON.stringify({before,after,focus}));
+        await shot(page,theme,'Profile-history-keyboard-'+width);await closeDrawer(page);
+      }
+      await verifyPolicyRoundtrip(page,context,theme);
+      }catch(error){
+        check(theme+' Network/VM companion workflow completes',false,error.stack);
+        await page.screenshot({path:path.join(OUT,theme,'failure-original-viewport.png'),animations:'disabled'}).catch(()=>{});
+        const state=await page.evaluate(()=>({url:location.href,text:document.body.innerText,active:document.activeElement?.outerHTML})).catch(()=>null);
+        fs.writeFileSync(path.join(OUT,theme,'failure-original-dom.json'),JSON.stringify(state,null,2));
+      }finally{await context.tracing.stop({path:path.join(OUT,theme,'workflow.zip')});await context.close();context=null;}
     }
-    check('VM reads used only loopback GET and existing /api/v1/vms route',requests.some(r=>r.path==='/api/v1/vms')&&requests.every(r=>r.method==='GET'),JSON.stringify(requests));
-  }catch(e){check('Network/VM browser workflow completes',false,e.stack);}
+    if(!controlsOnly)check('VM reads used only loopback GET and existing /api/v1/vms route',requests.some(r=>r.path==='/api/v1/vms')&&requests.every(r=>r.method==='GET'),JSON.stringify(requests));
+  }catch(e){
+    check('Network/VM browser workflow completes',false,e.stack);
+    const page=context?.pages().at(-1);
+    if(page){
+      await page.screenshot({path:path.join(OUT,'failure-original-viewport.png'),animations:'disabled'}).catch(()=>{});
+      const state=await page.evaluate(()=>({url:location.href,text:document.body.innerText,active:document.activeElement?.outerHTML})).catch(()=>null);
+      fs.writeFileSync(path.join(OUT,'failure-original-dom.json'),JSON.stringify(state,null,2));
+    }
+  }
   finally{
     check('Network/VM browser console/page errors',errors.length===0,JSON.stringify(errors));
     if(context){await context.tracing.stop({path:path.join(OUT,'failure.zip')}).catch(()=>{});await context.close();}
     if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));
-    fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({results,errors,captures,requests,flowMessages,limits:['Dedicated guarded temporary registry/snapshot and loopback-only mock agent; no production or VM lifecycle actions.']},null,2));
+    fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({scope:controlsOnly?'Focused Admin card/table, profile keyboard and Workloads policy persistence follow-up; Network/VM core deliberately not rerun.':'Complete Network/VM and workspace control companion.',results,errors,captures,requests,flowMessages,panEvidence,profileKeyboardEvidence,toolbarEvidence,policyEvidence,loopbackVmResponse:vmList,limits:['Dedicated guarded temporary registry/snapshot and loopback-only mock agent; no production or VM lifecycle actions. Policy threshold Save/reload/restore occurs only in guarded temporary files with workload monitoring disabled and all policies dry-run; no evaluation, warning delivery or process action. Profile keyboard and presentation toggle checks are read-only.']},null,2));
     const failed=results.filter(r=>!r.ok).length;console.log('Mission Control Network/VM: '+(results.length-failed)+'/'+results.length+' passed');process.exitCode=failed?1:0;
   }
 })();

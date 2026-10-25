@@ -9,6 +9,8 @@ const OUT=path.join(RESULTS,'mission-control-hardware');fs.mkdirSync(OUT,{recurs
 const results=[],errors=[],captures=[],rackGeometry=[],componentEvidence=[],requests=[];
 const check=(name,ok,detail='')=>{results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));};
 const modes=['overview','slurm','health','power_state','temperature','power','cpu','gpu'];
+const polishOnly=process.env.COPS_MCP_SURFACES==='hardware-polish';
+const headings={overview:'Overview',slurm:'Slurm State',health:'Health',power_state:'Power State',temperature:'Temperature',power:'Power',cpu:'CPU',gpu:'GPU'};
 let browser,context,page,truth;
 async function theme(mode){if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(m=>document.documentElement.dataset.theme===m,mode);}
 async function shot(mode,width,name){
@@ -26,10 +28,13 @@ async function shot(mode,width,name){
  return data;
 }
 async function mode(value){
- if(await page.locator('#mode_'+value).evaluate(el=>el.classList.contains('active')))return;
- await page.evaluate(()=>window.__hardwareRackBefore=document.querySelector('#rack_view>.cops-rack-view-wrap'));
- await page.locator('#mode_'+value).click();
- await page.waitForFunction(value=>document.getElementById('mode_'+value)?.classList.contains('active')&&document.querySelector('#rack_view>.cops-rack-view-wrap')!==window.__hardwareRackBefore,value,{timeout:15000});
+ if(!await page.locator('#mode_'+value).evaluate(el=>el.classList.contains('active'))){
+  await page.locator('#mode_'+value).click();
+ }
+ // The button updates before the server output. Credit only the actual rendered legend.
+ await page.waitForFunction(({value,heading})=>document.getElementById('mode_'+value)?.classList.contains('active')&&
+  document.querySelector('#rack_view .cops-rack-key-current')?.textContent.trim()===heading&&
+  !document.querySelector('#rack_view.recalculating'),{value,heading:headings[value]},{timeout:30000});
 }
 async function rackEdges(label){
  const panel=page.locator('.cops-racks-panel-body');await panel.scrollIntoViewIfNeeded();
@@ -37,13 +42,13 @@ async function rackEdges(label){
  await page.evaluate(()=>document.querySelectorAll('.cops-racks-panel-body,.cops-rack-view-wrap').forEach(el=>el.scrollLeft=0));
  const measure=()=>page.evaluate(()=>{
   const panel=document.querySelector('.cops-racks-panel-body'),wrap=document.querySelector('.cops-rack-view-wrap'),racks=[...document.querySelectorAll('.cops-rack-grid>.cops-rack-wrap')],box=panel.getBoundingClientRect();
-  return {left:box.left,right:box.right,clientWidth:panel.clientWidth,
+  return {renderedMode:document.querySelector('#rack_view .cops-rack-key-current')?.textContent.trim(),selectedMode:document.querySelector('.cops-mode-btn.active')?.id,left:box.left,right:box.right,clientWidth:panel.clientWidth,
    first:racks[0]?{name:racks[0].querySelector('.cops-rack-name')?.textContent,left:racks[0].getBoundingClientRect().left}:null,
    last:racks.at(-1)?{name:racks.at(-1).querySelector('.cops-rack-name')?.textContent,right:racks.at(-1).getBoundingClientRect().right}:null,
    scroll:[panel,wrap].map(el=>({left:el.scrollLeft,max:el.scrollWidth-el.clientWidth})),
    slots:[...document.querySelectorAll('.cops-slot[data-cops-value]')].map(el=>({node:el.dataset.copsValue,title:el.title,style:el.getAttribute('style')}))};
  });
- const initial=await measure();check(label+' first chassis and its left rail start inside native canvas',!!initial.first&&initial.first.left>=initial.left-1,JSON.stringify(initial.first));
+ const initial=await measure();check(label+' server-rendered mode matches the requested source heading',initial.renderedMode===headings[label.split('/').at(-1)],JSON.stringify({requested:label.split('/').at(-1),rendered:initial.renderedMode}));check(label+' first chassis and its left rail start inside native canvas',!!initial.first&&initial.first.left>=initial.left-1,JSON.stringify(initial.first));
  const point=await panel.evaluate(el=>{
   const wrap=el.querySelector('.cops-rack-view-wrap'),b=wrap.getBoundingClientRect();
   const left=Math.max(0,b.left),right=Math.min(innerWidth,b.right),top=Math.max(0,b.top),bottom=Math.min(innerHeight,b.bottom);
@@ -106,6 +111,42 @@ async function drivePan(label){
   check(label+' native pan reaches full Serial column with every cell unchanged',after.left>=after.max-1&&after.last<=after.right+1&&JSON.stringify(after.cells)===JSON.stringify(before.cells),JSON.stringify(after));
  }
 }
+async function drawerPan(label){
+ const inner=page.locator('.modal.in .cops-node-tabs>.tabbable>.tab-content');
+ const snapshot=()=>page.evaluate(()=>{
+  const inner=document.querySelector('.modal.in .cops-node-tabs>.tabbable>.tab-content'),body=document.querySelector('.modal.in .modal-body'),hero=document.querySelector('.modal.in .cops-node-hero'),last=document.querySelector('.modal.in .cops-topology-detail table tbody tr:last-child');
+  const rect=el=>{const r=el.getBoundingClientRect();return{top:r.top,bottom:r.bottom,left:r.left,right:r.right};};
+  return{inner:{...rect(inner),client:inner.clientHeight,height:inner.scrollHeight,left:inner.scrollLeft,topScroll:inner.scrollTop,overflow:getComputedStyle(inner).overflowY},body:{...rect(body),topScroll:body.scrollTop,overflow:getComputedStyle(body).overflowY},hero:rect(hero),last:last?rect(last):null,
+   parents:[inner.parentElement,inner.parentElement.parentElement,inner.closest('.cops-node-workspace')].map(el=>({class:el.className,client:el.clientHeight,height:el.scrollHeight,display:getComputedStyle(el).display,minHeight:getComputedStyle(el).minHeight,flex:getComputedStyle(el).flex}))};
+ });
+ const before=await snapshot();
+ const point=await inner.evaluate(el=>{const r=el.getBoundingClientRect();return{x:Math.min(innerWidth-20,r.right-20),y:Math.min(innerHeight-75,r.bottom-20)};});
+ await page.mouse.move(point.x,point.y);
+ for(let i=0;i<5;i++){await page.mouse.wheel(0,5000);if(await inner.evaluate(el=>el.scrollTop>=el.scrollHeight-el.clientHeight-1))break;await page.waitForFunction(()=>{const el=document.querySelector('.modal.in .cops-node-tabs>.tabbable>.tab-content');return el.scrollTop>=el.scrollHeight-el.clientHeight-1;},null,{timeout:500}).catch(()=>{});}
+ const bottom=await snapshot();
+ check(label+' native inner vertical pan reaches the final drive row while identity stays pinned',
+  bottom.inner.overflow==='auto'&&bottom.inner.topScroll>=bottom.inner.height-bottom.inner.client-1&&bottom.last&&bottom.last.bottom<=Math.min(bottom.inner.bottom,bottom.body.bottom)+1&&
+  bottom.body.topScroll===0&&bottom.hero.top>=bottom.body.top-1,JSON.stringify({before,bottom}));
+ // Returning focus to the original Back control must scroll only the inner pane.
+ await page.locator('.modal.in #cops_topo_callout_close').focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
+ const focused=await snapshot();
+ check(label+' inspector controls remain keyboard reachable without moving the outer identity',
+  await page.locator('.modal.in #cops_topo_callout_close').evaluate(el=>document.activeElement===el)&&focused.body.topScroll===0&&focused.hero.top>=focused.body.top-1,JSON.stringify(focused));
+}
+async function maintenanceAccess(label){
+ for(const id of ['oob_power_stat','sol_open_ssh']){
+  const control=page.locator('.modal.in #'+id);
+  await control.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
+  const geometry=await control.evaluate(el=>{
+   const body=el.closest('.modal-body'),hero=body.querySelector('.cops-node-hero'),inner=body.querySelector('.cops-node-tabs>.tabbable>.tab-content'),b=body.getBoundingClientRect(),h=hero.getBoundingClientRect(),i=inner.getBoundingClientRect(),c=el.getBoundingClientRect();
+   return{focused:document.activeElement===el,bodyTop:b.top,bodyScrollTop:body.scrollTop,heroTop:h.top,innerTop:i.top,innerBottom:i.bottom,innerScrollTop:inner.scrollTop,innerClient:inner.clientHeight,innerHeight:inner.scrollHeight,innerOverflow:getComputedStyle(inner).overflowY,controlTop:c.top,controlBottom:c.bottom,
+    parents:[inner.parentElement,inner.parentElement.parentElement,inner.closest('.cops-node-workspace')].map(n=>({class:n.className,client:n.clientHeight,height:n.scrollHeight,flex:getComputedStyle(n).flex,minHeight:getComputedStyle(n).minHeight}))};
+  });
+  check(label+' full Maintenance '+id+' stays keyboard reachable inside native pane with pinned identity',
+   geometry.focused&&geometry.bodyScrollTop===0&&geometry.heroTop>=geometry.bodyTop-1&&geometry.innerOverflow==='auto'&&
+   geometry.controlTop>=geometry.innerTop-1&&geometry.controlBottom<=geometry.innerBottom+1,JSON.stringify(geometry));
+ }
+}
 (async()=>{
  try{
   const seeded=execFileSync('Rscript',['--vanilla','tests/ui/mission-control-hardware-seed.R',WORK],{env:process.env,encoding:'utf8',timeout:90000});
@@ -124,7 +165,7 @@ async function drivePan(label){
   for(const width of [1920,1440,768,390])for(const appearance of ['light','dark']){
    await page.setViewportSize({width,height:width===390?844:width===768?1024:width===1920?1080:900});await theme(appearance);
    await page.locator('#rack_search').fill('');await page.waitForFunction(()=>document.querySelectorAll('.cops-rack-grid>.cops-rack-wrap').length>1);
-   for(const value of modes){await mode(value);await rackEdges(appearance+'/'+width+'/'+value);}
+   if(!polishOnly)for(const value of modes){await mode(value);await rackEdges(appearance+'/'+width+'/'+value);}
    await mode('overview');await page.locator('#rack_search').fill('MC-HW');
    await page.waitForFunction(()=>{const n=[...document.querySelectorAll('.cops-rack-grid .cops-rack-name')];return n.length===1&&n[0].textContent.trim()==='MC-HW';},{},{timeout:15000});
    await shot(appearance,width,'Racks-hardware');
@@ -158,7 +199,7 @@ async function drivePan(label){
      const component=topology.components.find(c=>c.type===type);
      const label=appearance+'/'+width+'/'+node.name+'/'+type;
      await detail(component,'pointer',label,node.detail_html[component.id]);
-     if(node.profile==='storage'&&type==='drive')await drivePan(label);
+     if(node.profile==='storage'&&type==='drive'){await drivePan(label);await drawerPan(label);}
      if(type==='cpu'||type==='gpu'||(node.profile==='storage'&&type==='drive'))await shot(appearance,width,node.name+'-'+type+'-detail');
      await back();
      if(type==='cpu'){
@@ -206,6 +247,7 @@ async function drivePan(label){
    const shell=maintenance.sections.find(s=>s.title==='Shell');
    if(width>=1440)check(appearance+'/'+width+' Maintenance Shell follows Slurm without stretched rows',!!shell&&shell.top-slurm.bottom>=0&&shell.top-slurm.bottom<=20,JSON.stringify(maintenance.sections));
    if(width===390){const keys=await page.locator('.modal.in .tab-pane.active .cops-control-grid>.cops-kv>.cops-kv-key').evaluateAll(els=>els.map(el=>({text:el.textContent,height:el.getBoundingClientRect().height,basis:getComputedStyle(el).flexBasis})));check(appearance+'/'+width+' Maintenance labels retain content without inherited desktop-height gaps',keys.length>0&&keys.every(k=>k.basis==='auto'&&k.height<90),JSON.stringify(keys));}
+   await maintenanceAccess(appearance+'/'+width);await shot(appearance,width,'node340-Maintenance-last-controls');
    await page.locator('.modal.in .modal-footer [data-dismiss="modal"]').click();await page.waitForSelector('.modal.in',{state:'hidden'});
    await page.locator('.cops-slot[data-cops-value="node341"]').click();
    await page.waitForSelector('.modal.in .cops-node-workspace',{timeout:30000});await selectTab('Overview');
@@ -224,7 +266,7 @@ async function drivePan(label){
   if(context){await context.tracing.stop({path:path.join(OUT,'workflow.zip')});await context.close();}if(browser)await browser.close();
   check('entire-context console/page errors',errors.length===0,JSON.stringify(errors));
   check('no failed browser resource requests',requests.length===0,JSON.stringify(requests));
-  fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({results,errors,requests,captures,rackGeometry,componentEvidence,truth,limits:['Private synthetic hardware fixture only; original placements/snapshots preserved.','No operational control, enrollment, collection or live endpoint action was dispatched.','Before source may fail newly required focus/contrast/layout checks; raw outcomes are retained.']},null,2));
+  fs.writeFileSync(path.join(OUT,'results.json'),JSON.stringify({results,errors,requests,captures,rackGeometry,componentEvidence,truth,limits:[...(polishOnly?['Focused drawer polish proof; rack modes intentionally not repeated in this run.']:[]),'Private synthetic hardware fixture only; original placements/snapshots preserved.','No operational control, enrollment, collection or live endpoint action was dispatched.','Before source may fail newly required focus/contrast/layout checks; raw outcomes are retained.']},null,2));
   console.log('Mission Control actual hardware: '+results.filter(r=>r.ok).length+'/'+results.length+' passed');if(results.some(r=>!r.ok))process.exitCode=1;
  }
 })();

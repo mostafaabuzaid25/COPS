@@ -18,6 +18,8 @@ const baseline = process.env.COPS_MCP_BASELINE || path.join(process.argv[4], 'mi
 const pages = process.env.COPS_MCP_LOGIN_ONLY ? [] : process.env.COPS_MCP_SURFACES ? process.env.COPS_MCP_SURFACES.split('|') : ['Racks', 'VMs', 'Slurm', 'Workloads', 'Hardware Issues', 'Network Topology', 'Jobs', 'Documentation', 'Config'];
 const widths = (process.env.COPS_MCP_WIDTHS||'1920,1440,768,390').split(',').map(Number);
 const themes = ['light', 'dark'];
+const modeOnly=process.env.COPS_MCP_MODE_ONLY==='1';
+const rackModeHeadings={overview:'OVERVIEW',slurm:'SLURM STATE',health:'HEALTH',power_state:'POWER STATE',temperature:'TEMPERATURE',power:'POWER',cpu:'CPU',gpu:'GPU'};
 const results = [], captures = [], errors = [];
 const failedRequests = [];
 const apiReads=[], pendingReads=[], computedCaptures=[], discoveredNested=[], fixtureRequests=[], selectizeProofs=[], childTableProofs=[];
@@ -133,6 +135,7 @@ async function capture(page, value, width, name) {
     return !root.innerText.split('\n').some(line => /^Loading(?:\s.*)?(?:…|\.\.\.)$/.test(line.trim()));
   }, null, {timeout:10000}).then(() => true).catch(() => false);
   check(filename + ': data settled before capture', settled);
+  if(name==='drawer-Topology'){await page.waitForFunction(()=>[...document.querySelectorAll('#cops_topology_main svg g[data-type=chassis] > title')].some(el=>el.textContent.trim()==='Dell Server 1 U chassis'),null,{timeout:30000});}
   const dom = await page.evaluate(() => {
     const root = document.querySelector('.modal.in') || document.querySelector('#cops-main .tab-content > .tab-pane.active') || document.body;
     const unique = array => [...new Set(array)].sort();
@@ -141,6 +144,8 @@ async function capture(page, value, width, name) {
     const nodes = selector => [...root.querySelectorAll(selector)].filter(active);
     return {
       theme: document.documentElement.dataset.theme,
+      renderedRackMode:document.querySelector('#rack_view .cops-rack-key-current')?.textContent.trim().toUpperCase()||null,
+      topologySceneTitles:[...document.querySelectorAll('#cops_topology_main svg g[data-type=chassis]>title')].map(el=>el.textContent.trim()),
       activeDrawerTab: document.querySelector('.modal.in .nav li.active > a[data-value]')?.dataset.value || null,
       appearanceTokens: Object.fromEntries(['--cops-bg','--cops-surface','--cops-text','--cops-accent'].map(key => [key,getComputedStyle(document.documentElement).getPropertyValue(key).trim()])),
       text: root.innerText,
@@ -229,7 +234,8 @@ async function nestedVisible(page,theme,width,name,ancestors=new Set(),depth=0){
 }
 async function additionalScreens(page,theme,width){
  if(pages.includes('Racks')){
-  await nav(page,'Racks');for(const mode of ['overview','slurm','health','power_state','temperature','power','cpu','gpu']){await page.locator('#mode_'+mode).click();await page.waitForTimeout(450);await capture(page,theme,width,'Racks-mode-'+mode);}await page.locator('#mode_overview').click();
+  await nav(page,'Racks');for(const mode of ['overview','slurm','health','power_state','temperature','power','cpu','gpu']){await page.locator('#mode_'+mode).click();await page.waitForFunction(expected=>document.querySelector('#rack_view .cops-rack-key-current')?.textContent.trim().toUpperCase()===expected&&!document.getElementById('rack_view')?.classList.contains('recalculating'),rackModeHeadings[mode],{timeout:30000});await capture(page,theme,width,'Racks-mode-'+mode);}await page.locator('#mode_overview').click();
+  if(modeOnly)return;
   const rail=page.locator('[data-cops-input="rack_pdu_slot_click"][data-cops-value="KH03|1"]').first();if(await rail.count()){await rail.click();await page.waitForSelector('.modal.in .cops-pdu-head');const tabs=await page.locator('.modal.in .nav a[data-value]').evaluateAll(els=>els.map(el=>el.dataset.value));for(const tab of tabs){await page.locator('.modal.in .nav a[data-value='+JSON.stringify(tab)+']').click();await page.waitForTimeout(300);await capture(page,theme,width,'PDU-'+tab);}await closeModal(page);}
  }
  if(pages.includes('Documentation')){
@@ -277,6 +283,7 @@ async function nested(page, value, width) {
     const mounted = await page.waitForSelector('.cops-admin-section[data-admin-section=' + JSON.stringify(section) + ']', {timeout: 20000}).then(() => true).catch(() => false);
     check('Config-' + section + ': admin section mounts', mounted);
     if (!mounted) continue;
+    if(['appearance-status','appearance-profiles','appearance-metrics'].includes(section))await page.waitForSelector('#cfg_color_scheme input[id^=cfg_color_]',{timeout:30000});
     await page.waitForTimeout(400);
     await capture(page, value, width, 'Config-' + section);
     await nestedVisible(page,value,width,'Config-'+section);
@@ -318,9 +325,9 @@ async function nested(page, value, width) {
         await theme(page, value);
         for (const surface of pages) {
           await nav(page, surface);
-          await capture(page, value, width, surface);
+          if(!modeOnly)await capture(page, value, width, surface);
           if(!isBaseline&&surface==='Slurm'&&width===widths[0])await proveSelectize(page,value,width);
-          if (surface === 'Racks') {
+          if (surface === 'Racks'&&!modeOnly) {
             const dataColors = await page.locator('.cops-slot[data-cops-value]').evaluateAll(elements => elements.map(el => ({node:el.dataset.copsValue, style:el.getAttribute('style')})).sort((a,b) => a.node.localeCompare(b.node)));
             if (value === 'light') lightDataColors = dataColors;
             else check(width + ': appearance toggle preserves R-generated rack data colors', dataColors.length > 0 && JSON.stringify(dataColors) === JSON.stringify(lightDataColors), dataColors.length + ' slots');
@@ -328,7 +335,7 @@ async function nested(page, value, width) {
         }
         try{await nested(page, value, width);}catch(error){check(value+'/'+width+' nested traversal completes',false,error.stack);if(await page.locator('.modal.in').count())await closeModal(page);}
         try{await additionalScreens(page,value,width);}catch(error){check(value+'/'+width+' additional captures complete',false,error.stack);if(await page.locator('.modal.in').count())await closeModal(page);}
-        if (!pages.includes('Racks')) continue;
+        if (!pages.includes('Racks')||modeOnly) continue;
         await nav(page, 'Racks');
         const slot = page.locator('.cops-slot[data-cops-value="node341"]').first();
         if (await slot.count()) {
@@ -372,7 +379,7 @@ async function nested(page, value, width) {
     await capture(page, await page.getAttribute('html','data-theme'), 1440, 'Jobs-zoom125');
     }
     // Unauthenticated login is a separate context; never logout the fixture token.
-    for (const value of themes) {
+    for (const value of modeOnly?[]:themes) {
       const loginContext = await observedContext({viewport:{width:1440,height:900}});
       await configureContext(loginContext,errors,'login/'+value,{token:'',appearance:value});
       const login = await loginContext.newPage();

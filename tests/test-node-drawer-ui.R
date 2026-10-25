@@ -90,4 +90,43 @@ expect(!grepl("edit_ru_cluster", app, fixed = TRUE) &&
        !grepl("commission_cluster", node_ui_src, fixed = TRUE),
        "dead cluster pickers must be gone — cluster is agent-reported")
 
+# Cluster-summary UI consumes the transport helper's already-unwrapped data.
+# Clone the actual renderer into scoped dependencies; never replace globals or
+# contact an Agent from this unit fixture.
+cluster_environment <- new.env(parent = environment(cops_tab_cluster_summary))
+cluster_calls <- character()
+cluster_payloads <- list(
+  "/api/v1/slurm/cluster_name" = list(cluster_name = "summary-contract-cluster"),
+  "/api/v1/slurm/health" = list(status = "ok", version = "24.11.5"),
+  "/api/v1/slurm/jobs" = list(jobs = list(list(state = "RUNNING"),
+                                       list(state = "RUNNING"), list(state = "PENDING"))),
+  "/api/v1/slurm/nodes" = list(nodes = list(list(name = "node-a"), list(name = "node-b"))),
+  "/api/v1/slurm/partitions" = list(partitions = list(list(name = "contract-main", state = "up"))))
+cluster_environment$cops_agent_tls <- function(asset) list(ca = NULL, cert = NULL, key = NULL)
+cluster_environment$cops_agent_url <- function(asset, path) path
+cluster_environment$cops_curl_get_json <- function(url, ...) {
+  cluster_calls <<- c(cluster_calls, url)
+  list(ok = TRUE, output = cluster_payloads[[url]])
+}
+cluster_renderer <- cops_tab_cluster_summary
+environment(cluster_renderer) <- cluster_environment
+summary_html <- as.character(cluster_renderer(node, list(asset = list(asset_id = "fixture-summary"))))
+expect(identical(cluster_calls, names(cluster_payloads)),
+       "Cluster summary must read all five existing Agent endpoints exactly once")
+expect(all(vapply(c("summary-contract-cluster", "24.11.5", "RUNNING: 2", "PENDING: 1",
+                    "contract-main"), grepl, logical(1), x = summary_html, fixed = TRUE)) &&
+       !grepl("Cluster summary unavailable", summary_html, fixed = TRUE),
+       "Cluster summary must retain the already-unwrapped real transport data")
+cluster_payloads[["/api/v1/slurm/jobs"]] <- list(jobs = list())
+empty_summary <- as.character(cluster_renderer(node, list(asset = list(asset_id = "fixture-summary"))))
+expect(grepl("No jobs reported.", empty_summary, fixed = TRUE),
+       "A genuine empty job list must remain distinct from unavailable Agent data")
+cluster_environment$cops_curl_get_json <- function(url, ...) list(ok = FALSE, output = "unreachable")
+unavailable_summary <- as.character(cluster_renderer(node, list(asset = list(asset_id = "fixture-summary"))))
+expect(grepl("Cluster summary unavailable", unavailable_summary, fixed = TRUE),
+       "Transport failure must preserve the existing unavailable state")
+expect(grepl("No agent registered for this node.",
+             as.character(cluster_renderer(node)), fixed = TRUE),
+       "Missing Agent identity must preserve the existing separate empty state")
+
 cat("node drawer workspace UI tests: OK\n")

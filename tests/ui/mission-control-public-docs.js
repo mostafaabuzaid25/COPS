@@ -15,6 +15,7 @@ if(crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw 
  try{
   browser=await chromium.launch({executablePath:process.env.COPS_UI_BROWSER||'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']});
   context=await browser.newContext({viewport:{width:1440,height:900}});
+  if(!baseline)await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(BASE).origin});
   context.on('weberror',e=>errors.push(e.error().message));context.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
   await context.route(asset.url,r=>r.fulfill({status:200,contentType:'image/png',body:bytes}));
   const page=await context.newPage();await page.goto(BASE+'/documentation/?doc=user-guide',{waitUntil:'domcontentloaded'});
@@ -45,7 +46,7 @@ if(crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw 
       const link=page.locator('#public-doc-toc a').first();
       if(await link.count()){
        const href=await link.getAttribute('href');await link.click();await page.waitForTimeout(650);
-       const reached=await page.evaluate(h=>{const a=document.querySelector(h),bar=document.querySelector('.cops-docs-reader-toolbar');return {hash:location.hash,top:a?.getBoundingClientRect().top,barBottom:bar.getBoundingClientRect().bottom};},href);
+       const reached=await page.evaluate(h=>{const a=document.getElementById(h.slice(1)),bar=document.querySelector('.cops-docs-reader-toolbar');return {hash:location.hash,top:a?.getBoundingClientRect().top,barBottom:bar.getBoundingClientRect().bottom};},href);
        check(theme+'/'+width+'/'+id+' native contents click reaches visible source anchor',reached.hash===href&&reached.top>=reached.barBottom-2&&reached.top<page.viewportSize().height,JSON.stringify(reached));
       }
       await page.evaluate(()=>scrollTo(0,0));await page.waitForTimeout(200);
@@ -61,11 +62,20 @@ if(crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw 
    for(const doc of catalog){
     await page.locator('#public-doc-nav [data-doc-id='+JSON.stringify(doc.id)+']').click();
     await page.waitForFunction(id=>new URL(location.href).searchParams.get('doc')===id&&!document.getElementById('public-doc-article').classList.contains('cops-public-docs-loading'),doc.id);
-    const evidence=await page.evaluate(()=>{const headings=[...document.querySelectorAll('#public-doc-article h2,#public-doc-article h3')],links=[...document.querySelectorAll('#public-doc-toc a')];return {headings:headings.map(x=>x.textContent.trim()),links:links.map(x=>x.textContent.trim()),validTargets:links.every(x=>document.querySelector(x.getAttribute('href'))?.classList.contains('cops-doc-anchor'))};});
+    const evidence=await page.evaluate(()=>{const headings=[...document.querySelectorAll('#public-doc-article h2,#public-doc-article h3')],links=[...document.querySelectorAll('#public-doc-toc a')];return {headings:headings.map(x=>x.textContent.trim()),links:links.map(x=>x.textContent.trim()),validTargets:links.every(x=>document.getElementById(x.getAttribute('href').slice(1))?.classList.contains('cops-doc-anchor'))};});
     check(doc.id+' every source heading has its existing anchor in contents',JSON.stringify(evidence.headings)===JSON.stringify(evidence.links)&&evidence.validTargets,JSON.stringify(evidence));
    }
    await page.locator('#public-doc-nav [data-doc-id="user-guide"]').click();
    await page.waitForFunction(()=>new URL(location.href).searchParams.get('doc')==='user-guide'&&!document.getElementById('public-doc-article').classList.contains('cops-public-docs-loading'));
+   const section=page.locator('#public-doc-toc a').first(),fragment=await section.getAttribute('href');
+   await section.click();await page.waitForFunction(h=>location.hash===h,fragment);await page.waitForTimeout(650);
+   const shareUrl=page.url();await page.locator('#public-doc-share').click();
+   await page.waitForFunction(()=>document.getElementById('public-doc-share').textContent==='Link copied');
+   check('public Copy link writes the exact current article URL',await page.evaluate(()=>navigator.clipboard.readText())===shareUrl);
+   await page.reload({waitUntil:'domcontentloaded'});
+   await page.waitForSelector('#public-doc-article .cops-public-article');await page.waitForTimeout(700);
+   const restored=await page.evaluate(h=>({hash:location.hash,top:document.getElementById(h.slice(1))?.getBoundingClientRect().top}),fragment);
+   check('public section deep link survives reload and reaches the article',restored.hash===fragment&&restored.top>=58&&restored.top<900,JSON.stringify(restored));
    await page.evaluate(()=>{window.__publicPrint=0;addEventListener('beforeprint',()=>window.__publicPrint++);});
    await page.locator('#public-doc-print').click();
    check('public Print dispatches native beforeprint',await page.evaluate(()=>window.__publicPrint>0));

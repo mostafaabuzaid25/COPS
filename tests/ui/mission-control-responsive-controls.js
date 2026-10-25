@@ -41,6 +41,10 @@ async function tableProof(page,mode,key,selector,expected,hideKey){
  },selector);
  check(mode+'/'+key+': phone defaults to full table/all columns',state.same&&state.view==='table'&&state.wrap!=='none'&&state.visibleHeaders===expected.length,JSON.stringify(state));
  check(mode+'/'+key+': no document overflow',state.bodyOverflow<=1,JSON.stringify(state));
+ const toolbar=await page.locator(selector+' .cops-table-view').evaluate(el=>({buttons:[...el.querySelectorAll('button')].map(button=>{const r=button.getBoundingClientRect();return{label:button.textContent.trim(),left:r.left,right:r.right,overflow:button.scrollWidth-button.clientWidth,pressed:button.getAttribute('aria-pressed'),shadow:getComputedStyle(button).boxShadow};})}));
+ facts.push({mode,key,toolbar});
+ check(mode+'/'+key+': complete view labels fit phone toolbar',toolbar.buttons.every(button=>button.left>=0&&button.right<=391&&button.overflow<=1),JSON.stringify(toolbar));
+ check(mode+'/'+key+': pressed table view has a visible marker',toolbar.buttons.find(button=>button.pressed==='true').shadow!==toolbar.buttons.find(button=>button.pressed==='false').shadow,JSON.stringify(toolbar));
  const root=page.locator(selector),menu=root.locator('.cops-table-cols');await menu.locator('summary').click();
  const cb=menu.locator('input[data-col='+JSON.stringify(hideKey)+']');
  const correctedBounds=await menu.locator('.cops-table-tool-menu').boundingBox();

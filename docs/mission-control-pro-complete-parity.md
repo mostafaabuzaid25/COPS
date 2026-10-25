@@ -143,7 +143,7 @@ No result from the previous deployment is counted as new acceptance evidence.
 ## Repository provenance during verification
 
 The discovery baseline is `d543143f`. During this task, another actor created
-`bcabff89`, `e1c313a6`, `1343fa40`, `12dfb780` and `320ebd0a`, incorporating test/runner/documentation edits and
+`bcabff89`, `e1c313a6`, `1343fa40`, `12dfb780`, `320ebd0a` and `73cadf75`, incorporating test/runner/documentation edits and
 updating repository policy. No agent in this implementation team committed,
 pushed, merged or rebased. The independent audit in
 `concurrent-repository-provenance.json` confirmed all 327 original application
@@ -177,9 +177,11 @@ the evidence directory. The live files and Git index were not changed.
   API and DOM masking/reveal boundaries with verified cleanup and no source drift.
 - Rich hardware: `hardware-after-03`, **1,135/1,135 browser assertions**, zero
   browser errors or failed requests. Actual inspector pointer/Enter/Space
-  responses, all rack modes, source values/units, Agent and unavailable states
+  responses, source values/units, Agent and unavailable states
   ran at all four widths in both themes. Its wrapper correctly flagged concurrent
   host-source edits; final layout polish still requires its focused successor.
+  Its mode-switch checks did not prove that the server had rendered the selected
+  mode. Those mode captures are excluded pending the synchronized paired run.
 - Documentation sanitizer: `docs-sanitizer-final02`, **8/8 PASS**, preserving
   Unicode and the existing security policy across 804,000 input bytes. Separate
   exact-output comparison covers all current articles.
