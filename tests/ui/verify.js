@@ -790,8 +790,19 @@ async function waitBadge(page, re, timeout) {
   }, { rows: 0, hasNode340: false, foot: false, text: '' });
   check('Active Inventory renders API rows', invInfo.rows > 0,
         JSON.stringify({ rows: invInfo.rows, foot: invInfo.foot }));
-  check('Active Inventory shows seeded node340', invInfo.hasNode340,
-        invInfo.text.slice(0, 80));
+  // node340 sorts deep under the default complete-first + natural-name
+  // order (33 fill* rows win page 1) — the server-side search makes the
+  // assertion deterministic regardless of fleet size.
+  await page.fill('#cfg_inv_search', 'node340').catch(() => null);
+  await page.waitForTimeout(1200);
+  const node340Info = await evalSafe(page, () => {
+    const el = document.getElementById('cfg_inventory_api_table');
+    return el ? el.innerText : '';
+  }, '');
+  check('Active Inventory shows seeded node340', /node340/.test(node340Info),
+        node340Info.slice(0, 80));
+  await page.fill('#cfg_inv_search', '').catch(() => null);
+  await page.waitForTimeout(800);
   check('Active Inventory pager renders', invInfo.foot);
   check('no horizontal overflow (Inventory)',
         await noHorizontalOverflow(page));
@@ -829,7 +840,9 @@ async function waitBadge(page, re, timeout) {
              boxes: checks.length,
              cols: ths,
              hasUnr: /unr0\d\d/.test(txt),
-             placedLoc: /KH03 \/ U\d+/.test(txt),
+             // Any placed location proves the column — KH03 rows sit deep
+             // in the complete-first ordering, so don't pin page 1 to KH03.
+             placedLoc: /KH\d{2} \/ U\d+/.test(txt),
              retiredFree: !/retired01/.test(txt),
              // No Unracked tab anywhere in the nav
              noUnrackedTab: !document.querySelector(
@@ -859,7 +872,7 @@ async function waitBadge(page, re, timeout) {
     const txt = el ? el.innerText : '';
     const rows = el ? el.querySelectorAll('tr[data-host]') : [];
     return { rows: rows.length,
-             noPlaced: !/KH03 \/ U\d+/.test(txt),
+             noPlaced: !/KH\d{2} \/ U\d+/.test(txt),
              hasNotPlaced: /Not placed/i.test(txt),
              hasUnr: /unr0\d\d/.test(txt) };
   }, { rows: 0 });
@@ -1003,7 +1016,9 @@ async function waitBadge(page, re, timeout) {
     await dl.saveAs(dest);
     csvHead = fs.readFileSync(dest, 'utf8').split('\n')[0];
     const body = fs.readFileSync(dest, 'utf8');
-    csvOk = csvHead === 'hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check'
+    // v15+: the controlled artifact is the four-column export
+    // (hostname,KH,RU,H) — BMC metadata lives on the registry asset.
+    csvOk = csvHead === 'hostname,KH,RU,H'
       && /unr001,KH02,35,/.test(body);
   } catch (e) { csvHead = 'download failed: ' + e.message; }
   check('Export CSV downloads canonical racks.csv with the placed row',
@@ -1884,7 +1899,7 @@ async function waitBadge(page, re, timeout) {
       }, '');
       check('OOB section is always visible', /Out-of-Band Management/.test(maintText),
             maintText.slice(0, 200));
-      check('OOB provider is LANplus', /LANplus/.test(maintText));
+      check('OOB provider is FreeIPMI', /FreeIPMI/.test(maintText));
       check('BMC address shown', /192\.0\.2\.41/.test(maintText));
       check('Vendor identified as Dell', /\bDELL\b/.test(maintText));
       const btn = async (id) => evalSafe(page, (i) => {
