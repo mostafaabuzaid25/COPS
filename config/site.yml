@@ -51,6 +51,9 @@ agent_registry: "/var/lib/cops/agent-registry.sqlite"
 # Opt-in agent telemetry push ingestion (POST /api/v1/agents/telemetry on the
 # agent edge). The pull sweep remains authoritative; push supplements freshness.
 agent_telemetry_push: true
+# Opt-in Administration Center shell for Config (Phase A redesign). Default
+# off: the legacy tabbed Config workspace remains the operator experience.
+admin_center: false
 agent_ca_dir: "/etc/cops-hpc-ops/agent-ca"
 api_base: "http://127.0.0.1:8000"
 api_token_file: "/etc/cops-hpc-ops/api.token"

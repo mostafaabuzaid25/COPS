@@ -9,35 +9,44 @@
 # atomic 0600 write, audit).  Passwords are write-only: the list view shows
 # CONFIGURED and the edit field left blank preserves the existing secret.
 
+#' Credential-profiles panel — also mounted standalone by the
+#' Administration Center's Hardware access > BMC profiles section.
+cops_bmc_creds_profiles_ui <- function() {
+  cops_config_panel(
+    "Credential profiles",
+    subtitle = "Write-only passwords: a saved secret is never shown again. Leave the password field blank to keep the existing secret.",
+    icon_name = "key",
+    div(class = "cops-config-datatable", uiOutput("bmc_cred_table")),
+    div(class = "cops-config-panel-footer",
+      actionButton("bmc_cred_add", "Add Profile",
+                   icon = icon("plus"), class = "btn btn-sm btn-primary")),
+    uiOutput("bmc_cred_form"))
+}
+
+#' Asset-bindings panel — also mounted standalone by the Administration
+#' Center's Hardware access > Bindings section.
+cops_bmc_creds_bindings_ui <- function() {
+  cops_config_panel(
+    "Asset bindings",
+    subtitle = "Map an asset/hostname (or alias) to a credential profile. Out-of-band LANplus Power/SEL/SOL actions resolve the profile through this map.",
+    icon_name = "link",
+    div(class = "cops-config-datatable", uiOutput("bmc_cred_bindings")),
+    div(class = "cops-config-control-grid",
+      textInput("bmc_cred_bind_asset", "Asset / host", width = "220px"),
+      selectInput("bmc_cred_bind_profile", "Credential profile",
+                  choices = c("(none)" = ""), width = "220px"),
+      div(class = "cops-config-panel-footer", style = "align-self:end;",
+        actionButton("bmc_cred_bind_save", "Bind",
+                     icon = icon("link"), class = "btn btn-sm btn-default"))),
+    uiOutput("bmc_cred_status"))
+}
+
 #' Static UI shell — a standalone panel for the wizard, or a workspace for
 #' the config tab (wrap = TRUE).
 cops_bmc_creds_ui <- function(wrap = TRUE) {
   body <- tagList(
-    cops_config_panel(
-      "Credential profiles",
-      subtitle = "Write-only passwords: a saved secret is never shown again. Leave the password field blank to keep the existing secret.",
-      icon_name = "key",
-      div(class = "cops-config-datatable", uiOutput("bmc_cred_table")),
-      div(class = "cops-config-panel-footer",
-        actionButton("bmc_cred_add", "Add Profile",
-                     icon = icon("plus"), class = "btn btn-sm btn-primary")),
-      uiOutput("bmc_cred_form")
-    ),
-    cops_config_panel(
-      "Asset bindings",
-      subtitle = "Map an asset/hostname (or alias) to a credential profile. Out-of-band LANplus Power/SEL/SOL actions resolve the profile through this map.",
-      icon_name = "link",
-      div(class = "cops-config-datatable", uiOutput("bmc_cred_bindings")),
-      div(class = "cops-config-control-grid",
-        textInput("bmc_cred_bind_asset", "Asset / host", width = "220px"),
-        selectInput("bmc_cred_bind_profile", "Credential profile",
-                    choices = c("(none)" = ""), width = "220px"),
-        div(class = "cops-config-panel-footer", style = "align-self:end;",
-          actionButton("bmc_cred_bind_save", "Bind",
-                       icon = icon("link"), class = "btn btn-sm btn-default"))),
-      uiOutput("bmc_cred_status")
-    )
-  )
+    cops_bmc_creds_profiles_ui(),
+    cops_bmc_creds_bindings_ui())
   if (!wrap) return(body)
   cops_config_workspace(
     "BMC Credentials",

@@ -1,0 +1,270 @@
+/* admin-center.css — Administration Center shell (Phase A).
+ *
+ * Feature-flagged (COPS_ADMIN_CENTER).  Consumes only the existing
+ * --cops-* tokens from theme.css — no new color literals.  Spacing uses an
+ * 8px scale; headings are sentence case (the legacy config hero's heavy
+ * uppercase letterspacing is intentionally not carried over).
+ */
+
+:root {
+  --cops-admin-space-1: 8px;
+  --cops-admin-space-2: 16px;
+  --cops-admin-space-3: 24px;
+  --cops-admin-space-4: 32px;
+  --cops-admin-nav-w: 232px;
+  /* Density tokens — pages opt in via data-density on .cops-admin-section. */
+  --cops-density-comfortable: 1;
+  --cops-density-compact: 0.75;
+}
+
+.cops-admin-root {
+  display: flex;
+  align-items: stretch;
+  gap: var(--cops-admin-space-3);
+  min-height: 60vh;
+}
+
+/* --- Left nav (desktop) --------------------------------------------------- */
+.cops-admin-nav {
+  flex: 0 0 var(--cops-admin-nav-w);
+  border-right: 1px solid var(--cops-border);
+  padding: var(--cops-admin-space-2) var(--cops-admin-space-1) var(--cops-admin-space-2) 0;
+}
+.cops-admin-nav ul { list-style: none; margin: 0; padding: 0; }
+.cops-admin-nav-group + .cops-admin-nav-group { margin-top: var(--cops-admin-space-2); }
+.cops-admin-nav-group-label,
+.cops-admin-nav-subgroup-label {
+  padding: var(--cops-admin-space-1) var(--cops-admin-space-2);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cops-ds-text-mute);
+  letter-spacing: 0.04em;
+}
+.cops-admin-nav-subgroup-label { padding-left: var(--cops-admin-space-3); font-weight: 500; }
+.cops-admin-nav-link {
+  display: block;
+  padding: 6px var(--cops-admin-space-2);
+  color: var(--cops-ds-text);
+  border-left: 2px solid transparent;
+  text-decoration: none;
+  font-size: 13px;
+}
+.cops-admin-nav-items.is-nested .cops-admin-nav-link {
+  padding-left: var(--cops-admin-space-4);
+}
+.cops-admin-nav-link:hover {
+  background: var(--cops-ds-surface-hover);
+  color: var(--cops-contrast);
+}
+.cops-admin-nav-link.is-active,
+.cops-admin-nav-link[aria-current="page"] {
+  border-left-color: var(--cops-accent);
+  background: var(--cops-ds-surface-2);
+  color: var(--cops-contrast);
+  font-weight: 600;
+}
+
+/* --- Mobile drawer --------------------------------------------------------- */
+.cops-admin-nav-drawer { display: none; }
+.cops-admin-nav-drawer > summary.cops-admin-nav-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cops-admin-space-1);
+  padding: var(--cops-admin-space-1) var(--cops-admin-space-2);
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--cops-ds-text);
+  background: var(--cops-ds-surface);
+}
+.cops-admin-nav-drawer > summary::-webkit-details-marker { display: none; }
+.cops-admin-nav-drawer[open] > summary { border-color: var(--cops-accent); }
+.cops-admin-nav-drawer-list {
+  position: absolute;
+  z-index: 40;
+  margin-top: var(--cops-admin-space-1);
+  min-width: 240px;
+  max-width: 86vw;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--cops-ds-raised);
+  border: 1px solid var(--cops-border-2);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  padding: var(--cops-admin-space-1) 0;
+}
+
+/* --- Work area -------------------------------------------------------------- */
+.cops-admin-work {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--cops-admin-space-2) var(--cops-admin-space-4) 0;
+}
+.cops-admin-section { display: block; }
+
+.cops-admin-breadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cops-admin-space-1);
+  list-style: none;
+  margin: 0 0 var(--cops-admin-space-1);
+  padding: 0;
+  font-size: 12px;
+  color: var(--cops-ds-text-mute);
+}
+.cops-admin-breadcrumb li + li::before {
+  content: "/";
+  margin-right: var(--cops-admin-space-1);
+  color: var(--cops-ds-text-dim);
+}
+.cops-admin-breadcrumb li[aria-current] { color: var(--cops-ds-text); }
+
+.cops-admin-pagehead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cops-admin-space-2);
+  margin-bottom: var(--cops-admin-space-3);
+  padding-bottom: var(--cops-admin-space-2);
+  border-bottom: 1px solid var(--cops-border);
+}
+.cops-admin-pagehead h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--cops-contrast);
+}
+.cops-admin-purpose {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--cops-ds-text-dim);
+  max-width: 72ch;
+}
+.cops-admin-pagehead-side {
+  display: flex;
+  align-items: center;
+  gap: var(--cops-admin-space-1);
+  flex-shrink: 0;
+}
+.cops-admin-freshness {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cops-ds-text-mute);
+  padding: 4px var(--cops-admin-space-1);
+}
+.cops-admin-overflow { position: relative; }
+.cops-admin-overflow > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 4px var(--cops-admin-space-1);
+  border-radius: 6px;
+  color: var(--cops-ds-text);
+}
+.cops-admin-overflow > summary::-webkit-details-marker { display: none; }
+.cops-admin-overflow > summary:hover { background: var(--cops-ds-surface-hover); }
+.cops-admin-overflow-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 180px;
+  background: var(--cops-ds-raised);
+  border: 1px solid var(--cops-border-2);
+  border-radius: 8px;
+  padding: 4px 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.cops-admin-overflow-menu a {
+  display: block;
+  padding: 6px var(--cops-admin-space-2);
+  color: var(--cops-ds-text);
+  font-size: 13px;
+}
+.cops-admin-overflow-menu a:hover { background: var(--cops-ds-surface-hover); }
+
+/* --- Pending-changes bar ------------------------------------------------------ */
+.cops-pending-bar {
+  position: sticky;
+  bottom: var(--cops-admin-space-2);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: var(--cops-admin-space-2);
+  margin-top: var(--cops-admin-space-3);
+  padding: var(--cops-admin-space-1) var(--cops-admin-space-2);
+  background: var(--cops-ds-raised);
+  border: 1px solid var(--cops-border-2);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.cops-pending-bar[hidden] { display: none; }
+.cops-pending-count { font-weight: 600; color: var(--cops-ds-warn); }
+.cops-pending-hint { flex: 1 1 auto; color: var(--cops-ds-text-dim); font-size: 12px; }
+.cops-pending-actions { display: flex; gap: var(--cops-admin-space-1); }
+
+/* --- Overview cards ----------------------------------------------------------- */
+.cops-admin-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--cops-admin-space-2);
+}
+.cops-admin-card .cops-config-panel-body { min-height: 64px; }
+.cops-admin-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cops-admin-space-1);
+}
+
+/* --- Contrast previews ---------------------------------------------------------- */
+.cops-admin-contrast-sec { margin-bottom: var(--cops-admin-space-3); }
+.cops-admin-contrast-sec h4 { margin: 0 0 var(--cops-admin-space-1); }
+.cops-admin-contrast-surfaces {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--cops-admin-space-2);
+}
+.cops-admin-contrast-surface {
+  position: relative;
+  border: 1px solid var(--cops-border);
+  border-radius: 8px;
+  padding: var(--cops-admin-space-3) var(--cops-admin-space-2) var(--cops-admin-space-2);
+}
+.cops-admin-contrast-surface.is-dark { background: var(--cops-bg); }
+.cops-admin-contrast-surface.is-light {
+  background: #f6f8fa; /* mirrors html[data-theme=light] canvas in theme.css */
+}
+.cops-admin-contrast-tag {
+  position: absolute;
+  top: 4px;
+  left: var(--cops-admin-space-1);
+  font-size: 10px;
+  color: var(--cops-ds-text-mute);
+}
+.cops-admin-contrast-surface.is-light .cops-admin-contrast-tag { color: #57606a; }
+.cops-admin-contrast-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cops-admin-space-1);
+}
+.cops-admin-contrast-chip {
+  padding: 4px var(--cops-admin-space-1);
+  border-radius: 4px;
+  font-size: 11px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* --- Compact viewport ----------------------------------------------------------- */
+@media (max-width: 700px) {
+  .cops-admin-root { flex-direction: column; gap: var(--cops-admin-space-2); }
+  .cops-admin-nav { display: none; }
+  .cops-admin-nav-drawer { display: block; }
+  .cops-admin-work { padding: 0; }
+  .cops-admin-pagehead { flex-direction: column; }
+  .cops-admin-contrast-surfaces { grid-template-columns: 1fr; }
+}

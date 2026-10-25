@@ -6788,6 +6788,11 @@ server <- function(input, output, session) {
       "notifications:view", "notifications:manage", "*"
     ), session_capability_cached, logical(1)))
     req(can_open_config)
+    # Administration Center (Phase A): feature-flagged shell — the legacy
+    # tabset below remains the flag-OFF default.
+    if (isTRUE(cops_admin_center_enabled())) {
+      return(cops_admin_shell_ui())
+    }
     div(class = "cops-config-root",
       tabsetPanel(id = "config_tabs", type = "tabs",
         # One unified infrastructure workspace: rack inventory, the agent
@@ -6801,38 +6806,7 @@ server <- function(input, output, session) {
               cops_agent_ui("agent_mgmt")),
             tabPanel("BMC Credentials",
               cops_bmc_creds_ui()),
-            tabPanel("Collection", cops_config_workspace(
-              "Infrastructure & Collection",
-              "Configure direct BMC access and hardware chassis groups, then run the streamed data-center collection pipeline.",
-              icon_name = "network-wired",
-              eyebrow = "Collection infrastructure",
-              badges = tagList(
-                cops_config_badge("Direct IPMI", "server", "good"),
-                cops_config_badge("Parallel collection", "project-diagram", "info"),
-                cops_config_badge("Streamed progress", "stream", "neutral")
-              ),
-              class = "cops-config-infrastructure",
-              uiOutput("cfg_ipmi_summary"),
-              cops_config_panel("Hardware chassis groups",
-                subtitle = "Define Slurm and bare-metal groups, access heads, and visual identity before collection.",
-                icon_name = "cubes",
-                uiOutput("cfg_cluster_table"),
-                div(class = "cops-config-panel-footer",
-                  actionButton("cfg_add_cluster", "Add Group",
-                               icon = icon("plus"), class = "btn btn-sm btn-primary"),
-                  actionButton("cfg_initiate", "FETCH DATA",
-                               icon = icon("sync"), class = "btn btn-sm btn-success")
-                ),
-                uiOutput("cfg_cluster_form")
-              ),
-              cops_config_panel("In-band hardware coverage",
-                subtitle = "Hardware telemetry (power, sensors, SEL, FRU) is collected on each node by its Target Agent via local in-band IPMI and OS-native sources. There is no management-side BMC transport.",
-                icon_name = "microchip",
-                div(class = "cops-muted",
-                  "Nodes whose agent is offline report hardware as unavailable — no out-of-band provider is configured. Use FETCH DATA for a full fleet sweep."),
-                uiOutput("cfg_inband_summary")
-              )
-            ))
+            tabPanel("Collection", cops_config_collection_ui())
           )
         ),
         # Non-default subtabs are lazy placeholders — bodies build on first
@@ -6896,59 +6870,207 @@ server <- function(input, output, session) {
         cfg_lazy_auth_status = cops_auth_config_ui(),
         cfg_lazy_security = cops_security_config_ui(),
         cfg_lazy_users = cops_user_access_ui(),
-        cfg_lazy_user_activity = cops_config_workspace(
-          "User Activity Audit",
-          "Review operational actions taken by signed-in users — console sessions, power requests, maintenance, SEL operations, and configuration changes.",
-          icon_name = "user-clock",
-          eyebrow = "Accountability",
-          badges = tagList(
-            cops_config_badge("Append-only log", "list-check", "info"),
-            cops_config_badge("Session-correlated", "link", "neutral"),
-            cops_config_badge("No secrets recorded", "shield-halved", "good")
-          ),
-          class = "cops-config-activity",
-          cops_config_panel(
-            "Operational activity log",
-            subtitle = "Newest entries first, read from the JSONL audit log. Filter by actor or action substring.",
-            icon_name = "clipboard-list",
-            div(class = "cops-config-filterbar", uiOutput("activity_audit_filters")),
-            div(class = "cops-config-datatable", DT::DTOutput("activity_audit_table"))
-          )
-        ),
+        cfg_lazy_user_activity = cops_activity_audit_ui(),
         cfg_lazy_notifications = cops_notify_config_ui(),
         cfg_lazy_api_health = uiOutput("api_health_body"),
-        cfg_lazy_time_machine = cops_config_workspace(
-          "Time Machine",
-          "Tune snapshot-history retention, restore-point cadence, and metric heartbeats for the recorded fleet timeline.",
-          icon_name = "clock-rotate-left",
-          eyebrow = "Snapshot history",
-          badges = tagList(
-            cops_config_badge("SQLite history", "database", "info"),
-            cops_config_badge("Compressed restore points", "box-archive", "good"),
-            cops_config_badge("Read-only restore", "rotate-left", "neutral")
-          ),
-          class = "cops-config-time-machine",
-          uiOutput("cfg_time_machine")
-        ),
-        cfg_lazy_color_scheme = cops_config_workspace(
-          "Color Scheme",
-          "Tune categorical and metric palettes with immediate previews, then apply a consistent theme across the entire interface.",
-          icon_name = "palette",
-          eyebrow = "Visual system",
-          badges = tagList(
-            cops_config_badge("Live preview", "eye", "info"),
-            cops_config_badge("Theme-aware", "adjust", "good"),
-            cops_config_badge("Custom palettes", "swatchbook", "neutral")
-          ),
-          class = "cops-config-colors",
-          cops_config_panel("Palette editor",
-            subtitle = "Preset changes update immediately. Manual color edits mark that section as Custom.",
-            icon_name = "paint-brush",
-            uiOutput("cfg_color_scheme")
-          )
-        ))
+        cfg_lazy_time_machine = cops_time_machine_ui(),
+        cfg_lazy_color_scheme = cops_color_scheme_ui())
     })
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
+
+  # --- Administration Center (Phase A) ---------------------------------------
+  # Feature-flagged by cops_admin_center_enabled().  input$admin_section is
+  # the section state; the client (cops-url-state.js) mirrors each section's
+  # legacy config_tabs value into input$config_tabs so readers that
+  # req(input$config_tabs == "<old tab>") keep working unchanged.
+
+  admin_section_key <- reactive({
+    key <- cops_or_dash(input$admin_section, "overview")
+    if (!key %in% names(COPS_ADMIN_SECTIONS)) "overview" else key
+  })
+
+  output$admin_body <- renderUI({
+    req(cops_admin_center_enabled())
+    sec <- cops_admin_section(admin_section_key())
+    cops_admin_section_page(sec, cops_admin_section_body(sec$key))
+  })
+
+  output$admin_freshness <- renderUI({
+    mt <- cache_mtime()
+    if (is.null(mt)) return(span("No snapshot"))
+    machine <- cops_snapshot_time_machine_state()
+    span(if (!is.null(machine)) "Time machine · " else "Live · ",
+         format(mt, "%Y-%m-%d %H:%M"))
+  })
+
+  output$admin_pending_bar <- renderUI({
+    n <- suppressWarnings(as.integer(input$cops_pending_count %||% 0L))
+    if (length(n) == 0L || is.na(n) || n < 0L) n <- 0L
+    cops_admin_pending_bar(n)
+  })
+
+  # Overflow "Reload section data" — bumps admin_section re-render by
+  # re-emitting the same section (the body outputs refresh themselves).
+  observeEvent(input$admin_overflow_refresh, {
+    # Section bodies re-render on next invalidation of their own outputs;
+    # the overflow item exists as a stable hook for Phase B wiring.
+  }, ignoreInit = TRUE)
+
+  output$admin_overview_body <- renderUI({
+    card <- function(title, ..., icon_name = "circle-info") {
+      cops_config_panel(title, icon_name = icon_name, class = "cops-admin-card",
+        div(class = "cops-admin-card-body", ...))
+    }
+
+    # Config health — clusters config load is the deployment's core config.
+    cfg <- tryCatch(cops_load_clusters(), error = function(e) e)
+    config_card <- if (inherits(cfg, "error")) {
+      card("Config health", icon_name = "triangle-exclamation",
+        cops_ds_pill("ERROR", "bad"),
+        div(class = "cops-muted",
+            sprintf("Cluster config failed to load: %s",
+                    conditionMessage(cfg))))
+    } else {
+      card("Config health", icon_name = "sliders-h",
+        cops_ds_pill("OK", "good"),
+        div(class = "cops-muted",
+            sprintf("%d hardware chassis group%s configured",
+                    length(cfg$clusters %||% list()),
+                    if (length(cfg$clusters %||% list()) == 1L) "" else "s")))
+    }
+
+    # Backup readiness — last verified archive (or honest unavailable).
+    bres <- tryCatch(
+      cops_call("backup-list", actor = cops_or_dash(session_user(), "ui")),
+      error = function(e) NULL)
+    backup_card <- if (is.null(bres) || !isTRUE(bres$ok)) {
+      card("Backup readiness", icon_name = "box-archive",
+        cops_ds_pill("UNAVAILABLE", "warn"),
+        div(class = "cops-muted",
+            "Backup backend unreachable or permission denied."))
+    } else {
+      items <- bres$data$backups %||% list()
+      if (!length(items)) {
+        card("Backup readiness", icon_name = "box-archive",
+          cops_ds_pill("NONE", "warn"),
+          div(class = "cops-muted",
+              "No deployment backups recorded yet."))
+      } else {
+        last <- items[[length(items)]]
+        card("Backup readiness", icon_name = "box-archive",
+          cops_ds_pill("OK", "good"),
+          div(class = "cops-muted",
+              sprintf("%d backup%s on record — latest %s", length(items),
+                      if (length(items) == 1L) "" else "s",
+                      cops_or_dash(last$id, last$created_at %||% "unknown"))))
+      }
+    }
+
+    # API health — the same payload the API Health section renders.
+    payload <- tryCatch(cops_api_metrics_payload(), error = function(e) NULL)
+    api_card <- if (is.null(payload) || !is.null(payload$error)) {
+      card("API health", icon_name = "heart-pulse",
+        cops_ds_pill("ERROR", "bad"),
+        div(class = "cops-muted", "Metrics payload unavailable."))
+    } else {
+      card("API health", icon_name = "heart-pulse",
+        cops_ds_pill("UP", "good"),
+        div(class = "cops-muted",
+            sprintf("%s requests · %s errors · uptime %ss",
+                    format(payload$requests %||% 0L, big.mark = ","),
+                    format(payload$errors %||% 0L, big.mark = ","),
+                    payload$uptime_s %||% "?")))
+    }
+
+    # Notification health — worker heartbeat snapshot.
+    worker <- tryCatch(cops_notify_worker_status_read(),
+                       error = function(e) NULL)
+    notify_card <- if (is.null(worker)) {
+      card("Notification health", icon_name = "bell",
+        cops_ds_pill("UNKNOWN", "warn"),
+        div(class = "cops-muted", "Worker status unreadable."))
+    } else {
+      card("Notification health", icon_name = "bell",
+        cops_ds_pill(cops_or_dash(worker$status, "UNKNOWN"),
+                     if (isTRUE(worker$healthy)) "good" else "warn"),
+        div(class = "cops-muted",
+            cops_or_dash(worker$detail, "No detail recorded.")))
+    }
+
+    # Agent coverage — registered fleet counts.
+    fc <- tryCatch(cops_fleet_label_counts(), error = function(e) NULL)
+    agent_card <- if (is.null(fc)) {
+      card("Agent coverage", icon_name = "server",
+        cops_ds_pill("UNAVAILABLE", "warn"),
+        div(class = "cops-muted", "Fleet counts unavailable."))
+    } else if (!isTRUE(fc$total > 0)) {
+      card("Agent coverage", icon_name = "server",
+        cops_ds_pill("EMPTY", "neutral"),
+        div(class = "cops-muted", "No registered agents yet."))
+    } else {
+      healthy <- sum(unlist(fc$counts["Healthy"] %||% list(0L)))
+      card("Agent coverage", icon_name = "server",
+        cops_ds_pill(sprintf("%d", fc$total), "info"),
+        div(class = "cops-muted",
+            sprintf("%d registered agent%s · %d healthy",
+                    fc$total, if (fc$total == 1L) "" else "s", healthy)))
+    }
+
+    pending_n <- suppressWarnings(as.integer(input$cops_pending_count %||% 0L))
+    if (length(pending_n) == 0L || is.na(pending_n)) pending_n <- 0L
+    pending_card <- card("Pending changes", icon_name = "pen-to-square",
+      cops_ds_pill(sprintf("%d", pending_n),
+                   if (pending_n > 0L) "warn" else "neutral"),
+      div(class = "cops-muted",
+          if (pending_n > 0L) "Staged edits awaiting apply."
+          else "No staged edits — the pending bar appears when pages draft changes."))
+
+    cops_config_workspace(
+      "Administration overview",
+      "Deployment posture at a glance — every card reads live state; an unavailable source shows its honest status.",
+      icon_name = "gauge-high",
+      eyebrow = "Administration",
+      class = "cops-admin-overview",
+      div(class = "cops-admin-card-grid",
+        config_card, backup_card, api_card, notify_card, agent_card,
+        pending_card))
+  })
+
+  # Contrast previews — the EFFECTIVE categorical palettes rendered on dark
+  # and light surfaces (real configured colors, not samples).
+  output$admin_contrast_preview <- renderUI({
+    req(session_capability_cached("*"))
+    config_reload()
+    cfg_color_preview_trigger()
+    sec_labels <- c(slurm = "Slurm states", health = "Health states",
+                    profiles = "Profiles")
+    chip_row <- function(pal) {
+      div(class = "cops-admin-contrast-row",
+        lapply(names(pal), function(nm) {
+          div(class = "cops-admin-contrast-chip",
+              style = sprintf("background:%s;", pal[[nm]]),
+              span(nm))
+        }))
+    }
+    blocks <- lapply(names(sec_labels), function(sec) {
+      theme <- cfg_color_state[[sec]]$theme
+      saved <- as.list(cfg_color_state[[sec]]$colors)
+      pal <- cops_categorical_palette(sec, theme, saved)
+      div(class = "cops-admin-contrast-sec",
+        h4(sprintf("%s · theme %s", sec_labels[[sec]], theme)),
+        div(class = "cops-admin-contrast-surfaces",
+          div(class = "cops-admin-contrast-surface is-dark",
+              span(class = "cops-admin-contrast-tag", "dark"), chip_row(pal)),
+          div(class = "cops-admin-contrast-surface is-light",
+              span(class = "cops-admin-contrast-tag", "light"), chip_row(pal))))
+    })
+    cops_config_workspace(
+      "Contrast previews",
+      "The effective palettes on dark and light surfaces — a readability spot-check, not an editor.",
+      icon_name = "circle-half-stroke", eyebrow = "Appearance",
+      class = "cops-admin-contrast",
+      blocks)
+  })
 
   # API Health panel — in-process metrics + dependency probes, refreshed
   # on demand (no polling loop; admin diagnostics stay operator-driven).

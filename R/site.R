@@ -226,6 +226,7 @@ cops_site_env <- function() {
     mgmt_ca_dir = Sys.getenv("COPS_MGMT_CA_DIR", ""),
     agent_heartbeat_sec = as.integer(Sys.getenv("COPS_AGENT_HEARTBEAT_SEC", "0")),
     agent_telemetry_push = Sys.getenv("COPS_AGENT_TELEMETRY_PUSH", ""),
+    admin_center = Sys.getenv("COPS_ADMIN_CENTER", ""),
     agent_stale_sec = as.integer(Sys.getenv("COPS_AGENT_STALE_SEC", "0")),
     agent_offline_sec = as.integer(Sys.getenv("COPS_AGENT_OFFLINE_SEC", "0")),
     api_base = Sys.getenv("COPS_API_BASE", ""),
@@ -344,6 +345,16 @@ cops_updater_port <- function() {
 cops_telemetry_push_enabled <- function() {
   v <- Sys.getenv("COPS_AGENT_TELEMETRY_PUSH", "")
   if (!nzchar(v)) v <- as.character(cops_site()$agent_telemetry_push %||% "")
+  tolower(trimws(v)) %in% c("1", "true", "yes", "on")
+}
+
+#' Opt-in Administration Center shell (Config > Administration redesign).
+#' Default OFF: the legacy tabbed Config workspace stays the default until
+#' the new shell is verified.  Env var wins; site.yml `admin_center` is the
+#' file-level toggle.
+cops_admin_center_enabled <- function() {
+  v <- Sys.getenv("COPS_ADMIN_CENTER", "")
+  if (!nzchar(v)) v <- as.character(cops_site()$admin_center %||% "")
   tolower(trimws(v)) %in% c("1", "true", "yes", "on")
 }
 

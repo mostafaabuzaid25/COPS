@@ -131,4 +131,248 @@
   } else {
     restoreWhenReady(0);
   }
+
+  // --- Administration Center --------------------------------------------------
+  // ?tab=Config&admin=<section-key> is the deep-linkable section state.
+  // Legacy ?section=<old config_tabs value> resolves through the same map
+  // the server uses (COPS_ADMIN_LEGACY_MAP, R/admin_shell.R).
+
+  var ADMIN_LEGACY_MAP = {
+    'Infrastructure': 'collection',
+    'Backup & Restore': 'backups',
+    'Auth Status': 'auth-status',
+    'Security': 'network-boundary',
+    'Users & Access': 'users-capabilities',
+    'User Activity': 'activity-audit',
+    'Notifications': 'comms-overview',
+    'API Health': 'api-health',
+    'Time Machine': 'time-machine',
+    'Color Scheme': 'appearance-status'
+  };
+
+  function adminFromUrl() {
+    var a = params().get('admin');
+    if (a && a.length) return a;
+    var s = params().get('section');
+    if (s && s.length) return ADMIN_LEGACY_MAP[s] || null;
+    return null;
+  }
+
+  function adminShellActive() {
+    return !!document.querySelector('.cops-admin-root');
+  }
+
+  function setAdminSection(key, opts, attempt) {
+    opts = opts || {};
+    if (typeof Shiny === 'undefined' || !Shiny.setInputValue ||
+        (Shiny.shinyapp && !Shiny.shinyapp.isConnected())) {
+      // Pre-connect inputs are lost — retry until Shiny is ready (deep
+      // links race hydration; the shell DOM can precede the session).
+      if ((attempt || 0) < 80) {
+        window.setTimeout(function () {
+          setAdminSection(key, opts, (attempt || 0) + 1);
+        }, 250);
+      }
+      return;
+    }
+    var link = document.querySelector(
+      '.cops-admin-root [data-admin-section="' + String(key).replace(/"/g, '\\"') + '"]');
+    var legacy = link ? (link.getAttribute('data-admin-legacy') || '') : '';
+    // config_tabs mirror keeps server-side req(input$config_tabs == ...) and
+    // legacy internal callers working under the new shell.
+    if (legacy) Shiny.setInputValue('config_tabs', legacy);
+    Shiny.setInputValue('admin_section', String(key), {priority: 'event'});
+    markAdminCurrent(key);
+    if (!opts.skipUrl) writeAdminUrl(key);
+    // Inner-tab/anchor hints re-apply across the section's bind window —
+    // the mounted legacy body can re-render once after the section swap.
+    [300, 1200, 3000].forEach(function (ms) {
+      window.setTimeout(function () { applyAdminSectionHints(0); }, ms);
+    });
+  }
+
+  function markAdminCurrent(key) {
+    // Exactly one aria-current — fixes the "inactive items marked selected"
+    // defect: every non-active link drops the attribute AND the class.
+    document.querySelectorAll('.cops-admin-root [data-admin-section]')
+      .forEach(function (a) {
+        var on = a.getAttribute('data-admin-section') === key;
+        a.classList.toggle('is-active', on);
+        if (on) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      });
+  }
+
+  function writeAdminUrl(key, replace) {
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.set('tab', 'Config');
+      u.searchParams.set('admin', key);
+      u.searchParams.delete('section');
+      history[replace ? 'replaceState' : 'pushState'](
+        {copsTab: 'Config', copsAdmin: key}, '', u);
+    } catch (e) {}
+  }
+
+  // Inner-tab / anchor hints ride data attributes on the rendered section;
+  // applied after each admin_body flush.
+  function applyAdminSectionHints(attempt) {
+    var sec = document.querySelector('.cops-admin-section');
+    if (!sec) return;
+    var pending = false;
+    var tabset = sec.getAttribute('data-admin-inner-tabset');
+    var value = sec.getAttribute('data-admin-inner-value');
+    if (tabset && value) {
+      var holder = document.querySelector('[id$="' + tabset + '"]');
+      var link = holder && holder.querySelector(
+        'a[data-value="' + String(value).replace(/"/g, '\\"') + '"]');
+      // Judge by the ACTIVE VALUE, not link state — the mounted legacy
+      // tabset can be re-bound/re-rendered after the first hint, resetting
+      // the active pill back to its first tab.
+      var activeLink = holder && holder.querySelector('li.active a');
+      var activeVal = activeLink ? activeLink.getAttribute('data-value') : null;
+      if (activeVal !== value) {
+        if (link) {
+          // Bootstrap's tab plugin is the deterministic path — a bare
+          // click() can race the delegated data-api handler right after a
+          // renderUI swap inserted the tabset.
+          if (window.jQuery && jQuery.fn && jQuery.fn.tab) {
+            jQuery(link).tab('show');
+          } else {
+            link.click();
+          }
+        }
+        pending = true;
+      }
+    }
+    var anchor = sec.getAttribute('data-admin-anchor');
+    if (anchor) {
+      var heads = sec.querySelectorAll('.cops-color-section h4, h4');
+      var hit = null;
+      for (var i = 0; i < heads.length; i++) {
+        if (heads[i].textContent.trim().indexOf(anchor) === 0) {
+          hit = heads[i];
+          break;
+        }
+      }
+      if (hit) hit.scrollIntoView({block: 'start'});
+      else pending = true;
+    }
+    if (pending && (attempt || 0) < 10) {
+      window.setTimeout(function () {
+        applyAdminSectionHints((attempt || 0) + 1);
+      }, 400);
+    }
+  }
+
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest
+      ? ev.target.closest('[data-admin-section]') : null;
+    if (a && adminShellActive()) {
+      ev.preventDefault();
+      var d = a.closest('details');
+      if (d) d.removeAttribute('open');
+      setAdminSection(a.getAttribute('data-admin-section'));
+      return;
+    }
+    var ov = ev.target.closest
+      ? ev.target.closest('[data-admin-overflow]') : null;
+    if (ov) {
+      ev.preventDefault();
+      var dd = ov.closest('details');
+      if (dd) dd.removeAttribute('open');
+      if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
+        Shiny.setInputValue('admin_overflow_refresh',
+          Date.now(), {priority: 'event'});
+      }
+      return;
+    }
+    var pb = ev.target.closest
+      ? ev.target.closest('[data-cops-pending]') : null;
+    if (pb) {
+      ev.preventDefault();
+      if (typeof Shiny === 'undefined' || !Shiny.setInputValue) return;
+      var act = pb.getAttribute('data-cops-pending');
+      if (act === 'apply') {
+        Shiny.setInputValue('cops_pending_apply', Date.now(),
+          {priority: 'event'});
+      } else if (act === 'discard') {
+        // Phase A: no server-side draft store exists yet — discarding the
+        // client counter IS the discard; phase-B observers take the input.
+        Shiny.setInputValue('cops_pending_discard', Date.now(),
+          {priority: 'event'});
+        Shiny.setInputValue('cops_pending_count', 0);
+      }
+    }
+  }, true);
+
+  // Pending-changes counter API for Phase B+ pages:
+  //   CopsPending.set(n) / .add(k) / .clear() / .count()
+  window.CopsPending = {
+    _n: 0,
+    set: function (n) {
+      this._n = Math.max(0, parseInt(n, 10) || 0);
+      if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
+        Shiny.setInputValue('cops_pending_count', this._n);
+      }
+    },
+    add: function (k) { this.set(this._n + (parseInt(k, 10) || 1)); },
+    clear: function () { this.set(0); },
+    count: function () { return this._n; }
+  };
+
+  if (window.jQuery) {
+    jQuery(document).on('shiny:value', function (event) {
+      if (event && event.name === 'admin_body') {
+        window.setTimeout(applyAdminSectionHints, 30);
+      }
+    });
+  }
+
+  // Deep-link / popstate restore for the admin section.
+  function restoreAdmin(attempt) {
+    var key = adminFromUrl();
+    if (!key || !adminShellActive()) {
+      if (key && (attempt || 0) < 60) {
+        window.setTimeout(function () { restoreAdmin((attempt || 0) + 1); }, 250);
+      }
+      return;
+    }
+    var cur = document.querySelector('.cops-admin-section');
+    var curKey = cur ? cur.getAttribute('data-admin-section') : null;
+    if (curKey !== key) setAdminSection(key, {skipUrl: true});
+    else markAdminCurrent(key);
+  }
+  window.addEventListener('popstate', function () {
+    if (adminShellActive()) restoreAdmin(0);
+  });
+  if (window.jQuery) {
+    jQuery(document).on('shiny:value', function (event) {
+      if (event && event.name === 'config_view') restoreAdmin(0);
+      if (event && event.name === 'admin_body' && adminFromUrl()) {
+        // Keep the nav marker honest on deep-link restores.
+        markAdminCurrent(adminFromUrl());
+      }
+    });
+  }
+
+  // Bootstrap: this file rides the post-auth COMMON bundle — shiny:connected
+  // and the first main_app shiny:value may already have fired by the time it
+  // evaluates, so the event handlers above can miss the only restore window.
+  // Poll idempotently until the URL state is actually applied (or ~60s).
+  (function bootstrapUrlState() {
+    var tries = 0;
+    var iv = window.setInterval(function () {
+      tries++;
+      restoreWhenReady(0);
+      restoreAdmin(0);
+      var want = adminFromUrl();
+      var settled = !want ||
+        (adminShellActive() &&
+         document.querySelector('.cops-admin-section') &&
+         document.querySelector('.cops-admin-section')
+           .getAttribute('data-admin-section') === want);
+      if (settled || tries > 120) window.clearInterval(iv);
+    }, 500);
+  })();
 })();

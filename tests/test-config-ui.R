@@ -24,7 +24,11 @@ for (name in names(surfaces)) {
          paste(name, "is missing structured Config panels"))
 }
 
-app_text <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
+app_text <- paste(c(readLines("app.R", warn = FALSE),
+                    readLines("R/app_server.R", warn = FALSE),
+                    # Shared config bodies extracted for the Administration
+                    # Center shell (cops_config_collection_ui et al.).
+                    readLines("R/admin_shell.R", warn = FALSE)), collapse = "\n")
 for (needle in c('class = "cops-config-root"',
                  'class = "cops-config-infrastructure"',
                  'class = "cops-config-colors"')) {

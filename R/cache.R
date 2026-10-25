@@ -104,7 +104,7 @@ cops_asset_manifest <- function() {
       js  = v(c("sol_terminal.js", "action-busy.js", "confirm-modal.js",
                 "rack-interactions.js", "cops-api-client.js",
                 "cops-job-stream.js", "cops-paged-table.js",
-                "cops-url-state.js"))),
+                "display-labels.js", "cops-url-state.js"))),
     tabs = list(
       "Slurm" = list(css = v("clusters.css"), js = list()),
       "Hardware Issues" = list(css = v("issues.css"), js = v("issues.js")),
@@ -114,7 +114,7 @@ cops_asset_manifest <- function() {
       "Workloads" = list(css = v("workloads.css"), js = list()),
       "Reports" = list(css = v("reports.css"), js = list()),
       "Documentation" = list(css = v("docs.css"), js = v("docs.js")),
-      "Config" = list(css = v("rule-editor.css"),
+      "Config" = list(css = v(c("rule-editor.css", "admin-center.css")),
                       js = v(c("agent-fleet.js", "rule-editor.js")))))
 }
 
