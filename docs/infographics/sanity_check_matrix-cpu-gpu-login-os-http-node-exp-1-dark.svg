@@ -5,8 +5,8 @@
 <text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
 <tspan x="20" dy="0">CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</tspan>
 <tspan x="20" dy="18">Slurm             &lt;- HTTP -&gt; head exporter -&gt; local Slurm commands</tspan>
-<tspan x="20" dy="18">Hardware telemetry&lt;- agent GET /api/v1/hardware/* (in-band)</tspan>
-<tspan x="20" dy="18">Chassis power     &lt;- agent POST /api/v1/hardware/power (in-band)</tspan>
+<tspan x="20" dy="18">Hardware telemetry&lt;- FreeIPMI OOB sweep (management host)</tspan>
+<tspan x="20" dy="18">Chassis power     &lt;- ipmipower via OOB control plane</tspan>
 <tspan x="20" dy="18">Interactive shell &lt;- explicit SSH console</tspan>
 <tspan x="20" dy="18">Legacy telemetry  &lt;- SSH/pdsh only when explicitly enabled</tspan>
 <tspan x="20" dy="18">Switch/PDU/UPS    &lt;- dedicated SNMP collector (cops-snmp-poll)</tspan>

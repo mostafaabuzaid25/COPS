@@ -2,8 +2,10 @@
 
 This revision addresses the incomplete workspace migration identified on
 25 October 2026. Baseline: `d543143f` on `main`. No deployment, service restart,
-commit or push is authorized for this revision. The live application runtime remains
-unchanged; runtime candidate files are mounted only into isolated Shiny fixtures.
+commit or push is authorized for this revision. This implementation team has not
+applied its runtime candidates to the live application; they are mounted only
+into isolated Shiny fixtures. Concurrent edits by another actor are recorded
+separately below.
 
 ## Previous omissions
 
@@ -54,7 +56,8 @@ Fresh rendered review also found defects that token changes could not address:
   counts by position and labels blank source states “Unknown”; collection and
   scheduler classification remain unchanged.
 - Mobile CSS hid secondary Jobs columns. The complete table now scrolls inside
-  its own container.
+  its own container. The fleet-job children table also gains a named,
+  keyboard-focusable scroll region that retains all nine columns.
 - Administration mobile cards omitted table fields and controls. The full table
   is the default at every width; existing summary cards remain an explicit
   alternative, with a visible route back to all columns and actions.
@@ -83,6 +86,9 @@ Fresh rendered review also found defects that token changes could not address:
 - Selectize's default dark arrows were nearly invisible in rendered Clusters,
   Workloads and Network controls. Open/closed arrows and placeholders now use
   the existing appearance text tokens.
+- An empty topology inspector must remain measurable: hiding that Shiny output
+  suspended its first response. The candidate's empty-output hiding rule was
+  removed after the real pointer test exposed the problem.
 
 These changes are presentation-only. They do not modify source telemetry,
 permissions, service calls, inventory authority, job lifecycle or persisted
@@ -128,12 +134,16 @@ No result from the previous deployment is counted as new acceptance evidence.
 ## Repository provenance during verification
 
 The discovery baseline is `d543143f`. During this task, another actor created
-`bcabff89` and `e1c313a6`, incorporating test/runner/documentation edits and
+`bcabff89`, `e1c313a6` and `1343fa40`, incorporating test/runner/documentation edits and
 updating repository policy. No agent in this implementation team committed,
 pushed, merged or rebased. The independent audit in
-`concurrent-repository-provenance.json` confirms all 327 original application
-runtime hashes remain unchanged. Final patches name their exact current base;
-each fixture records its own source, test and candidate hashes.
+`concurrent-repository-provenance.json` confirmed all 327 original application
+runtime hashes were unchanged at that audit. Later concurrent backend and node
+renderer edits triggered the source-drift guard; those edits are preserved and
+excluded from the frontend diff. Subsequent comparison fixtures pin affected
+dependencies to the original discovery bytes with an explicit dependency
+manifest. Every fixture records source, test and candidate hashes. Integration
+with the concurrently changing backend is not implied by those comparisons.
 
 ## Focused evidence already completed
 

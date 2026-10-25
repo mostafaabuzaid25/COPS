@@ -905,6 +905,46 @@ REMOVALS REQUIRE SOFTWARE-WIDE STALE-REFERENCE AUDIT
 EVERY NONTRIVIAL CHANGE REQUIRES CROSS-MODULE REGRESSION
 COPS GREEN REQUIRES SOFTWARE-WIDE EVIDENCE
 
+## Multi-agent coordination
+
+Multiple agents may work in this checkout concurrently.  Coordination
+is mandatory, not optional.
+
+**When to coordinate** — at session start, after context compaction,
+before assigning or editing files that may overlap another agent's
+scope, before expensive or shared-runtime verification, and before any
+explicitly authorized commit:
+
+- Inspect `git status` / `git diff` and any available active-agent
+  handoffs or shared status before acting.
+- Communicate your scope — files, interfaces/contracts, plus the tests
+  and runtime resources you own — over the available agent channel or
+  via a shared handoff note.
+- Agree on disjoint ownership.  Never run two writers on the same
+  file without an explicit handoff of that file.
+- Re-read a file's latest content immediately before patching it —
+  another agent may have changed it since you last looked.
+- Never revert, overwrite, stage, or claim another agent's changes.
+- Never stop or restart another agent's server, and do not duplicate
+  tests another agent reports as in flight.
+- Reuse reported verification evidence only for the exact revision it
+  covered; if the source changed since, rerun the affected evidence.
+- When finished, record and report completed files, changed
+  contracts, verification/log paths, and outstanding work — then
+  release your ownership claims.
+
+**Contested or unknown scope.** If an active owner cannot be contacted
+or ownership is unclear, do not infer inactivity from absent status —
+there is no agent enumeration API and silence is not proof a file is
+free.  Proceed only on work that is clearly disjoint, leave contested
+files untouched, and report the conflict.  Ask the user only when a
+real unresolved overlap blocks the task.
+
+Do not build a coordination daemon or lock service to enforce this —
+it is a working agreement, not new runtime machinery.  All other rules
+still apply: `main` only, no worktrees or parallel copies, no canary,
+and all live-infrastructure safety limits.
+
 ## Git
 
 - All development AND verification happen on `main` in the primary

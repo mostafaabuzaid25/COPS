@@ -442,7 +442,7 @@ class AgentConfig(object):
         # freshness beats the pull-sweep interval.  The pull sweep stays
         # the authoritative reconciliation; push only supplements it.
         # telemetry_push_sec floors at 60s — a full collect_node() is
-        # real work (in-band ipmitool + OS probe), never a hot loop.
+        # real work (OS probe only — no IPMI), never a hot loop.
         self.telemetry_push = str(pick(
             ["COPS_AGENT_TELEMETRY_PUSH"], ["telemetry_push"],
             "")).lower() in ("1", "true", "yes", "on")

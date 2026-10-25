@@ -50,6 +50,17 @@ async function nav(page,value){
   await page.waitForFunction(value=>document.querySelector('#main_nav li.active a')?.dataset.value===value,value);
 }
 async function closeDrawer(page){await page.locator('.modal.in').press('Escape');await page.waitForSelector('.modal.in',{state:'detached',timeout:15000});}
+async function nativeReveal(page,wrap,cell){
+  let leftSeen=false,rightSeen=false;
+  for(let step=0;step<32;step++){
+    const outer=await wrap.boundingBox(),inner=await cell.boundingBox();
+    leftSeen=leftSeen||(inner.x>=outer.x-1&&inner.x<=outer.x+outer.width);
+    rightSeen=rightSeen||(inner.x+inner.width<=outer.x+outer.width+1&&inner.x+inner.width>=outer.x);
+    if(leftSeen&&rightSeen)return true;
+    await wrap.hover();await page.mouse.wheel(!leftSeen&&inner.x<outer.x?-180:180,0);await page.waitForTimeout(50);
+  }
+  return false;
+}
 (async()=>{
   let browser,context;
   await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
@@ -95,16 +106,40 @@ async function closeDrawer(page){await page.locator('.modal.in').press('Escape')
       await page.setViewportSize({width:1440,height:900});
       await page.evaluate(()=>document.documentElement.style.zoom='1.25');await shot(page,theme,'network-expanded-zoom125');await page.evaluate(()=>document.documentElement.style.zoom='');
       const row=subnet.locator('.cops-net-flow-node').filter({has:page.locator('.cops-net-flow-node-name',{hasText:'hv-mcp01'})});
-      check(theme+' lazy node retains full long interface/address metadata',(await row.innerText()).includes('198.18.10.1')&&(await row.innerText()).includes(longValues.interface)&&(await row.innerText()).includes(longValues.ipv6));
+      check(theme+' lazy node retains full long interface/address metadata',(await row.innerText()).includes('198.18.10.1')&&(await row.innerText()).includes(longValues.interface));
+      for(const width of [1440,390]){
+        await page.setViewportSize({width,height:900});
+        const meta=await row.locator('.cops-net-flow-node-meta').evaluate(el=>({text:el.textContent,overflow:el.scrollWidth-el.clientWidth,whiteSpace:getComputedStyle(el).whiteSpace}));
+        check(theme+'/'+width+' long NIC flow metadata wraps in full',meta.text.includes(longValues.interface)&&meta.overflow<=1,JSON.stringify(meta));
+      }await page.setViewportSize({width:1440,height:900});
       await row.focus();await page.keyboard.press('Enter');
       await page.waitForSelector('.modal.in #node_tabs',{timeout:20000});
       await page.waitForFunction(()=>document.querySelector('#node_tabs li.active a')?.dataset.value==='Topology',null,{timeout:15000});
-      check(theme+' network node opens matching long NIC detail',await page.locator('.cops-topology-callout').innerText().then(text=>text.includes(longValues.interface)));await shot(page,theme,'network-host-topology');
+      check(theme+' network node opens matching long NIC detail',await page.locator('.cops-topology-callout').innerText().then(text=>text.includes(longValues.interface)));
+      for(const width of [1440,390]){await page.setViewportSize({width,height:900});await shot(page,theme,'network-host-topology-'+width);}await page.setViewportSize({width:1440,height:900});
       await closeDrawer(page);
+      await page.locator('#network_tabs a[data-value="Interfaces"]').click();await page.locator('#network_search').fill('hv-mcp01');
+      await page.waitForFunction(value=>document.getElementById('network_interfaces_table')?.innerText.includes(value),longValues.ipv6,{timeout:20000});
+      for(const width of [1440,390]){
+        await page.setViewportSize({width,height:900});
+        const wrap=page.locator('#network_interfaces_table .dataTables_scrollBody');await wrap.scrollIntoViewIfNeeded();
+        for(const value of [longValues.interface,longValues.ipv6]){
+          const cell=wrap.locator('tbody td').filter({hasText:value}).first();
+          check(theme+'/'+width+' native interface table pan exposes '+value,await nativeReveal(page,wrap,cell));
+          check(theme+'/'+width+' interface value is complete inside cell',await cell.evaluate((el,value)=>el.textContent.includes(value)&&el.scrollWidth<=el.clientWidth+1,value));
+        }
+        await shot(page,theme,'network-long-interface-table-'+width);
+      }await page.setViewportSize({width:1440,height:900});await page.locator('#network_search').fill('');await page.locator('#network_tabs a[data-value="Topology"]').click();
       await nav(page,'VMs');await page.waitForSelector('.cops-vm-card',{timeout:20000});
       const board=await page.locator('.cops-vm-kanban').innerText();
       check(theme+' VM board groups source-backed guests/host/standalone',['hv-mcp01','Standalone','vm-mcp01','vm-mcp02','kvm','vmware'].every(x=>board.includes(x)),board);
-      for(const width of [1920,1440,768,390]){await page.setViewportSize({width,height:width===1920?1080:900});await shot(page,theme,'VM-board-'+width);}await page.setViewportSize({width:1440,height:900});
+      for(const width of [1920,1440,768,390]){
+        await page.setViewportSize({width,height:width===1920?1080:900});await shot(page,theme,'VM-board-'+width);
+        if(width===1440||width===390){
+          const full=await page.locator('.cops-vm-card').filter({hasText:'vm-mcp01'}).locator('.cops-vm-card-sub').evaluate(el=>({text:el.textContent,overflow:el.scrollWidth-el.clientWidth}));
+          check(theme+'/'+width+' source long FQDN is fully readable',full.text===longValues.fqdn&&full.overflow<=1,JSON.stringify(full));
+        }
+      }await page.setViewportSize({width:1440,height:900});
       await page.locator('.cops-vm-card').filter({hasText:'vm-mcp01'}).click();
       await page.waitForSelector('.modal.in #node_tabs',{timeout:20000});await page.locator('#node_tabs a[data-value="Agent"]').click();
       await page.waitForFunction(()=>document.querySelector('.modal.in')?.innerText.includes('11111111-2222-4333-8444-555555555501'),null,{timeout:15000});
@@ -132,8 +167,8 @@ async function closeDrawer(page){await page.locator('.modal.in').press('Escape')
       for(const width of [1440,390]){
         await page.setViewportSize({width,height:900});await page.locator('#node_vms_body table').scrollIntoViewIfNeeded();await shot(page,theme,'VM-host-list-'+width);
         if(width===390){
-          const wrap=page.locator('#node_vms_body .cops-table-wrap');await wrap.evaluate(el=>el.scrollLeft=el.scrollWidth);
-          check(theme+' narrow VM list exposes final OS column through internal scrolling',await wrap.evaluate(el=>el.querySelector('thead th:last-child').getBoundingClientRect().right<=el.getBoundingClientRect().right+1));
+          const wrap=page.locator('#node_vms_body .cops-table-wrap');const os=wrap.locator('tbody tr').first().locator('td').last();
+          check(theme+' narrow VM list exposes complete long OS through native scrolling',await nativeReveal(page,wrap,os)&&await os.textContent()===vmList.vms[0].os);
           await shot(page,theme,'VM-host-list-390-final-columns');
         }
       }await page.setViewportSize({width:1440,height:900});await closeDrawer(page);

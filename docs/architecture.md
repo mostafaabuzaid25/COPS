@@ -32,7 +32,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 |---|---|---|
 | Frontend / Access | `<COPS_FND>` | Browser-facing HTTPS, reverse-tunnel termination, WebSocket proxying. No collectors and no infrastructure command execution. |
 | Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, agent API fan-out, merge/cache, reporting, notifications, audit, console helpers. **No BMC-network transport exists on this host.** |
-| Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally, plus local in-band IPMI where available. |
+| Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally — it carries no IPMI path. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
 | BMCs | iDRAC/BMC management controllers | **OOB FreeIPMI plane.** `CopsOobProvider` (`R/services/oob_service.R`) opens a FreeIPMI session to a BMC in response to an operator action (power, SOL, SEL) or the read-only `bin/cops-oob-collect` sweep. Verified `bmc_ip` binding + a credential profile + `oob.*` permission are all required before any control is even offered. |
 | Network/facility devices | switches, PDUs, UPSs, environmental | Polled by the dedicated management-side SNMP collector (`R/services/snmp_service.R`, `bin/cops-snmp-poll`). Read-only `get`/`bulkwalk`; credentials resolved server-side by `snmp_credential_ref` and never enter argv/logs. SNMP is never inside the node agent. |
@@ -116,7 +116,7 @@ OOB CONTROL PLANE (explicit, audited, journaled)
 
 Retired transports — **removed, not fallback**: Redfish, network
 IPMI telemetry over raw `ipmitool -H` argv, management-side
-compute-node SSH collection, and the agent in-band IPMI path. The OOB
+compute-node SSH collection. The OOB
 plane lives in `CopsOobProvider` (FreeIPMI control ops) and the
 FreeIPMI collector (read-only telemetry) — it can never feed
 telemetry, freshness, or schedules. Historical records may still carry
@@ -128,13 +128,13 @@ COPS keeps independent source state and provenance even though the default trans
 
 | Logical source | Default transport | Execution location | Primary persisted evidence |
 |---|---|---|---|
-| Hardware ("ipmi") | Target Agent HTTP(S) | agent on each node (in-band) | `collection/ipmi/<host>.json` |
+| Hardware ("ipmi") | FreeIPMI OOB (`bin/cops-oob-collect`) | management host -> BMC LAN | `collection/ipmi/<host>.json` |
 | OS / node telemetry | Target Agent HTTP(S) | managed node | compatibility node record, historically represented through the `ssh` source schema |
 | Slurm | Target Agent HTTP(S) | Slurm head | `collection/slurm/<cluster>/slurm.json` |
 
 ### Compatibility naming
 
-Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json`, and `ipmi`. Under the default runtime these names identify the **source schema**, not the transport: "ipmi" records are produced by the node agent's local in-band collector, and "ssh" records are the OS telemetry shape — neither implies a management-side SSH or BMC-network connection.
+Some normalized fields and paths still use historical names such as `ssh`, `ssh_status`, `collection/ssh/`, `state/ssh.json`, and `ipmi`. Under the default runtime these names identify the **source schema**, not the transport: "ipmi" records are produced by the management-side FreeIPMI out-of-band collector, and "ssh" records are the OS telemetry shape — the "ssh" schema does not imply a management-side SSH connection.
 
 Management-side SSH collection is fully removed — the workers and the `COPS_USE_HTTP_COLLECTOR` opt-in are deleted, and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. Unreachable agents are reported as failed evidence; there is no fallback transport.
 
@@ -266,6 +266,6 @@ SNMP must not be mixed into the node agent merely because it is another monitori
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)
 - [Slurm](slurm.md)
 - [Security](security.md)

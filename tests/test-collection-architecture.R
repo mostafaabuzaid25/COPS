@@ -117,13 +117,11 @@ expect(!grepl("http://", rn, fixed = TRUE) &&
 expect(!grepl("ssh_target|cops_legacy_name|ssh_head", rn),
        "single-node refresh uses registry/canonical routes only")
 
-# Managed-node agent traffic is verified-HTTPS only everywhere: the SEL
-# helpers, the drawer telemetry gate, and host-action dispatch all fail
-# closed rather than fall back to plaintext.
+# The in-band SEL helpers are deleted — no managed-node IPMI fan-out
+# exists anywhere in the repo.
 for (p in c("bin/cops-sel-discover", "bin/cops-sel-fanout")) {
-  src <- read_src(p)
-  expect(!any(grepl("http://", src, fixed = TRUE)),
-         sprintf("%s constructs no plaintext http:// agent URL", p))
+  expect(!file.exists(file.path(repo, p)),
+         sprintf("%s is purged (in-band SEL retired)", p))
 }
 has <- read_src("R/services/host_action_service.R")
 expect(!any(grepl("http://", has, fixed = TRUE)),

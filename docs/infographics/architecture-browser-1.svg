@@ -19,6 +19,6 @@
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- HTTP ----------------------------&gt; node agent /api/v1/hardware/*</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- local in-band IPMI + OS-native ---&gt; node hardware</tspan>
+<tspan x="20" dy="18">   +-- local FreeIPMI OOB ---&gt; BMC; agent OS-native ---&gt; node hardware</tspan>
 </text>
 </svg>

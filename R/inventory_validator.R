@@ -34,9 +34,10 @@ COPS_INVENTORY_VALIDATOR_DISPLAY <- c(
 # profile (accepted in the column, never a classification).
 
 # BMC CHECK is a provenance/availability label, not a transport choice.
-# Active values describe in-band/OS-native agent collection; retired
-# transports (lanplus/redfish) remain listed so historical inventory rows
-# still validate, but nothing in the runtime produces them anymore.
+# Active values describe the FreeIPMI out-of-band collector and OS-native
+# agent telemetry; retired transports (in-band ipmi/lanplus/redfish) remain
+# listed so historical inventory rows still validate, but nothing in the
+# runtime produces them anymore.
 COPS_BMC_STATES <- c("ipmi_inband", "os_native", "open", "unsupported",
                      "not_supported", "device_missing", "tool_missing",
                      "permission_denied", "agent_offline",
@@ -622,7 +623,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
                           sprintf("unknown BMC CHECK value '%s'", row$bmc_check))
     } else if (bmc_check %in% c("lanplus", "redfish", "redfish_unavailable")) {
       # Retired transports: a live check value can no longer be produced —
-      # flag so operators normalize the row to an in-band/OS-native label.
+      # flag so operators normalize the row to an OOB/OS-native label.
       issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_check",
                           sprintf("BMC CHECK '%s' is a retired transport label; use freeipmi_oob/os_native or an availability state", bmc_check))
     } else if (bmc_check %in% c("ipmi_inband", "os_native", "bmc_unreachable")) {

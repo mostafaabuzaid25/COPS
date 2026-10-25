@@ -2,16 +2,17 @@
 # oob_collect_service.R — centralized out-of-band BMC collection
 # =============================================================================
 #
-# This is the management-side collector that REPLACES agent-local in-band
-# IPMI.  Every record originates from an explicit remote BMC session:
+# This is the management-side collector that is the ONLY source of BMC
+# data — in-band IPMI is purged.  Every record originates from an explicit
+# remote BMC session:
 #
 #   asset -> canonical BMC binding -> credential profile -> CopsFreeIpmiAdapter
 #         -> out-of-band management network -> target BMC
 #
 # Nothing here routes through a managed node, its OS, Slurm, or a Target
 # Agent.  The Target Agent continues to serve OS/workload telemetry; BMC
-# sensor/SEL/FRU/power data comes ONLY from this service (or the legacy
-# in-band records retained for historical provenance).
+# sensor/SEL/FRU/power data comes ONLY from this service (historical
+# in-band records keep their provenance but are never re-collected).
 #
 # Collection is strictly read-only: the requested op set is intersected with
 # COPS_FREEIPMI_READ_OPS before any exec, so a scheduled sweep can never
@@ -30,12 +31,11 @@
 #     marks it stale, with its original collection timestamp
 #   * cancellation via a flag file or injected predicate
 
-#' Collection mode resolution — the feature flag for the in-band -> OOB
-#' transition.  `enabled` (default): OOB collection is authoritative for BMC
-#' data.  `shadow`: collect OOB records under a parallel provenance while the
-#' legacy agent in-band path remains authoritative (canary/compare window).
-#' `disabled`: no OOB collection (legacy only — migration window only; new
-#' deployments should never run in this mode).
+#' Collection mode resolution.  `enabled` (default): OOB collection is
+#' authoritative for BMC data — the only path; in-band is purged.
+#' `shadow`: collect OOB records under a parallel provenance (canary/
+#' compare window).  `disabled`: no OOB collection runs — BMC data goes
+#' stale; nothing replaces it.
 cops_oob_collection_mode <- function() {
   v <- tolower(cops_or_dash(as.character(cops_site()$oob_collection)[1L] %||%
                             "", "enabled"))
@@ -420,7 +420,7 @@ cops_oob_asset_record <- function(res, previous = NULL) {
     collected_at = now,
     state = if (isTRUE(res$ok)) "collected" else "failed",
     # FreeIPMI OOB provenance — distinguishable from the legacy
-    # "ipmi_inband" marker on every historical record.
+    # "ipmi_inband" marker on historical records (never produced again).
     bmc_check = "freeipmi_oob",
     transport = "freeipmi_oob",
     collection_driver = cops_or_dash(res$driver, "LAN_2_0"),

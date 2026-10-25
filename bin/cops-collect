@@ -89,10 +89,9 @@ source(file.path(base, "R", "auth_core.R"))
 # OOB control plane (CopsOobProvider / FreeIPMI) — explicit operator
 # actions only; never invoked by any collection path.
 source(file.path(base, "R", "services", "oob_service.R"))
-# CopsSelService — the source-agnostic SEL boundary.  The `sel`/`sel-clear`
-# subcommands route through it: the FreeIPMI OOB provider is the
-# primary source; the legacy agent lane is a fallback for the
-# operator-triggered read/clear only — never the scheduled sweep.
+# CopsSelService — the single SEL boundary.  The `sel`/`sel-clear`
+# subcommands route through it: the FreeIPMI OOB provider is the only
+# transport — in-band IPMI is purged, there is no agent lane.
 source(file.path(base, "R", "services", "sel_service.R"))
 
 # Jobs engine — `agent-update-all` submits the standardized
@@ -536,8 +535,8 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
   if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
   result <- if (args[1] == "sel") {
     use_cache <- !("--no-cache" %in% args)
-    # Unified SEL service: OOB FreeIPMI-primary read, legacy agent lane
-    # fallback when the OOB source fails.  The caller never selects a transport.
+    # Unified SEL service: one explicit OOB FreeIPMI read — no agent lane
+    # exists anywhere in the pipeline.
     cops_svc_sel_read(node, actor = actor, use_cache = use_cache)
   } else if (args[1] == "sel-clear") {
     cops_svc_sel_clear(node, actor = actor)

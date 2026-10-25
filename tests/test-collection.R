@@ -576,12 +576,12 @@ cops_write_json_atomic(list(nodes = list(node_on = list(sel = list(
   source = "snapshot", collected_at = "2020-01-01T00:00:00Z")))),
   file.path(COPS_MERGED_DIR, "all.json"))
 
-cached <- cops_collect_sel("node_on", use_cache = TRUE)
-expect(isTRUE(cached$ok), "cops_collect_sel returns cached SEL")
+cached <- cops_cached_sel("node_on")
+expect(isTRUE(cached$ok), "cops_cached_sel returns cached SEL")
 expect_equal(length(cached$data$events), 1L, "cached SEL has one event")
 
-missing <- cops_collect_sel("notthere", use_cache = TRUE)
-expect(!isTRUE(missing$ok), "cops_collect_sel reports not_found for missing node")
+missing <- cops_cached_sel("notthere")
+expect(is.null(missing), "cops_cached_sel returns NULL for missing node")
 
 # --- Cross-source inventory consistency (Stage 2.1) ------------------------
 source(file.path(repo, "R", "inventory.R"))

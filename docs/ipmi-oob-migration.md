@@ -2,9 +2,12 @@
 
 > [← Back to README](../README.md)
 
-Authoritative inventory of the retired in-band IPMI surfaces and their
-out-of-band replacements.  Historical `ipmi_inband` records keep their
-original provenance — they are never rewritten.
+Authoritative inventory of the retired and PURGED in-band IPMI surfaces
+and their out-of-band replacements.  In-band IPMI no longer exists
+anywhere in the codebase — there is no agent lane and no LAN-loss
+fallback; a BMC unreachable on the management network reports an honest
+failure.  Historical `ipmi_inband` records keep their original
+provenance — they are never rewritten.
 
 ## Retired surfaces → replacement
 
@@ -33,7 +36,7 @@ OS-native and honestly reports `not_supported` for BMC-only capabilities.
 |---|---|
 | `bin/cops-refresh` | still orchestrates agent telemetry; launches the detached `bin/cops-oob-collect` flock'd sweep on the node cadence |
 | `bin/cops-oob-collect` | new — fleet OOB sweep; merges records into `collection/ipmi/<host>.json` + `merged/all.json` with `freeipmi_oob` provenance |
-| `bin/cops-sel-live` | OOB SEL lane under `sel_source`/collection-mode gating |
+| `bin/cops-sel-live` | OOB-only: refresh execs `cops-oob-collect --sel`; `--clear` fans out `cops_svc_sel_clear` per node.  The agent discover/fan-out helpers are deleted |
 | `bin/cops-collect --ssh-only` | unchanged legacy SSH path (no IPMI) |
 
 ## UI surfaces updated
@@ -52,8 +55,9 @@ OS-native and honestly reports `not_supported` for BMC-only capabilities.
 `oob_collection.mode` (enabled|shadow|disabled), `workers`,
 `timeout_sec`, `retries`, `rate_bmc_sec`, `rate_global_ms`,
 `circuit_failures`, `circuit_cooldown_sec`, `stale_sec`, `sel_window`,
-`sel_source`, existing `bmc_creds_file`.  See `R/site.R` defaults +
-`COPS_OOB_COLLECTION_*` env overrides.
+existing `bmc_creds_file`.  See `R/site.R` defaults +
+`COPS_OOB_COLLECTION_*` env overrides.  (`sel_source` is removed — SEL
+is OOB-only.)
 
 ## Binding schema
 
@@ -87,12 +91,13 @@ secret hygiene, jobs/audit redaction, VNC/SOL.
 `tests/test_hardware.py`, `test_agent.py`, `test_transport_retirement.py`
 — agent-side zero-IPMI proof.
 
-## Remaining work / cutover notes
+## Cutover notes
 
-- `oob_collection.mode` defaults to `shadow` for the canary window;
-  flip to `enabled` to make OOB authoritative (agent lane then gated off).
-- Production canary order: identity-only reads (`bmc-info`) on
-  designated canary bindings, then bounded fleet scope; never power/
-  reset/config/SEL-clear/SOL during verification.
+- `oob_collection.mode` is `enabled` (default) — OOB is authoritative.
+  `shadow` collects under parallel provenance (canary window);
+  `disabled` runs no BMC collection at all (data goes stale — nothing
+  replaces it).
 - Non-default RMCP ports fail closed (`unsupported_capability`) —
   FreeIPMI session tools don't expose a port flag.
+- Agent `bmc_detect` no longer probes `ipmitool -I open` — BMC binding
+  metadata is inventory/credential-authoritative; legacy caches expire.

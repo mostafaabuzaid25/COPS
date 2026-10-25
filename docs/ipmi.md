@@ -115,7 +115,6 @@ oob_collection:
   circuit_cooldown_sec: 900
   stale_sec: 1800          # freshness horizon
   sel_window: 50           # bounded SEL read
-sel_source: oob_first      # oob_first | agent_first | oob_only | agent_only
 ```
 
 Environment overrides follow `COPS_OOB_COLLECTION_*` /
@@ -157,9 +156,9 @@ privilege, never reachable from scheduled collection.
 
 `CopsSelService` remains source-agnostic with provenance stamps
 (`source_type`, `transport`, `source_label`).  Under
-`oob_collection.mode = enabled` the agent in-band lane is retired and
+In-band IPMI is purged — there is no agent lane and no fallback.
 reads serve from the FreeIPMI lane (`transport = freeipmi_oob`,
-label `OOB FreeIPMI`); `sel_source` controls ordering/pinning during
+label `OOB FreeIPMI`).
 migration.  SEL clear archives evidence first, executes once, and
 verifies with a re-read — an unverified clear preserves prior records
 and reports `sel_clear_unverified` rather than retrying destructively.

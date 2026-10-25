@@ -33,7 +33,7 @@
 <title>Power</title>
 <path fill="#161b22" stroke="#8b949e" d="M487.5,-385C487.5,-385 446.5,-385 446.5,-385 440.5,-385 434.5,-379 434.5,-373 434.5,-373 434.5,-361 434.5,-361 434.5,-355 440.5,-349 446.5,-349 446.5,-349 487.5,-349 487.5,-349 493.5,-349 499.5,-355 499.5,-361 499.5,-361 499.5,-373 499.5,-373 499.5,-379 493.5,-385 487.5,-385"/>
 <text text-anchor="middle" x="467" y="-370.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">power</text>
-<text text-anchor="middle" x="467" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">from Agent (in-band)</text>
+<text text-anchor="middle" x="467" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">from FreeIPMI OOB</text>
 </g>
 <!-- N&#45;&gt;Power -->
 <g id="edge2" class="edge">

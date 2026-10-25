@@ -33,7 +33,7 @@ runtime documented in `docs/data-acquisition.md`:
 - node telemetry: HTTP → node `cops-exporter`; Linux commands run locally;
 - Slurm: HTTP → head-node exporter; Slurm CLI runs locally on the head;
 - hardware telemetry: agent `GET /api/v1/hardware/*` → OS-native + local
-  in-band IPMI (`ipmitool -I open`) on each node;
+  out-of-band FreeIPMI collection on the management host;
 - chassis power mutation: agent `POST /api/v1/hardware/power` — allowlisted,
   runs locally on the node; no management-side BMC transport exists;
 - SSH: interactive/bootstrap/custom-rule/explicit-legacy use only;

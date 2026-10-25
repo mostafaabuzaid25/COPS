@@ -1,26 +1,23 @@
 #!/bin/bash
 #
-# cops-sel-live — fleet SEL refresh/clear.
+# cops-sel-live — fleet SEL refresh/clear (out-of-band FreeIPMI only).
 #
 # Usage: cops-sel-live [--clear]
-#   --clear  Archive current evidence, clear every reachable SEL, verify that
-#            only the expected reset record remains, and publish fresh data.
+#   refresh (default)  Dispatch the FreeIPMI out-of-band sweep
+#                      (bin/cops-oob-collect --sel).
+#   --clear            Archive current evidence, then run
+#                      cops_svc_sel_clear() per snapshot node — the
+#                      authorized OOB control plane (ipmi-sel --clear)
+#                      with its own evidence archive, journal, and audit.
 #
-# TRANSPORTS under oob_collection=enabled (production): refresh dispatches
-# to the FreeIPMI out-of-band sweep (bin/cops-oob-collect --sel); --clear
-# runs cops_svc_sel_clear per asset, which uses the authorized OOB control
-# plane (ipmi-sel --clear) with evidence archive + journal + audit.
-#
-# LEGACY path (oob_collection=shadow/disabled only): the agent-primary
-# fan-out below runs each node's own in-band SEL command and falls back
-# once through the unified SEL service.  It exists solely for the migration
-# window and is unreachable once the site cuts over.
+# In-band IPMI is purged: there is no agent lane and no fallback.  A node
+# whose BMC is unreachable on the management network reports an honest
+# failure — nothing ever touches the node's OS or a local IPMI driver.
 
 set -euo pipefail
 
 COLLECTION_DIR="${COPS_COLLECTION_DIR:-/etc/cops-hpc-ops/collection}"
 SNAPSHOT="${COPS_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}"
-CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-/etc/cops-hpc/clusters/clusters.json}"
 APP_DIR="${COPS_APP_DIR:-/opt/COPS}"
 SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}"
 LOCK_FILE="${COPS_SEL_LIVE_LOCK:-/run/cops-hpc-ops-refresh.lock}"
@@ -35,39 +32,17 @@ elif [ "$#" -gt 0 ]; then
   exit 64
 fi
 
-# Out-of-band collection is the production BMC transport: when the site has
-# cut over (oob_collection=enabled), the fleet SEL refresh is the FreeIPMI
-# sweep and --clear fans out through the unified SEL service — the service's
-# retired-agent path routes every clear to the OOB control plane (with its
-# own evidence-archive + journal + audit discipline).  The legacy
-# agent-primary script below only runs in shadow/disabled migration mode.
-_oob_mode="${COPS_OOB_COLLECTION:-}"
-if [ -z "$_oob_mode" ]; then
-  _oob_mode=$(sed -n 's/^[[:space:]]*oob_collection[[:space:]]*:[[:space:]]*"\?\([A-Za-z_-]*\)"\?.*/\1/p' \
-    "${COPS_SITE_CONFIG:-$APP_DIR/config/site.yml}" 2>/dev/null | head -n1)
-fi
-case "${_oob_mode,,}" in
-  ""|enabled)
-    if [ "$ACTION" = "refresh" ]; then
-      exec "$APP_DIR/bin/cops-oob-collect" --sel
-    fi
-    SEL_VIA_SERVICE=1
-    ;;
-  *) SEL_VIA_SERVICE=0 ;;
-esac
-
-AGENT_PORT="${COPS_AGENT_PORT:-${COPS_EXPORTER_PORT:-3835}}"
-
 for command in python3 flock; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "[cops-sel-live] Required command is unavailable: $command" >&2
     exit 1
   fi
 done
-if [ ! -r "$CLUSTERS_JSON" ]; then
-  echo "[cops-sel-live] Cluster configuration is unavailable: $CLUSTERS_JSON" >&2
-  exit 1
+
+if [ "$ACTION" = "refresh" ]; then
+  exec "$APP_DIR/bin/cops-oob-collect" --sel
 fi
+
 if [ ! -r "$SNAPSHOT" ]; then
   echo "[cops-sel-live] Snapshot is unavailable: $SNAPSHOT" >&2
   exit 1
@@ -77,14 +52,12 @@ fi
 # full collection can replace all.json between the SEL read and atomic patch.
 mkdir -p "$(dirname "$LOCK_FILE")"
 mkdir -p "$(dirname "$INTERACTIVE_REQUEST")"
-SEL_TMP=""
 printf '%s\n' "$$" > "$INTERACTIVE_REQUEST"
 cleanup() {
   request_owner=$(head -n 1 "$INTERACTIVE_REQUEST" 2>/dev/null || true)
   if [ "$request_owner" = "$$" ]; then rm -f "$INTERACTIVE_REQUEST"; fi
   collection_owner=$(head -n 1 "$COLLECTION_LOCK/pid" 2>/dev/null || true)
   if [ "$collection_owner" = "$$" ]; then rm -r -- "$COLLECTION_LOCK"; fi
-  if [ -n "$SEL_TMP" ]; then rm -rf "$SEL_TMP"; fi
 }
 trap cleanup EXIT INT TERM
 exec 9>"$LOCK_FILE"
@@ -112,7 +85,7 @@ fi
 printf '%s\n' "$$" > "$COLLECTION_LOCK/pid"
 # Write a lease so the UI/Jobs layer can attribute SYNC to this publisher and
 # detect staleness exactly like any other collection scope.  A live SEL
-# read/clear is operator-requested, so origin is always "interactive".
+# clear is operator-requested, so origin is always "interactive".
 now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 start_time=$(python3 -c 'import sys
 try:
@@ -124,56 +97,16 @@ cat > "$COLLECTION_LOCK/lease.json.tmp" <<EOF
 EOF
 mv "$COLLECTION_LOCK/lease.json.tmp" "$COLLECTION_LOCK/lease.json"
 
-SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
+echo "[cops-sel-live] Archiving SEL evidence before clear..."
+"${APP_DIR}/bin/cops-sel-archive" --snapshot "$SNAPSHOT" --dest "$SEL_ARCHIVE_DIR" || {
+  echo "[cops-sel-live] SEL archive failed; no clear command was sent." >&2
+  exit 1
+}
 
-# In-band transport helpers.  Both talk to the per-node verified-HTTPS
-# agent API; COPS_SEL_DISCOVER/COPS_SEL_FANOUT exist so tests can
-# substitute fixtures.
-SEL_DISCOVER="${COPS_SEL_DISCOVER:-$APP_DIR/bin/cops-sel-discover}"
-SEL_FANOUT="${COPS_SEL_FANOUT:-$APP_DIR/bin/cops-sel-fanout}"
-
-echo "[cops-sel-live] Starting verified live SEL ${ACTION} (agent lane, OOB-eligible fallback)..."
-
-if [ "$ACTION" = "clear" ]; then
-  echo "[cops-sel-live] Archiving SEL evidence before clear..."
-  "${APP_DIR}/bin/cops-sel-archive" --snapshot "$SNAPSHOT" --dest "$SEL_ARCHIVE_DIR" || {
-    echo "[cops-sel-live] SEL archive failed; no clear command was sent." >&2
-    exit 1
-  }
-fi
-
-# Print enabled clusters that have a head/access node. The tab-separated
-# format preserves display names while keeping the shell loop deterministic.
-python3 - "$CLUSTERS_JSON" > "$SEL_TMP/heads.tsv" <<'PYHEADS'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as handle:
-    config = json.load(handle)
-for cluster in config.get("clusters", []):
-    if not cluster.get("enabled", True):
-        continue
-    name = str(cluster.get("name") or "").replace("\t", " ").replace("\n", " ").strip()
-    head = str(cluster.get("head_node") or "").replace("\t", " ").replace("\n", " ").strip()
-    if name and head:
-        print(f"{name}\t{head}")
-PYHEADS
-
-if [ ! -s "$SEL_TMP/heads.tsv" ]; then
-  echo "[cops-sel-live] No enabled clusters have a head/access node." >&2
-fi
-
-# Every reachable node emits an explicit marker. This distinguishes a valid
-# empty SEL from an unreachable host or failed agent command.  The agent on
-# each node runs the collect/clear command locally (SEL_COLLECT_SCRIPT /
-# SEL_CLEAR_SCRIPT — the legacy in-band lane, retired on current agents,
-# which report unsupported) and returns the raw output with __COPS_*__
-# markers intact.
-
-if [ "${SEL_VIA_SERVICE:-0}" = "1" ]; then
-  # --clear under oob_collection=enabled: one service dispatch per asset.
-  # cops_svc_sel_clear() archives evidence, journals the job, executes the
-  # FreeIPMI clear and verifies — the agent in-band leg is retired, so this
-  # loop never touches a node OS or local ipmitool.
-  mapfile -t SEL_NODES < <(python3 - "$SNAPSHOT" <<'PYNODES'
+# --clear: one service dispatch per asset.  cops_svc_sel_clear() archives
+# evidence, journals the job, executes the FreeIPMI clear and verifies —
+# this loop never touches a node OS or a local IPMI driver.
+mapfile -t SEL_NODES < <(python3 - "$SNAPSHOT" <<'PYNODES'
 import json, sys
 try:
     snap = json.load(open(sys.argv[1]))
@@ -185,460 +118,13 @@ except Exception:
     pass
 PYNODES
 )
-  fails=0
-  for node in "${SEL_NODES[@]}"; do
-    if ! "$APP_DIR/bin/cops-collect" sel-clear "$node"; then
-      echo "[cops-sel-live] $node: service clear failed" >&2
-      fails=$((fails + 1))
-    fi
-  done
-  echo "[cops-sel-live] clear sweep complete: ${#SEL_NODES[@]} node(s), $fails failure(s)"
-  exit $((fails > 0))
-fi
 
-PIDS=""
-cluster_index=0
-while IFS=$'\t' read -r cluster head; do
-  [ -z "$head" ] && continue
-  cluster_index=$((cluster_index + 1))
-  key=$(printf '%03d_%s' "$cluster_index" "$cluster" | tr -c 'A-Za-z0-9_.-' '_')
-  (
-    echo "[cops-sel-live] $cluster: discovering nodes from $head..."
-    if ! "$SEL_DISCOVER" "$head" "$AGENT_PORT" \
-      "$SEL_TMP/${key}.raw-targets" \
-      2>"$SEL_TMP/${key}.discovery.err"; then
-      echo "[cops-sel-live] $cluster: node discovery failed" >&2
-      : > "$SEL_TMP/${key}.discovery.failed"
-      : > "$SEL_TMP/${key}.targets"
-      exit 0
-    fi
-
-    # Names are facts from their source — discovered Slurm names are used
-    # verbatim; the publisher resolves them against snapshot node fields.
-    sort -u "$SEL_TMP/${key}.raw-targets" | awk 'NF {print $1}' \
-      > "$SEL_TMP/${key}.targets"
-
-    target_count=$(wc -l < "$SEL_TMP/${key}.targets")
-    if [ "$target_count" -eq 0 ]; then
-      echo "[cops-sel-live] $cluster: no nodes discovered"
-      exit 0
-    fi
-    echo "[cops-sel-live] $cluster: $target_count nodes; ${ACTION} fan-out started"
-
-    # HTTPS fan-out over the node agents. Failures are preserved per-node
-    # (explicit failure marker + error line) instead of aborting the cluster.
-    set +e
-    "$SEL_FANOUT" "$SEL_TMP/${key}.targets" \
-      "$SEL_TMP/${key}.txt" "$SEL_TMP/${key}.err" \
-      "$SEL_TMP/${key}.fanout_rc" "$ACTION" "$AGENT_PORT"
-    set -e
-    fanout_rc=$(cat "$SEL_TMP/${key}.fanout_rc" 2>/dev/null || echo 1)
-    echo "[cops-sel-live] $cluster: fan-out completed (rc=$fanout_rc)"
-  ) &
-  PIDS="$PIDS $!"
-done < "$SEL_TMP/heads.tsv"
-
-for pid in $PIDS; do
-  wait "$pid" || true
+fails=0
+for node in "${SEL_NODES[@]}"; do
+  if ! "$APP_DIR/bin/cops-collect" sel-clear "$node"; then
+    echo "[cops-sel-live] $node: service clear failed" >&2
+    fails=$((fails + 1))
+  fi
 done
-
-echo "[cops-sel-live] Verifying results and publishing an atomic snapshot..."
-set +e
-python3 - "$SEL_TMP" "$SNAPSHOT" "$ACTION" "$COLLECTION_DIR" <<'PYPATCH'
-import datetime
-import json
-import os
-import re
-import stat
-import sys
-import tempfile
-
-work_dir, snapshot_path, action, collection_dir = sys.argv[1:5]
-now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-
-def integer(value, default=None):
-    try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
-        return default
-
-def parse_event(content):
-    if not content or "SEL has no entries" in content:
-        return None
-    if re.search(r"log\s+area\s+(?:reset|cleared)|sel.*(?:reset|cleared)", content, re.I):
-        return None
-    parts = [part.strip() for part in content.split("|")]
-    if len(parts) < 6:
-        return None
-    timestamp = f"{parts[1]} {parts[2]}".strip()
-    sensor, description, state_value = parts[3], parts[4], parts[5]
-    combined = f"{description} {sensor}".lower()
-    if "deasserted" in state_value.lower():
-        severity = "Recovered"
-    elif "non-critical" in combined or "non critical" in combined:
-        severity = "Warning"
-    elif "critical" in combined:
-        severity = "Critical"
-    elif "warning" in combined:
-        severity = "Warning"
-    else:
-        severity = "Info"
-    return {
-        "record_id": parts[0],
-        "severity": severity,
-        "timestamp": timestamp,
-        "sensor": sensor,
-        "description": description,
-        "state": state_value,
-    }
-
-targets = []
-node_results = {}
-discovery_failures = 0
-
-for filename in sorted(os.listdir(work_dir)):
-    path = os.path.join(work_dir, filename)
-    if filename.endswith(".discovery.failed"):
-        discovery_failures += 1
-    if not filename.endswith(".targets"):
-        continue
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            node = line.strip()
-            if node and node not in targets:
-                targets.append(node)
-                node_results[node] = {
-                    "events": [], "raw_lines": [], "clear_rc": None, "verify_rc": None,
-                    "collect_rc": None, "remaining": None, "errors": [],
-                    "transport": "inband"
-                }
-
-for filename in sorted(os.listdir(work_dir)):
-    if not (filename.endswith(".txt") or filename.endswith(".err")):
-        continue
-    path = os.path.join(work_dir, filename)
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for raw_line in handle:
-            match = re.match(r"^(\S+):\s*(.*)$", raw_line.rstrip())
-            if not match:
-                continue
-            node, content = match.groups()
-            result = node_results.get(node)
-            if result is None:
-                continue
-            marker = re.match(r"^__COPS_(CLEAR_RC|VERIFY_RC|COLLECT_RC|REMAINING)__=(.*)$", content)
-            if marker:
-                field = marker.group(1).lower()
-                result[field] = integer(marker.group(2), marker.group(2).strip())
-                continue
-            event = parse_event(content)
-            if event is not None:
-                result["events"].append(event)
-                result["raw_lines"].append(content)
-            elif filename.endswith(".err") and content:
-                result["errors"].append(content[:240])
-
-with open(snapshot_path, encoding="utf-8") as handle:
-    snapshot = json.load(handle)
-nodes = snapshot.get("nodes")
-if nodes is None:
-    nodes = snapshot.get("data", {}).get("nodes", {})
-if not isinstance(nodes, dict):
-    raise RuntimeError("snapshot has no node map")
-
-# Name resolution uses ONLY explicit name facts recorded on each node —
-# inventory key, hostname, ssh_host, slurm_name.  There are deliberately no
-# string transforms: two different names are only the same machine when a
-# source field says so.
-aliases = {}
-for key, node_data in nodes.items():
-    values = [key]
-    if isinstance(node_data, dict):
-        values.extend(node_data.get(field) for field in
-                      ("hostname", "ssh_host", "slurm_name", "node"))
-    for value in values:
-        form = str(value or "").strip().lower()
-        if form:
-            aliases.setdefault(form, key)
-
-def resolve_node(target):
-    return aliases.get(str(target or "").strip().lower())
-
-succeeded = 0
-failed = 0
-patched = 0
-event_total = 0
-failure_details = []
-
-def write_json_atomic(value, path):
-    original = os.stat(path)
-    directory = os.path.dirname(path) or "."
-    fd, staging = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.",
-                                   suffix=".tmp", dir=directory)
-    try:
-        os.fchmod(fd, stat.S_IMODE(original.st_mode))
-        try:
-            os.fchown(fd, original.st_uid, original.st_gid)
-        except PermissionError:
-            pass
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(staging, path)
-    finally:
-        if os.path.exists(staging):
-            os.unlink(staging)
-
-import subprocess
-import concurrent.futures
-
-# The unified SEL service is the ONLY OOB fallback implementation: the
-# collector `sel`/`sel-clear` commands route through cops_svc_sel_read /
-# cops_svc_sel_clear, which re-check the agent first and then — only for
-# fallback-eligible failures — run the FreeIPMI OOB provider.  The service's own
-# store-publish is best-effort and will skip while this script holds the
-# collection lock, so the normalized payload returned here is patched into
-# the snapshot below by the same write path the agent leg uses.
-COLLECT_BIN = os.path.join(os.environ.get("COPS_APP_DIR", "/opt/COPS"),
-                           "bin", "cops-collect")
-
-def _envelope(text):
-    begin, end = "__COPS_JSON_BEGIN__", "__COPS_JSON_END__"
-    if begin not in text or end not in text:
-        return None
-    try:
-        return json.loads(text.split(begin, 1)[1].split(end, 1)[0])
-    except (ValueError, IndexError):
-        return None
-
-def _svc_call(canonical):
-    sub = "sel-clear" if action == "clear" else "sel"
-    argv = [COLLECT_BIN, sub, canonical] + ([] if action == "clear"
-                                           else ["--no-cache"])
-    try:
-        proc = subprocess.run(argv, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=240,
-                              env=os.environ.copy())
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return canonical, None, f"service launch failed: {error}"
-    env = _envelope(proc.stdout.decode("utf-8", errors="replace"))
-    if not isinstance(env, dict):
-        return canonical, None, "service returned no envelope"
-    return canonical, env, None
-
-def _sel_payload_from_service(data):
-    events = data.get("events") or []
-    # Provenance fields are authoritative from the service envelope — it
-    # always stamps source_type/transport/source_label; a missing field
-    # falls back to the generic "oob" marker, never an assumed transport.
-    return {
-        "status": "ok",
-        "entries": int(data.get("entries") or len(events)),
-        "critical": sum(e.get("severity") == "Critical" for e in events),
-        "warning": sum(e.get("severity") == "Warning" for e in events),
-        "events": events,
-        "source": data.get("source") or "sel_service",
-        "source_type": data.get("source_type") or "oob",
-        "transport": data.get("transport") or "oob",
-        "source_label": data.get("source_label") or "OOB",
-        "collected_at": data.get("collected_at") or now,
-        "clear_verified": bool(data.get("clear_verified")) if action == "clear" else False,
-        "raw": data.get("raw") or "",
-        "bounded": True,
-        "window": 50,
-        "count": len(events),
-    }
-
-for target in targets:
-    result = node_results[target]
-    canonical = resolve_node(target)
-    if action == "clear":
-        verified = result["clear_rc"] == 0 and result["verify_rc"] == 0
-        reason = "clear or verification marker missing"
-        if result["clear_rc"] not in (None, 0):
-            reason = f"clear rc={result['clear_rc']}"
-        elif result["verify_rc"] not in (None, 0):
-            reason = f"verification rc={result['verify_rc']} remaining={result['remaining']}"
-    else:
-        verified = result["collect_rc"] == 0
-        reason = "collection marker missing" if result["collect_rc"] is None else f"collection rc={result['collect_rc']}"
-
-    if canonical is None:
-        verified = False
-        reason = "node is not mapped to the active snapshot"
-
-    ipmi_path = os.path.join(collection_dir, "ipmi", f"{canonical}.json") if canonical else None
-    ipmi_record = None
-    if canonical and ipmi_path and os.path.isfile(ipmi_path):
-        try:
-            with open(ipmi_path, encoding="utf-8") as handle:
-                ipmi_record = json.load(handle)
-        except (OSError, ValueError) as error:
-            if verified:
-                verified = False
-                reason = f"persistent IPMI record is unreadable: {error}"
-    elif verified:
-        verified = False
-        reason = "persistent IPMI record is unavailable"
-
-    if verified:
-        events = result["events"]
-        critical = sum(event["severity"] == "Critical" for event in events)
-        warning = sum(event["severity"] == "Warning" for event in events)
-        sel_payload = {
-            "status": "ok",
-            "entries": len(events),
-            "critical": critical,
-            "warning": warning,
-            "events": events,
-            "source": "ipmi_inband_live_verified",
-            "source_type": "agent",
-            "transport": "local_ipmi",
-            "source_label": "AGENT",
-            "collected_at": now,
-            "clear_verified": action == "clear",
-            "raw": "\n".join(result["raw_lines"]) + ("\n" if result["raw_lines"] else ""),
-            "bounded": True,
-            "window": 50,
-            "count": len(events),
-        }
-        try:
-            ipmi_record["sel"] = sel_payload
-            write_json_atomic(ipmi_record, ipmi_path)
-        except (OSError, ValueError) as error:
-            verified = False
-            reason = f"persistent SEL update failed: {error}"
-
-    result["verified"] = verified
-    result["reason"] = reason
-    result["canonical"] = canonical
-    result["ipmi_path"] = ipmi_path
-    result["ipmi_record"] = ipmi_record
-    result["sel_payload"] = sel_payload if verified else None
-
-# --- Backend fallback pass -------------------------------------------------
-# Agent-failed targets get ONE retry through the unified service: it
-# re-checks the agent (cheap on a down agent), then applies its OOB
-# fallback eligibility rules.  Bounded parallelism keeps a mass agent
-# outage from turning into a serial OOB sweep.
-fallback_targets = [t for t in targets
-                    if not node_results[t]["verified"]
-                    and node_results[t]["canonical"] is not None]
-# Two slurm names can resolve to one canonical node — one service call each.
-fallback_canon = []
-for t in fallback_targets:
-    c = node_results[t]["canonical"]
-    if c not in fallback_canon:
-        fallback_canon.append(c)
-fallback_used = 0
-if fallback_canon:
-    print(f"[cops-sel-live] {len(fallback_canon)} agent-failed target(s): "
-          f"unified-service fallback pass...")
-    workers = min(8, len(fallback_canon))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        for canonical, env, err in pool.map(_svc_call, fallback_canon):
-            result = next((r for r in node_results.values()
-                           if r["canonical"] == canonical
-                           and not r["verified"]), None)
-            if result is None:
-                continue
-            if err is not None:
-                result["reason"] += f"; fallback: {err}"
-                continue
-            if not isinstance(env, dict) or not env.get("ok"):
-                msg = ((env or {}).get("error") or {}).get("message",
-                                                          "service failed")
-                result["reason"] += f"; fallback: {msg}"
-                continue
-            data = env.get("data") or {}
-            if action == "clear" and not data.get("clear_verified"):
-                result["reason"] += "; fallback: clear not verified"
-                continue
-            result["sel_payload"] = _sel_payload_from_service(data)
-            result["verified"] = True
-            result["fallback_source"] = data.get("source_type", "oob")
-            fallback_used += 1
-
-for target in targets:
-    result = node_results[target]
-    canonical = result["canonical"]
-    ipmi_path = result["ipmi_path"]
-    ipmi_record = result["ipmi_record"]
-    verified = result["verified"]
-    reason = result["reason"]
-
-    if verified:
-        sel_payload = result["sel_payload"]
-        events = sel_payload["events"]
-        if isinstance(ipmi_record, dict) and ipmi_path:
-            ipmi_record["sel"] = sel_payload
-            try:
-                write_json_atomic(ipmi_record, ipmi_path)
-            except (OSError, ValueError) as error:
-                verified = False
-                reason = f"persistent SEL update failed: {error}"
-        if verified:
-            node_data = nodes[canonical]
-            node_data["sel"] = sel_payload
-            bmc = node_data.get("bmc")
-            if isinstance(bmc, dict):
-                bmc["sel_count"] = len(events)
-            succeeded += 1
-            patched += 1
-            event_total += len(events)
-    if not verified:
-        failed += 1
-        detail = "; ".join(result["errors"][:2])
-        failure_details.append(f"{target}: {reason}" + (f" ({detail})" if detail else ""))
-        if canonical is not None and isinstance(nodes[canonical], dict):
-            old_sel = nodes[canonical].get("sel")
-            if not isinstance(old_sel, dict):
-                old_sel = {}
-            old_sel["status"] = "clear_failed" if action == "clear" else "refresh_failed"
-            old_sel["last_error"] = reason
-            old_sel["last_attempted_at"] = now
-            old_sel["fresh"] = False
-            nodes[canonical]["sel"] = old_sel
-            if isinstance(ipmi_record, dict) and ipmi_path:
-                persistent_sel = ipmi_record.get("sel")
-                if not isinstance(persistent_sel, dict):
-                    persistent_sel = {}
-                persistent_sel.update({
-                    "status": old_sel["status"], "last_error": reason,
-                    "last_attempted_at": now, "fresh": False,
-                })
-                ipmi_record["sel"] = persistent_sel
-                try:
-                    write_json_atomic(ipmi_record, ipmi_path)
-                except OSError as error:
-                    failure_details[-1] += f"; persistent failure marker not written: {error}"
-
-# Always publish status changes for attempted nodes, even when every target
-# failed. Atomic replacement prevents Shiny from reading partial JSON.
-write_json_atomic(snapshot, snapshot_path)
-
-print(f"[cops-sel-live] RESULT action={action} targets={len(targets)} succeeded={succeeded} failed={failed} patched={patched} events={event_total} fallback_used={fallback_used} discovery_failures={discovery_failures}")
-for detail in failure_details[:20]:
-    print(f"[cops-sel-live] FAILED {detail}")
-if len(failure_details) > 20:
-    print(f"[cops-sel-live] FAILED ... and {len(failure_details) - 20} more")
-
-if not targets or succeeded == 0:
-    raise SystemExit(1)
-if failed or discovery_failures:
-    raise SystemExit(2)
-raise SystemExit(0)
-PYPATCH
-result_rc=$?
-set -e
-
-if [ "$result_rc" -eq 0 ]; then
-  echo "[cops-sel-live] Done. Verified live SEL data published."
-elif [ "$result_rc" -eq 2 ]; then
-  echo "[cops-sel-live] Partial. Successful nodes were published; failures remain marked stale." >&2
-else
-  echo "[cops-sel-live] Failed. No node produced a verified live result." >&2
-fi
-exit "$result_rc"
+echo "[cops-sel-live] clear sweep complete: ${#SEL_NODES[@]} node(s), $fails failure(s)"
+exit $((fails > 0))

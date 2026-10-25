@@ -113,14 +113,14 @@ COPS_SITE_DEFAULTS <- list(
   # "0"/"false"/"no"/"off" disables the out-of-band control plane entirely.
   # Default enabled; per-node availability still requires a verified BMC
   # endpoint + credential binding + capability grant.  Transport is
-  # FreeIPMI over remote IPMI LAN — never in-band.
+  # FreeIPMI over remote IPMI LAN — in-band IPMI is purged entirely.
   oob_lanplus = "",
   # Out-of-band BMC collection mode.  "enabled" (default): the management-
   # side FreeIPMI collector is authoritative for sensor/FRU/SEL/chassis/
-  # identity data and no production path uses agent in-band IPMI.  "shadow"
-  # collects OOB records while the legacy agent in-band path remains
-  # authoritative (canary/compare window).  "disabled" is a migration-window
-  # compat mode only — no OOB collection runs.
+  # identity data.  In-band IPMI is purged — there is no agent lane.
+  # "shadow" collects OOB records under a parallel provenance (canary/
+  # compare window).  "disabled" runs no OOB collection — BMC data simply
+  # goes stale; nothing replaces it.
   oob_collection = "enabled",
   # Fleet sweep tunables: bounded worker fan-out, per-op timeout (s),
   # retry budget (transient codes only), per-BMC minimum interval (s),
@@ -138,11 +138,8 @@ COPS_SITE_DEFAULTS <- list(
   # FreeIPMI SDR cache directory for ipmi-sensors (-s/--sdr-cache-dir is
   # implicit via HOME; a managed dir keeps the cache owner-consistent).
   freeipmi_sdr_cache_dir = "/var/cache/cops-hpc-ops/freeipmi-sdr",
-  # SEL read source order.  "oob_first" (default): explicit SEL reads use
-  # the out-of-band FreeIPMI provider first.  Under oob_collection=enabled
-  # the agent in-band lane is skipped entirely; "agent_first"/"agent_only"
-  # remain only for the "shadow"/"disabled" migration window.
-  sel_source = "oob_first",
+  # SEL is OOB-only: every explicit SEL read/clear goes through the
+  # FreeIPMI provider — no agent lane, no source selection knob remains.
   # Embedded BMC console TLS posture.  FALSE (default): Chromium shows its
   # normal certificate warning for self-signed BMC certs — COPS never
   # silently bypasses BMC TLS.  TRUE is an explicit documented site policy
@@ -269,7 +266,6 @@ cops_site_env <- function() {
     oob_collection_circuit_failures = as.integer(
       Sys.getenv("COPS_OOB_COLLECTION_CIRCUIT_FAILURES", "0")),
     freeipmi_sdr_cache_dir = Sys.getenv("COPS_FREEIPMI_SDR_CACHE_DIR", ""),
-    sel_source = Sys.getenv("COPS_SEL_SOURCE", ""),
     bmc_console_insecure_tls = Sys.getenv("COPS_BMC_CONSOLE_INSECURE_TLS", ""),
     vnc_default_port = as.integer(Sys.getenv("COPS_VNC_DEFAULT_PORT", "0")),
     console_paste_max_bytes = as.integer(

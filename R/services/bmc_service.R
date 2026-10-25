@@ -29,16 +29,7 @@ cops_svc_bmc_status <- function(node, actor = NULL) {
   cops_ipmi_power(node, "stat", skip_auth = TRUE)
 }
 
-cops_svc_sel_read <- function(node, use_cache = TRUE) {
-  cops_collect_sel(node, use_cache = use_cache)
-}
-
-cops_svc_sel_clear <- function(node, actor) {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$sel.clear)) {
-    cops_audit_api_action(actor, node, "sel.clear", "api/v1/nodes/{n}/sel/clear", "denied")
-    return(list(ok = FALSE, output = "Permission denied: sel.clear required"))
-  }
-  res <- cops_collect_sel_clear(node)
-  cops_audit_api_action(actor, node, "sel.clear", "api/v1/nodes/{n}/sel/clear", if (isTRUE(res$ok)) "ok" else "error", res$output)
-  res
-}
+# SEL read/clear routes resolve cops_svc_sel_read / cops_svc_sel_clear from
+# R/services/sel_service.R directly — the unified OOB-only service enforces
+# its own oob.sel.* permissions, journals, and audits.  No wrapper here:
+# a second definition would silently shadow the service by load order.

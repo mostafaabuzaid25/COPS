@@ -14,7 +14,7 @@ This matrix records the expected architectural boundaries after the API-first mi
 | Slurm maintenance | Token-gated exporter action | Drain uses `State=DRAIN`; resume uses `State=UNDRAIN` | PASS | `bin/cops-exporter`, `R/services/slurm_service.R` |
 | GPU | HTTP exporter; local GPU command | `/api/v1/gpu` executes local bounded `nvidia-smi`; no normal SSH required | PASS | `bin/cops-exporter` |
 | Services | HTTP exporter, one bounded host request | `/api/v1/services?names=...`; legacy pdsh only in explicit legacy mode | PASS | `R/service_monitor.R`, `bin/cops-exporter` |
-| Live SEL | Exporter HTTP rather than pdsh | `GET /api/v1/sel`; token-gated verified `POST /api/v1/sel/clear` | PASS | `bin/cops-sel-discover`, `bin/cops-sel-fanout`, `bin/cops-exporter` |
+| Live SEL | FreeIPMI OOB only — agent in-band purged | `ipmi-sel` via `cops_svc_sel_read/clear` | PASS | `bin/cops-sel-live`, `bin/cops-oob-collect`, `bin/cops-collect` |
 | Merge | Atomic/current source evidence preserved | `cops_merge_collection()` publishes per-node and fleet snapshots with source state/timestamps | PASS | `R/collect.R` |
 | Missing worker semantics | No stale success masquerading as current | incomplete generations become `partial`; missing workers receive current failure evidence | PASS | `R/collect.R` |
 | Frontend | Render path does not execute raw infrastructure commands | Shiny consumes normalized snapshot/service objects; explicit actions are separately authorized | PASS | `R/api_client.R`, `R/app_server.R` |

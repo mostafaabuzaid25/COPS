@@ -23,6 +23,19 @@ external-system changes needing explicit approval, not verification
 gates.  Historical entries below that mention worktrees, canaries, or
 required live checks record past policy only.
 
+**Multi-agent coordination is mandatory.** Concurrent agents share
+this checkout: inspect `git status`/`git diff` and available agent
+handoffs/status at session start, after compaction, and before
+touching shared files or running shared-runtime verification; declare
+file/contract/test ownership and keep it disjoint; re-read files
+immediately before patching; never revert, overwrite, stage, or claim
+another agent's changes or restart their servers; rerun evidence when
+the source has moved; and report completed files, contract changes,
+verification/log paths, and outstanding work on handoff.  Absent
+status is not proof of inactivity — contested files stay untouched
+and the conflict is reported.  Full policy: `RULE.md` → Multi-agent
+coordination.
+
 ## Current architecture
 
 The runtime is **HTTP exporter first**.

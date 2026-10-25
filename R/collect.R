@@ -1153,18 +1153,11 @@ cops_process_raw_node_file <- function(path, inventory_users = NULL) {
     }
   }
 
-  ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
-  # Retired in-band lane: under oob_collection=enabled the per-domain ipmi
-  # record is owned by the FreeIPMI out-of-band collector — an agent payload
-  # (pre-migration agents still emit one) must never overwrite it.
-  oob_authoritative <- exists("cops_oob_collection_mode", mode = "function") &&
-    identical(cops_oob_collection_mode(), "enabled")
-  if (!oob_authoritative) {
-    previous_ipmi <- if (cops_fs_exists(ipmi_path)) tryCatch(
-      jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
-    ipmi_rec <- cops_ipmi_with_last_known(ipmi_rec, previous_ipmi)
-    cops_write_json_atomic(ipmi_rec, ipmi_path)
-  }
+  # The per-domain ipmi record is owned exclusively by the FreeIPMI
+  # out-of-band collector — in-band IPMI is purged, so an agent payload
+  # (which carries only the retired stub) is never written here under any
+  # collection mode.  ipmi_rec above is still consumed below for power
+  # state propagation into the ssh/merged records.
 
   # ----- SSH record ----------------------------------------------------------
   ssh_rec <- list(
@@ -4660,168 +4653,6 @@ cops_cached_sel <- function(node) {
   ))
 }
 
-#' Read a node's SEL through its Target Agent (legacy lane — retired agents
-#' report unsupported; the FreeIPMI OOB lane is authoritative).  Returns
-#' list(ok, raw, state, detail) — `state` is
-#' a normalized availability state on failure: agent_offline,
-#' not_supported, command_failed, timeout, authorization.
-cops_agent_sel_read <- function(node) {
-  url <- cops_agent_url_for_host(node, "/api/v1/sel")
-  tls <- tryCatch(cops_agent_tls(), error = function(e)
-                  list(ca = NULL, cert = NULL, key = NULL))
-  res <- cops_curl_get_json(url, token = cops_exporter_token(), timeout = 70L,
-                            ca = tls$ca, cert = tls$cert, key = tls$key)
-  if (!isTRUE(res$ok)) {
-    state <- if (grepl("timed out|timeout", cops_or_dash(res$output, ""),
-                       ignore.case = TRUE)) "timeout" else "agent_offline"
-    return(list(ok = FALSE, raw = "", state = state,
-                detail = cops_or_dash(res$output, "agent unreachable")))
-  }
-  out <- res$output
-  raw <- if (is.list(out)) cops_or_dash(out$raw, "") else cops_or_dash(out, "")
-  state <- if (is.list(out) && !is.null(out$state)) out$state else "ok"
-  list(ok = TRUE, raw = raw, state = cops_or_dash(state, "ok"),
-       detail = "")
-}
-
-#' Collect SEL for a single node — IN-BAND via the Target Agent only.
-#'
-#' If use_cache is TRUE, the merged snapshot is consulted first.  An
-#' unreachable agent yields an explicit agent_offline / unsupported state.
-#' This function is the AGENT leg of the SEL service — the source-agnostic
-#' read/fallback boundary lives in cops_svc_sel_read()
-#' (R/services/sel_service.R), which is what `cops-collect sel` invokes.
-#' Returns the same envelope expected by cops_sel_async_parse().
-cops_collect_sel <- function(node, use_cache = TRUE) {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-
-  if (isTRUE(use_cache)) {
-    cached <- cops_cached_sel(node)
-    if (!is.null(cached)) return(cached)
-  }
-
-  info <- cops_node_bmc_info(node)
-  if (is.null(info)) return(cops_error("not_found", "Node not found in inventory"))
-
-  res <- cops_agent_sel_read(info$hostname)
-  if (!isTRUE(res$ok)) {
-    if (identical(res$state, "timeout")) {
-      return(cops_error("timeout", "SEL collection timed out",
-                        "Agent did not respond within the SEL read window."))
-    }
-    if (identical(res$state, "unsupported") ||
-        identical(res$state, "not_supported")) {
-      return(cops_error("unsupported",
-                        "SEL unsupported on this node",
-                        cops_or_dash(res$detail,
-                                     "The agent SEL lane is retired; use the OOB FreeIPMI read.")))
-    }
-    return(cops_error("agent_offline",
-                      "Agent offline — in-band SEL unavailable",
-                      cops_or_dash(res$detail,
-                                   "No out-of-band provider is configured.")))
-  }
-  events <- cops_parse_sel_raw(res$raw)
-  crit <- sum(vapply(events, function(e) identical(e$severity, "Critical"), logical(1)))
-  warn <- sum(vapply(events, function(e) identical(e$severity, "Warning"), logical(1)))
-  list(ok = TRUE, data = list(
-    status = "ok",
-    events = events,
-    entries = length(events),
-    source = "ipmi_inband",
-    collected_at = cops_timestamp(),
-    critical = crit,
-    warning = warn
-  ))
-}
-
-#' Clear SEL for a single node through its agent, then re-collect it.
-cops_collect_sel_clear <- function(node) {
-  node <- cops_validate_node(node)
-  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
-
-  info <- cops_node_bmc_info(node)
-  if (is.null(info)) return(cops_error("not_found", "Node not found in inventory"))
-
-  # Preserve the node's current evidence before sending the destructive clear.
-  site <- cops_site()
-  archive_cmd <- sprintf("%s --snapshot %s --dest %s --node %s",
-    shQuote(file.path(site$app_dir, "bin", "cops-sel-archive")),
-    shQuote(file.path(COPS_MERGED_DIR, "all.json")),
-    shQuote(site$sel_archive_dir), shQuote(node))
-  archive_res <- exec_local_bash(archive_cmd)
-  if (archive_res$status != 0L) {
-    detail <- cops_first_meaningful(c(archive_res$stdout, archive_res$stderr))
-    return(cops_error("archive_failed", "SEL archive failed; clear was not attempted", detail))
-  }
-
-  # The agent's in-band clear already verifies erasure internally (the
-  # command returns success only once the log is confirmed empty apart from
-  # the expected reset record).
-  url <- cops_agent_url_for_host(info$hostname, "/api/v1/sel/clear")
-  tls <- tryCatch(cops_agent_tls(), error = function(e)
-                  list(ca = NULL, cert = NULL, key = NULL))
-  clear_res <- cops_curl_post_json(url, cops_exporter_token(), "{}",
-                                   raw = TRUE,
-                                   ca = tls$ca, cert = tls$cert, key = tls$key)
-  if (!isTRUE(clear_res$ok)) {
-    parsed <- if (is.list(clear_res$output)) clear_res$output else list()
-    detail <- cops_or_dash(parsed$error$message,
-                           cops_or_dash(clear_res$output,
-                                        "agent unreachable"))
-    status <- cops_or_dash(parsed$error$status, "")
-    if (identical(status, "authorization")) {
-      return(cops_error("authorization", "SEL clear not authorized", detail))
-    }
-    if (identical(status, "unsupported")) {
-      return(cops_error("unsupported", "SEL clear unsupported on this node",
-                        detail))
-    }
-    # Transport-level failure means the agent never executed the clear —
-    # the status must say so distinctly so the SEL service can decide
-    # whether an OOB fallback is safe (never clear twice).
-    if (grepl("timed out|timeout", detail, ignore.case = TRUE)) {
-      return(cops_error("timeout",
-                        "SEL clear timed out — the agent may still be running it",
-                        detail))
-    }
-    if (grepl("failed to connect|could not resolve|couldn't connect|connection refused|no route|unreachable",
-              detail, ignore.case = TRUE)) {
-      return(cops_error("agent_offline",
-                        "Agent offline — in-band SEL clear unavailable", detail))
-    }
-    return(cops_error("command_failed", "SEL clear failed", detail))
-  }
-
-  # Re-read for fresh events (the clear already verified erasure agent-side;
-  # this read refreshes the operator-facing data).
-  last_result <- cops_collect_sel(node, use_cache = FALSE)
-  if (isTRUE(last_result$ok)) {
-    events <- last_result$data$events %||% list()
-    actionable <- Filter(function(event) {
-      text <- paste(cops_or_dash(event$description, ""), cops_or_dash(event$sensor, ""))
-      !grepl("log[[:space:]]+area[[:space:]]+(reset|cleared)|sel.*(reset|cleared)",
-             text, ignore.case = TRUE)
-    }, events)
-    if (!length(actionable)) {
-      last_result$data$clear_verified <- TRUE
-      return(last_result)
-    }
-    return(cops_error("verification_failed",
-                      "SEL clear could not be verified",
-                      sprintf("%d SEL record(s) remained after clear.",
-                              length(actionable))))
-  }
-  # The agent verified the clear; a failed re-read is reported but does not
-  # pretend the clear failed.
-  list(ok = TRUE, data = list(
-    status = "ok", events = list(), entries = 0,
-    source = "ipmi_inband", collected_at = cops_timestamp(),
-    clear_verified = TRUE, reread_failed = TRUE,
-    critical = 0, warning = 0))
-}
-
 #' Format a list of SEL events as a CSV string.
 cops_sel_events_csv <- function(events) {
   csv_escape <- function(x) {
@@ -4859,7 +4690,7 @@ cops_collect_sel_export <- function(node, use_cache = TRUE) {
     }
   }
 
-  res <- cops_collect_sel(node, use_cache = FALSE)
+  res <- cops_svc_sel_read(node, use_cache = FALSE)
   if (!isTRUE(res$ok)) return(res)
   list(ok = TRUE, data = list(csv = cops_sel_events_csv(res$data$events)))
 }

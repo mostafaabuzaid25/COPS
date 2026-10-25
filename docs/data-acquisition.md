@@ -29,7 +29,7 @@ The same OOB plane serves explicit **control** operations: `CopsOobProvider` (`R
 | Agent update / reboot / shutdown | cops-updater API :3837 (mTLS) | Fixed ops locally on that node | Current default |
 | Hardware/BMC telemetry ("ipmi") | `bin/cops-oob-collect` → `CopsFreeIpmiAdapter` | Management-side FreeIPMI over remote IPMI 2.0 LAN to bound BMC | Current default |
 | Chassis power action | `cops_oob_exec` → `ipmipower` | FreeIPMI over remote IPMI 2.0 LAN to bound BMC (operator-gated) | Current default |
-| SEL read / verified clear | Agent `GET /api/v1/sel`, `POST /api/v1/sel/clear` | Agent runs local in-band IPMI | Current default |
+| SEL read / verified clear | `ipmi-sel` via CopsFreeIpmiAdapter | Management host -> BMC LAN (OOB-only) | Current default |
 | BMC out-of-band control | `CopsOobProvider` → `ipmipower`/`ipmi-sel`/`ipmiconsole` | Explicit operator actions only: power, SEL clear, SOL | Control plane only |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Managed node telemetry | Target Agent HTTP(S) API | Agent on node | Only channel — SSH/pdsh retired |
@@ -258,9 +258,9 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 COPS re-reads the exporter state after an action and refreshes the Slurm snapshot so the confirmed scheduler state is visible globally.
 
-## Hardware / in-band IPMI
+## Hardware / out-of-band IPMI
 
-Hardware management is **in-band**: facts are produced on each host by its
+Hardware management is **out-of-band**: BMC facts are produced by the management-side FreeIPMI collector; OS facts on each host by its
 Target Agent — never by a management-side client reaching a BMC.
 
 ### Agent hardware API
@@ -317,7 +317,7 @@ One SEL service fronts two paths — `CopsSelService`
 (`R/services/sel_service.R`):
 
 - `GET /api/v1/sel` on the node agent is the primary read (bounded
-  recent window, in-band IPMI);
+  recent window, OOB IPMI);
 - `POST /api/v1/sel/clear` (token-gated, verified by re-read) is the
   primary clear;
 - when the agent cannot serve the operation, the service may fall back
@@ -422,7 +422,7 @@ Current failures remain current failures. Older successful evidence may be retai
 
 1. Prefer **provider/API boundaries** over adding new command execution to Shiny.
 2. Execute Linux and Slurm inspection **locally on the managed system's exporter**.
-3. Keep all hardware access in-band on the node agent — the only
+3. Keep all BMC access out-of-band via the FreeIPMI collector — the only
    management-side BMC transport is the dedicated out-of-band provider
    (`R/services/oob_service.R`), which serves explicit operator control
    actions exclusively and is forbidden as a telemetry/freshness source.
@@ -440,6 +440,6 @@ Current failures remain current failures. Older successful evidence may be retai
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)
 - [Slurm](slurm.md)
 - [GPU Monitoring](gpu.md)

@@ -5,7 +5,7 @@
 <text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
 <tspan x="20" dy="0">NodeProvider  -&gt; cops-exporter HTTP</tspan>
 <tspan x="20" dy="18">SlurmProvider -&gt; head-node exporter HTTP</tspan>
-<tspan x="20" dy="18">HardwareProvider -&gt; node agent /api/v1/hardware/* (in-band)</tspan>
+<tspan x="20" dy="18">HardwareProvider -&gt; node agent /api/v1/hardware/* (OOB)</tspan>
 <tspan x="20" dy="18">SnmpProvider  -&gt; switch / PDU / UPS / environment</tspan>
 </text>
 </svg>

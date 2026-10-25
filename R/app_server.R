@@ -6662,8 +6662,8 @@ server <- function(input, output, session) {
       do_power(act)
     } else if (act$type == "sel_clear") {
       # Unified SEL clear: cops-collect sel-clear -> cops_svc_sel_clear()
-      # chooses exactly one provider (OOB-primary; agent only when the
-      # agent provably never executed).  Journal + audit regardless.
+      # runs exactly one OOB FreeIPMI clear (the provider archives,
+      # journals, audits, and verifies).  Journal + audit regardless.
       actor <- cops_or_dash(session_user(), "")
       cops_audit_log("sel_clear", target = act$node, result = "initiated",
                     reason = "confirmed", actor = actor,

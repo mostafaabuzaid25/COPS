@@ -2,7 +2,7 @@
 
 **Cluster Operations Platform & Services**
 
-COPS is an HPC and GPU data-center operations platform built around a cache-driven R/Shiny frontend, native node exporters, independent in-band hardware collection, Slurm integration, guarded maintenance actions, notifications, reports, and topology views.
+COPS is an HPC and GPU data-center operations platform built around a cache-driven R/Shiny frontend, native node exporters, independent out-of-band hardware collection, Slurm integration, guarded maintenance actions, notifications, reports, and topology views.
 
 The current runtime architecture is **API-first**:
 
@@ -40,7 +40,7 @@ Browser
    |
    +-- HTTP --> node agent -------------> local Linux commands
    +-- HTTP --> Slurm head agent --------> local Slurm CLI
-   +-- HTTP --> node agent hw API -------> OS-native + in-band IPMI
+   +-- HTTP --> node agent hw API -------> OS-native + out-of-band IPMI
 ```
 
 The frontend host is not a compute jump host and does not run collectors.
@@ -76,7 +76,7 @@ COPS service -> BMC binding + credential profile -> FreeIPMI adapter
 
 ## Data collection
 
-COPS keeps independent evidence domains for hardware (in-band), OS/node telemetry, and Slurm.
+COPS keeps independent evidence domains for hardware (out-of-band), OS/node telemetry, and Slurm.
 
 ### Node telemetry
 
@@ -120,7 +120,7 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 not `State=RESUME`.
 
-### Hardware (in-band)
+### Hardware (out-of-band)
 
 Hardware telemetry is produced out-of-band by the management-side
 FreeIPMI collector (`bin/cops-oob-collect`) against each asset's bound
@@ -158,7 +158,7 @@ The intended provider model is:
 ```text
 NodeProvider     -> node agent HTTP(S)
 SlurmProvider    -> head-node agent HTTP
-HardwareProvider -> agent /api/v1/hardware/* (in-band per node)
+HardwareProvider -> agent /api/v1/hardware/* (out-of-band per node)
 SnmpProvider     -> switches / PDUs / UPSs / environmental devices
 ```
 
@@ -184,7 +184,7 @@ COPS separates monitoring from privileged operations.
 Examples of explicit action workflows include:
 
 - Slurm drain/resume
-- Chassis power on/off/reset/cycle/status (in-band via node agent)
+- Chassis power on/off/reset/cycle/status (out-of-band via node agent)
 - SEL refresh/clear
 - SSH terminal
 - vendor console workflows
@@ -202,7 +202,7 @@ Key invariants include:
 - the browser-facing frontend is not a collection jump host;
 - Shiny does not execute raw infrastructure commands from render paths;
 - exporter POST actions require authentication/token controls and fail closed when unconfigured;
-- no BMC credentials exist on the management host — all hardware access is in-band on each node; legacy credential files are inert;
+- no BMC credentials exist on the management host — all hardware access is out-of-band on each node; legacy credential files are inert;
 - process telemetry excludes argv/environment secrets;
 - legacy SSH collection cannot become a silent fallback;
 - Time Machine/historical evidence cannot authorize live actions.
@@ -233,7 +233,7 @@ Managed Linux nodes require the native `cops-exporter` to be deployed manually/a
 | [Data Flow](docs/data-flow.md) | End-to-end publication path |
 | [API-First Migration](docs/api-migration.md) | Current migration state and remaining cleanup |
 | [Slurm](docs/slurm.md) | Scheduler collection/actions |
-| [Hardware / in-band IPMI](docs/ipmi.md) | In-band hardware telemetry and power |
+| [Hardware / out-of-band IPMI](docs/ipmi.md) | In-band hardware telemetry and power |
 | [GPU Monitoring](docs/gpu.md) | GPU exporter path |
 | [Network Topology](docs/network-topology.md) | Current network evidence/model |
 | [Notifications](docs/notifications.md) | Notification engine |

@@ -184,7 +184,7 @@ availability state rather than data.
 
 ### Meaning
 
-Hardware is collected **in-band** on each node by its Target Agent — there
+BMC hardware is collected **out-of-band** by the management-side FreeIPMI collector — there
 BMC access is management-side FreeIPMI only (no Redfish, no raw
 IPMI). If the agent is unreachable, hardware is honestly unavailable:
 
@@ -231,7 +231,7 @@ Chassis power is an OOB control-plane op — `cops_oob_exec` →
 2. the action's recorded availability reason (`bmc_not_mapped`,
    `credential_missing`, `unreachable`, `oob_not_configured`, ...);
 3. Slurm drain/job safety evidence and confirmation binding;
-4. whether the host is powered off — in-band power-ON is impossible
+4. whether the host is powered off — power-ON still works via the OOB control plane
    (the agent is off too); use the explicit OOB power control in the
    drawer, which substitutes only the agent-liveness check while keeping
    drain/zero-jobs/fresh-evidence requirements.
@@ -274,13 +274,13 @@ If the node exporter is stale/unreachable, dependent service state should become
 
 ## Live SEL unavailable
 
-Current in-band SEL path uses exporter HTTP:
+Current SEL path is out-of-band FreeIPMI only:
 
 ```bash
 curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/sel
 ```
 
-SEL reads run through `CopsSelService` with a configurable transport order (`site$sel_source` / `COPS_SEL_SOURCE`): `oob_first` (**default** — LANplus `sel elist` against the verified BMC endpoint first, agent in-band read as fallback), `agent_first` (legacy order), `oob_only`, `agent_only`. The order exists because the in-band `ipmitool -I open` path can block for tens of seconds on some BMCs; SEL reads are operator-initiated only, so LANplus-first never becomes BMC polling. Nodes without a verified BMC endpoint or `oob.sel.read` grant transparently fall back to the agent under the `*_first` orders. SEL clear remains agent-first (the agent leg archives evidence); LANplus `sel clear` runs only when the agent provably never executed — with confirmation, Jobs journaling, an archive-first discipline, and a post-clear refresh. The SEL tab's source badge shows `AGENT` or `OOB LANPLUS`; diagnostics retain both attempts when both fail. OOB failure codes: `bmc_address_missing`, `credential_missing`, `lanplus_unreachable`, `lanplus_authentication_failed`, `operation_timeout`, `permission_denied`. The drawer's SEL job waits out both transports (140 s) — a `sel_unavailable` error names both legs (`oob: … | agent: …`), never a bare timeout while a fallback is still running.
+SEL reads run through `CopsSelService` — OOB-only.  Every explicit SEL read is one `ipmi-sel` session against the verified BMC endpoint (requires `oob.sel.read`); a failure is reported honestly — there is no agent lane and no fallback.  SEL clear is one OOB `ipmi-sel --clear` (requires `oob.sel.clear`) with archive-first evidence preservation, Jobs journaling, and one post-clear verification read; an executed-but-unprovable clear reports `sel_clear_unverified`, never a fabricated empty SEL.  The SEL tab's source badge shows `OOB FREEIPMI` for new records (historical agent records keep their `AGENT` label).  OOB failure codes: `bmc_not_mapped`, `credential_missing`, `unreachable`, `connection_timeout`, `authentication_failed`, `insufficient_privilege`, `bmc_busy`, `unsupported_capability`, `permission_denied`.
 
 A clear has three outcomes: `cleared` (verified by re-read), `sel_clear_unverified` (the command executed or may have — a timeout counts — but verification failed or found records remaining), and `sel_clear_failed` (no provider executed). `sel_clear_unverified` never publishes `events = []`: the previous record stays marked `unknown_after_clear`, the SEL tab shows `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL, and **no automatic retry runs on any provider** — investigate manually, then REFRESH SEL to reconcile. Audit distinguishes `sel.clear.executed` / `sel.clear.verified` / `sel.clear.unverified` / `sel.clear.failed`.
 
@@ -452,5 +452,5 @@ Rscript --vanilla tests/test-docs.R
 - [Configuration](configuration.md)
 - [Collectors](collectors.md)
 - [Slurm](slurm.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)
 - [GPU Monitoring](gpu.md)

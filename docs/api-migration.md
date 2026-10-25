@@ -45,7 +45,7 @@ Unreachable/missing/stale evidence must remain explicit. No API layer may manufa
 | `bin/cops-updater` | Root HTTPS+mTLS broker (:3837) — fixed privileged ops + pip updates |
 | `bin/cops-exporter` | Compatibility wrapper → `cops-agent` (transitional) |
 | `bin/cops-collect-http` | Fleet agent snapshot collection (verified HTTPS only) |
-| `bin/cops-sel-discover` / `bin/cops-sel-fanout` | Live SEL over verified-HTTPS agent |
+| `bin/cops-sel-discover` / `bin/cops-sel-fanout` | DELETED — in-band SEL lane purged; SEL is OOB-only |
 | `R/identity/` | Agent/Asset Registry + Identity Resolver (SQLite) |
 | `R/agent_store.R` | Enrollment tokens, CA, heartbeats, update jobs |
 | Shiny | UI/client of normalized backend objects and snapshot |

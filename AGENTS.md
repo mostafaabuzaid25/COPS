@@ -99,6 +99,22 @@ source copies for either.  Do not automatically `git commit` / `push` /
 `merge` / `rebase`. Make the changes, show diff/status, leave the final
 commit to the user unless explicitly requested.
 
+### Multi-agent coordination
+
+Coordinate before acting: at session start, after compaction, before
+touching files another agent may own, before shared-runtime
+verification, and before any authorized commit — inspect `git status`/
+`git diff` and available agent handoffs/status, declare your files,
+contracts, and test/runtime ownership, and keep ownership disjoint.
+Re-read a file right before patching; never revert, overwrite, stage,
+or claim others' changes; never stop their servers or duplicate their
+in-flight tests; rerun verification when the source has moved since
+reported evidence.  On handoff, report completed files, contract
+changes, verification/log paths, and outstanding work.  Absent status
+is not proof of inactivity — if ownership is contested or unclear, take
+only clearly disjoint work and report the conflict.  Full policy:
+`RULE.md` → Multi-agent coordination.
+
 ### R development
 
 - use `pkgskill` and other relevant available coding skills
@@ -223,7 +239,7 @@ python3 tests/test_edge_substitution.py          # cops-api /cops-agent.sh value
 python3 tests/test_edge_concurrency.py           # edge listener burst/stalled-sender/TLS concurrency
 python3 tests/test_edge_progress.py              # native bootstrap-progress journal path (no Rscript spawn)
 python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist + fresh-node setup tests
-python3 tests/test_agent_bmc_detect.py           # in-band BMC-IP detection parse/cache (ipmitool stubbed)
+python3 tests/test_agent_bmc_detect.py           # BMC-IP detection — cache-only, no in-band IPMI
 bash tests/test-fresh-node-e2e.sh               # sandboxed clean-slate install E2E (unshare+bwrap; skips w/ 77)
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
@@ -331,7 +347,7 @@ fleet rollout — that requires separate approval.
 - Long-running actions (power, Slurm drain/resume, host reboot/shutdown) run
   as detached background jobs (`cops_start_background()` + poll helpers in
   `R/api_client.R`); never block the Shiny event loop on agent HTTP or
-  ipmitool.
+  FreeIPMI sessions.
 
 ## Profile, placement and theme invariants
 
@@ -692,7 +708,7 @@ journalctl -u cops-hpc-ops-websockify -f
 | Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | Target Agent API | **deleted** — `bin/cops-collect-one-node`/`cops-collect-parallel`/`COPS_SSH_PROBE` removed; `--ssh`/`--ipmi` refuse with a retirement error; `cops-collect --nodes` is the agent sweep | Removed |
 | Slurm data | exporter `GET /slurm` | same | none | Migrated |
 | Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
-| Hardware power/SEL | management-side OOB (retired) | agent `/api/v1/hardware/*` + `/api/v1/sel` | in-band only: `ipmitool -I open` on each node; no Redfish/LANplus/network IPMI | Migrated |
+| Hardware power/SEL | agent in-band (retired+purged) | management-side FreeIPMI OOB (`bin/cops-oob-collect`, `cops_oob_exec`, CopsSelService) | in-band removed entirely — no agent lane, no fallback; honest `unreachable` on LAN loss | Purged |
 | Console/Terminal | direct SSH/tmux | `R/services/console_service.R` | requires `console.open` permission | Migrated |
 | Agent installation | `bin/cops-exporter-install` pushed binary/service | `install.sh` pip bootstrap (manual, per-node) | deleted; keyed pip index + `cops-agent setup` enrollment | Migrated |
 | Legacy SSH transport | `cops_transport_ssh()` | deleted | none — API-first only | Removed |
@@ -1008,7 +1024,7 @@ journalctl -u cops-hpc-ops-websockify -f
   operator adjudication.
 - Agent→inventory synchronization: `cops_inventory_live_sync()`
   (R/inventory_live_sync.R) binds live agents to committed inventory
-  rows by exact normalized in-band BMC IP — never hostname/alias.
+  rows by exact normalized BMC IP — never hostname/alias.
   `cops_inventory_runtime_facts()` (R/collect.R, called from
   `cops_merge_collection()`) records agent-reported BMC facts as
   registry asset fields/provenance, and `cops_inventory_frame()`

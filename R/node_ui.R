@@ -1159,7 +1159,7 @@ cops_sel_source_badge <- function(result) {
   if (!nzchar(src)) return(NULL)
   label <- switch(src,
     agent = "SOURCE: AGENT",
-    oob   = "SOURCE: OOB LANPLUS",
+    oob   = "SOURCE: OOB FREEIPMI",
     toupper(paste("SOURCE:", src)))
   kind <- if (identical(src, "oob")) "warn" else "info"
   detail <- cops_or_dash(data$source_label, cops_or_dash(data$transport, ""))

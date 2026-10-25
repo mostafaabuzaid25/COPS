@@ -1300,7 +1300,6 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   # --stat) under enabled/shadow collection mode; the agent endpoint
   # below is a legacy fallback for pre-migration agents only.
   internal_stat <- isTRUE(skip_auth) && identical(cmd, "stat")
-  if (internal_stat) oob <- FALSE
   if (!internal_stat &&
       !identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
@@ -1308,13 +1307,9 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
                 interlock_reason = "auth_mode_locked"))
   }
 
-  # Under oob_collection=enabled ALL BMC power is the out-of-band control
-  # plane (FreeIPMI ipmipower) — the agent in-band path is retired, so a
-  # powered-off host can still be powered on.  `oob_effective` folds the
-  # operator's explicit oob=TRUE choice with the retired-transport default.
-  oob_effective <- isTRUE(oob) ||
-    (exists("cops_oob_collection_mode", mode = "function") &&
-     identical(cops_oob_collection_mode(), "enabled"))
+  # ALL BMC power is the out-of-band control plane (FreeIPMI ipmipower) —
+  # in-band IPMI is purged, so a powered-off host can still be powered on.
+  oob_effective <- TRUE
 
   if (cmd != "stat") {
     if (oob_effective) {
@@ -1387,72 +1382,8 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
     }
   }
 
-  # LEGACY PATH (oob_collection shadow/disabled only): map power commands to
-  # agent chassis-power actions — `stat` GETs /api/v1/hardware/power and
-  # mutations POST to it.  This endpoint exists only on pre-migration agents;
-  # once the fleet upgrades, this branch can never succeed — the OOB plane
-  # above is the production path.
-  agent_action <- switch(cmd,
-    "on"     = "on",
-    "off"    = "off",
-    "reset"  = "reset",
-    "stat"   = "status",
-    "cycle"  = "cycle",
-    cmd)
-
-  tls <- cops_agent_tls()
-  timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
-  if (identical(agent_action, "status")) {
-    url <- cops_agent_url_for_host(key, "/api/v1/hardware/power")
-    res <- cops_curl_get_json(url, token = cops_exporter_token(),
-                              timeout = timeout_s,
-                              ca = tls$ca, cert = tls$cert, key = tls$key)
-    if (!isTRUE(res$ok)) {
-      state <- if (grepl("timed out|timeout", cops_or_dash(res$output, ""),
-                         ignore.case = TRUE)) "timeout" else "agent_offline"
-      return(list(ok = FALSE,
-                  command = paste("agent power", cmd, key),
-                  output = cops_or_dash(res$output, "agent unreachable"),
-                  state = state, exit_code = -1L))
-    }
-    out <- res$output
-    # Envelope-unwrapped entry: {ok, source, data:{state,raw}, provenance}.
-    payload <- if (is.list(out) && is.list(out$data)) out$data else list()
-    raw_state <- cops_or_dash(payload$state,
-                              cops_or_dash(out$state, ""))
-    power <- cops_ipmi_power_state(cops_or_dash(payload$raw, ""), raw_state)
-    return(list(ok = TRUE,
-                command = paste("agent power", cmd, key),
-                output = if (is.list(out)) jsonlite::toJSON(out, auto_unbox = TRUE) else as.character(out),
-                state = power, exit_code = 0L))
-  }
-
-  url <- cops_agent_url_for_host(key, "/api/v1/hardware/power")
-  body <- jsonlite::toJSON(list(action = agent_action), auto_unbox = TRUE)
-  res <- cops_curl_post_json(url, cops_exporter_token(), as.character(body),
-                             raw = TRUE, timeout = timeout_s,
-                             ca = tls$ca, cert = tls$cert, key = tls$key)
-  output <- if (is.list(res$output)) {
-    cops_or_dash(res$output$detail,
-                 cops_or_dash(res$output$message,
-                              jsonlite::toJSON(res$output, auto_unbox = TRUE)))
-  } else {
-    cops_or_dash(res$output, "")
-  }
-  if (!isTRUE(res$ok)) {
-    state <- if (grepl("timed out|timeout", output, ignore.case = TRUE)) "timeout"
-             else if (grepl("not.supported|unsupported", output, ignore.case = TRUE)) "not_supported"
-             else "agent_offline"
-    return(list(ok = FALSE,
-                command = paste("agent power", cmd, key),
-                output = if (nzchar(output)) output else "agent unreachable",
-                state = state, exit_code = -1L))
-  }
-  list(ok = TRUE,
-       command = paste("agent power", cmd, key),
-       output = output,
-       state = "commanded",
-       exit_code = 0L)
+  # Unreachable: every command returned inside the OOB branches above.
+  # The agent in-band power path is purged — there is no non-OOB dispatch.
 }
 
 # --- SOL console (Serial-over-LAN) -------------------------------------------

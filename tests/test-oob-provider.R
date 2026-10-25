@@ -569,7 +569,6 @@ scan_code <- function(path) {
 telemetry_files <- c("R/collect.R", "bin/cops-collect-http",
                      "bin/cops-refresh-node", "bin/cops-refresh",
                      "R/telemetry.R", "bin/cops-sel-live",
-                     "bin/cops-sel-discover", "bin/cops-sel-fanout",
                      "R/monitoring_integration.R")
 for (p in telemetry_files) {
   src <- scan_code(p)
