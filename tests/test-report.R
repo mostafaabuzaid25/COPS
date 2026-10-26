@@ -146,7 +146,7 @@ assert(grepl('"COPS_Data_Center_Report_Latest.pdf"', report_ui, fixed = TRUE),
        "Report Center must expose the finished data center PDF")
 assert(grepl("cops_reports_page_ui", report_ui, fixed = TRUE),
        "central Report Center UI is missing")
-assert(grepl('actionButton("regenerate_reports"', report_ui, fixed = TRUE),
+assert(grepl('cops_action_button("regenerate_reports"', report_ui, fixed = TRUE),
        "Report Center must provide an explicit regeneration control")
 assert(!grepl('downloadButton("export_report_btn"', report_ui, fixed = TRUE),
        "data center HTML export must not depend on a Shiny session download binding")

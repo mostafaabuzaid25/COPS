@@ -1,9 +1,12 @@
 #!/usr/bin/env Rscript
 
 # Opt-in telemetry push ingestion: edge-spooled raw node records must land
-# in collection/ipmi|ssh/<host>.json through the same splitter the pull
+# in collection/ssh/<host>.json through the same splitter the pull
 # sweep uses — delete-on-success only, publish under the merge lease as
-# scheduled work.
+# scheduled work.  The ipmi/ per-domain file is owned exclusively by the
+# OOB FreeIPMI collector — an agent payload must never write it (in-band
+# IPMI is retired), though ipmi power state still propagates into the
+# agent-owned ssh record.
 
 repo <- getwd()
 tmp <- tempfile("cops-telemetry-drain-")
@@ -119,15 +122,19 @@ expect_equal(nrow(left), 1L, "only the failed payload stays queued")
 expect_equal(left$attempts, 1L, "failed payload attempts counter bumped")
 expect(grepl("node-err", left$payload), "failed payload is the node-err record")
 
-# The applied record wrote both domain files via cops_process_raw_node_file.
-ipmi <- jsonlite::fromJSON(file.path(COPS_IPMI_DIR, "node-a.json"),
-                           simplifyVector = FALSE)
+# The applied record wrote the agent-owned ssh/ domain file via
+# cops_process_raw_node_file — and ONLY that domain: ipmi/<host>.json is
+# the OOB collector's exclusive surface, so the push path must not create
+# it even when the payload carries a retired ipmi block.
+expect(!file.exists(file.path(COPS_IPMI_DIR, "node-a.json")),
+       "agent push never writes ipmi/<host>.json — OOB collector owns it")
 ssh <- jsonlite::fromJSON(file.path(COPS_SSH_DIR, "node-a.json"),
                           simplifyVector = FALSE)
-expect_equal(ipmi$hostname, "node-a", "pushed record lands in ipmi/<host>.json")
-expect_equal(ipmi$collected_at, NOW,
-             "staleness stamps from agent collected_at, not write time")
 expect_equal(ssh$hostname, "node-a", "pushed record lands in ssh/<host>.json")
+expect_equal(ssh$collected_at, NOW,
+             "staleness stamps from agent collected_at, not write time")
+expect_equal(ssh$power, "on",
+             "agent ipmi power state still propagates into the ssh record")
 expect_equal(ssh$utilization$cpu_utilization_pct, 12.5,
              "agent utilization block survives the push path")
 
@@ -171,20 +178,14 @@ expect_equal(applied3, 1L, "sparse pushed record drains without crashing")
 left3 <- cops_registry_query(con, "SELECT COUNT(*) c FROM telemetry_queue")$c
 expect_equal(left3, 0L, "queue is empty after the sparse record drains")
 
-sparse_ipmi <- jsonlite::fromJSON(
-  file.path(COPS_IPMI_DIR, "node-sparse.json"), simplifyVector = FALSE)
+expect(!file.exists(file.path(COPS_IPMI_DIR, "node-sparse.json")),
+       "sparse agent record never writes ipmi/<host>.json either")
 sparse_ssh <- jsonlite::fromJSON(
   file.path(COPS_SSH_DIR, "node-sparse.json"), simplifyVector = FALSE)
-expect_equal(sparse_ipmi$hostname, "node-sparse",
-             "sparse record lands in ipmi/<host>.json")
-expect_equal(sparse_ipmi$state, "collected",
-             "sparse record with power=on still collects")
-expect_equal(sparse_ipmi$raw_stdout, "",
-             "absent power_stdout_b64 degrades to empty raw_stdout")
-expect_equal(sparse_ipmi$sdr$status, 255L,
-             "absent sdr_status degrades to the 255 sentinel")
 expect_equal(sparse_ssh$hostname, "node-sparse",
              "sparse record lands in ssh/<host>.json")
+expect_equal(sparse_ssh$power, "on",
+             "sparse ipmi power state still propagates into the ssh record")
 expect_equal(sparse_ssh$state, "failed",
              "sparse ssh probe degrades to a failed state, not a crash")
 expect(nzchar(cops_or_dash(sparse_ssh$ssh_status, "")),
@@ -195,10 +196,12 @@ expect(nzchar(cops_or_dash(sparse_ssh$ssh_status, "")),
 push(list(hostname = "node-bare", collected_at = NOW))
 applied4 <- cops_agent_telemetry_drain(con = con)
 expect_equal(applied4, 1L, "record with no ipmi/ssh blocks drains")
-bare_ipmi <- jsonlite::fromJSON(
-  file.path(COPS_IPMI_DIR, "node-bare.json"), simplifyVector = FALSE)
-expect_equal(bare_ipmi$state, "missing_bmc",
-             "absent ipmi block degrades to missing_bmc")
+expect(!file.exists(file.path(COPS_IPMI_DIR, "node-bare.json")),
+       "absent ipmi block never creates an ipmi domain file")
+bare_ssh <- jsonlite::fromJSON(
+  file.path(COPS_SSH_DIR, "node-bare.json"), simplifyVector = FALSE)
+expect_equal(bare_ssh$state, "failed",
+             "absent ssh block degrades to a failed agent record, not a crash")
 
 # --- Empty queue: no-op that never reaches the merge lease --------------------
 # The fast refresh loop drains every INTERVAL tick — an empty spool must be

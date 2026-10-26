@@ -30,6 +30,8 @@ source(file.path(repo, "R", "audit", "audit_logger.R"))
 source(file.path(repo, "R", "services", "monitoring_service.R"))
 source(file.path(repo, "R", "services", "slurm_service.R"))
 source(file.path(repo, "R", "services", "bmc_service.R"))
+source(file.path(repo, "R", "services", "oob_service.R"))
+source(file.path(repo, "R", "services", "sel_service.R"))
 source(file.path(repo, "R", "cache.R"))
 source(file.path(repo, "R", "zz_console.R"))
 source(file.path(repo, "R", "services", "console_service.R"))
@@ -116,7 +118,10 @@ expect_match(power_res$output, "Permission denied", "power denial is explicit")
 
 clear_res <- cops_svc_sel_clear("node1", "guest")
 expect(!clear_res$ok, "unauthorized user cannot clear SEL")
-expect_match(clear_res$output, "Permission denied", "SEL clear denial is explicit")
+# SEL clear is OOB-only: the denial surfaces through the cops_error envelope
+# (error$detail carries the provider's "Permission denied: oob.sel.clear").
+expect_match(paste(clear_res$error$message, clear_res$error$detail),
+             "Permission denied", "SEL clear denial is explicit")
 
 # --- console.open gates SSH sessions -----------------------------------------
 

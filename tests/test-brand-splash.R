@@ -5,6 +5,7 @@ source("R/auth_identity.R")
 source("R/cache.R")   # cops_asset_version() — stable asset fingerprints
 source("R/auth_config.R")  # cops_auth_cfg() — provider config
 source("R/auth_mode.R")    # cops_auth_provider() — login UI default
+source("R/ui_components.R")  # cops_action_button() — design-system buttons
 source("R/auth_ui.R")
 
 html <- htmltools::renderTags(cops_login_ui())$html

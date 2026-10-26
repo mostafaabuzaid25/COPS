@@ -1435,7 +1435,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
        power_total = pwr_total)
 }
 
-cops_server_svg <- function(layout) {
+cops_server_svg <- function(layout, interactive = TRUE) {
   if (is.null(layout) || is.null(layout$components)) {
     return(shiny::tags$svg())
   }
@@ -1444,6 +1444,11 @@ cops_server_svg <- function(layout) {
     if (is.null(c) || is.null(c$children)) return(NULL)
     attrs <- list(
       class = paste("cops-topo-component", c$type),
+      tabindex = if (!isTRUE(interactive) || identical(c$type, "title")) NULL else "0",
+      role = if (!isTRUE(interactive) || identical(c$type, "title")) NULL else "button",
+      `aria-label` = if (!isTRUE(interactive) || identical(c$type, "title")) NULL else
+        trimws(gsub("[[:space:]]+", " ",
+          cops_or_empty(c$tooltip, cops_or_empty(c$label, c$type)))),
       `data-id` = as.character(i),
       `data-type` = cops_or_empty(c$type, ""),
       `data-idx` = as.character(cops_or_num(c$idx, 0)),
@@ -1527,16 +1532,17 @@ cops_tab_topology <- function(node, telemetry = NULL, read_only = FALSE) {
              header,
              shiny::div(class = "cops-topology-canvas-wrap",
                shiny::div(class = "cops-topology-canvas",
+                          role = "region", tabindex = "0",
+                          `aria-label` = "Hardware topology canvas",
                           if (isTRUE(read_only)) {
-                            cops_server_svg(cops_build_layout(node, telemetry))
+                            cops_server_svg(cops_build_layout(node, telemetry), interactive = FALSE)
                           } else shiny::uiOutput("cops_topology_main")),
                if (!isTRUE(read_only)) shiny::uiOutput("cops_topo_callout") else NULL),
              if (!isTRUE(read_only)) shiny::tags$script(shiny::HTML("
                (function() {
                  if (window.__copsTopologyClickBound) return;
                  window.__copsTopologyClickBound = true;
-                 document.addEventListener('click', function(e) {
-                   var el = e.target.closest && e.target.closest('.cops-topo-component');
+                 function activateComponent(el) {
                    if (!el) return;
                    var payload = {
                      id: el.getAttribute('data-id') || '',
@@ -1545,6 +1551,16 @@ cops_tab_topology <- function(node, telemetry = NULL, read_only = FALSE) {
                      label: el.getAttribute('data-label') || ''
                    };
                    if (window.Shiny) Shiny.setInputValue('cops_topo_click', payload, {priority: 'event'});
+                 }
+                 document.addEventListener('click', function(e) {
+                   activateComponent(e.target.closest && e.target.closest('.cops-topo-component'));
+                 });
+                 document.addEventListener('keydown', function(e) {
+                   if (e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+                   var el = e.target.closest && e.target.closest('.cops-topo-component');
+                   if (!el || el.getAttribute('role') !== 'button') return;
+                   e.preventDefault();
+                   activateComponent(el);
                  });
                })();
              ")) else NULL)

@@ -43,7 +43,11 @@ session$sendCustomMessage <- function(type, message) {
   invisible(NULL)
 }
 session$flush_callbacks <- list()
-session$onFlushed <- function(callback, once = FALSE) {
+# The mock mirrors shiny's REAL signature — session$onFlushed defaults
+# once = TRUE (fire once, then unregister).  A missing once = FALSE at the
+# flush-ack registration site must therefore register once = TRUE here so
+# the regression assertion below can catch it.
+session$onFlushed <- function(callback, once = TRUE) {
   session$flush_callbacks <- c(session$flush_callbacks, list(list(
     fn = callback, once = once)))
   invisible(NULL)
@@ -100,23 +104,33 @@ expect_equal(length(defs), length(wanted),
              "server() must define every action-state/job helper")
 for (d in defs) eval(d, envir = environment())
 
-# The flush-ack registration is a bare session$onFlushed(...) expression at
+# The flush-ack registration is session$onFlushed(<cb>, once = FALSE) at
 # the top of server() — evaluate the real statement with the mock session.
-# It is the RECURRING registration (no once= argument); a separate
-# once=TRUE registration exists for an input fixup and must not match.
+# The once = FALSE argument is REQUIRED, not optional: shiny's real
+# default is once = TRUE, which fires the ack once after the first flush
+# and then unregisters, leaking every later unclaimed pending control to
+# the unconfirmed timer.  Other one-shot onFlushed registrations
+# (once = TRUE or bare) exist in server() and must not match.
 is_onflushed_reg <- function(expr) {
   is.call(expr) && length(expr) >= 2L &&
     is.call(expr[[1L]]) && identical(expr[[1L]][[1L]], quote(`$`)) &&
     identical(expr[[1L]][[2L]], quote(session)) &&
     identical(as.character(expr[[1L]][[3L]]), "onFlushed")
 }
+has_once_false <- function(expr) {
+  nms <- names(expr)
+  idx <- which(nms == "once")
+  length(idx) == 1L && identical(expr[[idx]], FALSE)
+}
 flush_regs <- Filter(function(expr) is_onflushed_reg(expr) &&
-                       length(expr) == 2L, body)
+                       has_once_false(expr), body)
 expect_equal(length(flush_regs), 1L,
-             "server() must register exactly one recurring flush-ack callback")
+  "server() must register exactly one session$onFlushed(cb, once = FALSE)")
 for (r in flush_regs) eval(r, envir = environment())
 expect_equal(length(session$flush_callbacks), 1L,
              "mock session must capture the onFlushed registration")
+expect_equal(session$flush_callbacks[[1]]$once, FALSE,
+  "flush-ack must be recurring — shiny defaults once = TRUE, which unregisters after the first flush")
 
 # Reactive state the closures need.
 cops_session_jobs <- reactiveVal(list())

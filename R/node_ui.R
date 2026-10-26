@@ -321,22 +321,8 @@ cops_control_actions <- function(...) {
     div(class = "cops-action-row", ...))
 }
 
-#' Action button that participates in the client-side busy convention.
-#'
-#' Marks the control with `data-cops-busy="action"` so www/action-busy.js
-#' can give immediate feedback without maintaining a per-button id list —
-#' any new action button opts in simply by using this helper.  Server-side
-#' busy state (cops_set_busy) remains authoritative; the JS affordance only
-#' covers the click -> server round-trip gap and is released by the
-#' server-driven re-render.
-cops_action_button <- function(inputId, label, icon = NULL,
-                               class = "btn btn-sm btn-default",
-                               disabled = FALSE, ...) {
-  btn <- actionButton(inputId, label, icon = icon,
-                      class = paste(class, "cops-action"),
-                      disabled = disabled, ...)
-  tagAppendAttributes(btn, `data-cops-busy` = "action")
-}
+# cops_action_button lives in R/ui_components.R (design-system helpers) so
+# every surface — and lightweight unit fixtures — share one definition.
 
 cops_section <- function(title, ...) {
   div(class = "cops-section", div(class = "cops-section-title", title), ...)
@@ -546,7 +532,9 @@ cops_tab_cluster_summary <- function(node, detail = NULL) {
     res <- tryCatch(cops_curl_get_json(
       url, ca = tls$ca, cert = tls$cert, key = tls$key),
       error = function(e) NULL)
-    if (!isTRUE(res$ok)) NULL else res$output$data
+    # cops_curl_get_json already unwraps the {ok,data} envelope into
+    # res$output — a second $data unwrap would always yield NULL.
+    if (!isTRUE(res$ok)) NULL else res$output
   }
   cname <- get("/api/v1/slurm/cluster_name")
   health <- get("/api/v1/slurm/health")

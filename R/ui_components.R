@@ -52,6 +52,27 @@ cops_ds_state_kind <- function(state) {
   "neutral"
 }
 
+#' Action button that participates in the client-side busy convention.
+#'
+#' Marks the control with `data-cops-busy="action"` so www/action-busy.js
+#' can give immediate feedback without maintaining a per-button id list —
+#' any new action button opts in simply by using this helper.  Server-side
+#' busy state (cops_set_busy) remains authoritative; the JS affordance only
+#' covers the click -> server round-trip gap and is released by the
+#' server-driven re-render.
+#'
+#' Lives here (not in node_ui.R) so every UI surface — and every
+#' lightweight unit fixture — can build buttons without sourcing the
+#' node drawer.
+cops_action_button <- function(inputId, label, icon = NULL,
+                               class = "btn btn-sm btn-default",
+                               disabled = FALSE, ...) {
+  btn <- actionButton(inputId, label, icon = icon,
+                      class = paste(class, "cops-action"),
+                      disabled = disabled, ...)
+  tagAppendAttributes(btn, `data-cops-busy` = "action")
+}
+
 # ---------------------------------------------------------------------------
 # Cards and sections
 # ---------------------------------------------------------------------------

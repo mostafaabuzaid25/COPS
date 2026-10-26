@@ -87,7 +87,7 @@ expect(grepl("saved.main_nav === 'Reports'", topo, fixed = TRUE),
 expect(grepl('cops_reports_page_ui <- function()', rui, fixed = TRUE) &&
        grepl('cops_config_workspace(', rui, fixed = TRUE),
        "report body refactored into the shared config workspace shell")
-expect(grepl('actionButton("regenerate_reports"', rui, fixed = TRUE) &&
+expect(grepl('cops_action_button("regenerate_reports"', rui, fixed = TRUE) &&
        grepl('uiOutput("reports_generation_status"', rui, fixed = TRUE),
        "regenerate button + status output ids preserved")
 expect(grepl('paste0("reports/", filename)', rui, fixed = TRUE),

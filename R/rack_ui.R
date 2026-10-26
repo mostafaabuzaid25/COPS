@@ -99,18 +99,20 @@ cops_darken_color <- function(col, factor = 0.7) {
 #' Foreground (text) colour for a coloured slot/badge fill.
 #'
 #' Generalizes the power-state luminance guard to every slot badge and
-#' name pill: pick whichever of white / near-black yields the higher WCAG
+#' name pill: pick whichever of white / black yields the higher WCAG
 #' contrast ratio against the fill, so warn-bright fills (amber fills with
-#' white text used to land ~1.9:1) stay readable in both themes.
+#' white text used to land ~1.9:1) and mid-luminance fills (where neither
+#' white nor a near-black token reaches 4.5:1) stay readable in both
+#' themes.
 cops_slot_text_color <- function(bg) {
   rgb <- tryCatch(col2rgb(bg, alpha = FALSE), error = function(e) NULL)
   if (is.null(rgb)) return("#fff")
   chan <- as.numeric(rgb) / 255
-  lin <- ifelse(chan <= 0.03928, chan / 12.92, ((chan + 0.055) / 1.055)^2.4)
+  lin <- ifelse(chan <= 0.04045, chan / 12.92, ((chan + 0.055) / 1.055)^2.4)
   lum <- sum(c(0.2126, 0.7152, 0.0722) * lin)
   white <- (1 + 0.05) / (lum + 0.05)
-  dark  <- (lum + 0.05) / (0.024 + 0.05)   # #14181f foreground
-  if (dark > white) "#14181f" else "#fff"
+  dark  <- (lum + 0.05) / 0.05
+  if (dark > white) "#000000" else "#ffffff"
 }
 
 # Continuous metric and Slurm colours are now in R/color_scheme.R

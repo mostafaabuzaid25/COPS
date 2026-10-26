@@ -1521,6 +1521,19 @@ table.dataTable thead .sorting_desc:after {
 .datepicker-dropdown { z-index: 4500 !important; }
 .selectize-dropdown .selectize-dropdown-content { max-height: min(48vh, 420px); }
 .selectize-dropdown .active { background: var(--cops-accent); color: #0d1117; }
+/* The library default arrow glyph is hardcoded #333 — invisible on dark
+   surfaces (1.51:1). Use theme tokens for the single-select caret. The
+   html body prefix is load-bearing: selectize.bootstrap3.css targets
+   .selectize-input:not(.no-arrow):after (0,4,1) and lazy-rendered outputs
+   inject it AFTER this file, so equal specificity loses on source order.
+   (0,4,3) wins regardless of load order — verified live against a lazy
+   Slurm-pane selectize mount. */
+html body .selectize-control.single .selectize-input:not(.no-arrow)::after {
+  border-top-color: var(--cops-text-soft);
+}
+html body .selectize-control.single .selectize-input:not(.no-arrow).dropdown-active::after {
+  border-bottom-color: var(--cops-text-soft);
+}
 a { color: var(--cops-accent); }
 hr { border-color: var(--cops-border); }
 .well { background: var(--cops-bg-2); border-color: var(--cops-border); }

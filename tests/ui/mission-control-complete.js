@@ -138,8 +138,16 @@ async function capture(page, value, width, name) {
     if ([...root.querySelectorAll('.shiny-bound-output.recalculating')].some(visible)) return false;
     // Paged tables can be empty while their first API request is pending,
     // without rendering the literal "Loading..." string checked below.
-    if ([...root.querySelectorAll('.cops-asset-table-wrap')].filter(visible).some(el =>
-      !el._copsTable || el._copsTable.loading || !el.querySelector('tbody tr'))) return false;
+    // _copsTable lands on the inner .cops-admin-table-mount (CopsAdminTable)
+    // or the wrap itself (CopsPagedTable) — probe both, then rows.
+    if ([...root.querySelectorAll('.cops-asset-table-wrap')].filter(visible).some(el => {
+      const mount = el._copsTable ? el : (el.querySelector('.cops-admin-table-mount') || el);
+      const ctl = mount._copsTable || el._copsTable;
+      if (ctl && ctl.loading) return true;
+      if (!ctl && !el.querySelector('tbody tr') &&
+          !el.querySelector('.cops-paged-empty')) return true;
+      return false;
+    })) return false;
     return !root.innerText.split('\n').some(line => /^Loading(?:\s.*)?(?:…|\.\.\.)$/.test(line.trim()));
   }, null, {timeout:30000}).then(() => true).catch(() => false);
   check(filename + ': data settled before capture', settled);

@@ -9,6 +9,7 @@ source("R/notification_config.R")
 source("R/notification_time.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
+source("R/ui_components.R")  # cops_action_button() — design-system buttons
 source("R/rule_ui.R")
 
 cat("suggested name basic: ")

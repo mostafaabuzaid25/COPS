@@ -9,12 +9,17 @@ server <- function(input, output, session) {
   # (unclaimed) controls.
   session$userData$.cops_action_seq <- 0
   .cops_flush_seq  <- 0L
+  # once = FALSE is load-bearing: shiny's onFlushed default (once = TRUE)
+  # would fire a single ack after the first flush and then unregister —
+  # every later unclaimed pending control (rack slots, PDU rails, plain
+  # data-cops-input elements) would leak until the unconfirmed timer
+  # flagged it.  The client releases those controls on EVERY flush-ack.
   session$onFlushed(function() {
     .cops_flush_seq <<- .cops_flush_seq + 1L
     tryCatch(
       session$sendCustomMessage("cops:flush-ack", list(seq = .cops_flush_seq)),
       error = function(e) NULL)
-  })
+  }, once = FALSE)
 
   # --- Login layer (Linux identity + COPS password) --------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
@@ -141,6 +146,14 @@ server <- function(input, output, session) {
                              session_user = reactive("setup"),
                              session_token = session_token)
   }
+
+  # Bind the login-flow status outputs unconditionally so their client-side
+  # uiOutput bindings resolve immediately instead of sitting recalculating
+  # until a login attempt re-assigns them.
+  output$cops_login_error <- renderUI(NULL)
+  output$cops_enroll_status <- renderUI(NULL)
+  output$cops_reset_status <- renderUI(NULL)
+  output$cops_password_change_status <- renderUI(NULL)
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
@@ -7284,8 +7297,7 @@ server <- function(input, output, session) {
         cops_ds_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
         cops_ds_kv("Parallel workers", cfg$ipmi$max_workers),
         cops_ds_kv("BMC map (metadata)", cfg$bmc_map_file, wide = TRUE)
-      ),
-      uiOutput("cfg_ipmi_form")
+      )
     )
   })
 
@@ -10047,6 +10059,12 @@ server <- function(input, output, session) {
       item("needs attention", num(attention),
            if (!is.null(attention) && attention > 0L) "warn"))
   })
+
+  # Bind the inventory result slot unconditionally: the bulk-apply/clear
+  # handlers below re-assign it with banner content, but a uiOutput that is
+  # never assigned sits .recalculating forever — the same settle wedge the
+  # login status outputs and the removed cfg_ipmi_form had.
+  output$cfg_inventory_result <- renderUI(NULL)
 
   # Render the inventory table — API-backed paged container.  The browser
   # fetches /api/v1/inventory pages (SQL filters + keyset cursors); the

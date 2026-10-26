@@ -112,12 +112,12 @@
     cap.textContent = text || '';
   }
 
-  function mark(el) {
-    if (!el || !document.contains(el)) return false;
+  function beginPending(el) {
+    if (!el || !document.contains(el)) return null;
     var id = controlId(el);
-    if (!id) return false;
+    if (!id) return null;
     clearUnconfirmed(el);
-    if (el.__copsBusyId && pending[el.__copsBusyId]) return true;
+    if (el.__copsBusyId && pending[el.__copsBusyId]) return null;
     var e = pending[id];
     if (!e) {
       e = pending[id] = {
@@ -127,13 +127,23 @@
     }
     e.els.push(el);
     el.__copsBusyId = id;
-    if (isDisableable(el)) el.disabled = true;
-    el.setAttribute('aria-busy', 'true');
-    if (!isDisableable(el)) {
-      el.setAttribute('aria-disabled', 'true');
-      el.classList.add('cops-busy-pending');
+    return id;
+  }
+
+  function mark(id) {
+    var e = id && pending[id];
+    if (!e) return false;  // released before visuals ran — nothing to do
+    for (var i = 0; i < e.els.length; i++) {
+      var el = e.els[i];
+      if (!document.contains(el)) continue;
+      if (isDisableable(el)) el.disabled = true;
+      el.setAttribute('aria-busy', 'true');
+      if (!isDisableable(el)) {
+        el.setAttribute('aria-disabled', 'true');
+        el.classList.add('cops-busy-pending');
+      }
+      addNote(el, 'spinner', spinner());
     }
-    addNote(el, 'spinner', spinner());
     return true;
   }
 
@@ -227,6 +237,7 @@
 
   window.CopsActionBusy = {
     mark: mark,
+    beginPending: beginPending,
     restore: restore,
     claimPending: claimPending,
     unclaim: unclaim,
@@ -251,14 +262,19 @@
     if (!el && e.target && e.target.closest)
       el = e.target.closest(INPUT_SELECTOR);
     if (!el || el.__copsBusyId || el.disabled) return;
-    // Defer past the FULL event dispatch so the Shiny input binding and
-    // delegated handlers (rack-interactions.js, paged-table) all observe
-    // the click first.  Must be a macrotask: the HTML spec runs a
-    // microtask checkpoint BETWEEN listener callbacks on the same event,
-    // so queueMicrotask would disable the control before later document
-    // listeners (e.g. the delegated setInputValue) run — verified: real
-    // clicks then never reached the server.
-    setTimeout(function () { mark(el); }, 0);
+    // Register the pending entry synchronously — the server can flush-ack
+    // within milliseconds on localhost, and an entry that only exists
+    // after the ack is never released.  The entry itself is invisible:
+    // it does NOT disable/flag the element, so delegated document
+    // listeners that run later in this same dispatch (rack-interactions.js
+    // et al.) still see an enabled control and post their input.
+    var id = beginPending(el);
+    if (!id) return;
+    // Visuals (disabled + spinner) are deferred to a macrotask so they
+    // land strictly after the full event dispatch — a microtask would run
+    // BETWEEN listener callbacks on this event and swallow the delegated
+    // setInputValue (verified live against the fixture).
+    setTimeout(function () { mark(id); }, 0);
   }, false);
 
   if (window.Shiny && Shiny.addCustomMessageHandler) {

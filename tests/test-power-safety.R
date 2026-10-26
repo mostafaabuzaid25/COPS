@@ -20,6 +20,9 @@ expect_equal <- function(actual, expected, message) {
 }
 
 source(file.path(repo, "R", "utils.R"))
+# cops_ipmi_power() authorizes against COPS_PERMISSIONS$oob.power.* via
+# cops_is_permitted() — both live in the canonical permission module.
+source(file.path(repo, "R", "auth", "permissions.R"))
 
 # The policy has a configured-head-node dependency in production.  Tests use
 # ordinary compute fixtures only and keep this dependency inert.
@@ -97,14 +100,30 @@ cops_validate_node <- function(node) {
 cops_resolve_node <- function(name, nodes) {
   if (is.list(nodes) && name %in% names(nodes)) name else NULL
 }
-cops_is_authorized <- function(actor, capability) {
-  identical(actor, "alice") && identical(capability, "bmc:power")
+# Authorization fixture for the OOB control plane: cops_ipmi_power() checks
+# COPS_PERMISSIONS$oob.power.<cmd> through the real cops_is_permitted()
+# (sourced from R/auth/permissions.R).  alice is the wildcard superuser;
+# every other actor is denied — same fixture intent as the retired
+# bmc:power capability stub it replaces.
+cops_user_capabilities <- function(actor) {
+  if (identical(actor, "alice")) "*" else character(0)
 }
 cops_auth_mode <- function() "NORMAL"
 time_machine_active <- FALSE
 live_snapshot <- NULL
 cops_cache_time_machine_active <- function() isTRUE(time_machine_active)
 cops_cache_read_live <- function() live_snapshot
+
+# The OOB FreeIPMI boundary is faked: transport reports "configured" while
+# the flag is up, and dispatch is recorded instead of reaching a real BMC.
+oob_transport_up <- TRUE
+oob_calls <- 0L
+cops_oob_transport_available <- function(host) isTRUE(oob_transport_up)
+cops_oob_power <- function(node, cmd, actor = "", ...) {
+  oob_calls <<- oob_calls + 1L
+  list(ok = TRUE, data = list(bmc = "192.0.2.10", state = cmd,
+                              raw = sprintf("Chassis Power is %s", cmd)))
+}
 
 now <- as.numeric(Sys.time())
 iso_time <- function(epoch) {
@@ -158,6 +177,8 @@ expect_denied_without_execution <- function(result, reason, label) {
                paste(label, "must expose the fail-closed reason"))
   expect_equal(agent_calls, 0L,
                paste(label, "must not reach the agent HTTP layer"))
+  expect_equal(oob_calls, 0L,
+               paste(label, "must not reach the OOB dispatch boundary"))
 }
 
 # Historical Time Machine state cannot authorize a live power mutation.
@@ -189,11 +210,25 @@ active$jobs <- list(list(job_id = "123"))
 set_live_node(active)
 expect_denied_without_execution(call_power(), "jobs_not_zero", "active jobs")
 
-# An unreachable agent fails closed before any power POST — the drain
-# evidence may be perfect and there is still no in-band transport.
+# An unreachable agent no longer blocks power: the OOB FreeIPMI plane
+# exists precisely because a powered-off or hung node cannot answer its
+# agent.  With drained evidence the OOB dispatch still fires — and never
+# touches the in-band agent HTTP layer.
 set_live_node(valid_node(agent_reachable = FALSE))
-expect_denied_without_execution(call_power(), "agent_offline",
-                                "agent offline with drained evidence")
+offline_result <- call_power()
+expect(isTRUE(offline_result$ok),
+       "OOB power still dispatches while the agent is offline")
+expect_equal(oob_calls, 1L, "OOB dispatch fires exactly once")
+expect_equal(agent_calls, 0L,
+             "offline agent path never touches agent HTTP")
+oob_calls <- 0L
+
+# Without a configured OOB transport (no verified BMC endpoint / bound
+# credential / provider disabled) the same evidence fails closed.
+oob_transport_up <- FALSE
+expect_denied_without_execution(call_power(), "oob_not_configured",
+                                "unconfigured OOB transport")
+oob_transport_up <- TRUE
 
 # A confirmation is bound to the exact live evidence observed when staged.
 set_live_node(valid_node())
@@ -203,10 +238,15 @@ expect_denied_without_execution(call_power("pwr_not_the_current_evidence"),
                                 "evidence_changed", "executor evidence mismatch")
 
 # Only a fresh, explicitly drained, zero-job compute node can reach the
-# agent HTTP layer, and it is invoked exactly once.
+# OOB dispatch boundary, and it is invoked exactly once — the retired
+# in-band agent power path is never invoked.
 valid_result <- call_power(current_evidence)
 expect(isTRUE(valid_result$ok), "valid fresh drained zero-job state is allowed")
-expect_equal(agent_calls, 1L, "valid state posts to the agent power endpoint once")
+expect_equal(oob_calls, 1L,
+             "valid state dispatches through the OOB boundary once")
+expect_equal(agent_calls, 0L,
+             "valid state never touches the agent power endpoint")
+oob_calls <- 0L
 
 # Confirmation tokens bind command, actor, target, evidence, and lifetime.
 agent_calls <- 0L
