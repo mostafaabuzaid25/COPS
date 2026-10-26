@@ -1031,8 +1031,7 @@ cops_oob_sol_launcher <- function(ep, creds_path) {
     "    pass\n",
     "COPSPY\n",
     "exec ipmiconsole -h ", shQuote(ep$bmc_ip),
-    " -D LAN_2_0 --disable-auto-probe --config-file \"$CONF\"",
-    " --serial-keepalive\n")
+    " --config-file \"$CONF\" --serial-keepalive\n")
 }
 
 #' Start an interactive SOL session for a node through the FreeIPMI provider.

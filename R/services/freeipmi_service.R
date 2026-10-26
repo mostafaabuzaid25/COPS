@@ -12,7 +12,10 @@
 #   * Only remote LAN sessions — drivers LAN_2_0 (preferred, IPMI 2.0) and LAN
 #     (IPMI 1.5, documented compatibility fallback).  In-band drivers (KCS,
 #     OPEN, SSIF, SUNBMC, USB…) and driver auto-probe can never be emitted:
-#     the adapter builds argv itself and always passes -D + --disable-auto-probe.
+#     the adapter builds argv itself and passes -D + --disable-auto-probe on
+#     every inband-capable tool; the remote-only tools (ipmipower, ipmiconsole)
+#     have no auto-probe — ipmipower still takes -D to pin LAN_2_0, ipmiconsole
+#     takes neither flag.
 #   * Every request targets an explicit BMC endpoint from a canonical binding —
 #     localhost/loopback/link-local endpoints are rejected before any exec.
 #   * Credentials travel ONLY in a per-execution freeipmi.conf (mode 0600,
@@ -383,11 +386,17 @@ cops_freeipmi_exec <- function(binding, cred, op, timeout = 20, retries = 2,
   on.exit(cops_freeipmi_conf_destroy(conf), add = TRUE)
   secrets <- c(cred$password, cred$k_g)
 
-  argv <- c("-h", binding$bmc_ip,
-            "-D", ep$driver,
-            "--disable-auto-probe",
-            "--config-file", conf$file,
-            spec$args)
+  # -D/--disable-auto-probe exist only on inband-capable tools.  ipmipower
+  # keeps -D (it selects the LAN protocol generation) but rejects
+  # --disable-auto-probe; ipmiconsole accepts neither — it is remote-only
+  # by design, so no inband driver can ever be selected.
+  argv <- c("-h", binding$bmc_ip)
+  if (!identical(spec$tool, "ipmiconsole")) {
+    argv <- c(argv, "-D", ep$driver)
+    if (!identical(spec$tool, "ipmipower"))
+      argv <- c(argv, "--disable-auto-probe")
+  }
+  argv <- c(argv, "--config-file", conf$file, spec$args)
   if (is.null(runner)) {
     runner <- function(tool, argv, timeout) {
       out_f <- tempfile(); err_f <- tempfile()

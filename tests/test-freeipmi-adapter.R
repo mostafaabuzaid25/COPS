@@ -86,8 +86,10 @@ expect(identical(basename(.env$tool), "ipmipower"), "ipmipower tool used")
 argv <- .env$argv
 expect("-h" %in% argv && "10.0.0.40" %in% argv &&
        "-D" %in% argv && argv[which(argv == "-D") + 1L] == "LAN_2_0" &&
-       "--disable-auto-probe" %in% argv && "--config-file" %in% argv,
+       "--config-file" %in% argv,
        "argv targets the remote BMC over LAN_2_0 with a conf file")
+expect(!("--disable-auto-probe" %in% argv),
+       "ipmipower has no auto-probe flag — remote-only tool rejects it")
 expect(!any(grepl("S3cr3t-xy9", argv, fixed = TRUE)),
        "password never appears on argv")
 expect(!any(grepl("cops_ro", argv, fixed = TRUE)),
@@ -168,6 +170,19 @@ expect(isTRUE(res$ok), "operator binding can run power_on")
 res <- cops_freeipmi_exec(bind, cred, "sel_clear", runner = rec(0L, ""))
 expect(isTRUE(res$ok) && "--clear" %in% .env$argv,
        "operator binding can run sel_clear")
+
+# inband-capable tools keep the full driver pin; remote-only tools differ
+res <- cops_freeipmi_exec(bind, cred, "sensors", runner = rec(0L, "ok"))
+expect(isTRUE(res$ok) &&
+       "--disable-auto-probe" %in% .env$argv &&
+       "-D" %in% .env$argv,
+       "ipmi-sensors still pins -D + --disable-auto-probe")
+res <- cops_freeipmi_exec(bind, cred, "sol_deactivate",
+                          runner = rec(0L, "SOL session deactivated"))
+expect(isTRUE(res$ok) &&
+       !("-D" %in% .env$argv) &&
+       !("--disable-auto-probe" %in% .env$argv),
+       "ipmiconsole gets no driver flags — remote-only tool")
 
 # --- read/control separation for scheduled collection ------------------------
 expect(all(COPS_FREEIPMI_READ_OPS %in% names(COPS_FREEIPMI_OPS)),

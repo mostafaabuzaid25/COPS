@@ -175,9 +175,10 @@ expect("-D" %in% argv && argv[which(argv == "-D") + 1L] == "LAN_2_0",
 # travels only inside the per-execution 0600 freeipmi.conf, deleted after.
 # ---------------------------------------------------------------------------
 expect("-h" %in% argv && "10.0.0.40" %in% argv &&
-       "--disable-auto-probe" %in% argv &&
        "--config-file" %in% argv,
-       "BMC host + remote driver + conf file shape the argv")
+       "BMC host + conf file shape the argv")
+expect(!("--disable-auto-probe" %in% argv),
+       "ipmipower rejects --disable-auto-probe — remote-only tool")
 expect(!any(grepl("s3cret", .test_env$last_argv, fixed = TRUE)),
        "password never appears on argv")
 expect(!is.na(.test_env$last_conf) &&
@@ -521,10 +522,11 @@ expect(identical(caps_denied$caps_detail$bmc.web.open$reason,
 ep <- cops_oob_endpoint("node340")
 script <- cops_oob_sol_launcher(ep, creds_path)
 expect(grepl("ipmiconsole", script, fixed = TRUE) &&
-         grepl("-D LAN_2_0", script, fixed = TRUE) &&
          grepl("--config-file", script, fixed = TRUE) &&
          !grepl("s3cret", script, fixed = TRUE),
-       "SOL launcher runs ipmiconsole over LAN_2_0 and resolves the secret at exec time via a per-execution conf")
+       "SOL launcher runs ipmiconsole and resolves the secret at exec time via a per-execution conf")
+expect(!grepl("-D |disable-auto-probe", script),
+       "ipmiconsole is remote-only — no driver flags exist for it")
 expect(grepl("chmod 700", script, fixed = TRUE) &&
          grepl("0o600", script, fixed = TRUE) &&
          grepl("trap 'rm -rf", script, fixed = TRUE),
