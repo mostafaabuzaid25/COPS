@@ -81,8 +81,10 @@ cops_oob_collection_config <- function() {
 #'   privilege, cipher_suite, vendor_hint, enabled, mapped, has_credential,
 #'   cred{...}, last_success, last_attempt, status, capabilities
 #' Endpoint + credential resolution reuse the verified cops_oob_endpoint()
-#' precedence (registry assigned -> registry bmc_ip -> agent-reported ->
-#' inventory -> exact-key bmc_map) — there is exactly one route authority.
+#' precedence (registry bmc_ip_assigned -> inventory bmc_ip -> exact-key
+#' bmc_map) — there is exactly one route authority.  Agent-reported
+#' agent_bmc_ip is diagnostic metadata only, never a binding source:
+#' a node-supplied address must never silently route IPMI traffic.
 cops_bmc_binding <- function(node, creds_path = NULL, state = NULL) {
   if (is.list(node)) node <- cops_or_dash(node$hostname, node$node)
   ep <- tryCatch(cops_oob_endpoint(node), error = function(e) NULL)
