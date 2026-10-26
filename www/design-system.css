@@ -483,6 +483,7 @@
 .cops-rack-agent-dot.good { background: var(--cops-ds-good); }
 .cops-rack-agent-dot.warn { background: var(--cops-ds-warn); }
 .cops-rack-agent-dot.bad  { background: var(--cops-ds-bad); }
+.cops-rack-agent-dot.off  { background: #05070b; box-shadow: 0 0 0 1px var(--cops-ds-text-mute); }
 .cops-rack-agent-dot.muted { background: var(--cops-ds-text-mute); opacity: 0.5; }
 
 /* Profile-detection evidence <details> inside the Identity card —

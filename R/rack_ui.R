@@ -434,16 +434,14 @@ cops_render_vertical_pdu_rail <- function(pdu_slots, side, rack_height) {
 #' @param nodes  Named list of normalized node objects.
 #' @param mode   Active rack mode.
 cops_overview_badges <- function(node, state = NULL) {
-  off_result <- list(
-    badges = list(list(text = "OFF", colour = "#1a1d24", kind = "power-state")),
-    colour = "#1a1d24")
+  off_result <- list(badges = list(), colour = "#1a1d24")
   if (is.null(node) || !is.list(node)) {
     return(off_result)
   }
   operating_state <- if (is.null(state)) cops_rack_node_operating_state(node) else state
   if (!identical(operating_state, "on")) return(off_result)
 
-  badges <- list(list(text = "ON", colour = "#2E7D4F", kind = "power-state"))
+  badges <- list()
 
   power <- if (!is.null(node$modes)) node$modes$power else NULL
   if (is.list(power) && identical(cops_rack_scalar(power$status), "ok") &&
@@ -465,12 +463,7 @@ cops_overview_badges <- function(node, state = NULL) {
     }
   }
 
-  specs <- list(
-    list(mode = "cpu", prefix = "CPU"),
-    list(mode = "gpu", prefix = "GPU")
-  )
-  for (spec in specs) {
-    m <- spec$mode
+  for (m in c("cpu", "gpu")) {
     mv <- if (!is.null(node$modes) && !is.null(node$modes[[m]])) node$modes[[m]] else NULL
     if (!is.list(mv) || !identical(cops_rack_scalar(mv$status), "ok") ||
         !is.numeric(mv$value) || !length(mv$value) || !is.finite(mv$value[[1L]])) next
@@ -478,9 +471,43 @@ cops_overview_badges <- function(node, state = NULL) {
     label <- cops_rack_scalar(mv$label, "")
     if (!nzchar(label) || isTRUE(look$unavailable)) next
     badges[[length(badges) + 1L]] <- list(
-      text = paste(spec$prefix, label), colour = look$colour, kind = m)
+      text = label, colour = look$colour, kind = m)
   }
   list(badges = badges, colour = "#2E7D4F")
+}
+
+#' One status dot for an overview slot — the sole power/agent indicator:
+#' green = agent healthy, yellow = agent action (updating, stale, warning,
+#' certificate expiring, enrollment pending), red = node powered on but
+#' agent offline/absent, black = powered off, muted = power state cannot
+#' be determined (no positive evidence either way).
+cops_overview_status_dot <- function(device_name, node, operating_state,
+                                     agent_states = NULL) {
+  if (is.null(node) || !is.list(node)) return(NULL)
+  if (identical(operating_state, "off")) {
+    return(span(class = "cops-rack-agent-dot off",
+                title = "Node powered off"))
+  }
+  if (!identical(operating_state, "on")) {
+    return(span(class = "cops-rack-agent-dot muted",
+                title = "Node status unknown"))
+  }
+  lab <- if (!is.null(agent_states)) agent_states[[device_name]] else NULL
+  if (is.null(lab) || !nzchar(lab)) {
+    return(span(class = "cops-rack-agent-dot bad",
+                title = "Agent offline - node powered on"))
+  }
+  kind <- cops_agent_state_kind(lab)
+  cls <- switch(kind,
+    good    = "good",
+    warn    = "warn",
+    neutral = if (identical(tolower(lab), "enrollment pending")) "warn" else "bad",
+    "bad")
+  title <- switch(cls,
+    good = "Agent healthy",
+    warn = sprintf("Agent: %s", lab),
+    sprintf("Agent %s - node powered on", tolower(lab)))
+  span(class = paste("cops-rack-agent-dot", cls), title = title)
 }
 
 #' Does a slot's device name match the rack search query?
@@ -749,9 +776,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
         `data-cops-value` = device_name,
         div(class = "cops-slot-name cops-slot-hostname", title = device_name,
             style = name_style, device_name,
-            if (!is.null(agent_states) &&
-                exists("cops_agent_rack_dot", mode = "function"))
-              cops_agent_rack_dot(device_name, agent_states) else NULL),
+            cops_overview_status_dot(device_name, node, operating_state,
+                                     agent_states)),
         div(class = "cops-slot-value cops-slot-overview-values",
             metric_spans),
         if (slot_busy) span(class = "cops-slot-busy-dot",
@@ -887,9 +913,20 @@ cops_slot_tooltip <- function(device, node, mode_value, state = NULL) {
 #' inlet temperature is never confused with GPU temperature (rule 11).
 cops_render_legend <- function(mode) {
   if (identical(mode, "overview")) {
-    fields <- c("Node", "ON / OFF", "Power W", "Scheduler", "CPU", "GPU", "Cluster")
+    dot_key <- function(cls, label)
+      span(class = "cops-overview-key-item",
+           span(class = paste("cops-rack-agent-dot", cls),
+                `aria-hidden` = "true"),
+           label)
     return(div(class = "cops-legend cops-overview-key",
-      lapply(fields, function(field) span(class = "cops-overview-key-item", field))))
+      span(class = "cops-overview-key-item", "Node"),
+      dot_key("good", "Healthy"),
+      dot_key("warn", "Agent action"),
+      dot_key("bad", "Agent offline"),
+      dot_key("off", "Off"),
+      dot_key("muted", "Unknown"),
+      lapply(c("Power W", "Scheduler", "CPU", "GPU", "Cluster"),
+             function(field) span(class = "cops-overview-key-item", field))))
   }
   if (mode %in% c("slurm", "health", "power_state")) {
     pal <- switch(mode,

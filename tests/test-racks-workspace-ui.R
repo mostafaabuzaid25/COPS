@@ -215,8 +215,10 @@ expect(grepl("cops-rack-keybar", app, fixed = TRUE) &&
        "rack legends must use the compact responsive key-card layout")
 overview_key <- as.character(cops_render_legend("overview"))
 expect(grepl("cops-overview-key-item", overview_key, fixed = TRUE) &&
-       all(vapply(c("Node", "ON / OFF", "Power W", "Scheduler", "CPU", "GPU", "Cluster"),
-                  function(label) grepl(label, overview_key, fixed = TRUE), logical(1))),
+       all(vapply(c("Node", "Healthy", "Agent action", "Agent offline", "Off",
+                    "Unknown", "Power W", "Scheduler", "CPU", "GPU", "Cluster"),
+                  function(label) grepl(label, overview_key, fixed = TRUE), logical(1))) &&
+       grepl("cops-rack-agent-dot", overview_key, fixed = TRUE),
        "the overview key must expose each displayed label as a readable chip")
 
 long_name <- "comp-supercompute-023.domain"
@@ -229,9 +231,9 @@ expect(grepl(long_name, long_html, fixed = TRUE) &&
        grepl("cops-slot-hostname", long_html, fixed = TRUE) &&
        grepl(sprintf('title="%s"', long_name), long_html, fixed = TRUE),
        "rack slot markup must retain and visibly label the complete hostname")
-expect(grepl(">OFF<", long_html, fixed = TRUE) &&
+expect(grepl("cops-slot-nodata", long_html, fixed = TRUE) &&
        grepl("UNASSIGNED", long_html, fixed = TRUE),
-       "an inventory server without evidence must show OFF and UNASSIGNED")
+       "an inventory server without evidence must dim the slot and show UNASSIGNED")
 
 explicit_off <- list(
   power = "off", bmc = list(power_state = "off", status = "ok"),
@@ -275,21 +277,41 @@ overview_node <- list(
     gpu = list(value = 42, status = "ok", label = "42 %")))
 overview <- cops_overview_badges(overview_node)
 expect(identical(vapply(overview$badges, `[[`, character(1), "text"),
-                       c("ON", "151W", "IDL", "CPU 17 %", "GPU 42 %")),
-       "overview must contain ON/OFF, compact watts, scheduler state, CPU, and GPU")
+                       c("151W", "IDL", "17 %", "42 %")),
+       "overview badges are bare metrics — the status dot carries power/agent state")
 missing_metric <- cops_slot_appearance(list(status = "failed", label = "FAILED"),
                                        "cpu", overview_node)
 expect(identical(missing_metric$text, ""),
        "unavailable selected metrics must not render missing or failure labels")
 
+dot_html <- function(...) as.character(cops_overview_status_dot(...))
+agent_states <- list(node1 = "healthy", node2 = "updating", node3 = "offline")
+expect(grepl('class="cops-rack-agent-dot good"',
+             dot_html("node1", overview_node, "on", agent_states), fixed = TRUE),
+       "powered-on node with healthy agent shows green")
+expect(grepl('class="cops-rack-agent-dot warn"',
+             dot_html("node2", overview_node, "on", agent_states), fixed = TRUE),
+       "agent action in progress shows yellow")
+expect(grepl('class="cops-rack-agent-dot bad"',
+             dot_html("node3", overview_node, "on", agent_states), fixed = TRUE) &&
+       grepl('class="cops-rack-agent-dot bad"',
+             dot_html("ghost", overview_node, "on", agent_states), fixed = TRUE),
+       "offline or absent agent on a powered node shows red")
+expect(grepl('class="cops-rack-agent-dot off"',
+             dot_html("node1", explicit_off, "off", agent_states), fixed = TRUE),
+       "powered-off node shows black regardless of agent state")
+expect(grepl('class="cops-rack-agent-dot muted"',
+             dot_html("node1", offline, "offline", agent_states), fixed = TRUE),
+       "indeterminate power state shows muted, not red or black")
+
 pdf_overview <- cops_pdf_overview_slot(overview_node, "unassigned")
-expect(grepl("ON", pdf_overview$text, fixed = TRUE) &&
-       grepl("151W", pdf_overview$text, fixed = TRUE) &&
+expect(grepl("151W", pdf_overview$text, fixed = TRUE) &&
        grepl("IDL", pdf_overview$text, fixed = TRUE) &&
-       grepl("CPU 17 %", pdf_overview$text, fixed = TRUE) &&
+       grepl("17 %", pdf_overview$text, fixed = TRUE) &&
        grepl("UNASSIGNED", pdf_overview$text, fixed = TRUE) &&
+       identical(pdf_overview$fill, "#2E7D4F") &&
        !grepl("DRAW", pdf_overview$text, fixed = TRUE),
-       "rack PDF overview must include ON/OFF, watts, scheduler state, CPU/GPU, and cluster")
+       "rack PDF overview keeps watts/scheduler/metrics; fill colour carries power state")
 
 expect(identical(COPS_PDF_RACKS_PER_PAGE, 8L) &&
        identical(COPS_PDF_GRID_COLS, 4L) &&
