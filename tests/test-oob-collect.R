@@ -249,4 +249,34 @@ expect(.env$peak <= cfg$workers,
        sprintf("in-flight depth (%d) never exceeds workers (%d)",
                .env$peak, cfg$workers))
 
+# --- real fork pool drains (regression) -----------------------------------------
+# Every case above injects pool_fn — this one drives the built-in mcparallel
+# path.  The head-job wait consumes that job's result (mccollect results are
+# single-consumption); folding it into the reap is what lets the sweep
+# terminate.  A time limit guards against a busy-loop regression hanging the
+# suite — the buggy version spins at ~100% CPU forever.
+if (exists("mcparallel", where = asNamespace("parallel"))) {
+  quick <- function(binding, creds_path, cfg) {
+    list(asset = binding$hostname, binding = binding, ok = TRUE,
+         failure_code = "", duration_ms = 1, sections = list(),
+         capabilities = character(0))
+  }
+  fork_bindings <- setNames(lapply(sprintf("f%02d", 1:4), function(h)
+    mk_binding(h, sprintf("10.0.4.%d", match(h, sprintf("f%02d", 1:4))))),
+    sprintf("f%02d", 1:4))
+  setTimeLimit(elapsed = 60, transient = TRUE)
+  out <- tryCatch(
+    cops_oob_collect_fleet(fork_bindings, creds_path = "x",
+                           collection_dir = tmp, cfg = cfg,
+                           worker_fn = quick, write_records = FALSE),
+    error = function(e) e)
+  setTimeLimit(elapsed = Inf, transient = TRUE)
+  expect(is.list(out) && isTRUE(out$ok),
+         "built-in fork pool drains — sweep terminates (no head-job pin)")
+  expect(identical(out$results$f01$code, "ok") &&
+           identical(out$results$f04$code, "ok") &&
+           isTRUE(out$collected == 4L),
+         "every forked worker's result is reaped and folded")
+}
+
 cat("OOB collection tests: OK\n")

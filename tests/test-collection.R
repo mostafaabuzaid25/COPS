@@ -612,5 +612,60 @@ con_match <- cops_check_inventory_consistency(list(
 expect(isTRUE(con_match$ok), "consistent node has ok=TRUE")
 expect_equal(length(con_match$warnings), 0L, "consistent node has no warnings")
 
+# --- FreeIPMI OOB typed record -> merged metrics --------------------------------
+# OOB records carry typed sensor lists (sdr$sensors, sensors$temperatures,
+# dcmi_power$current_power_w) with empty raw fields — the derive path must
+# surface power/temps/utilization from them, not only from raw stdout.
+oob_merged <- list(
+  sources = list(
+    ipmi = list(state = "collected",
+                collected_at = cops_timestamp()),
+    ssh = list(state = "missing", collected_at = ""),
+    slurm = list(state = "missing")),
+  sdr = list(status = 0L, raw = "",
+             sensors = list(
+               list(name = "Pwr Consumption", reading = 240, units = "Watts",
+                    state = "ok", type = "other", record_id = "91",
+                    event = ""),
+               list(name = "CPU Usage", reading = 17, units = "percent",
+                    state = "ok", type = "other", record_id = "f0",
+                    event = ""),
+               list(name = "MEM Usage", reading = 42, units = "percent",
+                    state = "ok", type = "other", record_id = "f1",
+                    event = ""))),
+  sensors = list(status = 0L, raw = "",
+                 temperatures = list(
+                   list(name = "Inlet Temp", value = 22, unit = "C",
+                        status = "ok"),
+                   list(name = "Temp", value = 61, unit = "C",
+                        status = "ok"))),
+  dcmi_power = list(status = 0L, current_power_w = NA_real_,
+                    min_power_w = NA_real_, max_power_w = NA_real_,
+                    average_power_w = NA_real_),
+  gpu = list(devices = list()),
+  utilization = NULL,
+  hardware = list(),
+  os = NULL)
+oob_out <- cops_derive_node_metrics(oob_merged, slurm = list(),
+                                    ipmi_current = TRUE, ssh_current = FALSE,
+                                    slurm_current = FALSE)
+expect(is.finite(oob_out$bmc$power_w$value) &&
+         oob_out$bmc$power_w$value == 240,
+       "typed OOB SDR power sensor feeds merged power_w")
+expect(identical(oob_out$modes$power$source, "ipmi_sdr"),
+       "typed sensor power keeps ipmi_sdr provenance")
+oob_merged$sdr$sensors[[1]]$reading <- NA_real_
+oob_merged$dcmi_power$current_power_w <- 333
+oob_out <- cops_derive_node_metrics(oob_merged, slurm = list(),
+                                    ipmi_current = TRUE, ssh_current = FALSE,
+                                    slurm_current = FALSE)
+expect(is.finite(oob_out$bmc$power_w$value) &&
+         oob_out$bmc$power_w$value == 333 &&
+         identical(oob_out$modes$power$source, "ipmi_dcmi"),
+       "typed DCMI current_power_w is the OOB power fallback")
+expect(is.finite(oob_out$bmc$inlet_temp_c$value) &&
+         oob_out$bmc$inlet_temp_c$value == 22,
+       "typed temperature list feeds inlet temp")
+
 unlink(tmp, recursive = TRUE)
 cat("collection architecture tests: OK\n")

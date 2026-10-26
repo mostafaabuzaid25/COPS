@@ -659,16 +659,41 @@ cops_oob_collect_fleet <- function(bindings = NULL, creds_path = NULL,
               length(jobs)) Sys.sleep(cfg$rate_limit_global_ms / 1000)
           jobs[[length(jobs) + 1L]] <- list(
             key = cops_or_dash(b$asset_id, b$hostname),
+            deadline = Sys.time() + cfg$timeout_sec * 4L,
             job = parallel::mcparallel(run_one(b), silent = TRUE))
         }
         if (!length(jobs)) break
-        done <- parallel::mccollect(jobs[[1L]]$job, wait = TRUE,
-                                    timeout = cfg$timeout_sec * 4L)
+        # Wait on the head job — its result is consumed by this collect and
+        # must be folded below; a separate mccollect(wait=FALSE) on the same
+        # handle would return NULL forever (results are single-consumption)
+        # and pin the sweep in an infinite loop.
+        waited <- tryCatch(
+          parallel::mccollect(jobs[[1L]]$job, wait = TRUE,
+                              timeout = cfg$timeout_sec * 4L),
+          error = function(e) NULL)
         # Reap all finished jobs this round
+        kept <- list()
         for (j in seq_along(jobs)) {
-          r <- tryCatch(parallel::mccollect(jobs[[j]]$job, wait = FALSE),
-                        error = function(e) NULL)
-          if (is.null(r)) next
+          r <- if (j == 1L) waited else
+            tryCatch(parallel::mccollect(jobs[[j]]$job, wait = FALSE),
+                     error = function(e) NULL)
+          if (is.null(r)) {
+            # Past its deadline: kill the wedged child so one stuck BMC can
+            # never pin the whole sweep — bounded drain is guaranteed.
+            if (Sys.time() > jobs[[j]]$deadline) {
+              tryCatch(parallel::mckill(jobs[[j]]$job, tools::SIGKILL),
+                       error = function(e) NULL)
+              tryCatch(parallel::mccollect(jobs[[j]]$job, wait = FALSE),
+                       error = function(e) NULL)
+              results[[jobs[[j]]$key]] <- list(
+                code = "collection_timeout", ms = 0,
+                res = list(ok = FALSE, failure_code = "collection_timeout",
+                           duration_ms = 0))
+            } else {
+              kept[[length(kept) + 1L]] <- jobs[[j]]
+            }
+            next
+          }
           k <- jobs[[j]]$key
           v <- r[[1]]
           results[[k]] <- if (is.list(v) && !inherits(v, "try-error")) {
@@ -679,9 +704,8 @@ cops_oob_collect_fleet <- function(bindings = NULL, creds_path = NULL,
           } else {
             list(code = "unknown_failure", ms = 0)
           }
-          jobs[[j]] <- NULL
         }
-        jobs <- Filter(Negate(is.null), jobs)
+        jobs <- kept
         cancelled <- .cops_oob_cancelled(cancel_file, cancel_fn)
       }
       # Cancel: kill outstanding jobs and mark remaining targets cancelled.

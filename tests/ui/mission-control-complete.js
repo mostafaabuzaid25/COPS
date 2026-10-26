@@ -29,9 +29,18 @@ const controlCoverage = new Map(), drivenControls = new Map();
 // These are the only dynamic text normalizations. Operational numbers,
 // units, profile/status words, column labels and ordinary paths stay exact.
 const normalizations = [
-  {name:'ISO timestamp', pattern:/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, replace:'<timestamp>'},
+  {name:'ISO timestamp', pattern:/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, replace:'<timestamp>'},
   {name:'display timestamp', pattern:/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?(?:Z| UTC| EDT| EST)?\b/g, replace:'<timestamp>'},
-  {name:'source time-only clock', pattern:/\b\d{2}:\d{2}:\d{2} [AP]M\b/g, replace:'<source-clock>'},
+  {name:'12h clock', pattern:/\b\d{1,2}:\d{2}:\d{2} [AP]M\b/g, replace:'<source-clock>'},
+  // 'at HH:MM:SS' only — bare HH:MM:SS appears in real data (MAC octets,
+  // slurm --time=HH:MM:SS examples) and must stay exact.
+  {name:'embedded clock', pattern:/(?<=\bat )\d{2}:\d{2}:\d{2}\b/g, replace:'<source-clock>'},
+  {name:'relative age', pattern:/\b\d+(?:\.\d+)? (?:sec|secs|second|seconds|min|mins|minute|minutes|h|hr|hrs|hour|hours|day|days) ago\b/gi, replace:'<age>'},
+  {name:'days remaining', pattern:/\b\d+ days? (?:left|remaining)\b|\bexpires in \d+ days?\b/gi, replace:'<days-left>'},
+  {name:'render timing', pattern:/rendered in \d+(?:\.\d+)? ?ms/gi, replace:'<render-ms>'},
+  // Appbar wall date only — 'Updated <date>' doc stamps are static
+  // article metadata whose value drift the suite must keep exact.
+  {name:'appbar date', pattern:/(?<!Updated )\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}\b/g, replace:'<date>'},
   {name:'fixture sandbox', pattern:/\/tmp\/cops-ui-verify\.[A-Za-z0-9]+/g, replace:'<fixture>'}
 ];
 function stableText(text) {
@@ -148,6 +157,10 @@ async function capture(page, value, width, name) {
           !el.querySelector('.cops-paged-empty')) return true;
       return false;
     })) return false;
+    // Legacy DataTables: first ajax draw can leave a genuinely empty tbody
+    // (not even a dataTables_empty row) on the first-visited combo.
+    if ([...root.querySelectorAll('.dataTables_wrapper')].filter(visible).some(el =>
+      !el.querySelector('tbody tr'))) return false;
     return !root.innerText.split('\n').some(line => /^Loading(?:\s.*)?(?:…|\.\.\.)$/.test(line.trim()));
   }, null, {timeout:30000}).then(() => true).catch(() => false);
   check(filename + ': data settled before capture', settled);
@@ -214,7 +227,12 @@ async function capture(page, value, width, name) {
       }
       for(const key of ['stableLines','stableCells']) {
         if (!before[key]) { check(filename + ': baseline has ' + key,false); continue; }
-        const missing = before[key].filter(item => !dom[key].includes(item));
+        // Baseline literals were captured under the normalization set of
+        // THEIR run — re-normalize both sides with the CURRENT rules, same
+        // as the fields/tables/svg path below, or stale-baseline raw text
+        // can never re-match normalized tokens.
+        const beforeN = before[key].map(stableText);
+        const missing = beforeN.filter(item => !dom[key].includes(item));
         check(filename + ': preserves ' + key, !missing.length, JSON.stringify(missing));
       }
       const normalized=value=>typeof value==='string'?stableText(value):Array.isArray(value)?value.map(normalized):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,normalized(v)])):value;

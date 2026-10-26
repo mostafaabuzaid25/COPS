@@ -3611,9 +3611,33 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   sdr_raw <- if (!is.null(merged$sdr$raw)) merged$sdr$raw else ""
   server_power <- cops_parse_ipmi_server_power(sdr_raw)
   power_source <- "ipmi_sdr"
+  # FreeIPMI OOB records carry a typed sensor list instead of raw text —
+  # read the power/utilization readings directly from it when raw is absent.
+  oob_sensors <- merged$sdr$sensors %||% list()
+  oob_sensor_value <- function(pattern) {
+    if (!length(oob_sensors)) return(NA_real_)
+    hits <- which(grepl(pattern, tolower(vapply(oob_sensors,
+      function(s) cops_or_dash(s$name, ""), character(1)))))
+    vals <- suppressWarnings(vapply(oob_sensors[hits],
+      function(s) as.numeric(s$reading), numeric(1)))
+    vals <- vals[is.finite(vals)]
+    if (length(vals)) max(vals) else NA_real_
+  }
   if (!is.finite(server_power)) {
-    # No SDR power sensor — try the DCMI power reading collected OOB.
-    dcmi_w <- cops_parse_dcmi_power(if (is.list(merged$dcmi_power)) merged$dcmi_power$raw else "")
+    sp <- oob_sensor_value("pwr consumption|consumption|power")
+    if (is.finite(sp)) {
+      server_power <- sp
+      power_source <- "ipmi_sdr"
+    }
+  }
+  if (!is.finite(server_power)) {
+    # Typed DCMI reading from the OOB record, else the legacy raw stdout.
+    dcmi_w <- suppressWarnings(as.numeric(
+      cops_or_dash(if (is.list(merged$dcmi_power))
+        merged$dcmi_power$current_power_w, NA_real_)))
+    if (!is.finite(dcmi_w)) {
+      dcmi_w <- cops_parse_dcmi_power(if (is.list(merged$dcmi_power)) merged$dcmi_power$raw else "")
+    }
     if (is.finite(dcmi_w)) {
       server_power <- dcmi_w
       power_source <- "ipmi_dcmi"
@@ -3621,8 +3645,10 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   }
   cpu_txt <- cops_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
   cpu_pct <- suppressWarnings(as.numeric(cpu_txt))
+  if (!is.finite(cpu_pct)) cpu_pct <- oob_sensor_value("^cpu usage$")
   mem_txt <- cops_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
   mem_pct <- suppressWarnings(as.numeric(mem_txt))
+  if (!is.finite(mem_pct)) mem_pct <- oob_sensor_value("^mem usage$")
   gpu_devices <- if (!is.null(merged$gpu$devices)) merged$gpu$devices else list()
   gpu_util <- if (length(gpu_devices)) {
     values <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$utilization_pct), 0))
