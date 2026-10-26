@@ -4137,6 +4137,12 @@ cops_merge_collection <- function() {
           infrastructure[[aid]]$snmp_profile <- cops_or_dash(
             snap$profile, infrastructure[[aid]]$snmp_profile)
           infrastructure[[aid]]$events <- snap$events %||% list()
+          # Provenance follows the transports that produced data — SNMP,
+          # the device web card (HTTP), or both after consolidation.
+          infrastructure[[aid]]$source <- tolower(cops_or_dash(
+            snap$source, "snmp"))
+          infrastructure[[aid]]$collector <- cops_or_dash(
+            snap$collector, "cops-snmp")
           # Metrics/tables/diagnostics ride the merged record so history,
           # alerts, and reports read the same normalized datapoints the
           # drawer renders — not just a quality flag.

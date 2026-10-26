@@ -93,6 +93,18 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
   refresh_label <- sprintf("REFRESH %s",
     if (dev_class %in% c("PDU", "SWITCH", "UPS", "ROUTER", "FABRIC"))
       dev_class else "DEVICE")
+  # Provenance: the consolidated poller may serve data over SNMP, the
+  # device web card (HTTP), or both — show what actually produced it.
+  src_label <- cops_or_dash(snap$source %||% diag$provider, "SNMP")
+  transports <- diag$transports %||% list()
+  transport_line <- if (length(transports)) paste(vapply(
+    names(transports), function(tn) {
+      t <- transports[[tn]]
+      if (isTRUE(t$attempted) == FALSE && identical(tn, "http"))
+        return(sprintf("%s: not attempted", toupper(tn)))
+      sprintf("%s: %s", toupper(tn),
+              if (isTRUE(t$ok)) "ok" else cops_or_dash(t$error, "failed"))
+    }, character(1)), collapse = " · ") else "—"
 
   metric <- function(nm) cops_pdu_metric(metrics, nm)
   card <- function(label, nm) {
@@ -119,13 +131,13 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
             if (!length(snap)) "Awaiting first poll" else health,
             if (!length(snap)) "neutral" else
             switch(quality, good = "good", stale = "warn", "bad")),
-      badge("SNMP REACHABILITY", reach,
+      badge("REACHABILITY", reach,
             if (!snmp_cfg || !length(snap)) "neutral" else
             switch(quality, good = "good", stale = "warn", "bad")),
       badge("LAST POLL", cops_pdu_poll_age(snap), "info"),
       badge("DATA QUALITY", quality,
             switch(quality, good = "good", stale = "warn", "bad")),
-      badge("SOURCE", sprintf("SNMP / %s", profile), "neutral"),
+      badge("SOURCE", sprintf("%s / %s", src_label, profile), "neutral"),
       if (snmp_cfg)
         cops_action_button("pdu_refresh", refresh_label,
                            icon = shiny::icon("sync"),
@@ -199,7 +211,8 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
 
   source_tab <- tagList(
     div(class = "cops-section-title", "Source & Diagnostics"),
-    cops_kv("Provider", "SNMP"),
+    cops_kv("Provider", src_label),
+    cops_kv("Poll transports", transport_line),
     cops_kv("Device class", dev_class),
     cops_kv("SNMP asset", if (snmp_cfg) "Configured" else "Not configured"),
     cops_kv("SNMP version", cops_or_dash(diag$version %||%
@@ -215,7 +228,7 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
     cops_kv("Error", cops_or_dash(diag$error, "none")),
     cops_kv("Credential", cred_state),
     cops_kv("Credential ref", if (nzchar(cred_ref)) cred_ref else "—"),
-    cops_kv("SNMP reachability", reach),
+    cops_kv("Reachability", reach),
     if (!snmp_cfg) div(class = "cops-banner cops-banner-warn",
       strong("SNMP_ASSET_NOT_CONFIGURED"),
       " — infrastructure asset recognized; no SNMP management endpoint ",
@@ -329,7 +342,7 @@ cops_pdu_oid_map_ui <- function(metrics) {
   }
   shiny::tags$table(class = "table table-condensed cops-pdu-table",
     shiny::tags$thead(shiny::tags$tr(lapply(
-      c("Normalized metric", "Vendor OID", "Last raw value"),
+      c("Normalized metric", "Source ref (OID/URL)", "Last raw value"),
       shiny::tags$th))),
     shiny::tags$tbody(lapply(names(metrics), function(nm) {
       m <- metrics[[nm]]

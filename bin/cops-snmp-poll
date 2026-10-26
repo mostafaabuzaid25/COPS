@@ -28,6 +28,7 @@ source(file.path(base, "R", "rack_config.R"))  # COPS_INFRA_CLASS_MAP
 source(file.path(base, "R", "snmp_profiles.R"))
 source(file.path(base, "R", "snmp_normalize.R"))
 source(file.path(base, "R", "services", "snmp_service.R"))
+source(file.path(base, "R", "services", "infra_poll_service.R"))
 
 opt <- function(flag, default = "") {
   hit <- grep(paste0("^", flag, "="), args, value = TRUE)
@@ -73,8 +74,8 @@ if (scheduled) {
     profiles <- cops_snmp_load_profiles()
     for (i in seq_len(nrow(assets))) {
       asset <- as.list(assets[i, , drop = FALSE])
-      res <- cops_snmp_poll_asset(asset, cadence = cd,
-                                  profiles = profiles)
+      res <- cops_infra_poll_asset(asset, cadence = cd,
+                                   profiles = profiles)
       snap <- if (isTRUE(res$ok)) res else
         res$snapshot %||% cops_snmp_failure_snapshot(
           asset, res$profile %||% "generic", res$error,
@@ -112,8 +113,8 @@ profiles <- cops_snmp_load_profiles()
 results <- vector("list", nrow(assets))
 for (i in seq_len(nrow(assets))) {
   asset <- as.list(assets[i, , drop = FALSE])
-  results[[i]] <- cops_snmp_poll_asset(asset, cadence = cadence,
-                                       profiles = profiles)
+  results[[i]] <- cops_infra_poll_asset(asset, cadence = cadence,
+                                        profiles = profiles)
   if (do_write && isTRUE(results[[i]]$ok)) {
     results[[i]]$snapshot_path <- cops_snmp_write_snapshot(results[[i]])
   } else if (do_write && !isTRUE(results[[i]]$ok)) {

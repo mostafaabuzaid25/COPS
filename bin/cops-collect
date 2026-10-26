@@ -495,6 +495,7 @@ if (length(args) > 0 && identical(args[1], "snmp-poll")) {
   source(file.path(base, "R", "snmp_profiles.R"))
   source(file.path(base, "R", "snmp_normalize.R"))
   source(file.path(base, "R", "services", "snmp_service.R"))
+  source(file.path(base, "R", "services", "infra_poll_service.R"))
   assets <- cops_snmp_load_assets()
   hit <- assets[tolower(assets$asset_id) == tolower(asset_id) |
                 tolower(assets$hostname) == tolower(asset_id), ,
@@ -504,7 +505,7 @@ if (length(args) > 0 && identical(args[1], "snmp-poll")) {
                    asset_id = asset_id)
   } else {
     asset <- as.list(hit[1L, , drop = FALSE])
-    result <- cops_snmp_poll_asset(asset, cadence = "all")
+    result <- cops_infra_poll_asset(asset, cadence = "all")
     result$snapshot_path <- tryCatch(
       cops_snmp_write_snapshot(result$snapshot %||% result),
       error = function(e) {

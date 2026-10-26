@@ -369,7 +369,11 @@ cops_snmp_exec <- function(asset, op = c("get", "getnext", "bulkwalk"),
   latency <- round((proc.time()[3] - t0) * 1000)
   out <- cops_snmp_scrub(res$stdout, cred)
   err <- cops_snmp_scrub(res$stderr, cred)
-  if (!isTRUE(res$ok) || (!nzchar(out) && nzchar(err))) {
+  # exec_local_bash returns `status` (0 = success); test doubles return
+  # `ok`.  Accept either shape — without this, a real Net-SNMP success
+  # read as a failure because $ok was NULL.
+  res_ok <- isTRUE(res$ok) || identical(res$status %||% -1L, 0L)
+  if (!res_ok || (!nzchar(out) && nzchar(err))) {
     # exec_local_bash merges stderr into stdout (2>&1) — the real Net-SNMP
     # reason ("Timeout: No Response", "Unknown user name", …) may be in
     # `out`.  Surface it (scrubbed) so failures are diagnosable; truncate
