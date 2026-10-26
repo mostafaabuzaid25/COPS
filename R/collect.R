@@ -90,10 +90,18 @@ COPS_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
 cops_source_max_age <- function(source) {
   # The agent sweep runs on the slower node cadence; its freshness window must
   # exceed that interval or healthy live records appear STALE between runs.
-  # "ipmi"/"ssh" are the agent-payload hardware/OS domains — same sweep, same
-  # window.  Slurm runs on the fast cycle (~2 min) but a 3-cluster collection
+  # "ssh" is still the agent-payload OS domain — same sweep, same window.
+  # "ipmi" is now the OOB FreeIPMI sweep domain: it runs on the full-refresh
+  # cadence (~15 min) and the fleet sweep itself takes ~15 min, rewriting
+  # every record only at completion — the newest record legitimately ages
+  # ~30 min inside a healthy steady state, plus another interval when a
+  # sweep is killed and relaunched.  Its window must span interval +
+  # duration + one missed cycle (≈3600s) or power/PSU data vanishes
+  # fleet-wide every cycle.  Per-node failed records still report "failed"
+  # immediately; the window governs only how old a COLLECTED record may be.
+  # Slurm runs on the fast cycle (~2 min) but a 3-cluster collection
   # takes ~30s, so the window must be at least 2x that to avoid gaps.
-  defaults <- c(agent = 1200, ipmi = 1200, ssh = 1200, slurm = 300)
+  defaults <- c(agent = 1200, ipmi = 3600, ssh = 1200, slurm = 300)
   fallback <- if (source %in% names(defaults)) defaults[[source]] else COPS_MAX_AGE_SECONDS
   value <- suppressWarnings(as.numeric(Sys.getenv(paste0("COPS_", toupper(source), "_MAX_AGE_SECONDS"),
                                                    as.character(fallback))))

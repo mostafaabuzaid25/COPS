@@ -30,6 +30,28 @@ expect_equal(cops_record_state(list(state = "collected"), 120, now),
 expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(61)), 120, now),
              "stale", "large future timestamp fails closed")
 
+# OOB cadence contract: ipmi records are written once per OOB sweep cycle
+# (full-refresh interval + fleet sweep duration ≈ 30 min, plus a missed
+# cycle when a sweep is killed and relaunched).  A window that only
+# covered the agent cadence marks every healthy record stale mid-cycle
+# and power/PSU/inlet metrics vanish fleet-wide.  The ipmi window must
+# exceed the worst-case age inside a healthy steady state; ssh stays on
+# the agent cadence.
+Sys.unsetenv("COPS_IPMI_MAX_AGE_SECONDS")
+ipmi_window <- cops_source_max_age("ipmi")
+expect(ipmi_window >= 1800,
+       "ipmi freshness window must span OOB interval + sweep duration")
+expect(ipmi_window <= 7200,
+       "ipmi window stays bounded — genuinely lost OOB collection still goes stale")
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-1800)),
+                               ipmi_window, now),
+             "collected", "record aged one full OOB cycle stays collected")
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-(ipmi_window + 60))),
+                               ipmi_window, now),
+             "stale", "record beyond the widened window is honestly stale")
+expect_equal(cops_source_max_age("ssh"), 1200,
+             "ssh remains on the agent-cadence window")
+
 # Generation membership: a fleet-wide agent sweep can outlast the per-record
 # freshness window.  Records produced inside the current generation stay
 # "collected" while that generation is recent; everything else is honest
