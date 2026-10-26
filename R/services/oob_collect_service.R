@@ -385,13 +385,25 @@ cops_oob_collect_asset <- function(binding, creds_path = NULL,
   res$driver <- ep$driver
   if (nzchar(hard_fail)) {
     res$failure_code <- hard_fail
-    res$ok <- length(res$sections) > 0L
+    res$ok <- length(res$capabilities) > 0L
     if (res$ok) res$partial <- TRUE
     return(res)
   }
-  res$ok <- TRUE
-  res$partial <- partial
-  res$failure_code <- if (partial) "partial_response" else ""
+  # "collected" requires at least one section of real data — an asset whose
+  # ops all soft-failed carries error stubs only and is a failure, not a
+  # partial success.
+  res$ok <- length(res$capabilities) > 0L
+  res$partial <- partial && res$ok
+  if (!res$ok) {
+    first_err <- ""
+    for (op in names(res$sections)) {
+      e <- res$sections[[op]]$error
+      if (nzchar(cops_or_dash(e, ""))) { first_err <- e; break }
+    }
+    res$failure_code <- cops_or_dash(first_err, "unknown_failure")
+  } else {
+    res$failure_code <- if (partial) "partial_response" else ""
+  }
   res
 }
 

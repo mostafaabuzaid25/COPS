@@ -300,7 +300,7 @@ cops_freeipmi_scrub <- function(text, secrets = character(0)) {
 #' Only error text is inspected — never raw argv.
 cops_freeipmi_classify <- function(rc, err_text) {
   err <- tolower(paste(err_text, collapse = " "))
-  if (grepl("authentication|invalid user|invalid password|incorrect password|check username|k_g invalid|activation failed", err)) {
+  if (grepl("authentication|invalid user|invalid password|password invalid|incorrect password|check username|k_g invalid|activation failed|password verification", err)) {
     return("authentication_failed")
   }
   if (grepl("privilege level insufficient|insufficient privilege|privilege level cannot|incorrect privilege", err)) {
@@ -432,7 +432,10 @@ cops_freeipmi_exec <- function(binding, cred, op, timeout = 20, retries = 2,
                 driver = ep$driver, duration_ms = dur_ms,
                 attempts = attempt))
   }
-  code <- cops_freeipmi_classify(last$rc, paste(out, err))
+  # Classify the RAW tool output — the scrubber redacts the word after
+  # "password"/"username" (FreeIPMI's own "password invalid" error becomes
+  # "password [redacted]"), so classification must see the original text.
+  code <- cops_freeipmi_classify(last$rc, paste(last$out, last$err))
   if (last$rc %in% c(124L, 137L)) code <- "connection_timeout"
   list(ok = FALSE, error_code = code,
        message = if (nzchar(err)) err else cops_or_dash(out, "FreeIPMI operation failed"),
