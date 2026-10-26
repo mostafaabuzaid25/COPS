@@ -25,7 +25,8 @@ suppressPackageStartupMessages(library(shiny))
 COPS_CLUSTERS_CFG <- list()
 for (file in c("utils.R", "site.R", "startup_guard.R", "profile_registry.R",
                "display_labels.R", "color_scheme.R", "ui_components.R",
-               "inventory.R", "api_client.R", "topology_detail.R", "topology.R",
+               "inventory.R", "api_client.R", "services/freeipmi_service.R",
+               "topology_detail.R", "topology.R",
                "rack_pdu.R", "rack_config.R", "rack_ui.R", "admin_sections.R")) {
   source(file.path(source_repo, "R", file))
   if (identical(file, "startup_guard.R")) cops_fixture_guard()

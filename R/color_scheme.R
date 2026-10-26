@@ -245,6 +245,26 @@ COPS_CATEGORICAL_THEME_PARAMS <- list(
   h
 }
 
+#' Collision-resolve raw hash hues: the djb2 mod-360 hash lands unrelated
+#' profiles on near-identical hues (gpu/cpu/smp all rendered as one green,
+#' controller/rack_pdu/storage as one rose).  Hues resolve in registry
+#' order; a hue inside `min_sep` of any already-taken hue steps by the
+#' golden angle until free.  Deterministic across calls and stable under
+#' registry additions — earlier keys keep their hues.
+.cops_hue_spread <- function(hashes, min_sep = 15) {
+  taken <- numeric(0)
+  vapply(hashes, function(h) {
+    guard <- 0L
+    while (length(taken) && guard < 360L &&
+           any(abs(((h - taken) + 180) %% 360 - 180) < min_sep)) {
+      h <- (h + 137.508) %% 360
+      guard <- guard + 1L
+    }
+    taken <<- c(taken, h)
+    h
+  }, numeric(1))
+}
+
 # --- Build a semantic family palette -----------------------------------------
 
 cops_semantic_family_palette <- function(theme) {
@@ -353,20 +373,25 @@ cops_profile_palette <- function(theme, current = NULL) {
     return(defaults)
   }
   keys <- names(defaults)
-  # Themes with a curated hue wheel (colorblind_safe, high_contrast) pick
-  # from it by name hash; plain themes hash the name directly to a hue.
-  curated <- params$h
-  hashes <- vapply(keys, .cops_profile_hue, numeric(1))
-  hues <- if (!is.null(curated)) {
-    wheel <- unname(curated)
-    wheel[(hashes %% length(wheel)) + 1L]
-  } else hashes
   # Achromatic profiles stay neutral under every theme — device-kind
   # infrastructure (ups/oob/environmental/cooling) reads as gray
   # regardless of palette mood.
   neutral <- vapply(keys, function(k) {
     identical(COPS_PROFILES[[k]]$kind, "device")
   }, logical(1))
+  # Themes with a curated hue wheel (colorblind_safe, high_contrast) pick
+  # from it by name hash; plain themes hash the name directly to a hue,
+  # collision-resolved so every chromatic profile stays distinguishable.
+  curated <- params$h
+  hashes <- vapply(keys, .cops_profile_hue, numeric(1))
+  hues <- if (!is.null(curated)) {
+    wheel <- unname(curated)
+    wheel[(hashes %% length(wheel)) + 1L]
+  } else {
+    out <- numeric(length(keys))
+    out[!neutral] <- .cops_hue_spread(hashes[!neutral])
+    out
+  }
   c <- params$c; l <- params$l
   if (length(c) > 1) c <- mean(c, na.rm = TRUE)
   if (length(l) > 1) l <- mean(l, na.rm = TRUE)
@@ -374,7 +399,10 @@ cops_profile_palette <- function(theme, current = NULL) {
   l <- if (is.na(l)) 60 else l
   hues[neutral] <- 0
   cc <- rep(c, length(keys)); ll <- rep(l, length(keys))
-  cc[neutral] <- 0; ll[neutral] <- 55
+  # Neutral profiles stay achromatic but step lightness — four identical
+  # grays in the Asset types legend were indistinguishable.
+  cc[neutral] <- 0
+  ll[neutral] <- 40 + seq(0, by = 12, length.out = sum(neutral))
   cols <- tryCatch(
     hex(as(polarLUV(L = ll, C = cc, H = hues), "sRGB"), fixup = TRUE),
     error = function(e) defaults)

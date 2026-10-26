@@ -68,13 +68,13 @@
     "hardware": {
       "gpu": "#009E73",
       "cpu": "#0072B2",
-      "smp": "#0072B2",
+      "smp": "#5E3C99",
       "cluster-head": "#D55E00",
       "storage": "#CC79A7",
       "network": "#56B4E9",
       "ups": "#E69F00",
       "pdu": "#F0E442",
-      "oob": "#999999",
+      "oob": "#7A7A7A",
       "custom": "#999999",
       "unknown": "#6F7D90"
     },
