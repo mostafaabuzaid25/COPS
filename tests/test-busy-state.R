@@ -88,7 +88,9 @@ server_def <- Filter(function(expr) is_named_assign(expr, "server"), server_expr
 expect_equal(length(server_def), 1L, "app_server.R must define one server function")
 body <- as.list(server_def[[1]][[3]][[3]])[-1L]
 
-wanted <- c(".cops_action_seq", ".cops_flush_seq",
+# .cops_action_seq lives in session$userData (shared with module servers via
+# cops_send_action_state in R/utils.R) — it is no longer a server() local.
+wanted <- c(".cops_flush_seq",
             ".cops_action_terminal_states",
             "cops_action_state", "cops_action_state_for",
             "cops_job_next_id", "cops_job_add",

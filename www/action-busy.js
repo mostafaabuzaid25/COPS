@@ -251,14 +251,18 @@
     if (!el && e.target && e.target.closest)
       el = e.target.closest(INPUT_SELECTOR);
     if (!el || el.__copsBusyId || el.disabled) return;
-    // Defer past the full event dispatch so the Shiny input binding fires
-    // first — disabling first can swallow the event on some browsers.
-    if (window.queueMicrotask) queueMicrotask(function () { mark(el); });
-    else setTimeout(function () { mark(el); }, 0);
+    // Defer past the FULL event dispatch so the Shiny input binding and
+    // delegated handlers (rack-interactions.js, paged-table) all observe
+    // the click first.  Must be a macrotask: the HTML spec runs a
+    // microtask checkpoint BETWEEN listener callbacks on the same event,
+    // so queueMicrotask would disable the control before later document
+    // listeners (e.g. the delegated setInputValue) run — verified: real
+    // clicks then never reached the server.
+    setTimeout(function () { mark(el); }, 0);
   }, false);
 
   if (window.Shiny && Shiny.addCustomMessageHandler) {
     Shiny.addCustomMessageHandler('cops:action-state', applyState);
-    Shiny.addCustomMessageHandler('cops:flush-ack', function () { flushAck(); });
+    Shiny.addCustomMessageHandler('cops:flush-ack', function (msg) { flushAck(); });
   }
 })();

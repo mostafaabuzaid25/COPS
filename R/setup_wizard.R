@@ -354,6 +354,9 @@ cops_setup_wizard_server <- function(input, output, session,
     }
     admin_job(job)
     status(list(ok = TRUE, message = "Creating administrator…"))
+    # Busy-contract correlation: the request control stays disabled until
+    # the bootstrap job's terminal transition below — never a client timer.
+    cops_send_action_state(session, "setup_admin_create", "busy")
   })
 
   observe({
@@ -364,6 +367,9 @@ cops_setup_wizard_server <- function(input, output, session,
     if (isTRUE(check$running)) return()
     admin_job(NULL)
     res <- cops_sel_async_parse(check)
+    cops_send_action_state(session, "setup_admin_create",
+                           if (isTRUE(res$ok)) "done" else "failed",
+                           message = cops_or_dash(res$error$message, ""))
     if (isTRUE(res$ok)) {
       admin_cred(res$data)
       status(list(ok = TRUE, message = "Administrator created"))

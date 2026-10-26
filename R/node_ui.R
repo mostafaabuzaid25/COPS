@@ -331,10 +331,10 @@ cops_control_actions <- function(...) {
 #' server-driven re-render.
 cops_action_button <- function(inputId, label, icon = NULL,
                                class = "btn btn-sm btn-default",
-                               disabled = FALSE) {
+                               disabled = FALSE, ...) {
   btn <- actionButton(inputId, label, icon = icon,
                       class = paste(class, "cops-action"),
-                      disabled = disabled)
+                      disabled = disabled, ...)
   tagAppendAttributes(btn, `data-cops-busy` = "action")
 }
 

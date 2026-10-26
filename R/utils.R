@@ -35,6 +35,33 @@ cops_or_dash <- function(x, dash = "") {
   if (is.na(v) || !nzchar(v)) as.character(dash) else v
 }
 
+#' Emit a cops:action-state custom message for the request-correlated
+#' busy contract (www/action-busy.js).  Defined at package level (not
+#' inside server()) so module server functions such as
+#' cops_setup_wizard_server() share the same per-session message channel —
+#' the seq counter lives in session$userData and is monotonic per session,
+#' letting the client drop stale/duplicate transitions.  Never throws:
+#' busy messaging is advisory, the job journal stays authoritative.
+cops_send_action_state <- function(session, id, state, job_id = "", message = "") {
+  if (is.null(session)) return(invisible(FALSE))
+  cid <- cops_or_dash(id, "")
+  if (!nzchar(cid)) return(invisible(FALSE))
+  cur <- session$userData$.cops_action_seq
+  if (is.null(cur) || length(cur) == 0L || is.na(suppressWarnings(as.numeric(cur))))
+    cur <- 0
+  seq <- as.numeric(cur) + 1
+  session$userData$.cops_action_seq <- seq
+  tryCatch(
+    session$sendCustomMessage("cops:action-state", list(
+      id      = as.character(cid),
+      state   = as.character(state %||% "busy"),
+      job_id  = as.character(job_id %||% ""),
+      message = as.character(message %||% ""),
+      seq     = seq)),
+    error = function(e) NULL)
+  invisible(TRUE)
+}
+
 #' Turn machine identifiers into readable copy for user-facing text:
 #' "login_ai_workload" -> "Login AI Workload".  Keeps known acronyms
 #' uppercase; never leaks underscores into mail or UI.

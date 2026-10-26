@@ -2,10 +2,12 @@ server <- function(input, output, session) {
 
   # --- Global action-busy contract -------------------------------------------
   # Monotonic message sequence for the request-correlated busy contract
-  # (www/action-busy.js).  .cops_action_seq orders cops:action-state messages
-  # per session; .cops_flush_seq numbers the post-flush acknowledgements the
-  # client uses to free synchronous (unclaimed) controls.
-  .cops_action_seq <- 0L
+  # (www/action-busy.js).  session$userData$.cops_action_seq orders
+  # cops:action-state messages per session and is shared with module server
+  # functions via cops_send_action_state(); .cops_flush_seq numbers the
+  # post-flush acknowledgements the client uses to free synchronous
+  # (unclaimed) controls.
+  session$userData$.cops_action_seq <- 0
   .cops_flush_seq  <- 0L
   session$onFlushed(function() {
     .cops_flush_seq <<- .cops_flush_seq + 1L
@@ -4814,7 +4816,8 @@ server <- function(input, output, session) {
   # re-authorizes oob.sel.* against the real operator, not the service
   # account.  Clear gates on the sel.clear permission's capability bridge
   # (bmc:power) — a bare "*" would restrict it to superusers only.
-  start_issues_job <- function(args, label, action = "refresh") {
+  start_issues_job <- function(args, label, action = "refresh",
+                               control_id = "") {
     capability <- if (identical(action, "clear")) "bmc:power" else "collection:run"
     if (!cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) return(FALSE)
@@ -4842,17 +4845,23 @@ server <- function(input, output, session) {
     }
     issues_job_meta(list(
       action = action, out = out_file, err = err_file, exit = exit_file,
-      pidfile = pidfile, actor = actor,
+      pidfile = pidfile, actor = actor, control_id = control_id,
       started_at = Sys.time()
     ))
     issues_job_pidfile(pidfile)
     issues_job_status(label)
+    # Busy-contract correlation: the request control stays disabled until
+    # the background SEL job's terminal transition in the poll observer —
+    # never a client timer.
+    if (nzchar(cops_or_dash(control_id, "")))
+      cops_action_state(control_id, "busy")
     TRUE
   }
 
   observeEvent(input$issues_refresh_btn, {
     if (cops_tm_blocked()) return()
-    start_issues_job("", "Collecting SEL out-of-band via FreeIPMI...", "refresh")
+    start_issues_job("", "Collecting SEL out-of-band via FreeIPMI...", "refresh",
+                     control_id = "issues_refresh_btn")
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
@@ -4891,7 +4900,11 @@ server <- function(input, output, session) {
     cops_confirm_dismiss(session)
     if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
                                session_token)) return()
-    if (isTRUE(start_issues_job("--clear", "Archiving, clearing via node agents, verifying, and refreshing SEL...", "clear"))) {
+    clear_src <- cops_or_dash(
+      if (is.list(input$issues_clear_confirm)) input$issues_clear_confirm$source
+      else NULL, "")
+    if (isTRUE(start_issues_job("--clear", "Archiving, clearing via node agents, verifying, and refreshing SEL...", "clear",
+                                control_id = clear_src))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
     }
@@ -4947,6 +4960,13 @@ server <- function(input, output, session) {
       audit_result <- "failed"
     }
     issues_job_status(status)
+    # Terminal transition releases the request control — the only honest
+    # release under the request-correlated busy contract.
+    issues_cid <- if (!is.null(job)) cops_or_dash(job$control_id, "") else ""
+    if (nzchar(issues_cid))
+      cops_action_state(issues_cid,
+        switch(audit_result, success = "done", partial = "partial", "failed"),
+        message = status)
 
     fresh <- tryCatch(cops_cache_read(), error = function(e) NULL)
     info <- cops_cache_info()
@@ -5014,18 +5034,10 @@ server <- function(input, output, session) {
   .cops_action_terminal_states <- c("done", "success", "failed", "timeout",
     "cancelled", "canceled", "rejected", "interrupted", "completed",
     "completed_with_errors", "rolled_back", "partial", "unconfirmed")
+  # Session-local alias so every helper below addresses the shared
+  # session-scoped emitter (R/utils.R) without passing session around.
   cops_action_state <- function(id, state, job_id = "", message = "") {
-    if (!nzchar(cops_or_dash(id, ""))) return(invisible(FALSE))
-    .cops_action_seq <<- .cops_action_seq + 1L
-    tryCatch(
-      session$sendCustomMessage("cops:action-state", list(
-        id      = as.character(id),
-        state   = as.character(state %||% "busy"),
-        job_id  = as.character(job_id %||% ""),
-        message = as.character(message %||% ""),
-        seq     = .cops_action_seq)),
-      error = function(e) NULL)
-    invisible(TRUE)
+    cops_send_action_state(session, id, state, job_id, message)
   }
   cops_action_state_for <- function(status) {
     st <- tolower(cops_or_dash(status, "busy"))
@@ -5253,6 +5265,10 @@ server <- function(input, output, session) {
                             created_at = format(Sys.time(), tz = "UTC",
                                                 "%Y-%m-%dT%H:%M:%SZ"),
                             done = FALSE))
+      # Busy-contract correlation: the request control stays disabled until
+      # the tracked job's terminal transition below — never a client timer.
+      cops_action_state("agent_update_node", "busy",
+                        job_id = res$data$job_id)
       }
     } else {
       showNotification(cops_or_dash(res$error$message,
@@ -5279,6 +5295,8 @@ server <- function(input, output, session) {
       if (nrow(df)) as.list(df[1L, , drop = FALSE]) else NULL
     }, error = function(e) NULL)
     if (!is.null(d)) {
+      done_now <- toupper(cops_or_dash(d$state, "")) %in%
+        c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK")
       agent_update_job(modifyList(j, list(
         state = cops_or_dash(d$state, j$state),
         detail = cops_or_dash(d$detail, ""),
@@ -5289,8 +5307,13 @@ server <- function(input, output, session) {
           d$dispatched_at else "",
         finished_at = if (!is.na(d$finished_at %||% NA))
           d$finished_at else "",
-        done = toupper(cops_or_dash(d$state, "")) %in%
-          c("COMPLETED", "SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK"))))
+        done = done_now)))
+      # Terminal transition releases the request control — the only honest
+      # release under the request-correlated busy contract.
+      if (isTRUE(done_now))
+        cops_action_state("agent_update_node",
+                          cops_action_state_for(d$state),
+                          job_id = j$id)
     }
   })
 
@@ -6188,6 +6211,9 @@ server <- function(input, output, session) {
     }
     oob_stat_result(NULL)
     oob_stat_job(job)
+    # Busy-contract correlation: keep the request control disabled until the
+    # background status job reports terminal below.
+    cops_action_state("oob_power_stat", "busy")
   })
 
   observe({
@@ -6199,6 +6225,9 @@ server <- function(input, output, session) {
     oob_stat_job(NULL)
     parsed <- cops_oob_async_parse(check)
     oob_stat_result(parsed)
+    cops_action_state("oob_power_stat",
+                      if (isTRUE(parsed$ok)) "done" else "failed",
+                      message = cops_or_dash(parsed$error$message, ""))
     unlink(c(job$out, job$err, job$pidfile))
   })
 

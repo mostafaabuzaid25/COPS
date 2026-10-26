@@ -164,6 +164,9 @@ cops_monitoring_integration_server <- function(id, token = "") {
     )
 
     status_file <- shiny::reactiveVal(NULL)
+    # TRUE once the in-flight scan's terminal release has been emitted —
+    # the busy contract's only honest release is the job's end.
+    scan_released <- shiny::reactiveVal(TRUE)
 
     shiny::observeEvent(input$refresh, {
       if (input$refresh == 0 && !is.null(shiny::isolate(status_file()))) return()
@@ -182,6 +185,10 @@ cops_monitoring_integration_server <- function(id, token = "") {
         showNotification("Fleet status check could not start", type = "error", duration = 5)
         return()
       }
+      # Busy-contract correlation: the Refresh control stays disabled until
+      # the status file lands (poll observer below) — never a client timer.
+      scan_released(FALSE)
+      cops_send_action_state(session, ns("refresh"), "busy")
       showNotification("Fleet status check started in the background. The table will update when complete.",
                        type = "message", duration = 5)
     }, ignoreInit = FALSE)
@@ -198,6 +205,17 @@ cops_monitoring_integration_server <- function(id, token = "") {
         tryCatch(readRDS(f), error = function(e) empty_status)
       }
     )
+
+    # Terminal transition releases the request control — the only honest
+    # release under the request-correlated busy contract.
+    shiny::observeEvent(status(), {
+      f <- shiny::isolate(status_file())
+      if (is.null(f) || !file.exists(f)) return()
+      if (isTRUE(shiny::isolate(scan_released()))) return()
+      scan_released(TRUE)
+      cops_send_action_state(session, ns("refresh"), "done",
+                             message = "fleet status check complete")
+    })
 
     output$summary <- shiny::renderUI({
       f <- status_file()
