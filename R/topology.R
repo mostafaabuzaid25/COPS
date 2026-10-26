@@ -76,15 +76,6 @@ cops_sdr_health <- function(raw, pattern, default = "") {
   if (length(parts) < 3L || !nzchar(parts[3])) default else tolower(parts[3])
 }
 
-cops_psu_health <- function(statuses) {
-  statuses <- tolower(trimws(statuses[nzchar(statuses)]))
-  if (length(statuses) == 0L) return("unknown")
-  if (any(grepl("^(cr|nr)$|critical|non-recoverable|fail|fault", statuses))) return("critical")
-  if (any(grepl("^(nc|lnc|unc)$|warn|degrad", statuses))) return("warning")
-  if (any(statuses %in% c("ok", "healthy", "normal"))) return("ok")
-  statuses[[1L]]
-}
-
 cops_psu_info <- function(sdr_raw, psu_raw = "") {
   psus <- list()
   for (i in 1:12) {
@@ -774,7 +765,11 @@ cops_server_counts <- function(node) {
 
   sdr_raw <- if (is.null(bmc$sdr)) "" else bmc$sdr$raw
   psu_raw <- if (is.null(bmc$psu)) "" else cops_or_empty(bmc$psu$raw)
-  psu_info <- cops_psu_info(sdr_raw, psu_raw)
+  psu_info <- cops_psu_info_typed(
+    units = if (is.list(bmc$psu)) bmc$psu$units else NULL,
+    sensors = if (is.list(bmc$sdr)) bmc$sdr$sensors else NULL,
+    fru_devices = if (is.list(bmc$fru)) bmc$fru$devices else NULL)
+  if (!length(psu_info)) psu_info <- cops_psu_info(sdr_raw, psu_raw)
   n_psu <- length(psu_info)
 
   # Fallback to model defaults when SDR has no live PSU data — including when

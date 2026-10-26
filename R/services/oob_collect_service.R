@@ -454,7 +454,13 @@ cops_oob_asset_record <- function(res, previous = NULL) {
                       current_power_w = dcmi$current_power_w %||% NA_real_,
                       min_power_w = dcmi$min_power_w %||% NA_real_,
                       max_power_w = dcmi$max_power_w %||% NA_real_,
-                      average_power_w = dcmi$average_power_w %||% NA_real_)
+                      average_power_w = dcmi$average_power_w %||% NA_real_),
+    psu = list(status = if (length(sensors$sensors)) 0L else 255L,
+               raw = "",
+               units = if (exists("cops_psu_info_typed", mode = "function"))
+                 cops_psu_info_typed(sensors = sensors$sensors,
+                                     fru_devices = fru$devices)
+                 else list())
   )
   if (!isTRUE(res$ok)) {
     rec$state <- "failed"

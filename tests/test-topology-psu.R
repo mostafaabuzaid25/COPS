@@ -2,6 +2,8 @@
 
 suppressPackageStartupMessages(library(shiny))
 COPS_CLUSTERS_CFG <- list(colors = list(hardware_graph = list()))
+source("R/utils.R")
+source("R/services/freeipmi_service.R")
 source("R/topology.R")
 source("R/inventory.R")
 
@@ -70,5 +72,68 @@ block <- as.character(cops_psu_block(0, 0, 150, 60, 1, 390, NA_real_,
                                     NA_real_, 29, "ok"))
 expect(grepl("390W", block, fixed = TRUE), "PSU card displays live watts")
 expect(grepl("29C", block, fixed = TRUE), "PSU card displays live temperature")
+
+# --- FreeIPMI typed PSU units + FRU nameplate ratings ---------------------------
+# OOB records carry typed sensor lists (no raw text): PSU data must be built
+# from "Power Supply N Current/Voltage/Presence" sensor names + FRU devices.
+typed_sens <- list(
+  list(name = "Power Supply 1 Presence", reading = "N/A", units = "N/A",
+       state = "ok", event = ""),
+  list(name = "Power Supply 1 Current 1", reading = 0.6, units = "Amps",
+       state = "ok", event = ""),
+  list(name = "Power Supply 1 Voltage 1", reading = 208, units = "Volts",
+       state = "ok", event = ""),
+  list(name = "Power Supply 1 Status", reading = "N/A", units = "N/A",
+       state = "ok", event = ""),
+  list(name = "Power Supply 2 Presence", reading = "N/A", units = "N/A",
+       state = "ok", event = ""),
+  list(name = "Power Supply 2 Current 2", reading = 0.4, units = "Amps",
+       state = "ok", event = ""),
+  list(name = "Power Supply 2 Voltage 2", reading = 208, units = "Volts",
+       state = "ok", event = ""),
+  list(name = "Power Supply 2 Status", reading = "N/A", units = "N/A",
+       state = "ok", event = ""))
+typed_fru <- list(
+  list(device = "PSU1 (ID 02h)",
+       fields = list("FRU Product Name" = "PWR SPLY,1500W,RDNT,DELTA",
+                     "FRU Product Manufacturer Name" = "DELL")),
+  list(device = "PSU2 (ID 03h)",
+       fields = list("FRU Product Name" = "PWR SPLY,1500W,RDNT,DELTA",
+                     "FRU Product Manufacturer Name" = "DELL")))
+tpsu <- cops_psu_info_typed(sensors = typed_sens, fru_devices = typed_fru)
+expect(length(tpsu) == 2L, "typed Dell pair groups into two PSU units")
+expect(is.finite(tpsu[[1]]$power_w) &&
+         abs(tpsu[[1]]$power_w - 124.8) < 0.5,
+       "typed PSU watts computed from current*voltage")
+expect(identical(tpsu[[1]]$rated_w, 1500) &&
+         identical(tpsu[[2]]$rated_w, 1500),
+       "FRU nameplate wattage lands on the matching unit")
+expect(grepl("1500W|RDNT", tpsu[[1]]$model),
+       "FRU model text is preserved for the drawer")
+expect(isTRUE(tpsu[[1]]$present) && identical(tpsu[[1]]$health, "ok"),
+       "presence + status discretes report a healthy installed unit")
+
+# PSU-prefixed discrete variant (PSU1 PWR Detect / AC Lost / Temperature).
+psu_pref <- cops_psu_info_typed(sensors = list(
+  list(name = "PSU1 Temperature", reading = 38, units = "degrees C",
+       state = "ok", event = ""),
+  list(name = "PSU1 PWR Detect", reading = "N/A", units = "N/A",
+       state = "ok", event = ""),
+  list(name = "PSU2 AC Lost", reading = "N/A", units = "N/A",
+       state = "ok", event = "")))
+expect(length(psu_pref) == 2L &&
+         identical(psu_pref[[1]]$temperature_c, 38) &&
+         isTRUE(psu_pref[[1]]$present),
+       "PSU<n>-prefixed sensors group and mark presence")
+
+# Nested vendor naming collapses to the outer index (Power Supply 0 TEMP_PSU0).
+nested <- cops_psu_info_typed(sensors = list(
+  list(name = "Power Supply 0 TEMP_PSU0", reading = 29,
+       units = "degrees C", state = "ok", event = ""),
+  list(name = "Power Supply 0 PWR_PSU0", reading = 390, units = "Watts",
+       state = "ok", event = "")))
+expect(length(nested) == 1L && identical(nested[[1]]$power_w, 390) &&
+         identical(nested[[1]]$temperature_c, 29),
+       "nested DGX-style names keep one unit with watts + temp")
 
 cat("topology PSU tests: OK\n")

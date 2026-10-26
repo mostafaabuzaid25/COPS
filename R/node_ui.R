@@ -1751,6 +1751,27 @@ cops_fmt_uptime <- function(seconds) {
 }
 
 cops_bmc_power_cap <- function(bmc) {
+  # FreeIPMI OOB typed path: FRU nameplate wattage is the honest cap —
+  # "RDNT" units are redundant so a single unit must carry the chassis
+  # (cap = max unit rating); non-redundant units sum.
+  tp <- cops_psu_info_typed(
+    units = if (is.list(bmc$psu)) bmc$psu$units else NULL,
+    sensors = if (is.list(bmc$sdr)) bmc$sdr$sensors else NULL,
+    fru_devices = if (is.list(bmc$fru)) bmc$fru$devices else NULL)
+  if (length(tp)) {
+    rated <- suppressWarnings(vapply(tp, function(p)
+      as.numeric(p$rated_w %||% NA), numeric(1)))
+    rated <- rated[is.finite(rated)]
+    if (length(rated)) {
+      redundant <- any(grepl("rdnt|redundant", vapply(tp,
+        function(p) cops_or_dash(p$model, ""), character(1))))
+      return(if (redundant) max(rated) else sum(rated))
+    }
+    powers <- suppressWarnings(vapply(tp, function(p)
+      as.numeric(p$power_w %||% NA), numeric(1)))
+    powers <- powers[is.finite(powers)]
+    if (length(powers) > 1L) return(sum(powers))
+  }
   sdr <- if (is.null(bmc$sdr) || !is.list(bmc$sdr)) list() else bmc$sdr
   raw <- if (!is.null(sdr$raw)) as.character(sdr$raw) else ""
   if (!nzchar(raw)) return(NA_real_)

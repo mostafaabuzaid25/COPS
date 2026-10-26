@@ -645,6 +645,99 @@ cops_freeipmi_parse_dcmi <- function(raw) {
        fields = kv)
 }
 
+#' Normalize discrete PSU status words to ok/warning/critical.
+cops_psu_health <- function(statuses) {
+  statuses <- tolower(trimws(statuses[nzchar(statuses)]))
+  if (length(statuses) == 0L) return("unknown")
+  if (any(grepl("^(cr|nr)$|critical|non-recoverable|fail|fault", statuses))) return("critical")
+  if (any(grepl("^(nc|lnc|unc)$|warn|degrad", statuses))) return("warning")
+  if (any(statuses %in% c("ok", "healthy", "normal"))) return("ok")
+  statuses[[1L]]
+}
+
+#' Build the psu list shape from a FreeIPMI typed sensor list + FRU device
+#' list (OOB records carry no raw sdr text).  `units` may instead be a
+#' pre-shaped list (e.g. bmc$psu$units emitted by the OOB record) and is
+#' returned as-is.  Entries match cops_psu_info() output plus `rated_w`
+#' (FRU nameplate wattage) and `model` when the FRU reports them.
+cops_psu_info_typed <- function(units = NULL, sensors = NULL,
+                                fru_devices = NULL) {
+  if (is.list(units) && length(units)) return(units)
+  sensors <- if (is.list(sensors)) sensors else list()
+  groups <- list()
+  for (s in sensors) {
+    if (!is.list(s)) next
+    nm <- tolower(cops_or_dash(s$name, ""))
+    m <- regmatches(nm, gregexpr(
+      "power supply\\s*0*\\d+|psu\\s*0*\\d+|ps\\s*0*\\d+|(?:pwr|temp|status)_psu0*\\d+",
+      nm, perl = TRUE))[[1]]
+    if (!length(m)) next
+    key <- sub(".*?0*(\\d+)$", "\\1", m[1])
+    g <- groups[[key]] %||% list(statuses = character(0), present = NA)
+    val <- suppressWarnings(as.numeric(s$reading))
+    units_l <- tolower(cops_or_dash(s$units, ""))
+    if (grepl("current", nm) && grepl("amp", units_l)) {
+      g$current_a <- val
+    } else if (grepl("voltage", nm) && grepl("volt", units_l)) {
+      g$voltage_v <- val
+    } else if (grepl("watt|^w$", units_l) && grepl("pwr|power", nm)) {
+      g$power_w <- val
+    } else if (grepl("temp", nm) && grepl("degree|^c$", units_l)) {
+      g$temperature_c <- val
+    } else if (grepl("presence|status|detect|lost", nm)) {
+      ev <- tolower(paste(cops_or_dash(s$state, ""), cops_or_dash(s$event, "")))
+      g$statuses <- c(g$statuses, ev)
+      if (grepl("presence|detect", nm)) {
+        g$present <- if (grepl("absent|not present|lost|deassert|critical|fail", ev))
+          FALSE else TRUE
+      }
+      if (grepl("ac lost", nm) && !grepl("deassert|ok|nominal", ev)) {
+        g$statuses <- c(g$statuses, "fault")
+      }
+    }
+    groups[[key]] <- g
+  }
+  # FRU nameplate ratings — "PSU1 (ID 02h)" / "PWR SPLY,1500W,RDNT,DELTA".
+  rated <- list(); models <- list()
+  for (d in (if (is.list(fru_devices)) fru_devices else list())) {
+    if (!is.list(d)) next
+    dn <- tolower(cops_or_dash(d$device %||% d$name %||% d$product_name, ""))
+    key <- sub(".*?(?:psu|ps)\\s*0*(\\d+).*", "\\1", dn)
+    if (identical(key, dn) || !nzchar(key) || !grepl("\\d", key)) next
+    fields <- d$fields %||% d
+    pn <- cops_or_dash(fields[["FRU Product Name"]] %||% fields$product_name
+                       %||% d$product_name, "")
+    rw <- suppressWarnings(as.numeric(gsub("[^0-9.]", "",
+      regmatches(pn, regexpr("\\d+\\s*w(?:atts)?\\b", pn,
+                             ignore.case = TRUE)))))
+    if (length(rw) && is.finite(rw)) rated[[key]] <- rw
+    if (nzchar(pn)) models[[key]] <- pn
+    mfr <- cops_or_dash(fields[["FRU Product Manufacturer Name"]] %||%
+                        fields$manufacturer, "")
+    if (nzchar(mfr)) models[[key]] <- paste(c(mfr, models[[key]]), collapse = " ")
+  }
+  keys <- unique(c(names(groups), names(rated)))
+  if (!length(keys)) return(list())
+  lapply(keys[order(as.numeric(keys))], function(key) {
+    g <- groups[[key]] %||% list(statuses = character(0), present = NA)
+    cur <- g$current_a %||% NA_real_; vol <- g$voltage_v %||% NA_real_
+    pwr <- g$power_w %||% NA_real_; temp <- g$temperature_c %||% NA_real_
+    if (!is.finite(pwr) && is.finite(cur) && is.finite(vol)) pwr <- cur * vol
+    health <- cops_psu_health(g$statuses)
+    present <- if (isTRUE(g$present) || identical(g$present, TRUE)) TRUE
+      else if (identical(g$present, FALSE)) FALSE
+      else any(is.finite(c(cur, vol, pwr, temp))) || NA
+    state <- if (identical(health, "critical")) "fault"
+      else if (is.finite(pwr) && pwr > 0.1) "online"
+      else if (is.finite(pwr)) "standby" else "unknown"
+    list(current_a = cur, voltage_v = vol, power_w = pwr,
+         temperature_c = temp, health = health, state = state,
+         present = present,
+         rated_w = rated[[key]] %||% NA_real_,
+         model = models[[key]] %||% "")
+  })
+}
+
 #' Typed ipmipower status line "host: on|off".
 cops_freeipmi_parse_power_status <- function(raw, host = "") {
   txt <- cops_or_dash(raw, "")

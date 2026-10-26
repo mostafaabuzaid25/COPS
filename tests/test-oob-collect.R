@@ -279,4 +279,29 @@ if (exists("mcparallel", where = asNamespace("parallel"))) {
          "every forked worker's result is reaped and folded")
 }
 
+# --- typed PSU units in the emitted record ---------------------------------------
+# The record must carry a psu section built from the typed sensor/FRU data so
+# merged$psu (topology, drawer, capacity path) has units for FreeIPMI nodes.
+psu_rec <- cops_oob_asset_record(list(
+  asset = "n_psu", binding = list(bmc_ip = "10.0.9.9",
+                                  credential_profile = "p1"),
+  ok = TRUE, partial = FALSE, failure_code = "", duration_ms = 5,
+  capabilities = c("sensors", "fru"), driver = "LAN_2_0",
+  sections = list(
+    sensors = list(sensors = list(
+      list(name = "Power Supply 1 Presence", reading = "N/A", units = "N/A",
+           state = "ok", event = ""),
+      list(name = "Power Supply 1 Current 1", reading = 0.6, units = "Amps",
+           state = "ok", event = ""),
+      list(name = "Power Supply 1 Voltage 1", reading = 208, units = "Volts",
+           state = "ok", event = "")),
+      temperatures = list(), fans = list()),
+    fru = list(devices = list(
+      list(device = "PSU1 (ID 02h)",
+           fields = list("FRU Product Name" = "PWR SPLY,1500W,RDNT,DELTA")))))))
+expect(is.list(psu_rec$psu) && length(psu_rec$psu$units) == 1L &&
+         identical(psu_rec$psu$units[[1]]$rated_w, 1500) &&
+         is.finite(psu_rec$psu$units[[1]]$power_w),
+       "OOB record emits typed psu units with FRU nameplate rating")
+
 cat("OOB collection tests: OK\n")

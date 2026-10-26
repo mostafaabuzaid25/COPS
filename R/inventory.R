@@ -272,7 +272,13 @@ cops_normalize_inventory <- function(node) {
   }
 
   # --- PSUs ------------------------------------------------------------------
-  psu_info <- if (!is.null(cts$psu_info)) cts$psu_info else cops_psu_info(if (!is.null(sdr$raw)) sdr$raw else "")
+  psu_info <- if (!is.null(cts$psu_info)) cts$psu_info else {
+    tp <- cops_psu_info_typed(
+      units = if (is.list(bmc$psu)) bmc$psu$units else NULL,
+      sensors = if (is.list(sdr)) sdr$sensors else NULL,
+      fru_devices = if (is.list(fru)) fru$devices else NULL)
+    if (length(tp)) tp else cops_psu_info(if (!is.null(sdr$raw)) sdr$raw else "")
+  }
   psus <- list()
   psu_live <- length(psu_info) > 0 && any(vapply(psu_info, function(p) {
     any(is.finite(c(cops_or_num(p$current_a, NA_real_),
