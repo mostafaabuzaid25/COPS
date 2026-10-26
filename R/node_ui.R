@@ -1764,7 +1764,8 @@ cops_bmc_power_cap <- function(bmc) {
     rated <- rated[is.finite(rated)]
     if (length(rated)) {
       redundant <- any(grepl("rdnt|redundant", vapply(tp,
-        function(p) cops_or_dash(p$model, ""), character(1))))
+        function(p) cops_or_dash(p$model, ""), character(1)),
+        ignore.case = TRUE))
       return(if (redundant) max(rated) else sum(rated))
     }
     powers <- suppressWarnings(vapply(tp, function(p)

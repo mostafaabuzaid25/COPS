@@ -78,6 +78,22 @@ actual_one <- cops_bmc_power_cap(list(sdr = list(raw = dell_one_sdr, has_psu = T
 expect_equal(round(actual_one, 1), one_w,
              "single current/voltage rail with has_psu flag returns computed watts")
 
+# Typed FreeIPMI OOB path — FRU nameplate ratings drive the cap.
+rdnt_units <- list(
+  list(rated_w = 1500, model = "DELL PWR SPLY,1500W,RDNT,DELTA"),
+  list(rated_w = 1500, model = "DELL PWR SPLY,1500W,RDNT,DELTA"))
+expect_equal(cops_bmc_power_cap(list(psu = list(units = rdnt_units))), 1500,
+             "redundant RDNT units cap at max single rating, not the sum")
+plain_units <- list(
+  list(rated_w = 1500, model = "PWR SPLY,1500W,DELTA"),
+  list(rated_w = 1500, model = "PWR SPLY,1500W,DELTA"))
+expect_equal(cops_bmc_power_cap(list(psu = list(units = plain_units))), 3000,
+             "non-redundant units cap at summed rating")
+no_rated <- list(list(rated_w = NULL, power_w = 200, model = ""),
+                 list(rated_w = NULL, power_w = 210, model = ""))
+expect_equal(cops_bmc_power_cap(list(psu = list(units = no_rated))), 410,
+             "unrated units fall back to summed measured watts")
+
 dell_two_sdr <- paste(
   "Current 1        | 3.60 Amps         | ok",
   "Current 2        | 3.80 Amps         | ok",
