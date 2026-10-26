@@ -362,6 +362,9 @@ cops_oob_collect_asset <- function(binding, creds_path = NULL,
     if (isTRUE(r$ok)) {
       res$sections[[op]] <- r$data
       res$capabilities <- union(res$capabilities, op)
+      # salvaged mid-iteration output is real but incomplete — the section
+      # is honest data and the asset is still marked partial.
+      if (isTRUE(r$partial_output)) partial <- TRUE
     } else {
       code <- cops_or_dash(r$error_code, "unknown_failure")
       # Terminal failures for the whole asset — no point continuing after

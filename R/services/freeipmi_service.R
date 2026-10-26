@@ -48,23 +48,27 @@ COPS_FREEIPMI_OPS <- list(
                                   "--output-sensor-state",
                                   "--entity-sensor-names",
                                   "--interpret-oem-data"),
-                         control = FALSE, privilege = "user"),
+                         control = FALSE, privilege = "user",
+                         accept_partial = TRUE),
   sdr             = list(tool = "ipmi-sensors",
                          args = c("--comma-separated-output",
                                   "--no-header-output",
                                   "--quiet-readings",
                                   "--entity-sensor-names"),
-                         control = FALSE, privilege = "user"),
+                         control = FALSE, privilege = "user",
+                         accept_partial = TRUE),
   fru             = list(tool = "ipmi-fru",
                          args = character(0),
-                         control = FALSE, privilege = "user"),
+                         control = FALSE, privilege = "user",
+                         accept_partial = TRUE),
   sel             = list(tool = "ipmi-sel",
                          args = c("--comma-separated-output",
                                   "--no-header-output",
                                   "--output-event-state",
                                   "--entity-sensor-names",
                                   "--interpret-oem-data"),
-                         control = FALSE, privilege = "user"),
+                         control = FALSE, privilege = "user",
+                         accept_partial = TRUE),
   sel_info        = list(tool = "ipmi-sel",
                          args = "--info",
                          control = FALSE, privilege = "user"),
@@ -437,9 +441,13 @@ cops_freeipmi_exec <- function(binding, cred, op, timeout = 20, retries = 2,
   # "password [redacted]"), so classification must see the original text.
   code <- cops_freeipmi_classify(last$rc, paste(last$out, last$err))
   if (last$rc %in% c(124L, 137L)) code <- "connection_timeout"
+  # Scrubbed stdout is returned even on failure — iteration tools
+  # (ipmi-fru/-sensors/-sel) can die mid-list on one bad device while
+  # carrying valid earlier rows; cops_freeipmi_collect decides per-op
+  # whether that partial output is salvageable.
   list(ok = FALSE, error_code = code,
        message = if (nzchar(err)) err else cops_or_dash(out, "FreeIPMI operation failed"),
-       stdout = "", stderr = err, exit_status = last$rc,
+       stdout = out, stderr = err, exit_status = last$rc,
        op = op, tool = spec$tool, driver = ep$driver,
        duration_ms = dur_ms, attempts = attempt)
 }
@@ -593,7 +601,9 @@ cops_freeipmi_parse_fru <- function(raw) {
   product <- ""
   for (d in devices) {
     f <- d$fields
-    product <- cops_or_dash(f[["Product Name"]] %||%
+    product <- cops_or_dash(f[["FRU Product Name"]] %||%
+                            f[["Product Name"]] %||%
+                            f[["FRU Board Product Name"]] %||%
                             f[["Board Product"]] %||% product, "")
     if (nzchar(product)) break
   }
@@ -765,7 +775,39 @@ cops_freeipmi_collect <- function(binding, cred, op, timeout = 20,
                                   runner = NULL, conf_dir = NULL) {
   res <- cops_freeipmi_exec(binding, cred, op, timeout = timeout,
                             runner = runner, conf_dir = conf_dir)
+  spec <- COPS_FREEIPMI_OPS[[op]] %||% list()
   if (!isTRUE(res$ok)) {
+    # Iteration tools can exit non-zero partway through (e.g. one corrupt
+    # FRU area kills ipmi-fru after emitting every good device).  When the
+    # op opted into accept_partial and the failure is not a hard
+    # auth/transport error, salvage whatever parsed non-empty.
+    hard <- c("authentication_failed", "insufficient_privilege",
+              "unreachable", "connection_timeout", "bmc_busy",
+              "ipmi_2_0_unavailable", "unsupported_cipher_suite",
+              "credential_missing", "bmc_not_mapped",
+              "collection_cancelled", "rate_limited")
+    if (isTRUE(spec$accept_partial) &&
+        !(res$error_code %in% hard) &&
+        nzchar(cops_or_dash(res$stdout, ""))) {
+      salvaged <- switch(op,
+        fru     = cops_freeipmi_parse_fru(res$stdout),
+        sensors = cops_freeipmi_parse_sensors(res$stdout),
+        sdr     = cops_freeipmi_parse_sensors(res$stdout,
+                                            with_readings = FALSE),
+        sel     = cops_freeipmi_parse_sel(res$stdout),
+        NULL)
+      if (length(salvaged) &&
+          any(vapply(salvaged, function(x)
+            (is.list(x) && length(x) > 0L) ||
+            (is.atomic(x) && any(nzchar(cops_or_dash(x, "")))),
+            logical(1)))) {
+        salvaged$partial_output <- TRUE
+        return(list(ok = TRUE, op = op, error_code = "", data = salvaged,
+                    partial_output = TRUE,
+                    duration_ms = res$duration_ms %||% 0,
+                    driver = res$driver %||% ""))
+      }
+    }
     return(list(ok = FALSE, op = op, error_code = res$error_code,
                 message = res$message, duration_ms = res$duration_ms %||% 0,
                 data = NULL))
