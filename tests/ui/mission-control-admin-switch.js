@@ -57,7 +57,7 @@ async function capture(page,theme,name) {
     });
     let reference=null;
     for(const theme of ['light','dark']) {
-      if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();
+      if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
       if(!await section(page,'assets'))continue;
       await page.waitForSelector('#cfg_inventory_api_table tr[data-host]',{timeout:20000});
       await page.evaluate(()=>{

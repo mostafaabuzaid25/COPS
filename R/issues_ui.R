@@ -334,26 +334,19 @@ cops_hardware_issues_ui <- function(summary) {
   }
 
   div(class = "cops-hardware-workspace",
-    div(class = "cops-config-hero cops-hardware-hero",
-      div(class = "cops-config-hero-copy",
-        div(class = "cops-config-hero-icon", shiny::icon("exclamation-triangle")),
-        div(
-          div(class = "cops-config-eyebrow", "Data-center hardware health"),
-          tags$h2("Hardware Issues"),
-          tags$p("Review consolidated system event logs across the fleet. Repeated sensor events are grouped into one actionable record with their first and last timestamps.")
-        )
-      ),
-      div(class = "cops-config-hero-side",
-        div(class = "cops-config-badges",
-          cops_config_badge(health_text, if (critical > 0L) "exclamation-circle" else "shield-alt", health_kind),
-          cops_config_badge(sprintf("%s affected nodes", format(summary$affected_nodes, big.mark = ",")), "server", "info"),
-          if ((summary$stale_node_count %||% 0L) > 0L)
-            cops_config_badge(sprintf("%s refresh failures", format(summary$stale_node_count, big.mark = ",")), "exclamation-circle", "warn")
-          else NULL,
-          cops_config_badge("Live SEL", "satellite-dish", "neutral")
-        )
-      )
-    ),
+    cops_page_header("Hardware Issues",
+      eyebrow = "Operations",
+      icon_name = "exclamation-triangle",
+      description = paste0("Review consolidated system event logs across ",
+        "the fleet. Repeated sensor events are grouped into one ",
+        "actionable record with their first and last timestamps."),
+      meta = div(class = "cops-config-badges",
+        cops_config_badge(health_text, if (critical > 0L) "exclamation-circle" else "shield-alt", health_kind),
+        cops_config_badge(sprintf("%s affected nodes", format(summary$affected_nodes, big.mark = ",")), "server", "info"),
+        if ((summary$stale_node_count %||% 0L) > 0L)
+          cops_config_badge(sprintf("%s refresh failures", format(summary$stale_node_count, big.mark = ",")), "exclamation-circle", "warn")
+        else NULL,
+        cops_config_badge("Live SEL", "satellite-dish", "neutral"))),
     div(class = "cops-hardware-kpi-strip",
       cops_hardware_issue_kpi("Critical events", critical,
         sprintf("%s grouped alerts", format(alert_counts[["critical"]] %||% 0L, big.mark = ",")), if (critical > 0L) "bad" else "good"),

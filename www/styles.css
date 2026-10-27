@@ -84,10 +84,10 @@ body {
   z-index: 1000;
   display: flex;
   flex-wrap: wrap;
-  min-height: 64px;
+  min-height: 52px;
   align-items: center;
-  gap: 18px;
-  padding: 9px 14px;
+  gap: 14px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--cops-border);
   background: var(--cops-surface);
   box-shadow: var(--cops-ds-shadow-sm);
@@ -139,14 +139,26 @@ body {
 .cops-appbar-time-machine { flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .cops-appbar-status {
   display: flex;
-  min-height: 36px;
+  min-height: 34px;
   align-items: center;
   gap: 8px;
-  padding: 5px 9px;
+  padding: 4px 9px;
   border: 1px solid var(--cops-border);
   border-radius: 6px;
   background: var(--cops-bg-2);
 }
+/* Snapshots / Account menus inside the appbar — the trigger keeps the
+   shared .btn density; the panel body stacks form controls full-width. */
+.cops-appbar .cops-menu > summary.cops-menu-trigger.btn { min-height: 34px; }
+.cops-menu-body {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: var(--cops-ds-space-2) var(--cops-ds-space-3);
+}
+.cops-menu-body .cops-appbar-time-machine { display: flex; flex-direction: column; gap: 8px; }
+.cops-menu-body .shiny-input-container { width: 100% !important; margin-bottom: 0; }
+.cops-menu-body .form-group { margin-bottom: 0; }
+.cops-menu-body .btn { justify-content: flex-start; }
+.cops-menu-list .cops-menu-note:empty { display: none; }
 .cops-appbar-status-label {
   color: var(--cops-text-mute);
   font-size: 10px;
@@ -155,7 +167,6 @@ body {
   text-transform: uppercase;
 }
 .cops-appbar-status .cops-refresh-badge { margin-left: 0; }
-.cops-appbar-actions { display: flex; align-items: center; gap: 7px; }
 .cops-appbar-meta .btn {
   display: inline-flex;
   min-height: 36px;
@@ -168,7 +179,7 @@ body {
   letter-spacing: .055em !important;
 }
 .cops-appbar-meta .btn svg { margin: 0; font-size: 10px; }
-.cops-appbar-meta .cops-appbar-icon-btn { width: 38px; padding: 6px !important; }
+.cops-appbar-meta .cops-appbar-action { white-space: nowrap; }
 .cops-appbar-meta .cops-appbar-primary {
   border-color: color-mix(in srgb, var(--cops-accent) 52%, var(--cops-border)) !important;
   background: color-mix(in srgb, var(--cops-accent) 12%, var(--cops-bg-3)) !important;
@@ -266,7 +277,6 @@ body {
 @media (max-width: 680px) {
   .cops-appbar { position: relative; }
   .cops-appbar-meta { width: 100%; justify-content: space-between; margin-left: 0; }
-  .cops-appbar-actions { min-width: 0; overflow-x: auto; }
   .cops-main-navigation > .tabbable > .nav-tabs { top: 0; }
 }
 
@@ -4504,10 +4514,27 @@ hr { border-color: var(--cops-border); }
 .cops-kpi-value { font-size: 22px; font-weight: 600; color: var(--cops-text); }
 .cops-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
   color: var(--cops-text-mute); }
-.cops-jobs-filters { display: flex; gap: 10px; margin: 8px 0 12px;
-  align-items: center; flex-wrap: wrap; }
-.cops-jobs-filters .form-group { min-width: 0; margin-bottom: 0; }
-.cops-jobs-filters .form-control { max-width: 220px; }
+.cops-jobs-toolbar { margin: 8px 0 12px; }
+.cops-jobs-search { flex: 1 1 200px; min-width: 160px; }
+.cops-jobs-views { gap: 0 !important; }
+.cops-view-btn {
+  min-height: 32px; padding: 5px 14px;
+  border: 1px solid var(--cops-border-2);
+  border-left-width: 0;
+  background: var(--cops-bg-1); color: var(--cops-text-dim);
+  font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.cops-view-btn:first-of-type { border-left-width: 1px; border-radius: 5px 0 0 5px; }
+.cops-view-btn:last-of-type { border-radius: 0 5px 5px 0; }
+.cops-view-btn:hover, .cops-view-btn:focus-visible {
+  color: var(--cops-text); border-color: var(--cops-accent); outline: none;
+  position: relative; z-index: 1;
+}
+.cops-view-btn.active {
+  background: color-mix(in srgb, var(--cops-accent) 14%, var(--cops-bg-1));
+  border-color: var(--cops-accent); color: var(--cops-accent);
+}
+.cops-jobs-views .cops-view-btn:first-of-type { margin-left: 0; }
 .cops-jobs-table tr.cops-job-row { cursor: pointer; border-left: 2px solid transparent; }
 /* Bootstrap's .table-striped paints odd rows a fixed #f9f9f9 — near-white
    under the dark theme's light text.  Re-theme the stripe and cell borders
@@ -4693,7 +4720,7 @@ html, body { overflow-x: clip; }
   .cops-main-navigation > .tabbable > .nav-tabs { display: none; }
   .cops-nav-menu {
     display: block;
-    position: sticky; top: 64px; z-index: 991;
+    position: sticky; top: 52px; z-index: 991;
     background: color-mix(in srgb, var(--cops-surface) 96%, var(--cops-accent));
     border-bottom: 1px solid var(--cops-border);
   }
@@ -4723,11 +4750,17 @@ html, body { overflow-x: clip; }
     background: color-mix(in srgb, var(--cops-accent) 22%, transparent);
   }
   .cops-nav-menu-list a:hover { color: var(--cops-text); }
+  .cops-nav-menu-group {
+    padding: 10px 12px 2px;
+    color: var(--cops-text-mute);
+    font-size: 9px; font-weight: 800; letter-spacing: .09em;
+    text-transform: uppercase;
+  }
 
   /* 44px minimum touch targets on frequently used controls. */
   .cops-main-navigation .nav-tabs > li > a,
   .cops-appbar .btn,
-  .cops-jobs-filters .btn,
+  .cops-view-btn,
   .cops-paged-foot .btn,
   .cops-rack-toolbar .btn,
   .btn-sm, .btn-xs {
@@ -4782,3 +4815,14 @@ html, body { overflow-x: clip; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Job detail — labeled sections (Operation/Identity/Timing/Outcome/…) */
+.cops-job-section { margin-top: 12px; }
+.cops-job-section:first-of-type { margin-top: 0; }
+.cops-job-section-title {
+  margin-bottom: 6px;
+  color: var(--cops-text-mute);
+  font: 800 10px/1.4 var(--cops-mono);
+  letter-spacing: .07em; text-transform: uppercase;
+}
+.cops-job-result { font-size: 11px; margin-top: 4px; }

@@ -62,7 +62,7 @@ async function nav(page, value) {
 }
 async function theme(page, value) {
   if (await page.getAttribute('html', 'data-theme') !== value) {
-    await page.locator('#cops-theme-toggle').click();
+    await page.locator('#cops-account-menu > summary').click().catch(()=>{});await page.locator('#cops-theme-toggle').click();
     driven('cops-theme-toggle','real appearance button click; html theme asserted');
   }
   await page.waitForFunction(value => document.documentElement.getAttribute('data-theme') === value, value);

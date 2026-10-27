@@ -399,7 +399,6 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   hw <- if (is.null(node$hardware)) list() else node$hardware
   os <- if (is.null(node$os)) list() else node$os
   power_cap <- cops_bmc_power_cap(bmc)
-  health <- if (is.null(node$health)) list(state = "UNKNOWN", reasons = list()) else node$health
   sources <- if (is.null(node$sources)) list(ipmi = list(state = "missing"), ssh = list(state = "missing"), slurm = list(state = "missing")) else node$sources
   loc <- if (is.null(node$location) || is.null(node$location$rack)) {
     "not placed"
@@ -412,8 +411,19 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
 
   has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
 
+  # Per-group provenance: OS/hardware/GPU telemetry arrives over the node
+  # agent (ssh source), power/thermal over the OOB BMC path (ipmi
+  # source).  Stamps carry the collector's own timestamps — a missing
+  # read is "not collected", never implied fresh.
+  src_state <- function(key) cops_or_dash(sources[[key]]$state, "")
+  src_at <- function(key) cops_or_dash(sources[[key]]$collected_at, "")
+  agent_stamp <- cops_source_stamp("Agent", src_at("ssh"),
+    stale = identical(src_state("ssh"), "stale"))
+  bmc_stamp <- cops_source_stamp("BMC \u00b7 OOB", src_at("ipmi"),
+    stale = identical(src_state("ipmi"), "stale"))
+
   gpu_card <- if (has_gpu) {
-    cops_ds_card(title = "GPU", compact = TRUE,
+    cops_ds_card(title = tagList("GPU", agent_stamp), compact = TRUE,
       cops_ds_dl(
         cops_ds_kv("GPU count", cops_ds_default(gpu$count)),
         cops_ds_kv("GPU model", cops_ds_default(gpu$model)),
@@ -428,7 +438,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   } else NULL
 
-  identity_card <- cops_ds_card(title = "Identity & Hardware", compact = TRUE,
+  identity_card <- cops_ds_card(title = tagList("Identity & Hardware", agent_stamp), compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Node", node$node),
       cops_ds_kv("Rack / RU", loc),
@@ -450,7 +460,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   )
 
-  utilization_card <- cops_ds_card(title = "Utilization", compact = TRUE,
+  utilization_card <- cops_ds_card(title = tagList("Utilization", agent_stamp), compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("CPU usage",
         cops_metric_progress(os$cpu_pct, max_value = 100, unit = "percent", mode = "cpu")),
@@ -470,7 +480,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   )
 
   power_max <- if (is.finite(power_cap) && power_cap > 0) power_cap else COPS_SCALE_MAX$power
-  power_card <- cops_ds_card(title = "Power", compact = TRUE,
+  power_card <- cops_ds_card(title = tagList("Power", bmc_stamp), compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Server power",
         cops_ds_progress(cops_metric_value(bmc$power_w), max_value = power_max, unit = "W", mode = "power")),
@@ -478,7 +488,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   )
 
-  thermal_card <- cops_ds_card(title = "Thermal", compact = TRUE,
+  thermal_card <- cops_ds_card(title = tagList("Thermal", bmc_stamp), compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Inlet temperature",
         cops_ds_progress(cops_metric_value(bmc$inlet_temp_c), max_value = 50, unit = "C", mode = "temperature")),
@@ -487,26 +497,11 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   )
 
-  # Data-source indicators are intentionally not rendered — collection
-  # provenance is an implementation detail, not operator surface.
-
+  # The drawer header carries the status strip (health, power, Slurm,
+  # agent, BMC, jobs) — repeating it as cards would state the same facts
+  # twice.  Provenance rides on each card header instead.
   tagList(
     div(class = "cops-ds-drawer-body",
-      cops_ds_kpi_grid(
-        cops_ds_kpi("Health", toupper(cops_or_dash(health$state, "UNKNOWN")),
-                   kind = cops_ds_state_kind(cops_or_dash(health$state, ""))),
-        cops_ds_kpi("Power", toupper(cops_or_dash(node$power, "UNKNOWN")),
-                   note = cops_or_dash(bmc$power_state), kind = cops_ds_state_kind(tolower(cops_or_dash(node$power, "")))),
-        if (isTRUE(slurm_applicable)) cops_ds_kpi("Slurm", toupper(cops_or_dash(cops_slurm_lookup(slurm$state), "\u2014")),
-                   kind = cops_ds_state_kind(tolower(cops_or_dash(cops_slurm_lookup(slurm$state), "")))) else NULL,
-        cops_ds_kpi("Agent", cops_short_status(node$ssh$status, 22),
-                   kind = cops_ds_state_kind(tolower(cops_or_dash(node$ssh$status, "")))),
-        cops_ds_kpi("BMC", toupper(cops_or_dash(bmc$status, "UNKNOWN")),
-                   kind = cops_ds_state_kind(tolower(cops_or_dash(bmc$status, "")))),
-        if (isTRUE(slurm_applicable) && length(slurm$active_jobs) > 0 && !is.null(slurm$active_jobs) && slurm$active_jobs[1] > 0)
-          cops_ds_kpi("Active jobs", as.integer(slurm$active_jobs[1]), kind = "info") else NULL,
-        if (has_gpu) cops_ds_kpi("GPU count", as.integer(gpu$count), kind = "info") else NULL
-      ),
       cops_ds_grid(cols = 2, identity_card, utilization_card),
       if (!is.null(gpu_card)) cops_ds_grid(cols = 1, gpu_card) else NULL,
       cops_ds_grid(cols = 2, power_card, thermal_card)
@@ -1477,145 +1472,177 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
     # Power has ONE canonical surface: the FreeIPMI OOB control below.  SEL
     # lives in the Node SEL tab / Hardware Issues — never duplicated here.
     if (oob_eligible && oob_view) {
+      # Facts the operator reads first — target, credential state,
+      # reachability, freshness and the actions actually available —
+      # before any provider/transport explanation.  Capability detail
+      # keeps its per-action reason; provider and endpoint provenance
+      # collapse into Connection details.
+      oob_cap_labels <- c(
+        "bmc.web.open" = "BMC web", "bmc.vnc.open" = "VNC console",
+        "sol.open" = "Serial console", "power.status" = "Power status",
+        "power.on" = "Power on", "power.off" = "Power off",
+        "power.reset" = "Power reset", "power.cycle" = "Power cycle",
+        "sel.list" = "SEL read", "sel.clear" = "SEL clear")
+      oob_mut_caps <- c("power.on", "power.off", "power.reset", "power.cycle")
+      cap_ready <- function(cap) cap %in% oob_caps &&
+        (!(cap %in% oob_mut_caps) || oob_pwr_allowed)
+      avail_actions <- unname(oob_cap_labels[
+        vapply(names(oob_cap_labels), cap_ready, logical(1))])
+      bmc_checked <- cops_or_dash(node$bmc$collected_at, "")
       cops_section("Out-of-Band Management",
-        p(class = "cops-muted",
-          "Explicit operator actions against the verified BMC endpoint. OPEN BMC and VNC CONSOLE open inside the COPS noVNC console (VNC uses a real native VNC client on the management host); SERIAL CONSOLE and POWER run through the FreeIPMI provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
         if (is.null(oob)) {
           div(class = "cops-muted", "OOB provider is disabled on this deployment.")
         } else {
-          div(class = "cops-control-grid",
-            cops_kv("Provider", cops_pill("FreeIPMI", "info")),
-            cops_kv("BMC Address",
-              if (oob_on)
-                tagList(
-                  span(class = "cops-ds-value-mono", oob$bmc),
-                  if (nzchar(cops_or_dash(oob$cred_profile, "")))
-                    cops_agent_prov_badge("credential bound", "verified"))
-              else
-                tagList(cops_pill("NOT CONFIGURED", "muted"),
-                        span(class = "cops-muted", style = "margin-left:8px;",
-                             cops_or_dash(oob$error_code,
-                                          "no verified BMC address")))),
-            cops_kv("Vendor",
-              if (oob_on)
-                tagList(
-                  cops_pill(toupper(cops_or_dash(oob$vendor, "unknown")), "info"),
-                  if (nzchar(cops_or_dash(oob$bmc_product, "")))
-                    span(class = "cops-muted", style = "margin-left:8px;",
-                         oob$bmc_product))
-              else cops_pill("UNKNOWN", "muted")),
-            cops_kv("Credential Profile",
-              if (nzchar(cops_or_dash(oob$cred_profile, "")))
-                cops_or_dash(oob$cred_profile) else "—"),
-            cops_kv("Credential",
-              if (isTRUE(oob$cred$ok)) cops_pill("CONFIGURED", "good")
-              else cops_pill("NOT CONFIGURED", "muted")),
-            cops_kv("OOB Reachability", cops_pill("UNKNOWN", "muted")),
-            cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
-                                       cops_agent_state_kind(oob$agent))),
-            # Canonical BMC assignment (schema v16): assigned-first —
-            # the operator's bmc_ip_assigned is truth; the agent-reported
-            # address renders as detected metadata.  asset:bmc:manage
-            # holders get an inline assign control (the service re-checks).
-            if (!is.null(agent_detail$asset)) {
-              asg <- cops_or_dash(agent_detail$asset$bmc_ip_assigned, "")
-              rep <- cops_or_dash(agent_detail$asset$agent_bmc_ip, "")
-              ver <- nzchar(cops_or_dash(
-                agent_detail$asset$bmc_ip_verified_at, ""))
-              can_assign <- is.null(actor) || !nzchar(actor) ||
-                isTRUE(tryCatch(
-                  cops_is_permitted(actor,
-                                    COPS_PERMISSIONS$asset.bmc.manage),
-                  error = function(e) FALSE))
-              tagList(
-                cops_kv("BMC Assignment",
+          tagList(
+            div(class = "cops-control-grid",
+              cops_kv("Target BMC",
+                if (oob_on)
                   tagList(
-                    if (nzchar(asg))
-                      tagList(
-                        span(class = "cops-ds-value-mono", asg),
-                        if (ver)
-                          cops_agent_prov_badge("agent verified", "verified")
-                        else
-                          cops_agent_prov_badge("assigned", "provisioned"))
-                    else cops_pill("UNASSIGNED", "muted"),
-                    if (nzchar(rep) && !identical(rep, asg))
-                      span(class = "cops-muted", style = "margin-left:8px;",
-                           sprintf("agent reports %s", rep)))),
-                if (can_assign)
-                  cops_control_row("Assign BMC",
-                    tagList(
-                      textInput("oob_bmc_assign_ip", label = NULL,
-                                value = asg,
-                                placeholder = "operator BMC address — blank clears",
-                                width = "220px"),
-                      cops_control_actions(
-                        cops_action_button("oob_bmc_assign_save", "SAVE",
-                                           class = "btn btn-sm btn-success")),
-                      span(class = "cops-muted", style = "margin-left:8px;",
-                           "canonical assignment — audited"))))
-            } else NULL,
+                    span(class = "cops-ds-value-mono", oob$bmc),
+                    if (nzchar(cops_or_dash(oob$cred_profile, "")))
+                      cops_agent_prov_badge("credential bound", "verified"))
+                else
+                  tagList(cops_pill("NOT CONFIGURED", "muted"),
+                          span(class = "cops-muted", style = "margin-left:8px;",
+                               cops_or_dash(oob$error_code,
+                                            "no verified BMC address")))),
+              cops_kv("Credential",
+                if (isTRUE(oob$cred$ok)) cops_pill("CONFIGURED", "good")
+                else cops_pill("NOT CONFIGURED", "muted")),
+              # Reachability is not probed at render — UNKNOWN is the
+              # honest state, distinct from a failed read.
+              cops_kv("Reachability", cops_pill("UNKNOWN", "muted")),
+              cops_kv("Last checked",
+                if (nzchar(bmc_checked))
+                  span(class = "cops-ds-value-mono", bmc_checked)
+                else "not collected"),
+              cops_kv("Available actions",
+                if (length(avail_actions))
+                  paste(avail_actions, collapse = " \u00b7 ") else "none"),
 
-            # --- Console surface — generic BMC Web navigation, the real
-            # VNC console, and the FreeIPMI SOL payload, each with its own
-            # availability reason.  VNC is reported separately from BMC
-            # reachability: a bound password never marks it reachable.
-            oob_cap_row("BMC Web", "bmc.web.open",
-              cops_action_button("oob_bmc_open", "OPEN BMC",
-                                 class = "btn btn-sm btn-info")),
-            oob_cap_row("VNC", "bmc.vnc.open",
-              cops_action_button("oob_vnc_console", "VNC CONSOLE",
-                                 class = "btn btn-sm btn-info")),
-            cops_kv("VNC Endpoint",
-              if (isTRUE(oob$vnc$available) || nzchar(cops_or_dash(oob$vnc$endpoint, "")))
-                tagList(span(class = "cops-ds-value-mono", oob$vnc$endpoint))
-              else "—"),
-            cops_kv("VNC Reachability", cops_pill("UNKNOWN", "muted")),
-            oob_cap_row("SOL", "sol.open",
-              cops_action_button("sol_open_window", "SERIAL CONSOLE",
-                                 class = "btn btn-sm btn-default")),
+              # --- Console surface — generic BMC Web navigation, the real
+              # VNC console, and the FreeIPMI SOL payload, each with its own
+              # availability reason.  VNC is reported separately from BMC
+              # reachability: a bound password never marks it reachable.
+              oob_cap_row("BMC Web", "bmc.web.open",
+                cops_action_button("oob_bmc_open", "OPEN BMC",
+                                   class = "btn btn-sm btn-info")),
+              oob_cap_row("VNC", "bmc.vnc.open",
+                cops_action_button("oob_vnc_console", "VNC CONSOLE",
+                                   class = "btn btn-sm btn-info")),
+              oob_cap_row("SOL", "sol.open",
+                cops_action_button("sol_open_window", "SERIAL CONSOLE",
+                                   class = "btn btn-sm btn-default")),
 
-            # --- Power control: the single canonical surface — OOB FreeIPMI,
-            # behind the Slurm drain interlock.  No OS lifecycle buttons here.
-            cops_kv("Power State", cops_pill(pw$text, pw$kind)),
-            cops_kv("Safety interlock", if (isTRUE(oob_pwr_allowed))
-              cops_pill(
-                if (identical(oob_pwr_decision$reason, "dead_node_recovery"))
-                  "RECOVERY · STALE SCHEDULER EVIDENCE" else
-                  "DRAINED · POWER CONTROL ENABLED",
-                if (identical(oob_pwr_decision$reason, "dead_node_recovery"))
-                  "warn" else "good")
-              else cops_pill(
-                paste0("LOCKED · ", cops_humanize_id(pwr_lock_reason)),
-                "bad")),
-            cops_control_row("Power Control",
+              # --- Power control: the single canonical surface — OOB FreeIPMI,
+              # behind the Slurm drain interlock.  No OS lifecycle buttons here.
+              cops_kv("Power State", cops_pill(pw$text, pw$kind)),
+              cops_kv("Safety interlock", if (isTRUE(oob_pwr_allowed))
+                cops_pill(
+                  if (identical(oob_pwr_decision$reason, "dead_node_recovery"))
+                    "RECOVERY · STALE SCHEDULER EVIDENCE" else
+                    "DRAINED · POWER CONTROL ENABLED",
+                  if (identical(oob_pwr_decision$reason, "dead_node_recovery"))
+                    "warn" else "good")
+                else cops_pill(
+                  paste0("LOCKED \u00b7 ", cops_humanize_id(pwr_lock_reason)),
+                  "bad")),
+              cops_control_row("Power Control",
+                tagList(
+                  cops_control_actions(
+                    oob_btn(cops_action_button("oob_power_stat", "STATUS",
+                                               class = "btn btn-sm btn-default"),
+                            "power.status" %in% oob_caps),
+                    oob_btn(cops_action_button("oob_power_on", "ON",
+                                               class = "btn btn-sm btn-success"),
+                            "power.on" %in% oob_caps && oob_pwr_allowed),
+                    oob_btn(cops_action_button("oob_power_off", "OFF",
+                                               class = "btn btn-sm btn-danger"),
+                            "power.off" %in% oob_caps && oob_pwr_allowed),
+                    oob_btn(cops_action_button("oob_power_reset", "RESET",
+                                               class = "btn btn-sm btn-warning"),
+                            "power.reset" %in% oob_caps && oob_pwr_allowed),
+                    oob_btn(cops_action_button("oob_power_cycle", "CYCLE",
+                                               class = "btn btn-sm btn-warning"),
+                            "power.cycle" %in% oob_caps && oob_pwr_allowed)),
+                  span(class = "cops-muted",
+                    if (!"power.status" %in% oob_caps)
+                      paste0("unavailable — ", oob_cap_reason("power.status"))
+                    else if (!oob_pwr_allowed &&
+                             any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
+                      paste0("power mutations locked — ",
+                             cops_humanize_id(pwr_lock_reason))
+                    else ""))),
+              cops_kv("", uiOutput("oob_action_output")),
+              cops_kv("", uiOutput("power_action_output"))),
+
+            # Provider/transport provenance — expandable so the facts and
+            # actions stay first.
+            cops_disclosure("Connection details",
               tagList(
-                cops_control_actions(
-                  oob_btn(cops_action_button("oob_power_stat", "STATUS",
-                                             class = "btn btn-sm btn-default"),
-                          "power.status" %in% oob_caps),
-                  oob_btn(cops_action_button("oob_power_on", "ON",
-                                             class = "btn btn-sm btn-success"),
-                          "power.on" %in% oob_caps && oob_pwr_allowed),
-                  oob_btn(cops_action_button("oob_power_off", "OFF",
-                                             class = "btn btn-sm btn-danger"),
-                          "power.off" %in% oob_caps && oob_pwr_allowed),
-                  oob_btn(cops_action_button("oob_power_reset", "RESET",
-                                             class = "btn btn-sm btn-warning"),
-                          "power.reset" %in% oob_caps && oob_pwr_allowed),
-                  oob_btn(cops_action_button("oob_power_cycle", "CYCLE",
-                                             class = "btn btn-sm btn-warning"),
-                          "power.cycle" %in% oob_caps && oob_pwr_allowed)),
-                span(class = "cops-muted",
-                  if (!"power.status" %in% oob_caps)
-                    paste0("unavailable — ", oob_cap_reason("power.status"))
-                  else if (!oob_pwr_allowed &&
-                           any(grepl("^power\\.(on|off|reset|cycle)$", oob_caps)))
-                    paste0("power mutations locked — ",
-                           cops_humanize_id(pwr_lock_reason))
-                  else ""))),
-            cops_kv("", uiOutput("oob_action_output")),
-            cops_kv("", uiOutput("power_action_output"))
-          )
+                p(class = "cops-muted",
+                  "Explicit operator actions against the verified BMC endpoint. OPEN BMC and VNC CONSOLE open inside the COPS noVNC console (VNC uses a real native VNC client on the management host); SERIAL CONSOLE and POWER run through the FreeIPMI provider. OOB is a control plane only — it never feeds telemetry and never runs automatically. SEL read/clear lives in the SEL tab."),
+                div(class = "cops-control-grid",
+                  cops_kv("Provider", cops_pill("FreeIPMI", "info")),
+                  cops_kv("Vendor",
+                    if (oob_on)
+                      tagList(
+                        cops_pill(toupper(cops_or_dash(oob$vendor, "unknown")), "info"),
+                        if (nzchar(cops_or_dash(oob$bmc_product, "")))
+                          span(class = "cops-muted", style = "margin-left:8px;",
+                               oob$bmc_product))
+                    else cops_pill("UNKNOWN", "muted")),
+                  cops_kv("Credential Profile",
+                    if (nzchar(cops_or_dash(oob$cred_profile, "")))
+                      cops_or_dash(oob$cred_profile) else "—"),
+                  cops_kv("Agent", cops_pill(toupper(cops_or_dash(oob$agent, "unknown")),
+                                             cops_agent_state_kind(oob$agent))),
+                  cops_kv("VNC Endpoint",
+                    if (isTRUE(oob$vnc$available) || nzchar(cops_or_dash(oob$vnc$endpoint, "")))
+                      tagList(span(class = "cops-ds-value-mono", oob$vnc$endpoint))
+                    else "—"),
+                  cops_kv("VNC Reachability", cops_pill("UNKNOWN", "muted")),
+                  # Canonical BMC assignment (schema v16): assigned-first —
+                  # the operator's bmc_ip_assigned is truth; the agent-reported
+                  # address renders as detected metadata.  asset:bmc:manage
+                  # holders get an inline assign control (the service re-checks).
+                  if (!is.null(agent_detail$asset)) {
+                    asg <- cops_or_dash(agent_detail$asset$bmc_ip_assigned, "")
+                    rep <- cops_or_dash(agent_detail$asset$agent_bmc_ip, "")
+                    ver <- nzchar(cops_or_dash(
+                      agent_detail$asset$bmc_ip_verified_at, ""))
+                    can_assign <- is.null(actor) || !nzchar(actor) ||
+                      isTRUE(tryCatch(
+                        cops_is_permitted(actor,
+                                          COPS_PERMISSIONS$asset.bmc.manage),
+                        error = function(e) FALSE))
+                    tagList(
+                      cops_kv("BMC Assignment",
+                        tagList(
+                          if (nzchar(asg))
+                            tagList(
+                              span(class = "cops-ds-value-mono", asg),
+                              if (ver)
+                                cops_agent_prov_badge("agent verified", "verified")
+                              else
+                                cops_agent_prov_badge("assigned", "provisioned"))
+                          else cops_pill("UNASSIGNED", "muted"),
+                          if (nzchar(rep) && !identical(rep, asg))
+                            span(class = "cops-muted", style = "margin-left:8px;",
+                                 sprintf("agent reports %s", rep)))),
+                      if (can_assign)
+                        cops_control_row("Assign BMC",
+                          tagList(
+                            textInput("oob_bmc_assign_ip", label = NULL,
+                                      value = asg,
+                                      placeholder = "operator BMC address — blank clears",
+                                      width = "220px"),
+                            cops_control_actions(
+                              cops_action_button("oob_bmc_assign_save", "SAVE",
+                                                 class = "btn btn-sm btn-success")),
+                            span(class = "cops-muted", style = "margin-left:8px;",
+                                 "canonical assignment — audited"))))
+                  } else NULL))))
         }
       )
     } else NULL,
@@ -1882,7 +1909,6 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
                           text = paste("AGENT", cops_short_status(node$ssh$status, 18))),
         cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
                           text = paste("BMC", cops_short_status(node$bmc$status, 18))),
-        cops_ds_pill("Source: Agent", "info"),
         if (!is.null(agent) && exists("cops_agent_pill", mode = "function"))
           cops_agent_pill(cops_agent_status_label(agent$asset)) else NULL,
         if (isTRUE(slurm_applicable) &&
@@ -1899,10 +1925,13 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
           refresh_btn,
           if (refresh_busy)
             span(class = "cops-act-spin", icon("circle-notch", class = "fa-spin")) else NULL,
-          actionButton("edit_ru", "EDIT LAYOUT", icon = icon("edit"),
-                       class = "btn btn-xs btn-default"),
-          cops_action_button("retire_node", "RETIRE ASSET", icon = icon("archive"),
-                       class = "btn btn-xs btn-danger"))
+          cops_menu("Manage", icon = icon("gear"),
+            trigger_class = "btn btn-xs btn-default",
+            menu_label = "Node management actions",
+            actionButton("edit_ru", "Edit layout", icon = icon("edit"),
+                         class = "btn btn-xs btn-default"),
+            cops_action_button("retire_node", "Retire asset", icon = icon("archive"),
+                         class = "btn btn-xs btn-danger")))
       } else NULL),
     div(class = "cops-node-hero-accent")
   )

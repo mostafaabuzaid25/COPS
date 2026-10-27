@@ -99,7 +99,7 @@ async function downloadExact(page, locator, source, label) {
   await page.goto(BASE+'/?tab=Documentation',{waitUntil:'domcontentloaded'});
   await page.waitForSelector('#docs_reader .cops-doc-reader',{timeout:90000});
   for(const theme of ['light','dark']) {
-   if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();
+   if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
    if(theme==='dark'){
     await page.reload({waitUntil:'domcontentloaded'});
     // The preceding iteration ends on Config/Reports. Wait for that restored

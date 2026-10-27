@@ -75,7 +75,7 @@ async function modalReview(page,theme){
   page.on('websocket',socket=>socket.on('framereceived',frame=>{try{const message=JSON.parse(frame.payload);if(message.custom?.['cops:flow-focus'])focusMessages.push(message.custom['cops:flow-focus']);}catch{}}));
   await page.goto(BASE+'/?tab=Racks',{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});
   for(const theme of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(value=>document.documentElement.dataset.theme===value,theme);
+   if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(value=>document.documentElement.dataset.theme===value,theme);
    await nav(page,'VMs');await page.waitForSelector('.cops-vm-card');const before=await page.locator('#vms_board').innerText();
    const vmState=mode=>{const state=spawnSync('Rscript',['--vanilla','tests/ui/mission-control-vm-refresh-state.R',WORK,mode],{encoding:'utf8',env:process.env,timeout:30000});console.log(state.stdout);if(state.status!==0)throw Error(state.stderr||'Guarded canonical VM metadata change failed');return JSON.parse(fs.readFileSync(path.join(WORK,'vm-refresh-state.json'),'utf8'));};
    const state=vmState('change');

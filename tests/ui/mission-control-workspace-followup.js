@@ -25,7 +25,7 @@ async function admin(page,key){
  }
  await page.waitForSelector('.cops-admin-section[data-admin-section='+JSON.stringify(key)+']');
 }
-async function appearance(page,theme){if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);}
+async function appearance(page,theme){if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);}
 async function capture(page,theme,width,name){
  const data=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,viewport:innerWidth,bodyOverflow:document.body.scrollWidth-document.body.clientWidth,documentOverflow:document.documentElement.scrollWidth-innerWidth,activeDrawerTab:document.querySelector('.modal.in .nav li.active > a[data-value]')?.dataset.value||null,activeAdmin:document.querySelector('.cops-admin-section')?.dataset.adminSection||null,text:(document.querySelector('.modal.in')||document.querySelector('#cops-main .tab-content > .tab-pane.active')||document.body).innerText}));
  const file=path.join(theme,String(width),name);fs.mkdirSync(path.join(OUT,theme,String(width)),{recursive:true});

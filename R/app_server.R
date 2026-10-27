@@ -1214,6 +1214,15 @@ server <- function(input, output, session) {
     tagList(badge, cops_source_freshness_ui(raw_snapshot()))
   })
 
+  # Account menu identity line — rendered once the session principal is
+  # known; the menu itself lives in the static shell.
+  output$appbar_account <- renderUI({
+    req(authenticated())
+    who <- cops_or_dash(session_user(), "")
+    if (!nzchar(who)) return(NULL)
+    span(sprintf("Signed in as %s", who))
+  })
+
   output$time_machine_banner <- renderUI({
     req(session_data_allowed("dashboard:view"))
     time_machine_trigger()
@@ -1378,55 +1387,80 @@ server <- function(input, output, session) {
       cops_rack_workspace_summary(data))
   })
 
-  output$racks_hero_badges <- renderUI({
-    summary <- rack_workspace_summary()
-    tagList(
-      cops_config_badge(sprintf("%s racks", format(summary$racks, big.mark = ",")),
-                        "server", "info"),
-      cops_config_badge(sprintf("%s installed assets", format(summary$assets, big.mark = ",")),
-                        "cubes", "neutral"),
-      cops_config_badge(sprintf("%s live power sources", format(summary$power_reporting, big.mark = ",")),
-                        "bolt", if (summary$power_reporting > 0L) "good" else "warn")
-    )
-  })
-
   output$racks_kpis <- renderUI({
     summary <- rack_workspace_summary()
+    # Four at-a-glance summaries; the full metric set stays one click away
+    # in the Capacity and telemetry disclosure.
     tagList(
-      cops_ds_kpi("Physical racks", format(summary$racks, big.mark = ","),
-                  "Configured rack enclosures", "info"),
-      cops_ds_kpi("Installed assets", format(summary$assets, big.mark = ","),
-                  sprintf("%s servers", format(summary$servers, big.mark = ",")), "neutral"),
-      cops_ds_kpi("Occupied rack units", format(summary$used_ru, big.mark = ","),
-                  if (is.finite(summary$capacity_percent)) sprintf("%.1f%% physical occupancy", summary$capacity_percent) else "No rack capacity",
-                  "info"),
-      cops_ds_kpi("Free rack units", format(summary$free_ru, big.mark = ","),
-                  sprintf("%s total RU", format(summary$total_ru, big.mark = ",")),
-                  if (summary$free_ru > 0L) "good" else "warn"),
-      cops_ds_kpi("Not placed", format(summary$not_placed, big.mark = ","),
-                  "Nodes without rack placement", if (summary$not_placed > 0L) "warn" else "good"),
-      cops_ds_kpi("Live rack power",
-                  if (summary$power_reporting > 0L) sprintf("%.1f kW", summary$power_w / 1000) else "—",
-                  "Sum of reporting server sensors", if (summary$power_reporting > 0L) "info" else "neutral"),
-      cops_ds_kpi("Power coverage",
-                  if (is.finite(summary$power_coverage)) sprintf("%.1f%%", summary$power_coverage) else "—",
-                  sprintf("%s / %s servers reporting",
-                          format(summary$power_reporting, big.mark = ","),
-                          format(summary$power_expected, big.mark = ",")),
-                  if (is.finite(summary$power_coverage) && summary$power_coverage >= 80) "good" else "warn"),
-      cops_ds_kpi("Powered on", format(summary$powered_on, big.mark = ","),
-                  sprintf("%s explicitly off · %s offline/no telemetry",
-                          format(summary$powered_off, big.mark = ","),
-                          format(summary$offline, big.mark = ",")),
-                  if (summary$offline > 0L) "warn" else "good"),
-      cops_ds_kpi("Active placements", format(summary$active_placements, big.mark = ","),
-                  "Jobs on resolved racked nodes", if (summary$active_placements > 0L) "info" else "neutral"),
-      cops_ds_kpi("Vertical PDU bays",
-                  sprintf("%s / %s", format(summary$pdu_configured, big.mark = ","),
-                          format(summary$pdu_bays, big.mark = ",")),
-                  sprintf("%s bays have amperage ratings", format(summary$pdu_rated, big.mark = ",")),
-                  if (summary$pdu_configured == summary$pdu_bays && summary$pdu_rated == summary$pdu_bays) "good" else "warn")
-    )
+      cops_summary_strip(
+        cops_ds_kpi("Installed assets", format(summary$assets, big.mark = ","),
+                    sprintf("%s servers \u00b7 %s not placed",
+                            format(summary$servers, big.mark = ","),
+                            format(summary$not_placed, big.mark = ",")),
+                    if (summary$not_placed > 0L) "warn" else "neutral"),
+        cops_ds_kpi("Rack capacity",
+                    sprintf("%s / %s RU",
+                            format(summary$used_ru, big.mark = ","),
+                            format(summary$total_ru, big.mark = ",")),
+                    sprintf("%s free \u00b7 %s",
+                            format(summary$free_ru, big.mark = ","),
+                            if (is.finite(summary$capacity_percent))
+                              sprintf("%.1f%% occupied", summary$capacity_percent)
+                            else "capacity unknown"),
+                    "info"),
+        cops_ds_kpi("Reported power",
+                    if (summary$power_reporting > 0L)
+                      sprintf("%.1f kW", summary$power_w / 1000) else "\u2014",
+                    sprintf("%s of %s servers reporting%s",
+                            format(summary$power_reporting, big.mark = ","),
+                            format(summary$power_expected, big.mark = ","),
+                            if (is.finite(summary$power_coverage))
+                              sprintf(" \u00b7 %.1f%% coverage", summary$power_coverage)
+                            else ""),
+                    if (is.finite(summary$power_coverage) &&
+                        summary$power_coverage >= 80) "good" else "warn"),
+        cops_ds_kpi("Powered on", format(summary$powered_on, big.mark = ","),
+                    sprintf("%s off \u00b7 %s offline \u00b7 %s active jobs",
+                            format(summary$powered_off, big.mark = ","),
+                            format(summary$offline, big.mark = ","),
+                            format(summary$active_placements, big.mark = ",")),
+                    if (summary$offline > 0L) "warn" else "good")),
+      cops_disclosure("Capacity and telemetry",
+        div(class = "cops-ds-kpi-grid",
+          cops_ds_kpi("Physical racks", format(summary$racks, big.mark = ","),
+                      "Configured rack enclosures", "info"),
+          cops_ds_kpi("Installed assets", format(summary$assets, big.mark = ","),
+                      sprintf("%s servers", format(summary$servers, big.mark = ",")), "neutral"),
+          cops_ds_kpi("Occupied rack units", format(summary$used_ru, big.mark = ","),
+                      if (is.finite(summary$capacity_percent)) sprintf("%.1f%% physical occupancy", summary$capacity_percent) else "No rack capacity",
+                      "info"),
+          cops_ds_kpi("Free rack units", format(summary$free_ru, big.mark = ","),
+                      sprintf("%s total RU", format(summary$total_ru, big.mark = ",")),
+                      if (summary$free_ru > 0L) "good" else "warn"),
+          cops_ds_kpi("Not placed", format(summary$not_placed, big.mark = ","),
+                      "Nodes without rack placement", if (summary$not_placed > 0L) "warn" else "good"),
+          cops_ds_kpi("Live rack power",
+                      if (summary$power_reporting > 0L) sprintf("%.1f kW", summary$power_w / 1000) else "\u2014",
+                      "Sum of reporting server sensors", if (summary$power_reporting > 0L) "info" else "neutral"),
+          cops_ds_kpi("Power coverage",
+                      if (is.finite(summary$power_coverage)) sprintf("%.1f%%", summary$power_coverage) else "\u2014",
+                      sprintf("%s / %s servers reporting",
+                              format(summary$power_reporting, big.mark = ","),
+                              format(summary$power_expected, big.mark = ",")),
+                      if (is.finite(summary$power_coverage) && summary$power_coverage >= 80) "good" else "warn"),
+          cops_ds_kpi("Powered on", format(summary$powered_on, big.mark = ","),
+                      sprintf("%s explicitly off \u00b7 %s offline/no telemetry",
+                              format(summary$powered_off, big.mark = ","),
+                              format(summary$offline, big.mark = ",")),
+                      if (summary$offline > 0L) "warn" else "good"),
+          cops_ds_kpi("Active placements", format(summary$active_placements, big.mark = ","),
+                      "Jobs on resolved racked nodes", if (summary$active_placements > 0L) "info" else "neutral"),
+          cops_ds_kpi("Vertical PDU bays",
+                      sprintf("%s / %s", format(summary$pdu_configured, big.mark = ","),
+                              format(summary$pdu_bays, big.mark = ",")),
+                      sprintf("%s bays have amperage ratings", format(summary$pdu_rated, big.mark = ",")),
+                      if (summary$pdu_configured == summary$pdu_bays && summary$pdu_rated == summary$pdu_bays) "good" else "warn")),
+        class = "cops-racks-telemetry"))
   })
 
   observeEvent(input$rack_prev, {
@@ -2938,10 +2972,18 @@ server <- function(input, output, session) {
   }
 
   output$time_machine_dropdown <- renderUI({
-    req(session_capability_cached("*"))
+    # Inside the Snapshots menu an empty render looks like a broken panel —
+    # explain capability/empty states instead of rendering nothing.
+    if (!session_capability_cached("*")) {
+      return(div(class = "cops-menu-note",
+                 "Restore points require administrator."))
+    }
     time_machine_trigger()
     pp <- tm_restore_days()
-    if (is.null(pp)) return(NULL)
+    if (is.null(pp)) {
+      return(div(class = "cops-menu-note",
+                 "No restore points captured yet."))
+    }
     days <- sort(unique(pp$days), decreasing = TRUE)
     active <- cops_snapshot_time_machine_state()
     sel_day <- days[1L]
@@ -2960,7 +3002,6 @@ server <- function(input, output, session) {
                  class = "btn btn-sm btn-default")
     if (cap_running) capture_btn <- tagAppendAttributes(capture_btn, disabled = "disabled")
     div(class = "cops-appbar-time-machine",
-        style = "display:inline-flex;align-items:center;gap:8px;",
         dateInput("tm_restore_date", label = NULL, value = sel_day,
                   min = min(days), max = max(days),
                   format = "M d, yyyy", width = "150px"),
@@ -12103,25 +12144,36 @@ server <- function(input, output, session) {
                      error = function(e) NULL)
     active_engine <- nzchar(cops_or_dash(job$job_type, "")) &&
       !(job_state %in% COPS_JOB_TERMINAL_STATES)
+    section <- function(title, ..., class = NULL, title_id = NULL)
+      div(class = paste("cops-job-section", class),
+          div(class = "cops-job-section-title", id = title_id, title), ...)
     cops_ds_card(title = paste("Job", job$id %||% job$job_id), compact = TRUE,
-      cops_ds_dl(list(
-        "Job ID" = job$id %||% job$job_id,
-        "Request ID" = job$request_id,
-        "Parent Job" = job$parent_job_id,
-        "User" = job$actor %||% job$requested_by,
-        "Type" = toupper(cops_or_dash(job$type, "job")),
-        "Target" = job$target,
-        "Command" = job$command,
-        "Created" = fmt(job$created_at),
-        "Started" = fmt(job$started_at),
-        "Finished" = fmt(job$finished_at),
-        "Duration" = dur,
-        "Status" = tags$span(id = "cops-job-detail-state", toupper(st)),
-        "Progress" = tags$span(id = "cops-job-detail-prog", {
-          pv <- suppressWarnings(as.numeric(job$progress %||% 0))
-          if (!is.finite(pv)) "—" else sprintf("%.0f%%", 100 * pv)
-        }))),
-      timeline,
+      section("Operation and target",
+        cops_ds_dl(list(
+          "Type" = toupper(cops_or_dash(job$type, "job")),
+          "Target" = job$target,
+          "Command" = job$command))),
+      section("Identity",
+        cops_ds_dl(list(
+          "Job ID" = job$id %||% job$job_id,
+          "Request ID" = job$request_id,
+          "Parent Job" = job$parent_job_id,
+          "Requested by" = job$actor %||% job$requested_by))),
+      section("Timing",
+        cops_ds_dl(list(
+          "Created" = fmt(job$created_at),
+          "Started" = fmt(job$started_at),
+          "Finished" = fmt(job$finished_at),
+          "Elapsed" = dur))),
+      section("Outcome",
+        cops_ds_dl(list(
+          "Status" = tags$span(id = "cops-job-detail-state", toupper(st)),
+          "Progress" = tags$span(id = "cops-job-detail-prog", {
+            pv <- suppressWarnings(as.numeric(job$progress %||% 0))
+            if (!is.finite(pv)) "—" else sprintf("%.0f%%", 100 * pv)
+          }),
+          "Result" = cops_or_dash(job$message, "—")))),
+      section("Lifecycle", timeline),
       if (st %in% c("failed", "timeout", "cancelled"))
         div(class = "cops-banner cops-banner-error",
           strong("Error. "),
@@ -12134,42 +12186,52 @@ server <- function(input, output, session) {
       # job (consumed tokens are never reused) and renders the fresh
       # one-command for the operator.
       if (is_install && st %in% c("failed", "timeout", "cancelled"))
-        tagList(
+        section("Recovery",
           cops_action_button("job_install_retry",
             "Retry — generate new install command",
             icon = shiny::icon("rotate-right"),
             class = "btn btn-sm btn-warning"),
           shiny::uiOutput("jobs_install_retry_out")),
-      if (active_engine && !is.null(spec) && isTRUE(spec$cancellable) &&
-          session_capability_cached(spec$cap))
-        cops_action_button("job_engine_cancel", "Cancel job",
-          icon = shiny::icon("ban"), class = "btn btn-sm btn-danger"),
-      if (!active_engine && nzchar(cops_or_dash(job$job_type, "")) &&
-          job_state %in% COPS_JOB_TERMINAL_STATES &&
-          !is.null(spec) && session_capability_cached(spec$cap))
-        cops_action_button("job_engine_retry", "Retry — new attempt",
-          icon = shiny::icon("rotate-right"),
-          class = "btn btn-sm btn-warning"),
-      # Record delete — terminal rows only, jobs:manage.  Journal rows for
-      # legacy (non-engine) jobs are deletable too.
-      if (job_state %in% COPS_JOB_TERMINAL_STATES &&
-          session_capability_cached("jobs:manage"))
-        cops_action_button("job_record_delete", "Delete record",
-          icon = shiny::icon("trash"), class = "btn btn-sm btn-danger"),
-      if (length(kids)) tagList(
-        h5(id = "cops_job_children_title",
-           sprintf("Children (%d)", length(kids))),
-        cops_jobs_table_ui(kids)),
+      if ((active_engine && !is.null(spec) && isTRUE(spec$cancellable) &&
+           session_capability_cached(spec$cap)) ||
+          (!active_engine && nzchar(cops_or_dash(job$job_type, "")) &&
+           job_state %in% COPS_JOB_TERMINAL_STATES &&
+           !is.null(spec) && session_capability_cached(spec$cap)) ||
+          (job_state %in% COPS_JOB_TERMINAL_STATES &&
+           session_capability_cached("jobs:manage")))
+        section("Actions",
+          div(class = "cops-ds-form-row",
+            if (active_engine && !is.null(spec) && isTRUE(spec$cancellable) &&
+                session_capability_cached(spec$cap))
+              cops_action_button("job_engine_cancel", "Cancel job",
+                icon = shiny::icon("ban"), class = "btn btn-sm btn-danger"),
+            if (!active_engine && nzchar(cops_or_dash(job$job_type, "")) &&
+                job_state %in% COPS_JOB_TERMINAL_STATES &&
+                !is.null(spec) && session_capability_cached(spec$cap))
+              cops_action_button("job_engine_retry", "Retry — new attempt",
+                icon = shiny::icon("rotate-right"),
+                class = "btn btn-sm btn-warning"),
+            # Record delete — terminal rows only, jobs:manage.  Journal
+            # rows for legacy (non-engine) jobs are deletable too.
+            if (job_state %in% COPS_JOB_TERMINAL_STATES &&
+                session_capability_cached("jobs:manage"))
+              cops_action_button("job_record_delete", "Delete record",
+                icon = shiny::icon("trash"), class = "btn btn-sm btn-danger"))),
+      if (length(kids))
+        section(sprintf("Children (%d)", length(kids)),
+          cops_jobs_table_ui(kids),
+          class = "cops-job-children",
+          title_id = "cops_job_children_title"),
       # Live event stream — recent history server-rendered, deltas pushed
       # over the authenticated WS channel (REST after= fallback client-
       # side).  Only rendered for the open detail panel — never per-row.
-      if (nzchar(jid)) cops_job_events_ui(jid),
-      if (nzchar(log_txt)) tagList(
-        h5("Log"),
-        tags$pre(class = "cops-job-log", log_txt),
-        tags$button(class = "btn btn-default btn-xs",
-          onclick = sprintf("navigator.clipboard&&navigator.clipboard.writeText(%s)",
-            jsonlite::toJSON(log_txt)), "Copy Log")))
+      if (nzchar(jid)) section("Events", cops_job_events_ui(jid)),
+      if (nzchar(log_txt))
+        section("Log",
+          tags$pre(class = "cops-job-log", log_txt),
+          tags$button(class = "btn btn-default btn-xs",
+            onclick = sprintf("navigator.clipboard&&navigator.clipboard.writeText(%s)",
+              jsonlite::toJSON(log_txt)), "Copy Log")))
   }
 
   #' Recent events + live-stream hook for the open job detail panel.
@@ -12206,7 +12268,6 @@ server <- function(input, output, session) {
         esc(ev$stage[i]), esc(ev$message[i])), character(1)),
       collapse = "")
     tagList(
-      h5("Events"),
       tags$div(id = sprintf("cops-job-events-%s", jid),
                class = "cops-job-events",
                HTML(rows)),
@@ -12510,35 +12571,50 @@ server <- function(input, output, session) {
       bindFilters = list(
         list(param = "q", sel = "#jobs_search", debounce = 280L),
         list(param = "type", sel = "#jobs_type"),
-        list(param = "status", sel = "#jobs_status")))
+        list(param = "status", sel = "#jobs_status"),
+        list(param = "view", sel = "#jobs_view_sel")))
     tagList(
-      div(class = "cops-config-hero cops-jobs-hero",
-        div(class = "cops-config-hero-copy",
-          div(class = "cops-config-hero-icon", shiny::icon("list-check")),
-          div(
-            div(class = "cops-config-eyebrow", "Background operations"),
-            tags$h2("Jobs"),
-            tags$p("Inspect queued, running, and finished background jobs, their progress, children, and event streams.")
-          )
-        )
-      ),
-      div(class = "cops-banner cops-banner-info",
-        strong("Job history. "),
-        "Background actions are journaled and dated — records persist across sessions and restarts."),
+      cops_page_header("Jobs",
+        eyebrow = "Operations",
+        icon_name = "list-check",
+        description = paste0("Inspect queued, running, and finished ",
+          "background jobs, their progress, children, and event streams. ",
+          "Records persist across sessions and restarts.")),
       uiOutput("jobs_kpis"),
-      div(class = "cops-jobs-filters form-inline",
-        tags$label(class = "sr-only", `for` = "jobs_search", "Search jobs"),
-        textInput("jobs_search", NULL, placeholder = "Search jobs\u2026"),
-        tags$label(class = "sr-only", `for` = "jobs_type", "Filter by job type"),
-        selectInput("jobs_type", NULL, choices = c("All types" = "", types)),
-        tags$label(class = "sr-only", `for` = "jobs_status", "Filter by job state"),
-        selectInput("jobs_status", NULL,
-          choices = c("All states" = "", "queued", "dispatched", "running",
-                      "verifying", "done", "partial", "failed",
-                      "cancelled", "timeout", "interrupted")),
+      cops_toolbar(class = "cops-jobs-toolbar", label = "Job filters",
+        div(class = "cops-ds-toolbar-group cops-jobs-views",
+          `data-cops-view-group` = "1", role = "group",
+          `aria-label` = "Job view",
+          tags$input(id = "jobs_view_sel", type = "hidden", value = ""),
+          tags$button(type = "button", class = "cops-view-btn active",
+            `data-cops-view-for` = "jobs_view_sel", `data-cops-view` = "",
+            `aria-pressed` = "true", "All"),
+          tags$button(type = "button", class = "cops-view-btn",
+            `data-cops-view-for` = "jobs_view_sel", `data-cops-view` = "active",
+            `aria-pressed` = "false", "Active"),
+          tags$button(type = "button", class = "cops-view-btn",
+            `data-cops-view-for` = "jobs_view_sel", `data-cops-view` = "failed",
+            `aria-pressed` = "false", "Failed"),
+          tags$button(type = "button", class = "cops-view-btn",
+            `data-cops-view-for` = "jobs_view_sel", `data-cops-view` = "history",
+            `aria-pressed` = "false", "History")),
+        cops_toolbar_group(class = "cops-jobs-search", grow = TRUE,
+          tags$label(class = "sr-only", `for` = "jobs_search", "Search jobs"),
+          textInput("jobs_search", NULL, placeholder = "Search jobs\u2026",
+                    width = "100%")),
+        cops_toolbar_group(
+          tags$label(class = "sr-only", `for` = "jobs_type", "Filter by job type"),
+          selectInput("jobs_type", NULL, choices = c("All types" = "", types),
+                      width = "160px"),
+          tags$label(class = "sr-only", `for` = "jobs_status", "Filter by job state"),
+          selectInput("jobs_status", NULL,
+            choices = c("All states" = "", "queued", "dispatched", "running",
+                        "verifying", "done", "partial", "failed",
+                        "cancelled", "timeout", "interrupted"),
+            width = "150px")),
         if (isTRUE(session_capability_cached("jobs:manage")))
           cops_action_button("jobs_clear_terminal", "Clear finished",
-                       class = "btn btn-default btn-xs",
+                       class = "cops-ds-btn cops-ds-btn-outline",
                        icon = icon("trash"))),
       div(id = "jobs_api_table"),
       tags$script(HTML(sprintf(

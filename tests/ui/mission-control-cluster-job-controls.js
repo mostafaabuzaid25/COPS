@@ -35,7 +35,7 @@ module.exports=async function({page,context,BASE,TOKEN,WORK,OUT,check,captures})
  try{
   await page.setViewportSize({width:1440,height:900});
   for(const mode of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(v=>document.documentElement.dataset.theme===v,mode);
+   if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(v=>document.documentElement.dataset.theme===v,mode);
    await nav('Slurm');await page.waitForSelector('#slurm_cluster_filter + .selectize-control');
    await page.waitForFunction(()=>Object.keys(document.getElementById('slurm_cluster_filter')?.selectize?.options||{}).length>=3);
    await choose('slurm_cluster_filter','all');await choose('slurm_state_filter','all');

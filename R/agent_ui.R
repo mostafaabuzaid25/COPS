@@ -1284,28 +1284,41 @@ cops_agent_server <- function(id, actor) {
                           list(ok = FALSE, reason = e$message))
       all_rows <- rbind(plan$eligible, plan$excluded)
       cur <- upd_inputs_d()
-      single_verdict <- NULL
-      if (identical(cur$mode, "manual") && nrow(all_rows)) {
-        hit <- all_rows[all_rows$asset_id == cur$asset_id, , drop = FALSE]
-        if (nrow(hit)) {
-          ok_row <- identical(hit$reason[1L], "ok")
-          at_target <- nzchar(cops_or_dash(hit$installed_version[1L], "")) &&
-            isTRUE(cops_agent_version_eq(hit$installed_version[1L], ver))
-          single_verdict <- cops_ds_alert(sprintf(
-            "%s — %s", cops_or_dash(hit$hostname[1L], cur$asset_id),
-            if (ok_row && at_target)
-              "already current — dispatch still runs a clean reprovision"
-            else if (ok_row) "eligible for update"
-            else sprintf("excluded: %s", gsub("_", " ", hit$reason[1L]))),
-            if (ok_row) "good" else "warn")
-        } else {
-          single_verdict <- cops_ds_alert(
-            "Selected asset is not in the fleet plan.", "warn")
-        }
+      fleet_mode <- identical(cur$mode, "fleet")
+      # One derived target set — the scope box, affected table, dispatch
+      # caption and confirmation all read from it so they can never
+      # describe different sets.
+      scope <- cops_agent_update_scope(plan, mode = cur$mode,
+        asset_id = cur$asset_id,
+        asset_name = asset_display_name(cur$asset_id))
+      scope_sub <- if (fleet_mode) {
+        total <- nrow(all_rows)
+        sprintf("Release %s \u00b7 %d of %d fleet agents eligible%s", ver,
+                scope$count, total,
+                if (scope$excluded > 0L)
+                  sprintf(" \u00b7 %d excluded", scope$excluded) else "")
+      } else if (!scope$dispatchable) {
+        sprintf("Release %s \u00b7 %s", ver, scope$reason)
+      } else {
+        at_target <- nrow(scope$rows) &&
+          nzchar(cops_or_dash(scope$rows$installed_version[1L], "")) &&
+          isTRUE(cops_agent_version_eq(scope$rows$installed_version[1L], ver))
+        sprintf("Release %s \u00b7 %s", ver,
+                if (at_target)
+                  "already current — dispatch runs a clean reprovision"
+                else "eligible for update")
       }
       # Informational already-at-target count — under operator semantics
       # these dispatch for a clean reprovision, never an exclusion.
       already <- plan$counts$current %||% 0L
+      counts_block <- div(class = "cops-ds-kpi-grid",
+        cops_ds_kpi("Eligible",
+          as.character(plan$counts$eligible %||% 0L), kind = "good"),
+        cops_ds_kpi("Excluded",
+          as.character(plan$counts$excluded %||% 0L),
+          kind = if (isTRUE(plan$counts$excluded > 0)) "warn" else "muted"),
+        cops_ds_kpi("Already current", as.character(already),
+                    kind = "muted"))
       reason_rows <- NULL
       if (length(plan$counts$by_reason)) {
         reason_rows <- shiny::tags$details(
@@ -1315,12 +1328,11 @@ cops_agent_server <- function(id, actor) {
                                    plan$counts$by_reason[[r]]))
           })))
       }
-      affected <- NULL
-      if (nrow(all_rows)) {
-        show <- utils::head(all_rows, 50)
-        affected <- tagList(
-          div(class = "cops-muted cops-preview-caption",
-              "Affected assets"),
+      affected <- function(rows, caption = "Affected assets") {
+        if (!is.data.frame(rows) || !nrow(rows)) return(NULL)
+        show <- utils::head(rows, 50)
+        tagList(
+          div(class = "cops-muted cops-preview-caption", caption),
           shiny::tags$table(
           class = "table table-condensed cops-preview-table",
           shiny::tags$thead(shiny::tags$tr(lapply(
@@ -1337,30 +1349,41 @@ cops_agent_server <- function(id, actor) {
           }))))
       }
       tagList(
+        div(class = "cops-upd-scope",
+          div(class = "cops-upd-scope-title", scope$title),
+          div(class = "cops-upd-scope-sub", scope_sub)),
         shiny::fluidRow(
           shiny::column(6, cops_ds_dl(
             cops_ds_kv("Resolved version", cops_ds_pill(ver, "info")),
             cops_ds_kv("Package",
               if (isTRUE(avail$ok)) "wheel available"
               else cops_or_dash(avail$reason, "unavailable")))),
-          shiny::column(6, div(class = "cops-ds-kpi-grid",
-            cops_ds_kpi("Eligible",
-              as.character(plan$counts$eligible %||% 0L), kind = "good"),
-            cops_ds_kpi("Excluded",
-              as.character(plan$counts$excluded %||% 0L),
-              kind = if (isTRUE(plan$counts$excluded > 0)) "warn" else "muted"),
-            cops_ds_kpi("Already current", as.character(already),
-                        kind = "muted")))),
+          shiny::column(6, if (fleet_mode) counts_block else NULL)),
         if (!isTRUE(avail$ok))
           cops_ds_alert(cops_or_dash(avail$reason,
             "release package unavailable"), "bad") else NULL,
-        single_verdict,
-        reason_rows,
-        affected)
+        if (fleet_mode) tagList(
+          counts_block,
+          reason_rows,
+          affected(all_rows))
+        else tagList(
+          affected(scope$rows, caption = "Selected target"),
+          # Fleet-wide numbers stay reachable but are labelled as context
+          # — a single dispatch never expands beyond the selected asset.
+          cops_disclosure("Fleet context",
+            tagList(
+              div(class = "cops-muted", style = "margin-bottom:8px;",
+                  paste0("Whole-fleet dry-run for this release — ",
+                         "a single-agent dispatch targets only the ",
+                         "selected asset.")),
+              counts_block,
+              reason_rows))))
     })
 
     # Step 4 scope summary — the N-nodes/release/risks sentence the
-    # operator reads before dispatch (Admin Center only).
+    # operator reads before dispatch (Admin Center only).  Built from the
+    # same cops_agent_update_scope() derivation as the preview and the
+    # confirmation so every surface describes one target set.
     output$upd_review <- shiny::renderUI({
       if (!isTRUE(cops_admin_center_enabled())) return(NULL)
       if (!upd_can_review()) return(NULL)
@@ -1368,20 +1391,26 @@ cops_agent_server <- function(id, actor) {
       if (!isTRUE(res$ok)) return(NULL)
       plan <- res$data
       cur <- upd_inputs_d()
+      fleet_mode <- identical(cur$mode, "fleet")
+      scope <- cops_agent_update_scope(plan, mode = cur$mode,
+        asset_id = cur$asset_id,
+        asset_name = asset_display_name(cur$asset_id))
       ver <- cops_or_dash(plan$version, "")
-      eligible <- plan$counts$eligible %||% 0L
-      excluded <- plan$counts$excluded %||% 0L
       paused <- isTRUE(tryCatch(cops_agent_rollout_paused()$paused,
                                 error = function(e) FALSE))
       cops_ds_card(title = "Review scope", compact = TRUE,
+        div(class = "cops-upd-scope", style = "margin-bottom:10px;",
+          div(class = "cops-upd-scope-title", scope$title),
+          if (nzchar(scope$reason))
+            div(class = "cops-upd-scope-sub", scope$reason) else NULL),
         cops_ds_dl(
           cops_ds_kv("Release", cops_ds_pill(ver, "info")),
-          cops_ds_kv("Scope", if (identical(cur$mode, "fleet"))
-            sprintf("Fleet — %d eligible agent%s", eligible,
-                    if (eligible == 1L) "" else "s")
+          cops_ds_kv("Scope", if (fleet_mode)
+            sprintf("Fleet — %d eligible agent%s", scope$count,
+                    if (scope$count == 1L) "" else "s")
             else sprintf("Single agent — %s",
               cops_or_dash(cur$asset_id, "(none selected)"))),
-          cops_ds_kv("Excluded", as.character(excluded)),
+          cops_ds_kv("Excluded", as.character(scope$excluded)),
           cops_ds_kv("Risks", paste0(
             "Each target removes its installed agent and reinstalls ",
             ver, " fresh — identity and enrollment survive.",
@@ -1395,22 +1424,36 @@ cops_agent_server <- function(id, actor) {
       ok <- isTRUE(res$ok)
       paused <- isTRUE(tryCatch(cops_agent_rollout_paused()$paused,
                                 error = function(e) FALSE))
-      fleet_mode <- identical(upd_inputs_d()$mode, "fleet")
-      n <- if (ok && fleet_mode) res$data$counts$eligible %||% 0L else 0L
+      p <- upd_inputs_d()
+      fleet_mode <- identical(p$mode, "fleet")
+      scope <- if (ok) cops_agent_update_scope(res$data, mode = p$mode,
+        asset_id = p$asset_id,
+        asset_name = asset_display_name(p$asset_id))
+      else list(dispatchable = FALSE, title = "", reason = "")
+      n <- scope$count %||% 0L
+      btn_label <- if (fleet_mode) sprintf("Update %d agents", n)
+        else if (nzchar(cops_or_dash(p$asset_id, "")))
+          sprintf("Update %s", asset_display_name(p$asset_id))
+        else "Update agent"
+      blocked <- if (!ok) {
+        if (!checked) "Run Check eligibility first — dispatch is unavailable until the dry-run is reviewed."
+        else cops_or_dash(res$error$message %||% res$message,
+                     "release cannot be resolved — update dispatch unavailable")
+      } else if (!isTRUE(scope$dispatchable)) {
+        sprintf("Dispatch unavailable — %s.", scope$reason)
+      } else ""
       shiny::tagList(
         if (paused)
           shiny::div(class = "cops-muted",
             style = "margin-bottom:6px;font-size:10px;line-height:1.4;",
             "Rollout paused — dispatch is held until resumed."),
         cops_action_button(session$ns("upd_go"),
-          if (fleet_mode) sprintf("Update %d agents", n) else "Update agent",
+          btn_label,
           icon = shiny::icon("upload"), class = "btn btn-sm btn-primary",
-          disabled = !ok),
-        if (!ok)
+          disabled = !ok || !isTRUE(scope$dispatchable)),
+        if (nzchar(blocked))
           shiny::div(class = "cops-muted", style = "margin-top:8px;font-size:10px;line-height:1.4;",
-            if (!checked) "Run Check eligibility first — dispatch is unavailable until the dry-run is reviewed."
-            else cops_or_dash(res$error$message %||% res$message,
-                         "release cannot be resolved — update dispatch unavailable")))
+            blocked))
     })
 
     # Dispatch always confirms through the shared overlay; the staged
@@ -1436,16 +1479,15 @@ cops_agent_server <- function(id, actor) {
       cops_browser_confirm(session,
         title = if (fleet_mode) "Dispatch fleet update?"
                 else "Dispatch agent update?",
-        message = sprintf(
-          if (fleet_mode)
+        message = if (fleet_mode) sprintf(
             paste0("Clean-reinstall %d eligible agents to %s? ",
                    "Each node removes its installed agent and ",
                    "reinstalls %s fresh (identity + enrollment survive); ",
-                   "pending profile assignments land during reinstall.")
-          else "Update %s to %s?",
-          if (fleet_mode) res$data$counts$eligible %||% 0L else name,
-          res$data$version,
-          res$data$version),
+                   "pending profile assignments land during reinstall."),
+            res$data$counts$eligible %||% 0L,
+            res$data$version,
+            res$data$version)
+          else sprintf("Update %s to %s?", name, res$data$version),
         confirm_label = "Dispatch update",
         severity = "warning",
         details = list(Version = res$data$version,

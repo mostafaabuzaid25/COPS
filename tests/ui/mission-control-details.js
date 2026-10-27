@@ -21,7 +21,7 @@ const check = (name,ok,detail='') => { results.push({name,ok:!!ok,detail}); cons
     await page.goto(process.argv[2]+'/?tab=Racks',{waitUntil:'domcontentloaded'});
     await page.waitForSelector('.cops-slot[data-cops-value="node340"]',{timeout:90000});
     for(const theme of ['light','dark']) {
-      if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();
+      if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
       for(const mode of ['overview','slurm','health','power_state','temperature','power','cpu','gpu']) {
         await page.locator('#mode_'+mode).click();await page.waitForTimeout(500);await shot(theme,'Racks-mode-'+mode);
       }

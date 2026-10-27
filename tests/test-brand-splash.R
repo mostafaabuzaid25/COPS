@@ -57,9 +57,10 @@ stopifnot(
 stopifnot(
   grepl("cops-appbar-brand-copy", app_source, fixed = TRUE),
   grepl("cops-appbar-status", app_source, fixed = TRUE),
-  grepl("cops-appbar-actions", app_source, fixed = TRUE),
+  grepl("cops-snapshots-menu", app_source, fixed = TRUE),
+  grepl("cops-account-menu", app_source, fixed = TRUE),
   grepl("cops-main-navigation", app_source, fixed = TRUE),
-  grepl("cops-appbar-icon-btn", app_source, fixed = TRUE),
+  grepl("cops-appbar-action", app_source, fixed = TRUE),
   grepl(".cops-main-navigation > .tabbable > .nav-tabs", shell_css, fixed = TRUE),
   grepl(".cops-appbar-meta .cops-appbar-logout", shell_css, fixed = TRUE)
 )

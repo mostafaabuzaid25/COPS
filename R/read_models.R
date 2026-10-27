@@ -656,6 +656,22 @@ cops_api_jobs_list <- function(params, actor, ctx, captures = list()) {
       pr <- c(pr, list(as.character(v)[1L]))
     }
   }
+  # Named views: active = live states, failed = non-success terminal,
+  # history = every terminal state.  AND-ed with the status filter so a
+  # view narrows rather than replaces a specific-state filter.
+  view <- tolower(cops_or_dash(params$view, ""))
+  if (view %in% c("active", "failed", "history")) {
+    view_states <- switch(view,
+      active  = tolower(COPS_JOB_ACTIVE_STATES),
+      failed  = c("failed", "timeout", "interrupted", "partial",
+                  "unconfirmed", "rolled_back"),
+      history = tolower(COPS_JOB_TERMINAL_STATES))
+    # status is the normalized vocabulary; rows written with only the
+    # engine `state` spelling still resolve through the fallback.
+    wh <- c(wh, sprintf(
+      "LOWER(COALESCE(NULLIF(status,''), state, '')) IN (%s)",
+      paste0("'", gsub("'", "''", view_states), "'", collapse = ",")))
+  }
   # `type` accepts either column spelling — job_type is the v2 field.
   if (!is.null(params$type) && nzchar(params$type)) {
     wh <- c(wh, "COALESCE(job_type, type, '') = ?")

@@ -15,7 +15,7 @@ const suite=require('./mission-control-admin-async');
   await page.goto(process.argv[2]+'/?tab=Config&admin=collection',{waitUntil:'domcontentloaded'});await page.waitForSelector('#cfg_oob_summary .cops-config-kv-grid',{timeout:180000});
   await referenceDone;check('independent service truth child succeeds',referenceExit===0&&fs.existsSync(file));const truth=JSON.parse(fs.readFileSync(file)),want=suite.expected(truth);let previous=null;
   for(const theme of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();
+   if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
    const got=await page.locator('#cfg_oob_summary').evaluate(root=>Object.fromEntries([...root.querySelectorAll('.cops-ds-dt')].map(el=>[el.textContent.trim(),el.nextElementSibling?.textContent.trim()])));fields.push({theme,want,got});check(theme+' all ten exact source labels/units/values equal independent unchanged service',Object.keys(got).length===10&&Object.keys(want).every(k=>want[k]===null?Object.hasOwn(got,k):got[k]===want[k]),JSON.stringify(got));
    if(previous)check('appearance switch preserves identical operational metadata',JSON.stringify(previous)===JSON.stringify(got));previous=got;await suite.shot(page,theme,'collection-fields-verified');
   }

@@ -54,7 +54,7 @@ async function adminAssets(){
  // remounts its body. Avoid that unrelated action; wait for the real child UI.
  await page.waitForSelector('#admin_body:not(.recalculating)>.cops-admin-section[data-admin-section="assets"] #inventory_view:not(.recalculating) #cfg_inventory_asset_tabs.shiny-bound-input',{timeout:30000});
 }
-async function appearance(value){if(await page.getAttribute('html','data-theme')!==value)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(v=>document.documentElement.dataset.theme===v,value);}
+async function appearance(value){if(await page.getAttribute('html','data-theme')!==value){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(v=>document.documentElement.dataset.theme===v,value);}
 async function tab(value){await page.locator('.modal.in #node_tabs a[data-value='+JSON.stringify(value)+']').click();await page.waitForFunction(v=>document.querySelector('.modal.in #node_tabs li.active a')?.dataset.value===v,value);}
 async function close(){await page.locator('.modal.in .modal-footer [data-dismiss="modal"]').click();await page.waitForSelector('.modal.in',{state:'detached'});}
 async function shot(role,mode,width,name){

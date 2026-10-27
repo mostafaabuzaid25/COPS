@@ -12,7 +12,7 @@ const modes=['overview','slurm','health','power_state','temperature','power','cp
 const polishOnly=process.env.COPS_MCP_SURFACES==='hardware-polish';
 const headings={overview:'Overview',slurm:'Slurm State',health:'Health',power_state:'Power State',temperature:'Temperature',power:'Power',cpu:'CPU',gpu:'GPU'};
 let browser,context,page,truth;
-async function theme(mode){if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(m=>document.documentElement.dataset.theme===m,mode);}
+async function theme(mode){if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(m=>document.documentElement.dataset.theme===m,mode);}
 async function shot(mode,width,name){
  const folder=path.join(OUT,mode,String(width));fs.mkdirSync(folder,{recursive:true});
  const data=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,viewport:innerWidth,

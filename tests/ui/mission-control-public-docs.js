@@ -24,7 +24,7 @@ if(crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw 
   const catalog=await page.locator('#cops-public-doc-catalog').textContent().then(JSON.parse);
   check('public library exposes full source catalog',catalog.length===32,catalog.length);
   for(const theme of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();
+   if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
    for(const width of [1920,1440,768,390]){
     await page.setViewportSize({width,height:width===1920?1080:width===768?1024:width===390?844:900});
     for(const id of ['user-guide','slurm-job-guide','data-acquisition']){

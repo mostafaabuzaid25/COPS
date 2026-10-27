@@ -102,7 +102,7 @@ cops_asset_manifest <- function() {
     common = list(
       css = v(c("racks.css", "node-drawer.css")),
       js  = v(c("sol_terminal.js", "action-busy.js", "confirm-modal.js",
-                "rack-interactions.js", "cops-api-client.js",
+                "cops-shell.js", "rack-interactions.js", "cops-api-client.js",
                 "cops-job-stream.js", "cops-paged-table.js",
                 "display-labels.js", "cops-url-state.js"))),
     tabs = list(

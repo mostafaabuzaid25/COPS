@@ -542,7 +542,7 @@ async function waitBadge(page, re, timeout) {
     await page.waitForTimeout(800);
     const kidsText = await evalSafe(page, () =>
       document.body.innerText, '');
-    check('parent job shows children', /Children \(3\)/.test(kidsText),
+    check('parent job shows children', /Children \(3\)/i.test(kidsText),
           (kidsText.match(/Children \(\d+\)/) || ['none'])[0]);
     // Back to the full journal, then re-open the failed job so the
     // screenshots show timeline + log.
@@ -649,7 +649,7 @@ async function waitBadge(page, re, timeout) {
 
   // ---------- DARK MODE ------------------------------------------------------
   step('theme toggle → dark');
-  await page.click('#cops-theme-toggle', { timeout: 5000 }).catch(() => null);
+  await page.click('#cops-account-menu > summary', { timeout: 5000 }).catch(() => null); await page.click('#cops-theme-toggle', { timeout: 5000 }).catch(() => null);
   await page.waitForTimeout(800);
   const theme = await evalSafe(page, () =>
     document.documentElement.getAttribute('data-theme'), null);
@@ -1523,19 +1523,37 @@ async function waitBadge(page, re, timeout) {
   // ---------- RACKS: SYNC -> LIVE without reload -----------------------------
   step('nav → Racks');
   await page.click('a[data-value="Racks"]', { timeout: 10000 }).catch(() => null);
-  await page.waitForSelector('.cops-slot', { timeout: 30000 }).catch(() => null);
+  // Wait for the specific slot — a generic .cops-slot wait can resolve on a
+  // stale/partial grid while the racks workspace is still re-rendering.
+  await page.waitForSelector('.cops-slot[data-cops-value="node341"]',
+    { timeout: 30000 }).catch(() => null);
   await page.waitForTimeout(1500);
 
   const slotSel = '.cops-slot[data-cops-value="node341"]';
   const slotStateText = () => evalSafe(page, sel => {
     const slot = document.querySelector(sel);
     if (!slot) return '';
-    return Array.from(slot.querySelectorAll('.cops-slot-state'))
-      .map(e => (e.innerText || '').trim()).join('|');
+    const badges = Array.from(slot.querySelectorAll('.cops-slot-state'))
+      .map(e => (e.innerText || '').trim());
+    // The overview dot carries the OFF/ON state as a class + tooltip since
+    // the text badges were retired (rack_ui refactor) — surface it so the
+    // OFF/ON assertions below read the live indicator either way.
+    const dot = slot.querySelector('.cops-rack-agent-dot');
+    if (dot) badges.push(dot.classList.contains('off') ? 'OFF'
+      : dot.classList.contains('muted') ? 'UNKNOWN' : 'ON');
+    if (slot.classList.contains('cops-slot-nodata')) badges.push('NODATA');
+    return badges.join('|');
   }, '', 10000, slotSel);
   const node341Before = await slotStateText();
+  const slotDump = node341Before ? '' : await evalSafe(page, () => {
+    const rackWraps = Array.from(document.querySelectorAll('.cops-rack-wrap'))
+      .map(w => ((w.querySelector('.cops-rack-name') || {}).innerText || '').trim());
+    const vals = Array.from(document.querySelectorAll('.cops-slot[data-cops-value]'))
+      .map(e => e.getAttribute('data-cops-value')).filter(v => v && !/\|/.test(v));
+    return JSON.stringify({ racks: rackWraps, slots: vals.slice(0, 60) });
+  }, 'evalfail');
   check('fixture slot node341 starts OFF', /\bOFF\b/.test(node341Before),
-        node341Before || 'no slot');
+        node341Before || slotDump);
 
   // A PDU without a verified bay stays canonically unplaced after Inventory
   // mutations. Legacy rack-only warning rendering has separate R/browser
@@ -1616,7 +1634,7 @@ async function waitBadge(page, re, timeout) {
     return kpi ? (kpi.innerText || '').replace(/\s+/g, ' ').trim() : '';
   }, '', 10000);
   check('global KPI reconciles: 5 / 34 servers reporting',
-        /5\s*\/\s*34\s*servers reporting/.test(kpiCoverage), kpiCoverage);
+        /5\s*(?:of|\/)\s*34\s*servers reporting/.test(kpiCoverage), kpiCoverage);
 
   // Drawer open/close must not blank the header.  Close reliably — Escape
   // can race the drawer, and a lingering .modal/.modal-backdrop swallows
@@ -1864,8 +1882,14 @@ async function waitBadge(page, re, timeout) {
       await page.waitForFunction(sel => {
         const slot = document.querySelector(sel);
         if (!slot) return false;
-        return Array.from(slot.querySelectorAll('.cops-slot-state'))
-          .some(e => (e.innerText || '').trim() === 'ON');
+        // ON state now surfaces as the live dot losing its off/muted class
+        // (and the slot its nodata marker) — text badges only appear when
+        // telemetry exists, so they can't be the sole signal.
+        const dot = slot.querySelector('.cops-rack-agent-dot');
+        const live = dot && !dot.classList.contains('off') &&
+          !dot.classList.contains('muted');
+        const hasBadges = !!slot.querySelector('.cops-slot-state');
+        return (live && !slot.classList.contains('cops-slot-nodata')) || hasBadges;
       }, slotSel, { timeout: 20000, polling: 250 });
       node341After = await slotStateText();
     } catch (e) { node341After = await slotStateText(); }
@@ -2265,14 +2289,36 @@ async function waitBadge(page, re, timeout) {
       check('CANCEL stages nothing',
             auditCount(/sel_clear.*node340|node340.*sel_clear/) ===
               selAuditBefore);
-      // Reopen + confirm — exactly one audited request.
+      // Reopen + confirm — exactly one audited request.  The control must
+      // be re-armed by the busy contract before it can re-stage; if the
+      // second overlay never appears, dump the live state so the failure
+      // is diagnosable instead of a bare audit-count mismatch.
+      await page.waitForSelector('#sel_clear_btn:not([disabled])',
+        { timeout: 10000 }).catch(() => null);
       await page.click('#sel_clear_btn').catch(() => null);
-      await page.waitForSelector('.cops-confirm-modal', { timeout: 8000 })
-        .catch(() => null);
+      const reopenModal = await page.waitForSelector('.cops-confirm-modal',
+        { timeout: 8000 }).then(() => true).catch(() => false);
+      if (!reopenModal) {
+        const diag = await evalSafe(page, () => {
+          const b = document.getElementById('sel_clear_btn');
+          return {
+            btn: b ? { disabled: !!b.disabled,
+                       busy: b.__copsBusyId || null,
+                       ariaBusy: b.getAttribute('aria-busy') } : 'absent',
+            pending: window.CopsActionBusy ? Object.keys(CopsActionBusy.pending) : null,
+            overlays: document.querySelectorAll('.cops-confirm-overlay').length,
+            modals: document.querySelectorAll('.modal').length };
+        }, {});
+        console.log('  [diag] sel_clear re-stage: ' + JSON.stringify(diag));
+      }
       await page.click('#confirm_action').catch(() => null);
       await overlayGone();
-      await page.waitForTimeout(600);
-      const selAuditAfter = auditCount(/sel_clear.*node340|node340.*sel_clear/);
+      let selAuditAfter = -1;
+      for (let i = 0; i < 40; i++) {
+        selAuditAfter = auditCount(/sel_clear.*node340|node340.*sel_clear/);
+        if (selAuditAfter === selAuditBefore + 1) break;
+        await page.waitForTimeout(250);
+      }
       check('CLEAR SEL sent exactly one confirmed request',
             selAuditBefore >= 0 && selAuditAfter === selAuditBefore + 1);
     } else {
@@ -2468,18 +2514,43 @@ async function waitBadge(page, re, timeout) {
   await ovGone();
   check('power cancel executes nothing',
         pwrCount(REQ) === req0 + 1 && pwrCount(CONF) === conf0);
-  // Now confirm — exactly one validated execution.
+  // Now confirm — exactly one validated execution.  Same re-arm contract
+  // as sel_clear: wait for the busy release before re-staging, and dump
+  // the live state if the second overlay never appears.
+  await page.waitForSelector('#oob_power_cycle:not([disabled])',
+    { timeout: 10000 }).catch(() => null);
   await page.click('#oob_power_cycle').catch(() => null);
-  await page.waitForSelector('.cops-confirm-modal', { timeout: 8000 })
-    .catch(() => null);
+  const pwrReopen = await page.waitForSelector('.cops-confirm-modal',
+    { timeout: 8000 }).then(() => true).catch(() => false);
+  if (!pwrReopen) {
+    const diag = await evalSafe(page, () => {
+      const b = document.getElementById('oob_power_cycle');
+      return {
+        btn: b ? { disabled: !!b.disabled,
+                   busy: b.__copsBusyId || null,
+                   ariaBusy: b.getAttribute('aria-busy') } : 'absent',
+        pending: window.CopsActionBusy ? Object.keys(CopsActionBusy.pending) : null,
+        overlays: document.querySelectorAll('.cops-confirm-overlay').length,
+        modals: document.querySelectorAll('.modal').length };
+    }, {});
+    console.log('  [diag] power re-stage: ' + JSON.stringify(diag));
+  }
   await page.click('#confirm_action').catch(() => null);
   await ovGone();
-  await page.waitForTimeout(600);
+  let confAfter = -1;
+  for (let i = 0; i < 40; i++) {
+    confAfter = pwrCount(CONF);
+    if (confAfter === conf0 + 1) break;
+    await page.waitForTimeout(250);
+  }
   check('power cycle sent exactly one confirmed request',
-        conf0 >= 0 && pwrCount(CONF) === conf0 + 1);
+        conf0 >= 0 && confAfter === conf0 + 1);
 
   // ---------- Retire asset confirmation (same drawer, cancel only) ------
   step('RETIRE ASSET uses the shared overlay modal');
+  // Retire lives in the header's Manage disclosure menu — open it first.
+  await page.click('.modal details.cops-menu > summary.cops-menu-trigger')
+    .catch(() => null);
   await page.click('#retire_node').catch(() => null);
   const retModal = await page.waitForSelector('.cops-confirm-modal',
     { timeout: 8000 }).then(() => true).catch(() => false);
@@ -2542,7 +2613,7 @@ async function waitBadge(page, re, timeout) {
   // Light-theme drawer screenshot for the pair.
   step('theme toggle → light; reopen drawer');
   for (let attempt = 0; attempt < 3; attempt++) {
-    await page.click('#cops-theme-toggle', { timeout: 5000 }).catch(() => null);
+    await page.click('#cops-account-menu > summary', { timeout: 5000 }).catch(() => null); await page.click('#cops-theme-toggle', { timeout: 5000 }).catch(() => null);
     await page.waitForTimeout(800);
     const t = await evalSafe(page, () =>
       document.documentElement.getAttribute('data-theme'), null);
@@ -2660,8 +2731,16 @@ async function waitBadge(page, re, timeout) {
   // Policies — cpu policy threshold input carries the % of one core unit.
   await page.click('.cops-workload a[data-value="policies"]',
     { timeout: 10000 }).catch(() => null);
+  // Rule editors live behind each row's Edit disclosure — expand the CPU
+  // policy row before asserting on its inputs (attached → visible).
+  await page.waitForSelector(
+    'input[id*="pol_login_cpu_threshold"]',
+    { state: 'attached', timeout: 20000 }).catch(() => null);
+  await page.locator('.cops-rule',
+    { has: page.locator('input[id*="pol_login_cpu_threshold"]') })
+    .locator('summary.cops-rule-edit').click().catch(() => null);
   const wlCpuThr = await page.waitForSelector(
-    'input[id*="pol_login_cpu_threshold"]', { timeout: 20000 })
+    'input[id*="pol_login_cpu_threshold"]', { timeout: 10000 })
     .then(() => true).catch(() => false);
   check('workloads cpu policy threshold input renders', wlCpuThr);
   const wlPolTxt = await evalSafe(page, () =>

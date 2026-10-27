@@ -9,20 +9,14 @@
 #' UI shell for the VMs tab (kanban board).
 cops_vms_workspace_ui <- function() {
   div(class = "cops-vms-workspace",
-    div(class = "cops-config-hero cops-vms-hero",
-      div(class = "cops-config-hero-copy",
-        div(class = "cops-config-hero-icon", shiny::icon("desktop")),
-        div(
-          div(class = "cops-config-eyebrow", "Virtualization inventory"),
-          tags$h2("VMs"),
-          tags$p("Virtual machines discovered by enrolled agents, grouped by hypervisor. Select a guest card to open its node drawer.")
-        )
-      ),
-      div(class = "cops-config-hero-side",
-        div(class = "cops-config-hero-actions",
-          cops_action_button("vms_refresh", "Refresh",
-                              icon = shiny::icon("rotate"))))
-    ),
+    cops_page_header("VMs",
+      eyebrow = "Infrastructure",
+      icon_name = "desktop",
+      description = paste0("Virtual machines discovered by enrolled ",
+        "agents, grouped by hypervisor. Select a guest card to open its ",
+        "node drawer."),
+      actions = cops_action_button("vms_refresh", "Refresh",
+                                   icon = shiny::icon("rotate"))),
     shiny::uiOutput("vms_board"))
 }
 

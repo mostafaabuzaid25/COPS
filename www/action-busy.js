@@ -121,7 +121,8 @@
     var e = pending[id];
     if (!e) {
       e = pending[id] = {
-        els: [], order: ++orderSeq, claimed: null, lastSeq: 0, timer: 0
+        els: [], order: ++orderSeq, claimed: null, lastSeq: 0, timer: 0,
+        at: Date.now()
       };
       e.timer = setTimeout(function () { unconfirmed(id); }, UNCONFIRMED_MS);
     }
@@ -220,11 +221,18 @@
   }
 
   function claimPending() {
-    var best = null;
+    var best = null, fallback = null, now = Date.now();
     for (var id in pending) {
       var e = pending[id];
-      if (e && e.claimed === null && (!best || e.order > best.order)) best = e;
+      if (!e) continue;
+      if (e.claimed === null && (!best || e.order > best.order)) best = e;
+      // A control whose busy/staged state already arrived (claimed 'server')
+      // milliseconds ago is still the staging control for THIS overlay —
+      // distinguish it from an old running-job claim by its freshness.
+      else if (e.claimed === 'server' && (now - (e.at || 0)) < 3000 &&
+               (!fallback || e.order > fallback.order)) fallback = e;
     }
+    best = best || fallback;
     if (!best) return null;
     best.claimed = 'confirm';
     return best.id;
@@ -235,11 +243,27 @@
     if (e && e.claimed === 'confirm') e.claimed = null;
   }
 
+  // Newest pending entry, optionally age-bounded — used as the cancel-time
+  // fallback when the claim correlation missed (server busy/staged state
+  // claimed the staging control before cops_confirm arrived).
+  function newestPending(maxAgeMs) {
+    var best = null, now = Date.now();
+    for (var id in pending) {
+      var e = pending[id];
+      if (!e || (maxAgeMs && (now - (e.at || 0)) > maxAgeMs)) continue;
+      if (!best || e.order > best.order) best = e;
+    }
+    if (!best) return null;
+    for (var id2 in pending) if (pending[id2] === best) return id2;
+    return null;
+  }
+
   window.CopsActionBusy = {
     mark: mark,
     beginPending: beginPending,
     restore: restore,
     claimPending: claimPending,
+    newestPending: newestPending,
     unclaim: unclaim,
     pending: pending
   };

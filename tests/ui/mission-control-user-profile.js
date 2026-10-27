@@ -24,7 +24,7 @@ async function navigate(page,value){
   context=await browser.newContext({viewport:{width:1920,height:1080}});await configureContext(context,errors,'user-profile',{token:TOKEN,appearance:'light'});await context.tracing.start({screenshots:true,snapshots:false});
   const page=await context.newPage();page.setDefaultTimeout(25000);await page.goto(BASE,{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});
   for(const mode of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(v=>document.documentElement.dataset.theme===v,mode);
+   if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(v=>document.documentElement.dataset.theme===v,mode);
    for(const width of [1920,1440,768,390]){
     await page.setViewportSize({width,height:width===1920?1080:width===1440?900:844});await navigate(page,'Workloads');
     await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=users]').click();

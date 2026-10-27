@@ -62,24 +62,20 @@ cops_network_toolbar_ui <- function(model) {
   finding_kind <- if (finding_count > 0L) "warn" else "good"
 
   div(class = "cops-network-overview",
-    div(class = "cops-config-hero cops-network-hero",
-      div(class = "cops-config-hero-copy",
-        div(class = "cops-config-hero-icon", shiny::icon("project-diagram")),
-        div(
-          div(class = "cops-config-eyebrow", "Network operations workspace"),
-          tags$h2("Network Discovery"),
-          tags$p("Explore the data-center network from domains and subnets through hardware groups, clusters, nodes, interfaces, routes, and out-of-band management.")
-        )
-      ),
-      div(class = "cops-config-hero-side",
-        div(class = "cops-config-badges",
-          cops_config_badge(if (ready) "Discovery ready" else "Awaiting snapshot",
-                            if (ready) "check-circle" else "clock", if (ready) "good" else "warn"),
-          cops_config_badge(sprintf("%s nodes", format(node_count, big.mark = ",")), "server", "info"),
-          cops_config_badge(sprintf("%s subnets", format(subnet_count, big.mark = ",")), "network-wired", "neutral")
-        )
-      )
-    ),
+    cops_page_header("Network Discovery",
+      eyebrow = "Infrastructure",
+      icon_name = "project-diagram",
+      description = paste0("Explore the data-center network from domains ",
+        "and subnets through hardware groups, clusters, nodes, ",
+        "interfaces, routes, and out-of-band management."),
+      meta = div(class = "cops-config-badges",
+        cops_config_badge(if (ready) "Discovery ready" else "Awaiting snapshot",
+                          if (ready) "check-circle" else "clock",
+                          if (ready) "good" else "warn"),
+        cops_config_badge(sprintf("%s nodes", format(node_count, big.mark = ",")),
+                          "server", "info"),
+        cops_config_badge(sprintf("%s subnets", format(subnet_count, big.mark = ",")),
+                          "network-wired", "neutral"))),
     div(class = "cops-network-kpi-strip",
       cops_ds_kpi("Reachability", if (ready) sprintf("%.1f%%", reachability) else "—",
                   if (ready) sprintf("%s of %s nodes discovered", format(discovered, big.mark = ","), format(total, big.mark = ",")) else "Run a full refresh", coverage_kind),

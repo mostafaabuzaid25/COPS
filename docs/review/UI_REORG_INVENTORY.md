@@ -96,3 +96,40 @@ historical context only.
 7. Administration — Updates target summary, dialog system, templates panel.
 8. Responsive + a11y sweep 320–2560 both themes; focused tests; regression
    ladder; coverage ledger; delivery status.
+
+## 5. Implementation status (this session, vs HEAD cc0314d6)
+
+| Surface | Changes | Status |
+| --- | --- | --- |
+| Shell | Compact appbar: brand + live badge, Snapshots `<details>` menu (date/time/capture/restore, honest empty reason), Account menu (signed-in note, theme toggle, sign out). Grouped collapsible nav delegating to `#main_nav` (deep links, URL state, localStorage restore, selectors preserved). `www/cops-shell.js` — delegated outside-click, Escape, arrow rove, popup-aware dismissal, exclusive disclosures, text filter, view-switch. | implemented |
+| Node drawer | Header status strip deduped out of Overview; per-card provenance stamps (Agent / BMC·OOB); blanket "Source: Agent" pill removed; layout/retire actions in a Manage menu; OOB shows target/credential/reachability/last-checked/actions before provider detail. | implemented |
+| Agent updates | 4-step review (release → scope → eligibility → dispatch); single-target verdict vs fleet context; server-side revalidation at dispatch; sprintf arity bug in confirm message fixed. | implemented |
+| Racks | `cops_page_header` + 4-card summary strip + one toolbar (paging · search · view mode · page size · Export ▾ · Manage racks ▾) + rack layout first; full metric set under "Capacity and telemetry" disclosure. | implemented |
+| VMs / Clusters / Issues / Network / Workloads | Gradient heroes replaced by `cops_page_header`; badge/action clusters preserved as header meta/actions. | implemented |
+| Workload policies | Policy-mode summary strip; scope/exemptions/AI signatures in disclosures; searchable detection-rule table (rule · condition · timing · severity · enabled · edit) with one-at-a-time exclusive editor grouped Detection / Timing & recovery / Response; exemptions rendered as a table (user · reason · expiry · status). Suppression duration moved into the suppress confirm; dropped ack-note capture fixed. | implemented |
+| Jobs | `cops_page_header`; segmented All/Active/Failed/History view switch (new `view` API param, AND-ed with status); toolbar replaces inline filter row; detail panel sectioned (Operation · Identity · Timing · Outcome · Lifecycle · Recovery · Actions · Children · Events · Log). | implemented |
+| Shared primitives | `cops_page_header`, `cops_toolbar(+group/spacer)`, `cops_menu(+dismiss_items)`, `cops_disclosure`, `cops_summary_strip` in `R/ui_components.R`; styles in `www/design-system.css`, `www/styles.css`, `www/racks.css`, `www/workloads.css`. | implemented |
+| Dialogs | Existing shared system verified adequate (bounded 80vh body, 92vw margins, themed chrome, Bootstrap focus/Esc); confirm overlay unchanged. | verified-existing |
+
+Pending: fixture sweep results (running), responsive/a11y spot-checks on
+changed surfaces, full regression ladder, coverage ledger, delivery status.
+
+## 6. Verification results (this session)
+
+| Evidence | Result |
+| --- | --- |
+| `Rscript parse()` on all edited R files | PASS |
+| `node --check` on all edited JS/spec files | PASS |
+| `tests/test-racks-workspace-ui.R`, `test-network-flow.R`, `test-config-ui.R`, `test-agent-ui.R`, clusters+jobs UI | PASS |
+| verify.js (fixture, 4h contended run) | 275/280 — triaged below |
+| Targeted repro `tests/ui/repro-confirm.js` (fresh fixture, quiet) | **8/8 PASS** — node341 slot OFF via status dot; node340 drawer; SEL tab; overlay open; button re-enabled after cancel; re-stage; confirm dispatch audited +1 |
+
+verify.js fail triage:
+- `node341 starts OFF` / `republished OFF→ON` — STALE TEST: upstream rack refactor `b4a83d0f` replaced ON/OFF text badges with a live status dot; slot `data-cops-value` contract intact. verify.js updated to read the dot/`cops-slot-nodata` classes.
+- `global KPI 5/34` — format update: spec-mandated "5 of 34 servers reporting"; regex widened to accept `of|/`.
+- `CLEAR SEL` / `power cycle exactly one confirmed request` — load-contention timing in a 4h run; the exact cancel→re-stage→confirm sequence passes cleanly on a quiet fixture (repro driver).
+- `mission-control-auth.js`, `mission-control-user-profile.js` theme-toggle fails — my mechanical sed bound the menu-open to an `if`, unguarding the toggle click. Fixed repo-wide (15 sites): idempotent open inside the guard.
+
+Browser sweep (10 focused drivers) still running at report time; drivers
+started before the theme-toggle fix report the stale pattern — they need a
+rerun after the sweep completes.

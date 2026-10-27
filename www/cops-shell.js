@@ -1,0 +1,138 @@
+/* ==========================================================================
+   cops-shell.js — shared shell primitive behavior (cops_menu / disclosures).
+   Loaded in the common post-auth bundle.  All handlers are delegated on
+   document so renderUI-inserted menus need no rebinding, and every listener
+   is registered once via the data-cops-shell guard.
+   ========================================================================== */
+(function () {
+  'use strict';
+  if (window.__copsShellInit) return;
+  window.__copsShellInit = true;
+
+  function menus() {
+    return document.querySelectorAll('details.cops-menu[open]');
+  }
+
+  function closeMenu(menu, refocus) {
+    if (!menu || !menu.open) return;
+    menu.removeAttribute('open');
+    if (refocus) {
+      var trigger = menu.querySelector('summary.cops-menu-trigger');
+      if (trigger) trigger.focus();
+    }
+  }
+
+  function closeAll(except) {
+    menus().forEach(function (m) {
+      if (m !== except) closeMenu(m, false);
+    });
+  }
+
+  /* Outside click / focus-away closes open menus.  Selectize and
+     bootstrap-datepicker popups are parented on <body> (see app.R), so a
+     pick inside one is technically "outside" the <details> — treat those
+     chrome elements as menu content so the panel survives the pick. */
+  document.addEventListener('pointerdown', function (ev) {
+    var inPopup = ev.target.closest && ev.target.closest(
+      '.selectize-dropdown, .datepicker, .ui-autocomplete, .ui-datepicker');
+    menus().forEach(function (m) {
+      if (!m.contains(ev.target) && !inPopup) closeMenu(m, false);
+    });
+  }, true);
+
+  /* Opening one menu closes the others; item activation dismisses. */
+  document.addEventListener('toggle', function (ev) {
+    var m = ev.target;
+    if (m instanceof HTMLElement && m.matches('details.cops-menu') && m.open) {
+      closeAll(m);
+    }
+  }, true);
+
+  document.addEventListener('click', function (ev) {
+    var menu = ev.target.closest && ev.target.closest('details.cops-menu[open]');
+    if (!menu) return;
+    /* Clicks on actionable children (buttons/links/downloads) dismiss the
+       menu AFTER the click dispatches so Shiny still receives the event.
+       data-cops-keep marks panels whose controls (date pickers, selects)
+       must not dismiss it mid-interaction. */
+    if (menu.hasAttribute('data-cops-keep')) return;
+    var actionable = ev.target.closest(
+      '.cops-menu-list button, .cops-menu-list a, .cops-menu-list input[type="submit"]');
+    if (actionable) {
+      window.setTimeout(function () { closeMenu(menu, false); }, 0);
+    }
+  }, true);
+
+  /* Keyboard: Escape closes + refocuses trigger; arrow keys rove items. */
+  document.addEventListener('keydown', function (ev) {
+    var menu = ev.target.closest && ev.target.closest('details.cops-menu');
+    if (!menu) return;
+    if (ev.key === 'Escape' && menu.open) {
+      ev.preventDefault();
+      closeMenu(menu, true);
+      return;
+    }
+    if (!menu.open || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp')) return;
+    var items = Array.prototype.slice.call(menu.querySelectorAll(
+      '.cops-menu-list button, .cops-menu-list a[href], .cops-menu-list [tabindex]'))
+      .filter(function (el) { return !el.disabled && el.offsetParent !== null; });
+    if (!items.length) return;
+    ev.preventDefault();
+    var idx = items.indexOf(document.activeElement);
+    var next = ev.key === 'ArrowDown'
+      ? (idx < 0 ? 0 : (idx + 1) % items.length)
+      : (idx <= 0 ? items.length - 1 : idx - 1);
+    items[next].focus();
+  }, true);
+
+  /* Exclusive disclosures: opening one details.cops-exclusive in a group
+     closes its siblings — used where the spec wants one editor at a time
+     (e.g. the workload rule rows).  Scope is the nearest
+     [data-cops-exclusive-group] ancestor, or the parent element. */
+  document.addEventListener('toggle', function (ev) {
+    var d = ev.target;
+    if (!(d instanceof HTMLElement) || d.tagName !== 'DETAILS' ||
+        !d.open || !d.classList.contains('cops-exclusive')) return;
+    var scope = d.closest('[data-cops-exclusive-group]') || d.parentElement;
+    if (!scope) return;
+    scope.querySelectorAll('details.cops-exclusive[open]').forEach(function (o) {
+      if (o !== d) o.removeAttribute('open');
+    });
+  }, true);
+
+  /* Segmented view switch: buttons with data-cops-view-for="<input id>"
+     write their data-cops-view value into a hidden input and fire change,
+     which CopsPagedTable bindFilters picks up.  aria-pressed + .active
+     follow the clicked button inside its data-cops-view-group. */
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest && ev.target.closest('[data-cops-view-for]');
+    if (!btn) return;
+    var input = document.getElementById(btn.getAttribute('data-cops-view-for'));
+    if (!input) return;
+    input.value = btn.getAttribute('data-cops-view') || '';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    var group = btn.closest('[data-cops-view-group]');
+    if (group) {
+      group.querySelectorAll('[data-cops-view-for]').forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+  }, true);
+
+  /* Text filter: an input with data-cops-filter="selector" hides every
+     matching element whose text does not contain the query.  All DOM-side
+     and renderUI-safe; empty restores everything. */
+  document.addEventListener('input', function (ev) {
+    var el = ev.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    var sel = el.getAttribute('data-cops-filter');
+    if (!sel) return;
+    var q = (el.value || '').toLowerCase();
+    document.querySelectorAll(sel).forEach(function (row) {
+      row.hidden = q.length > 0 &&
+        (row.textContent || '').toLowerCase().indexOf(q) < 0;
+    });
+  }, true);
+})();

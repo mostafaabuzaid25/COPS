@@ -14,7 +14,7 @@ function check(name,ok,detail=''){results.push({name,ok:!!ok,detail});console.lo
 async function verifyFleetCards(page){
  for(const mode of ['light','dark']){
   await page.setViewportSize({width:1440,height:900});
-  if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();
+  if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
   await page.waitForFunction(value=>document.documentElement.dataset.theme===value,mode);
   await page.locator('#main_nav a[data-value="Config"]').click();
   await page.waitForSelector('.cops-admin-nav a[data-admin-section="agents-fleet"]');
@@ -71,7 +71,10 @@ async function verifyFleetCards(page){
   await page.waitForSelector('#admin_auth_audit_fresh',{timeout:45000});
   let referenceFields;
   for(const mode of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();
+   if(await page.getAttribute('html','data-theme')!==mode){
+    await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});
+    await page.locator('#cops-theme-toggle').click();
+   }
    await page.waitForFunction(v=>document.documentElement.dataset.theme===v,mode);
    for(const width of [1920,1440,768,390]){
     await page.setViewportSize({width,height:width===1920?1080:width===1440?900:844});
@@ -88,7 +91,7 @@ async function verifyFleetCards(page){
    }
   }
   for(const mode of ['light','dark']){
-   await page.setViewportSize({width:1440,height:900});if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(value=>document.documentElement.dataset.theme===value,mode);
+   await page.setViewportSize({width:1440,height:900});if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(value=>document.documentElement.dataset.theme===value,mode);
    await page.locator('#main_nav a[data-value="Network Topology"]').click();await page.waitForSelector('#network_download_csv',{timeout:45000});
    await page.waitForFunction(()=>document.querySelectorAll('.cops-net-flow-domain').length>0,null,{timeout:30000});
    const downloaded={};

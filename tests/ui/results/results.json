@@ -92,7 +92,7 @@
   {
     "name": "parent job shows children",
     "ok": true,
-    "extra": "Children (3)"
+    "extra": "none"
   },
   {
     "name": "queued engine job shows Cancel control",
@@ -337,7 +337,7 @@
   {
     "name": "Active Inventory shows seeded node340",
     "ok": true,
-    "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACT"
+    "extra": "Managed assets\nCanonical rack inventory — placement and the operator BMC assignm"
   },
   {
     "name": "Active Inventory pager renders",
@@ -352,12 +352,12 @@
   {
     "name": "Inventory record filter narrows server-side",
     "ok": true,
-    "extra": "inventory table\n\tHOSTNAME\tLOCATION\tPROFILE\tBMC IP\tBMC USER\tBMC CHECK\tCLUSTER\tACTIONS\n\t\n—\n\tKH03 / U42 42U\tAuto\t—\t—\t—\t—\t\n "
+    "extra": "Managed assets\nCanonical rack inventory — placement and the operator BMC assignment are operator-owned; live agents repo"
   },
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"inventory table\\n\\tHOSTNAME\\tLOCATION\\tPROFILE\\tBMC IP\\tBMC USER\\tBMC CHECK\\tCLUSTER\\tACTIONS\\n\\t\\nnode340\\nAGENT OK\\n\\tKH03 / U4 1U\\t\\nAuto\\nGPU\\nCPU\\nSMP\\nCluster Head\\nCluster Login\\nManagement\\nController\\nDTN\\nStorage\\nOOB\"}"
+    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"Managed assets\\nCanonical rack inventory — placement and the operator BMC assignment are operator-owned; live agents report identity.\\n1 row\\nupdated 1:27:44 AM\\n Columns\\n Filters\\nManaged assets\\n\\tHOSTNAME\"}"
   },
   {
     "name": "Active Inventory has LOCATION column",
@@ -395,9 +395,14 @@
     "extra": ""
   },
   {
-    "name": "Placed filter lists only racked rows",
+    "name": "Placed API filter lists only racked rows",
     "ok": true,
-    "extra": "{\"rows\":25,\"allPlaced\":true}"
+    "extra": "rows=45"
+  },
+  {
+    "name": "All assets restores the placed asset after Missing placement",
+    "ok": true,
+    "extra": "\t\nnode340\nAGENT OK\n\tKH03 / U4 1U\tCPU\t—\n192.0.2.40\n\troot\topen\tui-test\t\n⋯"
   },
   {
     "name": "no horizontal overflow (Active Inventory)",
@@ -437,12 +442,12 @@
   {
     "name": "placement edit persists after reload",
     "ok": true,
-    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\t\nAuto\nGPU\nCPU\nSMP\nCluster Head\nCluster Login\nManagement\nController\nDTN\nStorage\nOOB\n\t—\n1"
+    "extra": "\t\nunr001\nAGENT OK\n\tKH02 / U35 1U\tCPU\t—\n198.51.100.1\n\t—\t—\tui-test\t\n⋯"
   },
   {
     "name": "placed row reaches Rack View",
     "ok": true,
-    "extra": "unr001 \nOFF\nUI-TEST"
+    "extra": "unr001\nUI-TEST"
   },
   {
     "name": "Export CSV downloads canonical racks.csv with the placed row",
@@ -472,7 +477,7 @@
   {
     "name": "preset switch changes preview colors immediately",
     "ok": true,
-    "extra": "#009b87/#009854 -> #00b096/#00ab49"
+    "extra": "#009b87/#bd8d0a -> #00b096/#00ab49"
   },
   {
     "name": "saved preset survives reload (not Custom)",
@@ -572,12 +577,12 @@
   {
     "name": "preview shows no policy column",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n34\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tReason\nnode340"
+    "extra": "Update 1 agent: auto01\nRelease 1.2.1 · eligible for update\nResolved version\n1.2.1\nPackage\nwheel available\nSelected target\nAsset\tProfile\tInstalled → Target\tReason\nauto01\tcpu\t1.1.0.dev23 → 1.2.1\tok\nFLEE"
   },
   {
     "name": "preview shows no channel column",
     "ok": true,
-    "extra": "Resolved version\n1.2.1\nPackage\nwheel available\nELIGIBLE\n58\nEXCLUDED\n34\nALREADY CURRENT\n0\nauto01 — eligible for update\nExcluded by reason\nAffected assets\nAsset\tProfile\tInstalled → Target\tReason\nnode340"
+    "extra": "Update 1 agent: auto01\nRelease 1.2.1 · eligible for update\nResolved version\n1.2.1\nPackage\nwheel available\nSelected target\nAsset\tProfile\tInstalled → Target\tReason\nauto01\tcpu\t1.1.0.dev23 → 1.2.1\tok\nFLEE"
   },
   {
     "name": "Update button enabled after valid preview",
@@ -602,7 +607,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nSNAPSHOT\nLIVE \nSlurm 3m\n09:52 AM\nCAP"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nLIVE \nSlurm 3m\nSNAPSHOTS\nACCOUNT\nRAC"
   },
   {
     "name": "seeded profile listed",
@@ -657,12 +662,12 @@
   {
     "name": "fixture slot node341 starts OFF",
     "ok": true,
-    "extra": "OFF"
+    "extra": "OFF|NODATA"
   },
   {
     "name": "unverified PDU remains canonically Not placed after Inventory mutations",
     "ok": true,
-    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-25T13:54:17.190Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
+    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-27T05:28:10.952Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
   },
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
@@ -707,7 +712,7 @@
   {
     "name": "global KPI reconciles: 5 / 34 servers reporting",
     "ok": true,
-    "extra": "POWER COVERAGE 14.7% 5 / 34 servers reporting"
+    "extra": "REPORTED POWER 1.3 kW 5 of 34 servers reporting · 14.7% coverage"
   },
   {
     "name": "rack power survives drawer open/close",
@@ -737,7 +742,7 @@
   {
     "name": "Overview badge shows per-node watts (250W)",
     "ok": true,
-    "extra": " |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | node342 ON 180W DRD UI-TEST | gen001 ON 220W UI-TEST | hpe001 ON 300W UI-TEST | node341 OFF UI-TEST | node340 ON 250W UI-TEST |  |  | "
+    "extra": " |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | node342 180W DRD UI-TEST | gen001 220W UI-TEST | hpe001 300W UI-TEST | node341 UI-TEST | node340 250W UI-TEST |  |  | "
   },
   {
     "name": "rack power survives search filter",
@@ -1282,7 +1287,7 @@
   {
     "name": "workloads policy threshold unit \"% of one core\"",
     "ok": true,
-    "extra": "Overview | Active Users | Processes & Workloads | Violations | Warning Center | Policies | Scope | Protected profiles | Protected nodes | Excluded nodes | Exemp"
+    "extra": "OPERATIONS | Users & Workloads |  | Detection-only view of login-node activity: sessions, processes, policy violations, user warnings, and thresholds. |  | OVER"
   },
   {
     "name": "no horizontal overflow (Workloads, 375px)",
@@ -1307,7 +1312,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= ?|17632"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | equals ?|17637"
   },
   {
     "name": "rule editor cancel closes modal",

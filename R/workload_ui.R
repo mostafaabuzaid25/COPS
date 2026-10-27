@@ -71,17 +71,12 @@ cops_workload_freshness_pill <- function(sample, poll_interval_s = 120L) {
 cops_workload_ui <- function(id) {
   ns <- shiny::NS(id)
   shiny::div(class = "cops-workload cops-asset-tabs",
-    shiny::div(class = "cops-config-hero cops-workload-hero",
-      shiny::div(class = "cops-config-hero-copy",
-        shiny::div(class = "cops-config-hero-icon", shiny::icon("users")),
-        shiny::div(
-          shiny::div(class = "cops-config-eyebrow",
-                     "Login-node workload monitoring"),
-          shiny::tags$h2("Users & Workloads"),
-          shiny::tags$p("Detection-only view of login-node activity: sessions, processes, policy violations, user warnings, and thresholds.")
-        )
-      )
-    ),
+    cops_page_header("Users & Workloads",
+      eyebrow = "Operations",
+      icon_name = "users",
+      description = paste0("Detection-only view of login-node activity: ",
+        "sessions, processes, policy violations, user warnings, and ",
+        "thresholds.")),
     shiny::tabsetPanel(id = ns("workload_tabs"), type = "tabs",
       shiny::tabPanel("Overview", value = "overview",
         shiny::uiOutput(ns("workload_overview_body"))),
@@ -615,11 +610,7 @@ cops_workload_server <- function(id, authenticated, session_user,
                       width = "180px"),
           tags$label(class = "sr-only", `for` = ns("workload_f_q"), "Search findings"),
           textInput(ns("workload_f_q"), NULL,
-                    placeholder = "Search…", width = "160px"),
-          if (can_manage())
-            selectInput(ns("workload_suppress_duration"), "Suppress for",
-                        choices = cops_workload_suppress_choices(),
-                        width = "120px")),
+                    placeholder = "Search…", width = "160px")),
         div(id = ns("workload_findings_table"),
             class = "cops-asset-table-wrap"),
         uiOutput(ns("workload_finding_detail")),
@@ -705,7 +696,12 @@ cops_workload_server <- function(id, authenticated, session_user,
         confirm_id = session$ns("workload_confirm"),
         cancel_id = session$ns("workload_confirm_cancel"),
         capture = "workload_ack_note",
-        request_id = nonce)
+        request_id = nonce,
+        body = tagList(
+          div(class = "cops-ds-form-row",
+            textInput("workload_ack_note", "Note (optional)",
+              placeholder = "Context for other operators\u2026",
+              width = "100%"))))
     }, ignoreInit = TRUE)
 
     shiny::observeEvent(input$workload_finding_suppress, {
@@ -717,14 +713,20 @@ cops_workload_server <- function(id, authenticated, session_user,
       cops_browser_confirm(session,
         title = "Suppress finding",
         message = sprintf(
-          "Suppress notifications for finding %s for the selected duration (%s)?",
-          fid, names(cops_workload_suppress_choices())[
-            match(cops_or_dash(input$workload_suppress_duration, "3600"),
-                  cops_workload_suppress_choices())]),
+          "Suppress notifications for finding %s? The finding keeps recording; notifications resume when the duration expires.",
+          fid),
         confirm_label = "Suppress", severity = "warning",
         confirm_id = session$ns("workload_confirm"),
         cancel_id = session$ns("workload_confirm_cancel"),
-        request_id = nonce)
+        request_id = nonce,
+        capture = "workload_suppress_for",
+        body = tagList(
+          div(class = "cops-ds-form-row",
+            selectInput("workload_suppress_for", "Suppress notifications for",
+              choices = cops_workload_suppress_choices(),
+              selectize = FALSE, width = "220px")),
+          div(class = "cops-muted",
+            "The suppression expiry is set from now; re-open Suppress to extend or Unsuppress to restore notifications.")))
     }, ignoreInit = TRUE)
 
     shiny::observeEvent(input$workload_finding_unsuppress, {
@@ -842,13 +844,14 @@ cops_workload_server <- function(id, authenticated, session_user,
           !cops_confirm_ok(input$workload_confirm, st$nonce)) return()
       cops_confirm_dismiss(session)
       staged(NULL)
+      confirm_vals <- cops_confirm_payload(input$workload_confirm)$values
       res <- switch(st$kind,
         ack = tryCatch(cops_svc_workload_finding_ack(
-          st$id, cops_or_dash(input$workload_ack_note, ""), who()),
+          st$id, cops_or_dash(confirm_vals$workload_ack_note, ""), who()),
           error = function(e) NULL),
         suppress = tryCatch({
           secs <- suppressWarnings(as.numeric(
-            input$workload_suppress_duration %||% 3600))
+            confirm_vals$workload_suppress_for %||% 3600))
           if (!is.finite(secs) || secs < 60) secs <- 3600
           until <- format(Sys.time() + secs, "%Y-%m-%dT%H:%M:%SZ",
                           tz = "UTC")
@@ -897,85 +900,149 @@ cops_workload_server <- function(id, authenticated, session_user,
         vapply(prof_keys, function(k)
           cops_or_dash(COPS_PROFILES[[k]]$label, k), character(1)))
 
-      policy_card <- function(p) {
+      sev_kind <- function(sev) switch(toupper(cops_or_dash(sev, "WARNING")),
+        CRITICAL = "bad", HIGH = "bad", WARNING = "warn", "info")
+
+      policy_row <- function(p) {
         pid <- cops_or_dash(p$id, "policy")
         pre <- paste0("pol_", gsub("[^A-Za-z0-9_]", "_", pid), "_")
         unit <- cops_workload_threshold_unit(p$type)
-        severity <- cops_display_label(
-          tolower(cops_or_dash(p$severity, "WARNING")))
-        div(class = "cops-workload-policy-card",
-          div(class = "cops-ds-form-row cops-workload-policy-head",
+        condition <- if (identical(p$type, "ai_workload"))
+          sprintf("confidence %s+", cops_or_dash(p$min_confidence, "medium"))
+        else sprintf("\u2265 %s %s", p$threshold %||% 0, unit)
+        timing <- sprintf("trigger %s \u00b7 recover %s \u00b7 cooldown %s",
+          cops_workload_humanize(p$trigger_persistence_s %||% 0),
+          cops_workload_humanize(p$recovery_persistence_s %||% 0),
+          cops_workload_humanize(p$cooldown_s %||% 0))
+        readonly_detail <- sprintf(
+          "Enabled: %s · Threshold: %s %s · Trigger after: %ss · Recovery after: %ss · Cooldown: %ss · Dry-run mode: %s · Recipients: %s",
+          if (isTRUE(p$enabled)) "Yes" else "No",
+          p$threshold %||% 0, unit,
+          p$trigger_persistence_s %||% 0,
+          p$recovery_persistence_s %||% 0,
+          p$cooldown_s %||% 0,
+          if (isTRUE(p$dry_run)) "On" else "Off",
+          cops_display_label(cops_or_dash(p$recipient_group, "")))
+        div(class = "cops-rule",
+          div(class = "cops-rule-cell cops-rule-name",
             strong(cops_display_label(pid)),
-            span(class = "cops-muted",
-                 sprintf("Severity: %s · Dry-run mode: %s", severity,
-                         if (isTRUE(p$dry_run)) "On" else "Off"))),
-          div(class = "cops-muted cops-workload-policy-id",
-            sprintf("Policy ID: %s · Type: %s", pid,
-                    cops_or_dash(p$type, "—"))),
-          if (manage) tagList(
-            div(class = "cops-ds-form-row",
-              checkboxInput(ns(paste0(pre, "enabled")), "Enabled",
-                            value = isTRUE(p$enabled)),
-              selectInput(ns(paste0(pre, "severity")), "Severity",
-                choices = c("Info" = "INFO", "Warning" = "WARNING",
-                            "High" = "HIGH", "Critical" = "CRITICAL"),
-                selected = cops_or_dash(p$severity, "WARNING"),
-                width = "140px"),
-              numericInput(ns(paste0(pre, "threshold")),
-                sprintf("Threshold (%s)", unit),
-                value = as.numeric(p$threshold %||% 0), width = "160px"),
-              selectInput(ns(paste0(pre, "recipients")), "Recipients",
-                choices = cops_rule_recipient_choices(),
-                selected = cops_or_dash(p$recipient_group, "administrators"),
-                width = "200px")),
-            div(class = "cops-ds-form-row",
-              selectInput(ns(paste0(pre, "min_duration")), "Min duration",
-                choices = cops_workload_duration_choices(),
-                selected = as.character(p$min_duration_s %||% 0),
-                width = "160px"),
-              selectInput(ns(paste0(pre, "trigger")), "Trigger after",
-                choices = cops_workload_duration_choices(),
-                selected = as.character(p$trigger_persistence_s %||% 0),
-                width = "160px"),
-              selectInput(ns(paste0(pre, "recovery")), "Recovery after",
-                choices = cops_workload_duration_choices(),
-                selected = as.character(p$recovery_persistence_s %||% 0),
-                width = "160px"),
-              selectInput(ns(paste0(pre, "cooldown")), "Cooldown",
-                choices = cops_workload_duration_choices(),
-                selected = as.character(p$cooldown_s %||% 0),
-                width = "160px")),
-            div(class = "cops-ds-form-row",
-              checkboxInput(ns(paste0(pre, "dry_run")),
-                            "Dry-run mode (no mail)", value = isTRUE(p$dry_run)),
-              if (identical(p$type, "ai_workload"))
-                selectInput(ns(paste0(pre, "min_confidence")),
-                  "Min confidence",
-                  choices = c("Low" = "low", "Medium" = "medium",
-                              "High" = "high"),
-                  selected = cops_or_dash(p$min_confidence, "medium"),
-                  width = "140px")))
-          else div(class = "cops-muted",
-            sprintf("Enabled: %s · Threshold: %s %s · Trigger after: %ss · Recovery after: %ss · Cooldown: %ss · Dry-run mode: %s · Recipients: %s",
-                    if (isTRUE(p$enabled)) "Yes" else "No",
-                    p$threshold %||% 0, unit,
-                    p$trigger_persistence_s %||% 0,
-                    p$recovery_persistence_s %||% 0,
-                    p$cooldown_s %||% 0,
-                    if (isTRUE(p$dry_run)) "On" else "Off",
-                    cops_display_label(
-                      cops_or_dash(p$recipient_group, "")))))
+            span(class = "cops-rule-id", sprintf("%s \u00b7 %s", pid,
+              cops_or_dash(p$type, "\u2014")))),
+          div(class = "cops-rule-cell cops-rule-cond", condition),
+          div(class = "cops-rule-cell cops-rule-dur", timing),
+          div(class = "cops-rule-cell cops-rule-sev",
+            cops_ds_pill(cops_display_label(tolower(cops_or_dash(p$severity, "warning"))),
+                         sev_kind(p$severity))),
+          div(class = "cops-rule-cell cops-rule-enabled",
+            if (manage)
+              checkboxInput(ns(paste0(pre, "enabled")), NULL,
+                            value = isTRUE(p$enabled))
+            else cops_ds_pill(if (isTRUE(p$enabled)) "Enabled" else "Disabled",
+                              if (isTRUE(p$enabled)) "good" else "muted")),
+          tags$details(
+            class = paste("cops-rule-details",
+                          if (manage) "cops-exclusive" else ""),
+            tags$summary(class = "cops-rule-edit", "Edit"),
+            div(class = "cops-rule-editor",
+              if (manage) tagList(
+                tags$fieldset(class = "cops-rule-fieldset",
+                  tags$legend("Detection"),
+                  div(class = "cops-ds-form-row",
+                    span(class = "cops-muted",
+                      sprintf("Metric: %s", cops_or_dash(p$type, "\u2014"))),
+                    numericInput(ns(paste0(pre, "threshold")),
+                      sprintf("Threshold (%s)", unit),
+                      value = as.numeric(p$threshold %||% 0),
+                      width = "160px"))),
+                tags$fieldset(class = "cops-rule-fieldset",
+                  tags$legend("Timing and recovery"),
+                  div(class = "cops-ds-form-row",
+                    selectInput(ns(paste0(pre, "min_duration")),
+                      "Min duration",
+                      choices = cops_workload_duration_choices(),
+                      selected = as.character(p$min_duration_s %||% 0),
+                      width = "160px"),
+                    selectInput(ns(paste0(pre, "trigger")), "Trigger after",
+                      choices = cops_workload_duration_choices(),
+                      selected = as.character(p$trigger_persistence_s %||% 0),
+                      width = "160px"),
+                    selectInput(ns(paste0(pre, "recovery")), "Recovery after",
+                      choices = cops_workload_duration_choices(),
+                      selected = as.character(p$recovery_persistence_s %||% 0),
+                      width = "160px"),
+                    selectInput(ns(paste0(pre, "cooldown")), "Cooldown",
+                      choices = cops_workload_duration_choices(),
+                      selected = as.character(p$cooldown_s %||% 0),
+                      width = "160px"))),
+                tags$fieldset(class = "cops-rule-fieldset",
+                  tags$legend("Response"),
+                  div(class = "cops-ds-form-row",
+                    selectInput(ns(paste0(pre, "severity")), "Severity",
+                      choices = c("Info" = "INFO", "Warning" = "WARNING",
+                                  "High" = "HIGH", "Critical" = "CRITICAL"),
+                      selected = cops_or_dash(p$severity, "WARNING"),
+                      width = "140px"),
+                    selectInput(ns(paste0(pre, "recipients")), "Recipients",
+                      choices = cops_rule_recipient_choices(),
+                      selected = cops_or_dash(p$recipient_group, "administrators"),
+                      width = "200px"),
+                    checkboxInput(ns(paste0(pre, "dry_run")),
+                      "Dry-run mode (no mail)", value = isTRUE(p$dry_run)),
+                    if (identical(p$type, "ai_workload"))
+                      selectInput(ns(paste0(pre, "min_confidence")),
+                        "Min confidence",
+                        choices = c("Low" = "low", "Medium" = "medium",
+                                    "High" = "high"),
+                        selected = cops_or_dash(p$min_confidence, "medium"),
+                        width = "140px"))))
+              else div(class = "cops-muted", readonly_detail))))
       }
 
       ex_users <- vapply(ex$users %||% list(),
                          function(u) cops_or_dash(u$user, ""), character(1))
+      policies <- cfg$policies %||% list()
+      n_dry <- sum(vapply(policies, function(p) isTRUE(p$dry_run), logical(1)))
+      ex_exp <- vapply(ex$users %||% list(),
+                       function(u) cops_or_dash(u$expires, ""), character(1))
+      ex_note <- vapply(ex$users %||% list(),
+                        function(u) cops_or_dash(u$note, ""), character(1))
+      now_s <- format(Sys.time(), "%Y-%m-%d", tz = "UTC")
+      scope_txt <- paste(c(
+        if (length(scope$protected_profiles))
+          sprintf("profiles: %s",
+                  paste(scope$protected_profiles, collapse = ", ")),
+        if (length(scope$protected_nodes))
+          sprintf("nodes: %s", paste(scope$protected_nodes, collapse = ", ")),
+        if (length(scope$excluded_nodes))
+          sprintf("excluded: %s",
+                  paste(scope$excluded_nodes, collapse = ", "))),
+        collapse = " \u00b7 ")
+      if (!nzchar(scope_txt)) scope_txt <- "all profiles"
+
       tagList(
         if (!manage)
           cops_ds_alert("Read-only — workload:policy:manage required to edit.",
                         "info"),
         if (!isTRUE(res$data$valid) && length(res$data$errors))
           cops_ds_alert(paste(res$data$errors, collapse = "; "), "warn"),
-        cops_config_panel("Scope",
+        cops_summary_strip(
+          cops_ds_kpi("Policy mode", "Detection only",
+            sprintf("%d rule%s live-notify, %d dry-run",
+                    length(policies) - n_dry, if (length(policies) - n_dry == 1) "" else "s",
+                    n_dry),
+            "info"),
+          cops_ds_kpi("Detection rules", length(policies),
+            sprintf("%d enabled",
+                    sum(vapply(policies, function(p) isTRUE(p$enabled), logical(1)))),
+            "neutral"),
+          cops_ds_kpi("Protected scope", length(scope$protected_nodes %||% list()) +
+            length(scope$protected_profiles %||% list()) +
+            length(scope$excluded_nodes %||% list()), scope_txt, "neutral"),
+          cops_ds_kpi("Exemptions", length(ex_users),
+            sprintf("%d allowed commands", length(ex$commands %||% list())),
+            "neutral")),
+        cops_disclosure("Protected scope",
+          div(class = "cops-muted", scope_txt),
           if (manage) tagList(
             selectInput(ns("workload_scope_profiles"), "Protected profiles",
               choices = prof_labels,
@@ -995,8 +1062,43 @@ cops_workload_server <- function(id, authenticated, session_user,
               paste(scope$protected_profiles %||% "—", collapse = ", "),
               paste(scope$protected_nodes %||% "—", collapse = ", "),
               paste(scope$excluded_nodes %||% "—", collapse = ", ")))),
-        cops_config_panel("Exemptions",
-          if (manage) tagList(
+        div(class = "cops-rules-section",
+          div(class = "cops-rules-toolbar",
+            tags$h4("Detection rules"),
+            tags$label(class = "sr-only", `for` = ns("workload_rule_q"),
+                       "Search rules"),
+            tags$input(id = ns("workload_rule_q"), type = "search",
+                       class = "form-control cops-rule-search",
+                       placeholder = "Search rules\u2026",
+                       `data-cops-filter` = ".cops-rules > .cops-rule")),
+          div(class = "cops-rules", `data-cops-exclusive-group` = "1",
+            div(class = "cops-rules-head",
+              span("Rule"), span("Condition"), span("Timing"),
+              span("Severity"), span("Enabled"), span("")),
+            if (length(policies)) lapply(policies, policy_row)
+            else div(class = "cops-muted", "No detection rules configured."))),
+        cops_disclosure("Exemptions",
+          div(class = "cops-muted",
+            sprintf("%d user%s · %d allowed commands", length(ex_users),
+                    if (length(ex_users) == 1) "" else "s",
+                    length(ex$commands %||% list()))),
+          if (length(ex_users)) tags$table(class = "cops-ex-table",
+            tags$thead(tags$tr(
+              tags$th("User"), tags$th("Reason"), tags$th("Expiry"),
+              tags$th("Status"))),
+            tags$tbody(lapply(seq_along(ex_users), function(i) {
+              expired <- nzchar(ex_exp[[i]]) && ex_exp[[i]] < now_s
+              tags$tr(
+                tags$td(class = "cops-mono", ex_users[[i]]),
+                tags$td(if (nzchar(ex_note[[i]])) ex_note[[i]] else "\u2014"),
+                tags$td(if (nzchar(ex_exp[[i]])) ex_exp[[i]] else "No expiry"),
+                tags$td(cops_ds_pill(
+                  if (!nzchar(ex_exp[[i]])) "Active"
+                  else if (expired) "Expired" else "Active",
+                  if (expired) "muted" else "good")))
+            })))
+          else div(class = "cops-muted", "No user exemptions."),
+          if (manage) div(class = "cops-ex-editor",
             selectizeInput(ns("workload_ex_users"), "Exempt users",
               choices = ex_users, selected = ex_users, multiple = TRUE,
               options = list(create = TRUE)),
@@ -1007,11 +1109,12 @@ cops_workload_server <- function(id, authenticated, session_user,
               selected = ex$commands %||% character(0), multiple = TRUE,
               options = list(create = TRUE)))
           else div(class = "cops-muted",
-            sprintf("users %s · commands %s",
-              paste(ex_users %||% "—", collapse = ", "),
-              paste(head(ex$commands %||% character(0), 8),
+            sprintf("allowed commands: %s",
+              paste(head(ex$commands %||% character(0), 12),
                     collapse = ", ")))),
-        cops_config_panel("AI signatures",
+        cops_disclosure("AI signatures",
+          div(class = "cops-muted",
+            sprintf("%d signatures", length(cfg$ai_signatures %||% list()))),
           if (manage)
             div(class = "cops-workload-ai-table",
               lapply(seq_along(cfg$ai_signatures %||% list()), function(i) {
@@ -1028,7 +1131,6 @@ cops_workload_server <- function(id, authenticated, session_user,
           else div(class = "cops-muted",
             sprintf("%d signatures configured",
                     length(cfg$ai_signatures %||% list())))),
-        div(lapply(cfg$policies %||% list(), policy_card)),
         if (manage) div(class = "cops-ds-form-row",
           cops_action_button(ns("workload_policies_save"), "Save policies",
                              class = "btn btn-primary"),

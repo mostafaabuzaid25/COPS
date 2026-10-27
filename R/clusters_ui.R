@@ -77,19 +77,13 @@ cops_cluster_percent_label <- function(value) {
 
 cops_clusters_workspace_ui <- function() {
   div(class = "cops-clusters-workspace",
-    div(class = "cops-config-hero cops-clusters-hero",
-      div(class = "cops-config-hero-copy",
-        div(class = "cops-config-hero-icon", shiny::icon("layer-group")),
-        div(
-          div(class = "cops-config-eyebrow", "Scheduler operations workspace"),
-          tags$h2("Clusters"),
-          tags$p("Monitor scheduler state, capacity, active workload placement, and users from one coordinated Slurm workspace.")
-        )
-      ),
-      div(class = "cops-config-hero-side",
-        div(class = "cops-config-badges", uiOutput("clusters_hero_badges"))
-      )
-    ),
+    cops_page_header("Clusters",
+      eyebrow = "Infrastructure",
+      icon_name = "layer-group",
+      description = paste0("Monitor scheduler state, capacity, active ",
+        "workload placement, and users from one coordinated Slurm ",
+        "workspace."),
+      meta = div(class = "cops-config-badges", uiOutput("clusters_hero_badges"))),
 
     div(class = "cops-clusters-kpi-strip", uiOutput("clusters_kpis")),
 

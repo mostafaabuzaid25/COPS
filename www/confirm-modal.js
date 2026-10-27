@@ -93,9 +93,14 @@
     restoreModalFocusGuard();
     // Dismissed without CONFIRM — release the staging control; on a confirm
     // path the dispatched job (or the post-dispatch flush) owns the release.
-    if (spec && spec.source_control && !spec.confirmSent &&
-        window.CopsActionBusy && CopsActionBusy.restore)
-      CopsActionBusy.restore(spec.source_control);
+    // When the claim correlation missed (server busy/staged state reached
+    // the control before cops_confirm), fall back to the newest fresh
+    // pending entry — that IS the control that staged this overlay.
+    if (spec && !spec.confirmSent && window.CopsActionBusy) {
+      var sc = spec.source_control ||
+        (CopsActionBusy.newestPending ? CopsActionBusy.newestPending(5000) : null);
+      if (sc && CopsActionBusy.restore) CopsActionBusy.restore(sc);
+    }
   }
 
   function onKey(ev) {
@@ -111,6 +116,11 @@
     setBusyState(true);
     Shiny.setInputValue(spec.cancel_id,
       { nonce: spec.request_id || '' }, { priority: 'event' });
+    // Dismiss locally instead of waiting for the server echo — the staging
+    // control's busy-pending release must not wait a round-trip, or the
+    // duplicate-guard swallows a fast reopen click.  The server's own
+    // cops_confirm_dismiss is idempotent (dismiss() guards on overlay).
+    dismiss();
   }
 
   function sendConfirm() {

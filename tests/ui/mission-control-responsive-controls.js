@@ -84,7 +84,7 @@ async function tableProof(page,mode,key,selector,expected,hideKey){
   context=await browser.newContext({viewport:{width:390,height:844}});await configureContext(context,errors,'responsive-controls',{token:TOKEN,appearance:'light'});await context.tracing.start({screenshots:true,snapshots:false});
   page=await context.newPage();page.setDefaultTimeout(25000);await page.goto(BASE,{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});
   for(const mode of ['light','dark']){
-   if(await page.getAttribute('html','data-theme')!==mode)await page.locator('#cops-theme-toggle').click();await page.waitForFunction(m=>document.documentElement.dataset.theme===m,mode);
+   if(await page.getAttribute('html','data-theme')!==mode){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};await page.waitForFunction(m=>document.documentElement.dataset.theme===m,mode);
    await tableProof(page,mode,'agents-fleet','[id$="fleet_api_table"]',['Node','Profile','Location','State','Agent','Installed','Release','Last Seen','Cluster','Slurm Name','SSH Host','Certificate','Update',''],'location');
    await tableProof(page,mode,'assets','#cfg_inventory_api_table',['','HOSTNAME','LOCATION','PROFILE','BMC IP','BMC USER','BMC Check','CLUSTER','Actions'],'bmc_user');
    await mainNav(page,'VMs');await page.waitForSelector('button.cops-vm-card');

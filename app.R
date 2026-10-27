@@ -318,35 +318,47 @@ cops_tab_loading <- function(label) {
 # the main_nav tabset — each item delegates to the real (hidden) tab link
 # so selection state, localStorage restore, and URL state stay single-
 # sourced on #main_nav.
-cops_nav_menu <- function(items) {
+cops_nav_menu <- function(groups) {
+  nav_link <- function(it) {
+    tags$a(href = "#", role = "menuitem", `data-nav-value` = it[[2]],
+      onclick = paste0(
+        "var l=document.querySelector('#main_nav a[data-value=",
+        jsonlite::toJSON(it[[2]], auto_unbox = TRUE), "]');",
+        "if(l)l.click();",
+        "var d=this.closest('details');if(d)d.removeAttribute('open');",
+        "return false;"),
+      it[[1]])
+  }
   tags$details(class = "cops-nav-menu",
     tags$summary(class = "cops-nav-toggle", `aria-label` = "Open navigation menu",
       icon("bars"), span("Menu")),
     tags$div(class = "cops-nav-menu-list", role = "menu",
       `aria-label` = "Primary navigation",
-      lapply(items, function(it) {
-        tags$a(href = "#", role = "menuitem", `data-nav-value` = it[[2]],
-          onclick = paste0(
-            "var l=document.querySelector('#main_nav a[data-value=",
-            jsonlite::toJSON(it[[2]], auto_unbox = TRUE), "]');",
-            "if(l)l.click();",
-            "var d=this.closest('details');if(d)d.removeAttribute('open');",
-            "return false;"),
-          it[[1]])
+      lapply(groups, function(g) {
+        tagList(
+          div(class = "cops-nav-menu-group", `aria-hidden` = "true", g[[1]]),
+          lapply(g[[2]], nav_link))
       })))
 }
 
 cops_main_app_ui <- function() {
-  nav_items <- list(
-    c("RACKS", "Racks"),
-    c("VMs", "VMs"),
-    c("CLUSTERS", "Slurm"),
-    c("USERS & WORKLOADS", "Workloads"),
-    c("Hardware Issues", "Hardware Issues"),
-    c("Network Topology", "Network Topology"),
-    c("JOBS", "Jobs"),
-    c("DOCUMENTATION", "Documentation"),
-    c("Config", "Config"))
+  # Grouped destinations — the mobile navigation menu mirrors main_nav in
+  # this order; the desktop tab bar keeps one-click access to every
+  # workspace (single-sourced on #main_nav for URL state and restore).
+  nav_groups <- list(
+    list("Infrastructure", list(
+      c("Racks", "Racks"),
+      c("Clusters", "Slurm"),
+      c("Virtual machines", "VMs"),
+      c("Network topology", "Network Topology"))),
+    list("Operations", list(
+      c("Users & workloads", "Workloads"),
+      c("Hardware issues", "Hardware Issues"),
+      c("Jobs", "Jobs"))),
+    list("Administration", list(
+      c("Config", "Config"))),
+    list("Help", list(
+      c("Documentation", "Documentation"))))
   tagList(
     tags$a(href = "#cops-main", class = "cops-skip-link", "Skip to main content"),
     tags$h1(class = "sr-only", "COPS — Cluster Operations Platform"),
@@ -361,18 +373,31 @@ cops_main_app_ui <- function() {
       ),
       div(class = "cops-appbar-meta",
         div(class = "cops-appbar-status",
-          span(class = "cops-appbar-status-label", "Snapshot"),
           # The refresh badge is the only appbar live region (polite).
           span(role = "status", `aria-live` = "polite",
                uiOutput("cache_badge", inline = TRUE))
         ),
-        uiOutput("time_machine_dropdown", inline = TRUE),
-        div(class = "cops-appbar-actions",
-          actionButton("cops-theme-toggle", label = NULL, icon = icon("adjust"),
+        cops_menu("Snapshots", icon = icon("clock-rotate-left"),
+          id = "cops-snapshots-menu",
+          trigger_class = "btn btn-sm cops-appbar-action",
+          menu_label = "Snapshot restore points",
+          dismiss_items = FALSE, width = "240px",
+          div(class = "cops-menu-body",
+              uiOutput("time_machine_dropdown", inline = TRUE))),
+        cops_menu("Account", icon = icon("user-gear"),
+          id = "cops-account-menu",
+          trigger_class = "btn btn-sm cops-appbar-action",
+          menu_label = "Account and preferences",
+          div(class = "cops-menu-note",
+              uiOutput("appbar_account", inline = TRUE)),
+          actionButton("cops-theme-toggle",
+                       label = tagList(span(class = "cops-theme-label", "Theme")),
+                       icon = icon("adjust"),
                        title = "Toggle light/dark theme",
                        `aria-label` = "Toggle light/dark theme",
-                       class = "btn btn-sm cops-appbar-icon-btn"),
-          actionButton("logout_btn", "Logout", icon = icon("right-from-bracket"),
+                       class = "btn btn-sm cops-appbar-action"),
+          tags$hr(),
+          actionButton("logout_btn", "Sign out", icon = icon("right-from-bracket"),
                        class = "btn btn-sm cops-appbar-action cops-appbar-logout")
         )
       )
@@ -382,7 +407,7 @@ cops_main_app_ui <- function() {
     uiOutput("time_machine_banner"),
     uiOutput("global_cluster_indicator"),
 
-    cops_nav_menu(nav_items),
+    cops_nav_menu(nav_groups),
 
     tags$main(id = "cops-main", `aria-label` = "Workspace",
       div(class = "cops-main-navigation",

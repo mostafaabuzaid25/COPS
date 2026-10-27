@@ -231,16 +231,23 @@ cops_ds_stack <- function(..., gap = "md") div(class = paste0("cops-ds-stack-", 
 #' the list to the trigger's right edge.
 cops_menu <- function(label, ..., id = NULL, icon = NULL, class = NULL,
                       trigger_class = "cops-ds-btn cops-ds-btn-outline",
-                      align = "end", title = NULL, menu_label = NULL) {
+                      align = "end", title = NULL, menu_label = NULL,
+                      dismiss_items = TRUE, width = NULL) {
   items <- list(...)
-  tags$details(id = id, class = paste("cops-menu", class, paste0("is-align-", align)),
+  det <- tags$details(id = id,
+    class = paste("cops-menu", class, paste0("is-align-", align)),
     tags$summary(class = paste("cops-menu-trigger", trigger_class),
                  role = "button", `aria-haspopup` = "menu", title = title,
                  if (!is.null(icon)) icon else NULL,
                  span(class = "cops-menu-trigger-label", label),
                  shiny::icon("chevron-down", class = "cops-menu-caret")),
     div(class = "cops-menu-list", role = "menu",
-        `aria-label` = menu_label %||% label, items))
+        `aria-label` = menu_label %||% label,
+        style = if (!is.null(width)) sprintf("min-width:%s;", width) else NULL,
+        items))
+  if (!isTRUE(dismiss_items))
+    det <- tagAppendAttributes(det, `data-cops-keep` = "1")
+  det
 }
 
 #' Collapsed supporting detail — one shared <details> shape for secondary
@@ -280,20 +287,25 @@ cops_page_header <- function(title, description = NULL, eyebrow = NULL,
 }
 
 #' Operational toolbar: groups of labelled controls on one wrapping row.
-cops_toolbar <- function(..., class = NULL, label = "Toolbar") {
-  div(class = paste("cops-toolbar-row", class), role = "toolbar",
-      `aria-label` = label, ...)
+#' Uses the existing .cops-ds-toolbar density; `bordered = FALSE` drops the
+#' surface/border so it can sit directly under a page header.
+cops_toolbar <- function(..., class = NULL, label = "Toolbar",
+                         bordered = TRUE) {
+  div(class = paste("cops-ds-toolbar", if (!isTRUE(bordered)) "cops-toolbar-flush" else NULL,
+                    class),
+      role = "toolbar", `aria-label` = label, ...)
 }
 
 cops_toolbar_group <- function(..., label = NULL, class = NULL, grow = FALSE,
                                `for` = NULL) {
-  div(class = paste("cops-toolbar-group", class, if (isTRUE(grow)) "is-grow" else NULL),
+  div(class = paste("cops-ds-toolbar-group", class,
+                    if (isTRUE(grow)) "is-grow" else NULL),
     if (!is.null(label))
       tags$label(class = "cops-toolbar-label", `for` = `for`, label) else NULL,
-    div(class = "cops-toolbar-controls", ...))
+    ...)
 }
 
-cops_toolbar_spacer <- function() div(class = "cops-toolbar-spacer")
+cops_toolbar_spacer <- function() div(class = "cops-ds-toolbar-spacer")
 
 #' Compact summary row (≈ four cards).  Each `cops_ds_kpi()` child keeps
 #' the label / value / note contract; the strip only sets density.

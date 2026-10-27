@@ -442,6 +442,37 @@ b <- body_of(api("/api/v1/jobs", "state=RUNNING"))
 expect(all(vapply(b$data, function(x)
   identical(x$state, "RUNNING"), logical(1))), "state filter")
 
+# --- jobs named views: active / failed / history ---------------------------
+eff_state <- function(x)
+  tolower(if (nzchar(cops_or_dash(x$status, ""))) x$status else
+        cops_or_dash(x$state, ""))
+b <- body_of(api("/api/v1/jobs", "view=active&limit=100"))
+expect(all(vapply(b$data, function(x)
+  eff_state(x) %in% tolower(COPS_JOB_ACTIVE_STATES), logical(1))),
+  "view=active returns only live-state rows")
+expect("job-child-2" %in% vapply(b$data, function(x) x$job_id, character(1)),
+       "view=active includes the RUNNING child")
+
+b <- body_of(api("/api/v1/jobs", "view=history&limit=100"))
+expect(all(vapply(b$data, function(x)
+  eff_state(x) %in% tolower(COPS_JOB_TERMINAL_STATES), logical(1))),
+  "view=history returns only terminal rows")
+expect("job-parent" %in% vapply(b$data, function(x) x$job_id, character(1)),
+       "view=history includes the DONE parent")
+
+b <- body_of(api("/api/v1/jobs", "view=failed&limit=100"))
+expect(all(vapply(b$data, function(x)
+  eff_state(x) %in% c("failed", "timeout", "interrupted", "partial",
+                      "unconfirmed", "rolled_back"), logical(1))),
+  "view=failed returns only non-success terminal rows")
+
+b <- body_of(api("/api/v1/jobs", "view=active&state=DONE&limit=100"))
+expect_equal(length(b$data), 0L,
+             "view ANDs with the explicit state filter")
+
+b <- body_of(api("/api/v1/jobs", "view=bogus&limit=100"))
+expect(length(b$data) > 0L, "unknown view is ignored, not a filter")
+
 r <- api("/api/v1/jobs/job-parent")
 expect_equal(r$status, 200L, "parent detail 200")
 expect_equal(length(body_of(r)$data$children), 2L,

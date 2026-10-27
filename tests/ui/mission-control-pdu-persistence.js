@@ -24,7 +24,7 @@ async function api(context,route){const response=await context.request.get(BASE.
   page=await context.newPage();
   await page.goto(BASE+'/?tab=Racks',{waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-slot[data-cops-value="node340"]',{timeout:90000});
   for(const theme of ['light','dark']){
-    if(await page.getAttribute('html','data-theme')!==theme)await page.locator('#cops-theme-toggle').click();
+    if(await page.getAttribute('html','data-theme')!==theme){await page.locator('#cops-account-menu').evaluate(d=>{if(!d.open)d.querySelector('summary').click()}).catch(()=>{});await page.locator('#cops-theme-toggle').click();};
     const rack=page.locator('.cops-rack-wrap').filter({has:page.locator('.cops-rack-name:text-is("KH03")')});
     const names=await rack.locator('.cops-vertical-pdu-name').allTextContents();
     check(theme+' configured A retains its rail after canonical mutation',names.includes('pdu-kh03-a'));

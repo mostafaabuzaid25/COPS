@@ -226,65 +226,53 @@ cops_rack_mode_nav_ui <- function(active = "overview") {
 
 cops_racks_workspace_ui <- function() {
   div(class = "cops-racks-workspace",
-    div(class = "cops-config-hero cops-racks-hero",
-      div(class = "cops-config-hero-copy",
-        div(class = "cops-config-hero-icon", shiny::icon("server")),
-        div(
-          div(class = "cops-config-eyebrow", "Physical infrastructure workspace"),
-          tags$h2("Racks"),
-          tags$p("Navigate physical placement, compare live telemetry, and open any device without leaving the rack floor view.")
-        )
-      ),
-      div(class = "cops-config-hero-side",
-        div(class = "cops-config-badges", uiOutput("racks_hero_badges"))
-      )
-    ),
+    cops_page_header("Racks",
+      eyebrow = "Infrastructure",
+      icon_name = "server",
+      description = paste0("Navigate physical placement, compare live ",
+                           "telemetry, and open any device without leaving ",
+                           "the rack floor view.")),
 
-    div(class = "cops-racks-kpi-strip", uiOutput("racks_kpis")),
+    # Four at-a-glance summaries; the full metric set stays one click away
+    # in the Capacity and telemetry disclosure below.
+    div(class = "cops-racks-summary", uiOutput("racks_kpis")),
 
-    div(class = "cops-racks-view-panel",
-      div(class = "cops-racks-view-copy",
-        div(class = "cops-racks-panel-icon", shiny::icon("eye")),
-        div(tags$h3("Rack view"),
-            tags$p("Recommended views are grouped by operator task; each selection recolors the same physical layout."))
-      ),
-      div(class = "cops-racks-view-nav", uiOutput("mode_buttons"))
-    ),
-
-    div(class = "cops-racks-control-panel",
-      div(class = "cops-racks-control-group cops-racks-page-controls",
-        span(class = "cops-racks-control-label", "Rack pages"),
+    # One operational toolbar: search, rack paging, view mode, page size,
+    # then the export and rack-management menus.
+    cops_toolbar(class = "cops-racks-toolbar", label = "Rack controls",
+      cops_toolbar_group(
         div(class = "cops-racks-pagination",
           actionButton("rack_prev", label = NULL, icon = icon("chevron-left"),
                        title = "Previous rack page", class = "cops-ds-btn cops-ds-btn-icon"),
           uiOutput("rack_page_label", inline = TRUE),
           actionButton("rack_next", label = NULL, icon = icon("chevron-right"),
-                       title = "Next rack page", class = "cops-ds-btn cops-ds-btn-icon")
-        )
-      ),
-      div(class = "cops-racks-control-group cops-racks-search-control",
-        tags$label(`for` = "rack_search", class = "cops-racks-control-label", "Find rack or node"),
-        textInput("rack_search", NULL, value = "", placeholder = "KH12 or comp381…")
-      ),
-      div(class = "cops-racks-control-group cops-racks-layout-controls",
+                       title = "Next rack page", class = "cops-ds-btn cops-ds-btn-icon"))),
+      cops_toolbar_group(class = "cops-racks-search-control", grow = TRUE,
+        tags$label(`for` = "rack_search", class = "cops-toolbar-label",
+                   "Find rack or node"),
+        textInput("rack_search", NULL, value = "",
+                  placeholder = "KH12 or comp381\u2026", width = "100%")),
+      cops_toolbar_group(class = "cops-racks-view-group",
+        uiOutput("mode_buttons", inline = TRUE)),
+      cops_toolbar_group(class = "cops-racks-layout-controls",
         div(class = "cops-page-size",
           selectInput("rack_page_size", "Racks per page",
                       choices = c("2" = "2", "4" = "4", "6" = "6", "8" = "8"),
                       selected = "8", selectize = FALSE)),
-        span(class = "cops-racks-layout-note", "Balanced in 2 rows")
-      ),
-      div(class = "cops-racks-control-spacer"),
-      div(class = "cops-racks-control-group cops-racks-actions",
+        span(class = "cops-racks-layout-note", "Balanced in 2 rows")),
+      cops_toolbar_spacer(),
+      cops_menu("Export", icon = icon("file-export"),
+        trigger_class = "cops-ds-btn cops-ds-btn-outline",
+        menu_label = "Rack export formats",
+        downloadButton("rack_pdf_btn", "Color PDF", icon = icon("file-pdf")),
+        downloadButton("rack_bw_pdf_btn", "Print PDF", icon = icon("print"))),
+      cops_menu("Manage racks", icon = icon("gear"),
+        trigger_class = "cops-ds-btn cops-ds-btn-outline",
+        menu_label = "Rack management actions",
         actionButton("rack_add_btn", "Add rack", icon = icon("plus"),
-                     class = "cops-ds-btn cops-ds-btn-outline"),
-        cops_action_button("rack_remove_btn", "Remove rack", icon = icon("minus"),
-                     class = "cops-ds-btn cops-ds-btn-outline-danger"),
-        downloadButton("rack_pdf_btn", "Color PDF", icon = icon("file-pdf"),
-                       class = "cops-ds-btn cops-ds-btn-outline"),
-        downloadButton("rack_bw_pdf_btn", "Print PDF", icon = icon("print"),
-                       class = "cops-ds-btn cops-ds-btn-outline")
-      )
-    ),
+                     class = "btn"),
+        cops_action_button("rack_remove_btn", "Remove rack",
+                           icon = icon("minus"), class = "btn btn-danger"))),
 
     div(class = "cops-racks-panel",
       div(class = "cops-racks-panel-head",

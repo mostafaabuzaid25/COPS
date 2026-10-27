@@ -100,11 +100,11 @@ async function screenshot(page,name){await page.screenshot({path:path.join(OUT,n
     await page.reload({waitUntil:'domcontentloaded'});await page.waitForSelector('.cops-refresh-badge',{timeout:90000});await assets(page);row=await findRow(page,'placed');
     requireCheck('reloaded Inventory row retains exact rack, RU and hostname',new RegExp('KH03\\s*/\\s*U'+targetRU).test(await row.innerText())&&(await row.innerText()).includes('unr001'));
     await screenshot(page,'placed-inventory-'+APPEARANCE);
-    await page.locator('#cops-theme-toggle').click();requireCheck('placed Inventory survives actual '+OTHER+' appearance switch',await page.getAttribute('html','data-theme')===OTHER&&await row.isVisible());await screenshot(page,'placed-inventory-'+OTHER);
+    await page.locator('#cops-account-menu > summary').click().catch(()=>{});await page.locator('#cops-theme-toggle').click();requireCheck('placed Inventory survives actual '+OTHER+' appearance switch',await page.getAttribute('html','data-theme')===OTHER&&await row.isVisible());await screenshot(page,'placed-inventory-'+OTHER);
     await nav(page,'Racks');
     const slot=page.locator('.cops-rack-wrap:has(.cops-rack-name:text-is("KH03")) .cops-slot[data-cops-value="unr001"]').first();
     await slot.waitFor({state:'visible',timeout:30000});requireCheck('same placed asset reaches actual KH03 rack slot',await slot.isVisible()&&(await slot.innerText()).includes('unr001'));
-    await screenshot(page,'placed-rack-'+OTHER);await page.locator('#cops-theme-toggle').click();await screenshot(page,'placed-rack-'+APPEARANCE);
+    await screenshot(page,'placed-rack-'+OTHER);await page.locator('#cops-account-menu > summary').click().catch(()=>{});await page.locator('#cops-theme-toggle').click();await screenshot(page,'placed-rack-'+APPEARANCE);
     await assets(page);
     await page.locator(section+' details.cops-admin-bulk > summary').click();
     const downloadPromise=page.waitForEvent('download',{timeout:20000});await page.locator(section+' #cfg_inv_export_csv').click();const download=await downloadPromise;

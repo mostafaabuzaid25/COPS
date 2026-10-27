@@ -99,8 +99,9 @@ expect(grepl("cops-network-panel", main_html, fixed = TRUE),
 expect(grepl("Expand a subnet into hardware groups and clusters", main_html, fixed = TRUE),
        "topology instructions must describe the progressive expansion path")
 toolbar_html <- as.character(cops_network_toolbar_ui(model))
-expect(grepl("cops-network-hero", toolbar_html, fixed = TRUE),
-       "Network overview must use the unified hero treatment")
+expect(grepl("cops-page-header", toolbar_html, fixed = TRUE) &&
+       grepl("Network Discovery", toolbar_html, fixed = TRUE),
+       "Network overview must use the compact page-header treatment")
 expect(grepl("cops-network-kpi-strip", toolbar_html, fixed = TRUE),
        "Network overview must expose discovery KPIs")
 expect(grepl("network_download_csv", toolbar_html, fixed = TRUE) &&
