@@ -13,6 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Installer resets stale enrollment on manual install
+
+- `packaging/agent-repo/install.sh` now verifies "already enrolled"
+  against the edge instead of trusting local files alone.  A node whose
+  registry identity is gone (asset row removed, or cert bound to a
+  different agent_id than the local `agent_id` file claims) looks
+  enrolled locally but heartbeats 403 forever — it never registers and
+  can never be placed.  Before the enrolled-skip, the installer posts a
+  read-only heartbeat probe (local agent_id + a deliberately wrong
+  `certificate_fingerprint`, so the edge's peer binding answers without
+  any registry write): a `peer certificate ...` rejection wipes
+  `agent_id`/`agent.crt`/`agent.key`/`repo.key` and the install
+  re-enrolls a fresh identity; the `reported certificate_fingerprint
+  does not match` verdict means the binding is consistent and the
+  enrolled-skip stays.  Inconclusive replies (edge unreachable, TLS
+  failure) fail closed — a network blip never destroys a good
+  enrollment.  `--upgrade`/`--migrate` are exempt by contract.
+  Probe contract pinned in `test_installer_probe_verdicts`
+  (`tests/test_cops_api.py`).
+
 ### In-band IPMI fully purged — OOB FreeIPMI is the only BMC transport
 
 - **Breaking:** all agent in-band IPMI paths are removed, not just retired.

@@ -356,6 +356,52 @@ class HeartbeatBindingTests(unittest.TestCase):
             peer_fp="sha256:actual")
         self.assertEqual(code, 403)
 
+    def test_installer_probe_verdicts(self):
+        """The one-command installer's stale-enrollment probe posts a
+        heartbeat carrying the local agent_id plus a deliberately wrong
+        reported certificate_fingerprint and parses the message text:
+          * "peer certificate ..."                 -> stale identity
+          * "reported certificate_fingerprint ..." -> peer check PASSED
+            (cert bound to this agent_id)          -> healthy
+        The probe must stay read-only — a wipe that fires on a healthy
+        node would destroy a live enrollment."""
+        # Healthy consistent cert: peer check passes, then the reported-fp
+        # check rejects BEFORE any registry write.
+        self._seed_asset("agent-h", fp="sha256:hcert")
+        env, code = cops_api.agent_heartbeat(
+            {"agent_id": "agent-h",
+             "certificate_fingerprint": "sha256:install-probe"},
+            peer_fp="sha256:hcert", bearer_ok=False)
+        self.assertEqual(code, 403)
+        self.assertIn("reported certificate_fingerprint",
+                      env["error"]["message"])
+        self.assertNotIn("peer certificate", env["error"]["message"])
+        con = sqlite3.connect(self.db)
+        row = con.execute("SELECT certificate_fingerprint, last_seen"
+                          " FROM assets WHERE agent_id='agent-h'"
+                          ).fetchone()
+        con.close()
+        self.assertEqual(row, ("sha256:hcert", None))
+        # Cert bound to a DIFFERENT agent_id — the local agent_id file is
+        # stale relative to the cert: heartbeats can never succeed.
+        self._seed_asset("agent-other", fp="sha256:ocert",
+                         asset_id="node-2")
+        env, code = cops_api.agent_heartbeat(
+            {"agent_id": "agent-misfiled",
+             "certificate_fingerprint": "sha256:install-probe"},
+            peer_fp="sha256:ocert", bearer_ok=False)
+        self.assertEqual(code, 403)
+        self.assertTrue(
+            env["error"]["message"].startswith("peer certificate"))
+        # Cert registered nowhere — classic stale enrollment.
+        env, code = cops_api.agent_heartbeat(
+            {"agent_id": "agent-ghost",
+             "certificate_fingerprint": "sha256:install-probe"},
+            peer_fp="sha256:stray", bearer_ok=False)
+        self.assertEqual(code, 403)
+        self.assertTrue(
+            env["error"]["message"].startswith("peer certificate"))
+
     def test_edge_heartbeat_survives_real_aliases_schema(self):
         # Regression: the production aliases table carries a PARTIAL
         # unique index (active = 1).  A hot-path upsert keyed on

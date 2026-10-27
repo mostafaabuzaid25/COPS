@@ -547,6 +547,49 @@ if [ -s /etc/cops-agent/agent.crt ] && [ -s /etc/cops-agent/agent.key ]; then
     fi
 fi
 
+# Stale-enrollment reset — manual install paths only (one_command /
+# manual / bootstrap_compat; --upgrade/--migrate preserve enrollment by
+# contract).  Local files can claim "enrolled" while the identity is
+# unusable at the edge — the registry asset row was removed, or the cert
+# was minted under a different deployment/agent_id — and every heartbeat
+# then dies at the peer-cert check with a 403: the node runs an agent
+# yet never registers and can never be placed.  The probe posts a
+# heartbeat carrying the local agent_id plus a deliberately wrong
+# certificate_fingerprint, so the reply is a read-only verdict:
+#   * peer check passed (cert bound to THIS agent_id) -> the reported-fp
+#     check fires first: "reported certificate_fingerprint does not
+#     match the TLS peer" — healthy, keep the skip.
+#   * stale of any flavor -> the peer check answers a message starting
+#     "peer certificate ..." (enrolled to a different identity, does not
+#     match, or not enrolled) — reset the identity and re-enroll.
+# Both rejections fire before any registry write, so the probe changes
+# nothing server-side.  Anything inconclusive (edge unreachable, TLS
+# failure, unexpected reply) keeps the existing behavior — a network
+# blip must never destroy a good enrollment.
+if [ "$UPGRADE" != 1 ] && [ "$_creds_ok" = 1 ] \
+        && [ -s /var/lib/cops-agent/agent_id ] \
+        && [ -s /etc/cops-agent/ca.crt ]; then
+    _PAID="$(tr -cd 'A-Za-z0-9._-' < /var/lib/cops-agent/agent_id)"
+    _PSRV="https://${SERVER#*://}"
+    _PV="$(curl -sS --max-time 10 "${CURL_NET[@]}" \
+        --cacert /etc/cops-agent/ca.crt \
+        --cert /etc/cops-agent/agent.crt \
+        --key /etc/cops-agent/agent.key \
+        -X POST -H "Content-Type: application/json" \
+        -d "{\"agent_id\":\"$_PAID\",\"certificate_fingerprint\":\"sha256:install-probe\"}" \
+        "$_PSRV/api/v1/agents/heartbeat" 2>/dev/null || true)"
+    case "$_PV" in
+        *"peer certificate"*)
+            log "enrollment stale — edge rejects agent $_PAID;" \
+                "resetting local identity for re-enrollment"
+            rm -f /var/lib/cops-agent/agent_id \
+                /etc/cops-agent/agent.crt /etc/cops-agent/agent.key \
+                /etc/cops-agent/repo.key
+            _creds_ok=0
+            ;;
+    esac
+fi
+
 if [ "$MODE" = "one_command" ]; then
     # Already enrolled + running — nothing to install, and no reason to
     # mint a session for a node that does not need one.

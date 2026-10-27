@@ -217,6 +217,183 @@ cops_ds_flex <- function(...) div(class = "cops-ds-flex-row", ...)
 cops_ds_stack <- function(..., gap = "md") div(class = paste0("cops-ds-stack-", gap), ...)
 
 # ---------------------------------------------------------------------------
+# Shell primitives — menus, disclosures, page headers, toolbars, summaries
+# ---------------------------------------------------------------------------
+
+#' Accessible disclosure menu built on <details>/<summary>.
+#'
+#' The summary is the trigger (a real focusable element — Enter/Space toggle
+#' natively); `...` are the menu items: ordinary Shiny action/download
+#' buttons keep their input IDs and busy contract, so the server side is
+#' untouched when a control moves from a button row into a menu.
+#' www/shell.js closes open menus on outside click / Escape / item
+#' activation and handles arrow-key roving focus.  `align = "end"` anchors
+#' the list to the trigger's right edge.
+cops_menu <- function(label, ..., id = NULL, icon = NULL, class = NULL,
+                      trigger_class = "cops-ds-btn cops-ds-btn-outline",
+                      align = "end", title = NULL, menu_label = NULL) {
+  items <- list(...)
+  tags$details(id = id, class = paste("cops-menu", class, paste0("is-align-", align)),
+    tags$summary(class = paste("cops-menu-trigger", trigger_class),
+                 role = "button", `aria-haspopup` = "menu", title = title,
+                 if (!is.null(icon)) icon else NULL,
+                 span(class = "cops-menu-trigger-label", label),
+                 shiny::icon("chevron-down", class = "cops-menu-caret")),
+    div(class = "cops-menu-list", role = "menu",
+        `aria-label` = menu_label %||% label, items))
+}
+
+#' Collapsed supporting detail — one shared <details> shape for secondary
+#' metrics, connection details and technical identifiers.
+cops_disclosure <- function(summary, ..., class = NULL, open = FALSE,
+                            id = NULL, count = NULL) {
+  tag <- tags$details(id = id, class = paste("cops-disclosure", class),
+    tags$summary(class = "cops-disclosure-summary",
+                 shiny::icon("chevron-right", class = "cops-disclosure-caret"),
+                 span(class = "cops-disclosure-title", summary),
+                 if (!is.null(count)) span(class = "cops-disclosure-count", count) else NULL),
+    div(class = "cops-disclosure-body", ...))
+  if (isTRUE(open)) tag <- tagAppendAttributes(tag, open = "open")
+  tag
+}
+
+#' Compact page header: one title line, a short description, optional
+#' meta badges and a right-aligned action cluster.  Replaces the tall
+#' gradient hero on operational workspaces; `cops_config_workspace()` keeps
+#' the hero for the administration shell.
+cops_page_header <- function(title, description = NULL, eyebrow = NULL,
+                             icon_name = NULL, meta = NULL, actions = NULL,
+                             class = NULL, level = 2) {
+  heading <- if (identical(level, 3)) tags$h3 else tags$h2
+  div(class = paste("cops-page-header", class),
+    div(class = "cops-page-header-copy",
+      if (!is.null(icon_name)) div(class = "cops-page-header-icon", shiny::icon(icon_name)) else NULL,
+      div(class = "cops-page-header-text",
+        if (!is.null(eyebrow)) div(class = "cops-page-eyebrow", eyebrow) else NULL,
+        heading(class = "cops-page-title", title),
+        if (!is.null(description)) tags$p(class = "cops-page-description", description) else NULL)),
+    if (!is.null(meta) || !is.null(actions))
+      div(class = "cops-page-header-side",
+        if (!is.null(meta)) div(class = "cops-page-header-meta", meta) else NULL,
+        if (!is.null(actions)) div(class = "cops-page-header-actions", actions) else NULL)
+    else NULL)
+}
+
+#' Operational toolbar: groups of labelled controls on one wrapping row.
+cops_toolbar <- function(..., class = NULL, label = "Toolbar") {
+  div(class = paste("cops-toolbar-row", class), role = "toolbar",
+      `aria-label` = label, ...)
+}
+
+cops_toolbar_group <- function(..., label = NULL, class = NULL, grow = FALSE,
+                               `for` = NULL) {
+  div(class = paste("cops-toolbar-group", class, if (isTRUE(grow)) "is-grow" else NULL),
+    if (!is.null(label))
+      tags$label(class = "cops-toolbar-label", `for` = `for`, label) else NULL,
+    div(class = "cops-toolbar-controls", ...))
+}
+
+cops_toolbar_spacer <- function() div(class = "cops-toolbar-spacer")
+
+#' Compact summary row (≈ four cards).  Each `cops_ds_kpi()` child keeps
+#' the label / value / note contract; the strip only sets density.
+cops_summary_strip <- function(..., class = NULL, id = NULL) {
+  div(id = id, class = paste("cops-summary-strip", class), ...)
+}
+
+#' Honest data-state vocabulary shared by node, PDU and collection
+#' surfaces.  Every state carries a distinct label, tone and meaning so
+#' "no reading" is never rendered like a measured zero or a confirmed
+#' "none".  Returns a pill; `text` overrides the default label.
+COPS_DATA_STATES <- list(
+  not_configured   = list(label = "Not configured",      kind = "muted"),
+  awaiting         = list(label = "Awaiting first reading", kind = "neutral"),
+  unsupported      = list(label = "Not reported",        kind = "muted"),
+  healthy          = list(label = "Healthy",             kind = "good"),
+  degraded         = list(label = "Degraded",            kind = "warn"),
+  stale            = list(label = "Stale",               kind = "warn"),
+  unreachable      = list(label = "Unreachable",         kind = "bad"),
+  permission_denied = list(label = "Permission denied",  kind = "warn"),
+  collection_failed = list(label = "Collection failed",  kind = "bad"),
+  breach           = list(label = "Threshold exceeded",  kind = "bad"),
+  zero             = list(label = "Measured 0",          kind = "neutral"),
+  unknown          = list(label = "Unknown",             kind = "unknown")
+)
+
+cops_data_state <- function(state, text = NULL, detail = NULL) {
+  key <- tolower(cops_or_dash(state, "unknown"))
+  spec <- COPS_DATA_STATES[[key]] %||% COPS_DATA_STATES$unknown
+  pill <- cops_ds_pill(text %||% spec$label, spec$kind)
+  pill <- tagAppendAttributes(pill, `data-cops-state` = key)
+  if (is.null(detail)) return(pill)
+  tagList(pill, span(class = "cops-data-state-detail", detail))
+}
+
+#' Provenance stamp attached to a data group ("Agent · 2026-10-26 04:37Z").
+#' `collected_at` is shown verbatim (operators compare it with other
+#' timestamps); missing values read "not collected", never "now".
+cops_source_stamp <- function(source, collected_at = NULL, stale = FALSE) {
+  when <- cops_or_dash(collected_at, "")
+  span(class = paste("cops-source-stamp", if (isTRUE(stale)) "is-stale" else NULL),
+       title = if (nzchar(when)) sprintf("Source: %s, collected %s", source, when)
+               else sprintf("Source: %s, not collected", source),
+       span(class = "cops-source-stamp-source", source),
+       span(class = "cops-source-stamp-sep", `aria-hidden` = "true", "\u00b7"),
+       span(class = "cops-source-stamp-time",
+            if (nzchar(when)) when else "not collected"),
+       if (isTRUE(stale)) span(class = "cops-source-stamp-flag", "stale") else NULL)
+}
+
+#' Exact update-target scope for the agent Updates planner.
+#'
+#' Pure: derives the target set from the dry-run plan and the operator's
+#' selection so the preview, review summary, button caption and
+#' confirmation all describe the SAME set.  Single mode never expands
+#' beyond the selected asset; fleet mode is exactly the planner's eligible
+#' rows.  `rows` are the rows that will be dispatched (data.frame, may be
+#' empty); `title` is the operator-facing sentence.
+cops_agent_update_scope <- function(plan, mode, asset_id = "", asset_name = NULL) {
+  eligible <- plan$eligible %||% data.frame()
+  excluded <- plan$excluded %||% data.frame()
+  version <- cops_or_dash(plan$version, "")
+  if (identical(mode, "fleet")) {
+    n <- if (is.data.frame(eligible)) nrow(eligible) else 0L
+    return(list(kind = "fleet", version = version, rows = eligible,
+                count = n, dispatchable = n > 0L,
+                excluded = if (is.data.frame(excluded)) nrow(excluded) else 0L,
+                title = sprintf("Update %d agent%s (fleet)", n, if (n == 1L) "" else "s"),
+                reason = if (n > 0L) "" else "no eligible agents"))
+  }
+  aid <- cops_or_dash(asset_id, "")
+  name <- cops_or_dash(asset_name, aid)
+  all_rows <- if (is.data.frame(eligible) && is.data.frame(excluded) &&
+                  nrow(eligible) && nrow(excluded)) rbind(eligible, excluded)
+              else if (is.data.frame(eligible) && nrow(eligible)) eligible
+              else if (is.data.frame(excluded) && nrow(excluded)) excluded
+              else data.frame()
+  hit <- if (nzchar(aid) && nrow(all_rows) && "asset_id" %in% names(all_rows))
+    all_rows[all_rows$asset_id == aid, , drop = FALSE] else data.frame()
+  if (!nzchar(aid)) {
+    return(list(kind = "single", version = version, rows = data.frame(), count = 0L,
+                dispatchable = FALSE, excluded = 0L,
+                title = "Update 1 agent: (none selected)",
+                reason = "no agent selected"))
+  }
+  if (!nrow(hit)) {
+    return(list(kind = "single", version = version, rows = data.frame(), count = 0L,
+                dispatchable = FALSE, excluded = 0L,
+                title = sprintf("Update 1 agent: %s", name),
+                reason = "selected agent is not in the fleet plan"))
+  }
+  ok_row <- identical(cops_or_dash(hit$reason[1L], ""), "ok")
+  display <- cops_or_dash(hit$hostname[1L], name)
+  list(kind = "single", version = version, rows = hit[1L, , drop = FALSE],
+       count = if (ok_row) 1L else 0L, dispatchable = ok_row, excluded = if (ok_row) 0L else 1L,
+       title = sprintf("Update 1 agent: %s", display),
+       reason = if (ok_row) "" else gsub("_", " ", cops_or_dash(hit$reason[1L], "excluded")))
+}
+
+# ---------------------------------------------------------------------------
 # Config workspaces
 # ---------------------------------------------------------------------------
 cops_config_badge <- function(text, icon_name = NULL, kind = "neutral") {
