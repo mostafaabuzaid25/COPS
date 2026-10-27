@@ -92,6 +92,25 @@ fresh_metric <- cops_rule_extract_metric(node, "cpu_temp_max_c")
 expect_equal(fresh_metric$status, "ok", "fresh metric remains actionable")
 expect_equal(fresh_metric$value, 99, "fresh metric preserves value")
 
+# The scheduler fast cycle nominally ticks every ~2 min but a multi-cluster
+# collection takes ~2 min and interactive refresh requests can defer whole
+# ticks — observed healthy start-to-start spacing reaches ~7 min.  A window
+# sized only for the nominal interval marks every drained node stale in the
+# gap and the power interlock denies power actions with scheduler_stale /
+# scheduler_untrusted on nodes that are verifiably drained.
+Sys.unsetenv("COPS_SLURM_MAX_AGE_SECONDS")
+slurm_window <- cops_source_max_age("slurm")
+expect(slurm_window >= 450,
+       "slurm freshness window must span fast interval + collect duration + one missed tick")
+expect(slurm_window <= 1200,
+       "slurm window stays bounded — genuinely lost scheduler evidence still goes stale")
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-420)),
+                               slurm_window, now),
+             "collected", "record aged one deferred slurm cycle stays collected")
+expect_equal(cops_record_state(list(state = "collected", collected_at = stamp(-(slurm_window + 60))),
+                               slurm_window, now),
+             "stale", "record beyond the widened slurm window is honestly stale")
+
 collect_text <- paste(readLines("R/collect.R", warn = FALSE), collapse = "\n")
 expect(!grepl("apt-get -y|yum -y|dnf -y|zypper -n", collect_text),
        "collector probe must never install packages on managed nodes")

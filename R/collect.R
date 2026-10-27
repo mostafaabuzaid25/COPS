@@ -99,9 +99,13 @@ cops_source_max_age <- function(source) {
   # duration + one missed cycle (≈3600s) or power/PSU data vanishes
   # fleet-wide every cycle.  Per-node failed records still report "failed"
   # immediately; the window governs only how old a COLLECTED record may be.
-  # Slurm runs on the fast cycle (~2 min) but a 3-cluster collection
-  # takes ~30s, so the window must be at least 2x that to avoid gaps.
-  defaults <- c(agent = 1200, ipmi = 3600, ssh = 1200, slurm = 300)
+  # Slurm nominally runs on the fast cycle (~2 min) but a multi-cluster
+  # collection itself takes ~2 min and interactive refresh requests defer
+  # whole ticks — observed healthy start-to-start spacing reaches ~7 min.
+  # The window must span interval + duration + one missed cycle (≈600s)
+  # or drained nodes flip to scheduler_stale/scheduler_untrusted mid-gap
+  # and power actions fail on nodes that are verifiably drained.
+  defaults <- c(agent = 1200, ipmi = 3600, ssh = 1200, slurm = 600)
   fallback <- if (source %in% names(defaults)) defaults[[source]] else COPS_MAX_AGE_SECONDS
   value <- suppressWarnings(as.numeric(Sys.getenv(paste0("COPS_", toupper(source), "_MAX_AGE_SECONDS"),
                                                    as.character(fallback))))
@@ -4581,8 +4585,22 @@ cops_collect_all <- function(sources = NULL, force = FALSE, wait_sec = 0) {
   # one marks sweep freshness.
   nodes_needed <- nodes_requested &&
     (force || cops_source_needs_refresh("agent", cops_source_max_age("ssh")))
+  # The stale bound must not double as the re-poll trigger: with refresh
+  # ticks slower than the slurm collection duration the record's
+  # collected_at legitimately crosses cops_source_max_age("slurm") before
+  # the next poll lands, so every node flips slurm$source_state to "stale"
+  # for the in-flight collection and the power interlock denies DRAINED
+  # nodes mid-cycle.  Re-poll well inside the window — site.yml may widen
+  # it via slurm_poll_sec, but never past half the stale bound.
+  slurm_poll_age <- suppressWarnings(as.numeric(tryCatch(
+    cops_site()$slurm_poll_sec, error = function(e) NA))[1])
+  if (!length(slurm_poll_age) || !is.finite(slurm_poll_age) ||
+      slurm_poll_age < 30) {
+    slurm_poll_age <- 120
+  }
+  slurm_poll_age <- min(slurm_poll_age, cops_source_max_age("slurm") / 2)
   slurm_needed <- slurm_requested &&
-    (force || cops_source_needs_refresh("slurm", cops_source_max_age("slurm")))
+    (force || cops_source_needs_refresh("slurm", slurm_poll_age))
   node_work_needed <- nodes_needed
 
   # Scheduler queries use different hosts and files from node telemetry. Run
