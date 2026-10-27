@@ -324,6 +324,7 @@ cops_oob_exec <- function(ep, op, timeout = 20, runner = NULL) {
     bmc_port = 623L,
     protocol = "ipmi20",
     enabled  = TRUE)
+  ov <- list()
   if (exists(".cops_bmc_binding_overrides", mode = "function")) {
     ov <- tryCatch(.cops_bmc_binding_overrides(binding$hostname),
                    error = function(e) list())
