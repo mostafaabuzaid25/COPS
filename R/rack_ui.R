@@ -382,15 +382,43 @@ cops_render_vertical_pdu <- function(pdu) {
   )))
   amps <- cops_or_dash(pdu$amps, "")
   amps_number <- suppressWarnings(as.numeric(amps))
-  tone <- if (is.finite(amps_number) && amps_number >= 60) "high" else
-    if (is.finite(amps_number) && amps_number > 0) "standard" else "unknown"
-  rating <- if (nzchar(amps)) paste0(amps, "A") else "AMP —"
   voltage <- if (nzchar(cops_or_dash(pdu$voltage, ""))) paste0(pdu$voltage, "V") else ""
   phase <- if (nzchar(cops_or_dash(pdu$phase, ""))) paste0(pdu$phase, "PH") else ""
   feed <- cops_or_dash(pdu$feed, "")
   device <- cops_or_dash(pdu$device, "")
   label <- cops_or_dash(pdu$label, sprintf("PDU %s", pdu$slot))
   conflicts <- cops_or_dash(pdu$conflict, character(0))
+
+  # Live telemetry from the consolidated poll snapshot.  `live` is NULL
+  # when the device was never polled; a present-but-unavailable snapshot
+  # renders as `is-dead` so a managed card that stopped reporting reads
+  # differently from an unconfigured or never-polled bay.
+  live <- if (is.list(pdu$live)) pdu$live else NULL
+  live_ok <- !is.null(live) &&
+    (is.finite(live$watts) || is.finite(live$amps))
+  live_dead <- !is.null(live) && !live_ok
+  health_bad <- live_ok && nzchar(cops_or_dash(live$health, "")) &&
+    !identical(tolower(live$health), "normal")
+  tone <- if (live_ok && (health_bad ||
+            (is.finite(live$util_pct) && live$util_pct >= 80))) "live-warn"
+    else if (live_ok) "live"
+    else if (live_dead) "dead"
+    else if (is.finite(amps_number) && amps_number > 0) "standard"
+    else "unknown"
+  rating <- if (nzchar(amps)) paste0(amps, "A") else "AMP —"
+  live_line <- ""
+  if (live_ok) {
+    live_line <- paste(Filter(nzchar, c(
+      if (is.finite(live$amps)) sprintf("%.1fA", live$amps),
+      if (is.finite(live$watts))
+        sprintf("%.2fkW", live$watts / 1000),
+      if (is.finite(live$util_pct))
+        sprintf("%.0f%%", live$util_pct)
+    )), collapse = " ")
+  } else if (live_dead) {
+    live_line <- "no live data"
+  }
+
   detail <- paste(Filter(nzchar, c(
     sprintf("%s / vertical bay %s", pdu$rack, pdu$slot),
     if (nzchar(device)) paste("Device:", device)
@@ -401,7 +429,24 @@ cops_render_vertical_pdu <- function(pdu) {
     if (nzchar(amps)) paste("Rating:", rating) else "Rated amperage not set",
     if (nzchar(voltage)) paste("Voltage:", voltage) else "",
     if (nzchar(phase)) paste("Phase:", phase) else "",
-    if (nzchar(feed)) paste("Feed:", feed) else ""
+    if (nzchar(feed)) paste("Feed:", feed) else "",
+    if (live_ok) paste0("Live: ", live_line, " — peak line load"),
+    if (live_ok && live$modules > 1)
+      sprintf("Modules: %d reporting through this card", live$modules),
+    if (live_ok && live$outlets_total > 0)
+      sprintf("Outlets: %d of %d on", live$outlets_on, live$outlets_total),
+    if (live_ok && nzchar(cops_or_dash(live$health, "")))
+      paste("Health:", live$health),
+    if (!is.null(live) && nzchar(cops_or_dash(live$source, "")))
+      paste("Source:", live$source),
+    if (!is.null(live) && nzchar(cops_or_dash(live$age_label, "")))
+      paste("Polled:", live$age_label),
+    if (live_dead)
+      paste0("No live data",
+             if (length(live$transport_errors))
+               paste0(" — last poll failed: ",
+                      paste(live$transport_errors, collapse = "; "))
+             else "")
   )), collapse = "\n")
   payload <- sprintf("%s|%s", cops_js_string(pdu$rack), as.integer(pdu$slot))
   tags$button(
@@ -414,9 +459,16 @@ cops_render_vertical_pdu <- function(pdu) {
     `data-cops-input` = "rack_pdu_slot_click",
     `data-cops-value` = payload,
     span(class = "cops-vertical-pdu-rating", rating),
+    if (nzchar(live_line))
+      span(class = "cops-vertical-pdu-live", live_line) else NULL,
     span(class = "cops-vertical-pdu-name", if (nzchar(device)) device else label),
     span(class = "cops-vertical-pdu-meta",
          paste(Filter(nzchar, c(feed, voltage, phase)), collapse = " ")),
+    if (live_ok && is.finite(live$util_pct))
+      span(class = "cops-vertical-pdu-load",
+           span(style = sprintf("height:%.1f%%",
+                                max(0, min(100, live$util_pct)))))
+    else NULL,
     if (!configured) shiny::icon("plus") else NULL
   )
 }
@@ -610,8 +662,17 @@ cops_rack_power_header_ui <- function(rack) {
   scale_kind <- if (is.finite(rated) && rated > 0) "rated" else "reference"
   percent <- max(0, min(100, 100 * draw / scale))
   coverage <- if (expected > 0L) sprintf("%d/%d", reporting, expected) else ""
+  live_modules <- sum(vapply(rack$pdu_slots %||% list(), function(pdu) {
+    modules <- suppressWarnings(as.numeric(pdu$live$modules %||% NA_real_))
+    if (is.finite(modules) && modules > 0) modules else 0
+  }, numeric(1)))
   detail <- if (identical(scale_kind, "rated")) {
-    sprintf("%.2f kW observed of %.1f kW configured PDU rating", draw / 1000, scale / 1000)
+    sprintf("%.2f kW observed of %.1f kW rated PDU capacity%s",
+            draw / 1000, scale / 1000,
+            if (live_modules > 0)
+              sprintf(" — %d PDU module%s reporting live",
+                      live_modules, if (live_modules == 1) "" else "s")
+            else "")
   } else {
     sprintf("%.2f kW observed; %.0f kW visual reference because PDU capacity is incomplete",
             draw / 1000, scale / 1000)

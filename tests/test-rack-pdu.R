@@ -254,4 +254,135 @@ expect(identical(unverified_merge$racks$KH14$pdu_bay_required,
                  "pdu-kh14-unverified"),
        "the rack view carries unverified PDU names for the UI notice")
 
+# --- Live telemetry enrichment ---------------------------------------------
+# A consolidated snapshot (SNMP+HTTP merged) bound to a bay device surfaces
+# on the slot: measured amps/watts, peak line load, module count, health,
+# source, and poll age — all rendered on the rail card.
+coll_dir <- tempfile("cops-rack-pdu-coll-")
+dir.create(file.path(coll_dir, "snmp"), recursive = TRUE)
+on.exit(unlink(coll_dir, recursive = TRUE), add = TRUE)
+Sys.setenv(COPS_COLLECTION_DIR = coll_dir)
+
+fixture_snap <- list(
+  asset_id = "pdu-kh99-card", device_class = "pdu",
+  source = "HTTP", collector = "cops-infra",
+  profile = "vertiv_liebert", quality = "good",
+  metrics = list(
+    power.input_watts = list(value = 2524.8, unit = "W", quality = "good"),
+    electrical.current_amps = list(value = 7.71, unit = "A", quality = "good"),
+    electrical.voltage_volts = list(value = 207.7, unit = "V", quality = "good"),
+    power.capacity_used_pct = list(value = 25.7, unit = "%", quality = "good"),
+    health.status = list(value = "normal", quality = "good")),
+  tables = list(
+    phases = list(
+      `pdu1.L1` = list(module = "pdu1", line = "L1", voltage = 205.9,
+                       current = 3.52, utilization_pct = 11.7,
+                       state = "normal"),
+      `pdu1.L2` = list(module = "pdu1", line = "L2", voltage = 209.2,
+                       current = 4.36, utilization_pct = 14.5,
+                       state = "normal"),
+      `pdu2.L1` = list(module = "pdu2", line = "L1", voltage = 206.6,
+                       current = 7.26, utilization_pct = 24.2,
+                       state = "normal")),
+    outlets = list(
+      `1-1-1` = list(name = "Receptacle 1", state = "On"),
+      `1-1-2` = list(name = "Receptacle 2", state = "On"),
+      `1-1-3` = list(name = "Receptacle 3", state = "Off"))),
+  diagnostics = list(
+    transports = list(
+      snmp = list(ok = FALSE, error = "Timeout: No Response",
+                  latency_ms = 20075),
+      http = list(attempted = TRUE, ok = TRUE, family = "rpc2",
+                  latency_ms = 40))),
+  collected_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+jsonlite::write_json(fixture_snap,
+                     file.path(coll_dir, "snmp", "pdu-kh99-card.json"),
+                     auto_unbox = TRUE, pretty = TRUE)
+
+live <- cops_rack_pdu_live("pdu-kh99-card")
+expect(!is.null(live) && identical(live$quality, "good"),
+       "a bound device's consolidated snapshot must parse into slot telemetry")
+expect(isTRUE(abs(live$watts - 2524.8) < 0.01) &&
+       isTRUE(abs(live$amps - 7.71) < 0.01) &&
+       isTRUE(abs(live$util_pct - 25.7) < 0.01),
+       "live telemetry carries measured watts, amps, and peak line load")
+expect(identical(live$modules, 2L),
+       "module count comes from the distinct phase-table modules")
+expect(identical(live$outlets_on, 2L) && identical(live$outlets_total, 3L),
+       "outlet on/total counts come from the outlet table states")
+expect(identical(live$health, "normal") && identical(live$source, "HTTP"),
+       "health and source provenance ride the slot")
+expect(length(live$transport_errors) == 1L &&
+       grepl("SNMP", live$transport_errors),
+       "a failed transport is named honestly for the card tooltip")
+expect(is.null(cops_rack_pdu_live("pdu-never-polled")),
+       "an unpolled device returns NULL — never polled, not unavailable")
+
+live_config <- cops_load_rack_pdu_config(config_path)
+live_slots <- cops_rack_pdu_slots(
+  "KH99",
+  list(list(device = "pdu-kh99-card", kind = "pdu", bay = "1.1")),
+  live_config)
+expect(!is.null(live_slots[[1]]$live) &&
+       identical(live_slots[[1]]$live$quality, "good"),
+       "a bay-bound device gains live telemetry on its slot")
+expect(is.null(live_slots[[2]]$live),
+       "an empty bay carries no live block")
+
+# Rack draw cap: the consolidated module count scales the configured
+# rating — one card reporting two strips is 2 x (30A x 208V x sqrt3),
+# and the same device on two bays still counts once.
+live_rack <- list(pdu_slots = list(
+  list(slot = 1, device = "pdu-kh99-card", amps = "30",
+       voltage = "208", phase = "3", live = live_slots[[1]]$live),
+  list(slot = 2, device = "pdu-kh99-card", amps = "30",
+       voltage = "208", phase = "3", live = live_slots[[1]]$live)))
+expect(isTRUE(abs(cops_rack_pdu_capacity_w(live_rack) -
+                    30 * 208 * sqrt(3) * 2) < 0.5),
+       "capacity scales by live modules, deduped per device")
+flat_rack <- list(pdu_slots = list(
+  list(slot = 1, device = "pdu-offline", amps = "30",
+       voltage = "208", phase = "3", live = NULL)))
+expect(isTRUE(abs(cops_rack_pdu_capacity_w(flat_rack) -
+                    30 * 208 * sqrt(3)) < 0.5),
+       "an unpolled bay falls back to the single configured rating")
+incomplete_rack <- list(pdu_slots = list(
+  list(slot = 1, device = "pdu-norate", amps = "",
+       voltage = "208", phase = "3", live = live_slots[[1]]$live)))
+expect(is.na(cops_rack_pdu_capacity_w(incomplete_rack)),
+       "missing electrical evidence never fabricates a cap")
+
+# Card rendering: live bays show the measured load line + utilization
+# fill; dead snapshots render an honest "no live data" state.
+live_html <- as.character(cops_render_vertical_pdu(live_slots[[1]]))
+expect(grepl("is-live", live_html, fixed = TRUE) &&
+       grepl("7.7A", live_html, fixed = TRUE) &&
+       grepl("2.52kW", live_html, fixed = TRUE) &&
+       grepl("26%", live_html, fixed = TRUE),
+       "a live bay renders measured amps, watts, and peak load")
+expect(grepl("cops-vertical-pdu-load", live_html, fixed = TRUE) &&
+       grepl("25.7%", live_html, fixed = TRUE),
+       "the load bar carries the live utilization fill")
+expect(grepl("Modules: 2", live_html, fixed = TRUE) &&
+       grepl("Source: HTTP", live_html, fixed = TRUE) &&
+       grepl("Outlets: 2 of 3 on", live_html, fixed = TRUE),
+       "the card tooltip carries module, source, and outlet detail")
+
+dead_snap <- fixture_snap
+dead_snap$quality <- "unavailable"
+dead_snap$metrics <- list()
+dead_snap$tables <- list()
+jsonlite::write_json(dead_snap,
+                     file.path(coll_dir, "snmp", "pdu-dead.json"),
+                     auto_unbox = TRUE)
+dead_slots <- cops_rack_pdu_slots(
+  "KH98",
+  list(list(device = "pdu-dead", kind = "pdu", bay = "1.1")),
+  live_config)
+dead_html <- as.character(cops_render_vertical_pdu(dead_slots[[1]]))
+expect(grepl("is-dead", dead_html, fixed = TRUE) &&
+       grepl("no live data", dead_html, fixed = TRUE) &&
+       grepl("SNMP: Timeout", dead_html, fixed = TRUE),
+       "a failed snapshot renders an honest dead state, not a fake rating")
+
 cat("rack vertical PDU tests: OK\n")

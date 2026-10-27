@@ -7,6 +7,15 @@ for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
+# Rack-PDU bay config is deployment-owned state — pin it to an empty
+# fixture so real config/rack_pdus.csv rows can't leak bound devices into
+# the fixture scorecard (pdu_devices count as installed assets).
+pdu_fixture <- tempfile("cops-rack-pdus-", fileext = ".csv")
+writeLines('"rack","slot","device","amps","voltage","phase","feed","label"',
+           pdu_fixture)
+Sys.setenv(COPS_RACK_PDUS_FILE = pdu_fixture)
+on.exit(unlink(pdu_fixture), add = TRUE)
+
 server_slot <- function(device, height = 1L, ru = 42L) list(
   device = device, kind = "server", is_origin = TRUE,
   is_server = TRUE, height = height, ru = ru

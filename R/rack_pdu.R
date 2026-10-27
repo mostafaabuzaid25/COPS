@@ -85,6 +85,61 @@ cops_save_rack_pdu_slot <- function(rack, slot, fields,
   invisible(row)
 }
 
+#' Live telemetry for a rack-PDU slot — reads the consolidated snapshot
+#' written by cops_infra_poll_asset (SNMP + Vertiv HTTP merged).  The
+#' slot's device name IS the infrastructure asset id.  Returns NULL when
+#' no snapshot exists so the renderer can tell "never polled" apart from
+#' "polled and failed" (quality=unavailable).
+cops_rack_pdu_live <- function(device) {
+  device <- trimws(cops_or_dash(device, ""))
+  if (!nzchar(device) ||
+      !exists("cops_snmp_read_snapshot", mode = "function")) {
+    return(NULL)
+  }
+  snap <- tryCatch(cops_snmp_read_snapshot(device), error = function(e) NULL)
+  if (!is.list(snap)) return(NULL)
+
+  metric <- function(key) {
+    record <- (snap$metrics %||% list())[[key]]
+    if (is.null(record)) return(NA_real_)
+    value <- suppressWarnings(as.numeric(record$value))
+    if (!length(value)) NA_real_ else value
+  }
+  phase_rows <- snap$tables$phases %||% list()
+  modules <- unique(vapply(phase_rows, function(row)
+    cops_or_dash(row$module, ""), ""))
+  modules <- modules[nzchar(modules)]
+  outlets <- snap$tables$outlets %||% list()
+  outlet_states <- tolower(vapply(outlets, function(row)
+    cops_or_dash(row$state, ""), ""))
+  health <- cops_or_dash(
+    (snap$metrics %||% list())[["health.status"]]$value, "")
+  transports <- (snap$diagnostics %||% list())$transports %||% list()
+  transport_errors <- vapply(names(transports), function(tp) {
+    t <- transports[[tp]]
+    if (isTRUE(t$attempted %||% TRUE) && !isTRUE(t$ok))
+      sprintf("%s: %s", toupper(tp), cops_or_dash(t$error, "failed"))
+    else ""
+  }, "")
+
+  list(
+    quality = cops_or_dash(snap$quality, "unavailable"),
+    source = cops_or_dash(snap$source, ""),
+    watts = metric("power.input_watts"),
+    amps = metric("electrical.current_amps"),
+    volts = metric("electrical.voltage_volts"),
+    util_pct = metric("power.capacity_used_pct"),
+    health = health,
+    modules = length(modules),
+    outlets_on = sum(outlet_states == "on"),
+    outlets_total = length(outlets),
+    collected_at = cops_or_dash(snap$collected_at, ""),
+    age_label = if (exists("cops_pdu_poll_age", mode = "function"))
+      cops_pdu_poll_age(snap) else "",
+    transport_errors = transport_errors[nzchar(transport_errors)]
+  )
+}
+
 cops_rack_pdu_infer_amps <- function(...) {
   text <- paste(vapply(list(...), cops_or_dash, "", dash = ""), collapse = " ")
   match <- regmatches(tolower(text), regexpr("(^|[^0-9])(20|30|50|60|100)[[:space:]]*a(mp)?([^a-z]|$)",
@@ -150,6 +205,17 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
       configured_devices[index] <- tolower(name)
     }
   }
+
+  # Attach consolidated live telemetry to every slot that names a device.
+  # `live` stays NULL when the device was never polled; a snapshot with
+  # quality=unavailable still attaches so the card can say "no live data"
+  # instead of silently falling back to the configured rating look.
+  for (i in seq_along(slots)) {
+    if (nzchar(cops_or_dash(slots[[i]]$device, ""))) {
+      slots[[i]]$live <- tryCatch(
+        cops_rack_pdu_live(slots[[i]]$device), error = function(e) NULL)
+    }
+  }
   slots
 }
 
@@ -159,18 +225,35 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
 #' Missing electrical evidence is never silently filled with a site default.
 #' Lives here (not rack_ui.R) so the rack API computes the identical figure
 #' without loading UI code.
+#'
+#' When a slot's card reports live telemetry, each daisy-chained PDU module
+#' behind it carries the full input rating (a Vertiv MPH card manages up to
+#' four strips through one bay entry) — the cap scales by the module count
+#' actually reporting instead of assuming one strip per card.  The same
+#' device bound to two bays still counts once.
 cops_rack_pdu_capacity_w <- function(rack) {
   slots <- rack$pdu_slots %||% list()
   if (!length(slots)) return(NA_real_)
-  ratings <- vapply(slots, function(pdu) {
+  seen_devices <- character(0)
+  total <- 0
+  found <- FALSE
+  for (pdu in slots) {
     amps <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$amps, "")))
     volts <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$voltage, "")))
     phase <- cops_rack_scalar(pdu$phase, "")
     if (!is.finite(amps) || !is.finite(volts) || !(phase %in% c("1", "3"))) {
-      return(NA_real_)
+      next
     }
-    amps * volts * if (identical(phase, "3")) sqrt(3) else 1
-  }, numeric(1))
-  ratings <- ratings[is.finite(ratings) & ratings > 0]
-  if (!length(ratings)) NA_real_ else sum(ratings)
+    device <- tolower(trimws(cops_or_dash(pdu$device, "")))
+    if (nzchar(device)) {
+      if (device %in% seen_devices) next
+      seen_devices <- c(seen_devices, device)
+    }
+    modules <- suppressWarnings(as.numeric(pdu$live$modules %||% NA_real_))
+    if (!is.finite(modules) || modules < 1) modules <- 1
+    total <- total +
+      amps * volts * (if (identical(phase, "3")) sqrt(3) else 1) * modules
+    found <- TRUE
+  }
+  if (!found) NA_real_ else total
 }

@@ -129,6 +129,14 @@ writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
              "node004,KH02,,1,,198.51.100.4,,"), racks_csv)
 assign("COPS_RACKS_PATH", racks_csv, envir = .GlobalEnv)
 
+# Rack-PDU bay config is deployment-owned state — pin it to an empty
+# fixture so real config/rack_pdus.csv rows can't leak a rating into the
+# KH02 "no configured capacity" contract below.
+pdu_csv <- file.path(tmp, "rack_pdus.csv")
+writeLines('"rack","slot","device","amps","voltage","phase","feed","label"',
+           pdu_csv)
+Sys.setenv(COPS_RACK_PDUS_FILE = pdu_csv)
+
 # v15: rack_placements is placement truth — seed it through the mutation
 # funnel (the CSV above is operator intent; the funnel applies it to the
 # registry, refreshes the inventory_rows projection, and re-exports the

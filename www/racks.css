@@ -358,9 +358,59 @@
   background: color-mix(in srgb, var(--cops-info) 12%, var(--cops-bg-2));
 }
 
-.cops-vertical-pdu.is-high {
+.cops-vertical-pdu.is-live {
+  border-color: color-mix(in srgb, var(--cops-good) 65%, var(--cops-border));
+  background: color-mix(in srgb, var(--cops-good) 10%, var(--cops-bg-2));
+}
+
+.cops-vertical-pdu.is-live-warn {
   border-color: color-mix(in srgb, var(--cops-warn) 75%, var(--cops-border));
   background: color-mix(in srgb, var(--cops-warn) 13%, var(--cops-bg-2));
+}
+
+.cops-vertical-pdu.is-dead {
+  border-color: color-mix(in srgb, var(--cops-bad) 55%, var(--cops-border));
+  background: color-mix(in srgb, var(--cops-bad) 8%, var(--cops-bg-2));
+}
+
+.cops-vertical-pdu-live {
+  color: var(--cops-good);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .03em;
+  white-space: nowrap;
+}
+
+.cops-vertical-pdu.is-live-warn .cops-vertical-pdu-live {
+  color: var(--cops-warn);
+}
+
+.cops-vertical-pdu.is-dead .cops-vertical-pdu-live {
+  color: var(--cops-bad);
+  font-weight: 600;
+}
+
+/* Utilization fill — absolutely positioned so the 180°-rotated strip
+   renders it bottom-anchored along the outer edge. */
+.cops-vertical-pdu-load {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: color-mix(in srgb, var(--cops-text-mute) 16%, transparent);
+}
+
+.cops-vertical-pdu-load > span {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  background: var(--cops-good);
+}
+
+.cops-vertical-pdu.is-live-warn .cops-vertical-pdu-load > span {
+  background: var(--cops-warn);
 }
 
 .cops-vertical-pdu-rating {
