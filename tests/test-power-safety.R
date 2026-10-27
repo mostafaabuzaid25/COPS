@@ -324,5 +324,71 @@ expect(length(consume) == 1L && length(execute) == 1L,
 expect(consume < execute,
        "confirmation must be consumed before power execution to reject replay")
 
+# --- Dead-node recovery ----------------------------------------------------
+# A stale but once-good report unlocks power only when it is self-confirming:
+# DRAIN + a DOWN/NOT_RESPONDING-family state + zero jobs + safe — the node's
+# scheduler is unreachable and the drained dead node cannot accept new work.
+dead <- valid_node(observed = now - 6 * 86400, state = "DOWN+DRAIN+NOT_RESPONDING")
+dead$slurm$state_base <- "DOWN"
+dead$slurm$state_flags <- list("DOWN", "DRAIN", "NOT_RESPONDING")
+dead$slurm$source_state <- "stale"
+dead$sources$slurm$state <- "stale"
+set_live_node(dead)
+recovery_decision <- cops_power_live_decision("node01", now = now, max_age = 120)
+expect_equal(recovery_decision$reason, "dead_node_recovery",
+             "recovery path carries its own reason")
+recovery_result <- call_power(recovery_decision$evidence_id)
+expect(isTRUE(recovery_result$ok),
+       "stale last-good dead-drained evidence unlocks recovery power")
+expect_equal(oob_calls, 1L, "recovery power dispatches once through OOB")
+expect_equal(agent_calls, 0L, "recovery never touches the agent HTTP layer")
+oob_calls <- 0L
+
+# Stale evidence for a node that still LOOKS alive stays locked: IDLE-like
+# drained state without a dead token is not self-confirming.  Source state
+# stays collected here so the freshness gate is the one that denies.
+alive_stale <- valid_node(observed = now - 3600)
+set_live_node(alive_stale)
+expect_denied_without_execution(call_power(), "scheduler_stale",
+                                "stale drained-but-alive node")
+
+# A drained stale node WITH active jobs stays locked.
+jobs_stale <- valid_node(observed = now - 3600, jobs = 2,
+                         state = "DOWN+DRAIN+NOT_RESPONDING")
+jobs_stale$slurm$state_base <- "DOWN"
+jobs_stale$slurm$state_flags <- list("DOWN", "DRAIN", "NOT_RESPONDING")
+jobs_stale$slurm$safe_for_maintenance <- FALSE
+set_live_node(jobs_stale)
+expect_denied_without_execution(call_power(), "scheduler_stale",
+                                "stale dead node with jobs")
+
+# A dead node that was never drained stays locked — DRAIN is the maintenance
+# gate, the recovery path is not a drain bypass.
+undrained_dead <- valid_node(observed = now - 3600,
+                             state = "DOWN+NOT_RESPONDING", safe = FALSE)
+undrained_dead$slurm$state_base <- "DOWN"
+undrained_dead$slurm$state_flags <- list("DOWN", "NOT_RESPONDING")
+set_live_node(undrained_dead)
+expect_denied_without_execution(call_power(), "scheduler_stale",
+                                "stale dead node never drained")
+
+# Evidence beyond the recovery horizon stays locked even when self-confirming.
+ancient <- valid_node(observed = now - 40 * 86400,
+                      state = "DOWN+DRAIN+NOT_RESPONDING")
+ancient$slurm$state_base <- "DOWN"
+ancient$slurm$state_flags <- list("DOWN", "DRAIN", "NOT_RESPONDING")
+set_live_node(ancient)
+expect_denied_without_execution(call_power(), "scheduler_stale",
+                                "dead-drained evidence beyond recovery horizon")
+
+# A node that never collected at all stays locked — there is no last-good
+# report to recover from.
+never <- valid_node(observed = now - 3600, status = "failed",
+                    source_state = "failed", state = "")
+never$sources$slurm$state <- "failed"
+set_live_node(never)
+expect_denied_without_execution(call_power(), "scheduler_untrusted",
+                                "never-collected scheduler evidence")
+
 unlink(test_root, recursive = TRUE, force = TRUE)
 cat("power safety contract tests: OK\n")

@@ -1578,7 +1578,12 @@ cops_tab_console <- function(node, agent_detail = NULL, actor = "") {
             # behind the Slurm drain interlock.  No OS lifecycle buttons here.
             cops_kv("Power State", cops_pill(pw$text, pw$kind)),
             cops_kv("Safety interlock", if (isTRUE(oob_pwr_allowed))
-              cops_pill("DRAINED · POWER CONTROL ENABLED", "good")
+              cops_pill(
+                if (identical(oob_pwr_decision$reason, "dead_node_recovery"))
+                  "RECOVERY · STALE SCHEDULER EVIDENCE" else
+                  "DRAINED · POWER CONTROL ENABLED",
+                if (identical(oob_pwr_decision$reason, "dead_node_recovery"))
+                  "warn" else "good")
               else cops_pill(
                 paste0("LOCKED · ", cops_humanize_id(pwr_lock_reason)),
                 "bad")),

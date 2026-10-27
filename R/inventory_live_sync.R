@@ -490,6 +490,12 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
   if (is.null(con))
     return(list(ok = FALSE, error = "registry unavailable"))
   on.exit(cops_registry_close(con), add = TRUE)
+  # Operator-initiated mutations must out-wait the background write load —
+  # merge passes, projection refreshes and heartbeat writes serialize on the
+  # single SQLite writer slot, so the default 15 s busy window expired under
+  # normal refresh traffic and surfaced as "database is locked" in the UI.
+  tryCatch(DBI::dbExecute(con, "PRAGMA busy_timeout = 60000"),
+           error = function(e) NULL)
 
   frame0 <- cops_inventory_frame_db(con)
   pub <- frame0[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]

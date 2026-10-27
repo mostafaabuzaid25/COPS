@@ -64,13 +64,8 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
   ))
   source_states <- source_states[nzchar(source_states)]
   status <- tolower(cops_or_dash(slurm$status, ""))
-  if (length(source_states) == 0L || any(source_states != "collected") ||
-      !status %in% c("ok", "collected")) {
-    return(cops_power_denied(
-      "scheduler_untrusted",
-      "Power is locked because successful current Slurm evidence is unavailable.",
-      hostname, evidence_id))
-  }
+  trusted <- length(source_states) > 0L &&
+    all(source_states == "collected") && status %in% c("ok", "collected")
 
   collected_at <- cops_or_dash(slurm$collected_at, cops_or_dash(source$collected_at, ""))
   observed <- cops_power_timestamp(collected_at)
@@ -82,15 +77,52 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
   max_age <- suppressWarnings(as.numeric(max_age))
   if (!is.finite(max_age) || max_age < 1) max_age <- 120
   age <- now - observed
-  if (!is.finite(observed) || !is.finite(age) || age < -30 || age > max_age) {
-    return(cops_power_denied(
-      "scheduler_stale",
-      "Power is locked because Slurm maintenance evidence is missing, stale, or has an invalid timestamp.",
-      hostname, evidence_id))
-  }
+  fresh <- is.finite(observed) && is.finite(age) && age >= -30 && age <= max_age
 
   jobs <- suppressWarnings(as.numeric(slurm$active_jobs))
-  if (length(jobs) != 1L || !is.finite(jobs) || jobs != 0 || jobs != floor(jobs)) {
+  jobs_ok <- length(jobs) == 1L && is.finite(jobs) && jobs == 0 && jobs == floor(jobs)
+  jobs_clear <- jobs_ok && length(node$jobs) == 0L
+  maint_ok <- identical(slurm$safe_for_maintenance, TRUE)
+
+  state_values <- c(slurm$state, slurm$state_base, unlist(slurm$state_flags, use.names = FALSE),
+                    source$data$state_raw, source$data$node_state)
+  state_text <- toupper(paste(as.character(state_values), collapse = "+"))
+  drain_ok <- nzchar(state_text) && !grepl("DRAINING", state_text, fixed = TRUE) &&
+    grepl("(^|[+,_[:space:]-])DRAIN(ED)?($|[+,_[:space:]-])", state_text, perl = TRUE)
+  dead_ok <- grepl(
+    "(^|[+,_[:space:]-])(DOWN|NOT_RESPONDING|NOTRESPONDING|NO_RESPOND|DEAD|FAIL|FAILED|UNREACH|UNKNOWN|POWERED_DOWN|POWER_DOWN)($|[+,_[:space:]-])",
+    state_text, perl = TRUE)
+
+  # Dead-node recovery: when the scheduler itself is unreachable its evidence
+  # ages out and pure fail-closed locks power forever on a node that only
+  # needs a cycle.  A stale LAST-GOOD report remains authority only when it
+  # is self-confirming: DRAIN (sticky — no new allocations can land), a
+  # DOWN/NOT_RESPONDING-family state (the node cannot run jobs), zero jobs,
+  # and safe_for_maintenance.  Evidence that never collected, or whose last
+  # report shows a node alive enough to hold work, stays locked.  The
+  # recovery horizon bounds that authority (≈4 weeks at the 600s window).
+  recovery <- FALSE
+  if (!trusted || !fresh) {
+    recovery_max_age <- max(max_age * 48, 86400 * 7)
+    last_good <- status %in% c("ok", "collected") &&
+      is.finite(observed) && is.finite(age) && age >= -30 &&
+      age <= recovery_max_age
+    if (last_good && jobs_clear && maint_ok && drain_ok && dead_ok) {
+      recovery <- TRUE
+    } else if (!trusted) {
+      return(cops_power_denied(
+        "scheduler_untrusted",
+        "Power is locked because successful current Slurm evidence is unavailable.",
+        hostname, evidence_id))
+    } else {
+      return(cops_power_denied(
+        "scheduler_stale",
+        "Power is locked because Slurm maintenance evidence is missing, stale, or has an invalid timestamp.",
+        hostname, evidence_id))
+    }
+  }
+
+  if (!jobs_ok) {
     return(cops_power_denied(
       "jobs_not_zero",
       "Power is locked until Slurm reports exactly zero active jobs.",
@@ -102,18 +134,14 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
       "Power is locked because scheduler job records contradict the zero-job summary.",
       hostname, evidence_id))
   }
-  if (!identical(slurm$safe_for_maintenance, TRUE)) {
+  if (!maint_ok) {
     return(cops_power_denied(
       "maintenance_not_safe",
       "Power is locked because Slurm has not marked the node safe for maintenance.",
       hostname, evidence_id))
   }
 
-  state_values <- c(slurm$state, slurm$state_base, unlist(slurm$state_flags, use.names = FALSE),
-                    source$data$state_raw, source$data$node_state)
-  state_text <- toupper(paste(as.character(state_values), collapse = "+"))
-  if (!nzchar(state_text) || grepl("DRAINING", state_text, fixed = TRUE) ||
-      !grepl("(^|[+,_[:space:]-])DRAIN(ED)?($|[+,_[:space:]-])", state_text, perl = TRUE)) {
+  if (!drain_ok) {
     return(cops_power_denied(
       "not_drained",
       "Power is locked until the node reaches an explicit DRAINED state.",
@@ -149,10 +177,20 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
     }
   }
 
-  list(allowed = TRUE, reason = "maintenance_verified",
-       message = "Fresh Slurm evidence confirms DRAINED with zero active jobs.",
-       node = hostname, evidence_id = evidence_id, observed_at = collected_at,
-       age_seconds = age)
+  if (isTRUE(recovery)) {
+    list(allowed = TRUE, reason = "dead_node_recovery",
+         message = paste0(
+           "Scheduler evidence is stale or unreachable; the last-good report shows ",
+           "DRAINED with zero jobs and the node down/not responding. ",
+           "Power unlocked for dead-node recovery."),
+         node = hostname, evidence_id = evidence_id, observed_at = collected_at,
+         age_seconds = age, recovery = TRUE)
+  } else {
+    list(allowed = TRUE, reason = "maintenance_verified",
+         message = "Fresh Slurm evidence confirms DRAINED with zero active jobs.",
+         node = hostname, evidence_id = evidence_id, observed_at = collected_at,
+         age_seconds = age)
+  }
 }
 
 #' Resolve and validate one node exclusively from the live collector snapshot.
