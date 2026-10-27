@@ -357,7 +357,7 @@
   {
     "name": "Active Inventory renders API rows",
     "ok": true,
-    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"Managed assets\\nCanonical rack inventory — placement and the operator BMC assignment are operator-owned; live agents report identity.\\n1 row\\nupdated 1:27:44 AM\\n Columns\\n Filters\\nManaged assets\\n\\tHOSTNAME\"}"
+    "extra": "{\"rows\":1,\"hasNode340\":true,\"foot\":true,\"text\":\"Managed assets\\nCanonical rack inventory — placement and the operator BMC assignment are operator-owned; live agents report identity.\\n1 row\\nupdated 1:52:28 AM\\n Columns\\n Filters\\nManaged assets\\n\\tHOSTNAME\"}"
   },
   {
     "name": "Active Inventory has LOCATION column",
@@ -607,7 +607,7 @@
   {
     "name": "BMC Credentials surface renders",
     "ok": true,
-    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nLIVE \nSlurm 3m\nSNAPSHOTS\nACCOUNT\nRAC"
+    "extra": "Skip to main content\nCOPS — Cluster Operations Platform\nCOPS\nDATA CENTER OPERATIONS\nLIVE \nSlurm 4m\nSNAPSHOTS\nACCOUNT\nRAC"
   },
   {
     "name": "seeded profile listed",
@@ -667,7 +667,7 @@
   {
     "name": "unverified PDU remains canonically Not placed after Inventory mutations",
     "ok": true,
-    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-27T05:28:10.952Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
+    "extra": "[{\"row_id\":218,\"hostname\":\"pdu-kh03-b\",\"hostname_nat\":\"pdu-kh0000000003-b\",\"bmc_ip\":\"\",\"bmc_user\":\"\",\"bmc_check\":\"\",\"rack\":\"\",\"ru\":\"\",\"height\":\"\",\"profile\":\"pdu\",\"cluster\":\"\",\"source_revision\":\"91698cf8480b3b39268c11fa26ba323a55bfa09230e6c846782597a2a64a5056\",\"updated_at\":\"2026-10-27T05:52:55.222Z\",\"asset_id\":\"node-254ae824\",\"agent_state\":\"inventory_only\",\"agent_id\":null,\"agent_version\":null,\"agent_last_seen\":null,\"agent_bmc_ip\":\"\",\"bmc_ip_assigned\":\"\",\"bmc_ip_assigned_by\":\"fixture\",\"bmc_ip_verified_at\":\"\",\"bmc_ip_detected_at\":\"\",\"agent_profile\":\"pdu\",\"desired_profile\":null,\"complete\":false}]"
   },
   {
     "name": "verified PDU binds its explicit bay, unverified claims none",
@@ -1312,7 +1312,7 @@
   {
     "name": "step 8 preview iframe subject has generated rule name",
     "ok": true,
-    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | equals ?|17637"
+    "extra": "[COPS][CRITICAL] CPU Temperature (max) | Cluster | >= ?|17632"
   },
   {
     "name": "rule editor cancel closes modal",

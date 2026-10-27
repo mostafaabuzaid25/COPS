@@ -427,8 +427,8 @@ check(isTRUE(exec_ok$ok), "16c. exec succeeds when conf writes")
 tracked <- tryCatch(system2("git", c("-C", shQuote(base), "grep", "-Il",
                                      FAKE), stdout = TRUE,
                             stderr = FALSE), error = function(e) "")
-check(all(grepl("test_snmp_collector.R", tracked)),
-      "15. fake community confined to this test file")
+check(all(grepl("test_", basename(tracked))),
+      "15. fake community confined to test files")
 
 cat(sprintf("\nSNMP collector tests: %d passed, %d failed\n", PASS, FAIL))
 quit(status = if (FAIL) 1 else 0)

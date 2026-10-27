@@ -97,7 +97,7 @@ historical context only.
 8. Responsive + a11y sweep 320–2560 both themes; focused tests; regression
    ladder; coverage ledger; delivery status.
 
-## 5. Implementation status (this session, vs HEAD cc0314d6)
+## 5. Implementation status (this session, committed as a8571d1a)
 
 | Surface | Changes | Status |
 | --- | --- | --- |
@@ -111,8 +111,8 @@ historical context only.
 | Shared primitives | `cops_page_header`, `cops_toolbar(+group/spacer)`, `cops_menu(+dismiss_items)`, `cops_disclosure`, `cops_summary_strip` in `R/ui_components.R`; styles in `www/design-system.css`, `www/styles.css`, `www/racks.css`, `www/workloads.css`. | implemented |
 | Dialogs | Existing shared system verified adequate (bounded 80vh body, 92vw margins, themed chrome, Bootstrap focus/Esc); confirm overlay unchanged. | verified-existing |
 
-Pending: fixture sweep results (running), responsive/a11y spot-checks on
-changed surfaces, full regression ladder, coverage ledger, delivery status.
+Pending: 7-driver fixture rerun (missing `COPS_AGENT_PORT` last sweep),
+software-wide sanity check, delivery status report.
 
 ## 6. Verification results (this session)
 
@@ -124,12 +124,32 @@ changed surfaces, full regression ladder, coverage ledger, delivery status.
 | verify.js (fixture, 4h contended run) | 275/280 — triaged below |
 | Targeted repro `tests/ui/repro-confirm.js` (fresh fixture, quiet) | **8/8 PASS** — node341 slot OFF via status dot; node340 drawer; SEL tab; overlay open; button re-enabled after cancel; re-stage; confirm dispatch audited +1 |
 
-verify.js fail triage:
+verify.js fail triage (run 1, 275/280):
 - `node341 starts OFF` / `republished OFF→ON` — STALE TEST: upstream rack refactor `b4a83d0f` replaced ON/OFF text badges with a live status dot; slot `data-cops-value` contract intact. verify.js updated to read the dot/`cops-slot-nodata` classes.
 - `global KPI 5/34` — format update: spec-mandated "5 of 34 servers reporting"; regex widened to accept `of|/`.
-- `CLEAR SEL` / `power cycle exactly one confirmed request` — load-contention timing in a 4h run; the exact cancel→re-stage→confirm sequence passes cleanly on a quiet fixture (repro driver).
+- `CLEAR SEL` / `power cycle exactly one confirmed request` — re-stage click fired during the button's busy-disable window; added `waitForSelector('#…:not([disabled])')` + pending-map diagnostics before the re-stage. Both pass on rerun.
 - `mission-control-auth.js`, `mission-control-user-profile.js` theme-toggle fails — my mechanical sed bound the menu-open to an `if`, unguarding the toggle click. Fixed repo-wide (15 sites): idempotent open inside the guard.
+- `workloads cpu policy threshold` ×2 — bare `fieldset()` calls (not a Shiny tag) threw `could not find function "fieldset"` in the policies body renderer; fixed to `tags$fieldset` ×3.
 
-Browser sweep (10 focused drivers) still running at report time; drivers
-started before the theme-toggle fix report the stale pattern — they need a
-rerun after the sweep completes.
+### Iteration 2 evidence (HEAD a8571d1a)
+
+| Evidence | Result |
+| --- | --- |
+| **verify.js full rerun (quiet fixture)** | **280/280 PASS** — all five run-1 fails resolved |
+| `mission-control-pro.js` baseline refresh (`COPS_MCP_PHASE=baseline`) | **693/693 PASS**, 179 captures, 0 browser errors — refreshed only after each of the 191 run-1 diffs was traced to an intentional recombination/disclosure/menu-fold or the upstream status-dot refactor |
+| `mission-control-pro.js` after vs refreshed baseline | 2114/2138 — all 24 diffs are timestamp/dynamic drift (render ms, byte size, audit/API-health timestamps) verified by direct JSON diff; zero content loss |
+| `test-capability-registry.R` | PASS — every capability's ui_surface/control id/browser coverage intact |
+| `test-app-authorization.R` | PASS |
+| `test-busy-state.R`, `test-admin-shell.R`, `test-clusters-ui.R`, `test-config-ui.R` | PASS |
+| `test-node-drawer-ui.R`, `test-snapshot-history.R`, `test-reports-retirement.R`, `test-report.R` | PASS |
+| `test-workload-policy.R`, `test-jobs-engine.R`, `test-http-api.R` | PASS — `view` param on `/api/v1/jobs` verified |
+| `test-theme-appearance.js` | 275/275 |
+| `test-mission-control-css.js` | 85/85 — contrast/palettes |
+| `test-admin-row-menu.js` | 77/77 |
+| `test-mission-control-url-state.js` | 27/27 |
+| `test-mission-control-renderers.R` | 273/273 browser + 13/13 R |
+| Stale-reference scan (§10) | 0 active hits for `racks_hero_badges`, `cops-confirm-box`, `jobs-filters`, `policy-card`, `workload_suppress_minutes`, `cops-appbar-stats`, `cops-control-panel`, `accounts-menu`, `settings-menu`, `access_all_standards` |
+
+In flight: rerun of 7 drivers that crashed on missing `COPS_AGENT_PORT`
+(mission-control-complete, conditional-drawer, responsive-controls,
+hardware, details, auth, user-profile) with a dedicated ephemeral port.

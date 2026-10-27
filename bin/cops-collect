@@ -87,7 +87,11 @@ source(file.path(base, "R", "auth_email.R"))
 source(file.path(base, "R", "auth_enrollment.R"))
 source(file.path(base, "R", "auth_core.R"))
 # OOB control plane (CopsOobProvider / FreeIPMI) — explicit operator
-# actions only; never invoked by any collection path.
+# actions only; never invoked by any collection path.  The adapter must
+# load first: oob_service's fail-closed endpoint contract resolves
+# cops_freeipmi_validate_endpoint at call time, and a missing validator
+# reports binding_unavailable on every node.
+source(file.path(base, "R", "services", "freeipmi_service.R"))
 source(file.path(base, "R", "services", "oob_service.R"))
 # CopsSelService — the single SEL boundary.  The `sel`/`sel-clear`
 # subcommands route through it: the FreeIPMI OOB provider is the only

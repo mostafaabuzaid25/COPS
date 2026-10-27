@@ -70,6 +70,9 @@ source(file.path(base, "R", "mail_discovery.R"))
 source(file.path(base, "R", "auth_email.R"))
 source(file.path(base, "R", "auth_enrollment.R"))
 source(file.path(base, "R", "auth_core.R"))
+# The adapter must load before oob_service: its fail-closed endpoint
+# contract resolves cops_freeipmi_validate_endpoint at call time.
+source(file.path(base, "R", "services", "freeipmi_service.R"))
 source(file.path(base, "R", "services", "oob_service.R"))
 # Read-model refresh (inventory_rows) used by the reconcile handler.
 source(file.path(base, "R", "pagination.R"))
