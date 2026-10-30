@@ -424,7 +424,25 @@ cops_ai_node_digest <- function(name, nd) {
 
 #' Compact one-line-per-node roster entry — the assistant's whole-fleet
 #' index.  ~60 chars/node keeps all nodes inside a bounded context.
-.cops_ai_roster_line <- function(nm, nd) {
+#' Site cluster mapping — cluster_prefix_map in site.yml (pioneer:
+#' "^(gput|dgxt|...)", markov03: ...) is what rack cards badge as
+#' PIONEER/MARKOV; the assistant must group by the same authority.
+.cops_ai_cluster_map <- function() {
+  site <- tryCatch(if (exists("cops_site")) cops_site() else list(),
+                   error = function(e) list())
+  site$cluster_prefix_map %||% list()
+}
+.cops_ai_cluster_of <- function(nm, nd, map) {
+  for (cl in names(map)) {
+    pats <- unlist(map[[cl]], use.names = FALSE)
+    if (length(pats) && any(vapply(pats, function(p) grepl(p, nm), TRUE)))
+      return(cl)
+  }
+  v <- as.character(nd$cluster %||% "")[1L]
+  if (is.na(v) || !nzchar(v)) "unlabeled" else v
+}
+
+.cops_ai_roster_line <- function(nm, nd, cl = NULL) {
   if (!is.list(nd)) return(sprintf("%s (no data)", nm))
   ee <- function(x, d = "-") {
     v <- as.character(x %||% d)[1L]
@@ -442,7 +460,7 @@ cops_ai_node_digest <- function(name, nd) {
                   if (sel) sprintf(" sel=%d", sel) else "",
                   if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) " gpu" else "")
   sprintf("%s cl=%s %s ssh=%s slurm=%s w=%s j=%d%s",
-          nm, ee(nd$cluster), ee(nd$power, "?"),
+          nm, ee(cl %||% nd$cluster), ee(nd$power, "?"),
           ee(nd$ssh_status, "?"), st, watts, j, flags)
 }
 
@@ -458,7 +476,8 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   gen <- as.character(data$meta$generated_at %||% data$generated_at %||% "?")
 
   # Fleet summary — one pass over scalar fields + DCMI watts.
-  pw <- ssh <- sl <- character(0)
+  pw <- ssh <- sl <- cls <- character(0)
+  cmap <- .cops_ai_cluster_map()
   n_jobs <- 0L
   watts <- numeric(0)
   bump <- function(v, k) { cur <- suppressWarnings(as.integer(v[k]))
@@ -472,6 +491,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
       tolower(as.character(nd$slurm$state %||% nd$slurm$state_base %||% "")) else ""
     if (nzchar(st)) sl <- bump(sl, st)
     if (is.list(nd$jobs)) n_jobs <- n_jobs + length(nd$jobs)
+    cls[nm] <- .cops_ai_cluster_of(nm, nd, cmap)
     w <- .cops_ai_dcmi_watts(nd)
     if (!is.null(w) && !is.na(w[["instantaneous"]])) watts[nm] <- w[["instantaneous"]]
   }
@@ -493,14 +513,27 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     if (grepl("power|watt|draw|energy|consum|kw", prompt, ignore.case = TRUE))
       lines <- c(lines, paste("  top_consumers:",
         paste(sprintf("%s=%dW", names(top), round(top)), collapse = " ")))
-    # Per-cluster power so "pioneer/markov/smaster draw" questions resolve.
-    clw <- tapply(watts, vapply(names(watts), function(nm) {
-      v <- as.character(nodes[[nm]]$cluster %||% "")[1L]
-      if (is.na(v) || !nzchar(v)) "unlabeled" else v
-    }, character(1)), sum)
+    # Per-cluster power via the same prefix map the UI badges use, so
+    # "pioneer/markov03 draw" questions resolve to real numbers.
+    clw <- tapply(watts, cls[names(watts)], sum)
     if (length(clw))
       lines <- c(lines, paste("  power_draw by_cluster:",
         paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
+  }
+  # Cluster-scoped summary when the prompt names a mapped cluster.
+  mentioned <- tolower(prompt %||% "")
+  for (cl in unique(cls)) {
+    if (!nzchar(cl) || cl == "unlabeled" || !grepl(cl, mentioned, fixed = TRUE))
+      next
+    members <- names(cls)[cls == cl]
+    on_n <- sum(vapply(members, function(nm)
+      identical(tolower(as.character(nodes[[nm]]$power %||% "")[1L]), "on"),
+      TRUE))
+    wsum <- sum(watts[intersect(members, names(watts))])
+    lines <- c(lines, sprintf(
+      "  cluster %s: nodes=%d on=%d dcmi_watts_reporting=%d total=%.1fkW",
+      cl, length(members), on_n,
+      length(intersect(members, names(watts))), wsum / 1000))
   }
 
   # Entity grounding: exact hostname mentions first, then typo-tolerant
@@ -557,7 +590,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   }
 
   roster <- vapply(names(nodes), function(nm)
-    .cops_ai_roster_line(nm, nodes[[nm]]), character(1))
+    .cops_ai_roster_line(nm, nodes[[nm]], cl = cls[nm]), character(1))
   lines <- c(lines, "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
 
   # INFRASTRUCTURE — every collected non-node asset (PDUs, switches,
