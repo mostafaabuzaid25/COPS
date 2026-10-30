@@ -1906,7 +1906,9 @@ cops_agent_history_card <- function(history = NULL) {
                     collapse = " — ")),
       tags$td(cops_or_dash(r$changed_by, "")))
   })
-  cops_ds_card(title = "History", compact = TRUE,
+  cops_disclosure("History", open = TRUE,
+    class = "cops-agent-history",
+    count = nrow(history),
     tags$table(class = "table table-condensed cops-history-table",
       tags$thead(tags$tr(tags$th("When"), tags$th("Change"),
                          tags$th("State"), tags$th("By"))),
