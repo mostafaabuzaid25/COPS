@@ -4867,6 +4867,40 @@ html, body { overflow-x: clip; }
 .cops-ai-msg.is-assistant .cops-ai-msg-body { background: color-mix(in srgb, var(--cops-accent) 12%, var(--cops-surface)); border: 1px solid var(--cops-border); }
 .cops-ai-msg.is-refusal .cops-ai-msg-body { background: color-mix(in srgb, var(--cops-ds-warn, #b8860b) 12%, var(--cops-surface)); border: 1px dashed var(--cops-ds-warn, #b8860b); color: var(--cops-text); }
 .cops-ai-msg-meta { font: 600 9.5px/1.3 var(--cops-mono); color: var(--cops-text-dim); margin-bottom: 3px; }
+/* Rendered-markdown assistant bubbles: block elements carry their own
+   spacing, so pre-wrap would double it. */
+.cops-ai-msg-body.is-md { white-space: normal; }
+.cops-ai-msg-body.is-md > :first-child { margin-top: 0; }
+.cops-ai-msg-body.is-md > :last-child { margin-bottom: 0; }
+.cops-ai-msg-body.is-md p { margin: 0 0 8px; }
+.cops-ai-msg-body.is-md ul, .cops-ai-msg-body.is-md ol { margin: 4px 0 8px; padding-left: 20px; }
+.cops-ai-msg-body.is-md li { margin: 2px 0; }
+.cops-ai-msg-body.is-md li > p { margin: 0; }
+.cops-ai-msg-body.is-md h1, .cops-ai-msg-body.is-md h2, .cops-ai-msg-body.is-md h3,
+.cops-ai-msg-body.is-md h4, .cops-ai-msg-body.is-md h5, .cops-ai-msg-body.is-md h6 {
+  font-size: 13.5px; font-weight: 700; margin: 10px 0 6px;
+}
+.cops-ai-msg-body.is-md code {
+  font: 12px/1.4 var(--cops-mono); padding: 1px 5px; border-radius: 4px;
+  background: color-mix(in srgb, var(--cops-accent) 12%, transparent);
+}
+.cops-ai-msg-body.is-md pre {
+  margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; overflow-x: auto;
+  background: color-mix(in srgb, var(--cops-accent) 8%, var(--cops-surface));
+  border: 1px solid var(--cops-border);
+}
+.cops-ai-msg-body.is-md pre code { background: transparent; padding: 0; font-size: 12px; }
+.cops-ai-msg-body.is-md blockquote {
+  margin: 4px 0 8px; padding: 2px 10px; border-left: 3px solid var(--cops-border);
+  color: var(--cops-text-mute);
+}
+.cops-ai-msg-body.is-md table { border-collapse: collapse; margin: 6px 0 8px; font-size: 12.5px; }
+.cops-ai-msg-body.is-md th, .cops-ai-msg-body.is-md td {
+  border: 1px solid var(--cops-border); padding: 3px 8px; text-align: left;
+}
+.cops-ai-msg-body.is-md th { background: color-mix(in srgb, var(--cops-accent) 10%, transparent); }
+.cops-ai-msg-body.is-md hr { border: none; border-top: 1px solid var(--cops-border); margin: 8px 0; }
+.cops-ai-msg-body.is-md a { color: var(--cops-accent); }
 .cops-ai-typing { color: var(--cops-text-mute); font-style: italic; }
 .cops-ai-compose {
   display: flex; gap: 8px; align-items: flex-end;

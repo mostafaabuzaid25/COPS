@@ -16,10 +16,10 @@ qs <- list()
 for (nm in head(grep("t$", nodes, value = TRUE), 10))
   qs[[length(qs)+1]] <- c(paste("status of", nm), paste0("NODE ", nm, ":"))
 qs <- c(qs, list(
-  c("how many nodes powered on", "power: .*on="),
-  c("how many nodes are off", "power: "),
-  c("nodes powered on count", "power: "),
-  c("powered on total", "power: "),
+  c("how many nodes powered on", "power_state_counts.*on="),
+  c("how many nodes are off", "power_state_counts"),
+  c("nodes powered on count", "power_state_counts"),
+  c("powered on total", "power_state_counts"),
   c("how many nodes exist", "nodes=[0-9]"),
   c("fleet node count", "nodes=[0-9]"),
   c("nodes in idle state", "slurm: .*idle"),
@@ -30,7 +30,7 @@ for (q in c("total power of data center","datacenter power draw",
             "fleet power usage","total watts","which node draws most power",
             "top power consumers","power draw by cluster",
             "pioneer cluster power","markov power draw","how much energy"))
-  qs[[length(qs)+1]] <- c(q, "power:")
+  qs[[length(qs)+1]] <- c(q, "reported_power|node_reported_watts")
 ju <- unique(na.omit(unlist(lapply(d$nodes, function(n)
   vapply(n$jobs %||% list(), function(j) as.character(j$user %||% ""), "")))))
 for (u in head(ju[nzchar(ju)], 10))

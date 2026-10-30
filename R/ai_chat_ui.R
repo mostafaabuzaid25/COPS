@@ -26,6 +26,25 @@ COPS_AI_POLL_MS <- 350L
     "/no_think")  # qwen3 template directive: suppress CoT leakage
 }
 
+#' Render a model reply as sanitized HTML.  Raw HTML the model emits is
+#' neutralized first (same sourcepos-escape the docs pipeline uses); the
+#' remainder goes through CommonMark so **bold**, lists, code fences and
+#' tables render as real markup instead of literal asterisks.  Falls back
+#' to escaped plain text when the renderer is unavailable.
+.cops_ai_markdown <- function(text) {
+  text <- cops_or_dash(text, "")
+  if (!nzchar(text)) return(NULL)
+  md <- if (exists("cops_doc_escape_raw_html", mode = "function"))
+    cops_doc_escape_raw_html(text)
+  else htmltools::htmlEscape(text)
+  html <- tryCatch(
+    commonmark::markdown_html(md, extensions = TRUE, smart = TRUE),
+    error = function(e) "")
+  if (!nzchar(html))
+    return(htmltools::HTML(paste0("<p>", htmltools::htmlEscape(text), "</p>")))
+  htmltools::HTML(html)
+}
+
 #' App-wide assistant shell — FAB + panel.  The shell renders ONCE per
 #' open/availability change; message updates go through the separate
 #' ai_chat_messages renderer so typing into the compose box and the rest
@@ -101,8 +120,13 @@ cops_ai_assistant_server <- function(input, output, session,
       lapply(msgs, function(m) {
         meta <- if (!is.null(m$meta) && nzchar(m$meta))
           div(class = "cops-ai-msg-meta", m$meta)
-        div(class = paste("cops-ai-msg", paste0("is-", m$kind)),
-          meta, div(class = "cops-ai-msg-body", m$text))
+        # Assistant replies render markdown (bold/lists/code) through the
+        # sanitized helper; user text and refusals stay literal so what was
+        # typed/raised is exactly what shows.
+        body <- if (identical(m$kind, "assistant"))
+          div(class = "cops-ai-msg-body is-md", .cops_ai_markdown(m$text))
+        else div(class = "cops-ai-msg-body", m$text)
+        div(class = paste("cops-ai-msg", paste0("is-", m$kind)), meta, body)
       }),
       if (is_pending)
         div(class = "cops-ai-msg is-assistant",
