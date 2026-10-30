@@ -589,9 +589,19 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
       if (extra > 0) sprintf("  ... %d more job records not shown", extra))
   }
 
-  roster <- vapply(names(nodes), function(nm)
-    .cops_ai_roster_line(nm, nodes[[nm]], cl = cls[nm]), character(1))
-  lines <- c(lines, "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
+  # Fleet-wide roster is the single biggest prompt cost (~20 KB → ~6k
+  # prefill tokens on P100).  Include it only when the question is
+  # fleet-scoped or no specific node was named — a digest-targeted
+  # prompt does not need every other node in context.
+  fleet_q <- !length(hits) || grepl(
+    "node|cluster|fleet|all|list|which|how many|count|every|any|top|most|job|user|power|draw|total|idle|down|drain|gpu|pioneer|markov|smaster",
+    tolower(prompt %||% ""))
+  if (isTRUE(fleet_q)) {
+    roster <- vapply(names(nodes), function(nm)
+      .cops_ai_roster_line(nm, nodes[[nm]], cl = cls[nm]), character(1))
+    lines <- c(lines,
+      "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
+  }
 
   # INFRASTRUCTURE — every collected non-node asset (PDUs, switches,
   # UPS, storage) one compact line each; agent-collected scalars included.
@@ -739,12 +749,22 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
       "No model configured for this mode.")))
   }
   body_spec <- list(model = model, messages = messages,
-                    max_tokens = min(2048L, cfg$context_limit),
+                    max_tokens = 640L,  # ops answers are short; decode
+                                        # time dominates on slow GPUs
                     stream = FALSE)
   # Provider-specific request fields (e.g. think: false for ollama/qwen3
   # thinking models) are merged from config — never hard-coded per model.
   for (nm in names(cfg$request_overrides %||% list()))
     body_spec[[nm]] <- cfg$request_overrides[[nm]]
+  # Size the KV window to this request, capped by the configured value —
+  # no point allocating 16k context for a 2 KB prompt.
+  if (is.list(body_spec$options) && !is.null(body_spec$options$num_ctx)) {
+    need <- sum(nchar(vapply(messages, function(m)
+      as.character(m$content %||% ""), character(1)))) + 3000L
+    body_spec$options$num_ctx <- max(4096L,
+      min(suppressWarnings(as.numeric(body_spec$options$num_ctx)),
+          ceiling(need / 3.5)))
+  }
   list(ok = TRUE, acquired = TRUE, model = model,
        body = as.character(jsonlite::toJSON(body_spec, auto_unbox = TRUE)))
 }

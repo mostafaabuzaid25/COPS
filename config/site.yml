@@ -156,7 +156,8 @@ ai:
   # merged into every /v1/chat/completions request body.
   request_overrides:
     think: false
-    # Whole-fleet roster context (~20 KB) needs a wider window than
-    # ollama's 4096-token default.
+    keep_alive: "30m"          # avoid model reload between questions
+    # Whole-fleet roster context needs a wider window than ollama's
+    # 4096-token default; the request path shrinks it per prompt.
     options:
       num_ctx: 16384
