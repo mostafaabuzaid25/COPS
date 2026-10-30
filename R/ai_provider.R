@@ -442,6 +442,19 @@ cops_ai_node_digest <- function(name, nd) {
   if (is.na(v) || !nzchar(v)) "unlabeled" else v
 }
 
+#' Per-node watts with the same precedence the UI's reported-power KPI
+#' uses: hydrated power_w / power$watts first, DCMI parse as fallback —
+#' so assistant totals match the dashboard, not just the DCMI subset.
+.cops_ai_node_watts <- function(nd) {
+  v <- nd$power_w
+  if (is.null(v) && is.list(nd$power)) v <- nd$power$watts
+  if (is.null(v) && !is.list(nd$power)) v <- nd$power
+  w <- suppressWarnings(as.numeric(v))
+  if (is.finite(w) && w > 0) return(w)
+  dc <- .cops_ai_dcmi_watts(nd)
+  if (!is.null(dc) && !is.na(dc[["instantaneous"]])) dc[["instantaneous"]] else NA_real_
+}
+
 .cops_ai_roster_line <- function(nm, nd, cl = NULL) {
   if (!is.list(nd)) return(sprintf("%s (no data)", nm))
   ee <- function(x, d = "-") {
@@ -450,9 +463,8 @@ cops_ai_node_digest <- function(name, nd) {
   }
   st <- if (is.list(nd$slurm))
     tolower(ee(nd$slurm$state %||% nd$slurm$state_base)) else "-"
-  w <- .cops_ai_dcmi_watts(nd)
-  watts <- if (!is.null(w) && !is.na(w[["instantaneous"]]))
-    sprintf("%d", round(w[["instantaneous"]])) else "-"
+  wn <- .cops_ai_node_watts(nd)
+  watts <- if (is.finite(wn)) sprintf("%d", round(wn)) else "-"
   j <- if (is.list(nd$jobs)) length(nd$jobs) else 0L
   sel <- if (is.list(nd$sel)) length(nd$sel) else if (.cops_ai_scalar(nd$sel)) 1L else 0L
   iss <- if (is.list(nd$issues)) length(nd$issues) else 0L
@@ -492,8 +504,8 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     if (nzchar(st)) sl <- bump(sl, st)
     if (is.list(nd$jobs)) n_jobs <- n_jobs + length(nd$jobs)
     cls[nm] <- .cops_ai_cluster_of(nm, nd, cmap)
-    w <- .cops_ai_dcmi_watts(nd)
-    if (!is.null(w) && !is.na(w[["instantaneous"]])) watts[nm] <- w[["instantaneous"]]
+    wn <- .cops_ai_node_watts(nd)
+    if (is.finite(wn)) watts[nm] <- wn
   }
   fmt_counts <- function(v) paste(sprintf("%s=%s", names(v), v), collapse = ",")
   lines <- c(
@@ -528,7 +540,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   if (length(watts)) {
     top <- sort(watts, decreasing = TRUE)[seq_len(min(5L, length(watts)))]
     lines <- c(lines, sprintf(
-      "  measured_node_dcmi_watts: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
+      "  node_reported_watts: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
       sum(watts) / 1000, round(mean(watts)),
       round(max(watts)), names(which.max(watts)), length(watts)))
     if (grepl("power|watt|draw|energy|consum|kw", prompt, ignore.case = TRUE))
@@ -538,7 +550,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     # "pioneer/markov03 draw" questions resolve to real numbers.
     clw <- tapply(watts, cls[names(watts)], sum)
     if (length(clw))
-      lines <- c(lines, paste("  measured_node_dcmi_watts by_cluster:",
+      lines <- c(lines, paste("  node_reported_watts by_cluster:",
         paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
   }
   # Cluster-scoped summary when the prompt names a mapped cluster.

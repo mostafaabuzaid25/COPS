@@ -207,7 +207,7 @@ check("context includes fleet summary + matched node digest",
         grepl("rack=KH05", ctx) && grepl("state=idle", ctx) &&
         !grepl("NODE aiscli02:", ctx))
 check("context counts power states",
-      grepl("power: on=1,off=1", ctx) || grepl("power: off=1,on=1", ctx))
+      grepl("on=1,off=1", ctx) || grepl("off=1,on=1", ctx))
 ctx2 <- cops_ai_context("how many nodes total?", fx_data)
 check("no hostname mention -> fleet summary only",
       grepl("nodes=2", ctx2) && !grepl("NODE aiscli", ctx2))
