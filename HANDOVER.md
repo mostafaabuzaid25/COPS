@@ -132,6 +132,15 @@ coordination.
   renders once, only the message area updates, Enter sends.
   `tests/test-ai-provider.R`: 30 checks green; live async smoke
   PONG in 2.5 s.
+  **Full-session knowledge base:** `cops_ai_context` adds a compact
+  one-line ROSTER for every collected row (compute + PDU/switch/
+  infra — all 387, ~24 KB) so fleet-wide questions resolve against
+  the whole snapshot; `request_overrides.options.num_ctx: 16384`
+  widens the ollama window to fit it.  Live verified: full-context
+  query answered "282 nodes on" (matching the fresh collection
+  count) + top DCMI consumer, cross-citing roster and aggregates —
+  28.1 s on the P100.  Trade-off: bigger prompt = slower replies;
+  async send keeps the session responsive.
   **Live evidence 2026-10-30:** ollama 0.40.13
   user-space on cops-mgm1 (CUDA v12, both P100-12GB, qwen3:4b);
   `cops_ai_chat(provider=remote, base_url=http://192.168.196.43:11434)`
