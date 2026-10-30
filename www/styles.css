@@ -1516,6 +1516,14 @@ table.dataTable thead .sorting_desc:after {
 
 .cops-vm-card-sub { display: block; margin-top: 4px; font-size: 11px; overflow-wrap: anywhere; }
 
+/* Defined-but-unenrolled guest: real data, deliberately not clickable. */
+.cops-vm-card--placeholder {
+  cursor: default;
+  border-style: dashed;
+  opacity: 0.75;
+}
+.cops-vm-card--placeholder:hover { border-color: inherit; }
+
 /* --- shiny overrides ---------------------------------------------------- */
 
 .nav-tabs { border-bottom: 1px solid var(--cops-border); }
