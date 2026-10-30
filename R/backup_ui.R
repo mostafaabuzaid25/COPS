@@ -119,13 +119,18 @@ cops_backup_server <- function(input, output, session,
     refresh(refresh() + 1L)
   }, ignoreInit = TRUE)
 
-  # Per-row Verify buttons: observe any input$cops_backup_verify__<id>.
+  # Per-row Verify buttons register ONCE per input id — without this guard
+  # every backups() refresh stacked another once=FALSE observer on the same
+  # id, so one click fired backup-verify N times (N = refresh count).
+  .obs_seen <- new.env(parent = emptyenv())
   observe({
     b <- backups()
     if (is.null(b)) return()
     for (r in (b$backups %||% list())) {
       bid <- cops_or_dash(r$backup_id, "")
       btn <- paste0("cops_backup_verify__", bid)
+      if (isTRUE(.obs_seen[[btn]])) next
+      .obs_seen[[btn]] <- TRUE
       local({
         id <- bid; nm <- btn
         observeEvent(input[[nm]], {
@@ -152,13 +157,15 @@ cops_backup_server <- function(input, output, session,
     }
   })
 
-  # Per-row manifest downloads: register one handler per backup id.
+  # Per-row manifest downloads: register one handler per backup id — once.
   observe({
     b <- backups()
     if (is.null(b)) return()
     for (r in (b$backups %||% list())) {
       bid <- cops_or_dash(r$backup_id, "")
       nm <- paste0("cops_backup_manifest__", bid)
+      if (isTRUE(.obs_seen[[nm]])) next
+      .obs_seen[[nm]] <- TRUE
       local({
         id <- bid; h <- nm
         output[[h]] <- downloadHandler(

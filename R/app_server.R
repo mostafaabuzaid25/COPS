@@ -3232,6 +3232,19 @@ server <- function(input, output, session) {
     cops_telemetry_stop()
   })
 
+  # Reclaim orphaned async-job scratch files older than any job's max
+  # timeout (600s): a session that died mid-job never saw the terminal
+  # transition that normally unlinks them.
+  tryCatch({
+    stale <- Sys.glob(file.path(
+      tempdir(), c("cops-issues-*", "cops-fetch-*")))
+    if (length(stale)) {
+      age <- as.numeric(difftime(Sys.time(), file.mtime(stale),
+                                 units = "secs"))
+      unlink(stale[age > 3600])
+    }
+  }, error = function(e) NULL)
+
   # --- topology component click -> zoomed detail callout ---------------------
 
   observeEvent(input$cops_topo_click, {
@@ -9367,6 +9380,9 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_inv_csv_preview, {
+    if (!cops_guard_capability(authenticated, session_user,
+                               "inventory:import", session,
+                               session_token)) return()
     txt <- cops_or_dash(input$cfg_inv_csv_text, "")
     if (!nzchar(txt) && !is.null(input$cfg_inv_csv_file)) {
       txt <- tryCatch(paste(readLines(input$cfg_inv_csv_file$datapath,
@@ -10734,11 +10750,32 @@ server <- function(input, output, session) {
     ))
   })
 
+  # Re-derive the open node drawer after any inventory/layout mutation —
+  # drawer-originated writes (BMC assign, RU edit, CSV import) bumped the
+  # table triggers but left node_data() stale until the next poll.  Same
+  # derivation as the row-open path, minus the modal show.
+  refresh_open_drawer <- function() {
+    if (is.null(current_node()) || is.null(node_data()))
+      return(invisible(FALSE))
+    data <- view_data()
+    nd <- if (!is.null(data)) data$nodes[[current_node()]] else NULL
+    if (is.null(nd)) return(invisible(FALSE))
+    nd <- cops_node_detail_enrich(nd, current_node())
+    node_data(nd)
+    node_data_hash(digest::digest(nd, algo = "xxhash64"))
+    sel_data(cops_sel_from_node(nd))
+    invisible(TRUE)
+  }
+
   # Every inventory mutation bumps inv_table_trigger — one observer fans
   # that out to the browser tables so the CURRENT page revalidates
   # (cursor position + selection preserved).
-  observeEvent(inv_table_trigger(), {
+  observeEvent({
+    inv_table_trigger()
+    layout_trigger()
+  }, {
     cops_paged_refresh(session, c("cfg_inventory_api_table"))
+    refresh_open_drawer()
   }, ignoreInit = TRUE)
 
   # Refresh button
@@ -12760,6 +12797,7 @@ server <- function(input, output, session) {
       if (is.null(doc)) "COPS-documentation.md" else basename(doc$path)
     },
     content = function(file) {
+      if (!isTRUE(authenticated())) stop("Not authorized")
       doc <- docs_active()
       if (is.null(doc) || !cops_fs_exists(doc$path)) stop("Documentation file is unavailable")
       if (!file.copy(doc$path, file, overwrite = TRUE)) stop("Unable to prepare Markdown download")

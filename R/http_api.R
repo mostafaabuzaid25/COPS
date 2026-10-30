@@ -384,6 +384,10 @@ cops_api_routes <- function() {
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/events/stream$",
          method = "GET", cap = "jobs:details",
          handler = cops_api_job_events_stream),
+    # Cancel/retry admit at jobs:view, then cops_api_job_action_guard
+    # enforces the job TYPE's declared capability (jobs:manage for
+    # unregistered rows) — the effective gate is always stricter than the
+    # route annotation.
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/cancel$",
          method = "POST", cap = "jobs:view", handler = cops_api_job_cancel),
     list(pat = "^/api/v1/jobs/([A-Za-z0-9._:-]{1,96})/retry$",
