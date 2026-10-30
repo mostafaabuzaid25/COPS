@@ -627,6 +627,49 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   for (h in head(hits, max_nodes))
     lines <- c(lines, cops_ai_node_digest(h, nodes[[h]]))
 
+  # WORKLOAD VIOLATIONS — pre-aggregate findings so the model never has to
+  # enumerate a long row list itself (small models mis-count and invent
+  # severities).  Placed BEFORE the large JOBS/ROSTER sections: violations
+  # are primary answer data and must survive context-budget truncation.
+  # Rows arrive already capability-filtered/user-masked.
+  wf_handled <- FALSE
+  wf <- data$workload_findings
+  if (!is.data.frame(wf) && is.list(wf) && length(wf))
+    wf <- tryCatch(do.call(rbind, lapply(wf, function(e)
+      as.data.frame(Filter(.cops_ai_scalar, e), stringsAsFactors = FALSE))),
+      error = function(e) NULL)
+  if (is.data.frame(wf) && nrow(wf)) {
+    wf_handled <- TRUE
+    agg <- function(col, n = 10L) {
+      v <- as.character(wf[[col]] %||% rep("", nrow(wf)))
+      v[!nzchar(v) | is.na(v)] <- "unknown"
+      tb <- sort(table(v), decreasing = TRUE)
+      paste(sprintf("%s=%d", names(tb), unname(tb)),
+            collapse = " ")
+    }
+    distinct <- function(col) {
+      v <- unique(as.character(wf[[col]] %||% ""))
+      length(v[nzchar(v) & !is.na(v)])
+    }
+    lines <- c(lines,
+      sprintf("WORKLOAD VIOLATIONS (%d active findings):", nrow(wf)),
+      sprintf("  total_findings=%d distinct_users=%d distinct_nodes=%d",
+              nrow(wf), distinct("user"), distinct("node")),
+      sprintf("  state: %s", agg("state")),
+      sprintf("  severity: %s", agg("severity")),
+      sprintf("  policies: %s", agg("policy_id")),
+      sprintf("  nodes: %s", agg("node")),
+      sprintf("  users: %s", agg("user")))
+    keep <- intersect(c("node", "user", "policy_id", "comm", "state",
+                        "severity", "measured", "reason", "first_seen",
+                        "last_seen"), names(wf))
+    rows <- vapply(seq_len(min(15L, nrow(wf))), function(i)
+      paste(vapply(keep, function(k)
+        sprintf("%s=%s", k, substr(as.character(wf[[k]][i]), 1L, 60L)),
+        character(1)), collapse = " "), character(1))
+    lines <- c(lines, "  newest rows:", paste0("    ", rows))
+  }
+
   # Full roster — every collected node, one compact line each, so the
   # model can answer "how many", "which nodes", "list the X" questions
   # against the complete dataset rather than the summary counts alone.
@@ -696,47 +739,6 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
           collapse = " ")
     }, character(1))
     lines <- c(lines, sprintf("INFRASTRUCTURE (%d):", length(infra)), ilines)
-  }
-
-  # WORKLOAD VIOLATIONS — pre-aggregate findings so the model never has to
-  # enumerate a long row list itself (small models mis-count and invent
-  # severities).  Rows arrive already capability-filtered/user-masked.
-  wf_handled <- FALSE
-  wf <- data$workload_findings
-  if (!is.data.frame(wf) && is.list(wf) && length(wf))
-    wf <- tryCatch(do.call(rbind, lapply(wf, function(e)
-      as.data.frame(Filter(.cops_ai_scalar, e), stringsAsFactors = FALSE))),
-      error = function(e) NULL)
-  if (is.data.frame(wf) && nrow(wf)) {
-    wf_handled <- TRUE
-    agg <- function(col, n = 10L) {
-      v <- as.character(wf[[col]] %||% rep("", nrow(wf)))
-      v[!nzchar(v) | is.na(v)] <- "unknown"
-      tb <- sort(table(v), decreasing = TRUE)
-      paste(sprintf("%s=%d", names(tb), unname(tb)),
-            collapse = " ")
-    }
-    distinct <- function(col) {
-      v <- unique(as.character(wf[[col]] %||% ""))
-      length(v[nzchar(v) & !is.na(v)])
-    }
-    lines <- c(lines,
-      sprintf("WORKLOAD VIOLATIONS (%d active findings):", nrow(wf)),
-      sprintf("  total_findings=%d distinct_users=%d distinct_nodes=%d",
-              nrow(wf), distinct("user"), distinct("node")),
-      sprintf("  state: %s", agg("state")),
-      sprintf("  severity: %s", agg("severity")),
-      sprintf("  policies: %s", agg("policy_id")),
-      sprintf("  nodes: %s", agg("node")),
-      sprintf("  users: %s", agg("user")))
-    keep <- intersect(c("node", "user", "policy_id", "comm", "state",
-                        "severity", "measured", "reason", "first_seen",
-                        "last_seen"), names(wf))
-    rows <- vapply(seq_len(min(15L, nrow(wf))), function(i)
-      paste(vapply(keep, function(k)
-        sprintf("%s=%s", k, substr(as.character(wf[[k]][i]), 1L, 60L)),
-        character(1)), collapse = " "), character(1))
-    lines <- c(lines, "  newest rows:", paste0("    ", rows))
   }
 
   # EVERYTHING ELSE — generic pass over every other top-level section of
