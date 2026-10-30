@@ -145,8 +145,8 @@ reputation:
 ai:
   provider: remote
   base_url: "http://192.168.196.43:11434"
-  model_fast: "qwen3:4b"
-  model_deep: "qwen3:4b"
+  model_fast: "qwen3:1.7b"   # fast lane — P100 decode-bound; 1.7b ~3x quicker
+  model_deep: "qwen3:4b"     # deep stays on the bigger model
   timeout_s: 60
   concurrency_limit: 4
   egress_allowed: false
