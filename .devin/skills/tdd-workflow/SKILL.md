@@ -55,7 +55,7 @@ cat("my feature tests: OK\n")
 2. Implement the minimal fix.
 3. Run the file's test + the tests of callers.
 4. For infra-touching code: mock first, then verify live on one explicitly approved node
-   (the designated test node — currently `gpu034`/`gput034`) — never straight to fleet.
+   (the designated test nodes — currently `lab1`–`lab9`) — never straight to fleet.
 
 ## Verification ladder for infra changes
 

@@ -182,11 +182,12 @@ isolated fixture paths and mock/injected agents; there is no live-node
 stage.
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
-The designated pre-release test node is `gpu034` (canonical inventory
-`gput034`, KH13 RU30, profile gpu).  Former comp tester nodes
-(`comp340`/`compt340`, `compt344`, `compt349`) are no longer test
-targets — live actions on them require the same explicit operator
-approval as any other fleet node.
+The designated pre-release test nodes are `lab1`–`lab9` (nine-node
+test lab).  Former tester designations — `gpu034`/`gput034` (now the
+`cops-mgm1` chassis) and the comp tester nodes (`comp340`/`compt340`,
+`compt344`, `compt349`) — are no longer test targets; live actions on
+any of them require the same explicit operator approval as any other
+fleet node.
 
 ### Core rule
 
@@ -1094,8 +1095,8 @@ journalctl -u cops-hpc-ops-websockify -f
   completion.
 - Tests: `tests/test-agent-identity.R`, `tests/test-agent-host-actions.R`,
   `python3 tests/test_agent.py`.
-- Designated test node: `gpu034` (canonical inventory `gput034`, KH13
-  RU30, profile gpu — `config/node_hosts.json` maps `gpu034` →
-  `gput034`).  Former comp tester nodes (`comp340`/`compt340`,
-  `compt344`, `compt349`) are no longer designated test targets — treat
-  them as ordinary fleet members requiring normal approval.
+- Designated test nodes: `lab1`–`lab9` (nine-node test lab).  Former
+  designations — `gpu034`/`gput034` (now the `cops-mgm1` chassis) and
+  `comp340`/`compt340`, `compt344`, `compt349` — are no longer
+  designated test targets; treat them as ordinary fleet members
+  requiring normal approval.
