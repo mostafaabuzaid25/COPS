@@ -566,8 +566,12 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   # Bounded to the newest max_jobs lines; commands trimmed to basename.
   # Placed before the roster so context-budget truncation trims roster
   # tail, not job records.
-  job_rows <- list()
+  fleet_q0 <- !length(hits) || grepl(
+    "node|cluster|fleet|all|list|which|how many|count|every|any|top|most|job|user|power|draw|total|idle|down|drain|gpu|pioneer|markov|smaster|run|violat",
+    tolower(prompt %||% ""))
+  job_rows <- if (isTRUE(fleet_q0)) list() else NULL
   for (nm in names(nodes)) {
+    if (is.null(job_rows)) break
     for (jb in nodes[[nm]]$jobs %||% list()) {
       if (!is.list(jb) || is.null(jb$job_id)) next
       job_rows[[length(job_rows) + 1L]] <- sprintf(
