@@ -74,7 +74,6 @@ cops_ai_assistant_server <- function(input, output, session,
       div(class = "cops-ai-messages", id = "cops-ai-messages",
         uiOutput("ai_chat_messages")),
       div(class = "cops-ai-compose",
-        selectInput("ai_chat_mode", NULL, c("fast", "deep"), width = "76px"),
         textAreaInput("ai_chat_input", NULL, rows = 2,
                       placeholder = "Ask about operations, commands, diagnostics…"),
         tags$button(id = "ai_send", type = "button",
@@ -159,7 +158,7 @@ cops_ai_assistant_server <- function(input, output, session,
     # Preflight (enabled/permission/egress/validation/queue) still runs
     # synchronously and refuses instantly; only the HTTP hop is async.
     begun <- cops_ai_chat_begin(
-      wire, mode = input$ai_chat_mode %||% "fast",
+      wire, mode = "fast",
       session = list(authenticated = TRUE,
                      user = session_user, token = session_token))
     if (isTRUE(begun$pending)) pending(begun) else .cops_ai_append_result(begun$result)

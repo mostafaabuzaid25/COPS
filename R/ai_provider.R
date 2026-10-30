@@ -404,7 +404,8 @@ cops_ai_node_digest <- function(name, nd) {
   if (!is.null(psu)) lines <- c(lines, paste("  psu:", psu))
   hot <- .cops_ai_top_temps(nd)
   if (!is.null(hot)) lines <- c(lines, paste("  hottest:", hot))
-  for (grp in c("node_telemetry", "hardware")) {
+  for (grp in c("node_telemetry", "hardware", "services", "health",
+                "utilization", "modes")) {
     g <- nd[[grp]]
     if (is.list(g))
       lines <- c(lines, paste(" ", paste0(grp, ":"),
@@ -424,8 +425,13 @@ cops_ai_node_digest <- function(name, nd) {
 #' Compact one-line-per-node roster entry — the assistant's whole-fleet
 #' index.  ~60 chars/node keeps all nodes inside a bounded context.
 .cops_ai_roster_line <- function(nm, nd) {
+  if (!is.list(nd)) return(sprintf("%s (no data)", nm))
+  ee <- function(x, d = "-") {
+    v <- as.character(x %||% d)[1L]
+    if (is.na(v) || !nzchar(v)) d else v
+  }
   st <- if (is.list(nd$slurm))
-    tolower(as.character(nd$slurm$state %||% nd$slurm$state_base %||% "-")) else "-"
+    tolower(ee(nd$slurm$state %||% nd$slurm$state_base)) else "-"
   w <- .cops_ai_dcmi_watts(nd)
   watts <- if (!is.null(w) && !is.na(w[["instantaneous"]]))
     sprintf("%dW", round(w[["instantaneous"]])) else "-"
@@ -435,9 +441,9 @@ cops_ai_node_digest <- function(name, nd) {
   flags <- paste0(if (iss) sprintf(" issues=%d", iss) else "",
                   if (sel) sprintf(" sel=%d", sel) else "",
                   if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) " gpu" else "")
-  sprintf("%s %s ssh=%s slurm=%s w=%s j=%d%s",
-          nm, as.character(nd$power %||% "?"),
-          as.character(nd$ssh_status %||% "?"), st, watts, j, flags)
+  sprintf("%s cl=%s %s ssh=%s slurm=%s w=%s j=%d%s",
+          nm, ee(nd$cluster), ee(nd$power, "?"),
+          ee(nd$ssh_status, "?"), st, watts, j, flags)
 }
 
 #' Build the context block for a prompt.  Returns "" when no data or no
@@ -445,7 +451,7 @@ cops_ai_node_digest <- function(name, nd) {
 #' Includes a FULL node roster (one compact line each) so fleet-wide
 #' questions resolve against every collected node; full digests are
 #' appended for hostnames the prompt names.
-cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 26000L) {
+cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   if (!is.list(data) || !is.list(data$nodes) || length(data$nodes) == 0L)
     return("")
   nodes <- data$nodes
@@ -487,6 +493,14 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 26000L) {
     if (grepl("power|watt|draw|energy|consum|kw", prompt, ignore.case = TRUE))
       lines <- c(lines, paste("  top_consumers:",
         paste(sprintf("%s=%dW", names(top), round(top)), collapse = " ")))
+    # Per-cluster power so "pioneer/markov/smaster draw" questions resolve.
+    clw <- tapply(watts, vapply(names(watts), function(nm) {
+      v <- as.character(nodes[[nm]]$cluster %||% "")[1L]
+      if (is.na(v) || !nzchar(v)) "unlabeled" else v
+    }, character(1)), sum)
+    if (length(clw))
+      lines <- c(lines, paste("  power_draw by_cluster:",
+        paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
   }
 
   # Entity grounding first: exact hostname mentions only — no fuzzy
@@ -503,9 +517,37 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 26000L) {
   # Full roster — every collected node, one compact line each, so the
   # model can answer "how many", "which nodes", "list the X" questions
   # against the complete dataset rather than the summary counts alone.
+  # JOBS — every collected job record: user questions ("whose jobs",
+  # "violations", "what's running on X") resolve from data, not recall.
+  # Bounded to the newest max_jobs lines; commands trimmed to basename.
+  # Placed before the roster so context-budget truncation trims roster
+  # tail, not job records.
+  job_rows <- list()
+  for (nm in names(nodes)) {
+    for (jb in nodes[[nm]]$jobs %||% list()) {
+      if (!is.list(jb) || is.null(jb$job_id)) next
+      job_rows[[length(job_rows) + 1L]] <- sprintf(
+        "%s user=%s state=%s node=%s part=%s cpus=%s gres=%s run=%s cmd=%s",
+        as.character(jb$job_id), as.character(jb$user %||% "?"),
+        as.character(jb$state %||% "?"), nm,
+        as.character(jb$partition %||% "-"), as.character(jb$cpus %||% "?"),
+        as.character(jb$gres %||% "-"), as.character(jb$runtime %||% "-"),
+        basename(as.character(jb$command %||% "-")))
+    }
+  }
+  if (length(job_rows)) {
+    max_jobs <- 80L
+    extra <- length(job_rows) - max_jobs
+    lines <- c(lines,
+      sprintf("JOBS (%d records%s):", length(job_rows),
+              if (extra > 0) sprintf(", newest %d shown", max_jobs) else ""),
+      head(unlist(job_rows), max_jobs),
+      if (extra > 0) sprintf("  ... %d more job records not shown", extra))
+  }
+
   roster <- vapply(names(nodes), function(nm)
     .cops_ai_roster_line(nm, nodes[[nm]]), character(1))
-  lines <- c(lines, "ROSTER (node power ssh slurm watts jobs):", roster)
+  lines <- c(lines, "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
 
   out <- paste(lines, collapse = "\n")
   if (nchar(out) > max_chars) out <- paste0(substr(out, 1L, max_chars), "\n[truncated]")
