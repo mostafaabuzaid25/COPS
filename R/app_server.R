@@ -2298,44 +2298,23 @@ server <- function(input, output, session) {
     rack_file <- COPS_CONFIG$racks_file
     if (nzchar(rack_file)) {
       bmc_in <- trimws(cops_or_dash(input$commission_bmc_ip, ""))
-      res <- cops_inventory_mutate(rack_file, function(inventory) {
-        # Placing an existing canonical row: carry its stored facts (BMC
-        # IP, creds, profile) into the new positioned row — live identity
-        # fields are re-applied by the mutation overlay anyway.
-        prev <- inventory[cops_inventory_match(inventory, base), , drop = FALSE]
-        keep <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
-        # Commission replaces ONE node's row — anything else leaving the
-        # frame is a defect, never a legitimate write.
-        if (nrow(keep) + nrow(prev) != nrow(inventory))
-          stop("commission refused: match mask would drop unrelated inventory rows")
-        bmc_val <- bmc_in
-        if (!nzchar(bmc_val) && nrow(prev))
-          bmc_val <- cops_or_dash(prev$bmc_ip[1], "")
-        bn <- NA_character_
-        if (nzchar(bmc_val)) bn <- cops_bmc_ip_normalize(bmc_val)
-        if (nzchar(bmc_val) && is.na(bn))
-          stop(sprintf("'%s' is not a valid BMC IP.", bmc_val))
-        if (!is.na(bn)) {
-          other_bmc <- vapply(keep$bmc_ip, cops_bmc_ip_normalize,
-                              character(1))
-          if (any(!is.na(other_bmc) & other_bmc == bn))
-            stop(sprintf("BMC IP %s is already assigned in inventory.", bn))
-          bmc_val <- bn
-        }
-        row <- data.frame(hostname = base, rack = rack,
+      # Targeted single-asset write — the canonical mutation fast path.
+      # Blank BMC/credential cells inherit the asset's stored values
+      # (the closure's prev-row carryover); strict_bmc keeps the
+      # "not a valid BMC IP" input check; cross-asset BMC claims are
+      # refused inside the write transaction.
+      res <- cops_inventory_mutate_asset(rack_file,
+        hostname = base,
+        row = list(hostname = base, rack = rack,
           ru = as.character(ru), height = as.character(height),
-          profile = node_profile, bmc_ip = bmc_val,
-          bmc_user = { bu <- trimws(cops_or_dash(input$commission_bmc_user, ""))
-                       if (nzchar(bu) || !nrow(prev)) bu else cops_or_dash(prev$bmc_user[1], "") },
-          bmc_check = { bc <- trimws(cops_or_dash(input$commission_bmc_check, ""))
-                        if (nzchar(bc) || !nrow(prev)) bc else cops_or_dash(prev$bmc_check[1], "") },
-          stringsAsFactors = FALSE)
-        for (col in COPS_INVENTORY_FILE_COLUMNS)
-          if (!col %in% names(row)) row[[col]] <- ""
-        rbind(keep, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
-      }, actor = cops_or_dash(session_user(), "operator"),
-         op = "inventory_commission",
-         create_infra = TRUE)
+          profile = node_profile, bmc_ip = bmc_in,
+          bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
+          bmc_check = trimws(cops_or_dash(input$commission_bmc_check, ""))),
+        inherit_blank = c("bmc_ip", "bmc_user", "bmc_check"),
+        strict_bmc = TRUE,
+        actor = cops_or_dash(session_user(), "operator"),
+        op = "inventory_commission",
+        create_infra = TRUE)
       if (!isTRUE(res$ok)) {
         cops_job_update(cjob, status = "failed", progress = 1,
                         message = "could not write inventory")
@@ -2518,24 +2497,19 @@ server <- function(input, output, session) {
     # if the reactive hasn't refreshed yet.
     old_name <- node
 
-    res <- cops_inventory_mutate(rack_file, function(inventory) {
-      matched <- which(cops_inventory_match(inventory, old_name) |
-                       cops_inventory_match(inventory, new_name))
-      existing <- if (length(matched)) inventory[matched[1], , drop = FALSE] else NULL
-      if (length(matched)) inventory <- inventory[-matched, , drop = FALSE]
-      row <- data.frame(hostname = new_name, rack = new_rack,
+    # Targeted single-asset write — same canonical write authority,
+    # no whole-frame rebuild.  BMC/credential facts carry over via
+    # inherit_blank; a rename into a claimed hostname conflicts inside
+    # the lock; agent-owned renames are refused by the funnel's guard.
+    res <- cops_inventory_mutate_asset(rack_file,
+      hostname = old_name,
+      row = list(hostname = new_name, rack = new_rack,
         ru = as.character(new_ru),
         height = as.character(new_height),
-        profile = tolower(new_profile),
-        bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
-        bmc_user = if (!is.null(existing)) existing$bmc_user else "",
-        bmc_check = if (!is.null(existing)) existing$bmc_check else "",
-        stringsAsFactors = FALSE)
-      for (col in COPS_INVENTORY_FILE_COLUMNS)
-        if (!col %in% names(row)) row[[col]] <- ""
-      rbind(inventory, row[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE])
-    }, actor = cops_or_dash(session_user(), "operator"),
-       op = "inventory_edit_ru")
+        profile = tolower(new_profile)),
+      inherit_blank = c("bmc_ip", "bmc_user", "bmc_check"),
+      actor = cops_or_dash(session_user(), "operator"),
+      op = "inventory_edit_ru")
     if (!isTRUE(res$ok)) {
       output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
         cops_or_dash(res$error, "Could not update inventory.")))
@@ -10903,32 +10877,27 @@ server <- function(input, output, session) {
     racks_path <- cops_racks_path()
     live_keys <- cops_inventory_live_keys()
     live_hosts <- cops_inventory_live_hosts()
-    res <- cops_inventory_mutate(racks_path, function(inventory) {
-      if (!is.null(edit_idx)) {
-        chk <- cops_inventory_snapshot_check(inventory, snapshot,
-                                             live_keys, live_hosts)
-        if (!isTRUE(chk$ok)) stop(chk$error)
-        # Live-bound rows: identity fields are the canonical row's own
-        # current values — never the staged form copy.  Operator-owned
-        # placement + credential fields come from the staged row.
-        if (isTRUE(snapshot$live_bound)) {
-          new_row$hostname <- cops_or_dash(chk$row$hostname, edit_idx)
-          new_row$profile  <- cops_or_dash(chk$row$profile, "auto")
-          new_row$bmc_ip   <- cops_or_dash(chk$row$bmc_ip, "")
-        }
-        inventory <- inventory[-chk$index, , drop = FALSE]
-      }
-      # A rename (edit) or a fresh row (add) can never collide with a
-      # hostname another writer already owns — checked against the
-      # post-removal frame, inside the lock.
-      if (cops_inventory_hostname_taken(inventory, new_row$hostname))
-        stop("CONFLICT: hostname already exists")
-      row_df <- as.data.frame(new_row[COPS_INVENTORY_FILE_COLUMNS],
-                              stringsAsFactors = FALSE)
-      rbind(inventory, row_df)
-    }, actor = cops_or_dash(session_user(), "operator"),
-       op = "inventory_row_save",
-       create_infra = TRUE)
+    # Targeted single-asset write — the canonical mutation fast path.
+    # The open-time snapshot is replayed INSIDE the lock as the
+    # expected-value/revision check; live-bound identity fields re-assert
+    # from the asset record; the add-path duplicate-hostname contract is
+    # must_create; live rows re-find their asset by the agent BMC key.
+    res <- cops_inventory_mutate_asset(racks_path,
+      hostname = if (!is.null(edit_idx)) snapshot$hostname
+                 else cops_or_dash(new_row$hostname, ""),
+      bmc_ip = if (!is.null(edit_idx) && isTRUE(snapshot$live_bound))
+        snapshot$bmc_key else NULL,
+      row = new_row,
+      expected = if (!is.null(edit_idx)) snapshot$fields else NULL,
+      expected_fields = if (isTRUE(snapshot$live_bound))
+        COPS_INVENTORY_OPERATOR_FIELDS else COPS_INVENTORY_FILE_COLUMNS,
+      live_bound = isTRUE(snapshot$live_bound),
+      live_keys = live_keys, live_hosts = live_hosts,
+      must_create = is.null(edit_idx),
+      missing_conflict = TRUE,
+      actor = cops_or_dash(session_user(), "operator"),
+      op = "inventory_row_save",
+      create_infra = TRUE)
     if (!isTRUE(res$ok)) {
       msg <- cops_or_dash(res$error, "Inventory write failed")
       if (startsWith(msg, "CONFLICT")) {
@@ -11263,8 +11232,8 @@ server <- function(input, output, session) {
                        duration = 4)
       return()
     }
-    res <- cops_inventory_mutate(racks_path, function(inventory)
-      inventory[trimws(inventory$hostname) != dev_name, , drop = FALSE],
+    res <- cops_inventory_mutate_asset(racks_path,
+      hostname = dev_name, remove = TRUE,
       actor = cops_or_dash(session_user(), "operator"),
       op = "inventory_row_delete")
     if (!isTRUE(res$ok)) {

@@ -82,6 +82,12 @@ affected SVG architecture diagrams.
 approved live node` (one node at a time, manual gate).
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
+The designated pre-release test node is `gpu034` (canonical inventory
+`gput034`, KH13 RU30, profile gpu).  Former comp tester nodes
+(`comp340`/`compt340`, `compt344`, `compt349`) are no longer test
+targets — live actions on them require the same explicit operator
+approval as any other fleet node.
+
 ## Core rule
 
 ```text

@@ -1405,7 +1405,107 @@ cops_identity_history <- function(asset_id = NULL, limit = 200L,
 #                     `bin/cops-inventory-reconcile --sync`.
 #
 # All placement writes go through cops_inventory_mutate() (lock -> DB frame
-# -> mutate -> diff/apply -> project -> queue event -> drain export).
+# -> mutate -> diff/apply -> project -> queue event -> drain export) or its
+# targeted single-asset sibling cops_inventory_mutate_asset().
+
+#' Derived inventory record for ONE asset — the same row shape
+#' cops_inventory_frame_db() builds for every asset, computed for a
+#' single canonical asset_id without hydrating the whole frame.  Used
+#' by the targeted mutation fast path for record reads, expected-value
+#' (revision) checks and post-write results.
+.cops_inventory_record <- function(con, asset_id) {
+  df <- cops_registry_query(con, "
+    SELECT a.asset_id,
+           COALESCE(NULLIF(a.inventory_name,''),
+                    NULLIF(a.canonical_hostname,''),
+                    NULLIF(a.os_hostname,''), '') hostname,
+           COALESCE(a.canonical_hostname,'') canonical_hostname,
+           COALESCE(a.os_hostname,'') os_hostname,
+           COALESCE(a.inventory_name,'') inventory_name,
+           COALESCE(p.rack,'') rack,
+           COALESCE(CAST(p.ru AS TEXT),'') ru,
+           COALESCE(CAST(p.height AS TEXT),'') height,
+           COALESCE(a.profile,'') profile,
+           COALESCE(NULLIF(a.bmc_ip_assigned,''),
+                    NULLIF(a.agent_bmc_ip,''),
+                    NULLIF(a.bmc_ip,''), '') bmc_ip,
+           COALESCE(a.agent_bmc_ip,'') agent_bmc_ip,
+           COALESCE(a.bmc_ip_assigned,'') bmc_ip_assigned,
+           COALESCE(a.bmc_ip,'') bmc_ip_mirror,
+           COALESCE(a.bmc_user,'') bmc_user,
+           COALESCE(a.bmc_check,'') bmc_check,
+           COALESCE(a.cluster,'') cluster,
+           COALESCE(a.asset_kind,'server') asset_kind,
+           COALESCE(a.lifecycle_state,'') lifecycle_state,
+           COALESCE(a.agent_id,'') agent_id
+      FROM assets a
+      LEFT JOIN rack_placements p ON p.asset_id = a.asset_id
+     WHERE a.asset_id = ?", list(asset_id))
+  if (!nrow(df)) return(NULL)
+  as.list(df[1L, , drop = FALSE])
+}
+
+#' Content-token for one record — the expected-revision contract.  Two
+#' records with the same operator-visible values carry the same token,
+#' regardless of heartbeat/update timestamps.
+cops_inventory_record_rev <- function(rec) {
+  if (is.null(rec)) return("")
+  fields <- vapply(
+    c("hostname", "rack", "ru", "height", "profile", "bmc_ip",
+      "bmc_user", "bmc_check", "lifecycle_state"),
+    function(f) cops_or_dash(rec[[f]], ""), character(1))
+  as.character(openssl::sha256(paste(fields, collapse = "\x1f")))
+}
+
+#' Targeted inventory_rows projection write for one asset — the
+#' single-row analogue of cops_inventory_rows_refresh().  Applies the
+#' same derivation (hostname coalesce, effective BMC, normalized BMC
+#' key, natural-sort key, parked-lifecycle exclusion) to one row.
+#' Returns FALSE when the write is not safely decidable per-row — a
+#' normalized-BMC collision is resolved by frame order in the full
+#' refresh, so the caller must fall back to a whole-frame rebuild —
+#' and TRUE when the projection now reflects the asset.
+.cops_inventory_row_upsert <- function(con, asset_id, now = NULL,
+                                     audit = NULL) {
+  now <- now %||% cops_registry_now()
+  rec <- .cops_inventory_record(con, asset_id)
+  parked <- is.null(rec) || !nzchar(rec$hostname) ||
+    cops_registry_str(rec$lifecycle_state) %in% COPS_ASSET_LIFECYCLE_PARKED
+  if (parked) {
+    cops_registry_exec(con,
+      "DELETE FROM inventory_rows WHERE asset_id = ?", list(asset_id))
+    return(TRUE)
+  }
+  nb <- cops_bmc_ip_normalize(rec$bmc_ip)
+  nb <- if (is.na(nb)) "" else nb
+  if (nzchar(nb)) {
+    clash <- cops_registry_query(con,
+      "SELECT asset_id FROM inventory_rows
+        WHERE bmc_ip = ? AND asset_id != ?", list(nb, asset_id))
+    if (nrow(clash)) {
+      if (!is.null(audit)) {
+        tryCatch(audit("inventory_rows_project",
+          "targeted upsert found shared normalized BMC; frame rebuild",
+          context = paste(asset_id, nb)), error = function(e) NULL)
+      }
+      return(FALSE)
+    }
+  }
+  rev <- cops_registry_query(con,
+    "SELECT COALESCE(MAX(source_revision),'') r FROM inventory_rows")$r[1]
+  cops_registry_exec(con,
+    "DELETE FROM inventory_rows WHERE asset_id = ?", list(asset_id))
+  cops_registry_exec(con,
+    "INSERT INTO inventory_rows
+       (hostname, hostname_nat, bmc_ip, bmc_user, bmc_check,
+        rack, ru, height, profile, cluster, asset_id,
+        source_revision, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    list(rec$hostname, cops_natural_key(rec$hostname), nb,
+         rec$bmc_user, rec$bmc_check, rec$rack, rec$ru, rec$height,
+         rec$profile, rec$cluster, asset_id, rev, now))
+  TRUE
+}
 
 #' Asset lifecycle state: stored lifecycle_state reconciled against the
 #' placement predicate — an asset with a placement is commissioned, a

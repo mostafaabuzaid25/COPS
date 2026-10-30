@@ -497,12 +497,21 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
   tryCatch(DBI::dbExecute(con, "PRAGMA busy_timeout = 60000"),
            error = function(e) NULL)
 
+  tm0 <- proc.time()[["elapsed"]]; timings <- list()
+  tm <- function(name) {
+    now <- proc.time()[["elapsed"]]
+    timings[[name]] <<- round((now - tm0) * 1000, 1); tm0 <<- now
+  }
+  tm("lock")
+
   frame0 <- cops_inventory_frame_db(con)
+  tm("frame_db")
   pub <- frame0[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
   before_rev <- tryCatch(cops_registry_sha256(
     cops_inventory_csv_text(pub)), error = function(e) "")
 
   mutated <- tryCatch(mutate(pub), error = function(e) e)
+  tm("mutate_cb")
   if (inherits(mutated, "error"))
     return(list(ok = FALSE, error = conditionMessage(mutated)))
   if (is.null(mutated) || !is.data.frame(mutated))
@@ -539,6 +548,7 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
                result = "warn", actor = actor, email = FALSE),
                error = function(e) NULL)
   }
+  tm("validate")
 
   assets <- cops_registry_query(con,
     "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
@@ -859,6 +869,7 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
     })
     TRUE
   }, error = function(e) e)
+  tm("apply_txn")
   if (inherits(txn, "error"))
     return(list(ok = FALSE,
                 error = paste("inventory apply failed:",
@@ -871,14 +882,18 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
   # allow_empty = TRUE here.
   tryCatch(cops_inventory_rows_refresh(con = con, force = TRUE),
            error = function(e) NULL)
+  tm("projection")
   sync <- cops_csv_sync_process(path, con = con, lock = FALSE,
                                 allow_empty = TRUE)
+  tm("csv_export")
   report$csv_exported <- isTRUE(sync$ok)
   report$changed <- nrow(mutated) != nrow(pub) ||
     !identical(cops_inventory_csv_text(pub),
                cops_inventory_csv_text(mutated)) ||
     sum(unlist(changes)) > 0L
   report <- c(report, changes)
+  tm("total")
+  report$timings_ms <- timings
   if (!isTRUE(sync$ok)) {
     tryCatch(cops_audit_log("inventory_csv_export",
              target = basename(path), result = "error",
@@ -894,6 +909,533 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
                           target = basename(path), result = "ok",
                           email = FALSE), error = function(e) NULL)
   c(list(ok = TRUE, csv_exported = TRUE), report)
+}
+
+# ---------------------------------------------------------------------------
+# Targeted single-asset mutation — the fast path of the canonical write
+# ---------------------------------------------------------------------------
+#
+# cops_inventory_mutate_asset() applies ONE record change through the
+# same write authority as cops_inventory_mutate() — same inventory lock,
+# same transaction helpers, same outbox event + export drain, same
+# placement/lifecycle/history semantics — without the whole-frame work
+# the bulk contract needs: no frame hydrate, no per-row rebind loop, no
+# staged-file validation, no full-projection rebuild.  A committed write
+# still surfaces pending export as csv_exported = FALSE, never silent
+# success.
+#
+# Resolution precedence matches the funnel's bind: a normalized BMC key
+# claims first (with exact-hostname narrowing on multi-claim), then
+# unique case-insensitive hostname/alias.  `asset_id` resolves directly.
+# With no BMC key, candidate rows are SQL-prefiltered (every claimant
+# the binder could select); WITH a BMC key the claimant set is computed
+# over all stored BMC spellings — same verdict as the full-table bind.
+#
+# `row`        named list of file-column values (hostname, rack, ru,
+#              height, profile, bmc_ip, bmc_user, bmc_check) — the
+#              replacement record, same contract as one funnel row.
+# `remove`     TRUE applies the funnel's row-removal semantics.
+# `expected`   optional named list of field values observed at edit
+#              time — each named field is compared against the CURRENT
+#              record inside the lock (the expected-revision check); a
+#              mismatch aborts with a "CONFLICT:" error so a stale editor
+#              never silently overwrites a concurrent write.
+# `expected_fields`  optional subset limiting which expected names
+#              participate (live-bound rows check operator fields only).
+# `live_bound` TRUE = live-row save semantics: hostname/profile/bmc_ip
+#              re-assert from the asset record (agent-owned), never from
+#              the staged row; `live_keys`/`live_hosts` (the freshly
+#              computed claim sets) preserve the gained/lost live-claim
+#              conflict contract.
+# `must_create` TRUE refuses when the target already resolves — the
+#              add-row duplicate-hostname contract.
+# `inherit_blank`  fields whose blank cell keeps the current value
+#              instead of clearing (commission carryover).
+cops_inventory_mutate_asset <- function(path,
+                                        asset_id = NULL,
+                                        hostname = NULL,
+                                        bmc_ip = NULL,
+                                        row = NULL,
+                                        remove = FALSE,
+                                        expected = NULL,
+                                        expected_fields = NULL,
+                                        live_bound = FALSE,
+                                        live_keys = character(0),
+                                        live_hosts = character(0),
+                                        must_create = FALSE,
+                                        inherit_blank = character(0),
+                                        missing_conflict = FALSE,
+                                        strict_bmc = FALSE,
+                                        actor = "operator",
+                                        op = "inventory_mutation",
+                                        create_infra = FALSE) {
+  timings <- list(); tm0 <- proc.time()[["elapsed"]]
+  tmark <- function(name) {
+    now <- proc.time()[["elapsed"]]
+    timings[[name]] <<- round((now - tm0) * 1000, 1); tm0 <<- now
+  }
+  fail <- function(msg) {
+    tmark("total")
+    list(ok = FALSE, changed = FALSE, csv_exported = FALSE,
+         error = msg, timings_ms = timings)
+  }
+  if (!nzchar(path %||% "")) return(fail("no path"))
+  if (exists("cops_fixture_guard", mode = "function"))
+    cops_fixture_guard(extra_paths = path)
+  lock <- cops_inventory_lock(path, timeout_s = 10)
+  if (is.null(lock)) return(fail("inventory busy"))
+  on.exit(cops_inventory_unlock(lock))
+  tmark("lock")
+
+  con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                  error = function(e) NULL)
+  if (is.null(con)) return(fail("registry unavailable"))
+  on.exit(cops_registry_close(con), add = TRUE)
+  tryCatch(DBI::dbExecute(con, "PRAGMA busy_timeout = 60000"),
+           error = function(e) NULL)
+  now <- cops_registry_now()
+
+  # --- resolve the target -------------------------------------------------
+  hn0 <- trimws(cops_or_dash(hostname, ""))
+  nb0 <- cops_bmc_ip_normalize(bmc_ip)
+  rec <- NULL; aid <- NULL
+  if (!is.null(asset_id) && nzchar(cops_or_dash(asset_id, ""))) {
+    aid <- as.character(asset_id)
+    rec <- .cops_inventory_record(con, aid)
+    if (is.null(rec)) return(fail(paste0("unmatched: ", aid)))
+  } else if (!is.na(nb0)) {
+    # BMC-keyed bind — funnel precedence: normalized BMC claims first.
+    claimants <- .cops_bmc_claimants(con, nb0)
+    if (length(claimants) == 1L) {
+      aid <- claimants
+    } else if (length(claimants) > 1L) {
+      # Multi-claimant BMC key: an exact hostname narrows, else ambiguous.
+      if (nzchar(hn0)) {
+        cl <- cops_registry_query(con, sprintf(
+          "SELECT asset_id, canonical_hostname, os_hostname,
+                  inventory_name FROM assets
+           WHERE asset_id IN (%s)",
+          paste(rep("?", length(claimants)), collapse = ",")),
+          as.list(claimants))
+        eq <- tolower(trimws(hn0))
+        nar <- cl$asset_id[
+          tolower(trimws(cl$canonical_hostname)) == eq |
+          tolower(trimws(cl$os_hostname)) == eq |
+          tolower(trimws(cl$inventory_name)) == eq]
+        if (length(nar) == 1L) aid <- nar
+      }
+      if (is.null(aid))
+        return(fail(sprintf("ambiguous: bmc_ip %s claims %d assets",
+                            nb0, length(claimants))))
+    }
+    if (is.null(aid) && nzchar(hn0)) {
+      cand <- .cops_inventory_bind_candidates(con, hn0, NULL)
+      hit <- .cops_inventory_bind_asset(con, hn0, NULL, assets = cand)
+      if (isTRUE(hit$ambiguous))
+        return(fail(paste0("ambiguous: ", hit$reason)))
+      aid <- hit$asset_id
+    }
+    if (is.null(aid)) {
+      if (!isTRUE(create_infra))
+        return(fail(if (isTRUE(missing_conflict))
+          "CONFLICT: row removed by another writer"
+          else paste0("unmatched: ",
+                      if (nzchar(hn0)) hn0 else nb0)))
+    } else {
+      if (isTRUE(must_create))
+        return(fail("CONFLICT: hostname already exists"))
+      rec <- .cops_inventory_record(con, aid)
+    }
+  } else if (nzchar(hn0)) {
+    cand <- .cops_inventory_bind_candidates(con, hn0, NULL)
+    hit <- .cops_inventory_bind_asset(con, hn0, NULL, assets = cand)
+    if (isTRUE(hit$ambiguous))
+      return(fail(paste0("ambiguous: ", hit$reason)))
+    aid <- hit$asset_id
+    if (!is.null(aid)) {
+      if (isTRUE(must_create))
+        return(fail("CONFLICT: hostname already exists"))
+      rec <- .cops_inventory_record(con, aid)
+    } else if (!isTRUE(create_infra)) {
+      return(fail(if (isTRUE(missing_conflict))
+        "CONFLICT: row removed by another writer"
+        else paste0("unmatched: ", hn0)))
+    }
+  } else {
+    return(fail("no target: asset_id, hostname or bmc_ip required"))
+  }
+  tmark("resolve")
+
+  # --- create_infra: seed the agent-less asset like the funnel ----------
+  created <- FALSE
+  if (is.null(rec) && isTRUE(create_infra)) {
+    row <- row %||% list()
+    if (!nzchar(hn0)) hn0 <- trimws(as.character(row$hostname %||% ""))
+    if (!nzchar(hn0)) return(fail("invalid row: blank hostname"))
+    aid <- cops_asset_new_id(seed = paste0("infra:", tolower(hn0)))
+    nb <- cops_bmc_ip_normalize(row$bmc_ip)
+    cops_registry_upsert_asset(list(
+      asset_id = aid, inventory_name = hn0, canonical_hostname = hn0,
+      profile = if (exists("cops_profile_normalize"))
+        cops_profile_normalize(row$profile) else row$profile,
+      bmc_ip = if (is.na(nb)) row$bmc_ip else nb,
+      bmc_ip_assigned = if (is.na(nb)) cops_or_dash(row$bmc_ip, "") else nb,
+      bmc_ip_assigned_at = now, bmc_ip_assigned_by = actor,
+      bmc_user = row$bmc_user, bmc_check = row$bmc_check,
+      asset_kind = "infra", lifecycle_state = "discovered",
+      status = "inventory_only"), con = con)
+    rec <- .cops_inventory_record(con, aid)
+    created <- TRUE
+    tmark("create_infra")
+  }
+
+  # --- expected-value check (the revision contract) ----------------------
+  if (!is.null(expected) && length(expected)) {
+    fields <- names(expected)
+    if (!is.null(expected_fields))
+      fields <- intersect(fields, expected_fields)
+    for (f in fields) {
+      cur <- cops_or_dash(as.character(rec[[f]] %||% ""), "")
+      if (!identical(cur,
+                     cops_or_dash(as.character(expected[[f]] %||% ""), "")))
+        return(fail(paste0("CONFLICT: row changed since opened (", f, ")")))
+    }
+  }
+  # Live-claim boundary — the same contract cops_inventory_snapshot_check
+  # enforces against the frame.  Runs unconditionally: empty claim sets
+  # mean "not live", which is exactly what a stale live-bound snapshot
+  # must conflict against.
+  nb_claim <- cops_bmc_ip_normalize(rec$agent_bmc_ip)
+  if (is.na(nb_claim)) nb_claim <- cops_bmc_ip_normalize(rec$bmc_ip)
+  claim <- (!is.na(nb_claim) && nb_claim %in% live_keys) ||
+    (is.na(nb_claim) &&
+     tolower(trimws(rec$hostname)) %in% live_hosts)
+  if (isTRUE(live_bound) && !claim)
+    return(fail(paste0("CONFLICT: row is no longer live-bound; ",
+                       "identity fields are now operator-managed")))
+  if (!isTRUE(live_bound) && claim)
+    return(fail(paste0("CONFLICT: row became live-bound; hostname, ",
+                       "profile and BMC are now agent-owned")))
+  tmark("expected_check")
+
+  row <- row %||% list()
+  if (isTRUE(live_bound)) {
+    row$hostname <- cops_or_dash(rec$hostname, "")
+    row$profile  <- cops_or_dash(rec$profile, "auto")
+    row$bmc_ip   <- cops_or_dash(rec$bmc_ip, "")
+  }
+  for (f in inherit_blank) {
+    v <- row[[f]] %||% ""
+    if (!nzchar(trimws(as.character(v))))
+      row[[f]] <- cops_or_dash(rec[[f]], "")
+  }
+
+  # --- the write: one transaction, same helpers as the funnel ------------
+  report <- list(placed = 0L, unplaced = 0L, updated = 0L,
+                 created = if (created) 1L else 0L,
+                 removed = 0L, racks = 0L)
+  placement_dirty <- FALSE
+  txn <- tryCatch({
+    DBI::dbWithTransaction(con, {
+      placed_now <- nrow(cops_registry_query(con,
+        "SELECT 1 FROM rack_placements WHERE asset_id = ?",
+        list(aid))) > 0L
+      cur_lc <- tolower(cops_registry_str(rec$lifecycle_state))
+
+      if (isTRUE(remove)) {
+        n_rm <- cops_registry_exec(con,
+          "DELETE FROM rack_placements WHERE asset_id = ?",
+          list(aid))
+        if (isTRUE(n_rm > 0L)) placement_dirty <- TRUE
+        # A parked asset is never resurrected by a row removal — only
+        # cops_asset_recommission() brings it back.
+        if (!cur_lc %in% COPS_ASSET_LIFECYCLE_PARKED) {
+          newst <- if (identical(cops_registry_str(rec$asset_kind),
+                                 "server") &&
+                       nzchar(cops_registry_str(rec$agent_id)))
+            "discovered" else "decommissioned"
+          report$removed <- report$removed + 1L
+          if (exists(".cops_asset_history_row", mode = "function"))
+            tryCatch(.cops_asset_history_row(con, aid,
+              "removed_from_inventory",
+              list(hostname = cops_or_dash(rec$hostname, ""),
+                   lifecycle_state = newst),
+              actor, "", now), error = function(e) NULL)
+          .cops_lifecycle_set_tx(con, aid, newst, actor,
+                                 paste0(op, " — row removed"), now,
+                                 queue_event = FALSE)
+        }
+      } else {
+
+      hn <- trimws(as.character(row$hostname %||% ""))
+      if (!nzchar(hn)) stop("invalid row: blank hostname")
+      kind <- tolower(cops_or_dash(rec$asset_kind, "server"))
+      cur_hn <- cops_or_dash(rec$inventory_name, "")
+      if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(rec$canonical_hostname, "")
+      if (!nzchar(cur_hn)) cur_hn <- cops_or_dash(rec$os_hostname, "")
+
+      if (!identical(tolower(hn), tolower(cur_hn))) {
+        if (identical(kind, "server"))
+          stop(sprintf(
+            "%s: hostname is agent-owned for server assets (asset %s)",
+            hn, aid))
+        clash <- .cops_inventory_bind_candidates(con, hn, NULL)
+        clash <- clash[clash$asset_id != aid, , drop = FALSE]
+        if (nrow(clash)) stop("CONFLICT: hostname already exists")
+        cops_registry_upsert_asset(list(asset_id = aid,
+          canonical_hostname = hn, inventory_name = hn), con = con)
+        if (exists(".cops_asset_history_row", mode = "function"))
+          tryCatch(.cops_asset_history_row(con, aid, "hostname_changed",
+            list(hostname = hn, lifecycle_state =
+                   cops_or_dash(rec$lifecycle_state, "")),
+            actor, "", now), error = function(e) NULL)
+      }
+      # (rename writes both name columns, same as the funnel)
+
+      # Operator-editable fields -> asset (funnel semantics: blank
+      # profile keeps current; blank/invalid BMC clears the operator
+      # assignment, never the agent-reported value).
+      upd <- list(asset_id = aid)
+      row_prof <- trimws(as.character(row$profile %||% ""))
+      cur_prof <- cops_or_dash(rec$profile, "")
+      if (nzchar(row_prof)) {
+        np <- if (exists("cops_profile_normalize"))
+          cops_profile_normalize(row_prof) else row_prof
+        if (!identical(np, cur_prof)) upd$profile <- np
+      }
+      cell_bmc <- trimws(as.character(row$bmc_ip %||% ""))
+      nb <- cops_bmc_ip_normalize(cell_bmc)
+      if (isTRUE(strict_bmc) && nzchar(cell_bmc) && is.na(nb))
+        stop(sprintf("'%s' is not a valid BMC IP.", cell_bmc))
+      ag_bmc <- cops_bmc_ip_normalize(rec$agent_bmc_ip)
+      op_bmc <- cops_bmc_ip_normalize(rec$bmc_ip_mirror)
+      asg <- cops_bmc_ip_normalize(cops_or_dash(rec$bmc_ip_assigned, ""))
+      if (is.na(asg)) asg <- op_bmc
+      eff_bmc <- asg
+      if (is.na(eff_bmc)) eff_bmc <- ag_bmc
+      if (is.na(eff_bmc)) eff_bmc <- op_bmc
+      cell_unchanged <- !is.na(nb) && !is.na(eff_bmc) &&
+        identical(nb, eff_bmc)
+      if (!is.na(nb) && !cell_unchanged) {
+        if (!is.na(ag_bmc) && !identical(nb, ag_bmc) &&
+            (is.na(asg) || !identical(nb, asg)))
+          stop(sprintf(paste0(
+            "%s: bmc_ip %s conflicts with agent-reported %s — assign ",
+            "an override via the BMC-assignment API, not the row cell"),
+            hn, nb, ag_bmc))
+        others <- .cops_bmc_claimants(con, nb)
+        others <- others[others != aid]
+        if (length(others))
+          stop(sprintf("%s: bmc_ip %s is already claimed by asset %s",
+                       hn, nb, others[1]))
+        if (is.na(asg) || !identical(nb, asg) ||
+            is.na(op_bmc) || !identical(nb, op_bmc)) {
+          upd$bmc_ip <- nb
+          upd$bmc_ip_assigned <- nb
+          upd$bmc_ip_assigned_at <- now
+          upd$bmc_ip_assigned_by <- actor
+          upd$bmc_ip_verified_at <-
+            if (!is.na(ag_bmc) && identical(nb, ag_bmc)) now else ""
+        }
+      } else if (is.na(nb) && !is.na(asg)) {
+        upd$bmc_ip <- ""
+        upd$bmc_ip_assigned <- ""
+        upd$bmc_ip_assigned_at <- ""
+        upd$bmc_ip_assigned_by <- ""
+        upd$bmc_ip_verified_at <- ""
+      }
+      for (f in c("bmc_user", "bmc_check")) {
+        nv <- trimws(as.character(row[[f]] %||% ""))
+        if (!identical(nv, cops_or_dash(rec[[f]], ""))) upd[[f]] <- nv
+      }
+      if (length(upd) > 1L) {
+        cops_registry_upsert_asset(upd, con = con)
+        report$updated <- report$updated + 1L
+      }
+
+      # Placement — same branch logic, same parked guard, same helper.
+      rack <- trimws(as.character(row$rack %||% ""))
+      ru <- trimws(as.character(row$ru %||% ""))
+      if (nzchar(rack) && nzchar(ru)) {
+        if (cur_lc %in% COPS_ASSET_LIFECYCLE_PARKED)
+          stop(sprintf("%s: asset %s is %s — recommission before placing",
+                       hn, aid, cur_lc))
+        ru_i <- suppressWarnings(as.integer(ru))
+        h_i <- suppressWarnings(as.integer(
+          as.character(row$height %||% "")))
+        if (is.na(ru_i))
+          stop(sprintf(
+            "%s: non-integer ru '%s' (bay-shaped placements are not supported)",
+            hn, ru))
+        if (is.na(h_i) || h_i < 1L) h_i <- 1L
+        rk <- cops_registry_query(con,
+          "SELECT height FROM racks WHERE rack = ?", list(rack))
+        if (nrow(rk)) {
+          rk_h <- suppressWarnings(as.integer(rk$height[1]))
+          if (!is.na(rk_h) && rk_h > 0L && ru_i > rk_h)
+            stop(sprintf(
+              "%s: U%d exceeds registered %s height %d",
+              hn, ru_i, rack, rk_h))
+        }
+        ps <- .cops_placement_set_tx(con, aid, rack, ru_i, h_i,
+                                     actor, op, now,
+                                     queue_event = FALSE)
+        if (!isTRUE(ps$ok))
+          stop(sprintf("%s: RU span %s U%d-%d overlaps %s", hn, rack,
+                       ru_i - h_i + 1L, ru_i,
+                       paste(ps$conflict, collapse = ",")))
+        report$placed <- report$placed + 1L
+        # Only a real placement delta queues the export — and only a
+        # real delta writes history (no redundant audit for re-asserts).
+        if (isTRUE(ps$changed)) {
+          placement_dirty <- TRUE
+          if (exists(".cops_asset_history_row", mode = "function"))
+            tryCatch(.cops_asset_history_row(con, aid,
+              if (placed_now) "rack_moved" else "commissioned",
+              list(hostname = hn, rack = rack, ru = ru,
+                   height = as.character(row$height %||% ""),
+                   lifecycle_state = "commissioned"),
+              actor, "", now), error = function(e) NULL)
+        }
+        .cops_lifecycle_set_tx(con, aid, "commissioned", actor,
+                               op, now, queue_event = FALSE)
+      } else if (placed_now) {
+        cops_registry_exec(con,
+          "DELETE FROM rack_placements WHERE asset_id = ?",
+          list(aid))
+        report$unplaced <- report$unplaced + 1L
+        placement_dirty <- TRUE
+        if (exists(".cops_asset_history_row", mode = "function"))
+          tryCatch(.cops_asset_history_row(con, aid,
+            "removed_from_inventory",
+            list(hostname = hn, lifecycle_state = "discovered"),
+            actor, "", now), error = function(e) NULL)
+        .cops_lifecycle_set_tx(con, aid, "discovered", actor, op, now,
+                               queue_event = FALSE)
+      } else if (cur_lc %in% c("", "active")) {
+        .cops_lifecycle_set_tx(con, aid, "discovered", actor,
+                               paste0(op, " — unplaced"), now,
+                               queue_event = FALSE)
+      }
+
+      } # end else (non-remove)
+
+      if (placement_dirty)
+        .cops_csv_sync_event_tx(con, path, actor, op)
+      invisible(TRUE)
+    })
+    TRUE
+  }, error = function(e) e)
+  tmark("apply_txn")
+  if (inherits(txn, "error"))
+    return(fail(conditionMessage(txn)))
+
+  # --- projection: targeted upsert, full-refresh fallback on collision ---
+  audit <- function(action, reason, context = "")
+    tryCatch(cops_audit_log(action, target = context,
+             reason = reason, result = "info",
+             actor = actor, email = FALSE), error = function(e) NULL)
+  proj_ok <- tryCatch(
+    .cops_inventory_row_upsert(con, aid, now = now, audit = audit),
+    error = function(e) FALSE)
+  if (!isTRUE(proj_ok))
+    tryCatch(cops_inventory_rows_refresh(con = con, force = TRUE),
+             error = function(e) NULL)
+  tmark("projection")
+
+  # --- durable outbox drain (same as the funnel) --------------------------
+  sync <- cops_csv_sync_process(path, con = con, lock = FALSE,
+                                allow_empty = TRUE)
+  tmark("csv_export")
+  csv_exported <- if (placement_dirty) isTRUE(sync$ok) else TRUE
+  if (!csv_exported)
+    tryCatch(cops_audit_log("inventory_csv_export",
+             target = basename(path), result = "error",
+             reason = cops_or_dash(sync$error, "unknown"),
+             actor = actor, email = FALSE), error = function(e) NULL)
+  tryCatch(cops_audit_log(op, actor = actor,
+                          target = basename(path), result = "ok",
+                          email = FALSE), error = function(e) NULL)
+  rec2 <- .cops_inventory_record(con, aid)
+  tmark("total")
+  c(list(ok = TRUE, changed = TRUE,
+         csv_exported = csv_exported,
+         error = if (!csv_exported)
+           sprintf("placement saved; racks.csv export FAILED: %s",
+                   cops_or_dash(sync$error, "unknown")) else NULL,
+         asset_id = aid,
+         hostname = cops_or_dash(rec2$hostname, ""),
+         placement = list(rack = cops_or_dash(rec2$rack, ""),
+                          ru = cops_or_dash(rec2$ru, ""),
+                          height = cops_or_dash(rec2$height, "")),
+         revision = cops_inventory_record_rev(rec2),
+         timings_ms = timings), report)
+}
+
+#' Asset_ids whose normalized BMC identity equals `nb` across any of the
+#' three stored BMC columns — the claimant set the funnel's bind scans
+#' for, computed by normalizing only the DISTINCT stored spellings.
+.cops_bmc_claimants <- function(con, nb) {
+  df <- cops_registry_query(con,
+    "SELECT asset_id, agent_bmc_ip, bmc_ip, bmc_ip_assigned FROM assets
+      WHERE COALESCE(agent_bmc_ip,'') != ''
+         OR COALESCE(bmc_ip,'') != ''
+         OR COALESCE(bmc_ip_assigned,'') != ''")
+  if (!nrow(df)) return(character(0))
+  vals <- unique(c(as.character(df$agent_bmc_ip),
+                   as.character(df$bmc_ip),
+                   as.character(df$bmc_ip_assigned)))
+  vals <- vals[!is.na(vals) & nzchar(vals)]
+  if (!length(vals)) return(character(0))
+  norm <- vapply(vals, cops_bmc_ip_normalize, character(1),
+                 USE.NAMES = TRUE)
+  hitv <- names(norm)[!is.na(norm) & norm == nb]
+  if (!length(hitv)) return(character(0))
+  unique(df$asset_id[df$agent_bmc_ip %in% hitv |
+                     df$bmc_ip %in% hitv |
+                     df$bmc_ip_assigned %in% hitv])
+}
+
+#' Candidate rows for a targeted hostname bind — every asset the binder
+#' could claim by name or alias (any name column, or an active alias).
+#' The frame carries the same columns a full scan feeds
+#' .cops_inventory_bind_asset(), so verdicts are identical.
+.cops_inventory_bind_candidates <- function(con, hostname = NULL,
+                                            bmc_ip = NULL) {
+  hn <- tolower(trimws(cops_or_dash(hostname, "")))
+  nb <- cops_bmc_ip_normalize(bmc_ip)
+  nb <- if (is.na(nb)) "" else nb
+  raw <- trimws(cops_or_dash(bmc_ip, ""))
+  where <- character(0); params <- list()
+  if (nzchar(hn)) {
+    where <- c(where, "(lower(TRIM(COALESCE(canonical_hostname,''))) = ?
+                       OR lower(TRIM(COALESCE(inventory_name,''))) = ?
+                       OR lower(TRIM(COALESCE(os_hostname,''))) = ?
+                       OR asset_id IN (SELECT asset_id FROM aliases
+                         WHERE active = 1 AND lower(TRIM(alias)) = ?))")
+    params <- c(params, list(hn, hn, hn, hn))
+  }
+  for (v in unique(c(nb, raw)[nzchar(c(nb, raw))])) {
+    where <- c(where, "(lower(TRIM(COALESCE(agent_bmc_ip,''))) = ?
+                       OR lower(TRIM(COALESCE(bmc_ip,''))) = ?
+                       OR lower(TRIM(COALESCE(bmc_ip_assigned,''))) = ?)")
+    params <- c(params, list(tolower(v), tolower(v), tolower(v)))
+  }
+  empty <- data.frame(asset_id = character(0),
+    canonical_hostname = character(0), os_hostname = character(0),
+    inventory_name = character(0), agent_bmc_ip = character(0),
+    bmc_ip = character(0), bmc_ip_assigned = character(0),
+    bmc_user = character(0), bmc_check = character(0),
+    profile = character(0), cluster = character(0),
+    asset_kind = character(0), lifecycle_state = character(0),
+    agent_id = character(0), stringsAsFactors = FALSE)
+  if (!length(where)) return(empty)
+  cops_registry_query(con, sprintf(
+    "SELECT asset_id, canonical_hostname, os_hostname, inventory_name,
+            agent_bmc_ip, bmc_ip, bmc_ip_assigned, bmc_user, bmc_check,
+            profile, cluster, asset_kind, lifecycle_state, agent_id
+       FROM assets WHERE %s",
+    paste(where, collapse = " OR ")), params)
 }
 
 #' Coalesced sync entry point — call freely from heartbeat/enroll/tick

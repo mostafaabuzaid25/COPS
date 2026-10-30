@@ -182,6 +182,12 @@ isolated fixture paths and mock/injected agents; there is no live-node
 stage.
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
+The designated pre-release test node is `gpu034` (canonical inventory
+`gput034`, KH13 RU30, profile gpu).  Former comp tester nodes
+(`comp340`/`compt340`, `compt344`, `compt349`) are no longer test
+targets — live actions on them require the same explicit operator
+approval as any other fleet node.
+
 ### Core rule
 
 ```text
@@ -253,6 +259,9 @@ Rscript --vanilla tests/test-http-api.R          # in-process /api/v1 incl. job 
 Rscript --vanilla tests/test-pagination.R        # keyset cursor contract
 Rscript --vanilla tests/test-p3-scale.R          # 2k-asset/100k-job cursor + aggregate benchmark
 Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runtime racks.csv writes
+Rscript --vanilla tests/test-inventory-fastpath.R # targeted single-asset mutation contract
+Rscript --vanilla tests/test-inventory-mutation-perf.R # 500/2k/10k save-latency benchmark
+bash tests/test-iso-stage.sh                     # ISO staging: dev-worktree reflected in payload
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
 Rscript --vanilla tests/test-workload-policy.R    # login-node workload engine: config, classify, findings, notify, masking, prune
 Rscript --vanilla tests/test-workload-api.R       # in-process /api/v1/workloads permission matrix + masked/reveal readers
@@ -1085,5 +1094,8 @@ journalctl -u cops-hpc-ops-websockify -f
   completion.
 - Tests: `tests/test-agent-identity.R`, `tests/test-agent-host-actions.R`,
   `python3 tests/test_agent.py`.
-- comp340 (comp340t) is enrolled: asset `node-c7a93f5b`, profile compute,
-  agent serves mTLS on :3835, heartbeat lands in the registry.
+- Designated test node: `gpu034` (canonical inventory `gput034`, KH13
+  RU30, profile gpu — `config/node_hosts.json` maps `gpu034` →
+  `gput034`).  Former comp tester nodes (`comp340`/`compt340`,
+  `compt344`, `compt349`) are no longer designated test targets — treat
+  them as ordinary fleet members requiring normal approval.

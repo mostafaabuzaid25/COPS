@@ -61,7 +61,7 @@ Suggested invocation:
 ```bash
 COPS_FULL_CLICK_TEST=1 \
 COPS_DESTRUCTIVE_UI_TESTS=1 \
-COPS_TEST_NODE_ALLOWLIST="testnode1,testnode2" \
+COPS_TEST_NODE_ALLOWLIST="gput034" \
 ./bin/cops-ui-verify --full-click --test-nodes
 ```
 

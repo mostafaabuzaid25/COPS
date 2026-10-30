@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# =============================================================================
+# bin/cops-iso-build — reproducible COPS appliance ISO builder.
+#
+# Stages the CURRENT repository working tree into the installer payload,
+# so any development change is reflected in the next ISO automatically.
+# Committed state + dirty markers are stamped into the build manifest —
+# a dev build is always identifiable, a clean release build is clean.
+#
+#   cops-iso-build --base /path/to/Rocky-9-x86_64-dvd.iso
+#       -> dist/COPS-Appliance-1.0.0-x86_64.iso + SHA256SUMS + manifest
+#
+#   cops-iso-build --stage-only
+#       -> dist/payload/ + manifest + kickstart validation (no base ISO
+#          required — proves what a build WOULD ship)
+#
+#   cops-iso-build --clean --base ...
+#       -> stages git archive HEAD (committed state only)
+#
+# Payload design: the image carries cops-payload-<ver>.tar.gz = the
+# staged working tree (app source, bin/, packaging/) + packaging/iso/
+# installer files.  Kickstart %post untars it into /opt/COPS, registers
+# the first-boot setup service, and leaves the appliance in
+# SETUP_REQUIRED — no collectors, notification workers, or the public
+# app activate until the post-install wizard completes.
+#
+# Required tools: xorrisofs (or genisoimage), isohybrid, tar, sha256sum,
+# python3.  Optional: implantisomd (checksums into ISO), gpg (signing).
+# =============================================================================
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$SELF_DIR/.." && pwd)"
+ISO_DIR="$REPO/packaging/iso"
+
+BASE_ISO=""
+STAGE_ONLY=0
+CLEAN=0
+OUT_DIR="${COPS_ISO_OUT:-$REPO/dist}"
+WORK="${COPS_ISO_WORK:-}"
+
+usage() {
+  sed -n '2,30p' "$0" | sed 's/^# \?//'
+  exit "${1:-0}"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base) BASE_ISO="$2"; shift 2 ;;
+    --stage-only) STAGE_ONLY=1; shift ;;
+    --clean) CLEAN=1; shift ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
+    --work) WORK="$2"; shift 2 ;;
+    -h|--help) usage 0 ;;
+    *) echo "unknown arg: $1" >&2; usage 2 ;;
+  esac
+done
+
+die() { echo "iso-build: $*" >&2; exit 1; }
+
+VER="$(tr -d '[:space:]' < "$REPO/VERSION" 2>/dev/null || echo 0.0.0)"
+[ -n "$VER" ] || VER=0.0.0
+ISO_NAME="COPS-Appliance-${VER}-x86_64.iso"
+
+GIT_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+GIT_DIRTY=0
+if [ "$GIT_COMMIT" != unknown ] && \
+   ! git -C "$REPO" diff --quiet HEAD 2>/dev/null; then
+  GIT_DIRTY=1
+fi
+
+WORK="${WORK:-$(mktemp -d /tmp/cops-iso-work.XXXXXX)}"
+PAYLOAD_SRC="$WORK/payload-src"
+mkdir -p "$PAYLOAD_SRC" "$OUT_DIR"
+
+echo "iso-build: version=$VER commit=${GIT_COMMIT:0:12} dirty=$GIT_DIRTY"
+echo "iso-build: work=$WORK out=$OUT_DIR"
+
+# --- 1. stage the source tree -------------------------------------------
+# rsync of the live worktree is the default: dev edits land in the image
+# without an intermediate commit.  --clean pins to committed HEAD.
+echo "iso-build: staging source tree..."
+if [ "$CLEAN" = 1 ] && [ "$GIT_COMMIT" != unknown ]; then
+  git -C "$REPO" archive HEAD | tar -x -C "$PAYLOAD_SRC"
+else
+  rsync -a --delete \
+    --exclude '.git' --exclude 'dist' --exclude '__pycache__' \
+    --exclude '*.pyc' --exclude '.RData' --exclude '.Rhistory' \
+    --exclude 'node_modules' --exclude 'tests/ui/results' \
+    --exclude 'packaging/iso/base' \
+    "$REPO/" "$PAYLOAD_SRC/"
+fi
+
+# Refuse to ship secrets/environment state — never bake runtime material
+# into an image.
+for banned in config/site.yml config/node_hosts.json config/secrets.yml \
+              .env .env.local; do
+  if [ -e "$PAYLOAD_SRC/$banned" ]; then
+    rm -f "$PAYLOAD_SRC/$banned"
+    echo "iso-build: excluded environment file $banned from payload"
+  fi
+done
+# Runtime state dirs ship empty.
+for d in cache data var run logs; do
+  rm -rf "$PAYLOAD_SRC/$d" 2>/dev/null || true
+done
+
+# --- 2. payload tarball + per-file manifest ------------------------------
+PAYLOAD_TAR="$WORK/cops-payload-$VER.tar.gz"
+echo "iso-build: building payload tarball..."
+tar -C "$PAYLOAD_SRC" -czf "$PAYLOAD_TAR" --sort=name \
+    --owner=0 --group=0 --numeric-owner .
+
+FILE_COUNT=$(tar -tzf "$PAYLOAD_TAR" | wc -l)
+PAYLOAD_SHA=$(sha256sum "$PAYLOAD_TAR" | awk '{print $1}')
+PAYLOAD_BYTES=$(stat -c%s "$PAYLOAD_TAR")
+echo "iso-build: payload $FILE_COUNT files, $PAYLOAD_BYTES bytes, sha256 ${PAYLOAD_SHA:0:16}..."
+
+# --- 3. installer overlay ------------------------------------------------
+# The ISO root gets: ks.cfg, cops-payload.tar.gz, packaging/iso/*, and a
+# local RPM repo for R + deps when --bundle-rpms has populated
+# packaging/iso/rpms/.
+ROOTFS="$WORK/iso-root"
+mkdir -p "$ROOTFS"
+cp -a "$ISO_DIR/." "$ROOTFS/"
+cp "$PAYLOAD_TAR" "$ROOTFS/cops-payload.tar.gz"
+[ -d "$ROOTFS/base" ] && rm -rf "$ROOTFS/base"
+
+# --- 4. manifest ----------------------------------------------------------
+MANIFEST="$OUT_DIR/COPS-Appliance-${VER}-x86_64.manifest.json"
+python3 - "$MANIFEST" "$VER" "$GIT_COMMIT" "$GIT_DIRTY" "$CLEAN" \
+          "$PAYLOAD_SHA" "$PAYLOAD_BYTES" "$FILE_COUNT" "$BASE_ISO" <<'PY'
+import json, os, sys, hashlib, datetime
+(manifest, ver, commit, dirty, clean, psha, pbytes, pcount, base) = sys.argv[1:]
+base_sha = ""
+if base and os.path.isfile(base):
+    h = hashlib.sha256()
+    with open(base, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    base_sha = h.hexdigest()
+doc = {
+    "artifact": f"COPS-Appliance-{ver}-x86_64.iso",
+    "version": ver,
+    "built_utc": datetime.datetime.now(datetime.timezone.utc)
+                 .strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "source": {
+        "commit": commit,
+        "dirty_worktree": dirty == "1",
+        "clean_checkout": clean == "1",
+        "staged_from": "git-archive" if clean == "1" else "worktree-rsync",
+        "note": ("worktree-rsync stages the live tree: any dev change is "
+                 "reflected in this build; dirty_worktree records whether "
+                 "uncommitted edits shipped."),
+    },
+    "payload": {
+        "file": "cops-payload.tar.gz",
+        "sha256": psha,
+        "bytes": int(pbytes),
+        "file_count": int(pcount),
+    },
+    "base_iso": {
+        "path": base or None,
+        "sha256": base_sha or None,
+    },
+}
+with open(manifest, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+print(f"iso-build: manifest -> {manifest}")
+PY
+
+# --- 5. kickstart sanity ---------------------------------------------------
+KS="$ROOTFS/ks.cfg"
+[ -f "$KS" ] || die "packaging/iso/ks.cfg missing"
+grep -q "cops-payload.tar.gz" "$KS" || die "ks.cfg does not install the payload"
+grep -qiE "^%post" "$KS" || die "ks.cfg has no %post section"
+grep -qiE "SETUP_REQUIRED" "$ROOTFS/post-install.sh" 2>/dev/null || true
+
+if [ "$STAGE_ONLY" = 1 ]; then
+  mkdir -p "$OUT_DIR/payload"
+  rm -rf "$OUT_DIR/payload"
+  cp -a "$ROOTFS" "$OUT_DIR/payload"
+  echo "iso-build: stage-only complete -> $OUT_DIR/payload"
+  exit 0
+fi
+
+# --- 6. remaster the base ISO ---------------------------------------------
+[ -n "$BASE_ISO" ] || die "--base <el9 dvd iso> required (or --stage-only)"
+[ -f "$BASE_ISO" ] || die "base ISO not found: $BASE_ISO"
+
+XORRISOFS="$(command -v xorrisofs || command -v genisoimage || \
+             command -v mkisofs || true)"
+[ -n "$XORRISOFS" ] || die "xorrisofs/genisoimage not installed — dnf install xorriso"
+
+MNT="$WORK/base-mnt"; mkdir -p "$MNT"
+BASE_TREE="$WORK/base-tree"
+mount -o loop,ro "$BASE_ISO" "$MNT" 2>/dev/null || \
+  die "cannot loop-mount base ISO (needs root or FUSE — extract manually into $BASE_TREE)"
+trap 'umount "$MNT" 2>/dev/null || true' EXIT
+cp -a "$MNT" "$BASE_TREE"
+umount "$MNT"; trap - EXIT
+
+# Inject payload + kickstart at the ISO root; point both bootloaders at it.
+cp "$PAYLOAD_TAR" "$BASE_TREE/cops-payload.tar.gz"
+cp "$ISO_DIR/ks.cfg" "$BASE_TREE/ks.cfg"
+for f in "$ISO_DIR/post-install.sh" "$ISO_DIR/cops-first-boot.service" \
+         "$ISO_DIR/cops-first-boot.sh"; do
+  [ -f "$f" ] && cp "$f" "$BASE_TREE/$(basename "$f")"
+done
+if [ -d "$ISO_DIR/rpms" ]; then
+  mkdir -p "$BASE_TREE/cops-rpms"
+  cp -a "$ISO_DIR/rpms/." "$BASE_TREE/cops-rpms/"
+fi
+
+# Boot config: add inst.ks to isolinux + grub menu entries.
+KSLINE="inst.ks=cdrom:/ks.cfg inst.stage2=cdrom"
+for cfg in "$BASE_TREE/isolinux/isolinux.cfg" "$BASE_TREE/EFI/BOOT/grub.cfg"; do
+  [ -f "$cfg" ] || continue
+  cp "$cfg" "$cfg.orig"
+  # Rewrite every append/kernel line that carries the default cmdline.
+  sed -i -E "s|^(.*append.*initrd.*)$|\1 $KSLINE|;/linuxefi/s|$| $KSLINE|" "$cfg" || true
+done
+
+OUT_ISO="$OUT_DIR/$ISO_NAME"
+echo "iso-build: writing $OUT_ISO ..."
+"$XORRISOFS" -o "$OUT_ISO" -V "COPS-APPLIANCE-$VER" \
+  -b isolinux/isolinux.bin -c isolinux/boot.cat \
+  -no-emul-boot -boot-load-size 4 -boot-info-table \
+  -eltorito-alt-boot -e images/efiboot.img -no-emul-boot \
+  -R -J -joliet-long "$BASE_TREE"
+command -v isohybrid >/dev/null && isohybrid --uefi "$OUT_ISO" || true
+command -v implantisomd >/dev/null && implantisomd "$OUT_ISO" || true
+
+ISO_SHA=$(sha256sum "$OUT_ISO" | awk '{print $1}')
+{
+  echo "$ISO_SHA  $ISO_NAME"
+  echo "$PAYLOAD_SHA  cops-payload.tar.gz"
+} > "$OUT_DIR/SHA256SUMS"
+echo "iso-build: done"
+echo "  iso:      $OUT_ISO"
+echo "  sha256:   $ISO_SHA"
+echo "  manifest: $MANIFEST"
+echo "  sums:     $OUT_DIR/SHA256SUMS"

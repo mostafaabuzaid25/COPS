@@ -1,0 +1,19 @@
+# COPS first-boot setup — the only app-facing unit enabled by the
+# installer.  Runs the staged first-boot hook which brings the local
+# setup interface up while the appliance is SETUP_REQUIRED.  Normal
+# COPS services are enabled ONLY by the setup wizard completing
+# successfully — never by this unit.
+[Unit]
+Description=COPS first-boot setup interface
+After=network.target
+ConditionPathExists=/var/lib/cops-ops-state/SETUP_REQUIRED
+
+[Service]
+Type=simple
+ExecStart=/opt/COPS/packaging/iso/cops-first-boot.sh
+Restart=on-failure
+RestartSec=5
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

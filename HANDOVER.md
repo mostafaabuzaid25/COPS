@@ -36,6 +36,76 @@ status is not proof of inactivity — contested files stay untouched
 and the conflict is reported.  Full policy: `RULE.md` → Multi-agent
 coordination.
 
+**Confirmed environment (2026-10-30):**
+
+- `cops-mgm1` — preferred management server (R730, two Tesla P100 16 GB
+  GPUs).  `/etc/hosts`: `192.168.196.43` / `drac-cops-mgm1` .180.43 /
+  `cops-mgm1t` .212.43.  **This is the gpu034 chassis repurposed** —
+  the gpu034/gput034 hostnames were replaced in `/etc/hosts`; the
+  physical box remains the designated pre-release test node
+  (`gput034`, KH13 RU30, profile gpu).  Never assume it is disposable
+  or safe to reimage: inspect hardware/OS/workload state before
+  proposing any test, and never modify its OS, drivers, Slurm state,
+  storage, or services without separate explicit approval.
+- `cops-mgm2` — secondary management server (R730, two P100 GPUs).
+  `192.168.196.47` / `drac-cops-mgm2` .180.47 / `cops-mgm2t` .212.47 —
+  the gpu038 chassis repurposed.
+- `cops-mgm3` — third management host.  `192.168.196.140` /
+  `drac-cops-mgm3` .180.140 / `cops-mgm3t` .212.140.
+- `labstore` — storage host (repurposed comp240).  `192.168.207.141` /
+  `drac-labstore` .177.141.  (`comp240t`/`compt240` still occupies
+  .209.141; `rdsbes1901` keeps .223.141.)
+- `cops-ai` — PowerEdge R730, 384 GB RAM, two Tesla P100 16 GB GPUs;
+  dedicated AI inference and independent quorum witness.
+- Former comp tester nodes (`comp340`/`compt340`, `compt344`,
+  `compt349`) are retired as test targets.
+- Public app: `https://cops.case.edu/`.
+
+**v1.0 workstream status (2026-10-30):**
+
+- **Inventory mutation fast path — IMPLEMENTED + TESTED.**
+  `cops_inventory_mutate_asset()` in `R/inventory_live_sync.R` is the
+  targeted single-asset entry of the canonical write service: same
+  lock, transaction helpers, placement/lifecycle/history semantics and
+  durable CSV outbox as `cops_inventory_mutate()`, without the
+  whole-frame hydrate/rebind/validate/rebuild.  Resolution:
+  `asset_id` direct, hostname via SQL-prefiltered candidates, or
+  normalized-BMC claimant scan (identical verdicts to the full bind).
+  Expected-value (`expected`/`expected_fields`), live-bound
+  (`live_bound`/`live_keys`/`live_hosts`), `must_create`,
+  `missing_conflict`, `inherit_blank`, `strict_bmc` and `remove`
+  contracts preserve the row-save/edit-RU/commission/delete caller
+  semantics; targeted `inventory_rows` upsert falls back to a full
+  refresh on normalized-BMC collision.  Rack-capacity check enforces
+  registered `racks.height` when known.  Callers rewired:
+  `inventory_edit_ru`, `inv_save_confirm`, commission, row delete in
+  `R/app_server.R`.  Stage timings on both paths (`timings_ms`).
+  Measured (synthetic fixtures, `tests/test-inventory-mutation-perf.R`):
+  500 assets — 60.5 s → 94 ms median (643x); 2,000 — ~300 s → 279 ms
+  median / 286 ms p95 (1075x, inside the 300 ms/1 s budget); 10,000 —
+  1.27 s median.  Contracts: `tests/test-inventory-fastpath.R`
+  (25 cases).  Existing suites green: test-inventory-edit,
+  test-inventory-live-truth, test-inventory-sync, test-retired-assets,
+  test-asset-lifecycle, test-agent-identity.
+- **ISO appliance build — IMPLEMENTED (staging) / NOT VERIFIED
+  (full build).**  `bin/cops-iso-build` rsyncs the live worktree into
+  `cops-payload.tar.gz` — every dev change is reflected in the next
+  build; `--clean` pins committed HEAD.  Excludes `.git`, environment/
+  secret files (`config/site.yml`, `node_hosts.json`, `secrets.yml`,
+  `.env`).  Emits `COPS-Appliance-<VERSION>-x86_64.iso`, `SHA256SUMS`
+  and a manifest (commit, dirty flag, payload sha/file count, base-ISO
+  sha).  `packaging/iso/` carries `ks.cfg` (interactive disk
+  selection, locked root, no baked creds), `post-install.sh` (untars
+  payload to `/opt/COPS`, registers first-boot unit, writes
+  `SETUP_REQUIRED`, per-install random `cops-setup` password printed
+  to console) and `cops-first-boot.{service,sh}` (first-install
+  materialization + setup-mode app only — no collectors/notification
+  workers/public app before wizard completion).  Verified:
+  `tests/test-iso-stage.sh` (25 checks — dev-file reflection, payload
+  contents, no-secrets, manifest integrity, ks wiring).  A full build
+  needs an EL9 DVD base ISO + `xorrisofs` on the build host — not yet
+  run.
+
 ## Current architecture
 
 The runtime is **HTTP exporter first**.
@@ -427,7 +497,9 @@ Incomplete generations are `partial`; missing workers get current failure eviden
 - `bin/cops-ui-verify --live` → **8/8 PASS** (badge LIVE, Jobs, Racks,
   compt340 drawer, zero console errors).  Live sessions must be minted
   for a user with an ACTIVE `password_credentials` row — `root` has none
-  (policy_check revokes); use `mxa1026` + `COPS_UI_LIVE_NODE=compt340`.
+  (policy_check revokes); use `mxa1026` + `COPS_UI_LIVE_NODE=gput034`
+  (designated test node since 2026-10-30 — `compt340` is no longer a
+  designated test node).
 - `tests/ui/live-fetch.js --confirm-fetch` → **11/11 PASS**: FETCH DATA
   click → badge SYNC → DONE "Updated 533 nodes in 2.2 minutes" → badge
   LIVE without reload.  Stage timeline QUEUED → DISPATCHED → RUNNING →
