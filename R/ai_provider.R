@@ -442,6 +442,15 @@ cops_ai_node_digest <- function(name, nd) {
   if (is.na(v) || !nzchar(v)) "unlabeled" else v
 }
 
+#' Power state with the same precedence the read-model/UI uses
+#' (bmc$power_state → power_state → power), so counts match the dash.
+.cops_ai_power_state <- function(nd) {
+  v <- tolower(as.character(
+    nd$bmc$power_state %||% nd$power_state %||%
+    (if (!is.list(nd$power)) nd$power else NULL) %||% "unknown")[1L])
+  if (is.na(v) || !nzchar(v)) "unknown" else v
+}
+
 #' Per-node watts with the same precedence the UI's reported-power KPI
 #' uses: hydrated power_w / power$watts first, DCMI parse as fallback —
 #' so assistant totals match the dashboard, not just the DCMI subset.
@@ -472,7 +481,7 @@ cops_ai_node_digest <- function(name, nd) {
                   if (sel) sprintf(" sel_events=%d", sel) else "",
                   if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) " gpu" else "")
   sprintf("%s cl=%s %s ssh=%s slurm=%s watts=%s jobs=%d%s",
-          nm, ee(cl %||% nd$cluster), ee(nd$power, "?"),
+          nm, ee(cl %||% nd$cluster), ee(.cops_ai_power_state(nd), "?"),
           ee(nd$ssh_status, "?"), st, watts, j, flags)
 }
 
@@ -497,7 +506,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   for (nm in names(nodes)) {
     nd <- nodes[[nm]]
     if (!is.list(nd)) next
-    pw <- bump(pw, tolower(as.character(nd$power %||% "unknown")))
+    pw <- bump(pw, .cops_ai_power_state(nd))
     ssh <- bump(ssh, tolower(as.character(nd$ssh_status %||% "unknown")))
     st <- if (is.list(nd$slurm))
       tolower(as.character(nd$slurm$state %||% nd$slurm$state_base %||% "")) else ""
@@ -560,7 +569,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
       next
     members <- names(cls)[cls == cl]
     on_n <- sum(vapply(members, function(nm)
-      identical(tolower(as.character(nodes[[nm]]$power %||% "")[1L]), "on"),
+      identical(.cops_ai_power_state(nodes[[nm]]), "on"),
       TRUE))
     wsum <- sum(watts[intersect(members, names(watts))])
     lines <- c(lines, sprintf(
