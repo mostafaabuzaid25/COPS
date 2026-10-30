@@ -502,12 +502,33 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     if (length(sl)) paste("  slurm:", fmt_counts(sl)),
     if (n_jobs) sprintf("  node job records: %d", n_jobs))
 
+  # Same derivation the UI KPI strip uses — the assistant must quote the
+  # dashboard's numbers, not a different aggregation.  reported_power is
+  # the rack-summary total (all sources), not just node DCMI.
+  kpis <- tryCatch(
+    if (exists("cops_rack_workspace_summary"))
+      cops_rack_workspace_summary(data) else NULL,
+    error = function(e) NULL)
+  # Emit only when the derivation produced real numbers — a zeroed
+  # summary would mislead the model worse than no line at all.
+  if (is.list(kpis) && isTRUE((kpis$power_reporting %||% 0) > 0))
+    lines <- c(lines, sprintf(paste0(
+      "  reported_power: %s (%d of %d servers reporting%s)",
+      " | powered_on=%d off=%d offline=%d jobs_active=%d"),
+      if (is.finite(kpis$power_w %||% NA)) sprintf("%.1fkW", kpis$power_w/1000) else "unknown",
+      as.integer(kpis$power_reporting %||% 0L),
+      as.integer(kpis$power_expected %||% kpis$servers %||% 0L),
+      if (is.finite(kpis$power_coverage %||% NA))
+        sprintf(", %.1f%% coverage", kpis$power_coverage) else "",
+      as.integer(kpis$powered_on %||% 0L), as.integer(kpis$powered_off %||% 0L),
+      as.integer(kpis$offline %||% 0L), as.integer(kpis$active_placements %||% 0L)))
+
   # Fleet-wide power draw — always one line when DCMI data exists; a
   # top-consumers list when the prompt is about power/watts/draw.
   if (length(watts)) {
     top <- sort(watts, decreasing = TRUE)[seq_len(min(5L, length(watts)))]
     lines <- c(lines, sprintf(
-      "  power_draw: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
+      "  node_dcmi_power: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
       sum(watts) / 1000, round(mean(watts)),
       round(max(watts)), names(which.max(watts)), length(watts)))
     if (grepl("power|watt|draw|energy|consum|kw", prompt, ignore.case = TRUE))
@@ -517,7 +538,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     # "pioneer/markov03 draw" questions resolve to real numbers.
     clw <- tapply(watts, cls[names(watts)], sum)
     if (length(clw))
-      lines <- c(lines, paste("  power_draw by_cluster:",
+      lines <- c(lines, paste("  node_dcmi_power by_cluster:",
         paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
   }
   # Cluster-scoped summary when the prompt names a mapped cluster.
