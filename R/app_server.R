@@ -285,8 +285,11 @@ server <- function(input, output, session) {
                                # inventory registry rows.  All read-only,
                                # capability-filtered by the same session.
                                extra <- list(
-                                 workload_findings = function()
-                                   cops_workload_latest_nodes(),
+                                 workload_findings = function() {
+                                   pg <- cops_workload_findings_page(
+                                     params = list(state = "active"))
+                                   pg$rows %||% pg$items %||% pg
+                                 },
                                  inventory_rows = function()
                                    cops_inventory_rows_revision())
                                for (nm in names(extra)) {

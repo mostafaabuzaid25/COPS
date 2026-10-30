@@ -704,6 +704,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   for (sec in setdiff(names(data), c("nodes", "infrastructure", "meta",
                                      "generated_at", "generation_id"))) {
     s <- data[[sec]]
+    if (is.data.frame(s)) s <- split(s, seq_len(nrow(s)))
     if (!is.list(s) || !length(s)) next
     rows <- head(unlist(lapply(s, function(e) {
       if (is.list(e))
