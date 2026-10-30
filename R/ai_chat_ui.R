@@ -87,23 +87,32 @@ cops_ai_assistant_server <- function(input, output, session,
                       if (nzchar(cfg$model_fast)) cfg$model_fast else cfg$model_deep))),
         tags$button(id = "ai_clear", type = "button",
                     class = "cops-ai-head-btn", title = "Clear conversation",
+                    `aria-label` = "Clear conversation",
                     onclick = "Shiny.setInputValue('ai_clear', Math.random(), {priority:'event'})",
                     shiny::icon("trash")),
         tags$button(id = "ai_close", type = "button",
                     class = "cops-ai-head-btn", title = "Close",
+                    `aria-label` = "Close assistant",
                     onclick = "Shiny.setInputValue('ai_close', Math.random(), {priority:'event'})",
                     shiny::icon("xmark"))),
       div(class = "cops-ai-messages", id = "cops-ai-messages",
+        role = "log", `aria-live` = "polite",
+        `aria-label` = "Assistant conversation",
         uiOutput("ai_chat_messages")),
       div(class = "cops-ai-compose",
         textAreaInput("ai_chat_input", NULL, rows = 2,
                       placeholder = "Ask about operations, commands, diagnostics…"),
         tags$button(id = "ai_send", type = "button",
                     class = "btn btn-primary cops-ai-send",
+                    title = "Send", `aria-label` = "Send message",
                     onclick = "Shiny.setInputValue('ai_send', Math.random(), {priority:'event'})",
                     shiny::icon("paper-plane"))),
-      # Enter sends, Shift+Enter newline; autoscroll on any message update.
+      # Enter sends, Shift+Enter newline; label the unlabeled textarea for
+      # assistive tech and move focus into it when the panel opens.
       tags$script(HTML(paste0(
+        "var aiIn=document.getElementById('ai_chat_input');",
+        "if(aiIn){aiIn.setAttribute('aria-label','Ask the assistant');",
+        "aiIn.focus();}",
         "$(document).off('keydown.copsai').on('keydown.copsai',",
         " '#ai_chat_input', function(e){",
         " if(e.key==='Enter' && !e.shiftKey){e.preventDefault();",
@@ -113,25 +122,56 @@ cops_ai_assistant_server <- function(input, output, session,
   output$ai_chat_messages <- renderUI({
     msgs <- messages()
     is_pending <- !is.null(pending())
-    if (length(msgs) == 0L && !is_pending)
+    if (length(msgs) == 0L && !is_pending) {
+      # Capability discovery: example prompts teach what the assistant can
+      # answer from collected data better than an empty box does.
+      chips <- c("How many nodes are powered on?",
+                 "Current user violations",
+                 "Top power consumers")
+      chip_btns <- lapply(chips, function(q) {
+        onclick <- paste0(
+          "Shiny.setInputValue('ai_chat_input',",
+          jsonlite::toJSON(q, auto_unbox = TRUE), ");",
+          "Shiny.setInputValue('ai_send', Math.random(), {priority:'event'});")
+        tags$button(type = "button", class = "cops-ai-chip", q,
+                    onclick = onclick)
+      })
       return(div(class = "cops-ai-empty",
-                 "Ask the assistant — replies stay in this session and are not shared."))
+        div("Ask the assistant — replies stay in this session and are not shared."),
+        div(class = "cops-ai-chips", chip_btns)))
+    }
     tagList(
       lapply(msgs, function(m) {
         meta <- if (!is.null(m$meta) && nzchar(m$meta))
           div(class = "cops-ai-msg-meta", m$meta)
         # Assistant replies render markdown (bold/lists/code) through the
         # sanitized helper; user text and refusals stay literal so what was
-        # typed/raised is exactly what shows.
+        # typed/raised is exactly what shows.  Replies get a copy affordance
+        # — operators paste values/commands into tickets and terminals.
         body <- if (identical(m$kind, "assistant"))
           div(class = "cops-ai-msg-body is-md", .cops_ai_markdown(m$text))
         else div(class = "cops-ai-msg-body", m$text)
-        div(class = paste("cops-ai-msg", paste0("is-", m$kind)), meta, body)
+        copy_btn <- if (identical(m$kind, "assistant"))
+          tags$button(type = "button", class = "cops-ai-copy",
+            title = "Copy reply", `aria-label` = "Copy reply",
+            onclick = paste0(
+              "navigator.clipboard.writeText(",
+              jsonlite::toJSON(m$text, auto_unbox = TRUE), ")",
+              ".then(function(){this.classList.add('is-copied');",
+              "setTimeout(function(b){b.classList.remove('is-copied')},1200,this)}.bind(this));"),
+            shiny::icon("copy"))
+        div(class = paste("cops-ai-msg", paste0("is-", m$kind)), meta, body,
+            copy_btn)
       }),
       if (is_pending)
         div(class = "cops-ai-msg is-assistant",
           div(class = "cops-ai-msg-body cops-ai-typing", "Thinking…")),
-      tags$script(HTML(
+      # System-status feedback: disable Send while a reply is in flight so
+      # the ignored-submit state is visible, not silent.  This renderUI is
+      # the only place that re-fires on pending changes.
+      tags$script(HTML(sprintf(
+        "var b=document.querySelector('.cops-ai-send');if(b)b.disabled=%s;",
+        if (is_pending) "true" else "false"),
         "var m=document.getElementById('cops-ai-messages');",
         "if(m)m.scrollTop=m.scrollHeight;"))
     )
