@@ -493,7 +493,7 @@ cops_network_subnet_detail_ui <- function(s) {
   host_rows <- lapply(names(interfaces_by_host), function(hostname) {
     ifaces <- interfaces_by_host[[hostname]]
     clusters <- sort(unique(vapply(ifaces, function(i) cops_net_or(i$cluster, "Unassigned"), character(1))))
-    hardware <- sort(unique(toupper(vapply(ifaces, function(i) cops_net_or(i$node_profile %||% i$node_type, "Unspecified"), character(1)))))
+    hardware <- sort(unique(cops_display_labels(vapply(ifaces, function(i) cops_net_or(i$node_profile %||% i$node_type, "Unspecified"), character(1)))))
     interface_names <- sort(unique(vapply(ifaces, function(i) cops_net_or(i$interface, ""), character(1))))
     interface_names <- interface_names[nzchar(interface_names)]
     addresses <- unique(unlist(lapply(ifaces, function(i) c(i$ipv4 %||% character(0), i$ipv6 %||% character(0))), use.names = FALSE))
@@ -638,7 +638,7 @@ cops_network_findings_ui <- function(model) {
       div(class = "cops-network-finding-content",
         div(class = "cops-network-finding-head",
           span(class = "cops-network-finding-category", f$category),
-          cops_pill(toupper(level), level_kind(level))
+          cops_pill(cops_display_label(level), level_kind(level))
         ),
         div(class = "cops-network-finding-message", f$message),
         if (nzchar(cops_net_or(f$recommendation, ""))) div(class = "cops-network-finding-recommendation",

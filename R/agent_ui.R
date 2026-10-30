@@ -1944,7 +1944,7 @@ cops_agent_detection_confidence_pill <- function(conf) {
   c <- tolower(cops_or_dash(conf, ""))
   kind <- switch(c, high = "good", medium = "warn", low = "neutral",
                  "neutral")
-  cops_ds_pill(if (nzchar(c)) toupper(c) else "—", kind)
+  cops_ds_pill(if (nzchar(c)) cops_display_label(c) else "—", kind)
 }
 
 #' Parse the persisted detection_json bundle — the agent detector's
@@ -2070,7 +2070,7 @@ cops_agent_identity_card <- function(asset, provenance = NULL,
                            fp("os_hostname")),
     cops_agent_identity_kv("Profile", a$profile, fp("profile")),
     cops_agent_identity_kv("Lifecycle",
-                           toupper(cops_or_dash(a$lifecycle_state, "active"))),
+                           cops_display_label(cops_or_dash(a$lifecycle_state, "active"))),
     cops_agent_identity_kv("Agent ID", a$agent_id)))
 
   physical <- cops_ds_dl(list(
@@ -2125,7 +2125,7 @@ cops_agent_identity_card <- function(asset, provenance = NULL,
                    span(class = "cops-ds-na", "unavailable"))
     } else NULL,
     if (nzchar(pmode))
-      cops_agent_identity_kv("Profile policy", toupper(pmode),
+      cops_agent_identity_kv("Profile policy", cops_display_label(pmode),
                              fp("profile_mode")) else NULL,
     if (nzchar(psrc))
       cops_agent_identity_kv("Profile source",

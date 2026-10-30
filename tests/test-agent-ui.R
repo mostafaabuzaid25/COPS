@@ -442,10 +442,10 @@ expect(grepl("Detector result", diag_html, fixed = TRUE),
        "detector result row renders")
 expect(grepl("Detection confidence", diag_html, fixed = TRUE) &&
        grepl("cops-ds-pill good", diag_html, fixed = TRUE) &&
-       grepl(">HIGH<", diag_html),
+       grepl(">High<", diag_html),
        "high confidence renders a good pill")
 expect(grepl("Profile policy", diag_html, fixed = TRUE) &&
-       grepl("AUTO", diag_html), "policy renders")
+       grepl("Auto", diag_html), "policy renders")
 expect(grepl("Profile source", diag_html, fixed = TRUE) &&
        grepl("Auto-detected", diag_html, fixed = TRUE),
        "auto_detection labels as Auto-detected")
@@ -487,7 +487,7 @@ med_html <- as.character(cops_agent_identity_card(
   mk_diag_asset(list(detected_profile = "cpu", profile = "cpu",
                      detection_json = med_json))))
 expect(grepl("cops-ds-pill warn", med_html, fixed = TRUE) &&
-       grepl(">MEDIUM<", med_html),
+       grepl(">Medium<", med_html),
        "medium confidence renders a warn pill")
 
 # Malformed JSON degrades to 'unavailable', never an error.

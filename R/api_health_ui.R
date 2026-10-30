@@ -10,7 +10,7 @@
   cls <- if (identical(st, "ok")) "cops-pill cops-pill-good"
     else if (identical(st, "error")) "cops-pill cops-pill-bad"
     else "cops-pill cops-pill-muted"
-  tags$span(class = cls, toupper(cops_or_dash(st, "?")))
+  tags$span(class = cls, cops_display_label(cops_or_dash(st, "?")))
 }
 
 .cops_health_kpi <- function(value, label, hint = "") {

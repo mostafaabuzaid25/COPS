@@ -497,11 +497,11 @@ cops_bmc_creds_server <- function(input, output, session,
             return()
           }
           label <- switch(res$data$status,
-            reachable = "REACHABLE",
-            authentication_failed = "AUTHENTICATION FAILED",
-            unreachable = "UNREACHABLE",
-            timeout = "TIMEOUT",
-            toupper(res$data$status))
+            reachable = "Reachable",
+            authentication_failed = "Authentication failed",
+            unreachable = "Unreachable",
+            timeout = "Timeout",
+            cops_display_label(res$data$status))
           status(list(ok = identical(res$data$status, "reachable"),
                       message = sprintf("'%s': %s — %s",
                                         asset, label, res$data$detail)))
@@ -528,14 +528,14 @@ cops_bmc_creds_server <- function(input, output, session,
             return()
           }
           label <- switch(res$data$status,
-            reachable = "REACHABLE",
-            refused = "CONNECTION REFUSED",
-            unreachable = "UNREACHABLE",
-            timeout = "TIMEOUT",
-            protocol_unsupported = "PROTOCOL UNSUPPORTED",
-            vnc_not_configured = "VNC NOT CONFIGURED",
-            unavailable = "UNAVAILABLE",
-            toupper(res$data$status))
+            reachable = "Reachable",
+            refused = "Connection refused",
+            unreachable = "Unreachable",
+            timeout = "Timeout",
+            protocol_unsupported = "Protocol unsupported",
+            vnc_not_configured = "VNC not configured",
+            unavailable = "Unavailable",
+            cops_display_label(res$data$status))
           status(list(ok = identical(res$data$status, "reachable"),
                       message = sprintf("'%s': VNC %s — %s",
                                         asset, label,

@@ -385,7 +385,7 @@ cops_inventory_status <- function(source) {
     status <- switch(power, on = "POWER ON", off = "POWER OFF",
                      bmc_unreachable = "BMC UNREACHABLE", "POWER UNKNOWN")
   } else {
-    status <- toupper(gsub("_", " ", status))
+    status <- cops_display_label(gsub("_", " ", status))
   }
   list(label = status, kind = cops_status_kind(tolower(cops_or_dash(source$status, source$state))))
 }
