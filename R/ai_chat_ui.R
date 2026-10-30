@@ -142,8 +142,9 @@ cops_ai_assistant_server <- function(input, output, session,
       cops_ai_context(prompt, d)
     }, error = function(e) "")
     sys <- .cops_ai_system_prompt()
-    if (nzchar(ctx))
-      sys <- paste0(sys, "\n\n", ctx)
+    facts <- tryCatch(cops_ai_config_facts(), error = function(e) "")
+    sys <- paste0(sys, if (nzchar(facts)) paste0("\n\n", facts) else "",
+                  if (nzchar(ctx)) paste0("\n\n", ctx) else "")
     wire <- c(list(list(role = "system", content = sys)),
               lapply(Filter(function(m) m$kind != "refusal", history),
                      function(m) list(role = m$role, content = m$text)),

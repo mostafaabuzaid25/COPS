@@ -626,6 +626,24 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     lines <- c(lines, sprintf("INFRASTRUCTURE (%d):", length(infra)), ilines)
   }
 
+  # EVERYTHING ELSE — generic pass over every other top-level section of
+  # the session snapshot (jobs/vms/workloads/etc): scalar fields only,
+  # bounded, so tabs-data beyond nodes is grounded too.
+  for (sec in setdiff(names(data), c("nodes", "infrastructure", "meta",
+                                     "generated_at", "generation_id"))) {
+    s <- data[[sec]]
+    if (!is.list(s) || !length(s)) next
+    rows <- head(unlist(lapply(s, function(e) {
+      if (is.list(e))
+        paste(.cops_ai_pick(e, names(e)), collapse = " ")
+      else if (.cops_ai_scalar(e)) as.character(e) else NULL
+    })), 40L)
+    rows <- rows[nzchar(trimws(rows))]
+    if (length(rows))
+      lines <- c(lines, sprintf("SECTION %s (%d):", sec, length(s)),
+                 substr(rows, 1, 200))
+  }
+
   out <- paste(lines, collapse = "\n")
   if (nchar(out) > max_chars) out <- paste0(substr(out, 1L, max_chars), "\n[truncated]")
   out
@@ -699,6 +717,27 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
 }
 
 # --- Chat --------------------------------------------------------------------
+
+#' Appliance/config facts safe to ground the model on — whitelist only
+#' (cluster map, naming source, AI provider); secrets are never emitted.
+cops_ai_config_facts <- function() {
+  site <- tryCatch(if (exists("cops_site")) cops_site() else list(),
+                   error = function(e) list())
+  out <- "COPS CONFIG:"
+  cmap <- site$cluster_prefix_map %||% list()
+  if (length(cmap))
+    out <- paste0(out, "\n  clusters:",
+      paste(sprintf("%s=[%s]", names(cmap),
+        vapply(cmap, function(p) paste(unlist(p), collapse = ","), "")),
+        collapse = " "))
+  nm <- site$naming$source %||% site$node_source %||% NULL
+  if (!is.null(nm)) out <- paste0(out, "\n  node_source=", as.character(nm))
+  cfg <- tryCatch(cops_ai_config(), error = function(e) NULL)
+  if (!is.null(cfg))
+    out <- paste0(out, sprintf("\n  ai: provider=%s fast=%s deep=%s egress=%s",
+      cfg$provider, cfg$model_fast, cfg$model_deep, cfg$egress_allowed))
+  out
+}
 
 #' Preflight shared by sync + async chat: enabled → permission → egress →
 #' validate → semaphore → model/body.  Returns list(ok, refusal, model,
