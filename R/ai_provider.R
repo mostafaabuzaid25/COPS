@@ -90,7 +90,8 @@ cops_ai_config <- function() {
     ca_bundle          = as.character(cfg$ca_bundle %||% "")[1L],
     fallback           = { fb <- cfg$fallback %||% list()
                            if (is.character(fb)) as.list(fb) else fb },
-    queue_wait_s       = suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10)[1L])
+    queue_wait_s       = suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10)[1L]),
+    request_overrides  = as.list(cfg$request_overrides %||% list())
   )
 }
 
@@ -317,6 +318,102 @@ cops_ai_save_config <- function(spec) {
   }, error = function(e) list(ok = FALSE, message = conditionMessage(e)))
 }
 
+# --- Fleet context grounding ---------------------------------------------------
+
+#' Compact live-context block for the assistant: a fleet summary plus a
+#' per-node digest for hostnames the prompt actually mentions.  Bounded to
+#' ~4 nodes / ~4 KB so the injection never swallows the model's context
+#' window.  All reads are defensive — sparse nodes (no agent/telemetry)
+#' simply contribute fewer fields; nothing here may throw.
+.cops_ai_scalar <- function(x) {
+  is.atomic(x) && length(x) == 1L && !is.list(x) &&
+    !is.na(x) && nzchar(as.character(x)) &&
+    nchar(as.character(x)) <= 120L && !grepl("[\r\n]", as.character(x))
+}
+.cops_ai_pick <- function(obj, keys) {
+  out <- character(0)
+  for (k in keys) {
+    v <- if (is.list(obj)) obj[[k]] else NULL
+    if (.cops_ai_scalar(v)) out <- c(out, sprintf("%s=%s", k, as.character(v)))
+  }
+  out
+}
+
+cops_ai_node_digest <- function(name, nd) {
+  if (!is.list(nd)) return(NULL)
+  lines <- c(sprintf("NODE %s:", name))
+  lines <- c(lines, paste(" ", .cops_ai_pick(nd, c(
+    "hostname", "rack", "ru", "profile", "cluster", "power",
+    "ssh_status", "collected_at")), collapse = " "))
+  if (is.list(nd$slurm))
+    lines <- c(lines, paste("  slurm:", paste(.cops_ai_pick(nd$slurm, c(
+      "state", "state_flags", "status", "reason")), collapse = " ")))
+  if (is.list(nd$os))
+    lines <- c(lines, paste("  os:", paste(.cops_ai_pick(nd$os, c(
+      "cpu_pct", "memory_pct", "ncpu", "load_1", "load_5",
+      "load_15")), collapse = " ")))
+  if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) lines <- c(lines, "  has_gpu=true")
+  for (grp in c("node_telemetry", "sensors", "dcmi_power", "psu", "hardware")) {
+    g <- nd[[grp]]
+    if (is.list(g))
+      lines <- c(lines, paste(" ", paste0(grp, ":"),
+        paste(.cops_ai_pick(g, names(g)), collapse = " ")))
+  }
+  if (is.list(nd$sel) && length(nd$sel))
+    lines <- c(lines, sprintf("  sel: %d entr%s", length(nd$sel),
+                              if (length(nd$sel) == 1L) "y" else "ies"))
+  if (.cops_ai_scalar(nd$sel)) lines <- c(lines, paste("  sel:", nd$sel))
+  if (is.list(nd$issues) && length(nd$issues))
+    lines <- c(lines, sprintf("  issues: %d", length(nd$issues)))
+  if (is.list(nd$jobs) && length(nd$jobs))
+    lines <- c(lines, sprintf("  jobs_on_node: %d", length(nd$jobs)))
+  paste(lines[nzchar(trimws(lines))], collapse = "\n")
+}
+
+#' Build the context block for a prompt.  Returns "" when no data or no
+#' matches — the caller skips injection rather than sending a hollow block.
+cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
+  if (!is.list(data) || !is.list(data$nodes) || length(data$nodes) == 0L)
+    return("")
+  nodes <- data$nodes
+  gen <- as.character(data$meta$generated_at %||% data$generated_at %||% "?")
+
+  # Fleet summary — one pass over scalar fields.
+  pw <- ssh <- sl <- character(0)
+  n_jobs <- 0L
+  bump <- function(v, k) { cur <- suppressWarnings(as.integer(v[k]))
+                           v[k] <- ifelse(is.na(cur), 1L, cur + 1L); v }
+  for (nm in names(nodes)) {
+    nd <- nodes[[nm]]
+    if (!is.list(nd)) next
+    pw <- bump(pw, tolower(as.character(nd$power %||% "unknown")))
+    ssh <- bump(ssh, tolower(as.character(nd$ssh_status %||% "unknown")))
+    st <- if (is.list(nd$slurm))
+      tolower(as.character(nd$slurm$state %||% nd$slurm$state_base %||% "")) else ""
+    if (nzchar(st)) sl <- bump(sl, st)
+    if (is.list(nd$jobs)) n_jobs <- n_jobs + length(nd$jobs)
+  }
+  fmt_counts <- function(v) paste(sprintf("%s=%s", names(v), v), collapse = ",")
+  lines <- c(
+    sprintf("LIVE FLEET CONTEXT collected_at=%s nodes=%d", gen, length(nodes)),
+    paste("  power:", fmt_counts(pw), "| ssh:", fmt_counts(ssh)),
+    if (length(sl)) paste("  slurm:", fmt_counts(sl)),
+    if (n_jobs) sprintf("  node job records: %d", n_jobs))
+
+  # Entity grounding: exact hostname mentions only — no fuzzy guesses.
+  toks <- tolower(strsplit(gsub("[^A-Za-z0-9._-]+", " ", prompt %||% ""),
+                         "\\s+")[[1]])
+  want <- intersect(unique(toks), tolower(names(nodes)))
+  hits <- names(nodes)[match(want, tolower(names(nodes)))]
+  hits <- hits[!is.na(hits)]
+  for (h in head(hits, max_nodes))
+    lines <- c(lines, cops_ai_node_digest(h, nodes[[h]]))
+
+  out <- paste(lines, collapse = "\n")
+  if (nchar(out) > max_chars) out <- paste0(substr(out, 1L, max_chars), "\n[truncated]")
+  out
+}
+
 # --- Chat --------------------------------------------------------------------
 
 #' One chat completion against the configured provider.
@@ -370,10 +467,14 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
   if (!nzchar(model))
     return(.cops_ai_refusal("no_model", "No model configured for this mode."))
 
-  body <- jsonlite::toJSON(list(
-    model = model, messages = messages,
-    max_tokens = min(2048L, cfg$context_limit),
-    stream = FALSE), auto_unbox = TRUE)
+  body_spec <- list(model = model, messages = messages,
+                    max_tokens = min(2048L, cfg$context_limit),
+                    stream = FALSE)
+  # Provider-specific request fields (e.g. think: false for ollama/qwen3
+  # thinking models) are merged from config — never hard-coded per model.
+  for (nm in names(cfg$request_overrides %||% list()))
+    body_spec[[nm]] <- cfg$request_overrides[[nm]]
+  body <- jsonlite::toJSON(body_spec, auto_unbox = TRUE)
   t0 <- proc.time()[["elapsed"]]
   res <- .cops_ai_curl("POST", paste0(cfg$base_url, "/v1/chat/completions"),
                        body = as.character(body),
@@ -405,10 +506,18 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
   }
   parsed <- tryCatch(jsonlite::fromJSON(res$text, simplifyVector = FALSE),
                      error = function(e) NULL)
-  content <- tryCatch(parsed$choices[[1]]$message$content, error = function(e) NULL)
-  if (is.null(content))
+  msg_obj <- tryCatch(parsed$choices[[1]]$message, error = function(e) NULL)
+  content <- tryCatch(msg_obj$content, error = function(e) NULL)
+  # Thinking models (qwen3) can return empty content with the answer spent
+  # in the reasoning field — surface it rather than a blank bubble.
+  if (is.null(content) || !nzchar(as.character(content))) {
+    alt <- tryCatch(msg_obj$reasoning %||% msg_obj$reasoning_content,
+                    error = function(e) NULL)
+    if (!is.null(alt) && nzchar(as.character(alt))) content <- alt
+  }
+  if (is.null(content) || !nzchar(as.character(content)))
     return(.cops_ai_refusal("bad_response",
-      "Provider response did not match the OpenAI chat-completions shape."))
+      "Provider returned an empty completion (reasoning + content both blank)."))
   list(ok = TRUE, content = as.character(content), model = model,
        provider = cfg$provider, latency_ms = lat,
        usage = parsed$usage %||% list())

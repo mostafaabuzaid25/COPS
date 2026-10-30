@@ -113,7 +113,16 @@ coordination.
   refusals as honest bubbles; hidden when provider disabled or the
   session lacks `ai:use`).  `config/site.yml` `ai:` block points the
   local install at `http://192.168.196.43:11434` (remote, egress
-  off).  `tests/test-ai-provider.R`: 24 checks green.
+  off, `request_overrides: {think: false}` for qwen3).
+  **Fleet grounding (2026-10-30):** `cops_ai_context(prompt, data)`
+  builds a bounded (~4 KB) LIVE FLEET CONTEXT block from the
+  collected snapshot — fleet counts (power/ssh/slurm/jobs) plus a
+  per-node digest for each hostname the prompt names (exact-match
+  only).  `cops_ai_assistant_server` injects it as a second system
+  message via `context_data = view_data` — capability-filtered, so
+  the model only ever sees what the session may see.  Verified live:
+  "status of rdsxxl101501" → "UNKNOWN" (the node's real slurm
+  state).  `tests/test-ai-provider.R`: 30 checks green.
   **Live evidence 2026-10-30:** ollama 0.40.13
   user-space on cops-mgm1 (CUDA v12, both P100-12GB, qwen3:4b);
   `cops_ai_chat(provider=remote, base_url=http://192.168.196.43:11434)`

@@ -276,7 +276,8 @@ server <- function(input, output, session) {
   cops_ai_assistant_server(input, output, session,
                            session_capability = session_capability_cached,
                            session_user = session_user,
-                           session_token = session_token)
+                           session_token = session_token,
+                           context_data = view_data)
 
   # Config-scoped admin subsystems + the agent fleet module initialize on
   # the first Config open — registering them once per session, not per visit.

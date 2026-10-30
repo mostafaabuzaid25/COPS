@@ -25,7 +25,8 @@ COPS_AI_HISTORY <- 16L
 cops_ai_assistant_server <- function(input, output, session,
                                      session_capability = function(cap) FALSE,
                                      session_user = NULL,
-                                     session_token = NULL) {
+                                     session_token = NULL,
+                                     context_data = NULL) {
   messages <- reactiveVal(list())
   open <- reactiveVal(FALSE)
   busy <- reactiveVal(FALSE)
@@ -108,7 +109,18 @@ cops_ai_assistant_server <- function(input, output, session,
     on.exit(busy(FALSE), add = TRUE)
 
     history <- tail(messages(), COPS_AI_HISTORY)
-    wire <- c(list(list(role = "system", content = .cops_ai_system_prompt())),
+    # Live fleet grounding: summarize the collected snapshot and append a
+    # digest for every hostname the prompt names.  The context is a second
+    # system message — it rides along but is never stored in chat history.
+    ctx <- tryCatch({
+      d <- if (is.function(context_data)) context_data() else context_data
+      cops_ai_context(prompt, d)
+    }, error = function(e) "")
+    sys <- .cops_ai_system_prompt()
+    if (nzchar(ctx))
+      sys <- paste0(sys, "\n\nUse the following live collected data when it",
+                    " is relevant. Answer from it, do not invent values.\n", ctx)
+    wire <- c(list(list(role = "system", content = sys)),
               lapply(Filter(function(m) m$kind != "refusal", history),
                      function(m) list(role = m$role, content = m$text)),
               list(list(role = "user", content = prompt)))

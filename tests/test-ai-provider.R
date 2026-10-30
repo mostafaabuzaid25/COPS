@@ -117,6 +117,18 @@ check("explicit fallback list retries once and reports source",
       isTRUE(r$ok) && r$content == "fallback-pong" &&
         identical(r$fell_back_from, "remote") && length(calls) == 2L)
 
+# request_overrides merge + reasoning fallback
+reset_stats()
+.cops_ai_env$transport <- function(method, url, body, token, timeout, ca) {
+  calls[[length(calls) + 1L]] <<- list(body = body)
+  list(ok = TRUE, http_status = 200L, text =
+    '{"choices":[{"message":{"content":"","reasoning":"reasoned-answer"}}]}')
+}
+r <- cops_ai_chat(msgs, cfg = mk(request_overrides = list(think = FALSE)))
+b <- jsonlite::fromJSON(calls[[1]]$body)
+check("request_overrides merge into body + reasoning fallback",
+      isTRUE(r$ok) && isFALSE(b$think) && r$content == "reasoned-answer")
+
 # Permission boundary
 reset_stats()
 .cops_ai_env$transport <- function(method, url, body, token, timeout, ca) {
@@ -172,6 +184,40 @@ check("status reports disabled cleanly", st$state == "disabled")
 st <- cops_ai_status(mk(base_url = ""))
 check("status reports misconfigured with reason",
       st$state == "misconfigured" && nzchar(st$blocked_reason))
+
+# Fleet-context grounding
+fx_nodes <- list(
+  aiscli01 = list(hostname = "aiscli01", rack = "KH05", ru = "10",
+                  profile = "compute", power = "on",
+                  ssh_status = "reachable", collected_at = "2026-10-30T10:00:00Z",
+                  slurm = list(state = "idle", state_flags = "", reason = ""),
+                  os = list(cpu_pct = 3.1, memory_pct = 22, ncpu = 40,
+                            load_1 = 0.4, load_5 = 0.3, load_15 = 0.2),
+                  sel = NULL, jobs = list()),
+  aiscli02 = list(hostname = "aiscli02", rack = "KH05", ru = "11",
+                  profile = "compute", power = "off",
+                  ssh_status = "unreachable", has_gpu = FALSE,
+                  slurm = list(state = "down", reason = "hw fail"),
+                  jobs = list(list(), list())))
+fx_data <- list(nodes = fx_nodes,
+                meta = list(generated_at = "2026-10-30T10:05:00Z"))
+ctx <- cops_ai_context("give me status aiscli01", fx_data)
+check("context includes fleet summary + matched node digest",
+      grepl("nodes=2", ctx) && grepl("NODE aiscli01:", ctx) &&
+        grepl("rack=KH05", ctx) && grepl("state=idle", ctx) &&
+        !grepl("NODE aiscli02:", ctx))
+check("context counts power states",
+      grepl("power: on=1,off=1", ctx) || grepl("power: off=1,on=1", ctx))
+ctx2 <- cops_ai_context("how many nodes total?", fx_data)
+check("no hostname mention -> fleet summary only",
+      grepl("nodes=2", ctx2) && !grepl("NODE aiscli", ctx2))
+check("empty/missing snapshot -> empty context",
+      cops_ai_context("status aiscli01", list()) == "" &&
+        cops_ai_context("status aiscli01", NULL) == "")
+ctx3 <- cops_ai_context("aiscli02 jobs?", fx_data)
+check("second node digest + job count",
+      grepl("NODE aiscli02:", ctx3) && grepl("jobs_on_node: 2", ctx3) &&
+        grepl("reason=hw fail", ctx3))
 
 # Env overrides in cops_ai_config()
 Sys.setenv(COPS_AI_PROVIDER = "local", COPS_AI_BASE_URL = "http://127.0.0.1:8080",

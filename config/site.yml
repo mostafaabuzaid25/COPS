@@ -150,3 +150,9 @@ ai:
   timeout_s: 60
   concurrency_limit: 4
   egress_allowed: false
+  # qwen3 is a thinking model — disable think mode so replies land in
+  # `content` within the max_tokens budget instead of burning it on
+  # hidden reasoning (empty bubbles otherwise).  Provider-specific;
+  # merged into every /v1/chat/completions request body.
+  request_overrides:
+    think: false
