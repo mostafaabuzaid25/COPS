@@ -404,12 +404,22 @@ cops_ai_node_digest <- function(name, nd) {
   if (!is.null(psu)) lines <- c(lines, paste("  psu:", psu))
   hot <- .cops_ai_top_temps(nd)
   if (!is.null(hot)) lines <- c(lines, paste("  hottest:", hot))
-  for (grp in c("node_telemetry", "hardware", "services", "health",
-                "utilization", "modes")) {
+  # Full drawer coverage: every data group on the node record (fru, mc_info,
+  # network, gpu, filesystems, utilization, services, modes, bmc, ssh,
+  # telemetry, hardware, health…), scalar fields only, bounded per group —
+  # nothing the node drawer shows is left out of the knowledge base.
+  for (grp in setdiff(names(nd), c("slurm", "os", "sensors", "dcmi_power",
+      "psu", "sel", "issues", "jobs", "sources", "jobs_hist"))) {
     g <- nd[[grp]]
-    if (is.list(g))
-      lines <- c(lines, paste(" ", paste0(grp, ":"),
-        paste(.cops_ai_pick(g, names(g)), collapse = " ")))
+    if (is.list(g)) {
+      picked <- .cops_ai_pick(g, head(names(g), 12L))
+      if (length(picked))
+        lines <- c(lines, paste(" ", paste0(grp, ":"),
+          paste(picked, collapse = " ")))
+    } else if (.cops_ai_scalar(g) && !grp %in%
+               c("hostname","rack","ru","profile","cluster","power",
+                 "ssh_status","collected_at","has_gpu"))
+      lines <- c(lines, sprintf("  %s=%s", grp, as.character(g)))
   }
   if (is.list(nd$sel) && length(nd$sel))
     lines <- c(lines, sprintf("  sel: %d entr%s", length(nd$sel),
