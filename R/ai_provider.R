@@ -500,7 +500,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   pw <- ssh <- sl <- cls <- character(0)
   cmap <- .cops_ai_cluster_map()
   n_jobs <- 0L
-  watts <- numeric(0)
+  watts <- inlet <- numeric(0)
   bump <- function(v, k) { cur <- suppressWarnings(as.integer(v[k]))
                            v[k] <- ifelse(is.na(cur), 1L, cur + 1L); v }
   for (nm in names(nodes)) {
@@ -515,6 +515,13 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     cls[nm] <- .cops_ai_cluster_of(nm, nd, cmap)
     wn <- .cops_ai_node_watts(nd)
     if (is.finite(wn)) watts[nm] <- wn
+    tt <- if (is.list(nd$sensors)) nd$sensors$temperatures else NULL
+    for (e in tt %||% list()) {
+      if (is.list(e) && grepl("inlet", as.character(e$name %||% ""), TRUE)) {
+        v <- suppressWarnings(as.numeric(e$value))
+        if (is.finite(v)) inlet[nm] <- v
+      }
+    }
   }
   fmt_counts <- function(v) paste(sprintf("%s=%s", names(v), v), collapse = ",")
   lines <- c(
@@ -562,6 +569,13 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
       lines <- c(lines, paste("  node_reported_watts by_cluster:",
         paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
   }
+  # Temperature aggregates — inlet sensors across all reporting nodes,
+  # plus per-cluster when a mapped cluster is named.
+  if (length(inlet))
+    lines <- c(lines, sprintf(
+      "  inlet_temp: mean=%.1fC max=%.1fC(%s) min=%.1fC reporting=%d",
+      mean(inlet), max(inlet), names(which.max(inlet)),
+      min(inlet), length(inlet)))
   # Cluster-scoped summary when the prompt names a mapped cluster.
   mentioned <- tolower(prompt %||% "")
   for (cl in unique(cls)) {
@@ -572,10 +586,13 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
       identical(.cops_ai_power_state(nodes[[nm]]), "on"),
       TRUE))
     wsum <- sum(watts[intersect(members, names(watts))])
+    cin <- inlet[intersect(members, names(inlet))]
     lines <- c(lines, sprintf(
-      "  cluster %s: nodes=%d on=%d dcmi_watts_reporting=%d total=%.1fkW",
+      "  cluster %s: nodes=%d on=%d dcmi_watts_reporting=%d total=%.1fkW%s",
       cl, length(members), on_n,
-      length(intersect(members, names(watts))), wsum / 1000))
+      length(intersect(members, names(watts))), wsum / 1000,
+      if (length(cin)) sprintf(" inlet_mean=%.1fC inlet_max=%.1fC reporting=%d",
+        mean(cin), max(cin), length(cin)) else ""))
   }
 
   # Entity grounding: exact hostname mentions first, then typo-tolerant
