@@ -50,10 +50,19 @@
 ## Hardware
 
 - Redfish is retired.
-- Hardware collection is Agent-local: OS-native + local/in-band IPMI.
-- LANplus is an explicit OOB control plane ONLY — operator-triggered
-  Power/SEL/SOL through `cops_oob_exec()`.  It never feeds telemetry and
-  never runs automatically.
+- Agent-local collection is OS-native ONLY (`/proc`, `/sys`, DMI, hwmon) —
+  the agent runs zero IPMI of any kind (in-band IPMI is purged).
+- BMC telemetry (sensors/FRU/chassis/identity/power) comes from the
+  management-side OOB FreeIPMI read-only sweep
+  (`R/services/oob_collect_service.R`, `COPS_FREEIPMI_READ_OPS`,
+  `oob_collection=enabled`) — automatic, and it is the only BMC
+  collection lane.
+- LANplus mutations are an explicit OOB control plane ONLY —
+  operator-triggered Power/SEL-clear/SOL through `cops_oob_exec()`.
+  They never feed telemetry and never run automatically.
+- SEL is OOB-only end to end: the agent's `/api/v1/sel` answers an
+  honest `unsupported`; reads and clears go through the OOB
+  collector/control plane (`CopsSelService`), never an agent lane.
 - OPEN BMC is vendor-neutral browser navigation to a verified BMC
   endpoint; it requires no LANplus credential.  VNC CONSOLE runs a native
   VNC client on the management host against the BMC's real VNC service;
@@ -73,7 +82,7 @@
 - The only runtime writers are explicit operator actions (commission,
   edit, retire, import) and `cops_inventory_live_sync()`
   (R/inventory_live_sync.R), which binds live agents to rows by exact
-  normalized in-band BMC IP — never hostname/alias — updates live-truth
+  normalized BMC binding IP — never hostname/alias — updates live-truth
   identity fields (hostname, profile), and appends unplaced rows for
   live agents with no BMC match.  Sync writes only through
   `cops_inventory_write()` (atomic, validated, `.prev` backup,

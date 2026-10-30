@@ -4,11 +4,11 @@
 
 COPS has three logical collection domains with independent state and provenance:
 
-1. **Hardware ("ipmi")** — local in-band IPMI + OS-native sources, collected by the Target Agent on each node.
+1. **Hardware ("ipmi")** — BMC sensors/FRU/chassis/SEL collected **out-of-band** by the management-side FreeIPMI collector over remote IPMI 2.0 LAN to each asset's bound BMC, plus OS-native facts (`/proc`, `/sys`, DMI, hwmon) served by the Target Agent.
 2. **Node OS telemetry** — the same Target Agent HTTP API on each managed node.
 3. **Slurm** — Target Agent HTTP API on each configured Slurm head/login host.
 
-No management-side BMC transport exists: hardware data is *requested* through the agent API and *produced* on the node.
+The only BMC transport is management-side out-of-band FreeIPMI: the agent carries **no IPMI path** — hardware data is *produced* on the management host by `bin/cops-oob-collect` talking remote LAN to the BMC.
 
 Legacy SSH/pdsh collectors are fully removed. The Target Agent API is the only managed-node collection transport; `cops-collect --ipmi/--ssh` are refused, and `bin/cops-collect-one-node`/`bin/cops-collect-parallel` are deleted.
 
@@ -55,8 +55,9 @@ The same exporter also exposes structured endpoints for:
 - inventory
 - utilization
 - policy violations
-- SEL
 - Slurm on scheduler hosts
+
+(`GET /api/v1/sel` still exists but answers an honest `unsupported` envelope — SEL is OOB-only; `POST /api/v1/sel/clear` is retired and 404s.)
 
 These endpoints return normalized JSON envelopes rather than raw command text.
 
@@ -184,21 +185,19 @@ After an action COPS re-reads the exporter state and performs a fast Slurm refre
 
 ## SEL
 
-One SEL path exists — the node agent:
+One SEL path exists — the management-side OOB control plane:
 
-- `GET /api/v1/sel` for bounded recent-window reads;
-- `POST /api/v1/sel/clear` (token-gated, verified by re-read) for clears.
+- `CopsSelService` (`R/services/sel_service.R`) is the single SEL boundary — `ipmi-sel` over remote IPMI 2.0 LAN to the verified bound BMC endpoint + bound credential + `oob.sel.*` permission;
+- `bin/cops-sel-live` fans the refresh out by dispatching `bin/cops-oob-collect --sel` (and `cops_svc_sel_clear()` per node for clears).
 
-`bin/cops-sel-live` fans the operation out over the node agents and
-publishes verified results. An unreachable agent is a failed target —
-there is no out-of-band second transport.
+The agent's `/api/v1/sel` answers an honest `unsupported` and `POST /api/v1/sel/clear` is gone — in-band IPMI is purged; there is no agent lane and no fallback. Every SEL read/clear is explicit and operator-triggered; an unreachable BMC is a failed target, reported honestly.
 
 ## Parallelism
 
 Parallelism depends on the provider:
 
 - node HTTP collection uses the bounded worker pool in `bin/cops-collect-http`;
-- hardware requests ride the same agent fan-out (the agent does the local work);
+- hardware collection fans out over bound BMC endpoints via `bin/cops-oob-collect` (management-side FreeIPMI, bounded per-asset sessions);
 - Slurm collection is per cluster and can run multiple cluster fetches concurrently;
 - there is no legacy SSH/pdsh fallback mode; unreachable agents are recorded offline.
 
@@ -248,6 +247,6 @@ for the full contract.
 - [Architecture](architecture.md)
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)
 - [Slurm](slurm.md)
 - [GPU Monitoring](gpu.md)

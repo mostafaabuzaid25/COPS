@@ -26,10 +26,10 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 |---|---|
 | `architecture-overview.svg` | Browser → frontend → management → HTTP exporters / BMC boundaries; SSH shown only as an explicit limited-use path |
 | `architecture-stack.svg` | Access, operations, and managed-infrastructure responsibilities |
-| `data-flow.svg` | Node agent provider (telemetry + in-band hardware) + Slurm agent provider → normalized merge → consumers |
+| `data-flow.svg` | Node agent provider (OS telemetry) + management-side FreeIPMI OOB BMC sweep + Slurm agent provider → normalized merge → consumers |
 | `collection-pipeline.svg` | Exporter-first target discovery, fan-out, normalization, publication, and consumption |
 | `collection-fanout.svg` | Parallel node/BMC/Slurm provider fan-out with independent failure domains |
-| `hardware-collector-path.svg` | Agent `GET /api/v1/hardware/*` → local OS-native + in-band IPMI on each node; no management-side BMC transport |
+| `hardware-collector-path.svg` | Agent `GET /api/v1/hardware/*` → local OS-native sources; BMC data → management-side FreeIPMI OOB sweep to bound BMC endpoints |
 | `slurm-collector-path.svg` | HTTP to the head-node exporter; Slurm CLI executes locally on the scheduler host |
 | `ssh-collector-path.svg` | **Historical** — the SSH/pdsh collector path is deleted, not opt-in |
 | `gpu-monitoring.svg` | HTTP exporter request with local `nvidia-smi`; Slurm GRES determines GPU expectation |

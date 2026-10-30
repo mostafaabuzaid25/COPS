@@ -37,7 +37,7 @@ OS-native and honestly reports `not_supported` for BMC-only capabilities.
 | `bin/cops-refresh` | still orchestrates agent telemetry; launches the detached `bin/cops-oob-collect` flock'd sweep on the node cadence |
 | `bin/cops-oob-collect` | new — fleet OOB sweep; merges records into `collection/ipmi/<host>.json` + `merged/all.json` with `freeipmi_oob` provenance |
 | `bin/cops-sel-live` | OOB-only: refresh execs `cops-oob-collect --sel`; `--clear` fans out `cops_svc_sel_clear` per node.  The agent discover/fan-out helpers are deleted |
-| `bin/cops-collect --ssh-only` | unchanged legacy SSH path (no IPMI) |
+| `bin/cops-collect --ssh-only` / `--ipmi-only` | retired — both exit with a `retired:` error |
 
 ## UI surfaces updated
 

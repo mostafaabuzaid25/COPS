@@ -74,4 +74,30 @@ expect(grepl('bg_fetch_status <- reactivePoll(1000, session,\n    checkFunc = fu
        !grepl('uiOutput("bg_fetch_bar")', app, fixed = TRUE),
        "collection status is gated on authentication and surfaces only via the SYNC badge")
 
+# Job mutation boundary (F1): forged job_engine_cancel / job_engine_retry /
+# job_install_retry inputs must be refused server-side even though the
+# buttons are render-gated — the observers re-resolve the job TYPE's
+# declared capability (shared cops_job_action_cap rule, jobs:manage for
+# unregistered rows) and the executors re-check after confirm.
+expect(count_fixed("cap <- cops_job_action_cap(") >= 4L,
+       "job action capability is resolved by the shared engine rule at the Shiny boundary and API")
+expect(grepl('observeEvent(input$job_engine_cancel, {\n    req(jobs_selected())\n    if (cops_tm_blocked()) return()\n    cap <- cops_job_action_cap',
+             app, fixed = TRUE) &&
+       grepl('observeEvent(input$job_engine_retry, {\n    req(jobs_selected())\n    if (cops_tm_blocked()) return()\n    cap <- cops_job_action_cap',
+             app, fixed = TRUE),
+       "job engine cancel/retry observers revalidate the per-type capability")
+expect(grepl('observeEvent(input$job_install_retry, {\n    req(jobs_selected())\n    if (cops_tm_blocked()) return()\n    # Re-issues a bootstrap token + fresh install command — enrollment\n    # authority, re-checked in the executor after confirm.\n    if (!cops_guard_capability(authenticated, session_user, "agent:enroll"',
+             app, fixed = TRUE),
+       "install retry (fresh bootstrap token) requires agent:enroll at staging")
+expect(grepl('do_job_cancel <- function(job_id) {\n    cap <- cops_job_action_cap(job_id)',
+             app, fixed = TRUE) &&
+       grepl('do_job_retry <- function(job_id) {\n    cap <- cops_job_action_cap(job_id)',
+             app, fixed = TRUE) &&
+       grepl('do_install_retry <- function(job_id) {\n    if (!cops_guard_capability(authenticated, session_user, "agent:enroll"',
+             app, fixed = TRUE),
+       "job executors re-check authorization after the confirm overlay")
+expect(grepl('session_capability_cached("agent:enroll"))\n        section("Recovery"',
+             app, fixed = TRUE),
+       "the install-retry button is render-gated on agent:enroll")
+
 cat("application authorization surface tests: OK\n")

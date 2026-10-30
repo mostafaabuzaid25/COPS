@@ -80,8 +80,8 @@ The exporter provides normalized `{ok, data, error}` JSON for:
 - `GET /api/v1/inventory`
 - `GET /api/v1/policy/violations`
 - Slurm `/api/v1/slurm/...` endpoints on scheduler hosts
-- `GET /api/v1/sel`
-- token-gated action endpoints such as Slurm drain/resume and SEL clear
+- `GET /api/v1/sel` — **retired**: answers an honest `unsupported` envelope; SEL is OOB-only
+- token-gated action endpoints such as Slurm drain/resume (the former `POST /api/v1/sel/clear` is retired and 404s)
 
 GET access is constrained by the exporter allow list. POST actions additionally require the exporter token and fail closed when no token is configured.
 
@@ -260,8 +260,8 @@ COPS re-reads the exporter state after an action and refreshes the Slurm snapsho
 
 ## Hardware / out-of-band IPMI
 
-Hardware management is **out-of-band**: BMC facts are produced by the management-side FreeIPMI collector; OS facts on each host by its
-Target Agent — never by a management-side client reaching a BMC.
+Hardware management is **out-of-band**: BMC facts are produced by the management-side FreeIPMI collector reaching each bound BMC over remote IPMI 2.0 LAN; OS facts on each host by its
+Target Agent — never by an agent-side or in-band IPMI path.
 
 ### Agent hardware API
 
@@ -269,12 +269,13 @@ Target Agent — never by a management-side client reaching a BMC.
 
 ```text
 GET  /api/v1/hardware
-GET  /api/v1/hardware/<capability>   # health, inventory, sensors,
-                                     # thermal, power, firmware, fru,
-                                     # management
-GET  /api/v1/sel
-POST /api/v1/sel/clear               # token-gated, verified by re-read
-POST /api/v1/hardware/power          # on | off | cycle | reset
+GET  /api/v1/hardware/<capability>   # inventory, sensors, thermal are
+                                     # served from OS-native sources;
+                                     # sel/fru/power/firmware/management
+                                     # report honest unsupported
+GET  /api/v1/sel                     # retired — honest `unsupported`
+POST /api/v1/sel/clear               # retired — 404
+POST /api/v1/hardware/power          # retired — 404
 ```
 
 On the node, `OsNativeProvider` answers from `/proc`, `/sys`, DMI,
@@ -313,23 +314,25 @@ above this transport layer.
 
 ## SEL
 
-One SEL service fronts two paths — `CopsSelService`
-(`R/services/sel_service.R`):
+One SEL service fronts exactly one path — `CopsSelService`
+(`R/services/sel_service.R`) is the single SEL boundary, and the only
+transport is the management-side OOB control plane:
 
-- `GET /api/v1/sel` on the node agent is the primary read (bounded
-  recent window, OOB IPMI);
-- `POST /api/v1/sel/clear` (token-gated, verified by re-read) is the
-  primary clear;
-- when the agent cannot serve the operation, the service may fall back
-  to FreeIPMI `ipmi-sel`/`ipmi-sel --clear` through `CopsOobProvider` — an
-  audited control-plane fallback, never a telemetry transport.  A
-  successful empty agent read never triggers fallback; a clear `timeout`
-  never falls back (the POST may have executed); exactly one provider
-  runs per request.
+- every read is one explicit FreeIPMI `ipmi-sel` session over remote
+  IPMI 2.0 LAN to the verified bound BMC endpoint (credential profile +
+  `oob.sel.read` permission);
+- every clear is one `ipmi-sel --clear` through `CopsOobProvider`
+  (`oob.sel.clear`) behind confirmation + archive-first + journal,
+  followed by exactly one verification re-read.
 
-`bin/cops-sel-live` fans the agent read out over the fleet and retries
-failed targets through `CopsSelService`, publishing one normalized store
-with `source_type`/`transport` provenance — the same store feeds the
+The agent's `GET /api/v1/sel` answers an honest `unsupported` and
+`POST /api/v1/sel/clear` is gone — in-band IPMI is purged, so there is
+no agent lane and no fallback; an OOB failure is terminal and honest.
+
+`bin/cops-sel-live` fans the refresh out over bound BMC endpoints by
+dispatching `bin/cops-oob-collect --sel` (clears run `cops_svc_sel_clear()`
+per node), publishing one normalized store with
+`source_type`/`transport` provenance — the same store feeds the
 Node → SEL tab and Hardware Issues.  `oob.sel.read`/`oob.sel.clear`
 remain explicit API-gated diagnostic commands; they are not UI
 surfaces.

@@ -19,7 +19,7 @@
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- HTTPS ---------&gt; node agent /api/v1/hardware/*</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- OS-native + ipmitool -I open ---&gt; node hardware</tspan>
+<tspan x="20" dy="18">   +-- OS-native (no IPMI) ---&gt; node hardware</tspan>
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- SSH -----------&gt; managed node only for an explicit interactive console,</tspan>
 <tspan x="20" dy="18">                        administrator bootstrap, custom-rule execution, or</tspan>

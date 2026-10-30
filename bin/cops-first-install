@@ -11,18 +11,29 @@
 #   -> CONFIGURE FRONTEND -> INSTALL SYSTEMD UNITS -> START BACKEND
 #   -> START SHINY -> START REFRESH -> VERIFY -> READY
 #
-# New trust: this installer ALWAYS generates a fresh COPS/agent CA, fresh
-# API/service tokens, and fresh databases — it never restores old trust
-# material.  Old agents therefore re-enroll into the new trust domain
-# (curl cops-agent.sh | sudo bash on each node).
+# RESUMABLE: every state-producing phase records a completion marker under
+# $STATE_DIR/phases/.phase-NN-*-done.  A re-run skips completed phases and
+# PRESERVES existing trust material — an existing agent/management CA is
+# reused, never regenerated or refused.  A late-phase failure therefore
+# never bricks a retry.  `--fresh` clears the markers and re-runs every
+# phase (CA private keys are STILL preserved — rotating trust requires
+# bin/cops-uninstall --full-reset first).
+#
+# Trust: this installer always generates fresh API/service tokens on a
+# clean run — it never restores old trust material.  Old agents re-enroll
+# into the new trust domain (curl cops-agent.sh | sudo bash on each node).
 #
 # Testing: set COPS_INSTALL_ROOT=/tmp/sandbox to redirect every absolute
-# path into a sandbox; service-start and daemon-reload phases then become
-# no-ops and the run is fully exercised without touching the host.
+# path into a sandbox; daemon-reload/service-start then become no-ops and
+# the run is fully exercised without touching the host.
 #
 # Options:
 #   --root DIR        sandbox root (same as COPS_INSTALL_ROOT)
-#   --skip-services   build everything but do not install/start units
+#   --skip-services   install unit files but skip daemon-reload/enable/start
+#                     (first-boot uses this: units installed, activation
+#                     left to the setup wizard / bin/cops-setup-activate)
+#   --fresh           clear phase markers and re-run all phases (existing
+#                     CA private keys are still preserved)
 #   --inventory FILE  import/repair this CSV into the new racks.csv
 #   --yes             non-interactive (no prompts)
 # =============================================================================
@@ -30,15 +41,16 @@ set -euo pipefail
 
 ROOT="${COPS_INSTALL_ROOT:-}"
 SKIP_SERVICES=0
+FRESH=0
 INVENTORY=""
 YES=0
 COPS_SRC="${COPS_BASE:-/opt/COPS}"
-APP_DIR=""   # resolved below (repo dir inside root sandbox, or live)
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="$2"; shift 2 ;;
     --skip-services) SKIP_SERVICES=1; shift ;;
+    --fresh) FRESH=1; shift ;;
     --inventory) INVENTORY="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -57,134 +69,257 @@ VAR_LOG="$(R /var/log/cops-hpc-ops)"
 VAR_BAK="$(R /var/backups/cops)"
 SYSTEMD="$(R /etc/systemd/system)"
 STATE_DIR="$(R /var/lib/cops-ops-state)"
+PHASES_DIR="$STATE_DIR/phases"
 MIGRATION_DIR="$(R "$COPS_SRC/migration")"
+MGMT_CA="$ETC_OPS/mgmt-ca"
+SETUP_TLS_DIR="$ETC_OPS/setup-tls"
 
 phase() { printf '\n=== %s ===\n' "$*"; }
 ok()    { printf '  OK   %s\n' "$*"; }
 warn()  { printf '  WARN %s\n' "$*"; }
 fail()  { printf '  FAIL %s\n' "$*" >&2; exit 1; }
 
-# --------------------------------------------------------------------------
-phase "PREFLIGHT"
-[ "$(id -u)" = "0" ] || [ -n "$ROOT" ] || \
-  fail "run as root (or set COPS_INSTALL_ROOT for a sandbox test)"
-[ -f "$COPS_SRC/app.R" ] || fail "COPS source tree not found at $COPS_SRC"
-[ -f "$COPS_SRC/config/site.yml" ] || fail "config/site.yml missing"
-ok "source tree: $COPS_SRC"
+# --- phase markers -----------------------------------------------------------
+# Marker files record completed phases; on a re-run the phase is skipped.
+# The marker is written only after the phase function returns successfully —
+# a fail() abort leaves no marker, so the next run resumes at the failure.
+# A phase that only DEFERRED its work (sandbox/--skip-services/no input —
+# nothing actually produced) sets PHASE_DEFERRED so no marker is recorded
+# and the next run re-evaluates it.
+phase_done() { [ -f "$PHASES_DIR/.phase-$1-done" ]; }
+mark_done()  { mkdir -p "$PHASES_DIR"; date -u +%FT%TZ > "$PHASES_DIR/.phase-$1-done"; }
+PHASE_DEFERRED=0
 
-# --------------------------------------------------------------------------
-phase "DEPENDENCY CHECK"
-for bin in Rscript python3 openssl sqlite3 bmc-info ipmi-sensors ipmi-fru ipmi-sel ipmi-chassis ipmi-dcmi ipmipower ipmiconsole; do
-  if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
-    case "$bin" in
-      bmc-info|ipmi-sensors|ipmi-fru|ipmi-sel|ipmi-chassis|ipmi-dcmi|ipmipower|ipmiconsole)
-        warn "$bin missing — FreeIPMI OOB collection/control unavailable" ;;
-      sqlite3)  warn "sqlite3 missing — databases initialize lazily at first service start" ;;
-      *) fail "missing required dependency: $bin" ;;
-    esac
+run_phase() {
+  local id="$1" fn="$2"
+  if phase_done "$id"; then
+    printf '=== %s === (done — skipping)\n' "$id"
+    return 0
   fi
-done
-for bin in Xvfb x11vnc chromium-browser; do
-  if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
-    warn "$bin missing — embedded BMC Web console will show NOT SUPPORTED"
+  phase "$id"
+  PHASE_DEFERRED=0
+  "$fn"
+  if [ "$PHASE_DEFERRED" = "0" ]; then
+    mark_done "$id"
   fi
-done
-# VNC console + operator paste injection (Shift+Insert / PASTE TEXT).
-if command -v vncviewer >/dev/null 2>&1 || command -v vncviewer64 >/dev/null 2>&1; then
-  ok "vncviewer"
-else
-  warn "vncviewer missing — VNC console will show vnc_client_missing"
-fi
-for bin in websockify xdotool; do
-  if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
-    case "$bin" in
-      websockify) warn "websockify missing — noVNC console transport unavailable" ;;
-      xdotool)    warn "xdotool missing — VNC paste (Shift+Insert) unavailable" ;;
-    esac
+  return 0
+}
+
+# The one-time setup token is handed to the operator through TWO channels
+# only: /dev/console (transient console write, never journald, never a
+# file) and stdout when the install runs interactively on a tty.  Under
+# cops-first-boot.sh (no tty) only /dev/console receives it.
+SETUP_TOKEN=""
+emit_setup_token() {
+  [ -n "$SETUP_TOKEN" ] || return 0
+  {
+    echo "COPS first-install: one-time SETUP TOKEN (required by the setup wizard):"
+    echo "    $SETUP_TOKEN"
+    echo "(printed once here only — never stored, never logged)"
+  } > /dev/console 2>/dev/null || true
+  if [ -t 1 ]; then
+    printf '  SETUP TOKEN (shown once — required by the first-run wizard):\n    %s\n' "$SETUP_TOKEN"
   fi
-done
-command -v snmpget >/dev/null 2>&1 && ok "net-snmp" || \
-  warn "net-snmp missing — SNMP infrastructure telemetry unavailable"
+}
 
-# --------------------------------------------------------------------------
-phase "SERVICE ACCOUNT"
-if [ -z "$ROOT" ]; then
-  id cops >/dev/null 2>&1 || useradd -r -s /sbin/nologin -d /var/lib/cops cops \
-    2>/dev/null || warn "could not create 'cops' service account (continuing as root)"
-  ok "service account: cops"
-else
-  ok "sandbox — service account skipped"
-fi
+# ============================================================================
+# Phase implementations
+# ============================================================================
 
-# --------------------------------------------------------------------------
-phase "DIRECTORY LAYOUT"
-for d in "$ETC_OPS" "$ETC_COPS" "$VAR_LIB" "$VAR_LIB_AUTH/control" \
-         "$VAR_LOG" "$VAR_BAK" "$STATE_DIR" "$MIGRATION_DIR" \
-         "$ETC_OPS/agent-ca" "$ETC_OPS/console-tokens.d" ; do
-  mkdir -p "$d"; ok "$d"
-done
+p01_preflight() {
+  [ "$(id -u)" = "0" ] || [ -n "$ROOT" ] || \
+    fail "run as root (or set COPS_INSTALL_ROOT for a sandbox test)"
+  [ -f "$COPS_SRC/app.R" ] || fail "COPS source tree not found at $COPS_SRC"
+  # config/site.yml carries live site identity and is therefore never part
+  # of the appliance payload.  Generate it from the shipped template when
+  # absent; a missing template is a build defect — fail loudly.
+  if [ ! -f "$COPS_SRC/config/site.yml" ]; then
+    if [ -f "$COPS_SRC/config/site.template.yml" ]; then
+      cp "$COPS_SRC/config/site.template.yml" "$COPS_SRC/config/site.yml"
+      chmod 0644 "$COPS_SRC/config/site.yml"
+      ok "config/site.yml generated from site.template.yml (wizard completes it)"
+    else
+      fail "config/site.yml missing and no config/site.template.yml to generate from"
+    fi
+  fi
+  ok "source tree: $COPS_SRC"
+}
 
-# --------------------------------------------------------------------------
-phase "PERMISSIONS"
-chmod 0700 "$ETC_OPS" "$ETC_COPS" "$VAR_LIB" "$VAR_LIB_AUTH" "$STATE_DIR"
-chmod 0755 "$VAR_LOG" "$VAR_BAK"
-ok "directory modes"
-
-# --------------------------------------------------------------------------
-phase "GENERATE CA/TRUST"
-# Fresh agent CA — new trust domain.  Old agents must re-enroll.
-CA_DIR="$ETC_OPS/agent-ca"
-if [ -f "$CA_DIR/ca.key" ]; then
-  fail "agent CA already exists at $CA_DIR — refusing to overwrite trust material (use cops-uninstall --full-reset first)"
-fi
-openssl genrsa -out "$CA_DIR/ca.key" 4096 2>/dev/null
-chmod 0600 "$CA_DIR/ca.key"
-openssl req -x509 -new -key "$CA_DIR/ca.key" -sha256 -days 3650 \
-  -subj "/CN=COPS Agent CA/O=COPS" -out "$CA_DIR/ca.crt" 2>/dev/null
-chmod 0644 "$CA_DIR/ca.crt"
-ok "agent CA: $CA_DIR/ca.crt"
-
-# Management CA for the operator-facing HTTPS/mTLS edge.
-MGMT_CA="$(R /etc/cops-hpc-ops/mgmt-ca)"
-mkdir -p "$MGMT_CA"
-openssl genrsa -out "$MGMT_CA/ca.key" 4096 2>/dev/null
-chmod 0600 "$MGMT_CA/ca.key"
-openssl req -x509 -new -key "$MGMT_CA/ca.key" -sha256 -days 3650 \
-  -subj "/CN=COPS Management CA/O=COPS" -out "$MGMT_CA/ca.crt" 2>/dev/null
-ok "management CA: $MGMT_CA/ca.crt"
-
-# --------------------------------------------------------------------------
-phase "GENERATE API/SERVICE CREDENTIALS"
-gen_token() { openssl rand -hex 32; }
-umask 077
-gen_token > "$ETC_OPS/api.token"
-gen_token > "$ETC_OPS/exporter.token"
-gen_token > "$ETC_COPS/proxy.secret"
-gen_token > "$ETC_COPS/bootstrap-proxy.secret"
-chmod 0600 "$ETC_OPS/api.token" "$ETC_OPS/exporter.token" \
-  "$ETC_COPS/proxy.secret" "$ETC_COPS/bootstrap-proxy.secret"
-ok "API/exporter/proxy tokens (0600)"
-
-# --------------------------------------------------------------------------
-phase "INITIAL DATABASES"
-# Registry + auth + snapshot history are created lazily by their services;
-# create empty parents so first boot is deterministic and permissions sane.
-if command -v sqlite3 >/dev/null 2>&1; then
-  for db in "$VAR_LIB/agent-registry.sqlite" \
-            "$VAR_LIB_AUTH/auth.sqlite" \
-            "$VAR_LIB/snapshot-history.sqlite" ; do
-    [ -f "$db" ] || sqlite3 "$db" "PRAGMA journal_mode=WAL;" >/dev/null 2>&1
-    chmod 0600 "$db"; ok "$(basename "$db")"
+deps_check() {
+  phase "DEPENDENCY CHECK"
+  for bin in Rscript python3 openssl sqlite3 bmc-info ipmi-sensors ipmi-fru ipmi-sel ipmi-chassis ipmi-dcmi ipmipower ipmiconsole; do
+    if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
+      case "$bin" in
+        bmc-info|ipmi-sensors|ipmi-fru|ipmi-sel|ipmi-chassis|ipmi-dcmi|ipmipower|ipmiconsole)
+          warn "$bin missing — FreeIPMI OOB collection/control unavailable" ;;
+        sqlite3)  warn "sqlite3 missing — databases initialize lazily at first service start" ;;
+        *) fail "missing required dependency: $bin" ;;
+      esac
+    fi
   done
-else
-  # Services create their databases on first start — deterministic layout
-  # still applies via the directories above.
-  warn "sqlite3 absent — database files will be created by services"
-fi
+  for bin in Xvfb x11vnc chromium-browser; do
+    if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
+      warn "$bin missing — embedded BMC Web console will show NOT SUPPORTED"
+    fi
+  done
+  # VNC console + operator paste injection (Shift+Insert / PASTE TEXT).
+  if command -v vncviewer >/dev/null 2>&1 || command -v vncviewer64 >/dev/null 2>&1; then
+    ok "vncviewer"
+  else
+    warn "vncviewer missing — VNC console will show vnc_client_missing"
+  fi
+  for bin in websockify xdotool; do
+    if command -v "$bin" >/dev/null 2>&1; then ok "$bin"; else
+      case "$bin" in
+        websockify) warn "websockify missing — noVNC console transport unavailable" ;;
+        xdotool)    warn "xdotool missing — VNC paste (Shift+Insert) unavailable" ;;
+      esac
+    fi
+  done
+  command -v snmpget >/dev/null 2>&1 && ok "net-snmp" || \
+    warn "net-snmp missing — SNMP infrastructure telemetry unavailable"
+}
 
-# --------------------------------------------------------------------------
-phase "SITE CONFIG"
-if [ ! -f "$ETC_OPS/site.yml" ]; then
+p02_service_account() {
+  if [ -n "$ROOT" ]; then
+    ok "sandbox — service account skipped"
+    return 0
+  fi
+  if ! id cops >/dev/null 2>&1; then
+    useradd -r -s /sbin/nologin -d /var/lib/cops cops 2>/dev/null || \
+      warn "could not create 'cops' service account (continuing as root)"
+  fi
+  ok "service account: cops"
+}
+
+p03_directories() {
+  for d in "$ETC_OPS" "$ETC_COPS" "$VAR_LIB" "$VAR_LIB_AUTH/control" \
+           "$VAR_LOG" "$VAR_BAK" "$STATE_DIR" "$PHASES_DIR" "$MIGRATION_DIR" \
+           "$ETC_OPS/agent-ca" "$MGMT_CA" "$SETUP_TLS_DIR" \
+           "$ETC_OPS/console-tokens.d" ; do
+    mkdir -p "$d"
+  done
+  ok "directory layout created"
+}
+
+p04_permissions() {
+  chmod 0700 "$ETC_OPS" "$ETC_COPS" "$VAR_LIB" "$VAR_LIB_AUTH" \
+        "$STATE_DIR" "$PHASES_DIR" "$MGMT_CA" "$SETUP_TLS_DIR"
+  chmod 0755 "$VAR_LOG" "$VAR_BAK"
+  ok "directory modes"
+}
+
+# Sign (or reuse) the setup-UI serving certificate from the management CA.
+# The leaf is re-issued whenever the detected identity (IP/hostname) drifts
+# from the SAN set recorded at issuance — trust material itself is never
+# regenerated here.
+setup_tls_leaf() {
+  local key="$SETUP_TLS_DIR/server.key" crt="$SETUP_TLS_DIR/server.crt"
+  local sanfile="$SETUP_TLS_DIR/sans.txt"
+  local ip host sans
+  ip="$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.*src \([0-9.]*\).*/\1/p' | head -1)"
+  [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$ip" ] || ip="127.0.0.1"
+  host="$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo cops-appliance)"
+  sans="IP:$ip,IP:127.0.0.1,DNS:$host,DNS:localhost"
+  if [ -f "$key" ] && [ -f "$crt" ] && [ -f "$sanfile" ] && \
+     [ "$(cat "$sanfile")" = "$sans" ]; then
+    ok "setup TLS leaf: existing cert still covers $sans — kept"
+    return 0
+  fi
+  [ -f "$MGMT_CA/ca.key" ] && [ -f "$MGMT_CA/ca.crt" ] || \
+    fail "management CA missing — cannot issue setup TLS leaf"
+  openssl genrsa -out "$key" 2048 2>/dev/null || fail "setup TLS keygen failed"
+  chmod 0600 "$key"
+  openssl req -new -key "$key" -subj "/CN=COPS Setup/O=COPS" \
+    -out "$SETUP_TLS_DIR/server.csr" 2>/dev/null || fail "setup TLS CSR failed"
+  openssl x509 -req -in "$SETUP_TLS_DIR/server.csr" \
+    -CA "$MGMT_CA/ca.crt" -CAkey "$MGMT_CA/ca.key" -CAcreateserial \
+    -days 365 -sha256 \
+    -extfile <(printf 'subjectAltName=%s\n' "$sans") \
+    -out "$crt" 2>/dev/null || fail "setup TLS leaf signing failed"
+  rm -f "$SETUP_TLS_DIR/server.csr" "$MGMT_CA/ca.srl"
+  chmod 0644 "$crt"
+  printf '%s\n' "$sans" > "$sanfile"; chmod 0600 "$sanfile"
+  ok "setup TLS leaf issued by management CA ($sans)"
+}
+
+p05_ca_trust() {
+  # Agent CA — new trust domain for managed nodes.  An existing ca.key is
+  # preserved unconditionally: re-running the installer must never rotate
+  # trust out from under already-enrolled agents.
+  CA_DIR="$ETC_OPS/agent-ca"
+  if [ -f "$CA_DIR/ca.key" ]; then
+    ok "agent CA exists — preserving $CA_DIR/ca.key"
+    if [ ! -f "$CA_DIR/ca.crt" ]; then
+      openssl req -x509 -new -key "$CA_DIR/ca.key" -sha256 -days 3650 \
+        -subj "/CN=COPS Agent CA/O=COPS" -out "$CA_DIR/ca.crt" 2>/dev/null \
+        || fail "agent CA key present but cert re-issue failed"
+      chmod 0644 "$CA_DIR/ca.crt"
+      ok "agent CA cert re-issued from preserved key"
+    fi
+  else
+    openssl genrsa -out "$CA_DIR/ca.key" 4096 2>/dev/null || fail "agent CA keygen failed"
+    chmod 0600 "$CA_DIR/ca.key"
+    openssl req -x509 -new -key "$CA_DIR/ca.key" -sha256 -days 3650 \
+      -subj "/CN=COPS Agent CA/O=COPS" -out "$CA_DIR/ca.crt" 2>/dev/null \
+      || fail "agent CA self-sign failed"
+    chmod 0644 "$CA_DIR/ca.crt"
+    ok "agent CA: $CA_DIR/ca.crt"
+  fi
+
+  # Management CA — operator-facing HTTPS/mTLS edge + the setup-UI TLS
+  # leaf signed below.  Same preservation rule as the agent CA.
+  if [ -f "$MGMT_CA/ca.key" ]; then
+    ok "management CA exists — preserving $MGMT_CA/ca.key"
+    if [ ! -f "$MGMT_CA/ca.crt" ]; then
+      openssl req -x509 -new -key "$MGMT_CA/ca.key" -sha256 -days 3650 \
+        -subj "/CN=COPS Management CA/O=COPS" -out "$MGMT_CA/ca.crt" 2>/dev/null \
+        || fail "management CA key present but cert re-issue failed"
+      chmod 0644 "$MGMT_CA/ca.crt"
+    fi
+  else
+    openssl genrsa -out "$MGMT_CA/ca.key" 4096 2>/dev/null || fail "mgmt CA keygen failed"
+    chmod 0600 "$MGMT_CA/ca.key"
+    openssl req -x509 -new -key "$MGMT_CA/ca.key" -sha256 -days 3650 \
+      -subj "/CN=COPS Management CA/O=COPS" -out "$MGMT_CA/ca.crt" 2>/dev/null \
+      || fail "management CA self-sign failed"
+    chmod 0644 "$MGMT_CA/ca.crt"
+    ok "management CA: $MGMT_CA/ca.crt"
+  fi
+
+  setup_tls_leaf
+}
+
+p06_credentials() {
+  gen_token() { openssl rand -hex 32; }
+  umask 077
+  gen_token > "$ETC_OPS/api.token"
+  gen_token > "$ETC_OPS/exporter.token"
+  gen_token > "$ETC_COPS/proxy.secret"
+  gen_token > "$ETC_COPS/bootstrap-proxy.secret"
+  chmod 0600 "$ETC_OPS/api.token" "$ETC_OPS/exporter.token" \
+    "$ETC_COPS/proxy.secret" "$ETC_COPS/bootstrap-proxy.secret"
+  ok "API/exporter/proxy tokens (0600)"
+}
+
+p07_databases() {
+  # Registry + auth + snapshot history are created lazily by their services;
+  # create empty parents so first boot is deterministic and permissions sane.
+  if command -v sqlite3 >/dev/null 2>&1; then
+    for db in "$VAR_LIB/agent-registry.sqlite" \
+              "$VAR_LIB_AUTH/auth.sqlite" \
+              "$VAR_LIB/snapshot-history.sqlite" ; do
+      [ -f "$db" ] || sqlite3 "$db" "PRAGMA journal_mode=WAL;" >/dev/null 2>&1
+      chmod 0600 "$db"; ok "$(basename "$db")"
+    done
+  else
+    warn "sqlite3 absent — database files will be created by services"
+  fi
+}
+
+p08_site_config() {
+  if [ ! -f "$ETC_OPS/site.yml" ]; then
   cat > "$ETC_OPS/site.yml" <<YAML
 # First-install site configuration — the setup wizard completes these.
 racks_file: "$(R "$COPS_SRC/config/racks.csv")"
@@ -197,82 +332,181 @@ console_token_file: "$ETC_OPS/console-tokens"
 console_log_dir: "$VAR_LOG"
 sel_archive_dir: "$VAR_LIB/sel-archive"
 YAML
-  chmod 0600 "$ETC_OPS/site.yml"
-  ok "site.yml written"
-else
-  ok "site.yml exists — left untouched"
-fi
-# Empty credential stores (0600) — profiles are added via the admin UI /
-# setup wizard, never by shipping secrets in the install.
-if [ ! -f "$ETC_COPS/bmc_creds.json" ]; then
-  printf '{"profiles": [], "node_credentials": {}}\n' > "$ETC_COPS/bmc_creds.json"
-  chmod 0600 "$ETC_COPS/bmc_creds.json"; ok "bmc_creds.json (empty store)"
-fi
-if [ ! -f "$ETC_OPS/snmp_creds.json" ]; then
-  printf '{"credentials": {}}\n' > "$ETC_OPS/snmp_creds.json"
-  chmod 0600 "$ETC_OPS/snmp_creds.json"; ok "snmp_creds.json (empty store)"
-fi
+    chmod 0600 "$ETC_OPS/site.yml"
+    ok "site.yml written"
+  else
+    ok "site.yml exists — left untouched"
+  fi
+  # Empty credential stores (0600) — profiles are added via the admin UI /
+  # setup wizard, never by shipping secrets in the install.
+  if [ ! -f "$ETC_COPS/bmc_creds.json" ]; then
+    printf '{"profiles": [], "node_credentials": {}}\n' > "$ETC_COPS/bmc_creds.json"
+    chmod 0600 "$ETC_COPS/bmc_creds.json"; ok "bmc_creds.json (empty store)"
+  fi
+  if [ ! -f "$ETC_OPS/snmp_creds.json" ]; then
+    printf '{"credentials": {}}\n' > "$ETC_OPS/snmp_creds.json"
+    chmod 0600 "$ETC_OPS/snmp_creds.json"; ok "snmp_creds.json (empty store)"
+  fi
 
-# Setup-wizard gate: deployment is incomplete until the wizard finishes.
-# The one-time setup token is printed ONCE to the installing operator —
-# only its SHA-256 is stored.
-SETUP_TOKEN="cst-$(openssl rand -hex 16)"
-SETUP_HASH="$(printf '%s' "$SETUP_TOKEN" | openssl dgst -sha256 -r | awk '{print $1}')"
-printf '{"complete": false, "setup_token_sha256": "%s"}\n' "$SETUP_HASH" \
-  > "$STATE_DIR/setup.json"
-chmod 0600 "$STATE_DIR/setup.json"
-ok "setup state: incomplete (wizard runs on first browser access)"
+  # Header-only canonical inventory when nothing was imported yet — the
+  # app derives racks_file from config_dir and expects the file to exist.
+  local racks="$(R "$COPS_SRC/config/racks.csv")"
+  if [ ! -f "$racks" ]; then
+    mkdir -p "$(dirname "$racks")"
+    printf 'hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check\n' > "$racks"
+    chmod 0644 "$racks"
+    ok "racks.csv created (header only — wizard import populates)"
+  fi
 
-# --------------------------------------------------------------------------
-phase "IMPORT/REPAIR INVENTORY"
-INV_SRC="$INVENTORY"
-[ -z "$INV_SRC" ] && [ -f "$MIGRATION_DIR/racks.reachable.csv" ] && \
-  INV_SRC="$MIGRATION_DIR/racks.reachable.csv"
-if [ -n "$INV_SRC" ]; then
-  "$COPS_SRC/bin/cops-inventory-import" "$INV_SRC" \
-    --write "$(R "$COPS_SRC/config/racks.csv")" \
-    --report "$STATE_DIR/inventory-import-report.csv"
-  ok "inventory imported from $INV_SRC"
-else
-  warn "no inventory input — starting with empty racks.csv (wizard import available)"
-fi
+  # Setup-wizard gate: deployment is UNCONFIGURED until the wizard drives
+  # state -> READY (bin/cops-setup-activate).  The one-time setup token is
+  # emitted ONCE to the installing operator — only its SHA-256 is stored,
+  # along with issue/expiry timestamps and the lifecycle schema the R side
+  # (R/setup_state.R) reads identically.
+  if [ ! -f "$STATE_DIR/setup.json" ]; then
+    SETUP_TOKEN="cst-$(openssl rand -hex 16)"
+    SETUP_HASH="$(printf '%s' "$SETUP_TOKEN" | openssl dgst -sha256 -r | awk '{print $1}')"
+    STATE_DIR="$STATE_DIR" SETUP_HASH="$SETUP_HASH" python3 - <<'PY'
+import json, os, datetime
+state_dir = os.environ["STATE_DIR"]
+path = os.path.join(state_dir, "setup.json")
+now = datetime.datetime.now(datetime.timezone.utc)
+doc = {
+    "version": 1,
+    "state": "UNCONFIGURED",
+    "setup_token_sha256": os.environ["SETUP_HASH"],
+    "token_issued_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "token_expires_at": (now + datetime.timedelta(hours=24))
+                        .strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "token_attempts": 0,
+    "steps": {},
+    "completed_at": None,
+    "completed_by": None,
+}
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+os.chmod(tmp, 0o600)
+os.rename(tmp, path)
+PY
+    chmod 0600 "$STATE_DIR/setup.json"
+    ok "setup state: UNCONFIGURED (wizard runs on first browser access)"
+  else
+    ok "setup.json exists — token not re-issued (use cops-setup reopen for a new token)"
+  fi
 
-# --------------------------------------------------------------------------
-phase "CONFIGURE FRONTEND"
-ok "frontend serves on 127.0.0.1:3838 (reverse-proxy ready)"
+  # SETUP_REQUIRED is the derived fast-path marker every service checks:
+  # present while setup.json state != READY, removed by cops-setup-activate.
+  python3 - "$STATE_DIR" <<'PY' || fail "could not derive SETUP_REQUIRED marker"
+import json, os, sys
+state_dir = sys.argv[1]
+marker = os.path.join(state_dir, "SETUP_REQUIRED")
+state = "UNCONFIGURED"
+try:
+    with open(os.path.join(state_dir, "setup.json")) as f:
+        state = json.load(f).get("state", "UNCONFIGURED")
+except Exception:
+    pass
+if state == "READY":
+    if os.path.exists(marker):
+        os.remove(marker)
+else:
+    with open(marker, "w") as f:
+        f.write("SETUP_REQUIRED\n")
+PY
+  [ -f "$STATE_DIR/SETUP_REQUIRED" ] && chmod 0644 "$STATE_DIR/SETUP_REQUIRED"
+}
 
-# --------------------------------------------------------------------------
-phase "INSTALL SYSTEMD UNITS"
-if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
-  ok "sandbox/skip — units not installed"
-else
+p09_inventory() {
+  INV_SRC="$INVENTORY"
+  [ -z "$INV_SRC" ] && [ -f "$MIGRATION_DIR/racks.reachable.csv" ] && \
+    INV_SRC="$MIGRATION_DIR/racks.reachable.csv"
+  if [ -n "$INV_SRC" ]; then
+    "$COPS_SRC/bin/cops-inventory-import" "$INV_SRC" \
+      --write "$(R "$COPS_SRC/config/racks.csv")" \
+      --report "$STATE_DIR/inventory-import-report.csv"
+    ok "inventory imported from $INV_SRC"
+  else
+    warn "no inventory input — starting with empty racks.csv (wizard import available)"
+    # Nothing produced — stay unmarked so a later --inventory run imports.
+    PHASE_DEFERRED=1
+  fi
+}
+
+p10_frontend() {
+  ok "frontend serves on 127.0.0.1:3838 (reverse-proxy ready)"
+}
+
+p11_systemd_units() {
+  # Unit INSTALLATION always runs — including under --skip-services, which
+  # only skips daemon-reload/enable/start below.  cops-first-boot relies on
+  # this split: the appliance must carry a complete unit set before the
+  # setup wizard activates the standalone role.
+  local installed=0 u
   for u in "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.service \
            "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.timer ; do
-    [ -f "$u" ] && cp "$u" "$SYSTEMD/" && ok "unit: $(basename "$u")"
+    [ -f "$u" ] || continue
+    mkdir -p "$SYSTEMD"
+    cp "$u" "$SYSTEMD/" && installed=$((installed+1))
   done
+  ok "units installed: $installed -> $SYSTEMD"
+  if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
+    ok "skip/sandbox — daemon-reload deferred"
+    PHASE_DEFERRED=1
+    return 0
+  fi
   systemctl daemon-reload
-fi
+  ok "daemon-reload"
+}
 
-# --------------------------------------------------------------------------
-phase "START BACKEND / SHINY / REFRESH"
-if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
-  ok "sandbox/skip — services not started"
-else
+p12_start_services() {
+  if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
+    ok "skip/sandbox — services not started"
+    PHASE_DEFERRED=1
+    return 0
+  fi
   systemctl enable --now cops-hpc-ops-api cops-hpc-ops-shiny \
     cops-hpc-ops-refresh cops-hpc-ops-websockify cops-hpc-ops-tunnel \
     cops-hpc-ops-audit-tailer 2>/dev/null || warn "some units failed to start"
-fi
+}
 
-# --------------------------------------------------------------------------
-phase "VERIFY"
-if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
-  ok "sandbox — verification deferred"
-else
+p13_verify() {
+  if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
+    ok "skip/sandbox — verification deferred"
+    PHASE_DEFERRED=1
+    return 0
+  fi
   sleep 3
+  local s
   for s in cops-hpc-ops-api cops-hpc-ops-shiny cops-hpc-ops-refresh ; do
     systemctl is-active --quiet "$s" && ok "$s active" || warn "$s not active"
   done
+}
+
+# ============================================================================
+# Run
+# ============================================================================
+
+if [ "$FRESH" = "1" ]; then
+  rm -f "$PHASES_DIR"/.phase-*-done 2>/dev/null || true
+  echo "first-install: --fresh — phase markers cleared (existing CA keys are still preserved)"
 fi
+
+run_phase 01-preflight        p01_preflight
+deps_check                                     # always re-verified
+run_phase 02-service-account  p02_service_account
+run_phase 03-directories      p03_directories
+run_phase 04-permissions      p04_permissions
+run_phase 05-ca-trust         p05_ca_trust
+run_phase 06-credentials      p06_credentials
+run_phase 07-databases        p07_databases
+run_phase 08-site-config      p08_site_config
+run_phase 09-inventory        p09_inventory
+run_phase 10-frontend         p10_frontend
+run_phase 11-systemd-units    p11_systemd_units
+run_phase 12-start-services   p12_start_services
+run_phase 13-verify           p13_verify
 
 # --------------------------------------------------------------------------
 phase "READY"
@@ -285,9 +519,16 @@ cat <<EOF
 
   Agent enrollment (per node):
     curl -fsSL http://<MGMT>:3836/cops-agent.sh | sudo bash
-
-  SETUP TOKEN (shown once — required by the first-run wizard):
-    $SETUP_TOKEN
+EOF
+if [ -n "$SETUP_TOKEN" ]; then
+  emit_setup_token
+else
+  cat <<EOF
+  Setup token: already issued in a previous run — only its SHA-256 is
+  stored.  Mint a new one with: bin/cops-setup reopen
+EOF
+fi
+cat <<EOF
 
   Old trust domain material was NOT carried over — previously enrolled
   agents must re-enroll against the new CA.

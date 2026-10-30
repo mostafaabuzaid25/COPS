@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # bin/cops-setup — setup-state maintenance (root only).
 #
-#   cops-setup status    show whether first-run setup is complete
+#   cops-setup status    show the setup lifecycle state (state machine,
+#                        token expiry/attempts/lock, per-step progress)
 #   cops-setup reopen    reopen the setup wizard: marks the deployment
-#                        incomplete and prints a NEW one-time setup token
-#                        (only its SHA-256 is stored)
+#                        UNCONFIGURED and prints a NEW one-time setup
+#                        token (only its SHA-256 is stored, +24h expiry)
 #
 # Reopening does not re-run the installer and does not touch trust
-# material — it only re-enables the wizard surface.
+# material — it only re-enables the wizard surface.  The R logic lives in
+# R/setup_state.R; this tool is a root-only thin wrapper that runs a
+# heredoc'd R SCRIPT FILE (never an -e string: shell expansion would
+# silently eat $variables inside the R code).
 set -euo pipefail
 
 COPS_BASE="${COPS_BASE:-/opt/COPS}"
@@ -16,31 +20,72 @@ export COPS_BASE
 [ "$(id -u)" = "0" ] || { echo "cops-setup: root required" >&2; exit 1; }
 cmd="${1:-status}"
 
-RSCRIPT_SNIPPET='
+RFILE="$(mktemp /tmp/cops-setup.XXXXXX.R)"
+trap 'rm -f "$RFILE"' EXIT
+
+case "$cmd" in
+  status)
+    cat > "$RFILE" <<'RSCRIPT'
 base <- Sys.getenv("COPS_BASE", "/opt/COPS")
 source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "utils.R"))
 source(file.path(base, "R", "setup_state.R"))
-'
 
-case "$cmd" in
-  status)
-    Rscript --vanilla -e "$RSCRIPT_SNIPPET
-      st <- cops_setup_state()
-      cat('setup state file:', cops_setup_state_file(), '\n')
-      if (isTRUE(st$.missing)) { cat('status: no setup state (installed deployment)\n'); quit(status=0) }
-      cat('status:', if (isTRUE(st$complete)) 'complete' else 'INCOMPLETE (wizard active)', '\n')
-      if (nzchar(cops_or_dash(st$completed_at, '')))
-        cat('completed:', st$completed_at, 'by', cops_or_dash(st$completed_by, '?'), '\n')
-    "
+st <- cops_setup_state()
+cat("setup state file:", cops_setup_state_file(), "\n")
+cat("derived marker  :", cops_setup_flag_file(), "\n")
+if (isTRUE(st$.missing)) {
+  cat("status: no setup state (installed deployment)\n")
+  cat("SETUP_REQUIRED:", if (file.exists(cops_setup_flag_file()))
+    "PRESENT" else "absent", "\n")
+  quit(status = 0)
+}
+cat("status:", st$state,
+    if (isTRUE(st$.error)) paste0("(", st$.error, ")") else "", "\n")
+cat("SETUP_REQUIRED:", if (file.exists(cops_setup_flag_file()))
+  "PRESENT" else "absent", "\n")
+if (nzchar(cops_or_dash(st$token_issued_at, "")))
+  cat("token issued :", st$token_issued_at, "\n")
+if (nzchar(cops_or_dash(st$token_expires_at, "")))
+  cat("token expires:", st$token_expires_at, "\n")
+if (!is.null(st$token_attempts))
+  cat("token attempts:", st$token_attempts,
+      if (isTRUE(st$token_locked)) "(LOCKED — reopen to mint a new token)"
+      else "", "\n")
+if (nzchar(cops_or_dash(st$recovery_reason, "")))
+  cat("recovery reason:", st$recovery_reason, "\n")
+steps <- st$steps %||% list()
+if (length(steps)) {
+  cat("steps:\n")
+  for (nm in names(steps))
+    cat(sprintf("  %-14s %s\n", nm,
+                if (isTRUE(steps[[nm]]$done)) "done" else "pending"))
+}
+if (nzchar(cops_or_dash(st$completed_at, "")))
+  cat("completed:", st$completed_at, "by",
+      cops_or_dash(st$completed_by, "?"), "\n")
+RSCRIPT
+    Rscript --vanilla "$RFILE"
     ;;
   reopen)
-    Rscript --vanilla -e "$RSCRIPT_SNIPPET
-      library(openssl); library(sodium)
-      tok <- cops_setup_reopen(actor = Sys.info()[['user']])
-      cat('setup mode reopened.\n')
-      cat('NEW SETUP TOKEN (shown once):', tok, '\n')
-    "
+    cat > "$RFILE" <<'RSCRIPT'
+base <- Sys.getenv("COPS_BASE", "/opt/COPS")
+source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
+source(file.path(base, "R", "setup_state.R"))
+library(openssl)
+library(sodium)
+
+tok <- cops_setup_reopen(actor = Sys.info()[["user"]])
+if (!nzchar(tok)) {
+  cat("cops-setup reopen FAILED — could not write the setup state file\n",
+      file = stderr())
+  quit(status = 1)
+}
+cat("setup mode reopened (state: UNCONFIGURED, marker: SETUP_REQUIRED).\n")
+cat("NEW SETUP TOKEN (shown once, expires in 24h):", tok, "\n")
+RSCRIPT
+    Rscript --vanilla "$RFILE"
     ;;
   *)
     echo "usage: cops-setup status|reopen" >&2; exit 2 ;;

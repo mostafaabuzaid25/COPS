@@ -233,7 +233,7 @@ Managed Linux nodes require the native `cops-exporter` to be deployed manually/a
 | [Data Flow](docs/data-flow.md) | End-to-end publication path |
 | [API-First Migration](docs/api-migration.md) | Current migration state and remaining cleanup |
 | [Slurm](docs/slurm.md) | Scheduler collection/actions |
-| [Hardware / out-of-band IPMI](docs/ipmi.md) | In-band hardware telemetry and power |
+| [Hardware / out-of-band IPMI](docs/ipmi.md) | Out-of-band BMC telemetry and power |
 | [GPU Monitoring](docs/gpu.md) | GPU exporter path |
 | [Network Topology](docs/network-topology.md) | Current network evidence/model |
 | [Notifications](docs/notifications.md) | Notification engine |

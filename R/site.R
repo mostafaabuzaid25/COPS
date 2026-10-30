@@ -347,6 +347,17 @@ cops_site <- function() {
   cfg
 }
 
+#' Drop the cached site map and re-resolve it (site.yml + env).  Writers
+#' that modify config/site.yml in-process (the setup wizard, admin draft
+#' apply) MUST call this after a successful write — otherwise every
+#' accessor in this session keeps serving the pre-write cache.
+cops_site_reload <- function() {
+  if (exists("COPS_SITE", envir = .GlobalEnv)) {
+    rm("COPS_SITE", envir = .GlobalEnv)
+  }
+  cops_site()
+}
+
 #' Canonical accessor for the Target Agent/edge port.  The legacy
 #' COPS_EXPORTER_PORT variable is still honoured for one release.
 cops_agent_port <- function() {

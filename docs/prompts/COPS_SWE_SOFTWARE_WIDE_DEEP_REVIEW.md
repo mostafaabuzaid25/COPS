@@ -1,5 +1,28 @@
 # SWE Max / Codex / Devin — COPS Whole-Software Remediation and Browser-Visible Delivery
 
+> **Supersession note (2026-10-30, main @ 0a661ff):** This prompt is a
+> historical work order; the canonical method is now
+> `.agents/skills/cops-software-wide-deep-review/SKILL.md` (single
+> workflow + `references/` docs). Dated claims below already repaired in
+> `main` — verify, do not re-fix:
+>
+> - line ~54: `sel_service.R` `agent_first`/`agent_only` execution paths —
+>   **removed** (in-band IPMI purged, commit `320ebd0a`, 2026-10-25);
+>   `CopsSelService` is OOB-only with no agent lane. `bmc_detect.py`
+>   in-band `ipmitool` probing is likewise purged (cache-only detection).
+> - line ~70: `R/workload_ui.R` raw `login_cpu (cpu)` / `severity HIGH ·
+>   dry_run no` — **fixed** (`cops_display_label`, "Dry-run mode: On/Off").
+> - line ~76: `www/action-busy.js` blind 30 s reset — **replaced** by the
+>   request-correlated busy contract (server ack/job/request id).
+> - `cops_oob_endpoint()` no longer treats `agent_bmc_ip` as a route
+>   fallback — diagnostic metadata only (commit `6889065f`).
+>
+> Still-current policy confirmed: OOB FreeIPMI is the only BMC transport
+> (read-only sweep + operator-triggered control), racks.csv is a
+> controlled 4-column export of registry placement truth, main-only
+> fixture verification with no canary/live-node gates, and the §24
+> authorized-URL delivery gate.
+
 **Status: IMPLEMENTATION MANDATE. Do not stop at an assessment, a CSS token patch, a Config-only redesign, or a static HTML preview.**
 
 Repository: `mostafaabuzaid25/COPS`. Follow `RULE.md` §24, current `main` checkout only, no parallel worktrees. Existing COPS R Shiny/API architecture stays in place. All **authorized** runtime data and all current functionality must survive. User wants the finished UI visible at **https://cops.case.edu/** or the verified approved application URL.

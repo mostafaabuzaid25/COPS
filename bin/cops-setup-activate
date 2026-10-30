@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# =============================================================================
+# bin/cops-setup-activate — retire setup mode and activate a COPS role.
+#
+# Called by the setup wizard (R side) or directly by root once the wizard
+# has collected site configuration.  Root-only, idempotent, phase-marked:
+# each completed step records a marker under
+#   /var/lib/cops-ops-state/phases/.activate-*
+# so a partial activation can be re-run safely.
+#
+#   cops-setup-activate --role standalone
+#
+# Steps (standalone — the only fully wired role today):
+#   1. ensure every deploy/systemd/cops-hpc-ops-*.service/.timer is
+#      installed into /etc/systemd/system (copy missing);
+#   2. systemctl daemon-reload;
+#   3. enable + start the standalone set:
+#        cops-hpc-ops-api, cops-hpc-ops-shiny, cops-hpc-ops-refresh,
+#        cops-hpc-ops-audit-tailer, cops-hpc-ops-notify-worker.timer,
+#        cops-hpc-ops-weekly-report.timer
+#      + cops-hpc-ops-websockify when the websockify binary exists (VNC
+#        console transport), + cops-hpc-ops-tunnel only when cops.env
+#        configures a real frontend (COPS_FND).  shiny-dev is never
+#        activated;
+#   4. verify is-active for every unit that was started;
+#   5. lock the cops-setup bootstrap account (passwd -l);
+#   6. mark setup.json state=READY (burning the token hash) and remove
+#      the derived /var/lib/cops-ops-state/SETUP_REQUIRED marker;
+#   7. write phases/.activate-done with a timestamp.
+#
+# Any required-step failure exits non-zero — partial activation is
+# reported honestly, never silently.  Roles other than `standalone`
+# install the unit set but print NOT IMPLEMENTED for service wiring and
+# leave SETUP_REQUIRED in place (exit 3).
+#
+# Testing: COPS_INSTALL_ROOT=/tmp/sandbox redirects every absolute path;
+# systemctl/passwd operations are then recorded as deferred and the state
+# transitions still run inside the sandbox.
+# =============================================================================
+set -euo pipefail
+
+ROOT="${COPS_INSTALL_ROOT:-}"
+ROLE=""
+COPS_SRC="${COPS_BASE:-/opt/COPS}"
+
+usage() {
+  echo "usage: cops-setup-activate --role standalone [--root DIR]" >&2
+  exit 2
+}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --role) ROLE="$2"; shift 2 ;;
+    --root) ROOT="$2"; shift 2 ;;
+    -h|--help) usage ;;
+    *) echo "unknown arg: $1" >&2; usage ;;
+  esac
+done
+[ -n "$ROLE" ] || usage
+
+# Every absolute system path is prefixed by ROOT in sandbox mode.
+R() { printf '%s%s' "$ROOT" "$1"; }
+
+STATE_DIR="$(R /var/lib/cops-ops-state)"
+PHASES_DIR="$STATE_DIR/phases"
+SETUP_JSON="$STATE_DIR/setup.json"
+SETUP_FLAG="$STATE_DIR/SETUP_REQUIRED"
+SYSTEMD="$(R /etc/systemd/system)"
+COPS_ENV="$(R /etc/cops/cops.env)"
+
+step() { printf 'STEP %s\n' "$*"; }
+ok()   { printf 'OK   %s\n' "$*"; }
+warn() { printf 'WARN %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+step_done() { [ -f "$PHASES_DIR/.activate-$1-done" ]; }
+mark_done() { mkdir -p "$PHASES_DIR"; date -u +%FT%TZ > "$PHASES_DIR/.activate-$1-done"; }
+
+# --------------------------------------------------------------------------
+step "preflight"
+if [ -z "$ROOT" ] && [ "$(id -u)" != "0" ]; then
+  fail "root required (or set COPS_INSTALL_ROOT for a sandbox run)"
+fi
+[ -d "$COPS_SRC/deploy/systemd" ] || fail "deploy/systemd not found under $COPS_SRC"
+case "$ROLE" in
+  standalone|mgmt|frontend|cluster) ;;
+  *) fail "unknown role '$ROLE' (expected standalone|mgmt|frontend|cluster)" ;;
+esac
+ok "preflight role=$ROLE root=${ROOT:-/}"
+
+# --------------------------------------------------------------------------
+step "install-units"
+if step_done units; then
+  ok "units already installed"
+else
+  installed=0
+  for u in "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.service \
+           "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.timer; do
+    [ -f "$u" ] || continue
+    dest="$SYSTEMD/$(basename "$u")"
+    if [ ! -f "$dest" ]; then
+      mkdir -p "$SYSTEMD"
+      cp "$u" "$dest" || fail "unit install failed: $u"
+      installed=$((installed+1))
+    fi
+  done
+  ok "units installed: $installed new ($(ls "$SYSTEMD"/cops-hpc-ops-* 2>/dev/null | wc -l) total)"
+  mark_done units
+fi
+
+# --------------------------------------------------------------------------
+step "daemon-reload"
+if [ -n "$ROOT" ]; then
+  ok "sandbox — daemon-reload deferred"
+else
+  systemctl daemon-reload || fail "daemon-reload failed"
+  ok "daemon-reload"
+fi
+
+# --------------------------------------------------------------------------
+# Role service wiring.  standalone is the only role with a complete
+# activation contract today; other roles honestly report NOT IMPLEMENTED.
+step "role-services"
+if [ "$ROLE" != "standalone" ]; then
+  printf 'NOT IMPLEMENTED: role %s — units installed; service enable/start wiring for this role is not implemented yet.  SETUP_REQUIRED kept.\n' "$ROLE"
+  printf 'FAIL role %s activation incomplete (not implemented)\n' "$ROLE" >&2
+  exit 3
+fi
+
+# Base standalone set: service units enabled+started, timers enabled.
+SVC_SET="cops-hpc-ops-api cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-audit-tailer"
+TIMER_SET="cops-hpc-ops-notify-worker.timer cops-hpc-ops-weekly-report.timer"
+
+# websockify only when the console transport binary exists.
+if [ -n "$ROOT" ] || command -v websockify >/dev/null 2>&1; then
+  SVC_SET="$SVC_SET cops-hpc-ops-websockify"
+else
+  warn "websockify binary absent — noVNC console transport not activated"
+fi
+
+# tunnel only when cops.env configures a real frontend (COPS_FND set and
+# not the shipped placeholder) — a standalone appliance has none.
+FND=""
+if [ -f "$COPS_ENV" ]; then
+  FND="$(sed -n 's/^COPS_FND=//p' "$COPS_ENV" | head -1)"
+  FND="${FND//[\"\']/}"
+  FND="${FND//[[:space:]]/}"
+fi
+if [ -n "$FND" ] && [ "$FND" != "cops.example.edu" ]; then
+  SVC_SET="$SVC_SET cops-hpc-ops-tunnel"
+else
+  warn "no frontend configured in cops.env — tunnel not activated"
+fi
+
+started=""
+if step_done services; then
+  ok "services already enabled+started"
+else
+  if [ -n "$ROOT" ]; then
+    ok "sandbox — enable/start deferred for: $SVC_SET $TIMER_SET"
+    mark_done services
+  else
+    for u in $SVC_SET $TIMER_SET; do
+      systemctl enable --now "$u" >/dev/null 2>&1 \
+        || fail "could not enable/start $u"
+      started="$started $u"
+    done
+    ok "enabled+started:$started"
+    mark_done services
+  fi
+fi
+
+# --------------------------------------------------------------------------
+step "verify-active"
+if [ -n "$ROOT" ]; then
+  ok "sandbox — is-active verification deferred"
+else
+  rc=0
+  for u in $SVC_SET $TIMER_SET; do
+    if systemctl is-active --quiet "$u"; then
+      ok "$u active"
+    else
+      printf 'FAIL %s not active after enable --now\n' "$u" >&2
+      rc=1
+    fi
+  done
+  [ "$rc" = "0" ] || fail "one or more standalone units not active — partial activation"
+fi
+
+# --------------------------------------------------------------------------
+step "retire-bootstrap"
+if step_done retire; then
+  ok "bootstrap access already retired"
+else
+  # Lock the cops-setup console account — it existed only to carry the
+  # initial credential into the box.  Missing account (non-appliance
+  # host) is a note, not an error; a lock FAILURE is fatal.
+  if [ -z "$ROOT" ]; then
+    if id cops-setup >/dev/null 2>&1; then
+      passwd -l cops-setup >/dev/null 2>&1 \
+        || fail "could not lock cops-setup account"
+      ok "cops-setup account locked"
+    else
+      ok "no cops-setup account on this host — nothing to lock"
+    fi
+  else
+    ok "sandbox — account lock deferred"
+  fi
+
+  # setup.json -> state=READY, burn the token hash, stamp completion.
+  if [ -f "$SETUP_JSON" ]; then
+    python3 - "$SETUP_JSON" <<'PY' || fail "setup.json READY update failed"
+import json, os, sys, datetime
+path = sys.argv[1]
+try:
+    with open(path) as f:
+        doc = json.load(f)
+except Exception:
+    doc = {"version": 1}
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+doc["version"] = 1
+doc["state"] = "READY"
+doc["setup_token_sha256"] = None        # token burned — never reusable
+doc.setdefault("token_attempts", 0)
+doc.setdefault("steps", {})
+doc["completed_at"] = doc.get("completed_at") or now
+doc["completed_by"] = doc.get("completed_by") or "cops-setup-activate"
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+os.chmod(tmp, 0o600)
+os.rename(tmp, path)
+PY
+    ok "setup.json state=READY"
+  else
+    warn "no setup.json — recording READY state fresh"
+    mkdir -p "$STATE_DIR"
+    printf '{"version":1,"state":"READY","setup_token_sha256":null,"token_attempts":0,"steps":{},"completed_at":"%s","completed_by":"cops-setup-activate"}\n' \
+      "$(date -u +%FT%TZ)" > "$SETUP_JSON"
+    chmod 0600 "$SETUP_JSON"
+  fi
+
+  rm -f "$SETUP_FLAG"
+  ok "SETUP_REQUIRED removed (setup units retire on next boot)"
+  mark_done retire
+fi
+
+# --------------------------------------------------------------------------
+mark_done done
+printf 'OK   activation complete — role=%s state=READY\n' "$ROLE"

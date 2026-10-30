@@ -55,10 +55,11 @@ process holds no CA signing keys, no BMC secrets, no root SSH keys, and no
    `identity.manage`, payload-credentialed). Remaining audit: any other
    `dbConnect`/write caller reachable from `app_server.R` must route to
    `cops-api`; reads may share the DB read-only via group membership.
-3. ~~BMC credential file~~ — **done repo-side, then retired**: BMC
-   transports are removed entirely; FreeIPMI runs only on the
-   management host. No creds file is read by any runtime
-   path; `cops-ui` never reads it.
+3. ~~BMC credential file~~ — **done repo-side, then retired**: in-band
+   BMC transports are removed entirely; FreeIPMI runs only on the
+   management host. No telemetry/collection path reads a creds file —
+   the OOB store is read only inside `cops_oob_exec` dispatch;
+   `cops-ui` never reads it.
 4. **Ownership pass.** `chgrp -R cops /var/lib/cops /var/log/cops
    /etc/cops-hpc-ops` + mode review — an `/etc` change requiring approval.
 

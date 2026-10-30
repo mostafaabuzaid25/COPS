@@ -1,5 +1,14 @@
 # Mission Control Pro — Complete COPS Light/Dark Frontend Implementation
 
+> **Supersession note (2026-10-30, main @ 0a661ff):** Method and evidence
+> bar now live in `.agents/skills/cops-software-wide-deep-review/SKILL.md`
+> (canonical workflow + `references/release-evidence.md` vocabulary). The
+> `login_cpu (cpu)` / `severity HIGH · dry_run no` copy example (line ~58)
+> is **implemented** — keep it as the display contract, not a pending bug.
+> Scope (nine tabs + drawers + login/setup + role views), OOB-only IPMI,
+> fixture-first verification, and the separately authorized app-URL
+> delivery gate below remain current policy.
+
 ## Direct instruction to SWE / Devin / Codex
 
 Apply Mission Control Pro to the **entire current COPS application**, not just Configuration. **The user must be able to see the approved, fully reworked application at `https://cops.case.edu/` or a verified application URL**, after the required fixture tests and separately authorized release.

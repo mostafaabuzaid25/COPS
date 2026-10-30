@@ -96,13 +96,14 @@ The parser/merged model still uses `ssh`/`ssh_status` names for OS telemetry in 
 
 Do not “fix” this by casually renaming fields: use a versioned schema migration with tests if the compatibility source is renamed.
 
-## Hardware provider boundary (in-band)
+## Hardware provider boundary (out-of-band)
 
-Hardware collection rides the node agent boundary — there is no
-management-side BMC transport.
+BMC hardware collection is management-side out-of-band FreeIPMI — the
+agent serves OS-native capabilities only and carries no IPMI path.
 
-- `cops_ipmi_power()` → Target Agent `POST /api/v1/hardware/power`;
-  `cops_oob_exec` drives `ipmipower` over remote IPMI 2.0 LAN to the bound BMC.
+- `cops_ipmi_power()` → `cops_oob_exec` drives `ipmipower` over remote
+  IPMI 2.0 LAN to the bound BMC; the agent's `POST /api/v1/hardware/power`
+  is retired (404).
 - `GET /api/v1/hardware/<capability>` returns OS-native (`/proc`, `/sys`,
   DMI, hwmon) evidence; BMC-facing capabilities report unsupported —
   SEL/FRU/SDR/chassis/DCMI come from the FreeIPMI OOB collector.
@@ -155,24 +156,24 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 ## SEL paths
 
 - one service: `CopsSelService` (`R/services/sel_service.R`) —
-  `read`/`clear`/`source_status`; the UI never picks a transport.
-- read: agent `GET /api/v1/sel` primary (bounded recent window, in-band
-  agent lane); FreeIPMI `ipmi-sel` fallback only on agent failure
-  (never on a successful empty read).  Records carry
+  `read`/`clear`/`source_status`; the UI never picks a transport, and
+  exactly one transport exists: the FreeIPMI OOB control plane.
+- read: one explicit FreeIPMI `ipmi-sel` over remote IPMI 2.0 LAN to
+  the verified bound BMC endpoint (`oob.sel.read`).  The agent's
+  `GET /api/v1/sel` answers `unsupported` — in-band IPMI is purged, no
+  agent lane, no fallback.  Records carry
   `source_type`/`transport`/`source_label` provenance.
-- clear: `CopsSelService.clear()` — agent token-gated
-  `POST /api/v1/sel/clear` first (verified by re-read); FreeIPMI
-  `sel clear` only on definitive agent non-execution
-  (`agent_offline`/`unreachable`/`unsupported`/`not_supported`);
-  `timeout` never falls back; exactly one provider executes; one
+- clear: `CopsSelService.clear()` — exactly one OOB `ipmi-sel --clear`
+  (`oob.sel.clear`) with archive-first evidence preservation; one
   verification re-read afterward.  Three outcomes: `cleared`
   (executed+verified), `sel_clear_unverified` (executed, verification
   failed — previous record kept marked `unknown_after_clear`, no
   fabricated empty SEL, never retried), `sel_clear_failed` (nothing
   executed).  Audit: `sel.clear.executed`/`verified`/`unverified`/
   `failed`.
-- fleet fan-out: `bin/cops-sel-live` — agent sweep, then failed targets
-  retry through `CopsSelService`; the normalized store feeds Node → SEL
+- fleet fan-out: `bin/cops-sel-live` — dispatches the OOB sweep
+  (`bin/cops-oob-collect --sel`) for refresh and `cops_svc_sel_clear()`
+  per node for clears; the normalized store feeds Node → SEL
   and Hardware Issues.
 - surfaces: Node → SEL tab + Hardware Issues (`sel.read`/`sel.clear`
   user-facing; `oob.sel.*` are backend/provider permissions).
@@ -272,7 +273,7 @@ Rscript --vanilla tests/test-docs.R
 - [Data Flow](data-flow.md)
 - [API-First Migration](api-migration.md)
 - [Slurm](slurm.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)
 - [Login-Node Workload Monitoring](workload-monitoring.md)
 - [Notifications](notifications.md)
 - [Backend Performance](backend-performance.md)

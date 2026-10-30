@@ -121,6 +121,29 @@ cops_job_type <- function(type) {
   cops_job_type_registry()[[type]]
 }
 
+#' Capability required to mutate a job (cancel/retry/delete-class actions):
+#' the job TYPE's declared capability, or jobs:manage for legacy/journal
+#' rows with no registered type — the same contract the API guard
+#' (cops_api_job_action_guard) enforces, shared so the Shiny boundary
+#' cannot drift from it.  Pass a pre-fetched job_type to skip the row
+#' lookup; returns NULL only when a job_id lookup finds no row.
+cops_job_action_cap <- function(job_id = NULL, job_type = NULL) {
+  if (is.null(job_type)) {
+    con <- tryCatch(cops_job_db(), error = function(e) NULL)
+    if (is.null(con)) return(NULL)
+    on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL),
+            add = TRUE)
+    row <- tryCatch(DBI::dbGetQuery(con,
+      "SELECT job_type FROM jobs WHERE id = ? OR job_id = ? LIMIT 1",
+      list(job_id, job_id)), error = function(e) NULL)
+    if (is.null(row) || !nrow(row)) return(NULL)
+    job_type <- row$job_type[1L]
+  }
+  spec <- cops_job_type(job_type)
+  if (!is.null(spec) && nzchar(cops_or_dash(spec$cap, ""))) spec$cap
+  else "jobs:manage"
+}
+
 cops_job_now <- function() cops_registry_now()
 
 cops_job_now_epoch <- function() as.numeric(Sys.time())

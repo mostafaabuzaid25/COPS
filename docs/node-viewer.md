@@ -90,17 +90,17 @@ head exporter.
 System Event Log — the canonical per-node SEL surface, loaded on demand:
 
 - **Cached data** from the last collection pass is shown initially
-- **Source badge** shows which provider served the data — `SOURCE: AGENT`
-  (Target Agent local in-band IPMI, primary) or `SOURCE: OOB LANPLUS`
-  (explicit backend fallback when the OOB read fails); `CopsSelService`
-  picks the transport — the UI never does
+- **Source badge** shows which provider served the data — `SOURCE: OOB
+  FREEIPMI` for current records (the only lane: `ipmi-sel` over remote
+  IPMI 2.0 LAN); historical records keep their original `AGENT` label
 - **Refresh SEL** triggers a live `CopsSelService.read(refresh = TRUE)` —
-  FreeIPMI OOB first, legacy agent fallback only on failure; a
-  successful empty read is `SEL EMPTY`, never a fallback trigger
+  one explicit OOB `ipmi-sel` read against the verified bound BMC
+  endpoint; a successful empty read is `SEL EMPTY`, and a failure is
+  reported honestly — there is no agent lane and no fallback
 - **Export CSV** button downloads the SEL as a CSV file
 - **Clear SEL** button (admin, confirmation-gated) clears through
-  `CopsSelService.clear()` — legacy agent lane first, `ipmi-sel --clear`
-  OOB only when the agent definitively did not execute; never both.  A clear that
+  `CopsSelService.clear()` — exactly one OOB `ipmi-sel --clear` with
+  archive-first evidence preservation.  A clear that
   executed but could not be verified shows
   `CLEAR SENT — VERIFICATION FAILED` with REFRESH SEL — the previous
   events are kept marked `unknown_after_clear`, never replaced by a

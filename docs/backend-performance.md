@@ -12,7 +12,7 @@ Agent API.
 > | App read API (this doc) | Shiny `ui(req)` handler | app origin (3838, via reverse proxy) | `X-COPS-Session` + capability |
 > | Target Agent API | `cops-agent` on each node | 3835 (HTTPS/mTLS) | exporter token / mTLS |
 >
-> Agent endpoints (`/api/v1/snapshot`, `/api/v1/sel`, …) are per-node and
+> Agent endpoints (`/api/v1/snapshot`, `/api/v1/utilization`, …) are per-node and
 > documented in `api-migration.md`. Everything below is the app surface.
 
 ## Architecture

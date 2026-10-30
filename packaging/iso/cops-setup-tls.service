@@ -1,0 +1,25 @@
+# COPS setup TLS terminator — one of the only two app-facing units enabled
+# by the installer (with cops-first-boot).  Terminates HTTPS on the
+# appliance management address :443 and proxies to the loopback Shiny
+# setup wizard (127.0.0.1:3838, cops-first-boot.service).  Runs only while
+# the appliance is in SETUP_REQUIRED; successful activation removes the
+# marker and this unit stays disabled-by-condition on later boots.
+#
+# Runs as root to bind :443 — the narrowest viable privilege for the
+# setup edge.  The Shiny wizard it fronts also runs as root for now
+# (same as the production unit; see docs/privilege-separation.md) — the
+# documented boundary here is TLS + the one-time setup token.
+[Unit]
+Description=COPS setup TLS terminator (https://<mgmt-ip>/ -> 127.0.0.1:3838)
+After=network.target cops-first-boot.service
+Wants=cops-first-boot.service
+ConditionPathExists=/var/lib/cops-ops-state/SETUP_REQUIRED
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/COPS/bin/cops-setup-tls
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

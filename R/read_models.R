@@ -878,14 +878,12 @@ cops_api_job_action_guard <- function(ctx, actor, jid) {
   if (is.null(row) || !nrow(row))
     return(list(err = cops_api_error(ctx, 404L, "not_found",
                                      "unknown job")))
-  spec <- cops_job_type(row$job_type[1L])
-  if (!is.null(spec) && !cops_actor_can(actor, spec$cap))
+  # The type's declared capability, or jobs:manage for legacy/mirror
+  # rows — resolved by the shared engine rule (cops_job_action_cap).
+  cap <- cops_job_action_cap(job_type = row$job_type[1L])
+  if (!cops_actor_can(actor, cap))
     return(list(err = cops_api_error(ctx, 403L, "forbidden",
-                sprintf("requires %s", spec$cap))))
-  # Legacy/mirror rows (no registered type) still allow jobs:manage.
-  if (is.null(spec) && !cops_actor_can(actor, "jobs:manage"))
-    return(list(err = cops_api_error(ctx, 403L, "forbidden",
-                                     "requires jobs:manage")))
+                                     sprintf("requires %s", cap))))
   list(row = row)
 }
 

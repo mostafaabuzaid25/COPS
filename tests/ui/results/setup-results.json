@@ -20,6 +20,38 @@
     "ok": true
   },
   {
+    "name": "second session sees the token gate, not an unlocked wizard",
+    "ok": true
+  },
+  {
+    "name": "step 1 saves → step 2",
+    "ok": true
+  },
+  {
+    "name": "unavailable roles render disabled with reasons",
+    "ok": true
+  },
+  {
+    "name": "step 2 saves → step 3",
+    "ok": true
+  },
+  {
+    "name": "step 3 saves → step 4",
+    "ok": true
+  },
+  {
+    "name": "reload resumes at step 4 (admin incomplete)",
+    "ok": true
+  },
+  {
+    "name": "back navigation reaches step 1",
+    "ok": true
+  },
+  {
+    "name": "saved site name survives reload + back",
+    "ok": true
+  },
+  {
     "name": "step 1 saves → step 2",
     "ok": true
   },
@@ -44,15 +76,7 @@
     "ok": true
   },
   {
-    "name": "forced password change at first sign-in is stated",
-    "ok": true
-  },
-  {
     "name": "step 4 saves → step 5",
-    "ok": true
-  },
-  {
-    "name": "inventory preview reports keep/repair + quarantine counts",
     "ok": true
   },
   {
@@ -64,7 +88,7 @@
     "ok": true
   },
   {
-    "name": "wizard embeds the shared BMC credential component",
+    "name": "HA step shows real prerequisite reasons",
     "ok": true
   },
   {
@@ -72,7 +96,27 @@
     "ok": true
   },
   {
+    "name": "inventory preview reports keep/repair + quarantine counts",
+    "ok": true
+  },
+  {
+    "name": "wizard embeds the shared BMC credential component",
+    "ok": true
+  },
+  {
     "name": "step 8 saves → step 9",
+    "ok": true
+  },
+  {
+    "name": "review renders persisted site values",
+    "ok": true
+  },
+  {
+    "name": "review names the activation step",
+    "ok": true
+  },
+  {
+    "name": "review never echoes the SNMP community",
     "ok": true
   },
   {
@@ -80,19 +124,23 @@
     "ok": true
   },
   {
-    "name": "final validation summary renders",
+    "name": "ready step renders finish control",
     "ok": true
   },
   {
-    "name": "wizard closed after completion",
+    "name": "wizard closed after activation",
     "ok": true
   },
   {
-    "name": "login page renders after completion",
+    "name": "login page renders after activation",
     "ok": true
   },
   {
-    "name": "setup state complete + token burned",
+    "name": "setup.json state=READY + token burned",
+    "ok": true
+  },
+  {
+    "name": "SETUP_REQUIRED marker removed at READY",
     "ok": true
   },
   {

@@ -184,15 +184,15 @@ availability state rather than data.
 
 ### Meaning
 
-BMC hardware is collected **out-of-band** by the management-side FreeIPMI collector — there
+BMC hardware is collected **out-of-band** by the management-side FreeIPMI collector —
 BMC access is management-side FreeIPMI only (no Redfish, no raw
-IPMI). If the agent is unreachable, hardware is honestly unavailable:
+in-band IPMI; the agent carries no IPMI path). If the agent is unreachable, OS telemetry is honestly unavailable:
 
 - `agent_offline` — the agent did not answer (host down, agent stopped,
   network/TLS problem). For a powered-off host this is expected: the
   agent is off too. Telemetry is honestly unavailable — the OOB control
-  plane never substitutes for it, though explicit OOB power/SOL actions
-  and the audited SEL fallback may still engage when BMC endpoint +
+  plane never substitutes for it, though explicit OOB power/SOL/SEL
+  actions may still be available when BMC endpoint +
   credential + permission exist.
 OOB FreeIPMI availability states (normalized):
 - `bmc_not_mapped` — no BMC endpoint binding for this asset.
@@ -274,10 +274,12 @@ If the node exporter is stale/unreachable, dependent service state should become
 
 ## Live SEL unavailable
 
-Current SEL path is out-of-band FreeIPMI only:
+Current SEL path is out-of-band FreeIPMI only — the agent's `/api/v1/sel`
+answers an honest `unsupported`. To verify the OOB lane from `<COPS_MGMT>`
+against the bound BMC (secrets stay server-side):
 
 ```bash
-curl -sS --cacert /etc/cops-hpc-ops/agent-ca/ca.crt --cert /etc/cops-hpc-ops/agent-ca/cops-mgmt.crt --key /etc/cops-hpc-ops/agent-ca/cops-mgmt.key https://<node>:3835/api/v1/sel
+sudo ipmi-sel -h <bmc-ip> -D LAN_2_0 -u <user> -p '<pass>' --last 20
 ```
 
 SEL reads run through `CopsSelService` — OOB-only.  Every explicit SEL read is one `ipmi-sel` session against the verified BMC endpoint (requires `oob.sel.read`); a failure is reported honestly — there is no agent lane and no fallback.  SEL clear is one OOB `ipmi-sel --clear` (requires `oob.sel.clear`) with archive-first evidence preservation, Jobs journaling, and one post-clear verification read; an executed-but-unprovable clear reports `sel_clear_unverified`, never a fabricated empty SEL.  The SEL tab's source badge shows `OOB FREEIPMI` for new records (historical agent records keep their `AGENT` label).  OOB failure codes: `bmc_not_mapped`, `credential_missing`, `unreachable`, `connection_timeout`, `authentication_failed`, `insufficient_privilege`, `bmc_busy`, `unsupported_capability`, `permission_denied`.

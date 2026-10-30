@@ -71,23 +71,27 @@ exporter unreachable -> silently SSH and pretend normal collection succeeded
 
 There is no alternate collector: `COPS_USE_HTTP_COLLECTOR` and `COPS_LEGACY_SSH_FALLBACK` are deleted, and `cops-collect --ssh`/`--ipmi` refuse with a retirement error. Unreachable agents are reported as failed evidence.
 
-## 5. Hardware collection (in-band)
+## 5. Hardware collection (out-of-band)
 
-Hardware evidence is produced locally on each node by its Target Agent —
-`<COPS_MGMT>` requests `GET /api/v1/hardware/<capability>`; the agent
-answers from OS-native sources (`/proc`, `/sys`, DMI, hwmon) and local
-out-of-band FreeIPMI (`ipmi-sensors`, `ipmi-sel`, `ipmi-fru`,
-`ipmi-chassis`, `ipmi-dcmi`, `bmc-info`, `ipmipower`) over remote
-IPMI 2.0 LAN from the management host to each asset's bound BMC.
+Hardware evidence has two lanes. OS-native facts are produced locally on
+each node by its Target Agent — `<COPS_MGMT>` requests
+`GET /api/v1/hardware/<capability>` and the agent answers from OS-native
+sources (`/proc`, `/sys`, DMI, hwmon) only; it carries no IPMI path.
+BMC-facing evidence (sensors/SDR, SEL, FRU, chassis, DCMI, power state)
+is produced by the management-side FreeIPMI collector
+(`bin/cops-oob-collect` → `cops_oob_collect_fleet`), which issues
+read-only ops (`ipmi-sensors`, `ipmi-sel`, `ipmi-fru`, `ipmi-chassis`,
+`ipmi-dcmi`, `bmc-info`, `ipmipower --stat`) over remote IPMI 2.0 LAN
+from the management host to each asset's bound BMC.
 
-Typical capability requests:
+Typical requests:
 
 ```text
-GET /api/v1/hardware/power      # chassis power state (freeipmi_oob)
-GET /api/v1/hardware/sensors    # SDR sensor sweep
-GET /api/v1/hardware/thermal    # hwmon + IPMI thermal evidence
-GET /api/v1/hardware/fru        # FRU product/serial identity
-GET /api/v1/sel                 # bounded recent SEL window
+GET /api/v1/hardware/inventory  # agent OS-native: DMI/proc identity
+GET /api/v1/hardware/sensors    # agent OS-native: hwmon readings
+GET /api/v1/hardware/thermal    # agent OS-native: hwmon thermal
+GET /api/v1/sel                 # retired — honest `unsupported`; SEL is
+                                # OOB-only via CopsSelService / ipmi-sel
 ```
 
 A capability the host cannot serve is an explicit availability state
@@ -195,7 +199,7 @@ Historical CLI/source labels may still say `ipmi`, `ssh`, and `slurm` because th
 The background service keeps scheduler data on a faster cadence than the heavier full-fleet cycle. The exact interval is configuration/deployment policy, but the conceptual split is:
 
 - **fast cycle:** Slurm/jobs via head-node Target Agent
-- **node cycle:** Target Agent API sweep (OS + in-band hardware) + merge; Slurm runs on the fast cycle
+- **node cycle:** Target Agent API sweep (OS telemetry) + management-side FreeIPMI OOB BMC sweep + merge; Slurm runs on the fast cycle
 
 Interactive refreshes participate in the same writer-lock protocol so multiple publishers do not overwrite each other.
 
@@ -222,4 +226,4 @@ A current generation that fails to produce all intended records is published as 
 - [Architecture](architecture.md)
 - [API-First Migration](api-migration.md)
 - [Slurm](slurm.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)

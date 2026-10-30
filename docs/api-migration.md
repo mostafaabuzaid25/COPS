@@ -86,10 +86,10 @@ Agent requests carry identity concepts only (`host`); the SSH-era `ssh_target` p
 - `/api/v1/utilization`
 - `/api/v1/inventory`
 - `/api/v1/policy/violations`
-- `/api/v1/sel`
+- `/api/v1/sel` — **retired**: kept only as an honest `unsupported` envelope; SEL is OOB-only
 - `/api/v1/slurm/...` on scheduler hosts
 
-Token-gated action endpoints include Slurm drain/resume and SEL clear.
+Token-gated action endpoints are Slurm drain/resume (the former SEL-clear POST is retired and falls through to 404).
 
 ### Target Agent endpoints (new)
 
@@ -120,10 +120,10 @@ Management-side endpoints (`bin/cops-api`):
 | Slurm collection | SSH to head + Slurm CLI | HTTP `GET /slurm`; local Slurm CLI on head |
 | Slurm drain/resume | SSH to head + `scontrol` | token-gated exporter POST |
 | Slurm cluster-name discovery | SSH + `scontrol show config` | exporter `/api/v1/slurm/cluster_name` |
-| Live in-band SEL | SSH/pdsh | verified-HTTPS agent GET/POST SEL endpoints |
+| Live SEL | SSH/pdsh (then agent GET/POST, now retired) | OOB-only: management-side FreeIPMI `ipmi-sel` via `CopsSelService`/`bin/cops-oob-collect --sel` |
 | Agent miss | silent SSH/install fallback | explicit failed/missing evidence; fail closed, no transport fallback |
 
-## Hardware rides the agent boundary — BMC transports are retired
+## Hardware rides the management-side OOB boundary — in-band/agent BMC transports are retired
 
 Hardware/BMC telemetry is produced **out-of-band on the management
 side** — `bin/cops-oob-collect` → `CopsFreeIpmiAdapter` issues remote
@@ -146,9 +146,11 @@ OS-native telemetry only and carries no IPMI path.
 - A powered-off host's BMC is still reachable OOB: power controls
   remain available when BMC binding + credential + permission exist.
 
-This is intentional: in-band-only removes the management host's BMC
-network trust boundary entirely — there are no BMC credentials on
-`<COPS_MGMT>` for runtime paths to misuse.
+This is intentional: OOB collection concentrates BMC credential custody
+in one server-side store on `<COPS_MGMT>` (`site$bmc_creds_file`,
+write-only profiles resolved only inside the FreeIPMI exec boundary —
+never on nodes, argv, or the browser), and the agent needs no BMC trust
+material at all.  A powered-off node's BMC remains reachable.
 
 ## Current Slurm action commands
 
@@ -233,4 +235,4 @@ SNMP stays out of Shiny render functions and out of the node agent.
 - [Collectors](collectors.md)
 - [Data Flow](data-flow.md)
 - [Slurm](slurm.md)
-- [Hardware / in-band IPMI](ipmi.md)
+- [Hardware / out-of-band IPMI](ipmi.md)

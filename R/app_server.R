@@ -138,13 +138,24 @@ server <- function(input, output, session) {
   }
 
   # First-run setup wizard replaces the login page while the deployment is
-  # incomplete (setup state file marks complete=FALSE).  Token-gated — the
-  # token was printed by bin/cops-first-install for the installing operator.
+  # incomplete (setup state file exists and state != READY).  Token-gated —
+  # the token was printed by bin/cops-first-install for the installing
+  # operator.  On a READY deployment the same branch offers the post-login
+  # "Get Started" checklist instead.
   setup_mode <- isTRUE(tryCatch(cops_setup_required(), error = function(e) FALSE))
   if (setup_mode) {
     cops_setup_wizard_server(input, output, session,
                              session_user = reactive("setup"),
                              session_token = session_token)
+  } else {
+    # Post-setup onboarding: a persistent, dismissible checklist card on the
+    # landing view once the deployment is READY — gated to operators who can
+    # actually act on the items (config:admin or the wildcard grant).
+    cops_getstarted_server(input, output, session,
+                           authenticated = authenticated,
+                           session_user = session_user,
+                           can_manage = function()
+                             session_capability_cached("config:admin"))
   }
 
   # Bind the login-flow status outputs unconditionally so their client-side
@@ -12195,7 +12206,8 @@ server <- function(input, output, session) {
       # Failed install: a retry mints a NEW bootstrap token on the same
       # job (consumed tokens are never reused) and renders the fresh
       # one-command for the operator.
-      if (is_install && st %in% c("failed", "timeout", "cancelled"))
+      if (is_install && st %in% c("failed", "timeout", "cancelled") &&
+          session_capability_cached("agent:enroll"))
         section("Recovery",
           cops_action_button("job_install_retry",
             "Retry — generate new install command",
@@ -12323,6 +12335,10 @@ server <- function(input, output, session) {
   observeEvent(input$job_engine_cancel, {
     req(jobs_selected())
     if (cops_tm_blocked()) return()
+    cap <- cops_job_action_cap(jobs_selected())
+    if (is.null(cap) ||
+        !cops_guard_capability(authenticated, session_user, cap,
+                               session, session_token)) return()
     pending_action(list(type = "job_cancel", job_id = jobs_selected(),
                         nonce = cops_confirm_new_nonce(),
                         requested_by = cops_or_dash(session_user(), ""),
@@ -12330,6 +12346,10 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   do_job_cancel <- function(job_id) {
+    cap <- cops_job_action_cap(job_id)
+    if (is.null(cap) ||
+        !cops_guard_capability(authenticated, session_user, cap,
+                               session, session_token)) return()
     res <- tryCatch(cops_job_cancel(job_id,
       actor = cops_or_dash(session_user(), "")), error = function(e)
       list(ok = FALSE, message = conditionMessage(e)))
@@ -12343,6 +12363,10 @@ server <- function(input, output, session) {
   observeEvent(input$job_engine_retry, {
     req(jobs_selected())
     if (cops_tm_blocked()) return()
+    cap <- cops_job_action_cap(jobs_selected())
+    if (is.null(cap) ||
+        !cops_guard_capability(authenticated, session_user, cap,
+                               session, session_token)) return()
     pending_action(list(type = "job_retry", job_id = jobs_selected(),
                         nonce = cops_confirm_new_nonce(),
                         requested_by = cops_or_dash(session_user(), ""),
@@ -12350,6 +12374,10 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   do_job_retry <- function(job_id) {
+    cap <- cops_job_action_cap(job_id)
+    if (is.null(cap) ||
+        !cops_guard_capability(authenticated, session_user, cap,
+                               session, session_token)) return()
     res <- tryCatch(cops_job_retry(job_id,
       actor = cops_or_dash(session_user(), "")), error = function(e)
       list(ok = FALSE, message = conditionMessage(e)))
@@ -12488,6 +12516,10 @@ server <- function(input, output, session) {
   observeEvent(input$job_install_retry, {
     req(jobs_selected())
     if (cops_tm_blocked()) return()
+    # Re-issues a bootstrap token + fresh install command — enrollment
+    # authority, re-checked in the executor after confirm.
+    if (!cops_guard_capability(authenticated, session_user, "agent:enroll",
+                               session, session_token)) return()
     pending_action(list(type = "install_retry", job_id = jobs_selected(),
                         nonce = cops_confirm_new_nonce(),
                         requested_by = cops_or_dash(session_user(), ""),
@@ -12495,6 +12527,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   do_install_retry <- function(job_id) {
+    if (!cops_guard_capability(authenticated, session_user, "agent:enroll",
+                               session, session_token)) return()
     res <- tryCatch(
       cops_agent_install_retry(job_id,
                                actor = cops_or_dash(session_user(), "")),

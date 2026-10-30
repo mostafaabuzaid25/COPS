@@ -8,6 +8,6 @@
 <tspan x="20" dy="18">COPS_MGMT -&gt; managed-node:3835      node exporter</tspan>
 <tspan x="20" dy="18">COPS_MGMT -&gt; Slurm-head:3835        Slurm exporter</tspan>
 <tspan x="20" dy="18">COPS_MGMT -&gt; managed-node:3835      agent hardware API</tspan>
-<tspan x="20" dy="18">                                    (in-band only; no BMC path)</tspan>
+<tspan x="20" dy="18">                                    (OS-native; no BMC path)</tspan>
 </text>
 </svg>

@@ -102,9 +102,10 @@ no data-view grant receive an empty operational snapshot.
 
 ### BMC credentials (OOB control plane)
 
-- All management-side BMC *telemetry* transports remain removed (Redfish,
-  raw `ipmitool -H` argv). BMC access is management-side FreeIPMI
-  in-band on each node through its Target Agent.
+- All in-band and alternate BMC transports remain removed (agent-side
+  `ipmitool -I open`, Redfish, raw `ipmitool -H` argv). The only BMC
+  access is management-side FreeIPMI over remote IPMI 2.0 LAN — the
+  Target Agent carries no IPMI path.
 - The one consumer of BMC credentials is the explicit OOB control plane:
   `CopsOobProvider` (`R/services/oob_service.R`) resolves a credential
   profile from the root-only store (`site$bmc_creds_file`, default
@@ -284,28 +285,32 @@ the rule if that owner no longer has execution permission.
 
 ## Power, maintenance, and console controls
 
-Power actions require exact `bmc:power` permission and fail closed on Time
+Power actions require the per-command OOB permission (`oob.power.<cmd>`;
+`bmc:power` remains as a capability bridge on some surfaces) and fail closed on Time
 Machine state, missing/malformed/stale Slurm evidence, configured control-plane
 targets, nonzero or contradictory jobs, or any state short of explicit
 completed DRAINED. Confirmation is actor/target/command/nonce/lifetime-bound
 and records a hash of the live maintenance evidence. The executor rereads the
 live snapshot and requires that same evidence hash immediately before
-posting to the agent's in-band power endpoint; the Shiny handler consumes
-the staged action before execution to reject a replay. The interlock also
-requires a reachable Target Agent for in-band power; the explicit OOB
-plane substitutes only that agent-liveness check — drain state, zero-job,
+dispatching `cops_oob_exec` → `ipmipower` over remote IPMI 2.0 LAN to the
+bound BMC; the Shiny handler consumes
+the staged action before execution to reject a replay. OOB power is the
+only chassis-power lane — the agent's `/api/v1/hardware/power` endpoint is
+retired, and the interlock substitutes only the agent-liveness check for
+a powered-off host — drain state, zero-job,
 fresh scheduler evidence, and the evidence-hash re-read all still apply —
 because OOB exists precisely for hosts the agent cannot reach. OOB power
 mutations are journaled in the Jobs store before dispatch (a failed
 journal aborts the action) and audited. Drain/resume requires an operator
 or admin and validated node/reason values. SEL clear archives evidence
-before the destructive clear workflow on both planes.
-Fleet SEL operations (`bin/cops-sel-live`) fan out over the node agents'
-`GET/POST /api/v1/sel` endpoints; agent-failed targets get one retry
-through `CopsSelService`, which applies its own fallback eligibility —
-FreeIPMI `ipmi-sel`/`ipmi-sel --clear` runs only as that audited service
-fallback under `oob.sel.read`/`oob.sel.clear`, never as a second
-collector. A clear that executes without verification resolves to
+before the destructive clear.
+Fleet SEL operations (`bin/cops-sel-live`) dispatch the FreeIPMI OOB
+sweep (`bin/cops-oob-collect --sel` for refresh, `cops_svc_sel_clear()`
+per node for clears) through `CopsSelService` — FreeIPMI
+`ipmi-sel`/`ipmi-sel --clear` over remote IPMI 2.0 LAN to the verified
+bound BMC under `oob.sel.read`/`oob.sel.clear`. The agent's
+`GET /api/v1/sel` answers `unsupported` and the clear POST is gone —
+there is no agent lane and no fallback. A clear that executes without verification resolves to
 `sel_clear_unverified` (never a fake empty SEL, never retried); audit
 distinguishes `sel.clear.executed`/`verified`/`unverified`/`failed`.
 A clear is successful only after a live post-clear read contains no actionable

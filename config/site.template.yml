@@ -1,0 +1,116 @@
+# Site / deployment topology for COPS — APPLIANCE TEMPLATE.
+#
+# This is the sanitized template shipped in the appliance payload.  It is
+# copied to config/site.yml by bin/cops-first-install when no site.yml
+# exists, and the setup wizard rewrites the placeholder values with real
+# site identity.  These values are loaded by cops_site() in R/site.R and
+# may be overridden by COPS_* environment variables.
+#
+# NEVER put secrets, live inventory, or site credentials in this file —
+# it ships inside the distributable appliance image.
+
+# --- Deployment identity (setup wizard replaces these) --------------------
+mgmt: "cops-mgmt"
+fnd: "127.0.0.1"            # frontend address; loopback until wizard sets it
+fnd_port: 443
+shiny_port: 3838
+websockify_port: 6080
+# Remote (frontend) loopback port for the reverse tunnel. 3837 collides with
+# the cops-updater listener on the frontend host, so the tunnel binds 8388.
+tunnel_port: 8388
+admin_email: "admin@example.org"
+institutional_domain: "example.org"
+from_name: "COPS Cluster Operations"
+from_address: "cops@example.org"
+superusers: "root,admin"
+bootstrap_admins: "root,admin"
+
+# --- Paths (generic appliance layout) --------------------------------------
+clusters_config: "/etc/cops-hpc/clusters/clusters.json"
+bmc_creds_file: "/etc/cops-hpc/bmc_creds.json"
+racks_file: "/opt/COPS/config/racks.csv"
+bmc_map_file: "/opt/COPS/config/bmc_map.txt"
+auth_db: "/var/lib/cops-auth/auth.sqlite"
+auth_mode_file: "/var/lib/cops-auth/control/auth-mode.json"
+audit_log: "/var/log/cops-hpc-ops/audit.log"
+sel_archive_dir: "/var/lib/cops/sel-archive"
+retired_assets_dir: "/var/lib/cops/retired-assets"
+app_dir: "/opt/COPS"
+cache_dir: "/var/cache/cops-hpc-ops"
+collection_dir: "/etc/cops-hpc-ops/collection"
+collection_merged_file: "/etc/cops-hpc-ops/collection/merged/all.json"
+log_dir: "/var/log/cops-hpc-ops"
+console_token_file: "/etc/cops-hpc-ops/console-tokens"
+console_ttl: 3600
+console_log_dir: "/var/log/cops-hpc-ops"
+refresh_log: "/var/cache/cops-hpc-ops/refresh.log"
+reports_dir: "/var/cache/cops-hpc-ops/reports"
+notify_snapshot: "/var/cache/cops-hpc-ops/notify-prev-snapshot.rds"
+ipmi_cycle_file: "/etc/cops-hpc-ops/collection/cycle_min"
+slurm_head_example: "cluster-head"
+lib_dir: "/var/lib/cops"
+
+# BMC web consoles (iDRAC etc.) may present self-signed certificates the
+# kiosk Chromium cannot click through interactively.  Default FALSE: COPS
+# never silently bypasses BMC TLS.  A site may opt in ("true") as an
+# explicit documented policy — it is recorded in the audit log per session.
+bmc_console_insecure_tls: "false"
+
+# Target Agent / API transport (agent_port also honours COPS_AGENT_PORT;
+# the legacy COPS_EXPORTER_PORT variable is still accepted).
+agent_port: 3835
+agent_registry: "/var/lib/cops/agent-registry.sqlite"
+# Opt-in agent telemetry push ingestion (POST /api/v1/agents/telemetry on the
+# agent edge). The pull sweep remains authoritative; push supplements freshness.
+agent_telemetry_push: true
+# Opt-in Administration Center shell for Config.  Default off upstream; the
+# appliance ships it on for the redesigned workspace.
+admin_center: true
+agent_ca_dir: "/etc/cops-hpc-ops/agent-ca"
+api_base: "http://127.0.0.1:8000"
+api_token_file: "/etc/cops-hpc-ops/api.token"
+exporter_token_file: "/etc/cops-hpc-ops/exporter.token"
+collector_command: "/opt/COPS/bin/cops-collect"
+ssh_timeout: 180
+
+# Management edge listener advertised to agents (enrollment + repo), and the
+# private cluster domain used for host entries / certificate SANs.  The
+# setup wizard replaces these with the real management fabric values.
+mgmt_edge: "https://127.0.0.1:3836"
+mgmt_ip: "127.0.0.1"
+mgmt_priv_domain: "priv.local"
+
+node_hosts_file: "/opt/COPS/config/node_hosts.json"
+
+# cluster_prefix_map: intentionally absent — site-specific hostname-prefix
+# hints belong in the generated site.yml, not the distributed template.
+
+# Reputation credit engine — scoring rules are versioned; every ledger row
+# records the policy version that produced it.  observe_only records the
+# would-be deduction without moving balances until policy sign-off.
+reputation:
+  enabled: true
+  mode: observe_only
+  starting_credit: 100
+  minimum_credit: 0
+  maximum_credit: 100
+  severity_points:
+    INFO: 0
+    WARNING: 2
+    HIGH: 6
+    CRITICAL: 12
+  impact_multiplier:
+    policy_breach_only: 1.0
+    measured_degradation: 1.5
+    confirmed_disruption: 2.0
+  repeat_multiplier:
+    first: 1.0
+    second: 1.25
+    third_or_more: 1.5
+  repeat_window_days: 30
+  max_points_per_incident: 25
+  confirmation_required: true
+  automatic_sanctions: false
+  recovery:
+    enabled: true
+    requires_review: true

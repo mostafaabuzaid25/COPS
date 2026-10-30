@@ -5,7 +5,7 @@ The inventory identity model. Read before touching `rack_placements`,
 
 ## The one binding key
 
-**Normalized in-band BMC IP is the runtime agent→inventory key.**
+**Normalized BMC IP is the runtime agent→inventory key.**
 `assets.agent_bmc_ip` after `cops_bmc_ip_normalize()` (`R/utils.R`).
 Hostname, alias, FQDN, Slurm name, agent_id are display/diagnostic
 fields — never binding keys.  Duplicate asset hostnames are legal data:

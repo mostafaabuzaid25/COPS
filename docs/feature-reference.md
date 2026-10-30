@@ -134,11 +134,11 @@ repository files.
 - Report lifecycle analysis uses current snapshot evidence; validate decisions
   with longitudinal utilization, warranty, support, energy, and workload data.
 - Hardware visibility ends at the OS boundary: a powered-off host's agent
-  is unreachable, so its hardware reports `agent_offline` /
+  is unreachable, so its agent-served hardware reports `agent_offline` /
   `oob_not_configured`. The explicit OOB control plane
-  (`CopsOobProvider`/FreeIPMI) can still offer power control and SOL for
-  such hosts, and `CopsSelService` may serve the SEL over OOB as its
-  audited fallback — operator-initiated only; it never restores
+  (`CopsOobProvider`/FreeIPMI) can still offer power control, SOL, and
+  `CopsSelService` OOB SEL reads for
+  such hosts — operator-initiated only; it never restores
   telemetry.
 - Rack placement is operator-maintained rather than auto-discovered.
 - Local `sendmail` acceptance does not prove final remote delivery.

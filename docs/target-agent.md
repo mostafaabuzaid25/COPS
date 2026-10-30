@@ -19,7 +19,7 @@ COPS / copmgmt
       ├── Update API             (R/services/agent_update_service.R)
       ├── Host Action API        (R/services/host_action_service.R)
       ├── Slurm Provider         (authoritative identity maps)
-      ├── BMC Provider           (physical power/SEL — unchanged)
+      ├── BMC Provider           (physical power/SEL — OOB FreeIPMI)
       ├── Virt Host Collector    (VM inventory/control — virt evidence, not a profile)
       └── SSH Console            (interactive terminal only)
               │
@@ -55,7 +55,7 @@ Modular Python package (`agent/cops_agent/`):
 | Module | Purpose |
 |---|---|
 | `server.py` | HTTP API: legacy endpoints + agent endpoints |
-| `collectors/system.py` | cpu/mem/storage/network/gpu/services/processes/users/utilization/inventory/SEL — same payload shapes as the exporter |
+| `collectors/system.py` | cpu/mem/storage/network/gpu/services/processes/users/utilization/inventory — same payload shapes as the exporter; the retired `api_sel` endpoint answers honest `unsupported` (SEL is OOB-only) |
 | `collectors/identity.py` | OS/network/SSH/Slurm/virtualization identity |
 | `collectors/slurm.py` | Slurm telemetry + authoritative `NodeName`/`NodeHostName`/`NodeAddr` identity map (controller profile) |
 | `collectors/user_activity.py` | login-profile sessions/CPU/RAM/auth events (privacy-bounded) |
@@ -96,7 +96,7 @@ peer that fails classification gets 403, not a fallback.
 | `GET /api/job-status?request_id=` | persistent job record |
 | `GET /api/health` `/api/version` | liveness + installed versions |
 
-Physical reset runs on the node through local in-band IPMI (allowlisted agent action); VM reset stays host-side — a node whose virt record marks it a guest never controls host VMs.
+Physical chassis power/reset is an OOB control-plane operation on the management side (`cops_oob_exec` → `ipmipower` over remote IPMI 2.0 LAN to the bound BMC — the agent's `/api/v1/hardware/power` endpoint is retired); VM reset stays host-side — a node whose virt record marks it a guest never controls host VMs.
 
 ### Profiles
 
@@ -105,12 +105,12 @@ One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 
 | Profile | Collector surface |
 |---|---|
-| `cpu`, `gpu`, `smp`, `storage` | full telemetry, GPU, IPMI/SEL, local Slurm identity (`compute` set) |
+| `cpu`, `gpu`, `smp`, `storage` | full telemetry, GPU, local Slurm identity (`compute` set) |
 | `cluster-login` | + `user_activity` (sessions, per-user CPU/RAM, auth events) |
 | `cluster-head`, `controller` | + Slurm API surface incl. `/api/v1/slurm/identity-map` |
 | `dtn` | network/storage-heavy surface, no scheduler or user-activity tracking |
 | `management` | exporter-parity floor (unconfigured nodes keep working) |
-| `oob`, `network`, `pdu`, `rack_pdu`, `ups`, `environmental`, `cooling` | out-of-band surface only: host health + SEL (infrastructure classifications — normally SNMP assets, not agent installs) |
+| `oob`, `network`, `pdu`, `rack_pdu`, `ups`, `environmental`, `cooling` | out-of-band surface only: host health (infrastructure classifications — normally SNMP assets, not agent installs; SEL is served by the management OOB collector, never the agent) |
 
 Profiles are **operational roles only** — `vm-guest`, `hypervisor` and
 `generic` are retired classifications (schema v17).  Virtualization runs
@@ -131,15 +131,20 @@ config boundary — the stored profile is always canonical.
 `/api/v1/hardware/<capability>` (`health`, `inventory`, `sensors`,
 `thermal`, `power`, `firmware`, `sel`, `fru`, `management`).
 
-Provider order is **OS-native first** (`OsNativeProvider`: `/proc`,
+The provider chain is **OS-native only** (`OsNativeProvider`: `/proc`,
 `/sys`, DMI, `lscpu`, `lsblk`, `lspci`, `dmidecode`, `hwmon`,
-`nvidia-smi`, `ethtool`, machine-id), then **local in-band IPMI**
-(the retired `IpmiInbandProvider` ran `ipmitool -I open`; removed) for SEL,
-FRU, SDR/sensors, and chassis power.  The hardware path has **no network
-transport at all** — no Redfish, no LANplus, no `ipmitool -H`, no
-management-side BMC credentials.  Chassis power actions
-(`POST /api/v1/hardware/power`, allowlisted `on`/`off`/`cycle`/`reset`)
-ran `ipmitool -I open chassis power` — now retired; a powered-off
+`nvidia-smi`, `ethtool`, machine-id) — it serves `inventory`, `sensors`,
+and `thermal`.  The retired `IpmiInbandProvider` (`ipmitool -I open`
+for SEL, FRU, SDR/sensors, and chassis power) is **removed**: the agent
+runs zero IPMI, so BMC-facing capabilities (`sel`, `fru`, `power`,
+`firmware`, `management`, chassis state) report honest `unsupported` and
+are produced by the management-side FreeIPMI OOB collector instead.  The
+hardware path has **no network transport at all** — no Redfish, no
+LANplus, no `ipmitool -H`, no management-side BMC credentials.  Chassis
+power actions (`POST /api/v1/hardware/power`, allowlisted
+`on`/`off`/`cycle`/`reset`) ran `ipmitool -I open chassis power` — now
+retired: the endpoint is gone and the path falls through to 404, while
+power lives on the OOB control plane.  A powered-off
 host is unreachable and honestly reports `agent_offline` /
 `oob_not_configured`.  Every capability result carries `provider`,
 `transport`, and provenance detail; a capability the host cannot serve
@@ -224,11 +229,12 @@ behavior; `bin/cops-telemetry-audit` reports them as `no_agent_metric` /
   Discovered values that lose precedence to a locked/authoritative field
   are skipped, never queued for operator adjudication.
 - **BMC-IP live inventory synchronization** (`R/inventory_live_sync.R`):
-  the agent detects its own BMC address in-band (`bmc_detect.py` —
-  agent-detected BMC address (DMI/`/dev/ipmi*` where present,
-  cached in `state_dir/bmc-ip.json`) and
-  reports `bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` at enrollment and
-  every heartbeat.  Management stores it on `agent_bmc_ip` (never
+  the agent reports `bmc_ip`/`bmc_ip_source`/`bmc_ip_detected_at` at
+  enrollment and every heartbeat.  Detection is **cache-only**
+  (`bmc_detect.py` — in-band IPMI is purged, so no local probe exists):
+  a current agent reports empty fields honestly, and only a still-fresh
+  `state_dir/bmc-ip.json` entry written by an older agent is honored
+  until it expires.  Management stores it on `agent_bmc_ip` (never
   overwriting the inventory `bmc_ip` column) and binds each live agent
   to `racks.csv` rows on the **normalized BMC IP** — the sole
   live-binding key (never hostname/alias): matched rows keep operator

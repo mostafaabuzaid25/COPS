@@ -189,16 +189,18 @@ Browser
   |
   +-- HTTPS --> node agent ---------> local Linux commands / /proc / /sys
   +-- HTTPS --> Slurm agent --------> local Slurm CLI
-  +-- HTTPS --> node agent hw API --> OS-native + local in-band IPMI
+  +-- HTTPS --> node agent hw API --> OS-native only (no IPMI path)
+  +-- FreeIPMI OOB --> BMC sensors/FRU/chassis/identity/power (read sweep)
+  |                +--> operator-triggered control plane (power/SEL/SOL)
   +-- SNMP  --> infra assets (pdu/switch/ups/env) -> normalized snapshots
 ```
 
-(No management-side BMC telemetry transport exists — no Redfish, no
-network IPMI collection.  Hardware is produced on each node by its agent.
-The OOB plane lives inside `CopsOobProvider` as an explicit,
-operator-triggered OOB control plane (power/SOL) and as the audited
-fallback lane inside `CopsSelService` (SEL read/clear when the agent
-path fails).  OPEN BMC (`bmc_web`) and VNC CONSOLE (`vnc`) are distinct
+(BMC telemetry comes ONLY from the management-side OOB FreeIPMI
+read-only sweep (`R/services/oob_collect_service.R`) — no Redfish, no
+in-band IPMI anywhere (the agent runs zero IPMI).  The OOB plane also
+carries the explicit, operator-triggered control path inside
+`CopsOobProvider`/`CopsSelService` (power/SEL-read/SEL-clear/SOL).
+OPEN BMC (`bmc_web`) and VNC CONSOLE (`vnc`) are distinct
 console session types sharing the COPS noVNC popup: bmc_web embeds the
 BMC's own web UI via Xvfb+Chromium+x11vnc+websockify; vnc runs a native
 VNC client (`vncviewer`) on the management host against the BMC's real
@@ -278,10 +280,11 @@ Drain/resume is token-gated HTTP POST. Current resume implementation is:
 scontrol update NodeName=<node> State=UNDRAIN
 ```
 
-### Hardware (in-band)
+### Hardware (out-of-band)
 
-Hardware evidence is produced **on each node** by its Target Agent —
-there is no management-side BMC transport at all.
+Hardware evidence is split: OS-native facts are produced on each node by
+its Target Agent, while all BMC-facing data is produced by the
+management-side FreeIPMI OOB collector — the only BMC transport.
 
 - `GET /api/v1/hardware/<capability>` serves health/inventory/sensors/
   thermal/power/firmware/fru/management from `OsNativeProvider`
@@ -384,7 +387,7 @@ call.
   URLs, no unmanaged browser tabs.
 - **Dispatch**: `bin/cops-api` COMMANDS `oob-power-*`/`oob-sel*` →
   `bin/cops-collect` → provider (actor re-checked).  `sel`/`sel-clear`
-  route through `CopsSelService` (agent-primary + OOB fallback);
+  route through `CopsSelService` (OOB-only — no agent lane exists);
   `oob-sel`/`oob-sel-clear` remain explicit API-gated diagnostics, not UI
   surfaces.  Shiny runs OOB work as detached background jobs
   (`cops_oob_*_async_start`) — the event loop never blocks on a BMC.
@@ -426,26 +429,30 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
 
 - one source-agnostic service: `CopsSelService`
   (`R/services/sel_service.R`) — `read`/`clear`/`source_status`; the UI
-  never picks a transport.
-- read: agent `GET /api/v1/sel` primary (bounded recent window, in-band
-  agent lane); FreeIPMI `ipmi-sel` fallback only on agent failure — never on a
-  successful empty read; records carry `source_type`/`transport`/
-  `source_label` provenance and a SOURCE badge; recovered agent becomes
-  preferred again on the next refresh.
-- clear: confirmation-gated `CopsSelService.clear()` — agent
-  `POST /api/v1/sel/clear` first, FreeIPMI `ipmi-sel --clear` only on definitive
-  non-execution (`agent_offline`/`unreachable`/`unsupported`,
-  `not_supported`); `timeout` never falls back; exactly one provider
-  executes; one verification re-read after a successful clear.  Three
-  outcomes: `cleared` (executed+verified), `sel_clear_unverified`
-  (executed, verification failed — the previous record is kept marked
-  `unknown_after_clear`, no fabricated empty SEL, never retried),
-  `sel_clear_failed` (nothing executed).  Audit records
+  never picks a transport.  Exactly ONE transport exists: the FreeIPMI
+  OOB control plane (`ipmi-sel` over remote RMCP+ to the verified BMC
+  endpoint + bound credential + `oob.sel.*` permission).  The agent's
+  `/api/v1/sel` answers an honest `unsupported` — in-band IPMI is
+  purged; there is no agent lane and no fallback.
+- read: consult the published snapshot first when caching is on, then
+  ONE explicit OOB read.  A successful read with ZERO events is a valid
+  result ("SEL EMPTY"); records carry `source_type`/`transport`/
+  `source_label` provenance and a SOURCE badge.  Successful reads
+  publish the normalized record into the collection store.
+- clear: confirmation-gated `CopsSelService.clear()` — exactly one OOB
+  `ipmi-sel --clear` (provider archives evidence, journals, audits),
+  then ONE verification re-read.  Three outcomes: `cleared`
+  (executed+verified), `sel_clear_unverified` (executed, verification
+  failed — the previous record is kept marked `unknown_after_clear`,
+  no fabricated empty SEL, never retried), `sel_clear_failed`
+  (nothing executed).  Audit records
   `sel.clear.executed`/`verified`/`unverified`/`failed` with
   user/node/asset/provider/request_id — never credentials.
-- fleet fan-out: `bin/cops-sel-live` runs the agent sweep then retries
-  failed targets through `CopsSelService`; the normalized store feeds
-  both the Node → SEL tab and Hardware Issues with stable physical-event
+- every SEL read is operator-triggered (UI refresh, API call, explicit
+  `bin/cops-sel-live` fan-out which dispatches `bin/cops-oob-collect
+  --sel`) — there is no scheduled SEL sweep, so the lane stays a
+  control plane, never telemetry.  The normalized store feeds both the
+  Node → SEL tab and Hardware Issues with stable physical-event
   fingerprints (source is provenance, not identity).
 - user surfaces: Node → SEL tab and Hardware Issues only — Maintenance
   no longer carries VIEW SEL / CLEAR SEL.
@@ -1568,8 +1575,9 @@ surface (`R/unracked_ui.R` deleted).  Live agent→inventory binding is
 now a single mechanism:
 
 - `cops_inventory_live_sync()` (`R/inventory_live_sync.R`) binds every
-  live agent to `racks.csv` rows by exact normalized in-band BMC IP
-  (`cops_bmc_ip_normalize()`, moved to `R/utils.R`).  Operator-owned
+  live agent to `racks.csv` rows by exact normalized BMC IP
+  (`agent_bmc_ip`, supplied out-of-band — the agent runs no in-band
+  probe; `cops_bmc_ip_normalize()`, moved to `R/utils.R`).  Operator-owned
   fields (rack/RU/height, `bmc_user`/`bmc_check`) are never mutated;
   hostname/profile update to live truth; offline/manual rows are
   untouched; live agents with no BMC match are appended unplaced.

@@ -1,134 +1,314 @@
 ---
 name: cops-software-wide-deep-review
-description: Screenshot-first, full-repository COPS R Shiny deep review and safe remediation. Use to remove proven orphan/retired code, enforce OOB-only FreeIPMI BMC/SEL control, unify every UI, humanize copy without changing IDs, and add non-blocking global click/navigation busy states, with no data or behavior loss.
+description: THE canonical COPS software-wide review workflow — current-source provenance, full-surface coverage matrix, producer-to-UI tracing, server-side authorization, persistence round-trips, browser evidence, and staged release evidence (SOURCE VERIFIED -> DEPLOYED). Use for any whole-application audit, cleanup, redesign, or release-readiness review. Other skills (entire-software, change-verification, production-smoke-fix) are scoped entry points into this workflow.
 ---
 
-# COPS Software-Wide Deep Review and Remediation
+# COPS Software-Wide Deep Review — Canonical Workflow
 
-## Activation
+This is the **single canonical software-wide review workflow** for COPS.
+Scoped entry points:
 
-Use this skill for any request to audit, clean, consolidate, or redesign **the entire COPS application**. Read:
-- `AGENTS.md`, `RULE.md`, `global_rules.md` (site and Git safety)
-- `docs/review/COPS_SCREENSHOT_OOB_UI_DEEP_REVIEW_2026-10-25.md` (60 screenshot inventory + grounded findings)
-- `.agents/skills/cops-change-verification/SKILL.md`
-- `.agents/skills/cops-ui-data-contract/SKILL.md`
-- `.agents/skills/cops-profile-contract/SKILL.md`
-- `.agents/skills/cops-theme-persistence/SKILL.md`
-- `.agents/skills/cops-mission-control-pro/SKILL.md`
-- `.agent/skills/cops-ui-verification/SKILL.md`
-- `.devin/skills/cops-copy-polish/SKILL.md`
-- `docs/ipmi-oob-migration.md`
+- `.agents/skills/cops-entire-software-deep-review/SKILL.md` — full-release
+  audit scope list (all 9 tabs + drawers + login/setup + role views).
+- `.agents/skills/cops-change-verification/SKILL.md` — per-change wiring
+  and evidence checklist (RULE.md §22 gate in checklist form).
+- `.codex/skills/cops-production-smoke-fix/SKILL.md` — post-deploy
+  read-only smoke sequence + hotfix procedure.
 
-**Before source edits**, inspect every current `tests/ui/results/**/*.png` and inventory them by route, version and test fixture. The source review identified 60 files in this folder on 2026-10-25. **Do not assume the images prove current behavior**; legacy captures include formerly top-level Reports and old Config designs. Re-render actual current app in fixture browser to resolve discrepancies. Source of truth is `main` (check branch each run), then live code, then screenshot evidence, then mockups.
+Reference docs (this directory, `references/`): `appliance-iso.md`,
+`get-started.md`, `authorization-persistence.md`, `performance.md`,
+`release-evidence.md`.
+
+## Read first
+
+`RULE.md` (esp. the MANDATORY SOFTWARE-WIDE CHANGE VERIFICATION RULE,
+§§132-961), `AGENTS.md`, `HANDOVER.md`, `global_rules.md`. Then the
+sibling skills: `cops-mission-control-pro`, `cops-ui-data-contract`,
+`cops-profile-contract`, `cops-theme-persistence`,
+`cops-inventory-live-truth`, `cops-placement-truth`,
+`.agent/skills/cops-ui-verification`,
+`.agent/skills/cops-full-click-verification`,
+`.devin/skills/cops-copy-polish`. Historical baseline (dated, not
+authoritative for current state):
+`docs/review/COPS_SCREENSHOT_OOB_UI_DEEP_REVIEW_2026-10-25.md`.
 
 ## Nonnegotiable contracts
 
-1. **No feature/data loss:** Keep all current authorized visible fields, calculations, provenance, details, warnings, reports, status, export, charts, rack RU/PDU geometry, identifiers, sorting/paging/filtering, and action flows. A minimal UI can reorganize information but must never silently hide it.
-2. **Fixture-first; separately authorized UI delivery:** No node reboot, shutdown, power cycle, Slurm drain, destructive SEL clear, BMC mutation, unsafe live tests or unapproved service restart/deployment. Software tests always use isolated fixtures on main. After those pass, a separately authorized existing deployment may publish the UI to the approved app URL, followed by *read-only authenticated browser* observation of the web app. This is not live-node verification. If access/approval is missing, report `URL DELIVERY BLOCKED`, `NOT DEPLOYED`; do not claim complete.
-3. **R Shiny and API first:** No COPS-Python rewrite. Existing agent handles OS/server telemetry, infrastructure uses SNMP, all IPMI executes on management FreeIPMI against verified BMC endpoint, independent of OS/Agent availability.
-4. **No speculative deletion:** Audit callers, routes, CSS/JS asset manifests, Shiny dynamic outputs, feature flags, configurations, CLI, migrations, old deployments, tests, docs, and external/public API contracts before removing anything. Keep compatibility/migration material until release policy authorizes retirement. No deletion without proof, test and rollback.
-5. **No schema changes to fix display text:** Machine tokens/IDs are immutable; only labels/visible prose are localized/humanized. Do not alter API keys, HTML IDs, Shiny input IDs, exported raw IDs, audit IDs or DB columns.
-6. **No faux responsiveness:** Immediate feedback and duplicate protection must not block unrelated navigation, interactions or data updates. Never present an indeterminate spinner indefinitely; never imply success before server acknowledgement.
-7. **Git/production policy:** Work only in authorized main checkout per current RULE.md, without worktrees; no automatic implementation commits/push/merge. Normal COPS code edits may proceed. Deployment/restart and changes outside the repository require explicit authorization, and must follow the existing rollback procedure.
+1. **Main-only, fixture-first.** All review and verification run on the
+   primary `main` checkout with isolated fixture paths (config, DB,
+   racks.csv, registry, cache, audit) and mock/injected agents — no
+   worktrees, no parallel source copies, no canary, **no live-node
+   verification gate** (RULE.md §§18-20). Reboot/shutdown/SEL-clear are
+   mocks or dry-run only. A live operation exists only when the operator
+   separately orders one under external-system approval — it is never a
+   verification stage.
+2. **No feature/data loss.** Every authorized visible field, unit,
+   provenance label, export, audit entry, permission, and action flow is
+   preserved or explicitly retired with zero-reference evidence.
+3. **API-first architecture.** Server collection is agent/API; infra is
+   SNMP. No SSH-based monitoring or collection. No COPS-Python revival.
+4. **OOB-only BMC plane (current invariant, post-purge).** In-band IPMI
+   is purged everywhere: the Target Agent runs zero IPMI
+   (`agent/cops_agent/collectors/hardware.py`, `bmc_detect.py` are
+   OS-native/cache-only). Management-side FreeIPMI over remote LAN is
+   the single BMC transport — a **read-only** collection sweep
+   (`R/services/oob_collect_service.R`, ops intersected with
+   `COPS_FREEIPMI_READ_OPS`) plus the **operator-triggered** control
+   plane (`cops_oob_exec()` in `R/services/oob_service.R`: power, SEL,
+   SOL). `CopsSelService` (`R/services/sel_service.R`) is the single SEL
+   boundary — no agent lane, no fallback, exactly-once archived clear.
+   `agent_bmc_ip` is diagnostic metadata, never binding authority
+   (`cops_oob_endpoint()` resolves `bmc_ip_assigned` → inventory `bmc_ip`
+   → operator `bmc_map` only). Preserve this; never reintroduce agent or
+   in-band IPMI.
+5. **Canonical placement storage.** `rack_placements`/`assets` in the
+   registry DB are authority; `inventory_rows` is a projection;
+   `config/racks.csv` is a controlled 4-column export
+   (`hostname,KH,RU,H`) + import boundary driven by the durable
+   `csv_sync_events` outbox — never a runtime authority (schema v16,
+   `R/inventory_csv.R`, `R/inventory_live_sync.R`).
+6. **Server-side authorization is the only authorization.** UI
+   visibility proves nothing; every mutation re-checks capability,
+   session, and auth mode server-side (`R/auth.R`, `R/http_api.R`).
+7. **No speculative deletion.** Reachability tracing + classification
+   before any removal; unknown = retain. Historical audit/identity/
+   migration records are preserved and labeled, never rewritten.
+8. **No schema changes to fix display text.** Machine tokens/IDs are
+   immutable; only visible prose is humanized
+   (`R/display_labels.R` + `www/display-labels.js`).
+9. **Git policy.** No automatic commit/push/merge/rebase. Diffs stay
+   uncommitted for user review unless a commit is explicitly requested.
 
-## Phase 0 — Provenance and baseline
+## Phase 0 — Current-source discovery and provenance (required first step)
 
-Collect `git status`, current main commit, `AGENTS.md` policy, asset manifest (`R/cache.R`), routes and UI tabs. Enumerate screenshots with file SHA, size, viewport, theme, feature, capture-time evidence, presence of historical UI, owner test; distinguish screenshot age from current code.
+Before any finding or fix, record provenance so every later claim is
+anchored to an exact source state:
 
-Create a matrix:
+- `git rev-parse HEAD` (record the full SHA), `git branch --show-current`
+  (must be `main`), `git status --short` (record dirty/untracked files —
+  name other agents' in-flight files and do not touch them).
+- `git log -3 --oneline` for the files you will review — a claim about
+  "current" behavior is only valid for the recorded SHA.
+- Tool inventory: which verification tools exist *now*
+  (`bin/cops-ui-verify`, `bin/cops-sanity-check`, `bin/cops-iso-build`,
+  Rscript, node, python3, Playwright/Chromium provisioning) — check, do
+  not assume.
+- Multi-agent ownership: inspect `git diff`, handoffs, and declare your
+  file/contract/test ownership before editing (RULE.md → Multi-agent
+  coordination).
+- Screenshot inventory: enumerate `tests/ui/results/**/*.png` *at review
+  time* by route, fixture, theme, and capture age. The 2026-10-25 review
+  catalogued **60** files; the set has changed since — re-enumerate,
+  never reuse the count or the findings as current. Classify each image
+  `current | historical | stale-fixture | duplicate` before treating it
+  as evidence.
 
-`feature | entry route/tab | render source | API/data source | permissions | screenshots | user actions | test coverage | preserved fields | change planned | status`.
+## Coverage matrix (build it, don't narrate it)
 
-Recreate deterministic fixture browser screenshots in both themes at 320/375/390/430/768/1024/1440/1920/2560. Include first-paint, login, loading, empty, error, stale, data-present, permission-denied, success, confirm, drawer and network failure. Record console/page errors, DOM overflow, performance and inaccessible controls. **Every change must compare before/after under the same data/role/theme/viewport.**
-
-## Phase 1 — Orphan and obsolete code removal
-
-- Perform static + runtime reachability tracing: sourced R files, function callgraph, scripts, `uiOutput/renderUI` names, `observeEvent` triggers, Shiny messages, API routes, job handlers, CLI, CSS selectors and JS event delegation, fixture and production asset manifest, names loaded through `source()`, `get()`, `do.call()`, `exists()`, reflection and runtime config.
-- Classify `active / dynamic / feature-flagged / compatibility / data migration / externally consumed / test-only / docs-only / provably orphaned`. Unknown = **retain** until proven.
-- For each candidate: provide path:line + last reference evidence, bound tests, effect of deletion, safe replacement, `git diff` and rollback method.
-- Remove only proven unreachable runtime code and stale bindings, update source order and tests; avoid sweeping dead code under new wrappers. Retired UI must not leave mounted handlers, double observers, CSS conflicts, needless JS bundles or shadowed code.
-- Preserve historical audit records, secret stores, identity migrations, version-compatibility readers required by supported installations and functional docs. Do not remove tests until replacing equivalent or better coverage.
-- Run stale-reference checks across R, JS, Python, scripts, CLI, docs and diagrams. Stop if live/public route compatibility is uncertain.
-
-## Phase 2 — OOB-only BMC/IPMI hardening (**critical**)
-
-Canonical flows:
+Produce and maintain the software-wide matrix — one row per reachable
+surface/contract, no "n/a" without a stated reason:
 
 ```
-BMC metadata/verified binding + bound credential (management side)
-    -> CopsOobProvider or OOB collector
-    -> CopsFreeIpmiAdapter (one argv/secret boundary)
-    -> remote IPMI LAN_2_0 or explicitly permitted LAN compatibility
-    -> physical BMC IP
+surface | entry point | producer | persistence | API | cache/worker |
+permission | UI consumer | tests | finding | status
 ```
 
-- `R/services/freeipmi_service.R` is the single process/argv owner. No `ipmitool -I open`, `ipmitool -I lanplus`, in-band kernel IPMI, local device, node SSH, Slurm transport, node/Agent API or host address for **any** IPMI sensor/chassis/power/FRU/SDR/DCMI/SEL/SOL operation.
-- `R/services/oob_service.R::cops_oob_endpoint()` currently recognizes `agent_bmc_ip`. Treat Agent-discovered address **only as untrusted discovery metadata** pending operator/canonical verified BMC binding. Never use it as an unverified executable fallback. Validate non-local remote BMC IP/address, binding-to-asset identity, privilege/credential, avoid ambiguity/duplicate claims, fail closed with useful error.
-- `R/services/oob_collect_service.R` must use the same canonical binding and read-only op allowlist; retain rate limits, circuit breaker, stale last-good semantics, timestamps and provenance. SNMP infrastructure remains SNMP, not IPMI.
-- `R/services/sel_service.R` still has `agent_first/agent_only`, agent clear and fallback under non-enabled OOB modes. Remove/disable all executable live Agent/in-band paths across **every** config mode; migrate legacy site keys explicitly, reject invalid modes with actionable copy, and preserve historical `ipmi_inband` source records without replay. Avoid recursion through `cops_collect_sel()`.
-- Enforce exactly one SEL clear dispatch; archive-before-clear evidence, unique request/confirmation nonce, capability, authenticated actor and audit; handle timeout/unverified safely; never reissue a destructive clear automatically. Power mutations also require server-side authorization/confirmation and job/audit state, but do not execute live while validating.
-- Cover BMC web and VNC access endpoints, SOL open/close, status, power on/off/reset/cycle, FRU, sensors, SEL info/list/export/clear, DCMI, chassis, credential binding/test, handling missing/offline IPs, stale telemetry, 1.5 fallback only if explicitly configured.
-- Audit Agent modules including `agent/cops_agent/collectors/hardware.py`, `bmc_detect.py`, `legacy.py` and server handlers. Agents may report discovery hints, **never run IPMI or be used as a BMC proxy**. Add static and mocked route tests; reject any attempt to make IPMI request through Agent.
-- Test positive OOB routes and negative path rejection with mock runners (no live BMC). Document mode migration and preserve historical source metadata.
+- **surface**: tab, drawer, modal, API route family, job type, report,
+  CLI command, or shared contract (e.g. `Racks / Node drawer / SEL tab`,
+  `POST /api/v1/assets/<id>/bmc`, `csv_sync_events drain`).
+- **entry point**: menu path, URL/route, or trigger (heartbeat, timer,
+  operator click).
+- **producer**: the function/service that writes the data (file:line).
+- **persistence**: where it lands (registry table, JSON store, CSV
+  export, cache file, audit JSONL) + writer.
+- **API**: the route(s) + capability that expose it.
+- **cache/worker**: read model, snapshot, job engine, or collector sweep
+  that can serve stale data.
+- **permission**: server-side capability + gate location.
+- **UI consumer**: renderer/control(s) reading it (file:line).
+- **tests**: existing coverage; `MISSING` is a finding.
+- **finding / status**: linked finding id and PASS/FAIL/BLOCKED/NOT RUN.
 
-## Phase 3 — Global, restrained Mission Control Pro UI/UX
+Minimum surface list (verify against live `app.R`, not this list): Racks,
+VMs, Clusters, Users & Workloads, Hardware Issues, Network Topology,
+Jobs, Documentation, Config/Administration + Reports inside Admin,
+login/CAS, setup wizard, Node/PDU/VM drawers, maintenance/SEL/SOL,
+notifications, reports/exports, role-dependent subtabs, busy/error/
+empty/stale states.
 
-Apply to **every** top-level current tab (Racks, VMs, Clusters, Users & Workloads, Hardware Issues, Network Topology, Jobs, Documentation, Config/Admin and Reports inside Admin), all nested subtabs, node/PDU drawers, modals, login/setup and notification/template/report pages.
+## Findings model — severity-ranked with reproducible evidence
 
-- One appearance token system across `www/theme.css`, `design-system.css`, `styles.css`, feature CSS and `www/brand`; keep dark/light switching, cache/load order and independent Slurm/health/profile/cluster/metric palettes.
-- One card, KPI, accessible data table, toolbar, tab bar, heading, icon, dropdown/selectize, filter, modal, toast, inline error, empty/skeleton, timeline, spinner and primary/secondary/destructive button language. Use aligned baselines, predictable spacing/density (compact option when needed), 14px readable body, code font only for facts/IDs; no arbitrary giant gaps.
-- Tall job tables: retain every row and column through pagination/virtualization, proper sticky headers and internally scrollable containers. Never replace with aggregates alone.
-- Responsive: compact global appbar; hide secondary actions in an accessible menu **not remove them**; horizontal scrolling of large tables/rack canvases only inside their container. No body-wide accidental overflow.
-- Shared component adaptation must preserve `data-testid`, Shiny input/output IDs, observers, tab state, URL deep links, keyboard/focus and accessibility. No new standalone UI shell.
-- Visual content is governed by actual data semantics. Unknown/no data/stale/not configured/zero/recovered are different states. Preserve accurate labels, units and historical timestamps.
+Every finding carries:
 
-## Phase 4 — Clean user-facing English everywhere
+```
+id | severity | surface | file:line(s) | evidence | repro | status
+```
 
-Canonical display helpers: `R/display_labels.R`, `www/display-labels.js`; reconcile with `R/utils.R::cops_humanize_id`. Do not duplicate registries.
+- **Severity**: S1 data-loss/security-exposure, S2 crash/incorrect-state,
+  S3 broken wiring/dead control, S4 UX/consistency/perf.
+- **Evidence is actual**: test name + result, API status + body, rendered
+  DOM observation, console errors, file:line, query/row counts. Never
+  "should work", "appears wired", "likely fixed".
+- **Repro**: the smallest deterministic fixture path that demonstrates it
+  (seed → action → observed vs expected).
+- A claim that a defect *exists* needs the same rigor as a claim it is
+  *fixed*: verify against the recorded SHA — several historically cited
+  defects are already repaired (see "Resolved historical findings").
 
-- The current `R/workload_ui.R` policy card has raw `login_cpu (cpu)` and `severity HIGH · dry_run no`. Render e.g. **Login-node CPU usage** / **Severity: High · Dry-run mode: Off** while underlying `id=login_cpu`, `type=cpu` and Boolean remain unchanged.
-- Apply grammar/casing/punctuation to every visible server- and JS-rendered heading, table header, card, badge, status, tooltip, dropdown option, validation, timeline, notification, user warning, email template, report heading and confirmation. Preserve semantic meaning, security masking and institutional terminology.
-- Opaque hostnames, exact IDs, policy keys shown in a deliberate technical ID field, filenames, CLI, network addresses and log/audit raw evidence are **not** converted or mutated; display contextual friendly labels alongside when necessary.
-- Scan outputs/DOM, not just static quote literals; tests for double spaces, snake_case leaks, SCREAMING_CASE from raw enum, missing spacing between values, unclear abbreviations and localization regressions.
+## Tracing requirements — both directions, every link
 
-## Phase 5 — Immediate, global, non-blocking busy-state system
+For each changed or audited contract trace:
 
-- `www/action-busy.js` currently handles only opt-in `[data-cops-busy="action"]` and resets after 30 seconds. Replace with a unified, **per-action** lifecycle manager while preserving Shiny event delivery order and server-side duplicate guarding.
-- Actions: state = `idle -> submitting -> accepted/job running -> success|error|denied|cancelled|timeout`; presentation keyed by unique action/request/job ID and cleared only on genuine terminal/cancel/acknowledged failure (watchdog may show recovery or retry, not silently enable an unknown active mutation).
-- Immediately, on click, use an inline spinner and change caption to 'Loading…', 'Saving…', 'Refreshing…', 'Checking…' or 'Opening…' appropriate to the action; `aria-busy` and accessible status. Disable ONLY the duplicate-triggering action, not sibling navigation or page. Allow Cancel and other safe controls.
-- Bind through delegated listeners and Shiny output re-render lifecycle; do not fire a second event to create the spinner. Server idempotency/nonce prevents duplicate dispatch despite refresh/multiple tabs.
-- Navigation: no spinner for immediate client-only tab switch; a subtle tab-area progress indicator/skeleton for genuinely lazy `uiOutput`/network-bound changes. Never full-page pulse, blackout or freeze; no artificial delays, unnecessary DOM churn, heavy animation or layout shift.
-- On error show message with recovery/retry; on disconnected Shiny show actual connection state; handle concurrent and out-of-order responses; release busy on validated terminal response or separately guided reconciliation. Dynamic buttons and modals work, preserve focus and pending confirmation.
-- Test rapid double/triple click, Enter, two tabs, late responses, reconnect, canceled dialog, failure, timeout, navigation during running job, disabled permissions and job status polling.
+- **producer → consumer**: function → service → API/job/store → cache/
+  read model → renderer. Enumerate *all* consumers (tables, filters,
+  badges, drawers, reports, exports, JS, browser tests).
+- **UI → backend**: control → DOM event → Shiny input/JS request →
+  server observer/route → service → persistence → response → rendered
+  final state. A button existing is not wiring.
+- **Shared contracts** (`assets`/profile fields, `racks.csv`,
+  job schema/state, heartbeat, `inventory_rows`, permissions, API
+  envelopes, cache generation, session contracts): enumerate, update,
+  and test every consumer — module-only testing is prohibited
+  (RULE.md §7).
 
-## Phase 6 — Verification and delivery gates
+## Server-side authorization verification (independent of visible controls)
 
-Tests at least:
-`tests/test-freeipmi-adapter.R`, `tests/test-oob-provider.R`, `tests/test-oob-collect.R`, `tests/test-sel-service.R`, `tests/test_hardware.py`, `tests/test_transport_retirement.py` if present, `tests/test-workload-policy.R`, `tests/test-theme-state.R`, `tests/test-mission-control-css.js`, `tests/test-theme-appearance.js`, `tests/test-admin-sections.R`, `tests/test-http-api.R`, `./bin/cops-ui-verify`, `./bin/cops-sanity-check` plus every impacted module test. Use real existing commands; if not present, report unavailable rather than inventing success.
+Do not infer authorization from what a role can see. For every mutation
+route/handler prove, at the server:
 
-Run isolated browser full click + screenshots in both appearances at 320/375/390/430/768/1024/1440/1920 and verify all currently reachable functional surfaces, including protected/unauthorized roles, offline/no-telemetry, long labels, 10k+ sample rows, no horizontal page overflow, keyboard focus, contrast and fast navigation.
+- route-level capability is declared (`R/http_api.R` route table) **and**
+  re-enforced in the service (RBAC never depends on the route table or on
+  hidden controls);
+- session token is validated fresh (`cops_session_validate`, username
+  match, auth mode `NORMAL` — `cops_capability_allowed` does not trust a
+  role cached at WebSocket open);
+- forged/direct input is rejected: Shiny input events from unauthorized
+  sessions fail; API mutations pass `cops_api_mutation_guard`
+  (content-length cap, JSON content-type, per-user+IP rate limit);
+- denial evidence: unauthorized fixture identity gets 401/403/denied —
+  record the status, not the assumption.
 
-Acceptance artifacts:
-1. Screenshot ledger (all 60 assessed; current vs historical) with refreshed fixture baselines.
-2. Reachability/deletion ledger with files, references, contracts, tests, rollback.
-3. OOB function/route graph proving every live IPMI call reaches a verified BMC via FreeIPMI only.
-4. Humanization before/after map with raw payload keys untouched.
-5. Busy-state event/terminal mapping and concurrency tests.
-6. Per-tab/per-mode UI parity, screenshot comparison and precise pass/fail counts.
-7. Changed files/diff, performance before/after (first paint, tab switch, click feedback, table interaction), documentation and SVG diagrams where affected.
+See `references/authorization-persistence.md` for the full pattern set.
 
-**Never claim 'all fixed' on static screenshots, unit-only tests, green colors or a subset of tabs. If browser verification cannot run, say `UI NOT VERIFIED`. If an OOB live check is needed, say `MANUAL LIVE TEST REQUIRED`; do not run it.**
+## Persistence and failure-recovery verification
 
-## Phase 7 — Whole-application acceptance and visible application URL
+A write is not verified until it survives a reload and a failure:
 
-**Do not stop after Config/Administration, token refactoring, or one sample page.** Track every reachable top-level view: Racks, VMs, Clusters, Users & Workloads, Hardware Issues, Network Topology, Jobs, Documentation, Config/Administration, plus Reports inside Config, nested role-dependent tabs, login/setup, user cards, forms, node/PDU drawers, tooltips, graphs, reporting and notifications.
+- **round-trip**: write → reload process/session → read → identical
+  value → runtime behavior uses it. In-memory state is not evidence.
+- **durability shape**: atomic tempfile + `chmod 0600` + rename
+  (`.prev` backup where used); registry writes inside one transaction;
+  `csv_sync_events` outbox row committed in the *same* transaction then
+  drained by `cops_csv_sync_process()` — a crashed export can never
+  leave the file permanently stale.
+- **failure recovery**: kill mid-write → restart → no torn state;
+  failed export retried from the pending outbox row; lock contention
+  (`cops_inventory_lock`, PRAGMA busy_timeout) reports busy honestly.
+- **cache/read-model refresh**: after the write, the projection,
+  snapshot, or API read reflects it — including the stale-marker and
+  last-good semantics on failed refreshes.
 
-For each view and both themes collect a before/after screenshot and DOM/field/interaction parity record at desktop/tablet/mobile sizes. Every field, value/unit, status, source label, table column, export and authorized action must remain accessible. Verify common table/button/dropdown/typography primitives and color semantics are actually used by every view—not merely declared in CSS. There is no blanket 'n/a' for difficult screens: classify unauthorized/non-applicable using real permission conditions and test with authorized fixture identities.
+## Browser interaction evidence (required for every UI-visible claim)
 
-After all fixture/browser/API/regression tests pass, prepare an **existing-system, non-disruptive publication plan**: exact tested Git SHA, artifact/release ID, backup/rollback path, target configured public app URL, preflight checks, responsible approver and permission. The user prefers `https://cops.case.edu/`; discover any alternate application URL from existing configuration and verify it, never invent it.
+Static source inspection never proves wiring. Using the isolated fixture
+browser (`bin/cops-ui-verify`, Playwright):
 
-If the responsible operator has expressly approved release, and the runner has authorized deployment capability, publish through the existing process only—never edit nginx/Apache/reverse-proxy, systemd, TLS, firewall, inventory, node or BMC settings as a workaround. Compare deployed build SHA to tested SHA, invalidate versioned frontend assets through their ordinary release mechanism, and open the actual authenticated URL in a browser to verify every tab in light/dark, navigation, real (not seeded) server data, login, WebSockets and mobile responsiveness. **This is observation only; no production load test or state-changing button clicks.**
+- exercise the actual click path: open → locate control → act → observe
+  request → observe backend effect → observe rendered result → reload
+  and re-observe;
+- capture console/page errors (target 0, or a narrowly documented
+  external fault), DOM overflow/clipping, keyboard/focus path, busy →
+  terminal state transitions, and unauthorized-role rendering;
+- evidence = driver name + assertion counts + screenshots by viewport/
+  theme, tied to the matrix row. Screenshots alone are not deployment
+  and not wiring proof.
 
-If this agent cannot deploy, lacks permission, or cannot access the site, stop the *publication step* and report `IMPLEMENTED IN REPOSITORY — URL DELIVERY BLOCKED`, the exact blocker, revision and complete evidence. Do not call the entire task DONE/COMPLETE/PRODUCTION READY; do not assert the app URL is updated.
+## Evidence stages — distinct, labeled, never conflated
 
-The user explicitly asks that execution continues across *all software surfaces*. During implementation, proceed through all fixable modules and tests rather than concluding after a partial milestone. Completion gate is `RULE.md` §24.
+Release-level evidence is staged. Each stage reports **PASS / FAIL /
+BLOCKED / NOT RUN** and the artifact that counts as proof:
+
+| Stage | Counts as evidence | Does NOT count |
+|---|---|---|
+| SOURCE VERIFIED | parse + unit + API/integration + browser fixture + software-wide regression + sanity, all on recorded `main` SHA | module test only; "should work" |
+| PAYLOAD STAGED | `bin/cops-iso-build --stage-only` → `dist/payload/` + manifest (commit, dirty flag, payload sha256, file count) + ks.cfg wiring checks (`tests/test-iso-stage.sh`) | source parse; a clean worktree |
+| ISO BUILT | `bin/cops-iso-build --base <EL9 dvd>` → `COPS-Appliance-<ver>-x86_64.iso` + `SHA256SUMS` + manifest with base-ISO sha256 | staged payload; tarball existence |
+| BOOT VERIFIED | actual VM/metal boot of the built ISO reaching the Anaconda storage hub + `%post` log + `SETUP_REQUIRED` console state | syntax checks of ks.cfg; ISO file existing |
+| SETUP VERIFIED | wizard token gate → all sections saved through real services → admin bootstrap round-trip → `setup.json` complete/READY + token burned → `SETUP_REQUIRED` removed → normal units activate | first-boot unit starting; wizard rendering |
+| DEPLOYED | separately authorized release → served build SHA/fingerprint == tested SHA → authenticated read-only browser confirms tabs/themes/login/WebSocket at the app URL | git commit; screenshots; "GitHub merged" |
+
+A staged payload is not an ISO; an ISO file is not a boot; a syntax
+check is not a boot; a screenshot is not a deployment. Report
+`IMPLEMENTED IN REPOSITORY — URL DELIVERY BLOCKED` + `NOT DEPLOYED`
+when authorization/access is missing (vocabulary detail:
+`references/release-evidence.md`).
+
+## NO MODULE-ONLY COMPLETION
+
+Mirroring RULE.md §§132-961 (apply fully — do not excerpt):
+
+- A change is complete only when the source is **loaded**, the feature
+  is **wired**, its consumers agree, the browser uses it, persistence
+  survives reload where relevant, and the wider application stays green.
+- Module green ≠ COPS green. `MODULE TEST PASSED` → `NOT COMPLETE`.
+- Removals need a repository-wide stale-reference audit classified
+  `active / compatibility / test fixture / historical documentation`
+  with zero unexplained active hits; removal of UI needs browser proof
+  of both absence and working replacement.
+- Every nontrivial change needs ≥1 cross-module consumer regression.
+- Missing required evidence → `PARTIALLY VERIFIED` /
+  `VERIFICATION INCOMPLETE` / `NOT VERIFIED` — never DONE/COMPLETE/
+  FIXED/PRODUCTION READY.
+- The §22 completion gate checklist is enforced via
+  `.agents/skills/cops-change-verification/SKILL.md`; the §23 report
+  format is the required completion-report shape.
+
+## Verification suite (derive from the repo — verify existence)
+
+Reference suite at the time of writing (all present on `main`):
+parse checks on touched R files (`Rscript --vanilla -e 'parse(...)'`),
+`node --check` on touched JS, `tests/test-*.R` per subsystem,
+`tests/test_agent*.py`, `tests/test-iso-stage.sh`,
+`tests/test-inventory-fastpath.R`, `tests/test-inventory-mutation-perf.R`,
+`tests/test-jobs-engine.R`, `tests/test-http-api.R`,
+`tests/test-pagination.R`, `tests/test-p3-scale.R`,
+`tests/test-mission-control-css.js`, `tests/test-theme-appearance.js`,
+`bin/cops-ui-verify`, `bin/cops-sanity-check`. The authoritative list is
+`AGENTS.md` → Verification. If a command is absent, report it
+unavailable — never invent success.
+
+## Resolved historical findings — dated ledger (verify, don't re-fix)
+
+These were real defects documented on the dates/revisions shown; the
+fixes are **already in `main`**. Re-verify only; do not re-implement:
+
+- **2026-10-25, commit `320ebd0a`** — in-band IPMI purged: agent
+  in-band IPMI (`ipmitool -I open`, `/dev/ipmi`, `IpmiInband`,
+  `agent_read`/`agent_clear`, `sel_service.R` `agent_first`/`agent_only`
+  modes, `cops_collect_sel`/`cops_agent_sel_read`) removed; OOB
+  FreeIPMI is the only BMC data path. Older skill text describing these
+  as "still present" is historical.
+- **2026-10-25+** — `agent/cops_agent/bmc_detect.py` returns empty
+  detection fields (cache-only, no in-band IPMI); `heartbeat.py`
+  consumes nothing executable. Agent BMC-IP data is discovery metadata,
+  never an executable endpoint.
+- **commit `6889065f`** — `cops_oob_endpoint()` no longer treats
+  `agent_bmc_ip` as a route fallback; it is diagnostic-only. Binding
+  authority is `bmc_ip_assigned` → inventory `bmc_ip` → operator
+  `bmc_map`, fail-closed.
+- **2026-10-25** — `www/action-busy.js` blind 30 s reset replaced by a
+  request-correlated busy contract (server ack/job/request id drives
+  terminal clearing).
+- **2026-10-26+** — `R/workload_ui.R` raw `login_cpu (cpu)` /
+  `severity HIGH · dry_run no` rendering replaced by
+  `cops_display_label` + "Dry-run mode: On/Off" presentation.
+- **`oob_collection` site modes** — `enabled` (default) / `shadow`
+  (parallel provenance) / `disabled` still exist; `disabled` can never
+  fall back to in-band (the lane is purged) — BMC data simply goes
+  stale. No migration to in-band exists or is permitted.
+- **Screenshot count** — "60 screenshots" refers to the 2026-10-25
+  capture set, not a current fixture count; always re-enumerate.
+
+Historical screenshots and review docs under `docs/review/` and
+`tests/ui/results/` keep their dates; findings quoted from them are
+historical evidence, not current-state claims.

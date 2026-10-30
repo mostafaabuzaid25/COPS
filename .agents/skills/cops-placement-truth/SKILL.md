@@ -41,8 +41,10 @@ assets.inventory_state / rack / ru / height  (cached mirrors)
 
 ## Live binding key
 
-Live agent → inventory row binding uses the normalized in-band BMC IP
-(`assets.agent_bmc_ip`, after `cops_bmc_ip_normalize()` in `R/utils.R`).
+Live agent → inventory row binding uses the normalized agent-reported BMC IP
+(`assets.agent_bmc_ip`, after `cops_bmc_ip_normalize()` in `R/utils.R`) —
+normalized BMC binding metadata, not a transport (agent-side detection is
+cache-only; in-band IPMI is purged).
 Hostname, alias, FQDN, Slurm name and wildcard transforms are NEVER
 live-binding keys — **except** for an agent reporting no BMC address: a
 BMC-less asset binds its canonical hostname to a BMC-less record (no-BMC

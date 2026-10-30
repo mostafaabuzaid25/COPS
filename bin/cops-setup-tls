@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# =============================================================================
+# bin/cops-setup-tls — TLS terminator for the first-boot setup wizard.
+#
+# Python-stdlib-only (socket + ssl + threading).  Terminates HTTPS on the
+# appliance's external address :443 and proxies raw TCP to the Shiny setup
+# listener on 127.0.0.1:3838 — the wizard itself never binds a public
+# interface.  The serving certificate is the leaf issued by the COPS
+# management CA during bin/cops-first-install.
+#
+# Environment overrides (defaults shown):
+#   COPS_SETUP_TLS_LISTEN=0.0.0.0   COPS_SETUP_TLS_PORT=443
+#   COPS_SETUP_TLS_BACKEND_HOST=127.0.0.1   COPS_SETUP_TLS_BACKEND_PORT=3838
+#   COPS_SETUP_TLS_CERT=/etc/cops-hpc-ops/setup-tls/server.crt
+#   COPS_SETUP_TLS_KEY=/etc/cops-hpc-ops/setup-tls/server.key
+#
+# This unit exists only while SETUP_REQUIRED is set — activation removes
+# the marker and the ConditionPathExists gate retires it.
+# =============================================================================
+import os
+import socket
+import ssl
+import sys
+import threading
+
+LISTEN_HOST = os.environ.get("COPS_SETUP_TLS_LISTEN", "0.0.0.0")
+LISTEN_PORT = int(os.environ.get("COPS_SETUP_TLS_PORT", "443"))
+BACKEND = (os.environ.get("COPS_SETUP_TLS_BACKEND_HOST", "127.0.0.1"),
+           int(os.environ.get("COPS_SETUP_TLS_BACKEND_PORT", "3838")))
+CERT = os.environ.get("COPS_SETUP_TLS_CERT",
+                      "/etc/cops-hpc-ops/setup-tls/server.crt")
+KEY = os.environ.get("COPS_SETUP_TLS_KEY",
+                     "/etc/cops-hpc-ops/setup-tls/server.key")
+BUF = 65536
+
+
+def log(msg):
+    print("cops-setup-tls: %s" % msg, flush=True)
+
+
+def pipe(src, dst):
+    """Copy src -> dst until EOF, then half-close dst for writing."""
+    try:
+        while True:
+            data = src.recv(BUF)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    try:
+        dst.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+def handle(client, peer):
+    """Pump a TLS-wrapped client socket <-> plaintext backend socket."""
+    try:
+        backend = socket.create_connection(BACKEND, timeout=10)
+    except OSError as exc:
+        log("backend connect failed for %s: %s" % (peer, exc))
+        client.close()
+        return
+    up = threading.Thread(target=pipe, args=(client, backend))
+    up.daemon = True
+    up.start()
+    pipe(backend, client)
+    for s in (client, backend):
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def main():
+    if not (os.path.isfile(CERT) and os.path.isfile(KEY)):
+        log("FATAL: setup TLS cert/key missing (%s, %s) — "
+            "run bin/cops-first-install first" % (CERT, KEY))
+        return 1
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(CERT, KEY)
+    # TLS >= 1.2 only (OP_NO_* flags — portable across python 3.6+).
+    ctx.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
+    if hasattr(ssl, "OP_NO_COMPRESSION"):
+        ctx.options |= ssl.OP_NO_COMPRESSION
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((LISTEN_HOST, LISTEN_PORT))
+    srv.listen(64)
+    log("https://%s:%d -> http://%s:%d (cert %s)"
+        % (LISTEN_HOST, LISTEN_PORT, BACKEND[0], BACKEND[1], CERT))
+    try:
+        while True:
+            raw, peer = srv.accept()
+            try:
+                client = ctx.wrap_socket(raw, server_side=True)
+            except ssl.SSLError as exc:
+                log("TLS handshake failed from %s: %s" % (peer, exc))
+                raw.close()
+                continue
+            t = threading.Thread(target=handle, args=(client, peer))
+            t.daemon = True
+            t.start()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -264,6 +264,8 @@ Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runti
 Rscript --vanilla tests/test-inventory-fastpath.R # targeted single-asset mutation contract
 Rscript --vanilla tests/test-inventory-mutation-perf.R # 500/2k/10k save-latency benchmark
 bash tests/test-iso-stage.sh                     # ISO staging: dev-worktree reflected in payload
+bash tests/test-iso-blockers.sh                  # appliance release-blocker contracts + TLS terminator smoke
+bash tests/test-first-install.sh                 # first-install sandbox: phase resumability, schema, activation
 Rscript --vanilla tests/test-ai-provider.R       # AI provider contract: modes, egress gate, fallback, RBAC, GPU
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
 Rscript --vanilla tests/test-workload-policy.R    # login-node workload engine: config, classify, findings, notify, masking, prune
@@ -610,8 +612,9 @@ systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refr
   compatibility wrapper.  Serves legacy `GET /`, `/slurm`, `/health`,
   `/telemetry` plus structured `/api/v1/*` endpoints and the agent
   endpoints (`/api/v1/agent/*`, `/api/v1/slurm/identity*`).
-  POST actions (Slurm drain/resume, SEL clear) need `X-COPS-Token` from
-  `COPS_EXPORTER_TOKEN` or `/etc/cops-hpc-ops/exporter.token` —
+  POST actions (Slurm drain/resume) need `X-COPS-Token` from
+  `COPS_EXPORTER_TOKEN` or `/etc/cops-hpc-ops/exporter.token` — the agent
+  SEL/power POSTs are retired (SEL is OOB-only) —
   see `docs/api-migration.md` and `docs/target-agent.md`.
 
 ## Audit log tailer

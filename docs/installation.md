@@ -14,7 +14,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the transp
 | Management | R/Shiny, orchestration, merge/cache, agent API client, reports, notifications, audit, consoles |
 | Managed Linux nodes | Enrolled `cops-agent` reachable from the management host over verified HTTPS (:3835) |
 | Slurm head/login hosts | Native `cops-exporter` with local Slurm CLI available |
-| Hardware | Collected in-band on each node by its Target Agent — no BMC network access required |
+| Hardware | BMC data collected out-of-band by the management-side FreeIPMI collector — the management host needs network routes to BMC subnets; the agent runs no IPMI |
 
 Normal node/Slurm telemetry does **not** require passwordless SSH to every managed host. SSH is required only for workflows that intentionally use it: interactive terminals, administrator bootstrap/exporter installation, reverse tunnel setup, custom remote rules, and explicit legacy fallback.
 
@@ -56,6 +56,143 @@ cd /opt/COPS
 ```
 
 Use a reviewed commit/tag for production.
+
+## Appliance ISO image
+
+`bin/cops-iso-build` produces a bootable enterprise-Linux-9 installer ISO
+that turns a bare machine into a COPS appliance: the OS installs minimal,
+the application payload lands under `/opt/COPS`, and the machine boots
+into `SETUP_REQUIRED` — the browser-based setup wizard finishes the
+deployment. This is an alternative to the manual `git clone` install
+below; everything after `SETUP_REQUIRED` is identical.
+
+### Build prerequisites
+
+On the build host (enterprise Linux 9 family recommended):
+
+- **Remaster tool** — one of:
+  - `lorax` (`mkksiso`, preferred: it edits the base image's own boot
+    config instead of reconstructing bootloader flags) — `dnf install lorax`;
+  - or `xorriso` (provides `xorrisofs` + `osirrox` extraction — no loop
+    mount or root needed) — `dnf install xorriso`.
+- `isohybrid` (`syslinux`), `tar`, `sha256sum`, `python3`, `rsync`, `git`.
+- **Base image**: a pinned Rocky Linux 9 x86_64 DVD ISO
+  (`Rocky-9.x-x86_64-dvd.iso`). Pin the exact upstream build and its
+  published SHA-256; pass it via `--base-sha256` so the build verifies
+  the base before remastering and records the digest in the manifest.
+
+```bash
+# Stage-only: prove what a build ships without a base ISO.
+bin/cops-iso-build --stage-only
+
+# Full build: pinned base + verified digest.
+bin/cops-iso-build --clean \
+  --base /path/to/Rocky-9.x-x86_64-dvd.iso \
+  --base-sha256 <published-digest>
+```
+
+`--clean` stages `git archive HEAD` — installer files come from the same
+archive, so uncommitted worktree edits cannot leak into a clean build.
+Without `--clean` the live worktree ships (dev builds), and the manifest
+records `dirty_worktree` plus the untracked/uncommitted file lists, so a
+dev build is always attributable.
+
+### Payload and provenance
+
+The payload is pruned to an explicit allowlist of distributable paths
+(application source + product defaults only) and then content-scanned:
+live site data (`config/site.yml`, `config/racks.csv`,
+`config/node_hosts.json`, `config/rack_pdus.csv`, `migration/`,
+`tests/*/results`), private keys, and credential literals **fail the
+build**. `config/site.template.yml` ships in place of `site.yml` and is
+materialized on the appliance by `bin/cops-first-install`.
+
+Outputs land in `dist/`:
+
+```text
+COPS-Appliance-<ver>-x86_64.iso          # remastered installer
+COPS-Appliance-<ver>-x86_64.manifest.json# commit, dirty/untracked lists, payload+base digests
+cops-payload-<ver>.tar.gz                # the sealed payload (also inside the ISO)
+SHA256SUMS                               # covers exactly the delivered artifacts — sha256sum -c verifies
+```
+
+### Boot and install
+
+The output ISO is BIOS+UEFI hybrid (`isohybrid --uefi`). **Secure Boot is
+not claimed or verified** — use firmware setup to disable Secure Boot or
+enroll site keys; do not assert otherwise.
+
+The kickstart deliberately stops at the storage hub — the operator
+confirms the target disk, nothing is wiped silently. The system installs
+SELinux-enforcing with the firewall permitting `ssh` and `https`; `root`
+is locked and a `cops-setup` wheel account is created with a per-install
+random password that is printed **once** to the installer console and
+**once** to `/dev/console` at first boot — never to a file, the journal,
+or `/etc/issue`.
+
+Kickstart `%post --nochroot` runs `post-install.sh /mnt/sysroot` from the
+install media: it unpacks `cops-payload.tar.gz`, installs any bundled
+`cops-rpms/` set (must be a complete dependency closure — `--nodeps` is
+never used and a failed RPM/R install is fatal), creates the `cops`
+service account, enables the two setup units, writes `SETUP_REQUIRED`,
+and stages the one-time console credential.
+
+### First boot
+
+`cops-first-boot.service` (gated on `SETUP_REQUIRED`):
+
+1. prints the `cops-setup` console password to `/dev/console` once and
+   deletes its staged file;
+2. runs `bin/cops-first-install --skip-services` — materializes
+   directories, the `cops` account, fresh **agent CA** + **management
+   CA**, a setup-UI TLS leaf signed by the management CA, service tokens,
+   databases, `config/site.yml` from the template, and `setup.json`
+   (`state: UNCONFIGURED`, one-time setup token `cst-…`, SHA-256 stored
+   only, 24h expiry). Phases record markers under
+   `/var/lib/cops-ops-state/phases/` — a failed boot retries only the
+   unfinished phases and existing trust material is preserved
+   (`--fresh` forces a full re-run; CA private keys are still kept);
+3. serves the setup wizard Shiny on **127.0.0.1:3838 only** — the
+   external path is `cops-setup-tls.service`, a Python-stdlib TLS
+   terminator on `https://<mgmt-ip>:443` proxying to the loopback
+   wizard. The wizard Shiny runs as root for now — the same privilege as
+   the production `cops-hpc-ops-shiny` unit
+   (`docs/privilege-separation.md`); TLS plus the one-time token are the
+   boundary, and the privileged setup listener is a documented
+   known-limitation that retires with `SETUP_REQUIRED`.
+
+Browse to `https://<appliance-ip>/` — the token-gated setup wizard
+collects site identity, administrators, inventory, credentials, and
+integration settings.
+
+### Activation
+
+Wizard completion (or an operator) runs:
+
+```bash
+bin/cops-setup-activate --role standalone
+```
+
+which installs all `deploy/systemd` units, enables+starts the standalone
+set (`api`, `shiny`, `refresh`, `audit-tailer`, `notify-worker.timer`,
+`weekly-report.timer`, `websockify` when present, `tunnel` only when a
+real frontend is configured), verifies `is-active`, locks `cops-setup`,
+marks `setup.json` `state=READY` (burning the token hash), removes
+`SETUP_REQUIRED`, and stamps `phases/.activate-done`. Any required
+failure exits non-zero. Roles `mgmt`/`frontend`/`cluster` install units
+but report service wiring as **NOT IMPLEMENTED** and keep
+`SETUP_REQUIRED` (exit 3).
+
+### Troubleshooting
+
+| Symptom | Where to look |
+|---|---|
+| `%post` failed | `/var/log/cops-install.log` on the installed system (the `--log` target); `--erroronfail` aborts the install rather than shipping a partial appliance |
+| No R runtime | bundle a complete `packaging/iso/rpms/` closure before build, or give the target network repos — the install is intentionally fatal |
+| First boot stuck | `journalctl -u cops-first-boot` + `/var/log/cops-hpc-ops/first-boot.log`; unfinished phases resume on the next boot |
+| Lost setup token | `bin/cops-setup reopen` (root) mints a fresh one — the raw token is never stored |
+| Re-run install from scratch | `bin/cops-first-install --fresh` re-runs all phases (CA keys preserved; `cops-uninstall --full-reset` to rotate trust) |
+| Non-standalone role | wire services manually — `cops-setup-activate` reports the role honestly unimplemented |
 
 ## Runtime data and secrets
 
@@ -339,9 +476,21 @@ First-time and lifecycle operations are handled by root-only tools under
 
 - **`bin/cops-first-install`** — scaffolds a clean-slate deployment:
   required directories, fresh CA/trust state, auth database, setup state,
-  and prints a one-time **setup token**.  The raw token is never stored —
+  and prints a one-time **setup token** (to `/dev/console` + interactive
+  stdout only — never a file).  The raw token is never stored —
   only its SHA-256 lands in `site$setup_state_file`
   (`COPS_SETUP_STATE_FILE`, default `/var/lib/cops-ops-state/setup.json`).
+  Phases are resumable via markers under
+  `/var/lib/cops-ops-state/phases/`; existing trust material is preserved
+  on re-run, and `--fresh` forces a full re-run.
+- **`bin/cops-setup-activate --role <role>`** — retires bootstrap mode:
+  installs/enables/starts the role's services, locks `cops-setup`, marks
+  setup `READY`, and removes `SETUP_REQUIRED`.  `standalone` is fully
+  wired; other roles install units and honestly report unimplemented
+  wiring.
+- **`bin/cops-setup-tls`** — Python-stdlib TLS terminator used during the
+  appliance setup window (HTTPS `:443` → wizard on `127.0.0.1:3838`,
+  cert signed by the management CA).
 - **First-run setup wizard** — while the setup state marks the deployment
   incomplete, the app renders a token-gated nine-step wizard instead of the
   login page: site identity, management hostname/IP,
@@ -425,7 +574,7 @@ Then verify representative targets:
 - CPU exporter health/system/CPU/memory/storage/network;
 - GPU exporter `/api/v1/gpu`;
 - Slurm exporter `/slurm` and structured Slurm health;
-- node agent hardware reads (`/api/v1/hardware/*`, in-band);
+- node agent hardware reads (`/api/v1/hardware/*`, OS-native) plus a management-side OOB FreeIPMI sweep against a bound BMC;
 - one authorized and one denied action;
 - snapshot merge/publication;
 - notification/report workflows;

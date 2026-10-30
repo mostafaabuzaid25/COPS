@@ -32,12 +32,15 @@ runtime documented in `docs/data-acquisition.md`:
 
 - node telemetry: HTTP → node `cops-exporter`; Linux commands run locally;
 - Slurm: HTTP → head-node exporter; Slurm CLI runs locally on the head;
-- hardware telemetry: agent `GET /api/v1/hardware/*` → OS-native + local
-  out-of-band FreeIPMI collection on the management host;
-- chassis power mutation: agent `POST /api/v1/hardware/power` — allowlisted,
-  runs locally on the node; no management-side BMC transport exists;
+- hardware telemetry: agent `GET /api/v1/hardware/*` → OS-native sources
+  only; BMC data → management-side FreeIPMI OOB collection
+  (`bin/cops-oob-collect` → bound BMC endpoints);
+- chassis power mutation: OOB control plane only — `cops_oob_exec` →
+  `ipmipower` over remote IPMI 2.0 LAN; the agent
+  `POST /api/v1/hardware/power` endpoint is retired;
 - SSH: interactive/bootstrap/custom-rule/explicit-legacy use only;
-- switches/PDUs/UPSs: SNMP provider is future work, not a current collector.
+- switches/PDUs/UPSs: dedicated management-side SNMP collector
+  (`bin/cops-snmp-poll` + `R/services/snmp_service.R`).
 
 ## Validation
 
