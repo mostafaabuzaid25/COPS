@@ -22,7 +22,8 @@ cops_ai_config_ui <- function() {
 #' Server wiring for the AI Provider panel — registered once alongside the
 #' other config-module servers; `session_capability` is the cached checker.
 cops_ai_server <- function(input, output, session,
-                           session_capability = function(cap) FALSE) {
+                           session_capability = function(cap) FALSE,
+                           session_user = NULL, session_token = NULL) {
 
   output$ai_status_body <- renderUI({
     invalidateLater(15000)
@@ -146,7 +147,8 @@ cops_ai_server <- function(input, output, session,
     res <- cops_ai_chat(
       list(list(role = "user", content = prompt)),
       mode = input$ai_test_mode %||% "fast",
-      session = NULL)   # capability already enforced by panel gating
+      session = list(authenticated = TRUE,
+                     user = session_user, token = session_token))
     output$ai_test_result <- renderUI({
       if (!isTRUE(res$ok))
         return(div(class = "alert alert-danger",

@@ -23,7 +23,9 @@ COPS_AI_HISTORY <- 16L
 #' App-wide assistant shell — FAB + panel.  Server registers `ai_assistant_*`
 #' outputs once; the shell re-renders on config/capability/open changes.
 cops_ai_assistant_server <- function(input, output, session,
-                                     session_capability = function(cap) FALSE) {
+                                     session_capability = function(cap) FALSE,
+                                     session_user = NULL,
+                                     session_token = NULL) {
   messages <- reactiveVal(list())
   open <- reactiveVal(FALSE)
   busy <- reactiveVal(FALSE)
@@ -111,11 +113,15 @@ cops_ai_assistant_server <- function(input, output, session,
                      function(m) list(role = m$role, content = m$text)),
               list(list(role = "user", content = prompt)))
 
+    # The app stores identity in the session_user/session_token
+    # reactiveVals — session$user is not populated by the CAS flow, so
+    # passing it would deny every request at the backend check.  The
+    # capability check dereferences reactives itself; pass them through.
     res <- cops_ai_chat(wire, mode = input$ai_chat_mode %||% "fast",
                         session = list(
                           authenticated = TRUE,
-                          user = if (is.function(session$user)) session$user() else session$user,
-                          token = NULL))
+                          user = session_user,
+                          token = session_token))
 
     entry <- if (isTRUE(res$ok)) {
       meta <- sprintf("%s · %s · %d ms", res$provider, res$model, res$latency_ms)
