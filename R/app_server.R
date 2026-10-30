@@ -277,7 +277,27 @@ server <- function(input, output, session) {
                            session_capability = session_capability_cached,
                            session_user = session_user,
                            session_token = session_token,
-                           context_data = view_data)
+                           context_data = function() {
+                             d <- view_data()
+                             if (is.list(d)) {
+                               # Wire every other app surface the session
+                               # can reach: workload findings (violations),
+                               # inventory registry rows.  All read-only,
+                               # capability-filtered by the same session.
+                               extra <- list(
+                                 workload_findings = function()
+                                   cops_workload_latest_nodes(),
+                                 inventory_rows = function()
+                                   cops_inventory_rows_revision())
+                               for (nm in names(extra)) {
+                                 sec <- tryCatch(extra[[nm]](),
+                                                 error = function(e) NULL)
+                                 if (is.list(sec) && length(sec))
+                                   d[[nm]] <- sec
+                               }
+                             }
+                             d
+                           })
 
   # Config-scoped admin subsystems + the agent fleet module initialize on
   # the first Config open — registering them once per session, not per visit.
