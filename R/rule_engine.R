@@ -572,7 +572,7 @@ cops_rule_send_grouped_alert <- function(rule, nodes, now_str, con = NULL) {
   subject <- paste0("[COPS][", severity, "] ", n, " node", if (n > 1) "s" else "", ": ", rule$name)
   unit <- if (length(nodes) > 0) nodes[[1]]$unit else ""
   threshold_str <- paste0(cops_or_dash(rule$threshold, ""), " ", unit)
-  current_value <- as.character(max(suppressWarnings(as.numeric(sapply(nodes, `[[`, "raw"))), na.rm = TRUE))
+  current_value <- as.character(max(suppressWarnings(as.numeric(sapply(nodes, `[[`, "val"))), na.rm = TRUE))
 
   body <- paste(c(
     paste0("Rule '", rule$name, "' is triggered on ", n, " node", if (n > 1) "s" else "", "."),

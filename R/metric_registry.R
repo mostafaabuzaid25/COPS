@@ -333,8 +333,17 @@ cops_rule_extract_special <- function(node, def) {
   }
   if (identical(kind, "filesystem_max")) {
     filesystems <- node$filesystems %||% list()
-    values <- vapply(filesystems, function(fs) numeric_value(fs$percent %||% fs$used_pct), numeric(1))
-    return(result(if (any(is.finite(values))) max(values[is.finite(values)]) else NA_real_))
+    vals <- lapply(filesystems, function(fs) list(
+      v = numeric_value(fs$percent %||% fs$used_pct),
+      mount = cops_or_dash(fs$mount, fs$mountpoint %||% "")))
+    keep <- Filter(function(x) is.finite(x$v), vals)
+    if (!length(keep)) return(result(NA_real_))
+    best <- keep[[which.max(vapply(keep, `[[`, numeric(1), "v"))]]
+    res <- result(best$v)
+    # A max-only warning is useless without the location — carry the winning
+    # mount in `raw` so events/notifications/state show "92 (/scratch)".
+    if (nzchar(best$mount)) res$raw <- sprintf("%s (%s)", res$raw, best$mount)
+    return(res)
   }
   if (identical(kind, "filesystem_mount")) {
     filesystems <- node$filesystems %||% list()
