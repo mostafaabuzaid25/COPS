@@ -122,7 +122,16 @@ coordination.
   message via `context_data = view_data` — capability-filtered, so
   the model only ever sees what the session may see.  Verified live:
   "status of rdsxxl101501" → "UNKNOWN" (the node's real slurm
-  state).  `tests/test-ai-provider.R`: 30 checks green.
+  state); "power draw" → fleet aggregate + top consumers.
+  Context parses DCMI raw blobs into watts/PSU/temp digests —
+  only 15/387 nodes report instantaneous watts in the current
+  snapshot (collection coverage, not a code gap).
+  **Async UI (2026-10-30):** chat sends go through
+  `cops_ai_chat_begin()`/`cops_ai_chat_poll()` — inference is a
+  background curl, so the session no longer freezes; the panel
+  renders once, only the message area updates, Enter sends.
+  `tests/test-ai-provider.R`: 30 checks green; live async smoke
+  PONG in 2.5 s.
   **Live evidence 2026-10-30:** ollama 0.40.13
   user-space on cops-mgm1 (CUDA v12, both P100-12GB, qwen3:4b);
   `cops_ai_chat(provider=remote, base_url=http://192.168.196.43:11434)`

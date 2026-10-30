@@ -4,24 +4,29 @@
 # A bottom-right launcher + chat panel available app-wide when the AI
 # provider is enabled AND the session holds ai:use.  Conversation is
 # per-session (reactiveVal, never persisted); history is bounded to the
-# last COPS_AI_HISTORY messages.  The provider call is synchronous inside
-# this session (same class as existing curl paths); the send button and a
-# pending bubble give the busy state.  Refusals render as honest bubbles —
-# disabled provider hides the launcher entirely.
+# last COPS_AI_HISTORY messages.  Inference runs NON-blocking: the HTTP
+# call is a background curl (cops_ai_chat_begin/poll) so the session stays
+# responsive while the model thinks; a typing bubble marks the in-flight
+# request.  Refusals render as honest bubbles — disabled provider hides
+# the launcher entirely.
 # =============================================================================
 
 COPS_AI_HISTORY <- 16L
+COPS_AI_POLL_MS <- 350L
 
 .cops_ai_system_prompt <- function() {
   paste(
     "You are the COPS assistant inside a cluster-operations console.",
-    "Answer concisely and operationally: commands, diagnostics, and",
-    "explanations for HPC administrators. If a request needs live fleet",
-    "data you cannot see, say what to run instead of inventing state.")
+    "You receive a LIVE FLEET CONTEXT block built from the collected",
+    "fleet snapshot — answer fleet-state questions from it, citing the",
+    "values it gives. If the data does not cover the question, say so",
+    "instead of inventing state. Be concise and operational.")
 }
 
-#' App-wide assistant shell — FAB + panel.  Server registers `ai_assistant_*`
-#' outputs once; the shell re-renders on config/capability/open changes.
+#' App-wide assistant shell — FAB + panel.  The shell renders ONCE per
+#' open/availability change; message updates go through the separate
+#' ai_chat_messages renderer so typing into the compose box and the rest
+#' of the app are never invalidated by chat state.
 cops_ai_assistant_server <- function(input, output, session,
                                      session_capability = function(cap) FALSE,
                                      session_user = NULL,
@@ -29,7 +34,8 @@ cops_ai_assistant_server <- function(input, output, session,
                                      context_data = NULL) {
   messages <- reactiveVal(list())
   open <- reactiveVal(FALSE)
-  busy <- reactiveVal(FALSE)
+  pending <- reactiveVal(NULL)   # begun handle while inference is in flight
+
   # Availability polls on a timer into a deduped reactiveVal — polling must
   # NOT invalidate the panel renderUI directly or every 30 s re-render would
   # wipe the compose textarea mid-typing.
@@ -73,14 +79,20 @@ cops_ai_assistant_server <- function(input, output, session,
                       placeholder = "Ask about operations, commands, diagnostics…"),
         tags$button(id = "ai_send", type = "button",
                     class = "btn btn-primary cops-ai-send",
-                    disabled = if (isTRUE(busy())) NA else NULL,
                     onclick = "Shiny.setInputValue('ai_send', Math.random(), {priority:'event'})",
-                    shiny::icon("paper-plane"))))
+                    shiny::icon("paper-plane"))),
+      # Enter sends, Shift+Enter newline; autoscroll on any message update.
+      tags$script(HTML(paste0(
+        "$(document).off('keydown.copsai').on('keydown.copsai',",
+        " '#ai_chat_input', function(e){",
+        " if(e.key==='Enter' && !e.shiftKey){e.preventDefault();",
+        "  Shiny.setInputValue('ai_send', Math.random(), {priority:'event'});}});"))))
   })
 
   output$ai_chat_messages <- renderUI({
     msgs <- messages()
-    if (length(msgs) == 0L && !isTRUE(busy()))
+    is_pending <- !is.null(pending())
+    if (length(msgs) == 0L && !is_pending)
       return(div(class = "cops-ai-empty",
                  "Ask the assistant — replies stay in this session and are not shared."))
     tagList(
@@ -90,9 +102,12 @@ cops_ai_assistant_server <- function(input, output, session,
         div(class = paste("cops-ai-msg", paste0("is-", m$kind)),
           meta, div(class = "cops-ai-msg-body", m$text))
       }),
-      if (isTRUE(busy()))
+      if (is_pending)
         div(class = "cops-ai-msg is-assistant",
-          div(class = "cops-ai-msg-body cops-ai-typing", "Thinking…"))
+          div(class = "cops-ai-msg-body cops-ai-typing", "Thinking…")),
+      tags$script(HTML(
+        "var m=document.getElementById('cops-ai-messages');",
+        "if(m)m.scrollTop=m.scrollHeight;"))
     )
   })
 
@@ -100,13 +115,24 @@ cops_ai_assistant_server <- function(input, output, session,
   observeEvent(input$ai_close, open(FALSE))
   observeEvent(input$ai_clear, messages(list()))
 
+  .cops_ai_append_result <- function(res) {
+    entry <- if (isTRUE(res$ok)) {
+      meta <- sprintf("%s · %s · %d ms", res$provider, res$model, res$latency_ms)
+      if (!is.null(res$fell_back_from))
+        meta <- paste0(meta, sprintf(" · fell back from %s", res$fell_back_from))
+      list(kind = "assistant", role = "assistant", text = res$content, meta = meta)
+    } else {
+      list(kind = "refusal", role = "assistant",
+           text = paste0(res$refusal, " — ", res$detail), meta = "refused")
+    }
+    messages(c(messages(), list(entry)))
+  }
+
   observeEvent(input$ai_send, {
-    req(!isTRUE(busy()))
+    req(is.null(pending()))
     prompt <- trimws(input$ai_chat_input %||% "")
     req(nzchar(prompt))
     updateTextAreaInput(session, "ai_chat_input", value = "")
-    busy(TRUE)
-    on.exit(busy(FALSE), add = TRUE)
 
     history <- tail(messages(), COPS_AI_HISTORY)
     # Live fleet grounding: summarize the collected snapshot and append a
@@ -118,32 +144,35 @@ cops_ai_assistant_server <- function(input, output, session,
     }, error = function(e) "")
     sys <- .cops_ai_system_prompt()
     if (nzchar(ctx))
-      sys <- paste0(sys, "\n\nUse the following live collected data when it",
-                    " is relevant. Answer from it, do not invent values.\n", ctx)
+      sys <- paste0(sys, "\n\n", ctx)
     wire <- c(list(list(role = "system", content = sys)),
               lapply(Filter(function(m) m$kind != "refusal", history),
                      function(m) list(role = m$role, content = m$text)),
               list(list(role = "user", content = prompt)))
 
+    messages(c(history, list(list(kind = "user", role = "user", text = prompt))))
+
     # The app stores identity in the session_user/session_token
     # reactiveVals — session$user is not populated by the CAS flow, so
     # passing it would deny every request at the backend check.  The
     # capability check dereferences reactives itself; pass them through.
-    res <- cops_ai_chat(wire, mode = input$ai_chat_mode %||% "fast",
-                        session = list(
-                          authenticated = TRUE,
-                          user = session_user,
-                          token = session_token))
-
-    entry <- if (isTRUE(res$ok)) {
-      meta <- sprintf("%s · %s · %d ms", res$provider, res$model, res$latency_ms)
-      if (!is.null(res$fell_back_from))
-        meta <- paste0(meta, sprintf(" · fell back from %s", res$fell_back_from))
-      list(kind = "assistant", role = "assistant", text = res$content, meta = meta)
-    } else {
-      list(kind = "refusal", role = "assistant",
-           text = paste0(res$refusal, " — ", res$detail), meta = "refused")
-    }
-    messages(c(history, list(list(kind = "user", role = "user", text = prompt)), list(entry)))
+    # Preflight (enabled/permission/egress/validation/queue) still runs
+    # synchronously and refuses instantly; only the HTTP hop is async.
+    begun <- cops_ai_chat_begin(
+      wire, mode = input$ai_chat_mode %||% "fast",
+      session = list(authenticated = TRUE,
+                     user = session_user, token = session_token))
+    if (isTRUE(begun$pending)) pending(begun) else .cops_ai_append_result(begun$result)
   }, ignoreInit = TRUE)
+
+  # Poll the background curl — session stays fully responsive meanwhile.
+  observe({
+    begun <- pending()
+    req(!is.null(begun))
+    invalidateLater(COPS_AI_POLL_MS)
+    res <- cops_ai_chat_poll(begun)
+    if (!isTRUE(res$done)) return()
+    pending(NULL)
+    .cops_ai_append_result(res$result)
+  })
 }

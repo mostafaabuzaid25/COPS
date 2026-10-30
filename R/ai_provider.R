@@ -339,6 +339,49 @@ cops_ai_save_config <- function(spec) {
   out
 }
 
+#' Parse instantaneous/min/avg/max watts out of a DCMI power raw blob —
+#' collection stores the ipmi text, so values must be extracted here.
+.cops_ai_dcmi_watts <- function(nd) {
+  raw <- if (is.list(nd$dcmi_power)) nd$dcmi_power$raw else NULL
+  if (is.null(raw) || !nzchar(as.character(raw))) return(NULL)
+  grab <- function(pat) {
+    m <- regmatches(raw, regexec(pat, raw, ignore.case = TRUE))[[1]]
+    if (length(m) >= 2L) suppressWarnings(as.numeric(m[2L])) else NA_real_
+  }
+  w <- c(instantaneous = grab("Instantaneous power reading:\\s*([0-9.]+)"),
+         min = grab("Minimum during sampling period:\\s*([0-9.]+)"),
+         avg = grab("Average during sampling period:\\s*([0-9.]+)"),
+         max = grab("Maximum during sampling period:\\s*([0-9.]+)"))
+  if (all(is.na(w))) NULL else w
+}
+
+#' PSU presence/health from the ipmi-style "PS1 Status | .. | ok | .. | Presence detected" blob.
+.cops_ai_psu_status <- function(nd) {
+  raw <- if (is.list(nd$psu)) nd$psu$raw else NULL
+  if (is.null(raw) || !nzchar(as.character(raw))) return(NULL)
+  out <- character(0)
+  for (ln in strsplit(as.character(raw), "\n", fixed = TRUE)[[1]]) {
+    m <- regmatches(ln, regexec("^\\s*(PS\\d+)\\s+Status\\s*\\|[^|]*\\|\\s*(\\S+)", ln))[[1]]
+    if (length(m) >= 3L)
+      out <- c(out, sprintf("%s=%s", m[2L],
+        if (grepl("Presence detected", ln)) paste0(m[3L], ",present") else m[3L]))
+  }
+  if (!length(out)) NULL else paste(out, collapse = " ")
+}
+
+#' Hottest temperatures from the collected sensors$temperatures list.
+.cops_ai_top_temps <- function(nd, n = 3L) {
+  tt <- if (is.list(nd$sensors)) nd$sensors$temperatures else NULL
+  if (!is.list(tt) || !length(tt)) return(NULL)
+  pairs <- do.call(rbind, lapply(tt, function(e) {
+    if (is.list(e) && !is.null(e$name))
+      c(as.character(e$name), suppressWarnings(as.numeric(e$value))) }))
+  if (is.null(pairs) || !nrow(pairs)) return(NULL)
+  ord <- order(suppressWarnings(as.numeric(pairs[, 2])), decreasing = TRUE)
+  hot <- head(pairs[ord, , drop = FALSE], n)
+  paste(sprintf("%s=%sC", hot[, 1], hot[, 2]), collapse = " ")
+}
+
 cops_ai_node_digest <- function(name, nd) {
   if (!is.list(nd)) return(NULL)
   lines <- c(sprintf("NODE %s:", name))
@@ -353,7 +396,15 @@ cops_ai_node_digest <- function(name, nd) {
       "cpu_pct", "memory_pct", "ncpu", "load_1", "load_5",
       "load_15")), collapse = " ")))
   if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) lines <- c(lines, "  has_gpu=true")
-  for (grp in c("node_telemetry", "sensors", "dcmi_power", "psu", "hardware")) {
+  w <- .cops_ai_dcmi_watts(nd)
+  if (!is.null(w))
+    lines <- c(lines, paste("  dcmi_power:",
+      paste(sprintf("%s=%sW", names(w)[!is.na(w)], w[!is.na(w)]), collapse = " ")))
+  psu <- .cops_ai_psu_status(nd)
+  if (!is.null(psu)) lines <- c(lines, paste("  psu:", psu))
+  hot <- .cops_ai_top_temps(nd)
+  if (!is.null(hot)) lines <- c(lines, paste("  hottest:", hot))
+  for (grp in c("node_telemetry", "hardware")) {
     g <- nd[[grp]]
     if (is.list(g))
       lines <- c(lines, paste(" ", paste0(grp, ":"),
@@ -378,9 +429,10 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
   nodes <- data$nodes
   gen <- as.character(data$meta$generated_at %||% data$generated_at %||% "?")
 
-  # Fleet summary — one pass over scalar fields.
+  # Fleet summary — one pass over scalar fields + DCMI watts.
   pw <- ssh <- sl <- character(0)
   n_jobs <- 0L
+  watts <- numeric(0)
   bump <- function(v, k) { cur <- suppressWarnings(as.integer(v[k]))
                            v[k] <- ifelse(is.na(cur), 1L, cur + 1L); v }
   for (nm in names(nodes)) {
@@ -392,6 +444,8 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
       tolower(as.character(nd$slurm$state %||% nd$slurm$state_base %||% "")) else ""
     if (nzchar(st)) sl <- bump(sl, st)
     if (is.list(nd$jobs)) n_jobs <- n_jobs + length(nd$jobs)
+    w <- .cops_ai_dcmi_watts(nd)
+    if (!is.null(w) && !is.na(w[["instantaneous"]])) watts[nm] <- w[["instantaneous"]]
   }
   fmt_counts <- function(v) paste(sprintf("%s=%s", names(v), v), collapse = ",")
   lines <- c(
@@ -399,6 +453,19 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
     paste("  power:", fmt_counts(pw), "| ssh:", fmt_counts(ssh)),
     if (length(sl)) paste("  slurm:", fmt_counts(sl)),
     if (n_jobs) sprintf("  node job records: %d", n_jobs))
+
+  # Fleet-wide power draw — always one line when DCMI data exists; a
+  # top-consumers list when the prompt is about power/watts/draw.
+  if (length(watts)) {
+    top <- sort(watts, decreasing = TRUE)[seq_len(min(5L, length(watts)))]
+    lines <- c(lines, sprintf(
+      "  power_draw: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
+      sum(watts) / 1000, round(mean(watts)),
+      round(max(watts)), names(which.max(watts)), length(watts)))
+    if (grepl("power|watt|draw|energy|consum|kw", prompt, ignore.case = TRUE))
+      lines <- c(lines, paste("  top_consumers:",
+        paste(sprintf("%s=%dW", names(top), round(top)), collapse = " ")))
+  }
 
   # Entity grounding: exact hostname mentions only — no fuzzy guesses.
   toks <- tolower(strsplit(gsub("[^A-Za-z0-9._-]+", " ", prompt %||% ""),
@@ -414,17 +481,83 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
   out
 }
 
+#' Non-blocking variant of .cops_ai_curl: launches the system curl in the
+#' background (wait=FALSE) writing body/status/stderr to temp files; the
+#' caller polls .cops_ai_curl_collect().  Same temp-header-file secret
+#' handling — nothing sensitive on the command line.
+.cops_ai_curl_async <- function(method, url, body = NULL, token = "",
+                                timeout = 30L, ca = NULL) {
+  files <- list(hdr = tempfile("cops_ai_hdr_"),
+                out = tempfile("cops_ai_out_"),
+                code = tempfile("cops_ai_code_"),
+                err = tempfile("cops_ai_err_"),
+                started = as.numeric(Sys.time()))
+  writeLines(c("Content-Type: application/json",
+               if (nzchar(token)) paste0("Authorization: Bearer ", token)),
+             files$hdr)
+  ca_args <- if (!is.null(ca) && nzchar(ca) && file.exists(ca))
+    c("--cacert", shQuote(ca)) else character(0)
+  args <- c("-s", "-S", "-m", as.character(timeout),
+            "--connect-timeout", "10",
+            ca_args, "-H", shQuote(paste0("@", files$hdr)),
+            "-o", shQuote(files$out),
+            "-w", "%{http_code}", "-X", method)
+  if (!is.null(body)) {
+    files$body <- tempfile("cops_ai_body_")
+    writeLines(body, files$body)
+    args <- c(args, "-d", shQuote(paste0("@", files$body)))
+  }
+  bin <- Sys.which("curl")
+  if (!nzchar(bin)) {
+    writeLines("curl command not found", files$err)
+    writeLines("0", files$code)
+    return(files)
+  }
+  system2(bin, c(args, url), stdout = files$code, stderr = files$err,
+          wait = FALSE)
+  files
+}
+
+#' Poll an async curl: list(done=FALSE) until the status file is populated,
+#' then list(done=TRUE, ok, text, http_status).  `deadline` gives the overall
+#' abandon point so a stuck process still resolves as a timeout refusal.
+.cops_ai_curl_collect <- function(files) {
+  timed_out <- as.numeric(Sys.time()) - files$started >
+    (files$deadline_s %||% 75)
+  code_txt <- if (file.exists(files$code))
+    paste(readLines(files$code, warn = FALSE), collapse = "") else ""
+  if (!nzchar(trimws(code_txt))) {
+    if (!timed_out) return(list(done = FALSE))
+    return(list(done = TRUE, ok = FALSE, text = "request timed out",
+                http_status = 0L))
+  }
+  http_status <- suppressWarnings(as.integer(trimws(code_txt)))
+  text <- if (file.exists(files$out))
+    paste(readLines(files$out, warn = FALSE), collapse = "\n") else ""
+  if (!isTRUE(http_status >= 1L)) {
+    err <- if (file.exists(files$err))
+      paste(readLines(files$err, warn = FALSE), collapse = " ") else ""
+    if (nzchar(err)) text <- err
+  }
+  list(done = TRUE, ok = isTRUE(http_status >= 200L && http_status < 300L),
+       text = text, http_status = http_status)
+}
+
+.cops_ai_files_cleanup <- function(files) {
+  for (nm in c("hdr", "out", "code", "err", "body"))
+    if (!is.null(files[[nm]])) try(unlink(files[[nm]]), silent = TRUE)
+}
+
 # --- Chat --------------------------------------------------------------------
 
-#' One chat completion against the configured provider.
-#' `session` carries the authenticated identity for the ai:use capability
-#' check; callers in the app pass session$user/session$token.
-cops_ai_chat <- function(messages, mode = c("fast", "deep"),
-                         session = NULL, cfg = cops_ai_config()) {
-  mode <- match.arg(mode)
+#' Preflight shared by sync + async chat: enabled → permission → egress →
+#' validate → semaphore → model/body.  Returns list(ok, refusal, model,
+#' body, acquired) — `acquired` marks whether the caller must release the
+#' concurrency slot when the request resolves.
+.cops_ai_chat_prepare <- function(messages, mode, session, cfg) {
   if (!isTRUE(cfg$enabled))
-    return(.cops_ai_refusal("ai_disabled",
-      "AI features are disabled on this appliance (ai.provider: disabled)."))
+    return(list(ok = FALSE, result = .cops_ai_refusal("ai_disabled",
+      "AI features are disabled on this appliance (ai.provider: disabled).")))
 
   # Permission boundary — same capability layer as every other app action.
   if (!is.null(session) && exists("cops_capability_allowed")) {
@@ -434,8 +567,8 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
                               session$token %||% ""),
       error = function(e) FALSE)
     if (!isTRUE(ok_cap))
-      return(.cops_ai_refusal("permission_denied",
-        "Your role does not include the ai:use capability."))
+      return(list(ok = FALSE, result = .cops_ai_refusal("permission_denied",
+        "Your role does not include the ai:use capability.")))
   }
 
   # Egress gate first: a hard boundary with a clear refusal reason runs
@@ -443,30 +576,32 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
   # egress_blocked, never as a vague misconfiguration.
   if (identical(cfg$provider, "external")) {
     if (!isTRUE(cfg$egress_allowed))
-      return(.cops_ai_refusal("egress_blocked",
-        "External inference is disabled — prompts would leave this site."))
+      return(list(ok = FALSE, result = .cops_ai_refusal("egress_blocked",
+        "External inference is disabled — prompts would leave this site.")))
     host <- sub("[/:].*$", "", sub("^https?://", "", cfg$base_url))
     if (!host %in% cfg$external_allowlist)
-      return(.cops_ai_refusal("egress_blocked",
-        sprintf("'%s' is not an approved external endpoint.", host)))
+      return(list(ok = FALSE, result = .cops_ai_refusal("egress_blocked",
+        sprintf("'%s' is not an approved external endpoint.", host))))
   }
 
   v <- cops_ai_validate(cfg)
   if (!isTRUE(v$ok))
-    return(.cops_ai_refusal("misconfigured", paste(v$errors, collapse = " ")))
+    return(list(ok = FALSE, result = .cops_ai_refusal("misconfigured",
+      paste(v$errors, collapse = " "))))
 
   if (!.cops_ai_acquire(cfg$concurrency_limit,
                         suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10))))
-    return(.cops_ai_refusal("busy",
-      "Inference queue is full — try again shortly."))
-  on.exit(.cops_ai_release(), add = TRUE)
+    return(list(ok = FALSE, result = .cops_ai_refusal("busy",
+      "Inference queue is full — try again shortly.")))
 
   model <- if (identical(mode, "deep") && nzchar(cfg$model_deep))
     cfg$model_deep else cfg$model_fast
   if (!nzchar(model)) model <- cfg$model_deep
-  if (!nzchar(model))
-    return(.cops_ai_refusal("no_model", "No model configured for this mode."))
-
+  if (!nzchar(model)) {
+    .cops_ai_release()
+    return(list(ok = FALSE, result = .cops_ai_refusal("no_model",
+      "No model configured for this mode.")))
+  }
   body_spec <- list(model = model, messages = messages,
                     max_tokens = min(2048L, cfg$context_limit),
                     stream = FALSE)
@@ -474,15 +609,14 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
   # thinking models) are merged from config — never hard-coded per model.
   for (nm in names(cfg$request_overrides %||% list()))
     body_spec[[nm]] <- cfg$request_overrides[[nm]]
-  body <- jsonlite::toJSON(body_spec, auto_unbox = TRUE)
-  t0 <- proc.time()[["elapsed"]]
-  res <- .cops_ai_curl("POST", paste0(cfg$base_url, "/v1/chat/completions"),
-                       body = as.character(body),
-                       token = .cops_ai_api_key(cfg),
-                       timeout = cfg$timeout_s, ca = cfg$ca_bundle)
-  lat <- round((proc.time()[["elapsed"]] - t0) * 1000)
-  .cops_ai_record(lat, isTRUE(res$ok))
+  list(ok = TRUE, acquired = TRUE, model = model,
+       body = as.character(jsonlite::toJSON(body_spec, auto_unbox = TRUE)))
+}
 
+#' Shared completion: stats, structured result, explicit fallback handling.
+.cops_ai_chat_finish <- function(res, cfg, model, lat_ms,
+                                 messages, mode, session) {
+  .cops_ai_record(lat_ms, isTRUE(res$ok))
   if (!isTRUE(res$ok)) {
     # No silent fallback: retry another provider only when the site config
     # names an explicit ordered fallback list.  Each entry is either a
@@ -519,6 +653,71 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
     return(.cops_ai_refusal("bad_response",
       "Provider returned an empty completion (reasoning + content both blank)."))
   list(ok = TRUE, content = as.character(content), model = model,
-       provider = cfg$provider, latency_ms = lat,
+       provider = cfg$provider, latency_ms = lat_ms,
        usage = parsed$usage %||% list())
+}
+
+#' One chat completion against the configured provider.
+#' `session` carries the authenticated identity for the ai:use capability
+#' check; callers in the app pass session$user/session$token.
+cops_ai_chat <- function(messages, mode = c("fast", "deep"),
+                         session = NULL, cfg = cops_ai_config()) {
+  mode <- match.arg(mode)
+  prep <- .cops_ai_chat_prepare(messages, mode, session, cfg)
+  if (!isTRUE(prep$ok)) return(prep$result)
+  on.exit(if (isTRUE(prep$acquired)) .cops_ai_release(), add = TRUE)
+
+  t0 <- proc.time()[["elapsed"]]
+  res <- .cops_ai_curl("POST", paste0(cfg$base_url, "/v1/chat/completions"),
+                       body = prep$body,
+                       token = .cops_ai_api_key(cfg),
+                       timeout = cfg$timeout_s, ca = cfg$ca_bundle)
+  lat <- round((proc.time()[["elapsed"]] - t0) * 1000)
+  .cops_ai_chat_finish(res, cfg, prep$model, lat, messages, mode, session)
+}
+
+#' Non-blocking chat: runs the full preflight synchronously, then launches
+#' the inference HTTP call in the background.  Returns either an immediate
+#' final result (refusals, or the stubbed transport in tests) or
+#' `list(pending=TRUE, handle)` — poll with cops_ai_chat_poll().
+cops_ai_chat_begin <- function(messages, mode = c("fast", "deep"),
+                               session = NULL, cfg = cops_ai_config()) {
+  mode <- match.arg(mode)
+  prep <- .cops_ai_chat_prepare(messages, mode, session, cfg)
+  if (!isTRUE(prep$ok)) return(list(pending = FALSE, result = prep$result))
+
+  t0 <- proc.time()[["elapsed"]]
+  transport <- .cops_ai_env$transport
+  if (is.function(transport)) {
+    res <- transport("POST", paste0(cfg$base_url, "/v1/chat/completions"),
+                     prep$body, .cops_ai_api_key(cfg), cfg$timeout_s,
+                     cfg$ca_bundle)
+    lat <- round((proc.time()[["elapsed"]] - t0) * 1000)
+    if (isTRUE(prep$acquired)) .cops_ai_release()
+    return(list(pending = FALSE,
+                result = .cops_ai_chat_finish(res, cfg, prep$model, lat,
+                                              messages, mode, session)))
+  }
+  files <- .cops_ai_curl_async("POST", paste0(cfg$base_url, "/v1/chat/completions"),
+                              body = prep$body, token = .cops_ai_api_key(cfg),
+                              timeout = cfg$timeout_s, ca = cfg$ca_bundle)
+  files$deadline_s <- suppressWarnings(as.numeric(cfg$timeout_s %||% 30)) + 15
+  list(pending = TRUE, handle = list(files = files, cfg = cfg,
+       model = prep$model, t0 = t0, acquired = isTRUE(prep$acquired),
+       messages = messages, mode = mode, session = session))
+}
+
+#' Poll a begun chat.  list(done=FALSE) until the curl lands or the
+#' deadline passes; done=TRUE carries `result` in the same shape as
+#' cops_ai_chat().  The concurrency slot is released on resolution.
+cops_ai_chat_poll <- function(begun) {
+  h <- begun$handle
+  res <- .cops_ai_curl_collect(h$files)
+  if (!isTRUE(res$done)) return(list(done = FALSE))
+  .cops_ai_files_cleanup(h$files)
+  if (isTRUE(h$acquired)) .cops_ai_release()
+  lat <- round((proc.time()[["elapsed"]] - h$t0) * 1000)
+  list(done = TRUE,
+       result = .cops_ai_chat_finish(res, h$cfg, h$model, lat,
+                                     h$messages, h$mode, h$session))
 }
