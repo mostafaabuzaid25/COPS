@@ -458,7 +458,9 @@ cops_main_app_ui <- function() {
     )
       )  # tabsetPanel
       )
-    )
+    ),
+
+    uiOutput("ai_assistant_shell")
   )
 }
 

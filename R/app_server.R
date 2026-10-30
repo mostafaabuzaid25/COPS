@@ -270,6 +270,12 @@ server <- function(input, output, session) {
     }, delay = 2)
   })
 
+  # The AI assistant shell is app-wide (floating launcher) — it registers at
+  # session start, not on first Config open, and hides itself when the
+  # provider is disabled or the session lacks ai:use.
+  cops_ai_assistant_server(input, output, session,
+                           session_capability = session_capability_cached)
+
   # Config-scoped admin subsystems + the agent fleet module initialize on
   # the first Config open — registering them once per session, not per visit.
   observe({

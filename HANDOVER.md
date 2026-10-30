@@ -108,17 +108,24 @@ coordination.
   passed via curl header file; bounded concurrency + queue refusals;
   rolling latency/error stats; `nvidia-smi` GPU inventory.
   `R/ai_ui.R` adds Config → AI Provider (status/settings/smoke test,
-  admin section `ai-provider`).  `tests/test-ai-provider.R`: 24
-  checks green.  **Live evidence 2026-10-30:** ollama 0.40.13
+  admin section `ai-provider`).  `R/ai_chat_ui.R` adds the app-wide
+  floating assistant (FAB + chat panel, per-session bounded history,
+  refusals as honest bubbles; hidden when provider disabled or the
+  session lacks `ai:use`).  `config/site.yml` `ai:` block points the
+  local install at `http://192.168.196.43:11434` (remote, egress
+  off).  `tests/test-ai-provider.R`: 24 checks green.
+  **Live evidence 2026-10-30:** ollama 0.40.13
   user-space on cops-mgm1 (CUDA v12, both P100-12GB, qwen3:4b);
   `cops_ai_chat(provider=remote, base_url=http://192.168.196.43:11434)`
   returned real inference — status `ready`, models `qwen3:4b`,
   fast `PONG` 12.0s, deep answer 6.3s, GPU0 7.5 GiB.  Caught+fixed
   a real bug: `-w '\n%{http_code}'` newline broke the sh command —
   body now goes through `-o` file, stdout carries only the code.
-  Test install left at `/tmp/cops-ai` (6.1 GB, serve stopped;
-  relaunch: `OLLAMA_HOST=0.0.0.0:11434 OLLAMA_MODELS=/tmp/cops-ai/models
-  LD_LIBRARY_PATH=/tmp/cops-ai/lib/ollama /tmp/cops-ai/bin/ollama serve`).
+  Test install left at `/tmp/cops-ai` (6.1 GB) and **serve is running**
+  (0.0.0.0:11434, user-space, no systemd) so the assistant is usable —
+  stop: `pkill -f 'bin/ollama serve'`, relaunch:
+  `OLLAMA_HOST=0.0.0.0:11434 OLLAMA_MODELS=/tmp/cops-ai/models
+  LD_LIBRARY_PATH=/tmp/cops-ai/lib/ollama /tmp/cops-ai/bin/ollama serve`.
   Serving endpoint (outbound OpenAI-compat API for third parties)
   NOT IMPLEMENTED.  cops-ai dedicated box not yet provisioned.
 - **ISO appliance build — IMPLEMENTED (staging) / NOT VERIFIED

@@ -4826,3 +4826,60 @@ html, body { overflow-x: clip; }
   letter-spacing: .07em; text-transform: uppercase;
 }
 .cops-job-result { font-size: 11px; margin-top: 4px; }
+
+/* AI assistant — floating launcher + chat panel (app-wide). */
+.cops-ai-fab {
+  position: fixed; right: 20px; bottom: 20px; z-index: 1050;
+  width: 44px; height: 44px; border-radius: 50%; border: none;
+  background: var(--cops-accent, #2f6e8f); color: #fff; cursor: pointer;
+  font-size: 17px; box-shadow: 0 4px 14px rgba(0,0,0,.28);
+}
+.cops-ai-fab:hover { filter: brightness(1.1); }
+.cops-ai-panel {
+  position: fixed; right: 20px; bottom: 20px; z-index: 1050;
+  width: min(380px, calc(100vw - 40px)); height: min(520px, calc(100vh - 100px));
+  display: flex; flex-direction: column;
+  background: var(--cops-surface); border: 1px solid var(--cops-border);
+  border-radius: 10px; box-shadow: 0 10px 36px rgba(0,0,0,.32);
+  overflow: hidden;
+}
+.cops-ai-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 10px 12px; border-bottom: 1px solid var(--cops-border);
+}
+.cops-ai-title { display: flex; align-items: center; gap: 8px; flex: 1; font-weight: 700; }
+.cops-ai-model { font: 600 10px/1.3 var(--cops-mono); color: var(--cops-text-mute); }
+.cops-ai-head-btn {
+  border: none; background: transparent; color: var(--cops-text-mute);
+  cursor: pointer; padding: 4px 6px; border-radius: 6px; font-size: 13px;
+}
+.cops-ai-head-btn:hover { color: var(--cops-text); background: color-mix(in srgb, var(--cops-accent) 14%, transparent); }
+.cops-ai-messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.cops-ai-empty { color: var(--cops-text-mute); font-size: 12px; text-align: center; margin: auto 0; }
+.cops-ai-msg { max-width: 86%; }
+.cops-ai-msg.is-user { align-self: flex-end; }
+.cops-ai-msg.is-assistant, .cops-ai-msg.is-refusal { align-self: flex-start; }
+.cops-ai-msg-body {
+  padding: 8px 11px; border-radius: 10px; font-size: 13px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: break-word;
+}
+.cops-ai-msg.is-user .cops-ai-msg-body { background: var(--cops-accent, #2f6e8f); color: #fff; }
+.cops-ai-msg.is-assistant .cops-ai-msg-body { background: color-mix(in srgb, var(--cops-accent) 12%, var(--cops-surface)); border: 1px solid var(--cops-border); }
+.cops-ai-msg.is-refusal .cops-ai-msg-body { background: color-mix(in srgb, var(--cops-ds-warn, #b8860b) 12%, var(--cops-surface)); border: 1px dashed var(--cops-ds-warn, #b8860b); color: var(--cops-text); }
+.cops-ai-msg-meta { font: 600 9.5px/1.3 var(--cops-mono); color: var(--cops-text-dim); margin-bottom: 3px; }
+.cops-ai-typing { color: var(--cops-text-mute); font-style: italic; }
+.cops-ai-compose {
+  display: flex; gap: 8px; align-items: flex-end;
+  padding: 10px 12px; border-top: 1px solid var(--cops-border);
+}
+.cops-ai-compose .form-group { flex: 1; margin-bottom: 0; }
+.cops-ai-compose textarea { resize: none; font-size: 13px; }
+.cops-ai-compose select { height: 32px; }
+.cops-ai-send { height: 36px; width: 40px; padding: 0; }
+pre.cops-ai-reply {
+  white-space: pre-wrap; overflow-wrap: break-word;
+  background: color-mix(in srgb, var(--cops-accent) 8%, var(--cops-surface));
+  border: 1px solid var(--cops-border); border-radius: 8px;
+  padding: 10px 12px; font-size: 12.5px; max-height: 320px; overflow-y: auto;
+}
+ul.cops-ai-gpu-list { margin: 6px 0; padding-left: 18px; font-size: 12px; color: var(--cops-text-mute); }

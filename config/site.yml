@@ -137,3 +137,16 @@ reputation:
   recovery:
     enabled: true
     requires_review: true
+
+# AI inference provider — remote OpenAI-compatible endpoint on cops-mgm1
+# (ollama, user-space test install at /tmp/cops-ai).  Disabled by default in
+# shipped config; this block enables it for AI-mode workload testing.
+# External providers additionally need egress_allowed + external_allowlist.
+ai:
+  provider: remote
+  base_url: "http://192.168.196.43:11434"
+  model_fast: "qwen3:4b"
+  model_deep: "qwen3:4b"
+  timeout_s: 60
+  concurrency_limit: 4
+  egress_allowed: false
