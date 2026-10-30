@@ -452,14 +452,14 @@ cops_ai_node_digest <- function(name, nd) {
     tolower(ee(nd$slurm$state %||% nd$slurm$state_base)) else "-"
   w <- .cops_ai_dcmi_watts(nd)
   watts <- if (!is.null(w) && !is.na(w[["instantaneous"]]))
-    sprintf("%dW", round(w[["instantaneous"]])) else "-"
+    sprintf("%d", round(w[["instantaneous"]])) else "-"
   j <- if (is.list(nd$jobs)) length(nd$jobs) else 0L
   sel <- if (is.list(nd$sel)) length(nd$sel) else if (.cops_ai_scalar(nd$sel)) 1L else 0L
   iss <- if (is.list(nd$issues)) length(nd$issues) else 0L
   flags <- paste0(if (iss) sprintf(" issues=%d", iss) else "",
                   if (sel) sprintf(" sel_events=%d", sel) else "",
                   if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) " gpu" else "")
-  sprintf("%s cl=%s %s ssh=%s slurm=%s w=%s j=%d%s",
+  sprintf("%s cl=%s %s ssh=%s slurm=%s watts=%s jobs=%d%s",
           nm, ee(cl %||% nd$cluster), ee(nd$power, "?"),
           ee(nd$ssh_status, "?"), st, watts, j, flags)
 }
@@ -498,7 +498,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   fmt_counts <- function(v) paste(sprintf("%s=%s", names(v), v), collapse = ",")
   lines <- c(
     sprintf("LIVE FLEET CONTEXT collected_at=%s nodes=%d", gen, length(nodes)),
-    paste("  power:", fmt_counts(pw), "| ssh:", fmt_counts(ssh)),
+    paste("  power_state_counts (on=powered on nodes):", fmt_counts(pw), "| ssh:", fmt_counts(ssh)),
     if (length(sl)) paste("  slurm:", fmt_counts(sl)),
     if (n_jobs) sprintf("  node job records: %d", n_jobs))
 
@@ -528,7 +528,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   if (length(watts)) {
     top <- sort(watts, decreasing = TRUE)[seq_len(min(5L, length(watts)))]
     lines <- c(lines, sprintf(
-      "  node_dcmi_power: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
+      "  measured_node_dcmi_watts: total=%.1fkW mean=%dW max=%dW(%s) reporting=%d",
       sum(watts) / 1000, round(mean(watts)),
       round(max(watts)), names(which.max(watts)), length(watts)))
     if (grepl("power|watt|draw|energy|consum|kw", prompt, ignore.case = TRUE))
@@ -538,7 +538,7 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     # "pioneer/markov03 draw" questions resolve to real numbers.
     clw <- tapply(watts, cls[names(watts)], sum)
     if (length(clw))
-      lines <- c(lines, paste("  node_dcmi_power by_cluster:",
+      lines <- c(lines, paste("  measured_node_dcmi_watts by_cluster:",
         paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
   }
   # Cluster-scoped summary when the prompt names a mapped cluster.
@@ -625,10 +625,10 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     roster <- vapply(names(nodes), function(nm)
       .cops_ai_roster_line(nm, nodes[[nm]], cl = cls[nm]), character(1))
     lines <- c(lines,
-      "LEGEND: w=instantaneous watts (DCMI) | j=active job records |",
+      "LEGEND: watts=instantaneous DCMI watts | jobs=active job records |",
       "  sel_events=hardware System Event Log entries (BMC) |",
       "  issues=flagged problems | cl=cluster | ssh=reachability",
-      "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
+      "ROSTER (node cluster power_state ssh slurm watts jobcount):", roster)
   }
 
   # INFRASTRUCTURE — every collected non-node asset (PDUs, switches,
