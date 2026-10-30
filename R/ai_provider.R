@@ -503,13 +503,23 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
         paste(sprintf("%s=%.1fkW", names(clw), clw / 1000), collapse = " ")))
   }
 
-  # Entity grounding first: exact hostname mentions only — no fuzzy
-  # guesses.  Digests precede the roster so context-budget truncation
-  # trims roster tail rather than named-node detail.
+  # Entity grounding: exact hostname mentions first, then typo-tolerant
+  # fallback — tokens ≥5 chars get an edit-distance match (≤2) against
+  # node names so "asici01t" still lands on aisci01t.  Digests precede
+  # the roster so context-budget truncation trims roster tail, not
+  # named-node detail.
   toks <- tolower(strsplit(gsub("[^A-Za-z0-9._-]+", " ", prompt %||% ""),
                          "\\s+")[[1]])
-  want <- intersect(unique(toks), tolower(names(nodes)))
-  hits <- names(nodes)[match(want, tolower(names(nodes)))]
+  low <- tolower(names(nodes))
+  want <- intersect(unique(toks), low)
+  for (tk in setdiff(unique(toks), low)) {
+    if (nchar(tk) < 5L) next
+    d <- adist(tk, low, ignore.case = TRUE)[1L, ]
+    best <- which.min(d)
+    if (length(best) && is.finite(d[best]) && d[best] <= 2)
+      want <- c(want, low[best])
+  }
+  hits <- names(nodes)[match(unique(want), low)]
   hits <- hits[!is.na(hits)]
   for (h in head(hits, max_nodes))
     lines <- c(lines, cops_ai_node_digest(h, nodes[[h]]))
