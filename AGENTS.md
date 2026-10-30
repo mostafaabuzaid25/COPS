@@ -51,6 +51,11 @@ that touches real infrastructure.
   load generator.
 - Do not run infrastructure-changing tests on other nodes unless
   explicitly approved.
+- **60% filesystem usage is a hard quota.** Never let any filesystem
+  cross 60% full — run `df -h` before heavyweight work (backups, ISO
+  staging, bulk copies, test artifacts) and again while it runs.  Large
+  scratch artifacts go on `/mnt/fs1` (the `xcatvg-tmp` LV, ~688 GB),
+  never `/tmp` when `/` is under pressure; clean up what you stage.
 
 ### Rollout policy
 

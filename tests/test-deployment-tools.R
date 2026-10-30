@@ -361,11 +361,29 @@ expect(!file.exists("/var/lib/cops-ops-state/setup.json") ||
          !identical(dirname(normalizePath(file.path(root))),
                     "/"), "sandbox paths stay under --root")
 
-# Re-running refuses to overwrite existing trust material.
+# Re-running resumes instead of refusing: existing trust material is
+# PRESERVED (same CA key), never regenerated — a late failure must not
+# strand the install (original release blocker: "a failure after CA
+# creation may make the next first-install attempt refuse to continue").
+ca_key <- file.path(root, "etc/cops-hpc-ops/agent-ca/ca.key")
+ca_sha_before <- tryCatch(
+  as.character(tools::md5sum(ca_key)), error = function(e) "")
+setup_before <- tryCatch(
+  readLines(file.path(root, "var/lib/cops-ops-state/setup.json"),
+            warn = FALSE), error = function(e) character(0))
 r2 <- run(sprintf("COPS_BASE=%s %s/bin/cops-first-install --root %s --skip-services --yes",
                   shQuote(base), shQuote(base), shQuote(root)))
-expect(r2$rc != 0L && any(grepl("refusing to overwrite", r2$out)),
-       "re-install refuses to overwrite an existing CA")
+expect(r2$rc == 0L,
+       sprintf("re-install resumes cleanly (rc=%d)", r2$rc))
+ca_sha_after <- tryCatch(
+  as.character(tools::md5sum(ca_key)), error = function(e) "")
+expect(nzchar(ca_sha_before) && identical(ca_sha_before, ca_sha_after),
+       "re-install preserves the existing CA private key byte-for-byte")
+setup_after <- tryCatch(
+  readLines(file.path(root, "var/lib/cops-ops-state/setup.json"),
+            warn = FALSE), error = function(e) character(0))
+expect(identical(setup_before, setup_after),
+       "re-install never clobbers setup state or re-issues the token")
 
 # ---------------------------------------------------------------------------
 # 4. Setup-state lifecycle (R level).
