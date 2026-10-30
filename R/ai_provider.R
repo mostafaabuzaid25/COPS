@@ -421,9 +421,31 @@ cops_ai_node_digest <- function(name, nd) {
   paste(lines[nzchar(trimws(lines))], collapse = "\n")
 }
 
+#' Compact one-line-per-node roster entry — the assistant's whole-fleet
+#' index.  ~60 chars/node keeps all nodes inside a bounded context.
+.cops_ai_roster_line <- function(nm, nd) {
+  st <- if (is.list(nd$slurm))
+    tolower(as.character(nd$slurm$state %||% nd$slurm$state_base %||% "-")) else "-"
+  w <- .cops_ai_dcmi_watts(nd)
+  watts <- if (!is.null(w) && !is.na(w[["instantaneous"]]))
+    sprintf("%dW", round(w[["instantaneous"]])) else "-"
+  j <- if (is.list(nd$jobs)) length(nd$jobs) else 0L
+  sel <- if (is.list(nd$sel)) length(nd$sel) else if (.cops_ai_scalar(nd$sel)) 1L else 0L
+  iss <- if (is.list(nd$issues)) length(nd$issues) else 0L
+  flags <- paste0(if (iss) sprintf(" issues=%d", iss) else "",
+                  if (sel) sprintf(" sel=%d", sel) else "",
+                  if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) " gpu" else "")
+  sprintf("%s %s ssh=%s slurm=%s w=%s j=%d%s",
+          nm, as.character(nd$power %||% "?"),
+          as.character(nd$ssh_status %||% "?"), st, watts, j, flags)
+}
+
 #' Build the context block for a prompt.  Returns "" when no data or no
 #' matches — the caller skips injection rather than sending a hollow block.
-cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
+#' Includes a FULL node roster (one compact line each) so fleet-wide
+#' questions resolve against every collected node; full digests are
+#' appended for hostnames the prompt names.
+cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 26000L) {
   if (!is.list(data) || !is.list(data$nodes) || length(data$nodes) == 0L)
     return("")
   nodes <- data$nodes
@@ -467,7 +489,9 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
         paste(sprintf("%s=%dW", names(top), round(top)), collapse = " ")))
   }
 
-  # Entity grounding: exact hostname mentions only — no fuzzy guesses.
+  # Entity grounding first: exact hostname mentions only — no fuzzy
+  # guesses.  Digests precede the roster so context-budget truncation
+  # trims roster tail rather than named-node detail.
   toks <- tolower(strsplit(gsub("[^A-Za-z0-9._-]+", " ", prompt %||% ""),
                          "\\s+")[[1]])
   want <- intersect(unique(toks), tolower(names(nodes)))
@@ -475,6 +499,13 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 4000L) {
   hits <- hits[!is.na(hits)]
   for (h in head(hits, max_nodes))
     lines <- c(lines, cops_ai_node_digest(h, nodes[[h]]))
+
+  # Full roster — every collected node, one compact line each, so the
+  # model can answer "how many", "which nodes", "list the X" questions
+  # against the complete dataset rather than the summary counts alone.
+  roster <- vapply(names(nodes), function(nm)
+    .cops_ai_roster_line(nm, nodes[[nm]]), character(1))
+  lines <- c(lines, "ROSTER (node power ssh slurm watts jobs):", roster)
 
   out <- paste(lines, collapse = "\n")
   if (nchar(out) > max_chars) out <- paste0(substr(out, 1L, max_chars), "\n[truncated]")
