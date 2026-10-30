@@ -329,7 +329,7 @@ cops_pdu_events_ui <- function(snap) {
   }
   lapply(ev, function(e) {
     cops_ds_alert(sprintf("%s — %s",
-      toupper(cops_or_dash(e$severity, "info")),
+      cops_display_label(tolower(cops_or_dash(e$severity, "info"))),
       cops_or_dash(e$message, "")),
       switch(cops_or_dash(e$severity, "info"),
         critical = "bad", warning = "warn", "info"))

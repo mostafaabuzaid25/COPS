@@ -656,8 +656,11 @@ cops_workload_server <- function(id, authenticated, session_user,
         error = function(e) cops_or_dash(f$evidence_json, ""))
       cops_ds_card(title = sprintf("Finding %s", fid),
         div(class = "cops-muted",
-          sprintf("%s · %s · %s · state %s", f$severity, f$policy_id,
-                  f$node, f$state)),
+          sprintf("Severity %s · %s · node %s · state %s",
+                  cops_display_label(tolower(cops_or_dash(f$severity, ""))),
+                  cops_display_label(cops_or_dash(f$policy_id, "")),
+                  cops_or_dash(f$node, "—"),
+                  cops_display_label(tolower(cops_or_dash(f$state, ""))))),
         tags$pre(class = "cops-workload-evidence", as.character(ev_pretty)),
         if (nrow(hist$events)) tagList(
           h5("Notification history"),

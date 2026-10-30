@@ -1240,10 +1240,14 @@ body {
   cursor: help;
 }
 
+/* One empty-state component — kept on the legacy class name (40+ callers)
+   but identical to .cops-ds-empty tokens so every "no data" surface matches. */
 .cops-empty {
-  padding: 26px; text-align: center; color: var(--cops-text-mute);
-  background: var(--cops-bg-2); border: 1px dashed var(--cops-border-2);
-  border-radius: 3px; margin: 14px 0; font-size: 13px;
+  padding: var(--cops-ds-space-5, 26px); text-align: center;
+  color: var(--cops-ds-text-mute, var(--cops-text-mute));
+  background: var(--cops-ds-surface, var(--cops-bg-2));
+  border: 1px dashed var(--cops-ds-border, var(--cops-border-2));
+  border-radius: var(--cops-ds-radius-md, 6px); margin: 14px 0; font-size: 12px;
 }
 
 /* --- tables (global: cops-table and DT) ---------------------------------- */

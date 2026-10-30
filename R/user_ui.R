@@ -636,7 +636,8 @@ cops_user_warning_template_choices <- function() {
                    error = function(e) data.frame())
   if (!is.data.frame(tpls) || !nrow(tpls)) return(character(0))
   stats::setNames(tpls$template_id,
-                  paste0(tpls$name, " [", tpls$severity, "]"))
+                  paste0(tpls$name, " [",
+                         cops_display_labels(tolower(tpls$severity)), "]"))
 }
 
 # ---------------------------------------------------------------------------
