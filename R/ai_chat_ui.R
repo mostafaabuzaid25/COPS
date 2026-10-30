@@ -21,7 +21,9 @@ COPS_AI_POLL_MS <- 350L
     "operator would — never mention context blocks, data sources,",
     "snapshots, rosters, sections, or where the numbers came from.",
     "If you do not have the information, just say you don't have it",
-    "and suggest what to check. Be concise and conversational.")
+    "and suggest what to check. Be concise and conversational.",
+    "Never narrate your reasoning — reply with the answer only.",
+    "/no_think")  # qwen3 template directive: suppress CoT leakage
 }
 
 #' App-wide assistant shell — FAB + panel.  The shell renders ONCE per

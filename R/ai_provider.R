@@ -457,7 +457,7 @@ cops_ai_node_digest <- function(name, nd) {
   sel <- if (is.list(nd$sel)) length(nd$sel) else if (.cops_ai_scalar(nd$sel)) 1L else 0L
   iss <- if (is.list(nd$issues)) length(nd$issues) else 0L
   flags <- paste0(if (iss) sprintf(" issues=%d", iss) else "",
-                  if (sel) sprintf(" sel=%d", sel) else "",
+                  if (sel) sprintf(" sel_events=%d", sel) else "",
                   if (isTRUE(as.logical(nd$has_gpu %||% FALSE))) " gpu" else "")
   sprintf("%s cl=%s %s ssh=%s slurm=%s w=%s j=%d%s",
           nm, ee(cl %||% nd$cluster), ee(nd$power, "?"),
@@ -625,6 +625,9 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     roster <- vapply(names(nodes), function(nm)
       .cops_ai_roster_line(nm, nodes[[nm]], cl = cls[nm]), character(1))
     lines <- c(lines,
+      "LEGEND: w=instantaneous watts (DCMI) | j=active job records |",
+      "  sel_events=hardware System Event Log entries (BMC) |",
+      "  issues=flagged problems | cl=cluster | ssh=reachability",
       "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
   }
 
@@ -872,7 +875,20 @@ cops_ai_config_facts <- function() {
   if (is.null(content) || !nzchar(as.character(content)))
     return(.cops_ai_refusal("bad_response",
       "Provider returned an empty completion (reasoning + content both blank)."))
-  list(ok = TRUE, content = as.character(content), model = model,
+  # CoT leakage sanitizer: thinking models sometimes dump reasoning into
+  # content even with think disabled ("Okay, the user is asking… First, I
+  # need to…").  When markers are present, keep only the final paragraph —
+  # the actual answer — never the narrated reasoning.
+  txt <- trimws(as.character(content))
+  if (grepl("^(okay|hmm|all right|so,|let me|first[,.]|the user|looking at|i need to|i'll |wait,)|the user (didn't|might|asked|is asking)|they might|not asked",
+            txt, ignore.case = TRUE)) {
+    paras <- trimws(Filter(nzchar, strsplit(txt, "\n\\s*\n", perl = TRUE)[[1]]))
+    keep <- !grepl("the user|they might|let me|i need to|i'll |looking at|my reasoning|wait,|okay,|hmm",
+                   paras, ignore.case = TRUE)
+    if (any(keep)) txt <- paste(paras[keep], collapse = "\n\n")
+    txt <- sub("^(okay|hmm|all right|so)[,.]\\s*", "", txt, ignore.case = TRUE)
+  }
+  list(ok = TRUE, content = txt, model = model,
        provider = cfg$provider, latency_ms = lat_ms,
        usage = parsed$usage %||% list())
 }
