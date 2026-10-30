@@ -516,7 +516,8 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     if (nchar(tk) < 5L) next
     d <- adist(tk, low, ignore.case = TRUE)[1L, ]
     best <- which.min(d)
-    if (length(best) && is.finite(d[best]) && d[best] <= 2)
+    tol <- if (nchar(tk) >= 8L) 3L else 2L
+    if (length(best) && is.finite(d[best]) && d[best] <= tol)
       want <- c(want, low[best])
   }
   hits <- names(nodes)[match(unique(want), low)]
@@ -558,6 +559,25 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   roster <- vapply(names(nodes), function(nm)
     .cops_ai_roster_line(nm, nodes[[nm]]), character(1))
   lines <- c(lines, "ROSTER (node cl=cluster power ssh slurm watts jobs):", roster)
+
+  # INFRASTRUCTURE — every collected non-node asset (PDUs, switches,
+  # UPS, storage) one compact line each; agent-collected scalars included.
+  infra <- data$infrastructure %||% data$infra %||% list()
+  if (is.list(infra) && length(infra)) {
+    ilines <- vapply(seq_along(infra), function(i) {
+      e <- infra[[i]]
+      nm <- names(infra)[i]
+      if (is.na(nm) || !nzchar(nm))
+        nm <- if (is.list(e)) as.character(
+          e$hostname %||% e$name %||% e$asset_id %||% e$id %||%
+          sprintf("asset-%d", i))[1L] else sprintf("asset-%d", i)
+      if (!is.list(e)) return(sprintf("%s (no data)", nm))
+      paste(c(nm, .cops_ai_pick(e, c("type", "model", "power", "state",
+          "status", "load_pct", "temperature", "source", "collected_at"))),
+          collapse = " ")
+    }, character(1))
+    lines <- c(lines, sprintf("INFRASTRUCTURE (%d):", length(infra)), ilines)
+  }
 
   out <- paste(lines, collapse = "\n")
   if (nchar(out) > max_chars) out <- paste0(substr(out, 1L, max_chars), "\n[truncated]")
