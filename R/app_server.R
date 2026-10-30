@@ -292,6 +292,8 @@ server <- function(input, output, session) {
                        session_user = session_user,
                        authorized = function()
                          session_capability_cached("backup:manage"))
+    cops_ai_server(input, output, session,
+                   session_capability = session_capability_cached)
   })
 
   # Session token persistence via localStorage (ignore the empty initial value;
@@ -6993,6 +6995,9 @@ server <- function(input, output, session) {
         tabPanel("API Health",
           tagList(uiOutput("cfg_lazy_api_health"),
                   cops_tab_loading("api health"))),
+        tabPanel("AI Provider",
+          tagList(uiOutput("cfg_lazy_ai"),
+                  cops_tab_loading("ai provider"))),
 
         tabPanel("Time Machine",
           tagList(uiOutput("cfg_lazy_time_machine"),
@@ -7025,6 +7030,7 @@ server <- function(input, output, session) {
     "User Activity" = "cfg_lazy_user_activity",
     "Notifications" = "cfg_lazy_notifications",
     "API Health" = "cfg_lazy_api_health",
+    "AI Provider" = "cfg_lazy_ai",
     "Time Machine" = "cfg_lazy_time_machine",
     "Color Scheme" = "cfg_lazy_color_scheme")
   observeEvent(input$config_tabs, {
@@ -7040,6 +7046,7 @@ server <- function(input, output, session) {
         cfg_lazy_user_activity = cops_activity_audit_ui(),
         cfg_lazy_notifications = cops_notify_config_ui(),
         cfg_lazy_api_health = uiOutput("api_health_body"),
+        cfg_lazy_ai = cops_ai_config_ui(),
         cfg_lazy_time_machine = cops_time_machine_ui(),
         cfg_lazy_color_scheme = cops_color_scheme_ui())
     })

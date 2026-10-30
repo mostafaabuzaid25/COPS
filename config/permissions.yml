@@ -18,6 +18,7 @@ default:
       - node:drain
       - node:resume
       - collection:run
+      - ai:use
       - agent:profile:manage
       - oob:view
       - oob:power:status
@@ -62,6 +63,8 @@ default:
       - inventory:import
       - inventory:view
       - inventory:commission
+      - ai:use
+      - ai:admin
     cops-notify-admin:
       - notifications:view
       - notifications:manage

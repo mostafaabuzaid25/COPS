@@ -264,6 +264,7 @@ Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runti
 Rscript --vanilla tests/test-inventory-fastpath.R # targeted single-asset mutation contract
 Rscript --vanilla tests/test-inventory-mutation-perf.R # 500/2k/10k save-latency benchmark
 bash tests/test-iso-stage.sh                     # ISO staging: dev-worktree reflected in payload
+Rscript --vanilla tests/test-ai-provider.R       # AI provider contract: modes, egress gate, fallback, RBAC, GPU
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
 Rscript --vanilla tests/test-workload-policy.R    # login-node workload engine: config, classify, findings, notify, masking, prune
 Rscript --vanilla tests/test-workload-api.R       # in-process /api/v1/workloads permission matrix + masked/reveal readers

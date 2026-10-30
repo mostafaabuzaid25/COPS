@@ -1,0 +1,415 @@
+# =============================================================================
+# ai_provider.R — AI inference provider contract (disabled / local llama.cpp /
+# remote OpenAI-compatible / external OpenAI-compatible).
+#
+# Contract (mission spec §6):
+#   * One provider contract, four provider types.  The app stays fully usable
+#     with AI disabled — every entry point degrades to a structured refusal,
+#     never an error path the UI cannot render.
+#   * All requests pass through the COPS permission layer: `ai:use` for chat,
+#     `ai:admin` for configuration (config/permissions.yml).
+#   * No silent fallback: an unreachable configured provider returns a
+#     structured refusal.  Automatic retry across provider *types* is only
+#     allowed when the site config names an explicit ordered `fallback` list.
+#   * External providers additionally require `egress_allowed: true` and the
+#     base-URL host must appear in `external_allowlist` — the operator pins
+#     where data may leave the site.  TLS is always verified (no -k).
+#   * API keys are read from the environment variable *named* by
+#     `api_key_env` — the key value is never stored in config, never logged,
+#     and is passed to curl through a temp header file like agent tokens.
+#
+# Configuration (site.yml `ai:` block, COPS_AI_* env overrides):
+#
+#   ai:
+#     provider: disabled | local | remote | external
+#     base_url: http://127.0.0.1:8080        # llama.cpp / remote OpenAI-compat
+#     model_fast: qwen3-4b                   # quick chat routing
+#     model_deep: qwen3-14b                  # investigation routing
+#     api_key_env: COPS_AI_API_KEY           # env var NAME, never the key
+#     timeout_s: 30
+#     context_limit: 8192
+#     concurrency_limit: 4
+#     egress_allowed: false                  # required TRUE for external
+#     external_allowlist: ["api.openai.com"] # external only
+#     ca_bundle: /etc/pki/tls/certs/ca.pem   # optional extra CA
+#     fallback: []                           # explicit provider types allowed
+#
+# Readiness reporting (cops_ai_status): provider state, effective models,
+# rolling latency/error-rate, in-flight queue depth, and GPU memory when the
+# provider is local — surfaced in the Config → AI Provider panel.
+# =============================================================================
+
+.cops_ai_env <- new.env(parent = emptyenv())
+.cops_ai_env$stats <- list(ok = 0L, err = 0L, lat_ms = numeric(0),
+                           err_5m = numeric(0))
+.cops_ai_env$inflight <- 0L
+.cops_ai_env$transport <- NULL   # test hook: function(method,url,body,token,timeout,ca) -> list(ok,text,http_status)
+
+# --- Configuration -----------------------------------------------------------
+
+#' Resolve effective AI provider config: site.yml `ai:` section first, then
+#' COPS_AI_* environment overrides (same precedence as cops_site()).
+cops_ai_config <- function() {
+  site <- if (exists("cops_site")) tryCatch(cops_site(), error = function(e) list()) else list()
+  cfg <- as.list(site$ai %||% list())
+  env_pick <- function(nm, into, as_num = FALSE) {
+    v <- Sys.getenv(nm, "")
+    if (!nzchar(v)) return(invisible(NULL))
+    cfg[[into]] <<- if (isTRUE(as_num)) suppressWarnings(as.numeric(v)) else v
+  }
+  env_pick("COPS_AI_PROVIDER", "provider")
+  env_pick("COPS_AI_BASE_URL", "base_url")
+  env_pick("COPS_AI_MODEL_FAST", "model_fast")
+  env_pick("COPS_AI_MODEL_DEEP", "model_deep")
+  env_pick("COPS_AI_API_KEY_ENV", "api_key_env")
+  env_pick("COPS_AI_TIMEOUT", "timeout_s", TRUE)
+  env_pick("COPS_AI_CONTEXT_LIMIT", "context_limit", TRUE)
+  env_pick("COPS_AI_CONCURRENCY", "concurrency_limit", TRUE)
+  env_pick("COPS_AI_EGRESS", "egress_allowed")
+  env_pick("COPS_AI_ALLOWLIST", "external_allowlist")
+  env_pick("COPS_AI_CA_BUNDLE", "ca_bundle")
+
+  prov <- tolower(as.character(cfg$provider %||% "disabled")[1L])
+  if (prov %in% c("llamacpp", "llama.cpp", "llama")) prov <- "local"
+  if (prov %in% c("openai", "openai-compatible")) prov <-
+    if (grepl("^(127\\.|localhost|10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)",
+              as.character(cfg$base_url %||% ""))) "remote" else "external"
+  list(
+    provider           = prov,
+    enabled            = !prov %in% c("disabled", "off", "none", ""),
+    base_url           = sub("/+$", "", as.character(cfg$base_url %||% "")[1L]),
+    model_fast         = as.character(cfg$model_fast %||% cfg$model %||% "")[1L],
+    model_deep         = as.character(cfg$model_deep %||% cfg$model %||% "")[1L],
+    api_key_env        = as.character(cfg$api_key_env %||% "")[1L],
+    timeout_s          = suppressWarnings(as.numeric(cfg$timeout_s %||% 30)[1L]),
+    context_limit      = suppressWarnings(as.numeric(cfg$context_limit %||% 8192)[1L]),
+    concurrency_limit  = max(1L, suppressWarnings(as.integer(cfg$concurrency_limit %||% 4L)[1L])),
+    egress_allowed     = isTRUE(as.logical(cfg$egress_allowed %||%
+                             identical(tolower(as.character(cfg$egress_allowed)), "true"))),
+    external_allowlist = as.character(unlist(cfg$external_allowlist %||% character(0))),
+    ca_bundle          = as.character(cfg$ca_bundle %||% "")[1L],
+    fallback           = { fb <- cfg$fallback %||% list()
+                           if (is.character(fb)) as.list(fb) else fb },
+    queue_wait_s       = suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10)[1L])
+  )
+}
+
+#' Validate config -> list(ok, errors[]).  Messages are operator-actionable.
+cops_ai_validate <- function(cfg) {
+  known <- c("disabled", "off", "none", "", "local", "remote", "external",
+             "llamacpp", "llama.cpp", "llama", "openai", "openai-compatible")
+  if (!cfg$provider %in% known)
+    return(list(ok = FALSE, errors = sprintf(
+      "ai.provider '%s' is not a known type — use disabled|local|remote|external.",
+      cfg$provider)))
+  if (!isTRUE(cfg$enabled)) return(list(ok = TRUE, errors = character(0)))
+  errs <- character(0)
+  if (!nzchar(cfg$base_url) || !grepl("^https?://", cfg$base_url))
+    errs <- c(errs, "ai.base_url must be an http(s) URL for the inference endpoint.")
+  if (!nzchar(cfg$model_fast) && !nzchar(cfg$model_deep))
+    errs <- c(errs, "Configure ai.model_fast and/or ai.model_deep — no model is selected.")
+  if (is.na(cfg$timeout_s) || cfg$timeout_s <= 0)
+    errs <- c(errs, "ai.timeout_s must be a positive number of seconds.")
+  if (identical(cfg$provider, "external")) {
+    if (!isTRUE(cfg$egress_allowed))
+      errs <- c(errs, paste(
+        "External provider blocked: ai.egress_allowed is not true.",
+        "External inference sends prompts off-site — set it only after approving",
+        "the data-handling policy."))
+    host <- sub("^https?://", "", cfg$base_url)
+    host <- sub("[/:].*$", "", host)
+    if (length(cfg$external_allowlist) == 0L)
+      errs <- c(errs, "External provider requires ai.external_allowlist naming approved hosts.")
+    else if (!host %in% cfg$external_allowlist)
+      errs <- c(errs, sprintf(
+        "External endpoint host '%s' is not in ai.external_allowlist — refusing egress.", host))
+    if (!nzchar(cfg$api_key_env))
+      errs <- c(errs, "External provider requires ai.api_key_env naming the env var holding the API key.")
+  }
+  bad_fb <- vapply(cfg$fallback, function(fb) {
+    p <- if (is.list(fb)) tolower(as.character(fb$provider %||% "")[1L])
+         else tolower(as.character(fb)[1L])
+    !p %in% c("local", "remote", "external")
+  }, logical(1))
+  if (any(bad_fb))
+    errs <- c(errs, "ai.fallback entries must be provider types (local|remote|external), optionally with overrides.")
+  list(ok = length(errs) == 0L, errors = errs)
+}
+
+#' API key from the env var named by config — never from config text.
+.cops_ai_api_key <- function(cfg) {
+  if (!nzchar(cfg$api_key_env)) return("")
+  Sys.getenv(cfg$api_key_env, "")
+}
+
+# --- GPU detection (no GPU assumed) ------------------------------------------
+
+#' Local GPU inventory via nvidia-smi.  `smi_bin` is injectable for fixtures.
+cops_ai_gpu_info <- function(smi_bin = Sys.which("nvidia-smi")) {
+  empty <- list(present = FALSE, gpus = list(), driver = "", source = "none")
+  if (!nzchar(smi_bin)) return(empty)
+  q <- "index,name,memory.total,memory.used,driver_version"
+  out <- tryCatch(
+    system2(smi_bin, c("--query-gpu", q, "--format", "csv,noheader,nounits"),
+            stdout = TRUE, stderr = TRUE),
+    error = function(e) character(0))
+  if (length(out) == 0L || !is.null(attr(out, "status"))) return(empty)
+  rows <- strsplit(out, ",\\s*", perl = TRUE)
+  gpus <- lapply(rows, function(r) {
+    list(index = suppressWarnings(as.integer(r[1])),
+         name = trimws(r[2] %||% ""),
+         mem_total_mb = suppressWarnings(as.numeric(r[3])),
+         mem_used_mb = suppressWarnings(as.numeric(r[4])),
+         driver = trimws(r[5] %||% ""))
+  })
+  list(present = TRUE, gpus = gpus,
+       driver = gpus[[1]]$driver %||% "", source = "nvidia-smi")
+}
+
+# --- Transport ---------------------------------------------------------------
+
+#' POST JSON over the system curl binary — same secrets discipline as
+#' cops_curl_post_json (token via temp header file), but with the Bearer
+#' scheme inference endpoints expect.  Returns list(ok,text,http_status).
+.cops_ai_curl <- function(method, url, body = NULL, token = "",
+                         timeout = 30L, ca = NULL) {
+  transport <- .cops_ai_env$transport
+  if (is.function(transport))
+    return(transport(method, url, body, token, timeout, ca))
+  bin <- Sys.which("curl")
+  if (!nzchar(bin))
+    return(list(ok = FALSE, text = "curl command not found", http_status = 0L))
+  hdr_file <- tempfile("cops_ai_hdr_")
+  out_file <- tempfile("cops_ai_out_")
+  on.exit(unlink(c(hdr_file, out_file)), add = TRUE)
+  writeLines(c("Content-Type: application/json",
+               if (nzchar(token)) paste0("Authorization: Bearer ", token)),
+             hdr_file)
+  ca_args <- if (!is.null(ca) && nzchar(ca) && file.exists(ca))
+    c("--cacert", shQuote(ca)) else character(0)
+  # Response body lands in -o file; stdout carries only %{http_code} — keeps
+  # multi-KB JSON bodies out of the captured-stdout path and avoids embedding
+  # a newline in the -w format (a raw \n in an arg breaks the sh command).
+  args <- c("-s", "-S", "-m", as.character(timeout),
+            "--connect-timeout", "10",
+            ca_args, "-H", shQuote(paste0("@", hdr_file)),
+            "-o", shQuote(out_file),
+            "-w", "%{http_code}", "-X", method)
+  if (!is.null(body)) {
+    body_file <- tempfile("cops_ai_body_")
+    on.exit(unlink(body_file), add = TRUE)
+    writeLines(body, body_file)
+    args <- c(args, "-d", shQuote(paste0("@", body_file)))
+  }
+  out <- system2(bin, c(args, url), stdout = TRUE, stderr = TRUE)
+  if (!is.null(attr(out, "status")))
+    return(list(ok = FALSE, text = paste(out, collapse = " "), http_status = 0L))
+  http_status <- suppressWarnings(as.integer(out[length(out)]))
+  text <- if (file.exists(out_file))
+    paste(readLines(out_file, warn = FALSE), collapse = "\n") else ""
+  list(ok = isTRUE(http_status >= 200L && http_status < 300L),
+       text = text, http_status = http_status)
+}
+
+# --- Stats / concurrency -----------------------------------------------------
+
+.cops_ai_record <- function(lat_ms, ok) {
+  st <- .cops_ai_env$stats
+  st$ok <- st$ok + if (isTRUE(ok)) 1L else 0L
+  st$err <- st$err + if (isTRUE(ok)) 0L else 1L
+  st$lat_ms <- tail(c(st$lat_ms, lat_ms), 64L)
+  if (!isTRUE(ok)) st$err_5m <- c(st$err_5m, as.numeric(Sys.time()))
+  st$err_5m <- st$err_5m[st$err_5m > as.numeric(Sys.time()) - 300]
+  .cops_ai_env$stats <- st
+}
+
+#' Bounded concurrency: acquire a slot or wait up to `wait_s` (queueing is
+#' reported via cops_ai_status()$queue_depth), else refuse.
+.cops_ai_acquire <- function(limit, wait_s = 10) {
+  deadline <- Sys.time() + wait_s
+  repeat {
+    if (.cops_ai_env$inflight < limit) {
+      .cops_ai_env$inflight <- .cops_ai_env$inflight + 1L
+      return(TRUE)
+    }
+    if (Sys.time() > deadline) return(FALSE)
+    Sys.sleep(0.05)
+  }
+}
+.cops_ai_release <- function()
+  .cops_ai_env$inflight <- max(0L, .cops_ai_env$inflight - 1L)
+
+.cops_ai_refusal <- function(reason, detail = "") {
+  list(ok = FALSE, refusal = reason, detail = detail,
+       content = "", model = "", provider = "", latency_ms = 0)
+}
+
+# --- Status ------------------------------------------------------------------
+
+#' Provider readiness for the Config → AI Provider panel.  Never throws.
+cops_ai_status <- function(cfg = cops_ai_config()) {
+  st <- .cops_ai_env$stats
+  total <- st$ok + st$err
+  base <- list(
+    enabled = isTRUE(cfg$enabled), provider = cfg$provider,
+    state = "disabled", blocked_reason = "",
+    base_url = cfg$base_url,
+    model_fast = cfg$model_fast, model_deep = cfg$model_deep,
+    models = character(0),
+    latency_ms_median = if (length(st$lat_ms)) stats::median(st$lat_ms) else NA_real_,
+    error_rate_5m = length(st$err_5m),
+    error_rate_total = if (total) round(st$err / total, 3) else 0,
+    inflight = .cops_ai_env$inflight,
+    queue_limit = cfg$concurrency_limit,
+    gpu = cops_ai_gpu_info(),
+    egress_allowed = isTRUE(cfg$egress_allowed)
+  )
+  if (!isTRUE(cfg$enabled)) return(base)
+  v <- cops_ai_validate(cfg)
+  if (!isTRUE(v$ok)) {
+    base$state <- "misconfigured"
+    base$blocked_reason <- paste(v$errors, collapse = " ")
+    return(base)
+  }
+  health <- .cops_ai_curl("GET", paste0(cfg$base_url, "/health"),
+                          timeout = min(5L, cfg$timeout_s), ca = cfg$ca_bundle)
+  if (!isTRUE(health$ok)) {
+    # llama.cpp serves /health; OpenAI-compatible servers serve /v1/models.
+    models <- .cops_ai_curl("GET", paste0(cfg$base_url, "/v1/models"),
+                            token = .cops_ai_api_key(cfg),
+                            timeout = min(5L, cfg$timeout_s), ca = cfg$ca_bundle)
+    if (!isTRUE(models$ok)) {
+      base$state <- "unavailable"
+      base$blocked_reason <- paste("endpoint unreachable:",
+        substr(models$text %||% health$text %||% "", 1, 200))
+      return(base)
+    }
+    parsed <- tryCatch(jsonlite::fromJSON(models$text, simplifyVector = FALSE),
+                       error = function(e) NULL)
+    if (!is.null(parsed$data))
+      base$models <- vapply(parsed$data, function(m) as.character(m$id %||% ""), "")
+  }
+  base$state <- "ready"
+  base
+}
+
+#' Persist the `ai:` block to site.yml — atomic tempfile+rename, 0600, same
+#' pattern as the notification routing file.  Returns list(ok, message)
+#' rather than throwing: a read-only site file must surface as an honest
+#' save failure in the UI, not a crash.
+cops_ai_save_config <- function(spec) {
+  path <- if (exists("cops_site_config_path"))
+    cops_site_config_path() else "config/site.yml"
+  cfg <- if (file.exists(path))
+    tryCatch(yaml::read_yaml(path), error = function(e) list()) else list()
+  spec$external_allowlist <- as.character(unlist(spec$external_allowlist))
+  spec$egress_allowed <- isTRUE(spec$egress_allowed)
+  cfg$ai <- spec
+  tryCatch({
+    tmp <- tempfile("ai-site-", tmpdir = dirname(path))
+    on.exit(unlink(tmp), add = TRUE)
+    yaml::write_yaml(cfg, tmp)
+    if (!Sys.chmod(tmp, mode = "0600"))
+      return(list(ok = FALSE, message = "cannot protect site.yml"))
+    if (!file.rename(tmp, path))
+      return(list(ok = FALSE, message = sprintf("cannot replace %s", path)))
+    list(ok = TRUE, message = "saved")
+  }, error = function(e) list(ok = FALSE, message = conditionMessage(e)))
+}
+
+# --- Chat --------------------------------------------------------------------
+
+#' One chat completion against the configured provider.
+#' `session` carries the authenticated identity for the ai:use capability
+#' check; callers in the app pass session$user/session$token.
+cops_ai_chat <- function(messages, mode = c("fast", "deep"),
+                         session = NULL, cfg = cops_ai_config()) {
+  mode <- match.arg(mode)
+  if (!isTRUE(cfg$enabled))
+    return(.cops_ai_refusal("ai_disabled",
+      "AI features are disabled on this appliance (ai.provider: disabled)."))
+
+  # Permission boundary — same capability layer as every other app action.
+  if (!is.null(session) && exists("cops_capability_allowed")) {
+    ok_cap <- tryCatch(
+      cops_capability_allowed(session$authenticated %||% TRUE,
+                              session$user %||% "", "ai:use",
+                              session$token %||% ""),
+      error = function(e) FALSE)
+    if (!isTRUE(ok_cap))
+      return(.cops_ai_refusal("permission_denied",
+        "Your role does not include the ai:use capability."))
+  }
+
+  # Egress gate first: a hard boundary with a clear refusal reason runs
+  # before generic validation so external-provider blocks report as
+  # egress_blocked, never as a vague misconfiguration.
+  if (identical(cfg$provider, "external")) {
+    if (!isTRUE(cfg$egress_allowed))
+      return(.cops_ai_refusal("egress_blocked",
+        "External inference is disabled — prompts would leave this site."))
+    host <- sub("[/:].*$", "", sub("^https?://", "", cfg$base_url))
+    if (!host %in% cfg$external_allowlist)
+      return(.cops_ai_refusal("egress_blocked",
+        sprintf("'%s' is not an approved external endpoint.", host)))
+  }
+
+  v <- cops_ai_validate(cfg)
+  if (!isTRUE(v$ok))
+    return(.cops_ai_refusal("misconfigured", paste(v$errors, collapse = " ")))
+
+  if (!.cops_ai_acquire(cfg$concurrency_limit,
+                        suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10))))
+    return(.cops_ai_refusal("busy",
+      "Inference queue is full — try again shortly."))
+  on.exit(.cops_ai_release(), add = TRUE)
+
+  model <- if (identical(mode, "deep") && nzchar(cfg$model_deep))
+    cfg$model_deep else cfg$model_fast
+  if (!nzchar(model)) model <- cfg$model_deep
+  if (!nzchar(model))
+    return(.cops_ai_refusal("no_model", "No model configured for this mode."))
+
+  body <- jsonlite::toJSON(list(
+    model = model, messages = messages,
+    max_tokens = min(2048L, cfg$context_limit),
+    stream = FALSE), auto_unbox = TRUE)
+  t0 <- proc.time()[["elapsed"]]
+  res <- .cops_ai_curl("POST", paste0(cfg$base_url, "/v1/chat/completions"),
+                       body = as.character(body),
+                       token = .cops_ai_api_key(cfg),
+                       timeout = cfg$timeout_s, ca = cfg$ca_bundle)
+  lat <- round((proc.time()[["elapsed"]] - t0) * 1000)
+  .cops_ai_record(lat, isTRUE(res$ok))
+
+  if (!isTRUE(res$ok)) {
+    # No silent fallback: retry another provider only when the site config
+    # names an explicit ordered fallback list.  Each entry is either a
+    # provider-type string (same endpoint) or a list with overrides such as
+    # base_url/model — one hop only, never chained.
+    for (fb in cfg$fallback) {
+      fb_cfg <- cfg
+      if (is.list(fb)) {
+        for (nm in names(fb)) fb_cfg[[nm]] <- fb[[nm]]
+      } else fb_cfg$provider <- tolower(as.character(fb)[1L])
+      fb_cfg$fallback <- list()
+      fb_res <- cops_ai_chat(messages, mode = mode, session = session, cfg = fb_cfg)
+      if (isTRUE(fb_res$ok)) {
+        fb_res$fell_back_from <- cfg$provider
+        return(fb_res)
+      }
+    }
+    return(.cops_ai_refusal("provider_error",
+      sprintf("Provider returned HTTP %s: %s",
+              res$http_status %||% "?", substr(res$text %||% "", 1, 200))))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(res$text, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  content <- tryCatch(parsed$choices[[1]]$message$content, error = function(e) NULL)
+  if (is.null(content))
+    return(.cops_ai_refusal("bad_response",
+      "Provider response did not match the OpenAI chat-completions shape."))
+  list(ok = TRUE, content = as.character(content), model = model,
+       provider = cfg$provider, latency_ms = lat,
+       usage = parsed$usage %||% list())
+}

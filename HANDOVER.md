@@ -97,6 +97,30 @@ coordination.
   (25 cases).  Existing suites green: test-inventory-edit,
   test-inventory-live-truth, test-inventory-sync, test-retired-assets,
   test-asset-lifecycle, test-agent-identity.
+- **AI provider — IMPLEMENTED / TESTED (fixtures + live node).**
+  `R/ai_provider.R` owns the provider contract: disabled / local
+  llama.cpp / remote OpenAI-compatible / external modes; config from
+  `site.yml` `ai:` block + `COPS_AI_*` env (atomic 0600 save via
+  `cops_ai_save_config`); `ai:use` / `ai:admin` capabilities;
+  hard egress gate (external requires `egress_allowed` + host
+  allowlist); no silent fallback (explicit per-provider `fallback`
+  entries only); Bearer key read from `api_key_env` env var and
+  passed via curl header file; bounded concurrency + queue refusals;
+  rolling latency/error stats; `nvidia-smi` GPU inventory.
+  `R/ai_ui.R` adds Config → AI Provider (status/settings/smoke test,
+  admin section `ai-provider`).  `tests/test-ai-provider.R`: 24
+  checks green.  **Live evidence 2026-10-30:** ollama 0.40.13
+  user-space on cops-mgm1 (CUDA v12, both P100-12GB, qwen3:4b);
+  `cops_ai_chat(provider=remote, base_url=http://192.168.196.43:11434)`
+  returned real inference — status `ready`, models `qwen3:4b`,
+  fast `PONG` 12.0s, deep answer 6.3s, GPU0 7.5 GiB.  Caught+fixed
+  a real bug: `-w '\n%{http_code}'` newline broke the sh command —
+  body now goes through `-o` file, stdout carries only the code.
+  Test install left at `/tmp/cops-ai` (6.1 GB, serve stopped;
+  relaunch: `OLLAMA_HOST=0.0.0.0:11434 OLLAMA_MODELS=/tmp/cops-ai/models
+  LD_LIBRARY_PATH=/tmp/cops-ai/lib/ollama /tmp/cops-ai/bin/ollama serve`).
+  Serving endpoint (outbound OpenAI-compat API for third parties)
+  NOT IMPLEMENTED.  cops-ai dedicated box not yet provisioned.
 - **ISO appliance build — IMPLEMENTED (staging) / NOT VERIFIED
   (full build).**  `bin/cops-iso-build` rsyncs the live worktree into
   `cops-payload.tar.gz` — every dev change is reflected in the next

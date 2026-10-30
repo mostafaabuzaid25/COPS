@@ -139,7 +139,7 @@ COPS_ADMIN_NAV <- list(
     "auth-status", "users-capabilities", "network-boundary",
     "auth-audit", "activity-audit")),
   list(group = "Operations & Recovery", items = list(
-    "backups", "time-machine", "reports", "api-health")),
+    "backups", "time-machine", "reports", "api-health", "ai-provider")),
   list(group = "Communications", items = list(
     "comms-overview", "comms-rules", "comms-deliveries",
     "comms-templates", "comms-routing")),
@@ -155,6 +155,10 @@ COPS_ADMIN_SECTIONS[["appearance-profiles"]] <- list(
   key = "appearance-profiles", label = "Profile colors", group = "Appearance",
   legacy = "Color Scheme", anchor = "Profiles",
   purpose = "Per-profile color palette used across racks, inventory, and the fleet.")
+COPS_ADMIN_SECTIONS[["ai-provider"]] <- list(
+  key = "ai-provider", label = "AI provider",
+  group = "Operations & Recovery", legacy = "AI Provider",
+  purpose = "Inference provider state, settings, and a bounded chat smoke test — disabled/local/remote/external modes.")
 COPS_ADMIN_SECTIONS[["appearance-metrics"]] <- list(
   key = "appearance-metrics", label = "Metric palettes", group = "Appearance",
   legacy = "Color Scheme", anchor = "CPU utilization",
@@ -175,6 +179,7 @@ COPS_ADMIN_LEGACY_MAP <- c(
   "User Activity" = "activity-audit",
   "Notifications" = "comms-overview",
   "API Health" = "api-health",
+  "AI Provider" = "ai-provider",
   "Time Machine" = "time-machine",
   "Reports" = "reports",
   "Color Scheme" = "appearance-status")
@@ -469,6 +474,7 @@ cops_admin_section_body <- function(key) {
       icon_name = "heart-pulse", eyebrow = "Operations & recovery",
       class = "cops-config-api-health",
       uiOutput("api_health_body")),
+    `ai-provider` = cops_ai_config_ui(),
     `comms-overview` = , `comms-rules` = , `comms-deliveries` = ,
     `comms-templates` = , `comms-routing` = cops_notify_config_ui(),
     `appearance-status` = , `appearance-profiles` = ,
