@@ -82,8 +82,9 @@ affected SVG architecture diagrams.
 approved live node` (one node at a time, manual gate).
 Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
 
-The designated pre-release test nodes are `lab1`–`lab9` (nine-node
-test lab).  Former tester designations — `gpu034`/`gput034` (now the
+The designated pre-release test nodes are `lab1`–`lab8` (eight-node
+test lab; `lab9`/compt262 is provisioned but is **not** a designated
+tester).  Former tester designations — `gpu034`/`gput034` (now the
 `cops-mgm1` chassis) and the comp tester nodes (`comp340`/`compt340`,
 `compt344`, `compt349`) — are no longer test targets; live actions on
 them require the same explicit operator approval as any other fleet

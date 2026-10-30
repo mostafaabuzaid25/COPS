@@ -42,8 +42,9 @@ coordination.
   GPUs).  `/etc/hosts`: `192.168.196.43` / `drac-cops-mgm1` .180.43 /
   `cops-mgm1t` .212.43.  **This is the gpu034 chassis repurposed** —
   the gpu034/gput034 hostnames were replaced in `/etc/hosts`.  The
-  designated pre-release test nodes are now **`lab1`–`lab9`** (a
-  nine-node test lab); gpu034's tester designation is superseded, but
+  designated pre-release test nodes are now **`lab1`–`lab8`** (an
+  eight-node test lab; `lab9` is provisioned but not a tester);
+  gpu034's tester designation is superseded, but
   the physical box is real infrastructure — never assume it is
   disposable or safe to reimage, and never modify its OS, drivers,
   Slurm state, storage, or services without separate explicit approval.
@@ -57,13 +58,14 @@ coordination.
   .209.141; `rdsbes1901` keeps .223.141.)
 - `cops-ai` — PowerEdge R730, 384 GB RAM, two Tesla P100 16 GB GPUs;
   dedicated AI inference and independent quorum witness.
-- `lab1`–`lab9` — designated pre-release test nodes (nine-node lab,
-  designated 2026-10-30).  Operator-confirmed mapping: `labN` =
-  compt(253+N) chassis, mgmt 192.168.193.(154+N), HBW/test-net
-  192.168.209.(154+N) (`labNt`); e.g. `lab1`/`lab1t` → compt254
-  (193.155/209.155).  `/etc/hosts` carries `labN`/`labNt` aliases
-  alongside the existing comp254–262 records (OS hostname still
-  reports compt254+, confirmed by operator ssh).
+- `lab1`–`lab8` — designated pre-release test nodes (eight-node lab,
+  designated 2026-10-30; `lab9` is provisioned but **not** a tester).
+  Operator-confirmed mapping: `labN` = compt(253+N) chassis, mgmt
+  192.168.193.(154+N), HBW/test-net 192.168.209.(154+N) (`labNt`);
+  e.g. `lab1`/`lab1t` → compt254 (193.155/209.155).  `/etc/hosts`
+  carries `labN`/`labNt` aliases for all nine (lab1–9 →
+  compt254–262); OS hostname still reports compt254+, confirmed by
+  operator ssh (`ssh lab1` → compt254, 2026-10-30).
 - Former tester designations — `gpu034`/`gput034` (now `cops-mgm1`)
   and the comp nodes (`comp340`/`compt340`, `compt344`, `compt349`) —
   are retired as test targets.
@@ -506,9 +508,9 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   compt340 drawer, zero console errors).  Live sessions must be minted
   for a user with an ACTIVE `password_credentials` row — `root` has none
   (policy_check revokes); use `mxa1026` + `COPS_UI_LIVE_NODE=<labN>`
-  where labN is one of `lab1`–`lab9` (designated test nodes since
+  where labN is one of `lab1`–`lab8` (designated test nodes since
   2026-10-30 — `compt340`/`gput034` are no longer designated test
-  nodes).
+  nodes; `lab9` is not a tester).
 - `tests/ui/live-fetch.js --confirm-fetch` → **11/11 PASS**: FETCH DATA
   click → badge SYNC → DONE "Updated 533 nodes in 2.2 minutes" → badge
   LIVE without reload.  Stage timeline QUEUED → DISPATCHED → RUNNING →
