@@ -1435,7 +1435,7 @@ cops_ssh_term_start <- function(node) {
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
   session <- cops_ssh_term_session_name(node)
   # Reuse existing session (detachable)
-  has <- system2("tmux", c("has-session", "-t", session),
+  has <- cops_tmux(c("has-session", "-t", session),
                  stdout = FALSE, stderr = FALSE, wait = TRUE)
   if (identical(as.integer(has), 0L)) {
     return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
@@ -1476,7 +1476,7 @@ cops_ssh_term_start <- function(node) {
   ssh_cmd <- sprintf(
     "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s",
     shQuote(ssh_target))
-  res <- system2("tmux", c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
+  res <- cops_tmux(c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
                            ssh_cmd),
                  stdout = TRUE, stderr = TRUE, wait = TRUE)
   status <- attr(res, "status")
@@ -1486,7 +1486,7 @@ cops_ssh_term_start <- function(node) {
   # Give ssh a moment to connect; if the session is already gone, it failed
   # (unreachable host, key, or permission).
   Sys.sleep(1.5)
-  has <- system2("tmux", c("has-session", "-t", session),
+  has <- cops_tmux(c("has-session", "-t", session),
                  stdout = FALSE, stderr = FALSE, wait = TRUE)
   if (!identical(as.integer(has), 0L)) {
     return(list(ok = FALSE, error = "SSH session exited immediately (host unreachable, key, or permission)"))
@@ -1497,9 +1497,9 @@ cops_ssh_term_start <- function(node) {
 #' Stop an SSH terminal session (kill the tmux session).
 cops_ssh_term_stop <- function(node) {
   session <- cops_ssh_term_session_name(node)
-  if (identical(as.integer(system2("tmux", c("has-session", "-t", session),
+  if (identical(as.integer(cops_tmux(c("has-session", "-t", session),
                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
-    system2("tmux", c("kill-session", "-t", session),
+    cops_tmux(c("kill-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = FALSE)
   }
   list(ok = TRUE, session = session, output = "SSH terminal stopped")
@@ -1508,11 +1508,11 @@ cops_ssh_term_stop <- function(node) {
 #' Capture text from an SSH terminal tmux session.
 cops_ssh_term_capture <- function(node) {
   session <- cops_ssh_term_session_name(node)
-  if (!identical(as.integer(system2("tmux", c("has-session", "-t", session),
+  if (!identical(as.integer(cops_tmux(c("has-session", "-t", session),
                                     stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
     return(NULL)
   }
-  res <- system2("tmux", c("capture-pane", "-t", session, "-p", "-S", "-500"),
+  res <- cops_tmux(c("capture-pane", "-t", session, "-p", "-S", "-500"),
                  stdout = TRUE, stderr = FALSE, wait = TRUE)
   paste(res, collapse = "\n")
 }
@@ -1521,17 +1521,17 @@ cops_ssh_term_capture <- function(node) {
 cops_ssh_term_send <- function(node, key, literal = FALSE) {
   session <- cops_ssh_term_session_name(node)
   if (!identical(as.integer(tryCatch(
-    system2("tmux", c("has-session", "-t", session),
+    cops_tmux(c("has-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = TRUE),
     error = function(e) 1L)), 0L)) {
     return(list(ok = FALSE, error = "No active SSH terminal session"))
   }
   res <- tryCatch({
     if (literal) {
-      system2("tmux", c("send-keys", "-t", session, "-l", key),
+      cops_tmux(c("send-keys", "-t", session, "-l", key),
               stdout = TRUE, stderr = TRUE, wait = TRUE)
     } else {
-      system2("tmux", c("send-keys", "-t", session, key),
+      cops_tmux(c("send-keys", "-t", session, key),
               stdout = TRUE, stderr = TRUE, wait = TRUE)
     }
   }, error = function(e) {
@@ -1631,12 +1631,12 @@ cops_sol_stop <- function(node, token = NULL) {
   # session and send the BMC a Deactivate Payload, so the serial port is
   # freed.  Give it a moment to exit, then tear down the tmux session if it
   # is still present.
-  if (identical(as.integer(system2("tmux", c("has-session", "-t", session),
+  if (identical(as.integer(cops_tmux(c("has-session", "-t", session),
                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
-    system2("tmux", c("send-keys", "-t", session, "-l", "&."),
+    cops_tmux(c("send-keys", "-t", session, "-l", "&."),
             stdout = FALSE, stderr = FALSE, wait = TRUE)
     Sys.sleep(0.5)
-    system2("tmux", c("kill-session", "-t", session),
+    cops_tmux(c("kill-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = TRUE)
   }
   # Best-effort BMC-side deactivate in case the pane died without sending
@@ -1662,11 +1662,11 @@ cops_sol_stop <- function(node, token = NULL) {
 #' Return the current tmux pane text for a SOL session, or NULL if missing.
 cops_sol_capture <- function(node) {
   session <- cops_sol_session_name(node)
-  if (!identical(as.integer(system2("tmux", c("has-session", "-t", session),
+  if (!identical(as.integer(cops_tmux(c("has-session", "-t", session),
                                     stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
     return(NULL)
   }
-  res <- system2("tmux", c("capture-pane", "-t", session, "-p", "-S", "-500"),
+  res <- cops_tmux(c("capture-pane", "-t", session, "-p", "-S", "-500"),
                  stdout = TRUE, stderr = TRUE, wait = TRUE)
   if (length(res) == 0) return("")
   paste(res, collapse = "\n")
@@ -1679,17 +1679,17 @@ cops_sol_capture <- function(node) {
 cops_sol_send <- function(node, key, literal = FALSE) {
   session <- cops_sol_session_name(node)
   if (!identical(as.integer(tryCatch(
-    system2("tmux", c("has-session", "-t", session),
+    cops_tmux(c("has-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = TRUE),
     error = function(e) 1L)), 0L)) {
     return(list(ok = FALSE, error = "No active SOL session"))
   }
   res <- tryCatch({
     if (literal) {
-      system2("tmux", c("send-keys", "-t", session, "-l", key),
+      cops_tmux(c("send-keys", "-t", session, "-l", key),
               stdout = TRUE, stderr = TRUE, wait = TRUE)
     } else {
-      system2("tmux", c("send-keys", "-t", session, key),
+      cops_tmux(c("send-keys", "-t", session, key),
               stdout = TRUE, stderr = TRUE, wait = TRUE)
     }
   }, error = function(e) {

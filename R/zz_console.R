@@ -279,8 +279,15 @@ cops_console_start_sol <- function(node, session_id, actor = "") {
     stop(if (!is.null(sol$error)) sol$error else "SOL session failed to start")
   }
   tmux_session <- cops_sol_session_name(node)
-  res <- cops_console_start_x_session(session_id, "xterm",
-                                     c("-e", "tmux", "attach", "-t", tmux_session))
+  # The pane attaches to the COPS-pinned tmux socket dir (cops_tmux_dir) —
+  # the session was spawned there by the OOB provider, and a /tmp purge can
+  # never strand the attach with "no sessions".
+  tmux_env <- paste0("TMUX_TMPDIR=", cops_tmux_dir())
+  attach_args <- if (nzchar(cops_tmux_dir()))
+    c("-e", "env", tmux_env, "tmux", "attach", "-t", tmux_session)
+  else
+    c("-e", "tmux", "attach", "-t", tmux_session)
+  res <- cops_console_start_x_session(session_id, "xterm", attach_args)
   res$target <- paste0("sol:", node)
   res
 }

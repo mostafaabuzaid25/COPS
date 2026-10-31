@@ -128,6 +128,20 @@ cops_sol_session_name <- function(node) paste0("cops-sol-", node)
 cops_sol_capture <- function(node) .test_env$sol_pane %||% ""
 cops_sol_stop <- function(node, token = NULL) list(ok = TRUE)
 cops_agent_for_node <- function(node_name, con = NULL) NULL
+# cops_tmux stub: records spawned sessions so has-session/kill-session are
+# answered without a real tmux server in the test sandbox.
+.test_env$tmux_sessions <- character(0)
+cops_tmux <- function(args, stdout = FALSE, stderr = FALSE, wait = TRUE) {
+  pick <- function(flag) args[which(args == flag) + 1L]
+  if (identical(args[1L], "new-session")) {
+    .test_env$tmux_sessions <- c(.test_env$tmux_sessions, pick("-s"))
+  } else if (identical(args[1L], "has-session")) {
+    if (!pick("-t") %in% .test_env$tmux_sessions) return(invisible(1L))
+  } else if (identical(args[1L], "kill-session")) {
+    .test_env$tmux_sessions <- setdiff(.test_env$tmux_sessions, pick("-t"))
+  }
+  invisible(0L)
+}
 
 source(file.path(repo, "R", "services", "freeipmi_service.R"))
 source(file.path(repo, "R", "services", "oob_collect_service.R"))

@@ -408,3 +408,34 @@ cops_bmc_ip_normalize <- function(ip) {
 cops_swallow_log <- function(tag, e) {
   message(sprintf("[cops] %s failed: %s", tag, conditionMessage(e)))
 }
+
+#' Canonical tmux socket directory for all COPS console PTYs.
+#'
+#' tmux's default socket lives under /tmp/tmux-<uid> — a routine /tmp
+#' cleanup orphans every live SOL/SSH session (clients then print
+#' "no sessions" while the panes die silently).  All COPS tmux traffic is
+#' pinned to a root-owned dir under console_log_dir instead so routine
+#' /tmp purges can never detach a live console.
+cops_tmux_dir <- function() {
+  base <- tryCatch(cops_site()$console_log_dir, error = function(e) "")
+  if (!nzchar(cops_or_dash(base, ""))) base <- "/var/log/cops-hpc-ops"
+  d <- file.path(base, "tmux")
+  if (!dir.exists(d)) {
+    dir.create(d, recursive = TRUE, showWarnings = FALSE, mode = "0700")
+  }
+  # Root-only is mandatory: session panes can carry secrets on screen.
+  tryCatch(Sys.chmod(d, mode = "0700", use_umask = FALSE),
+           error = function(e) NULL)
+  if (!dir.exists(d)) "" else d
+}
+
+#' tmux invocation pinned to the COPS socket dir.
+#'
+#' Same signature shape as system2() for the calls used here; falls back to
+#' the default socket only if the dedicated dir cannot be created.
+cops_tmux <- function(args, stdout = FALSE, stderr = FALSE, wait = TRUE) {
+  d <- cops_tmux_dir()
+  env <- if (nzchar(d)) paste0("TMUX_TMPDIR=", d) else character(0)
+  system2("tmux", args, stdout = stdout, stderr = stderr, wait = wait,
+          env = env)
+}

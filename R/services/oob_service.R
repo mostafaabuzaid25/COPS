@@ -997,13 +997,21 @@ cops_oob_transport_available <- function(node) {
 #' secret is never written into the script, never on argv, never in R memory
 #' beyond the credential lookup.  `profile`/`user`/`bmc` are single-quoted
 #' after strict charset validation upstream.
-cops_oob_sol_launcher <- function(ep, creds_path) {
+cops_oob_sol_launcher <- function(ep, creds_path, conf_parent = "/tmp") {
   profile <- cops_or_dash(ep$cred$profile, "")
   if (!grepl("^[A-Za-z0-9._-]{1,64}$", profile)) profile <- ""
+  # conf_parent comes from cops_site()$console_log_dir at call time — never
+  # /tmp: a routine /tmp purge mid-session would delete the 0600 credential
+  # conf while ipmiconsole still needs it, and the socket dir lives beside
+  # it (cops_tmux_dir) so both survive together.
+  conf_parent <- cops_or_dash(conf_parent, "/tmp")
+  if (!grepl("^/[A-Za-z0-9._/-]+$", conf_parent) || grepl("\\.\\.", conf_parent)) {
+    conf_parent <- "/tmp"
+  }
   paste0(
     "#!/usr/bin/env bash\n",
     "set -u\n",
-    "CONFDIR=$(mktemp -d /tmp/cops-sol-conf-XXXXXXXX)\n",
+    "CONFDIR=$(mktemp -d ", shQuote(file.path(conf_parent, "cops-sol-conf-XXXXXXXX")), ")\n",
     "chmod 700 \"$CONFDIR\"\n",
     "trap 'rm -rf \"$CONFDIR\"' EXIT\n",
     "CONF=\"$CONFDIR/freeipmi.conf\"\n",
@@ -1087,13 +1095,14 @@ cops_oob_sol_start <- function(node, actor = "") {
   log_dir <- tryCatch(cops_site()$console_log_dir, error = function(e) "")
   if (!nzchar(cops_or_dash(log_dir, ""))) log_dir <- tempdir()
   launcher <- file.path(log_dir, sprintf("%s.sh", session))
-  writeLines(cops_oob_sol_launcher(ep, creds_path), launcher)
+  writeLines(cops_oob_sol_launcher(ep, creds_path, conf_parent = log_dir),
+             launcher)
   Sys.chmod(launcher, mode = "0700")
 
-  system2("tmux", c("new-session", "-d", "-s", session,
-                    "-x", "200", "-y", "50",
-                    paste0("bash ", shQuote(launcher))),
-          stdout = FALSE, stderr = FALSE, wait = TRUE)
+  cops_tmux(c("new-session", "-d", "-s", session,
+              "-x", "200", "-y", "50",
+              paste0("bash ", shQuote(launcher))),
+            stdout = FALSE, stderr = FALSE, wait = TRUE)
   # Give ipmiconsole a moment to negotiate, then classify the early pane output.
   Sys.sleep(2)
   early <- tryCatch(cops_sol_capture(node), error = function(e) "")
@@ -1118,6 +1127,21 @@ cops_oob_sol_start <- function(node, actor = "") {
     }
     return(list(ok = FALSE, error = msg, error_code = code,
                 session = session, state = state))
+  }
+  # The pane can die AFTER the classification window (late negotiation
+  # failure, BMC closing the payload with no output).  A surviving tmux
+  # session is the real "connected" proof — a missing one here is the exact
+  # "no sessions" the operator would otherwise see inside the console pane.
+  alive <- identical(as.integer(cops_tmux(c("has-session", "-t", session),
+                                        stdout = FALSE, stderr = FALSE,
+                                        wait = TRUE)), 0L)
+  if (!alive) {
+    cops_oob_audit(actor, cops_oob_node_name(node), "sol.activate",
+                   "error", ep, "session_exited")
+    return(list(ok = FALSE,
+                error = "SOL session exited during activation — the BMC closed the serial payload or ipmiconsole failed late; retry or check OOB reachability",
+                error_code = "session_exited",
+                session = session, state = "failed"))
   }
   cops_oob_audit(actor, cops_oob_node_name(node), "sol.activate", "ok", ep)
   list(ok = TRUE, session = session, state = "connected",

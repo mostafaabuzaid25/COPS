@@ -65,4 +65,47 @@ expect(grepl("cops_clear_sensitive_session_state", app, fixed = TRUE) &&
 expect(!grepl("Auto-detect if a SOL session already exists", app, fixed = TRUE),
        "node selection cannot auto-attach another operator's SOL pane")
 
+# --- tmux socket pinning: a /tmp purge can never orphan console PTYs ---------
+source("R/utils.R")
+
+tmdir <- cops_tmux_dir()
+expect(nzchar(tmdir) && grepl(root, tmdir, fixed = TRUE),
+       "tmux socket dir lives under the configured console_log_dir")
+# The contract is "follows console_log_dir", not "is outside /tmp" — in a
+# fixture the log dir itself is a tempdir.  What must never happen is the
+# tmux-UID default socket under /tmp/tmux-<uid>.
+expect(identical(basename(tmdir), "tmux") &&
+       !grepl("tmux-[0-9]+", tmdir),
+       "tmux socket dir is the COPS-pinned dir, never the /tmp/tmux-<uid> default")
+
+if (nzchar(Sys.which("tmux"))) {
+  cops_tmux(c("new-session", "-d", "-s", "cops-sec-probe",
+              "-x", "80", "-y", "24", "sleep 30"), wait = TRUE)
+  Sys.sleep(0.5)
+  rc <- cops_tmux(c("has-session", "-t", "cops-sec-probe"), wait = TRUE)
+  expect(identical(as.integer(rc), 0L),
+         "pinned tmux socket hosts a spawned console session")
+  cops_tmux(c("kill-session", "-t", "cops-sec-probe"), wait = TRUE)
+  gone <- cops_tmux(c("has-session", "-t", "cops-sec-probe"), wait = TRUE)
+  expect(!identical(as.integer(gone), 0L),
+         "pinned socket teardown reaches the same server")
+} else {
+  message("tmux absent — socket spawn assertions skipped")
+}
+
+zsrc <- paste(readLines("R/zz_console.R", warn = FALSE), collapse = "\n")
+expect(grepl("TMUX_TMPDIR", zsrc, fixed = TRUE),
+       "xterm attach reaches the pinned tmux socket (TMUX_TMPDIR env)")
+oobsrc <- paste(readLines("R/services/oob_service.R", warn = FALSE),
+                collapse = "\n")
+expect(!grepl("mktemp -d /tmp/cops-sol-conf", oobsrc, fixed = TRUE),
+       "SOL credential conf is never staged under /tmp")
+expect(grepl("conf_parent", oobsrc, fixed = TRUE),
+       "SOL launcher stages its conf under console_log_dir")
+expect(grepl("session_exited", oobsrc, fixed = TRUE),
+       "late ipmiconsole exits are classified instead of a silent pane")
+apisrc <- paste(readLines("R/api_client.R", warn = FALSE), collapse = "\n")
+expect(!grepl('system2("tmux"', apisrc, fixed = TRUE),
+       "every api_client tmux call goes through cops_tmux()")
+
 cat("console session security tests: OK\n")
