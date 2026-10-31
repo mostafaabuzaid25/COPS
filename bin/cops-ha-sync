@@ -54,8 +54,11 @@ snapshot_into() { # dst_root
   local dst="$1" tmpdb
   for db in /var/lib/cops/agent-registry.sqlite /var/lib/cops/snapshot-history.sqlite; do
     [ -f "$db" ] || continue
+    # A raw copy of a live WAL database is silently inconsistent — if we
+    # cannot snapshot via .backup the bundle must not pretend to have one.
+    command -v sqlite3 >/dev/null || die "sqlite3 missing — cannot snapshot $db consistently"
     tmpdb="$dst$db"; mkdir -p "$(dirname "$tmpdb")"
-    sqlite3 "$db" ".backup '$tmpdb'" || { say "sqlite backup failed: $db"; rm -f "$tmpdb"; }
+    sqlite3 "$db" ".backup '$tmpdb'" || die "sqlite .backup failed: $db"
   done
   for p in /var/lib/cops-auth /var/lib/cops-ops-state /etc/cops-hpc "$REPO/config"; do
     [ -e "$p" ] || continue
