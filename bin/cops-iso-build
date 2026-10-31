@@ -284,12 +284,16 @@ fi
 MANIFEST="$OUT_DIR/COPS-Appliance-${VER}-x86_64.manifest.json"
 GIT_STATUS_FILE="$WORK/git-status.txt"
 printf '%s\n' "$GIT_STATUS" > "$GIT_STATUS_FILE"
+BUNDLE_RV=""
+[ -f "$ROOTFS/cops-rpms/.releasever" ] && \
+  BUNDLE_RV="$(sed -n 's/^releasever=//p' "$ROOTFS/cops-rpms/.releasever" | head -1)"
 python3 - "$MANIFEST" "$VER" "$GIT_COMMIT" "$GIT_DIRTY" "$CLEAN" \
           "$PAYLOAD_SHA" "$PAYLOAD_BYTES" "$FILE_COUNT" "$BASE_ISO" \
-          "$BASE_SHA256_EXPECT" "$GIT_STATUS_FILE" <<'PY'
+          "$BASE_SHA256_EXPECT" "$GIT_STATUS_FILE" "$BUNDLE_RV" \
+          "$([ -f "$ROOTFS/r-library.tar.gz" ] && echo 1 || echo 0)" <<'PY'
 import json, os, sys, hashlib, datetime
 (manifest, ver, commit, dirty, clean, psha, pbytes, pcount, base,
- base_expect, status_file) = sys.argv[1:]
+ base_expect, status_file, bundle_rv, rlib_present) = sys.argv[1:]
 base_sha = ""
 if base and os.path.isfile(base):
     h = hashlib.sha256()
@@ -332,6 +336,12 @@ doc = {
         "expected_sha256": base_expect or None,
         "sha256_verified": (bool(base_sha) and bool(base_expect)
                             and base_sha == base_expect),
+    },
+    "deps_bundle": {
+        "rpm_closure_present": bool(bundle_rv),
+        "bundle_releasever": bundle_rv or None,
+        "r_library_present": rlib_present == "1",
+        "manifest": "packaging/iso/deps.txt",
     },
 }
 with open(manifest, "w") as f:

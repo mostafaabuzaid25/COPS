@@ -8,10 +8,14 @@
 #         Listed in ks.cfg %packages — anaconda fails the install if one is
 #         absent, which is correct: these are guaranteed on standard media.
 #
-#   rpm:  Packages NOT on the DVD (EPEL or vendor repos).  bin/cops-iso-deps
-#         downloads a full dependency closure into packaging/iso/rpms/ so the
-#         media works offline; post-install installs the bundle via
+#   rpm:  Packages NOT guaranteed on the DVD.  bin/cops-iso-deps downloads a
+#         full dependency closure into packaging/iso/rpms/ so the media
+#         works offline; post-install installs the bundle via
 #         rpm -Uvh --root (never --nodeps — a partial closure fails loudly).
+#         R-core/websockify/novnc are EPEL on both el8 and el9; freeipmi is
+#         el8 BaseOS but EPEL on el9 — bundling covers every target either
+#         way.  The bundle is stamped with .releasever; cops-iso-build
+#         records it in the build manifest.
 #
 #   rlib: R packages vendored into packaging/iso/r-library.tar.gz by
 #         cops-iso-deps --rlib.  Several of these (ipaddress, scico,
