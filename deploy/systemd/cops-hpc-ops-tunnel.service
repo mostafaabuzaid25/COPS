@@ -7,8 +7,15 @@ Description=COPS HPC Operations SSH tunnel to frontend
 # The tunnel is initiated FROM the management node TOWARD the frontend; the frontend needs no
 # SSH access to the management node.  The forwards bind loopback on the frontend so the raw
 # tunnel ports are never publicly reachable — only nginx :COPS_FND_PORT is.
-After=network-online.target
+# HA: only the VIP owner may hold the remote forward (sshd refuses a second bind).
+# cops-ha-agent touches /var/lib/cops-ha/edge-standby on every standby member and
+# removes it on promotion; the condition below makes a standby boot skip the unit
+# instead of stealing the edge from the active member.  On a non-HA deployment
+# the marker never exists and the tunnel runs normally.  Ordering the unit after
+# cops-ha-agent lets the agent write the standby marker before this check runs.
+After=network-online.target cops-ha-agent.service
 Wants=network-online.target
+ConditionPathExists=!/var/lib/cops-ha/edge-standby
 
 [Service]
 Type=simple

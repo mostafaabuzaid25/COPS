@@ -59,7 +59,8 @@ jsonlite::write_json(list(role = "standby", since = 1,
                           witness = list(enabled = FALSE, reachable = FALSE),
                           fence = list(enabled = FALSE, performed = FALSE),
                           sync = list(last_push = 10, last_push_ok = TRUE,
-                                      pending_apply = NULL)),
+                                      pending_apply = NULL),
+                          edge = list(serves = FALSE, tunnel = FALSE)),
                      tf, auto_unbox = TRUE)
 c5 <- cops_ha_config(fake_site(ha_state_file = tf))
 saved <- cops_ha_config; ns <- new.env()
@@ -67,9 +68,12 @@ st2 <- local({ cfg_env <- c5
   cfg <- cfg_env
   pre <- cops_ha_prereqs(cfg)
   s <- cops_ha_read_state(cfg)
-  list(role = s$role, push = s$sync$last_push) })
+  list(role = s$role, push = s$sync$last_push,
+       edge_tunnel = s$edge$tunnel) })
 expect(identical(st2$role, "standby") && st2$push == 10,
        "agent state file deserializes into status fields")
+expect(identical(st2$edge_tunnel, FALSE),
+       "edge.tunnel state surfaces through read_state (standby = no edge)")
 
 # --- election fixture (no system() — the verdict logic under shell-mock) ----
 # Reproduce the daemon's decision table: higher-alive -> standby; none alive
@@ -110,5 +114,21 @@ sync <- paste(readLines("bin/cops-ha-sync"), collapse = "\n")
 expect(grepl(".backup", sync, fixed = TRUE) && grepl("sha256", sync) &&
        grepl("is_self \"$HA_VIP\"", sync, fixed = TRUE),
        "sync uses sqlite .backup + sha256 manifest + standby push guard")
+
+# frontend edge: the reverse tunnel to cops fnd is a VIP-bound resource —
+# only the active member may hold the remote forward (sshd refuses a second
+# bind on the same remote port; a standby holding it would serve ITS backend
+# through the public edge).
+expect(grepl("edge-standby", agent, fixed = TRUE) &&
+       grepl("cops-hpc-ops-tunnel", agent, fixed = TRUE) &&
+       grepl("edge_start", agent) && grepl("edge_stop", agent) &&
+       grepl('"edge":{"serves"', agent, fixed = TRUE),
+       "agent binds the frontend tunnel to VIP ownership + reports it")
+tu <- paste(readLines("deploy/systemd/cops-hpc-ops-tunnel.service"),
+            collapse = "\n")
+expect(grepl("ConditionPathExists=!/var/lib/cops-ha/edge-standby", tu,
+             fixed = TRUE) &&
+       grepl("cops-ha-agent.service", tu, fixed = TRUE),
+       "tunnel unit gated by the standby marker + ordered after ha-agent")
 
 cat("HA tests: OK\n")

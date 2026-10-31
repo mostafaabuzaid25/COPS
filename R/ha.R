@@ -139,6 +139,8 @@ cops_ha_status <- function() {
     sync       = list(last_push = st$sync$last_push %||% NULL,
                       last_push_ok = st$sync$last_push_ok %||% NULL,
                       pending_apply = st$sync$pending_apply %||% NULL),
+    edge       = list(serves = st$edge$serves %||% NULL,
+                      tunnel = st$edge$tunnel %||% NULL),
     prereqs    = pre,
     agent_running = agent_fresh,
     state_age_s = if (is.null(st)) NULL else round(st$.age_s, 1)

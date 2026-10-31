@@ -96,6 +96,23 @@ drop_vip() {
   [ -n "$dev" ] && ip addr del "$HA_VIP/$HA_VIP_CIDR" dev "$dev" 2>/dev/null
   say "VIP $HA_VIP released"
 }
+# --- frontend edge (reverse tunnel -> cops fnd) --------------------------------
+# The frontend nginx proxies cops.case.edu -> 127.0.0.1:$tunnel_remote (a reverse
+# sshd forward dialed by cops-hpc-ops-tunnel).  sshd refuses a second forward on
+# the same remote port, so only the VIP owner may ever run the tunnel — a standby
+# holding it would serve ITS backend through the public edge.  The unit is also
+# gated by ConditionPathExists=!$EDGE_STANDBY_FILE so a standby boot never grabs
+# the forward; the marker is a fixed contract with the tunnel unit's
+# ConditionPathExists (it must NOT follow a custom ha_sync_dir).
+EDGE_STANDBY_FILE="/var/lib/cops-ha/edge-standby"
+edge_hold()    { [ -f "$EDGE_STANDBY_FILE" ] && return 0
+                 mkdir -p "$(dirname "$EDGE_STANDBY_FILE")"; : >"$EDGE_STANDBY_FILE"; }
+edge_release() { rm -f "$EDGE_STANDBY_FILE"; }
+edge_stop()    { edge_hold; systemctl stop cops-hpc-ops-tunnel >/dev/null 2>&1 || true; }
+edge_start()   { edge_release
+                 systemctl restart cops-hpc-ops-tunnel cops-hpc-ops-websockify \
+                   >/dev/null 2>&1 || true; }
+
 fence_member() { # best-effort STONITH via the member's drac-<host> BMC
   [ "$HA_FENCE" = "TRUE" ] || return 2
   local bmc="drac-$1" bip cred
@@ -128,6 +145,7 @@ write_state() { # atomic json — R/ha.R is the reader
  "witness":{"enabled":$([ -n "$HA_WITNESS" ] && echo true || echo false),"reachable":$WITNESS_OK},
  "fence":{"enabled":$([ "$HA_FENCE" = "TRUE" ] && echo true || echo false),"performed":$FENCE_DONE},
  "sync":{"last_push":${SYNC_LAST_PUSH:-null},"last_push_ok":${SYNC_OK:-null},"pending_apply":${PENDING_APPLY:-null}},
+ "edge":{"serves":$([ "$ROLE" = active ] && echo true || echo false),"tunnel":${TUNNEL_ACTIVE:-false}},
  "vip":"$HA_VIP","owns_vip":$OWNS_VIP,"uptime_s":$(( $(date +%s) - START_TS ))}
 EOF
   chmod 600 "$tmp"; mv "$tmp" "$HA_STATE_FILE"
@@ -164,6 +182,7 @@ apply_promotion() {
   own_vip || return 1
   systemctl restart cops-hpc-ops-shiny cops-hpc-ops-api cops-hpc-ops-refresh \
     >/dev/null 2>&1 || true
+  edge_start
   ROLE_SINCE=$(date +%s); FENCE_DONE=false
 }
 
@@ -189,7 +208,7 @@ LAST_TRANSITION=0; VERDICT_STREAK=0; LAST_VERDICT=""
 QUORUM_OK=true; WITNESS_OK=false; FENCE_DONE=false; OWNS_VIP=false
 have_ip "$HA_VIP" && { ROLE=active; OWNS_VIP=true; }
 
-$DEMOTE && { drop_vip; ROLE=standby; }
+$DEMOTE && { edge_stop; drop_vip; ROLE=standby; }
 
 while true; do
   res=$(eval_once); verdict=${res%%|*}; higher=${res##*|}
@@ -209,7 +228,17 @@ while true; do
     apply_promotion && { ROLE=active; OWNS_VIP=true; LAST_TRANSITION=$now; }
   elif [ "$verdict" = standby ] && [ "$ROLE" = active ] && [ "$can_shift" = 1 ]; then
     say "DEMOTING to standby (higher-priority alive=$higher quorum_ok=$QUORUM_OK)"
-    drop_vip; ROLE=standby; OWNS_VIP=false; LAST_TRANSITION=$now
+    edge_stop; drop_vip; ROLE=standby; OWNS_VIP=false; LAST_TRANSITION=$now
+  fi
+  # keep the edge marker honest every cycle: only the VIP owner may run the
+  # frontend tunnel; reclaim it on a standby that somehow still holds it.
+  TUNNEL_ACTIVE=false
+  systemctl is-active --quiet cops-hpc-ops-tunnel 2>/dev/null && TUNNEL_ACTIVE=true
+  if [ "$ROLE" = active ]; then edge_release
+  else edge_hold
+    $TUNNEL_ACTIVE \
+      && { systemctl stop cops-hpc-ops-tunnel; say "edge tunnel stopped (standby)"
+           TUNNEL_ACTIVE=false; }
   fi
   OWNS_VIP=false; have_ip "$HA_VIP" && OWNS_VIP=true
   write_state

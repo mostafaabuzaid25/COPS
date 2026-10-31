@@ -48,6 +48,40 @@ scheduled state replication from the active member to the standbys.
 - **No auto give-back.** A standby that promotes stays active until it
   dies or an operator runs `cops-ha-agent --demote` on it — the higher
   member's return does not rip the VIP away mid-use.
+- **Public edge follows the VIP.** The frontend (nginx on `fnd`, e.g.
+  cops.case.edu) proxies to `127.0.0.1:$tunnel_port` — a reverse sshd
+  forward dialed by `cops-hpc-ops-tunnel` *on the management node*.
+  sshd refuses a second forward on the same remote port, so the tunnel
+  is a VIP-bound resource: `cops-ha-agent` starts it on promotion,
+  stops it on demotion, and reclaims it on any standby that somehow
+  holds it. Failover flap ≈ tunnel re-dial time (`RestartSec` 10 s +
+  connect). The frontend itself is unchanged — it always proxies to
+  its own loopback; whichever member owns the VIP is who answers.
+
+## Frontend edge mechanics
+
+- **Standby marker.** The agent keeps `/var/lib/cops-ha/edge-standby`
+  present on every standby and absent on the active. The file path is
+  a fixed contract with `cops-hpc-ops-tunnel.service`'s
+  `ConditionPathExists=!/var/lib/cops-ha/edge-standby` — it does **not**
+  follow a custom `ha_sync_dir`. The unit is also ordered `After=
+  cops-ha-agent.service`, so a standby boot skips the tunnel instead
+  of stealing the remote forward from the active member. On non-HA
+  deployments the marker never exists and the tunnel runs normally.
+- **Self-healing.** Every cycle the standby branch also stops a running
+  `cops-hpc-ops-tunnel` — an operator who force-starts it on a standby
+  loses it again within one `ha_interval_s`.
+- **State visibility.** The agent state JSON reports
+  `edge:{serves,tunnel}`; `cops-ha-status` and the setup wizard show
+  "Public edge — served here / by the active member / VIP held, tunnel
+  down". `tunnel` is the live `systemctl is-active` fact, not a claim.
+- **Decommissioning HA.** Removing a member from HA means removing
+  `/var/lib/cops-ha` entirely — a stale `edge-standby` marker would
+  otherwise keep that host's tunnel skipped forever.
+- **Frontend install.** The nginx vhost is `deploy/nginx/cops-ssl.conf`
+  (install on `fnd`); it needs `proxy-secret.inc` + the site TLS cert.
+  sshd on `fnd` must accept the management node's `COPS_TUNNEL_KEY`
+  for `root` — the forward binds loopback only, no `GatewayPorts`.
 
 ## Configuration (config/site.yml)
 
@@ -87,9 +121,13 @@ ha_sync_key: /root/.ssh/cops-ha-sync
    `--push-force` is the bootstrap escape).
 4. Set `ha_enabled: true` in `config/site.yml` on **every** member.
 5. `systemctl daemon-reload && systemctl enable --now cops-ha-agent
-   cops-ha-sync.timer` on every member.
+   cops-ha-sync.timer` on every member. Also enable
+   `cops-hpc-ops-tunnel` on every member — its condition gate makes it
+   a no-op on standbys, so enabling it cluster-wide is correct and
+   keeps the edge ready for failover.
 6. Verify: `cops-ha-status` / setup wizard step 7 shows role, quorum,
-   member health, last push. The VIP should sit on member[0].
+   member health, last push, and the public edge holder. The VIP
+   (and `edge.tunnel`) should sit on member[0].
 
 ## Operator actions
 

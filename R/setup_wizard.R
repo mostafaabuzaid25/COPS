@@ -1070,7 +1070,14 @@ cops_setup_wizard_server <- function(input, output, session,
       if (isTRUE(live$agent_running))
         div(class = "cops-control-grid",
             cops_kv("Role", cops_or_dash(live$role, "unknown")),
-            cops_kv("VIP owned here", if (isTRUE(live$owns_vip)) "yes" else "no")),
+            cops_kv("VIP owned here", if (isTRUE(live$owns_vip)) "yes" else "no"),
+            cops_kv("Public edge", if (isTRUE(live$edge$tunnel))
+                      "served here (tunnel up)"
+                    else if (identical(live$role, "active"))
+                      "VIP held — tunnel down (check cops-hpc-ops-tunnel)"
+                    else if (!is.null(live$edge$tunnel))
+                      "served by the active member"
+                    else "unknown")),
       if (length(ha$recommended))
         tagList(p(class = "cops-muted", "Recommended, not blocking:"),
                 tags$ul(lapply(ha$recommended, function(r) tags$li(r)))))
