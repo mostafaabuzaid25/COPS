@@ -1,0 +1,49 @@
+# =============================================================================
+# COPS Appliance — dependency manifest (single source of truth)
+#
+# Three groups, consumed by bin/cops-iso-deps (fetch/verify) and
+# packaging/iso/post-install.sh (install-time preflight):
+#
+#   dvd:  OS packages carried on the EL9 install DVD (BaseOS + AppStream).
+#         Listed in ks.cfg %packages — anaconda fails the install if one is
+#         absent, which is correct: these are guaranteed on standard media.
+#
+#   rpm:  Packages NOT on the DVD (EPEL or vendor repos).  bin/cops-iso-deps
+#         downloads a full dependency closure into packaging/iso/rpms/ so the
+#         media works offline; post-install installs the bundle via
+#         rpm -Uvh --root (never --nodeps — a partial closure fails loudly).
+#
+#   rlib: R packages vendored into packaging/iso/r-library.tar.gz by
+#         cops-iso-deps --rlib.  Several of these (ipaddress, scico,
+#         processx, sodium, knitr, ...) have no RPM build in any repo, so a
+#         vendored site-library is the only offline path.  The archive
+#         untars onto /usr/lib64/R/library inside the target.
+#
+# Binary-to-package evidence:
+#   freeipmi          -> bmc-info ipmi-sensors ipmi-sel ipmi-fru ipmi-chassis
+#                        ipmi-dcmi ipmipower ipmiconsole  (OOB control plane)
+#   python3-websockify-> /usr/bin/websockify             (console proxy unit)
+#   novnc             -> /usr/share/novnc                (websockify --web dir)
+#   net-snmp-utils    -> snmpget snmpwalk snmpbulkwalk   (SNMP collectors)
+#   git               -> deployment-backup bundles, provenance stamps
+#   tmux              -> interactive ops sessions
+#   openssh-clients   -> ssh (tunnel unit, OOB fallbacks)
+#   sqlite            -> sqlite3 CLI (state/db tooling)
+#   logrotate         -> packaging/logrotate.d config shipping
+#   chrony            -> clock sync: TLS/cert validity requires sane time
+#
+# NOT dependencies (verified):
+#   node*             -> cops-ui-verify only (dev-time browser harness)
+#   slurm-*           -> API-first via head-node exporter HTTP API
+#   ipmitool/pdsh     -> retired/banned; FreeIPMI OOB only
+#   R packages carry their transitive deps inside the vendored archive.
+# =============================================================================
+
+dvd: git jq tmux net-snmp-utils openssh-clients logrotate chrony \
+     tar gzip openssl curl sqlite python3 rsync iproute sudo \
+     firewalld shadow-utils passwd
+
+rpm: R-core freeipmi python3-websockify novnc
+
+rlib: shiny DBI RSQLite jsonlite ggplot2 dplyr data.table processx \
+      sodium openssl knitr ipaddress scico viridisLite colorspace htmltools
