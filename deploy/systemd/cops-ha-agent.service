@@ -1,0 +1,19 @@
+[Unit]
+Description=COPS HA election daemon (active/standby + VIP)
+After=network-online.target cops-hpc-ops-shiny.service
+Wants=network-online.target
+# Only meaningful when site.yml ha_enabled + ha_members + ha_vip are set;
+# the daemon exits fast and honestly when unconfigured.
+ConditionPathExists=/opt/COPS/config/site.yml
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=-/etc/cops/cops.env
+Environment=COPS_APP_DIR=/opt/COPS
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-ha-agent'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# =============================================================================
+# bin/cops-ha-bootstrap — one-shot HA wire-up for the cluster members
+#
+#   cops-ha-bootstrap [--key path]
+#
+# Idempotent.  On EACH member it:
+#   1. generates an ed25519 sync key (site.yml ha_sync_key, default
+#      /root/.ssh/cops-ha-sync) if absent
+#   2. installs this member's pubkey into every OTHER member's
+#      authorized_keys (root ssh must already work interactively or via
+#      the operator's own keys — same trust model as pdcp)
+#   3. creates the sync_dir on every member
+#   4. smoke-tests ssh from here to each member with the sync key
+#
+# It does NOT enable/start units — the operator reviews site.yml and runs
+# `systemctl enable --now cops-ha-agent cops-ha-sync.timer` on each member
+# when ready (documented in docs/ha.md).
+# =============================================================================
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+REPO="${COPS_REPO:-/opt/COPS}"
+KEY="${COPS_HA_SYNC_KEY:-/root/.ssh/cops-ha-sync}"
+SYNC_DIR="${COPS_HA_SYNC_DIR:-/var/lib/cops-ha}"
+say() { echo "[cops-ha-bootstrap] $*"; }
+die() { say "FATAL: $*"; exit 1; }
+for a in "$@"; do case "$a" in --key) shift; KEY="$1";; -h|--help) sed -n '2,22p' "$0"; exit 0;; esac; done
+
+MEMBERS=$(Rscript --vanilla - "$REPO" <<'RSCRIPT' 2>/dev/null
+args <- commandArgs(trailingOnly = TRUE); setwd(args[1])
+source("R/site.R"); source("R/utils.R"); source("R/ha.R")
+cat(paste(cops_ha_config()$members, collapse = " "))
+RSCRIPT
+)
+[ -n "$MEMBERS" ] || die "no ha_members in site.yml"
+
+is_self() {
+  local m="$1" ip; ip=$(getent hosts "$m" 2>/dev/null | awk '{print $1}' | head -1); m=${ip:-$m}
+  ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -qx "$m" \
+    || [ "$1" = "$(hostname -s)" ]
+}
+
+[ -f "$KEY" ] || { ssh-keygen -t ed25519 -N "" -C cops-ha-sync -f "$KEY" >/dev/null \
+  && say "generated $KEY"; }
+PUB=$(cat "$KEY.pub")
+mkdir -p "$SYNC_DIR/incoming" && chmod 700 "$SYNC_DIR" "$SYNC_DIR/incoming"
+grep -qxF "$PUB" /root/.ssh/authorized_keys 2>/dev/null \
+  || { echo "$PUB" >> /root/.ssh/authorized_keys; say "self-authorized"; }
+
+for m in $MEMBERS; do
+  is_self "$m" && continue
+  say "wiring $m ..."
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "$m" \
+      "mkdir -p /root/.ssh '$SYNC_DIR/incoming'; chmod 700 /root/.ssh '$SYNC_DIR' '$SYNC_DIR/incoming';
+       grep -qxF '$PUB' /root/.ssh/authorized_keys 2>/dev/null || echo '$PUB' >> /root/.ssh/authorized_keys" \
+    || { say "  $m UNREACHABLE — rerun after the node is up"; continue; }
+  ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
+      "$m" "test -d '$SYNC_DIR/incoming'" \
+    && say "  $m sync key OK" || say "  $m key accepted but check failed"
+done
+say "done — edit site.yml ha_* on each member, then enable the units"

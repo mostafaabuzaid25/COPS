@@ -78,6 +78,17 @@ ssh_timeout: 180
 # setup wizard replaces these with the real management fabric values.
 mgmt_edge: "https://127.0.0.1:3836"
 mgmt_ip: "127.0.0.1"
+# --- High availability (docs/ha.md) -------------------------------------
+# active/standby across the ordered ha_members list; VIP = current active.
+# Enable on EACH member only after bin/cops-ha-bootstrap has wired the
+# sync key + dirs everywhere.
+ha_enabled: false
+ha_members: []               # e.g. [cops-mgm1, cops-mgm2, cops-mgm3]
+ha_vip: ""                   # free IP on the members' subnet
+ha_vip_cidr: 24
+ha_quorum: "majority"        # majority|none
+ha_fence: false              # opt-in BMC STONITH of dead members
+ha_probe_port: 3838
 mgmt_priv_domain: "priv.local"
 
 node_hosts_file: "/opt/COPS/config/node_hosts.json"

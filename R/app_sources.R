@@ -31,6 +31,7 @@ COPS_R_SOURCES <- c(
 "R/auth_sessions.R",
 "R/auth_audit.R",
 "R/utils.R",
+"R/ha.R",
 "R/display_labels.R",
 "R/auth_access.R",
 "R/auth_password.R",

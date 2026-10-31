@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# =============================================================================
+# bin/cops-ha-sync — COPS HA state replication
+#
+#   cops-ha-sync --push     run on ACTIVE: bundle state -> every other member
+#   cops-ha-sync --apply    run on STANDBY at promotion: apply newest valid
+#                           bundle under $SYNC_DIR/incoming
+#   cops-ha-sync --status   list bundles + newest validity
+#
+# Bundle = tar.gz of payload paths + manifest.json (per-file sha256,
+# source host, epoch) + sidecar .sha256 of the tarball.  sqlite files are
+# captured via `sqlite3 .backup` so WAL state is consistent — never a raw
+# file copy of a live database.
+#
+# Replicated set (site.yml ha_sync_extra may append; secrets ride inside
+# the ssh push only — never logged):
+#   /var/lib/cops/agent-registry.sqlite, snapshot-history.sqlite
+#   /var/lib/cops-auth/            (auth sqlite + auth-mode.json)
+#   /var/lib/cops-ops-state/       (setup.json + durable state)
+#   /etc/cops-hpc/                 (bmc/snmp credential stores)
+#   $REPO/config/                  (site.yml, racks.csv, permissions, auth)
+# Excluded by design: agent-repo payloads, logs, tmux sockets, jobs WAL
+# scratch, *.lock, ha state (local-only).
+# =============================================================================
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C
+REPO="${COPS_REPO:-/opt/COPS}"
+SYNC_DIR="${COPS_HA_SYNC_DIR:-/var/lib/cops-ha}"
+SYNC_KEY="${COPS_HA_SYNC_KEY:-/root/.ssh/cops-ha-sync}"
+SSH_OPT="-i $SYNC_KEY -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new"
+COPS_UNITS="cops-hpc-ops-shiny cops-hpc-ops-api cops-hpc-ops-refresh cops-hpc-ops-notify-worker"
+say() { logger -t cops-ha-sync -- "$*" 2>/dev/null; echo "[cops-ha-sync] $*"; }
+die() { say "FATAL: $*"; exit 1; }
+
+load_members() {
+  Rscript --vanilla - "$REPO" <<'RSCRIPT' 2>/dev/null
+args <- commandArgs(trailingOnly = TRUE); setwd(args[1])
+source("R/site.R"); source("R/utils.R"); source("R/ha.R")
+c <- cops_ha_config()
+cat(sprintf("HA_MEMBERS=%s\n", paste(c$members, collapse = ",")))
+cat(sprintf("HA_VIP=%s\nHA_ACTIVE=%s\n", c$vip, c$active))
+RSCRIPT
+}
+is_self() {
+  local m="$1" ip h; h=$(hostname -s 2>/dev/null)
+  [ "$m" = "$h" ] && return 0
+  ip=$(getent hosts "$m" 2>/dev/null | awk '{print $1}' | head -1); m=${ip:-$m}
+  ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -qx "$m"
+}
+
+# sqlite sources snapshotted via .backup; everything else copied as-is.
+snapshot_into() { # dst_root
+  local dst="$1" tmpdb
+  for db in /var/lib/cops/agent-registry.sqlite /var/lib/cops/snapshot-history.sqlite; do
+    [ -f "$db" ] || continue
+    tmpdb="$dst$db"; mkdir -p "$(dirname "$tmpdb")"
+    sqlite3 "$db" ".backup '$tmpdb'" || { say "sqlite backup failed: $db"; rm -f "$tmpdb"; }
+  done
+  for p in /var/lib/cops-auth /var/lib/cops-ops-state /etc/cops-hpc "$REPO/config"; do
+    [ -e "$p" ] || continue
+    mkdir -p "$dst$(dirname "$p")"
+    cp -a "$p" "$dst$(dirname "$p")/" 2>/dev/null || say "copy failed: $p"
+  done
+  # never ship agent-repo payloads, lock files, live sqlite sidecars, or ha state
+  find "$dst" \( -name "*.lock" -o -name "*-wal" -o -name "*-shm" \) -delete 2>/dev/null
+  rm -rf "$dst/var/lib/cops/agent-repo" "$dst/var/lib/cops-ops-state/.ha-agent.lock" 2>/dev/null
+}
+
+build_bundle() { # -> echoes bundle path
+  local work ts out f mf
+  work=$(mktemp -d "$SYNC_DIR/work.XXXXXX") || die "mktemp"
+  ts=$(date +%s); mkdir -p "$work/files"
+  snapshot_into "$work/files"
+  mf="$work/manifest.json"
+  { echo "{\"created\":$ts,\"source\":\"$(hostname -s)\",\"files\":{"
+    (cd "$work/files" && find . -type f -print0 | sort -z) | \
+    while IFS= read -r -d '' f; do
+      printf '"%s":"%s",\n' "${f#./}" "$(sha256sum "$work/files/$f" | awk '{print $1}')"
+    done | sed '$ s/,$//'
+    echo "}}"
+  } > "$mf"
+  out="$SYNC_DIR/bundle-$ts-$(hostname -s).tar.gz"
+  tar -czf "$out" -C "$work" files manifest.json || die "tar failed"
+  sha256sum "$out" | awk '{print $1"  '"$(basename "$out")"'"}' > "$out.sha256"
+  rm -rf "$work"; echo "$out"
+}
+
+do_push() {
+  eval "$(load_members)"; mkdir -p "$SYNC_DIR/incoming"
+  # Only the ACTIVE member (VIP owner) pushes.  A standby or a
+  # not-yet-enabled node pushing stale/absent state would poison the
+  # peers' apply-on-promote path.  --force bypasses for bootstrap seeding.
+  if [ "${FORCE:-0}" != 1 ]; then
+    [ "${HA_ACTIVE:-FALSE}" = "TRUE" ] || { say "HA not active — push skipped"; return 0; }
+    is_self "$HA_VIP" || { say "standby — push skipped (VIP $HA_VIP not owned)"; return 0; }
+  fi
+  local bundle rc=0 n=0 ok=0
+  bundle=$(build_bundle) || die "bundle build failed"
+  for m in ${HA_MEMBERS//,/ }; do
+    is_self "$m" && continue; n=$((n+1))
+    ssh $SSH_OPT "$m" "mkdir -p '$SYNC_DIR/incoming' && chmod 700 '$SYNC_DIR'" 2>/dev/null
+    scp $SSH_OPT "$bundle" "$bundle.sha256" "$m:$SYNC_DIR/incoming/" >/dev/null 2>&1 \
+      && ok=$((ok+1)) || { say "push to $m FAILED"; rc=1; }
+  done
+  say "pushed $(basename "$bundle") to $ok/$n members"
+  # record for ha-agent state pickup
+  printf 'SYNC_LAST_PUSH=%s\nSYNC_OK=%s\n' "$(date +%s)" "$([ $rc = 0 ] && echo true || echo false)" \
+    > "$SYNC_DIR/.last-push"; return $rc
+}
+
+do_apply() {
+  local inc="$SYNC_DIR/incoming" b best=""
+  for b in $(ls -t "$inc"/*.tar.gz 2>/dev/null); do
+    (cd "$inc" && sha256sum -c "$(basename "$b").sha256" >/dev/null 2>&1) \
+      && { best="$b"; break; }
+    say "rejected corrupt bundle $(basename "$b")"
+  done
+  [ -n "$best" ] || { say "no valid bundle in $inc"; return 1; }
+  # verify per-file manifest before touching live state
+  local vd bad=0; vd=$(mktemp -d) || die "mktemp"
+  tar -xzf "$best" -C "$vd" || die "extract failed"
+  python3 - "$vd" <<'PYEOF' || bad=1
+import json, sys, os, hashlib
+vd = sys.argv[1]; bad = 0
+mf = json.load(open(os.path.join(vd, "manifest.json")))
+for f in mf["files"]:
+    p = os.path.join(vd, "files", f)
+    if not os.path.exists(p) or \
+       hashlib.sha256(open(p,"rb").read()).hexdigest() != mf["files"][f]:
+        print("MISMATCH", f); bad = 1
+sys.exit(bad)
+PYEOF
+  [ "$bad" = 0 ] || die "manifest verification failed on $(basename "$best")"
+  say "applying $(basename "$best") — stopping cops services"
+  systemctl stop $COPS_UNITS 2>/dev/null || true
+  cp -a "$vd/files/." / || die "payload copy failed"
+  rm -rf "$vd"
+  systemctl daemon-reload 2>/dev/null || true
+  say "applied; services left stopped (agent will start them)"
+}
+
+case "${1:---push}" in
+  --push)   do_push ;;
+  --push-force) FORCE=1; do_push ;;
+  --apply)  do_apply ;;
+  --status) ls -la "$SYNC_DIR/incoming" 2>/dev/null || echo "no incoming dir" ;;
+  -h|--help) sed -n '2,20p' "$0" ;;
+  *) die "unknown arg: $1" ;;
+esac

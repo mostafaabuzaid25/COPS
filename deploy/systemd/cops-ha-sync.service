@@ -1,0 +1,12 @@
+[Unit]
+Description=COPS HA state replication push (active -> standbys)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/COPS/config/site.yml
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/cops/cops.env
+Environment=COPS_APP_DIR=/opt/COPS
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-ha-sync --push'
