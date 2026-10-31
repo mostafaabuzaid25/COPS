@@ -120,11 +120,17 @@ cops_ha_status <- function() {
           else if (is.null(st) || !nzchar(cops_or_dash(st$role, ""))) {
             if (owns) "active" else "unknown"
           } else cops_or_dash(st$role, "unknown")
+  self_idx <- st$self_index %||% NULL
+  self_name <- if (is.numeric(self_idx) &&
+                   self_idx >= 0 && self_idx < length(cfg$members))
+    cfg$members[self_idx + 1L] else NULL
   list(
     enabled    = cfg$active,
     configured = cfg$configured,
     available  = cfg$active && agent_fresh,
     role       = role,
+    self       = self_name,
+    self_index = self_idx,
     owns_vip   = owns,
     vip        = if (nzchar(cfg$vip)) cfg$vip else NULL,
     members    = cfg$members,

@@ -312,6 +312,13 @@ COPS_CAPABILITY_REGISTRY <- list(
        browser_test = "cops-ui-verify:setup"),
   # API health diagnostics — in-process metrics + dependency probes
   # (Config → API Health).  Mirrors the config:admin /api/v1/metrics route.
+  # Management-cluster (HA) view — Config > Cluster.  Read-only member/
+  # quorum/VIP/edge status from the local ha-agent; never a control plane.
+  list(id = "ha.cluster.view",  user_facing = TRUE,
+       permission = "config.admin",
+       ui_surface = "config/cluster",
+       control = "ha_cluster_body",
+       browser_test = "cops-ui-verify:config"),
   list(id = "api.health.view",  user_facing = TRUE,
        permission = "config.admin",
        ui_surface = "config/api-health",

@@ -91,12 +91,22 @@ scheduled state replication from the active member to the standbys.
   `ngx_stream_module` (`libnginx-mod-stream` on Ubuntu) and a top-level
   `stream { include /etc/nginx/stream.d/*.conf; }` block.
 - **Member → frontend reachability.** The tunnel ssh must route from each
-  member to `fnd`. If members sit on a different subnet behind a
-  dual-homed gateway (e.g. hpcmgmt1 `207.215` ↔ `223.215`), prefer real
-  routing: `ip_forward` on the gateway + a return route on `fnd`
-  (`192.168.192.0/20 via <gateway-on-fnd-net>`, netplan `routes:`).
-  As a fallback `bin/cops-tunnel-start` honours `COPS_FND_JUMP=user@hop`
-  (ssh `ProxyJump` — the `-R` binds still land on `fnd`).
+  member to `fnd`.  Production keeps this **self-contained in-cluster** —
+  no runtime dependency on any external router or provisioning host:
+  - *Ops-fabric leg.* Each member bonds its high-bandwidth NICs into
+    `bond0` (NetworkManager, `mode=active-backup`, `miimon=100`) with a
+    static address on the frontend's L2 (`192.168.208.0/20` fabric —
+    fnd `192.168.216.44`): mgm1 `192.168.216.240` (one 25G member),
+    mgm3 `192.168.216.242` (four 25G members).  The tunnel then dials
+    `fnd` directly on-fabric — hpcmgmt1 is out of the data path entirely.
+  - *In-cluster jump.* A member with no ops-fabric cabling (mgm2 — its
+    25G ports sit on the compute fabric, a different L2) sets
+    `COPS_FND_JUMP=root@<member-on-fabric>` in `cops.env`; ssh
+    `ProxyJump` hops through a surviving member — exactly the quorum
+    case in which mgm2 can legally be active (mgm1 dead ⇒ mgm3 alive).
+  - *Routed alternative.* A real gateway (`ip_forward` + a static
+    return route on `fnd`) also works, but makes that router part of
+    the edge path — the in-cluster model is preferred for isolation.
 
 ## Configuration (config/site.yml)
 

@@ -142,4 +142,75 @@ expect(grepl("stream", edge_conf) && grepl("3836", edge_conf) &&
        grepl("8389", edge_conf),
        "frontend stream passthrough for the agent edge exists")
 
+# --- cluster view (Proxmox-style member table) -------------------------------
+# Status drives cops_ha_cluster_ui: self marked, peers probe-truth only,
+# roles/VIP/edge never fabricated for members this node cannot observe.
+library(shiny)
+source("R/ui_components.R"); source("R/ha_cluster_ui.R")
+site_bak <- cops_site
+cops_site <- function() fake_site(ha_state_file = tf)
+jsonlite::write_json(list(
+  role = "active", since = 1, quorum_ok = TRUE, owns_vip = TRUE,
+  members = list("cops-mgm1" = list(alive = TRUE,  idx = 0L),
+                 "cops-mgm2" = list(alive = FALSE, idx = 1L),
+                 "cops-mgm3" = list(alive = TRUE,  idx = 2L)),
+  self_index = 0L, vip = "192.168.196.142",
+  witness = list(enabled = FALSE, reachable = FALSE),
+  fence = list(enabled = TRUE, performed = FALSE),
+  sync = list(last_push = 1760000000, last_push_ok = TRUE,
+              pending_apply = FALSE),
+  edge = list(serves = TRUE, tunnel = TRUE),
+  uptime_s = 600),
+  path = tf, auto_unbox = TRUE)
+owns_bak <- cops_ha_owns_vip
+cops_ha_owns_vip <- function(cfg = NULL) TRUE
+html <- paste(capture.output(print(cops_ha_cluster_ui())), collapse = "\n")
+expect(grepl("this node", html, fixed = TRUE) &&
+       grepl("quorate", html, fixed = TRUE) &&
+       grepl("2/3 online", html, fixed = TRUE) &&
+       grepl("served here (tunnel up)", html, fixed = TRUE) &&
+       grepl("standby", html, fixed = TRUE),
+       "active-member cluster view: self marked, peers=standby, edge served")
+# standby view: peers can never be labelled — role shows 'member', no VIP claim
+jsonlite::write_json(list(
+  role = "standby", since = 1, quorum_ok = TRUE, owns_vip = FALSE,
+  members = list("cops-mgm1" = list(alive = TRUE, idx = 0L),
+                 "cops-mgm2" = list(alive = TRUE, idx = 1L),
+                 "cops-mgm3" = list(alive = TRUE, idx = 2L)),
+  self_index = 1L, vip = "192.168.196.142",
+  witness = list(enabled = FALSE, reachable = FALSE),
+  fence = list(enabled = FALSE, performed = FALSE),
+  sync = list(last_push = NULL, last_push_ok = NULL,
+              pending_apply = TRUE),
+  edge = list(serves = FALSE, tunnel = FALSE), uptime_s = 60),
+  path = tf, auto_unbox = TRUE)
+cops_ha_owns_vip <- function(cfg = NULL) FALSE
+html <- paste(capture.output(print(cops_ha_cluster_ui())), collapse = "\n")
+expect(grepl("served by the active member", html, fixed = TRUE) &&
+       grepl("probe ok", html, fixed = TRUE) &&
+       grepl("applies on promote", html, fixed = TRUE) &&
+       grepl("3/3 online", html, fixed = TRUE) &&
+       !grepl("quorum lost", html, fixed = TRUE),
+       "standby cluster view: peer reachability only, no fabricated roles")
+# quorum lost banner + unreachable peers
+jsonlite::write_json(list(
+  role = "standby", since = 1, quorum_ok = FALSE, owns_vip = FALSE,
+  members = list("cops-mgm1" = list(alive = TRUE,  idx = 0L),
+                 "cops-mgm2" = list(alive = FALSE, idx = 1L),
+                 "cops-mgm3" = list(alive = FALSE, idx = 2L)),
+  self_index = 0L, vip = "192.168.196.142",
+  edge = list(serves = FALSE, tunnel = FALSE), uptime_s = 5),
+  path = tf, auto_unbox = TRUE)
+html <- paste(capture.output(print(cops_ha_cluster_ui())), collapse = "\n")
+expect(grepl("quorum lost", html, fixed = TRUE) &&
+       grepl("1/3 online", html, fixed = TRUE) &&
+       grepl("Quorum lost", html, fixed = TRUE),
+       "quorum-lost view: banner + member count honest")
+# standalone renders the empty state, never a fake cluster
+cops_site <- function() list()
+html <- paste(capture.output(print(cops_ha_cluster_ui())), collapse = "\n")
+expect(grepl("standalone management node", html, fixed = TRUE),
+       "unconfigured deployment shows honest standalone empty state")
+cops_site <- site_bak; cops_ha_owns_vip <- owns_bak
+
 cat("HA tests: OK\n")
