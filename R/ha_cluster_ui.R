@@ -14,8 +14,8 @@ cops_ha_state_pill <- function(text, kind = "neutral") {
 
 #' One-shot formatting: "12s" style heartbeat ages, honest for NULL.
 cops_ha_age <- function(secs) {
-  s <- suppressWarnings(as.numeric(secs %||% NA_real_))
-  if (is.na(s) || !is.finite(s)) return("unknown")
+  s <- if (length(secs)) suppressWarnings(as.numeric(secs)) else NA_real_
+  if (length(s) == 0L || is.na(s) || !is.finite(s)) return("unknown")
   if (s < 1) "just now"
   else if (s < 90) sprintf("%ds", round(s))
   else sprintf("%dm %ds", floor(s / 60), round(s %% 60))
@@ -46,20 +46,19 @@ cops_ha_cluster_ui <- function() {
     h <- health[[m]]
     isTRUE(h$alive %||% FALSE)
   }, logical(1)))
-  self_idx <- suppressWarnings(as.integer(st$self_index %||% -1L))
-  self_name <- if (self_idx >= 0 && self_idx < length(members))
-    members[self_idx + 1L] else NULL
+  self_name <- st$self
 
   quorum_pill <- if (isTRUE(st$quorum_ok))
     cops_ha_state_pill("quorate", "good")
   else if (identical(st$quorum_ok, FALSE))
     cops_ha_state_pill("quorum lost", "bad")
-  else cops_ha_state_pill("quorum unknown", "muted")
+  else cops_ha_state_pill("quorum unknown", "neutral")
 
+  edge_reported <- length(st$edge$serves) > 0 || length(st$edge$tunnel) > 0
   edge_text <- if (isTRUE(st$edge$tunnel)) "served here (tunnel up)"
-    else if (identical(st$role, "active"))
+    else if (identical(st$role, "active") && edge_reported)
       "VIP held — tunnel down (check cops-hpc-ops-tunnel)"
-    else if (!is.null(st$edge$serves))
+    else if (length(st$edge$serves))
       "served by the active member"
     else "unknown"
 
@@ -78,7 +77,7 @@ cops_ha_cluster_ui <- function() {
       else "?"
     edge_txt <- if (is_self) {
       if (isTRUE(st$edge$tunnel)) "serving"
-      else if (identical(st$role, "active")) "tunnel down"
+      else if (identical(st$role, "active") && edge_reported) "tunnel down"
       else "—"
     } else if (identical(st$role, "active") && alive) "—"
       else "?"
@@ -87,7 +86,7 @@ cops_ha_cluster_ui <- function() {
       else "unreachable"
     tags$tr(
       tags$td(tagList(m, if (is_self)
-        span(class = "cops-pill cops-pill-info",
+        span(class = "cops-pill cops-pill-neutral",
              style = "margin-left:6px", "this node") else NULL)),
       tags$td(sprintf("#%d", i)),
       tags$td(if (alive) cops_ha_state_pill("online", "good")
@@ -106,10 +105,11 @@ cops_ha_cluster_ui <- function() {
       tags$th("Heartbeat"))),
     tags$tbody(rows))
 
-  sync_txt <- if (!is.null(st$sync$last_push)) {
-    ts <- tryCatch(format(
-      as.POSIXct(as.numeric(st$sync$last_push), origin = "1970-01-01",
-                 tz = "UTC"), "%H:%M:%S UTC"), error = function(e) "unknown")
+  sync_txt <- if (length(st$sync$last_push)) {
+    epoch <- suppressWarnings(as.numeric(st$sync$last_push))
+    ts <- if (!is.finite(epoch)) "unknown" else tryCatch(format(
+      as.POSIXct(epoch, origin = "1970-01-01", tz = "UTC"),
+      "%H:%M:%S UTC"), error = function(e) "unknown")
     sprintf("%s push %s", ts,
             if (isTRUE(st$sync$last_push_ok)) "ok" else "failed")
   } else "no push recorded"
@@ -117,11 +117,11 @@ cops_ha_cluster_ui <- function() {
     sync_txt <- paste0(sync_txt, " — snapshot staged, applies on promote")
 
   banner <- if (identical(st$quorum_ok, FALSE))
-    div(class = "cops-banner cops-banner-danger",
+    div(class = "cops-banner cops-banner-bad",
       shiny::icon("triangle-exclamation"),
       " Quorum lost — the cluster cannot safely promote a member. Check member reachability and ha_probe_port.")
   else if (!isTRUE(st$agent_running))
-    div(class = "cops-banner cops-banner-warn",
+    div(class = "cops-banner cops-banner-info",
       shiny::icon("triangle-exclamation"),
       " HA agent is not heartbeating on this node — the view below is configuration truth, not live truth. Check cops-ha-agent.service.")
 
