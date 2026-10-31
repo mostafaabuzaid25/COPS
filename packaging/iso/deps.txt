@@ -44,7 +44,7 @@
 # =============================================================================
 
 dvd: git jq tmux net-snmp-utils openssh-clients logrotate chrony \
-     tar gzip openssl curl sqlite python3 rsync iproute sudo \
+     tar gzip openssl curl sqlite python3 rsync iproute iputils sudo \
      firewalld shadow-utils passwd
 
 rpm: R-core freeipmi python3-websockify novnc
