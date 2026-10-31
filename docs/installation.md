@@ -613,6 +613,15 @@ Then verify representative targets:
 
 Infrastructure devices (switches, PDUs, UPSs, environmental) are polled by `bin/cops-snmp-poll`. To enable it: declare each device in `snmp_assets.csv` (see `config/snmp_assets.example.csv`) with a device class, vendor profile, and `snmp_credential_ref`; place the referenced community/SNMPv3 material in `site$snmp_creds_file` (`COPS_SNMP_CREDS_FILE`, default `/etc/cops-hpc-ops/snmp_creds.json`, root-only `0600` — template in `config/snmp_creds.example.json`); and permit the management host's read-only SNMP access on the devices. Credentials never enter rack CSVs, argv, logs, or the browser. `./bin/cops-sanity-check` reports `<ref> configured` and profile/tool readiness without printing secret material.
 
+## High availability
+
+For multi-node active/standby failover with a floating service address
+see [High Availability](ha.md). The HA election daemon
+(`bin/cops-ha-agent`), state replicator (`bin/cops-ha-sync`), and the
+`cops-ha-*` systemd units ship in this repository — HA itself is
+configured via the `ha_*` keys in `config/site.yml` after
+`bin/cops-ha-bootstrap` wires the sync key on every member.
+
 ## Related documentation
 
 - [Data Acquisition and Command Execution](data-acquisition.md)
@@ -620,5 +629,6 @@ Infrastructure devices (switches, PDUs, UPSs, environmental) are polled by `bin/
 - [Collectors](collectors.md)
 - [Configuration](configuration.md)
 - [API-First Migration](api-migration.md)
+- [High Availability](ha.md)
 - [Security](security.md)
 - [Troubleshooting](troubleshooting.md)
