@@ -49,20 +49,92 @@ if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&
     || die "bundled rpm install failed — incomplete dependency closure (see /var/log/cops-install.log)"
 fi
 
-# R runtime — required by the app and the setup wizard.  Bundled rpms may
-# already have provided it; otherwise try the configured repos.  No
-# Rscript at the end of this step is a hard install error — the appliance
-# would be unable to serve the setup wizard otherwise.
-if ! chroot "$ROOT" sh -c 'command -v Rscript >/dev/null 2>&1'; then
-  log "installing R + runtime deps from configured repos"
-  mkdir -p "$ROOT/var/log"
-  chroot "$ROOT" dnf install -y R-core R-DBI R-sqlite R-jsonlite \
-        R-ggplot2 R-dplyr R-shiny 2>>"$ROOT/var/log/cops-install.log" || \
-  chroot "$ROOT" dnf install -y R-core 2>>"$ROOT/var/log/cops-install.log" || \
-    die "R runtime install failed — provide network repos or a complete cops-rpms bundle"
-  chroot "$ROOT" sh -c 'command -v Rscript >/dev/null 2>&1' || \
-    die "Rscript still missing after R install — appliance cannot serve setup"
+# Vendored R site-library — CRAN-only packages (ipaddress, scico, processx,
+# sodium, knitr, ...) have no RPM build in any repo, so cops-iso-deps
+# vendors them into r-library.tar.gz; it untars onto /usr/lib64/R/library.
+RLIB_TAR="$REPO_DIR/r-library.tar.gz"
+if [ -f "$RLIB_TAR" ]; then
+  log "installing vendored R library ($(basename "$RLIB_TAR"))"
+  mkdir -p "$ROOT/usr/lib64/R"
+  tar -C "$ROOT/usr/lib64/R" -xzf "$RLIB_TAR" \
+    || die "r-library.tar.gz extraction failed"
 fi
+
+# --- dependency preflight ---------------------------------------------------
+# Every runtime dependency is verified BEFORE the install can succeed.
+# deps.txt on the media is the manifest; the embedded fallback keeps a
+# hand-built media (payload + kickstart only) equally honest.
+read_deps_group() {  # $1 group name -> space-separated items
+  local grp="$1"
+  [ -f "$REPO_DIR/deps.txt" ] || return 1
+  command -v awk >/dev/null 2>&1 || return 1
+  awk -v grp="$grp" '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    { sub(/#.*/, ""); gsub(/\\/, "")
+      if ($1 ~ /^(dvd|rpm|rlib):$/) { g = substr($1,1,length($1)-1); $1="" }
+      if (g == grp) for (i=1;i<=NF;i++) printf "%s ", $i }' \
+    "$REPO_DIR/deps.txt"
+}
+
+REQ_BINS="Rscript bmc-info ipmi-sensors ipmi-sel ipmi-fru ipmi-chassis \
+ipmi-dcmi ipmipower ipmiconsole websockify snmpget snmpwalk git jq tmux \
+ssh sqlite3 python3 openssl curl tar gzip rsync ip systemctl useradd chpasswd"
+REQ_RLIBS="$(read_deps_group rlib || true)"
+REQ_RLIBS="${REQ_RLIBS:-shiny DBI RSQLite jsonlite ggplot2 dplyr data.table processx sodium openssl knitr ipaddress scico viridisLite colorspace htmltools}"
+
+missing_bins() {
+  local b miss=""
+  for b in $REQ_BINS; do
+    chroot "$ROOT" sh -c "command -v $b >/dev/null 2>&1" \
+      || miss="$miss $b"
+  done
+  echo "${miss# }"
+}
+missing_rlibs() {
+  local pkgs="$1"
+  chroot "$ROOT" /usr/bin/env PKGS="$pkgs" Rscript --vanilla -e \
+    'miss <- setdiff(strsplit(Sys.getenv("PKGS"), "\\s+")[[1]],
+                     rownames(installed.packages()))
+     cat(miss, sep=" ")' 2>/dev/null || echo "$pkgs"
+}
+
+MISS_BINS="$(missing_bins)"
+MISS_RLIBS=""
+if chroot "$ROOT" sh -c 'command -v Rscript >/dev/null 2>&1'; then
+  MISS_RLIBS="$(missing_rlibs "$REQ_RLIBS")"
+else
+  MISS_RLIBS="$REQ_RLIBS"
+fi
+
+# Best-effort repo install for whatever is still missing — only reachable
+# when the install target has configured network repos.  Missing bins map
+# to RPM names; missing R packages map to R-<name> (EPEL only — CRAN-only
+# names stay missing and the final gate reports them).
+if [ -n "$MISS_BINS$MISS_RLIBS" ]; then
+  log "missing after bundle: bins='$MISS_BINS' rlibs='$MISS_RLIBS' — trying configured repos"
+  mkdir -p "$ROOT/var/log"
+  { chroot "$ROOT" dnf install -y R-core freeipmi python3-websockify novnc \
+        net-snmp-utils git jq tmux openssh-clients sqlite \
+      2>>"$ROOT/var/log/cops-install.log"; } || true
+  for p in $MISS_RLIBS; do
+    chroot "$ROOT" dnf install -y "R-$p" 2>>"$ROOT/var/log/cops-install.log" || true
+  done
+  MISS_BINS="$(missing_bins)"
+  if chroot "$ROOT" sh -c 'command -v Rscript >/dev/null 2>&1'; then
+    MISS_RLIBS="$(missing_rlibs "$REQ_RLIBS")"
+  fi
+fi
+
+# novnc is a data dir, not a binary — verify it separately.
+NOVNC_MISSING=""
+[ -d "$ROOT/usr/share/novnc" ] || NOVNC_MISSING="novnc(/usr/share/novnc)"
+
+if [ -n "$MISS_BINS$MISS_RLIBS$NOVNC_MISSING" ]; then
+  die "runtime dependencies missing — bundle incomplete: \
+bins:'$MISS_BINS' rlibs:'$MISS_RLIBS' $NOVNC_MISSING — rebuild media with \
+'cops-iso-deps --all' on a networked staging host (see deps.txt)"
+fi
+log "dependency preflight passed — all bins, RPMs and R packages present"
 
 # Service account + directories.  useradd failure is fatal — a missing
 # service account is a broken install, not a warning.

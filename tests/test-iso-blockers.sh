@@ -12,7 +12,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d /tmp/cops-iso-blockers.XXXXXX)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/cops-iso-blockers.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 pass=0; fail=0
@@ -58,8 +58,8 @@ check "no --nodeps on rpm in post-install" \
       "! grep -E 'rpm +.*--no-?deps' '$ISO/post-install.sh'"
 check "bundled rpm failure is fatal" \
       "grep -q 'die \"bundled rpm install failed' '$ISO/post-install.sh'"
-check "R install failure is fatal" \
-      "grep -q 'die \"R runtime install failed' '$ISO/post-install.sh'"
+check "dependency failure is fatal" \
+      "grep -q 'die \"runtime dependencies missing' '$ISO/post-install.sh'"
 check "no WARN-degraded required steps in post-install" \
       "! grep -q 'WARN' '$ISO/post-install.sh'"
 
@@ -159,6 +159,70 @@ check "firewall opens https (setup TLS)" \
       "grep -q 'service=https' '$ISO/ks.cfg'"
 check "firewall keeps ssh" \
       "grep -q 'service=ssh' '$ISO/ks.cfg'"
+
+# --- B14b: dependency manifest + bundle coverage ------------------------------
+# deps.txt is the single source of truth: dvd: packages must all appear in
+# ks.cfg %packages; rpm:/rlib: groups are covered by cops-iso-deps bundles.
+DEPS="$ISO/deps.txt"
+check "deps.txt manifest exists" '[ -f "$DEPS" ]'
+dep_items() {  # $1 group -> item list
+  awk -v grp="$1" '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    { sub(/#.*/, ""); gsub(/\\/, "")
+      if ($1 ~ /^(dvd|rpm|rlib):$/) { g = substr($1,1,length($1)-1); $1="" }
+      if (g == grp) for (i=1;i<=NF;i++) print $i }' "$DEPS"
+}
+check "deps.txt declares all three groups" \
+      '[ -n "$(dep_items dvd)" ] && [ -n "$(dep_items rpm)" ] && [ -n "$(dep_items rlib)" ]'
+while IFS= read -r p; do
+  [ -n "$p" ] && check "ks.cfg installs dvd dep $p" "grep -qE '^$p([[:space:]]|$)' '$ISO/ks.cfg'"
+done < <(dep_items dvd)
+check "EPEL R-core NOT in %packages (would break DVD install)" \
+      "! grep -qE '^R-core([[:space:]]|$)' '$ISO/ks.cfg'"
+check "freeipmi NOT in %packages (EPEL — goes via cops-rpms)" \
+      "! grep -qE '^freeipmi([[:space:]]|$)' '$ISO/ks.cfg'"
+
+# post-install must handle the vendored library + run a real preflight.
+PI="$ISO/post-install.sh"
+check "post-install untars r-library.tar.gz" \
+      "grep -q 'r-library.tar.gz' '$PI' && grep -q 'usr/lib64/R' '$PI'"
+check "post-install reads deps.txt from media" \
+      "grep -q 'deps.txt' '$PI'"
+check "post-install verifies required binaries" \
+      "grep -q 'REQ_BINS' '$PI' && grep -q 'missing_bins' '$PI'"
+check "post-install verifies required R packages" \
+      "grep -q 'REQ_RLIBS' '$PI' && grep -q 'installed.packages' '$PI'"
+check "post-install dies naming missing deps" \
+      "grep -q 'runtime dependencies missing' '$PI'"
+check "post-install verifies novnc dir" \
+      "grep -q 'usr/share/novnc' '$PI'"
+for bin in ipmi-sensors ipmi-sel ipmipower ipmiconsole websockify snmpget git jq tmux; do
+  check "post-install preflight covers $bin" "grep -q '$bin' '$PI'"
+done
+
+# cops-iso-deps: populate + check the bundle.
+ID="$REPO/bin/cops-iso-deps"
+check "cops-iso-deps exists + executable" '[ -x "$ID" ]'
+bash -n "$ID" && ok || bad "cops-iso-deps syntax"
+check "iso-deps --check fails loudly on empty bundle" \
+      'F="$TMP/iso-empty"; mkdir -p "$F"; cp "$DEPS" "$F/deps.txt";
+       ! "$ID" --dir "$F" --check >/dev/null 2>&1'
+check "iso-deps --check reports which entries are missing" \
+      'F="$TMP/iso-empty"; { "$ID" --dir "$F" --check || true; } 2>&1 | grep -q "MISSING rpm:"'
+check "iso-deps --check passes on complete fabricated bundle" \
+      'F="$TMP/iso-full"; mkdir -p "$F/rpms"; cp "$DEPS" "$F/deps.txt";
+       for p in $(dep_items rpm); do : > "$F/rpms/$p-1.0-1.x86_64.rpm"; done;
+       mkdir -p "$F/stage/library"; for p in $(dep_items rlib); do mkdir -p "$F/stage/library/$p"; done;
+       tar -C "$F/stage" -czf "$F/r-library.tar.gz" library;
+       "$ID" --dir "$F" --check >/dev/null 2>&1'
+check "iso-deps --dry-run touches nothing" \
+      'F="$TMP/iso-dry"; mkdir -p "$F"; cp "$DEPS" "$F/deps.txt";
+       "$ID" --dir "$F" --dry-run --all >/dev/null 2>&1;
+       [ ! -f "$F/r-library.tar.gz" ] && [ ! -d "$F/rpms" ]'
+check "iso-build injects r-library.tar.gz into media root" \
+      "grep -q 'r-library.tar.gz' '$IB' && grep -q 'ROOTFS/r-library' '$IB'"
+check "r-library + rpms are gitignored build inputs" \
+      "grep -q 'packaging/iso/rpms' '$REPO/.gitignore' && grep -q 'r-library.tar.gz' '$REPO/.gitignore'"
 
 # --- B15: cops-setup-activate contract -----------------------------------------
 check "cops-setup-activate exists + executable" '[ -x "$REPO/bin/cops-setup-activate" ]'

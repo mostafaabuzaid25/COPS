@@ -269,7 +269,8 @@ Rscript --vanilla tests/test-inventory-sync.R    # inventory authority: no runti
 Rscript --vanilla tests/test-inventory-fastpath.R # targeted single-asset mutation contract
 Rscript --vanilla tests/test-inventory-mutation-perf.R # 500/2k/10k save-latency benchmark
 bash tests/test-iso-stage.sh                     # ISO staging: dev-worktree reflected in payload
-bash tests/test-iso-blockers.sh                  # appliance release-blocker contracts + TLS terminator smoke
+bash tests/test-iso-blockers.sh                  # appliance release-blocker contracts + TLS terminator smoke + dep manifest
+bin/cops-iso-deps --check                        # media dep bundle vs packaging/iso/deps.txt (dvd:/rpm:/rlib:)
 bash tests/test-first-install.sh                 # first-install sandbox: phase resumability, schema, activation
 Rscript --vanilla tests/test-ai-provider.R       # AI provider contract: modes, egress gate, fallback, RBAC, GPU
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract

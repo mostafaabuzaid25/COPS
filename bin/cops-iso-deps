@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# =============================================================================
+# bin/cops-iso-deps — populate the offline dependency bundle for the ISO.
+#
+# Reads packaging/iso/deps.txt (the single source of truth) and fills the
+# two build inputs that cops-iso-build injects into the media:
+#
+#   packaging/iso/rpms/            — full RPM closure for the 'rpm:' group
+#                                    (packages NOT on the EL9 DVD: R-core,
+#                                    freeipmi, python3-websockify, novnc +
+#                                    every transitive dependency)
+#
+#   packaging/iso/r-library.tar.gz — vendored R site-library for the 'rlib:'
+#                                    group (CRAN-only packages with no RPM
+#                                    build anywhere; untars onto
+#                                    /usr/lib64/R/library inside the target)
+#
+# Run on a NETWORKED staging host whose OS/releasever matches the install
+# target — closures are releasever-specific.  The host needs:
+#   dnf with 'download' support (dnf-plugins-core / yum-utils), and for
+#   --rlib an installed R (R-core from EPEL).
+#
+#   cops-iso-deps --fetch            # download the rpm: closure
+#   cops-iso-deps --rlib             # build the vendored R library archive
+#   cops-iso-deps --all              # both, then --check
+#   cops-iso-deps --check            # verify coverage of deps.txt (no network)
+#   cops-iso-deps --dry-run --all    # print planned actions, touch nothing
+#
+#   --releasever N   override dnf releasever (default: host release)
+#   --cran URL       CRAN mirror for --rlib (default: cloud.r-project.org)
+#   --dir PATH       packaging/iso location (default: repo's own)
+#
+# --check is also what release verification runs: it fails loudly naming
+# every dep.txt entry the bundle does not cover.
+# =============================================================================
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$SELF_DIR/.." && pwd)"
+ISO_DIR="$REPO/packaging/iso"
+DEPS_FILE="$ISO_DIR/deps.txt"
+RPM_DIR="$ISO_DIR/rpms"
+RLIB_TAR="$ISO_DIR/r-library.tar.gz"
+CRAN="https://cloud.r-project.org"
+RELEASEVER=""
+DO_FETCH=0 DO_RLIB=0 DO_CHECK=0 DRY_RUN=0
+
+say() { echo "iso-deps: $*"; }
+die() { echo "iso-deps: FATAL: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fetch)      DO_FETCH=1 ;;
+    --rlib)       DO_RLIB=1 ;;
+    --all)        DO_FETCH=1; DO_RLIB=1 ;;
+    --check)      DO_CHECK=1 ;;
+    --dry-run)    DRY_RUN=1 ;;
+    --releasever) RELEASEVER="${2:?--releasever needs a value}"; shift ;;
+    --cran)       CRAN="${2:?--cran needs a value}"; shift ;;
+    --dir)        ISO_DIR="${2:?--dir needs a value}"
+                  DEPS_FILE="$ISO_DIR/deps.txt"
+                  RPM_DIR="$ISO_DIR/rpms"
+                  RLIB_TAR="$ISO_DIR/r-library.tar.gz"; shift ;;
+    -h|--help)    sed -n '2,33p' "$0"; exit 0 ;;
+    *)            die "unknown argument: $1" ;;
+  esac
+  shift
+done
+
+[ "$DO_FETCH$DO_RLIB$DO_CHECK" = "000" ] && DO_CHECK=1
+[ -f "$DEPS_FILE" ] || die "$DEPS_FILE missing — the dep manifest is required"
+
+# --- deps.txt parser ------------------------------------------------------
+# Lines are 'group: item item \' with backslash continuations.  Emits
+# 'group item' pairs; comments and blanks are stripped first.
+parse_deps() {
+  awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    {
+      sub(/#.*/, "")
+      gsub(/\\/, "")
+      if ($1 ~ /^(dvd|rpm|rlib):$/) { grp = substr($1, 1, length($1)-1); $1 = "" }
+      for (i = 1; i <= NF; i++) if ($i != "") print grp, $i
+    }' "$DEPS_FILE"
+}
+
+group_items() { parse_deps | awk -v g="$1" '$1 == g { for (i=2;i<=NF;i++) print $i }'; }
+
+# --- --fetch: rpm: closure via dnf download --resolve ----------------------
+do_fetch() {
+  local pkgs
+  pkgs="$(group_items rpm | tr '\n' ' ' | xargs)"
+  [ -n "$pkgs" ] || die "deps.txt has no rpm: entries"
+  command -v dnf >/dev/null 2>&1 || die "dnf required for --fetch (run on an EL9 staging host)"
+  dnf download --help >/dev/null 2>&1 \
+    || die "dnf download plugin missing — install dnf-plugins-core"
+  local -a rel=()
+  [ -n "$RELEASEVER" ] && rel=(--releasever="$RELEASEVER")
+  say "downloading rpm: closure -> $RPM_DIR"
+  say "  packages: $pkgs"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "  DRY-RUN: dnf download --resolve --alldeps ${rel[*]} --downloaddir $RPM_DIR $pkgs"
+    return 0
+  fi
+  mkdir -p "$RPM_DIR"
+  # --resolve pulls the whole dependency closure; --alldeps additionally
+  # includes deps already satisfied locally — the bundle must be complete
+  # for a TARGET that has neither, so both are required.
+  dnf download --resolve --alldeps "${rel[@]}" --downloaddir "$RPM_DIR" $pkgs \
+    || die "dnf download failed — closure incomplete (EPEL must be enabled)"
+  say "fetched $(ls "$RPM_DIR"/*.rpm 2>/dev/null | wc -l) rpms"
+}
+
+# --- --rlib: vendored R site-library archive -------------------------------
+do_rlib() {
+  local pkgs
+  pkgs="$(group_items rlib | tr '\n' ' ' | xargs)"
+  [ -n "$pkgs" ] || die "deps.txt has no rlib: entries"
+  command -v Rscript >/dev/null 2>&1 || die "Rscript required for --rlib"
+  say "building vendored R library -> $RLIB_TAR"
+  say "  packages: $pkgs"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "  DRY-RUN: install.packages($pkgs, repos=$CRAN) -> tar library/"
+    return 0
+  fi
+  local stage
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/cops-rlib-XXXXXX")"
+  trap 'rm -rf "$stage"' RETURN
+  mkdir -p "$stage/library"
+  # Install the declared set + full transitive closure into a clean lib so
+  # the archive carries no host-specific leftovers.  A compile toolchain
+  # (gcc, make, devel headers) may be needed for source builds.
+  PKGS="$pkgs" CRAN="$CRAN" STAGE="$stage" Rscript --vanilla - <<'RS'
+pkgs  <- strsplit(Sys.getenv("PKGS"), "\\s+")[[1]]
+lib   <- file.path(Sys.getenv("STAGE"), "library")
+repos <- Sys.getenv("CRAN")
+inst  <- rownames(installed.packages(lib.loc = lib))
+need  <- setdiff(pkgs, inst)
+if (length(need)) {
+  install.packages(need, lib = lib, repos = repos, dependencies = TRUE)
+}
+inst  <- rownames(installed.packages(lib.loc = lib))
+miss  <- setdiff(pkgs, inst)
+if (length(miss)) {
+  stop("rlib vendoring incomplete — still missing: ",
+       paste(miss, collapse = ", "))
+}
+RS
+  chmod -R a+rX "$stage/library"
+  mkdir -p "$ISO_DIR"
+  tar -C "$stage" -czf "$RLIB_TAR" library
+  rm -rf "$stage"; trap - RETURN
+  say "vendored library: $(tar -tzf "$RLIB_TAR" | cut -d/ -f2 | sort -u | wc -l) packages"
+}
+
+# --- --check: does the bundle cover deps.txt? ------------------------------
+do_check() {
+  local missing=0 p base found
+  say "checking bundle coverage against $DEPS_FILE"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    found=0
+    for f in "$RPM_DIR"/*.rpm; do
+      [ -e "$f" ] || break
+      base="$(basename "$f")"
+      case "$base" in "$p"-*) found=1; break ;; esac
+    done
+    if [ "$found" = 0 ]; then
+      echo "  MISSING rpm: $p" >&2; missing=$((missing + 1))
+    fi
+  done < <(group_items rpm)
+
+  if [ -f "$RLIB_TAR" ]; then
+    local contents
+    contents="$(tar -tzf "$RLIB_TAR" | cut -d/ -f2 | sort -u)"
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      grep -qx "$p" <<<"$contents" || {
+        echo "  MISSING rlib: $p" >&2; missing=$((missing + 1)); }
+    done < <(group_items rlib)
+  else
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      echo "  MISSING rlib (no archive): $p" >&2; missing=$((missing + 1))
+    done < <(group_items rlib)
+  fi
+
+  if [ "$missing" -gt 0 ]; then
+    die "$missing dep.txt entries not covered by the bundle — run cops-iso-deps --all on a networked staging host"
+  fi
+  say "bundle covers all rpm: and rlib: entries in deps.txt"
+}
+
+[ "$DO_FETCH" = 1 ] && do_fetch
+[ "$DO_RLIB"  = 1 ] && do_rlib
+[ "$DO_CHECK" = 1 ] && do_check
+exit 0

@@ -133,9 +133,38 @@ or `/etc/issue`.
 Kickstart `%post --nochroot` runs `post-install.sh /mnt/sysroot` from the
 install media: it unpacks `cops-payload.tar.gz`, installs any bundled
 `cops-rpms/` set (must be a complete dependency closure — `--nodeps` is
-never used and a failed RPM/R install is fatal), creates the `cops`
+never used and a failed RPM/R install is fatal), untars the vendored
+`r-library.tar.gz` onto `/usr/lib64/R/library`, creates the `cops`
 service account, enables the two setup units, writes `SETUP_REQUIRED`,
-and stages the one-time console credential.
+and stages the one-time console credential. Before finishing it runs a
+**dependency preflight**: every required binary and R package is
+verified in the target; a repo `dnf install` runs as best-effort for
+anything missing; and any still-missing dependency aborts the install
+naming exactly what is absent (`cops-iso-deps --all` fixes the media).
+
+### Media dependencies — `packaging/iso/deps.txt`
+
+`deps.txt` is the single source of truth for appliance dependencies,
+split into three groups:
+
+| Group | Source | Contents |
+|---|---|---|
+| `dvd:` | ks.cfg `%packages` — must resolve on the EL9 DVD (BaseOS + AppStream) | git, jq, tmux, net-snmp-utils, openssh-clients, logrotate, chrony, tar, gzip, openssl, curl, sqlite, python3, rsync, iproute, sudo, firewalld, shadow-utils, passwd |
+| `rpm:` | `cops-rpms/` bundle on the media — packages **not** on the DVD (EPEL) | R-core, freeipmi, python3-websockify, novnc (+ full transitive closure) |
+| `rlib:` | `r-library.tar.gz` on the media — CRAN packages with no RPM build | shiny, DBI, RSQLite, jsonlite, ggplot2, dplyr, data.table, processx, sodium, openssl, knitr, ipaddress, scico, viridisLite, colorspace, htmltools |
+
+Populate the two bundles on a **networked staging host matching the
+target releasever** (EL9 DVD work needs EL9 + EPEL):
+
+```bash
+bin/cops-iso-deps --all        # fetch cops-rpms/ + build r-library.tar.gz
+bin/cops-iso-deps --check      # verify the bundle covers deps.txt
+bin/cops-iso-deps --releasever 9 --cran https://cran.example.org --all
+```
+
+`--check` is what release verification runs — it fails loudly listing
+every manifest entry the bundle does not cover. `rpms/` and
+`r-library.tar.gz` are gitignored build inputs, never committed.
 
 ### First boot
 
@@ -188,7 +217,7 @@ but report service wiring as **NOT IMPLEMENTED** and keep
 | Symptom | Where to look |
 |---|---|
 | `%post` failed | `/var/log/cops-install.log` on the installed system (the `--log` target); `--erroronfail` aborts the install rather than shipping a partial appliance |
-| No R runtime | bundle a complete `packaging/iso/rpms/` closure before build, or give the target network repos — the install is intentionally fatal |
+| No R runtime / missing deps | the preflight names every missing binary and R package — rebuild media with `bin/cops-iso-deps --all` on a networked staging host, or give the target network repos; the install is intentionally fatal |
 | First boot stuck | `journalctl -u cops-first-boot` + `/var/log/cops-hpc-ops/first-boot.log`; unfinished phases resume on the next boot |
 | Lost setup token | `bin/cops-setup reopen` (root) mints a fresh one — the raw token is never stored |
 | Re-run install from scratch | `bin/cops-first-install --fresh` re-runs all phases (CA keys preserved; `cops-uninstall --full-reset` to rotate trust) |

@@ -286,7 +286,9 @@ check_directories <- function() {
 
 check_commands <- function() {
   cat("\n--- Required commands ---\n")
-  cmds <- c("R", "Rscript", "ssh", "curl", "tmux", "ss", "python3", "git", "systemctl")
+  cmds <- c("R", "Rscript", "ssh", "curl", "tmux", "ss", "python3", "git",
+            "systemctl", "jq", "sqlite3", "openssl", "rsync",
+            "snmpget", "snmpwalk", "websockify")
   for (c in cmds) {
     rc <- run_status("command", c("-v", c))
     if (rc == 0L) pass("command available: ", c) else warn("command missing or not in PATH: ", c)

@@ -149,7 +149,8 @@ fi
 # Banned nested paths inside allowed dirs (runtime artifacts, build
 # inputs, dev caches).
 for rel in migration tests/ui/results tests/results tests/__pycache__ \
-           packaging/iso/base packaging/iso/rpms dist var data logs cache run; do
+           packaging/iso/base packaging/iso/rpms \
+           packaging/iso/r-library.tar.gz dist var data logs cache run; do
   rm -rf "$PAYLOAD_SRC/$rel" 2>/dev/null || true
 done
 find "$PAYLOAD_SRC" -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
@@ -264,13 +265,19 @@ STAGED_ISO_DIR="$PAYLOAD_SRC/packaging/iso"
 [ -d "$STAGED_ISO_DIR" ] || die "packaging/iso missing from staged payload"
 cp -a "$STAGED_ISO_DIR/." "$ROOTFS/"
 cp "$PAYLOAD_TAR" "$ROOTFS/cops-payload.tar.gz"
-rm -rf "$ROOTFS/base" "$ROOTFS/rpms" 2>/dev/null || true
+rm -rf "$ROOTFS/base" "$ROOTFS/rpms" "$ROOTFS/r-library.tar.gz" 2>/dev/null || true
 # Bundled rpms are a build input, not payload source — pick them up from
 # the live packaging dir only (never via git archive / payload).
 if [ -d "$ISO_DIR/rpms" ] && ls "$ISO_DIR/rpms"/*.rpm >/dev/null 2>&1; then
   mkdir -p "$ROOTFS/cops-rpms"
   cp -a "$ISO_DIR/rpms/." "$ROOTFS/cops-rpms/"
   echo "iso-build: bundled cops-rpms/ ($(ls "$ROOTFS/cops-rpms" | wc -l) rpms) — must be a complete dependency closure"
+fi
+# Same for the vendored R site-library (cops-iso-deps --rlib) — a build
+# input that never rides inside the payload.
+if [ -f "$ISO_DIR/r-library.tar.gz" ]; then
+  cp "$ISO_DIR/r-library.tar.gz" "$ROOTFS/r-library.tar.gz"
+  echo "iso-build: bundled r-library.tar.gz ($(tar -tzf "$ISO_DIR/r-library.tar.gz" | cut -d/ -f2 | sort -u | wc -l) R packages)"
 fi
 
 # --- 4. manifest ----------------------------------------------------------
@@ -386,8 +393,10 @@ XORRISO="$(command -v xorriso || true)"
 # Files injected at the ISO root (payload + installer overlay).
 INJECT=("$ROOTFS/ks.cfg" "$ROOTFS/cops-payload.tar.gz" \
         "$ROOTFS/post-install.sh" "$ROOTFS/cops-first-boot.sh" \
-        "$ROOTFS/cops-first-boot.service" "$ROOTFS/cops-setup-tls.service")
+        "$ROOTFS/cops-first-boot.service" "$ROOTFS/cops-setup-tls.service" \
+        "$ROOTFS/deps.txt")
 [ -d "$ROOTFS/cops-rpms" ] && INJECT+=("$ROOTFS/cops-rpms")
+[ -f "$ROOTFS/r-library.tar.gz" ] && INJECT+=("$ROOTFS/r-library.tar.gz")
 
 OUT_ISO="$OUT_DIR/$ISO_NAME"
 
