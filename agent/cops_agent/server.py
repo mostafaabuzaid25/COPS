@@ -13,7 +13,7 @@ adds the Agent Mode surface:
     GET  /api/v1/vms                          (virt_host collector)
     GET  /api/v1/hardware[/<capability>]      (OS-native only — no IPMI)
     GET  /metrics                             (OpenMetrics)
-    POST /api/v1/agent/actions/update|reboot|shutdown
+    POST /api/v1/agent/actions/update|reboot|shutdown|set-profile|uninstall
     POST /api/v1/vm/<name>/start|shutdown|stop|reset
 
 Profile gating: endpoints tagged to a collector return 404 when the active
@@ -80,6 +80,7 @@ _ACTION_OPS = {
     "reboot": ("host.reboot", "/api/host-reboot"),
     "shutdown": ("host.shutdown", "/api/host-shutdown"),
     "set-profile": ("agent.set_profile", "/api/agent/set-profile"),
+    "uninstall": ("agent.uninstall", "/api/agent/uninstall"),
 }
 
 _VM_OPS = {
@@ -568,7 +569,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         # --- Agent Mode privileged actions -------------------------------------
         if path == "/api/self-update":
             return self._handle_self_update()
-        m = re.match(r"^/api/v1/agent/actions/(update|reboot|shutdown|set-profile)$", path)
+        m = re.match(r"^/api/v1/agent/actions/(update|reboot|shutdown|set-profile|uninstall)$", path)
         if m:
             return self._handle_agent_action(m.group(1))
         m = re.match(r"^/api/v1/vm/([A-Za-z0-9._\-]{1,128})/"

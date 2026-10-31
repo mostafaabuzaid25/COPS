@@ -106,6 +106,71 @@ cops_svc_host_action_result <- function(prep, parsed_ok, data,
                               state = "DISPATCHED"))
 }
 
+#' Dispatch ``agent.uninstall`` to a node's cops-updater
+#' (/api/agent/uninstall -> detached transient unit that stops the agent
+#' units, removes the wheels, credentials, identity and runtime state).
+#'
+#' This is the "remove like remote update" lifecycle op: same mTLS +
+#' request_id dispatch path, same management-identity-only node gate.
+#' The node cannot report completion — it deletes itself — so a DISPATCHED
+#' result plus the heartbeat going silent is the completion evidence.
+#' Server-side the asset row stays; its agent state goes stale, which is
+#' the honest post-removal representation.
+cops_svc_agent_uninstall <- function(node, actor = "") {
+  if (!cops_is_permitted(actor, "agent:manage")) {
+    return(cops_error("forbidden", "Permission denied: agent:manage"))
+  }
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(cops_error("invalid_request", "invalid node"))
+  res <- cops_resolve_asset(node)
+  url <- url_fallback <- NULL
+  if (!is.null(res$asset)) {
+    url <- cops_agent_url(res$asset, "/api/agent/uninstall",
+                          port = cops_updater_port())
+    url_fallback <- cops_agent_url(
+      res$asset, "/api/v1/agent/actions/uninstall")
+  }
+  if (is.null(url)) {
+    return(cops_error("identity_unresolved",
+                      sprintf("no enrolled agent identity for %s", node)))
+  }
+  request_id <- sprintf("uninstall-%s-%d", node, as.integer(Sys.time()))
+  body <- jsonlite::toJSON(list(
+    operation = "agent.uninstall",
+    request_id = request_id,
+    target = res$asset$agent_id %||% res$canonical_name %||% node,
+    issued_at = as.numeric(Sys.time()),
+    expires_at = as.numeric(Sys.time()) + 120,
+    actor = actor), auto_unbox = TRUE)
+  tls <- cops_agent_tls(res$asset)
+  ans <- cops_curl_post_json(url, cops_exporter_token(),
+                             as.character(body), raw = TRUE,
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  # Transition fallback — nothing answered on the updater port; the node
+  # still runs the agent-proxied broker path.
+  if (!isTRUE(ans$ok) && !is.list(ans$output) &&
+      !is.null(url_fallback)) {
+    ans <- cops_curl_post_json(url_fallback, cops_exporter_token(),
+                               as.character(body), raw = TRUE,
+                               ca = tls$ca, cert = tls$cert, key = tls$key)
+  }
+  ans_data <- if (is.list(ans$output)) ans$output$data %||% list() else list()
+  ok <- isTRUE(ans$ok) && isTRUE(ans_data$accepted)
+  msg <- if (is.list(ans$output)) {
+    cops_or_dash(ans$output$error$message %||% ans$output$message, "")
+  } else cops_or_dash(ans$output, "")
+  tryCatch(cops_audit_api_action(
+    actor, node, "agent.uninstall", "/api/agent/uninstall",
+    if (ok) "ok" else "error", cops_or_dash(msg, "")),
+    error = function(e) NULL)
+  if (!ok) {
+    return(cops_error("backend_unreachable",
+                      cops_or_dash(msg, "agent uninstall dispatch failed")))
+  }
+  list(ok = TRUE, data = list(node = node, request_id = request_id,
+                              state = "DISPATCHED"))
+}
+
 #' Graceful host action (reboot|shutdown) through the Target Agent.
 #'
 #' @param confirm  confirmation action object from

@@ -226,6 +226,7 @@ cops_agent_capabilities <- function(asset) {
   if (has("^guest")) caps$virt <- TRUE
   if (has("^host_reboot")) caps$reboot <- TRUE
   if (has("^host_shutdown")) caps$shutdown <- TRUE
+  if (has("uninstall")) caps$uninstall <- TRUE
   caps
 }
 
@@ -1839,7 +1840,7 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       grp("Collectors", c("system", "cpu", "memory", "network", "storage",
                           "gpu", "hardware", "slurm", "identity",
                           "user_activity", "virt")),
-      grp("Actions", c("agent_update", "reboot", "shutdown")),
+      grp("Actions", c("agent_update", "reboot", "shutdown", "uninstall")),
       grp("External", c("bmc", "vm")))
   }
 
@@ -2175,6 +2176,10 @@ cops_agent_actions_ui <- function(asset) {
     cops_action_button("agent_update_node", "Update Agent",
       icon = shiny::icon("upload"),
       class = "btn btn-sm btn-primary"),
+    cops_action_button("agent_uninstall_node", "Remove Agent",
+      icon = shiny::icon("trash-can"),
+      class = "btn btn-sm btn-outline-danger"),
+    shiny::uiOutput("agent_uninstall_inline"),
     shiny::uiOutput("agent_update_inline"))
 }
 

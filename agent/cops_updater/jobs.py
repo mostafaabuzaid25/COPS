@@ -208,11 +208,15 @@ def stage_uninstall(request_id):
     pattern guard in the script only removes ``*_cops_agent*`` roots, so
     a foreign interpreter location can never be deleted.
     """
-    rid = re.sub(r"[^A-Za-z0-9._-]", "", str(request_id or ""))
+    rid = re.sub(r"[^A-Za-z0-9_-]", "", str(request_id or ""))
     if not rid:
         return {"accepted": False, "error": "invalid request_id"}
     venv = os.path.dirname(os.path.dirname(os.path.abspath(
         sys.executable)))
+    # Only hand the script a real per-host agent venv — a system
+    # interpreter (/usr) must never reach the pip-uninstall/rm steps.
+    if "_cops_agent" not in os.path.basename(venv):
+        venv = ""
     save_job(rid, state="queued", op="agent.uninstall", stage="QUEUED",
              detail="staged agent self-removal")
     run_script = "/run/cops-uninstall-%s.sh" % rid

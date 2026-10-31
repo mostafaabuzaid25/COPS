@@ -137,4 +137,31 @@ r <- cops_svc_host_action("action-node-1", "reboot", confirm = conf,
 expect(!isTRUE(r$ok) && r$error$status == "backend_unreachable",
        "agent refusal surfaces as backend_unreachable")
 
+# --- agent.uninstall (self-removal via the same :3837 dispatch) ---------------
+http_env$respond_ok <- TRUE
+r <- cops_svc_agent_uninstall("action-node-1", actor = "viewer")
+expect(!isTRUE(r$ok) && r$error$status == "forbidden",
+       "uninstall without agent:manage is forbidden")
+
+r <- cops_svc_agent_uninstall("action-node-1", actor = "root-admin")
+expect(isTRUE(r$ok), "uninstall dispatches for a permitted actor")
+expect_equal(http_env$last_url,
+             "http://action-node-1:3837/api/agent/uninstall",
+             "uninstall targets the updater uninstall endpoint")
+expect_equal(http_env$last_body$operation, "agent.uninstall",
+             "fixed operation agent.uninstall is sent")
+expect(!is.null(http_env$last_body$request_id), "request_id present")
+expect(http_env$last_body$expires_at > http_env$last_body$issued_at,
+       "uninstall request carries an expiry window")
+expect_equal(http_env$last_body$target, "agent-act1",
+             "uninstall binds to the registered agent_id")
+expect_equal(r$data$state, "DISPATCHED",
+             "uninstall returns DISPATCHED — node goes dark, no callback")
+
+http_env$respond_ok <- FALSE
+r <- cops_svc_agent_uninstall("action-node-1", actor = "root-admin")
+expect(!isTRUE(r$ok) && r$error$status == "backend_unreachable",
+       "uninstall refusal surfaces as backend_unreachable")
+http_env$respond_ok <- TRUE
+
 cat("host action service tests: OK\n")

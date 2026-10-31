@@ -5444,6 +5444,76 @@ server <- function(input, output, session) {
     cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""), job = j)
   })
 
+  # --- Agent self-removal (agent.uninstall) ----------------------------------
+  # Browser-confirm nonce (same contract as update dispatch), then the
+  # management dispatch POSTs /api/agent/uninstall to cops-updater :3837.
+  # The node deletes itself — there is no completion callback; the UI
+  # shows DISPATCHED + explains that the heartbeat going silent is the
+  # terminal evidence.
+  agent_uninstall_state <- reactiveVal(NULL)
+  observeEvent(input$agent_uninstall_node, {
+    if (cops_tm_blocked()) return()
+    if (!cops_guard_capability(authenticated, session_user, "agent:manage",
+                               session, session_token)) return()
+    node <- current_node()
+    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    if (is.null(det)) {
+      showNotification("No Target Agent registered for this node",
+                       type = "error", duration = 5)
+      return()
+    }
+    nonce <- cops_confirm_new_nonce()
+    agent_uninstall_state(list(nonce = nonce, node = node))
+    cops_browser_confirm(session,
+      title = sprintf("Remove agent from %s?", node),
+      message = paste0(
+        "The node stops its agent services, uninstalls the agent and ",
+        "updater packages, and deletes all enrollment credentials, ",
+        "identity and runtime state. The node drops out of the fleet — ",
+        "re-enroll later with the install command if needed."),
+      confirm_label = "Remove agent",
+      severity = "danger",
+      details = list(Target = node,
+                     Scope = "package + credentials + state"),
+      confirm_id = "agent_uninstall_confirm",
+      cancel_id = "agent_uninstall_cancel",
+      request_id = nonce)
+  })
+  observeEvent(input$agent_uninstall_cancel, {
+    agent_uninstall_state(NULL)
+    cops_confirm_dismiss(session)
+  })
+  observeEvent(input$agent_uninstall_confirm, {
+    staged <- agent_uninstall_state()
+    if (is.null(staged) ||
+        !cops_confirm_ok(input$agent_uninstall_confirm, staged$nonce))
+      return()
+    agent_uninstall_state(NULL)
+    cops_confirm_dismiss(session)
+    if (!cops_guard_capability(authenticated, session_user, "agent:manage",
+                               session, session_token)) return()
+    res <- cops_svc_agent_uninstall(
+      staged$node, actor = cops_or_dash(session_user(), ""))
+    if (isTRUE(res$ok)) {
+      agent_uninstall_state(list(done = TRUE, node = staged$node,
+                                 request_id = res$data$request_id))
+    } else {
+      showNotification(cops_or_dash(res$error$message,
+                                    "uninstall dispatch failed"),
+                       type = "error", duration = 7)
+    }
+  })
+  output$agent_uninstall_inline <- renderUI({
+    s <- agent_uninstall_state()
+    if (is.null(s) || !isTRUE(s$done) ||
+        !identical(s$node, current_node())) return(NULL)
+    cops_ds_alert(paste0(
+      "Removal dispatched (", s$request_id, ") — the node is stopping ",
+      "its agent services and deleting its credentials and state. ",
+      "Heartbeat silence is the completion signal."),
+      kind = "info")
+  })
+
   # Login-profile Activity and hypervisor VM lists load on demand — the
   # drawer must never block on a live agent call at open time.
   observeEvent(input$activity_load, {

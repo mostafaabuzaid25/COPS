@@ -49,7 +49,7 @@ from urllib.parse import urlparse, parse_qs
 
 from . import UPDATER_PORT, JOBS_DIR, __version__
 from .jobs import (OPERATIONS, _canon_profile, job_state, load_job,
-                   save_job, stage_update, run_operation)
+                   save_job, stage_uninstall, stage_update, run_operation)
 
 _STARTED_AT = time.time()
 
@@ -107,7 +107,8 @@ def _update_in_flight():
             except (OSError, ValueError):
                 continue
             if rec.get("state") in ("queued", "running") and \
-                    str(rec.get("op", "")).endswith(".update"):
+                    (str(rec.get("op", "")).endswith(".update") or
+                     rec.get("op") == "agent.uninstall"):
                 return rec
     except OSError:
         pass

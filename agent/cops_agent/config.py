@@ -688,7 +688,8 @@ class AgentConfig(object):
             caps.append("guest.read")
         if updater_available:
             caps += ["agent.update", "updater.update", "host.reboot",
-                     "host.shutdown", "agent.self_update"]
+                     "host.shutdown", "agent.self_update",
+                     "agent.uninstall"]
         return sorted(set(caps))
 
     def has_mtls(self):

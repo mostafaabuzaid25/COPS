@@ -93,6 +93,7 @@ peer that fails classification gets 403, not a fallback.
 | `POST /api/host-reboot` | `systemctl reboot` |
 | `POST /api/host-shutdown` | `systemctl poweroff` |
 | `POST /api/agent/set-profile` | clean reprovision: uninstall + state purge + reinstall current version, then `setup <profile>` |
+| `POST /api/agent/uninstall` | detached self-removal: stops+disables the agent units, `pip uninstall` of both wheels, deletes `/etc/cops-agent`, `/var/lib/cops-agent`, `/var/lib/cops-updater`, the venv and `/etc/hosts` pins — management identity only, no completion callback (heartbeat silence is the signal) |
 | `GET /api/job-status?request_id=` | persistent job record |
 | `GET /api/health` `/api/version` | liveness + installed versions |
 

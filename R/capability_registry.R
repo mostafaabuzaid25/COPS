@@ -116,6 +116,15 @@ COPS_CAPABILITY_REGISTRY <- list(
        ui_surface = "config/agents",
        control = "agent_update_node",
        browser_test = "cops-ui-verify:agents"),
+  # Agent self-removal — node drawer Agent actions card.  Same mTLS +
+  # request_id dispatch as agent.update; the node deletes its packages,
+  # credentials and state and drops out of the fleet (no completion
+  # callback by design).
+  list(id = "agent.uninstall",  user_facing = TRUE,
+       permission = "agent.manage",
+       ui_surface = "node/agent",
+       control = "agent_uninstall_node",
+       browser_test = "cops-ui-verify:agents"),
   # Agent Updates workspace (Config → Agents → Updates): eligibility
   # preview is read-only; override and bulk policy apply are gated by
   # their own permissions.
