@@ -76,6 +76,10 @@ ssh_timeout: 180
 # Management edge listener advertised to agents (enrollment + repo), and the
 # private cluster domain used for host entries / certificate SANs.  The
 # setup wizard replaces these with the real management fabric values.
+# Canonical agent-install endpoint used in generated install commands.
+# Production: the public edge name (e.g. https://cops.example.edu:3836) —
+# the frontend stream-proxies :3836 to whichever member holds the tunnel
+# in HA, so the URL is stable across failover.
 mgmt_edge: "https://127.0.0.1:3836"
 mgmt_ip: "127.0.0.1"
 # --- High availability (docs/ha.md) -------------------------------------
