@@ -132,8 +132,10 @@ expect(grepl("ConditionPathExists=!/var/lib/cops-ha/edge-standby", tu,
        "tunnel unit gated by the standby marker + ordered after ha-agent")
 ts <- paste(readLines("bin/cops-tunnel-start"), collapse = "\n")
 expect(grepl("COPS_TUNNEL_API_REMOTE_PORT", ts, fixed = TRUE) &&
-       grepl("COPS_TUNNEL_API_LOCAL_PORT", ts, fixed = TRUE),
-       "tunnel carries the agent-edge forward (edge follows VIP owner)")
+       grepl("COPS_TUNNEL_API_LOCAL_PORT", ts, fixed = TRUE) &&
+       grepl("COPS_FND_JUMP", ts, fixed = TRUE) &&
+       grepl("ProxyJump", ts, fixed = TRUE),
+       "tunnel carries the agent-edge forward + optional jump host")
 edge_conf <- paste(readLines("deploy/nginx/cops-agent-edge.conf"),
                    collapse = "\n")
 expect(grepl("stream", edge_conf) && grepl("3836", edge_conf) &&

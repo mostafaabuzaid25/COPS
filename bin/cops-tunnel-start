@@ -1,6 +1,9 @@
 #!/bin/bash
 # cops-tunnel-start — reverse SSH tunnel from the management node to the frontend.
 # Override COPS_FND, ports, and key path in /etc/cops/cops.env or via Environment=.
+# Set COPS_FND_JUMP when the management node cannot route to the frontend
+# directly (e.g. isolated HA members behind a dual-homed gateway) — the ssh
+# hops through that jump host; the -R forwards still land on the frontend.
 #
 # Three reverse forwards land on the frontend's loopback:
 #   HTTP  -> Shiny (the operator UI)
@@ -19,8 +22,12 @@ API_LOCAL="${COPS_TUNNEL_API_LOCAL_PORT:-3836}"
 VNC_REMOTE="${COPS_TUNNEL_VNC_REMOTE_PORT:-6080}"
 VNC_LOCAL="${COPS_TUNNEL_VNC_LOCAL_PORT:-6080}"
 
+JUMP_OPTS=()
+[ -n "${COPS_FND_JUMP:-}" ] && JUMP_OPTS=(-o "ProxyJump=$COPS_FND_JUMP")
+
 exec /usr/bin/ssh -NT -i "$KEY" \
   -o BatchMode=yes \
+  "${JUMP_OPTS[@]}" \
   -o ServerAliveInterval=30 \
   -o ServerAliveCountMax=3 \
   -o ExitOnForwardFailure=yes \

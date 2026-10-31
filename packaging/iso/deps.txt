@@ -50,4 +50,5 @@ dvd: git jq tmux net-snmp-utils openssh-clients logrotate chrony \
 rpm: R-core freeipmi python3-websockify novnc
 
 rlib: shiny DBI RSQLite jsonlite ggplot2 dplyr data.table processx \
-      sodium openssl knitr ipaddress scico viridisLite colorspace htmltools
+      sodium openssl knitr ipaddress scico viridisLite colorspace htmltools \
+      DT htmlwidgets visNetwork ssh rmarkdown config

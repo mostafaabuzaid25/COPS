@@ -82,6 +82,21 @@ scheduled state replication from the active member to the standbys.
   (install on `fnd`); it needs `proxy-secret.inc` + the site TLS cert.
   sshd on `fnd` must accept the management node's `COPS_TUNNEL_KEY`
   for `root` — the forward binds loopback only, no `GatewayPorts`.
+- **Agent edge (public :3836).** `deploy/nginx/cops-agent-edge.conf` is a
+  *stream* (TCP) vhost on `fnd`: it binds the public IP only
+  (`129.22.101.136:3836`) and passes through to the tunnel forward
+  `127.0.0.1:8389` → active member `127.0.0.1:3836`. L4 passthrough keeps
+  TLS+mTLS end-to-end; every member's edge cert SANs must include
+  `cops.case.edu` (driven by `mgmt_edge` in site.yml). Requires nginx
+  `ngx_stream_module` (`libnginx-mod-stream` on Ubuntu) and a top-level
+  `stream { include /etc/nginx/stream.d/*.conf; }` block.
+- **Member → frontend reachability.** The tunnel ssh must route from each
+  member to `fnd`. If members sit on a different subnet behind a
+  dual-homed gateway (e.g. hpcmgmt1 `207.215` ↔ `223.215`), prefer real
+  routing: `ip_forward` on the gateway + a return route on `fnd`
+  (`192.168.192.0/20 via <gateway-on-fnd-net>`, netplan `routes:`).
+  As a fallback `bin/cops-tunnel-start` honours `COPS_FND_JUMP=user@hop`
+  (ssh `ProxyJump` — the `-R` binds still land on `fnd`).
 
 ## Configuration (config/site.yml)
 

@@ -445,7 +445,9 @@ p11_systemd_units() {
   # setup wizard activates the standalone role.
   local installed=0 u
   for u in "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.service \
-           "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.timer ; do
+           "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.timer \
+           "$COPS_SRC"/deploy/systemd/cops-ha-*.service \
+           "$COPS_SRC"/deploy/systemd/cops-ha-*.timer ; do
     [ -f "$u" ] || continue
     mkdir -p "$SYSTEMD"
     cp "$u" "$SYSTEMD/" && installed=$((installed+1))

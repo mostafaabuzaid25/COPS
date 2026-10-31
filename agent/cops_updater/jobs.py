@@ -157,6 +157,84 @@ exec %s -m cops_updater.stager "$REQ" "$PKG" "$VER" "$SERVER" \
 """
 
 
+# The staged self-removal script.  Runs INSIDE its own transient unit —
+# stopping cops-agent/cops-updater mid-run cannot kill it.  Pure POSIX
+# shell: it must keep running after the venv and state trees are deleted,
+# so it is staged under /run (outside every path it removes), never in
+# the jobs dir.  Deletes units + drop-ins + wants links, uninstalls both
+# wheels through the venv pip, removes enrollment material, identity and
+# runtime state, then removes the venv and itself.
+#
+# Usage: uninstall.sh <request_id> <venv_dir>
+_UNINSTALL_SCRIPT = r"""#!/bin/sh
+REQ=$1
+VENV=$2
+JOBS=/var/lib/cops-updater/jobs
+mkdir -p "$JOBS"
+printf '{"state":"uninstalling"}\n' > "$JOBS/$REQ.state" 2>/dev/null || :
+for u in cops-agent cops-updater cops-exporter cops-privd; do
+  systemctl disable --now "$u" >/dev/null 2>&1 || :
+  rm -f "/etc/systemd/system/$u.service" \
+        "/usr/lib/systemd/system/$u.service" \
+        "/etc/systemd/system/multi-user.target.wants/$u.service"
+  rm -rf "/etc/systemd/system/$u.service.d" \
+         "/run/systemd/system/$u.service.d" \
+         "/usr/lib/systemd/system/$u.service.d"
+done
+systemctl daemon-reload
+if [ -n "$VENV" ] && [ -x "$VENV/bin/pip" ]; then
+  "$VENV/bin/pip" uninstall -y cops-agent cops-updater >/dev/null 2>&1 || :
+fi
+# DNS-less /etc/hosts pins written by install.sh carry the tagged suffix.
+sed -i '/ # cops-agent$/d' /etc/hosts 2>/dev/null || :
+rm -rf /etc/cops-agent /var/lib/cops-agent
+case "$VENV" in
+  *_cops_agent*) rm -rf "$VENV" ;;
+esac
+rm -rf /var/lib/cops-updater
+systemctl daemon-reload
+rm -f "$0"
+exit 0
+"""
+
+
+def stage_uninstall(request_id):
+    """Stage a detached agent self-removal (``agent.uninstall``).
+
+    The transient unit outlives the services it stops.  request_id is
+    sanitized before it touches a path — the API validator checks length
+    only, and this id becomes a script filename.  The venv is resolved
+    from this interpreter's own location and passed as argv — the shell
+    pattern guard in the script only removes ``*_cops_agent*`` roots, so
+    a foreign interpreter location can never be deleted.
+    """
+    rid = re.sub(r"[^A-Za-z0-9._-]", "", str(request_id or ""))
+    if not rid:
+        return {"accepted": False, "error": "invalid request_id"}
+    venv = os.path.dirname(os.path.dirname(os.path.abspath(
+        sys.executable)))
+    save_job(rid, state="queued", op="agent.uninstall", stage="QUEUED",
+             detail="staged agent self-removal")
+    run_script = "/run/cops-uninstall-%s.sh" % rid
+    try:
+        with open(run_script, "w", encoding="utf-8") as f:
+            f.write(_UNINSTALL_SCRIPT)
+        os.chmod(run_script, 0o700)
+    except OSError as e:
+        save_job(rid, state="failed", detail="stage write failed")
+        return {"accepted": False, "error": str(e)}
+    rc = subprocess.call(
+        ["systemd-run", "--unit", "cops-uninstall-%s" % rid,
+         "--description", "COPS agent self-removal",
+         "/bin/sh", run_script, rid, venv])
+    if rc != 0:
+        save_job(rid, state="failed", rc=rc,
+                 detail="systemd-run rc=%d" % rc)
+        return {"accepted": False,
+                "error": "uninstall dispatch failed rc=%d" % rc}
+    return {"accepted": True}
+
+
 def _canon_profile(profile):
     """Validate + canonicalize a profile token for node-side setup.
 

@@ -244,6 +244,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/host-reboot": "host.reboot",
             "/api/host-shutdown": "host.shutdown",
             "/api/agent/set-profile": "agent.set_profile",
+            "/api/agent/uninstall": "agent.uninstall",
         }
         operation = ops.get(path)
         if operation is None:
@@ -267,7 +268,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # desired-state re-dispatches never double-install.
         rid_hint = str(body.get("request_id") or "")
         if operation in ("agent.update", "updater.update",
-                         "agent.set_profile") and rid_hint:
+                         "agent.set_profile", "agent.uninstall") and rid_hint:
             prior = load_job(rid_hint)
             if prior is not None:
                 return self._send_json(api(
@@ -287,7 +288,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 status=403 if status == "authorization" else 400)
 
         if operation in ("agent.update", "updater.update",
-                         "agent.set_profile"):
+                         "agent.set_profile", "agent.uninstall"):
             package = ("cops-agent" if operation == "agent.update"
                        else "cops-updater" if operation == "updater.update"
                        else "cops-agent")
@@ -301,7 +302,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # a stale edge value until the heartbeat self-heal rewrites it.
             srv = str(body.get("server") or "").strip() or \
                 self.server.cfg.server
-            if operation == "agent.set_profile":
+            if operation == "agent.uninstall":
+                # Destructive lifecycle op — management identity only (it
+                # is deliberately absent from SELF_OPS).  The transient
+                # unit removes units, packages, credentials and state.
+                result = stage_uninstall(request_id)
+            elif operation == "agent.set_profile":
                 # A profile assignment is a clean REPROVISION on the node:
                 # remove the installed package + runtime state, reinstall
                 # the desired version, then `setup <profile>` locks the
