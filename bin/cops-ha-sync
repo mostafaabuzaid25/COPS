@@ -24,7 +24,7 @@
 # =============================================================================
 set -u
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export LANG=C
+export LANG=C.UTF-8
 REPO="${COPS_REPO:-/opt/COPS}"
 SYNC_DIR="${COPS_HA_SYNC_DIR:-/var/lib/cops-ha}"
 SYNC_KEY="${COPS_HA_SYNC_KEY:-/root/.ssh/cops-ha-sync}"
