@@ -1,0 +1,54 @@
+#!/bin/bash
+# cops-serve-hold — claim-and-hold the shared COPS serving lease.
+#
+# One management node serves production; the others run this unit as
+# standby.  The lease is an flock() on a file living on the shared NFS
+# mount (/mnt/labdata/cops-prod/SERVE.lock) so exactly one node can own
+# it — flock releases automatically when the holder dies, which is what
+# lets a standby promote without any fencing logic.
+#
+# Serving is restricted to the designated management nodes
+# (cops-mgm1..3 / cops-mgmt1..3): any other node refuses outright, so a
+# stray copy of this unit on a compute or test node can never take the
+# site.
+set -u
+
+STATE_ROOT="${COPS_PROD_ROOT:-/mnt/labdata/cops-prod}"
+LOCK="$STATE_ROOT/SERVE.lock"
+SERVING="$STATE_ROOT/SERVING"
+HN="$(hostname -s 2>/dev/null || hostname)"
+
+case "$HN" in
+  cops-mgm1|cops-mgm2|cops-mgm3|cops-mgmt1|cops-mgmt2|cops-mgmt3) ;;
+  *)
+    echo "cops-serve-hold: $HN is not a designated COPS management node — refusing to serve" >&2
+    exit 1 ;;
+esac
+
+if [ ! -d "$STATE_ROOT" ]; then
+  echo "cops-serve-hold: shared state root $STATE_ROOT not mounted" >&2
+  exit 1
+fi
+
+exec 9>"$LOCK" || {
+  echo "cops-serve-hold: cannot open $LOCK" >&2
+  exit 1
+}
+
+if ! flock -n 9; then
+  HOLDER="$(cat "$SERVING" 2>/dev/null | awk '{print $1}')"
+  echo "cops-serve-hold: serving lease held by ${HOLDER:-another node} — standing by" >&2
+  exit 1
+fi
+
+printf '%s %s\n' "$HN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SERVING.tmp" &&
+  mv "$SERVING.tmp" "$SERVING"
+echo "cops-serve-hold: $HN holds the serving lease"
+
+# Heartbeat: mtime the SERVING record so operators can see the owner is
+# alive; the lock itself is the authority — fd 9 stays open for the life
+# of this process and releases on any exit.
+while :; do
+  sleep 15
+  touch -c "$SERVING" 2>/dev/null || true
+done

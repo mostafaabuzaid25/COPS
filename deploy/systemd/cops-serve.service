@@ -1,0 +1,29 @@
+[Unit]
+Description=COPS shared-state serving lease (single-writer gate)
+# Holds the NFS serving lease on /mnt/labdata/cops-prod/SERVE.lock.
+# Only designated management nodes may claim it (cops-mgm1..3 /
+# cops-mgmt1..3).  The node holding the lease pulls the COPS app stack
+# (Wants below); standby nodes run this unit too — it retries the claim
+# and promotes automatically when the holder's lock releases.  App
+# units carry PartOf=cops-serve.service so a lock loss stops the site.
+After=network-online.target remote-fs.target mnt-labdata.mount
+Wants=network-online.target
+RequiresMountsFor=/mnt/labdata
+Wants=cops-hpc-ops-api.service cops-hpc-ops-shiny.service \
+      cops-hpc-ops-refresh.service cops-hpc-ops-tunnel.service \
+      cops-hpc-ops-notify-worker.service cops-ollama.service
+Before=cops-hpc-ops-api.service cops-hpc-ops-shiny.service \
+       cops-hpc-ops-refresh.service cops-hpc-ops-tunnel.service \
+       cops-hpc-ops-notify-worker.service cops-ollama.service
+
+[Service]
+Type=simple
+ExecStart=/opt/COPS/bin/cops-serve-hold
+Restart=always
+RestartSec=10
+# The lock fd dies with this process — kill the unit, release the site.
+KillMode=process
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
