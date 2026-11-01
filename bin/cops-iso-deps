@@ -114,6 +114,15 @@ do_fetch() {
     echo "built=$(date -u +%FT%TZ)"
     echo "packages=$pkgs"
   } > "$RPM_DIR/.releasever"
+  # The bundle installs as a local repo (post-install uses repofrompath +
+  # goal packages), so repodata must ship alongside the RPMs.
+  if command -v createrepo_c >/dev/null 2>&1; then
+    createrepo_c --quiet "$RPM_DIR" || die "createrepo_c failed on $RPM_DIR"
+  elif command -v createrepo >/dev/null 2>&1; then
+    createrepo -q "$RPM_DIR" || die "createrepo failed on $RPM_DIR"
+  else
+    say "WARNING: no createrepo_c — bundle lacks repodata; post-install will fail"
+  fi
   say "fetched $(ls "$RPM_DIR"/*.rpm 2>/dev/null | wc -l) rpms (releasever $(head -1 "$RPM_DIR/.releasever" | cut -d= -f2))"
 }
 

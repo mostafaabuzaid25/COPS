@@ -45,17 +45,19 @@ log "payload unpacked to /opt/COPS"
 # half-installed runtime.
 if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&1; then
   log "installing bundled RPMs (offline set — full dependency closure required)"
-  # rpm -Uvh --root refuses when bundle versions diverge from what anaconda
-  # just installed from the media (exact-version pins like audit-libs break
-  # the transaction).  dnf --installroot resolves that skew the way a repo
-  # transaction would — the solver reads the target's rpmdb, --allowerasing
-  # handles conflicts, local RPM paths stay host-side (no chroot glob trap).
+  # The bundle is a full dependency closure staged as a LOCAL REPO
+  # (repodata/ baked into cops-rpms/).  Goals are only the manifest's
+  # top-level packages — dnf pulls the deps it needs and skips every base
+  # package anaconda already installed; installing all 400+ members as
+  # explicit goals fights the installed set instead of complementing it.
   mkdir -p "$ROOT/var/tmp/cops-rpms"
-  cp "$REPO_DIR"/cops-rpms/*.rpm "$ROOT/var/tmp/cops-rpms/" \
+  cp -r "$REPO_DIR"/cops-rpms/. "$ROOT/var/tmp/cops-rpms/" \
     || die "staging bundled rpms into target failed"
   dnf --installroot="$ROOT" --releasever=8 install -y --allowerasing \
-      --disablerepo='*' --setopt=localpkg_gpgcheck=0 \
-      "$ROOT"/var/tmp/cops-rpms/*.rpm \
+      --disablerepo='*' --nogpgcheck \
+      --repofrompath="copsrpms,file://$ROOT/var/tmp/cops-rpms" \
+      R-core freeipmi python3-websockify novnc \
+      kmod-nvidia-latest-dkms nvidia-driver-cuda nvidia-modprobe nvidia-persistenced \
     || die "bundled rpm install failed — incomplete dependency closure (see /var/log/cops-install.log)"
   rm -rf "$ROOT/var/tmp/cops-rpms"
 fi
