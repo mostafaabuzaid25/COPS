@@ -50,7 +50,7 @@ grep -qxF "$PUB" /root/.ssh/authorized_keys 2>/dev/null \
 for m in $MEMBERS; do
   is_self "$m" && continue
   say "wiring $m ..."
-  ssh -o BatchMode=yes -o ConnectTimeout=5 "$m" \
+  ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$m" \
       "mkdir -p /root/.ssh '$SYNC_DIR/incoming'; chmod 700 /root/.ssh '$SYNC_DIR' '$SYNC_DIR/incoming';
        grep -qxF '$PUB' /root/.ssh/authorized_keys 2>/dev/null || echo '$PUB' >> /root/.ssh/authorized_keys" \
     || { say "  $m UNREACHABLE — rerun after the node is up"; continue; }
