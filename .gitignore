@@ -80,3 +80,6 @@ tests/ui/results/
 # never committed (large binaries + releasever-specific closures)
 packaging/iso/rpms/
 packaging/iso/r-library.tar.gz
+
+# Local dev-instance workspace (lab4 fixture state; not source)
+/dev/
