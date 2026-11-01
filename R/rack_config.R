@@ -398,7 +398,7 @@ cops_inventory_write <- function(frame, path) {
     res <- tryCatch(cops_inventory_mutate(path,
       function(f) cops_inventory_frame_strip_bmc(frame, f),
       actor = "inventory-write", op = "inventory_write",
-      create_infra = TRUE), error = function(e)
+      create_infra = TRUE, partial = TRUE), error = function(e)
         list(ok = FALSE, error = conditionMessage(e)))
     return(isTRUE(res$ok))
   }

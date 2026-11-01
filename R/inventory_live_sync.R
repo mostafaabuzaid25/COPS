@@ -474,7 +474,7 @@ cops_inventory_live_sync <- function(path = NULL, dry_run = FALSE,
 #' Returns list(ok, csv_exported, error, report...).
 cops_inventory_mutate <- function(path, mutate, actor = "operator",
                                   op = "inventory_mutation",
-                                  create_infra = FALSE) {
+                                  create_infra = FALSE, partial = FALSE) {
   if (!nzchar(path %||% "")) return(list(ok = FALSE, error = "no path"))
   # Fixture/dev instances may never write into production territory
   # (no-op for production services — they never set COPS_DEV_INSTANCE).
@@ -564,7 +564,24 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
   bound_ids <- character(0)
   placement_dirty <- FALSE   # any rack_placements row changed -> outbox
 
-  txn <- tryCatch({
+  # Write transactions race continuous collector sweeps on the same
+  # registry.  Under WAL the upgrade can return SQLITE_BUSY_SNAPSHOT,
+  # which the busy handler never retries — so lock failures retry here on
+  # a fresh BEGIN (with jitter) until the file-lock budget is spent.
+  txn_budget_s <- as.numeric(Sys.getenv("COPS_INVENTORY_TXN_BUDGET_S",
+                                      "90"))
+  txn_deadline <- Sys.time() + txn_budget_s
+  txn <- NULL
+  repeat {
+    # Per-attempt accumulators — a rolled-back attempt must not leak
+    # bindings/errors into the retry (duplicates would skip valid rows).
+    errors <- character(0)
+    unmatched <- character(0)
+    changes <- list(placed = 0L, unplaced = 0L, updated = 0L,
+                    created = 0L, removed = 0L, racks = 0L)
+    bound_ids <- character(0)
+    placement_dirty <- FALSE
+    txn <- tryCatch({
     DBI::dbWithTransaction(con, {
       for (i in seq_len(nrow(mutated))) {
         row <- as.list(mutated[i, , drop = FALSE])
@@ -857,10 +874,12 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
       if (isTRUE(placement_dirty))
         .cops_csv_sync_event_tx(con, path, actor, op)
 
-      # All-or-nothing: any row error aborts the transaction — a partial
-      # apply would leave DB, projection and CSV telling three different
-      # stories while the UI reports failure.
-      if (length(errors) || length(unmatched))
+      # All-or-nothing for targeted/UI mutations: any row error aborts the
+      # transaction — a partial apply would leave DB, projection and CSV
+      # telling three different stories while the UI reports failure.
+      # File-import callers (partial=TRUE) instead commit the valid rows
+      # and report the skipped ones — the inventory must stay mutable.
+      if (!partial && (length(errors) || length(unmatched)))
         stop(paste(c(errors,
           if (length(unmatched))
             sprintf("unmatched: %s",
@@ -869,6 +888,14 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
     })
     TRUE
   }, error = function(e) e)
+    if (!inherits(txn, "error")) break
+    if (!grepl("database is locked|database is busy|SQLITE_BUSY",
+               conditionMessage(txn)) || Sys.time() >= txn_deadline)
+      break
+    # Fresh transaction attempt after a short jittered wait — the prior
+    # snapshot is released, so a retry escapes the BUSY_SNAPSHOT window.
+    Sys.sleep(stats::runif(1L, 0.3, 0.9))
+  }
   tm("apply_txn")
   if (inherits(txn, "error"))
     return(list(ok = FALSE,
@@ -892,6 +919,9 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
                cops_inventory_csv_text(mutated)) ||
     sum(unlist(changes)) > 0L
   report <- c(report, changes)
+  if (partial && (length(errors) || length(unmatched)))
+    report$skipped <- list(errors = errors,
+                           unmatched = unique(unmatched))
   tm("total")
   report$timings_ms <- timings
   if (!isTRUE(sync$ok)) {

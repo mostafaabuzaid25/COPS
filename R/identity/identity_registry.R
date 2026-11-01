@@ -42,8 +42,13 @@ cops_registry_db <- function() {
              showWarnings = FALSE, mode = "0750")
   # WAL migration + per-connection pragmas live in cops_sqlite_open(); the
   # schema itself is applied by cops_registry_init() at the call sites that
-  # need it.
-  cops_sqlite_open(cops_registry_path(), foreign_keys = TRUE)
+  # need it.  COPS_REGISTRY_BUSY_MS raises the busy timeout for bulk import
+  # paths that must wait out long collector write transactions.
+  busy_ms <- suppressWarnings(as.integer(
+    Sys.getenv("COPS_REGISTRY_BUSY_MS", "15000")))
+  if (is.na(busy_ms) || busy_ms < 1000L) busy_ms <- 15000L
+  cops_sqlite_open(cops_registry_path(), busy_ms = busy_ms,
+                   foreign_keys = TRUE)
 }
 
 cops_registry_close <- function(con) {

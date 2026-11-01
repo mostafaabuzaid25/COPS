@@ -24,6 +24,9 @@ while [ $# -gt 0 ]; do
 done
 
 COPS_BASE="${COPS_BASE:-/opt/COPS}"
+# Bulk file imports ride out long collector write transactions — the
+# registry's busy timeout is raised for this process only.
+export COPS_REGISTRY_BUSY_MS="${COPS_REGISTRY_BUSY_MS:-120000}"
 Rscript --vanilla - "$INPUT" "$WRITE" "$REPORT" <<'REOF'
 args <- commandArgs(trailingOnly = TRUE)
 input <- args[1]; target <- args[2]; report_path <- args[3]
