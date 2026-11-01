@@ -55,6 +55,7 @@ if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&
     || die "staging bundled rpms into target failed"
   dnf --installroot="$ROOT" --releasever=8 install -y --allowerasing \
       --disablerepo='*' --nogpgcheck \
+      --setopt=copsrpms.module_hotfixes=true \
       --repofrompath="copsrpms,file://$ROOT/var/tmp/cops-rpms" \
       R-core freeipmi python3-websockify novnc \
       kmod-nvidia-latest-dkms nvidia-driver-cuda nvidia-modprobe nvidia-persistenced \
