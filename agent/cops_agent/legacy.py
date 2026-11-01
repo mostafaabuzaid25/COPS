@@ -116,12 +116,15 @@ done
 
 
 def collect_ipmi():
-    """Retired in-band IPMI record — the agent never runs IPMI.
+    """In-band IPMI fallback record — OOB sweep stays the primary lane.
 
-    Keeps the historical payload shape so old management consumers degrade
-    honestly: every section reports status 255 and `power` carries the
-    "not_supported" availability token.  Real BMC data is collected
-    out-of-band by the management-side FreeIPMI sweep.
+    Runs local read-only probes (`ipmi-dcmi` power statistics and a
+    chassis power-status query) when a FreeIPMI/ipmitool binary exists on
+    the node.  Consumers MUST prefer the OOB record whenever one exists;
+    this lane only fills gaps where the management node cannot reach the
+    BMC network.  When no local IPMI tooling is present the record keeps
+    the historical honest-degraded shape: status 255 and
+    `power="not_supported"`.
     """
     rec = {
         "bmc_ip": "",
@@ -131,14 +134,43 @@ def collect_ipmi():
         "power_stdout_b64": "",
         "power_stderr_b64": "",
         "retired": True,
+        "inband_fallback": True,
         "retired_reason":
-            "in-band IPMI retired — BMC telemetry is collected out-of-band",
+            "in-band IPMI is a fallback — OOB FreeIPMI is the primary lane",
     }
     for key in ["sdr", "sensors", "fru", "sel", "mc_info", "dcmi_power",
                 "psu"]:
         rec["%s_status" % key] = 255
         rec["%s_stdout_b64" % key] = ""
         rec["%s_stderr_b64" % key] = ""
+
+    # Read-only local probes; whichever binary exists wins.  All run with
+    # short timeouts and feed the same payload fields the OOB consumer
+    # already parses — no new schema.
+    if have("ipmi-dcmi"):
+        rc, out, err = run(
+            "ipmi-dcmi --get-system-power-statistics",
+            timeout=15, shell=True)
+        rec["dcmi_power_status"] = rc
+        rec["dcmi_power_stdout_b64"] = b64(out)
+        rec["dcmi_power_stderr_b64"] = b64(err)
+        rec["retired"] = False
+    chassis_cmd = (["ipmi-chassis", "--get-chassis-status"]
+                   if have("ipmi-chassis") else
+                   ["ipmitool", "chassis", "power", "status"]
+                   if have("ipmitool") else None)
+    if chassis_cmd:
+        rc, out, err = run(chassis_cmd, timeout=15)
+        rec["power_status"] = rc
+        rec["power_stdout_b64"] = b64(out)
+        rec["power_stderr_b64"] = b64(err)
+        low = out.lower()
+        if rc == 0:
+            rec["power"] = ("on" if "power is on" in low or
+                                    "power on" in low else
+                            "off" if "power is off" in low or
+                                     "power off" in low else "unknown")
+        rec["retired"] = False
     return rec
 
 

@@ -3931,6 +3931,26 @@ cops_merge_collection <- function() {
       if (!is.null(ipmi$psu)) merged$psu <- ipmi$psu
     }
 
+    # In-band fallback: the OOB ipmi domain is authoritative whenever it
+    # collected.  Only when it did not (unreachable/failed/missing) may an
+    # agent payload that ran local read-only IPMI fill power/DCMI gaps.
+    if (!identical(merged$sources$ipmi$state, "collected")) {
+      agent_node <- tryCatch({
+        nf <- file.path(COPS_NODES_DIR, paste0(hostname, ".json"))
+        if (cops_fs_exists(nf))
+          jsonlite::fromJSON(nf, simplifyVector = FALSE) else NULL
+      }, error = function(e) NULL)
+      ag <- if (is.list(agent_node)) agent_node$ipmi else NULL
+      ag_power <- tolower(cops_or_dash(if (is.list(ag)) ag$power else "", ""))
+      if (ag_power %in% c("on", "off")) {
+        if (identical(merged$power, "unknown")) merged$power <- ag_power
+        merged$bmc_check <- cops_or_dash(merged$bmc_check, "ipmi_inband")
+        if (is.null(merged$dcmi_power) && !is.null(ag$dcmi_power)) {
+          merged$dcmi_power <- ag$dcmi_power
+        }
+      }
+    }
+
     # OS domain ("ssh" record — produced by the node's agent).
     if (!is.null(ssh) && !is.null(ssh$state)) {
       merged$sources$ssh <- list(
