@@ -118,8 +118,8 @@ done
 def collect_ipmi():
     """In-band IPMI fallback record — OOB sweep stays the primary lane.
 
-    Runs local read-only probes (`ipmi-dcmi` power statistics and a
-    chassis power-status query) when a FreeIPMI/ipmitool binary exists on
+    Runs local read-only FreeIPMI probes (`ipmi-dcmi` power statistics
+    and `ipmi-chassis --get-chassis-status`) when the binaries exist on
     the node.  Consumers MUST prefer the OOB record whenever one exists;
     this lane only fills gaps where the management node cannot reach the
     BMC network.  When no local IPMI tooling is present the record keeps
@@ -144,9 +144,9 @@ def collect_ipmi():
         rec["%s_stdout_b64" % key] = ""
         rec["%s_stderr_b64" % key] = ""
 
-    # Read-only local probes; whichever binary exists wins.  All run with
-    # short timeouts and feed the same payload fields the OOB consumer
-    # already parses — no new schema.
+    # Read-only local probes — FreeIPMI only, matching the OOB lane's
+    # toolchain (no ipmitool dependency).  Short timeouts; the output
+    # feeds the same payload fields the OOB consumer already parses.
     if have("ipmi-dcmi"):
         rc, out, err = run(
             "ipmi-dcmi --get-system-power-statistics",
@@ -155,21 +155,19 @@ def collect_ipmi():
         rec["dcmi_power_stdout_b64"] = b64(out)
         rec["dcmi_power_stderr_b64"] = b64(err)
         rec["retired"] = False
-    chassis_cmd = (["ipmi-chassis", "--get-chassis-status"]
-                   if have("ipmi-chassis") else
-                   ["ipmitool", "chassis", "power", "status"]
-                   if have("ipmitool") else None)
-    if chassis_cmd:
-        rc, out, err = run(chassis_cmd, timeout=15)
+    if have("ipmi-chassis"):
+        rc, out, err = run(
+            ["ipmi-chassis", "--get-chassis-status"], timeout=15)
         rec["power_status"] = rc
         rec["power_stdout_b64"] = b64(out)
         rec["power_stderr_b64"] = b64(err)
         low = out.lower()
         if rc == 0:
-            rec["power"] = ("on" if "power is on" in low or
-                                    "power on" in low else
-                            "off" if "power is off" in low or
-                                     "power off" in low else "unknown")
+            rec["power"] = (
+                "on" if ("system power" in low and ": on" in low)
+                        or "power is on" in low else
+                "off" if ("system power" in low and ": off" in low)
+                         or "power is off" in low else "unknown")
         rec["retired"] = False
     return rec
 
