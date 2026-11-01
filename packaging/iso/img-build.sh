@@ -289,6 +289,7 @@ run_ps () {
 }
 cd /xcatpost
 export PATH="$PATH:/xcatpost"
+run_ps postscript rh9general
 run_ps postbootscript ipcomprhx
 exit $return_value
 EOF
