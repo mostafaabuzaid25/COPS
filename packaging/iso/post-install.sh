@@ -47,13 +47,15 @@ if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&
   log "installing bundled RPMs (offline set — full dependency closure required)"
   # rpm -Uvh --root refuses when bundle versions diverge from what anaconda
   # just installed from the media (exact-version pins like audit-libs break
-  # the transaction).  dnf --allowerasing resolves that skew the way a repo
-  # transaction would — still dependency-complete, still loud on a real gap.
+  # the transaction).  dnf --installroot resolves that skew the way a repo
+  # transaction would — the solver reads the target's rpmdb, --allowerasing
+  # handles conflicts, local RPM paths stay host-side (no chroot glob trap).
   mkdir -p "$ROOT/var/tmp/cops-rpms"
   cp "$REPO_DIR"/cops-rpms/*.rpm "$ROOT/var/tmp/cops-rpms/" \
     || die "staging bundled rpms into target failed"
-  chroot "$ROOT" dnf install -y --allowerasing --disablerepo='*' \
-      /var/tmp/cops-rpms/*.rpm \
+  dnf --installroot="$ROOT" --releasever=8 install -y --allowerasing \
+      --disablerepo='*' --setopt=localpkg_gpgcheck=0 \
+      "$ROOT"/var/tmp/cops-rpms/*.rpm \
     || die "bundled rpm install failed — incomplete dependency closure (see /var/log/cops-install.log)"
   rm -rf "$ROOT/var/tmp/cops-rpms"
 fi

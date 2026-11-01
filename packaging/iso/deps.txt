@@ -49,6 +49,15 @@ dvd: git jq tmux net-snmp-utils openssh-clients logrotate chrony \
 
 rpm: R-core freeipmi python3-websockify novnc
 
+# NVIDIA driver set (570-dkms) — NOT repo-resolvable; ships from the site
+# cache /mnt/fs1/install/post/otherpkgs/rhels8.10.0/x86_64/cuda/ (17 RPMs:
+# dkms, kmod-nvidia-latest-dkms, nvidia-kmod-common, nvidia-driver(-cuda,
+# -libs, -cuda-libs), libnvidia-ml/-cfg/-fbc, nvidia-modprobe,
+# nvidia-persistenced, egl-*, xorg-x11-nvidia, nvidia-libXNVCtrl*,
+# nvidia-settings, nvidia-xconfig).  DKMS build toolchain comes from the
+# media via %packages (gcc/make/binutils/elfutils-libelf-devel/
+# kernel-devel/patch) so kmod rebuilds survive kernel updates.
+
 rlib: shiny DBI RSQLite jsonlite ggplot2 dplyr data.table processx \
       sodium openssl knitr ipaddress scico viridisLite colorspace htmltools \
       DT htmlwidgets visNetwork ssh rmarkdown config
