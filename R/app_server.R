@@ -7120,9 +7120,6 @@ server <- function(input, output, session) {
         tabPanel("Notifications",
           tagList(uiOutput("cfg_lazy_notifications"),
                   cops_tab_loading("notifications"))),
-        tabPanel("Cluster",
-          tagList(uiOutput("cfg_lazy_cluster"),
-                  cops_tab_loading("cluster"))),
         tabPanel("API Health",
           tagList(uiOutput("cfg_lazy_api_health"),
                   cops_tab_loading("api health"))),
@@ -7160,7 +7157,6 @@ server <- function(input, output, session) {
     "Users & Access" = "cfg_lazy_users",
     "User Activity" = "cfg_lazy_user_activity",
     "Notifications" = "cfg_lazy_notifications",
-    "Cluster" = "cfg_lazy_cluster",
     "API Health" = "cfg_lazy_api_health",
     "AI Provider" = "cfg_lazy_ai",
     "Time Machine" = "cfg_lazy_time_machine",
@@ -7177,7 +7173,6 @@ server <- function(input, output, session) {
         cfg_lazy_users = cops_user_access_ui(),
         cfg_lazy_user_activity = cops_activity_audit_ui(),
         cfg_lazy_notifications = cops_notify_config_ui(),
-        cfg_lazy_cluster = uiOutput("ha_cluster_body"),
         cfg_lazy_api_health = uiOutput("api_health_body"),
         cfg_lazy_ai = cops_ai_config_ui(),
         cfg_lazy_time_machine = cops_time_machine_ui(),
@@ -7402,16 +7397,6 @@ server <- function(input, output, session) {
   observeEvent(input$api_health_refresh, {
     api_health_refresh(api_health_refresh() + 1L)
   }, ignoreInit = TRUE)
-  # --- Management cluster (HA) view ----------------------------------------
-  # Proxmox-style member table — read-only status from cops_ha_status();
-  # auto-refresh keeps VIP/edge/quorum movement visible during failover.
-  # Mutations stay in cops-ha-agent + the cops-ha-* CLIs by design.
-  output$ha_cluster_body <- renderUI({
-    req(session_capability_cached("config:admin"))
-    invalidateLater(4000, session)
-    cops_ha_cluster_ui()
-  })
-
   output$api_health_body <- renderUI({
     req(session_capability_cached("config:admin"))
     api_health_refresh()

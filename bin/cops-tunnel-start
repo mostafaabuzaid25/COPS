@@ -1,6 +1,9 @@
 #!/bin/bash
 # cops-tunnel-start — reverse SSH tunnel from the management node to the frontend.
 # Override COPS_FND, ports, and key path in /etc/cops/cops.env or via Environment=.
+# Set COPS_FND_JUMP when the management node cannot route to the frontend
+# directly but reaches it through a bastion — ssh ProxyJump chains the
+# hops through that jump host; the -R forwards still land on the frontend.
 
 set -e
 
@@ -8,8 +11,12 @@ FND="${COPS_FND:-cops.example.edu}"
 KEY="${COPS_TUNNEL_KEY:-$HOME/.ssh/id_ed25519}"
 HTTP_REMOTE="${COPS_TUNNEL_HTTP_REMOTE_PORT:-3837}"
 HTTP_LOCAL="${COPS_TUNNEL_HTTP_LOCAL_PORT:-3838}"
+API_REMOTE="${COPS_TUNNEL_API_REMOTE_PORT:-8389}"
+API_LOCAL="${COPS_TUNNEL_API_LOCAL_PORT:-3836}"
 VNC_REMOTE="${COPS_TUNNEL_VNC_REMOTE_PORT:-6080}"
 VNC_LOCAL="${COPS_TUNNEL_VNC_LOCAL_PORT:-6080}"
+JUMP_OPTS=()
+[ -n "${COPS_FND_JUMP:-}" ] && JUMP_OPTS=(-o "ProxyJump=$COPS_FND_JUMP")
 
 exec /usr/bin/ssh -NT -i "$KEY" \
   -o BatchMode=yes \
@@ -17,6 +24,8 @@ exec /usr/bin/ssh -NT -i "$KEY" \
   -o ServerAliveCountMax=3 \
   -o ExitOnForwardFailure=yes \
   -o StrictHostKeyChecking=accept-new \
+  "${JUMP_OPTS[@]}" \
   -R "127.0.0.1:$HTTP_REMOTE:127.0.0.1:$HTTP_LOCAL" \
+  -R "127.0.0.1:$API_REMOTE:127.0.0.1:$API_LOCAL" \
   -R "127.0.0.1:$VNC_REMOTE:127.0.0.1:$VNC_LOCAL" \
   "root@$FND"
