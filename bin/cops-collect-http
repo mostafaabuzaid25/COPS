@@ -66,11 +66,16 @@ def _env(primary, legacy, default):
 
 _CA_DIR = os.environ.get(
     "COPS_AGENT_CA_DIR", "/etc/cops-hpc-ops/agent-ca")
+# The management client identity is issued under the MANAGEMENT CA dir
+# (cops_agent_mgmt_identity -> cops_mgmt_ca_paths), not the agent CA dir —
+# distinct trust domains, distinct directories.
+_MGMT_CA_DIR = os.environ.get(
+    "COPS_MGMT_CA_DIR", "/etc/cops-hpc-ops/mgmt-ca")
 AGENT_CA = os.environ.get("COPS_AGENT_CA", os.path.join(_CA_DIR, "ca.crt"))
 MGMT_CERT = os.environ.get("COPS_AGENT_MGMT_CERT",
-                         os.path.join(_CA_DIR, "cops-mgmt.crt"))
+                         os.path.join(_MGMT_CA_DIR, "cops-mgmt.crt"))
 MGMT_KEY = os.environ.get("COPS_AGENT_MGMT_KEY",
-                        os.path.join(_CA_DIR, "cops-mgmt.key"))
+                        os.path.join(_MGMT_CA_DIR, "cops-mgmt.key"))
 
 
 def write_missing(raw_dir, host, error_code, reason, errors=None):

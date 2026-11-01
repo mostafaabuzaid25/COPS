@@ -272,7 +272,8 @@ if (identical(cmd, "export")) {
     dest <- COPS_RACKS_PATH
     res <- cops_inventory_mutate(dest, function(f) df,
                                  actor = "inventory-migrate",
-                                 op = "inventory_migrate_import")
+                                 op = "inventory_migrate_import",
+                                 create_infra = TRUE)
     if (!isTRUE(res$ok))
       stop("Could not write active inventory to: ", dest,
            " (", cops_or_dash(res$error, "write failed"), ")")
