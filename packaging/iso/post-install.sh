@@ -54,7 +54,7 @@ if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&
   cp -r "$REPO_DIR"/cops-rpms/. "$ROOT/var/tmp/cops-rpms/" \
     || die "staging bundled rpms into target failed"
   dnf --installroot="$ROOT" --releasever=8 install -y --allowerasing \
-      --disablerepo='*' --nogpgcheck \
+      --disablerepo='*' --nogpgcheck --setopt=exclude= \
       --setopt=copsrpms.module_hotfixes=true \
       --repofrompath="copsrpms,file://$ROOT/var/tmp/cops-rpms" \
       R-core freeipmi python3-websockify novnc \
@@ -200,7 +200,7 @@ echo "SETUP_REQUIRED" > "$STATE_DIR/SETUP_REQUIRED"
 #     /etc/issue;
 #   * a failure to set the password is FATAL: an appliance without its
 #     console credential is an unusable install, not a degraded one.
-PW="$(tr -dc 'A-HJ-NP-Za-km-z2-9' </dev/urandom | head -c 16)"
+PW="$(head -c 64 /dev/urandom | LC_ALL=C tr -dc 'A-HJ-NP-Za-km-z2-9' | head -c 16 || true)"
 [ -n "$PW" ] || die "could not generate cops-setup password"
 printf 'cops-setup:%s\n' "$PW" | chroot "$ROOT" /usr/sbin/chpasswd \
   || die "setting cops-setup password failed"
