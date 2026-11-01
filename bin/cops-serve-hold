@@ -19,7 +19,7 @@ SERVING="$STATE_ROOT/SERVING"
 HN="$(hostname -s 2>/dev/null || hostname)"
 
 case "$HN" in
-  cops-mgm1|cops-mgm2|cops-mgm3|cops-mgmt1|cops-mgmt2|cops-mgmt3) ;;
+  cops-mgm1|cops-mgm3|cops-mgmt1|cops-mgmt3) ;;
   *)
     echo "cops-serve-hold: $HN is not a designated COPS management node — refusing to serve" >&2
     exit 1 ;;
