@@ -103,11 +103,34 @@ dnf --installroot="$ROOT" --releasever=$OS_VER install -y \
     xfsprogs dosfstools parted ethtool dkms audit rsyslog \
     tar gzip openssl curl sqlite python3 rsync iproute iputils sudo \
     firewalld shadow-utils passwd git jq tmux net-snmp-utils \
-    openssh-clients logrotate chrony \
+    openssh-clients logrotate chrony wget \
     gcc make binutils elfutils-libelf-devel patch \
     R-core freeipmi python3-websockify novnc libsodium libssh \
-    kmod-nvidia-latest-dkms nvidia-driver-cuda nvidia-modprobe nvidia-persistenced \
   || die "installroot package install failed"
+
+# NVIDIA driver — pin the site's 570 LTSB stream (rh9gpu convention).  The
+# unversioned/latest branch is 615+, which dropped Pascal (GP100 P100) —
+# nvidia-driver:570-dkms resolves the matching kmod + userspace from the
+# module metadata, same mechanism the site postscript uses on live nodes.
+dnf --installroot="$ROOT" --releasever=$OS_VER module install -y nvidia-driver:570-dkms \
+    --nogpgcheck \
+    --disablerepo='*' --enablerepo=baseos,appstream,bepel,bcuda \
+    --repofrompath="baseos,$BASEOS_URL" \
+    --repofrompath="appstream,$APPSTR_URL" \
+    --repofrompath="bepel,$EPEL_URL" \
+    --repofrompath="bcuda,$CUDA_URL" \
+    --setopt=exclude= \
+  || die "nvidia-driver:570-dkms module install failed"
+dnf --installroot="$ROOT" --releasever=$OS_VER install -y \
+    --nogpgcheck \
+    --disablerepo='*' --enablerepo=baseos,appstream,bepel,bcuda \
+    --repofrompath="baseos,$BASEOS_URL" \
+    --repofrompath="appstream,$APPSTR_URL" \
+    --repofrompath="bepel,$EPEL_URL" \
+    --repofrompath="bcuda,$CUDA_URL" \
+    --setopt=exclude= \
+    nvidia-modprobe nvidia-persistenced \
+  || die "nvidia companion package install failed"
 
 KVER="$(ls "$ROOT/boot" | sed -n 's/^vmlinuz-\(.*\)/\1/p' | sort -V | tail -1)"
 [ -n "$KVER" ] || die "no kernel installed in rootfs"
@@ -183,7 +206,8 @@ COPS_INSTALL_MEDIA="$MEDIA" COPS_OS_RELEASE="$OS_VER" bash "$MEDIA/post-install.
   || die "post-install.sh failed in rootfs"
 # A cloned image must not carry ONE baked credential — the flinger
 # regenerates it on each node (same on-machine generation contract).
-rm -f "$ROOT/var/lib/cops-ops-state/.setup-console-credentials"
+rm -f "$ROOT/var/lib/cops-ops-state/.setup-console-credentials" \
+      "$ROOT/var/lib/cops-ops-state/.growroot-done"
 
 # -----------------------------------------------------------------------------
 say "phase 4: operator SSH access (key-only)"
@@ -213,6 +237,11 @@ find "$ROOT/xcatpost" -maxdepth 1 ! -name 'xcatpost' ! -name '_xcat' \
 cp "$POSTSCRIPTS/xcatdsklspost"  "$ROOT/opt/xcat/"
 cp "$POSTSCRIPTS/xcatinstallpost" "$ROOT/opt/xcat/"
 cp "$POSTSCRIPTS/xcatpostinit1.install" "$ROOT/opt/xcat/xcatpostinit1"
+# Guard the updateflag.awk calls: xcat's own deployment-complete cleanup can
+# empty /xcatpost, and without the guard the service dies 127 before it can
+# re-download the postscript set.
+sed -i 's|&&  */xcatpost/updateflag.awk|\&\& [ -x /xcatpost/updateflag.awk ] \&\& /xcatpost/updateflag.awk|g' \
+    "$ROOT/opt/xcat/xcatpostinit1"
 chmod +x "$ROOT/opt/xcat/"*
 cat > "$ROOT/opt/xcat/xcatinfo" <<EOF
 XCATSERVER=$XCAT_MASTER
