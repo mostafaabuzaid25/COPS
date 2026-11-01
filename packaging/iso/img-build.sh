@@ -350,7 +350,7 @@ ConditionPathExists=!/var/lib/cops-ops-state/.growroot-done
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'SRC=$(findmnt -n -o SOURCE /) && PART=$(cat "/sys/class/block/$${SRC##*/}/partition") && DISK=/dev/$(lsblk -no PKNAME "$SRC") && { /usr/sbin/parted -s "$DISK" resizepart "$PART" 100% || true; } && /usr/sbin/partprobe "$DISK" && /usr/sbin/xfs_growfs / && mkdir -p /var/lib/cops-ops-state && touch /var/lib/cops-ops-state/.growroot-done'
+ExecStart=/bin/bash -c 'SRC=$(findmnt -n -o SOURCE /) && { if [ -f "/sys/class/block/$${SRC##*/}/partition" ]; then PART=$(cat "/sys/class/block/$${SRC##*/}/partition"); DISK=/dev/$(lsblk -no PKNAME "$SRC"); /usr/sbin/parted -s "$DISK" resizepart "$PART" 100% || true; /usr/sbin/partprobe "$DISK" || true; fi; } && /usr/sbin/xfs_growfs / && mkdir -p /var/lib/cops-ops-state && touch /var/lib/cops-ops-state/.growroot-done'
 RemainAfterExit=yes
 
 [Install]
