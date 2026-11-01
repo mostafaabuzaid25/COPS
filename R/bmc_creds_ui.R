@@ -44,7 +44,11 @@ cops_bmc_creds_bindings_ui <- function() {
                   choices = c("(none)" = ""), width = "220px"),
       div(class = "cops-config-panel-footer", style = "align-self:end;",
         cops_action_button("bmc_cred_bind_save", "Bind",
+                     icon = icon("link"), class = "btn btn-sm btn-default"),
+        cops_action_button("bmc_cred_bind_all", "Bind all matching",
                      icon = icon("link"), class = "btn btn-sm btn-default"))),
+    div(class = "cops-muted", style = "margin-top:4px;",
+        "Bind all matching treats the asset field as a substring pattern — every fleet asset whose name or alias contains it binds to the selected profile."),
     uiOutput("bmc_cred_status"))
 }
 
@@ -617,6 +621,25 @@ cops_bmc_creds_server <- function(input, output, session,
                   sprintf("'%s' bound to '%s'", res$data$asset,
                           cops_or_dash(res$data$profile, "(unbound)"))
                   else cops_or_dash(res$error$message, "bind failed")))
+    creds_tick(creds_tick() + 1L)
+  })
+
+  observeEvent(input$bmc_cred_bind_all, {
+    if (!can_manage()) {
+      status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
+      return()
+    }
+    res <- cops_bmc_creds_bind_all(cops_or_dash(session_user(), ""),
+      profile_id = cops_or_dash(input$bmc_cred_bind_profile, ""),
+      match = cops_or_dash(input$bmc_cred_bind_asset, ""),
+      setup_token = stok())
+    status(list(ok = isTRUE(res$ok),
+                message = if (isTRUE(res$ok))
+                  sprintf("%d asset(s) bound to '%s': %s", res$data$count,
+                          res$data$profile,
+                          paste(utils::head(res$data$bound, 12),
+                                collapse = ", "))
+                  else cops_or_dash(res$error$message, "bind-all failed")))
     creds_tick(creds_tick() + 1L)
   })
 

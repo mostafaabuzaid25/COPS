@@ -333,6 +333,67 @@ cops_bmc_creds_bind <- function(actor, asset, profile_id,
                               profile = if (nzchar(profile_id)) profile_id else NULL))
 }
 
+#' Bulk-bind every fleet asset whose inventory name or alias contains
+#' `match` (case-insensitive substring) to one profile — a single store
+#' write, not N calls.  `match` is required; an empty pattern would bind
+#' the entire fleet and that must never happen by accident.
+cops_bmc_creds_bind_all <- function(actor, profile_id, match,
+                                    path = cops_bmc_creds_path(),
+                                    setup_token = NULL) {
+  if (!.cops_bmc_creds_authorized(actor, setup_token)) {
+    return(.cops_bmc_creds_deny(actor, "bind_all"))
+  }
+  match <- trimws(as.character(match)[1L] %||% "")
+  profile_id <- trimws(as.character(profile_id)[1L] %||% "")
+  if (!nzchar(match) || nchar(match) < 2L) {
+    return(cops_error("invalid_request",
+                      "A match pattern of at least 2 characters is required"))
+  }
+  if (!nzchar(profile_id)) {
+    return(cops_error("invalid_request",
+                      "A credential profile is required for bind-all"))
+  }
+  store <- .cops_bmc_creds_read(path)
+  if (!is.null(store$.error)) return(cops_error("io_error", store$.error))
+  known <- vapply(store$profiles, function(p)
+    identical(as.character(p$id %||% ""), profile_id), logical(1))
+  if (!any(known)) {
+    return(cops_error("not_found",
+                      sprintf("profile '%s' not found", profile_id)))
+  }
+  # Fleet name universe: registry inventory names + aliases.  A backend
+  # failure fails closed — binding to a wrong/expanded set is worse than
+  # binding nothing.
+  names <- tryCatch({
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con), add = TRUE)
+    assets <- cops_registry_query(
+      con, "SELECT DISTINCT inventory_name FROM assets
+            WHERE inventory_name IS NOT NULL AND inventory_name != ''")
+    als <- cops_registry_query(con, "SELECT DISTINCT alias FROM aliases")
+    unique(c(as.character(assets$inventory_name),
+             as.character(als$alias)))
+  }, error = function(e) NULL)
+  if (is.null(names)) {
+    return(cops_error("io_error", "could not enumerate fleet assets"))
+  }
+  hit <- sort(unique(names[
+    grepl(tolower(match), tolower(names), fixed = TRUE)]))
+  if (!length(hit)) {
+    return(cops_error("not_found",
+                      sprintf("no fleet assets match '%s'", match)))
+  }
+  for (a in hit) store$node_credentials[[a]] <- profile_id
+  wr <- .cops_bmc_creds_write(store, path)
+  if (!isTRUE(wr$ok)) {
+    .cops_bmc_creds_audit(actor, "bind_all", match, "error")
+    return(wr)
+  }
+  .cops_bmc_creds_audit(actor, "bind_all", match, "ok")
+  list(ok = TRUE, data = list(profile = profile_id, match = match,
+                              bound = hit, count = length(hit)))
+}
+
 #' READ-ONLY credential test: runs the allowlisted `chassis power status`
 #' through the FreeIPMI execution boundary.  Never mutates BMC state and
 #' never returns the password.  Status vocabulary: reachable |
