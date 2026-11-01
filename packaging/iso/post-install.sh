@@ -53,7 +53,7 @@ if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&
   mkdir -p "$ROOT/var/tmp/cops-rpms"
   cp -r "$REPO_DIR"/cops-rpms/. "$ROOT/var/tmp/cops-rpms/" \
     || die "staging bundled rpms into target failed"
-  dnf --installroot="$ROOT" --releasever=8 install -y --allowerasing \
+  dnf --installroot="$ROOT" --releasever="${COPS_OS_RELEASE:-8}" install -y --allowerasing \
       --disablerepo='*' --nogpgcheck --setopt=exclude= \
       --setopt=copsrpms.module_hotfixes=true \
       --repofrompath="copsrpms,file://$ROOT/var/tmp/cops-rpms" \

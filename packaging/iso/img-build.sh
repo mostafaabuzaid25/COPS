@@ -20,33 +20,45 @@
 # so no shared secret is baked into a cloned image.
 #
 # Environment (sane defaults for the site):
+#   COPS_OS_VER      target OS major     (9 — el8 supported via =8)
 #   COPS_MEDIA_DIR   local media dir     ($BUILD/media)
-#   COPS_BASEOS_URL  BaseOS repo URL     (http://<xcat>/install/cops-appliance-1.0.0/BaseOS)
+#   COPS_BASEOS_URL  BaseOS repo URL     (http://<xcat>/install/rhels9.8.0/x86_64/BaseOS)
 #   COPS_APPSTR_URL  AppStream repo URL  (…/AppStream)
-#   COPS_IMG_BUILD   build workspace     (/tmp/cops-img)
+#   COPS_EPEL_URL    EPEL repo URL       (needed only for CRAN-adjacent RPMs)
+#   COPS_CUDA_URL    NVIDIA cuda repo    (driver/DKMS set)
+#   COPS_IMG_BUILD   build workspace     (/mnt/labdata/cops-img)
 #   COPS_IMG_VER     image version       (1.0.0)
 #   COPS_XCAT_MASTER xCAT mgmt address   (192.168.207.215)
 #   COPS_IMG_AUTHKEY operator pubkey     (/root/.ssh/id_rsa.pub)
 #   COPS_OLLAMA_SRC  ollama payload dir  (/opt/cops-media/ollama — bin/ lib/ models/)
 #   COPS_POSTSCRIPTS xCAT postscript dir ($BUILD/postscripts)
-#   COPS_R_DONOR     R-4.5.3 donor lib   ($BUILD/r-donor)
+#   COPS_R_DONOR     R donor lib         (/usr/lib64/R/library — same R as target)
 # =============================================================================
 set -euo pipefail
 
-BUILD="${COPS_IMG_BUILD:-/tmp/cops-img}"
+OS_VER="${COPS_OS_VER:-9}"
+OS_STR="${COPS_OS_STR:-rhels9.8.0}"
+BUILD="${COPS_IMG_BUILD:-/mnt/labdata/cops-img}"
 MEDIA="${COPS_MEDIA_DIR:-$BUILD/media}"
-APPL_URL="${COPS_APPL_URL:-http://192.168.207.215/install/cops-appliance-1.0.0}"
+APPL_URL="${COPS_APPL_URL:-http://192.168.207.215/install/${OS_STR}/x86_64}"
 BASEOS_URL="${COPS_BASEOS_URL:-$APPL_URL/BaseOS}"
 APPSTR_URL="${COPS_APPSTR_URL:-$APPL_URL/AppStream}"
+EPEL_URL="${COPS_EPEL_URL:-https://dl.fedoraproject.org/pub/epel/${OS_VER}/Everything/x86_64}"
+CUDA_URL="${COPS_CUDA_URL:-https://developer.download.nvidia.com/compute/cuda/repos/rhel${OS_VER}/x86_64}"
 VER="${COPS_IMG_VER:-1.0.0}"
 XCAT_MASTER="${COPS_XCAT_MASTER:-192.168.207.215}"
 AUTHKEY="${COPS_IMG_AUTHKEY:-/root/.ssh/id_rsa.pub}"
 OLLAMA_SRC="${COPS_OLLAMA_SRC:-/opt/cops-media/ollama}"
 POSTSCRIPTS="${COPS_POSTSCRIPTS:-$BUILD/postscripts}"
-R_DONOR="${COPS_R_DONOR:-$BUILD/r-donor}"
+R_DONOR="${COPS_R_DONOR:-/usr/lib64/R/library}"
 
-ROOT="$BUILD/root"
-RAW="$BUILD/cops-node-${VER}-x86_64.raw"
+# The chroot/package work MUST be a real filesystem — NFS carries neither
+# file capabilities (cap_set_file) nor security.selinux.  Inputs, media and
+# the .gz deliverable live on $BUILD (labdata); scratch stays local.
+WORK="${COPS_IMG_WORK:-/tmp/cops-img-work}"
+ROOT="$WORK/root"
+RAW_DIR="${COPS_IMG_RAW_DIR:-$WORK}"
+RAW="$RAW_DIR/cops-node-${VER}-x86_64.raw"
 OUT_GZ="$BUILD/cops-node-${VER}-x86_64.raw.gz"
 
 say() { echo "[img-build] $*"; }
@@ -58,9 +70,10 @@ for t in dnf losetup sfdisk mkfs.xfs mkfs.vfat rsync Rscript pigz; do
 done
 curl -sfI --max-time 15 "$BASEOS_URL/repodata/repomd.xml"  >/dev/null || die "BaseOS repo unreachable: $BASEOS_URL"
 curl -sfI --max-time 15 "$APPSTR_URL/repodata/repomd.xml" >/dev/null || die "AppStream repo unreachable: $APPSTR_URL"
+curl -sfI --max-time 15 "$EPEL_URL/repodata/repomd.xml"   >/dev/null || die "EPEL repo unreachable: $EPEL_URL"
+curl -sfI --max-time 15 "$CUDA_URL/repodata/repomd.xml"   >/dev/null || die "CUDA repo unreachable: $CUDA_URL"
 [ -f "$MEDIA/cops-payload.tar.gz" ] || die "payload missing from $MEDIA"
 [ -f "$MEDIA/post-install.sh" ]     || die "post-install.sh missing from $MEDIA"
-[ -d "$MEDIA/cops-rpms/repodata" ]  || die "cops-rpms repo missing under $MEDIA"
 [ -d "$POSTSCRIPTS" ] || die "xCAT postscripts missing: $POSTSCRIPTS"
 [ -d "$R_DONOR" ]     || die "R donor library missing: $R_DONOR"
 
@@ -70,28 +83,29 @@ say "phase 1: rootfs via dnf --installroot"
 # anaconda normally pulls itself (kernel, bootloader, NM, sshd, selinux).
 # -----------------------------------------------------------------------------
 mkdir -p "$ROOT"
-# --disablerepo='*' keeps lab4's satellite/el9 host repos out of the
+# --disablerepo='*' keeps lab4's satellite host repos out of the
 # transaction and --setopt=exclude= lifts the site's kernel* dnf.conf
-# protection — the image resolves strictly from the appliance media.
-dnf --installroot="$ROOT" --releasever=8 install -y \
+# protection — the image resolves strictly from the declared repo set:
+# frozen site media (priority) + EPEL + NVIDIA cuda for the extras.
+dnf --installroot="$ROOT" --releasever=$OS_VER install -y \
     --nogpgcheck \
-    --disablerepo='*' --enablerepo=baseos,appstream,copsrpms \
+    --disablerepo='*' --enablerepo=baseos,appstream,bepel,bcuda \
     --setopt=exclude= \
     --repofrompath="baseos,$BASEOS_URL" \
     --repofrompath="appstream,$APPSTR_URL" \
-    --repofrompath="copsrpms,file://$MEDIA/cops-rpms" \
+    --repofrompath="bepel,$EPEL_URL" \
+    --repofrompath="bcuda,$CUDA_URL" \
     --setopt=baseos.priority=50 --setopt=appstream.priority=50 \
-    --setopt=copsrpms.priority=99 \
-    --setopt=copsrpms.module_hotfixes=true \
+    --setopt=bepel.priority=90 --setopt=bcuda.priority=90 \
     @core kernel kernel-devel dracut \
-    grub2-pc grub2-tools-minimal grub2-efi-x64 \
+    grub2-pc grub2-tools-minimal grub2-efi-x64 grub2-efi-x64-modules shim-x64 \
     NetworkManager openssh-server selinux-policy-targeted policycoreutils \
     xfsprogs dosfstools parted ethtool dkms audit rsyslog \
     tar gzip openssl curl sqlite python3 rsync iproute iputils sudo \
     firewalld shadow-utils passwd git jq tmux net-snmp-utils \
     openssh-clients logrotate chrony \
     gcc make binutils elfutils-libelf-devel patch \
-    R-core freeipmi python3-websockify novnc \
+    R-core freeipmi python3-websockify novnc libsodium libssh \
     kmod-nvidia-latest-dkms nvidia-driver-cuda nvidia-modprobe nvidia-persistenced \
   || die "installroot package install failed"
 
@@ -106,27 +120,29 @@ chroot "$ROOT" sh -c 'id cops-setup >/dev/null 2>&1 || useradd -m -G wheel -c "C
   || die "cops-setup account creation failed"
 
 # -----------------------------------------------------------------------------
-say "phase 2: R site-library — top up vendored archive to deps.txt coverage"
-# Seed a stage lib from the served archive, then copy the rlib: group + its
-# dependency closure from the donor tree (hpcmgmt1's R 4.5.3 site-library —
-# the host the original archive was vendored on, ABI-identical to the target).
-# Every manifest package is then load-verified inside the image rootfs'
-# R before sealing.
+say "phase 2: R site-library — build to deps.txt coverage from donor"
+# The donor (R version identical to the target's) is authoritative — the
+# stage is built FROM it, not topped up: mixing .so builds across OS/R
+# versions ships subtle linkage breakage.  The vendored archive only fills
+# packages the donor genuinely lacks.
 # -----------------------------------------------------------------------------
-RLIB_STAGE="$BUILD/rlib-stage/library"
-rm -rf "$BUILD/rlib-stage"; mkdir -p "$RLIB_STAGE"
-tar -C "$BUILD/rlib-stage" -xzf "$MEDIA/r-library.tar.gz"
+RLIB_STAGE="$WORK/rlib-stage/library"
+rm -rf "$WORK/rlib-stage" "$WORK/rlib-archive"; mkdir -p "$RLIB_STAGE"
+[ -f "$MEDIA/r-library.tar.gz" ] && \
+  mkdir -p "$WORK/rlib-archive" && \
+  tar -C "$WORK/rlib-archive" -xzf "$MEDIA/r-library.tar.gz" || true
 REQ_RLIBS="$(awk '
   /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
   { sub(/#.*/, ""); gsub(/\\/, "")
     if ($1 ~ /^(dvd|rpm|rlib):$/) { g = substr($1,1,length($1)-1); $1="" }
     if (g == "rlib") for (i=1;i<=NF;i++) printf "%s ", $i }' "$MEDIA/deps.txt")"
 [ -n "$REQ_RLIBS" ] || die "no rlib: group in $MEDIA/deps.txt"
-PKGS="$REQ_RLIBS" STAGE="$RLIB_STAGE" SRC="$R_DONOR" Rscript --vanilla - <<'RS'
+PKGS="$REQ_RLIBS" STAGE="$RLIB_STAGE" SRC="$R_DONOR" ARCLIB="$BUILD/rlib-archive" Rscript --vanilla - <<'RS'
 pkgs <- strsplit(Sys.getenv("PKGS"), "\\s+")[[1]]
 pkgs <- pkgs[nzchar(trimws(pkgs))]
 lib  <- Sys.getenv("STAGE")
 src  <- Sys.getenv("SRC")
+arc  <- Sys.getenv("ARCLIB")   # extracted vendored archive, may not exist
 sysip <- installed.packages(lib.loc = src)
 avail <- sysip[, "Package"]
 # base-priority pkgs (methods/utils/stats/tools/...) ship with R-core in the
@@ -135,17 +151,27 @@ basep <- rownames(sysip)[!is.na(sysip[, "Priority"]) & sysip[, "Priority"] == "b
 closure <- unique(c(pkgs, unlist(
   tools::package_dependencies(pkgs, db = sysip,
     which = c("Depends","Imports","LinkingTo"), recursive = TRUE))))
+need <- setdiff(closure, basep)
 have <- rownames(installed.packages(lib.loc = lib))
-need <- setdiff(closure, c(have, basep))
-cat("closure:", length(closure), " need:", paste(need, collapse=" "), "\n")
-miss <- setdiff(need, avail)
-if (length(miss))
-  stop("host library cannot satisfy closure: ", paste(miss, collapse=", "))
-for (p in need) file.copy(file.path(src, p), lib, recursive = TRUE)
+todo <- setdiff(need, have)
+from_donor <- intersect(todo, avail)
+for (p in from_donor) file.copy(file.path(src, p), lib, recursive = TRUE)
+left <- setdiff(todo, avail)
+cat("closure:", length(closure), " donor:", length(from_donor),
+    " archive-needed:", paste(left, collapse=" "), "\n")
+if (length(left)) {
+  arcip <- if (dir.exists(arc))
+    rownames(installed.packages(lib.loc = file.path(arc, "library"))) else character(0)
+  for (p in left) {
+    if (!(p %in% arcip))
+      stop("neither donor nor archive satisfy: ", p)
+    file.copy(file.path(arc, "library", p), lib, recursive = TRUE)
+  }
+}
 RS
 chmod -R a+rX "$RLIB_STAGE"
-mkdir -p "$BUILD/media"; tar -C "$BUILD/rlib-stage" -czf "$BUILD/media/r-library.tar.gz" library
-say "  r-library.tar.gz rebuilt ($(tar -tzf "$BUILD/media/r-library.tar.gz" | cut -d/ -f2 | sort -u | wc -l) pkgs)"
+mkdir -p "$MEDIA"; tar -C "$WORK/rlib-stage" -czf "$MEDIA/r-library.tar.gz" library
+say "  r-library.tar.gz rebuilt ($(tar -tzf "$MEDIA/r-library.tar.gz" | cut -d/ -f2 | sort -u | wc -l) pkgs)"
 
 # -----------------------------------------------------------------------------
 say "phase 3: post-install.sh contract against rootfs"
@@ -153,7 +179,7 @@ say "phase 3: post-install.sh contract against rootfs"
 # hook, deps manifest, the phase-2-fixed R archive, createrepo'd bundle) —
 # run the installer against it directly.
 # -----------------------------------------------------------------------------
-COPS_INSTALL_MEDIA="$MEDIA" bash "$MEDIA/post-install.sh" "$ROOT" \
+COPS_INSTALL_MEDIA="$MEDIA" COPS_OS_RELEASE="$OS_VER" bash "$MEDIA/post-install.sh" "$ROOT" \
   || die "post-install.sh failed in rootfs"
 # A cloned image must not carry ONE baked credential — the flinger
 # regenerates it on each node (same on-machine generation contract).
@@ -202,7 +228,7 @@ cat > "$ROOT/xcatpost/mypostscript.core" <<'EOF'
 NODE='__NODE__'
 MASTER_IP='__XCATMASTER__'
 MACADDRESS='__MAC__'
-OSVER='rhels8.10.0'
+OSVER='__OSSTR__'
 PROVMETHOD='install'
 XCATSERVER='__XCATMASTER__:3001'
 INSTALLDIR='/install'
@@ -237,7 +263,7 @@ export PATH="$PATH:/xcatpost"
 run_ps postbootscript ipcomprhx
 exit $return_value
 EOF
-sed "s/__XCATMASTER__/$XCAT_MASTER/g" "$ROOT/xcatpost/mypostscript.core" \
+sed "s/__XCATMASTER__/$XCAT_MASTER/g; s/__OSSTR__/$OS_STR/g" "$ROOT/xcatpost/mypostscript.core" \
     > "$ROOT/xcatpost/mypostscript"
 cp "$ROOT/xcatpost/mypostscript" "$ROOT/xcatpost/mypostscript.post"
 chmod 700 "$ROOT/xcatpost/mypostscript" "$ROOT/xcatpost/mypostscript.post"
@@ -324,7 +350,7 @@ ConditionPathExists=!/var/lib/cops-ops-state/.growroot-done
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c '/usr/sbin/parted -s /dev/sda resizepart 3 100% && /usr/sbin/partprobe /dev/sda && /usr/sbin/xfs_growfs / && mkdir -p /var/lib/cops-ops-state && touch /var/lib/cops-ops-state/.growroot-done'
+ExecStart=/bin/bash -c 'SRC=$(findmnt -n -o SOURCE /) && DISK=/dev/$(lsblk -no PKNAME "$SRC") && PART=$(lsblk -no PARTN "$SRC") && /usr/sbin/parted -s "$DISK" resizepart "$PART" 100% && /usr/sbin/partprobe "$DISK" && /usr/sbin/xfs_growfs / && mkdir -p /var/lib/cops-ops-state && touch /var/lib/cops-ops-state/.growroot-done'
 RemainAfterExit=yes
 
 [Install]
@@ -341,7 +367,8 @@ mount --bind /proc "$ROOT/proc"
 mount --bind /sys  "$ROOT/sys"
 chroot "$ROOT" sh -c "dkms autoinstall -k $KVER" \
   || say "  WARN: dkms autoinstall reported failure — nvidia module may need first-boot build"
-umount "$ROOT/sys" "$ROOT/proc" "$ROOT/dev"
+umount "$ROOT/sys" "$ROOT/proc" 2>/dev/null || true
+umount "$ROOT/dev" 2>/dev/null || umount -l "$ROOT/dev" || true
 
 # -----------------------------------------------------------------------------
 say "phase 9: clone-clean — no per-machine state survives the image"
@@ -380,10 +407,12 @@ mkfs.vfat -n ESP "${LOOP}p2" >/dev/null
 # bigtime/inobtcount are el9 mkfs defaults the el8 kernel cannot mount.
 mkfs.xfs -f -L root -m bigtime=0 -m inobtcount=0 "${LOOP}p3" >/dev/null
 
-MNT="$BUILD/mnt"; mkdir -p "$MNT"
+MNT="$WORK/mnt"; mkdir -p "$MNT"
 mount "${LOOP}p3" "$MNT"; mkdir -p "$MNT/boot/efi"; mount "${LOOP}p2" "$MNT/boot/efi"
+# /boot/efi excluded whole (mountpoint): it's the vfat ESP — no xattrs —
+# and its contents are copied by the plain -rt pass below.
 rsync -aAXH --numeric-ids --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \
-      --exclude='/boot/efi/*' \
+      --exclude='/boot/efi' \
       "$ROOT"/ "$MNT"/
 # ESP is vfat — plain copy, no xattrs
 rsync -rt "$ROOT"/boot/efi/ "$MNT"/boot/efi/ 2>/dev/null || true
@@ -413,7 +442,7 @@ terminal_output serial console
 set timeout=5
 set default=0
 
-menuentry 'COPS Appliance $VER (RHEL 8.10)' {
+menuentry 'COPS Appliance $VER (RHEL 9.8)' {
   linux16 /boot/vmlinuz-$KVER root=UUID=$ROOT_UUID ro \
       console=tty0 console=ttyS0,115200 crashkernel=auto net.ifnames=1
   initrd16 /boot/initramfs-$KVER.img
@@ -421,12 +450,18 @@ menuentry 'COPS Appliance $VER (RHEL 8.10)' {
 EOF
 touch "$MNT/boot/grub2/grubenv"
 
-# UEFI: canonical removable-media install — a self-contained BOOTX64.EFI
-# that reads EFI/BOOT/grub.cfg (written below), no NVRAM entry needed.
-# linux/initrd in that cfg — linux16 exists only in the BIOS build of grub.
-chroot "$MNT" grub2-install --target=x86_64-efi --efi-directory=/boot/efi \
-    --bootloader-id=cops --removable --no-nvram --recheck 2>/dev/null \
-  || say "  WARN: UEFI grub2-install failed — BIOS boot only"
+# UEFI: RHEL forbids grub2-install for efi (unsigned builds unsupported) —
+# the signed-chain packages ARE the mechanism.  shim (BOOTX64.EFI) at the
+# fallback path loads grubx64.efi FROM THE SAME DIRECTORY, so grub + MokMan
+# must sit beside it in EFI/BOOT — same layout as RHEL install media.
+for f in grubx64.efi mmx64.efi; do
+  [ -f "$MNT/boot/efi/EFI/BOOT/$f" ] || \
+    cp -a "$MNT/boot/efi/EFI/redhat/$f" "$MNT/boot/efi/EFI/BOOT/$f" 2>/dev/null || true
+done
+[ -f "$MNT/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || \
+  cp -a "$MNT/boot/efi/EFI/redhat/shimx64.efi" "$MNT/boot/efi/EFI/BOOT/BOOTX64.EFI" 2>/dev/null || true
+[ -f "$MNT/boot/efi/EFI/BOOT/grubx64.efi" ] \
+  || say "  WARN: signed grubx64.efi absent — UEFI boot unavailable (BIOS only)"
 cat > "$MNT/boot/efi/EFI/BOOT/grub.cfg" <<EOF
 serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1
 terminal_input serial console
@@ -436,17 +471,20 @@ set default=0
 
 search --no-floppy --fs-uuid --set=root $ROOT_UUID
 
-menuentry 'COPS Appliance $VER (RHEL 8.10)' {
+menuentry 'COPS Appliance $VER (RHEL 9.8)' {
   linux /boot/vmlinuz-$KVER root=UUID=$ROOT_UUID ro \
       console=tty0 console=ttyS0,115200 crashkernel=auto net.ifnames=1
   initrd /boot/initramfs-$KVER.img
 }
 EOF
-# selinux labels for the files written outside the chroot
-chroot "$MNT" setfiles -q \
-  /etc/selinux/targeted/contexts/files/file_contexts /boot /etc 2>/dev/null || true
+# The redhat-dir grub (NVRAM-registered boots) reads ./grub.cfg too.
+cp "$MNT/boot/efi/EFI/BOOT/grub.cfg" "$MNT/boot/efi/EFI/redhat/grub.cfg" 2>/dev/null || true
 
 umount "$MNT/sys" "$MNT/proc" "$MNT/dev"
+# Full-tree relabel on the real XFS — the earlier pass ran on the staging
+# rootfs which cannot carry security.selinux when it lives on NFS.
+chroot "$MNT" setfiles -q \
+  /etc/selinux/targeted/contexts/files/file_contexts / 2>/dev/null || true
 umount "$MNT/boot/efi" "$MNT"
 losetup -d "$LOOP"; trap - EXIT
 
