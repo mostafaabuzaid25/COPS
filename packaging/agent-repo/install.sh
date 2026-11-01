@@ -1097,6 +1097,15 @@ else
     export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
     export PIP_TRUSTED_HOST="$_PHOST"
 fi
+# --trusted-host mounts the insecure adapter on "https://<host>/" — a
+# prefix that never matches "https://<host>:<port>/..." URLs, so on a
+# non-443 edge pip still verifies the cert against public CAs and dies
+# on the self-signed COPS CA (seen live on the :3836 frontend edge).
+# Verify against the staged COPS CA instead — the begin reply embedded
+# it and the CA block above wrote it before this point.
+if [ "$SCHEME" = "https" ] && [ -s /etc/cops-agent/ca.crt ]; then
+    export REQUESTS_CA_BUNDLE=/etc/cops-agent/ca.crt
+fi
 
 # The venv must have a pip that can both run on this interpreter and
 # reach the index.  ensurepip seeds vary wildly: py3.6 gives pip 9.0.3

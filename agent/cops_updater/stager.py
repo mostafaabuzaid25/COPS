@@ -236,6 +236,13 @@ def _env_with_index(index):
     host = _edge_host(index)
     if host:
         env["PIP_TRUSTED_HOST"] = host
+    # trusted-host's insecure adapter is mounted on "https://<host>/" —
+    # a prefix that never matches "<host>:<port>" URLs, so a non-443
+    # edge still verifies against public CAs and fails on the COPS CA.
+    # Point pip at the staged CA so transport verify actually passes.
+    if index.startswith("https:") and \
+            os.path.exists("/etc/cops-agent/ca.crt"):
+        env["REQUESTS_CA_BUNDLE"] = "/etc/cops-agent/ca.crt"
     return env
 
 

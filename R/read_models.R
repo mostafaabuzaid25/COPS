@@ -37,12 +37,14 @@ cops_inventory_counts <- function(con = NULL) {
   if (is.null(r) || !nrow(r))
     return(list(managed = 0L, complete = 0L, attention = 0L,
                 racks = 0L, clusters = 0L))
-  managed <- as.integer(r$managed[1] %||% 0L)
-  complete <- as.integer(r$complete[1] %||% 0L)
+  .int0 <- function(x) { x <- suppressWarnings(as.integer(x));
+    if (length(x) == 0L || is.na(x)) 0L else x }
+  managed <- .int0(r$managed[1])
+  complete <- .int0(r$complete[1])
   list(managed = managed, complete = complete,
        attention = max(0L, managed - complete),
-       racks = as.integer(r$racks[1] %||% 0L),
-       clusters = as.integer(r$clusters[1] %||% 0L))
+       racks = .int0(r$racks[1]),
+       clusters = .int0(r$clusters[1]))
 }
 
 #' Canonical placement counters — row properties on inventory_rows:
@@ -61,8 +63,10 @@ cops_inventory_placement_counts <- function(con = NULL) {
     "SUM(CASE WHEN COALESCE(rack,'') = '' ",
     "          OR COALESCE(ru,'') = '' THEN 1 ELSE 0 END) not_placed ",
     "FROM inventory_rows")), error = function(e) NULL)
-  list(placed = as.integer(r$placed[1] %||% 0L),
-       not_placed = as.integer(r$not_placed[1] %||% 0L))
+  .int0 <- function(x) { x <- suppressWarnings(as.integer(x));
+    if (length(x) == 0L || is.na(x)) 0L else x }
+  list(placed = .int0(r$placed[1]),
+       not_placed = .int0(r$not_placed[1]))
 }
 
 cops_inventory_rows_revision <- function(ctx = NULL) {
