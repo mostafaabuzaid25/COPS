@@ -45,8 +45,17 @@ log "payload unpacked to /opt/COPS"
 # half-installed runtime.
 if [ -d "$REPO_DIR/cops-rpms" ] && ls "$REPO_DIR/cops-rpms"/*.rpm >/dev/null 2>&1; then
   log "installing bundled RPMs (offline set — full dependency closure required)"
-  rpm -Uvh --root="$ROOT" "$REPO_DIR"/cops-rpms/*.rpm \
+  # rpm -Uvh --root refuses when bundle versions diverge from what anaconda
+  # just installed from the media (exact-version pins like audit-libs break
+  # the transaction).  dnf --allowerasing resolves that skew the way a repo
+  # transaction would — still dependency-complete, still loud on a real gap.
+  mkdir -p "$ROOT/var/tmp/cops-rpms"
+  cp "$REPO_DIR"/cops-rpms/*.rpm "$ROOT/var/tmp/cops-rpms/" \
+    || die "staging bundled rpms into target failed"
+  chroot "$ROOT" dnf install -y --allowerasing --disablerepo='*' \
+      /var/tmp/cops-rpms/*.rpm \
     || die "bundled rpm install failed — incomplete dependency closure (see /var/log/cops-install.log)"
+  rm -rf "$ROOT/var/tmp/cops-rpms"
 fi
 
 # Vendored R site-library — CRAN-only packages (ipaddress, scico, processx,
