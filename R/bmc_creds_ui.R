@@ -336,6 +336,9 @@ cops_bmc_creds_server <- function(input, output, session,
   observeEvent(input$bmc_cred_cancel, editing(NULL))
 
   observeEvent(input$bmc_cred_profile_save, {
+    message(sprintf("[bmc-save] click actor=%s can_manage=%s id=%s",
+                    cops_or_dash(session_user(), "?"), can_manage(),
+                    cops_or_dash(input$bmc_cred_id, "?")))
     if (!can_manage()) {
       status(list(ok = FALSE, message = "Permission denied: bmc.creds.manage"))
       return()
@@ -351,6 +354,9 @@ cops_bmc_creds_server <- function(input, output, session,
       vnc_port = cops_or_dash(input$bmc_cred_vnc_port, ""),
       vnc_password = cops_or_dash(input$bmc_cred_vnc_pass, ""),
       setup_token = stok())
+    message(sprintf("[bmc-save] result ok=%s err=%s",
+                    isTRUE(res$ok),
+                    cops_or_dash(res$error$message, "none")))
     status(list(ok = isTRUE(res$ok),
                 message = if (isTRUE(res$ok))
                   sprintf("Profile '%s' %s", pid,
