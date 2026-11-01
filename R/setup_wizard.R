@@ -548,17 +548,27 @@ cops_setup_ai_save <- function(provider, base_url, model_fast, model_deep,
   list(ok = TRUE)
 }
 
-#' High availability prerequisites + live state — measured, never
-#' fabricated.  Delegates to R/ha.R: hard blockers (ha_enabled, peer,
-#' VIP) keep `available` FALSE; recommended items (witness, fence, sync
-#' key) surface separately.  When the agent is running the wizard also
-#' shows the live role/peer/replication state.
+#' High availability prerequisites — measured, never fabricated.  HA is
+#' explicitly unavailable while any prerequisite is unmet; the reasons
+#' are what the operator must resolve first.
 cops_setup_ha_status <- function() {
-  st <- cops_ha_status()
-  list(available = st$prereqs$ok,
-       reasons = st$prereqs$blockers,
-       recommended = st$prereqs$recommended,
-       live = st)
+  site <- tryCatch(cops_site(), error = function(e) list())
+  reasons <- character(0)
+  peer <- cops_or_dash(site$ha_peer %||% site$mgmt2, "")
+  if (!nzchar(peer)) {
+    reasons <- c(reasons,
+      "Only one management host is configured — HA needs a second management node (site.yml ha_peer/mgmt2).")
+  }
+  witness <- cops_or_dash(site$ha_witness, "")
+  if (!nzchar(witness)) {
+    reasons <- c(reasons,
+      "No quorum witness endpoint is configured (site.yml ha_witness).")
+  }
+  if (!nzchar(Sys.which("pcs")) && !file.exists("/etc/corosync/corosync.conf")) {
+    reasons <- c(reasons,
+      "Cluster resource software (pacemaker/corosync) is not installed on this appliance.")
+  }
+  list(available = length(reasons) == 0L, reasons = reasons)
 }
 
 #' Merge everything the review step displays: persisted site.yml values
@@ -1055,32 +1065,11 @@ cops_setup_wizard_server <- function(input, output, session,
   output$setup_ha_ui <- renderUI({
     req(unlocked())
     ha <- cops_setup_ha_status()
-    live <- ha$live
     tagList(
       if (!isTRUE(ha$available))
         div(class = "cops-banner cops-banner-warn",
             "High availability is unavailable on this deployment:"),
-      if (length(ha$reasons)) tags$ul(lapply(ha$reasons, function(r) tags$li(r))),
-      if (isTRUE(ha$available))
-        div(class = "cops-banner cops-banner-success",
-            sprintf("HA configured — %d members, VIP %s, quorum %s.",
-                    live$n_members %||% 0L,
-                    cops_or_dash(live$vip, "?"),
-                    cops_or_dash(live$quorum, "?"))),
-      if (isTRUE(live$agent_running))
-        div(class = "cops-control-grid",
-            cops_kv("Role", cops_or_dash(live$role, "unknown")),
-            cops_kv("VIP owned here", if (isTRUE(live$owns_vip)) "yes" else "no"),
-            cops_kv("Public edge", if (isTRUE(live$edge$tunnel))
-                      "served here (tunnel up)"
-                    else if (identical(live$role, "active"))
-                      "VIP held — tunnel down (check cops-hpc-ops-tunnel)"
-                    else if (!is.null(live$edge$tunnel))
-                      "served by the active member"
-                    else "unknown")),
-      if (length(ha$recommended))
-        tagList(p(class = "cops-muted", "Recommended, not blocking:"),
-                tags$ul(lapply(ha$recommended, function(r) tags$li(r)))))
+      tags$ul(lapply(ha$reasons, function(r) tags$li(r))))
   })
 
   output$setup_admin_result <- renderUI({

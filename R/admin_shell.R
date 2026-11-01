@@ -97,10 +97,6 @@ COPS_ADMIN_SECTIONS <- list(
     key = "api-health", label = "API health", group = "Operations & Recovery",
     legacy = "API Health",
     purpose = "In-process /api/v1 metrics, dependency probes, and route latencies."),
-  cluster = list(
-    key = "cluster", label = "Cluster", group = "Operations & Recovery",
-    legacy = "Cluster",
-    purpose = "Management-cluster HA — members, quorum, VIP and public-edge ownership, heartbeat and replication state (read-only)."),
 
   `comms-overview` = list(
     key = "comms-overview", label = "Overview", group = "Communications",
@@ -143,8 +139,7 @@ COPS_ADMIN_NAV <- list(
     "auth-status", "users-capabilities", "network-boundary",
     "auth-audit", "activity-audit")),
   list(group = "Operations & Recovery", items = list(
-    "backups", "time-machine", "reports", "api-health", "ai-provider",
-    "cluster")),
+    "backups", "time-machine", "reports", "api-health", "ai-provider")),
   list(group = "Communications", items = list(
     "comms-overview", "comms-rules", "comms-deliveries",
     "comms-templates", "comms-routing")),
@@ -184,7 +179,6 @@ COPS_ADMIN_LEGACY_MAP <- c(
   "User Activity" = "activity-audit",
   "Notifications" = "comms-overview",
   "API Health" = "api-health",
-  "Cluster" = "cluster",
   "AI Provider" = "ai-provider",
   "Time Machine" = "time-machine",
   "Reports" = "reports",
@@ -481,8 +475,6 @@ cops_admin_section_body <- function(key) {
       class = "cops-config-api-health",
       uiOutput("api_health_body")),
     `ai-provider` = cops_ai_config_ui(),
-    # Body owns its workspace — mounted directly like `reports`.
-    cluster = uiOutput("ha_cluster_body"),
     `comms-overview` = , `comms-rules` = , `comms-deliveries` = ,
     `comms-templates` = , `comms-routing` = cops_notify_config_ui(),
     `appearance-status` = , `appearance-profiles` = ,

@@ -31,7 +31,6 @@ COPS_R_SOURCES <- c(
 "R/auth_sessions.R",
 "R/auth_audit.R",
 "R/utils.R",
-"R/ha.R",
 "R/display_labels.R",
 "R/auth_access.R",
 "R/auth_password.R",
@@ -186,9 +185,6 @@ COPS_R_SOURCES <- c(
 "R/bmc_creds_ui.R",
 "R/backup_ui.R",
 "R/api_health_ui.R",
-# Management-cluster view (HA members/quorum/VIP/edge) — read-only status
-# surface fed by cops_ha_status() in R/ha.R.
-"R/ha_cluster_ui.R",
 # Administration Center shell (Phase A) — IA registry, section bodies that
 # remount the legacy config surfaces, pending-changes bar.  Flag-gated by
 # cops_admin_center_enabled() (R/site.R).

@@ -4,21 +4,11 @@ Description=COPS HPC Operations SSH tunnel to frontend
 # (sshd reverse forward, this tunnel) -> COPS_MGMT 127.0.0.1:COPS_TUNNEL_HTTP_LOCAL_PORT (Shiny).
 # An additional reverse forward for noVNC/websockify is also established:
 # COPS_FND 127.0.0.1:COPS_TUNNEL_VNC_REMOTE_PORT -> COPS_MGMT 127.0.0.1:COPS_TUNNEL_VNC_LOCAL_PORT.
-# A third forward carries the agent edge (cops-api :3836): the frontend's
-# stream listener on :3836 proxies to COPS_FND 127.0.0.1:COPS_TUNNEL_API_REMOTE_PORT,
-# so installer/enrollment/heartbeat/pip traffic follows the same VIP owner.
 # The tunnel is initiated FROM the management node TOWARD the frontend; the frontend needs no
 # SSH access to the management node.  The forwards bind loopback on the frontend so the raw
 # tunnel ports are never publicly reachable — only nginx :COPS_FND_PORT is.
-# HA: only the VIP owner may hold the remote forward (sshd refuses a second bind).
-# cops-ha-agent touches /var/lib/cops-ha/edge-standby on every standby member and
-# removes it on promotion; the condition below makes a standby boot skip the unit
-# instead of stealing the edge from the active member.  On a non-HA deployment
-# the marker never exists and the tunnel runs normally.  Ordering the unit after
-# cops-ha-agent lets the agent write the standby marker before this check runs.
-After=network-online.target cops-ha-agent.service
+After=network-online.target
 Wants=network-online.target
-ConditionPathExists=!/var/lib/cops-ha/edge-standby
 
 [Service]
 Type=simple

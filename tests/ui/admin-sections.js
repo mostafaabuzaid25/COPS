@@ -433,24 +433,6 @@ async function hscroll(page) {
   check('appearance: one h1', (await h1count(page)) === 1);
   check('appearance: no horizontal scroll', (await hscroll(page)) === false);
 
-  await gotoSection(page, 'cluster');
-  await page.waitForTimeout(1500);
-  check('cluster: workspace mounts',
-        await evalSafe(page, () =>
-          /Cluster/.test(document.body.textContent), false));
-  // Fixture site.yml: ha_members set, ha_enabled false -> honest disarmed
-  // state must render (never a fabricated live cluster).
-  check('cluster: honest disarmed/standalone state',
-        await evalSafe(page, () =>
-          /disarmed|standalone/i.test(document.body.textContent), false));
-  check('cluster: read-only (no HA mutation controls)',
-        await evalSafe(page, () =>
-          !document.querySelector(
-            '.cops-admin-section[data-admin-section="cluster"] button, ' +
-            '.cops-admin-section[data-admin-section="cluster"] input'),
-          false));
-  check('cluster: no horizontal scroll', (await hscroll(page)) === false);
-
   const realErrors = errors.filter(e =>
     !/favicon|net::ERR_ABORTED|WebSocket.*(failed|closed)/i.test(e) &&
     !/lazyRender/.test(e));
