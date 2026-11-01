@@ -1521,7 +1521,7 @@ def _edge_bootstrap_progress(req):
     th = hashlib.sha256(token.encode("utf-8")).hexdigest()
     con = sqlite3.connect(REGISTRY_DB, timeout=15)
     try:
-        con.execute("PRAGMA busy_timeout = 15000")
+        con.execute("PRAGMA busy_timeout = " + str(max(15000, int(os.environ.get("COPS_REGISTRY_BUSY_MS", "15000")))))
         row = con.execute(
             "SELECT job_id, expires_at FROM bootstrap_tokens "
             "WHERE token_hash = ?", (th,)).fetchone()
@@ -1563,7 +1563,7 @@ def _edge_bootstrap_progress(req):
 
     jcon = sqlite3.connect(_jobs_db_path(), timeout=15)
     try:
-        jcon.execute("PRAGMA busy_timeout = 15000")
+        jcon.execute("PRAGMA busy_timeout = " + str(max(15000, int(os.environ.get("COPS_REGISTRY_BUSY_MS", "15000")))))
         jcon.row_factory = sqlite3.Row
         job = jcon.execute(
             "SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
@@ -1613,7 +1613,7 @@ def _edge_heartbeat(payload, peer_fp=""):
                         message="agent_id required"), 200
     con = sqlite3.connect(REGISTRY_DB, timeout=15)
     try:
-        con.execute("PRAGMA busy_timeout = 15000")
+        con.execute("PRAGMA busy_timeout = " + str(max(15000, int(os.environ.get("COPS_REGISTRY_BUSY_MS", "15000")))))
         con.execute(
             "CREATE TABLE IF NOT EXISTS heartbeat_queue ("
             "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1872,7 +1872,7 @@ def _edge_telemetry(payload, peer_fp=""):
                     "the TLS peer"), 403
     con = sqlite3.connect(REGISTRY_DB, timeout=15)
     try:
-        con.execute("PRAGMA busy_timeout = 15000")
+        con.execute("PRAGMA busy_timeout = " + str(max(15000, int(os.environ.get("COPS_REGISTRY_BUSY_MS", "15000")))))
         con.execute(
             "CREATE TABLE IF NOT EXISTS telemetry_queue ("
             "  id INTEGER PRIMARY KEY AUTOINCREMENT,"

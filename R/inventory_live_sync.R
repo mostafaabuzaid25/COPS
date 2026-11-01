@@ -582,7 +582,11 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
     bound_ids <- character(0)
     placement_dirty <- FALSE
     txn <- tryCatch({
-    DBI::dbWithTransaction(con, {
+    # BEGIN IMMEDIATE acquires the write lock up front and queues on
+    # busy_timeout — a deferred BEGIN would read first and then fail
+    # instantly with BUSY_SNAPSHOT when a collector commits mid-mutation.
+    DBI::dbExecute(con, "BEGIN IMMEDIATE")
+    tryCatch({
       for (i in seq_len(nrow(mutated))) {
         row <- as.list(mutated[i, , drop = FALSE])
         hn <- trimws(row$hostname)
@@ -885,6 +889,11 @@ cops_inventory_mutate <- function(path, mutate, actor = "operator",
             sprintf("unmatched: %s",
                     paste(unique(unmatched), collapse = ", "))),
           collapse = "; "))
+      DBI::dbExecute(con, "COMMIT")
+    }, error = function(e) {
+      tryCatch(DBI::dbExecute(con, "ROLLBACK"),
+               error = function(e2) NULL)
+      stop(e)
     })
     TRUE
   }, error = function(e) e)
