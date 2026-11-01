@@ -119,7 +119,9 @@ cops_auth_runtime_db <- function() {
   DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
   DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
   if (!isTRUE(.cops_auth_runtime_ready[[path]])) {
-    tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+    jm <- tolower(Sys.getenv("COPS_SQLITE_JOURNAL", "wal"))
+    if (!jm %in% c("wal","delete","truncate","persist")) jm <- "wal"
+    tryCatch(DBI::dbExecute(con, sprintf("PRAGMA journal_mode = %s", jm)),
              error = function(e) NULL)
     for (stmt in cops_auth_runtime_schema()) dbExecute(con, stmt)
     # One-time migration: sessions created before the split still live in
@@ -301,7 +303,9 @@ cops_auth_init_db <- function() {
   # WAL lets authentication readers continue while an audit/session write is
   # committed.  The pragma is initialization work, not something every
   # request should repeat.
-  tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+  jm <- tolower(Sys.getenv("COPS_SQLITE_JOURNAL", "wal"))
+  if (!jm %in% c("wal","delete","truncate","persist")) jm <- "wal"
+  tryCatch(DBI::dbExecute(con, sprintf("PRAGMA journal_mode = %s", jm)),
            error = function(e) NULL)
   DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
   DBI::dbExecute(con, "PRAGMA secure_delete = ON")

@@ -265,23 +265,29 @@ cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
     read_mode <- function() tolower(as.character(tryCatch(
       DBI::dbGetQuery(con, "PRAGMA journal_mode")[[1]][1],
       error = function(e) "")))
+    # WAL is the default for local storage.  Shared/network filesystems
+    # (NFS) cannot keep the WAL -shm mmap index coherent — deployments
+    # serving state from NFS set COPS_SQLITE_JOURNAL=delete so commits go
+    # through the rollback journal instead (no shared memory required).
+    want <- tolower(Sys.getenv("COPS_SQLITE_JOURNAL", "wal"))
+    if (!want %in% c("wal", "delete", "truncate", "persist")) want <- "wal"
     mode <- read_mode()
-    if (!identical(mode, "wal") && !identical(mode, "memory")) {
-      # Request WAL, then RE-READ to verify — a swallowed failure here
-      # would leave every later connection assuming WAL semantics that
-      # never took effect.  Transient BUSY is retried up to busy_ms;
-      # anything else fails explicitly instead of running degraded.
+    if (!identical(mode, want) && !identical(mode, "memory")) {
+      # Request the mode, then RE-READ to verify — a swallowed failure
+      # here would leave every later connection assuming journal
+      # semantics that never took effect.  Transient BUSY is retried up
+      # to busy_ms; anything else fails explicitly.
       deadline <- Sys.time() + (as.numeric(busy_ms) / 1000)
       repeat {
-        tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+        tryCatch(DBI::dbExecute(con, sprintf("PRAGMA journal_mode = %s", want)),
                  error = function(e) NULL)
         mode <- read_mode()
-        if (identical(mode, "wal")) break
+        if (identical(mode, want)) break
         if (Sys.time() >= deadline) {
           stop(sprintf(paste0(
-            "cops_sqlite_open: journal_mode=WAL did not take effect for ",
-            "%s (mode=%s) — refusing to run without verified WAL"),
-            path, mode), call. = FALSE)
+            "cops_sqlite_open: journal_mode=%s did not take effect for ",
+            "%s (mode=%s) — refusing to run without verified journaling"),
+            want, path, mode), call. = FALSE)
         }
         Sys.sleep(0.05)
       }
