@@ -114,6 +114,11 @@ IP="$(mgmt_ip)"
 # Setup mode only: the app renders the token-gated wizard while
 # SETUP_REQUIRED exists.  Bound to 127.0.0.1 — the cops-setup-tls.service
 # TLS terminator is the sole external path (https://<mgmt-ip>/ -> :3838).
+# The wizard's backend commands (auth-setup-bootstrap et al.) live on the
+# loopback API — --skip-services leaves it off, so start it here for setup
+# mode; activation enables the full set permanently.
+systemctl enable --now cops-hpc-ops-api.service 2>/dev/null || \
+  log "WARN: cops-hpc-ops-api failed to start — wizard backend calls will fail"
 export COPS_SETUP_MODE=1
 log "starting setup interface (Shiny setup mode on 127.0.0.1:3838; TLS via cops-setup-tls)"
 exec /usr/bin/env Rscript -e \
