@@ -86,8 +86,8 @@ for (s in COPS_ADMIN_SECTIONS) {
 expect(setequal(names(COPS_ADMIN_LEGACY_MAP),
                 c("Infrastructure", "Backup & Restore", "Auth Status",
                   "Security", "Users & Access", "User Activity",
-                  "Notifications", "API Health", "Time Machine",
-                  "Reports", "Color Scheme")),
+                  "Notifications", "API Health", "AI Provider",
+                  "Time Machine", "Reports", "Color Scheme")),
        "legacy map covers all old config_tabs values")
 expect(all(unname(COPS_ADMIN_LEGACY_MAP) %in% sections),
        "legacy map targets registered sections")
