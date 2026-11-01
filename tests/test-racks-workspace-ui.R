@@ -309,9 +309,12 @@ expect(grepl('class="cops-rack-agent-dot bad"',
 expect(grepl('class="cops-rack-agent-dot off"',
              dot_html("node1", explicit_off, "off", agent_states), fixed = TRUE),
        "powered-off node shows black regardless of agent state")
-expect(grepl('class="cops-rack-agent-dot muted"',
+expect(grepl('class="cops-rack-agent-dot good"',
              dot_html("node1", offline, "offline", agent_states), fixed = TRUE),
-       "indeterminate power state shows muted, not red or black")
+       "live agent heartbeat proves the OS is up — wins over indeterminate power")
+expect(grepl('class="cops-rack-agent-dot muted"',
+             dot_html("ghost", offline, "offline", agent_states), fixed = TRUE),
+       "indeterminate power with no agent signal shows muted, not red or black")
 
 pdf_overview <- cops_pdf_overview_slot(overview_node, "unassigned")
 expect(grepl("151W", pdf_overview$text, fixed = TRUE) &&

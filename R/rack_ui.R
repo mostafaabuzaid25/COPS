@@ -540,26 +540,30 @@ cops_overview_status_dot <- function(device_name, node, operating_state,
     return(span(class = "cops-rack-agent-dot off",
                 title = "Node powered off"))
   }
+  lab <- if (!is.null(agent_states)) agent_states[[device_name]] else NULL
+  lab <- cops_or_dash(lab, "")
+  if (nzchar(lab)) {
+    # A fresh heartbeat proves the OS is running — live agent truth wins
+    # over a stale/unknown OOB power probe ("off" above stays
+    # authoritative: the BMC positively reports powered down).
+    kind <- cops_agent_state_kind(lab)
+    cls <- switch(kind,
+      good    = "good",
+      warn    = "warn",
+      neutral = if (identical(tolower(lab), "enrollment pending")) "warn" else "bad",
+      "bad")
+    title <- switch(cls,
+      good = "Agent healthy",
+      warn = sprintf("Agent: %s", lab),
+      sprintf("Agent %s - node powered on", tolower(lab)))
+    return(span(class = paste("cops-rack-agent-dot", cls), title = title))
+  }
   if (!identical(operating_state, "on")) {
     return(span(class = "cops-rack-agent-dot muted",
                 title = "Node status unknown"))
   }
-  lab <- if (!is.null(agent_states)) agent_states[[device_name]] else NULL
-  if (is.null(lab) || !nzchar(lab)) {
-    return(span(class = "cops-rack-agent-dot bad",
-                title = "Agent offline - node powered on"))
-  }
-  kind <- cops_agent_state_kind(lab)
-  cls <- switch(kind,
-    good    = "good",
-    warn    = "warn",
-    neutral = if (identical(tolower(lab), "enrollment pending")) "warn" else "bad",
-    "bad")
-  title <- switch(cls,
-    good = "Agent healthy",
-    warn = sprintf("Agent: %s", lab),
-    sprintf("Agent %s - node powered on", tolower(lab)))
-  span(class = paste("cops-rack-agent-dot", cls), title = title)
+  span(class = "cops-rack-agent-dot bad",
+       title = "Agent offline - node powered on")
 }
 
 #' Does a slot's device name match the rack search query?
