@@ -55,6 +55,18 @@ cops_bmc_creds_path <- function() {
 #' Atomic write of the store — tempfile in the same directory, mode 0600,
 #' rename into place.  Fails closed on any write error.
 .cops_bmc_creds_write <- function(store, path = cops_bmc_creds_path()) {
+  # Resolve the real target before staging the tempfile: an atomic
+  # file.rename() onto a symlinked path replaces the LINK, silently
+  # forking the store away from shared (NFS-backed) state.
+  if (file.exists(path)) {
+    resolved <- tryCatch(normalizePath(path, mustWork = FALSE),
+                         error = function(e) path)
+    if (nzchar(cops_or_dash(resolved, ""))) path <- resolved
+  } else {
+    rdir <- tryCatch(normalizePath(dirname(path), mustWork = FALSE),
+                     error = function(e) dirname(path))
+    if (nzchar(cops_or_dash(rdir, ""))) path <- file.path(rdir, basename(path))
+  }
   dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
   tmp <- tempfile(pattern = ".bmc_creds.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
