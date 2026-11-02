@@ -581,6 +581,7 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   # names resolve (reported hostname/fqdn + short form) — no naming
   # transforms; an alias hit means the name was verified by its source.
   asset_id <- NULL
+  bound_by_bmc <- FALSE
   names <- unique(c(hostname, fqdn))
   candidates <- names
   for (nm in names) {
@@ -592,6 +593,34 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     if (!is.null(hit) && nzchar(cops_registry_str(hit$asset_id) %||% "")) {
       asset_id <- hit$asset_id
       break
+    }
+  }
+  if (is.null(asset_id)) {
+    # BMC-IP bind: the agent's reported BMC address is a physical
+    # identity — a unique claimant binds the enrolling agent to that
+    # asset even when every name candidate missed (renamed hosts, stale
+    # inventory labels).  Ambiguous claims stay unbound: never pick a
+    # silent winner on shared/mismatched management addresses.
+    nb <- cops_bmc_ip_normalize(bmc_ip)
+    if (!is.na(nb)) {
+      claim <- cops_registry_query(con,
+        "SELECT asset_id, agent_bmc_ip, bmc_ip, bmc_ip_assigned
+           FROM assets
+          WHERE (agent_bmc_ip IS NOT NULL AND agent_bmc_ip != '')
+             OR (bmc_ip IS NOT NULL AND bmc_ip != '')
+             OR (bmc_ip_assigned IS NOT NULL AND bmc_ip_assigned != '')")
+      if (!is.null(claim) && nrow(claim)) {
+        hit_i <- which(vapply(seq_len(nrow(claim)), function(i) {
+          vals <- c(cops_bmc_ip_normalize(claim$agent_bmc_ip[i]),
+                    cops_bmc_ip_normalize(claim$bmc_ip[i]),
+                    cops_bmc_ip_normalize(claim$bmc_ip_assigned[i]))
+          any(!is.na(vals) & vals == nb)
+        }, logical(1)))
+        if (length(hit_i) == 1L) {
+          asset_id <- claim$asset_id[hit_i]
+          bound_by_bmc <- TRUE
+        }
+      }
     }
   }
   if (is.null(asset_id)) asset_id <- cops_asset_new_id(agent_id)
@@ -639,6 +668,11 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   }
   upsert <- list(
     asset_id = asset_id, agent_id = agent_id,
+    # A live enrolling agent IS the proof this asset is a compute node —
+    # promote agent-less "infra" rows (created by pre-agent inventory
+    # imports) into the server lane so the collection merge emits the
+    # node record instead of routing it to the SNMP infrastructure list.
+    asset_kind = "server",
     os_hostname = cops_registry_str(hostname),
     fqdn = cops_registry_str(fqdn),
     profile = eff,
@@ -683,6 +717,15 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
       } else NULL
     },
     status = "registered")
+  # BMC-bound enrollment: the physical address proved the asset while
+  # every name missed — the inventory label is stale by definition, so
+  # the live agent's hostname becomes canonical (server-asset hostnames
+  # are agent-owned).
+  enr_host <- cops_registry_str(hostname)
+  if (isTRUE(bound_by_bmc) && !is.na(enr_host) && nzchar(enr_host)) {
+    upsert$canonical_hostname <- enr_host
+    upsert$inventory_name <- enr_host
+  }
   # Detection + route facts — provenance for the effective profile and
   # the verified management route COPS may use for this agent.
   if (nzchar(det)) {
@@ -893,6 +936,9 @@ cops_agent_heartbeat <- function(payload) {
     identical(cops_registry_str(prev$lifecycle_state), "retired")
   cops_registry_upsert_asset(list(
     asset_id = asset_id, agent_id = agent_id,
+    # A live heartbeat proves the server lane: promote agent-less "infra"
+    # rows so the collection merge keeps emitting this node's record.
+    asset_kind = "server",
     os_hostname = cops_registry_str(payload$hostname),
     canonical_hostname = if (!is_retired && !is.na(hb_host_in) &&
       nzchar(hb_host_in)) hb_host_in else NULL,

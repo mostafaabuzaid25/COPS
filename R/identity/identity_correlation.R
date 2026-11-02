@@ -62,8 +62,20 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     if (length(rows)) rows[[1]]$asset_id else NULL
   }
   if (is.null(phys_id) && !is.na(mid)) {
-    phys_id <- find1("machine_id_hash", mid)
-    if (!is.null(phys_id)) evidence <- "machine_id_hash"
+    # machine_id is OS-level identity: cloned/golden images duplicate
+    # /etc/machine-id across the fleet, so this hash is only trustworthy
+    # when its holder is unbound or already bound to THIS agent.  A holder
+    # bound to a different live agent proves the hash is shared — selecting
+    # on it merged 15 distinct lab nodes into one asset.
+    rows <- cops_registry_find_asset("machine_id_hash", mid, con)
+    holder <- if (length(rows)) rows[[1]] else NULL
+    holder_agent <- cops_registry_str(holder$agent_id %||% NULL)
+    mid_shared <- length(rows) > 1L ||
+      (!is.na(holder_agent) && nzchar(holder_agent) &&
+       !identical(holder_agent, agent_id))
+    if (!is.null(holder) && !mid_shared) {
+      phys_id <- holder$asset_id; evidence <- "machine_id_hash"
+    }
   }
   if (is.null(phys_id) && !is.na(puuid)) {
     phys_id <- find1("product_uuid", puuid)
@@ -121,8 +133,10 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
   # different asset (e.g. the commissioned inventory row), merge the stub
   # in so there is exactly ONE asset per physical machine.  BMC-address
   # matches are excluded: a BMC IP alone must never merge assets.
-  strong_phys <- evidence %in% c("machine_id_hash", "product_uuid",
-                                 "serial")
+  # machine_id_hash is excluded too — it is duplicated by cloned images
+  # (the aiscii/lab fleet shares one), so only hardware-rooted evidence
+  # (product_uuid, serial) may collapse two assets.
+  strong_phys <- evidence %in% c("product_uuid", "serial")
   if (!is.null(phys_id) && !is.null(agent_holder) &&
       !identical(phys_id, agent_holder) && strong_phys &&
       exists("cops_asset_merge", mode = "function")) {
@@ -148,6 +162,12 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     capabilities_json = agent$capabilities %||% NULL,
     virt_json = identity$virtualization %||% NULL,
     last_identity_refresh = cops_registry_now(),
+    # A live agent identity IS proof the asset runs a compute node —
+    # promote agent-less "infra" rows (created by pre-agent inventory
+    # imports) into the server collection lane.  Without this the merge
+    # routes an agented node to the SNMP lane and it vanishes from
+    # `nodes` entirely.
+    asset_kind = "server",
     status = "registered"
   )
   if (!is.null(inv)) fields$inventory_name <- cops_registry_str(inv$hostname)
@@ -216,6 +236,23 @@ cops_identity_alias_candidates <- function(identity) {
     ips[!is.na(ips)]))
 }
 
+#' Resolve a hostname to its IPv4 addresses via getent(1) — used by the
+#' Slurm-map correlator when node_addr/node_hostname are names rather
+#' than literals.  Returns character(0) on any failure (no NSS, no
+#' getent, unresolvable) so callers degrade to the literal-only path.
+cops_identity_resolve_ips <- function(name) {
+  name <- trimws(as.character(name %||% "")[1L])
+  if (!nzchar(name) || grepl("^[0-9.]+$", name)) return(character(0))
+  getent <- Sys.which("getent")
+  if (!nzchar(getent)) return(character(0))
+  out <- tryCatch(
+    system2(getent, c("hosts", name), stdout = TRUE, stderr = TRUE,
+            timeout = 5L),
+    error = function(e) character(0))
+  ips <- unlist(lapply(strsplit(out, "[[:space:]]+"), `[`, 1L))
+  ips[grepl("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", ips)]
+}
+
 #' Match an agent identity to a racks.csv row using strong fields only.
 cops_identity_match_inventory <- function(identity, racks = NULL) {
   racks <- racks %||% tryCatch(cops_read_inventory(), error = function(e) NULL)
@@ -275,6 +312,26 @@ cops_correlate_slurm_map <- function(map, source = "slurm-controller",
       if (length(rows)) asset_id <- rows[[1]]$asset_id
     }
     if (is.null(asset_id)) {
+      # Slurm NodeNames are scheduler labels, not inventory names: when
+      # the literal lookups miss, resolve the node address/hostname and
+      # match each resulting IP against the agent-published route/ip
+      # aliases.  This binds e.g. Slurm "aisciit01" to the live asset
+      # whose agent reports 192.168.214.13 while its OS hostname is
+      # "aiscii01t" — the live agent's identity stays canonical.
+      for (cand in c(na, nh)) {
+        if (!is.null(asset_id) || is.na(cand) ||
+            grepl("^[0-9.]+$", cand)) next
+        for (ip in cops_identity_resolve_ips(cand)) {
+          hit <- tryCatch(cops_registry_alias_lookup(ip, con),
+                          error = function(e) NULL)
+          if (!is.null(hit) &&
+              nzchar(cops_registry_str(hit$asset_id) %||% "")) {
+            asset_id <- hit$asset_id; break
+          }
+        }
+      }
+    }
+    if (is.null(asset_id)) {
       # Unmigrated node — create a stub asset keyed by the slurm node name
       # so the mapping exists for correlation when its agent registers.
       asset_id <- cops_asset_new_id(paste0("slurm:", nn))
@@ -326,12 +383,16 @@ cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
     asset <- cops_registry_alias_lookup(host, con)
     asset_id <- asset$asset_id %||% NULL
     created <- FALSE
-    if (is.null(asset_id)) {
+    if (is.null(asset_id) || (length(asset_id) == 1L && is.na(asset_id))) {
       hit <- cops_registry_find_asset("inventory_name", host, con)
       asset_id <- if (length(hit)) hit[[1]]$asset_id else {
         created <- TRUE
         cops_asset_new_id(paste0("inventory:", host))
       }
+      # An NA lookup result or a failed id mint must never reach the
+      # upsert ("asset_id is required") — skip the row honestly.
+      if (is.null(asset_id) ||
+          (length(asset_id) == 1L && is.na(asset_id))) next
     }
     fields <- list(asset_id = asset_id, inventory_name = host)
     # Inventory-only stubs are not agents awaiting enrollment — keep them

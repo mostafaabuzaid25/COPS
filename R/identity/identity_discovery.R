@@ -19,6 +19,38 @@ cops_agent_fetch_identity <- function(host, port = 3835L, token = "",
   res$output$data %||% res$output
 }
 
+#' Fetch one JSON path over every registered route endpoint for an asset.
+#'
+#' Route endpoints pair a TLS-verified name (os_hostname/fqdn — the cert's
+#' covered SANs) with a connect address; bare-IP routes pin the name via
+#' curl --resolve so a cert without IP SANs still verifies.  The first
+#' endpoint that answers wins; attr("endpoint") records the connect
+#' address used.  Plain-host callers (no asset row) keep using
+#' cops_agent_fetch_* — this is the asset-aware path the refresh daemons
+#' take so a dead primary route or a nameless-IP route no longer fails
+#' the whole sweep.
+cops_agent_fetch_json_for_asset <- function(asset, path, port = 3835L,
+                                            token = "", timeout = 15L) {
+  if (is.null(asset) ||
+      !exists("cops_agent_endpoint_candidates", mode = "function")) {
+    return(NULL)
+  }
+  tls <- cops_agent_tls()
+  for (ep in cops_agent_endpoint_candidates(asset, path, port)) {
+    res <- tryCatch(
+      cops_curl_get_json(ep$url, token = token, timeout = timeout,
+                         ca = tls$ca, cert = tls$cert, key = tls$key,
+                         resolve = ep$resolve),
+      error = function(e) list(ok = FALSE))
+    if (isTRUE(res$ok)) {
+      out <- res$output$data %||% res$output
+      attr(out, "endpoint") <- ep$connect_address %||% ep$tls_server_name
+      return(out)
+    }
+  }
+  NULL
+}
+
 #' Fetch a controller agent's authoritative Slurm identity map.
 cops_agent_fetch_slurm_map <- function(host, port = 3835L, token = "",
                                        timeout = 30L) {
@@ -108,20 +140,38 @@ cops_identity_refresh_agents <- function(port = 3835L, token = "") {
   refreshed <- 0L
   for (i in seq_len(nrow(assets))) {
     a <- as.list(assets[i, , drop = FALSE])
+    # Corrupt/parked rows without an asset_id can never be a fetch or a
+    # stale-mark target — skipping them keeps one bad row from aborting
+    # the whole sweep ("asset_id is required" inside upsert).
+    if (!nzchar(cops_registry_str(a$asset_id))) next
     routes <- tryCatch(
       jsonlite::fromJSON(as.character(a$routes_json %||% "{}")),
       error = function(e) list())
-    target <- routes$agent %||% a$fqdn %||% a$ssh_host %||% a$os_hostname
-    if (is.null(target) || is.na(target) ||
-        !nzchar(as.character(target))) next
-    host <- sub(":.*$", "", as.character(target))
-    ident <- cops_agent_fetch_identity(host, port = port, token = token)
+    # routes$agent is a LIST of route IPs (primary + alternates): every
+    # candidate gets a try in order, then name-based fallbacks.  The
+    # previous scalar is.na() on a multi-element vector aborted the whole
+    # pass ('length = 2' in coercion to 'logical(1)') and identity refresh
+    # silently produced nothing fleet-wide.
+    cands <- unique(c(
+      as.character(unlist(routes$agent %||% character(0))),
+      as.character(a$fqdn %||% ""), as.character(a$ssh_host %||% ""),
+      as.character(a$os_hostname %||% "")))
+    cands <- cands[!is.na(cands) & nzchar(cands)]
+    if (!length(cands)) next
+    # Asset-aware fetch: iterate the route endpoints so a dead primary
+    # IP or a cert without IP SANs cannot sink the whole asset.
+    ident <- tryCatch(
+      cops_agent_fetch_json_for_asset(
+        a, "/api/v1/agent/identity", port = port, token = token),
+      error = function(e) NULL)
     if (is.null(ident)) {
       cops_registry_upsert_asset(list(asset_id = a$asset_id,
                                       status = "stale"), con)
       next
     }
-    cops_correlate_agent_identity(ident, source_host = host, con = con)
+    cops_correlate_agent_identity(
+      ident, source_host = cops_or_dash(attr(ident, "endpoint"), ""),
+      con = con)
     refreshed <- refreshed + 1L
   }
   refreshed
@@ -136,22 +186,31 @@ cops_identity_refresh_slurm_maps <- function(port = 3835L, token = "",
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
   assets <- cops_registry_list_assets(con = con)
-  targets <- character(0)
+  maps <- 0L
   if (nrow(assets)) {
     prof <- tolower(as.character(assets$profile %||% ""))
-    routes <- assets$routes_json %||% rep("", nrow(assets))
-    for (i in which(prof == "controller")) {
-      r <- tryCatch(jsonlite::fromJSON(as.character(routes[i])),
-                    error = function(e) list())
-      t <- r$agent %||% assets$fqdn[i] %||% assets$ssh_host[i]
-      if (!is.null(t) && !is.na(t) && nzchar(as.character(t))) {
-        targets <- c(targets, sub(":.*$", "", as.character(t)))
-      }
+    # Canonical controller profiles carry the cluster's Slurm identity
+    # map — "cluster-head" is the production value; "controller"/
+    # "cluster-login" are the same role under other profile sets.
+    for (i in which(prof %in% c("controller", "cluster-head",
+                                "cluster-login"))) {
+      a <- as.list(assets[i, , drop = FALSE])
+      m <- tryCatch(
+        cops_agent_fetch_json_for_asset(
+          a, "/api/v1/slurm/identity-map", port = port, token = token,
+          timeout = 30L),
+        error = function(e) NULL)
+      if (is.null(m)) next
+      src <- cops_or_dash(attr(m, "endpoint"),
+                          cops_or_dash(a$inventory_name, "controller"))
+      cops_correlate_slurm_map(
+        m, source = sprintf("slurm-controller:%s", src), con = con)
+      maps <- maps + 1L
     }
   }
-  targets <- unique(c(targets, cluster_heads %||% character(0)))
-  maps <- 0L
-  for (host in targets) {
+  # Unmigrated fleets may have no controller-profile agent — fall back to
+  # configured cluster head names the same way legacy collection did.
+  for (host in cluster_heads %||% character(0)) {
     m <- cops_agent_fetch_slurm_map(host, port = port, token = token)
     if (is.null(m)) next
     cops_correlate_slurm_map(m, source = sprintf("slurm-controller:%s", host),

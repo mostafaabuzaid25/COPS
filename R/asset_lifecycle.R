@@ -501,6 +501,14 @@ cops_asset_merge <- function(primary_id, duplicate_id, evidence = "",
   pri <- cops_registry_get_asset(primary_id, con)
   dup <- cops_registry_get_asset(duplicate_id, con)
   if (is.null(pri) || is.null(dup)) return(invisible(FALSE))
+  # Contradictory operator-assigned BMC IPs prove two physical boxes —
+  # refuse the merge no matter how strong the software evidence looks
+  # (cloned images share machine_id_hash across distinct nodes).
+  pbmc <- cops_bmc_ip_normalize(cops_registry_str(pri$bmc_ip))
+  dbmc <- cops_bmc_ip_normalize(cops_registry_str(dup$bmc_ip))
+  if (!is.na(pbmc) && !is.na(dbmc) && !identical(pbmc, dbmc)) {
+    return(invisible(FALSE))
+  }
 
   # A merge is all-or-nothing: field carry-over, alias/job moves, parking
   # and history either all commit or all roll back — a half-merged pair
