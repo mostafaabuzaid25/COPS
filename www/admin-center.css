@@ -371,7 +371,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px var(--cops-admin-space-2);
+  padding: 4px var(--cops-admin-space-2);
   font-size: 13px;
   color: var(--cops-ds-text);
   cursor: pointer;
@@ -411,7 +411,7 @@
 .cops-table-filter-save input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 3px 6px;
+  padding: 4px 6px;
   font-size: 12px;
   background: var(--cops-ds-surface);
   border: 1px solid var(--cops-border);
@@ -589,7 +589,7 @@
   }
   .cops-admin-dt tbody td {
     display: block;
-    padding: 3px 6px;
+    padding: 4px 6px;
     border: 0;
     background: transparent;
     white-space: normal;
@@ -727,7 +727,7 @@
   color: var(--cops-ds-text);
   font-size: 13px;
 }
-.cops-admin-step-list li { margin: 3px 0; }
+.cops-admin-step-list li { margin: 4px 0; }
 
 /* Style-isolated privileged/command content — "sensitive" chrome without
    implying a secret is present (enrollment commands carry none). */
@@ -835,7 +835,7 @@
 .cops-appearance-samples { display: grid; gap: 10px; margin-top: 10px; }
 .cops-sample-label {
   font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
-  color: var(--cops-muted); margin-bottom: 3px;
+  color: var(--cops-muted); margin-bottom: 4px;
 }
 .cops-sample-slot {
   border-radius: 4px; padding: 4px 8px; font-size: 12px;

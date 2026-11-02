@@ -95,7 +95,7 @@
 
 .cops-hardware-command-copy p,
 .cops-hardware-panel-title p {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   color: var(--cops-text-dim);
   font-size: 10px;
   line-height: 1.45;
@@ -105,7 +105,7 @@
   display: grid;
   grid-template-columns: minmax(230px, 1.4fr) minmax(150px, .8fr) auto;
   align-items: end;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -154,7 +154,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px;
+  gap: 8px;
   min-height: 34px;
 }
 
@@ -274,8 +274,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 9px;
-  padding: 9px 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--cops-border);
   border-radius: 5px;
   background: var(--cops-bg-2);
@@ -299,7 +299,7 @@
 
 .cops-hardware-visible-count {
   flex: 0 0 auto;
-  padding: 4px 7px;
+  padding: 4px 8px;
   border: 1px solid var(--cops-border-2);
   border-radius: 999px;
   background: var(--cops-bg-1);
@@ -394,7 +394,7 @@
   display: inline-flex;
   min-width: 25px;
   justify-content: center;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border: 1px solid var(--cops-border);
   border-radius: 999px;
   background: var(--cops-bg-2);
@@ -424,7 +424,7 @@
   text-align: center;
 }
 
-.cops-hardware-filter-empty { display: flex; margin-top: 9px; min-height: 70px; font-size: 11px; }
+.cops-hardware-filter-empty { display: flex; margin-top: 8px; min-height: 70px; font-size: 11px; }
 .cops-hardware-filter-empty[hidden] { display: none; }
 .cops-hardware-empty { display: flex; text-align: left; }
 
@@ -463,7 +463,7 @@
   .cops-hardware-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-hardware-filter-grid { grid-template-columns: 1fr; }
   .cops-hardware-actions { flex-wrap: wrap; }
-  .cops-hardware-panel-body { padding: 9px; }
+  .cops-hardware-panel-body { padding: 8px; }
   .cops-hardware-table-meta { align-items: flex-start; flex-direction: column; }
   .cops-hardware-table-meta > div { align-items: flex-start; flex-direction: column; gap: 2px; }
 }

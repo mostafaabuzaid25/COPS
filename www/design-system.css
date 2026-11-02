@@ -501,7 +501,7 @@
 
 .cops-rack-agent-dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-  margin-left: 5px; vertical-align: middle;
+  margin-left: 4px; vertical-align: middle;
 }
 .cops-rack-agent-dot.good { background: var(--cops-ds-good); }
 .cops-rack-agent-dot.warn { background: var(--cops-ds-warn); }

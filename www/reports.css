@@ -27,7 +27,7 @@
 }
 
 .cops-reports-hero h2 {
-  margin: 5px 0 6px;
+  margin: 4px 0 6px;
   font-size: clamp(1.55rem, 2vw, 2.1rem);
   line-height: 1.15;
 }
@@ -46,7 +46,7 @@
   align-items: center;
   gap: 12px;
   min-width: 235px;
-  padding: 13px 15px;
+  padding: 12px 16px;
   border: 1px solid color-mix(in srgb, var(--cops-accent, #2166d1) 30%, var(--cops-border, #c8d3e0));
   border-radius: 8px;
   background: color-mix(in srgb, var(--cops-accent, #2166d1) 7%, var(--cops-surface, #ffffff));
@@ -128,7 +128,7 @@
 }
 
 .cops-report-card.is-network .cops-report-card-icon { background: #7c5ce6; }
-.cops-report-card h3 { margin: 4px 0 7px; font-size: 1.25rem; }
+.cops-report-card h3 { margin: 4px 0 8px; font-size: 1.25rem; }
 
 .cops-report-highlights {
   display: grid;
@@ -140,9 +140,9 @@
 .cops-report-highlights > div {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-height: 50px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--cops-border, #c8d3e0);
   border-radius: 7px;
   background: var(--cops-bg-2, #f5f7fa);
@@ -157,14 +157,14 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-bottom: 13px;
+  margin-bottom: 12px;
 }
 
 .cops-report-format {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 11px;
+  padding: 8px 12px;
   border-radius: 6px;
   background: var(--cops-bg-2, #f5f7fa);
   color: var(--cops-text-dim, #5e6b7c);
@@ -187,7 +187,7 @@
 .cops-report-card-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px;
 }
 
 .cops-report-card-actions .btn {
@@ -202,7 +202,7 @@
 }
 
 .cops-report-updated {
-  margin-top: 15px;
+  margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--cops-border, #c8d3e0);
 }
@@ -212,7 +212,7 @@
 
 .cops-reports-footnote {
   margin-top: 14px;
-  padding: 11px 13px;
+  padding: 12px 12px;
   border-left: 3px solid var(--cops-accent, #2166d1);
   background: var(--cops-bg-2, #f5f7fa);
 }

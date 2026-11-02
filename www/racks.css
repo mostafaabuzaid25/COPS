@@ -67,7 +67,7 @@
 }
 
 .cops-racks-panel-title p {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   color: var(--cops-text-dim);
   font-size: 10px;
   line-height: 1.45;
@@ -76,7 +76,8 @@
 /* View-mode groups live inside the operational toolbar: flex so each
    task group sizes to its buttons and wraps on narrow viewports. */
 .cops-racks-view-group {
-  flex: 2 1 460px;
+  flex: 1 1 100%;
+  order: 2;
   min-width: 0;
 }
 
@@ -96,7 +97,7 @@
 .cops-rack-view-tab-group {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 5px 7px 7px;
+  padding: 4px 8px 8px;
   border: 1px solid var(--cops-border);
   border-radius: 5px;
   background: var(--cops-bg-2);
@@ -104,7 +105,7 @@
 
 .cops-rack-view-tab-label {
   display: block;
-  margin: 0 0 5px;
+  margin: 0 0 4px;
   color: var(--cops-text-mute);
   font-family: var(--cops-mono);
   font-size: 10px;
@@ -116,7 +117,7 @@
 .cops-rack-view-tab-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .cops-rack-view-tab {
@@ -125,7 +126,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   overflow: hidden;
   border: 1px solid var(--cops-border-2) !important;
   border-radius: 4px !important;
@@ -155,6 +156,7 @@
    page size, then the Export and Manage racks menus. */
 .cops-racks-toolbar {
   align-items: center;
+  row-gap: 10px;
   border: 1px solid var(--cops-border);
   border-radius: 7px;
   background: var(--cops-surface);
@@ -187,7 +189,7 @@
 .cops-racks-layout-controls .form-control { width: 100% !important; }
 .cops-racks-layout-note {
   min-height: 34px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--cops-border);
   border-radius: 5px;
   background: var(--cops-bg-2);
@@ -220,8 +222,8 @@
 .cops-racks-view-context {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
+  gap: 8px;
+  padding: 4px 8px;
   border: 1px solid var(--cops-border);
   border-radius: 999px;
   background: var(--cops-bg-1);
@@ -259,21 +261,21 @@
   flex: 1 1 auto;
   min-width: 0;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   overflow: hidden;
   white-space: nowrap;
 }
 .cops-slot-overview .cops-slot-overview-metric {
   flex: 0 0 auto;
   max-width: none;
-  padding: 1px 3px;
+  padding: 1px 4px;
   overflow: visible;
   font-size: 10px;
   letter-spacing: .02em;
   text-overflow: clip;
 }
 .cops-slot-overview .cops-slot-cluster { margin-left: auto; }
-.cops-racks-panel .cops-rack-header { margin-bottom: 7px; padding: 3px 1px 7px; }
+.cops-racks-panel .cops-rack-header { margin-bottom: 8px; padding: 4px 1px 8px; }
 
 .cops-rack-chassis {
   display: grid;
@@ -289,7 +291,7 @@
   gap: 2px;
   min-width: 0;
   height: var(--cops-pdu-rail-height);
-  padding: 3px 0;
+  padding: 4px 0;
 }
 
 .cops-vertical-pdu {
@@ -300,7 +302,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 2px;
+  padding: 8px 2px;
   overflow: hidden;
   border: 1px solid var(--cops-border-2);
   border-radius: 3px;
@@ -457,7 +459,7 @@
 .cops-rack-pdu-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  gap: 8px;
   margin-bottom: 14px;
 }
 
@@ -481,7 +483,7 @@
 .cops-rack-pdu-summary strong { color: var(--cops-text); font-size: 13px; }
 .cops-rack-pdu-readonly {
   margin: 0 0 12px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--cops-border);
   border-left: 3px solid var(--cops-info);
   border-radius: 4px;
@@ -489,7 +491,7 @@
   color: var(--cops-text-dim);
   font-size: 10px;
 }
-.cops-rack-pdu-form { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.cops-rack-pdu-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .cops-rack-pdu-form .form-group { margin: 0; }
 .cops-rack-pdu-form .cops-rack-pdu-wide { grid-column: 1 / -1; }
 
@@ -501,7 +503,7 @@
   grid-template-columns: minmax(250px, .75fr) minmax(420px, 1.15fr) minmax(520px, 1.5fr);
   align-items: stretch;
   gap: 8px;
-  padding: 9px;
+  padding: 8px;
   border-top: 1px solid var(--cops-border-2);
   background: color-mix(in srgb, var(--cops-bg-1) 94%, transparent);
   box-shadow: 0 -8px 24px rgba(15, 23, 42, .12);
@@ -514,7 +516,7 @@
   min-width: 0;
   align-items: stretch;
   gap: 8px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--cops-border);
   border-radius: 6px;
   background: var(--cops-bg-2);
@@ -560,7 +562,7 @@
   display: inline-flex;
   min-height: 18px;
   align-items: center;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 1px solid var(--cops-border);
   border-radius: 999px;
   background: var(--cops-bg-1);
@@ -583,7 +585,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 4px;
   padding: 0;
 }
 
@@ -592,8 +594,8 @@
   display: inline-flex;
   min-height: 23px;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px 3px 5px;
+  gap: 4px;
+  padding: 4px 8px 4px 4px;
   border: 1px solid var(--cops-border);
   border-radius: 999px;
   background: var(--cops-bg-1);
@@ -624,7 +626,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -637,7 +639,7 @@
   display: inline-flex;
   min-height: 23px;
   align-items: center;
-  padding: 3px 7px;
+  padding: 4px 8px;
   border: 1px solid var(--cops-border);
   border-radius: 4px;
   background: var(--cops-bg-1);

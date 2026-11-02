@@ -24,10 +24,10 @@
   background: var(--cops-surface, transparent);
 }
 .cops-workload-node-card-head {
-  padding: 8px 5px 2px; font-size: 13px;
+  padding: 8px 4px 2px; font-size: 13px;
 }
 .cops-workload-node-stats { margin: 2px 6px; gap: 0; }
-.cops-workload-node-stats .cops-ds-dl-row { padding: 3px 0; }
+.cops-workload-node-stats .cops-ds-dl-row { padding: 4px 0; }
 .cops-workload-bar-row {
   display: flex; align-items: center; gap: 8px; margin: 4px 0;
 }
@@ -67,7 +67,7 @@
 }
 .cops-usercard-eyebrow {
   font: 700 10px/1.4 var(--cops-ds-mono, monospace);
-  letter-spacing: .12em; opacity: .55; margin-bottom: 3px;
+  letter-spacing: .12em; opacity: .55; margin-bottom: 4px;
 }
 .cops-usercard-avatar {
   width: 56px; height: 56px; border-radius: var(--cops-ds-radius-xl, 8px);
@@ -81,7 +81,7 @@
 .cops-usercard-title { font-size: 13px; opacity: .85; }
 .cops-usercard-net {
   font-size: 12px; opacity: .7; display: flex; align-items: center;
-  gap: 5px; margin-top: 2px;
+  gap: 4px; margin-top: 2px;
 }
 .cops-usercard-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px;
@@ -139,7 +139,7 @@
   border-top: 1px solid var(--cops-border, rgba(127,127,127,.3));
 }
 .cops-usercard-btn-primary, .cops-usercard-btn {
-  flex: 1; border-radius: var(--cops-ds-radius-xl, 8px); padding: 9px 12px; font-weight: 600;
+  flex: 1; border-radius: var(--cops-ds-radius-xl, 8px); padding: 8px 12px; font-weight: 600;
   border: 1px solid var(--cops-border, rgba(127,127,127,.35));
   background: transparent; color: inherit;
 }

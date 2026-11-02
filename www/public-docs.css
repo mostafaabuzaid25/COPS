@@ -48,7 +48,7 @@ body.cops-public-docs {
 .cops-public-brand {
   display: inline-flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   color: var(--cops-text);
   text-decoration: none;
 }
@@ -93,7 +93,7 @@ body.cops-public-docs {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 11px;
+  padding: 6px 12px;
   border: 1px solid var(--cops-border-2);
   border-radius: 4px;
   background: var(--cops-bg-2);
@@ -285,11 +285,11 @@ body.cops-public-docs {
   .cops-public-header-link,
   .cops-public-theme {
     min-height: 30px;
-    padding: 5px 8px;
+    padding: 4px 8px;
   }
 
   .cops-public-article .cops-doc-markdown {
-    padding: 23px 18px 38px;
+    padding: 24px 18px 38px;
   }
 }
 

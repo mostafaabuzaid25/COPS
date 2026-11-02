@@ -84,7 +84,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: var(--cops-ds-radius-md);
   cursor: default;
   min-width: 0;
@@ -150,7 +150,7 @@
 
 .cops-tree-findings {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   flex: 0 0 auto;
 }
 
@@ -171,13 +171,13 @@
 /* Evidence chips — token-based so light/dark both hold contrast. */
 .cops-tree-chips {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   flex: 0 0 auto;
 }
 
 .cops-tree-chip,
 .cops-net-flow-node-chip {
-  padding: 0 5px;
+  padding: 0 4px;
   border: 1px solid var(--cops-ds-border);
   border-radius: 8px;
   font-size: 0.58rem;
@@ -384,7 +384,7 @@
 
 .cops-net-flow-root .cops-net-root-stat {
   min-width: 0;
-  padding: 5px 4px;
+  padding: 4px 4px;
   background: var(--cops-net-bg);
   border: 1px solid var(--cops-net-border);
   border-radius: 5px;
@@ -423,7 +423,7 @@
 }
 
 .cops-net-flow-subnet-row {
-  padding-left: 5px;
+  padding-left: 4px;
 }
 
 .cops-net-flow-toggle {
@@ -462,7 +462,7 @@
 
 .cops-net-flow-info {
   flex: 0 0 auto;
-  padding: 2px 5px;
+  padding: 2px 4px;
   color: var(--cops-info);
   background: transparent;
   border: 1px solid var(--cops-net-border);
@@ -475,8 +475,8 @@
 
 .cops-net-flow-node-list {
   display: none;
-  margin: 3px 0 7px 14px;
-  padding-left: 9px;
+  margin: 4px 0 8px 14px;
+  padding-left: 8px;
   border-left: 2px solid var(--cops-net-border);
   color: var(--cops-net-text-dim);
   font-size: 0.72rem;
@@ -484,7 +484,7 @@
 
 .cops-net-flow-hardware-group,
 .cops-net-flow-cluster-group {
-  margin: 5px 0;
+  margin: 4px 0;
   color: var(--cops-net-text);
   background: var(--cops-net-surface);
   border: 1px solid var(--cops-net-border);
@@ -492,7 +492,7 @@
 }
 
 .cops-net-flow-cluster-group {
-  margin: 5px 7px 7px 18px;
+  margin: 4px 8px 8px 18px;
   background: var(--cops-net-bg);
   border-left: 2px solid var(--cops-info);
 }
@@ -501,7 +501,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 7px;
+  padding: 6px 8px;
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -524,7 +524,7 @@
   place-items: center;
   min-width: 24px;
   height: 18px;
-  padding: 0 3px;
+  padding: 0 4px;
   color: var(--cops-text-invert);
   background: var(--cops-warn);
   border-radius: 3px;
@@ -544,9 +544,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 5px 4px;
+  padding: 4px 4px;
   width: calc(100% - 14px);
-  margin: 3px 7px;
+  margin: 4px 8px;
   color: inherit;
   text-align: left;
   background: transparent;
@@ -588,7 +588,7 @@
   max-width: 100%;
   margin-top: 2px;
   overflow: hidden;
-  padding: 1px 5px;
+  padding: 1px 4px;
   color: var(--cops-info);
   background: var(--cops-net-accent-soft);
   border: 1px solid var(--cops-net-accent-line);
@@ -756,7 +756,7 @@
 }
 
 .cops-net-controls .btn {
-  padding: 3px 8px;
+  padding: 4px 8px;
   font-size: 0.78rem;
   line-height: 1.2;
 }
@@ -869,7 +869,7 @@
 .cops-net-status {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: 0.72rem;
   white-space: nowrap;
   color: var(--cops-net-text);
@@ -892,7 +892,7 @@
 
 .cops-net-findings {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   margin-left: 4px;
 }
 
@@ -937,7 +937,7 @@
   font-size: 0.65rem;
   color: var(--cops-net-text-dim);
   text-transform: uppercase;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .cops-net-subnets {
@@ -956,7 +956,7 @@
   background: var(--cops-net-bg);
   border: 1px solid var(--cops-net-row);
   border-radius: 5px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   font-size: 0.78rem;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
@@ -1031,7 +1031,7 @@
   font-size: 0.7rem;
   color: var(--cops-net-text-dim);
   text-transform: uppercase;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .cops-net-detail-value {
@@ -1238,7 +1238,7 @@
 
 .cops-network-command-copy p,
 .cops-network-panel-title p {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   color: var(--cops-text-dim);
   font-size: 10px;
   line-height: 1.45;
@@ -1248,7 +1248,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) repeat(3, minmax(0, 1fr));
   align-items: end;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1290,7 +1290,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px;
+  gap: 8px;
   min-height: 34px;
 }
 
@@ -1319,7 +1319,7 @@
 .cops-network-tabs > .tabbable > .nav-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
+  gap: 4px;
   margin: 0;
   padding: 6px;
   border: 1px solid var(--cops-border);
@@ -1331,7 +1331,7 @@
 
 .cops-network-tabs > .tabbable > .nav-tabs > li > a {
   margin: 0;
-  padding: 9px 13px;
+  padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
@@ -1419,7 +1419,7 @@
 
 .cops-network-datatable table.dataTable thead th,
 .cops-network-datatable table.dataTable thead td {
-  padding: 9px !important;
+  padding: 8px !important;
   border-color: var(--cops-border) !important;
   background: var(--cops-bg-3) !important;
   color: var(--cops-text-dim) !important;
@@ -1440,7 +1440,7 @@
 }
 
 .cops-network-datatable table.dataTable tbody td {
-  padding: 9px !important;
+  padding: 8px !important;
   border-color: var(--cops-border) !important;
   background: var(--cops-bg-1) !important;
   color: var(--cops-text-dim) !important;
@@ -1473,14 +1473,14 @@
  * unchanged; these rules only align the canvas with the workspace shell. */
 .cops-network-topology-panel .cops-net-topology-legend {
   gap: 6px;
-  margin: 0 0 9px;
+  margin: 0 0 8px;
 }
 
 .cops-net-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
+  gap: 4px;
+  padding: 4px 8px;
   border: 1px solid var(--cops-border);
   border-radius: 999px;
   background: var(--cops-bg-2);
@@ -1522,7 +1522,7 @@
   justify-content: center;
   min-width: 30px;
   min-height: 29px;
-  padding: 4px 7px;
+  padding: 4px 8px;
 }
 
 .cops-network-topology-panel .cops-net-card {
@@ -1608,7 +1608,7 @@
 .cops-network-findings-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
+  gap: 8px;
 }
 
 .cops-network-finding {
@@ -1775,9 +1775,9 @@
   .cops-network-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-network-filter-grid { grid-template-columns: minmax(0, 1fr); }
   .cops-network-export-actions { flex-wrap: wrap; }
-  .cops-network-tabs > .tabbable > .nav-tabs > li > a { padding: 8px 9px; font-size: 10px; }
+  .cops-network-tabs > .tabbable > .nav-tabs > li > a { padding: 8px 8px; font-size: 10px; }
   .cops-network-panel-head { align-items: flex-start; }
-  .cops-network-panel-body { padding: 9px; }
+  .cops-network-panel-body { padding: 8px; }
   .cops-network-findings-summary { align-items: flex-start; flex-direction: column; }
   .cops-network-findings-counts { justify-content: flex-start; }
   .modal-body .cops-net-detail-summary { grid-template-columns: 1fr; }

@@ -287,7 +287,7 @@ text.cops-psu-digital {
   font-size: 0.65rem;
   color: var(--cops-text-mute);
   text-transform: uppercase;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .cops-topo-section-title {
@@ -352,7 +352,7 @@ text.cops-psu-digital {
 
 .cops-topo-table-cell {
   flex: 1;
-  padding: 5px 6px;
+  padding: 4px 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -377,7 +377,7 @@ text.cops-psu-digital {
 .cops-topo-mini-chart > div:first-child {
   font-size: 0.7rem;
   color: var(--cops-text-mute);
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .cops-topo-dimm-cell rect {
