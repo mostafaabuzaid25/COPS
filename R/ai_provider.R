@@ -1100,9 +1100,11 @@ cops_ai_config_facts <- function() {
         return(fb_res)
       }
     }
-    return(.cops_ai_refusal("provider_error",
+    rf <- .cops_ai_refusal("provider_error",
       sprintf("Provider returned HTTP %s: %s",
-              res$http_status %||% "?", substr(res$text %||% "", 1, 200))))
+              res$http_status %||% "?", substr(res$text %||% "", 1, 200)))
+    rf$latency_ms <- lat_ms
+    return(rf)
   }
   parsed <- tryCatch(jsonlite::fromJSON(res$text, simplifyVector = FALSE),
                      error = function(e) NULL)
@@ -1115,9 +1117,12 @@ cops_ai_config_facts <- function() {
                     error = function(e) NULL)
     if (!is.null(alt) && nzchar(as.character(alt))) content <- alt
   }
-  if (is.null(content) || !nzchar(as.character(content)))
-    return(.cops_ai_refusal("bad_response",
-      "Provider returned an empty completion (reasoning + content both blank)."))
+  if (is.null(content) || !nzchar(as.character(content))) {
+    rf <- .cops_ai_refusal("bad_response",
+      "Provider returned an empty completion (reasoning + content both blank).")
+    rf$latency_ms <- lat_ms
+    return(rf)
+  }
   # CoT leakage sanitizer: thinking models sometimes dump reasoning into
   # content even with think disabled ("Okay, the user is asking… First, I
   # need to…").  When markers are present, keep only the final paragraph —
