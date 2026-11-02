@@ -120,6 +120,12 @@ r3 <- cops_ai_chat(msgs, cfg = mk(rate_per_min = 1L),
                    session = list(authenticated = TRUE, user = "other", token = ""))
 check("rate limit is per-user", isTRUE(r3$ok))
 
+# Shiny passes reactives, not strings — the user key must dereference.
+check("reactive session$user dereferences for rate-limit/audit",
+      identical(.cops_ai_session_user(list(user = function() "shiny-user")), "shiny-user") &&
+        identical(.cops_ai_session_user(list(user = "plain")), "plain") &&
+        identical(.cops_ai_session_user(NULL), "anon"))
+
 # No silent fallback
 reset_stats()
 r <- cops_ai_chat(msgs, cfg = mk(base_url = "http://127.0.0.1:9/FAIL"))

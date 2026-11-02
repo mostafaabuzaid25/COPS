@@ -38,6 +38,8 @@ const check = (n, ok, x) => { results.push({ n, ok: !!ok });
         (await page.$$('.cops-ai-chip')).length >= 4);
 
   await page.fill('#ai_chat_input', 'How many nodes are powered on?');
+  // textAreaInput debounces — let the value flush before clicking send.
+  await page.waitForTimeout(800);
   await page.click('#ai_send');
   // Streaming: the live bubble or thinking indicator appears while pending.
   const pending_seen = await page.waitForSelector(
@@ -46,8 +48,18 @@ const check = (n, ok, x) => { results.push({ n, ok: !!ok });
   check('pending state (thinking/stream/stop) shows', pending_seen);
 
   // Wait for a finished assistant message (model may take >60s cold on P100).
-  await page.waitForSelector('.cops-ai-msg.is-assistant .cops-ai-msg-meta',
-    { timeout: 180000 });
+  const got = await page.waitForSelector(
+    '.cops-ai-msg.is-assistant .cops-ai-msg-meta, .cops-ai-msg.is-refusal .cops-ai-msg-meta',
+    { timeout: 180000 }).then(() => true).catch(() => false);
+  if (!got) {
+    const dump = await page.evaluate(() =>
+      [...document.querySelectorAll('.cops-ai-msg')]
+        .map(m => m.innerText.slice(0, 120)).join(' || '));
+    console.log('no reply/refusal rendered — bubbles: ' + (dump || '(none)'));
+    check('assistant reply or refusal rendered', false);
+    await page.screenshot({ path: 'tests/ui/results/live-kelvin-stall.png' });
+    await browser.close(); process.exit(1);
+  }
   const meta = await page.$eval(
     '.cops-ai-msg.is-assistant:last-of-type .cops-ai-msg-meta',
     el => el.innerText).catch(() => '');

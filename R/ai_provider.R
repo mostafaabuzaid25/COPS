@@ -258,6 +258,15 @@ cops_ai_gpu_info <- function(smi_bin = Sys.which("nvidia-smi")) {
        content = "", model = "", provider = "", latency_ms = 0)
 }
 
+#' Session identity may arrive as a reactive (Shiny) or a plain string
+#' (API/tests) — dereference once.  Never throws.
+.cops_ai_session_user <- function(session) {
+  u <- tryCatch(session$user, error = function(e) NULL)
+  if (is.function(u)) u <- tryCatch(u(), error = function(e) NULL)
+  u <- suppressWarnings(as.character(u %||% "anon")[1L])
+  if (!nzchar(u) || is.na(u)) "anon" else u
+}
+
 #' Sliding-window per-user request cap.  `.cops_ai_env$req_log` maps
 #' user → deque of POSIXct request starts.  Never throws.
 .cops_ai_rate_ok <- function(user, per_min = 20L) {
@@ -1018,7 +1027,7 @@ cops_ai_config_facts <- function() {
   # Per-user rate limit — a sliding minute window over request starts.
   # One inference call can pin a shared P100 for seconds, so this bounds
   # both accidental floods and a scripted prompt hammer.
-  user_key <- as.character(session$user %||% "anon")[1L]
+  user_key <- .cops_ai_session_user(session)
   if (!.cops_ai_rate_ok(user_key, cfg$rate_per_min %||% 20L)) {
     cops_ai_audit("ai.chat.rate_limited", user_key, "")
     return(list(ok = FALSE, result = .cops_ai_refusal("rate_limited",
@@ -1067,7 +1076,7 @@ cops_ai_config_facts <- function() {
                                  messages, mode, session) {
   .cops_ai_record(lat_ms, isTRUE(res$ok))
   cops_ai_audit(if (isTRUE(res$ok)) "ai.chat.response" else "ai.chat.refusal",
-                as.character(session$user %||% "anon")[1L],
+                .cops_ai_session_user(session),
                 sprintf("model=%s lat_ms=%d reason=%s",
                         model %||% "", lat_ms,
                         as.character(res$refusal %||% "")[1L]))
@@ -1229,7 +1238,7 @@ cops_ai_chat_cancel <- function(begun) {
   .cops_ai_files_cleanup(h$files)
   if (isTRUE(h$acquired)) .cops_ai_release()
   cops_ai_audit("ai.chat.cancelled",
-                as.character(h$session$user %||% "anon")[1L],
+                .cops_ai_session_user(h$session),
                 sprintf("model=%s", h$model %||% ""))
   invisible(TRUE)
 }
