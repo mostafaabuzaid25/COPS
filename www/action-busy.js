@@ -121,8 +121,8 @@
     var e = pending[id];
     if (!e) {
       e = pending[id] = {
-        els: [], order: ++orderSeq, claimed: null, lastSeq: 0, timer: 0,
-        at: Date.now()
+        id: id, els: [], order: ++orderSeq, claimed: null, lastSeq: 0,
+        timer: 0, at: Date.now()
       };
       e.timer = setTimeout(function () { unconfirmed(id); }, UNCONFIRMED_MS);
     }
@@ -254,8 +254,7 @@
       if (!best || e.order > best.order) best = e;
     }
     if (!best) return null;
-    for (var id2 in pending) if (pending[id2] === best) return id2;
-    return null;
+    return best.id;
   }
 
   window.CopsActionBusy = {

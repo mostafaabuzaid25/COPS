@@ -119,7 +119,7 @@ for (n in c(500L, 2000L, 10000L)) {
     setTimeLimit(elapsed = 300, transient = TRUE)
     slow <- tryCatch(
       times("frame path", function(i) {
-        cops_inventory_mutate(csv, function(inv) {
+        res <- cops_inventory_mutate(csv, function(inv) {
         idx <- which(inv$hostname == "node00001")
         inv <- inv[-idx, , drop = FALSE]
         rbind(inv, data.frame(
@@ -128,6 +128,8 @@ for (n in c(500L, 2000L, 10000L)) {
           bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "open",
           stringsAsFactors = FALSE))
         }, actor = "bench", op = "inventory_row_save")
+        # A failed baseline op would silently time a no-op — assert it.
+        expect(isTRUE(res$ok), paste("frame write ok:", res$error))
       }, slow_reps),
       error = function(e)
         list(median = NA_real_, p95 = NA_real_, max = NA_real_))
@@ -177,6 +179,13 @@ for (n in c(500L, 2000L, 10000L)) {
     "SELECT COUNT(*) n FROM csv_sync_events
       WHERE status IN ('pending','failed')")$n
   expect(pend == 0L, "outbox fully settled at every scale")
+  # The third store is the file itself — a settled outbox does not prove
+  # the export landed.  Read racks.csv and check the row's truth.
+  rc <- read.csv(csv, stringsAsFactors = FALSE)
+  row1 <- rc[rc$hostname == "node00001", , drop = FALSE]
+  expect(nrow(row1) == 1L && identical(row1$KH, pl$rack) &&
+         identical(as.character(row1$RU), as.character(pl$ru)),
+         "exported racks.csv agrees with placement truth")
 }
 
 cat("\ninventory mutation benchmark: OK\n")

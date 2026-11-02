@@ -1008,13 +1008,28 @@ cops_inventory_mutate_asset <- function(path,
                                         actor = "operator",
                                         op = "inventory_mutation",
                                         create_infra = FALSE) {
-  timings <- list(); tm0 <- proc.time()[["elapsed"]]
+  timings <- list()
+  t_start <- proc.time()[["elapsed"]]; tm0 <- t_start
   tmark <- function(name) {
     now <- proc.time()[["elapsed"]]
     timings[[name]] <<- round((now - tm0) * 1000, 1); tm0 <<- now
   }
+  # Segments measure since the previous mark; "total" anchors to entry.
+  ttotal <- function() {
+    timings[["total"]] <<- round(
+      (proc.time()[["elapsed"]] - t_start) * 1000, 1)
+  }
+  created <- FALSE
   fail <- function(msg) {
-    tmark("total")
+    # A rejected mutation must not leave the create_infra seed behind —
+    # it is written before the main txn opens, so roll it back here.
+    if (isTRUE(created)) {
+      tryCatch(cops_registry_exec(con,
+        "DELETE FROM assets WHERE asset_id = ?", list(aid)),
+        error = function(e) NULL)
+      created <<- FALSE
+    }
+    ttotal()
     list(ok = FALSE, changed = FALSE, csv_exported = FALSE,
          error = msg, timings_ms = timings)
   }
@@ -1106,7 +1121,6 @@ cops_inventory_mutate_asset <- function(path,
   tmark("resolve")
 
   # --- create_infra: seed the agent-less asset like the funnel ----------
-  created <- FALSE
   if (is.null(rec) && isTRUE(create_infra)) {
     row <- row %||% list()
     if (!nzchar(hn0)) hn0 <- trimws(as.character(row$hostname %||% ""))
@@ -1396,7 +1410,7 @@ cops_inventory_mutate_asset <- function(path,
                           target = basename(path), result = "ok",
                           email = FALSE), error = function(e) NULL)
   rec2 <- .cops_inventory_record(con, aid)
-  tmark("total")
+  ttotal()
   c(list(ok = TRUE, changed = TRUE,
          csv_exported = csv_exported,
          error = if (!csv_exported)

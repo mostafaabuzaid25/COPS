@@ -163,7 +163,9 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
   m <- suppressWarnings(as.numeric(max_value))
   if (is.na(m) || m <= 0) m <- 100
   pct <- min(100, max(0, 100 * v / m))
-  if (pct < 5 && v > 0) pct <- 5  # show a sliver
+  # Visual floor only: keep the bar from vanishing on tiny non-zero
+  # measurements without altering the reported value.
+  bar_pct <- if (pct < 5 && v > 0) 5 else pct
   if (unit == "percent") {
     display <- sprintf(paste0("%.", digits, "f%%"), pct)
   } else if (unit == "W") {
@@ -182,7 +184,7 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
   fill <- cops_progress_fill_style(pct / 100)
   div(class = paste("cops-ds-progress", kind),
     div(class = "cops-ds-progress-bar",
-        style = sprintf("width:%.2f%%; %s", pct, fill)),
+        style = sprintf("width:%.2f%%; %s", bar_pct, fill)),
     div(class = "cops-ds-progress-text",
         span(class = "cops-ds-progress-label", label),
         span(class = "cops-ds-progress-cap", cap))
