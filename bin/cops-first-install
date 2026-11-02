@@ -307,11 +307,20 @@ p07_databases() {
   # Registry + auth + snapshot history are created lazily by their services;
   # create empty parents so first boot is deterministic and permissions sane.
   if command -v sqlite3 >/dev/null 2>&1; then
+    # Journal mode must match the serving environment: WAL's -shm mmap index
+    # cannot stay coherent when state lives on NFS, so shared deployments
+    # select delete via COPS_SQLITE_JOURNAL in cops.env.  Same whitelist as
+    # cops_sqlite_open() in R/utils.R.
+    _jm="${COPS_SQLITE_JOURNAL:-}"
+    if [ -z "$_jm" ] && [ -r /etc/cops/cops.env ]; then
+      _jm="$(sed -n 's/^COPS_SQLITE_JOURNAL=//p' /etc/cops/cops.env | tail -1)"
+    fi
+    case "${_jm:-wal}" in wal|delete|truncate|persist) _jm="${_jm:-wal}" ;; *) _jm="wal" ;; esac
     for db in "$VAR_LIB/agent-registry.sqlite" \
               "$VAR_LIB_AUTH/auth.sqlite" \
               "$VAR_LIB/snapshot-history.sqlite" ; do
-      [ -f "$db" ] || sqlite3 "$db" "PRAGMA journal_mode=WAL;" >/dev/null 2>&1
-      chmod 0600 "$db"; ok "$(basename "$db")"
+      [ -f "$db" ] || sqlite3 "$db" "PRAGMA journal_mode=$_jm;" >/dev/null 2>&1
+      chmod 0600 "$db"; ok "$(basename "$db") ($_jm)"
     done
   else
     warn "sqlite3 absent — database files will be created by services"
