@@ -50,6 +50,9 @@
 
 /* --- Canonical user profile card (modal overlay, node-hero style) --------- */
 .cops-usercard { padding: 6px 4px 2px; }
+/* Drawer tab panes overflow at narrow widths (incident/credit tables) —
+   the pane itself is the keyboard-scrollable region (Tab → ArrowRight). */
+[data-cops-user-drawer] .tab-content > .tab-pane { overflow-x: auto; }
 .cops-usercard-hero {
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 18px; padding-bottom: 16px; margin-bottom: 14px;

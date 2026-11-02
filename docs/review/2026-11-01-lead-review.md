@@ -61,3 +61,53 @@ not fingerprint-verified from an authenticated browser this pass.
   Hardware Issues, Network Topology, Documentation tabs (harness covers Racks,
   Jobs, Config deeply; the other tabs have R-level tests only).
 - Working set is uncommitted pending review.
+
+## Pass 2 — gap-tab browser drivers + missing collections (2026-11-01 late)
+
+### Collection repairs (live, cops-mgm1)
+
+- **BMC reachability**: mgm nodes could not route to BMC/PDU VLANs. Authorized
+  and added hpcmgmt1 masquerade + mgm routes (mgm1: 192.168.176.0/20,
+  172.30.0.0/16; mgm3 parity). Persisted via firewalld direct rules +
+  NetworkManager.
+- **Credential store**: `old-DRAC` profile bound to 167 assets held stale
+  `Root` creds; verified xCAT `ipmi` secret works live, updated the
+  labdata-backed store (backup preserved).
+- **Classifier**: `username invalid`/`password invalid` FreeIPMI errors now map
+  to `authentication_failed` instead of `unknown_failure`.
+- **Routing bug**: `asset_kind` was dropped by `cops_inventory_frame`; infra
+  rows polluted the `nodes` lane and never reached SNMP.
+- **Result**: OOB sweep — 222 collected / 176 residual = 156
+  `identity_unresolved` (unenrolled/no-BMC stubs, fail-closed as designed),
+  15 timeouts, 5 auth-failed (classt10, compt254, compt297, gput074, gput075 —
+  endpoints not covered by the xCAT credential). Merged view: 247/247 nodes
+  carry `bmc.power_w`; rack contributors OK 88→205, fleet draw ≈146 kW.
+- **Blocked**: SNMP/infra lane needs the community string; `infrastructure: []`
+  is honest-empty until then. mgm3 NVIDIA driver load failure remains open.
+
+### Browser-fixture drivers (isolated, both themes)
+
+- Documentation/Reports **70/70**: pandoc 2.14 cannot decode `data:` image
+  URIs for LaTeX — both PDF publishers now materialize embedded images to
+  temp files pre-conversion; report is MathJax-free/self-contained (logo
+  excepted via checksum manifest); driver opens the Export `<details>` menu
+  before clicking rack-PDF buttons; harness allocates a second ephemeral port
+  for the mock agent and honours TMPDIR for fixture state.
+- Hardware **1581/1581**: wide-screen maintenance grid (Slurm+Shell left, OOB
+  right), mobile `.cops-kv-key` flex-basis reset, topology canvas min-width
+  floor for native pan, drive-table keyboard-focusable sections, node-drawer
+  pinned identity + inner scroller, topology css in the common bundle.
+- Network/VMs **166/166**: admin-table card-sheet rowKey derivation +
+  dismiss-on-action; assets card↔table parity; **real fix** — re-focusing a
+  user whose drawer was already opened once silently did nothing because the
+  focus reactiveVal carried a bare cuid (same-value set = no event); focus
+  now carries a nonce (`userdir_open`); driver mirrors real flow (.nav-tabs,
+  Edit `<details>` before threshold edit); user-drawer tab panes are
+  `overflow-x:auto` for native keyboard pan.
+
+### Still open
+
+- Salvage rows (`node-72956ae3`, 4 timestamp-id rows) — operator call.
+- 5 auth-failed BMC endpoints + 15 timeouts — need per-endpoint creds/power.
+- SNMP community string for infra lane; mgm3 NVIDIA driver.
+- `verifyPolicyRoundtrip` exercised end-to-end incl. policy save round-trip.

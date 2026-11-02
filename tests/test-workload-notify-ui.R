@@ -38,8 +38,10 @@ expect(grepl("session_capability_cached\\(\"reputation:incident:review\"\\) \\|\
 # --- observer drives the incident pipeline, not a bare mail -------------------
 expect(grepl("cops_svc_incidents_from_finding\\(who\\(\\), fid\\)", ui_txt),
        "notify observer calls incidents_from_finding service")
-expect(grepl("userdir_focus\\(cuid\\)", ui_txt),
+expect(grepl("userdir_open\\(cuid\\)", ui_txt),
        "notify observer pushes canonical user id to userdir focus")
+expect(grepl("nonce = runif\\(1L\\)", ui_txt),
+       "repeat focus of the same user re-fires (nonce-carried event)")
 expect(!grepl('value = "userdir"', ui_txt),
        "standalone User Directory tab is gone")
 expect(grepl("cops_user_dir_ui\\(ns\\(\"userdir\"\\)\\)", ui_txt),

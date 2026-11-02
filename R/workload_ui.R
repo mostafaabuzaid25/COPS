@@ -111,6 +111,10 @@ cops_workload_server <- function(id, authenticated, session_user,
     # Cross-module focus: the violations table Notify action can push a
     # canonical user id here to open that profile in the user directory.
     userdir_focus <- shiny::reactiveVal(NULL)
+    # Re-focusing the same user must still fire the drawer: a bare cuid set
+    # twice produces no observable event, so every focus carries a nonce.
+    userdir_open <- function(cuid)
+      userdir_focus(list(cuid = cuid, nonce = runif(1L)))
 
     # Cached reactive — assigning a reactiveVal inside a render context
     # self-invalidates the output and races Shiny's progress protocol.
@@ -765,7 +769,7 @@ cops_workload_server <- function(id, authenticated, session_user,
           type = "error", duration = 8)
         return()
       }
-      userdir_focus(res$data$canonical_user_id)
+      userdir_open(res$data$canonical_user_id)
     }, ignoreInit = TRUE)
 
     # Notify user: confirm recipient + message preview + channel first, then
@@ -834,7 +838,7 @@ cops_workload_server <- function(id, authenticated, session_user,
           type = "warning")
         return()
       }
-      userdir_focus(cuid)
+      userdir_open(cuid)
       shiny::showNotification(
         sprintf("Incident %s registered — profile card opened; review and send from there.",
                 cops_or_dash(inc$incident_id, "?")),

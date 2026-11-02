@@ -46,7 +46,10 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     # profile by pushing the canonical user id through `focus`.
     if (is.reactive(focus))
       shiny::observeEvent(focus(), {
-        cuid <- cops_registry_str(focus())
+        f <- focus()
+        # A list payload (list(cuid, nonce)) re-fires on repeat focus of the
+        # same user; a bare cuid is still accepted for older callers.
+        cuid <- cops_registry_str(if (is.list(f)) f$cuid %||% "" else f)
         if (nzchar(cuid)) {
           refresh(refresh() + 1L)
           selected(cuid)

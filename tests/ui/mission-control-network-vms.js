@@ -82,7 +82,11 @@ async function policyApi(context){
 }
 async function openPolicies(page){
   await page.setViewportSize({width:1440,height:900});await nav(page,'Workloads');
-  await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=policies]').click();
+  await page.locator('.cops-workload > .tabbable > .nav-tabs a[data-value=policies]').click();
+  await page.waitForSelector('.cops-workload .cops-rule-details > summary',{timeout:30000});
+  // The threshold field lives inside the policy's Edit <details> — a real
+  // user expands it before editing; closed details keep the input hidden.
+  await page.locator('.cops-workload details.cops-rule-details:has(#workloads-pol_login_cpu_threshold) > summary').click();
   await page.waitForSelector('#workloads-pol_login_cpu_threshold',{timeout:30000});
   await page.waitForFunction(()=>!document.documentElement.classList.contains('shiny-busy'));
 }
@@ -283,7 +287,7 @@ async function verifyPolicyRoundtrip(page,context,theme){
       }
       for(const width of [1440,390]){
         await page.setViewportSize({width:1440,height:900});await nav(page,'Workloads');
-        await page.locator('.cops-workload > .tabbable > .nav-pills a[data-value=users]').click();
+        await page.locator('.cops-workload > .tabbable > .nav-tabs a[data-value=users]').click();
         await page.locator('.cops-workload [data-cops-input$="workload_finding_profile"][data-cops-value^="alice|"]').first().click();
         await page.waitForSelector('.modal.in [data-cops-user-drawer] .cops-usercard',{timeout:45000});
         await page.waitForFunction(()=>{const modal=document.querySelector('.modal.in [data-cops-user-drawer]')?.closest('.modal'),dialog=modal?.querySelector('.modal-dialog');return modal&&dialog&&!document.documentElement.classList.contains('shiny-busy')&&getComputedStyle(modal).opacity==='1'&&(getComputedStyle(dialog).transform==='none'||Math.abs(new DOMMatrixReadOnly(getComputedStyle(dialog).transform).m42)<.1);});
