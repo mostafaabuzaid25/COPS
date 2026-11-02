@@ -45,6 +45,36 @@ cops_report_pdf_latest_path <- function() {
   file.path(dirname(cops_report_latest_path()), "COPS_Data_Center_Report_Latest.pdf")
 }
 
+# pandoc 2.x writes zero-byte extracted media for `data:`-URI images during
+# HTML -> LaTeX conversion.  Decode each embedded bitmap to a staging file
+# and rewrite only the copy pandoc sees; returns list(file, media_dir).
+cops_report_html_materialize_images <- function(html_file, output_dir = dirname(html_file)) {
+  txt <- paste(readLines(html_file, warn = FALSE), collapse = "\n")
+  pat <- "data:image/(png|x-png|jpe?g|gif);base64,([A-Za-z0-9+/=\\r\\n]+?)(?=[\"'\\s)])"
+  m <- gregexpr(pat, txt, perl = TRUE)
+  toks <- regmatches(txt, m)[[1L]]
+  if (!length(toks)) return(list(file = html_file, media_dir = NULL))
+  media_dir <- tempfile("cops-report-media-", tmpdir = output_dir)
+  if (!dir.create(media_dir, recursive = TRUE, mode = "0700"))
+    stop("Could not stage report images for PDF conversion")
+  ext_map <- c(png = "png", `x-png` = "png", jpeg = "jpg", jpg = "jpg", gif = "gif")
+  idx <- 0L
+  repl <- vapply(toks, function(tok) {
+    mime <- tolower(sub("^data:image/([^;]+);base64,.*$", "\\1", tok))
+    b64 <- gsub("\\s", "", sub("^[^,]+,", "", tok))
+    bytes <- tryCatch(jsonlite::base64_dec(b64), error = function(e) raw(0))
+    if (!length(bytes)) return(tok)
+    idx <<- idx + 1L
+    f <- file.path(media_dir, sprintf("img-%03d.%s", idx, unname(ext_map[[mime]] %||% "png")))
+    writeBin(bytes, f)
+    f
+  }, character(1), USE.NAMES = FALSE)
+  regmatches(txt, m)[[1L]] <- repl
+  out <- tempfile("cops-report-materialized-", tmpdir = output_dir, fileext = ".html")
+  writeLines(txt, out, useBytes = TRUE)
+  list(file = out, media_dir = media_dir)
+}
+
 cops_report_pdf_publish_latest <- function(html_file, version = "1.0.0", latest_file = NULL) {
   if (is.null(latest_file)) latest_file <- cops_report_pdf_latest_path()
   reports_dir <- cops_report_root()
@@ -68,7 +98,18 @@ cops_report_pdf_publish_latest <- function(html_file, version = "1.0.0", latest_
   if (!rmarkdown::pandoc_available()) stop("Pandoc is unavailable")
   staging <- tempfile("cops-datacenter-pdf-", tmpdir = output_dir, fileext = ".pdf")
   on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
-  rmarkdown::pandoc_convert(html_file, to = "pdf", output = staging,
+  # pandoc 2.x cannot decode `data:`-URI images for LaTeX/PDF output — it
+  # extracts zero-byte media and pdflatex aborts with "reading image file
+  # failed".  Feed it a materialized copy referencing real files; the
+  # published HTML keeps its self-contained data: URIs untouched.
+  materialized <- cops_report_html_materialize_images(html_file, output_dir)
+  on.exit({
+    if (!is.null(materialized$media_dir) && dir.exists(materialized$media_dir))
+      unlink(materialized$media_dir, recursive = TRUE, force = TRUE)
+    if (!identical(materialized$file, html_file) && file.exists(materialized$file))
+      unlink(materialized$file, force = TRUE)
+  }, add = TRUE)
+  rmarkdown::pandoc_convert(materialized$file, to = "pdf", output = staging,
                             options = c("--pdf-engine=pdflatex", "--quiet"))
   if (!file.exists(staging) || file.info(staging)$size < 1024) {
     stop("PDF conversion did not produce a complete document")
