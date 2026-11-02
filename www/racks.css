@@ -170,6 +170,7 @@
 
 .cops-racks-search-control { flex: 1 1 220px; min-width: 180px; }
 .cops-racks-search-control .form-group { width: 100%; }
+.cops-racks-toolbar .cops-ds-toolbar-spacer { flex: 0 0 auto; }
 
 .cops-racks-layout-controls {
   display: flex;
