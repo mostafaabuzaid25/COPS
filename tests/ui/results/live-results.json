@@ -30,9 +30,9 @@
     "extra": ""
   },
   {
-    "name": "live node drawer opens for compt340",
-    "ok": true,
-    "extra": ""
+    "name": "live node drawer opens for cops-mgm1",
+    "ok": false,
+    "extra": "slot not found"
   },
   {
     "name": "no browser console/page errors",

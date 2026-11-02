@@ -49,7 +49,11 @@ async function noHorizontalOverflow(page) {
                 'COPS_TEST_USER/COPS_TEST_PASSWORD');
     process.exit(2);
   }
-  const browser = await chromium.launch({ executablePath: BROWSER, args: ['--no-sandbox'] });
+  const launchArgs = ['--no-sandbox'];
+  // Internal-CA/self-signed deployments need this to reach the app at all —
+  // TLS identity is still the operator's problem, not the smoke driver's.
+  if (process.env.COPS_UI_IGNORE_CERT) launchArgs.push('--ignore-certificate-errors');
+  const browser = await chromium.launch({ executablePath: BROWSER, args: launchArgs });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(45000);
   page.setDefaultNavigationTimeout(60000);
