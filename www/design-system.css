@@ -220,6 +220,7 @@
 /* ==========================================================================
    Empty / missing / alert
    ========================================================================== */
+.cops-empty,
 .cops-ds-empty {
   color: var(--cops-ds-text-mute);
   font-size: var(--cops-ds-text-md);
@@ -229,6 +230,8 @@
   border-radius: var(--cops-ds-radius-md);
   background: var(--cops-ds-surface);
 }
+/* Legacy .cops-empty deltas over the shared empty-state rule. */
+.cops-empty { margin: 14px 0; }
 .cops-ds-na { color: var(--cops-ds-text-mute); font-style: italic; }
 .cops-ds-alert {
   padding: var(--cops-ds-space-3) var(--cops-ds-space-4);
