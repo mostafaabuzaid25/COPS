@@ -39,9 +39,9 @@ The new evidence directory is
 source hashes, candidate patch, exact source rollback files, per-suite logs,
 isolated browser runs, screenshots and bounded deployment observations.
 Existing evidence and another session's tracked screenshot changes are preserved.
-The [current screenshot gallery](../tests/ui/results/mission-control-approved-20261025/gallery.html),
-[per-surface preservation report](../tests/ui/results/mission-control-approved-20261025/surface-preservation.md)
-and [regression ledger](../tests/ui/results/mission-control-approved-20261025/regression/maintained.csv)
+The `current screenshot gallery` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/gallery.html`),
+`per-surface preservation report` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/surface-preservation.md`)
+and `regression ledger` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/regression/maintained.csv`)
 provide the detailed evidence. The downloadable bundle retains repository-relative
 paths so these current-evidence links also work when extracted. References in
 historical reports are not a claim that every old private artifact is retained.
@@ -225,21 +225,21 @@ This release is not a general security certification.
 
 ## Delivery files
 
-The [follow-up implementation diff](../tests/ui/results/mission-control-approved-20261025/implementation-followup.patch)
+The `follow-up implementation diff` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/implementation-followup.patch`)
 contains the 33 explicitly reviewed source, harness, test and documentation
 paths relative to the start of this follow-up. The
-[cumulative runtime diff](../tests/ui/results/mission-control-approved-20261025/mission-control-runtime-from-original.patch)
+`cumulative runtime diff` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/mission-control-runtime-from-original.patch`)
 also shows selected frontend changes from original baseline `99059346`;
 it includes earlier authors' work and is not attributed wholly to this session.
-The [evidence bundle](../tests/ui/results/mission-control-approved-20261025.zip)
+The `evidence bundle` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025.zip`)
 contains the detailed ledger, original attempts, baseline and final screenshots,
 source manifests and deployment receipts. Each archive entry is checked by
 byte count and SHA256 after writing.
 
 Representative final Rack screenshots:
-[light](../tests/ui/results/mission-control-approved-20261025/runs/candidate-workspace-followup-02/results/mission-control-workspace-followup/light/1440/Racks.png)
+`light` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/runs/candidate-workspace-followup-02/results/mission-control-workspace-followup/light/1440/Racks.png`)
 and
-[dark](../tests/ui/results/mission-control-approved-20261025/runs/candidate-workspace-followup-02/results/mission-control-workspace-followup/dark/1440/Racks.png).
+`dark` (historical artifact not retained in this checkout: `../tests/ui/results/mission-control-approved-20261025/runs/candidate-workspace-followup-02/results/mission-control-workspace-followup/dark/1440/Racks.png`).
 The gallery includes 354 browser screenshots and 38 isolated renderer images;
 18 cached source images are separately classified. All 829 local gallery links
 resolve.
