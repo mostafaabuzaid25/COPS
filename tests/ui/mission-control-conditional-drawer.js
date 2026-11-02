@@ -3,7 +3,7 @@ const fs=require('fs'),path=require('path'),http=require('http'),{execFileSync}=
 const {chromium}=require('playwright'),configureContext=require('./mission-control-browser-context');
 const {PNG}=require(path.join(path.dirname(require.resolve('playwright-core')),'lib/utilsBundle.js'));
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
-if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK?.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded private loopback fixture required');
+if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded private loopback fixture required');
 for(const key of ['COPS_AUTH_DB','COPS_AUTH_RUNTIME_DB','COPS_AGENT_REGISTRY','COPS_COLLECTION_DIR','COPS_RETIRED_ASSETS_DIR'])if(!process.env[key]?.startsWith(WORK+'/'))throw Error('Private '+key+' required');
 const clusterOnly=process.env.COPS_MCP_SURFACES==='cluster-layout';
 const OUT=path.join(RESULTS,'mission-control-conditional-drawer');fs.mkdirSync(OUT,{recursive:true});

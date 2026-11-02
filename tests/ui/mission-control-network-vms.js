@@ -5,7 +5,7 @@ const configureContext=require('./mission-control-browser-context');
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
 const controlsOnly=process.env.COPS_MCP_SURFACES==='workspace-controls';
 const OUT=path.join(RESULTS,controlsOnly?'mission-control-workspace-controls':'mission-control-network-vms');
-if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded loopback fixture required');
+if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK)||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded loopback fixture required');
 fs.mkdirSync(OUT,{recursive:true});
 const results=[],errors=[],captures=[],requests=[],flowMessages=[],panEvidence=[],profileKeyboardEvidence=[],toolbarEvidence=[],policyEvidence=[];
 const check=(name,ok,detail='')=>{results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));};

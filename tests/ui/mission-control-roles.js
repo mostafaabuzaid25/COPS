@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
 const configureContext = require('./mission-control-browser-context');
 const BASE = process.argv[2], WORK = process.argv[5];
 const OUT = path.join(process.argv[4], 'mission-control-roles');
-if (!WORK || !WORK.startsWith('/tmp/cops-ui-verify.') || process.env.COPS_DEV_INSTANCE !== '1') throw new Error('Roles driver requires isolated fixture harness');
+if (!WORK || !/\/cops-ui-verify\.[^/]+$/.test(WORK) || process.env.COPS_DEV_INSTANCE !== '1') throw new Error('Roles driver requires isolated fixture harness');
 fs.mkdirSync(OUT, { recursive: true });
 const seed = spawnSync('Rscript', ['--vanilla', 'tests/ui/mission-control-role-seed.R', WORK], { encoding: 'utf8', timeout: 60000 });
 const sessionLine = (seed.stdout || '').split('\n').find(line => line.startsWith('ROLE_SESSIONS='));

@@ -3,7 +3,7 @@
 args <- commandArgs(trailingOnly=TRUE)
 stopifnot(length(args)==1L,identical(Sys.getenv("COPS_DEV_INSTANCE"),"1"))
 work <- normalizePath(args[[1L]],mustWork=TRUE)
-stopifnot(startsWith(work,"/tmp/cops-ui-verify."))
+stopifnot(grepl("/cops-ui-verify\\.[^/]+$", work))
 source("R/site.R");source("R/utils.R");source("R/startup_guard.R")
 cops_fixture_guard()
 for(key in c("COPS_AGENT_REGISTRY","COPS_RACKS","COPS_COLLECTION_DIR","COPS_AUTH_DB","COPS_AUTH_RUNTIME_DB"))

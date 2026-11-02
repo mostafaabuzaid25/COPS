@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path');
 const {chromium} = require('playwright');
 const BASE = process.argv[2], TOKEN = process.argv[3], WORK = process.argv[5];
 const OUT = path.join(process.argv[4], 'mission-control-admin-switch');
-if (process.env.COPS_DEV_INSTANCE !== '1' || !WORK.startsWith('/tmp/cops-ui-verify.') || new URL(BASE).hostname !== '127.0.0.1') throw new Error('Isolated fixture required');
+if (process.env.COPS_DEV_INSTANCE !== '1' || !/\/cops-ui-verify\.[^/]+$/.test(WORK) || new URL(BASE).hostname !== '127.0.0.1') throw new Error('Isolated fixture required');
 const results = [], errors = [], snapshots = [];
 const check = (name,ok,detail='') => {results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));};
 async function section(page,key) {

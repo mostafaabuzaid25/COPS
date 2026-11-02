@@ -3,7 +3,7 @@
 const fs=require('fs'),path=require('path'),{execFileSync}=require('child_process'),{chromium}=require('playwright');
 const configureContext=require('./mission-control-browser-context');
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
-if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK?.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded loopback fixture required');
+if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Guarded loopback fixture required');
 for(const key of ['COPS_AUTH_DB','COPS_AUTH_RUNTIME_DB','COPS_AGENT_REGISTRY','COPS_RACKS','COPS_COLLECTION_DIR'])if(!process.env[key]?.startsWith(WORK+'/'))throw Error('Private fixture path required: '+key);
 const OUT=path.join(RESULTS,'mission-control-hardware');fs.mkdirSync(OUT,{recursive:true});
 const results=[],errors=[],captures=[],rackGeometry=[],componentEvidence=[],requests=[];

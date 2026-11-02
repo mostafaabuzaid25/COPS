@@ -2,7 +2,7 @@
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 2L, identical(Sys.getenv("COPS_DEV_INSTANCE"), "1"))
 work <- normalizePath(args[[1L]], mustWork = TRUE)
-stopifnot(startsWith(work, "/tmp/cops-ui-verify."),
+stopifnot(grepl("/cops-ui-verify\\.[^/]+$", work),
           grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", args[[2L]]))
 for (key in c("COPS_COLLECTION_FILE", "COPS_COLLECTION_DIR", "COPS_CACHE_DIR",
               "COPS_CONFIG_DIR", "COPS_LIB_DIR", "COPS_AGENT_REGISTRY"))

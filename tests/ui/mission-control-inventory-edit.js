@@ -8,7 +8,7 @@ const APPEARANCE=process.env.COPS_UI_APPEARANCE||'light';
 if(!['light','dark'].includes(APPEARANCE))throw new Error('Fixture appearance must be light or dark');
 const OTHER=APPEARANCE==='light'?'dark':'light';
 const OUT=path.join(process.argv[4],'mission-control-inventory-edit-'+APPEARANCE);
-if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK?.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw new Error('Isolated localhost fixture required');
+if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'')||new URL(BASE).hostname!=='127.0.0.1')throw new Error('Isolated localhost fixture required');
 for(const key of ['COPS_AUTH_DB','COPS_AUTH_RUNTIME_DB','COPS_AGENT_REGISTRY','COPS_RACKS'])if(!process.env[key]?.startsWith(WORK+'/'))throw new Error('Fixture path required: '+key);
 fs.mkdirSync(OUT,{recursive:true});
 const results=[],errors=[],evidence={};

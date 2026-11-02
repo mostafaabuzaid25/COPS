@@ -4,7 +4,7 @@
 base <- normalizePath(Sys.getenv("COPS_APP_DIR"), mustWork = TRUE)
 work <- normalizePath(dirname(Sys.getenv("COPS_AGENT_REGISTRY")), mustWork = TRUE)
 stopifnot(identical(Sys.getenv("COPS_DEV_INSTANCE"), "1"),
-          startsWith(work, "/tmp/cops-ui-verify."))
+          grepl("/cops-ui-verify\\.[^/]+$", work))
 for (key in c("COPS_AUTH_DB", "COPS_AUTH_RUNTIME_DB", "COPS_AGENT_REGISTRY", "COPS_RACKS"))
   stopifnot(startsWith(Sys.getenv(key), paste0(work, "/")))
 setwd(base)

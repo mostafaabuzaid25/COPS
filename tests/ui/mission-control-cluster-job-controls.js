@@ -3,7 +3,7 @@
 // the original terminal job is immutable and this fixture has no worker.
 const fs=require('fs'),path=require('path');
 module.exports=async function({page,context,BASE,TOKEN,WORK,OUT,check,captures}){
- if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK?.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Private loopback fixture required');
+ if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Private loopback fixture required');
  for(const key of ['COPS_AUTH_DB','COPS_AUTH_RUNTIME_DB','COPS_AGENT_REGISTRY'])if(!process.env[key]?.startsWith(WORK+'/'))throw Error('Private '+key+' required');
  const folder=path.join(OUT,'cluster-jobs');fs.mkdirSync(folder,{recursive:true});const proof=[];
  const api=async id=>{const response=await context.request.get(BASE.replace(/\/$/,'')+'/api/v1/jobs/'+encodeURIComponent(id),{headers:{'X-COPS-Session':TOKEN}});if(response.status()!==200)throw Error('Job detail HTTP'+response.status());const body=await response.json();if(body.ok!==true)throw Error('Job detail failed');return body.data;};

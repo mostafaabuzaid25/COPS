@@ -86,6 +86,10 @@ export COPS_APP_DIR="$APP_DIR"
 # this on a fixture instance; there is no test-mode bypass anywhere else.
 export COPS_DEV_INSTANCE=1
 export COPS_SUPERUSERS=root
+# Several drivers spin a mock Target Agent on a dedicated loopback port and
+# refuse the production default (3835).  Derive one from the Shiny port so
+# parallel harness runs never collide.
+export COPS_AGENT_PORT="${COPS_AGENT_PORT:-$((PORT + 10000))}"
 export COPS_COLLECTION_DIR="$WORK/collection"
 export COPS_COLLECTION_FILE="$WORK/collection/merged/all.json"
 export COPS_CONFIG_DIR="$WORK/config"

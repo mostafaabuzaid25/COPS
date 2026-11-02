@@ -2,7 +2,7 @@
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {chromium}=require('playwright');
 const [BASE,TOKEN,RESULTS,WORK]=process.argv.slice(2);
-if(process.env.COPS_DEV_INSTANCE!=='1'||!WORK?.startsWith('/tmp/cops-ui-verify.')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Private loopback fixture required');
+if(process.env.COPS_DEV_INSTANCE!=='1'||!/\/cops-ui-verify\.[^/]+$/.test(WORK||'')||new URL(BASE).hostname!=='127.0.0.1')throw Error('Private loopback fixture required');
 const baseline=/baseline$/.test(process.env.COPS_MCP_PHASE||'');
 const OUT=path.join(RESULTS,'mission-control-public-docs');fs.mkdirSync(OUT,{recursive:true});
 const results=[],errors=[],captures=[];
