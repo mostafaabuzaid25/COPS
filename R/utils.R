@@ -265,6 +265,53 @@ cops_atomic_path <- function(path) {
 #' the schema callback can still collide with a peer process performing its
 #' own first-time init; busy_timeout absorbs the wait and both paths are
 #' idempotent.
+#' Shared-state single-writer gate — the cops-serve lease lives at
+#' $COPS_PROD_ROOT/SERVE.lock (an flock held for life by cops-serve-hold
+#' on the serving node); the SERVING record carries the holder hostname
+#' plus a ~15s mtime heartbeat.  Only the holder may write shared SQLite
+#' state; every other node opens it read-only.
+cops_serve_state_root <- function() {
+  root <- Sys.getenv("COPS_PROD_ROOT", "")
+  if (!nzchar(root)) "/mnt/labdata/cops-prod" else root
+}
+
+# Does the serve-lease infrastructure exist AND does `path` live under
+# it?  Gate only fires then — fixture/dev DBs and local installs with no
+# serving lease are never gated.
+cops_serve_gate_applies <- function(path) {
+  root <- cops_serve_state_root()
+  if (!file.exists(file.path(root, "SERVE.lock"))) return(FALSE)
+  p <- tryCatch(normalizePath(path, mustWork = FALSE),
+                error = function(e) as.character(path))
+  r <- tryCatch(normalizePath(root, mustWork = FALSE),
+                error = function(e) root)
+  startsWith(paste0(p, "/"), paste0(r, "/"))
+}
+
+# Who holds the lease + is the heartbeat fresh?  A stale/absent record
+# means no live holder — writers stay gated (fail-closed).
+cops_serve_holder <- function(ttl = 60) {
+  serving <- file.path(cops_serve_state_root(), "SERVING")
+  st <- file.info(serving)$mtime
+  if (is.na(st)) return(list(holder = NA_character_, fresh = FALSE))
+  holder <- tryCatch(
+    strsplit(trimws(readLines(serving, n = 1L, warn = FALSE)),
+             "\\s+")[[1]][1],
+    error = function(e) NA_character_)
+  list(holder = holder,
+       fresh = as.numeric(difftime(Sys.time(), st, units = "secs")) <= ttl)
+}
+
+# TRUE = this host may write; FALSE = lease held elsewhere or stale;
+# NA = gate does not apply to this path at all.
+cops_serve_write_ok <- function(path, ttl = 60) {
+  if (!cops_serve_gate_applies(path)) return(NA)
+  h <- cops_serve_holder(ttl)
+  if (is.na(h$holder) || !isTRUE(h$fresh)) return(FALSE)
+  hn <- tolower(Sys.info()[["nodename"]] %||% "")
+  tolower(h$holder) %in% c(hn, sub("\\..*$", "", hn))
+}
+
 cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
                              init = NULL, key = NULL) {
   # synchronous = NULL skips RSQLite's connect-time synchronous pragma —
@@ -281,7 +328,17 @@ cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
   DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
   if (isTRUE(foreign_keys)) DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
   init_key <- if (is.null(key)) normalizePath(path, mustWork = FALSE) else key
-  if (!isTRUE(.cops_sqlite_init[[init_key]])) {
+  # Single-writer gate: when this DB lives under the shared state root
+  # and another node holds the serving lease, pin the connection
+  # read-only BEFORE any schema work — a standby never migrates or
+  # initializes shared state (the holder owns schema evolution), and a
+  # gated connection can never write no matter which code path asks.
+  gated <- identical(cops_serve_write_ok(path), FALSE)
+  if (gated) {
+    DBI::dbExecute(con, "PRAGMA query_only = ON")
+    attr(con, "cops_read_only") <- TRUE
+  }
+  if (!isTRUE(.cops_sqlite_init[[init_key]]) && !gated) {
     read_mode <- function() tolower(as.character(tryCatch(
       DBI::dbGetQuery(con, "PRAGMA journal_mode")[[1]][1],
       error = function(e) "")))

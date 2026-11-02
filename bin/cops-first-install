@@ -452,12 +452,21 @@ p11_systemd_units() {
   # only skips daemon-reload/enable/start below.  cops-first-boot relies on
   # this split: the appliance must carry a complete unit set before the
   # setup wizard activates the standalone role.
-  local installed=0 u
+  local installed=0 u d
   for u in "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.service \
-           "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.timer ; do
+           "$COPS_SRC"/deploy/systemd/cops-hpc-ops-*.timer \
+           "$COPS_SRC"/deploy/systemd/cops-serve.service \
+           "$COPS_SRC"/deploy/systemd/cops-ollama.service ; do
     [ -f "$u" ] || continue
     mkdir -p "$SYSTEMD"
     cp "$u" "$SYSTEMD/" && installed=$((installed+1))
+  done
+  # Unit drop-ins (e.g. the cops-serve single-writer gate) ship as
+  # <unit>.service.d/ directories alongside the units they amend.
+  for d in "$COPS_SRC"/deploy/systemd/*.service.d ; do
+    [ -d "$d" ] || continue
+    mkdir -p "$SYSTEMD/$(basename "$d")"
+    cp "$d"/*.conf "$SYSTEMD/$(basename "$d")/" && installed=$((installed+1))
   done
   ok "units installed: $installed -> $SYSTEMD"
   if [ "$SKIP_SERVICES" = "1" ] || [ -n "$ROOT" ]; then
@@ -475,7 +484,7 @@ p12_start_services() {
     PHASE_DEFERRED=1
     return 0
   fi
-  systemctl enable --now cops-hpc-ops-api cops-hpc-ops-shiny \
+  systemctl enable --now cops-serve cops-hpc-ops-api cops-hpc-ops-shiny \
     cops-hpc-ops-refresh cops-hpc-ops-websockify cops-hpc-ops-tunnel \
     cops-hpc-ops-audit-tailer 2>/dev/null || warn "some units failed to start"
 }
