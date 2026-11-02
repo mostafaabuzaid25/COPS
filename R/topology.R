@@ -1456,7 +1456,11 @@ cops_server_svg <- function(layout, interactive = TRUE) {
   })
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
-                 width = "100%", style = "height:auto;",
+                 width = "100%",
+                 # Authored width is the floor — below it the SVG stops
+                 # shrinking and the canvas pans natively instead of
+                 # squeezing the diagram.
+                 style = sprintf("height:auto;min-width:%spx;", layout$W),
                  xmlns = "http://www.w3.org/2000/svg",
                  class = "cops-topology-svg"),
             comps))
@@ -1488,6 +1492,10 @@ cops_component_svg <- function(c) {
   h <- c$h + 2 * margin
   shiny::tags$svg(viewBox = paste(x, y, w, h),
                   width = "100%", height = "100%",
+                  # Keep the authored width as a floor: below it the SVG
+                  # stops shrinking and the canvas pans natively instead
+                  # of squeezing the diagram.
+                  style = sprintf("min-width:%spx;", w),
                   preserveAspectRatio = "xMidYMid meet",
                   xmlns = "http://www.w3.org/2000/svg",
                   class = "cops-topology-svg cops-topology-zoom-svg",

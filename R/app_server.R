@@ -2116,7 +2116,7 @@ server <- function(input, output, session) {
                         if (overview) "is-overview" else NULL,
                         if (nzchar(search_query)) "cops-rack-searching" else NULL)
     grid_style <- if (overview) {
-      sprintf("grid-template-columns: repeat(%d, minmax(380px, 450px)); justify-content:center;", cols)
+      sprintf("grid-template-columns: repeat(%d, minmax(380px, 450px)); justify-content:safe center;", cols)
     } else {
       sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
     }

@@ -539,7 +539,16 @@ cops_network_report_pdf_publish_latest <- function(html_file, latest_file = NULL
   if (!rmarkdown::pandoc_available()) stop("Pandoc is unavailable")
   staging <- tempfile("cops-network-pdf-", tmpdir = output_dir, fileext = ".pdf")
   on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
-  rmarkdown::pandoc_convert(html_file, to = "pdf", output = staging,
+  # See cops_report_html_materialize_images: pandoc 2.x extracts zero-byte
+  # media from `data:`-URI images; feed it a materialized copy instead.
+  materialized <- cops_report_html_materialize_images(html_file, output_dir)
+  on.exit({
+    if (!is.null(materialized$media_dir) && dir.exists(materialized$media_dir))
+      unlink(materialized$media_dir, recursive = TRUE, force = TRUE)
+    if (!identical(materialized$file, html_file) && file.exists(materialized$file))
+      unlink(materialized$file, force = TRUE)
+  }, add = TRUE)
+  rmarkdown::pandoc_convert(materialized$file, to = "pdf", output = staging,
                             options = c("--pdf-engine=pdflatex", "--quiet"))
   if (!file.exists(staging) || file.info(staging)$size < 1024) {
     stop("Network PDF conversion did not produce a complete document")

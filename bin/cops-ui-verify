@@ -89,7 +89,11 @@ export COPS_SUPERUSERS=root
 # Several drivers spin a mock Target Agent on a dedicated loopback port and
 # refuse the production default (3835).  Derive one from the Shiny port so
 # parallel harness runs never collide.
-export COPS_AGENT_PORT="${COPS_AGENT_PORT:-$((PORT + 10000))}"
+if [ -z "${COPS_AGENT_PORT:-}" ]; then
+  COPS_AGENT_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  [ "$COPS_AGENT_PORT" = "3835" ] && COPS_AGENT_PORT=3836
+fi
+export COPS_AGENT_PORT
 # Drivers assert the report pre-warm lock is private to this fixture —
 # scope it to WORK rather than the host /tmp or /run path.
 export COPS_REPORT_PREWARM_LOCK="$WORK/report-prewarm.lock"

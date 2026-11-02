@@ -480,10 +480,16 @@
         '</dt><dd>' + esc(f.value) + '</dd></div>';
     }).join('');
     var actions = '';
-    if (ctl.cfg.detailInput && ctl.cfg.rowKey) {
+    // cfg.rowKey is not serialisable — derive the detail target exactly as
+    // the row menu does: the data row's tr carries data-asset/data-host (or
+    // cfg.detailAttr), so resolve the key from the matching tr.
+    var rowIdx = ctl.rows ? ctl.rows.indexOf(row) : -1;
+    var rowTr = (rowIdx >= 0 && ctl.tbody) ? ctl.tbody.rows[rowIdx] : null;
+    var detailKey = rowTr ? rowKey(rowTr, ctl) : '';
+    if (ctl.cfg.detailInput && detailKey) {
       actions = '<button type="button" class="btn btn-sm btn-primary" ' +
         'data-cops-input="' + esc(ctl.cfg.detailInput) + '" ' +
-        'data-cops-value="' + esc(ctl.cfg.rowKey(row)) + '">View details</button>';
+        'data-cops-value="' + esc(detailKey) + '">View details</button>';
     }
     sheet.innerHTML =
       '<div class="cops-table-sheet-body">' +
@@ -499,7 +505,11 @@
       '</div>';
     sheet.addEventListener('click', function (ev) {
       if (ev.target === sheet ||
-          (ev.target.closest && ev.target.closest('[data-sheet-close]'))) {
+          (ev.target.closest && ev.target.closest('[data-sheet-close]')) ||
+          // Action buttons dispatch through the document-level
+          // [data-cops-input] delegation — the sheet must not stay as a
+          // modal overlay once an action is committed.
+          (ev.target.closest && ev.target.closest('[data-cops-input]'))) {
         closeSheet();
       }
     });

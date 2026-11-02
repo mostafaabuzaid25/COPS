@@ -113,6 +113,9 @@ async function downloadExact(page, locator, source, label) {
    const rackIndex=csv[0].indexOf('KH'),rackNames=[...new Set(csv.slice(1).map(row=>row[rackIndex]).filter(Boolean))];
    check(theme+' rack PDF expectations come from canonical fixture CSV',rackIndex>=0&&rackNames.length>0,JSON.stringify(rackNames));
    for(const id of ['rack_pdf_btn','rack_bw_pdf_btn']) {
+    // The downloads live in the Export <details> menu — open it like a user
+    // would before clicking the item (closed menus keep items hidden).
+    await page.locator('details.cops-menu:has(#'+id+') > summary').click();
     const [item]=await Promise.all([page.waitForEvent('download',{timeout:45000}),page.locator('#'+id).click()]);
     const dest=path.join(OUT,'downloads',theme+'-'+item.suggestedFilename());fs.mkdirSync(path.dirname(dest),{recursive:true});await item.saveAs(dest);
     const bytes=fs.readFileSync(dest),raw=bytes.toString('latin1'),streams=[];
@@ -165,7 +168,11 @@ async function downloadExact(page, locator, source, label) {
    if(fs.existsSync(path.join(process.env.COPS_CACHE_DIR,'public-reports','COPS_Data_Center_Report_Latest.html'))) {
     const [popup]=await Promise.all([page.waitForEvent('popup'),htmlLink.click()]);await popup.waitForLoadState('domcontentloaded');
     await popup.waitForLoadState('networkidle');
-    check(theme+' generated HTML loads its exact source MathJax dependency',await popup.evaluate(()=>window.MathJax?.version==='2.7.9'));
+    // The report contains no math: it must be fully self-contained.  No
+    // remote script/style/image may load other than the checksummed CWRU
+    // logo (served from the exact cache), no MathJax object may appear and
+    // the math-domain route must never fire.
+    check(theme+' generated HTML is self-contained beyond the exact cached logo',await popup.evaluate(allowed=>[...document.querySelectorAll('script[src],link[href],img[src]')].every(el=>{const u=el.src||el.href||'';return!/^https?:/.test(u)||u===allowed;})&&!window.MathJax,asset.url)&&!missingMathDependencies.length);
     check(theme+' Open HTML reaches generated report',popup.url().endsWith('COPS_Data_Center_Report_Latest.html')&&(await popup.locator('body').innerText()).length>1000);await popup.close();
    }
    for(const width of [1920,1440,768,390]) {await page.setViewportSize({width,height:width===1920?1080:width===768?1024:width===390?844:900});await shot(page,theme,width,'reports-published');}

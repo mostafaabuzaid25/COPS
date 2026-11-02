@@ -910,7 +910,7 @@ cops_detail_drive <- function(d, node = NULL, telemetry = NULL, history = NULL) 
   }))
   table <- shiny::tags$table(class = "cops-table", header, body)
 
-  do.call(cops_section, c(list("Drives"), summary, list(table)))
+  do.call(cops_topo_section, c(list("Drives"), summary, list(table)))
 }
 
 # ---------------------------------------------------------------------------

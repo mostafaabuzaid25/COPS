@@ -176,11 +176,12 @@ html[data-theme="dark"] .cops-refresh-badge.is-time-machine {
     align-items: start;
     position: relative;
   }
-  .cops-tab-lazy-maintenance > .cops-section {
+  .cops-node-tab-pane > .shiny-html-output.cops-tab-lazy-maintenance > .cops-section {
     grid-column: 1;
     min-width: 0;
+    margin-bottom: 0;
   }
-  .cops-tab-lazy-maintenance > .cops-section:nth-of-type(2) {
+  .cops-node-tab-pane > .shiny-html-output.cops-tab-lazy-maintenance > .cops-section:nth-of-type(2) {
     position: absolute;
     top: 0;
     right: 0;
