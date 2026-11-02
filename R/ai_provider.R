@@ -894,17 +894,20 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
   writeLines(c("Content-Type: application/json",
                if (nzchar(token)) paste0("Authorization: Bearer ", token)),
              files$hdr)
+  # processx passes args verbatim — NO shQuote(): a quoted literal would
+  # land as part of the value and curl would never find the header/body
+  # files.  (system2 needed quoting because it round-trips a shell.)
   ca_args <- if (!is.null(ca) && nzchar(ca) && file.exists(ca))
-    c("--cacert", shQuote(ca)) else character(0)
+    c("--cacert", ca) else character(0)
   args <- c("-s", "-S", "-m", as.character(timeout),
             "--connect-timeout", "10",
-            ca_args, "-H", shQuote(paste0("@", files$hdr)),
-            "-o", shQuote(files$out),
+            ca_args, "-H", paste0("@", files$hdr),
+            "-o", files$out,
             "-w", "%{http_code}", "-X", method)
   if (!is.null(body)) {
     files$body <- tempfile("cops_ai_body_")
     writeLines(body, files$body)
-    args <- c(args, "-d", shQuote(paste0("@", files$body)))
+    args <- c(args, "-d", paste0("@", files$body))
   }
   bin <- Sys.which("curl")
   if (!nzchar(bin)) {
@@ -1213,15 +1216,17 @@ cops_ai_chat_poll <- function(begun) {
   result <- .cops_ai_chat_finish(res, h$cfg, h$model, lat,
                                  h$messages, h$mode, h$session)
   # Streaming SSE bodies are per-frame JSON, not one document — the
-  # finish parser can't read them, so carry the accumulated text.
+  # finish parser can't read them, so carry the accumulated text.  A
+  # bad_response/empty finish with real streamed content is still a
+  # successful completion (think models often emit reasoning-only).
   stream_content <- h$acc %||% ""
   if (!nzchar(stream_content)) stream_content <- h$acc_reasoning %||% ""
-  if (isTRUE(h$stream) && nzchar(stream_content) && isTRUE(result$ok) &&
-      !nzchar(result$content %||% ""))
+  if (isTRUE(h$stream) && nzchar(stream_content) &&
+      !nzchar(result$content %||% "")) {
+    result$ok <- TRUE
     result$content <- stream_content
-  if (isTRUE(h$stream) && !isTRUE(res$ok) && !nzchar(result$content %||% "") &&
-      nzchar(stream_content)) {
-    result$ok <- TRUE; result$content <- stream_content; result$refusal <- NULL
+    result$refusal <- NULL
+    result$detail <- ""
   }
   list(done = TRUE, delta = delta, result = result)
 }
