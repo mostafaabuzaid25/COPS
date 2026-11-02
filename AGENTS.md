@@ -272,7 +272,8 @@ bash tests/test-iso-stage.sh                     # ISO staging: dev-worktree ref
 bash tests/test-iso-blockers.sh                  # appliance release-blocker contracts + TLS terminator smoke + dep manifest
 bin/cops-iso-deps --check                        # media dep bundle vs packaging/iso/deps.txt (dvd:/rpm:/rlib:)
 bash tests/test-first-install.sh                 # first-install sandbox: phase resumability, schema, activation
-Rscript --vanilla tests/test-ai-provider.R       # AI provider contract: modes, egress gate, fallback, RBAC, GPU
+Rscript --vanilla tests/test-ai-provider.R       # AI provider contract: single model, egress gate, fallback, RBAC, GPU, rate limit, SSE/cancel
+Rscript --vanilla tests/test-ai-kelvin.R         # Mr. Kelvin context engine: classify, memory, pronouns, budget, sources, injection
 Rscript --vanilla tests/test-capability-registry.R # user-facing capability -> UI contract
 Rscript --vanilla tests/test-workload-policy.R    # login-node workload engine: config, classify, findings, notify, masking, prune
 Rscript --vanilla tests/test-workload-api.R       # in-process /api/v1/workloads permission matrix + masked/reveal readers

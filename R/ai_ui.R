@@ -64,8 +64,7 @@ cops_ai_server <- function(input, output, session,
                paste("Models advertised:", paste(st$models, collapse = ", "))),
       tags$p(class = "text-muted",
              paste("Endpoint:", if (nzchar(st$base_url)) st$base_url else "—",
-                   "· fast model:", st$model_fast,
-                   "· deep model:", st$model_deep))
+                   "· model:", st$model %||% "—"))
     )
   })
 
@@ -87,8 +86,8 @@ cops_ai_server <- function(input, output, session,
         selected = cfg$provider),
       fld("ai_base_url", "Base URL", cfg$base_url,
           placeholder = "http://127.0.0.1:8080"),
-      fld("ai_model_fast", "Fast model", cfg$model_fast, placeholder = "qwen3-4b"),
-      fld("ai_model_deep", "Deep model", cfg$model_deep, placeholder = "qwen3-14b"),
+      fld("ai_model", "Model (single — Mr. Kelvin uses it for every request)",
+          cfg$model, placeholder = "qwen3:4b"),
       fld("ai_api_key_env", "API key env var", cfg$api_key_env,
           placeholder = "COPS_AI_API_KEY"),
       if (!ro) tagList(
@@ -109,8 +108,7 @@ cops_ai_server <- function(input, output, session,
     spec <- list(
       provider = input$ai_provider_type,
       base_url = input$ai_base_url,
-      model_fast = input$ai_model_fast,
-      model_deep = input$ai_model_deep,
+      model = input$ai_model,
       api_key_env = input$ai_api_key_env,
       timeout_s = input$ai_timeout_s,
       concurrency_limit = input$ai_concurrency,
@@ -131,7 +129,6 @@ cops_ai_server <- function(input, output, session,
       return(div(class = "alert alert-info",
                  "The ai:use capability is required to send test prompts."))
     tagList(
-      selectInput("ai_test_mode", "Routing", c("fast", "deep"), width = "8em"),
       textAreaInput("ai_test_prompt", "Prompt", rows = 3,
                     placeholder = "Summarize the current cluster state in two sentences."),
       actionButton("ai_test_send", "Send test prompt"),
@@ -146,7 +143,6 @@ cops_ai_server <- function(input, output, session,
     output$ai_test_result <- renderUI(div(class = "text-muted", "Sending…"))
     res <- cops_ai_chat(
       list(list(role = "user", content = prompt)),
-      mode = input$ai_test_mode %||% "fast",
       session = list(authenticated = TRUE,
                      user = session_user, token = session_token))
     output$ai_test_result <- renderUI({

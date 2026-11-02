@@ -118,7 +118,9 @@ cops_ai_validate <- function(cfg) {
   errs <- character(0)
   if (!nzchar(cfg$base_url) || !grepl("^https?://", cfg$base_url))
     errs <- c(errs, "ai.base_url must be an http(s) URL for the inference endpoint.")
-  if (!nzchar(cfg$model %||% ""))
+  model_known <- nzchar(cfg$model %||% "") ||
+    nzchar(cfg$model_fast %||% "") || nzchar(cfg$model_deep %||% "")
+  if (!model_known)
     errs <- c(errs, "Configure ai.model — no model is selected.")
   if (is.na(cfg$timeout_s) || cfg$timeout_s <= 0)
     errs <- c(errs, "ai.timeout_s must be a positive number of seconds.")
@@ -962,8 +964,8 @@ cops_ai_config_facts <- function() {
   if (!is.null(nm)) out <- paste0(out, "\n  node_source=", as.character(nm))
   cfg <- tryCatch(cops_ai_config(), error = function(e) NULL)
   if (!is.null(cfg))
-    out <- paste0(out, sprintf("\n  ai: provider=%s fast=%s deep=%s egress=%s",
-      cfg$provider, cfg$model_fast, cfg$model_deep, cfg$egress_allowed))
+    out <- paste0(out, sprintf("\n  ai: provider=%s model=%s egress=%s",
+      cfg$provider, cfg$model, cfg$egress_allowed))
   out
 }
 
@@ -971,7 +973,8 @@ cops_ai_config_facts <- function() {
 #' validate → semaphore → model/body.  Returns list(ok, refusal, model,
 #' body, acquired) — `acquired` marks whether the caller must release the
 #' concurrency slot when the request resolves.
-.cops_ai_chat_prepare <- function(messages, mode, session, cfg) {
+.cops_ai_chat_prepare <- function(messages, mode, session, cfg,
+                                  stream_ok = FALSE) {
   if (!isTRUE(cfg$enabled))
     return(list(ok = FALSE, result = .cops_ai_refusal("ai_disabled",
       "AI features are disabled on this appliance (ai.provider: disabled).")))
@@ -1023,7 +1026,8 @@ cops_ai_config_facts <- function() {
 
   # Single-model routing: Mr. Kelvin has one configured model. `mode`
   # is accepted on the signature for older callers and ignored.
-  model <- cfg$model %||% ""
+  # model_fast/model_deep fallbacks cover resolved-legacy cfg shapes.
+  model <- cfg$model %||% cfg$model_fast %||% cfg$model_deep %||% ""
   if (!nzchar(model)) {
     .cops_ai_release()
     return(list(ok = FALSE, result = .cops_ai_refusal("no_model",
@@ -1034,7 +1038,7 @@ cops_ai_config_facts <- function() {
   body_spec <- list(model = model, messages = messages,
                     max_tokens = 640L,  # ops answers are short; decode
                                         # time dominates on slow GPUs
-                    stream = isTRUE(cfg$stream))
+                    stream = isTRUE(stream_ok) && isTRUE(cfg$stream))
   # Provider-specific request fields (e.g. think: false for ollama/qwen3
   # thinking models) are merged from config — never hard-coded per model.
   for (nm in names(cfg$request_overrides %||% list()))
@@ -1140,7 +1144,8 @@ cops_ai_chat <- function(messages, mode = c("fast", "deep"),
 cops_ai_chat_begin <- function(messages, mode = c("fast", "deep"),
                                session = NULL, cfg = cops_ai_config()) {
   mode <- match.arg(mode)
-  prep <- .cops_ai_chat_prepare(messages, mode, session, cfg)
+  prep <- .cops_ai_chat_prepare(messages, mode, session, cfg,
+                                stream_ok = TRUE)
   if (!isTRUE(prep$ok)) return(list(pending = FALSE, result = prep$result))
 
   t0 <- proc.time()[["elapsed"]]

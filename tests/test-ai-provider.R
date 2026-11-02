@@ -14,7 +14,8 @@ check <- function(name, expr) {
 }
 base <- list(provider = "remote", enabled = TRUE,
              base_url = "http://127.0.0.1:8080",
-             model_fast = "m-fast", model_deep = "m-deep",
+             model = "m-fast", model_fast = "m-fast", model_deep = "m-deep",
+             stream = FALSE, rate_per_min = 100L,
              api_key_env = "", timeout_s = 5, context_limit = 4096,
              concurrency_limit = 2L, egress_allowed = FALSE,
              external_allowlist = character(0), ca_bundle = "",
@@ -53,9 +54,16 @@ r <- cops_ai_chat(msgs, cfg = mk(base_url = ""))
 check("missing base_url fails validation",
       !r$ok && r$refusal == "misconfigured")
 
-r <- cops_ai_chat(msgs, cfg = mk(model_fast = "", model_deep = ""))
-check("missing models fails validation",
+r <- cops_ai_chat(msgs, cfg = mk(model = "", model_fast = "", model_deep = ""))
+check("missing model fails validation",
       !r$ok && r$refusal == "misconfigured")
+
+# Single-model contract: mode argument is accepted for back-compat but
+# ignored — every request uses cfg$model.
+r <- cops_ai_chat(msgs, mode = "deep", cfg = mk())
+check("mode is ignored — single model always",
+      isTRUE(r$ok) && jsonlite::fromJSON(calls[[length(calls)]]$body)$model == "m-fast")
+calls <- list()  # transport stub consumed — clear before egress assertions
 
 # Egress gate
 ext <- mk(provider = "external", base_url = "https://api.openai.com",
@@ -82,17 +90,35 @@ check("approved external request carries Bearer token from env",
       isTRUE(r$ok) && calls[[1]]$token == "sk-test-123")
 Sys.unsetenv("COPS_TEST_AI_KEY")
 
-# Happy path + model routing + stats
+# Happy path + single-model routing + stats
 reset_stats()
 r <- cops_ai_chat(msgs, mode = "fast", cfg = mk())
 check("remote happy path returns content",
       isTRUE(r$ok) && r$content == "pong" && r$model == "m-fast")
 body <- jsonlite::fromJSON(calls[[1]]$body)
-check("fast mode routes to model_fast", body$model == "m-fast")
+check("single model used regardless of mode", body$model == "m-fast")
 r <- cops_ai_chat(msgs, mode = "deep", cfg = mk())
-check("deep mode routes to model_deep",
-      jsonlite::fromJSON(calls[[2]]$body)$model == "m-deep")
+check("legacy deep mode still resolves the one model",
+      jsonlite::fromJSON(calls[[2]]$body)$model == "m-fast")
 check("stats record ok count", .cops_ai_env$stats$ok == 2L)
+
+# Back-compat: sites with only model_fast/model_deep still resolve.
+cfg_bc <- mk(); cfg_bc$model <- NULL
+r <- cops_ai_chat(msgs, cfg = cfg_bc)
+check("legacy model_fast still honored when model unset",
+      isTRUE(r$ok) && r$model == "m-fast")
+
+# Rate limit — sliding window refusal.
+reset_stats()
+r1 <- cops_ai_chat(msgs, cfg = mk(rate_per_min = 1L),
+                   session = list(authenticated = TRUE, user = "rl", token = ""))
+r2 <- cops_ai_chat(msgs, cfg = mk(rate_per_min = 1L),
+                   session = list(authenticated = TRUE, user = "rl", token = ""))
+check("second request inside the minute is rate_limited",
+      isTRUE(r1$ok) && !r2$ok && r2$refusal == "rate_limited")
+r3 <- cops_ai_chat(msgs, cfg = mk(rate_per_min = 1L),
+                   session = list(authenticated = TRUE, user = "other", token = ""))
+check("rate limit is per-user", isTRUE(r3$ok))
 
 # No silent fallback
 reset_stats()
@@ -240,6 +266,35 @@ check("site.yml ai: block persists atomically",
       isTRUE(res$ok) && saved$ai$provider == "local" &&
         as.character(file.info(file.path(tmpd, "site.yml"))$mode) == "600")
 rm(cops_site_config_path)
+
+# SSE incremental parsing — streaming deltas, [DONE] terminator, partial
+# tail held until the frame completes.
+sse <- paste0(
+  'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+  'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n',
+  'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+  'data: [DONE]\n\n')
+p1 <- .cops_ai_sse_parse(sse, 0L)
+check("SSE parse extracts all deltas", p1$delta == "Hello" && isTRUE(p1$done))
+partial <- 'data: {"choices":[{"delta":{"content":"A"}}]}\n\ndata: {"cho'
+p2 <- .cops_ai_sse_parse(partial, 0L)
+check("SSE holds partial frame", p2$delta == "A" && !p2$done &&
+        p2$offset < nchar(partial))
+
+# Cancel releases the concurrency slot + audits.
+reset_stats()
+begun <- list(pending = TRUE, handle = list(
+  files = list(proc = NULL, hdr = tempfile(), out = tempfile(),
+               code = tempfile(), err = tempfile()),
+  acquired = TRUE, model = "m-fast", session = list(user = "u")))
+.cops_ai_env$inflight <- 1L
+cops_ai_chat_cancel(begun)
+check("cancel releases slot", .cops_ai_env$inflight == 0L)
+check("cancel on non-pending is a no-op", !isTRUE(cops_ai_chat_cancel(list(pending = FALSE))))
+
+# Status exposes the single model.
+st <- cops_ai_status(mk())
+check("status.model is the configured model", identical(st$model, "m-fast"))
 
 cat(sprintf("\n%d passed, %d failed\n", pass, fail))
 if (fail > 0L) quit(status = 1L)
