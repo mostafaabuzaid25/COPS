@@ -285,10 +285,18 @@ expect(!identical(readBin(pw, "raw", 8),
 # bytes vncpasswd/x11vnc -storepasswd produce and TigerVNC -passwd reads.
 expect(identical(file.info(pw)$size, 8),
        "the password file is the 8-byte VNC obfuscated form")
-dec <- system2("openssl",
+dec <- suppressWarnings(system2("openssl",
                c("enc", "-d", "-des-ecb", "-K", "e84ad660c4721ae0",
                  "-nopad", "-nosalt"),
-               stdin = pw, stdout = TRUE)
+               stdin = pw, stdout = TRUE, stderr = TRUE))
+# OpenSSL 3.x keeps DES in the legacy provider — retry with it loaded
+# (mirrors the write path's own fallback).
+if (!identical(dec[1L], substr("vnc-secret-MUST-NOT-LEAK", 1L, 8L)))
+  dec <- suppressWarnings(system2("openssl",
+               c("enc", "-d", "-des-ecb", "-K", "e84ad660c4721ae0",
+                 "-nopad", "-nosalt",
+                 "-provider", "default", "-provider", "legacy"),
+               stdin = pw, stdout = TRUE, stderr = TRUE))
 expect(identical(dec[1L], substr("vnc-secret-MUST-NOT-LEAK", 1L, 8L)),
        "the password file decrypts back to the configured secret")
 expect(grepl(paste0(root), pw, fixed = TRUE),
