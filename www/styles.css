@@ -2004,6 +2004,11 @@ hr { border-color: var(--cops-border); }
   font-size: 12px;
   margin-top: 10px;
 }
+.cops-login-success {
+  color: var(--cops-ds-good);
+  font-size: 12px;
+  margin-top: 10px;
+}
 
 
 /* --- Node type legend (rack view) --------------------------------------- */
@@ -4987,3 +4992,10 @@ ul.cops-ai-gpu-list { margin: 6px 0; padding-left: 18px; font-size: 12px; color:
   font-family: var(--cops-mono); font-size: 11px; line-height: 1.5;
   white-space: pre-wrap; word-break: break-word;
 }
+
+/* --- inline form rows (user warnings / credit tools) --------------------- */
+.cops-inline-form {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;
+  margin: 8px 0;
+}
+.cops-inline-form .form-group { margin-bottom: 0; }

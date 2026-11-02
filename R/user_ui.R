@@ -608,7 +608,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
             kv("Subject", pv$rendered$subject),
             kv("Sendable", if (isTRUE(pv$sendable)) "yes"
                else paste0("no — ", pv$gate_reason))))),
-        shiny::tags$pre(class = "cops-mail-preview",
+        shiny::tags$pre(class = "cops-pre cops-mail-preview",
                         pv$rendered$text),
         if (isTRUE(pv$sendable))
           cops_action_button(ns("userdir_send_confirm"),
