@@ -8,6 +8,7 @@ Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
            COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
+           COPS_CLUSTERS_CONFIG = file.path(tmp, "clusters.json"),
            COPS_BASE = repo)
 writeLines(c("gpu075:192.168.180.84", "comp293:192.168.177.194"),
            Sys.getenv("COPS_BMC_MAP_FILE"))
@@ -526,7 +527,12 @@ expect_equal(inv$nics[[2]]$duplex, "Full", "ethtool duplex parsed")
 
 # --- Color scheme registry / persistence -------------------------------------
 test_cfg_file <- file.path(tmp, "color-scheme.json")
-COPS_CONFIG$clusters_file <- test_cfg_file
+# COPS_CONFIG is read-only (delayedAssign): assigning $clusters_file does
+# NOT redirect the path, and cops_site() caches in .GlobalEnv$COPS_SITE —
+# point the env override at the fixture and bust the cache so the save
+# never lands in /etc/cops-hpc/clusters/clusters.json.
+Sys.setenv(COPS_CLUSTERS_CONFIG = test_cfg_file)
+if (exists("COPS_SITE", envir = .GlobalEnv)) rm(COPS_SITE, envir = .GlobalEnv)
 base <- cops_load_clusters()
 scheme <- cops_default_color_scheme()
 scheme$slurm$theme <- "dark3"
