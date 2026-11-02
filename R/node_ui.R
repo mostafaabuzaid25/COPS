@@ -580,7 +580,7 @@ cops_tab_cluster_summary <- function(node, detail = NULL) {
 cops_tab_slurm <- function(node) {
   slurm <- node$slurm
   if (!identical(slurm$status, "ok")) {
-    return(div(class = "cops-empty",
+    return(cops_ds_empty(
                sprintf("Slurm data unavailable (%s)", cops_or_dash(slurm$status))))
   }
   flags <- if (length(slurm$state_flags) > 0)
@@ -636,7 +636,7 @@ cops_tab_slurm <- function(node) {
 #' Jobs table for the selected node (rule 20). Job IDs are clickable (rule 21).
 cops_jobs_table <- function(jobs) {
   if (is.null(jobs) || length(jobs) == 0) {
-    return(div(class = "cops-empty", "No running jobs on this node"))
+    return(cops_ds_empty("No running jobs on this node"))
   }
   rows <- lapply(jobs, function(j) {
     tags$tr(
@@ -946,13 +946,13 @@ cops_tab_gpu <- function(node) {
   gpu <- node$gpu
   if (is.null(gpu) || !is.list(gpu)) gpu <- list(status = "not_collected")
   if (identical(gpu$status, "unsupported") || identical(gpu$status, "not_applicable")) {
-    return(div(class = "cops-empty",
+    return(cops_ds_empty(
       tagList(strong("CPU NODE"), br(),
               span(class = "cops-muted", "No GPUs on this node."))))
   }
   if (!identical(gpu$status, "ok")) {
     status_label <- toupper(gsub("_", " ", cops_or_dash(gpu$status)))
-    return(div(class = "cops-empty",
+    return(cops_ds_empty(
       tagList(
         cops_pill(status_label, cops_status_kind(gpu$status)), br(), br(),
         span(class = "cops-muted",
@@ -1101,7 +1101,7 @@ cops_tab_gpu <- function(node) {
 #' Unimplemented tabs state that plainly rather than pretending to work
 #' (rule 64.8/64.9).
 cops_tab_pending <- function(title, detail) {
-  div(class = "cops-empty", tagList(
+  cops_ds_empty(tagList(
     cops_pill("NOT ENABLED", "muted"), br(), br(),
     strong(title), br(), span(class = "cops-muted", detail)))
 }
@@ -1292,7 +1292,7 @@ cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) 
 cops_tab_hardware <- function(node) {
   hw <- node$hardware
   if (!identical(hw$status, "ok")) {
-    return(div(class = "cops-empty",
+    return(cops_ds_empty(
                sprintf("Inventory unavailable (%s)", cops_or_dash(hw$status))))
   }
   tagList(
@@ -1321,7 +1321,7 @@ cops_tab_bios <- function(node) {
   hw <- if (is.null(node$hardware)) list() else node$hardware
   bmc <- if (is.null(node$bmc)) list() else node$bmc
   if (length(hw) == 0) {
-    return(div(class = "cops-empty", "No hardware inventory for this node."))
+    return(cops_ds_empty("No hardware inventory for this node."))
   }
   tagList(
     cops_section("System Identification",
@@ -1978,7 +1978,7 @@ cops_tab_services <- function(node) {
       div(class = "cops-banner cops-banner-info",
         strong("Read-only service inventory. "),
         "Service discovery is collected during the agent node sweep; rule monitoring uses a separate lightweight watched-service cache."),
-      div(class = "cops-empty", paste0("No discovered services are available (", source_state, ")."))))
+      cops_ds_empty(paste0("No discovered services are available (", source_state, ")."))))
   }
   normalized <- lapply(services, function(service) {
     state <- toupper(cops_or_dash(service[["normalized_state"]], ""))
@@ -2096,7 +2096,7 @@ cops_node_tab_specs <- function(node, telemetry = NULL, retired = FALSE,
       if (isTRUE(retired)) {
         result <- cops_sel_from_node(node)
         if (is.null(result))
-          return(div(class = "cops-empty",
+          return(cops_ds_empty(
                      "No archived SEL evidence in the final snapshot."))
         cops_render_sel(result, node$node, read_only = TRUE)
       } else cops_tab_sel(node)

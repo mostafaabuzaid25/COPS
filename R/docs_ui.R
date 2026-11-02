@@ -211,7 +211,7 @@ cops_docs_feature_card <- function(doc) {
 cops_docs_ui <- function() {
   docs <- cops_docs_catalog()
   if (length(docs) == 0L) {
-    return(div(class = "cops-empty", "No documentation files found."))
+    return(cops_ds_empty("No documentation files found."))
   }
 
   featured <- Filter(function(doc) isTRUE(doc$featured), docs)

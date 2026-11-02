@@ -1370,10 +1370,10 @@ server <- function(input, output, session) {
   })
 
   no_cluster_msg <- function() {
-    div(class = "cops-empty",
+    cops_ds_empty(tagList(
       icon("exclamation-triangle"),
       " No cluster registered. ",
-      "Go to the Config tab to add a cluster or configure IPMI access.")
+      "Go to the Config tab to add a cluster or configure IPMI access."))
   }
 
   # --- racks ---------------------------------------------------------------
@@ -1546,11 +1546,11 @@ server <- function(input, output, session) {
       title = "Add Rack",
       div(class = "cops-commission",
         div(class = "cops-commission-row",
-          tags$label("Rack name"),
+          tags$label(`for` = "add_rack_name", "Rack name"),
           textInput("add_rack_name", NULL, placeholder = "e.g. KH27",
                     width = "200px")),
         div(class = "cops-commission-row",
-          tags$label("Height (U)"),
+          tags$label(`for` = "add_rack_height", "Height (U)"),
           numericInput("add_rack_height", NULL, value = 42, min = 1,
                        max = 52, width = "120px")),
         uiOutput("add_rack_result")
@@ -1654,7 +1654,7 @@ server <- function(input, output, session) {
       details = list(Scope = "deletes ALL devices in the rack from the layout CSV"),
       body = tagList(
         div(class = "cops-commission-row",
-          tags$label("Rack to remove"),
+          tags$label(`for` = "remove_rack_name", "Rack to remove"),
           selectInput("remove_rack_name", NULL, choices = rack_names,
                       width = "200px"))))
   }, ignoreInit = TRUE)
@@ -2034,7 +2034,7 @@ server <- function(input, output, session) {
     cfg_color_preview_trigger()  # refresh when live colour theme changes
     data <- view_data()
     if (is.null(data)) {
-      return(div(class = "cops-empty",
+      return(cops_ds_empty(
         "No rack layout configured. Apply inventory in the Config tab."))
     }
     # Snapshot file exists but this process hasn't hydrated it yet — show
@@ -2053,12 +2053,12 @@ server <- function(input, output, session) {
       session$sendCustomMessage("cops:first-rack-paint", list())
     }
     if (length(data$racks) == 0) {
-      return(div(class = "cops-empty",
+      return(cops_ds_empty(
         "No racks configured. Apply inventory data in the Config > Inventory section."))
     }
     racks <- cops_rack_filtered_names(data, input$rack_search)
     if (length(racks) == 0) {
-      return(div(class = "cops-empty",
+      return(cops_ds_empty(
         sprintf('No racks or nodes match "%s".', cops_or_dash(input$rack_search, ""))))
     }
 
@@ -3441,7 +3441,7 @@ server <- function(input, output, session) {
     sel_loading(FALSE)
     showModal(modalDialog(
       title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
-      div(class = "cops-empty", sprintf("Loading %s\u2026", node_name))
+      cops_ds_empty(sprintf("Loading %s\u2026", node_name))
     ))
     # Use view_data() so the local rack layout is merged in.
     data <- view_data()
@@ -3947,7 +3947,7 @@ server <- function(input, output, session) {
   output$inventory_summary <- renderUI({
     req(session_data_allowed("inventory:view"))
     data <- view_data()
-    if (is.null(data)) return(div(class = "cops-empty", "No inventory data. Apply inventory in the Config tab."))
+    if (is.null(data)) return(cops_ds_empty("No inventory data. Apply inventory in the Config tab."))
     not_placed <- if (is.null(data$not_placed)) 0 else length(data$not_placed)
     # node_count arrives as a JSON number; coerce explicitly.
     total <- suppressWarnings(as.integer(data$meta$node_count))
@@ -4841,7 +4841,7 @@ server <- function(input, output, session) {
     on.exit(session_perf("render_issues",
       list(render_ms = round(unname(proc.time()[[3L]] - t0) * 1000))), add = TRUE)
     data <- view_data()
-    if (is.null(data)) return(div(class = "cops-empty", "Waiting for data\u2026"))
+    if (is.null(data)) return(cops_ds_empty("Waiting for data\u2026"))
     summary <- cops_hardware_issues_summary(data)
     if (exists("cops_agent_issues", mode = "function")) {
       summary <- cops_issues_merge_agent(summary, cops_agent_issues())
@@ -12860,7 +12860,7 @@ server <- function(input, output, session) {
 
   output$docs_reader <- renderUI({
     doc <- docs_active()
-    if (is.null(doc)) return(div(class = "cops-empty", "No documentation is available."))
+    if (is.null(doc)) return(cops_ds_empty("No documentation is available."))
     cops_doc_reader(doc$path, doc)
   })
 

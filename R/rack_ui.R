@@ -576,10 +576,10 @@ cops_rack_search_hit <- function(device_name, search) {
 
 cops_render_rack <- function(rack, nodes, mode = "overview", search = "",
                              agent_states = NULL) {
-  if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
+  if (is.null(rack)) return(cops_ds_empty("No rack selected"))
   slots <- rack$slots
   if (is.null(slots) || length(slots) == 0) {
-    return(div(class = "cops-empty", "Rack has no configured units"))
+    return(cops_ds_empty("Rack has no configured units"))
   }
 
   # The name→label map is rack-independent — page renders pass a shared

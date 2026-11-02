@@ -919,7 +919,7 @@ cops_detail_drive <- function(d, node = NULL, telemetry = NULL, history = NULL) 
 
 cops_component_detail <- function(c, node = NULL, telemetry = NULL, history = NULL) {
   if (is.null(c) || is.null(c$type)) {
-    return(shiny::div(class = "cops-empty", "No details for this component."))
+    return(cops_ds_empty("No details for this component."))
   }
   d <- if (is.null(c$data)) list() else c$data
   tryCatch(switch(c$type,
@@ -933,8 +933,8 @@ cops_component_detail <- function(c, node = NULL, telemetry = NULL, history = NU
                   nic = cops_detail_nic(d, node, telemetry, history),
                   psu = cops_detail_psu(d, node, telemetry, history),
                   fan = cops_detail_fan(d, node, telemetry, history),
-                  shiny::div(class = "cops-empty", "No details for this component.")),
+                  cops_ds_empty("No details for this component.")),
            error = function(e) {
-             shiny::div(class = "cops-empty", paste("Error rendering details:", conditionMessage(e)))
+             cops_ds_empty(paste("Error rendering details:", conditionMessage(e)))
            })
 }

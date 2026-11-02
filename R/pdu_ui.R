@@ -202,7 +202,7 @@ cops_pdu_drawer <- function(asset, snap = NULL, telemetry = NULL) {
                       "sensor.door", "sensor.leak", "sensor.airflow"),
         function(nm) identical(cops_pdu_metric(metrics, nm)$quality,
                                "good"), logical(1))))
-      div(class = "cops-empty",
+      cops_ds_empty(
         "This device exposes no environment sensors through the selected profile."))
 
   events <- tagList(
@@ -265,7 +265,7 @@ cops_pdu_phases_ui <- function(asset, snap, metrics) {
   phases <- tables$phases %||% list()
   banks <- tables$banks %||% list()
   if (!length(phases) && !length(banks)) {
-    return(div(class = "cops-empty",
+    return(cops_ds_empty(
       "No phase/bank detail exposed by this profile — nothing is invented."))
   }
   mk_row <- function(nm, rec) {
@@ -301,7 +301,7 @@ cops_pdu_phases_ui <- function(asset, snap, metrics) {
 cops_pdu_outlets_ui <- function(asset, snap) {
   outlets <- (snap$tables %||% list())$outlets %||% list()
   if (!length(outlets)) {
-    return(div(class = "cops-empty",
+    return(cops_ds_empty(
       "No outlet table exposed by this profile."))
   }
   shiny::tags$table(class = "table table-condensed cops-pdu-table",
@@ -325,7 +325,7 @@ cops_pdu_outlets_ui <- function(asset, snap) {
 cops_pdu_events_ui <- function(snap) {
   ev <- snap$events %||% list()
   if (!length(ev)) {
-    return(div(class = "cops-empty", "No active alarms or events."))
+    return(cops_ds_empty("No active alarms or events."))
   }
   lapply(ev, function(e) {
     cops_ds_alert(sprintf("%s — %s",
@@ -338,7 +338,7 @@ cops_pdu_events_ui <- function(snap) {
 
 cops_pdu_oid_map_ui <- function(metrics) {
   if (!length(metrics)) {
-    return(div(class = "cops-empty", "No metrics normalized yet."))
+    return(cops_ds_empty("No metrics normalized yet."))
   }
   shiny::tags$table(class = "table table-condensed cops-pdu-table",
     shiny::tags$thead(shiny::tags$tr(lapply(

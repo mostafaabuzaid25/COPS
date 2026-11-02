@@ -12,7 +12,7 @@ cops_network_tab <- function() {
 
 #' Dashboard cards at the top of the Network tab.
 cops_network_overview_ui <- function(model) {
-  if (is.null(model)) return(div(class = "cops-empty", "No network data. Run a full refresh to discover interfaces."))
+  if (is.null(model)) return(cops_ds_empty("No network data. Run a full refresh to discover interfaces."))
 
   card <- function(title, value, kind = "neutral") {
     div(class = "cops-section", style = "padding: 12px;",
@@ -222,7 +222,7 @@ cops_net_format_cidr <- function(s) {
 # ---------------------------------------------------------------------------
 
 cops_network_infographic_legacy_ui <- function(model) {
-  if (is.null(model) || length(model$subnets) == 0) return(div(class = "cops-empty", "No subnets discovered."))
+  if (is.null(model) || length(model$subnets) == 0) return(cops_ds_empty("No subnets discovered."))
 
   findings_map <- cops_net_findings_map(model)
 
@@ -482,7 +482,7 @@ cops_network_infographic_ui <- function() {
 
 #' Modal detail panel for a selected subnet.
 cops_network_subnet_detail_ui <- function(s) {
-  if (is.null(s)) return(div(class = "cops-empty", "No subnet selected."))
+  if (is.null(s)) return(cops_ds_empty("No subnet selected."))
 
   density <- if (identical(s$family, "ipv4") && is.finite(s$usable_hosts) && s$usable_hosts > 0) {
     sprintf("%d discovered / %d usable (%.2f%%)", s$node_count, s$usable_hosts, 100 * s$node_count / s$usable_hosts)
@@ -675,7 +675,7 @@ cops_network_findings_ui <- function(model) {
 #' Tree container with toolbar and detail panel.
 cops_network_tree_ui <- function(model = NULL) {
   if (is.null(model) || is.null(model$tree_index)) {
-    return(div(class = "cops-empty", "No network data. Run a full refresh to discover interfaces."))
+    return(cops_ds_empty("No network data. Run a full refresh to discover interfaces."))
   }
 
   tagList(
@@ -700,7 +700,7 @@ cops_network_tree_ui <- function(model = NULL) {
 #' Render the selected node detail panel.
 cops_network_tree_detail_ui <- function(detail) {
   if (is.null(detail) || is.null(detail$fields) || length(detail$fields) == 0) {
-    return(div(class = "cops-empty", "Select a node in the tree to see details."))
+    return(cops_ds_empty("Select a node in the tree to see details."))
   }
 
   level_kind <- function(l) switch(l, critical = "bad", warning = "warn", info = "neutral", "neutral")

@@ -1505,7 +1505,7 @@ cops_component_svg <- function(c) {
 cops_tab_topology <- function(node, telemetry = NULL, read_only = FALSE) {
   has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory))
   if (!has_data) {
-    return(shiny::div(class = "cops-empty",
+    return(shiny::cops_ds_empty(
                       shiny::strong("No hardware data for topology.")))
   }
   inv <- cops_normalize_inventory(node)

@@ -204,7 +204,7 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
 # ---------------------------------------------------------------------------
 # Empty / alert
 # ---------------------------------------------------------------------------
-cops_ds_empty <- function(text) div(class = "cops-ds-empty", text)
+cops_ds_empty <- function(text) div(class = "cops-ds-empty cops-empty", text)
 cops_ds_alert <- function(text, kind = "warn") div(class = paste("cops-ds-alert", kind), text)
 
 # ---------------------------------------------------------------------------
