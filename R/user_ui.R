@@ -598,7 +598,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
       if (is.null(pv)) return(NULL)
       if (!is.null(pv$error))
         return(cops_ds_card("Send Warning Email",
-          div(class = "cops-alert cops-alert-danger", pv$error)))
+          cops_ds_alert(pv$error, "bad")))
       cops_ds_card("Send Warning Email — Preview",
         div(class = "cops-kv",
           tags$table(class = "table cops-table", tags$tbody(

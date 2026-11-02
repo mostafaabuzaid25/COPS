@@ -380,6 +380,12 @@
 .cops-ds-btn-outline-danger { background: transparent; border-color: var(--cops-ds-bad); color: var(--cops-ds-bad); }
 .cops-ds-btn-outline-danger:hover { background: rgba(229,77,77,0.12); color: var(--cops-ds-bad); }
 
+.cops-ds-btn-primary { background: var(--cops-ds-accent); border-color: var(--cops-ds-accent); color: #fff; }
+.cops-ds-btn-primary:hover { filter: brightness(1.12); color: #fff; }
+.cops-ds-btn-danger { background: var(--cops-ds-bad); border-color: var(--cops-ds-bad); color: #fff; }
+.cops-ds-btn-danger:hover { filter: brightness(1.12); color: #fff; }
+.cops-ds-btn-sm { padding: var(--cops-ds-space-1) var(--cops-ds-space-2); font-size: var(--cops-ds-text-sm); }
+
 .cops-ds-btn-icon { padding: var(--cops-ds-space-2); min-width: 32px; }
 
 .cops-ds-toolbar {

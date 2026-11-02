@@ -8485,7 +8485,7 @@ server <- function(input, output, session) {
     req(session_capability_cached("auth:enrollment"))
     code <- invite_code_display()
     if (is.null(code)) return(NULL)
-    div(class = "cops-ds-alert cops-ds-alert-info",
+    div(class = "cops-ds-alert info",
       p(strong("Invitation code created. Copy it now — it will not be shown again.")),
       code(code),
       p(class = "cops-muted", "For user invitations the code is also emailed. For group invitations, share this code with the group members."))
@@ -12305,7 +12305,7 @@ server <- function(input, output, session) {
           "Result" = cops_or_dash(job$message, "—")))),
       section("Lifecycle", timeline),
       if (st %in% c("failed", "timeout", "cancelled"))
-        div(class = "cops-banner cops-banner-error",
+        div(class = "cops-banner cops-banner-bad",
           strong("Error. "),
           paste(c(if (nzchar(cops_or_dash(job$error_code, "")))
                     paste0("[", job$error_code, "]"),

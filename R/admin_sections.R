@@ -356,7 +356,7 @@ cops_admin_security_ui <- function(cfg, status = NULL, errors = list(),
                                errors$allowed_subnets)),
       if (!is.null(status)) {
         div(class = paste("cops-banner",
-              if (isTRUE(status$ok)) "cops-banner-success" else "cops-banner-warn"),
+              if (isTRUE(status$ok)) "cops-banner-ok" else "cops-banner-warn"),
             status$message)
       },
       div(class = "cops-config-panel-actions",
