@@ -843,6 +843,10 @@ h1, h2, h3, h4, h5, h6 {
     gap: 4px;
     align-items: flex-start;
   }
+  /* The desktop label column is flex-basis 165px — along the column axis
+   * that basis is a HEIGHT, so clear it or every label gets a 165px row. */
+  .cops-control-grid > .cops-kv > .cops-kv-key,
+  .cops-control-grid > .cops-kv > .cops-kv-val { flex: none; }
   .cops-control-value .form-control { max-width: 100%; }
 }
 

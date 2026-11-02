@@ -304,7 +304,7 @@ cops_freeipmi_scrub <- function(text, secrets = character(0)) {
 #' Only error text is inspected — never raw argv.
 cops_freeipmi_classify <- function(rc, err_text) {
   err <- tolower(paste(err_text, collapse = " "))
-  if (grepl("authentication|invalid user|invalid password|password invalid|incorrect password|check username|k_g invalid|activation failed|password verification", err)) {
+  if (grepl("authentication|invalid user|username invalid|invalid password|password invalid|incorrect password|check username|k_g invalid|activation failed|password verification", err)) {
     return("authentication_failed")
   }
   if (grepl("privilege level insufficient|insufficient privilege|privilege level cannot|incorrect privilege", err)) {
