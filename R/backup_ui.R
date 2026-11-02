@@ -78,9 +78,9 @@ cops_backup_server <- function(input, output, session,
         tags$td(cops_or_dash(r$git_commit, "—")),
         tags$td(sprintf("%d files", length(r$files %||% list()))),
         tags$td(if (ready)
-          span(class = "cops-pill cops-pill-good", "ROLLBACK READY")
+          cops_pill("ROLLBACK READY", "good")
         else
-          span(class = "cops-pill cops-pill-bad", "NOT VERIFIED")),
+          cops_pill("NOT VERIFIED", "bad")),
         tags$td(
           cops_action_button(paste0("cops_backup_verify__", bid), "Verify",
                        class = "btn btn-xs btn-default"),

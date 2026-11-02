@@ -689,9 +689,8 @@ cops_notify_settings_panel <- function(errors = list(), saved = NULL) {
                else "This feed uses its native behavior (immediate for event feeds, built-in clock for reports).",
              if (overridden) "Digest interval" else "Native schedule"),
         if (isTRUE(rule$enabled) && !any_recipients)
-          span(class = "cops-pill cops-pill-bad",
-               title = "This feed is enabled but no enabled recipient group has any address — it can never deliver.",
-               "No recipients")),
+          cops_pill("No recipients", "bad",
+               title = "This feed is enabled but no enabled recipient group has any address — it can never deliver.")),
       if (length(description) && !is.na(description)) p(class = "cops-muted", description),
       div(class = "cops-notify-feed-interval",
         span(class = "cops-notify-feed-interval-label", "Repeat"),

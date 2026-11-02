@@ -329,10 +329,11 @@ cops_section <- function(title, ...) {
 }
 
 #' Status pill with text (never colour alone).
-cops_pill <- function(text, kind = "neutral", color = NULL) {
+cops_pill <- function(text, kind = "neutral", color = NULL, ...) {
   style <- if (is.null(color)) "" else sprintf("background:%s;border-color:%s;color:#fff;", color, color)
   span(class = paste0("cops-pill cops-pill-", kind),
        style = if (nzchar(style)) style else NULL,
+       ...,
        text)
 }
 

@@ -664,7 +664,7 @@ cops_admin_appearance_preview <- function(slurm_pal, health_pal, profile_pal,
       `data-cvd` = cvd,
     div(class = "cops-appearance-preview-head",
       strong("Live preview"),
-      span(class = "cops-pill cops-pill-info", "current draft — unsaved")),
+      cops_pill("current draft — unsaved", "info")),
     # SVG feColorMatrix CVD approximations (Machado/Brettel-style matrices —
     # a readability approximation, not a simulator).
     tags$svg(width = 0, height = 0, `aria-hidden` = "true",

@@ -8364,7 +8364,7 @@ server <- function(input, output, session) {
     caps <- cops_user_capabilities(u)
     extra <- cops_user_extra_capabilities(u)
     if (length(caps) == 1 && caps == "*") {
-      return(div(strong("Effective: "), span(class = "cops-badge-ok", "Full admin")))
+      return(div(strong("Effective: "), cops_pill("Full admin", "good")))
     }
     tagList(
       div(strong("Effective capabilities: "),
@@ -10790,8 +10790,7 @@ server <- function(input, output, session) {
               style = "display:flex; gap:6px; align-items:center; margin:2px 0;",
               tags$code(style = "min-width:16em;", live_rows$hostname[i]),
               tags$code(style = "min-width:10em;", live_rows$bmc_ip[i]),
-              span(class = "cops-pill cops-pill-neutral",
-                   live_rows$profile[i]),
+              cops_pill(live_rows$profile[i], "neutral"),
               textInput(paste0("bulk_live_rack_", i), NULL,
                         value = live_rows$rack[i], width = "7em"),
               textInput(paste0("bulk_live_ru_", i), NULL,
