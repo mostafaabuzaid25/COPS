@@ -319,7 +319,7 @@ cops_user_permissions_ui <- function() {
     ),
     hr(),
     h4("Current Application Grants"),
-    div(class = "cops-toolbar",
+    cops_toolbar(label = "Grant filters", bordered = FALSE,
       textInput("perm_search", "Search grants", value = "", width = "220px",
                 placeholder = "username or capability")
     ),
@@ -377,7 +377,7 @@ cops_invitations_ui <- function() {
     ),
     uiOutput("invite_code_display"),
     hr(),
-    div(class = "cops-toolbar",
+    cops_toolbar(label = "Invitation actions", bordered = FALSE,
       cops_action_button("invite_revoke", "Revoke Selected",
                    class = "btn btn-sm btn-warning")
     ),

@@ -1283,7 +1283,7 @@ server <- function(input, output, session) {
                      cops_or_dash(state$snapshot_id, "unknown"),
                      cops_or_dash(cops_format_timestamp_12h(state$captured_at, fallback = state$captured_at),
                                   "at an unknown time")))),
-      cops_action_button("time_machine_return_live", "RETURN TO LIVE", icon = icon("tower-broadcast"),
+      cops_action_button("time_machine_return_live", "Return to live", icon = icon("tower-broadcast"),
                    class = "btn btn-sm btn-primary"))
   })
 
@@ -3486,7 +3486,7 @@ server <- function(input, output, session) {
               cops_pill("NOT IN SNAPSHOT", "bad"),
               actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                            class = "btn btn-xs btn-default"),
-              cops_action_button("retire_node", "RETIRE ASSET", icon = icon("archive"),
+              cops_action_button("retire_node", "Retire asset", icon = icon("archive"),
                            class = "btn btn-xs btn-danger")
             )
           ),
@@ -4307,9 +4307,9 @@ server <- function(input, output, session) {
       title = sprintf("Retired asset — %s", record$asset_name),
       size = "xl", easyClose = TRUE,
       footer = tagList(
+        modalButton("Close"),
         actionButton("retired_edit_from_drawer", "Edit archived record",
-                     icon = icon("pen"), class = "btn btn-primary"),
-        modalButton("Close")
+                     icon = icon("pen"), class = "btn btn-primary")
       ),
       cops_node_drawer(node, selected_tab = "Overview", retired = TRUE,
                        retirement_record = record)
@@ -4364,7 +4364,7 @@ server <- function(input, output, session) {
               cops_pill("NOT IN SNAPSHOT", "bad"),
               actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                            class = "btn btn-xs btn-default"),
-              cops_action_button("retire_node", "RETIRE ASSET", icon = icon("archive"),
+              cops_action_button("retire_node", "Retire asset", icon = icon("archive"),
                            class = "btn btn-xs btn-danger")
             )
           ),
