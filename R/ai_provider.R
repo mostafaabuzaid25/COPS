@@ -59,12 +59,15 @@ cops_ai_config <- function() {
   }
   env_pick("COPS_AI_PROVIDER", "provider")
   env_pick("COPS_AI_BASE_URL", "base_url")
+  env_pick("COPS_AI_MODEL", "model")
   env_pick("COPS_AI_MODEL_FAST", "model_fast")
   env_pick("COPS_AI_MODEL_DEEP", "model_deep")
   env_pick("COPS_AI_API_KEY_ENV", "api_key_env")
   env_pick("COPS_AI_TIMEOUT", "timeout_s", TRUE)
   env_pick("COPS_AI_CONTEXT_LIMIT", "context_limit", TRUE)
   env_pick("COPS_AI_CONCURRENCY", "concurrency_limit", TRUE)
+  env_pick("COPS_AI_RATE_PER_MIN", "rate_per_min", TRUE)
+  env_pick("COPS_AI_STREAM", "stream")
   env_pick("COPS_AI_EGRESS", "egress_allowed")
   env_pick("COPS_AI_ALLOWLIST", "external_allowlist")
   env_pick("COPS_AI_CA_BUNDLE", "ca_bundle")
@@ -74,12 +77,18 @@ cops_ai_config <- function() {
   if (prov %in% c("openai", "openai-compatible")) prov <-
     if (grepl("^(127\\.|localhost|10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)",
               as.character(cfg$base_url %||% ""))) "remote" else "external"
+  # Mr. Kelvin is a single-model assistant: `model` wins, then legacy
+  # model_fast/model_deep for site configs written before the rename.
+  # There is no mode routing — every chat uses this one model.
+  model <- as.character(
+    cfg$model %||% cfg$model_fast %||% cfg$model_deep %||% "")[1L]
   list(
     provider           = prov,
     enabled            = !prov %in% c("disabled", "off", "none", ""),
     base_url           = sub("/+$", "", as.character(cfg$base_url %||% "")[1L]),
-    model_fast         = as.character(cfg$model_fast %||% cfg$model %||% "")[1L],
-    model_deep         = as.character(cfg$model_deep %||% cfg$model %||% "")[1L],
+    model              = model,
+    model_fast         = model,  # kept on the contract for older readers
+    model_deep         = model,
     api_key_env        = as.character(cfg$api_key_env %||% "")[1L],
     timeout_s          = suppressWarnings(as.numeric(cfg$timeout_s %||% 30)[1L]),
     context_limit      = suppressWarnings(as.numeric(cfg$context_limit %||% 8192)[1L]),
@@ -91,6 +100,8 @@ cops_ai_config <- function() {
     fallback           = { fb <- cfg$fallback %||% list()
                            if (is.character(fb)) as.list(fb) else fb },
     queue_wait_s       = suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10)[1L]),
+    rate_per_min       = max(1L, suppressWarnings(as.integer(cfg$rate_per_min %||% 20L)[1L])),
+    stream             = !identical(tolower(as.character(cfg$stream %||% "true")), "false"),
     request_overrides  = as.list(cfg$request_overrides %||% list())
   )
 }
@@ -107,8 +118,8 @@ cops_ai_validate <- function(cfg) {
   errs <- character(0)
   if (!nzchar(cfg$base_url) || !grepl("^https?://", cfg$base_url))
     errs <- c(errs, "ai.base_url must be an http(s) URL for the inference endpoint.")
-  if (!nzchar(cfg$model_fast) && !nzchar(cfg$model_deep))
-    errs <- c(errs, "Configure ai.model_fast and/or ai.model_deep — no model is selected.")
+  if (!nzchar(cfg$model %||% ""))
+    errs <- c(errs, "Configure ai.model — no model is selected.")
   if (is.na(cfg$timeout_s) || cfg$timeout_s <= 0)
     errs <- c(errs, "ai.timeout_s must be a positive number of seconds.")
   if (identical(cfg$provider, "external")) {
@@ -245,6 +256,91 @@ cops_ai_gpu_info <- function(smi_bin = Sys.which("nvidia-smi")) {
        content = "", model = "", provider = "", latency_ms = 0)
 }
 
+#' Sliding-window per-user request cap.  `.cops_ai_env$req_log` maps
+#' user → deque of POSIXct request starts.  Never throws.
+.cops_ai_rate_ok <- function(user, per_min = 20L) {
+  now <- Sys.time()
+  log <- .cops_ai_env$req_log
+  if (is.null(log)) log <- new.env(parent = emptyenv())
+  hits <- tryCatch(get0(user, envir = log, ifnotfound = NULL),
+                   error = function(e) NULL) %||% as.POSIXct(character())
+  hits <- hits[difftime(now, hits, units = "secs") < 60]
+  if (length(hits) >= per_min) {
+    assign(user, hits, envir = log)
+    .cops_ai_env$req_log <- log
+    return(FALSE)
+  }
+  assign(user, c(hits, now), envir = log)
+  .cops_ai_env$req_log <- log
+  TRUE
+}
+
+#' Audit trail for AI actions — uses the app audit layer when loaded,
+#' degrades to a compact session log line.  Never logs prompt content.
+cops_ai_audit <- function(action, actor = "", detail = "") {
+  tryCatch({
+    if (exists("cops_audit_log", mode = "function")) {
+      cops_audit_log(action = action, actor = actor,
+                     target = "ai", result = "ok",
+                     detail = detail)
+      return(invisible(TRUE))
+    }
+  }, error = function(e) NULL)
+  tryCatch({
+    line <- sprintf("%s ai action=%s actor=%s %s",
+                    format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+                    action, actor, gsub("[\r\n]+", " ", detail))
+    logf <- file.path(Sys.getenv("COPS_LOG_DIR", "/var/log/cops"), "session.log")
+    dir.create(dirname(logf), showWarnings = FALSE, recursive = TRUE)
+    cat(line, "\n", file = logf, append = TRUE)
+  }, error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' Parse Server-Sent-Events text accumulated from a streaming chat
+#' response.  Returns list(delta, offset, done, content) — `delta` is
+#' the newly-arrived token text since `offset`, `content` the full
+#' accumulated assistant text.  Handles OpenAI-compat `data: {...}`
+#' frames plus the `data: [DONE]` terminator.  Ollama's /v1/chat and
+#' /v1/completions emit this shape.
+.cops_ai_sse_parse <- function(txt, offset = 0L) {
+  if (nchar(txt) <= offset) return(list(delta = "", offset = offset,
+                                        done = FALSE, content = ""))
+  seg <- substr(txt, offset + 1L, nchar(txt))
+  # Only complete frames end with a blank line; hold a partial tail.
+  last_break <- max(c(gregexpr("\n\n", seg, fixed = TRUE)[[1]]), -1)
+  partial <- FALSE
+  if (last_break < 0) { frames <- character(0); partial <- TRUE }
+  else {
+    frames <- strsplit(substr(seg, 1, last_break + 1), "\n\n",
+                       fixed = TRUE)[[1]]
+    partial <- last_break + 2 <= nchar(seg)
+  }
+  consumed <- if (last_break < 0) 0L else last_break + 2L
+  delta_parts <- character(0)
+  done <- FALSE
+  for (fr in frames) {
+    for (ln in strsplit(fr, "\n", fixed = TRUE)[[1]]) {
+      if (!startsWith(ln, "data:")) next
+      payload <- trimws(substring(ln, 6))
+      if (identical(payload, "[DONE]")) { done <- TRUE; next }
+      obj <- tryCatch(jsonlite::fromJSON(payload, simplifyVector = FALSE),
+                      error = function(e) NULL)
+      if (is.null(obj)) next
+      ch <- obj$choices[[1]] %||% list()
+      piece <- ch$delta$content %||% ch$delta$reasoning_content %||%
+               ch$text %||% ch$message$content %||% ""
+      if (nzchar(piece)) delta_parts <- c(delta_parts, piece)
+      if (isTRUE(ch$finish_reason != "")) {}
+      if (!is.null(ch$finish_reason) && !is.na(ch$finish_reason) &&
+          nzchar(as.character(ch$finish_reason))) done <- TRUE
+    }
+  }
+  list(delta = paste(delta_parts, collapse = ""),
+       offset = offset + consumed,
+       done = done, content = paste(delta_parts, collapse = ""))
+}
+
 # --- Status ------------------------------------------------------------------
 
 #' Provider readiness for the Config → AI Provider panel.  Never throws.
@@ -255,7 +351,8 @@ cops_ai_status <- function(cfg = cops_ai_config()) {
     enabled = isTRUE(cfg$enabled), provider = cfg$provider,
     state = "disabled", blocked_reason = "",
     base_url = cfg$base_url,
-    model_fast = cfg$model_fast, model_deep = cfg$model_deep,
+    model = cfg$model %||% "",
+    model_fast = cfg$model %||% "", model_deep = cfg$model %||% "",
     models = character(0),
     latency_ms_median = if (length(st$lat_ms)) stats::median(st$lat_ms) else NA_real_,
     error_rate_5m = length(st$err_5m),
@@ -798,8 +895,16 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
     writeLines("0", files$code)
     return(files)
   }
-  system2(bin, c(args, url), stdout = files$code, stderr = files$err,
-          wait = FALSE)
+  # processx gives a real handle — `$kill()` powers Stop Generation,
+  # which system2(wait=FALSE) could not do.
+  files$proc <- tryCatch(
+    processx::process$new(bin, c(args, url),
+                          stdout = files$code, stderr = files$err),
+    error = function(e) NULL)
+  if (is.null(files$proc)) {
+    writeLines("failed to launch curl", files$err)
+    writeLines("0", files$code)
+  }
   files
 }
 
@@ -809,13 +914,19 @@ cops_ai_context <- function(prompt, data, max_nodes = 4L, max_chars = 40000L) {
 .cops_ai_curl_collect <- function(files) {
   timed_out <- as.numeric(Sys.time()) - files$started >
     (files$deadline_s %||% 75)
+  # Kill an overrun curl so a hung provider never parks a slot forever.
+  if (timed_out && !is.null(files$proc) && files$proc$is_alive())
+    tryCatch(files$proc$kill(), error = function(e) NULL)
   code_txt <- if (file.exists(files$code))
     paste(readLines(files$code, warn = FALSE), collapse = "") else ""
+  alive <- !is.null(files$proc) && isTRUE(tryCatch(files$proc$is_alive(),
+                                                 error = function(e) FALSE))
   if (!nzchar(trimws(code_txt))) {
-    if (!timed_out) return(list(done = FALSE))
+    if (alive && !timed_out) return(list(done = FALSE))
     return(list(done = TRUE, ok = FALSE, text = "request timed out",
                 http_status = 0L))
   }
+  if (alive && !timed_out) return(list(done = FALSE))
   http_status <- suppressWarnings(as.integer(trimws(code_txt)))
   text <- if (file.exists(files$out))
     paste(readLines(files$out, warn = FALSE), collapse = "\n") else ""
@@ -895,23 +1006,35 @@ cops_ai_config_facts <- function() {
     return(list(ok = FALSE, result = .cops_ai_refusal("misconfigured",
       paste(v$errors, collapse = " "))))
 
+  # Per-user rate limit — a sliding minute window over request starts.
+  # One inference call can pin a shared P100 for seconds, so this bounds
+  # both accidental floods and a scripted prompt hammer.
+  user_key <- as.character(session$user %||% "anon")[1L]
+  if (!.cops_ai_rate_ok(user_key, cfg$rate_per_min %||% 20L)) {
+    cops_ai_audit("ai.chat.rate_limited", user_key, "")
+    return(list(ok = FALSE, result = .cops_ai_refusal("rate_limited",
+      "Too many requests — wait a moment and try again.")))
+  }
+
   if (!.cops_ai_acquire(cfg$concurrency_limit,
                         suppressWarnings(as.numeric(cfg$queue_wait_s %||% 10))))
     return(list(ok = FALSE, result = .cops_ai_refusal("busy",
       "Inference queue is full — try again shortly.")))
 
-  model <- if (identical(mode, "deep") && nzchar(cfg$model_deep))
-    cfg$model_deep else cfg$model_fast
-  if (!nzchar(model)) model <- cfg$model_deep
+  # Single-model routing: Mr. Kelvin has one configured model. `mode`
+  # is accepted on the signature for older callers and ignored.
+  model <- cfg$model %||% ""
   if (!nzchar(model)) {
     .cops_ai_release()
     return(list(ok = FALSE, result = .cops_ai_refusal("no_model",
-      "No model configured for this mode.")))
+      "No model configured.")))
   }
+  cops_ai_audit("ai.chat.request", user_key,
+                sprintf("model=%s msgs=%d", model, length(messages)))
   body_spec <- list(model = model, messages = messages,
                     max_tokens = 640L,  # ops answers are short; decode
                                         # time dominates on slow GPUs
-                    stream = FALSE)
+                    stream = isTRUE(cfg$stream))
   # Provider-specific request fields (e.g. think: false for ollama/qwen3
   # thinking models) are merged from config — never hard-coded per model.
   for (nm in names(cfg$request_overrides %||% list()))
@@ -933,6 +1056,11 @@ cops_ai_config_facts <- function() {
 .cops_ai_chat_finish <- function(res, cfg, model, lat_ms,
                                  messages, mode, session) {
   .cops_ai_record(lat_ms, isTRUE(res$ok))
+  cops_ai_audit(if (isTRUE(res$ok)) "ai.chat.response" else "ai.chat.refusal",
+                as.character(session$user %||% "anon")[1L],
+                sprintf("model=%s lat_ms=%d reason=%s",
+                        model %||% "", lat_ms,
+                        as.character(res$refusal %||% "")[1L]))
   if (!isTRUE(res$ok)) {
     # No silent fallback: retry another provider only when the site config
     # names an explicit ordered fallback list.  Each entry is either a
@@ -1033,20 +1161,59 @@ cops_ai_chat_begin <- function(messages, mode = c("fast", "deep"),
   files$deadline_s <- suppressWarnings(as.numeric(cfg$timeout_s %||% 30)) + 15
   list(pending = TRUE, handle = list(files = files, cfg = cfg,
        model = prep$model, t0 = t0, acquired = isTRUE(prep$acquired),
+       stream = isTRUE(cfg$stream), sse_offset = 0L, acc = "",
        messages = messages, mode = mode, session = session))
 }
 
-#' Poll a begun chat.  list(done=FALSE) until the curl lands or the
-#' deadline passes; done=TRUE carries `result` in the same shape as
+#' Poll a begun chat.  list(done=FALSE, delta="<new tokens>") while the
+#' SSE body streams; done=TRUE carries `result` in the same shape as
 #' cops_ai_chat().  The concurrency slot is released on resolution.
 cops_ai_chat_poll <- function(begun) {
   h <- begun$handle
+  # Incremental SSE read — emit new tokens each poll without waiting
+  # for the full response.
+  delta <- ""
+  if (isTRUE(h$stream) && file.exists(h$files$out)) {
+    txt <- paste(readLines(h$files$out, warn = FALSE), collapse = "\n")
+    pr <- .cops_ai_sse_parse(txt, h$sse_offset %||% 0L)
+    delta <- pr$delta
+    h$sse_offset <- pr$offset
+    if (nzchar(delta)) h$acc <- paste0(h$acc %||% "", delta)
+    begun$handle$sse_offset <- h$sse_offset
+    begun$handle$acc <- h$acc
+  }
   res <- .cops_ai_curl_collect(h$files)
-  if (!isTRUE(res$done)) return(list(done = FALSE))
+  if (!isTRUE(res$done)) return(list(done = FALSE, delta = delta))
   .cops_ai_files_cleanup(h$files)
   if (isTRUE(h$acquired)) .cops_ai_release()
   lat <- round((proc.time()[["elapsed"]] - h$t0) * 1000)
-  list(done = TRUE,
-       result = .cops_ai_chat_finish(res, h$cfg, h$model, lat,
-                                     h$messages, h$mode, h$session))
+  result <- .cops_ai_chat_finish(res, h$cfg, h$model, lat,
+                                 h$messages, h$mode, h$session)
+  # Streaming SSE bodies are per-frame JSON, not one document — the
+  # finish parser can't read them, so carry the accumulated text.
+  if (isTRUE(h$stream) && nzchar(h$acc %||% "") && isTRUE(result$ok) &&
+      !nzchar(result$content %||% ""))
+    result$content <- h$acc
+  if (isTRUE(h$stream) && !isTRUE(res$ok) && !nzchar(result$content %||% "") &&
+      nzchar(h$acc %||% "")) {
+    result$ok <- TRUE; result$content <- h$acc; result$refusal <- NULL
+  }
+  list(done = TRUE, delta = delta, result = result)
+}
+
+#' Stop Generation: kill the in-flight curl, release the slot, resolve
+#' the pending request as a cancelled result.  Safe to call on an
+#' already-resolved handle.
+cops_ai_chat_cancel <- function(begun) {
+  if (!isTRUE(begun$pending) || is.null(begun$handle))
+    return(invisible(FALSE))
+  h <- begun$handle
+  if (!is.null(h$files$proc))
+    tryCatch(h$files$proc$kill(), error = function(e) NULL)
+  .cops_ai_files_cleanup(h$files)
+  if (isTRUE(h$acquired)) .cops_ai_release()
+  cops_ai_audit("ai.chat.cancelled",
+                as.character(h$session$user %||% "anon")[1L],
+                sprintf("model=%s", h$model %||% ""))
+  invisible(TRUE)
 }
