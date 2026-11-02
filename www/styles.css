@@ -4867,7 +4867,7 @@ html, body { overflow-x: clip; }
 .cops-ai-msg-body.is-streaming { opacity:.92; }
 .cops-ai-msg-body.is-streaming::after { content:"▌"; animation:copsBlink 1s steps(1) infinite; }
 @keyframes copsBlink { 50% { opacity: 0; } }
-.cops-ai-msg-sources { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:5px; font:600 9.5px var(--cops-mono); color:var(--cops-text-dim); }
+.cops-ai-msg-sources { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:4px; font:600 9.5px var(--cops-mono); color:var(--cops-text-dim); }
 .cops-ai-msg-sources a { color:var(--cops-accent); }
 .cops-ai-head-btn {
   border: none; background: transparent; color: var(--cops-text-mute);
@@ -4879,7 +4879,7 @@ html, body { overflow-x: clip; }
 .cops-ai-empty { color: var(--cops-text-mute); font-size: 12px; text-align: center; margin: auto 0; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .cops-ai-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 90%; }
 .cops-ai-chip {
-  border: 1px solid var(--cops-border); border-radius: 999px; padding: 5px 11px;
+  border: 1px solid var(--cops-border); border-radius: 999px; padding: 6px 12px;
   font-size: 11.5px; background: transparent; color: var(--cops-text);
   cursor: pointer; transition: background .12s ease, border-color .12s ease;
 }
@@ -4891,13 +4891,13 @@ html, body { overflow-x: clip; }
 .cops-ai-msg.is-user { align-self: flex-end; }
 .cops-ai-msg.is-assistant, .cops-ai-msg.is-refusal { align-self: flex-start; }
 .cops-ai-msg-body {
-  padding: 8px 11px; border-radius: 10px; font-size: 13px; line-height: 1.5;
+  padding: 8px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: break-word;
 }
 .cops-ai-msg.is-user .cops-ai-msg-body { background: var(--cops-accent, #2f6e8f); color: #fff; }
 .cops-ai-msg.is-assistant .cops-ai-msg-body { background: color-mix(in srgb, var(--cops-accent) 12%, var(--cops-surface)); border: 1px solid var(--cops-border); }
 .cops-ai-msg.is-refusal .cops-ai-msg-body { background: color-mix(in srgb, var(--cops-ds-bad) 9%, var(--cops-surface)); border: 1px dashed var(--cops-ds-bad); color: var(--cops-text); }
-.cops-ai-msg-meta { font: 600 9.5px/1.3 var(--cops-mono); color: var(--cops-text-dim); margin-bottom: 3px; }
+.cops-ai-msg-meta { font: 600 9.5px/1.3 var(--cops-mono); color: var(--cops-text-dim); margin-bottom: 4px; }
 /* Rendered-markdown assistant bubbles: block elements carry their own
    spacing, so pre-wrap would double it. */
 .cops-ai-msg-body.is-md { white-space: normal; }
@@ -4944,7 +4944,7 @@ html, body { overflow-x: clip; }
 .cops-ai-send:disabled { opacity: .45; cursor: not-allowed; }
 .cops-ai-copy {
   border: none; background: transparent; color: var(--cops-text-mute);
-  cursor: pointer; padding: 2px 6px; border-radius: 5px; font-size: 11px;
+  cursor: pointer; padding: 4px 6px; border-radius: 4px; font-size: 11px;
   margin-top: 4px; opacity: .7; transition: opacity .12s ease;
 }
 .cops-ai-copy:hover { opacity: 1; color: var(--cops-text); }
