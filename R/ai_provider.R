@@ -1123,10 +1123,17 @@ cops_ai_config_facts <- function() {
     rf$latency_ms <- lat_ms
     return(rf)
   }
-  # CoT leakage sanitizer: thinking models sometimes dump reasoning into
-  # content even with think disabled ("Okay, the user is asking… First, I
-  # need to…").  When markers are present, keep only the final paragraph —
-  # the actual answer — never the narrated reasoning.
+  list(ok = TRUE, content = .cops_ai_sanitize_content(content), model = model,
+       provider = cfg$provider, latency_ms = lat_ms,
+       usage = parsed$usage %||% list())
+}
+
+#' CoT leakage sanitizer: thinking models sometimes dump reasoning into
+#' content even with think disabled ("Okay, the user is asking… First, I
+#' need to…").  When markers are present, keep only the final paragraph —
+#' the actual answer — never the narrated reasoning.  Shared by the sync
+#' finish path and the streamed-text rescue in cops_ai_chat_poll().
+.cops_ai_sanitize_content <- function(content) {
   txt <- trimws(as.character(content))
   if (grepl("^(okay|hmm|all right|so,|let me|first[,.]|the user|looking at|i need to|i'll |wait,)|the user (didn't|might|asked|is asking)|they might|not asked",
             txt, ignore.case = TRUE)) {
@@ -1136,9 +1143,7 @@ cops_ai_config_facts <- function() {
     if (any(keep)) txt <- paste(paras[keep], collapse = "\n\n")
     txt <- sub("^(okay|hmm|all right|so)[,.]\\s*", "", txt, ignore.case = TRUE)
   }
-  list(ok = TRUE, content = txt, model = model,
-       provider = cfg$provider, latency_ms = lat_ms,
-       usage = parsed$usage %||% list())
+  txt
 }
 
 #' One chat completion against the configured provider.
@@ -1229,7 +1234,7 @@ cops_ai_chat_poll <- function(begun) {
   if (isTRUE(h$stream) && nzchar(stream_content) &&
       !nzchar(result$content %||% "")) {
     result$ok <- TRUE
-    result$content <- stream_content
+    result$content <- .cops_ai_sanitize_content(stream_content)
     result$refusal <- NULL
     result$detail <- ""
     result$latency_ms <- lat
