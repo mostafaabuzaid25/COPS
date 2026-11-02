@@ -114,7 +114,9 @@ text.cops-psu-digital {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
-  overflow: visible;
+  /* native scroll region — the source SVG keeps its authored width and
+   * pans inside the canvas instead of overflowing or being squeezed */
+  overflow: auto;
   padding: 0;
   box-sizing: border-box;
 }
@@ -137,7 +139,7 @@ text.cops-psu-digital {
   right: 0;
   bottom: 0;
   z-index: 0;
-  overflow: visible;
+  overflow: auto;
 }
 
 .cops-topology-callout {
@@ -156,6 +158,34 @@ text.cops-psu-digital {
   margin-bottom: 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--cops-border);
+}
+
+/* Detail row: the Bootstrap .row clearfix pseudo-elements must not exist —
+ * this is an explicit flex layout: diagram column and fields column sit in
+ * separate grid cells with a real gap, stacked below 760 px. */
+.cops-topology-callout > .row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 16px;
+  margin: 0;
+}
+.cops-topology-callout > .row::before,
+.cops-topology-callout > .row::after {
+  display: none;
+  content: none;
+}
+.cops-topology-callout > .row > [class*="col-"] {
+  padding: 0;
+  margin: 0;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+}
+.cops-topology-callout > .row > .col-sm-5 { flex: 5 1 0; }
+.cops-topology-callout > .row > .col-sm-7 { flex: 7 1 0; }
+@media (max-width: 760px) {
+  .cops-topology-callout > .row { flex-direction: column; }
+  .cops-topology-callout > .row > [class*="col-"] { flex: none; width: 100%; }
 }
 
 .modal-dialog.cops-topology-fullscreen {
@@ -424,3 +454,7 @@ text.cops-psu-digital {
     max-width: 100%;
   }
 }
+
+/* Dense detail-panel tables (drives, DIMMs) keep every column — the section
+ * is the native horizontal scroller and tabindex=0 makes it keyboard-focusable. */
+.cops-topology-detail .cops-section { overflow-x: auto; }

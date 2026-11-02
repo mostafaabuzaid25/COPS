@@ -3859,6 +3859,16 @@ cops_merge_collection <- function() {
     infra_class <- unname(COPS_INFRA_CLASS_MAP[
       cops_profile_normalize(cops_clean_scalar(
         if ("profile" %in% names(racks)) racks$profile[i] else ""))])
+    # The registry's asset_kind is the authoritative device-class
+    # discriminator: imported infra rows frequently carry a server-shaped
+    # profile (cpu/gpu/blank), which would otherwise route them into the
+    # agent + Slurm lanes they can never satisfy and inflate the
+    # failed/missing counts fleet-wide.
+    if ((!length(infra_class) || !nzchar(cops_or_dash(infra_class, ""))) &&
+        "asset_kind" %in% names(racks) &&
+        identical(cops_clean_scalar(racks$asset_kind[i]), "infra")) {
+      infra_class <- "other_snmp"
+    }
     if (length(infra_class) && nzchar(cops_or_dash(infra_class, ""))) {
       infra_rows[[hostname]] <- list(
         asset_id = hostname, hostname = hostname,

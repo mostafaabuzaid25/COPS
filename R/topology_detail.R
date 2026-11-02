@@ -18,6 +18,13 @@
 # Common helpers
 # ---------------------------------------------------------------------------
 
+# Detail-panel sections are native horizontal scroll regions when a dense
+# table outgrows the panel — tabindex makes that region keyboard-focusable
+# (WCAG: scrollable content must be reachable) without extra wiring.
+cops_topo_section <- function(title, ...) {
+  cops_section(title, ..., tabindex = "0")
+}
+
 cops_topo_value <- function(v, unit = "", digits = 0, default = "Unknown") {
   if (!is.finite(v)) return(default)
   if (identical(unit, "C")) return(paste0(round(v, digits), "°C"))
@@ -311,14 +318,14 @@ cops_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
   shiny::tagList(
     summary,
-    cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
+    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
     shiny::div(class = "cops-topo-identity-row",
       shiny::fluidRow(
         shiny::column(6, identity_col),
         shiny::column(6, data_col)
       )
     ),
-    if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL,
+    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL,
     history_panels
   )
 }
@@ -403,7 +410,7 @@ cops_dimm_grid_svg <- function(dimms, width = 340, height = 160) {
 }
 
 cops_detail_dimm <- function(d, node = NULL, telemetry = NULL, history = NULL) {
-  if (length(d) == 0) return(cops_section("DIMMs", "No DIMMs"))
+  if (length(d) == 0) return(cops_topo_section("DIMMs", "No DIMMs"))
   all <- if (!is.null(node) && !is.null(node$inventory$memory)) node$inventory$memory else d
   populated <- all[vapply(all, function(m) isTRUE(m$populated), logical(1))]
   total_gb <- if (length(populated) > 0) sum(vapply(populated, function(m) cops_or_num(m$size, 0) / 1024, numeric(1)), na.rm = TRUE) else 0
@@ -437,7 +444,7 @@ cops_detail_dimm <- function(d, node = NULL, telemetry = NULL, history = NULL) {
       shiny::div(class = "cops-topo-summary-label", "ECC"))
   )
 
-  table <- cops_section("DIMM table",
+  table <- cops_topo_section("DIMM table",
     shiny::div(class = "cops-topo-table",
       shiny::div(class = "cops-topo-table-row cops-topo-table-head",
         lapply(c("Slot", "Capacity", "Speed", "Voltage", "Rank", "ECC", "Type", "Health"),
@@ -457,7 +464,7 @@ cops_detail_dimm <- function(d, node = NULL, telemetry = NULL, history = NULL) {
     )
   )
 
-  details <- cops_section("Per-DIMM details",
+  details <- cops_topo_section("Per-DIMM details",
     do.call(shiny::tagList, lapply(seq_along(d), function(i) {
       m <- d[[i]]
       size <- if (isTRUE(m$populated) && is.finite(cops_or_num(m$size, 0))) paste0(round(cops_or_num(m$size, 0) / 1024, 1), " GB") else if (isTRUE(m$populated)) "?" else "Empty"
@@ -468,13 +475,13 @@ cops_detail_dimm <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
   shiny::tagList(
     summary,
-    cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d[[1]]$source))),
+    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d[[1]]$source))),
     shiny::div(class = "cops-topo-heatmap-wrap",
                shiny::div(class = "cops-topo-section-title", "DIMM socket layout"),
                cops_dimm_grid_svg(d)),
     table,
     details,
-    if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL
+    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL
   )
 }
 
@@ -491,7 +498,7 @@ cops_drive_state_pill <- function(state) {
 }
 
 cops_drive_detail <- function(d, node = NULL, telemetry = NULL, history = NULL) {
-  if (length(d) == 0) return(cops_section("Drives", "No drives"))
+  if (length(d) == 0) return(cops_topo_section("Drives", "No drives"))
   capacities <- vapply(d, function(x) {
     g <- cops_or_num(x$size_gb, NA)
     if (is.finite(g)) return(g)
@@ -516,7 +523,7 @@ cops_drive_detail <- function(d, node = NULL, telemetry = NULL, history = NULL) 
       shiny::div(class = "cops-topo-summary-label", "Health"))
   )
 
-  table <- cops_section("Physical drives",
+  table <- cops_topo_section("Physical drives",
     do.call(shiny::tagList, lapply(seq_along(d), function(i) {
       drv <- d[[i]]
       gb <- cops_or_num(drv$size_gb, NA)
@@ -528,7 +535,7 @@ cops_drive_detail <- function(d, node = NULL, telemetry = NULL, history = NULL) 
   )
 
   raids <- if (!is.null(node) && !is.null(node$inventory$raid_arrays) && length(node$inventory$raid_arrays) > 0) {
-    cops_section("Software RAID",
+    cops_topo_section("Software RAID",
       do.call(shiny::tagList, lapply(node$inventory$raid_arrays, function(r) {
         cops_kv(paste0(r$name, " (", toupper(r$level), ")"),
                paste(paste(r$devices, collapse = ", "), paste0(toupper(r$state))))
@@ -542,10 +549,10 @@ cops_drive_detail <- function(d, node = NULL, telemetry = NULL, history = NULL) 
 
   shiny::tagList(
     summary,
-    cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d[[1]]$source))),
+    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d[[1]]$source))),
     table,
     raids,
-    if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL
+    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL
   )
 }
 
@@ -622,7 +629,7 @@ cops_detail_psu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
       shiny::div(class = "cops-topo-summary-label", "Redundancy"))
   )
 
-  details <- cops_section("PSU details",
+  details <- cops_topo_section("PSU details",
     cops_kv("Index", cops_or_dash(idx)),
     cops_kv("Presence", if (isTRUE(d$present)) "Present" else if (isFALSE(d$present)) "Absent" else "Unknown"),
     cops_kv("State", cops_or_dash(d$state)),
@@ -635,10 +642,10 @@ cops_detail_psu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
   shiny::tagList(
     summary,
-    cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
-    cops_section("Peer context", peers),
+    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
+    cops_topo_section("Peer context", peers),
     details,
-    if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL
+    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL
   )
 }
 
@@ -698,7 +705,7 @@ cops_detail_nic <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   } else cidr
 
   traffic <- if (is.finite(rx_rate) || is.finite(tx_rate)) {
-    cops_section("Live traffic",
+    cops_topo_section("Live traffic",
       cops_kv("RX rate", cops_topo_value(rx_rate, "MB/s", 1)),
       cops_kv("TX rate", cops_topo_value(tx_rate, "MB/s", 1)),
       cops_kv("RX errors", cops_or_dash(rx_errors, "0")),
@@ -706,7 +713,7 @@ cops_detail_nic <- function(d, node = NULL, telemetry = NULL, history = NULL) {
     )
   } else NULL
 
-  details <- cops_section("NIC details",
+  details <- cops_topo_section("NIC details",
     cops_kv("Name", cops_or_dash(d$name)),
     cops_kv("MAC", cops_or_dash(d$mac)),
     cops_kv("Vendor", cops_or_dash(d$vendor)),
@@ -737,10 +744,10 @@ cops_detail_nic <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
   shiny::tagList(
     summary,
-    cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
+    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
     details,
     traffic,
-    if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL
+    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL
   )
 }
 
@@ -801,14 +808,14 @@ cops_detail_fan <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
   shiny::tagList(
     summary,
-    cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
-    cops_section("Peer context", peers),
-    cops_section("Fan details",
+    cops_topo_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
+    cops_topo_section("Peer context", peers),
+    cops_topo_section("Fan details",
       cops_kv("Name", name),
       cops_kv("Presence", cops_or_dash(d$presence)),
       cops_kv("Mode", cops_or_dash(d$mode))
     ),
-    if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL
+    if (length(health) > 0) cops_topo_section("Health checks", cops_topo_health_list(health)) else NULL
   )
 }
 
@@ -819,7 +826,7 @@ cops_detail_fan <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 cops_detail_gpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   temp <- cops_or_num(d$temperature_c, NA)
   util <- cops_or_num(d$utilization_pct, NA)
-  cops_section("GPU",
+  cops_topo_section("GPU",
     cops_kv("Name", cops_or_dash(d$name)),
     cops_kv("Brand", cops_or_dash(d$brand)),
     cops_kv("PCI", cops_or_dash(d$pci)),
@@ -835,7 +842,7 @@ cops_detail_gpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
 cops_detail_chassis <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   sys <- if (is.null(d$system)) list() else d$system
-  cops_section("Chassis",
+  cops_topo_section("Chassis",
     cops_kv("Manufacturer", cops_or_dash(sys$manufacturer)),
     cops_kv("Model", cops_or_dash(sys$product_name)),
     cops_kv("Serial", cops_or_dash(sys$serial)),
@@ -846,7 +853,7 @@ cops_detail_chassis <- function(d, node = NULL, telemetry = NULL, history = NULL
 }
 
 cops_detail_airflow <- function() {
-  cops_section("Airflow", cops_kv("Direction", "Front intake → rear exhaust"))
+  cops_topo_section("Airflow", cops_kv("Direction", "Front intake → rear exhaust"))
 }
 
 # ---------------------------------------------------------------------------
@@ -855,7 +862,7 @@ cops_detail_airflow <- function() {
 
 cops_detail_drive <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   if (is.null(d) || length(d) == 0) {
-    return(cops_section("Drives", "No drives"))
+    return(cops_topo_section("Drives", "No drives"))
   }
   sizes <- vapply(d, function(x) {
     n <- cops_or_num(x$size_gb, NA_real_)

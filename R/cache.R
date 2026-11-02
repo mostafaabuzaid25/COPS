@@ -100,7 +100,10 @@ cops_asset_manifest <- function() {
   v <- function(p) as.list(paste0(p, "?v=", cops_asset_version(file.path("www", p))))
   list(
     common = list(
-      css = v(c("racks.css", "node-drawer.css")),
+      # topology.css is common, not Network-only: the node/infra drawer
+      # hardware-topology canvas (.cops-topology-canvas) styles come from it
+      # and must exist before a user ever opens the Network tab.
+      css = v(c("racks.css", "node-drawer.css", "topology.css")),
       js  = v(c("sol_terminal.js", "action-busy.js", "confirm-modal.js",
                 "cops-shell.js", "rack-interactions.js", "cops-api-client.js",
                 "cops-job-stream.js", "cops-paged-table.js",
@@ -110,7 +113,7 @@ cops_asset_manifest <- function() {
       "Slurm" = list(css = v("clusters.css"), js = list()),
       "Hardware Issues" = list(css = v("issues.css"), js = v("issues.js")),
       "Network Topology" = list(
-        css = v(c("topology.css", "network-topology.css")),
+        css = v("network-topology.css"),
         js  = v("network-topology.js")),
       "Workloads" = list(css = v("workloads.css"), js = list()),
       "Documentation" = list(css = v("docs.css"), js = v("docs.js")),

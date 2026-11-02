@@ -66,7 +66,11 @@ COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
 #' `agent_profile` exposes the agent's RUNTIME role so it stays visible
 #' without ever colliding with the file's physical `profile` column.
 COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state",
-                               "agent_profile")
+                               "agent_profile",
+                               # registry device-class discriminator — the
+                               # merge routes infra rows by it, not by
+                               # profile alone (see cops_merge_collection)
+                               "asset_kind")
 # Display order matches the inventory table's body-cell order exactly.
 # Reduced format: secondary fields fold into their primary cell (type under
 # the asset name, RU/height into location, all three routes stacked, BMC

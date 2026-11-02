@@ -337,6 +337,8 @@
   display: inline-flex;
   gap: var(--cops-admin-space-1);
   align-items: center;
+  flex-wrap: wrap;          /* phone: tool groups wrap instead of overflowing */
+  max-width: 100%;
 }
 .cops-table-tool { position: relative; }
 .cops-table-tool > summary {
@@ -548,6 +550,25 @@
   }
   .cops-admin-table .cops-paged-wrap { display: none; }
   .cops-admin-table .cops-card-list { display: block; }
+  /* Pinned "Complete" view on a phone: every column back, including the
+   * secondary ones the breakpoint collapses, scrolled natively. */
+  .cops-admin-table[data-view="table"] .cops-paged-table th[data-priority="secondary"],
+  .cops-admin-table[data-view="table"] .cops-paged-table td[data-priority="secondary"] {
+    display: table-cell;
+  }
+}
+/* Explicit view choice overrides the breakpoint auto-swap at any width. */
+.cops-admin-table[data-view="table"] .cops-paged-wrap { display: block; overflow-x: auto; }
+.cops-admin-table[data-view="table"] .cops-card-list { display: none; }
+.cops-admin-table[data-view="cards"] .cops-paged-wrap { display: none; }
+.cops-admin-table[data-view="cards"] .cops-card-list { display: block; }
+.cops-table-view { display: inline-flex; }
+.cops-table-view .btn[aria-pressed="true"] {
+  border-color: var(--cops-accent);
+  color: var(--cops-accent);
+  /* pressed marker must survive colour-blind / high-contrast viewing —
+   * an inset ring, not colour alone */
+  box-shadow: inset 0 0 0 1px var(--cops-accent);
 }
 
 /* --- Server-rendered admin tables (audit logs, rule catalog) --------------

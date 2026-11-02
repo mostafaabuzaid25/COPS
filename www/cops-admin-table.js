@@ -74,6 +74,10 @@
             '<button type="button" class="btn btn-xs btn-default" data-density="comfortable" title="Comfortable density"><i class="fa fa-arrows-up-down"></i></button>' +
             '<button type="button" class="btn btn-xs btn-default" data-density="compact" title="Compact density"><i class="fa fa-compress"></i></button>' +
           '</div>' +
+          '<div class="cops-table-view" role="group" aria-label="Table view">' +
+            '<button type="button" class="btn btn-xs btn-default" data-admin-view="table" aria-pressed="false" title="Complete table — every column, native horizontal scroll"><i class="fa fa-table"></i> Complete</button>' +
+            '<button type="button" class="btn btn-xs btn-default" data-admin-view="cards" aria-pressed="false" title="Card list — primary fields per row"><i class="fa fa-id-card"></i> Cards</button>' +
+          '</div>' +
           '<details class="cops-table-tool cops-table-filters">' +
             '<summary aria-label="Saved filters"><i class="fa fa-bookmark"></i> Filters</summary>' +
             '<div class="cops-table-tool-menu" role="menu">' +
@@ -153,6 +157,51 @@
       });
     });
     mark('comfortable');
+  }
+
+  // ---------- view (complete table <-> cards) ------------------------------------
+  // The pressed button always reflects the EFFECTIVE view.  Without a saved
+  // choice the <=560px breakpoint decides (cards on phones, table otherwise)
+  // and the matching button shows pressed; an explicit click pins
+  // data-view=table|cards at any width so a phone user can reach the
+  // complete table (every column, native horizontal scroll) and a desktop
+  // user can opt into cards.  Persisted per table key.
+  function bindView(root, cfg) {
+    var btns = root.querySelectorAll('.cops-table-view [data-admin-view]');
+    if (!btns.length) return;
+    var key = cfg.key ? storeKey('view', cfg.key) : null;
+    var pinned = null;
+    function autoView() {
+      var mq = window.matchMedia && window.matchMedia('(max-width: 560px)');
+      return mq && mq.matches ? 'cards' : 'table';
+    }
+    function paint() {
+      var v = pinned || autoView();
+      if (pinned) root.setAttribute('data-view', pinned);
+      else root.removeAttribute('data-view');
+      btns.forEach(function (b) {
+        var on = b.getAttribute('data-admin-view') === v;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        pinned = b.getAttribute('data-admin-view');
+        paint();
+        if (key) ls(key, pinned);
+      });
+    });
+    var saved = key ? ls(key) : null;
+    if (saved === 'table' || saved === 'cards') pinned = saved;
+    paint();
+    // Viewport crossings re-evaluate the auto choice (pinned stays pinned).
+    if (window.matchMedia) {
+      var mql = window.matchMedia('(max-width: 560px)');
+      var onChange = function () { if (!pinned) paint(); };
+      if (mql.addEventListener) mql.addEventListener('change', onChange);
+      else if (mql.addListener) mql.addListener(onChange);
+    }
   }
 
   // ---------- saved filters ---------------------------------------------------------
@@ -530,6 +579,7 @@
         columnMenu(root, ctl, cfg);
       }
       bindDensity(root);
+      bindView(root, cfg);
       bindSavedFilters(root, ctl, cfg);
       return ctl;
     },

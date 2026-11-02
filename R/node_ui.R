@@ -2132,7 +2132,8 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
     # every other pane is a placeholder filled on first activation.
     body <- if (isTRUE(lazy) && !identical(sp$value, selected_tab)) {
       tagList(
-        uiOutput(paste0(lazy_prefix, sp$slug)),
+        uiOutput(paste0(lazy_prefix, sp$slug),
+                 class = paste0("cops-tab-lazy-", sp$slug)),
         div(class = "cops-tab-loading",
             div(class = "cops-spinner"), span("Loading…")))
     } else sp$build()

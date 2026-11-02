@@ -14,15 +14,41 @@
 .modal-body:has(.cops-node-workspace) {
   padding: 0;
   max-height: 88vh;
+  overflow: hidden;
   background: var(--cops-ds-bg);
 }
 .modal-footer:has(+ *) { border-color: var(--cops-ds-border); }
 
 .cops-node-workspace {
+  /* Flex column: hero + tab bar stay pinned inside the modal-body box
+   * while .tab-content is the single native vertical scroller. */
+  display: flex;
+  flex-direction: column;
   min-height: 680px;
+  max-height: 88vh;
   color: var(--cops-ds-text);
   background: var(--cops-ds-bg);
   font-family: var(--cops-ds-sans);
+}
+.cops-node-hero,
+.cops-time-machine-banner { flex: 0 0 auto; }
+.cops-node-tabs {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cops-node-tabs > .tabbable {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cops-node-tabs > .tabbable > .nav-tabs { flex: 0 0 auto; }
+.cops-node-tabs > .tabbable > .tab-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cops-refresh-badge.is-time-machine {
@@ -137,6 +163,16 @@ html[data-theme="dark"] .cops-refresh-badge.is-time-machine {
 .cops-node-tab-pane > .cops-ds-drawer-body { padding: 0; }
 /* Keep every dense drawer-table column reachable inside the drawer. */
 .cops-node-tab-pane .cops-table-wrap { max-width: 100%; overflow-x: auto; }
+/* Maintenance tab: wide drawers lay the independent sections out
+ * side-by-side instead of one tall column. */
+@media (min-width: 1440px) {
+  .cops-node-tab-pane > .shiny-html-output.cops-tab-lazy-maintenance {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+}
 .cops-node-tab-pane > .cops-section,
 .cops-node-tab-pane .cops-section {
   margin: 0 0 14px;
