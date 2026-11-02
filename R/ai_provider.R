@@ -1227,6 +1227,7 @@ cops_ai_chat_poll <- function(begun) {
     result$content <- stream_content
     result$refusal <- NULL
     result$detail <- ""
+    result$latency_ms <- lat
   }
   list(done = TRUE, delta = delta, result = result)
 }
