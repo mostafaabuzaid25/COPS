@@ -350,15 +350,21 @@ cops_redact_secrets <- function(x) {
 #' (hostname_nat) so SQL ORDER BY matches the historical UI order.
 cops_natural_key <- function(x) {
   x <- as.character(x)
-  sapply(strsplit(x, "(?<=[0-9])(?=[^0-9])|(?<=[^0-9])(?=[0-9])",
-                  perl = TRUE),
+  if (!length(x)) return(character(0))
+  # Key only the distinct values and map back — rack/cluster columns
+  # repeat heavily (2k rows -> ~20 racks), and the per-element PCRE split
+  # is the dominant cost of every racks.csv export.
+  u <- unique(x)
+  keys <- vapply(strsplit(u, "(?<=[0-9])(?=[^0-9])|(?<=[^0-9])(?=[0-9])",
+                          perl = TRUE),
          function(ch) {
            ch <- trimws(ch)
            is_num <- grepl("^[0-9]+$", ch)
            ch[is_num] <- sprintf("%010d",
                                  suppressWarnings(as.numeric(ch[is_num])))
            paste(ch, collapse = "")
-         }, USE.NAMES = FALSE)
+         }, character(1), USE.NAMES = FALSE)
+  keys[match(x, u)]
 }
 
 #' Ask a browser-side paged table to re-read its CURRENT page — used after

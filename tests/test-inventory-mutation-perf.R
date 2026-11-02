@@ -111,7 +111,11 @@ for (n in c(500L, 2000L, 10000L)) {
   # The frame baseline is quadratic — every row rebinds against every
   # asset — so a single rep is the honest comparison point (at 10k the
   # baseline is impractical to measure; the fast path IS the fix).
-  slow_reps <- if (n >= 10000L) 0L else 1L
+  # The frame baseline costs ~80 s per rep and is a comparison point, not
+  # the gate — opt in with COPS_PERF_BASELINE=1; the fast-path budget
+  # assertions below always run.
+  slow_reps <- if (n >= 10000L || !nzchar(Sys.getenv("COPS_PERF_BASELINE")))
+    0L else 1L
 
   # --- baseline: whole-frame funnel path ---------------------------------
   slow <- list(median = NA_real_, p95 = NA_real_, max = NA_real_)
@@ -137,7 +141,8 @@ for (n in c(500L, 2000L, 10000L)) {
     cat(sprintf("  frame path : median %7.1f ms  p95 %7.1f ms  max %7.1f ms\n",
                 slow$median, slow$p95, slow$max))
   } else {
-    cat("  frame path : skipped — quadratic baseline impractical at 10k\n")
+    cat("  frame path : skipped (set COPS_PERF_BASELINE=1 to measure; ",
+        "impractical at 10k)\n", sep = "")
   }
 
   # --- fast path: targeted single-asset write -----------------------------

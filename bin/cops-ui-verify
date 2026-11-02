@@ -57,10 +57,20 @@ fi
 RESULTS="$APP_DIR/tests/ui/results"
 mkdir -p "$RESULTS"
 
-PW_PATH="$(for d in /root/.npm/_npx/*/node_modules "$APP_DIR"/node_modules /usr/local/lib/node_modules; do
-  [ -d "$d/playwright" ] && { echo "$d"; break; }
-done)"
-[ -n "$PW_PATH" ] || { echo "playwright module not found" >&2; exit 2; }
+# COPS_UI_NODE_PATH wins (e.g. a labdata-hosted harness install when / is
+# under quota); otherwise probe the conventional module locations.
+PW_PATH="${COPS_UI_NODE_PATH:-}"
+[ -n "$PW_PATH" ] && [ -d "$PW_PATH/playwright" ] || PW_PATH="$(
+  for d in /root/.npm/_npx/*/node_modules "$APP_DIR"/node_modules \
+           /usr/local/lib/node_modules; do
+    [ -d "$d/playwright" ] && { echo "$d"; break; }
+  done)"
+[ -n "$PW_PATH" ] || { echo "playwright module not found (set COPS_UI_NODE_PATH)" >&2; exit 2; }
+# Browser binary: explicit override, else a playwright-managed chromium
+# under PLAYWRIGHT_BROWSERS_PATH, else the distro package.
+if [ -z "${COPS_UI_BROWSER:-}" ] && [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
+  COPS_UI_BROWSER="$(ls -d "$PLAYWRIGHT_BROWSERS_PATH"/chromium-*/chrome-linux/chrome 2>/dev/null | tail -1)"
+fi
 export COPS_UI_BROWSER="${COPS_UI_BROWSER:-/usr/bin/chromium-browser}"
 
 if [ "$LIVE" = 1 ]; then
@@ -69,7 +79,7 @@ if [ "$LIVE" = 1 ]; then
   exit $?
 fi
 
-WORK="$(mktemp -d /tmp/cops-ui-verify.XXXXXX)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/cops-ui-verify.XXXXXX")"
 
 export COPS_APP_DIR="$APP_DIR"
 # Explicit dev-instance declaration: the production startup guard requires
