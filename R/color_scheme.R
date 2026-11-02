@@ -492,6 +492,12 @@ cops_metric_theme_current <- function(mode, cfg = COPS_CLUSTERS_CFG) {
     error = function(e) NULL
   )
   if (!is.null(theme) && nzchar(theme)) return(theme)
+  # Fall back to the DECLARED default scheme — not the first list choice.
+  # First-choice palettes (viridis/plasma) map ~0% to a dark purple that
+  # reads as a fault badge on idle nodes; green_red keeps idle calm.
+  def <- tryCatch(cops_default_color_scheme()$metrics[[mode]]$theme,
+                  error = function(e) NULL)
+  if (!is.null(def) && nzchar(def)) return(def)
   COPS_METRIC_THEME_CHOICES[[mode]][[1]]
 }
 

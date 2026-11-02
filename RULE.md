@@ -75,10 +75,15 @@
 
 ## Inventory
 
-- `config/racks.csv` is version-controlled manual desired state — the
-  authoritative physical inventory.  Placement (`rack`/`ru`/`height`)
-  and credential fields (`bmc_user`/`bmc_check`) are operator-owned and
-  are never auto-mutated.
+- Placement truth is `rack_placements` in the agent registry — one row
+  per placed asset joined to `assets`.  `inventory_rows` is a rebuilt
+  projection (read model), never the authority.  `config/racks.csv` is
+  a controlled `hostname,KH,RU,H` export/import boundary: written
+  atomically via the `csv_sync_events` outbox after committed placement
+  changes and never read for placement truth.
+- Placement (`rack`/`ru`/`height`) and credential fields
+  (`bmc_user`/`bmc_check`) are operator-owned and are never
+  auto-mutated from agent observations.
 - The only runtime writers are explicit operator actions (commission,
   edit, retire, import) and `cops_inventory_live_sync()`
   (R/inventory_live_sync.R), which binds live agents to rows by exact

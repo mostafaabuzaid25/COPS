@@ -726,7 +726,7 @@ journalctl -u cops-hpc-ops-websockify -f
 
 ## Git
 
-- `config/racks.csv` is version-controlled manual desired state — the authoritative physical inventory. Runtime services NEVER write to it; runtime/discovered facts live in the agent registry, snapshots and provenance. Only explicit operator actions (commission, inventory edit, retire, `cops-inventory-migrate`) write the file.
+- Placement truth is `rack_placements` in the agent registry; `inventory_rows` is a rebuilt projection. `config/racks.csv` is a controlled `hostname,KH,RU,H` export/import boundary — written atomically via the `csv_sync_events` outbox after committed placement changes, never read for placement truth. Runtime/discovered facts live in the agent registry, snapshots and provenance.
 
 ## API-first architecture (target state)
 
