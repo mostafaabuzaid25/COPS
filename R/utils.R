@@ -237,6 +237,26 @@ cops_rack_scalar <- function(value, default = "") {
 #' `journal_mode = WAL` is read back first (a bare `PRAGMA journal_mode`
 #' query takes no write lock), so steady-state connections never issue the
 #' write that produced "database is locked" warnings under concurrency.
+#' Resolve the real write target for an atomic tempfile+rename update.
+#' `file.rename()` onto a symlinked path replaces the LINK itself — on
+#' deployments where config/state dirs are symlinked onto shared (NFS)
+#' storage that silently forks the file into divergent local state and
+#' breaks the atomic contract.  Resolve the file when it exists, else its
+#' parent directory, so tempfile staging and the rename land on the real
+#' filesystem object.
+cops_atomic_path <- function(path) {
+  path <- as.character(path)[1L] %||% ""
+  if (!nzchar(path)) return(path)
+  if (file.exists(path)) {
+    r <- tryCatch(normalizePath(path, mustWork = FALSE),
+                  error = function(e) "")
+    if (nzchar(r)) return(r)
+  }
+  d <- tryCatch(normalizePath(dirname(path), mustWork = FALSE),
+                error = function(e) "")
+  if (nzchar(d)) file.path(d, basename(path)) else path
+}
+
 #' `init` (schema/migration callback) runs at most once per process per
 #' `key`.  Per-connection pragmas — busy_timeout, synchronous, foreign_keys —
 #' are connection-local state and are always set.
