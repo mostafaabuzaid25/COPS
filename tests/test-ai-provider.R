@@ -308,6 +308,32 @@ cops_ai_chat_cancel(begun)
 check("cancel releases slot", .cops_ai_env$inflight == 0L)
 check("cancel on non-pending is a no-op", !isTRUE(cops_ai_chat_cancel(list(pending = FALSE))))
 
+# Streamed-text rescue: an SSE body the finish parser cannot read still
+# resolves ok when deltas accumulated — reasoning stays out of the live
+# bubble, the answer is CoT-sanitized, and latency is not zeroed.
+reset_stats()
+out_f <- tempfile(); code_f <- tempfile()
+writeLines(c('data: {"choices":[{"delta":{"content":"Hi"}}]}', '',
+             'data: [DONE]'), out_f)
+writeLines("200", code_f)
+begun <- list(pending = TRUE, handle = list(
+  files = list(proc = NULL, hdr = tempfile(), out = out_f,
+               code = code_f, err = tempfile(),
+               started = as.numeric(Sys.time()), deadline_s = 75),
+  acquired = TRUE, model = "m-fast", cfg = mk(stream = TRUE),
+  t0 = proc.time()[["elapsed"]] - 2, stream = TRUE,
+  sse_offset = nchar(paste(readLines(out_f), collapse = "\n")) + 1L,
+  acc = "Let me check the LIVE FLEET CONTEXT first.\n\nThere are 212 nodes on.",
+  acc_reasoning = "", messages = list(), mode = "fast",
+  session = list(user = "u", authenticated = TRUE)))
+res <- cops_ai_chat_poll(begun)
+check("stream rescue completes done", isTRUE(res$done))
+check("stream rescue ok", isTRUE(res$result$ok))
+check("stream rescue sanitizes CoT",
+      !grepl("let me check", res$result$content, ignore.case = TRUE) &&
+      grepl("212 nodes", res$result$content))
+check("stream rescue keeps real latency", res$result$latency_ms >= 1000L)
+
 # Status exposes the single model.
 st <- cops_ai_status(mk())
 check("status.model is the configured model", identical(st$model, "m-fast"))

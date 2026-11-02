@@ -457,6 +457,9 @@ cops_ai_save_config <- function(spec) {
 #' collection stores the ipmi text, so values must be extracted here.
 .cops_ai_dcmi_watts <- function(nd) {
   raw <- if (is.list(nd$dcmi_power)) nd$dcmi_power$raw else NULL
+  if ((is.null(raw) || !nzchar(as.character(raw))) &&
+      is.list(nd$bmc$dcmi_power))
+    raw <- nd$bmc$dcmi_power$raw
   if (is.null(raw) || !nzchar(as.character(raw))) return(NULL)
   grab <- function(pat) {
     m <- regmatches(raw, regexec(pat, raw, ignore.case = TRUE))[[1]]
@@ -581,6 +584,8 @@ cops_ai_node_digest <- function(name, nd) {
 .cops_ai_node_watts <- function(nd) {
   v <- nd$power_w
   if (is.null(v) && is.list(nd$power)) v <- nd$power$watts
+  if (is.null(v) && is.list(nd$bmc$power_w)) v <- nd$bmc$power_w$value
+  if (is.null(v) && !is.list(nd$bmc$power_w)) v <- nd$bmc$power_w
   if (is.null(v) && !is.list(nd$power)) v <- nd$power
   w <- suppressWarnings(as.numeric(v))
   if (is.finite(w) && w > 0) return(w)

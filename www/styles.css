@@ -1389,32 +1389,6 @@ table.dataTable thead .sorting_desc:after {
 
 /* --- SEL UI ------------------------------------------------------------- */
 
-.cops-sel-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 10px; margin: 12px 0;
-}
-.cops-sel-card {
-  padding: 10px 12px; border-radius: 3px;
-  background: var(--cops-bg-3); border: 1px solid var(--cops-border);
-  text-align: center;
-}
-.cops-sel-card-value {
-  font-family: var(--cops-mono); font-size: 22px; font-weight: 700;
-  line-height: 1.2;
-}
-.cops-sel-card-label {
-  font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--cops-text-dim); margin-top: 4px;
-}
-.cops-sel-card.critical { border-color: var(--cops-bad); }
-.cops-sel-card.critical .cops-sel-card-value { color: #f3a0a0; }
-.cops-sel-card.warning { border-color: var(--cops-warn); }
-.cops-sel-card.warning .cops-sel-card-value { color: #f0cf87; }
-.cops-sel-card.informational .cops-sel-card-value { color: var(--cops-accent); }
-.cops-sel-card.recovered .cops-sel-card-value { color: var(--cops-good); }
-.cops-sel-card.overflow { border-color: var(--cops-bad); background: #2a1618; }
-
 .cops-sel-filters {
   display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
   margin: 12px 0; padding: 10px 12px;
@@ -1425,13 +1399,6 @@ table.dataTable thead .sorting_desc:after {
   border: 1px solid var(--cops-border-2) !important; border-radius: 2px;
   padding: 4px 8px; font-size: 12px;
 }
-.cops-sel-actions { display: flex; gap: 8px; margin-left: auto; }
-
-.cops-sel-meta {
-  font-family: var(--cops-mono); font-size: 11px; color: var(--cops-text-dim);
-  margin: 8px 0; display: flex; gap: 16px; flex-wrap: wrap;
-}
-
 .cops-sel-clear-warning {
   padding: 14px; background: #2a1618; border: 1px solid var(--cops-bad);
   border-radius: 3px; margin: 14px 0; color: #f0cdcd; font-size: 13px;
@@ -1455,6 +1422,7 @@ table.dataTable thead .sorting_desc:after {
   background: var(--cops-bg); border: 1px solid var(--cops-border);
   border-radius: 2px; font-family: var(--cops-mono); font-size: 11px;
   color: var(--cops-text-dim); white-space: pre-wrap; word-break: break-all;
+  display: none;
 }
 
 /* ==========================================================================
@@ -1782,8 +1750,10 @@ hr { border-color: var(--cops-border); }
 .cops-sel-card.informational .cops-sel-card-value { color: var(--cops-accent); }
 .cops-sel-card.recovered { border-color: var(--cops-good); }
 .cops-sel-card.recovered .cops-sel-card-value { color: var(--cops-good); }
+.cops-sel-card.overflow { border-color: var(--cops-bad); background: #2a1618; }
 
 .cops-sel-meta {
+  font-family: var(--cops-mono);
   font-size: 11px;
   color: var(--cops-text-dim);
   margin: 0 0 10px 0;
@@ -1848,7 +1818,6 @@ hr { border-color: var(--cops-border); }
 .cops-sel-raw-btn { width: 70px; text-align: right; white-space: nowrap; }
 .cops-sel-count { font-weight: 600; }
 
-.cops-sel-raw { display: none; }
 .cops-sel-raw.cops-sel-raw-show { display: table-row; }
 .cops-sel-raw-box {
   padding: 10px 12px;
@@ -3696,17 +3665,13 @@ hr { border-color: var(--cops-border); }
 .cops-rule-metric-health-warn {
   padding: 8px 12px;
   margin: 10px 0 4px;
-  border-left: 3px solid var(--cops-info);
+  border-left: 3px solid var(--cops-warn);
   border-radius: 3px;
   background: var(--cops-surface);
   color: var(--cops-text);
   font-size: 12px;
 }
 
-.cops-rule-metric-health-warn {
-  border-left-color: var(--cops-warn);
-  background: var(--cops-surface);
-}
 
 @media (max-width: 900px) {
   .cops-notify-overview-grid,
@@ -3969,9 +3934,7 @@ hr { border-color: var(--cops-border); }
 .cops-tls-status-card > span,
 .cops-tls-status-card > strong,
 .cops-tls-status-card > small,
-.cops-tls-status-card > code {
-  display: block;
-}
+
 
 .cops-tls-status-card > span {
   color: var(--cops-text-dim);
@@ -3994,6 +3957,7 @@ hr { border-color: var(--cops-border); }
 }
 
 .cops-tls-status-card > code {
+  display: block;
   margin-top: 8px;
   padding: 9px;
   overflow-wrap: anywhere;
