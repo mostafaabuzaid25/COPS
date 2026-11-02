@@ -199,7 +199,13 @@
 
 .cops-racks-search-control .form-control { width: 100% !important; }
 
-.cops-page-size { min-width: 0; }
+.cops-page-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cops-page-size .cops-toolbar-label { flex: 0 0 auto; }
 .cops-racks-layout-controls .form-group { width: auto; min-width: 112px; }
 .cops-racks-layout-controls .form-control { width: 100% !important; }
 .cops-racks-layout-note {
