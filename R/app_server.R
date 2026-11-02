@@ -3860,9 +3860,10 @@ server <- function(input, output, session) {
     d <- if (is.list(detail$output)) detail$output else list()
     details <- if (is.list(d$details)) d$details else list()
     script <- cops_exporter_slurm_job_script(cluster, selected_job_id())
-    if (!isTRUE(script$ok)) {
-      return(div(class = "cops-note", script$output))
-    }
+    # A failed script fetch must not wipe the parameters that succeeded —
+    # show the error inside the script section only.
+    script_err <- if (!isTRUE(script$ok))
+      as.character(script$output %||% "script fetch failed")[1L] else ""
     tagList(
       if (length(details) > 0) cops_section("Sbatch parameters",
         cops_kv("Num nodes", cops_or_dash(details$NumNodes, "—")),
@@ -3883,6 +3884,8 @@ server <- function(input, output, session) {
       ) else NULL,
       if (nzchar(cops_or_dash(script$output, ""))) cops_section("Sbatch script",
         tags$pre(class = "cops-pre", script$output)
+      ) else if (nzchar(script_err)) cops_section("Sbatch script",
+        div(class = "cops-note", script_err)
       ) else NULL
     )
   })
