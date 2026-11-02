@@ -276,6 +276,16 @@ sse <- paste0(
   'data: [DONE]\n\n')
 p1 <- .cops_ai_sse_parse(sse, 0L)
 check("SSE parse extracts all deltas", p1$delta == "Hello" && isTRUE(p1$done))
+
+# Thinking-model frames: delta.reasoning is suppressed from the live
+# stream but retained as a separate fallback channel.
+sse_r <- paste0(
+  'data: {"choices":[{"delta":{"content":"","reasoning":"hmm"}}]}\n\n',
+  'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n',
+  'data: [DONE]\n\n')
+pr <- .cops_ai_sse_parse(sse_r, 0L)
+check("reasoning deltas never enter the content stream",
+      pr$delta == "answer" && pr$reasoning_delta == "hmm")
 partial <- 'data: {"choices":[{"delta":{"content":"A"}}]}\n\ndata: {"cho'
 p2 <- .cops_ai_sse_parse(partial, 0L)
 check("SSE holds partial frame", p2$delta == "A" && !p2$done &&

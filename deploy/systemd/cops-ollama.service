@@ -1,0 +1,21 @@
+[Unit]
+Description=Ollama inference service (COPS AI provider - Mr. Kelvin)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/ollama/bin/ollama serve
+# Local-only inference: the model serves this appliance's own GPU and is
+# never exposed off-box.  Remote providers go through ai.base_url config,
+# not this socket.
+Environment=OLLAMA_HOST=127.0.0.1:11434
+Environment=OLLAMA_MODELS=/opt/ollama/models
+Environment=HOME=/opt/ollama
+# Bound GPU memory growth: a runaway model load must not starve monitoring.
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Restart=on-failure
+RestartSec=5s
+User=root
+
+[Install]
+WantedBy=multi-user.target

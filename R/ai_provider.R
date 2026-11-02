@@ -320,6 +320,7 @@ cops_ai_audit <- function(action, actor = "", detail = "") {
   }
   consumed <- if (last_break < 0) 0L else last_break + 2L
   delta_parts <- character(0)
+  reasoning_parts <- character(0)
   done <- FALSE
   for (fr in frames) {
     for (ln in strsplit(fr, "\n", fixed = TRUE)[[1]]) {
@@ -330,15 +331,20 @@ cops_ai_audit <- function(action, actor = "", detail = "") {
                       error = function(e) NULL)
       if (is.null(obj)) next
       ch <- obj$choices[[1]] %||% list()
-      piece <- ch$delta$content %||% ch$delta$reasoning_content %||%
-               ch$text %||% ch$message$content %||% ""
+      # Thinking models (qwen3 et al) stream delta.reasoning alongside/
+      # before content — reasoning never reaches the live bubble (no CoT
+      # leak); it is kept only as the final-content fallback, matching
+      # the sync parser's reasoning-fallback semantics.
+      piece <- ch$delta$content %||% ch$text %||% ch$message$content %||% ""
       if (nzchar(piece)) delta_parts <- c(delta_parts, piece)
-      if (isTRUE(ch$finish_reason != "")) {}
+      rpiece <- ch$delta$reasoning %||% ch$delta$reasoning_content %||% ""
+      if (nzchar(rpiece)) reasoning_parts <- c(reasoning_parts, rpiece)
       if (!is.null(ch$finish_reason) && !is.na(ch$finish_reason) &&
           nzchar(as.character(ch$finish_reason))) done <- TRUE
     }
   }
   list(delta = paste(delta_parts, collapse = ""),
+       reasoning_delta = paste(reasoning_parts, collapse = ""),
        offset = offset + consumed,
        done = done, content = paste(delta_parts, collapse = ""))
 }
@@ -1184,8 +1190,11 @@ cops_ai_chat_poll <- function(begun) {
     delta <- pr$delta
     h$sse_offset <- pr$offset
     if (nzchar(delta)) h$acc <- paste0(h$acc %||% "", delta)
+    if (nzchar(pr$reasoning_delta %||% ""))
+      h$acc_reasoning <- paste0(h$acc_reasoning %||% "", pr$reasoning_delta)
     begun$handle$sse_offset <- h$sse_offset
     begun$handle$acc <- h$acc
+    begun$handle$acc_reasoning <- h$acc_reasoning
   }
   res <- .cops_ai_curl_collect(h$files)
   if (!isTRUE(res$done)) return(list(done = FALSE, delta = delta))
@@ -1196,12 +1205,14 @@ cops_ai_chat_poll <- function(begun) {
                                  h$messages, h$mode, h$session)
   # Streaming SSE bodies are per-frame JSON, not one document — the
   # finish parser can't read them, so carry the accumulated text.
-  if (isTRUE(h$stream) && nzchar(h$acc %||% "") && isTRUE(result$ok) &&
+  stream_content <- h$acc %||% ""
+  if (!nzchar(stream_content)) stream_content <- h$acc_reasoning %||% ""
+  if (isTRUE(h$stream) && nzchar(stream_content) && isTRUE(result$ok) &&
       !nzchar(result$content %||% ""))
-    result$content <- h$acc
+    result$content <- stream_content
   if (isTRUE(h$stream) && !isTRUE(res$ok) && !nzchar(result$content %||% "") &&
-      nzchar(h$acc %||% "")) {
-    result$ok <- TRUE; result$content <- h$acc; result$refusal <- NULL
+      nzchar(stream_content)) {
+    result$ok <- TRUE; result$content <- stream_content; result$refusal <- NULL
   }
   list(done = TRUE, delta = delta, result = result)
 }
