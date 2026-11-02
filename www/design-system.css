@@ -725,3 +725,23 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/* Card head row: title + provenance stamp on one line — the header keeps
+ * the exact title text, the stamp is its sibling. */
+.cops-ds-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cops-ds-space-3);
+  padding: var(--cops-ds-space-4) var(--cops-ds-space-5);
+  border-bottom: 1px solid var(--cops-ds-border);
+  font-family: var(--cops-ds-mono);
+  font-size: var(--cops-ds-text-xs); font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--cops-ds-text-mute);
+}
+.cops-ds-card-head > .cops-ds-card-header {
+  padding: 0;
+  border-bottom: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}

@@ -167,10 +167,26 @@ html[data-theme="dark"] .cops-refresh-badge.is-time-machine {
  * side-by-side instead of one tall column. */
 @media (min-width: 1440px) {
   .cops-node-tab-pane > .shiny-html-output.cops-tab-lazy-maintenance {
+    /* Slurm/Shell/… stack in column 1 with real rows — the tall OOB card
+     * is lifted into column 2 absolutely so it never stretches row 1
+     * (a spanning grid item would inflate the shared track). */
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
     align-items: start;
+    position: relative;
+  }
+  .cops-tab-lazy-maintenance > .cops-section {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .cops-tab-lazy-maintenance > .cops-section:nth-of-type(2) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: calc(50% + 8px);
+    overflow: auto;
   }
 }
 .cops-node-tab-pane > .cops-section,

@@ -76,14 +76,24 @@ cops_action_button <- function(inputId, label, icon = NULL,
 # ---------------------------------------------------------------------------
 # Cards and sections
 # ---------------------------------------------------------------------------
-cops_ds_card <- function(title = NULL, ..., class = NULL, compact = FALSE) {
+cops_ds_card <- function(title = NULL, ..., class = NULL, compact = FALSE,
+                         stamp = NULL) {
   body_class <- "cops-ds-card-body"
   if (isTRUE(compact)) body_class <- paste(body_class, "compact")
+  # `stamp` rides the header line as a SIBLING of .cops-ds-card-header —
+  # the header's text stays exactly the title so cards remain addressable
+  # by name while provenance still shows on the same visual row.
+  header <- if (!is.null(title) || !is.null(stamp)) {
+    if (is.null(stamp))
+      div(class = "cops-ds-card-header", title)
+    else
+      div(class = "cops-ds-card-head",
+          div(class = "cops-ds-card-header", title),
+          stamp)
+  }
   tagList(
-    div(class = paste("cops-ds-card", class),
-      if (!is.null(title)) div(class = "cops-ds-card-header", title) else NULL,
-      div(class = body_class, ...)
-    )
+    div(class = paste("cops-ds-card", class), header,
+        div(class = body_class, ...))
   )
 }
 

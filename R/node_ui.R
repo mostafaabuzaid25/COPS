@@ -423,7 +423,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     stale = identical(src_state("ipmi"), "stale"))
 
   gpu_card <- if (has_gpu) {
-    cops_ds_card(title = tagList("GPU", agent_stamp), compact = TRUE,
+    cops_ds_card(title = "GPU", stamp = agent_stamp, compact = TRUE,
       cops_ds_dl(
         cops_ds_kv("GPU count", cops_ds_default(gpu$count)),
         cops_ds_kv("GPU model", cops_ds_default(gpu$model)),
@@ -438,7 +438,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   } else NULL
 
-  identity_card <- cops_ds_card(title = tagList("Identity & Hardware", agent_stamp), compact = TRUE,
+  identity_card <- cops_ds_card(title = "Identity & Hardware", stamp = agent_stamp, compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Node", node$node),
       cops_ds_kv("Rack / RU", loc),
@@ -460,7 +460,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   )
 
-  utilization_card <- cops_ds_card(title = tagList("Utilization", agent_stamp), compact = TRUE,
+  utilization_card <- cops_ds_card(title = "Utilization", stamp = agent_stamp, compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("CPU usage",
         cops_metric_progress(os$cpu_pct, max_value = 100, unit = "percent", mode = "cpu")),
@@ -480,7 +480,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
   )
 
   power_max <- if (is.finite(power_cap) && power_cap > 0) power_cap else COPS_SCALE_MAX$power
-  power_card <- cops_ds_card(title = tagList("Power", bmc_stamp), compact = TRUE,
+  power_card <- cops_ds_card(title = "Power", stamp = bmc_stamp, compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Server power",
         cops_ds_progress(cops_metric_value(bmc$power_w), max_value = power_max, unit = "W", mode = "power")),
@@ -488,7 +488,7 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   )
 
-  thermal_card <- cops_ds_card(title = tagList("Thermal", bmc_stamp), compact = TRUE,
+  thermal_card <- cops_ds_card(title = "Thermal", stamp = bmc_stamp, compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Inlet temperature",
         cops_ds_progress(cops_metric_value(bmc$inlet_temp_c), max_value = 50, unit = "C", mode = "temperature")),
