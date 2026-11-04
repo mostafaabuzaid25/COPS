@@ -273,6 +273,50 @@
       });
   }
 
+  // Client-side nav filter — recognition over recall for 27 destinations.
+  // Scoped to the input's own nav container so the desktop rail and the
+  // mobile drawer filter independently (the nav list renders twice).
+  function applyAdminNavFilter(input) {
+    var scope = input.closest('.cops-admin-nav, .cops-admin-nav-drawer-list');
+    if (!scope) return;
+    var q = (input.value || '').toLowerCase().trim();
+    // 1) per-link items: hide the wrapping <li>
+    scope.querySelectorAll('a[data-admin-section]').forEach(function (a) {
+      var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
+      var li = a.closest('li');
+      if (li) li.classList.toggle('cops-nav-filtered-out', !hit);
+    });
+    // 2) containers (subgroup li + group li): hide when no descendant
+    //    link survives; open matching details while filtering, restore
+    //    the one-open accordion when cleared.
+    scope.querySelectorAll(
+      'li.cops-admin-nav-subgroup, li.cops-admin-nav-group'
+    ).forEach(function (li) {
+      var any = false;
+      li.querySelectorAll('a[data-admin-section]').forEach(function (a) {
+        var pli = a.closest('li');
+        if (pli && !pli.classList.contains('cops-nav-filtered-out')) any = true;
+      });
+      li.classList.toggle('cops-nav-filtered-out', !!q && !any);
+      var d = li.querySelector(':scope > details.cops-admin-nav-group-details');
+      if (d) {
+        if (q && any) d.open = true;
+        else if (!q) d.open = !!d.querySelector('a.is-active');
+      }
+    });
+  }
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.classList &&
+        e.target.classList.contains('cops-admin-nav-filter'))
+      applyAdminNavFilter(e.target);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !e.target || !e.target.classList ||
+        !e.target.classList.contains('cops-admin-nav-filter')) return;
+    e.target.value = '';
+    applyAdminNavFilter(e.target);
+  });
+
   function writeAdminUrl(key, replace) {
     try {
       var u = new URL(window.location.href);

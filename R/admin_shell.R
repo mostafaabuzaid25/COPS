@@ -239,9 +239,13 @@ cops_admin_section <- function(key) {
 #' drawer (mobile), work area, and the sticky pending-changes bar.
 cops_admin_shell_ui <- function() {
   nav_list <- .cops_admin_nav_list()
+  nav_filter <- tags$input(type = "search", class = "cops-admin-nav-filter",
+    placeholder = "Filter sections\u2026",
+    `aria-label` = "Filter administration sections")
   div(class = "cops-admin-root",
     # Desktop: persistent nav landmark.
     tags$nav(class = "cops-admin-nav", `aria-label` = "Administration",
+      nav_filter,
       nav_list),
     # Mobile <=700px: same IA as an accessible <details> drawer — the link
     # click handler (cops-url-state.js) closes the drawer on selection.
@@ -249,7 +253,7 @@ cops_admin_shell_ui <- function() {
       tags$summary(class = "cops-admin-nav-toggle",
         `aria-label` = "Open administration menu",
         icon("bars"), span("Administration")),
-      tags$div(class = "cops-admin-nav-drawer-list", nav_list)),
+      tags$div(class = "cops-admin-nav-drawer-list", nav_filter, nav_list)),
     tags$section(class = "cops-admin-work", id = "cops-admin-main",
       `aria-label` = "Administration workspace",
       uiOutput("admin_body", container = div),

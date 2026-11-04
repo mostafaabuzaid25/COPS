@@ -31,6 +31,23 @@
   padding: var(--cops-admin-space-2) var(--cops-admin-space-1) var(--cops-admin-space-2) 0;
 }
 .cops-admin-nav ul { list-style: none; margin: 0; padding: 0; }
+/* Client-side section filter — sits above the group list, submits nowhere
+   (type=search; Shiny never sees it as an input). */
+.cops-admin-nav-filter {
+  width: 100%;
+  margin: 0 0 var(--cops-admin-space-2);
+  padding: var(--cops-admin-space-1) var(--cops-admin-space-2);
+  font-size: 12px;
+  color: var(--cops-ds-text);
+  background: var(--cops-ds-bg);
+  border: 1px solid var(--cops-border);
+  border-radius: 4px;
+}
+.cops-admin-nav-filter:focus {
+  outline: none;
+  border-color: var(--cops-ds-accent, #4aa6e6);
+}
+.cops-nav-filtered-out { display: none !important; }
 .cops-admin-nav-group + .cops-admin-nav-group { margin-top: var(--cops-admin-space-2); }
 .cops-admin-nav-group-label,
 .cops-admin-nav-subgroup-label {
