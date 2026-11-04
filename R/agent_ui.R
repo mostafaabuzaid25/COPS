@@ -1790,7 +1790,8 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
     nzchar(peff) && pdet != peff
   version_dl <- cops_ds_dl(
     cops_ds_kv("Agent status",
-               cops_ds_pill(state, cops_agent_state_kind(state))),
+               span(class = "cops-agent-status-hero",
+                    cops_ds_pill(state, cops_agent_state_kind(state)))),
     cops_ds_kv("Agent version", cops_or_dash(a$agent_version)),
     if (nzchar(cops_or_dash(a$build_sha, "")))
       cops_ds_kv("Build SHA", cops_or_dash(a$build_sha)) else NULL,
@@ -1853,6 +1854,11 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
   # Update progress is rendered by the live output
   # (output$agent_update_inline) inside the actions card — a second
   # static card here would duplicate the same job row.
+  # Long secondary tables (aliases, lifecycle history) collapse behind
+  # disclosure with counts in the summary — first paint is status +
+  # identity, the audit trail is one click away.
+  alias_card <- cops_agent_aliases_card(detail$aliases)
+  hist_card <- cops_agent_history_card(detail$history)
   tagList(
     cops_ds_grid(cols = 3,
       cops_ds_card(title = "Agent", compact = TRUE, version_dl),
@@ -1860,8 +1866,16 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       cops_ds_card(title = "Updates", compact = TRUE, update_dl)),
     if (!is.null(caps_ui)) caps_ui else NULL,
     cops_agent_identity_card(a, prov, detail$aliases),
-    cops_agent_aliases_card(detail$aliases),
-    cops_agent_history_card(detail$history),
+    if (!is.null(alias_card)) shiny::tags$details(
+      class = "cops-advanced cops-agent-detail-secondary",
+      shiny::tags$summary(
+        sprintf("Aliases & routes (%d)", nrow(detail$aliases))),
+      alias_card) else NULL,
+    if (!is.null(hist_card)) shiny::tags$details(
+      class = "cops-advanced cops-agent-detail-secondary",
+      shiny::tags$summary(
+        sprintf("Lifecycle history (%d events)", nrow(detail$history))),
+      hist_card) else NULL,
     if (isTRUE(show_actions)) cops_agent_actions_ui(a) else NULL)
 }
 

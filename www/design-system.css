@@ -587,6 +587,45 @@
 .cops-diag-evidence[open] > summary::before { content: "\25BE"; }
 .cops-diag-evidence .cops-ds-dl { margin-top: var(--cops-ds-space-2); }
 
+/* Detail-panel secondary cards behind <details> — same card chrome so
+   the stack reads as one panel list; the summary carries the title +
+   row count, the inner card header is redundant and hidden. */
+.cops-agent-detail-secondary {
+  margin-top: var(--cops-ds-space-5);
+  background: var(--cops-ds-surface);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+  box-shadow: var(--cops-ds-shadow-sm);
+}
+.cops-agent-detail-secondary > summary {
+  cursor: pointer; list-style: none;
+  padding: var(--cops-ds-space-4) var(--cops-ds-space-5);
+  font-family: var(--cops-ds-mono);
+  font-size: var(--cops-ds-text-xs); font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--cops-ds-text-mute);
+}
+.cops-agent-detail-secondary > summary::-webkit-details-marker { display: none; }
+.cops-agent-detail-secondary > summary::before {
+  content: "\25B8"; display: inline-block; width: 14px;
+  color: var(--cops-ds-text-mute);
+}
+.cops-agent-detail-secondary[open] > summary::before { content: "\25BE"; }
+.cops-agent-detail-secondary > summary:hover { color: var(--cops-ds-text); }
+.cops-agent-detail-secondary > .cops-ds-card {
+  border: 0; box-shadow: none;
+  border-top: 1px solid var(--cops-ds-border);
+  border-radius: 0 0 var(--cops-ds-radius-lg) var(--cops-ds-radius-lg);
+}
+.cops-agent-detail-secondary > .cops-ds-card > .cops-ds-card-header { display: none; }
+
+/* Agent-detail status pill — 2x visual weight vs. sibling kv values:
+   health is the primary answer the detail view exists to give. */
+.cops-agent-status-hero .cops-ds-pill {
+  font-size: var(--cops-ds-text-md);
+  padding: var(--cops-ds-space-1) var(--cops-ds-space-3);
+}
+
 /* ==========================================================================
    Shell primitives — menus, disclosures, page headers, toolbars, summaries
    ========================================================================== */
