@@ -630,13 +630,25 @@
     this.syncSelection();
   };
 
+  // Failure copy says what happened AND what to do next; the server's
+  // structured code picks the sentence, never a bare status number alone.
   Paged.prototype.renderError = function (e) {
     var code = (e && e.status) ? 'HTTP ' + e.status : 'request failed';
     var msg = (e && e.message) ? e.message : 'unknown error';
+    var ecode = (e && e.code) || '';
     if (e && e.status === 401)
       msg = 'Session expired — reload the page and sign in again.';
+    else if (ecode === 'access_denied')
+      // Policy revalidation: the account was demoted after sign-in.  The
+      // server message names the state and the next step.
+      msg = msg.charAt(0).toUpperCase() + msg.slice(1) + '.';
     else if (e && e.status === 403)
       msg = 'Not permitted to read this data.';
+    else if (ecode === 'auth_unavailable' || e && e.status === 503)
+      msg = 'COPS is paused for maintenance — data returns when an ' +
+            'administrator restores normal operation. ' + msg;
+    else if (e && e.status === 429)
+      msg = 'Too many requests — wait a moment, then retry.';
     this.statusEl.hidden = false;
     this.statusEl.innerHTML =
       '<div class="cops-banner cops-banner-error"><strong>' +

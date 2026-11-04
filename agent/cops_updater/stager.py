@@ -308,95 +308,11 @@ def _yml_value(config_path, key):
     return ""
 
 
-def _detector_schema_version(site_roots=None):
-    """DETECTOR_SCHEMA_VERSION from the installed profile_detect.py —
-    the constant is read, never imported (the updater must not load
-    the patient package to inspect it)."""
-    roots = [r for r in (site_roots or []) if r]
-    if not roots:
-        roots = [p for p in sys.path if p]
-    for root in roots:
-        path = os.path.join(root, "cops_agent", "profile_detect.py")
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                m = re.search(r"DETECTOR_SCHEMA_VERSION\s*=\s*(\d+)",
-                              f.read())
-        except OSError:
-            continue
-        if m:
-            return int(m.group(1))
-    return None
-
-
-def _detector_schema_reason(site_roots=None):
-    """SCHEMA_CHANGE_REASON from the installed profile_detect.py — the
-    migration reason the update job + UI surface (same no-import rule
-    as _detector_schema_version)."""
-    roots = [r for r in (site_roots or []) if r]
-    if not roots:
-        roots = [p for p in sys.path if p]
-    for root in roots:
-        path = os.path.join(root, "cops_agent", "profile_detect.py")
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                m = re.search(
-                    r"SCHEMA_CHANGE_REASON\s*=\s*[\"']([^\"']+)[\"']",
-                    f.read())
-        except OSError:
-            continue
-        if m:
-            return m.group(1)
-    return ""
-
-
 def _profile_state_reset(state_dir, config_path, site_roots=None):
-    """PROFILE_STATE_RESET — drop AUTO-generated detection state.
-
-    Triggered when the persisted detector_schema is stale (the
-    detector rules themselves changed — e.g. the Matrox-VGA-as-GPU
-    fix).  Only detection-derived keys are removed; agent_id, tokens,
-    asset_id, operator locks and history survive.  Locked nodes are
-    never reset — the lock is operator intent, not detector state.
-    """
-    if _yml_value(config_path, "profile_mode") == "locked":
-        return {"reset": False, "reason": "locked_profile_preserved"}
-    schema_now = _detector_schema_version(site_roots)
-    if schema_now is None:
-        return {"reset": False, "reason": "schema_unknown"}
-    path = os.path.join(state_dir, "profile-state.json")
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            st = json.load(f)
-    except (OSError, ValueError):
-        st = {}
-    if st.get("detector_schema") == schema_now and st.get("detected"):
-        return {"reset": False, "reason": "schema_current",
-                "schema": schema_now}
-    old = {"detected": st.get("detected") or "",
-           "effective": st.get("effective") or ""}
-    # Identity/history survives — only detection-derived keys reset.
-    keep = {k: st[k] for k in
-            ("mode", "previous", "previous_configured_profile",
-             "legacy_auto_profile", "changed_at")
-            if k in st}
-    keep["detector_schema"] = schema_now
-    keep["schema_reset_reason"] = \
-        _detector_schema_reason(site_roots) or \
-        "detector_v%d_schema_upgrade" % schema_now
-    keep["schema_reset_at"] = time.time()
-    try:
-        os.makedirs(state_dir, exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(keep, f, indent=2, sort_keys=True)
-        os.replace(tmp, path)
-    except OSError as e:
-        return {"reset": False, "reason": "state_write_failed",
-                "error": str(e)}
-    out = {"reset": True, "schema": schema_now,
-           "reason": keep["schema_reset_reason"]}
-    out.update(old)
-    return out
+    """No-op: detection state is gone — the agent resolves its profile
+    from the configured assignment at load and ignores stale detector
+    keys in profile-state.json.  Kept for the stage contract."""
+    return {"reset": False, "reason": "assignment_only_no_detection"}
 
 
 def _purge_state(state_dir, keep=("agent_id",)):
@@ -663,7 +579,7 @@ def run_staged(request_id, package, desired_version, server,
     if not already_current:
         job.stage("IMPORT_VERIFYING")
         mods = ("cops_agent", "cops_agent.scheduler",
-                "cops_agent.profile_detect", "cops_agent.server") \
+                "cops_agent.server") \
             if dist == "cops-agent" else (pkg_name,)
         bad = []
         for mod in mods:
@@ -766,15 +682,6 @@ def run_staged(request_id, package, desired_version, server,
                               reset.get("detected") or ""))
         job.step("profile state reset: %s" % (reset.get("reason") or "?"))
 
-        job.stage("PROFILE_DETECTING")
-        rc, out = runner([_agent_bin(), "profile-detect"], timeout=120)
-        try:
-            rep = json.loads(out[out.index("{"):]) if "{" in out else {}
-        except (ValueError, KeyError):
-            rep = {}
-        detected = rep.get("detected_profile") or ""
-        job.save(profile_detected=detected)
-
         job.stage("PROFILE_RECONCILING")
         rc, out = runner([_agent_bin(), "profile-reconcile"],
                          timeout=120)
@@ -782,41 +689,23 @@ def run_staged(request_id, package, desired_version, server,
             rep = json.loads(out[out.index("{"):]) if "{" in out else {}
         except (ValueError, KeyError):
             rep = {}
-        detected = rep.get("detected_profile") or detected
         effective = rep.get("effective_profile") or \
             rep.get("profile") or ""
-        mode = rep.get("profile_mode") or ""
-        try:
-            schema = int(rep.get("detector_schema") or 0)
-        except (TypeError, ValueError):
-            schema = 0
         previous = rep.get("previous_profile") or ""
-        job.save(profile_detected=detected,
-                 profile_effective=effective, profile_mode=mode,
+        if not effective:
+            return job.save(
+                state="failed", stage="FAILED",
+                reason="profile_reconciliation_failed",
+                detail="agent resolved no effective profile")
+        job.save(profile_effective=effective,
+                 profile_mode=rep.get("profile_mode") or "",
                  profile_previous=previous,
                  profile_new=effective,
-                 detector_schema=schema,
-                 profile_change_reason=(
-                     reset.get("reason") if reset.get("reset") else ""))
-        job.step("profile: mode=%s detected=%s effective=%s schema=%s" %
-                 (mode or "?", detected or "?", effective or "?",
-                  schema or "?"))
-        want_schema = _detector_schema_version(site_roots)
-        if mode == "auto":
-            if detected and effective and detected != effective:
-                return job.save(
-                    state="failed", stage="FAILED",
-                    reason="profile_reconciliation_failed",
-                    detail="old=%s new=%s reason=%s" %
-                           (previous or reset.get("effective") or "?",
-                            effective,
-                            reset.get("reason") or "auto_detection"))
-            if want_schema and schema and schema != want_schema:
-                return job.save(
-                    state="failed", stage="FAILED",
-                    reason="profile_schema_stale",
-                    detail="detector_schema=%s want=%s" %
-                           (schema, want_schema))
+                 profile_source=rep.get("profile_source") or "")
+        job.step("profile: effective=%s configured=%s source=%s" %
+                 (effective or "?",
+                  rep.get("configured_profile") or "?",
+                  rep.get("profile_source") or "?"))
 
     # --- HEARTBEAT_WAITING ----------------------------------------------
     if dist == "cops-agent" and not skip_heartbeat:

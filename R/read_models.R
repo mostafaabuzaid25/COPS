@@ -1377,3 +1377,20 @@ cops_api_landing <- function(params, actor, ctx, captures = list()) {
   on.exit(cops_registry_close(con))
   cops_api_ok(ctx, cops_landing_summary(con))
 }
+
+#' Agent-registered asset picker — fleet card member select.  Same
+#' label format as cops_asset_picker_choices, restricted to assets that
+#' carry an agent identity.
+cops_agent_member_choices <- function(limit = 500L, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  lim <- max(1L, min(500L, suppressWarnings(as.integer(limit)[1L])))
+  df <- tryCatch(cops_registry_query(con, sprintf(paste0(
+    "SELECT asset_id, COALESCE(NULLIF(inventory_name,''), ",
+    "canonical_hostname, os_hostname, agent_id, asset_id) AS nm FROM assets ",
+    "WHERE agent_id IS NOT NULL AND agent_id != '' ",
+    "ORDER BY nm LIMIT %d"), lim)), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(character(0))
+  stats::setNames(as.character(df$asset_id), as.character(df$nm))
+}

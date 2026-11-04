@@ -32,10 +32,10 @@ from .config import PROFILES, PROFILE_ALIASES, DEFAULT_CONFIG_PATH
 CONFIG_DIR = "/etc/cops-agent"
 
 # Canonical vocabulary only — legacy tokens are accepted through
-# PROFILE_ALIASES but never offered.  `auto` (hardware detection) is the
-# recommended default.
+# PROFILE_ALIASES but never offered.  `auto` means unassigned: generic
+# collectors until the operator assigns a role.
 PROFILE_MENU = [
-    ("1", "auto", "Auto (hardware detection — recommended)"),
+    ("1", "auto", "Unassigned (generic collectors — assign later)"),
     ("2", "cpu", "CPU Node"),
     ("3", "gpu", "GPU Node"),
     ("4", "smp", "SMP Node"),
@@ -312,9 +312,9 @@ def _write_agent_yml(path, profile, server):
     with open(path, "w", encoding="utf-8") as f:
         f.write("# COPS Target Agent configuration\n")
         # Identity lifecycle and profile lifecycle are separate: this
-        # file records ONLY the mode (+ an explicit lock), never the
-        # detector's current answer.  `setup auto` -> hardware-authoritative
-        # detection; `setup <profile>` -> an explicit operator lock.
+        # file records ONLY the assignment.  `setup auto` -> unassigned
+        # (generic collectors); `setup <profile>` -> the operator's
+        # explicit assignment, always authoritative.
         if profile == "auto":
             f.write("profile_mode: auto\n")
         else:
@@ -326,24 +326,21 @@ def _write_agent_yml(path, profile, server):
     _service_readable(path, 0o640)
 
 
-def _redetect_profile(config_path):
-    """Re-run detection + reconcile the effective profile.
+def _resolve_profile_cli(config_path):
+    """Re-resolve the effective profile on the identity-reuse path.
 
-    Used on the identity-reuse path: agent_id/certs/asset binding are
-    kept, but the profile is NEVER inherited from a stale config or an
-    older detector — it is re-derived from live hardware facts now.
+    agent_id/certs/asset binding are kept; the profile resolves from the
+    configured assignment (or the persisted last-effective value) — there
+    is no detection to re-run.
     """
     try:
         from .config import AgentConfig
         cfg = AgentConfig(path=config_path)
-        cfg.refresh_profile()
-        print("profile mode: %s" % (cfg.profile_mode or "auto"))
-        print("profile detected: %s (%s)" % (
-            cfg.detected_profile or "unknown",
-            cfg.detection_confidence or "?"))
+        print("profile configured: %s" %
+              (cfg.configured_profile or "unassigned"))
         print("profile effective: %s" % (cfg.profile or "unknown"))
     except Exception as e:
-        sys.stderr.write("warning: profile re-detection failed: %s\n" % e)
+        sys.stderr.write("warning: profile resolution failed: %s\n" % e)
 
 
 def _interactive_profile():
@@ -398,9 +395,8 @@ def cmd_setup(args):
         return 2
     if getattr(args, "lock", False) and profile == "auto":
         sys.stderr.write("error: 'setup auto --lock' is contradictory — "
-                         "auto means hardware detection is authoritative; "
-                         "lock a specific profile instead "
-                         "(e.g. 'setup cpu --lock')\n")
+                         "auto means unassigned; lock a specific profile "
+                         "instead (e.g. 'setup cpu --lock')\n")
         return 2
 
     os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -468,12 +464,13 @@ def cmd_setup(args):
     if (_cert_ok and os.path.isfile(key_path) and os.path.isfile(ca_path)
             and os.path.isfile(agent_id_path)):
         # Identity reuse ONLY: agent_id + certs + asset binding survive.
-        # The detected/effective profile is never inherited from the
-        # previous install — it is re-derived from hardware facts now.
+        # The profile re-resolves from the configured assignment (or the
+        # persisted last-effective value) — nothing is re-derived from
+        # hardware facts.
         print("existing identity found - reusing agent_id")
-        print("profile will be re-detected")
+        print("profile will be re-resolved")
         _write_pip_repo(server, key=repo_key)
-        _redetect_profile(config_path)
+        _resolve_profile_cli(config_path)
         return 0
     # --ca-cert pins the CA used to verify the enrollment endpoint, closing
     # the CERT_NONE bootstrap gap.  It is installed as ca.crt so heartbeats
@@ -504,14 +501,7 @@ def cmd_setup(args):
     csr = open(csr_path).read()
 
     from . import agent_version
-    from .profile_detect import detect_hardware_profile
     from .netselect import route_facts, resolve_host
-    # Detection runs at enrollment regardless of the requested profile —
-    # the evidence record lets management compare detected vs effective.
-    try:
-        det = detect_hardware_profile()
-    except Exception:
-        det = {}
     try:
         from .bmc_detect import detect_bmc_ip
         bmc = detect_bmc_ip(
@@ -545,17 +535,16 @@ def cmd_setup(args):
         "csr": csr,
         # `profile` is the REQUESTED setup mode ("auto" or the locked
         # role) — profile dimensions ride their own fields so `role`
-        # semantics never overload hardware detection (Part J).
+        # semantics never overload the assignment (Part J).
         "profile": profile,
         "profile_mode": "auto" if profile == "auto" else "locked",
-        "detected_profile": det.get("detected_profile", ""),
-        "effective_profile": (det.get("detected_profile", "")
-                              if profile == "auto" else profile),
-        "detection_confidence": det.get("confidence", ""),
-        "detection_evidence": det.get("evidence", {}),
-        "detection_gpu": det.get("gpu", {}),
-        "detector_schema": det.get("detector_schema", 0),
-        "operational_role": det.get("operational_role", ""),
+        "detected_profile": "",
+        "effective_profile": "" if profile == "auto" else profile,
+        "detection_confidence": "",
+        "detection_evidence": {},
+        "detection_gpu": {},
+        "detector_schema": 0,
+        "operational_role": "" if profile == "auto" else profile,
         "network_facts": net_facts,
         "hostname": cn,
         "fqdn": socket.getfqdn(),

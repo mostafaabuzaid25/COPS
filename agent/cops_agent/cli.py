@@ -98,9 +98,7 @@ def cmd_serve(args):
         # CLI boundary normalization — legacy tokens resolve to their
         # canonical key before they reach the effective profile.
         cfg.profile = PROFILE_ALIASES.get(args.profile, args.profile)
-        cfg.profile_detected = False
-        # CLI override = operator lock for this process — auto reconcile
-        # must not silently replace it on the next heartbeat.
+        # CLI override = operator lock for this process.
         cfg.configured_profile = cfg.profile
         cfg.profile_mode = "locked"
         cfg.profile_source = "operator_lock"
@@ -115,27 +113,12 @@ def cmd_serve(args):
     if cfg.server:
         from .actions import _canonical_body  # noqa: F401
 
-        def _profile_check():
-            """B4/B6 — reconcile the effective profile every beat; live-
-            reconfigure the collector set when it changed (no restart)."""
-            try:
-                if cfg.refresh_profile():
-                    scheduler.reconfigure(
-                        lambda s: _register_collectors(cfg, s))
-                    sys.stderr.write(
-                        "cops-agent: profile reconciled %s -> %s "
-                        "(auto)\n" % (cfg.profile_previous, cfg.profile))
-            except Exception as e:
-                sys.stderr.write("cops-agent: profile check failed: %s\n"
-                                 % e)
-
         hb = HeartbeatLoop(
             cfg,
             lambda: state.identity(
                 max_age=max(600, int(cfg.heartbeat_sec) * 2)),
             lambda: state.health(),
-            desired_state_fn=lambda d: _apply_desired_state(cfg, state, d),
-            profile_check_fn=_profile_check)
+            desired_state_fn=lambda d: _apply_desired_state(cfg, state, d))
         hb.start()
 
         # Opt-in telemetry push — supplements the pull sweep (which stays
@@ -185,12 +168,10 @@ def _apply_desired_state(cfg, state, desired):
         want_prof = PROFILE_ALIASES.get(want_prof, want_prof)
     ver_pending = want and str(want) != str(cfg.version)
     cur_prof = str(getattr(cfg, "profile", "") or "")
-    # `auto` is mode-intent: pending only while the node is locked —
-    # an auto-mode node whose detected role happens to differ is already
-    # converged (reprovisioning would reinstall onto the same role).
+    # `auto` means unassign: pending while the node holds any effective
+    # profile; a node already running unassigned is converged.
     if want_prof == "auto":
-        prof_pending = str(getattr(cfg, "profile_mode", "") or
-                           "") != "auto"
+        prof_pending = bool(cur_prof and cur_prof != "auto")
     else:
         prof_pending = want_prof and want_prof != cur_prof
     if not ver_pending and not prof_pending:
@@ -237,7 +218,6 @@ def cmd_identity(args):
     cfg = AgentConfig(path=args.config)
     if args.profile:
         cfg.profile = PROFILE_ALIASES.get(args.profile, args.profile)
-        cfg.profile_detected = False
     from .collectors.identity import collect_identity
     print(json.dumps(collect_identity(cfg), indent=2, sort_keys=True))
     return 0
@@ -282,8 +262,8 @@ def main(argv=None):
                    choices=_profile_choices + ["auto"],
                    help="node role: cpu, gpu, smp, management, "
                         "cluster-head, cluster-login, storage, oob, dtn, "
-                        "or 'auto' for "
-                        "hardware-authoritative detection (default)")
+                        "or 'auto' — unassigned, runs generic collectors "
+                        "until the operator assigns a role (default)")
     p.add_argument("--profile", choices=_profile_choices)
     p.add_argument("--lock", action="store_true",
                    help="explicitly lock the chosen profile — the only "
@@ -316,17 +296,10 @@ def main(argv=None):
     p.add_argument("--config")
 
     p = sub.add_parser(
-        "profile-detect",
-        help="print deterministic profile detection JSON (evidence)")
-    p.add_argument("--config")
-    p.add_argument("--json", action="store_true",
-                   help="emit one-line JSON (default)")
-
-    p = sub.add_parser(
         "profile-reconcile",
-        help="re-run detection and reconcile the effective profile "
-             "now (prints JSON; used by the staged updater's "
-             "PROFILE_RECONCILING stage)")
+        help="resolve + print the effective profile JSON "
+             "(assignment-only; consumed by the staged updater's "
+             "PROFILE_RECONCILING stage and the installer)")
     p.add_argument("--config")
 
     sub.add_parser("version", help="print version")
@@ -344,26 +317,14 @@ def main(argv=None):
         return cmd_identity(args)
     if cmd == "heartbeat":
         return cmd_heartbeat(args)
-    if cmd == "profile-detect":
-        cfg = AgentConfig(path=args.config)
-        from .profile_detect import profile_report
-        rep = profile_report(cfg)
-        rep["configured_profile"] = cfg.configured_profile
-        rep["effective_profile"] = cfg.profile
-        print(json.dumps(rep, indent=2, sort_keys=True))
-        return 0
     if cmd == "profile-reconcile":
         cfg = AgentConfig(path=args.config)
-        changed = cfg.refresh_profile()
         print(json.dumps({
             "profile_mode": cfg.profile_mode,
-            "detected_profile": cfg.detected_profile,
             "effective_profile": cfg.profile,
             "configured_profile": cfg.configured_profile,
             "previous_profile": cfg.profile_previous,
-            "changed": changed,
-            "detector_schema": cfg.detector_schema,
-            "confidence": cfg.detection_confidence,
+            "profile_source": cfg.profile_source,
         }, indent=2, sort_keys=True))
         return 0
     if cmd == "version":

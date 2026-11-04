@@ -99,6 +99,7 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
   at <- collected_at %||%
     format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   sn <- snapshot_node %||% list()
+  users <- user_activity$users %||% list()
   DBI::dbExecute(con, paste0(
     "INSERT INTO workload_samples ",
     "(node, collected_at, ok, error_code, load1, ncpu, ",
@@ -113,22 +114,29 @@ cops_workload_record_sample <- function(node, payload_ok, user_activity,
     # session_count arrives as a count; the sessions fallback is a list of
     # session objects.  active_users is a username list on the real agent
     # payload but a bare count in older shapes — take length() then.
+    # Payloads that carry only the per-user row list still yield honest
+    # counts: sum each row's session tally / count the rows, so the KPI
+    # never disagrees with the users table below it.
     suppressWarnings(as.integer(
       if (is.numeric(user_activity$session_count))
         user_activity$session_count
       else if (!is.null(user_activity$sessions))
-        length(user_activity$sessions) else NA)),
+        length(user_activity$sessions)
+      else if (length(users))
+        sum(vapply(users, function(u)
+          suppressWarnings(as.integer(u$sessions %||% 0L)), integer(1)))
+      else NA)),
     suppressWarnings(as.integer(
       if (is.numeric(user_activity$active_users))
         user_activity$active_users
       else if (!is.null(user_activity$active_users))
-        length(user_activity$active_users) else NA)),
+        length(user_activity$active_users)
+      else if (length(users)) length(users) else NA)),
     tryCatch({ g <- sn$gpu %||% NULL
                if (is.null(g)) NA_character_ else
                  as.character(jsonlite::toJSON(g, auto_unbox = TRUE)) },
              error = function(e) NA_character_)))
   sid <- DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[1]
-  users <- user_activity$users %||% list()
   for (u in users) {
     DBI::dbExecute(con, paste0(
       "INSERT INTO workload_users ",

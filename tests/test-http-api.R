@@ -15,7 +15,11 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_JOB_DB = file.path(tmp, "jobs.sqlite"),
            COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_COLLECTION_FILE = file.path(tmp, "collection", "merged",
-                                            "all.json"))
+                                            "all.json"),
+           COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json"))
+# The REST surface applies the auth-mode control-file policy: an explicit
+# NORMAL file is the harness contract (a missing file is LOCKDOWN -> 503).
+writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))
 
 for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",
@@ -28,6 +32,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "collect.R",
             "inventory_csv.R", "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
+cops_auth_init_db()
 
 # The engine's worker kick must never spawn a real process under test.
 cops_jobs_kick <- function() invisible(FALSE)

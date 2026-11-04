@@ -249,7 +249,7 @@ cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
               "CLEAN_REMOVING", "INSTALLING", "IMPORT_VERIFYING",
               "DISTINFO_RECONCILING", "PROFILE_APPLYING",
               "RESTARTING", "SERVICE_VERIFYING", "PROFILE_STATE_RESET",
-              "PROFILE_DETECTING", "PROFILE_RECONCILING",
+              "PROFILE_RECONCILING",
               "HEARTBEAT_WAITING", "COMPLETED")
   labels <- c("Request queued", "Route probed", "Dispatched to node",
               "Wheel staged (exact version)", "Wheel integrity validated",
@@ -397,6 +397,9 @@ cops_agent_ui <- function(id) {
                     ns("fleet_cluster"), "Cluster", choices = "All")))),
             shiny::uiOutput(ns("fleet_health")),
             shiny::uiOutput(ns("fleet_summary")),
+            shiny::tags$details(class = "cops-ga-assign",
+              shiny::tags$summary("Assign agents to a group"),
+              cops_group_assign_ui(ns("ga_fleet"), "Agents")),
             shiny::div(`data-update-input` = ns("row_update"),
                        `data-profile-input` = ns("profile_set"),
                        shiny::uiOutput(ns("fleet_table_ui"))),
@@ -844,6 +847,54 @@ cops_agent_server <- function(id, actor) {
       shiny::updateSelectInput(session, "fleet_cluster",
         choices = c("All", cops_asset_clusters()))
     })
+
+    # --- group patch-assign (ga_fleet_*) ------------------------------------
+    # Bulk-assign agent-registered assets to a group.  Same write path as
+    # the layout modal and the chassis-groups panel — the registry's
+    # derived `cluster` cell (collectors only fill empty cells).
+    shiny::observe({
+      shiny::updateSelectizeInput(session, "ga_fleet_members",
+        server = TRUE,
+        choices = tryCatch(cops_agent_member_choices(),
+                           error = function(e) character(0)))
+      shiny::updateSelectInput(session, "ga_fleet_group",
+        choices = c("(unassign)" = "",
+                    tryCatch(cops_group_choices(),
+                             error = function(e) character(0)),
+                    "Custom…" = "custom"))
+    })
+
+    output$ga_fleet_custom_ui <- shiny::renderUI({
+      if (identical(input$ga_fleet_group, "custom"))
+        shiny::textInput(session$ns("ga_fleet_custom"), "Custom group",
+                         placeholder = "e.g. baremetal", width = "160px")
+      else NULL
+    })
+
+    output$ga_fleet_result <- shiny::renderUI(NULL)
+
+    shiny::observeEvent(input$ga_fleet_apply, {
+      grp <- cops_or_dash(input$ga_fleet_group, "")
+      if (identical(grp, "custom"))
+        grp <- trimws(cops_or_dash(input$ga_fleet_custom, ""))
+      res <- cops_group_assign_apply(input$ga_fleet_members, grp,
+                                     actor = who())
+      if (!isTRUE(res$ok) && !isTRUE(res$assigned > 0)) {
+        output$ga_fleet_result <- shiny::renderUI(
+          div(class = "cops-commission-error",
+              cops_or_dash(res$error, paste(res$errors, collapse = "; "))))
+        return()
+      }
+      output$ga_fleet_result <- shiny::renderUI(
+        if (isTRUE(res$failed > 0)) div(class = "cops-commission-error",
+          sprintf("%d assigned; %d failed: %s", res$assigned, res$failed,
+                  paste(res$errors, collapse = "; ")))
+        else NULL)
+      shiny::showNotification(sprintf("Group %s: %d agent(s) assigned",
+        if (nzchar(grp)) grp else "(unassigned)", res$assigned),
+        type = "message", duration = 3)
+      refresh_all()
+    }, ignoreInit = TRUE)
 
     # The Updates tab binds lazily, so its pickers take their
     # choices at render time — init-time updateSelectInput messages are

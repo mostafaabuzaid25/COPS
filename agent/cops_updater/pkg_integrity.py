@@ -34,7 +34,6 @@ REQUIRED_MODULES = (
     "cops_agent/config.py",
     "cops_agent/server.py",
     "cops_agent/scheduler.py",
-    "cops_agent/profile_detect.py",
     "cops_agent/netselect.py",
     "cops_agent/heartbeat.py",
 )
@@ -614,7 +613,6 @@ def wheel_imports_ok(path, modules=None):
     import tempfile
     import zipfile
     modules = modules or ("cops_agent", "cops_agent.scheduler",
-                          "cops_agent.profile_detect",
                           "cops_agent.server")
     tmp = tempfile.mkdtemp(prefix="cops-whlcheck-")
     try:

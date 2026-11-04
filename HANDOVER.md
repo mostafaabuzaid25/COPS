@@ -2036,6 +2036,49 @@ Rscript --vanilla tests/test-power-safety.R
 Rscript --vanilla tests/test-docs.R
 ```
 
+### REST auth-policy parity + API hardening (2026-11-04, on e04f55a0, uncommitted)
+
+Multi-agent handoff.  Files owned/changed by this pass — disjoint from
+the concurrent agent-side profile-detection/group-assignment work
+(`R/admin_shell.R`, `R/agent_store.R`, `R/agent_ui.R`, `R/app_server.R`,
+`R/node_ui.R`, `R/read_models.R`, `R/workload_store.R`, `agent/**`,
+`packaging/**`, `tests/test-workload-api.R`, `tests/test_agent*.py`,
+`tests/test_install_modes.R`, `tests/test-group-assign.R` — untouched):
+
+- `R/http_api.R` — `/api/v1` now applies the browser restore policy per
+  request: auth-mode control file `NORMAL` (else `503 auth_unavailable`
+  + `Retry-After`), live session (`401`), explicit non-`ALLOWED`
+  `user_access` row (`403 access_denied`, names the state), then route
+  capability.  `cops_api_authenticate()` is the resolver;
+  `cops_api_actor()` is a thin wrapper.  Also: per-route metrics keyed on
+  the route template (unbounded per-id/404 growth fixed), duration ring
+  via `utils::tail` (NA placeholder fixed), `X-Content-Type-Options:
+  nosniff` on every response, malformed percent-encoding →
+  `400 invalid_query`.
+- `R/api/routes_workloads.R` — finding `ack`/`suppress` POSTs read the
+  JSON body (`note`/`until`; query params remain a fallback); malformed
+  JSON is `400`.
+- `R/workload_policy.R` — `cops_workload_finding_suppress()` no longer
+  500s on a missing/empty/free-text `until` (returns FALSE → `400`).
+- `www/cops-paged-table.js` — failure banner copy by structured code
+  (`access_denied`, `auth_unavailable`/503, 429) with next-step text.
+- Fixtures: `tests/test-http-api.R`, `test-api-hardening.R`,
+  `test-user-api.R`, `test-p3-scale.R`, `bench-scale.R` now write an
+  explicit `NORMAL` auth-mode file (`COPS_AUTH_MODE_FILE`) and call
+  `cops_auth_init_db()`.  New: `tests/test-api-auth-policy.R`,
+  `tests/test-workload-api-actions.R`.  Docs: `docs/security.md`,
+  `AGENTS.md` verification list.
+- **Outstanding (other agent's file):** `tests/test-workload-api.R` has
+  no auth-mode fixture and now fails fast with `503` (`no-capability
+  actor must get 403: got 503L`).  Required addition next to its
+  `Sys.setenv(...)` block — two lines, no other change:
+  `COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json")` in the setenv
+  call, then
+  `writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))`.
+- Browser fixture stage NOT RUN this pass: `bin/cops-ui-verify` pins
+  results to `tests/ui/results` on `/`, which was already at 79 %
+  (above the 60 % quota) on the lab4t dev host.
+
 ## Current documentation order
 
 Start with:

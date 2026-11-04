@@ -105,6 +105,21 @@ sid <- cops_workload_record_sample("login01", TRUE,
             elapsed_s = 900)),
   NULL, con)
 
+# --- fixture: users rows only — summary counts must derive from rows ----
+sid2 <- cops_workload_record_sample("login02", TRUE,
+  list(users = list(list(user = "bob", uid = 1006, processes = 3,
+                         cpu_pct = 120, rss_bytes = 1e9, sessions = 2),
+                    list(user = "carol", uid = 1007, processes = 1,
+                         cpu_pct = 40, rss_bytes = 5e8, sessions = 1))),
+  list(), NULL, con)
+cnt <- DBI::dbGetQuery(con, paste(
+  "SELECT user_count, session_count FROM workload_samples",
+  "WHERE rowid = ?"), params = list(sid2))
+expect_equal(cnt$user_count[1], 2L,
+             "user_count falls back to the users row count")
+expect_equal(cnt$session_count[1], 3L,
+             "session_count falls back to the per-row sessions sum")
+
 # --- missing capability -> 403 ------------------------------------------
 r <- api("/api/v1/workloads/overview", token = tok_none)
 expect_equal(r$status, 403L, "no-capability actor must get 403")

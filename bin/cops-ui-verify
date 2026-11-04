@@ -54,7 +54,9 @@ if [ -z "$PORT" ]; then
   PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 fi
 
-RESULTS="$APP_DIR/tests/ui/results"
+# COPS_UI_RESULTS relocates the evidence bundle (screenshots, traces,
+# results.json) — e.g. onto scratch storage when / is over the 60% quota.
+RESULTS="${COPS_UI_RESULTS:-$APP_DIR/tests/ui/results}"
 mkdir -p "$RESULTS"
 
 # COPS_UI_NODE_PATH wins (e.g. a labdata-hosted harness install when / is

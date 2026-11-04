@@ -354,7 +354,10 @@ cops_config_collection_ui <- function() {
         cops_action_button("cfg_initiate", "Fetch data",
                      icon = icon("sync"), class = "btn btn-sm btn-success")
       ),
-      uiOutput("cfg_cluster_form")
+      uiOutput("cfg_cluster_form"),
+      tags$details(class = "cops-ga-assign",
+        tags$summary("Assign assets to a group"),
+        cops_group_assign_ui("ga_hw", "Assets"))
     ),
     cops_config_panel("Out-of-band hardware collection",
       subtitle = "Hardware telemetry (identity, chassis, sensors, SEL, FRU, DCMI) is collected by the COPS management services over remote IPMI 2.0 LAN via GNU FreeIPMI — directly to each asset's bound BMC endpoint, never through the node OS or Target Agent.",
@@ -502,4 +505,25 @@ cops_admin_section_body <- function(key) {
     `appearance-contrast` = uiOutput("admin_contrast_preview"),
     cops_state_empty("Unknown administration section",
       "This section key is not registered — pick a section from the Administration nav."))
+}
+
+#' Patch-assign card — bulk-assign members to a group.  Shared by the
+#' chassis-groups panel (assets) and the agent Fleet tab (agents).
+#' `prefix` is the full input-id prefix; observers key on
+#' `<prefix>_members` / `<prefix>_group` / `<prefix>_custom` /
+#' `<prefix>_apply` / `<prefix>_result`.
+cops_group_assign_ui <- function(prefix, member_label = "Members") {
+  tagList(
+    div(class = "cops-ga-row",
+      selectizeInput(paste0(prefix, "_members"), member_label,
+        choices = NULL, multiple = TRUE, width = "320px",
+        options = list(placeholder = "Pick assets…",
+                       plugins = list("remove_button"))),
+      selectInput(paste0(prefix, "_group"), "Group",
+        choices = c("(unassign)" = "", "Custom…" = "custom"),
+        width = "180px"),
+      uiOutput(paste0(prefix, "_custom_ui")),
+      cops_action_button(paste0(prefix, "_apply"), "Assign",
+        icon = icon("tag"), class = "btn btn-sm btn-primary")),
+    uiOutput(paste0(prefix, "_result")))
 }

@@ -30,7 +30,8 @@ def make_cfg(profile="compute", **kw):
     # covered separately in test_agent_profile.py.
     env = {"COPS_AGENT_PROFILE": profile,
            "COPS_AGENT_PROFILE_MODE": "locked",
-           "COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp(prefix="cops-cfg-")}
+           "COPS_AGENT_RUNTIME_DIR": tempfile.mkdtemp(prefix="cops-cfg-"),
+           "COPS_AGENT_STATE_DIR": tempfile.mkdtemp(prefix="cops-st-")}
     env.update(kw)
     saved = os.environ.copy()
     os.environ.update(env)
@@ -680,17 +681,10 @@ class FreshNodeTests(unittest.TestCase):
         self._stage_enrolled_identity()
         state_dir = os.path.join(self.dir, "state")
         os.makedirs(state_dir, exist_ok=True)
-        # The polluted v1 state the old detector left behind.
+        # Last persisted effective profile — survives identity reuse.
         with open(os.path.join(state_dir, "profile-state.json"),
                   "w") as f:
-            json.dump({"mode": "auto", "detected": "gpu",
-                       "effective": "gpu", "detector_schema": 1}, f)
-        from cops_agent import profile_detect as pd
-        orig_detect = pd.detect_hardware_profile
-        pd.detect_hardware_profile = lambda **kw: {
-            "detected_profile": "cpu", "confidence": "medium",
-            "operational_role": "", "detector_schema": 2,
-            "evidence": {}, "candidates": {"cpu": {}}}
+            json.dump({"mode": "auto", "effective": "gpu"}, f)
         old_env = os.environ.get("COPS_AGENT_STATE_DIR")
         os.environ["COPS_AGENT_STATE_DIR"] = state_dir
         buf = io.StringIO()
@@ -701,7 +695,6 @@ class FreshNodeTests(unittest.TestCase):
                 role="auto", enrollment_token="enr-x"))
         finally:
             sys.stdout = orig_stdout
-            pd.detect_hardware_profile = orig_detect
             if old_env is None:
                 os.environ.pop("COPS_AGENT_STATE_DIR", None)
             else:
@@ -713,18 +706,13 @@ class FreshNodeTests(unittest.TestCase):
             self.lib, "agent_id")).read().strip(), "agent-existing")
         # Identity-reuse wording, never profile-reuse.
         self.assertIn("existing identity found - reusing agent_id", out)
-        self.assertIn("profile will be re-detected", out)
-        self.assertIn("profile detected: cpu", out)
-        self.assertIn("profile effective: cpu", out)
+        self.assertIn("profile will be re-resolved", out)
+        self.assertIn("profile effective: gpu", out)
         self.assertNotIn("profile reused", out)
-        # Runtime state re-derived under detector v2 — the stale gpu is
-        # gone, mode stayed auto.
+        # Unassigned setup keeps the persisted effective profile.
         with open(os.path.join(state_dir, "profile-state.json")) as f:
             st = json.load(f)
-        self.assertEqual(st.get("detected"), "cpu")
-        self.assertEqual(st.get("effective"), "cpu")
-        self.assertEqual(st.get("detector_schema"), 2)
-        self.assertEqual(st.get("mode"), "auto")
+        self.assertEqual(st.get("effective"), "gpu")
 
     def _stage_keypair(self):
         """Real key+cert — the reuse check compares the pair's public
@@ -987,16 +975,27 @@ class DesiredStateTests(unittest.TestCase):
              upd.update_agent) = saved
 
     def test_auto_converged_when_already_auto(self):
-        # An auto-mode node whose detected role differs from nothing —
-        # desired "auto" is satisfied by the mode itself; reprovisioning
-        # would reinstall onto the same role for no effect.
+        # A node already running unassigned is converged for desired
+        # "auto" — reprovisioning would reinstall to no effect.
         cli, upd, calls, saved = self._patch()
         try:
-            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t",
-                           COPS_AGENT_PROFILE_MODE="auto")
-            self.assertEqual(cfg.profile_mode, "auto")
+            cfg = make_cfg("auto", COPS_EXPORTER_TOKEN="t")
+            self.assertEqual(cfg.profile, "auto")
             cli._apply_desired_state(cfg, None, {"profile": "auto"})
             self.assertEqual(calls, [])
+        finally:
+            (upd.updater_available, upd.job_status,
+             upd.update_agent) = saved
+
+    def test_auto_unassigns_configured_profile(self):
+        # Desired "auto" unassigns: a node holding an effective profile
+        # reprovisions onto the generic collector surface.
+        cli, upd, calls, saved = self._patch()
+        try:
+            cfg = make_cfg("cpu", COPS_EXPORTER_TOKEN="t")
+            cli._apply_desired_state(cfg, None, {"profile": "auto"})
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][1].get("profile"), "auto")
         finally:
             (upd.updater_available, upd.job_status,
              upd.update_agent) = saved

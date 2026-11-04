@@ -11,6 +11,10 @@
 # Auth: X-COPS-Session (the same session token the app stores in
 # localStorage).  Every route declares the capability it requires —
 # authorization is server-side before a single row is read (Part 83).
+# The REST surface applies the SAME policy as the browser restore path
+# (cops_auth_session_context): auth-mode control file NORMAL (503
+# otherwise), a live session row (401), an ALLOWED access state (403),
+# then the route capability (403).
 #
 # Instrumentation (Part 1): every response carries Server-Timing with
 # db/serialize/total; slow requests (COPS_API_SLOW_MS, default 500) log a
@@ -44,9 +48,21 @@ cops_api_metrics_note <- function(route, ms, bytes, status) {
   e$total_ms <- e$total_ms + ms
   if (status >= 400L) e$errors <- (e$errors %||% 0L) + 1L
   # Bounded ring for p50/p95/p99 — last 200 samples per route.
-  e$durs <- (c(e$durs, ms))[max(1L, length(e$durs) - 198L):length(e$durs) + 1L]
+  e$durs <- utils::tail(c(e$durs, ms), 200L)
   assign(route, e, envir = m$routes)
   invisible(TRUE)
+}
+
+#' Metrics key for a matched route: the route TEMPLATE, never the concrete
+#' path.  Keying on the raw path made the per-route table grow by one
+#' 200-sample ring per distinct asset/job id (and per 404 probe path) —
+#' unbounded memory for a long-lived process and a trivially triggerable
+#' growth vector.  Capture groups collapse to `{id}`; alternations keep
+#' their literal choices.
+.cops_route_template <- function(pat) {
+  t <- sub("\\$$", "", sub("^\\^", "", pat))
+  t <- gsub("\\(([A-Za-z|_-]+)\\)", "{\\1}", t)
+  gsub("\\([^()]*\\)", "{id}", t)
 }
 
 cops_api_metrics_snapshot <- function() {
@@ -176,6 +192,20 @@ cops_api_mutation_guard <- function(req, ctx, actor,
                            as.character(ceiling(rate$window))))
 }
 
+#' Percent-decode one query component.  utils::URLdecode turns a malformed
+#' escape ("%zz", trailing "%") into a warning plus a NUL byte — surfaced
+#' as a structured 400 instead of a 500 with a request id.
+.cops_url_decode <- function(x) {
+  out <- tryCatch(utils::URLdecode(gsub("+", " ", x, fixed = TRUE)),
+                  warning = function(w) NULL, error = function(e) NULL)
+  if (is.null(out) || length(out) != 1L || is.na(out))
+    stop(structure(
+      list(message = "malformed percent-encoding in query string",
+           call = NULL),
+      class = c("cops_bad_query", "error", "condition")))
+  out
+}
+
 cops_query_params <- function(req) {
   qs <- req$QUERY_STRING %||% ""
   qs <- sub("^\\?", "", qs)
@@ -183,23 +213,75 @@ cops_query_params <- function(req) {
   out <- list()
   for (pair in strsplit(qs, "&", fixed = TRUE)[[1L]]) {
     kv <- strsplit(pair, "=", fixed = TRUE)[[1L]]
-    k <- utils::URLdecode(gsub("+", " ", kv[1L], fixed = TRUE))
+    if (!length(kv)) next
+    k <- .cops_url_decode(kv[1L])
     v <- if (length(kv) > 1L)
-      utils::URLdecode(gsub("+", " ", paste(kv[-1L], collapse = "="),
-                           fixed = TRUE)) else ""
+      .cops_url_decode(paste(kv[-1L], collapse = "=")) else ""
     if (nzchar(k)) out[[k]] <- v
   }
   out
 }
 
-cops_api_actor <- function(req) {
-  tok <- req$HTTP_X_COPS_SESSION %||% ""
-  if (!nzchar(tok)) return(NULL)
-  row <- tryCatch(cops_session_validate(
-    tok, source_ip = req$REMOTE_ADDR %||% ""), error = function(e) NULL)
-  if (is.null(row)) return(NULL)
-  cops_registry_str(row$username[1L])
+#' Authentication control mode as seen by the REST surface.  A missing
+#' cops_auth_mode() (minimal harness) is LOCKDOWN — never permission.
+cops_api_auth_mode <- function() {
+  tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN")
 }
+
+#' Access-policy revalidation for an authenticated API actor.  Only a BAN
+#' revokes sessions; an operator demoting a user to PENDING (or a removed
+#' grant) leaves the session row ACTIVE.  The Shiny side re-checks policy
+#' on its revalidation timer (cops_auth_session_context) — the REST
+#' surface must apply the same decision per request.  An explicit
+#' non-ALLOWED user_access row denies; no row keeps the login-time decision
+#' (login creates the row, removal revokes sessions).  Service principals
+#' carry no access row.  Fails closed when the auth store is unreadable.
+cops_api_access_state <- function(user) {
+  if (exists("cops_is_service_principal", mode = "function") &&
+      isTRUE(cops_is_service_principal(user))) return("ALLOWED")
+  if (!exists("cops_auth_db", mode = "function")) return("UNAVAILABLE")
+  tryCatch({
+    con <- cops_auth_db()
+    on.exit(cops_auth_db_close(con))
+    r <- DBI::dbGetQuery(con,
+      "SELECT state FROM user_access WHERE username = :u LIMIT 1",
+      list(u = user))
+    if (!nrow(r)) "ALLOWED" else toupper(cops_registry_str(r$state[1L]))
+  }, error = function(e) "UNAVAILABLE")
+}
+
+#' Resolve the request principal.  Returns list(actor=<username>) on
+#' success, otherwise list(actor=NULL, status, code, message) describing
+#' exactly why — so a paused service, a dead token and a revoked account
+#' are three distinguishable answers, not one generic 401.
+cops_api_authenticate <- function(req) {
+  deny <- function(status, code, message)
+    list(actor = NULL, status = status, code = code, message = message)
+  mode <- cops_api_auth_mode()
+  if (!identical(mode, "NORMAL"))
+    return(deny(503L, "auth_unavailable", sprintf(
+      "authentication control is in %s mode; the API is paused", mode)))
+  tok <- req$HTTP_X_COPS_SESSION %||% ""
+  if (!nzchar(tok))
+    return(deny(401L, "unauthenticated", "X-COPS-Session missing or expired"))
+  ip <- if (exists("cops_request_source_ip", mode = "function"))
+    cops_request_source_ip(req) else .cops_api_req_header(req, "REMOTE_ADDR")
+  row <- tryCatch(cops_session_validate(tok, source_ip = ip),
+                  error = function(e) NULL)
+  if (is.null(row))
+    return(deny(401L, "unauthenticated", "X-COPS-Session missing or expired"))
+  user <- cops_registry_str(row$username[1L])
+  if (is.na(user) || !nzchar(user))
+    return(deny(401L, "unauthenticated", "X-COPS-Session missing or expired"))
+  state <- cops_api_access_state(user)
+  if (!identical(state, "ALLOWED"))
+    return(deny(403L, "access_denied", if (identical(state, "UNAVAILABLE"))
+      "access policy store unavailable" else sprintf(
+      "account access is %s; contact an administrator", state)))
+  list(actor = user)
+}
+
+cops_api_actor <- function(req) cops_api_authenticate(req)$actor
 
 cops_actor_can <- function(actor, cap) {
   if (!nzchar(actor %||% "")) return(FALSE)
@@ -219,13 +301,15 @@ cops_api_respond <- function(body, ctx, etag = NULL, status = 200L,
   n_bytes <- nchar(txt, type = "bytes")
   hdrs <- c(list(
     `Cache-Control` = "no-store",
+    `X-Content-Type-Options` = "nosniff",
     `Server-Timing` = sprintf(
       "db;dur=%.1f, serialize;dur=%.1f, total;dur=%.1f",
       ctx$db_ms, ser_ms, total_ms),
     `X-Request-Id` = ctx$request_id),
     if (!is.null(etag)) list(ETag = etag) else list(),
     extra_headers)
-  cops_api_metrics_note(ctx$route, total_ms, n_bytes, status)
+  cops_api_metrics_note(ctx$metrics_key %||% ctx$route, total_ms, n_bytes,
+                        status)
   if (total_ms >= cops_api_slow_ms())
     cops_api_slow_log(list(request_id = ctx$request_id, route = ctx$route,
       method = ctx$method, duration_ms = round(total_ms, 1),
@@ -532,6 +616,8 @@ cops_http_api <- function(req) {
   }, error = function(e) {
     if (inherits(e, "cops_invalid_cursor"))
       cops_api_error(ctx, 400L, "invalid_cursor", conditionMessage(e))
+    else if (inherits(e, "cops_bad_query"))
+      cops_api_error(ctx, 400L, "invalid_query", conditionMessage(e))
     else {
       warning("COPS API error on ", ctx$route, ": ", conditionMessage(e))
       cops_api_error(ctx, 500L, "internal_error",
@@ -552,10 +638,18 @@ cops_http_api_run <- function(req, ctx) {
     # method mismatch so POST /jobs isn't shadowed by GET /jobs; 405 is
     # emitted only when NO method matches (below).
     if (!identical(ctx$method, rt$method)) { saw_path <- TRUE; next }
-    actor <- cops_api_actor(req)
-    if (is.null(actor))
-      return(cops_api_error(ctx, 401L, "unauthenticated",
-                            "X-COPS-Session missing or expired"))
+    ctx$metrics_key <- paste(rt$method, .cops_route_template(rt$pat))
+    auth <- cops_api_authenticate(req)
+    actor <- auth$actor
+    if (is.null(actor)) {
+      if (identical(auth$status, 503L))
+        return(cops_api_respond(
+          list(ok = FALSE, error = list(code = auth$code,
+                                        message = auth$message)),
+          ctx, status = 503L,
+          extra_headers = list(`Retry-After` = "60")))
+      return(cops_api_error(ctx, auth$status, auth$code, auth$message))
+    }
     if (!cops_actor_can(actor, rt$cap))
       return(cops_api_error(ctx, 403L, "forbidden",
                             sprintf("requires %s", rt$cap)))
@@ -578,6 +672,10 @@ cops_http_api_run <- function(req, ctx) {
     ctx$etag <- rt_etag
     return(rt$handler(params, actor, ctx, captures))
   }
+  # Unmatched paths share one metrics bucket — probing random paths must
+  # not allocate per-path counters.
+  ctx$metrics_key <- paste(ctx$method, if (saw_path) "<method-mismatch>"
+                                       else "<unmatched>")
   if (saw_path)
     return(cops_api_error(ctx, 405L, "method_not_allowed",
                           sprintf("%s %s", ctx$method, path)))

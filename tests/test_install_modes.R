@@ -188,12 +188,12 @@ check(length(bad_http) == 0,
       sprintf("17. plaintext curls limited to bootstrap surface (%d suspects)",
               length(bad_http)))
 
-# -- 18. profile detection executes automatically --------------------------
-check(grepl("profile-detect|PROFILE_DETECTED|PROFILE_DETECTING", inst_txt),
-      "18. install.sh runs profile detection and reports it")
+# -- 18. no profile detection — assignment-only --------------------------
+check(!grepl("profile-detect|PROFILE_DETECTED|PROFILE_DETECTING", inst_txt),
+      "18. install.sh runs no profile detection")
 stages <- get("COPS_AGENT_INSTALL_STAGES", envir = .GlobalEnv)
-check(!is.null(stages) && "PROFILE_DETECTED" %in% stages,
-      "18. install stage list includes PROFILE_DETECTED")
+check(!is.null(stages) && "PROFILE_UNASSIGNED" %in% stages,
+      "18. install stage list includes PROFILE_UNASSIGNED")
 
 # -- 19. operator command shape — minimal, credential-free ------------
 # The rendered command is one pipe: curl by name, IP fallback inside

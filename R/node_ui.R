@@ -1745,7 +1745,8 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
 }
 
 cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", node_class = "",
-                              rack_choices = character(0)) {
+                              rack_choices = character(0),
+                              group = "", group_choices = character(0)) {
   # Map the stored profile (node_class) to a dropdown selection — resolve
   # legacy tokens through the one normalizer; unknown values get the
   # "custom" free-text escape, never a silent reclassification.
@@ -1758,8 +1759,11 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", node_cla
   } else {
     "gpu"
   }
-  # Cluster is agent-populated (derived, never a file field) — the modal
-  # deliberately offers no cluster picker: the agent reports membership.
+  # Group assignment is operator-owned — the picker offers configured
+  # groups plus a custom escape; it writes the registry's cluster field,
+  # which collectors only fill when empty (assignment survives refresh).
+  grp_val <- if (nzchar(group) && group %in% group_choices) group
+             else if (nzchar(group)) "custom" else ""
   tagList(
     div(class = "cops-commission",
       textInput("edit_node_name", "Hostname",
@@ -1774,6 +1778,11 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", node_cla
                    choices = COPS_PROFILE_CHOICES,
                    selected = prof_val, width = "180px"),
       uiOutput("edit_ru_custom_profile"),
+      selectInput("edit_ru_group", "Group",
+                   choices = c("(none)" = "", group_choices,
+                               "Custom…" = "custom"),
+                   selected = grp_val, width = "180px"),
+      uiOutput("edit_ru_custom_group"),
       uiOutput("edit_ru_result")
     )
   )

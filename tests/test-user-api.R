@@ -19,7 +19,9 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_NOTIFY_DB = file.path(tmp, "notifications.sqlite"),
            COPS_AUDIT_LOG = file.path(tmp, "audit.log"),
            COPS_NOTIFICATIONS_CONFIG = "",
-           COPS_ENV = "test")
+           COPS_ENV = "test",
+           COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json"))
+writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))
 
 for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",

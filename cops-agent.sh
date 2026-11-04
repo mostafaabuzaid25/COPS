@@ -19,7 +19,7 @@
 #
 # The script internally handles: management-interface selection (real
 # prefix math — never /etc/hosts or route edits), bootstrap begin,
-# CA trust, claim, deterministic profile detection, package install,
+# CA trust, claim, profile assignment, package install,
 # enrollment, certificates, systemd, updater, first heartbeat, and
 # Jobs progress.
 #
@@ -843,12 +843,11 @@ if [ -z "$KEY" ]; then
 fi
 ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
 
-# Profile auto-detection runs AFTER the package install via
-# `cops-agent profile-detect` — the deterministic rules engine reads real
-# machine facts (sysfs/DMI/PCI/block capacity), never hostname patterns.
-# An explicit role (flag, claim-supplied, or /etc/cops-agent/profile
-# machine mark) always wins over detection; 'auto' resolves here.
-# Skipped on --upgrade/--migrate: the enrolled profile is authoritative.
+# Profiles are assignment-only — an explicit role (flag, claim-supplied,
+# or the /etc/cops-agent/profile machine mark) is applied verbatim and a
+# bare 'auto' means unassigned (generic collectors until the operator
+# assigns a role).  Skipped on --upgrade/--migrate: the enrolled profile
+# is authoritative.
 [ "$UPGRADE" != 1 ] && [ -z "$ROLE" ] && ROLE=auto
 
 # Already enrolled + running? nothing to do — unless this is an explicit
@@ -952,8 +951,7 @@ bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 # --force-reinstall: dev builds are republished under the SAME version —
 # "Requirement already satisfied" would otherwise keep stale code that
-# predates features the installer then invokes (profile-detect,
-# edgeconn pinning).  The wheels are tiny and dependency-free, so a
+# predates features the installer then invokes (edgeconn pinning).  The wheels are tiny and dependency-free, so a
 # reinstall is cheap and guarantees the node runs the published build.
 python3 -m pip install --upgrade --force-reinstall \
     "$AGENT_SPEC" "$UPDATER_SPEC" \
@@ -1018,29 +1016,12 @@ if [ "$UPGRADE" = 1 ]; then
     systemctl is-active --quiet cops-updater \
         || bst_die SERVICE_START "cops-updater not active after restart"
 elif [ -n "$ROLE" ]; then
-    # Deterministic profile detection — real machine facts, no hostname
-    # inference.  An explicit operator role always wins; 'auto' resolves
-    # to the detected profile and the evidence lands on the install Job.
+    # Assignment-only profiles — no detection.  An explicit operator
+    # role is applied verbatim; 'auto' means unassigned: the agent runs
+    # the generic collector surface until the operator assigns a role.
     if [ "$ROLE" = "auto" ]; then
-        bst_stage PROFILE_DETECTING "scanning machine facts"
-        _PDET="$(cops-agent profile-detect 2>/dev/null || echo '{}')"
-        eval "$(printf '%s' "$_PDET" | python3 -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    d = {}
-def _s(v):
-    v = str(v or "")
-    return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
-print("PDET_PROFILE=%s" % _s(d.get("detected_profile")))
-print("PDET_CONF=%s" % _s(d.get("confidence")))
-_b = d.get("candidates") or {}
-print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
-        [ -n "${PDET_PROFILE:-}" ] && ROLE="$PDET_PROFILE"
-        log "profile detected: ${PDET_PROFILE:-unknown} (${PDET_CONF:-?})"
-        bst_stage PROFILE_DETECTED \
-            "${PDET_PROFILE:-unknown} conf=${PDET_CONF:-?} ${PDET_EV:-}"
+        bst_stage PROFILE_UNASSIGNED \
+            "no operator assignment — generic collectors until assigned"
     fi
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled

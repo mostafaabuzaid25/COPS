@@ -226,10 +226,30 @@ no data-view grant receive an empty operational snapshot.
   per-user **and** per-source-IP in the auth-runtime sliding window
   (the limiter fails open on store errors — authorization already ran).
   Every response carries `X-Request-Id`, which also keys the JSONL
-  slow-log.  Dependency health (registry DB, auth runtime, collector
-  snapshot, notification outbox) and active limits are exposed to
-  `config:admin` at `GET /api/v1/metrics` and the Config → API Health
-  panel.
+  slow-log, plus `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`.  Dependency health (registry DB,
+  auth runtime, collector snapshot, notification outbox) and active
+  limits are exposed to `config:admin` at `GET /api/v1/metrics` and the
+  Config → API Health panel.
+- The `/api/v1` surface applies the **same session policy as the browser
+  restore path** (`cops_auth_session_context`), per request and in this
+  order: the root-owned auth-mode control file must read `NORMAL` —
+  `MAINTENANCE`, `LOCKDOWN`, a missing or corrupt file all answer
+  `503 auth_unavailable` + `Retry-After` (the API pauses with the login
+  page, and resumes without a restart when the file says `NORMAL`
+  again); the `X-COPS-Session` token must resolve to a live session row
+  (`401 unauthenticated`); an explicit non-`ALLOWED` `user_access` row
+  (an operator demoting the account to `PENDING`, or a ban) answers
+  `403 access_denied` naming the state — a session row stays `ACTIVE`
+  through a demotion, so this check is what stops a demoted account's
+  tokens from still reading or mutating through REST; only then is the
+  route capability evaluated (`403 forbidden`).  Service principals carry
+  no access row and are never denied by it; an unreadable auth store
+  fails closed.  Malformed percent-encoding in a query string is
+  `400 invalid_query`, never a 500.  Per-route metrics are keyed on the
+  route **template** (`GET /api/v1/assets/{id}`) and unmatched paths
+  share one bucket, so distinct ids or 404 probes cannot grow the
+  in-process metrics table.  Regression: `tests/test-api-auth-policy.R`.
 - SNMP credentials are reference-resolved: `snmp_assets.csv` carries only
   a `snmp_credential_ref`; community/SNMPv3 material lives solely in
   `site$snmp_creds_file` (root-owned `0600`) and reaches Net-SNMP through

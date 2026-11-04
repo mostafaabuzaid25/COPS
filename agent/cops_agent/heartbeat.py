@@ -186,22 +186,23 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
                 addrs.append(a["address"])
     return {
         "agent_id": ident.get("agent_id"),
-        # Profile dimensions are reported distinctly — hardware-detected,
-        # effective, configured/locked, and the source that picked the
-        # effective value (auto_detection vs operator_lock).
+        # Profile dimensions: effective, configured (operator-assigned),
+        # and the source that picked the effective value.  There is no
+        # detection anymore — detected/detector/detection fields emit
+        # empty values so old management-side consumers still parse.
         "profile": cfg.profile,
         "profile_effective": cfg.profile,
-        "detected_profile": getattr(cfg, "detected_profile", ""),
-        "hardware_profile": getattr(cfg, "detected_profile", ""),
+        "detected_profile": "",
+        "hardware_profile": "",
         "configured_profile": getattr(cfg, "configured_profile", ""),
         "profile_mode": getattr(cfg, "profile_mode", "auto"),
-        "profile_source": getattr(cfg, "profile_source", "auto_detection"),
+        "profile_source": getattr(cfg, "profile_source", "unassigned"),
         "profile_previous": getattr(cfg, "profile_previous", ""),
-        "detector_schema": getattr(cfg, "detector_schema", 0),
-        "operational_role": getattr(cfg, "operational_role", ""),
-        "detection_confidence": getattr(cfg, "detection_confidence", ""),
-        "detection_evidence": getattr(cfg, "detection_evidence", {}),
-        "detection_gpu": getattr(cfg, "detection_gpu", {}),
+        "detector_schema": 0,
+        "operational_role": getattr(cfg, "configured_profile", ""),
+        "detection_confidence": "",
+        "detection_evidence": {},
+        "detection_gpu": {},
         "network_facts": (cfg.refresh_mgmt_route_facts()
                           if hasattr(cfg, "refresh_mgmt_route_facts")
                           else getattr(cfg, "network_facts", {})),

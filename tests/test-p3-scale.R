@@ -17,7 +17,9 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_CACHE_DIR = tmp,
            COPS_AUTH_DB = file.path(tmp, "auth.sqlite"),
            COPS_SUPERUSERS = "ops",
-           COPS_JOB_DB = file.path(tmp, "jobs.sqlite"))
+           COPS_JOB_DB = file.path(tmp, "jobs.sqlite"),
+           COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json"))
+writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))
 
 for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",
@@ -27,6 +29,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "api/routes_node_domains.R", "api/routes_workloads.R",
             "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
+cops_auth_init_db()
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 expect_equal <- function(actual, expected, message) {

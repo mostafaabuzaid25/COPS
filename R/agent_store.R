@@ -1875,7 +1875,7 @@ cops_agent_update_active_job <- function(asset_id, desired_version = NULL,
 COPS_AGENT_INSTALL_STAGES <- c(
   "WAITING_FOR_NODE", "BOOTSTRAP_STARTED", "TRUST_VERIFIED",
   "NETWORK_VALIDATING", "NETWORK_SELECTED",
-  "PROFILE_DETECTING", "PROFILE_DETECTED",
+  "PROFILE_UNASSIGNED",
   "PREFLIGHT_COMPLETE", "PACKAGES_INSTALLING", "PACKAGES_INSTALLED",
   "ENROLLING", "CERTIFICATE_ISSUED", "SERVICES_CONFIGURED",
   "SERVICES_STARTED", "HEARTBEAT_WAITING", "VERIFYING", "COMPLETED")
@@ -2618,4 +2618,89 @@ cops_agent_install_retry <- function(job_id, actor = "") {
     job_id = job_id, request_id = job$request_id, attempt = attempt,
     command = if (isTRUE(cmd$ok)) cmd$command else "",
     version = version, role = role))
+}
+
+# --- Manual group assignment ----------------------------------------------
+# Operator-assigned group membership ("baremetal", chassis groups, custom).
+# Writes `assets.cluster` + the per-row `inventory_rows.cluster` projection.
+# The live-sync upsert only fills `cluster` when the cell is EMPTY
+# (identity_registry.R asset upsert), so a manual assignment survives
+# collector refreshes; clearing ("") hands authority back to agent/Slurm.
+cops_agent_set_group <- function(asset_id, group, actor = "operator") {
+  aid <- trimws(cops_or_dash(asset_id, ""))
+  if (!nzchar(aid)) return(list(ok = FALSE, error = "missing asset_id"))
+  grp <- trimws(cops_or_dash(group, ""))
+  if (nchar(grp) > 64L || grepl("[^A-Za-z0-9._-]", grp))
+    return(list(ok = FALSE,
+                error = "group must be 1-64 chars: letters, digits, '.', '_', '-'"))
+  con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                  error = function(e) NULL)
+  if (is.null(con)) return(list(ok = FALSE, error = "registry unavailable"))
+  on.exit(cops_registry_close(con), add = TRUE)
+  tryCatch(DBI::dbExecute(con, "PRAGMA busy_timeout = 60000"),
+           error = function(e) NULL)
+  found <- cops_registry_query(con,
+    "SELECT asset_id FROM assets WHERE asset_id = ? LIMIT 1",
+    list(aid))
+  if (!nrow(found)) return(list(ok = FALSE, error = paste0("unmatched: ", aid)))
+  now <- cops_registry_now()
+  # `''` not NULL — the fill-empty collector guard checks nzchar() either
+  # way, and a NULL param breaks dbBind's parameter-length check.
+  cops_registry_exec(con,
+    "UPDATE assets SET cluster = ?, updated_at = ? WHERE asset_id = ?",
+    list(grp, now, aid))
+  tryCatch(cops_registry_exec(con,
+    "UPDATE inventory_rows SET cluster = ? WHERE asset_id = ?",
+    list(grp, aid)), error = function(e) NULL)
+  tryCatch(cops_audit_log("group_assign",
+    actor = actor, resource = aid, result = "success",
+    detail = if (nzchar(grp)) grp else "(unassigned)"), error = function(e) NULL)
+  list(ok = TRUE, asset_id = aid, group = grp)
+}
+
+#' Group vocabulary for assignment pickers — union of configured groups
+#' (clusters.json) and groups already in use on assets.  Sorted, deduped.
+cops_group_choices <- function() {
+  cfg <- tryCatch(cops_load_clusters(), error = function(e) NULL)
+  cfg_names <- names(cfg$clusters %||% list())
+  in_use <- tryCatch(cops_asset_clusters(), error = function(e) character(0))
+  sort(unique(c(cfg_names, in_use)))
+}
+
+#' Resolve an asset's group state by hostname — used by the layout modal
+#' to show the current assignment and to key the write on save.
+cops_asset_group_lookup <- function(hostname, con = NULL) {
+  own <- is.null(con)
+  if (own) {
+    con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                    error = function(e) NULL)
+    if (is.null(con)) return(list(asset_id = "", cluster = ""))
+  }
+  on.exit(if (own) cops_registry_close(con), add = TRUE)
+  hn <- trimws(cops_or_dash(hostname, ""))
+  df <- tryCatch(cops_registry_query(con,
+    "SELECT asset_id, COALESCE(cluster,'') cluster FROM assets
+      WHERE canonical_hostname = ? OR inventory_name = ?
+         OR os_hostname = ? OR agent_id = ?
+      ORDER BY updated_at DESC LIMIT 1",
+    list(hn, hn, hn, hn)), error = function(e) NULL)
+  if (is.null(df) || !nrow(df)) return(list(asset_id = "", cluster = ""))
+  list(asset_id = as.character(df$asset_id[1L]),
+       cluster = as.character(df$cluster[1L]))
+}
+
+#' Batch group assignment — patch-assign a set of assets to a group.
+#' Per-asset failures are collected, never silently dropped.
+cops_group_assign_apply <- function(member_ids, group, actor = "operator") {
+  ids <- unique(trimws(c(member_ids %||% character(0))))
+  ids <- ids[nzchar(ids)]
+  if (!length(ids)) return(list(ok = FALSE, error = "no members selected"))
+  ok <- 0L; errs <- character(0)
+  for (aid in ids) {
+    r <- cops_agent_set_group(aid, group, actor = actor)
+    if (isTRUE(r$ok)) ok <- ok + 1L
+    else errs <- c(errs, sprintf("%s: %s", aid, cops_or_dash(r$error, "?")))
+  }
+  list(ok = ok > 0L || !length(errs), assigned = ok,
+       failed = length(errs), errors = errs)
 }

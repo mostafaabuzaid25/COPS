@@ -137,15 +137,34 @@ cops_api_workloads_policies_save <- function(params, actor, ctx, captures) {
   cops_workload_respond(cops_svc_workload_policies_save(cfg, actor), ctx)
 }
 
+#' POST payload for the finding actions: a JSON body is the REST contract
+#' (`{"note": ...}` / `{"until": ...}`); query parameters remain accepted
+#' for internal dispatch callers.  Body fields win.  Returns the merged
+#' list, or the cops_bad_body marker so the caller answers 400 instead of
+#' silently acting without the operator's note/deadline.
+.cops_workload_post_params <- function(params, ctx) {
+  body <- if (exists("cops_api_body", mode = "function") && !is.null(ctx$req))
+    cops_api_body(ctx$req) else list()
+  if (inherits(body, "cops_bad_body")) return(body)
+  if (!is.list(body)) body <- list()
+  utils::modifyList(params %||% list(), body)
+}
+
+.cops_workload_bad_body <- function(body, ctx)
+  cops_api_error(ctx, 400L, "invalid_request",
+                 sprintf("malformed JSON body: %s", body$.__parse_error))
+
 cops_api_workloads_finding_ack <- function(params, actor, ctx, captures) {
-  res <- cops_svc_workload_finding_ack(captures[1L],
-                                       params$note, actor)
+  p <- .cops_workload_post_params(params, ctx)
+  if (inherits(p, "cops_bad_body")) return(.cops_workload_bad_body(p, ctx))
+  res <- cops_svc_workload_finding_ack(captures[1L], p$note, actor)
   cops_workload_respond(res, ctx)
 }
 
 cops_api_workloads_finding_suppress <- function(params, actor, ctx, captures) {
-  res <- cops_svc_workload_finding_suppress(captures[1L], params$until,
-                                            actor)
+  p <- .cops_workload_post_params(params, ctx)
+  if (inherits(p, "cops_bad_body")) return(.cops_workload_bad_body(p, ctx))
+  res <- cops_svc_workload_finding_suppress(captures[1L], p$until, actor)
   cops_workload_respond(res, ctx)
 }
 

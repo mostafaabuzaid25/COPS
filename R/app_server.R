@@ -2278,6 +2278,13 @@ server <- function(input, output, session) {
     else NULL
   })
 
+  output$edit_ru_custom_group <- renderUI({
+    if (identical(input$edit_ru_group, "custom"))
+      textInput("edit_ru_group_custom", "Custom group",
+                placeholder = "e.g. baremetal, dgx-pods", width = "180px")
+    else NULL
+  })
+
   # RU control swaps to a bay selector for vertical zero-U PDUs — only
   # the four explicit bays 1.1-1.4 are valid (never auto-assigned).
   edit_ru_u_init <- reactiveVal("1")
@@ -2472,12 +2479,15 @@ server <- function(input, output, session) {
     slot <- find_node_rack_slot(data, node)
     layout <- rack_layout()
     rack_opts <- cops_rack_choices(layout)
+    grp_opts <- cops_group_choices()
+    grp_cur <- cops_asset_group_lookup(node)
     if (is.null(slot)) {
       showModal(modalDialog(
         title = sprintf("Add to rack: %s", node),
         size = "s",
         easyClose = TRUE,
-        cops_edit_ru_modal(node, "", 1, 2, "server", "", rack_opts),
+        cops_edit_ru_modal(node, "", 1, 2, "server", "", rack_opts,
+                           grp_cur$cluster, grp_opts),
         footer = tagList(
           modalButton("Cancel"),
           cops_action_button("edit_ru_save", "Save", class = "btn btn-success")
@@ -2490,12 +2500,18 @@ server <- function(input, output, session) {
       updateNumericInput(session, "edit_ru_height", value = 2)
       updateSelectInput(session, "edit_ru_profile",
                         choices = COPS_PROFILE_CHOICES, selected = "gpu")
+      updateSelectInput(session, "edit_ru_group",
+        choices = c("(none)" = "", grp_opts, "Custom…" = "custom"),
+        selected = if (nzchar(grp_cur$cluster) &&
+                       grp_cur$cluster %in% grp_opts) grp_cur$cluster
+                   else if (nzchar(grp_cur$cluster)) "custom" else "")
     } else {
       showModal(modalDialog(
         title = sprintf("Edit layout: %s", node),
         size = "s",
         easyClose = TRUE,
-        cops_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$node_class, rack_opts),
+        cops_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$node_class, rack_opts,
+                           grp_cur$cluster, grp_opts),
         footer = tagList(
           modalButton("Cancel"),
           cops_action_button("edit_ru_save", "Save", class = "btn btn-success")
@@ -2518,6 +2534,11 @@ server <- function(input, output, session) {
       else "gpu"
       updateSelectInput(session, "edit_ru_profile",
                         choices = COPS_PROFILE_CHOICES, selected = prof_val)
+      updateSelectInput(session, "edit_ru_group",
+        choices = c("(none)" = "", grp_opts, "Custom…" = "custom"),
+        selected = if (nzchar(grp_cur$cluster) &&
+                       grp_cur$cluster %in% grp_opts) grp_cur$cluster
+                   else if (nzchar(grp_cur$cluster)) "custom" else "")
     }
   })
 
@@ -2619,11 +2640,29 @@ server <- function(input, output, session) {
         cops_or_dash(res$error, "Could not update inventory.")))
       return()
     }
+    # Group assignment — registry write separate from the file-column
+    # mutation: `cluster` is derived, never a racks.csv field.  Manual
+    # assignment survives refresh (collectors only fill empty cells).
+    new_group <- cops_or_dash(input$edit_ru_group, "")
+    if (identical(new_group, "custom"))
+      new_group <- trimws(cops_or_dash(input$edit_ru_group_custom, ""))
+    grp_note <- ""
+    lk <- cops_asset_group_lookup(new_name)
+    if (!nzchar(lk$asset_id)) {
+      if (nzchar(new_group))
+        grp_note <- " — group not saved: asset not registered"
+    } else {
+      gres <- cops_agent_set_group(lk$asset_id, new_group,
+        actor = cops_or_dash(session_user(), "operator"))
+      if (!isTRUE(gres$ok))
+        grp_note <- sprintf(" — group not saved: %s",
+                            cops_or_dash(gres$error, "write failed"))
+    }
     layout_trigger(layout_trigger() + 1)
     removeModal()
     inventory_csv_warn(res)
     loc <- if (is_pdu) sprintf("bay %s", new_ru) else sprintf("U%d", new_ru)
-    showNotification(sprintf("Saved %s: %s %s (%dU, %s)", new_name, new_rack, loc, new_height, new_profile),
+    showNotification(sprintf("Saved %s: %s %s (%dU, %s)%s", new_name, new_rack, loc, new_height, new_profile, grp_note),
                      type = "message", duration = 3)
   })
 
@@ -9663,6 +9702,58 @@ server <- function(input, output, session) {
     req(session_capability_cached("*"))
     NULL
   })
+
+  # --- Config: chassis group patch-assign (ga_hw_*) -------------------------
+  # Bulk-assign assets to a hardware group from the chassis-groups panel.
+  # Same write path as the layout modal — cops_agent_set_group on the
+  # registry's derived `cluster` cell (survives refresh; empty = hand back).
+
+  observe({
+    # Re-populate when the section mounts — update messages sent before
+    # the chassis panel binds are dropped client-side.
+    admin_section_key()
+    req(session_capability_cached("*"))
+    updateSelectizeInput(session, "ga_hw_members", server = TRUE,
+      choices = tryCatch(cops_asset_picker_choices(),
+                         error = function(e) character(0)))
+    updateSelectInput(session, "ga_hw_group",
+      choices = c("(unassign)" = "",
+                  tryCatch(cops_group_choices(), error = function(e) character(0)),
+                  "Custom…" = "custom"))
+  })
+
+  output$ga_hw_custom_ui <- renderUI({
+    if (identical(input$ga_hw_group, "custom"))
+      textInput("ga_hw_custom", "Custom group",
+                placeholder = "e.g. baremetal", width = "160px")
+    else NULL
+  })
+
+  output$ga_hw_result <- renderUI(NULL)
+
+  observeEvent(input$ga_hw_apply, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    grp <- cops_or_dash(input$ga_hw_group, "")
+    if (identical(grp, "custom"))
+      grp <- trimws(cops_or_dash(input$ga_hw_custom, ""))
+    res <- cops_group_assign_apply(input$ga_hw_members, grp,
+      actor = cops_or_dash(session_user(), "operator"))
+    if (!isTRUE(res$ok) && !isTRUE(res$assigned > 0)) {
+      output$ga_hw_result <- renderUI(div(class = "cops-commission-error",
+        cops_or_dash(res$error, paste(res$errors, collapse = "; "))))
+      return()
+    }
+    output$ga_hw_result <- renderUI(
+      if (isTRUE(res$failed > 0)) div(class = "cops-commission-error",
+        sprintf("%d assigned; %d failed: %s", res$assigned, res$failed,
+                paste(res$errors, collapse = "; ")))
+      else NULL)
+    showNotification(sprintf("Group %s: %d asset(s) assigned",
+      if (nzchar(grp)) grp else "(unassigned)", res$assigned),
+      type = "message", duration = 3)
+    layout_trigger(layout_trigger() + 1)
+  }, ignoreInit = TRUE)
 
   # --- Config: add/edit cluster ---------------------------------------------
 

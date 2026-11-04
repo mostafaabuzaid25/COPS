@@ -936,12 +936,11 @@ if [ -z "$KEY" ]; then
 fi
 ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
 
-# Profile auto-detection runs AFTER the package install via
-# `cops-agent profile-detect` — the deterministic rules engine reads real
-# machine facts (sysfs/DMI/PCI/block capacity), never hostname patterns.
-# An explicit role (flag, claim-supplied, or /etc/cops-agent/profile
-# machine mark) always wins over detection; 'auto' resolves here.
-# Skipped on --upgrade/--migrate: the enrolled profile is authoritative.
+# Profiles are assignment-only — an explicit role (flag, claim-supplied,
+# or the /etc/cops-agent/profile machine mark) is applied verbatim and a
+# bare 'auto' means unassigned (generic collectors until the operator
+# assigns a role).  Skipped on --upgrade/--migrate: the enrolled profile
+# is authoritative.
 [ "$UPGRADE" != 1 ] && [ -z "$ROLE" ] && ROLE=auto
 
 # Already enrolled + running? nothing to do — unless this is an explicit
@@ -1296,8 +1295,7 @@ bst_stage PACKAGES_INSTALLING "pip install $AGENT_SPEC $UPDATER_SPEC"
 log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
 # --force-reinstall: dev builds are republished under the SAME version —
 # "Requirement already satisfied" would otherwise keep stale code that
-# predates features the installer then invokes (profile-detect,
-# edgeconn pinning).  The wheels are tiny and dependency-free, so a
+# predates features the installer then invokes (edgeconn pinning).  The wheels are tiny and dependency-free, so a
 # reinstall is cheap and guarantees the node runs the published build.
 # Capture pip output and echo through our own stdout — fleet wrappers
 # (xdsh ... 2>/dev/null) otherwise hide pip's stderr, which once
@@ -1410,8 +1408,8 @@ chmod 600 /etc/cops-agent/pip-repo.conf
 #    writes the systemd units and pip-repo.conf and mints the mTLS
 #    identity — enrollment stays invisible to the operator.
 #    --upgrade skips enrollment — the existing identity and cert are
-#    authoritative; the profile is NOT: it is re-detected and reconciled
-#    under the new detector below (identity/profile separation, Part J).
+#    authoritative; the profile re-resolves from the configured
+#    assignment (or last persisted effective) under the new build.
 if [ "$UPGRADE" = 1 ]; then
     log "upgrading in place (enrollment preserved)"
     "$AGENT_BIN" units || :                 # refresh unit files only
@@ -1470,9 +1468,10 @@ if [ "$UPGRADE" = 1 ]; then
         || bst_die SERVICE_START "cops-agent not active after restart"
     systemctl is-active --quiet cops-updater \
         || bst_die SERVICE_START "cops-updater not active after restart"
-    # Profile lifecycle is independent of the package upgrade (Part J):
-    # detection re-runs under the new detector and reconciles the
-    # effective profile — identity stays untouched, no re-enrollment.
+    # Profile lifecycle is independent of the package upgrade: the new
+    # agent re-resolves its effective profile from the configured
+    # assignment (or the persisted last-effective value) — identity
+    # stays untouched, no re-enrollment, no detection.
     _PREC="$("$AGENT_BIN" profile-reconcile 2>/dev/null || echo '{}')"
     eval "$(printf '%s' "$_PREC" | python3 -c '
 import json, sys
@@ -1483,47 +1482,24 @@ except Exception:
 def _s(v):
     v = str(v or "")
     return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
-print("PREC_MODE=%s" % _s(d.get("profile_mode")))
-print("PREC_DET=%s" % _s(d.get("detected_profile")))
+print("PREC_CFG=%s" % _s(d.get("configured_profile")))
+print("PREC_SRC=%s" % _s(d.get("profile_source")))
 print("PREC_EFF=%s" % _s(d.get("effective_profile")))' 2>/dev/null)"
-    log "profile mode: ${PREC_MODE:-auto}"
-    log "profile detected: ${PREC_DET:-unknown}"
+    log "profile configured: ${PREC_CFG:-unassigned} (${PREC_SRC:-?})"
     log "profile effective: ${PREC_EFF:-unknown}"
 elif [ -n "$ROLE" ]; then
-    # Deterministic profile detection — real machine facts, no hostname
-    # inference.  An explicit operator role always wins; 'auto' STAYS
-    # auto: detection is informational evidence, never a config lock
-    # (Part J).  `cops-agent setup auto` writes profile_mode: auto and
-    # the effective profile lives in /var/lib/cops-agent/profile-state.json.
+    # Assignment-only profiles — no detection.  An explicit operator
+    # role is applied verbatim; 'auto' means unassigned: the agent runs
+    # the generic collector surface until the operator assigns a role.
     if [ "$ROLE" = "auto" ]; then
-        bst_stage PROFILE_DETECTING "scanning machine facts"
-        _PDET="$("$AGENT_BIN" profile-detect 2>/dev/null || echo '{}')"
-        eval "$(printf '%s' "$_PDET" | python3 -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    d = {}
-def _s(v):
-    v = str(v or "")
-    return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
-print("PDET_PROFILE=%s" % _s(d.get("detected_profile")))
-print("PDET_EFF=%s" % _s(d.get("effective_profile") or
-                          d.get("detected_profile")))
-print("PDET_CONF=%s" % _s(d.get("confidence")))
-_b = d.get("candidates") or {}
-print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
-        log "profile mode: auto"
-        log "profile detected: ${PDET_PROFILE:-unknown} (${PDET_CONF:-?})"
-        log "profile effective: ${PDET_EFF:-unknown}"
-        bst_stage PROFILE_DETECTED \
-            "${PDET_PROFILE:-unknown} conf=${PDET_CONF:-?} ${PDET_EV:-}"
+        bst_stage PROFILE_UNASSIGNED \
+            "no operator assignment — generic collectors until assigned"
     fi
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled
     # and `cops-agent setup <role> --enrollment-token <enr-*>` finishes it.
-    # Registration is identity-only: it carries detected/effective profile
-    # as evidence, never as an enrollment role (Part J).
+    # Registration is identity-only: it carries the effective profile as
+    # evidence, never as an enrollment role (Part J).
     ENR_ARGS=()
     [ -n "$ENROLL_TOKEN" ] && ENR_ARGS=(--enrollment-token "$ENROLL_TOKEN")
     if [ -z "$ENROLL_TOKEN" ]; then

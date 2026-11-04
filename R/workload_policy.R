@@ -970,11 +970,16 @@ cops_workload_finding_suppress <- function(finding_id, actor, until,
     on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
   }
   cops_workload_init_db(con)
-  until_t <- if (inherits(until, "POSIXct")) until else
-    suppressWarnings(as.POSIXct(as.character(until), tz = "UTC",
+  # A missing/empty/unparseable deadline is an invalid request, not a
+  # crash: NULL/character(0) reached `if (is.na(<length-0>))`, and a free
+  # text value made as.POSIXct() error — both 500'd the route.
+  until_t <- if (inherits(until, "POSIXct")) until[1L] else
+    tryCatch(suppressWarnings(as.POSIXct(
+      as.character(until %||% NA_character_)[1L], tz = "UTC",
       tryFormats = c("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%SZ",
-                     "%Y-%m-%d %H:%M:%S")))
-  if (is.na(until_t)) return(FALSE)
+                     "%Y-%m-%d %H:%M:%S"))),
+      error = function(e) as.POSIXct(NA))
+  if (!length(until_t) || is.na(until_t)) return(FALSE)
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   n <- DBI::dbExecute(con, paste0(
     "UPDATE workload_findings SET state = 'suppressed', ",

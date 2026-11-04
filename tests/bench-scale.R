@@ -57,7 +57,9 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_JOB_DB = file.path(tmp, "jobs.sqlite"),
            COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_COLLECTION_FILE = file.path(tmp, "collection", "merged",
-                                            "all.json"))
+                                            "all.json"),
+           COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json"))
+writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))
 
 for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "auth_sessions.R", "auth_identity.R", "auth_permissions.R",
@@ -69,6 +71,7 @@ for (f in c("utils.R", "site.R", "auth_config.R", "auth_storage.R",
             "collect.R",
             "inventory_live_sync.R"))
   source(file.path(repo, "R", f))
+cops_auth_init_db()
 
 cops_jobs_kick <- function() invisible(FALSE)
 cops_start_background <- function(command, out, err, pidfile) FALSE

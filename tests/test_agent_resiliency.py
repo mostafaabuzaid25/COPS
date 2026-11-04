@@ -580,12 +580,12 @@ class TestStagedRollout(unittest.TestCase):
         self.assertEqual(rec["reason"], "package_not_found")
 
     def test_profile_reconciliation_gate(self):
-        # G12: detected != effective in auto mode MUST NOT complete.
+        # A reconcile that resolves no effective profile at all MUST
+        # NOT complete — the node would report an unverifiable state.
         make_site(self.site, "1.1.0.dev17")
         runner = FakeRunner(
             self.wheel, self.site,
-            profile_json={"detected_profile": "storage",
-                          "effective_profile": "cpu",
+            profile_json={"effective_profile": "",
                           "profile_mode": "auto"})
         rec = self._run(runner)
         self.assertEqual(rec["state"], "failed", rec)
@@ -626,9 +626,8 @@ class TestStagedRollout(unittest.TestCase):
         self.assertEqual(installs, [],
                          "ALREADY_CURRENT must never invoke pip install")
         # Profile reconciliation still ran — the job carries the
-        # detected/effective result even when no package changed.
+        # resolved effective profile even when no package changed.
         self.assertTrue(runner.has("profile-reconcile"))
-        self.assertEqual(rec.get("profile_detected"), "cpu")
         self.assertEqual(rec.get("profile_effective"), "cpu")
         # The stage journal records ALREADY_CURRENT honestly.
         with open(os.path.join(self.jobs, "req-1.log")) as fh:
@@ -657,13 +656,11 @@ class TestStagedRollout(unittest.TestCase):
                                        import_check=False)
         self.assertEqual(post["state"], "healthy", post)
 
-    def test_legacy_auto_profile_state_reset(self):
-        # req 12/28: stale schema-1 state (the Matrox-era gpu false
-        # positive) is dropped at PROFILE_STATE_RESET — identity and
-        # history keys survive, detection-derived keys are cleared.
-        make_site(self.site, "1.1.0.dev17",
-                  tamper={"cops_agent/profile_detect.py":
-                          b"DETECTOR_SCHEMA_VERSION = 1\n"})
+    def test_legacy_detection_state_is_inert(self):
+        # Detection-era state (schema/detected keys) survives untouched
+        # — the new agent ignores it and resolves its profile from the
+        # assignment or the persisted effective value.
+        make_site(self.site, "1.1.0.dev17")
         with open(os.path.join(self.state, "profile-state.json"),
                   "w") as fh:
             json.dump({"mode": "auto", "detected": "gpu",
@@ -672,56 +669,45 @@ class TestStagedRollout(unittest.TestCase):
         runner = FakeRunner(self.wheel, self.site)
         rec = self._run(runner)
         self.assertEqual(rec["state"], "success", rec)
-        self.assertTrue(rec.get("profile_state_reset"), rec)
+        self.assertFalse(rec.get("profile_state_reset"), rec)
         self.assertEqual(rec.get("profile_reset_reason"),
-                         "detector_v2_false_bmc_graphics_fix")
-        self.assertEqual(rec.get("profile_change_reason"),
-                         "detector_v2_false_bmc_graphics_fix")
-        self.assertEqual(rec.get("profile_old"), "gpu")
-        self.assertEqual(rec.get("profile_detected"), "cpu")
+                         "assignment_only_no_detection")
         self.assertEqual(rec.get("profile_effective"), "cpu")
-        # The persisted state kept identity/history but dropped the
-        # stale detection result.
+        # The persisted state is not rewritten — stale detector keys are
+        # inert baggage the new resolver simply never reads.
         with open(os.path.join(self.state, "profile-state.json")) as fh:
             st = json.load(fh)
-        self.assertEqual(st.get("detector_schema"), 2)
-        self.assertNotIn("detected", st)
-        self.assertNotIn("effective", st)
         self.assertEqual(st.get("legacy_auto_profile"), "gpu")
 
-    def test_locked_profile_never_reset(self):
-        # req 13: profile_mode: locked is operator intent — the reset
-        # stage preserves it and still reports the detected value.
+    def test_locked_profile_recorded(self):
+        # profile_mode: locked is operator intent — the reconcile stage
+        # records the effective profile and never touches state.
         make_site(self.site, "1.1.0.dev17")
         with open(self.config, "w") as fh:
             fh.write("profile_mode: locked\nprofile: cluster-login\n")
         runner = FakeRunner(
             self.wheel, self.site,
-            profile_json={"detected_profile": "gpu",
-                          "effective_profile": "cluster-login",
+            profile_json={"effective_profile": "cluster-login",
+                          "configured_profile": "cluster-login",
                           "profile_mode": "locked",
-                          "detector_schema": 2})
+                          "profile_source": "operator_lock"})
         rec = self._run(runner)
         self.assertEqual(rec["state"], "success", rec)
-        self.assertFalse(rec.get("profile_state_reset"), rec)
-        self.assertEqual(rec.get("profile_reset_reason"),
-                         "locked_profile_preserved")
         self.assertEqual(rec.get("profile_effective"), "cluster-login")
-        self.assertEqual(rec.get("profile_detected"), "gpu")
+        self.assertEqual(rec.get("profile_source"), "operator_lock")
 
-    def test_profile_schema_stale_fails(self):
-        # req 29: a reconcile that reports an older detector schema
-        # than the installed detector is NOT complete.
+    def test_reconcile_without_schema_succeeds(self):
+        # There is no detector schema to go stale — a reconcile that
+        # reports only the resolved profile completes normally.
         make_site(self.site, "1.1.0.dev17")
         runner = FakeRunner(
             self.wheel, self.site,
-            profile_json={"detected_profile": "cpu",
-                          "effective_profile": "cpu",
+            profile_json={"effective_profile": "cpu",
                           "profile_mode": "auto",
-                          "detector_schema": 1})
+                          "profile_source": "unassigned"})
         rec = self._run(runner)
-        self.assertEqual(rec["state"], "failed", rec)
-        self.assertEqual(rec["reason"], "profile_schema_stale")
+        self.assertEqual(rec["state"], "success", rec)
+        self.assertEqual(rec.get("profile_effective"), "cpu")
 
 
 class TestReleaseImmutability(unittest.TestCase):
