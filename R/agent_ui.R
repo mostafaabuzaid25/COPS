@@ -364,31 +364,38 @@ cops_agent_ui <- function(id) {
             # Admin Center: compact health strip — each count is a
             # clickable filter chip that drives the Status select's
             # existing bound filter (flag OFF renders NULL).
-            shiny::uiOutput(ns("fleet_health")),
+            # Primary action first: the search field is the 80% path
+            # (find an agent).  Health chips are the quick status filter;
+            # the three selects live behind progressive disclosure — the
+            # Status select stays mounted (chips write to it) but hidden
+            # until the operator asks for advanced filters.
             shiny::div(class = "cops-agent-fleet-filters",
               shiny::div(class = "cops-agent-fleet-search",
-                shiny::textInput(ns("fleet_search"), "Search",
+                shiny::textInput(ns("fleet_search"), "Search fleet",
                   placeholder = "Hostname, alias, BMC IP, Slurm name, asset ID…")),
-              shiny::div(class = "cops-agent-fleet-filter",
-                shiny::selectInput(
-                  ns("fleet_state"), "Status",
-                  choices = c("All", "Healthy", "Offline", "Stale",
-                              "Update Available", "Updating",
-                              "Update Failed", "Certificate Expiring",
-                              "Enrollment Pending"))),
-              shiny::div(class = "cops-agent-fleet-filter",
-                shiny::selectInput(
-                  ns("fleet_profile"), "Profile",
-                  # Values are the raw profile keys the API filters on;
-                  # labels stay human-facing.
-                  choices = stats::setNames(
-                    c("", COPS_AGENT_PROFILES),
-                    c("All", vapply(COPS_AGENT_PROFILES,
-                                    cops_agent_profile_label,
-                                    character(1)))))),
-              shiny::div(class = "cops-agent-fleet-filter",
-                shiny::selectInput(
-                  ns("fleet_cluster"), "Cluster", choices = "All"))),
+              shiny::tags$details(class = "cops-agent-filters-adv",
+                shiny::tags$summary("Filters"),
+                shiny::div(class = "cops-agent-fleet-filter",
+                  shiny::selectInput(
+                    ns("fleet_state"), "Status",
+                    choices = c("All", "Healthy", "Offline", "Stale",
+                                "Update Available", "Updating",
+                                "Update Failed", "Certificate Expiring",
+                                "Enrollment Pending"))),
+                shiny::div(class = "cops-agent-fleet-filter",
+                  shiny::selectInput(
+                    ns("fleet_profile"), "Profile",
+                    # Values are the raw profile keys the API filters on;
+                    # labels stay human-facing.
+                    choices = stats::setNames(
+                      c("", COPS_AGENT_PROFILES),
+                      c("All", vapply(COPS_AGENT_PROFILES,
+                                      cops_agent_profile_label,
+                                      character(1)))))),
+                shiny::div(class = "cops-agent-fleet-filter",
+                  shiny::selectInput(
+                    ns("fleet_cluster"), "Cluster", choices = "All")))),
+            shiny::uiOutput(ns("fleet_health")),
             shiny::uiOutput(ns("fleet_summary")),
             shiny::div(`data-update-input` = ns("row_update"),
                        `data-profile-input` = ns("profile_set"),
