@@ -149,6 +149,9 @@ COPS_R_SOURCES <- c(
 # rack-name validation, save-preview diff, snapshot conflict contract —
 # pure functions, writes still funnel through cops_inventory_mutate().
 "R/inventory_edit.R",
+# lib_dir -> replica state offload: sqlite copies via the online backup
+# API (WAL-consistent) + rsync mirror of the rest — writers stay local.
+"R/state_offload.R",
 # Paginated read API + instrumentation — served in-process by the Shiny
 # request handler (ui(req)) so browser reads never spawn subprocesses.
 "R/pagination.R",

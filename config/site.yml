@@ -34,6 +34,13 @@ notify_snapshot: /var/cache/cops-hpc-ops/notify-prev-snapshot.rds
 ipmi_cycle_file: /etc/cops-hpc-ops/collection/cycle_min
 slurm_head_example: cluster-head
 lib_dir: /var/lib/cops
+# Local-authoritative state + replica offload. When enabled, lib_dir
+# lives on the node's own filesystem and cops-refresh publishes a
+# consistent copy (sqlite via the online backup API, rest via rsync) to
+# state_replica_dir — the shared path a standby seeds from on promotion.
+state_offload: no
+state_replica_dir: ""
+state_offload_interval_s: 120
 agent_port: 3835
 agent_registry: /var/lib/cops/agent-registry.sqlite
 agent_telemetry_push: yes

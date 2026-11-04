@@ -146,6 +146,21 @@ run_workload_cycle() {
   ) 200>"$WORKLOAD_LOCK" &
 }
 
+# Local-authoritative state -> replica offload: sqlite files copy via the
+# online backup API, the rest of lib_dir mirrors to state_replica_dir.
+# Detached under its own flock so a slow NFS publish can never block the
+# node, SNMP, or workload cycles; overlapping ticks collapse and the R
+# side self-gates on state_offload_interval_s.
+OFFLOAD_LOCK="${COPS_OFFLOAD_LOCK:-/run/cops-state-offload.lock}"
+OFFLOAD_LOG="${COPS_OFFLOAD_LOG:-/var/log/cops-hpc-ops/state-offload.log}"
+
+run_offload_cycle() {
+  (
+    flock -n 200 || exit 0
+    "$BASE/bin/cops-collect" state-offload >>"$OFFLOAD_LOG" 2>&1
+  ) 200>"$OFFLOAD_LOCK" &
+}
+
 # Start eligible for a node cycle immediately: the run_node_cycle guard
 # already defers when state/agent.json is fresher than NODE_INTERVAL, so a
 # restart after a fresh sweep costs nothing — while a restart with STALE
@@ -257,6 +272,9 @@ run_cycle() {
   run_snmp_cycle
   # Login-node workload sampling is likewise detached under its own lock.
   run_workload_cycle
+  # State replica publish is detached too — a slow NFS copy never blocks
+  # collection; the R side skips cheaply when the feature is disabled.
+  run_offload_cycle
   # flock(1) keeps the lock on descriptor 9 until explicitly released. The
   # daemon itself keeps that descriptor open for its lifetime, so omitting
   # this unlock permanently starves interactive SEL/fetch operations.

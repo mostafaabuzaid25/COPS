@@ -63,6 +63,13 @@ COPS_SITE_DEFAULTS <- list(
   ipmi_cycle_file = "/etc/cops-hpc-ops/collection/cycle_min",
   slurm_head_example = "cluster-head",
   lib_dir = "/var/lib/cops",
+  # State offload: when true, lib_dir is local-authoritative and this
+  # node's cops-refresh cycle publishes a consistent replica (sqlite via
+  # the online backup API + rsync mirror) to state_replica_dir — the
+  # shared path a standby node seeds from on promotion.
+  state_offload = FALSE,
+  state_replica_dir = "",
+  state_offload_interval_s = 120L,
   # Target Agent / API transport
   agent_port = 3835L,
   updater_port = 3837L,
@@ -237,6 +244,10 @@ cops_site_env <- function() {
     ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", ""),
     slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", ""),
     lib_dir = Sys.getenv("COPS_LIB_DIR", ""),
+    state_offload = Sys.getenv("COPS_STATE_OFFLOAD", ""),
+    state_replica_dir = Sys.getenv("COPS_STATE_REPLICA_DIR", ""),
+    state_offload_interval_s = as.integer(
+      Sys.getenv("COPS_STATE_OFFLOAD_INTERVAL_S", "0")),
     agent_port = as.integer(Sys.getenv("COPS_AGENT_PORT",
                                        Sys.getenv("COPS_EXPORTER_PORT", "0"))),
     updater_port = as.integer(Sys.getenv("COPS_UPDATER_PORT", "0")),
@@ -396,6 +407,15 @@ cops_telemetry_push_enabled <- function() {
 cops_admin_center_enabled <- function() {
   v <- Sys.getenv("COPS_ADMIN_CENTER", "")
   if (!nzchar(v)) v <- as.character(cops_site()$admin_center %||% "")
+  tolower(trimws(v)) %in% c("1", "true", "yes", "on")
+}
+
+#' Local-authoritative state + NFS replica toggle.  When enabled the
+#' node keeps lib_dir on its own filesystem and the refresh cycle
+#' publishes a consistent replica to state_replica_dir for the standby.
+cops_state_offload_enabled <- function() {
+  v <- Sys.getenv("COPS_STATE_OFFLOAD", "")
+  if (!nzchar(v)) v <- as.character(cops_site()$state_offload %||% "")
   tolower(trimws(v)) %in% c("1", "true", "yes", "on")
 }
 

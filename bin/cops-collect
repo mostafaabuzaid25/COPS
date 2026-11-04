@@ -73,6 +73,8 @@ source(file.path(base, "R", "services", "identity_service.R"))
 # loads first so sync writes validate the candidate file.
 source(file.path(base, "R", "inventory_validator.R"))
 source(file.path(base, "R", "inventory_live_sync.R"))
+# lib_dir -> replica state offload (state-offload verb).
+source(file.path(base, "R", "state_offload.R"))
 # Privilege-separated auth surface: invitations/password flows pull in the
 # mail + rate-limit + mode helpers.
 source(file.path(base, "R", "auth_rate_limit.R"))
@@ -110,7 +112,7 @@ source(file.path(base, "R", "jobs", "handlers.R"))
 # These back the cops-api agent routes.  JSON payloads arrive via a temp
 # file (never argv) so request bodies can carry CSRs and multi-field
 # heartbeats safely.
-if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|repo-|auth-|asset-)", args[1])) {
+if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|repo-|auth-|asset-|state-)", args[1])) {
   cmd <- args[1]
   read_payload <- function(path) {
     if (is.null(path) || !file.exists(path)) return(list())
@@ -312,6 +314,13 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|reconcile-|r
       tryCatch(cops_stale_jobs_reap(), error = function(e) {
         cops_swallow_log("stale jobs reap", e); 0L })
       list(ok = TRUE, data = list(reconciled = reconciled))
+    }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
+    # lib_dir -> replica state offload: sqlite copies via the online
+    # backup API + rsync mirror of the rest.  No-op unless
+    # state_offload is enabled and a replica dir is configured.
+    # cops-refresh invokes this on its own flock/interval.
+    "state-offload" = tryCatch({
+      list(ok = TRUE, data = cops_state_offload())
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
     # Reconcile open update/profile jobs + reap stale journal rows.
     # Updates are operator-driven only — no unattended dispatch lives
