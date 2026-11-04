@@ -299,6 +299,14 @@
 }
 .cops-ds-tabs .tab-content { padding: 0; background: transparent; }
 
+/* Agent Management: the admin sidebar already drives Fleet / Enrollment /
+   Updates via data-admin-inner-* hints, so the tabset's own nav strip is
+   redundant.  Keep the <ul> in the DOM (the hint hook clicks the matching
+   a[data-value] to switch panels — removing it would strand every sidebar
+   entry on the first tab) but never render it. */
+.tabbable[id$="-agent_tabs"] > ul.nav-tabs,
+.shiny-tab-input[id$="-agent_tabs"] { display: none !important; }
+
 /* ==========================================================================
    Section title utility
    ========================================================================== */

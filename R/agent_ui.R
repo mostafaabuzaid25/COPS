@@ -353,19 +353,18 @@ cops_agent_ui <- function(id) {
         cops_config_badge("mTLS enrolled", "certificate", "info"),
         cops_config_badge("Fixed privileged ops", "shield-halved", "neutral")),
       class = "cops-config-agents",
-      actions = tagList(
-        cops_action_button(ns("refresh_fleet"), "Refresh",
-                            icon = shiny::icon("sync"),
-                            class = "btn btn-sm btn-default")),
       shiny::tabsetPanel(
         id = ns("agent_tabs"),
         shiny::tabPanel(
           "Fleet",
-          shiny::br(),
           cops_config_panel(
             "Agent fleet",
             subtitle = "Registered Target Agents. Search matches every known identity — hostname, FQDN, SSH host, Slurm name, agent and asset ID.",
             icon_name = "server",
+            actions = cops_action_button(
+              ns("refresh_fleet"), "Refresh",
+              icon = shiny::icon("sync"),
+              class = "btn btn-sm btn-default"),
             # Admin Center: compact health strip — each count is a
             # clickable filter chip that drives the Status select's
             # existing bound filter (flag OFF renders NULL).
@@ -403,7 +402,6 @@ cops_agent_ui <- function(id) {
             shiny::uiOutput(ns("fleet_detail")))),
         shiny::tabPanel(
           "Enrollment",
-          shiny::br(),
           if (cops_admin_center_enabled()) {
             # Numbered-step rebuild (Phase C): the SAME inputs/outputs
             # inside a guided 1-2-3-4-5 flow; legacy administration lives
@@ -501,7 +499,6 @@ cops_agent_ui <- function(id) {
                 shiny::icon("copy"), " Copy commands")))),
         shiny::tabPanel(
           "Updates",
-          shiny::br(),
           if (cops_admin_center_enabled()) {
             # Four-step planner (Phase C): release -> scope -> eligibility
             # dry-run on an explicit click -> review & dispatch.  The
