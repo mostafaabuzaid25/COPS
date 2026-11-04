@@ -2786,6 +2786,15 @@ server <- function(input, output, session) {
     if (!is.null(tab) && nzchar(tab)) node_active_tab(tab)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
+  # ?node=X&nodeTab=Y deep link — sent before node_click in the same
+  # flush so the drawer renders with this tab already selected.  Charset
+  # -bounded here; spec-level validity is enforced by cops_node_drawer's
+  # selected_tab fallback to Overview.
+  observeEvent(input$cops_node_deep_tab, {
+    tab <- cops_or_dash(input$cops_node_deep_tab, "")
+    if (grepl("^[A-Za-z /&_-]{1,40}$", tab)) node_active_tab(tab)
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
   # Drawer dismissed (Escape/backdrop/footer Close — reported by the
   # hidden.bs.modal listener emitted by cops_node_drawer).  Clearing the
   # drawer's session state makes output$node_drawer_live re-render NULL, so

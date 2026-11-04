@@ -2131,6 +2131,12 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
   spec <- cops_node_tab_specs(node, telemetry, retired = retired,
                               retirement_record = retirement_record,
                               actor = actor)
+  # selected_tab may name a tab this node's spec doesn't have — a stale
+  # node_active_tab carried from another node, or a ?nodeTab= deep link
+  # pointing at a conditional tab.  An unmatched `selected` renders the
+  # strip with no active pane; fall back to Overview instead.
+  if (!selected_tab %in% vapply(spec$tabs, `[[`, "", "value"))
+    selected_tab <- "Overview"
   node_tab <- function(sp) {
     # lazy: the SELECTED tab renders eagerly (it is not a hidden tab);
     # every other pane is a placeholder filled on first activation.

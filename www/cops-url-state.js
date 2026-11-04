@@ -53,17 +53,23 @@
   // not re-fire the action.
   function consumeDeepLinks() {
     var p = params();
-    var node = p.get('node'), job = p.get('job');
-    if (!node && !job) return;
+    var node = p.get('node'), job = p.get('job'), nodeTab = p.get('nodeTab');
+    if (!node && !job && !nodeTab) return;
     var u = new URL(window.location.href);
     u.searchParams.delete('node');
     u.searchParams.delete('job');
+    u.searchParams.delete('nodeTab');
     try { history.replaceState(null, '', u); } catch (e) {}
     if (job && typeof Shiny !== 'undefined' && Shiny.setInputValue) {
       showTab('Jobs');
       Shiny.setInputValue('jobs_row', String(job), {priority: 'event'});
     }
     if (node && typeof Shiny !== 'undefined' && Shiny.setInputValue) {
+      // Tab target arrives first — same flush, so the drawer renders
+      // with it already selected.  Only sent alongside node (a bare
+      // nodeTab would leak into the next manual open).
+      if (nodeTab) Shiny.setInputValue('cops_node_deep_tab',
+        String(nodeTab), {priority: 'event'});
       Shiny.setInputValue('node_click', String(node), {priority: 'event'});
     }
   }
