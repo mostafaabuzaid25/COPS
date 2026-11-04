@@ -307,6 +307,19 @@
 .tabbable[id$="-agent_tabs"] > ul.nav-tabs,
 .shiny-tab-input[id$="-agent_tabs"] { display: none !important; }
 
+/* Communications sections: inside the admin shell the sidebar already
+   drives notify_section via data-admin-inner-* hints and the pagehead
+   carries breadcrumb + title + purpose — so the mounted pill nav and
+   the legacy titlebar are pure duplication.  Scope to .cops-admin-root:
+   the legacy Config > Notifications path mounts the same UI and keeps
+   both.  Links stay in the DOM — the hint hook tab('show')s the
+   matching a[data-value]; display:none only removes the visual strip.
+   The nested rule_section tabs (Catalog/Custom) stay visible — they
+   have no sidebar entry. */
+.cops-admin-root .tabbable[id$="notify_section"] > ul.nav,
+.cops-admin-root ul.shiny-tab-input[id$="notify_section"],
+.cops-admin-root .cops-notify-titlebar { display: none !important; }
+
 /* ==========================================================================
    Section title utility
    ========================================================================== */
