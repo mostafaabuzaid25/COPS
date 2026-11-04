@@ -299,6 +299,19 @@
 }
 .cops-ds-tabs .tab-content { padding: 0; background: transparent; }
 
+/* Node drawer: up to 9 icon+label tabs inside an xl modal — a plain
+   flex row squeezes labels into ragged 2-line tabs once the viewport
+   drops below ~1250px.  Keep tabs on one line and scroll the strip
+   horizontally instead.  Scoped to .cops-node-tabs: smaller tabsets
+   elsewhere keep the default shrink behavior. */
+.cops-node-tabs ul.nav-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.cops-node-tabs ul.nav-tabs > li { flex: 0 0 auto; }
+.cops-node-tabs ul.nav-tabs > li > a { white-space: nowrap; }
+
 /* Agent Management: the admin sidebar already drives Fleet / Enrollment /
    Updates via data-admin-inner-* hints, so the tabset's own nav strip is
    redundant.  Keep the <ul> in the DOM (the hint hook clicks the matching
