@@ -2620,12 +2620,15 @@ class AgentEdgeHandler(Handler):
     def _edge_begin_rate_ok(self, cap=None, window_s=600):
         # Behind the L4 tunnel every node's begin shares one source IP —
         # the per-IP window cannot distinguish fleet members, so the cap
-        # must be sized for the deployment (COPS_EDGE_BEGIN_CAP).
+        # must be sized for the deployment (COPS_EDGE_BEGIN_CAP).  The
+        # default covers routine fleet churn (profile reprovisions,
+        # staggered agent updates) without unbounding the unauthenticated
+        # job/token mint this endpoint performs.
         if cap is None:
             try:
-                cap = int(os.environ.get("COPS_EDGE_BEGIN_CAP", "8"))
+                cap = int(os.environ.get("COPS_EDGE_BEGIN_CAP", "64"))
             except ValueError:
-                cap = 8
+                cap = 64
         now = time.time()
         ip = self.client_address[0]
         hist = [t for t in self._begin_window.get(ip, [])
