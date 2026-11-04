@@ -945,16 +945,14 @@ cops_agent_server <- function(id, actor) {
           list(key = "profile", label = "Profile", sort = "profile"),
           list(key = "location", label = "Location"),
           list(key = "state", label = "State", sort = "state"),
-          list(key = "agent", label = "Agent", sort = "agent_version"),
-          list(key = "installed", label = "Installed"),
-          list(key = "release", label = "Release"),
+          # One Version cell (installed → release); running agent
+          # version + Slurm/SSH identity live in the row detail —
+          # they stay searchable through the Identities blob.
+          list(key = "version", label = "Version"),
           list(key = "seen", label = "Last Seen", sort = "last_seen"),
           list(key = "cluster", label = "Cluster"),
-          list(key = "slurm", label = "Slurm Name"),
-          list(key = "ssh", label = "SSH Host"),
           list(key = "cert", label = "Certificate"),
-          list(key = "update", label = "Update"),
-          list(key = "view", label = "")),
+          list(key = "actions", label = "")),
         bindFilters = list(
           list(param = "q", sel = paste0("#", ns("fleet_search")),
                debounce = 280L),

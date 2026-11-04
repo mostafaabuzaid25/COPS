@@ -725,6 +725,11 @@
       var rel = r.desired_version === 'latest'
         ? s(ctl.lastMeta && ctl.lastMeta.latest_published, 'latest')
         : s(r.desired_version);
+      var inst = s(r.installed_version);
+      // One Version cell: installed (pinned release appended when it
+      // differs).  Running agent_version + release pins live in detail.
+      var installedDiffers =
+        inst !== '—' && rel !== '—' && inst !== rel;
       return '<tr data-asset="' + esc(aid) + '">' +
         '<td class="cops-asset-identity-cell"><div class="cops-asset-identity">' +
           '<span class="cops-asset-device-icon">' +
@@ -741,13 +746,12 @@
         '<td><span class="cops-asset-cell">' +
           esc(s(r.location, 'Unracked')) + '</span></td>' +
         '<td>' + pill(s(r.state_label || st), agentStateKind(s(r.state_label || st))) + '</td>' +
-        '<td>' + esc(s(r.agent_version)) + '</td>' +
-        '<td>' + esc(s(r.installed_version)) + '</td>' +
-        '<td>' + esc(rel) + '</td>' +
+        '<td><span class="cops-asset-cell">' + esc(inst) +
+          '</span>' + (installedDiffers
+            ? ' <small class="cops-muted">&rarr; ' + esc(rel) + '</small>'
+            : '') + '</td>' +
         '<td>' + esc(seenAge(r.last_seen)) + '</td>' +
         '<td>' + esc(s(r.cluster)) + '</td>' +
-        '<td>' + esc(s(r.slurm_name)) + '</td>' +
-        '<td>' + esc(s(r.ssh_host)) + '</td>' +
         '<td>' + pill(cs.label, cs.kind) + '</td>' +
         '<td class="cops-asset-row-actions"><div class="cops-asset-action-buttons">' +
           (enrolled
