@@ -41,6 +41,18 @@
   letter-spacing: 0.04em;
 }
 .cops-admin-nav-subgroup-label { padding-left: var(--cops-admin-space-3); font-weight: 500; }
+/* Collapsible group — the summary carries the same label styling as the
+   flat group labels; the chevron replaces the default details marker. */
+.cops-admin-nav-group-details > summary.cops-admin-nav-group-label {
+  cursor: pointer; list-style: none; user-select: none;
+}
+.cops-admin-nav-group-details > summary.cops-admin-nav-group-label::-webkit-details-marker { display: none; }
+.cops-admin-nav-group-details > summary.cops-admin-nav-group-label::before {
+  content: "\25B8"; display: inline-block; width: 10px;
+  font-size: 9px; color: var(--cops-ds-text-mute);
+}
+.cops-admin-nav-group-details[open] > summary.cops-admin-nav-group-label::before { content: "\25BE"; }
+.cops-admin-nav-group-details > summary.cops-admin-nav-group-label:hover { color: var(--cops-ds-text); }
 .cops-admin-nav-link {
   display: block;
   padding: 6px var(--cops-admin-space-2);

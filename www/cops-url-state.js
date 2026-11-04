@@ -253,8 +253,17 @@
       .forEach(function (a) {
         var on = a.getAttribute('data-admin-section') === key;
         a.classList.toggle('is-active', on);
-        if (on) a.setAttribute('aria-current', 'page');
-        else a.removeAttribute('aria-current');
+        if (on) {
+          a.setAttribute('aria-current', 'page');
+          // Collapsible nav groups: reveal the group holding the active
+          // section, close the rest — one-open accordion keeps the rail
+          // at ~7 visible rows instead of the full 27-link wall.
+          var grp = a.closest('details.cops-admin-nav-group-details');
+          document.querySelectorAll(
+            '.cops-admin-nav-group-details').forEach(function (d) {
+            d.open = (d === grp);
+          });
+        } else a.removeAttribute('aria-current');
       });
   }
 

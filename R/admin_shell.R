@@ -200,22 +200,38 @@ cops_admin_section <- function(key) {
 }
 
 .cops_admin_nav_list <- function() {
+  render_items <- function(items) {
+    tags$ul(class = "cops-admin-nav-items",
+      lapply(items, function(it) {
+        if (is.list(it)) {
+          tags$li(class = "cops-admin-nav-subgroup",
+            div(class = "cops-admin-nav-subgroup-label", it$subgroup),
+            tags$ul(class = "cops-admin-nav-items is-nested",
+              lapply(it$items, function(k)
+                .cops_admin_nav_item(COPS_ADMIN_SECTIONS[[k]]))))
+        } else {
+          .cops_admin_nav_item(COPS_ADMIN_SECTIONS[[it]])
+        }
+      }))
+  }
   tags$ul(class = "cops-admin-nav-groups",
     lapply(COPS_ADMIN_NAV, function(grp) {
-      tags$li(class = "cops-admin-nav-group",
-        div(class = "cops-admin-nav-group-label", grp$group),
-        tags$ul(class = "cops-admin-nav-items",
-          lapply(grp$items, function(it) {
-            if (is.list(it)) {
-              tags$li(class = "cops-admin-nav-subgroup",
-                div(class = "cops-admin-nav-subgroup-label", it$subgroup),
-                tags$ul(class = "cops-admin-nav-items is-nested",
-                  lapply(it$items, function(k)
-                    .cops_admin_nav_item(COPS_ADMIN_SECTIONS[[k]]))))
-            } else {
-              .cops_admin_nav_item(COPS_ADMIN_SECTIONS[[it]])
-            }
-          })))
+      # Progressive disclosure: multi-item groups collapse into a
+      # <details> accordion — first paint shows six group headers, not a
+      # 27-link wall.  markAdminCurrent() opens the group holding the
+      # active section and closes the rest (one-open accordion).
+      # Single-item groups (Overview → Status) stay flat — a disclosure
+      # for one link adds a click and hides nothing.
+      if (length(grp$items) == 1L && !is.list(grp$items[[1]])) {
+        tags$li(class = "cops-admin-nav-group",
+          div(class = "cops-admin-nav-group-label", grp$group),
+          render_items(grp$items))
+      } else {
+        tags$li(class = "cops-admin-nav-group",
+          tags$details(class = "cops-admin-nav-group-details",
+            tags$summary(class = "cops-admin-nav-group-label", grp$group),
+            render_items(grp$items)))
+      }
     }))
 }
 
