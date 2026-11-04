@@ -2294,6 +2294,44 @@ server <- function(input, output, session) {
         span("SSH-HOST"), span(class = "cops-commission-val", base)))
   })
 
+  # Inline field validation — field-anchored, live, quiet while the
+  # field is untouched (empty never errors; the commission_run path
+  # re-runs the same checks server-side as the authoritative gate).
+  commission_field_err <- function(msg)
+    div(class = "cops-commission-error", role = "alert", msg)
+
+  output$commission_base_msg <- renderUI({
+    hn <- trimws(cops_or_dash(input$commission_base, ""))
+    if (!nzchar(hn)) return(NULL)
+    if (grepl("^KH[0-9]", hn))
+      return(commission_field_err(
+        "KH<digits> names are rack placeholders, not hostnames"))
+    if (!grepl("^[A-Za-z0-9._-]{1,64}$", hn))
+      return(commission_field_err(
+        "Letters, digits, '.', '_' and '-' only (max 64 chars)"))
+    NULL
+  })
+
+  output$commission_bmc_ip_msg <- renderUI({
+    ip <- trimws(cops_or_dash(input$commission_bmc_ip, ""))
+    if (!nzchar(ip)) return(NULL)
+    if (is.na(cops_bmc_ip_normalize(ip)))
+      return(commission_field_err("Not a valid IP address"))
+    NULL
+  })
+
+  # The one cross-field check the result box never explained well —
+  # a device of height H ending at RU must not start below RU 1.
+  output$commission_fit_msg <- renderUI({
+    ru <- suppressWarnings(as.integer(input$commission_ru))
+    h <- suppressWarnings(as.integer(input$commission_height))
+    if (!is.finite(ru) || !is.finite(h) || h < 1L) return(NULL)
+    if (ru - h + 1L < 1L)
+      return(commission_field_err(sprintf(
+        "A %dU device ending at RU %d would start below RU 1", h, ru)))
+    NULL
+  })
+
   observeEvent(input$commission_run, {
     if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user,

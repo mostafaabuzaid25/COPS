@@ -1712,6 +1712,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
         column(4, numericInput("commission_height", "Height (U)",
                  value = height, min = 1, step = 1, width = "100%"))
       ),
+      uiOutput("commission_fit_msg"),
       fluidRow(
         column(12, selectInput("commission_profile", "Profile",
                  choices = COPS_PROFILE_CHOICES, selected = "gpu",
@@ -1720,6 +1721,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
       uiOutput("commission_custom_profile"),
       textInput("commission_base", "Hostname", value = "",
                 placeholder = "e.g. comp333", width = "100%"),
+      uiOutput("commission_base_msg"),
       uiOutput("commission_names"),
       div(class = "cops-commission-note",
           "Remaining fields match Add Inventory Entry. Blank SSH-HOST",
@@ -1736,6 +1738,7 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
         column(4, textInput("commission_bmc_check", "BMC Check", value = "",
                             placeholder = "e.g. freeipmi_oob"))
       ),
+      uiOutput("commission_bmc_ip_msg"),
       uiOutput("commission_result")
     )
   )
