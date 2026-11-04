@@ -10617,6 +10617,9 @@ server <- function(input, output, session) {
   inv_edit_snapshot <- reactiveVal(NULL)
   inv_save_stage <- reactiveVal(NULL)
   inv_edit_racks <- reactiveVal(character(0))
+  # Live BMC keys captured at modal-open — the inline validator below
+  # reads this snapshot, never the registry per keystroke.
+  inv_modal_live_keys <- reactiveVal(character(0))
 
   # RU control swaps to a bay selector for vertical zero-U PDUs — the only
   # valid values are the four explicit bays 1.1-1.4 (never auto-assigned).
@@ -10698,6 +10701,7 @@ server <- function(input, output, session) {
     # no rack metadata beyond placements).
     frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     inv_edit_racks(cops_inventory_rack_names(frame))
+    inv_modal_live_keys(cops_inventory_live_keys())
     showModal(modalDialog(
       title = "Add Inventory Entry",
       size = "m",
@@ -10711,17 +10715,60 @@ server <- function(input, output, session) {
       br(),
       textInput("inv_form_hostname", "Hostname", value = "",
                 placeholder = "e.g. node01"),
+      uiOutput("inv_form_hostname_msg"),
       inv_profile_input(""),
       textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
+      uiOutput("inv_form_bmc_ip_msg"),
       inv_caption_identity,
       inv_rack_inputs(inv_edit_racks()),
       uiOutput("inv_form_ru_ui"),
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
+      uiOutput("inv_form_height_msg"),
       inv_caption_placement,
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
       textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. freeipmi_oob / os_native / unavailable"),
       inv_caption_bmc_cred
     ))
+  })
+
+  # Inline field validation for the add/edit modal — field-anchored, live,
+  # and quiet while a field is untouched (empty never errors; the Save
+  # path re-runs the same checks server-side as the authoritative gate).
+  output$inv_form_hostname_msg <- renderUI({
+    hn <- trimws(cops_or_dash(input$inv_form_hostname, ""))
+    if (!nzchar(hn)) return(NULL)
+    if (grepl("^KH[0-9]", hn))
+      return(div(class = "cops-field-error", role = "alert",
+                 "KH<digits> names are rack placeholders, not hostnames"))
+    if (!grepl("^[A-Za-z0-9._-]{1,64}$", hn))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Letters, digits, '.', '_' and '-' only (max 64 chars)"))
+    NULL
+  })
+  output$inv_form_bmc_ip_msg <- renderUI({
+    ip <- trimws(cops_or_dash(input$inv_form_bmc_ip, ""))
+    if (!nzchar(ip)) return(NULL)
+    nb <- cops_bmc_ip_normalize(ip)
+    if (is.na(nb))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Not a valid IP address"))
+    # Mirrors the save gate exactly: only non-live-bound rows may not
+    # claim a live agent's BMC key.  Live-bound edit rows render no BMC
+    # input at all; add mode and offline-row edits both validate.
+    if (!isTRUE(inv_edit_snapshot()$live_bound) &&
+        nb %in% inv_modal_live_keys())
+      return(div(class = "cops-field-error", role = "alert",
+                 "This BMC belongs to a live agent row — edit that row instead"))
+    NULL
+  })
+  output$inv_form_height_msg <- renderUI({
+    h <- trimws(cops_or_dash(input$inv_form_height, ""))
+    if (!nzchar(h)) return(NULL)
+    hv <- suppressWarnings(as.integer(h))
+    if (is.na(hv) || hv < 1L)
+      return(div(class = "cops-field-error", role = "alert",
+                 "Whole-number height in rack units (e.g. 2)"))
+    NULL
   })
 
   # Bulk Edit button — opens modal with full text area
@@ -11299,6 +11346,7 @@ server <- function(input, output, session) {
       live_keys = live_keys))
     frame <- tryCatch(cops_inventory_frame_db(), error = function(e) NULL)
     inv_edit_racks(cops_inventory_rack_names(frame))
+    inv_modal_live_keys(cops_inventory_live_keys())
     id_field <- function(lbl, val) div(class = "cops-commission-row",
       style = "display:flex; justify-content:space-between; padding:2px 0;",
       span(class = "cops-muted", lbl), tags$code(val))
