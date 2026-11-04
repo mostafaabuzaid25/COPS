@@ -60,7 +60,10 @@ cluster_prefix_map:
   markov03: ^(class|comp|smp|dtn|cgpu|cradle)[0-9]
   pioneer: ^(gput|dgxt|cgput|aisct|aisciit|gpu)[0-9]
 directory:
-  enabled: yes
+  # Cluster user names come from protected-node user lookup (agent
+  # getent/id resolves through the node's SSSD -> IDM).  The CWRU LDAP
+  # sync is not needed — keep the adapter configured but disabled.
+  enabled: no
   provider: cwru_ldap
   host: ldap.case.edu
   port: 636
