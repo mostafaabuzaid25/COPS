@@ -381,6 +381,67 @@ cops_retired_inventory_rows <- function(frame, node) {
   }, logical(1)))
 }
 
+#' Remove a retired asset's active-inventory rows. Prefers the targeted
+#' per-asset mutation — one small transaction per bound asset — over the
+#' frame-wide cops_inventory_mutate() reconcile, which loops every row
+#' under one BEGIN IMMEDIATE and stalls behind collector write traffic.
+#' inventory_rows is an asset-bound projection, so each matched row
+#' resolves in one query; anything the fast path cannot account for
+#' (stale projection, unprojected row, missing helper, a failed removal)
+#' falls back to the frame filter so no matched row is left behind.
+cops_retire_drop_rows <- function(inventory_path, hosts, bmc_ips,
+                                  actor = "unknown") {
+  frame_drop <- function() {
+    cops_inventory_mutate(inventory_path, function(f) {
+      nb <- vapply(f$bmc_ip, cops_bmc_ip_normalize, character(1))
+      keep <- !(f$hostname %in% hosts | (!is.na(nb) & nb %in% bmc_ips))
+      f[keep, , drop = FALSE]
+    }, actor = actor, op = "inventory_retire")
+  }
+  if (!exists("cops_inventory_mutate_asset", mode = "function"))
+    return(frame_drop())
+  con <- tryCatch({ c <- cops_registry_db(); cops_registry_init(c); c },
+                  error = function(e) NULL)
+  if (is.null(con)) return(frame_drop())
+  on.exit(cops_registry_close(con), add = TRUE)
+  hs <- cops_retired_alias_key(hosts)
+  bs <- vapply(bmc_ips, cops_bmc_ip_normalize, character(1))
+  bs <- unique(bs[!is.na(bs) & nzchar(bs)])
+  aids <- character(0)
+  if (length(hs))
+    aids <- c(aids, tryCatch(cops_registry_query(con, sprintf(
+      "SELECT DISTINCT asset_id FROM inventory_rows
+        WHERE lower(hostname) IN (%s)",
+      paste(rep("?", length(hs)), collapse = ",")),
+      as.list(hs))$asset_id, error = function(e) character(0)))
+  if (length(bs))
+    aids <- c(aids, tryCatch(cops_registry_query(con, sprintf(
+      "SELECT DISTINCT asset_id FROM inventory_rows
+        WHERE bmc_ip IN (%s)",
+      paste(rep("?", length(bs)), collapse = ",")),
+      as.list(bs))$asset_id, error = function(e) character(0)))
+  aids <- unique(aids[!is.na(aids) & nzchar(aids)])
+  if (!length(aids)) return(frame_drop())
+  for (aid in aids) {
+    r <- tryCatch(cops_inventory_mutate_asset(inventory_path,
+                    asset_id = aid, remove = TRUE,
+                    actor = actor, op = "inventory_retire"),
+                  error = function(e) list(ok = FALSE))
+    if (!isTRUE(r$ok)) return(frame_drop())
+  }
+  # Post-check: the projection must no longer carry any matched row —
+  # export lag or an unprojected row falls back rather than linger.
+  left <- tryCatch({
+    f <- cops_inventory_frame_db(con)
+    if (!nrow(f)) FALSE else {
+      nb <- vapply(f$bmc_ip, cops_bmc_ip_normalize, character(1))
+      any(f$hostname %in% hosts | (!is.na(nb) & nb %in% bmc_ips))
+    }
+  }, error = function(e) TRUE)
+  if (isTRUE(left)) return(frame_drop())
+  list(ok = TRUE)
+}
+
 cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
                               reason = "", root = NULL) {
   node <- cops_retired_text(node)
@@ -453,12 +514,8 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
                          character(1))
     drop_bmc <- vapply(rows, function(r) cops_retired_text(r$bmc_ip),
                        character(1))
-    res <- cops_inventory_mutate(inventory_path, function(f) {
-      nb <- vapply(f$bmc_ip, cops_bmc_ip_normalize, character(1))
-      keep <- !(f$hostname %in% drop_hosts |
-                (!is.na(nb) & nb %in% drop_bmc))
-      f[keep, , drop = FALSE]
-    }, actor = cops_retired_text(actor, "unknown"), op = "inventory_retire")
+    res <- cops_retire_drop_rows(inventory_path, drop_hosts, drop_bmc,
+                                 actor = cops_retired_text(actor, "unknown"))
     if (!isTRUE(res$ok)) stop("Could not remove asset from active inventory")
   }
   # v15: retirement is a lifecycle transition — the registry asset is
