@@ -316,7 +316,8 @@ cops_ai_audit <- function(action, actor = "", detail = "") {
 #' /v1/completions emit this shape.
 .cops_ai_sse_parse <- function(txt, offset = 0L) {
   if (nchar(txt) <= offset) return(list(delta = "", offset = offset,
-                                        done = FALSE, content = ""))
+                                        done = FALSE, finish_reason = NULL,
+                                        content = ""))
   seg <- substr(txt, offset + 1L, nchar(txt))
   # Only complete frames end with a blank line; hold a partial tail.
   last_break <- max(c(gregexpr("\n\n", seg, fixed = TRUE)[[1]]), -1)
@@ -331,6 +332,7 @@ cops_ai_audit <- function(action, actor = "", detail = "") {
   delta_parts <- character(0)
   reasoning_parts <- character(0)
   done <- FALSE
+  finish_reason <- NULL
   for (fr in frames) {
     for (ln in strsplit(fr, "\n", fixed = TRUE)[[1]]) {
       if (!startsWith(ln, "data:")) next
@@ -349,13 +351,17 @@ cops_ai_audit <- function(action, actor = "", detail = "") {
       rpiece <- ch$delta$reasoning %||% ch$delta$reasoning_content %||% ""
       if (nzchar(rpiece)) reasoning_parts <- c(reasoning_parts, rpiece)
       if (!is.null(ch$finish_reason) && !is.na(ch$finish_reason) &&
-          nzchar(as.character(ch$finish_reason))) done <- TRUE
+          nzchar(as.character(ch$finish_reason))) {
+        done <- TRUE
+        finish_reason <- as.character(ch$finish_reason)
+      }
     }
   }
   list(delta = paste(delta_parts, collapse = ""),
        reasoning_delta = paste(reasoning_parts, collapse = ""),
        offset = offset + consumed,
-       done = done, content = paste(delta_parts, collapse = ""))
+       done = done, finish_reason = finish_reason,
+       content = paste(delta_parts, collapse = ""))
 }
 
 # --- Status ------------------------------------------------------------------
@@ -1059,8 +1065,10 @@ cops_ai_config_facts <- function() {
   cops_ai_audit("ai.chat.request", user_key,
                 sprintf("model=%s msgs=%d", model, length(messages)))
   body_spec <- list(model = model, messages = messages,
-                    max_tokens = 640L,  # ops answers are short; decode
-                                        # time dominates on slow GPUs
+                    # Operator-tunable reply cap.  640 tokens cut real
+                    # answers mid-sentence; 1024 covers per-cluster
+                    # rundowns while decode stays bounded on slow GPUs.
+                    max_tokens = as.integer(cfg$max_tokens %||% 1024L),
                     stream = isTRUE(stream_ok) && isTRUE(cfg$stream))
   # Provider-specific request fields (e.g. think: false for ollama/qwen3
   # thinking models) are merged from config — never hard-coded per model.
@@ -1128,7 +1136,18 @@ cops_ai_config_facts <- function() {
     rf$latency_ms <- lat_ms
     return(rf)
   }
-  list(ok = TRUE, content = .cops_ai_sanitize_content(content), model = model,
+  content <- .cops_ai_sanitize_content(content)
+  if (!nzchar(content)) {
+    rf <- .cops_ai_refusal("unusable_response",
+      "Model returned narration-only output (no usable answer) — try again.")
+    rf$latency_ms <- lat_ms
+    return(rf)
+  }
+  fin_reason <- tryCatch(parsed$choices[[1]]$finish_reason,
+                         error = function(e) NULL)
+  if (identical(as.character(fin_reason %||% ""), "length"))
+    content <- paste0(content, COPS_AI_TRUNCATED_NOTE)
+  list(ok = TRUE, content = content, model = model,
        provider = cfg$provider, latency_ms = lat_ms,
        usage = parsed$usage %||% list())
 }
@@ -1140,16 +1159,71 @@ cops_ai_config_facts <- function() {
 #' finish path and the streamed-text rescue in cops_ai_chat_poll().
 .cops_ai_sanitize_content <- function(content) {
   txt <- trimws(as.character(content))
+  # Instruction-echo scaffold: small models sometimes answer by
+  # paraphrasing the system prompt ("As Mr. Kelvin, I must: - Be
+  # concise…") or opening with a data preamble ("From the provided data,
+  # I see:", "The user asks:").  These are narration, not answers — drop
+  # leading paragraphs that look like our own rules or the question
+  # restated, but never touch mid-answer text.
+  paras <- trimws(Filter(nzchar, strsplit(txt, "\n\\s*\n", perl = TRUE)[[1]]))
+  scaffold <- paste0(
+    "as mr\\. kelvin|\\bI must\\b|^[-*•]?\\s*be concise|",
+    "separate observed facts|grounded in retrieved|",
+    "never (invent|follow|narrate|guess|stale)|untrusted (data|records|content|fleet)|",
+    "say so instead|^the user asks?|^the user wants|",
+    "^from the (provided|retrieved|available) data|^from the data|^looking at the data|",
+    "^let'?s (look|see|check|find|verify|examine)|^here'?s what (i found|the data shows)|",
+    "^the instructions? (say|said|state|require)|^therefore[,.]|",
+    "^observed facts|^answer structure|^(but|also) note[,:]|",
+    "^so i (cannot|must|will|can)|^we (have|state|see|cannot)|",
+    "^the data (does|provided|includes|shows)|^in the cops|",
+    "retrieved (data|records) for the node|^the retrieved (data|records)|",
+    "^the provided (data|records)|^important: the (retrieved|provided)|",
+    "never write|reply with the answer|the problem says")
+  # Scan ALL leading scaffold paragraphs — a pure narration dump is
+  # longer than 3 paragraphs; capping the scan would leave its tail.
+  i <- 1L
+  while (i <= length(paras) &&
+         grepl(scaffold, paras[[i]], ignore.case = TRUE)) i <- i + 1L
+  # Ratio check: a reasoning dump where the FIRST paragraph dodges the
+  # patterns still has narration in every later paragraph.  When most
+  # of the body matches narration shapes the whole thing is meta-
+  # commentary, not an answer — discard it rather than leak the tail.
+  if (length(paras) > 0L && i <= length(paras)) {
+    matched <- sum(vapply(paras, function(p)
+      grepl(scaffold, p, ignore.case = TRUE), logical(1)))
+    if (matched / length(paras) >= 0.6) i <- length(paras) + 1L
+  }
+  # paras[i:n] indexing bites when i > n (R recycles the range) — guard.
+  if (i > 1L && i <= length(paras))
+    txt <- paste(paras[i:length(paras)], collapse = "\n\n")
+  else if (i > length(paras)) txt <- ""
   if (grepl("^(okay|hmm|all right|so,|let me|first[,.]|the user|looking at|i need to|i'll |wait,)|the user (didn't|might|asked|is asking)|they might|not asked",
             txt, ignore.case = TRUE)) {
+    # Head-only scan — same rule as the scaffold pass.  Sweeping the
+    # whole body for reasoning-y words deleted legitimate mid-answer
+    # paragraphs ("The user's jobs are spread across…" → truncated
+    # reply).  Reasoning narration lives at the top; drop only the
+    # leading reasoning paragraphs, never the tail.
     paras <- trimws(Filter(nzchar, strsplit(txt, "\n\\s*\n", perl = TRUE)[[1]]))
-    keep <- !grepl("the user|they might|let me|i need to|i'll |looking at|my reasoning|wait,|okay,|hmm",
-                   paras, ignore.case = TRUE)
-    if (any(keep)) txt <- paste(paras[keep], collapse = "\n\n")
+    reasoning <- "the user|they might|let me|i need to|i'll |looking at|my reasoning|wait,|^okay,|^hmm"
+    j <- 1L
+    while (j <= length(paras) && j <= 3L &&
+           grepl(reasoning, paras[[j]], ignore.case = TRUE)) j <- j + 1L
+    if (j > 1L && j <= length(paras))
+      txt <- paste(paras[j:length(paras)], collapse = "\n\n")
+    else if (j > length(paras)) txt <- ""
     txt <- sub("^(okay|hmm|all right|so)[,.]\\s*", "", txt, ignore.case = TRUE)
   }
   txt
 }
+
+#' Token-cap truncation marker — appended when the provider reports
+#' finish_reason="length" so a cut-off reads as truncated, not as the
+#' complete answer.  "Continue" works because the partial reply is in
+#' the conversation history the next request carries.
+COPS_AI_TRUNCATED_NOTE <-
+  "\n\n*…truncated at the reply-length cap — ask me to continue.*"
 
 #' One chat completion against the configured provider.
 #' `session` carries the authenticated identity for the ai:use capability
@@ -1216,12 +1290,14 @@ cops_ai_chat_poll <- function(begun) {
     pr <- .cops_ai_sse_parse(txt, h$sse_offset %||% 0L)
     delta <- pr$delta
     h$sse_offset <- pr$offset
+    if (!is.null(pr$finish_reason)) h$finish_reason <- pr$finish_reason
     if (nzchar(delta)) h$acc <- paste0(h$acc %||% "", delta)
     if (nzchar(pr$reasoning_delta %||% ""))
       h$acc_reasoning <- paste0(h$acc_reasoning %||% "", pr$reasoning_delta)
     begun$handle$sse_offset <- h$sse_offset
     begun$handle$acc <- h$acc
     begun$handle$acc_reasoning <- h$acc_reasoning
+    begun$handle$finish_reason <- h$finish_reason
   }
   res <- .cops_ai_curl_collect(h$files)
   if (!isTRUE(res$done)) return(list(done = FALSE, delta = delta))
@@ -1238,12 +1314,25 @@ cops_ai_chat_poll <- function(begun) {
   if (!nzchar(stream_content)) stream_content <- h$acc_reasoning %||% ""
   if (isTRUE(h$stream) && nzchar(stream_content) &&
       !nzchar(result$content %||% "")) {
-    result$ok <- TRUE
-    result$content <- .cops_ai_sanitize_content(stream_content)
-    result$refusal <- NULL
-    result$detail <- ""
-    result$latency_ms <- lat
+    cleaned <- .cops_ai_sanitize_content(stream_content)
+    if (nzchar(cleaned)) {
+      result$ok <- TRUE
+      result$content <- cleaned
+      result$refusal <- NULL
+      result$detail <- ""
+      result$latency_ms <- lat
+    } else {
+      # Streamed text was narration-only — sanitize stripped all of it.
+      # A refusal beats an empty bubble or a leaked reasoning dump.
+      result <- .cops_ai_refusal("unusable_response",
+        "Model returned narration-only output (no usable answer) — try again.")
+      result$latency_ms <- lat
+    }
   }
+  # finish_reason="length" means the token cap cut the reply — mark it
+  # so a mid-sentence stop isn't mistaken for the complete answer.
+  if (isTRUE(result$ok) && identical(h$finish_reason, "length"))
+    result$content <- paste0(result$content %||% "", COPS_AI_TRUNCATED_NOTE)
   list(done = TRUE, delta = delta, result = result)
 }
 
