@@ -67,8 +67,8 @@
         '</div>' +
         '<div class="cops-admin-table-tools">' +
           '<details class="cops-table-tool cops-table-cols">' +
-            '<summary aria-label="Choose columns"><i class="fa fa-table-columns"></i> Columns</summary>' +
-            '<div class="cops-table-tool-menu" role="menu"></div>' +
+            '<summary><i class="fa fa-table-columns" aria-hidden="true"></i> Columns</summary>' +
+            '<div class="cops-table-tool-menu" role="group" aria-label="Column options"></div>' +
           '</details>' +
           '<div class="cops-table-density" role="group" aria-label="Row density">' +
             '<button type="button" class="btn btn-xs btn-default" data-density="comfortable" title="Comfortable density"><i class="fa fa-arrows-up-down"></i></button>' +
@@ -79,8 +79,8 @@
             '<button type="button" class="btn btn-xs btn-default" data-admin-view="cards" aria-pressed="false" title="Card list — primary fields per row"><i class="fa fa-id-card"></i> Cards</button>' +
           '</div>' +
           '<details class="cops-table-tool cops-table-filters">' +
-            '<summary aria-label="Saved filters"><i class="fa fa-bookmark"></i> Filters</summary>' +
-            '<div class="cops-table-tool-menu" role="menu">' +
+            '<summary><i class="fa fa-bookmark" aria-hidden="true"></i> Filters</summary>' +
+            '<div class="cops-table-tool-menu" role="group" aria-label="Saved filters">' +
               '<div class="cops-table-filter-list"></div>' +
               '<div class="cops-table-filter-save">' +
                 '<input type="text" placeholder="Filter name" aria-label="Filter name" />' +

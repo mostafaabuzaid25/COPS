@@ -49,6 +49,8 @@ NETWORK_MODEL_CACHE <- cachem::cache_mem(
   max_age = 3600,
   evict = "lru"
 )
+# Same bounded/LRU treatment for the sankey flow payload — keyed by
+# network_flow_structure_id() so a new snapshot invalidates it.
 NETWORK_FLOW_CACHE <- cachem::cache_mem(
   max_size = 16 * 1024 * 1024,
   max_age = 3600,

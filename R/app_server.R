@@ -110,8 +110,12 @@ server <- function(input, output, session) {
                      "agent-list",
                      actor = cops_or_dash(session_user(), "")),
       error = function(e) NULL)
-    df <- if (isTRUE(res$ok)) cops_rows_to_df(res$data$agents) else
-      data.frame()
+    # Distinguish "API failed" from "fleet empty" — a thrown error or
+    # ok=FALSE must not render the enroll-agents empty state during an
+    # outage (same cops_ds_alert convention the agent surfaces use).
+    if (!isTRUE(res$ok))
+      return(cops_ds_alert("agent fleet unavailable — retry", "warn"))
+    df <- cops_rows_to_df(res$data$agents)
     cops_vms_board(df)
   })
 
@@ -8657,6 +8661,9 @@ server <- function(input, output, session) {
       showNotification("Select an invitation to revoke", type = "warning", session = session)
       return()
     }
+    # Resolve index -> server-side id and put the RESOLVED id in the
+    # confirm: the invitations frame can shift between render and click,
+    # so the operator must approve the actual target, not a stale index.
     id <- df$invitation_id[idx]
     nonce <- cops_confirm_new_nonce()
     invite_revoke_pending(list(id = id, nonce = nonce))

@@ -44,10 +44,28 @@ cops_console_token_unlock <- function() {
   invisible(TRUE)
 }
 
+#' Atomic write of the websockify token file.  websockify reads this
+#' file lock-free on every connect; writeLines/cat(append) truncate or
+#' grow it in place, so a connect landing mid-write can read a torn
+#' line.  Write to a sibling temp file and rename — readers see old or
+#' new, never partial (rename is atomic on POSIX and NFS).  Callers
+#' hold cops_console_token_lock().
+cops_console_write_tokens <- function(lines) {
+  f <- cops_site()$console_token_file
+  tmp <- paste0(f, ".tmp.", Sys.getpid())
+  writeLines(lines, tmp)
+  file.rename(tmp, f)
+  invisible(f)
+}
+
 #' Canonical console types.  Every interactive console is presented through
 #' the same COPS grant -> websockify -> noVNC popup shell; the type selects
 #' the backend session implementation only.
 COPS_CONSOLE_TYPES <- c("ssh", "sol", "bmc_web", "vnc")
+# Fleet-wide live-session bound — each console spawns an X11 process
+# tree; 8 keeps the fork-bomb surface bounded while leaving headroom
+# for normal multi-console work.
+COPS_CONSOLE_MAX_SESSIONS <- 8L
 
 #' Deprecated type aliases.  "idrac" and "bmc" are legacy names for the
 #' embedded BMC *web* session.  "kvm" is the retired virtual-console name:
@@ -172,8 +190,8 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
   # replacement so re-opening an existing slot is never refused.
   live <- if (file.exists(cops_site()$console_token_file))
     readLines(cops_site()$console_token_file, warn = FALSE) else character(0)
-  if (length(live[nzchar(live)]) >= 8L)
-    stop("Console capacity reached (8 active sessions) — close a console first")
+  if (length(live[nzchar(live)]) >= COPS_CONSOLE_MAX_SESSIONS)
+    stop(sprintf("Console capacity reached (%d active sessions) — close a console first", COPS_CONSOLE_MAX_SESSIONS))
 
   session_id <- paste0(
     type, "_",
@@ -191,8 +209,10 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
     ssh = cops_console_start_ssh(node, session_id)
   )
 
-  cat(res$token, "\n", sep = "",
-      file = cops_site()$console_token_file, append = TRUE)
+  cops_console_write_tokens(
+    c(if (file.exists(cops_site()$console_token_file))
+        readLines(cops_site()$console_token_file, warn = FALSE)
+      else character(0), res$token))
   tryCatch(Sys.chmod(cops_site()$console_token_file, mode = "0600"),
            error = function(e) NULL)
   .cops_console_write_session_meta(session_id, res, type)
@@ -644,7 +664,7 @@ cops_console_remove_by_node <- function(node) {
   lines <- readLines(cops_site()$console_token_file)
   keep <- !grepl(node, lines, fixed = TRUE)
   removed <- lines[!keep]
-  writeLines(lines[keep], cops_site()$console_token_file)
+  cops_console_write_tokens(lines[keep])
   for (ln in removed) {
     cops_console_kill_processes(ln)
   }
@@ -673,7 +693,7 @@ cops_console_remove_by_node_and_type <- function(node, type) {
   removed <- grepl(pattern, lines, perl = TRUE)
   if (!any(removed)) return(invisible(NULL))
   to_kill <- lines[removed]
-  writeLines(lines[!removed], cops_site()$console_token_file)
+  cops_console_write_tokens(lines[!removed])
   for (ln in to_kill) {
     cops_console_kill_processes(ln)
   }
@@ -691,7 +711,7 @@ cops_console_stop <- function(session_id) {
   # the previous invalid regex-escape pattern.
   keep <- !grepl(paste0("^", session_id, ":"), lines, perl = TRUE)
   removed <- lines[!keep]
-  writeLines(lines[keep], cops_site()$console_token_file)
+  cops_console_write_tokens(lines[keep])
   # Clean up the x11vnc/Xvfb/xterm for removed x/sol/ssh sessions.
   for (ln in removed) {
     cops_console_kill_processes(ln)
@@ -709,7 +729,7 @@ cops_console_remove_by_auth_session <- function(auth_session) {
   lines <- readLines(cops_site()$console_token_file, warn = FALSE)
   removed <- grepl(paste0("_s", key, "_"), lines, fixed = TRUE)
   if (!any(removed)) return(invisible(FALSE))
-  writeLines(lines[!removed], cops_site()$console_token_file)
+  cops_console_write_tokens(lines[!removed])
   for (line in lines[removed]) cops_console_kill_processes(line)
   invisible(TRUE)
 }
@@ -730,7 +750,7 @@ cops_console_cleanup <- function() {
   cutoff <- as.numeric(Sys.time()) - cops_site()$console_ttl
   keep <- sapply(ts, function(x) !is.na(x) && x >= cutoff)
   removed <- lines[!keep]
-  writeLines(lines[keep], cops_site()$console_token_file)
+  cops_console_write_tokens(lines[keep])
   for (ln in removed) {
     cops_console_kill_processes(ln)
   }

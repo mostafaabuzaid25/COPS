@@ -133,7 +133,7 @@
     if (n === '—') return '—';
     return '<button type="button" class="cops-cluster-node-link" onclick="' +
       "Shiny.setInputValue('node_click','" + jsq(n) + "',{priority:'event'});" +
-      '"><i class="fa fa-server" role="presentation" aria-label="server icon"></i> ' +
+      '"><i class="fa fa-server" role="presentation"></i> ' +
       esc(n) + '</button>';
   }
   // cops_agent_profile_select() port — per-row profile dropdown that the
