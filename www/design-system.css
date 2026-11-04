@@ -308,6 +308,14 @@
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
+  /* Edge fades hint more tabs exist past the fold — background-attachment:
+     local pins each gradient to its scroll edge so a fully-scrolled side
+     loses its fade. */
+  background:
+    linear-gradient(to right, var(--cops-ds-bg) 30%, transparent) left / 28px 100%,
+    linear-gradient(to left,  var(--cops-ds-bg) 30%, transparent) right / 28px 100%;
+  background-repeat: no-repeat;
+  background-attachment: local, local;
 }
 .cops-node-tabs ul.nav-tabs > li { flex: 0 0 auto; }
 .cops-node-tabs ul.nav-tabs > li > a { white-space: nowrap; }

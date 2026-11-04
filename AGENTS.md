@@ -174,6 +174,25 @@ Follow `RULE.md` §24, the software-wide deep-review skill and the
 canonical full-app SWE prompt. Live browser observation is not a
 live-node verification gate, nor a substitute for isolated test runs.
 
+#### UI density budget + overflow rules
+
+Enforced by convention (tests where asserted); the fixes these encode
+are in `agent_ui.R`, `cops-admin-table.js`, `design-system.css`:
+
+- ≤5 top-level visual chunks per surface; ≤9 cells per table row;
+  merge subordinate cells (e.g. `inst → rel` Version) rather than add.
+- **Overflow rule — pick by axis, never a third mechanism:**
+  vertical nav overflow → `<details>` accordion (admin nav groups);
+  horizontal tab overflow → scroll-strip + scroll the active item
+  into view on bind (`.cops-node-tabs`, `scrollActive()` inline script).
+- ≥2 row actions collapse into `.cops-row-menu`
+  (`rowMenuMin` default = 2; `collapseRowMenus` in cops-admin-table.js).
+- Conditional form fields render only when their condition holds —
+  never `"(x only)"` labels (invite group fields, BMC VNC fields,
+  AI provider egress/endpoint blocks are the pattern).
+- Field-anchored `uiOutput` + `.cops-field-error` for machine-checkable
+  input errors; server-side save stays authoritative.
+
 ### Documentation
 
 Whenever behavior or architecture changes: update the relevant docs and

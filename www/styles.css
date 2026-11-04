@@ -2021,6 +2021,17 @@ hr { border-color: var(--cops-border); }
 }
 .cops-field-error:empty { display: none; }
 
+/* Honor OS-level reduced-motion: kill smooth scrolling and squash
+   transitions/animations app-wide (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
 
 /* --- Node type legend (rack view) --------------------------------------- */
 .cops-type-legend {

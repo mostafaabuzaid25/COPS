@@ -333,7 +333,7 @@
   }
   function collapseRowMenus(ctl) {
     var detailInput = ctl.cfg.detailInput;
-    var min = ctl.cfg.rowMenuMin || 3;
+    var min = ctl.cfg.rowMenuMin || 2;   // design rule: >=2 actions collapse
     ctl.tbody.querySelectorAll('.cops-asset-action-buttons').forEach(function (box) {
       if (box.getAttribute('data-cops-menu-done')) return;
       var btns = Array.prototype.slice.call(
