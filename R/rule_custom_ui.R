@@ -125,6 +125,7 @@ cops_custom_rule_editor_modal <- function() {
     ),
     div(class = "cops-ds-form",
       textInput("custom_rule_name", "Rule name", value = ""),
+      uiOutput("custom_rule_name_msg"),
       textAreaInput("custom_rule_description", "Description", value = "", rows = 2,
                     resize = "vertical"),
       div(class = "cops-ds-form-row",
@@ -137,6 +138,7 @@ cops_custom_rule_editor_modal <- function() {
       textAreaInput("custom_rule_script_text", "Command / script (runs once on every scoped node)",
                     value = "", rows = 10, resize = "vertical",
                     placeholder = "echo \"hello,world\""),
+      uiOutput("custom_rule_script_msg"),
       div(class = "cops-muted",
           "Print CSV to stdout. A one-line result is treated as data. For named columns, print a header followed by at least one data row. COPS adds Hostname, execution Status, and Error columns."),
 

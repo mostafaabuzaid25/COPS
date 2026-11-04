@@ -2010,6 +2010,17 @@ hr { border-color: var(--cops-border); }
   margin-top: 10px;
 }
 
+/* Field-anchored inline validation — global copy so surfaces that mount
+   outside the Config tab (setup wizard, Racks modal) get the same style;
+   admin-center.css carries an identical rule for its own sections. */
+.cops-field-error {
+  min-height: 0;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b91c1c;
+}
+.cops-field-error:empty { display: none; }
+
 
 /* --- Node type legend (rack view) --------------------------------------- */
 .cops-type-legend {

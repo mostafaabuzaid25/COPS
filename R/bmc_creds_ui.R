@@ -295,9 +295,11 @@ cops_bmc_creds_server <- function(input, output, session,
         tags$h4(if (nzchar(pid)) sprintf("Edit profile '%s'", pid)
                 else "New credential profile"),
         div(class = "cops-config-control-grid",
-          textInput("bmc_cred_id", "Profile ID", value = pid, width = "220px"),
-          textInput("bmc_cred_user", "BMC Username",
+          div(textInput("bmc_cred_id", "Profile ID", value = pid, width = "220px"),
+              uiOutput("bmc_cred_id_msg")),
+          div(textInput("bmc_cred_user", "BMC Username",
                     value = cops_or_dash(cur$username, ""), width = "220px"),
+              uiOutput("bmc_cred_user_msg")),
           tagList(
             .cops_tag_attrs(
               passwordInput("bmc_cred_pass", "BMC Password",
@@ -310,20 +312,22 @@ cops_bmc_creds_server <- function(input, output, session,
           checkboxInput("bmc_cred_vnc_enabled", "VNC Console enabled",
                         value = if (is.null(cur)) FALSE
                                 else isTRUE(cur$vnc$enabled)),
-          textInput("bmc_cred_vnc_port", "VNC Port",
-                    value = cops_or_dash(cur$vnc$port,
-                                         cops_bmc_vnc_default_port()),
-                    width = "220px"),
-          tagList(
-            .cops_tag_attrs(
-              passwordInput("bmc_cred_vnc_pass", "VNC Password",
-                            value = "", placeholder =
-                              if (nzchar(pid) && isTRUE(cur$vnc$password_configured))
-                                "unchanged" else "optional",
-                            width = "220px"),
-              "input", `aria-describedby` = "bmc_cred_vnc_pass_help"),
-            div(id = "bmc_cred_vnc_pass_help", class = "cops-muted",
-                "Leave blank to keep the existing secret.")),
+          conditionalPanel("input.bmc_cred_vnc_enabled",
+            textInput("bmc_cred_vnc_port", "VNC Port",
+                      value = cops_or_dash(cur$vnc$port,
+                                           cops_bmc_vnc_default_port()),
+                      width = "220px")),
+          conditionalPanel("input.bmc_cred_vnc_enabled",
+            tagList(
+              .cops_tag_attrs(
+                passwordInput("bmc_cred_vnc_pass", "VNC Password",
+                              value = "", placeholder =
+                                if (nzchar(pid) && isTRUE(cur$vnc$password_configured))
+                                  "unchanged" else "optional",
+                              width = "220px"),
+                "input", `aria-describedby` = "bmc_cred_vnc_pass_help"),
+              div(id = "bmc_cred_vnc_pass_help", class = "cops-muted",
+                  "Leave blank to keep the existing secret."))),
           textInput("bmc_cred_vendor", "Vendor Hint",
                     value = cops_or_dash(cur$vendor_hint, ""),
                     placeholder = "dell / hpe / lenovo / supermicro / generic",
@@ -338,6 +342,26 @@ cops_bmc_creds_server <- function(input, output, session,
   })
 
   observeEvent(input$bmc_cred_cancel, editing(NULL))
+
+  # Field-anchored format checks — same regexes cops_bmc_creds_upsert
+  # enforces, so a bad id/user can't survive to the status box.
+  output$bmc_cred_id_msg <- renderUI({
+    pid <- trimws(cops_or_dash(input$bmc_cred_id, ""))
+    if (!nzchar(pid)) return(NULL)
+    if (!grepl("^[A-Za-z0-9._-]{1,64}$", pid))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Letters, digits, '.', '_' and '-' only (max 64 chars)"))
+    NULL
+  })
+
+  output$bmc_cred_user_msg <- renderUI({
+    u <- trimws(cops_or_dash(input$bmc_cred_user, ""))
+    if (!nzchar(u)) return(NULL)
+    if (!grepl("^[A-Za-z0-9._ -]{1,32}$", u))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Letters, digits, space, '.', '_' and '-' only (max 32 chars)"))
+    NULL
+  })
 
   observeEvent(input$bmc_cred_profile_save, {
     if (!can_manage()) {

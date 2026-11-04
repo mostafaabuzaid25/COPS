@@ -255,6 +255,24 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
                        result = res$status)
   })
 
+  # Required-field hints — flag an empty required field only once the
+  # user has started filling the form, so a fresh modal never opens
+  # pre-flagged. Save re-validates as the authoritative gate.
+  custom_rule_started <- function() {
+    nzchar(cops_or_dash(input$custom_rule_name, "")) ||
+    nzchar(cops_or_dash(input$custom_rule_description, "")) ||
+    nzchar(cops_or_dash(input$custom_rule_script_text, ""))
+  }
+  custom_rule_req_msg <- function(empty_field, label) {
+    if (nzchar(trimws(cops_or_dash(input[[empty_field]], "")))) return(NULL)
+    if (!custom_rule_started()) return(NULL)
+    div(class = "cops-field-error", role = "alert", label)
+  }
+  output$custom_rule_name_msg <- renderUI(
+    custom_rule_req_msg("custom_rule_name", "Rule name is required."))
+  output$custom_rule_script_msg <- renderUI(
+    custom_rule_req_msg("custom_rule_script_text", "Script text is required."))
+
   # --- Save ---
   observeEvent(input$custom_rule_save, {
     if (!guard("custom-rules:manage")) return()
