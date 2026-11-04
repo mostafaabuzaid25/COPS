@@ -4638,7 +4638,8 @@ server <- function(input, output, session) {
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     cfg <- cops_load_clusters()
     slurm_clusters <- Filter(function(c) tolower(c$kind %||% "slurm") == "slurm", cfg$clusters)
-    allowed_display <- vapply(slurm_clusters, function(c) c$public_name, "")
+    allowed_display <- vapply(slurm_clusters,
+      function(c) cops_or_dash(c$public_name, ""), "")
     # Filter to slurm-cluster nodes first, then assemble columns as vectors —
     # per-row data.frame()+rbind costs ~0.5ms/node at fleet scale.
     # Compare against display name since dropdown values are display names.

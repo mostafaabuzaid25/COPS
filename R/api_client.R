@@ -195,21 +195,24 @@ COPS_CLUSTER_DISPLAY <- setNames(
 
 #' Resolve a cluster's internal name to its display name.
 #' Falls back to the raw name if not configured.
+#' Reads cops_load_clusters() on every call — it is mtime-cached, so this
+#' stays cheap while clusters added after process start resolve without a
+#' restart (the COPS_CLUSTER_DISPLAY snapshot used to freeze them out).
 cops_cluster_display <- function(name) {
   if (is.null(name) || length(name) == 0) return("")
   nm <- as.character(name[1])
   if (is.na(nm) || !nzchar(nm)) return("")
-  if (length(COPS_CLUSTER_DISPLAY) == 0) return(nm)
-  # Try exact match first
-  d <- tryCatch(COPS_CLUSTER_DISPLAY[[nm]], error = function(e) NULL)
-  if (!is.null(d) && length(d) > 0 && nzchar(as.character(d))) {
-    return(as.character(d))
+  clusters <- cops_load_clusters()$clusters
+  if (is.null(clusters) || !length(clusters)) return(nm)
+  for (cl in clusters) {
+    if (identical(as.character(cl$name %||% "")[1], nm)) {
+      return(cops_or_dash(cl$public_name, nm))
+    }
   }
-  # Case-insensitive fallback
   id <- tolower(nm)
-  for (cl in COPS_CLUSTERS_CFG$clusters) {
-    if (!is.null(cl$name) && tolower(cl$name) == id) {
-      return(as.character(cl$public_name))
+  for (cl in clusters) {
+    if (identical(tolower(as.character(cl$name %||% "")[1]), id)) {
+      return(cops_or_dash(cl$public_name, nm))
     }
   }
   nm
@@ -224,25 +227,24 @@ cops_cluster_display <- function(name) {
 cops_cluster_internal <- function(name) {
   if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return(NULL)
   nm <- as.character(name[1])
-  if (length(COPS_CLUSTER_NAMES) == 0) return(NULL)
-  heads <- names(COPS_SLURM_HEADS)
-  # Exact match first
+  # Resolve against the live config (mtime-cached) — a cluster added after
+  # process start must still resolve; the load-time COPS_CLUSTER_NAMES /
+  # COPS_SLURM_HEADS snapshots used to return NULL for it forever.
+  clusters <- cops_load_clusters()$clusters
+  if (is.null(clusters) || !length(clusters)) return(NULL)
+  heads <- vapply(clusters, function(cl) as.character(cl$name %||% "")[1], "")
+  pubs <- vapply(clusters, function(cl) as.character(cl$public_name %||% "")[1], "")
+  # Exact match on internal names
   if (nm %in% heads) return(nm)
   # Display name -> internal
-  if (nm %in% names(COPS_CLUSTER_NAMES)) {
-    internal <- unname(COPS_CLUSTER_NAMES[[nm]])
-    if (internal %in% heads) return(internal)
-  }
+  i <- match(nm, pubs, nomatch = 0L)
+  if (i > 0L && nzchar(heads[i])) return(heads[i])
   # Case-insensitive match on internal names
   hit <- heads[tolower(heads) == tolower(nm)]
   if (length(hit) == 1) return(hit)
   # Case-insensitive match on display names
-  disp <- names(COPS_CLUSTER_NAMES)
-  hit <- disp[tolower(disp) == tolower(nm)]
-  if (length(hit) == 1) {
-    internal <- unname(COPS_CLUSTER_NAMES[[hit]])
-    if (internal %in% heads) return(internal)
-  }
+  hit <- which(tolower(pubs) == tolower(nm))
+  if (length(hit) == 1 && nzchar(heads[hit])) return(heads[hit])
   NULL
 }
 
