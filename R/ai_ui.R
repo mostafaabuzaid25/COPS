@@ -84,23 +84,95 @@ cops_ai_server <- function(input, output, session,
       if (!ro) selectInput("ai_provider_type", "Provider type",
         choices = c("disabled", "local", "remote", "external"),
         selected = cfg$provider),
-      fld("ai_base_url", "Base URL", cfg$base_url,
-          placeholder = "http://127.0.0.1:8080"),
-      fld("ai_model", "Model (single — Mr. Kelvin uses it for every request)",
-          cfg$model, placeholder = "qwen3:4b"),
-      fld("ai_api_key_env", "API key env var", cfg$api_key_env,
-          placeholder = "COPS_AI_API_KEY"),
+      # Read-only view stays unconditional — an external provider's
+      # effective config must remain inspectable to non-admins.
+      if (ro) tagList(
+        fld("ai_base_url", "Base URL", cfg$base_url),
+        fld("ai_model", "Model (single — Mr. Kelvin uses it for every request)",
+            cfg$model),
+        fld("ai_api_key_env", "API key env var", cfg$api_key_env)),
       if (!ro) tagList(
-        numericInput("ai_timeout_s", "Timeout (s)", cfg$timeout_s, min = 1, max = 600),
-        numericInput("ai_concurrency", "Concurrency limit", cfg$concurrency_limit, min = 1, max = 64),
-        checkboxInput("ai_egress", "Allow data egress to external providers",
-                      value = cfg$egress_allowed),
-        textInput("ai_allowlist", "External endpoint allowlist (comma-separated hosts)",
-                  value = paste(cfg$external_allowlist, collapse = ", ")),
+        # Endpoint fields are meaningless for a disabled provider —
+        # hide them entirely rather than present dead inputs.
+        conditionalPanel("input.ai_provider_type !== 'disabled'",
+          fld("ai_base_url", "Base URL", cfg$base_url,
+              placeholder = "http://127.0.0.1:8080"),
+          uiOutput("ai_base_url_msg"),
+          fld("ai_model", "Model (single — Mr. Kelvin uses it for every request)",
+              cfg$model, placeholder = "qwen3:4b"),
+          uiOutput("ai_model_msg"),
+          fld("ai_api_key_env", "API key env var", cfg$api_key_env,
+              placeholder = "COPS_AI_API_KEY"),
+          uiOutput("ai_key_env_msg"),
+          numericInput("ai_timeout_s", "Timeout (s)", cfg$timeout_s, min = 1, max = 600),
+          numericInput("ai_concurrency", "Concurrency limit", cfg$concurrency_limit, min = 1, max = 64)),
+        # Egress controls only exist for external — a local or remote
+        # endpoint never leaves the management network.
+        conditionalPanel("input.ai_provider_type === 'external'",
+          checkboxInput("ai_egress", "Allow data egress to external providers",
+                        value = cfg$egress_allowed),
+          uiOutput("ai_egress_msg"),
+          textInput("ai_allowlist", "External endpoint allowlist (comma-separated hosts)",
+                    value = paste(cfg$external_allowlist, collapse = ", ")),
+          uiOutput("ai_allowlist_msg")),
         actionButton("ai_save", "Save AI provider settings", class = "btn-primary")),
       tags$p(class = "text-muted",
              "API keys are read from the named environment variable — never stored in config or shown here.")
     )
+  })
+
+  # Inline rules mirroring cops_ai_validate — flagged only while the
+  # provider needs the field (conditionalPanel keeps hidden inputs'
+  # values, so switching back restores them).
+  ai_enabled <- function() {
+    p <- cops_or_dash(input$ai_provider_type, "disabled")
+    !p %in% c("disabled", "off", "none", "")
+  }
+  output$ai_base_url_msg <- renderUI({
+    if (!ai_enabled()) return(NULL)
+    u <- trimws(cops_or_dash(input$ai_base_url, ""))
+    if (!nzchar(u))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Required — the inference endpoint URL."))
+    if (!grepl("^https?://", u))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Must be an http(s) URL"))
+    NULL
+  })
+  output$ai_model_msg <- renderUI({
+    if (!ai_enabled()) return(NULL)
+    if (!nzchar(trimws(cops_or_dash(input$ai_model, ""))))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Required — Mr. Kelvin uses this model for every request."))
+    NULL
+  })
+  output$ai_key_env_msg <- renderUI({
+    if (!identical(input$ai_provider_type, "external")) return(NULL)
+    if (!nzchar(trimws(cops_or_dash(input$ai_api_key_env, ""))))
+      return(div(class = "cops-field-error", role = "alert",
+                 "External providers need an API key env var name."))
+    NULL
+  })
+  output$ai_egress_msg <- renderUI({
+    if (!identical(input$ai_provider_type, "external")) return(NULL)
+    if (!isTRUE(input$ai_egress))
+      return(div(class = "cops-field-error", role = "alert",
+                 "External providers are blocked until egress is allowed."))
+    NULL
+  })
+  output$ai_allowlist_msg <- renderUI({
+    if (!identical(input$ai_provider_type, "external")) return(NULL)
+    hosts <- trimws(strsplit(cops_or_dash(input$ai_allowlist, ""), ",")[[1]])
+    hosts <- hosts[nzchar(hosts)]
+    host <- sub("^https?://", "", trimws(cops_or_dash(input$ai_base_url, "")))
+    host <- sub("[/:].*$", "", host)
+    if (!length(hosts))
+      return(div(class = "cops-field-error", role = "alert",
+                 "External providers require an approved-host allowlist."))
+    if (nzchar(host) && !host %in% hosts)
+      return(div(class = "cops-field-error", role = "alert",
+                 sprintf("Endpoint host '%s' is not allowlisted — egress will be refused.", host)))
+    NULL
   })
 
   observeEvent(input$ai_save, {
