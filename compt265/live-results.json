@@ -1,0 +1,42 @@
+[
+  {
+    "name": "live app shell renders (refresh badge)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "live badge shows a known state",
+    "ok": true,
+    "extra": "LIVE"
+  },
+  {
+    "name": "live Jobs page renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no horizontal overflow (live Jobs)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "live Racks page renders",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no horizontal overflow (live Racks)",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "live node drawer opens for compt265",
+    "ok": true,
+    "extra": ""
+  },
+  {
+    "name": "no browser console/page errors",
+    "ok": true,
+    "extra": ""
+  }
+]
