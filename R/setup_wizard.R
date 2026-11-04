@@ -863,7 +863,10 @@ cops_setup_wizard_server <- function(input, output, session,
             textInput("setup_fnd", "Frontend address / URL (optional)",
                       value = sv("network", "fnd",
                                  cops_or_dash(site_now$fnd, "")),
-                      width = "320px")))
+                      width = "320px")),
+          # Inline validation — the field errors while typing rather than
+          # after Save & Continue; the server-side check stays the gate.
+          uiOutput("setup_mgmt_ip_msg"))
       },
       # -- 4. Admin & auth ----------------------------------------------------
       admin = tagList(
@@ -924,65 +927,89 @@ cops_setup_wizard_server <- function(input, output, session,
           "until resolved.  This step is informational only."),
         uiOutput("setup_ha_ui")),
       # -- 8. Integrations (all optional) ---------------------------------------
-      integrations = tagList(
-        cops_config_panel("Rack inventory import",
-          subtitle = "Optional — normalized + repaired; ambiguous rows are quarantined, never guessed.",
-          textAreaInput("setup_inv_csv", "Paste inventory CSV",
-                        rows = 5, width = "100%"),
-          cops_action_button("setup_inv_preview", "Preview Import",
-                       class = "btn btn-sm btn-default"),
-          uiOutput("setup_inv_preview_ui")),
-        cops_config_panel("SNMP credential",
-          subtitle = "Optional — stored in the root-only credential store; the secret is never shown again.",
-          div(class = "cops-config-control-grid",
-            textInput("setup_snmp_ref", "Credential reference",
-                      value = sv("integrations", "snmp_ref"), width = "220px"),
-            selectInput("setup_snmp_version", "SNMP version",
-                        choices = c("2c", "3"),
-                        selected = sv("integrations", "snmp_version", "2c"),
-                        width = "120px")),
-          conditionalPanel("input.setup_snmp_version != '3'",
-            passwordInput("setup_snmp_secret",
-                          "Community string (write-only)", width = "320px")),
-          conditionalPanel("input.setup_snmp_version == '3'",
+      integrations = {
+        # Five optional integrations collapsed into disclosures — the step
+        # shows five one-line summaries instead of a ~15-field wall.
+        # Panels holding previously-saved values say so in the summary;
+        # every saver is skip-on-empty, so closed panels cost nothing.
+        opt_panel <- function(title, sub, saved = FALSE, ...) {
+          shiny::tags$details(class = "cops-setup-opt",
+            shiny::tags$summary(
+              span(class = "cops-setup-opt-text",
+                span(class = "cops-setup-opt-title", title),
+                span(class = "cops-setup-opt-sub", sub)),
+              if (isTRUE(saved)) cops_ds_pill("SAVED", "good")),
+            div(class = "cops-setup-opt-body", ...))
+        }
+        tagList(
+          p("Everything on this step is optional — expand only what this",
+            "deployment needs now; every integration can also be",
+            "configured later under Administration."),
+          opt_panel("Rack inventory import",
+            "Normalized + repaired; ambiguous rows are quarantined, never guessed.",
+            nzchar(sv("integrations", "inv_note", "")) || !is.null(inv_report()),
+            textAreaInput("setup_inv_csv", "Paste inventory CSV",
+                          rows = 5, width = "100%"),
+            cops_action_button("setup_inv_preview", "Preview Import",
+                         class = "btn btn-sm btn-default"),
+            uiOutput("setup_inv_preview_ui")),
+          opt_panel("SNMP credential",
+            "Stored in the root-only credential store; the secret is never shown again.",
+            nzchar(sv("integrations", "snmp_ref")),
             div(class = "cops-config-control-grid",
-              textInput("setup_snmp_user", "v3 security username",
-                        value = sv("integrations", "snmp_user"), width = "240px"),
-              selectInput("setup_snmp_sec_level", "Security level",
-                          choices = c("noAuthNoPriv", "authNoPriv", "authPriv"),
-                          selected = sv("integrations", "snmp_sec_level",
-                                        "authPriv"), width = "180px"),
-              selectInput("setup_snmp_auth_proto", "Auth protocol",
-                          choices = c("SHA", "MD5"),
-                          selected = sv("integrations", "snmp_auth_proto",
-                                        "SHA"), width = "140px"),
-              passwordInput("setup_snmp_auth_pass", "Auth passphrase (write-only)",
-                            width = "280px"),
-              selectInput("setup_snmp_priv_proto", "Privacy protocol",
-                          choices = c("AES", "DES"),
-                          selected = sv("integrations", "snmp_priv_proto",
-                                        "AES"), width = "140px"),
-              passwordInput("setup_snmp_priv_pass", "Privacy passphrase (write-only)",
-                            width = "280px")))),
-        cops_config_panel("BMC credential profiles",
-          subtitle = "Optional — same component as Config → Infrastructure → BMC Credentials.",
-          cops_bmc_creds_ui(wrap = FALSE)),
-        cops_config_panel("Slurm cluster",
-          subtitle = "Optional — first cluster definition; more can be added later.",
-          div(class = "cops-config-control-grid",
-            textInput("setup_slurm_cluster", "Cluster name",
-                      value = sv("integrations", "slurm_cluster"),
-                      width = "260px"),
-            textInput("setup_slurm_nodes", "Node expression (e.g. compt[1-10])",
-                      value = sv("integrations", "slurm_nodes"),
-                      width = "320px"))),
-        cops_config_panel("Alert email",
-          subtitle = "Optional — recipient for COPS notifications (sendmail transport).",
-          div(class = "cops-config-control-grid",
-            textInput("setup_smtp", "SMTP relay host (optional)",
-                      value = sv("integrations", "smtp_host"), width = "320px"),
-            textInput("setup_alert_to", "Alert recipient (optional)",
-                      value = sv("integrations", "alert_to"), width = "320px")))),
+              textInput("setup_snmp_ref", "Credential reference",
+                        value = sv("integrations", "snmp_ref"), width = "220px"),
+              selectInput("setup_snmp_version", "SNMP version",
+                          choices = c("2c", "3"),
+                          selected = sv("integrations", "snmp_version", "2c"),
+                          width = "120px")),
+            conditionalPanel("input.setup_snmp_version != '3'",
+              passwordInput("setup_snmp_secret",
+                            "Community string (write-only)", width = "320px")),
+            conditionalPanel("input.setup_snmp_version == '3'",
+              div(class = "cops-config-control-grid",
+                textInput("setup_snmp_user", "v3 security username",
+                          value = sv("integrations", "snmp_user"), width = "240px"),
+                selectInput("setup_snmp_sec_level", "Security level",
+                            choices = c("noAuthNoPriv", "authNoPriv", "authPriv"),
+                            selected = sv("integrations", "snmp_sec_level",
+                                          "authPriv"), width = "180px"),
+                selectInput("setup_snmp_auth_proto", "Auth protocol",
+                            choices = c("SHA", "MD5"),
+                            selected = sv("integrations", "snmp_auth_proto",
+                                          "SHA"), width = "140px"),
+                passwordInput("setup_snmp_auth_pass", "Auth passphrase (write-only)",
+                              width = "280px"),
+                selectInput("setup_snmp_priv_proto", "Privacy protocol",
+                            choices = c("AES", "DES"),
+                            selected = sv("integrations", "snmp_priv_proto",
+                                          "AES"), width = "140px"),
+                passwordInput("setup_snmp_priv_pass", "Privacy passphrase (write-only)",
+                              width = "280px")))),
+          opt_panel("BMC credential profiles",
+            "Out-of-band access credentials — same component as Config → BMC Credentials.",
+            FALSE,
+            cops_bmc_creds_ui(wrap = FALSE)),
+          opt_panel("Slurm cluster",
+            "First cluster definition; more can be added later.",
+            nzchar(sv("integrations", "slurm_cluster")),
+            div(class = "cops-config-control-grid",
+              textInput("setup_slurm_cluster", "Cluster name",
+                        value = sv("integrations", "slurm_cluster"),
+                        width = "260px"),
+              textInput("setup_slurm_nodes", "Node expression (e.g. compt[1-10])",
+                        value = sv("integrations", "slurm_nodes"),
+                        width = "320px"))),
+          opt_panel("Alert email",
+            "Recipient for COPS notifications (sendmail transport).",
+            nzchar(sv("integrations", "smtp_host")) ||
+              nzchar(sv("integrations", "alert_to")),
+            div(class = "cops-config-control-grid",
+              textInput("setup_smtp", "SMTP relay host (optional)",
+                        value = sv("integrations", "smtp_host"), width = "320px"),
+              textInput("setup_alert_to", "Alert recipient (optional)",
+                        value = sv("integrations", "alert_to"), width = "320px"))))
+      },
       # -- 9. Review & apply -----------------------------------------------------
       review = tagList(
         p("Everything below was persisted to the real stores.  Secrets are",
@@ -1001,6 +1028,28 @@ cops_setup_wizard_server <- function(input, output, session,
       # call; hidden but bound so forged events without it are refused.
       div(style = "display:none",
           textInput("setup_nonce", NULL, value = isolate(setup_nonce()))),
+      # Visual progress — the text counter ("Step N of 10") stays in the
+      # panel head; this adds the at-a-glance track.  Completed steps are
+      # jump-back targets via the delegated data-cops-input handler —
+      # forward jumps stay impossible (future steps earn their saves).
+      div(class = "cops-setup-progress", `aria-label` = "Setup progress",
+        lapply(seq_along(COPS_SETUP_STEP_IDS), function(i) {
+          done <- i < s; cur <- i == s
+          attrs <- list(
+            class = paste("cops-setup-progress-step",
+                          if (done) "is-done"
+                          else if (cur) "is-current" else "is-todo"),
+            span(class = "cops-setup-progress-dot",
+                 if (done) "✓" else as.character(i)),
+            span(class = "cops-setup-progress-name",
+                 COPS_SETUP_SECTIONS[i]))
+          if (done) attrs <- c(attrs, list(
+            `data-cops-input` = "setup_goto", `data-cops-value` = i,
+            role = "button", tabindex = "0",
+            title = sprintf("Back to step %d — %s",
+                            i, COPS_SETUP_SECTIONS[i])))
+          do.call(span, attrs)
+        })),
       div(class = "cops-config-panel",
         div(class = "cops-config-panel-head",
           div(class = "cops-config-panel-title",
@@ -1194,6 +1243,33 @@ cops_setup_wizard_server <- function(input, output, session,
       status(list(ok = FALSE,
                   message = cops_or_dash(res$error$message, "bootstrap failed")))
     }
+  })
+
+  # Inline IP validation — fires on every keystroke but only renders
+  # when non-empty AND invalid, so an untouched field stays quiet.
+  output$setup_mgmt_ip_msg <- renderUI({
+    mip <- trimws(cops_or_dash(input$setup_mgmt_ip, ""))
+    if (!nzchar(mip)) return(NULL)
+    ok <- isTRUE(tryCatch(
+      !is.na(ipaddress::ip_address(mip)), error = function(e) FALSE))
+    if (ok) NULL
+    else div(class = "cops-setup-field-error", role = "alert",
+             "Not a valid IPv4/IPv6 address")
+  })
+
+  # Progress-strip jump — completed steps only (forward jumps would skip
+  # required saves); matches the Back button's review-leave transition.
+  observeEvent(input$setup_goto, {
+    if (!guard_ok()) return()
+    target <- suppressWarnings(as.integer(input$setup_goto))
+    if (!is.finite(target) || target < 1L || target >= step()) return()
+    status(NULL)
+    if (step() == 9L) {
+      tryCatch(cops_setup_transition("CONFIGURING",
+                                     actor = "setup-wizard"),
+               error = function(e) NULL)
+    }
+    step(target)
   })
 
   observeEvent(input$setup_back, {

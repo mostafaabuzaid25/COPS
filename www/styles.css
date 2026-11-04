@@ -4310,6 +4310,69 @@ hr { border-color: var(--cops-border); }
 .cops-config-panel-body { min-width: 0; padding: 14px; overflow-wrap: break-word; }
 .cops-config-panel-footer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cops-border); }
 
+/* Setup wizard: step progress strip — done steps are jump-back targets;
+   future steps show but never activate (saves are sequential). */
+.cops-setup-progress {
+  display: flex; flex-wrap: wrap; gap: 4px 14px;
+  margin-bottom: 10px;
+}
+.cops-setup-progress-step {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; letter-spacing: 0.02em;
+  color: var(--cops-text-dim, #8a93a3);
+}
+.cops-setup-progress-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 1px solid var(--cops-border);
+  font-size: 10px; font-weight: 700;
+}
+.cops-setup-progress-step.is-done { color: var(--cops-good, #2fb344); cursor: pointer; }
+.cops-setup-progress-step.is-done .cops-setup-progress-dot {
+  border-color: var(--cops-good, #2fb344);
+  background: rgba(47, 180, 109, 0.12);
+}
+.cops-setup-progress-step.is-done:hover .cops-setup-progress-name { text-decoration: underline; }
+.cops-setup-progress-step.is-current { color: var(--cops-contrast); font-weight: 700; }
+.cops-setup-progress-step.is-current .cops-setup-progress-dot {
+  border-color: var(--cops-accent);
+  background: var(--cops-accent); color: #fff;
+}
+.cops-setup-progress-step.is-todo { opacity: 0.55; }
+
+/* Setup wizard: optional integrations collapsed into disclosures —
+   card chrome, title + subtitle in the summary, SAVED pill when the
+   step state already holds values. */
+.cops-setup-opt {
+  margin-top: 8px;
+  background: var(--cops-bg-2);
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+}
+.cops-setup-opt > summary {
+  cursor: pointer; list-style: none;
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px;
+}
+.cops-setup-opt > summary::-webkit-details-marker { display: none; }
+.cops-setup-opt > summary::before {
+  content: "\25B8"; color: var(--cops-text-dim, #8a93a3); font-size: 10px;
+}
+.cops-setup-opt[open] > summary::before { content: "\25BE"; }
+.cops-setup-opt-text { display: flex; flex-direction: column; gap: 1px; }
+.cops-setup-opt-title { font-size: 13px; font-weight: 600; color: var(--cops-contrast); }
+.cops-setup-opt-sub { font-size: 12px; color: var(--cops-text-dim, #8a93a3); }
+.cops-setup-opt-body {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--cops-border);
+}
+
+/* Inline field error for the wizard's typed fields. */
+.cops-setup-field-error {
+  margin-top: -4px; margin-bottom: 8px;
+  font-size: 12px; color: #b91c1c;
+}
+
 .cops-config-summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
