@@ -2338,8 +2338,8 @@ server <- function(input, output, session) {
   # The one cross-field check the result box never explained well —
   # a device of height H ending at RU must not start below RU 1.
   output$commission_fit_msg <- renderUI({
-    ru <- suppressWarnings(as.integer(input$commission_ru))
-    h <- suppressWarnings(as.integer(input$commission_height))
+    ru <- suppressWarnings(as.integer(input$commission_ru)[1L])
+    h <- suppressWarnings(as.integer(input$commission_height)[1L])
     if (!is.finite(ru) || !is.finite(h) || h < 1L) return(NULL)
     if (ru - h + 1L < 1L)
       return(commission_field_err(sprintf(
@@ -2359,8 +2359,8 @@ server <- function(input, output, session) {
       return()
     }
     rack <- cops_or_dash(input$commission_rack, "")
-    ru <- as.integer(input$commission_ru)
-    height <- as.integer(input$commission_height)
+    ru <- as.integer(input$commission_ru)[1L]
+    height <- as.integer(input$commission_height)[1L]
     node_profile <- cops_or_dash(input$commission_profile, "gpu")
     if (!nzchar(node_profile)) node_profile <- "gpu"
     # Handle custom profile
@@ -2791,6 +2791,7 @@ server <- function(input, output, session) {
   # -bounded here; spec-level validity is enforced by cops_node_drawer's
   # selected_tab fallback to Overview.
   observeEvent(input$cops_node_deep_tab, {
+    if (!session_data_allowed("nodes:view")) return()
     tab <- cops_or_dash(input$cops_node_deep_tab, "")
     if (grepl("^[A-Za-z /&_-]{1,40}$", tab)) node_active_tab(tab)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)

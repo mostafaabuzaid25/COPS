@@ -1261,8 +1261,8 @@ cops_setup_wizard_server <- function(input, output, session,
   # required saves); matches the Back button's review-leave transition.
   observeEvent(input$setup_goto, {
     if (!guard_ok()) return()
-    target <- suppressWarnings(as.integer(input$setup_goto))
-    if (!is.finite(target) || target < 1L || target >= step()) return()
+    target <- suppressWarnings(as.integer(input$setup_goto)[1L])
+    if (is.na(target) || target < 1L || target >= step()) return()
     status(NULL)
     if (step() == 9L) {
       tryCatch(cops_setup_transition("CONFIGURING",

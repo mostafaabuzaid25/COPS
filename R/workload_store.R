@@ -203,13 +203,14 @@ cops_workload_prune <- function(cfg = NULL, con = NULL, now = NULL) {
     "SELECT sample_id FROM workload_samples WHERE collected_at < ?",
     params = list(cut_s))$sample_id
   if (length(old)) {
-    ids <- paste(old, collapse = ",")
+    ids <- paste(rep("?", length(old)), collapse = ",")
+    prm <- as.list(old)
     DBI::dbExecute(con, sprintf(
-      "DELETE FROM workload_users WHERE sample_id IN (%s)", ids))
+      "DELETE FROM workload_users WHERE sample_id IN (%s)", ids), prm)
     DBI::dbExecute(con, sprintf(
-      "DELETE FROM workload_processes WHERE sample_id IN (%s)", ids))
+      "DELETE FROM workload_processes WHERE sample_id IN (%s)", ids), prm)
     DBI::dbExecute(con, sprintf(
-      "DELETE FROM workload_samples WHERE sample_id IN (%s)", ids))
+      "DELETE FROM workload_samples WHERE sample_id IN (%s)", ids), prm)
   }
   DBI::dbExecute(con, paste0(
     "DELETE FROM workload_findings WHERE state = 'resolved' ",

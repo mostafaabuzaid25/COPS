@@ -253,6 +253,11 @@
   }
 
   function markAdminCurrent(key) {
+    // A section switch ends any filter session — otherwise a typed query
+    // keeps hiding items while the accordion re-closes around it.
+    document.querySelectorAll('.cops-admin-nav-filter').forEach(function (f) {
+      if (f.value) { f.value = ''; applyAdminNavFilter(f); }
+    });
     // Exactly one aria-current — fixes the "inactive items marked selected"
     // defect: every non-active link drops the attribute AND the class.
     document.querySelectorAll('.cops-admin-root a[data-admin-section]')

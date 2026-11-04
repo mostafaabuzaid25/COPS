@@ -2030,6 +2030,12 @@ hr { border-color: var(--cops-border); }
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+  /* Loading spinners are informational, not decorative — slowing rather
+     than freezing keeps the busy state legible under reduced motion. */
+  .cops-spinner {
+    animation-duration: 2s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 

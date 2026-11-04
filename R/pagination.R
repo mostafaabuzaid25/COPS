@@ -37,15 +37,19 @@ cops_page_limit <- function(x) {
 COPS_NULL_SENTINEL <- "￿"
 
 #' HMAC key for cursor signing — a site secret, never the session token.
+.cops_cursor_key_cache <- new.env(parent = emptyenv())
 cops_cursor_key <- function() {
   k <- Sys.getenv("COPS_CURSOR_KEY", "")
   if (nzchar(k)) return(k)
   f <- tryCatch(cops_site()$api_token_file %||% "", error = function(e) "")
   if (nzchar(f) && file.exists(f))
     return(trimws(paste(readLines(f, warn = FALSE), collapse = "")))
-  # Last resort: registry path — still per-deployment, never a static
-  # string baked into source.
-  tryCatch(cops_registry_path(), error = function(e) "cops-cursor")
+  # Last resort: a per-process random key — cursors are ephemera, so
+  # restart invalidation is cheap and beats a derivable fallback.
+  if (is.null(.cops_cursor_key_cache$k))
+    .cops_cursor_key_cache$k <- paste0(
+      as.character(openssl::rand_bytes(32)), collapse = "")
+  .cops_cursor_key_cache$k
 }
 
 cops_b64url_encode <- function(txt) {
@@ -180,6 +184,11 @@ cops_paginate <- function(con, select, from, where = "", params = list(),
                           sort_exprs, dirs, cursor_fields = NULL,
                           cursor = NULL, limit = NULL,
                           null_sentinels = NULL) {
+  # Fragment slots are trusted-but-unverified — reject statement
+  # metacharacters so a future caller can't forward client strings raw.
+  frag <- c(select, from, where, sort_exprs)
+  if (length(frag) && any(grepl(";|--|/\\*|\\*/|`", frag, perl = TRUE)))
+    stop("cops_paginate: SQL fragment contains statement metacharacters")
   limit <- cops_page_limit(limit)
   vals <- cops_cursor_decode(cursor)
   ks <- cops_keyset_clause(sort_exprs, dirs, vals, null_sentinels)

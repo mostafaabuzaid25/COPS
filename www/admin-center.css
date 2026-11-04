@@ -813,15 +813,8 @@
 
 .cops-admin-stat-card .cops-ds-card-body { padding-top: 4px; }
 
-/* Per-field inline errors (network boundary, recipient groups). */
-.cops-field-error {
-  min-height: 0;
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--cops-bad);
-}
-.cops-field-error:empty { display: none; }
-[aria-invalid="true"] { border-color: var(--cops-bad) !important; }
+/* Per-field inline errors live in styles.css (global — also used outside
+   Config).  Single source prevents the two copies drifting apart. */
 
 /* Network boundary: lockout note + effective preview. */
 .cops-admin-lockout-note { display: flex; gap: 8px; align-items: flex-start; }

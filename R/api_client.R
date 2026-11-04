@@ -887,6 +887,7 @@ cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
     hdr <- tempfile("cops_hdr_")
     on.exit(unlink(hdr), add = TRUE)
     writeLines(paste0("X-COPS-Token: ", token), hdr)
+    tryCatch(Sys.chmod(hdr, mode = "0600"), error = function(e) NULL)
     hdr_args <- c("-H", shQuote(paste0("@", hdr)))
   }
   ca_args <- if (!is.null(ca) && file.exists(ca))
@@ -930,6 +931,7 @@ cops_curl_get_text <- function(url, token = "", timeout = 30L, ca = NULL,
     hdr <- tempfile("cops_hdr_")
     on.exit(unlink(hdr), add = TRUE)
     writeLines(paste0("X-COPS-Token: ", token), hdr)
+    tryCatch(Sys.chmod(hdr, mode = "0600"), error = function(e) NULL)
     hdr_args <- c("-H", shQuote(paste0("@", hdr)))
   }
   ca_args <- if (!is.null(ca) && file.exists(ca))
