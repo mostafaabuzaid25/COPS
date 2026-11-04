@@ -4,12 +4,29 @@ Operational UI shows final answers; provenance belongs in diagnostics.
 
 ## Fleet table (Agent Management)
 
-Primary columns, in order (browser renderer + server config agree):
+Rendered grid columns, in order (post-Phase-D slim grid):
+
+```text
+Node | Profile | Location | State | Version | Last Seen | Cluster |
+Certificate | (row-actions)
+```
+
+- `Version` merges Installed→Release into one cell (muted `→ release`
+  suffix only when they differ). Running agent state lives in the
+  State cell's agent pill.
+- Slurm Name, SSH Host, Agent version, and the Identities blob are
+  NOT grid columns — they remain in `cops_agent_fleet_display()` output
+  (searchable, detail-rendered) per test-agent-ui's spec-column
+  assertion. Channel/Policy parallel columns are retired entirely.
+- Row actions (`Update`, `View`) collapse into the shared `⋯` menu
+  when ≥2 buttons are present (`rowMenuMin=2`).
+
+The full display-model field set (unchanged — search/detail/API):
 
 ```text
 Node | Profile | Location | State | Agent | Installed | Release |
-Channel | Policy | Last Seen | Cluster | Slurm Name | SSH Host |
-Certificate | Update | View
+Last Seen | Cluster | Slurm Name | SSH Host | Certificate |
+Update | Identities
 ```
 
 - `Profile` — the resolved canonical profile (`assets.profile`), one

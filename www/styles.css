@@ -1679,7 +1679,7 @@ hr { border-color: var(--cops-border); }
   background: var(--cops-bg-2);
 }
 .cops-commission-error {
-  color: #f3a0a0;
+  color: var(--cops-bad);
   font-size: 12px;
   margin: 8px 0;
 }
@@ -2017,7 +2017,7 @@ hr { border-color: var(--cops-border); }
   min-height: 0;
   margin-top: 4px;
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--cops-bad);
 }
 .cops-field-error:empty { display: none; }
 

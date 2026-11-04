@@ -46,6 +46,7 @@
 .cops-admin-nav-filter:focus {
   outline: none;
   border-color: var(--cops-ds-accent, #4aa6e6);
+  box-shadow: 0 0 0 2px var(--cops-ds-accent, #4aa6e6);
 }
 .cops-nav-filtered-out { display: none !important; }
 .cops-admin-nav-group + .cops-admin-nav-group { margin-top: var(--cops-admin-space-2); }
@@ -817,10 +818,10 @@
   min-height: 0;
   margin-top: 4px;
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--cops-bad);
 }
 .cops-field-error:empty { display: none; }
-[aria-invalid="true"] { border-color: #b91c1c !important; }
+[aria-invalid="true"] { border-color: var(--cops-bad) !important; }
 
 /* Network boundary: lockout note + effective preview. */
 .cops-admin-lockout-note { display: flex; gap: 8px; align-items: flex-start; }
