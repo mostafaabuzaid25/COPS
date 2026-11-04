@@ -232,6 +232,7 @@ cops_password_change_ui <- function(username = "") {
                  ". Choose at least 15 characters. A session starts only after this change.")),
       passwordInput("cops_password_new", "New Password", placeholder = "At least 15 characters"),
       passwordInput("cops_password_confirm", "Confirm New Password", placeholder = "Re-enter new password"),
+      uiOutput("cops_password_confirm_msg"),
       cops_action_button("cops_password_change_submit", "Save Password and Sign In",
                    class = "btn btn-primary btn-block"),
       uiOutput("cops_password_change_status"),
@@ -294,7 +295,8 @@ cops_user_permissions_ui <- function() {
       div(class = "cops-ds-form-row",
         div(class = "cops-ds-form-col",
           textInput("perm_user_name", "Username", value = "", width = "300px",
-                    placeholder = "Existing Linux username")
+                    placeholder = "Existing Linux username"),
+          uiOutput("perm_user_name_msg")
         ),
         div(class = "cops-ds-form-col",
           uiOutput("perm_user_effective")
@@ -365,9 +367,12 @@ cops_invitations_ui <- function() {
       selectInput("invite_type", "Type", choices = c("user", "group")),
       textInput("invite_target", "Target", value = "", width = "300px",
                 placeholder = "Linux username or group name"),
-      selectInput("invite_role", "Role hint", choices = c("viewer", "operator", "admin")),
-      numericInput("invite_max_uses", "Max uses (group only)", value = 10, min = 1, step = 1),
-      numericInput("invite_expiry_minutes", "Expiry minutes", value = 60, min = 5, step = 5),
+      uiOutput("invite_target_msg"),
+      conditionalPanel("input.invite_type === 'group'",
+        selectInput("invite_role", "Role hint", choices = c("viewer", "operator", "admin")),
+        numericInput("invite_max_uses", "Max uses", value = 10, min = 1, step = 1),
+        numericInput("invite_expiry_minutes", "Expiry minutes", value = 60, min = 5, step = 5)
+      ),
       textInput("invite_reason", "Reason", value = "", width = "100%",
                 placeholder = "Why is this invitation being created?"),
       div(class = "cops-ds-flex-row",

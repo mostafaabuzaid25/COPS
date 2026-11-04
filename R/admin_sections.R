@@ -230,8 +230,10 @@ cops_admin_user_access_ui <- function() {
       icon_name = "user-plus",
       class = "cops-admin-user-invite",
       div(class = "cops-config-control-grid cops-config-user-controls",
-        textInput("auth_add_user", "Linux username", value = "",
-                  placeholder = "Type a Linux username"),
+        div(
+          textInput("auth_add_user", "Linux username", value = "",
+                    placeholder = "Type a Linux username"),
+          uiOutput("auth_add_user_msg")),
         div(class = "cops-config-control-actions is-end",
           cops_action_button("auth_user_add", "Add / Invite",
                              icon = icon("user-plus"),

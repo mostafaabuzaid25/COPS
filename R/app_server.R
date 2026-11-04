@@ -677,6 +677,21 @@ server <- function(input, output, session) {
 
   # --- Mandatory password change --------------------------------------------
 
+  # Live field validation on the mandatory password-change screen —
+  # mirrors the API's rules (15-char minimum, confirm must match) so a
+  # mismatch never costs an auth round trip.
+  output$cops_password_confirm_msg <- renderUI({
+    new <- cops_or_dash(input$cops_password_new, "")
+    conf <- cops_or_dash(input$cops_password_confirm, "")
+    if (nzchar(new) && nchar(new) < 15)
+      return(div(class = "cops-login-error", role = "alert",
+                 "Choose at least 15 characters"))
+    if (nzchar(conf) && new != conf)
+      return(div(class = "cops-login-error", role = "alert",
+                 "Passwords do not match"))
+    NULL
+  })
+
   observeEvent(input$cops_password_change_submit, {
     token <- password_change_token_rv()
     new_password <- cops_or_dash(input$cops_password_new, "")
@@ -8009,6 +8024,16 @@ server <- function(input, output, session) {
   auth_ca_bulk_pending <- reactiveVal(NULL)
 
 
+  # Field-anchored format check on the reachable invite/add field.
+  output$auth_add_user_msg <- renderUI({
+    u <- trimws(cops_or_dash(input$auth_add_user, ""))
+    if (!nzchar(u)) return(NULL)
+    if (is.null(cops_validate_username(u)))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Not a valid Linux username"))
+    NULL
+  })
+
   observeEvent(input$auth_user_add, {
     if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
@@ -8424,6 +8449,18 @@ server <- function(input, output, session) {
                   rownames = FALSE, options = list(pageLength = 15, order = list(list(0, "asc"))))
   })
 
+  # Field-anchored username format check — same validator the grant
+  # path runs; the existence check stays server-side (getent per
+  # keystroke is too heavy).
+  output$perm_user_name_msg <- renderUI({
+    u <- trimws(cops_or_dash(input$perm_user_name, ""))
+    if (!nzchar(u)) return(NULL)
+    if (is.null(cops_validate_username(u)))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Not a valid Linux username"))
+    NULL
+  })
+
   observeEvent(input$perm_grant, {
     if (cops_tm_blocked()) return()
     if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
@@ -8542,6 +8579,20 @@ server <- function(input, output, session) {
                       drop = FALSE],
                   rownames = FALSE, selection = "single",
                   options = list(pageLength = 10, order = list(list(5, "desc"))))
+  })
+
+  # Same check for user-type invitations — scoped to type=="user"
+  # because the group path doesn't run cops_validate_username and this
+  # form shouldn't enforce rules the API doesn't.
+  output$invite_target_msg <- renderUI({
+    if (!identical(cops_or_dash(input$invite_type, "user"), "user"))
+      return(NULL)
+    u <- trimws(cops_or_dash(input$invite_target, ""))
+    if (!nzchar(u)) return(NULL)
+    if (is.null(cops_validate_username(u)))
+      return(div(class = "cops-field-error", role = "alert",
+                 "Not a valid Linux username"))
+    NULL
   })
 
   observeEvent(input$invite_create, {
