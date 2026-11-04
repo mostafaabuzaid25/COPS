@@ -21,7 +21,7 @@ options(error = function() {
   cat(geterrmessage(), "\n")
   try(traceback())
   cat("\n")
-})
+}, shiny.maxRequestSize = 5 * 1024^2)
 
 # Load all R modules in the required source order (see R/app_sources.R).
 source("R/app_sources.R")

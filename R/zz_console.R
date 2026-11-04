@@ -166,6 +166,15 @@ cops_console_start <- function(node, type = "bmc_web", actor = "", auth_session 
   cops_console_cleanup()
   cops_console_remove_by_node_and_type(node, type)
 
+  # Fleet-wide capacity bound: every console spawns an X11/VNC/xterm
+  # process tree on this host, so unbounded opens are the one
+  # authenticated fork-bomb path.  The count runs AFTER same-type
+  # replacement so re-opening an existing slot is never refused.
+  live <- if (file.exists(cops_site()$console_token_file))
+    readLines(cops_site()$console_token_file, warn = FALSE) else character(0)
+  if (length(live[nzchar(live)]) >= 8L)
+    stop("Console capacity reached (8 active sessions) — close a console first")
+
   session_id <- paste0(
     type, "_",
     gsub("[^A-Za-z0-9]", "-", node), "_",
