@@ -428,11 +428,14 @@ cops_config_badge <- function(text, icon_name = NULL, kind = "neutral") {
 
 cops_config_workspace <- function(title, subtitle, ..., icon_name = "sliders-h",
                                   eyebrow = "Configuration workspace",
-                                  badges = NULL, actions = NULL, class = NULL) {
+                                  badges = NULL, actions = NULL, class = NULL,
+                                  compact = FALSE) {
   div(class = paste("cops-config-workspace", class),
-    div(class = "cops-config-hero",
+    div(class = paste("cops-config-hero",
+                      if (compact) "cops-config-hero-compact"),
       div(class = "cops-config-hero-copy",
-        div(class = "cops-config-hero-icon", shiny::icon(icon_name)),
+        if (!compact)
+          div(class = "cops-config-hero-icon", shiny::icon(icon_name)),
         div(
           div(class = "cops-config-eyebrow", eyebrow),
           tags$h2(title),

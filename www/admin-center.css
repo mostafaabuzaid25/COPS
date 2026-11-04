@@ -664,6 +664,34 @@
   color: var(--cops-contrast);
 }
 
+/* Filter chips are secondary affordances, not primary CTAs — the quiet
+   variant drops the boxed strip + heavy pill chrome so they read as
+   refinements under the panel toolbar. */
+.cops-admin-strip.cops-admin-strip-flat {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin-bottom: var(--cops-admin-space-2);
+}
+.cops-admin-chip.is-quiet {
+  padding: 2px 10px;
+  border-color: var(--cops-border);
+  background: transparent;
+  color: var(--cops-ds-text-dim);
+  font-size: 11px;
+}
+.cops-admin-chip.is-quiet:hover {
+  background: var(--cops-ds-surface-2);
+  color: var(--cops-ds-text);
+}
+.cops-admin-chip.is-quiet .cops-admin-chip-count { color: var(--cops-ds-text); }
+.cops-admin-chip.is-quiet.is-active,
+.cops-admin-chip.is-quiet[aria-pressed="true"] {
+  border-color: var(--cops-accent);
+  color: var(--cops-accent);
+  background: transparent;
+}
+
 /* Bulk tools dropdown — matches the shared table-tool menu chrome. */
 .cops-admin-bulk { position: relative; }
 .cops-admin-bulk > summary { list-style: none; }

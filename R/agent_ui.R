@@ -345,14 +345,10 @@ cops_agent_ui <- function(id) {
   shiny::tagList(
     cops_config_workspace(
       "Agent Management",
-      "The COPS Target Agent (pip package cops-agent) is the managed endpoint on every node. It reports telemetry, identity and health over its API, heartbeats to COPS, and runs only fixed privileged operations through cops-updater.",
-      icon_name = "server",
+      "The COPS Target Agent (pip package cops-agent) is the managed endpoint on every node — reports telemetry, identity and health over its API, heartbeats to COPS, and runs fixed privileged operations only.",
       eyebrow = "Managed node agents",
-      badges = tagList(
-        cops_config_badge("API-first", "satellite-dish", "good"),
-        cops_config_badge("mTLS enrolled", "certificate", "info"),
-        cops_config_badge("Fixed privileged ops", "shield-halved", "neutral")),
       class = "cops-config-agents",
+      compact = TRUE,
       shiny::tabsetPanel(
         id = ns("agent_tabs"),
         shiny::tabPanel(
@@ -480,7 +476,7 @@ cops_agent_ui <- function(id) {
                 shiny::column(3, shiny::br(), cops_action_button(
                   ns("gen_repokey"), "Generate Repo Key",
                   icon = shiny::icon("key"),
-                  class = "btn btn-sm btn-success"))),
+                  class = "btn btn-sm btn-default"))),
               shiny::uiOutput(ns("repokey_out")),
               shiny::br(),
               DT::dataTableOutput(ns("repokey_table"))),
@@ -897,19 +893,27 @@ cops_agent_server <- function(id, actor) {
       cnt <- function(...) sum(unlist(fc$counts[c(...)] %||% list(0L)))
       sel <- paste0("#", session$ns("fleet_state"))
       chip <- function(label, value, n) {
-        shiny::tags$button(type = "button", class = "cops-admin-chip",
+        shiny::tags$button(type = "button",
+          class = "cops-admin-chip is-quiet",
           `data-fleet-chip` = value, `data-target` = sel,
           `aria-pressed` = "false",
           label, shiny::span(class = "cops-admin-chip-count", n))
       }
-      div(class = "cops-admin-strip cops-admin-chip-row", role = "group",
-          `aria-label` = "Fleet health filters",
+      # Zero-count chips spend attention to say nothing — only states
+      # that actually exist in the fleet render as filters ("All" always
+      # stays so the reset affordance is never lost).
+      chips <- Filter(Negate(is.null), list(
         chip("All", "All", fc$total),
-        chip("Healthy", "Healthy", cnt("Healthy")),
-        chip("Stale", "Stale", cnt("Stale")),
-        chip("Unreachable", "Offline", cnt("Offline")),
-        chip("Cert expiring", "Certificate Expiring",
-             cnt("Certificate Expiring")))
+        if (cnt("Healthy") > 0) chip("Healthy", "Healthy", cnt("Healthy")),
+        if (cnt("Stale") > 0) chip("Stale", "Stale", cnt("Stale")),
+        if (cnt("Offline") > 0)
+          chip("Unreachable", "Offline", cnt("Offline")),
+        if (cnt("Certificate Expiring") > 0)
+          chip("Cert expiring", "Certificate Expiring",
+               cnt("Certificate Expiring"))))
+      div(class = "cops-admin-strip cops-admin-strip-flat cops-admin-chip-row",
+          role = "group", `aria-label` = "Fleet health filters",
+          chips)
     })
 
     # Server-paginated fleet table — JS fetches /api/v1/assets with the

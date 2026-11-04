@@ -4112,6 +4112,17 @@ hr { border-color: var(--cops-border); }
    beyond the page instead of keeping them in that scroll container. */
 .cops-config-workspace-body > .tabbable { min-width: 0; }
 
+/* Compact hero — the admin sidebar already carries section wayfinding,
+   so on sections that opt in the hero is a slim title strip instead of
+   a full banner (no icon tile, no badge rail, ~half the height). */
+.cops-config-hero.cops-config-hero-compact {
+  min-height: 0;
+  padding: 12px 20px;
+  box-shadow: none;
+}
+.cops-config-hero.cops-config-hero-compact .cops-config-hero-copy { gap: 0; }
+.cops-config-hero.cops-config-hero-compact h2 { margin: 2px 0; }
+
 .cops-config-hero {
   position: relative;
   display: flex;

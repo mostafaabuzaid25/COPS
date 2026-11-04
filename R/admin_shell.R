@@ -21,7 +21,7 @@
 # mounted body to a heading with matching text.
 COPS_ADMIN_SECTIONS <- list(
   overview = list(
-    key = "overview", label = "Overview", group = "Overview",
+    key = "overview", label = "Status", group = "Overview",
     legacy = "Infrastructure",
     purpose = "Administration posture at a glance — config health, backups, API, notifications, agents, and pending changes."),
 
