@@ -10,8 +10,10 @@ KIT=${1:-"$(cd "$SRC/../../.." && pwd)/COPS_Brand_Kit_v1.1"}
 [ -d "$KIT" ] || { echo "brandkit not found: $KIT" >&2; exit 1; }
 DEST=$SRC/assets
 install -d -m 0755 "$DEST"
-# Header/login slots -> canonical horizontal logo (dark-bg variant).
+# Header/login slots -> canonical horizontal logo; PNG for Ext.Img
+# slots (SVG didn't render reliably in the fixed-size header slot).
 install -m 0644 "$KIT/logos/svg/cops-logo-horizontal-dark.svg" "$DEST/cops-logo.svg"
+install -m 0644 "$KIT/logos/png/cops-logo-horizontal-1800.png" "$DEST/cops-logo.png"
 # Generic mark -> icon/panel slots.
 install -m 0644 "$KIT/logos/svg/cops-mark.svg" "$DEST/cops-mark.svg"
 # Favicon trio per kit guidance (svg first, ico fallback, apple-touch png).

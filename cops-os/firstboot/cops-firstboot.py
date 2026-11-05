@@ -5,8 +5,7 @@ Runs on the Proxmox host after first boot. Reads the container allocation
 intent (cops-os/containers/plan.py output) and ensures every mandatory
 service container exists, is configured on the right bridges, has its
 persistent volume, and is started. Publishes convergence state to
-/usr/share/cops/console/state.json, which pveproxy serves at /cops/ so the
-host console can show provisioning progress even before Core is up.
+/var/lib/cops/firstboot-state.json — host-internal convergence truth.
 
 Idempotent: re-runs converge; existing containers are started but never
 reconfigured or recreated.
@@ -18,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-STATE_PATH = Path("/usr/share/cops/console/state.json")
+STATE_PATH = Path("/var/lib/cops/firstboot-state.json")
 VOLUME_ROOT = Path("/var/lib/cops-volumes")
 # deterministic lab addressing: 10.77.10.<ctid> on the app bridge,
 # 10.77.20.<ctid> on the backend bridge (vmbr1/vmbr2 order per plan)

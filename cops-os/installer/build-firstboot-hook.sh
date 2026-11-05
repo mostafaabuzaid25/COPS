@@ -2,8 +2,8 @@
 # build-firstboot-hook.sh — emit a /proxmox-first-boot hook that turns a
 # freshly installed PVE host into the COPS OS lab layout:
 #   SSH key, vmbr0 IPv4, private bridges vmbr1-3, forwarding+NAT+publisher
-#   rules, vendored brandkit branding applied to the web shell, the /cops/
-#   host console, and cops-firstboot installed+enabled (converges service
+#   rules, vendored brandkit branding applied to the web shell, and
+#   cops-firstboot installed+enabled (converges service
 #   CTs once a template is present; publishes AWAITING_TEMPLATE meanwhile).
 #
 # Usage: build-firstboot-hook.sh PLAN_JSON SSH_PUBKEY OUT
@@ -14,14 +14,13 @@ ROOT=$(cd "$SRC/.." && pwd)
 KEY=$(cat "$KEYFILE")
 
 STAGE=$(mktemp -d)
-mkdir -p "$STAGE/installer/branding" "$STAGE/host-console" "$STAGE/firstboot"
+mkdir -p "$STAGE/installer/branding" "$STAGE/firstboot"
 cp "$SRC/branding/apply-branding.sh" "$SRC/branding/sync-brandkit.sh" "$SRC/branding/cops-brand.css" "$STAGE/installer/branding/"
 cp -r "$SRC/branding/assets" "$STAGE/installer/branding/"
-cp "$ROOT/host-console/index.html" "$STAGE/host-console/"
 cp "$ROOT/firstboot/cops-firstboot.py" "$ROOT/firstboot/cops-firstboot.service" "$STAGE/firstboot/"
 cp "$PLAN" "$STAGE/plan.json"
 PAYLOAD=$STAGE/payload.tgz
-tar czf "$PAYLOAD" -C "$STAGE" installer host-console firstboot plan.json
+tar czf "$PAYLOAD" -C "$STAGE" installer firstboot plan.json
 
 {
 cat <<'HDR'

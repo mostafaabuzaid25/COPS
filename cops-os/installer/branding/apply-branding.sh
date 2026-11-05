@@ -12,9 +12,9 @@
 #            regardless of client OS preference
 #   js       pvemanagerlib.js: #versioninfo + viewport title -> "COPS OS"
 #            proxmoxlib(.min).js: header/login logo -> cops-logo.svg
-#   route    pveproxy.pm: /cops/ -> /usr/share/cops/console/
-#   console  /usr/share/cops/console/index.html — host status page backed
-#            by the live PVE API (stays up while CT 100 is down)
+#   cleanup  removes any earlier /cops/ host-console route, assets, and
+#            the COPS header button (surface retired — branding is
+#            shell-level only; the standard PVE nav is left untouched)
 #
 # Proxmox attribution stays in page sources, docs, and the logo link
 # target; upstream files get only the anchored substitutions below.
@@ -32,7 +32,7 @@ backup() { [ -f "$1.cops-orig" ] || cp -p "$1" "$1.cops-orig"; }
 [ -d "$SRC/assets" ] || { echo "run sync-brandkit.sh first — assets/ missing" >&2; exit 1; }
 
 install -m 0644 "$SRC/cops-brand.css" "$PM/css/cops-brand.css"
-for A in cops-logo.svg cops-mark.svg favicon.svg favicon.ico apple-touch-icon.png; do
+for A in cops-logo.png cops-logo.svg cops-mark.svg favicon.svg favicon.ico apple-touch-icon.png; do
     install -m 0644 "$SRC/assets/$A" "$PM/images/$A"
 done
 
@@ -52,29 +52,25 @@ sed -i "s|ui.update('Virtual Environment ' + version)|ui.update('COPS OS ' + ver
 sed -i "s|ui.update('Virtual Environment')|ui.update('COPS OS')|" "$PVELIB"
 sed -i "s|html: 'Virtual Environment'|html: 'COPS OS'|" "$PVELIB"
 sed -i "s|title: 'Proxmox Virtual Environment'|title: 'COPS OS'|" "$PVELIB"
-if ! grep -q "text: 'COPS'," "$PVELIB"; then
-    sed -i "s|^\( *\)createVM,|\1{ xtype: 'button', text: 'COPS', href: '/cops/', margin: '0 5 0 0', iconCls: 'fa fa-server x-btn-icon-el-default-toolbar-small' },\n\1createVM,|" "$PVELIB"
-fi
+# remove any earlier COPS header-button insert (host console link retired)
+sed -i "/xtype: 'button', text: 'COPS', href: '\/cops\/'/d" "$PVELIB"
 
 # --- proxmoxlib: header + login logos (serve variants differ per build) ---
 for LIB in "$PWT/proxmoxlib.js" "$PWT/proxmoxlib.min.js"; do
     [ -f "$LIB" ] || continue
     backup "$LIB"
-    sed -i "s|/images/proxmox_logo.png|/images/cops-logo.svg|g" "$LIB"
-    sed -i "s|/images/proxmox_logo.svg|/images/cops-logo.svg|g" "$LIB"
+    sed -i "s|/images/proxmox_logo.png|/images/cops-logo.png|g" "$LIB"
+    sed -i "s|/images/proxmox_logo.svg|/images/cops-logo.png|g" "$LIB"
+    sed -i "s|/images/cops-logo.svg|/images/cops-logo.png|g" "$LIB"
     sed -i "s|alt: 'Proxmox'|alt: 'COPS OS'|g; s|alt:\"Proxmox\"|alt:\"COPS OS\"|g" "$LIB"
 done
+rm -f "$PM/images/cops-logo.svg"
 
-# --- /cops/ route + host console assets ---
-install -d -m 0755 /usr/share/cops/console
-install -m 0644 "$SRC/../../host-console/index.html" /usr/share/cops/console/index.html
+# --- retire the /cops/ host console route + assets ---
 backup "$PROXY"
-if ! grep -q "add_dirs(\$dirs, '/cops/'" "$PROXY"; then
-    sed -i "s|\(add_dirs(\$dirs, '/pve2/js/' => \"\$basedirs->{manager}/js/\");\)|\1\n    add_dirs(\$dirs, '/cops/' => '/usr/share/cops/console/');|" "$PROXY"
-fi
-if ! grep -q "'/cops/' => { file" "$PROXY"; then
-    sed -i "s|\(            '/favicon.ico' => {\)|            '/cops' => { file => '/usr/share/cops/console/index.html' },\n            '/cops/' => { file => '/usr/share/cops/console/index.html' },\n\1|" "$PROXY"
-fi
+sed -i "/add_dirs(\$dirs, '\/cops\//d" "$PROXY"
+sed -i "/'\/cops\/\?' => { file => '\/usr\/share\/cops\/console\/index.html' },/d" "$PROXY"
+rm -rf /usr/share/cops/console
 
 echo "COPS OS host conversion applied (hard-refresh the UI to pick it up)"
 [ "${1:-}" = "--restart-proxy" ] && { systemctl restart pveproxy; echo "pveproxy restarted"; } || true
