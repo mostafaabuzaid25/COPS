@@ -19,6 +19,12 @@ from pathlib import Path
 
 STATE_PATH = Path("/var/lib/cops/firstboot-state.json")
 VOLUME_ROOT = Path("/var/lib/cops-volumes")
+
+
+def volume_root(plan):
+    # Prod puts persistent volumes on shared storage (labstore NFS) so a
+    # CT set can converge on any node; lab keeps them local.
+    return Path(plan.get("volume_root") or VOLUME_ROOT)
 # deterministic lab addressing: 10.77.10.<ctid> on the app bridge,
 # 10.77.20.<ctid> on the backend bridge (vmbr1/vmbr2 order per plan)
 BRIDGE_PREFIX = {"vmbr1": "10.77.10", "vmbr2": "10.77.20", "vmbr3": "10.77.30"}
@@ -70,7 +76,7 @@ def converge(plan, template, storage):
         entry = {"ctid": ctid, "service": role, "name": name, "optional": optional}
         status = ct_status(ctid)
         if status is None:
-            vol = VOLUME_ROOT / role
+            vol = volume_root(plan) / role
             vol.mkdir(parents=True, exist_ok=True)
             mount = next((m for m in svc["mounts"] if m["slot"] == "mp0"), None)
             res = svc["resources"]

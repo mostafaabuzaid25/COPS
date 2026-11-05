@@ -139,7 +139,7 @@ def main():
     install.add_argument("--vnc-port", type=int, required=True)
     install.add_argument("--firmware-code", required=True)
     install.add_argument("--firmware-vars-template", required=True)
-    install.add_argument("--answer-image", required=True)
+    install.add_argument("--answer-image")
     install.add_argument("--allow-host-net", action="store_true",
                          help="slirp restrict=off — required when answer.toml fetches the first-boot hook from-url (10.0.2.2)")
 
