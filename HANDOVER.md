@@ -2312,3 +2312,15 @@ Historical changelog/review documents can describe older SSH-era designs and sho
   pioneer gains `"aliases": ["smaster2"]` (backups `*.bak-20261105`).
 - Verified live: smaster2 / pioneer / PIONEER -> hpcmaster1:3835;
   unknown stays empty. Restart clean, 0 errors.
+
+## 2026-11-05 — exporter pin-independence + site.yml path fix (`f7dac45c`)
+
+- `cops_cluster_exporter` no longer trusts the source-time
+  `COPS_CLUSTERS_CFG` pin (empty under shiny autoload when api_client.R
+  runs before site.R); resolves via live `cops_load_clusters()`.
+- Tracked `config/site.yml` had `clusters_config: /etc/cops-hpc/...`
+  (nonexistent, legacy prefix) — corrected to `/etc/cops-hpc-ops/`.
+  Prod's deployment site.yml was already right.
+- Verified under true alphabetical autoload emulation on mgm1 (182
+  files): pin=4 clusters, all name forms -> hpcmaster1:3835. Restart
+  clean, 0 errors.
