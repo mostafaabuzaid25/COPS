@@ -32,6 +32,25 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     can_view  <- function() session_capability_cached("user:profile:view")
     can_manage <- function() session_capability_cached("user:profile:manage")
     can_send  <- function() session_capability_cached("user:warning:send")
+    can_hist  <- function() session_capability_cached("user:warning:history:view")
+    can_reset <- function() session_capability_cached("reputation:credit:reset")
+    can_review <- function() session_capability_cached("reputation:incident:review")
+
+    refresh <- shiny::reactiveVal(0)
+    selected <- shiny::reactiveVal(NULL)
+    # A parent surface (e.g. the violations table Notify action) can focus a
+    # profile by pushing the canonical user id through `focus`.
+    if (is.reactive(focus))
+      shiny::observeEvent(focus(), {
+        f <- focus()
+        # A list payload (list(cuid, nonce)) re-fires on repeat focus of the
+        # same user; a bare cuid is still accepted for older callers.
+        cuid <- cops_registry_str(if (is.list(f)) f$cuid %||% "" else f)
+        if (nzchar(cuid)) {
+          refresh(refresh() + 1L)
+          selected(cuid)
+        }
+      }, ignoreInit = TRUE)
     svc_guard <- function(capability) {
       cops_guard_capability(authenticated, who(), capability, session,
                             session_token = session_token)
