@@ -446,22 +446,34 @@ expect_equal(vapply(slurm_groups, function(x) x$name, character(1)), c("alpha", 
 # data (e.g. data$nodes[[n]]$cluster) can carry — a named "alpha" compared
 # via identical() missed the configured cluster and surfaced as the
 # "Cluster 'x' has no exporter host" drawer banner.
+fixture_cfg <- list(clusters = list(
+  list(name = "alpha", public_name = "ALPHA", login_node = "alpha-head",
+       aliases = list("alpha-slurm")),
+  list(name = "legacy", head_node = "legacy-head")))
 old_cfg <- if (exists("COPS_CLUSTERS_CFG")) COPS_CLUSTERS_CFG else NULL
-assign("COPS_CLUSTERS_CFG", list(clusters = list(
-  list(name = "alpha", login_node = "alpha-head"),
-  list(name = "legacy", head_node = "legacy-head"))), envir = .GlobalEnv)
+assign("COPS_CLUSTERS_CFG", fixture_cfg, envir = .GlobalEnv)
+# cops_cluster_internal reads cops_load_clusters() — stub it to the same
+# fixture so name/display/alias resolution is tested end to end.
+old_loader <- cops_load_clusters
+assign("cops_load_clusters", function() fixture_cfg, envir = .GlobalEnv)
 ep <- cops_cluster_exporter(c(cluster = "alpha"))
 expect_equal(ep$host, "alpha-head", "named cluster arg must resolve its login node")
 ep <- cops_cluster_exporter(" alpha ")
 expect_equal(ep$host, "alpha-head", "whitespace-padded cluster arg must resolve")
 ep <- cops_cluster_exporter("legacy")
 expect_equal(ep$host, "legacy-head", "plain cluster arg still resolves")
+ep <- cops_cluster_exporter("alpha-slurm")
+expect_equal(ep$host, "alpha-head",
+             "slurm-side ClusterName alias must resolve to the configured cluster")
+ep <- cops_cluster_exporter("ALPHA")
+expect_equal(ep$host, "alpha-head", "display name must resolve to its cluster")
 ep <- cops_cluster_exporter(c(x = "nope"))
 expect(!nzchar(ep$host), "unknown cluster resolves empty, not misattributed")
-expect_equal(cops_cluster_display(c(cluster = "alpha")), "alpha",
+expect_equal(cops_cluster_display(c(cluster = "alpha")), "ALPHA",
              "named cluster arg resolves its display name")
 if (is.null(old_cfg)) rm(COPS_CLUSTERS_CFG, envir = .GlobalEnv) else
   assign("COPS_CLUSTERS_CFG", old_cfg, envir = .GlobalEnv)
+assign("cops_load_clusters", old_loader, envir = .GlobalEnv)
 
 # The managed-node collector is bin/cops-collect-http — a pure Agent API
 # fan-out.  The legacy SSH/pdsh workers are deleted, and the collector must

@@ -235,17 +235,29 @@ cops_cluster_internal <- function(name) {
   if (is.null(clusters) || !length(clusters)) return(NULL)
   heads <- vapply(clusters, function(cl) as.character(cl$name %||% "")[1], "")
   pubs <- vapply(clusters, function(cl) as.character(cl$public_name %||% "")[1], "")
+  # Slurm-side aliases (e.g. ClusterName "smaster2" on the cluster configured
+  # as "pioneer") — job records carry the scheduler's name, not ours.
+  als <- lapply(clusters, function(cl)
+    unname(as.character(unlist(cl$aliases %||% character(0)))))
   # Exact match on internal names
   if (nm %in% heads) return(nm)
   # Display name -> internal
   i <- match(nm, pubs, nomatch = 0L)
   if (i > 0L && nzchar(heads[i])) return(heads[i])
+  # Slurm alias -> internal
+  for (j in seq_along(als)) {
+    if (nm %in% als[[j]] && nzchar(heads[j])) return(heads[j])
+  }
   # Case-insensitive match on internal names
   hit <- heads[tolower(heads) == tolower(nm)]
   if (length(hit) == 1) return(hit)
   # Case-insensitive match on display names
   hit <- which(tolower(pubs) == tolower(nm))
   if (length(hit) == 1 && nzchar(heads[hit])) return(heads[hit])
+  # Case-insensitive alias match
+  for (j in seq_along(als)) {
+    if (tolower(nm) %in% tolower(als[[j]]) && nzchar(heads[j])) return(heads[j])
+  }
   NULL
 }
 
@@ -509,12 +521,16 @@ cops_cluster_exporter <- function(cluster) {
          else cops_load_clusters()
   cl <- NULL
   # Cluster args arrive from snapshot data (e.g. data$nodes[[n]]$cluster)
-  # and can carry a names attribute or surrounding whitespace — both
-  # print as "pioneer" yet fail a strict comparison.  unname + trimws
-  # normalizes before matching.
+  # and can carry a names attribute, surrounding whitespace, a display
+  # name, or the scheduler's own ClusterName ("smaster2" for the cluster
+  # configured as "pioneer") — all print differently from the internal
+  # name.  Normalize, then resolve through cops_cluster_internal which
+  # knows name/display/alias forms.
   cname <- trimws(unname(as.character(cluster %||% "")[1]))
+  iname <- cops_cluster_internal(cname)
+  key <- if (!is.null(iname) && nzchar(iname)) iname else cname
   for (c in (cfg$clusters %||% list())) {
-    if (cname == as.character(c$name %||% "")[1]) { cl <- c; break }
+    if (key == as.character(c$name %||% "")[1]) { cl <- c; break }
   }
   host <- if (!is.null(cl)) (cl$exporter_host %||% cl$login_node %||% cl$head_node) else NULL
   raw_port <- if (!is.null(cl)) cl$exporter_port else NULL
