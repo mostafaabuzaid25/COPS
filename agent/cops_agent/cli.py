@@ -298,8 +298,15 @@ def main(argv=None):
     p = sub.add_parser(
         "profile-reconcile",
         help="resolve + print the effective profile JSON "
-             "(assignment-only; consumed by the staged updater's "
-             "PROFILE_RECONCILING stage and the installer)")
+             "(configured assignment wins, else hardware detection, "
+             "else persisted effective; consumed by the staged "
+             "updater's PROFILE_RECONCILING stage and the installer)")
+    p.add_argument("--config")
+
+    p = sub.add_parser(
+        "profile-detect",
+        help="print the full hardware-detection report JSON "
+             "(detected profile, confidence, evidence)")
     p.add_argument("--config")
 
     sub.add_parser("version", help="print version")
@@ -323,9 +330,24 @@ def main(argv=None):
             "profile_mode": cfg.profile_mode,
             "effective_profile": cfg.profile,
             "configured_profile": cfg.configured_profile,
+            "detected_profile": getattr(cfg, "detected_profile", ""),
+            "detector_schema": getattr(cfg, "detector_schema", 0),
             "previous_profile": cfg.profile_previous,
             "profile_source": cfg.profile_source,
         }, indent=2, sort_keys=True))
+        return 0
+    if cmd == "profile-detect":
+        try:
+            from .profile_detect import profile_report
+        except Exception as e:
+            sys.stderr.write("profile-detect: detector unavailable: %s\n" % e)
+            return 1
+        try:
+            cfg = AgentConfig(path=args.config)
+        except Exception:
+            cfg = None
+        print(json.dumps(profile_report(cfg=cfg), indent=2,
+                         sort_keys=True, default=str))
         return 0
     if cmd == "version":
         print("cops-agent %s (api v1, schema %s)" % (__version__,

@@ -330,14 +330,16 @@ def _resolve_profile_cli(config_path):
     """Re-resolve the effective profile on the identity-reuse path.
 
     agent_id/certs/asset binding are kept; the profile resolves from the
-    configured assignment (or the persisted last-effective value) — there
-    is no detection to re-run.
+    configured assignment, else hardware detection, else the persisted
+    last-effective value.
     """
     try:
         from .config import AgentConfig
         cfg = AgentConfig(path=config_path)
         print("profile configured: %s" %
               (cfg.configured_profile or "unassigned"))
+        print("profile detected: %s" %
+              (getattr(cfg, "detected_profile", "") or "unknown"))
         print("profile effective: %s" % (cfg.profile or "unknown"))
     except Exception as e:
         sys.stderr.write("warning: profile resolution failed: %s\n" % e)
@@ -531,6 +533,11 @@ def cmd_setup(args):
             port=eport, prefer_ip=pin, extra_ips=ips)
     except Exception:
         net_facts = {}
+    try:
+        from .profile_detect import detect_hardware_profile
+        det = detect_hardware_profile()
+    except Exception:
+        det = {}
     payload = {
         "csr": csr,
         # `profile` is the REQUESTED setup mode ("auto" or the locked
@@ -538,13 +545,14 @@ def cmd_setup(args):
         # semantics never overload the assignment (Part J).
         "profile": profile,
         "profile_mode": "auto" if profile == "auto" else "locked",
-        "detected_profile": "",
-        "effective_profile": "" if profile == "auto" else profile,
-        "detection_confidence": "",
-        "detection_evidence": {},
-        "detection_gpu": {},
-        "detector_schema": 0,
-        "operational_role": "" if profile == "auto" else profile,
+        "detected_profile": det.get("detected_profile", ""),
+        "effective_profile": (det.get("detected_profile", "")
+                              if profile == "auto" else profile),
+        "detection_confidence": det.get("confidence", ""),
+        "detection_evidence": det.get("evidence", {}),
+        "detection_gpu": det.get("gpu", {}),
+        "detector_schema": det.get("detector_schema", 0),
+        "operational_role": det.get("operational_role", ""),
         "network_facts": net_facts,
         "hostname": cn,
         "fqdn": socket.getfqdn(),

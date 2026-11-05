@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Profile assignment tests — profiles are operator-assigned only.
+"""Profile resolution tests — configured wins, then detection, then
+persisted, then "auto" (generic collectors).
 
-There is no hardware detection: the effective profile is the configured
-profile, else the last persisted effective value, else "auto" (generic
-collectors).  Facts are never probed.
+The hardware detector is stubbed in every fixture — real probes are
+host-dependent and must never decide a test's result.
 
 Run: python3 tests/test_agent_profile.py
 """
@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "agent"))
@@ -20,8 +21,16 @@ sys.path.insert(0, os.path.join(REPO, "agent"))
 from cops_agent import config as agent_config  # noqa: E402
 
 
-def make_cfg(environ=None, file_cfg=None, state=None, marker=None):
-    """Isolated AgentConfig — fresh state dir, injectable profile state."""
+def make_cfg(environ=None, file_cfg=None, state=None, marker=None,
+             detected=None, detect_error=None):
+    """Isolated AgentConfig — fresh state dir, injectable profile state.
+
+    The hardware detector is always stubbed: real probes are slow and
+    host-dependent, and a test must not flip result based on what
+    machine it runs on.  ``detected`` supplies the report's
+    detected_profile; ``detect_error`` simulates a missing/broken
+    detector module.
+    """
     tmp = tempfile.mkdtemp(prefix="cops-prof-")
     env = {"COPS_AGENT_STATE_DIR": tmp,
            "COPS_AGENT_RUNTIME_DIR": tmp}
@@ -36,7 +45,19 @@ def make_cfg(environ=None, file_cfg=None, state=None, marker=None):
     if state is not None:
         with open(os.path.join(tmp, "profile-state.json"), "w") as f:
             json.dump(state, f)
-    cfg = agent_config.AgentConfig(environ=env, file_cfg=file_cfg or {})
+    if detect_error is not None:
+        det_patch = mock.patch(
+            "cops_agent.profile_detect.profile_report",
+            side_effect=detect_error)
+    else:
+        det_patch = mock.patch(
+            "cops_agent.profile_detect.profile_report",
+            return_value={"detected_profile": detected or "auto",
+                          "confidence": "low",
+                          "detector_schema": 1,
+                          "evidence": {}, "gpu": {}})
+    with det_patch:
+        cfg = agent_config.AgentConfig(environ=env, file_cfg=file_cfg or {})
     cfg._tmp = tmp
     return cfg
 
@@ -134,17 +155,53 @@ class AssignmentTests(unittest.TestCase):
         self.assertTrue(login.endpoint_enabled("/api/v1/agent/user-activity"))
         self.assertFalse(comp.endpoint_enabled("/api/v1/agent/user-activity"))
 
-    def test_heartbeat_reports_empty_detection(self):
-        import types
+    def test_configured_profile_reports_locked(self):
+        # A configured profile is a lock even when the mode field
+        # says auto — the wire must not report "auto" while the
+        # assignment wins.
         cfg = make_cfg({"COPS_AGENT_PROFILE": "cpu"})
-        from cops_agent import heartbeat as hb
-        cfg.state = types.SimpleNamespace(
-            identity=lambda max_age=0: {},
-            health=lambda: {})
-        # The payload builder is exercised indirectly — the wire keys
-        # must exist and carry empty detection values.
         self.assertFalse(getattr(cfg, "detected_profile", ""))
-        self.assertEqual(getattr(cfg, "profile_mode", ""), "auto")
+        self.assertEqual(getattr(cfg, "profile_mode", ""), "locked")
+
+
+class DetectionTests(unittest.TestCase):
+    def test_detected_profile_wins_in_auto_mode(self):
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"}, detected="gpu")
+        self.assertEqual(cfg.profile, "gpu")
+        self.assertEqual(cfg.detected_profile, "gpu")
+        self.assertEqual(cfg.profile_source, "auto_detection")
+        self.assertEqual(state_file(cfg).get("detected"), "gpu")
+
+    def test_detected_wins_over_persisted(self):
+        # Hardware changed since the persisted resolution — live
+        # detection is authoritative over the stale record.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "cpu", "detected": "cpu"},
+                       detected="storage")
+        self.assertEqual(cfg.profile, "storage")
+        self.assertEqual(cfg.detected_profile, "storage")
+
+    def test_inconclusive_detection_keeps_persisted(self):
+        # All probes returned "auto" — the persisted effective value
+        # protects a previously-classified node from a transient
+        # detection miss.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "cpu"}, detected="auto")
+        self.assertEqual(cfg.profile, "cpu")
+
+    def test_detector_failure_keeps_persisted(self):
+        # A missing/broken detector module degrades to the persisted
+        # effective profile — never crashes the config load.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "gpu"},
+                       detect_error=RuntimeError("module missing"))
+        self.assertEqual(cfg.profile, "gpu")
+
+    def test_configured_profile_skips_detection(self):
+        # Operator intent short-circuits — the detector must not run.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "cpu"}, detected="gpu")
+        self.assertEqual(cfg.profile, "cpu")
+        self.assertEqual(cfg.profile_source, "operator_lock")
 
 
 if __name__ == "__main__":

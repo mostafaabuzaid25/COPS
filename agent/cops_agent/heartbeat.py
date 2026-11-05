@@ -184,25 +184,33 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
                     a.get("scope") in (None, "global") and
                     a.get("address")):
                 addrs.append(a["address"])
+    # Detection fields come from the config's resolve-time probe — never
+    # re-run the detector here (a full fact sweep costs subprocess probes
+    # on every beat; AgentConfig already resolved them at load).
+    det = {"detected_profile": getattr(cfg, "detected_profile", "") or "",
+           "detector_schema": getattr(cfg, "detector_schema", 0) or 0,
+           "confidence": getattr(cfg, "detection_confidence", "") or "",
+           "evidence": getattr(cfg, "detection_evidence", {}) or {},
+           "gpu": getattr(cfg, "detection_gpu", {}) or {}}
     return {
         "agent_id": ident.get("agent_id"),
         # Profile dimensions: effective, configured (operator-assigned),
-        # and the source that picked the effective value.  There is no
-        # detection anymore — detected/detector/detection fields emit
-        # empty values so old management-side consumers still parse.
+        # detected (hardware classification), and the source that picked
+        # the effective value.  Detection is best-effort — when the
+        # detector is absent/unreadable the fields degrade to empty.
         "profile": cfg.profile,
         "profile_effective": cfg.profile,
-        "detected_profile": "",
-        "hardware_profile": "",
+        "detected_profile": det.get("detected_profile") or "",
+        "hardware_profile": det.get("detected_profile") or "",
         "configured_profile": getattr(cfg, "configured_profile", ""),
         "profile_mode": getattr(cfg, "profile_mode", "auto"),
         "profile_source": getattr(cfg, "profile_source", "unassigned"),
         "profile_previous": getattr(cfg, "profile_previous", ""),
-        "detector_schema": 0,
+        "detector_schema": det.get("detector_schema") or 0,
         "operational_role": getattr(cfg, "configured_profile", ""),
-        "detection_confidence": "",
-        "detection_evidence": {},
-        "detection_gpu": {},
+        "detection_confidence": det.get("confidence") or "",
+        "detection_evidence": det.get("evidence") or {},
+        "detection_gpu": det.get("gpu") or {},
         "network_facts": (cfg.refresh_mgmt_route_facts()
                           if hasattr(cfg, "refresh_mgmt_route_facts")
                           else getattr(cfg, "network_facts", {})),

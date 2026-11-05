@@ -692,10 +692,10 @@ class TestStagedRollout(unittest.TestCase):
                                        import_check=False)
         self.assertEqual(post["state"], "healthy", post)
 
-    def test_legacy_detection_state_is_inert(self):
-        # Detection-era state (schema/detected keys) survives untouched
-        # — the new agent ignores it and resolves its profile from the
-        # assignment or the persisted effective value.
+    def test_legacy_detection_state_schema_reset(self):
+        # Legacy detection-era state with a stale detector_schema is
+        # reset by PROFILE_STATE_RESET — detection-derived keys drop,
+        # identity/history keys (legacy_auto_profile) survive.
         make_site(self.site, "1.1.0.dev17")
         with open(os.path.join(self.state, "profile-state.json"),
                   "w") as fh:
@@ -705,15 +705,13 @@ class TestStagedRollout(unittest.TestCase):
         runner = FakeRunner(self.wheel, self.site)
         rec = self._run(runner)
         self.assertEqual(rec["state"], "success", rec)
-        self.assertFalse(rec.get("profile_state_reset"), rec)
-        self.assertEqual(rec.get("profile_reset_reason"),
-                         "assignment_only_no_detection")
-        self.assertEqual(rec.get("profile_effective"), "cpu")
-        # The persisted state is not rewritten — stale detector keys are
-        # inert baggage the new resolver simply never reads.
+        self.assertTrue(rec.get("profile_state_reset"), rec)
+        self.assertEqual(rec.get("profile_old"), "gpu")
         with open(os.path.join(self.state, "profile-state.json")) as fh:
             st = json.load(fh)
         self.assertEqual(st.get("legacy_auto_profile"), "gpu")
+        self.assertNotIn("detected", st)
+        self.assertNotIn("effective", st)
 
     def test_locked_profile_recorded(self):
         # profile_mode: locked is operator intent — the reconcile stage

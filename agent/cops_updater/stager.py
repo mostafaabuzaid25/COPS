@@ -308,11 +308,95 @@ def _yml_value(config_path, key):
     return ""
 
 
+def _detector_schema_version(site_roots=None):
+    """DETECTOR_SCHEMA_VERSION from the installed profile_detect.py —
+    the constant is read, never imported (the updater must not load
+    the patient package to inspect it)."""
+    roots = [r for r in (site_roots or []) if r]
+    if not roots:
+        roots = [p for p in sys.path if p]
+    for root in roots:
+        path = os.path.join(root, "cops_agent", "profile_detect.py")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                m = re.search(r"DETECTOR_SCHEMA_VERSION\s*=\s*(\d+)",
+                              f.read())
+        except OSError:
+            continue
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _detector_schema_reason(site_roots=None):
+    """SCHEMA_CHANGE_REASON from the installed profile_detect.py — the
+    migration reason the update job + UI surface (same no-import rule
+    as _detector_schema_version)."""
+    roots = [r for r in (site_roots or []) if r]
+    if not roots:
+        roots = [p for p in sys.path if p]
+    for root in roots:
+        path = os.path.join(root, "cops_agent", "profile_detect.py")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                m = re.search(
+                    r"SCHEMA_CHANGE_REASON\s*=\s*[\"']([^\"']+)[\"']",
+                    f.read())
+        except OSError:
+            continue
+        if m:
+            return m.group(1)
+    return ""
+
+
 def _profile_state_reset(state_dir, config_path, site_roots=None):
-    """No-op: detection state is gone — the agent resolves its profile
-    from the configured assignment at load and ignores stale detector
-    keys in profile-state.json.  Kept for the stage contract."""
-    return {"reset": False, "reason": "assignment_only_no_detection"}
+    """PROFILE_STATE_RESET — drop AUTO-generated detection state.
+
+    Triggered when the persisted detector_schema is stale (the
+    detector rules themselves changed — e.g. the Matrox-VGA-as-GPU
+    fix).  Only detection-derived keys are removed; agent_id, tokens,
+    asset_id, operator locks and history survive.  Locked nodes are
+    never reset — the lock is operator intent, not detector state.
+    """
+    if _yml_value(config_path, "profile_mode") == "locked":
+        return {"reset": False, "reason": "locked_profile_preserved"}
+    schema_now = _detector_schema_version(site_roots)
+    if schema_now is None:
+        return {"reset": False, "reason": "schema_unknown"}
+    path = os.path.join(state_dir, "profile-state.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if st.get("detector_schema") == schema_now and st.get("detected"):
+        return {"reset": False, "reason": "schema_current",
+                "schema": schema_now}
+    old = {"detected": st.get("detected") or "",
+           "effective": st.get("effective") or ""}
+    # Identity/history survives — only detection-derived keys reset.
+    keep = {k: st[k] for k in
+            ("mode", "previous", "previous_configured_profile",
+             "legacy_auto_profile", "changed_at")
+            if k in st}
+    keep["detector_schema"] = schema_now
+    keep["schema_reset_reason"] = \
+        _detector_schema_reason(site_roots) or \
+        "detector_v%d_schema_upgrade" % schema_now
+    keep["schema_reset_at"] = time.time()
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(keep, f, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError as e:
+        return {"reset": False, "reason": "state_write_failed",
+                "error": str(e)}
+    out = {"reset": True, "schema": schema_now,
+           "reason": keep["schema_reset_reason"]}
+    out.update(old)
+    return out
 
 
 def _purge_state(state_dir, keep=("agent_id",)):

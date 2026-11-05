@@ -1016,12 +1016,28 @@ if [ "$UPGRADE" = 1 ]; then
     systemctl is-active --quiet cops-updater \
         || bst_die SERVICE_START "cops-updater not active after restart"
 elif [ -n "$ROLE" ]; then
-    # Assignment-only profiles — no detection.  An explicit operator
-    # role is applied verbatim; 'auto' means unassigned: the agent runs
-    # the generic collector surface until the operator assigns a role.
+    # Deterministic profile detection — real machine facts, no hostname
+    # inference.  An explicit operator role always wins; 'auto' resolves
+    # to the detected profile and the evidence lands on the install Job.
     if [ "$ROLE" = "auto" ]; then
-        bst_stage PROFILE_UNASSIGNED \
-            "no operator assignment — generic collectors until assigned"
+        bst_stage PROFILE_DETECTING "scanning machine facts"
+        _PDET="$(cops-agent profile-detect 2>/dev/null || echo '{}')"
+        eval "$(printf '%s' "$_PDET" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    d = {}
+def _s(v):
+    v = str(v or "")
+    return v if all(c.isalnum() or c in "._-/ " for c in v) else ""
+print("PDET_PROFILE=%s" % _s(d.get("detected_profile")))
+print("PDET_CONF=%s" % _s(d.get("confidence")))
+_b = d.get("candidates") or {}
+print("PDET_EV=%s" % _s("; ".join(sorted(_b))[:200]))' 2>/dev/null)"
+        log "profile detected: ${PDET_PROFILE:-unknown} (${PDET_CONF:-?})"
+        bst_stage PROFILE_DETECTED \
+            "${PDET_PROFILE:-unknown} conf=${PDET_CONF:-?} ${PDET_EV:-}"
     fi
     # Enrollment needs its own credential — the repo key alone installs
     # packages but cannot enroll.  Without enr-* the node stays unenrolled

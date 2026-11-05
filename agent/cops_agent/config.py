@@ -258,10 +258,10 @@ class AgentConfig(object):
         self.state_dir = str(pick(["COPS_AGENT_STATE_DIR"], ["state_dir"],
                                   DEFAULT_STATE_DIR))
 
-        # profile_mode is legacy state-file vocabulary only — there is no
-        # detection and no auto mode anymore.  A configured profile is always authoritative;
-        # without one the agent keeps its last persisted effective profile
-        # and a never-assigned node runs "auto" (generic collectors).
+        # profile_mode: "locked" when an explicit profile is configured
+        # (operator pin — always authoritative), "auto" otherwise — the
+        # agent resolves its effective profile from live hardware
+        # detection, falling back to the last persisted effective value.
         self.profile_mode = str(
             pick(["COPS_AGENT_PROFILE_MODE"], ["profile_mode"], "auto")
             or "auto").lower()
@@ -291,7 +291,18 @@ class AgentConfig(object):
                 self.configured_profile = mark
         if self.profile_mode == "locked" and not self.configured_profile:
             self.profile_mode = "auto"
+        # Symmetric guard: an explicit configured profile (config/env/
+        # machine mark) is a lock regardless of stale state-file mode —
+        # the heartbeat must not report "auto" while the assignment wins.
+        if self.configured_profile:
+            self.profile_mode = "locked"
         self.profile_previous = ""
+        self.profile_detected = False
+        self.detected_profile = ""
+        self.detector_schema = 0
+        self.detection_confidence = ""
+        self.detection_evidence = {}
+        self.detection_gpu = {}
         self.profile_source = ("operator_lock"
                                if self.configured_profile
                                else "unassigned")
@@ -525,32 +536,69 @@ class AgentConfig(object):
         return state
 
     def _resolve_profile(self, state):
-        """Resolve the effective profile — assignment-only, no detection.
+        """Resolve the effective profile.
 
         Order: the configured profile (config file / env / machine mark —
-        all explicit operator intent) always wins.  Without one the agent
-        keeps its last persisted effective profile, so an upgraded node
-        that once auto-detected as ``cpu`` stays ``cpu`` until the
-        operator assigns a different role — upgrading never regresses a
-        fleet mid-rollout.  A never-assigned node runs ``auto`` (generic
-        collectors).  The resolved profile is persisted so restarts and
-        read-only tooling see the same value.
+        all explicit operator intent) always wins.  Without one, live
+        hardware detection (``profile_detect.detect_profile``) classifies
+        the node; when detection is inconclusive the agent keeps its last
+        persisted effective profile, so an upgraded node that once
+        detected as ``cpu`` stays ``cpu`` until detection or the operator
+        says otherwise — upgrading never regresses a fleet mid-rollout.
+        A node with no configured profile and no confident detection runs
+        ``auto`` (generic collectors).  The resolved profile is persisted
+        so restarts and read-only tooling see the same value.
         """
         self.profile_previous = state.get("previous") or ""
+        det_changed = False
         if self.configured_profile:
             effective = self.configured_profile
         else:
-            effective = state.get("effective") or "auto"
+            effective = ""
+            detected = ""
+            try:
+                from . import profile_detect
+                rep = profile_detect.profile_report(cfg=self)
+                detected = (rep or {}).get("detected_profile") or ""
+                self.detected_profile = detected
+                self.profile_detected = True
+                self.detection_confidence = rep.get("confidence") or ""
+                self.detection_evidence = rep.get("evidence") or {}
+                self.detection_gpu = rep.get("gpu") or {}
+                try:
+                    self.detector_schema = int(
+                        rep.get("detector_schema") or 0)
+                except (TypeError, ValueError):
+                    self.detector_schema = 0
+                if state.get("detected") != detected or \
+                        state.get("detector_schema") != self.detector_schema:
+                    det_changed = True
+                    state["detected"] = detected
+                    state["detector_schema"] = self.detector_schema
+                state["confidence"] = rep.get("confidence") or ""
+                if detected and detected != "auto":
+                    effective = detected
+            except Exception:
+                self.detected_profile = state.get("detected") or ""
+            if not effective:
+                effective = state.get("effective") or "auto"
         if effective not in PROFILES and effective != "auto":
             effective = "auto"
         self.profile = effective
-        if (state.get("effective") or "") != effective:
+        if self.configured_profile:
+            self.profile_source = "operator_lock"
+        elif effective != "auto":
+            self.profile_source = "auto_detection"
+        elif not self.profile_source or self.profile_source == "auto_detection":
+            self.profile_source = "unassigned"
+        if (state.get("effective") or "") != effective or det_changed:
             state["previous"] = state.get("effective") or ""
             state["effective"] = effective
             state["changed_at"] = time.time()
-            state["change_reason"] = ("operator_assignment"
-                                    if self.configured_profile
-                                    else "assignment_resolution")
+            state["change_reason"] = (
+                "operator_assignment" if self.configured_profile
+                else "detected" if effective != "auto"
+                else "assignment_resolution")
             self._save_profile_state(state)
 
     def collectors(self):
