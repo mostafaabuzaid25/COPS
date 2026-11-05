@@ -154,8 +154,14 @@
 .cops-usercard-bar-fill--warn { background: var(--cops-ds-warn); }
 .cops-usercard-bar-fill--bad  { background: var(--cops-ds-bad); }
 .cops-usercard-stats {
-  display: flex; gap: 28px; padding-top: 10px;
-  border-top: 1px dashed var(--cops-ds-border);
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.cops-usercard-stat {
+  min-width: 0; padding: 9px 11px;
+  background: var(--cops-ds-surface-2);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-md);
 }
 .cops-usercard-stat-v {
   font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums;
@@ -187,14 +193,34 @@
 }
 .cops-usercard-deduct { color: var(--cops-ds-bad, #e54d4d); font-weight: 700; }
 .cops-usercard-latest-sub { font-size: 12px; color: var(--cops-ds-text-dim); }
-.cops-usercard-note { font-size: 12px; margin: 8px 0; }
-.cops-usercard-srch {
-  font: 700 10px/1.4 var(--cops-ds-mono, monospace);
-  letter-spacing: .1em; opacity: .6; margin: 14px 0 4px;
+.cops-usercard-tabs .nav-pills { margin: 0 0 12px; gap: 6px; }
+.cops-usercard-tabs .nav-pills > li > a {
+  border-radius: var(--cops-ds-radius-md);
+  font-size: 12.5px; font-weight: 600; color: var(--cops-ds-text-dim);
 }
-.cops-usercard-tabs .nav-pills { margin: 0 0 12px; }
+.cops-usercard-tabs .nav-pills > li > a:hover {
+  background: var(--cops-ds-surface-hover);
+}
+.cops-usercard-tabs .nav-pills > li.active > a,
+.cops-usercard-tabs .nav-pills > li.active > a:hover,
+.cops-usercard-tabs .nav-pills > li.active > a:focus {
+  background: var(--cops-ds-accent); color: #fff;
+}
 .cops-usercard-tabs .tab-content { padding-top: 0; }
 .cops-usercard .tab-content { padding-top: 0; }
+.cops-usercard .cops-mail-preview {
+  background: var(--cops-ds-surface-2);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-md);
+  padding: 12px; font-size: 12px; line-height: 1.55;
+  white-space: pre-wrap; max-height: 320px; overflow: auto;
+}
+.cops-usercard a:focus-visible,
+.cops-usercard button:focus-visible,
+.cops-usercard select:focus-visible,
+.cops-usercard input:focus-visible {
+  outline: 2px solid var(--cops-ds-focus, #6ea8fe); outline-offset: 2px;
+}
 .cops-usercard-actions {
   display: flex; gap: 10px; flex-wrap: wrap;
   padding-top: 16px; margin-top: 14px;
@@ -222,12 +248,11 @@
   .cops-usercard-grid { grid-template-columns: 1fr; }
   .cops-usercard-hero { flex-direction: column; }
   .cops-usercard-hero-right { align-items: flex-start; }
-  .cops-usercard-stats { gap: 20px; flex-wrap: wrap; }
+  .cops-usercard-stats { gap: 8px; }
   .cops-usercard-credit-top { flex-direction: column; align-items: flex-start; }
   .cops-usercard-cat { text-align: left; }
 }
 .cops-finding-user { padding: 0; font-size: inherit; }
-.cops-usercard-wrap { position: relative; margin-bottom: 14px; }
 
 /* --- Detection-rule table + one-at-a-time editor --------------------------- */
 .cops-rules-section { min-width: 0; margin-top: 4px; }

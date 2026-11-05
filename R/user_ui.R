@@ -190,7 +190,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                 cops_ds_pill(if (verified) "EMAIL VERIFIED"
                              else "EMAIL UNVERIFIED",
                              if (verified) "good" else "warn"),
-                cops_ds_pill(toupper(cops_or_dash(u$sync_status, "ok")),
+                cops_ds_pill(paste0("SYNC ", toupper(
+                    cops_or_dash(u$sync_status, "ok"))),
                   if (identical(u$sync_status, "ok")) "good" else "warn"))),
               div(class = "cops-usercard-hero-accent")),
           div(class = "cops-usercard-panel",
@@ -612,14 +613,13 @@ cops_user_dir_server <- function(id, authenticated, session_user,
           cops_ds_alert(pv$error, "bad")))
       prev <- pv$data
       cops_ds_card("Send Warning Email — Preview",
-        div(class = "cops-kv",
-          tags$table(class = "table cops-table", tags$tbody(
+          tags$table(class = "table cops-table cops-kv", tags$tbody(
             kv("To", paste0(prev$recipient,
               if (isTRUE(prev$recipient_verified)) " (verified)"
               else " (UNVERIFIED)")),
             kv("Subject", prev$rendered$subject),
             kv("Sendable", if (isTRUE(prev$sendable)) "yes"
-               else paste0("no — ", prev$gate_reason))))),
+               else paste0("no — ", prev$gate_reason)))),
         shiny::tags$pre(class = "cops-pre cops-mail-preview",
                         prev$rendered$text),
         if (isTRUE(prev$sendable))
