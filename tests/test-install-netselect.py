@@ -4,8 +4,9 @@ selector heredoc embedded in packaging/agent-repo/install.sh against
 fixture `ip`/`sysfs` inputs and REAL loopback TCP listeners.
 
 Selection is measured, not assumed: every resolved edge address is
-connect-probed through every eligible interface, jumbo-frame fabric
-(mtu >= 9000) wins first, then lowest latency.  Loopback addresses in
+connect-probed through every eligible interface, highest link
+bandwidth (sysfs `speed`) wins first, then jumbo-frame fabric
+(mtu >= 9000), then lowest latency.  Loopback addresses in
 127.0.0.0/8 are used as probe targets/sources — they bind and connect
 for real on any host, so no mock seam is needed.
 
@@ -80,9 +81,15 @@ class SelectorCase(unittest.TestCase):
             with open(os.path.join(nd, "mtu"), "w") as f:
                 f.write("%d\n" % MTU[name])
             os.makedirs(os.path.join(nd, "device"), exist_ok=True)
+
         os.makedirs(os.path.join(self.sysfs, "class", "net", "ib0",
                                  "device", "infiniband"))
         self._listeners = []
+
+    def set_speed(self, name, mbps):
+        nd = os.path.join(self.sysfs, "class", "net", name)
+        with open(os.path.join(nd, "speed"), "w") as f:
+            f.write("%d\n" % mbps)
 
     def tearDown(self):
         for s in self._listeners:
@@ -160,6 +167,29 @@ class TestProbeSelection(SelectorCase):
         self.assertEqual(r["interface"], "ens224")
         self.assertEqual(r["source_ip"], "127.0.0.11")
         self.assertEqual(r["mtu"], 9000)
+
+    def test_bandwidth_outranks_jumbo_mtu(self):
+        # Operator rule: highest bandwidth wins, ALWAYS — eno1 at 100G
+        # (mtu 1500) beats ens224 at 10G (mtu 9000); speed ranks before
+        # the jumbo-frame preference and before latency.
+        self.set_speed("eno1", 100000)
+        self.set_speed("ens224", 10000)
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.run_selector("127.0.0.5", port)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "eno1")
+        self.assertEqual(r["speed_mbps"], 100000)
+
+    def test_equal_speed_falls_to_mtu(self):
+        # Equal bandwidth still prefers the jumbo path, then latency.
+        self.set_speed("eno1", 25000)
+        self.set_speed("ens224", 25000)
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.run_selector("127.0.0.5", port)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "ens224")
 
     def test_unreachable_target_never_selected(self):
         # Target A is dead (no listener); target B (the hint) answers —

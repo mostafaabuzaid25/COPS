@@ -313,6 +313,15 @@ def _mtu(name):
             sys_root, "class/net/%s/mtu" % name)).read().strip())
     except Exception:
         return 1500
+def _speed(name):
+    # Link bandwidth in Mbps; 0 when sysfs reports nothing/-1
+    # (virtual, InfiniBand) — unknown ranks below every real speed.
+    try:
+        s = int(open(os.path.join(
+            sys_root, "class/net/%s/speed" % name)).read().strip())
+        return s if s > 0 else 0
+    except Exception:
+        return 0
 def _probe(target, src):
     t0 = time.time()
     try:
@@ -335,7 +344,7 @@ for name, addrs in sorted(ifaces.items()):
         or name.startswith(FABRIC)
     cand = {"interface": name, "fabric": fabric,
             "up": oper in ("up", "unknown"), "mtu": _mtu(name),
-            "paths": []}
+            "speed_mbps": _speed(name), "paths": []}
     if not cand["up"]:
         cand["reason"] = "interface_down"
     eligible = "reason" not in cand
@@ -365,9 +374,11 @@ if not live:
                       "detail": "%s:%d" % (host, port),
                       "candidates": candidates}))
     sys.exit(0)
-# Jumbo-frame fabric first, then fastest connect — the sort is total,
-# so the winner is deterministic and independent of DNS order.
-live.sort(key=lambda cp: (0 if cp[0].get("mtu", 1500) >= 9000 else 1,
+# Highest link bandwidth first (operator rule: always the fastest
+# route), then jumbo-frame fabric, then fastest connect — the sort is
+# total, so the winner is deterministic and independent of DNS order.
+live.sort(key=lambda cp: (-cp[0].get("speed_mbps", 0),
+                          0 if cp[0].get("mtu", 1500) >= 9000 else 1,
                           cp[1]["latency_ms"], cp[0]["interface"],
                           cp[1]["edge_ip"]))
 _c, _w = live[0]
@@ -375,6 +386,7 @@ print(json.dumps({"ok": True, "interface": _c["interface"],
                   "source_ip": _w["source_ip"], "subnet": _w["subnet"],
                   "edge_ip": _w["edge_ip"], "mgmt_ip": _w["edge_ip"],
                   "mtu": _c.get("mtu", 1500),
+                  "speed_mbps": _c.get("speed_mbps", 0),
                   "latency_ms": _w["latency_ms"],
                   "candidates": candidates}))
 PYEOF

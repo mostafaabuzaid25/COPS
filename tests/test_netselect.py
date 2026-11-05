@@ -166,6 +166,11 @@ class TestProbeEdgePath(unittest.TestCase):
             with open(os.path.join(d, "operstate"), "w") as f:
                 f.write("up\n")
 
+    def set_speed(self, name, mbps):
+        d = os.path.join(self.sysfs, "sys/class/net", name)
+        with open(os.path.join(d, "speed"), "w") as f:
+            f.write("%d\n" % mbps)
+
     def tearDown(self):
         for s in self._socks:
             try:
@@ -207,6 +212,31 @@ class TestProbeEdgePath(unittest.TestCase):
         self.assertTrue(r1["ok"], r1)
         self.assertEqual(r1["interface"], r2["interface"])
         self.assertEqual(r1["edge_ip"], "127.0.0.5")
+
+    def test_bandwidth_outranks_latency(self):
+        # Operator rule: always the highest-bandwidth route — mg1 at
+        # 100G wins over mg0 at 1G even when its connect latency is
+        # higher; speed ranks before latency in the live-path sort.
+        self.set_speed("mg0", 1000)
+        self.set_speed("mg1", 100000)
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "mg1")
+        self.assertEqual(r["speed_mbps"], 100000)
+        alt = {a["interface"]: a for a in r["alternates"]}
+        self.assertEqual(alt["mg0"]["speed_mbps"], 1000)
+
+    def test_unknown_speed_never_beats_known(self):
+        # Virtual/IB sysfs speed is unreadable (0) — an interface with
+        # a reported link rate always outranks the unknown one.
+        self.set_speed("mg1", 25000)
+        port = self.free_port()
+        self.listen("127.0.0.5", port)
+        r = self.probe(["127.0.0.5"], port, interfaces=self.ifaces())
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["interface"], "mg1")
 
     def test_every_up_iface_probed(self):
         # No interface policy: both candidates are probed, never skipped

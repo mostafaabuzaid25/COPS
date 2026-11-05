@@ -159,6 +159,7 @@ def select_management_route(mgmt_addrs, interfaces=None):
         name = iface["name"]
         purpose = iface.get("purpose") or classify_purpose(name)
         entry = {"interface": name, "purpose": purpose,
+                 "speed_mbps": interface_speed(name),
                  "allowed_for_cops": False, "reason": ""}
         if not iface.get("up", True):
             entry["reason"] = "interface_down"
@@ -188,13 +189,17 @@ def select_management_route(mgmt_addrs, interfaces=None):
             entry["reason"] = "mgmt_ip_outside_subnet"
         candidates.append(entry)
 
-    for cand in candidates:
+    # Same operator rule offline: the highest-bandwidth eligible
+    # interface wins — speed ranks before enumeration order in both
+    # the same-subnet and routed-fallback passes.
+    by_bw = sorted(candidates, key=lambda c: -c.get("speed_mbps", 0))
+    for cand in by_bw:
         if cand.get("allowed_for_cops"):
             return {"ok": True, "interface": cand["interface"],
                     "source_ip": cand["source_ip"],
                     "subnet": cand["subnet"], "mgmt_ip": cand["mgmt_ip"],
                     "purpose": cand["purpose"], "candidates": candidates}
-    for cand in candidates:
+    for cand in by_bw:
         if cand.get("routed"):
             return {"ok": True, "interface": cand["interface"],
                     "source_ip": cand["routed_source_ip"],
@@ -223,6 +228,18 @@ def interface_mtu(name, sys_root="/"):
             return int(f.read().strip())
     except (OSError, ValueError):
         return 1500
+
+
+def interface_speed(name, sys_root="/"):
+    """Link bandwidth in Mbps from sysfs; 0 when unknown/unreadable
+    (virtual, InfiniBand and bond members report -1 or nothing)."""
+    try:
+        with open(os.path.join(sys_root, "sys/class/net", name,
+                               "speed")) as f:
+            speed = int(f.read().strip())
+        return speed if speed > 0 else 0
+    except (OSError, ValueError):
+        return 0
 
 
 def _connect_ms(target, port, source_ip, timeout):
@@ -255,8 +272,12 @@ def probe_edge_path(mgmt_addrs, port, interfaces=None, timeout=2.5,
     source_ip, timeout)`` is an optional application-level check ranking
     HTTP-proven paths above bare TCP.
 
-    Ranking (F4): pinned healthy path -> application-proven -> lowest
-    connect latency -> deterministic tie-break.
+    Ranking (F4): pinned healthy path -> application-proven -> highest
+    link bandwidth -> lowest connect latency -> deterministic
+    tie-break.  Bandwidth always outranks latency — the operator rule is
+    "always choose the highest-bandwidth route", so a faster link wins
+    even when a slower one answers a few milliseconds sooner.  Unknown
+    link speeds (virtual/IB sysfs -1) rank below every reported speed.
 
     Returns the same result shape as select_management_route plus
     ``edge_ip``, ``mtu`` and ``latency_ms``, or
@@ -280,7 +301,9 @@ def probe_edge_path(mgmt_addrs, port, interfaces=None, timeout=2.5,
         name = iface["name"]
         purpose = iface.get("purpose") or classify_purpose(name, sys_root)
         cand = {"interface": name, "purpose": purpose,
-                "mtu": interface_mtu(name, sys_root), "paths": []}
+                "mtu": interface_mtu(name, sys_root),
+                "speed_mbps": interface_speed(name, sys_root),
+                "paths": []}
         eligible = bool(iface.get("up", True))
         if not eligible:
             cand["reason"] = "interface_down"
@@ -326,22 +349,26 @@ def probe_edge_path(mgmt_addrs, port, interfaces=None, timeout=2.5,
                 path0["app_ok"] = False
     # Ranking (F4): a failed edge address demotes to last resort, the
     # pinned healthy path wins ties, app-proven beats bare TCP, then
-    # lowest latency, then deterministic name tie-break.
+    # highest link bandwidth (operator rule: always the fastest route),
+    # then lowest latency, then deterministic name tie-break.
     live.sort(key=lambda cp: (
         1 if cp[1]["edge_ip"] in avoid else 0,
         0 if cp[1]["edge_ip"] == prefer_ip else 1,
         0 if cp[1].get("app_ok") else 1,
+        -cp[0].get("speed_mbps", 0),
         cp[1]["latency_ms"], cp[0]["interface"], cp[1]["edge_ip"]))
     cand, path = live[0]
     alternates = [{"interface": c["interface"],
                    "source_ip": p["source_ip"],
                    "edge_ip": p["edge_ip"],
-                   "latency_ms": p["latency_ms"]}
+                   "latency_ms": p["latency_ms"],
+                   "speed_mbps": c.get("speed_mbps", 0)}
                   for c, p in live[1:]]
     return {"ok": True, "interface": cand["interface"],
             "source_ip": path["source_ip"], "subnet": path["subnet"],
             "edge_ip": path["edge_ip"], "mgmt_ip": path["edge_ip"],
             "mtu": cand.get("mtu", 1500),
+            "speed_mbps": cand.get("speed_mbps", 0),
             "latency_ms": path["latency_ms"],
             "app_ok": path.get("app_ok"),
             "purpose": cand["purpose"],
@@ -378,6 +405,7 @@ def route_facts(mgmt_ip, mgmt_hostname="", interfaces=None,
         if sel.get("edge_ip"):
             facts["edge_ip"] = sel["edge_ip"]
             facts["mtu"] = sel.get("mtu")
+            facts["speed_mbps"] = sel.get("speed_mbps")
             facts["latency_ms"] = sel.get("latency_ms")
         if sel.get("routed_unverified"):
             facts["routed_unverified"] = True
