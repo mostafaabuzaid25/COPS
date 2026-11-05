@@ -491,12 +491,6 @@ class AgentConfig(object):
                                         ["exporter_compat"], "1")).lower() not in ("0", "false", "no")
 
     # -- derived helpers ---------------------------------------------------
-    def mgmt_route_facts(self):
-        """Mutable route facts for heartbeat/enrollment — interface,
-        source IP and CIDR selected under the mgmt policy.  Cached; call
-        ``refresh_mgmt_route_facts`` after network changes."""
-        return self.network_facts
-
     def refresh_mgmt_route_facts(self, avoid_ips=None):
         from .netselect import route_facts, resolve_host
         host = ""

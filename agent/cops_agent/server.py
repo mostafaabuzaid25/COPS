@@ -162,14 +162,6 @@ class AgentState(object):
         supplied = headers.get("X-COPS-Token", "") or ""
         return hmac.compare_digest(supplied, self.cfg.token)
 
-    def tls_peer_ok(self, handler):
-        """True when the request arrived over an authenticated mTLS channel."""
-        sock = getattr(handler, "connection", None)
-        try:
-            cert = sock.getpeercert() if sock else None
-        except Exception:
-            cert = None
-        return bool(cert)
 
     def peer_role(self, handler):
         """'management' / 'self' / '' for the TLS peer — an enrolled

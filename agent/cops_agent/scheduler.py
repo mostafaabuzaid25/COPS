@@ -91,15 +91,6 @@ class Scheduler(object):
             return None
         return self._collect(name)
 
-    def warm(self, name):
-        """Refresh if the cache is empty or older than its tier interval."""
-        with self._lock:
-            e = self._cache.get(name)
-        interval = TIERS.get(self._jobs[name][1], 60)
-        if e is None or (time.time() - e["collected_at"]) >= interval:
-            return self._collect(name)
-        with self._lock:
-            return dict(self._cache[name])
 
     def snapshot_states(self):
         """Per-collector freshness summary for /api/v1/agent/health."""
