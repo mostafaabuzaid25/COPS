@@ -72,7 +72,7 @@ classc030t,KH13,20,1,cpu,,root,open
 classc031t,KH13,21,1,cpu,,root,open
 classc032t,KH13,22,1,cpu,,root,open
 compt217,KH06,2,1,cpu,,root,ipmi_inband
-compt254,KH05,3,1,cpu,,root,ipmi_inband
+lab1t,KH05,3,1,cpu,,root,ipmi_inband
 compt255,KH05,4,1,cpu,,root,ipmi_inband
 compt256,KH05,5,1,cpu,,root,ipmi_inband
 compt257,KH05,6,1,cpu,,root,ipmi_inband
