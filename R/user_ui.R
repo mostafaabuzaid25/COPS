@@ -84,6 +84,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     }, ignoreInit = TRUE)
 
     profile <- shiny::reactive({
+      refresh()
       cuid <- selected()
       if (is.null(cuid)) return(NULL)
       res <- tryCatch(cops_svc_users_get(who(), cuid),
@@ -223,7 +224,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     "reputation category"))),
             div(class = "cops-usercard-bar",
               div(class = "cops-usercard-bar-fill",
-                  style = sprintf("width:%d%%", credit))),
+                  style = sprintf("width:%d%%", cops_credit_clamp(credit)))),
             div(class = "cops-usercard-stats",
               stat(confirmed_n, "Confirmed"),
               stat(pending_n, "Pending review"),
@@ -580,42 +581,51 @@ cops_user_dir_server <- function(id, authenticated, session_user,
     fire_preview <- function(tpl = input$userdir_tpl,
                              inc = input$userdir_warn_inc) {
       if (!svc_guard("user:warning:send")) return()
-      res <- cops_svc_warn_preview(who(), selected(), tpl,
-                                   incident_id = inc)
-      if (isTRUE(res$ok)) warn_preview(res$data$preview)
-      else warn_preview(list(error = cops_or_dash(res$error$message,
-                                                  "preview failed")))
+      # Bind the preview to this profile + the exact template/incident it
+      # rendered so a stale panel can never display or send another
+      # user's notice, and Confirm always queues what was previewed.
+      cuid <- selected()
+      res <- cops_svc_warn_preview(who(), cuid, tpl, incident_id = inc)
+      if (isTRUE(res$ok))
+        warn_preview(list(cuid = cuid, tpl = tpl, inc = inc,
+                          data = res$data$preview))
+      else warn_preview(list(cuid = cuid, error = cops_or_dash(
+        res$error$message, "preview failed")))
     }
     shiny::observeEvent(input$userdir_warn, {
       fire_preview()
     })
     output$userdir_send_panel <- shiny::renderUI({
       pv <- warn_preview()
-      if (is.null(pv)) return(NULL)
+      if (is.null(pv) || !identical(pv$cuid, selected())) return(NULL)
       if (!is.null(pv$error))
         return(cops_ds_card("Send Warning Email",
           cops_ds_alert(pv$error, "bad")))
+      prev <- pv$data
       cops_ds_card("Send Warning Email — Preview",
         div(class = "cops-kv",
           tags$table(class = "table cops-table", tags$tbody(
-            kv("To", paste0(pv$recipient,
-              if (isTRUE(pv$recipient_verified)) " (verified)"
+            kv("To", paste0(prev$recipient,
+              if (isTRUE(prev$recipient_verified)) " (verified)"
               else " (UNVERIFIED)")),
-            kv("Subject", pv$rendered$subject),
-            kv("Sendable", if (isTRUE(pv$sendable)) "yes"
-               else paste0("no — ", pv$gate_reason))))),
+            kv("Subject", prev$rendered$subject),
+            kv("Sendable", if (isTRUE(prev$sendable)) "yes"
+               else paste0("no — ", prev$gate_reason))))),
         shiny::tags$pre(class = "cops-pre cops-mail-preview",
-                        pv$rendered$text),
-        if (isTRUE(pv$sendable))
+                        prev$rendered$text),
+        if (isTRUE(prev$sendable))
           cops_action_button(ns("userdir_send_confirm"),
             "Confirm — queue one notice", class = "btn-primary")
         else cops_ds_pill(
-          paste0("Blocked: ", cops_or_dash(pv$gate_reason, "gate")), "warn"))
+          paste0("Blocked: ", cops_or_dash(prev$gate_reason, "gate")), "warn"))
     })
     shiny::observeEvent(input$userdir_send_confirm, {
-      svc_guard("user:warning:send")
-      res <- cops_svc_warn_send(who(), selected(), input$userdir_tpl,
-                                incident_id = input$userdir_warn_inc)
+      if (!svc_guard("user:warning:send")) return()
+      pv <- warn_preview()
+      if (is.null(pv) || !identical(pv$cuid, selected()) ||
+          is.null(pv$data)) return()
+      res <- cops_svc_warn_send(who(), selected(), pv$tpl,
+                                incident_id = pv$inc)
       warn_preview(NULL)
       if (isTRUE(res$ok)) {
         shiny::showNotification(paste0("Queued ", res$data$message_id),
