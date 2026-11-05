@@ -680,8 +680,21 @@ cops_svc_users_focus <- function(actor, network_id, node = NULL) {
     if (!nzchar(cops_or_dash(node, "")))
       return(cops_error("not_found",
                         "identity not synced; the owning node is unknown"))
-    sync <- cops_user_sync(uname,
-      asset = list(hostname = node, cluster = ""),
+    # Resolve the registered asset so agent routes (routes_json/fqdn) and
+    # TLS scheme (certificate_serial) come from the registry — a bare
+    # hostname stub reaches no_route before the lookup ever runs.
+    asset <- NULL
+    for (fld in c("canonical_hostname", "os_hostname", "slurm_hostname",
+                  "inventory_name", "fqdn")) {
+      hits <- tryCatch(cops_registry_find_asset(fld, node),
+                       error = function(e) NULL)
+      if (length(hits)) { asset <- hits[[1]]; break }
+    }
+    if (is.null(asset)) asset <- list(hostname = node, cluster = "")
+    asset$hostname <- cops_or_dash(asset$hostname,
+      cops_or_dash(asset$canonical_hostname, node))
+    asset$cluster <- cops_or_dash(asset$cluster, "")
+    sync <- cops_user_sync(uname, asset = asset,
       actor = cops_actor_name(actor))
     if (isTRUE(sync$ok)) user <- cops_user_get(network_id = uname)
   }
