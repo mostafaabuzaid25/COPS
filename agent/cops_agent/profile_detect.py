@@ -101,7 +101,24 @@ _PCI_GPU_CLASSES = ("0x03", "0x12")
 # server-management console graphics (BMC/motherboard video), explicitly
 # excluded: they live in display_devices inventory instead.
 _PCI_GPU_VENDORS = ("0x10de", "0x1002")  # NVIDIA, AMD
+# Vendors whose accelerators count ONLY under PCI class 0x12
+# (processing accelerator): Intel ships ubiquitous integrated VGA
+# (0x0300) on every workstation — an 0x8086 + 0x03 device is display,
+# never compute.  Data Center GPU / Gaudi-class parts present as 0x12.
+_PCI_ACCEL_ONLY_VENDORS = ("0x8086",)   # Intel — accelerator class only
 _PCI_DISPLAY_VENDORS = {"0x102b": "Matrox", "0x1a03": "ASPEED"}
+
+
+def _pci_is_compute(cls4, vendor):
+    """Compute-accelerator gate shared by every PCI enumerator.
+
+    NVIDIA/AMD devices count under any GPU class (03 or 12); restricted
+    vendors (Intel) count only under 0x12 so integrated/discrete
+    workstation graphics can never false-positive a node into gpu.
+    """
+    if vendor in _PCI_GPU_VENDORS:
+        return True
+    return cls4 == "0x12" and vendor in _PCI_ACCEL_ONLY_VENDORS
 
 # DMI strings that positively identify a virtual platform.
 _DMI_VM_MARKS = ("vmware", "kvm", "qemu", "virtualbox", "hyper-v",
@@ -442,6 +459,11 @@ def _lspci_compute_vendor(low):
     """
     if "matrox" in low or "aspeed" in low:
         return False
+    # Intel carries ubiquitous integrated/discrete VGA — it counts only
+    # when the class string itself says accelerator/3D (integrated
+    # graphics always presents as "VGA compatible controller").
+    if "intel" in low:
+        return "processing accel" in low or "3d controller" in low
     # "amd" covers both "Advanced Micro Devices, Inc. [AMD/ATI]" and
     # bare "AMD ..." device strings; no non-compute vendor carries it.
     return "nvidia" in low or "amd" in low
@@ -506,7 +528,7 @@ def _gpu_sysfs(sys_root, devices, displays):
         vendor = _read(os.path.join(dev, "vendor")).lower()
         if cls[:4] not in _PCI_GPU_CLASSES:
             continue
-        if vendor in _PCI_GPU_VENDORS:
+        if _pci_is_compute(cls[:4], vendor):
             _gpu_add(devices, norm_pci_bus(name) or name, {
                 "pci": name, "class": cls, "vendor": vendor,
                 "device": _read(os.path.join(dev, "device")).lower(),
@@ -545,7 +567,7 @@ def _gpu_lspci_numeric(run, devices, displays):
         if cls_base not in ("03", "12"):
             continue
         key = norm_pci_bus(slot)
-        if vendor4.lower() in ("10de", "1002"):
+        if _pci_is_compute("0x" + cls_base, "0x" + vendor4.lower()):
             _gpu_add(devices, key or slot, {
                 "pci": slot, "class": "0x" + cls4.lower(),
                 "vendor": "0x" + vendor4.lower(),
@@ -912,6 +934,13 @@ def detect_hardware_profile(facts=None, environ=None,
                               ("total_bays", "occupied_bays",
                                "occupancy_pct", "source",
                                "occupancy_unknown")},
+                # Probe blindness is not "no storage": when no bay
+                # provider could enumerate slots, operators must see
+                # "unknown" — a storage node without enclosure tooling
+                # must never silently read as a non-storage node.
+                "storage_probe_unknown":
+                bool(f["disk_bays"].get("occupancy_unknown")) and
+                not f["disk_bays"].get("total_bays"),
                 # Non-compute display hardware (Matrox/ASPEED BMC
                 # graphics) stays in inventory as evidence — it never
                 # reaches the candidate set.
@@ -959,9 +988,9 @@ def detect_hardware_profile(facts=None, environ=None,
             bays.get("occupancy_pct", 0.0) > bay_pct:
         candidates["storage"] = {
             "source": "disk_bay_occupancy",
-            "facts": {"total_bays": bays["total_bays"],
-                      "occupied_bays": bays["occupied_bays"],
-                      "occupancy_pct": bays["occupancy_pct"],
+            "facts": {"total_bays": bays.get("total_bays", 0),
+                      "occupied_bays": bays.get("occupied_bays", 0),
+                      "occupancy_pct": bays.get("occupancy_pct", 0.0),
                       "provider": bays.get("source", "")}}
     if f["gpu"].get("count", 0) > 0:
         candidates["gpu"] = {"source": "+".join(

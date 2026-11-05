@@ -16,9 +16,11 @@ The YAML reader accepts the small ``key: value`` subset we write ourselves;
 JSON is also accepted so configuration-management can emit either.
 """
 
+import hashlib
 import json
 import os
 import socket
+import sys
 import time
 
 # Canonical profile vocabulary — mirrors COPS_PROFILES in
@@ -233,6 +235,11 @@ def load_config_file(path):
 
 
 class AgentConfig(object):
+    # Consecutive matching detections required before a non-high-
+    # confidence transition applies mid-run — flapping protection for
+    # the periodic refresh path (load-time resolve applies immediately).
+    PROFILE_HYSTERESIS_COUNT = 3
+
     """Resolved agent configuration (plain attributes, py3.6-safe)."""
 
     def __init__(self, path=None, environ=None, file_cfg=None):
@@ -303,6 +310,12 @@ class AgentConfig(object):
         self.detection_confidence = ""
         self.detection_evidence = {}
         self.detection_gpu = {}
+        self.operational_role = ""
+        self._detect_args = {
+            "environ": env,
+            "sys_root": str(env.get("COPS_SYS_ROOT", "/")),
+            "marker": str(env.get("COPS_AGENT_PROFILE_MARKER",
+                                "/etc/cops-agent/profile"))}
         self.profile_source = ("operator_lock"
                                if self.configured_profile
                                else "unassigned")
@@ -575,9 +588,20 @@ class AgentConfig(object):
                     det_changed = True
                     state["detected"] = detected
                     state["detector_schema"] = self.detector_schema
-                state["confidence"] = rep.get("confidence") or ""
-                if detected and detected != "auto":
+                conf = (rep.get("confidence") or "low").lower()
+                state["confidence"] = conf
+                persisted_eff = state.get("effective") or ""
+                if detected and detected != "auto" and \
+                        (conf != "low" or not persisted_eff or
+                         persisted_eff == "auto" or
+                         persisted_eff == detected):
                     effective = detected
+                # else: a low-confidence detection (e.g. every GPU
+                # provider failed) never demotes a persisted classified
+                # role — a transient probe outage must not flap the
+                # node's operational profile.  The low-confidence
+                # `detected` value is still recorded in state for
+                # visibility.
             except Exception:
                 self.detected_profile = state.get("detected") or ""
             if not effective:
@@ -600,6 +624,112 @@ class AgentConfig(object):
                 else "detected" if effective != "auto"
                 else "assignment_resolution")
             self._save_profile_state(state)
+
+    def refresh_profile(self, facts=None):
+        """Re-run hardware detection and reconcile the effective profile.
+
+        Called on the heartbeat cadence — hardware truth can change while
+        the agent runs (card added, slurmd installed) and must be visible
+        without a restart.
+
+        AUTO mode: ``detected`` becomes effective — immediately for
+        high-confidence evidence or when the persisted/current value is
+        unclassified, after PROFILE_HYSTERESIS_COUNT consecutive matching
+        detections for medium-confidence transitions, and NEVER when the
+        detection is low-confidence and a classified role is already
+        running (a transient probe outage must not demote a node).
+        LOCKED mode: detection still runs and reports — effective stays
+        configured.
+
+        Returns True when the effective profile changed — the caller
+        live-reconfigures the collector set.
+        """
+        try:
+            from .profile_detect import detect_hardware_profile
+            rep = detect_hardware_profile(
+                facts=facts, _refresh=True, **self._detect_args)
+        except Exception as e:
+            sys.stderr.write(
+                "cops-agent: profile refresh detection failed: %s\n" % e)
+            return False
+        detected = rep["detected_profile"]
+        confidence = rep.get("confidence") or "low"
+        self.detected_profile = detected
+        self.profile_detected = True
+        self.detection_evidence = rep.get("evidence") or {}
+        self.detection_gpu = rep.get("gpu") or {}
+        self.detection_confidence = confidence
+        self.operational_role = rep.get("operational_role") or ""
+        try:
+            self.detector_schema = int(rep.get("detector_schema") or 0)
+        except (TypeError, ValueError):
+            self.detector_schema = 0
+
+        state = self._load_profile_state()
+        state["mode"] = self.profile_mode
+        state["detected"] = detected
+        state["confidence"] = confidence
+        state["detector_schema"] = self.detector_schema
+        try:
+            state["evidence_hash"] = hashlib.sha256(json.dumps(
+                rep.get("candidates") or {}, sort_keys=True,
+                default=str).encode()).hexdigest()
+        except (TypeError, ValueError):
+            state["evidence_hash"] = ""
+
+        if self.profile_mode == "locked" or self.configured_profile:
+            state["effective"] = self.configured_profile or self.profile
+            self._save_profile_state(state)
+            return False
+
+        current = self.profile or state.get("effective") or ""
+        changed = False
+        if not current or current == "auto" or detected == current:
+            new_eff = detected
+            state["candidate"] = ""
+            state["candidate_count"] = 0
+        elif confidence == "high":
+            # Immutable hardware evidence — apply immediately.
+            new_eff = detected
+            state["candidate"] = ""
+            state["candidate_count"] = 0
+        elif confidence == "low":
+            # Low-confidence detections never demote a classified role —
+            # same gate as the load-time resolve.  The candidate is
+            # still recorded so consecutive-miss visibility survives.
+            state["candidate"] = detected
+            state["candidate_count"] = int(
+                state.get("candidate_count") or 0) + 1
+            new_eff = current
+        else:
+            cand = state.get("candidate") or ""
+            count = int(state.get("candidate_count") or 0)
+            if cand == detected:
+                count += 1
+            else:
+                cand, count = detected, 1
+            state["candidate"] = cand
+            state["candidate_count"] = count
+            new_eff = detected if count >= \
+                self.PROFILE_HYSTERESIS_COUNT else current
+
+        if new_eff and new_eff != current:
+            if new_eff not in PROFILES and new_eff != "auto":
+                new_eff = "auto"
+            changed = True
+            state["previous"] = current
+            state["changed_at"] = time.time()
+            state["change_reason"] = state.get("schema_reset_reason") or \
+                "auto_detection"
+            state.pop("schema_reset_reason", None)
+        state["effective"] = new_eff or current or detected
+        self.profile_previous = state.get("previous") or ""
+        self.profile = state["effective"]
+        if self.profile and self.profile != "auto" and \
+                not self.configured_profile:
+            self.profile_source = "auto_detection"
+        self._save_profile_state(state)
+        return changed
 
     def collectors(self):
         return set(PROFILE_COLLECTORS.get(self.profile, ()))

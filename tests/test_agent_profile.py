@@ -22,7 +22,7 @@ from cops_agent import config as agent_config  # noqa: E402
 
 
 def make_cfg(environ=None, file_cfg=None, state=None, marker=None,
-             detected=None, detect_error=None):
+             detected=None, detect_error=None, confidence="low"):
     """Isolated AgentConfig — fresh state dir, injectable profile state.
 
     The hardware detector is always stubbed: real probes are slow and
@@ -53,7 +53,7 @@ def make_cfg(environ=None, file_cfg=None, state=None, marker=None,
         det_patch = mock.patch(
             "cops_agent.profile_detect.profile_report",
             return_value={"detected_profile": detected or "auto",
-                          "confidence": "low",
+                          "confidence": confidence,
                           "detector_schema": 1,
                           "evidence": {}, "gpu": {}})
     with det_patch:
@@ -177,7 +177,7 @@ class DetectionTests(unittest.TestCase):
         # detection is authoritative over the stale record.
         cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
                        state={"effective": "cpu", "detected": "cpu"},
-                       detected="storage")
+                       detected="storage", confidence="high")
         self.assertEqual(cfg.profile, "storage")
         self.assertEqual(cfg.detected_profile, "storage")
 
@@ -202,6 +202,101 @@ class DetectionTests(unittest.TestCase):
         cfg = make_cfg({"COPS_AGENT_PROFILE": "cpu"}, detected="gpu")
         self.assertEqual(cfg.profile, "cpu")
         self.assertEqual(cfg.profile_source, "operator_lock")
+
+    def test_low_confidence_never_demotes_persisted(self):
+        # GPU probe outage on a known-gpu node: detector returns cpu at
+        # low confidence — persisted role holds, detected still recorded.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "gpu"},
+                       detected="cpu", confidence="low")
+        self.assertEqual(cfg.profile, "gpu")
+        self.assertEqual(cfg.detected_profile, "cpu")
+
+    def test_medium_confidence_overrides_persisted(self):
+        # Real hardware change: gpu removed, slurmd now the only signal
+        # — medium confidence legitimately reclassifies.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "gpu"},
+                       detected="cpu", confidence="medium")
+        self.assertEqual(cfg.profile, "cpu")
+
+    def test_low_confidence_applies_on_fresh_node(self):
+        # No persisted role yet — a low-confidence detection still
+        # beats the unassigned generic floor.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       detected="cpu", confidence="low")
+        self.assertEqual(cfg.profile, "cpu")
+
+
+class RefreshProfileTests(unittest.TestCase):
+    """Periodic re-detection (heartbeat cadence) — facts injected over a
+    full EMPTY collector set so no live probes can run."""
+
+    _EMPTY = {"virt": {}, "hypervisor": {}, "block": {},
+              "gpu": {"count": 0}, "slurm": {}, "xcat": {},
+              "disk_bays": {}}
+    FACTS_CPU = dict(_EMPTY, slurm={"slurmd_present": True})
+    FACTS_GPU = dict(_EMPTY, gpu={"count": 1, "evidence_sources": ["pci"]})
+
+    def test_high_confidence_change_applies_immediately(self):
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "cpu"})
+        self.assertTrue(cfg.refresh_profile(facts=self.FACTS_GPU))
+        self.assertEqual(cfg.profile, "gpu")
+        self.assertEqual(cfg.profile_previous, "cpu")
+
+    def test_medium_confidence_needs_hysteresis(self):
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "storage"})
+        # cpu via slurmd = medium — 3 consecutive matching detections.
+        self.assertFalse(cfg.refresh_profile(facts=self.FACTS_CPU))
+        self.assertEqual(cfg.profile, "storage")
+        self.assertFalse(cfg.refresh_profile(facts=self.FACTS_CPU))
+        self.assertTrue(cfg.refresh_profile(facts=self.FACTS_CPU))
+        self.assertEqual(cfg.profile, "cpu")
+
+    def test_hysteresis_resets_on_changing_detection(self):
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "storage"})
+        cfg.refresh_profile(facts=self.FACTS_CPU)
+        cfg.refresh_profile(facts=self.FACTS_CPU)
+        # Candidate flips to storage — cpu count restarts.
+        cfg.refresh_profile(facts=dict(self._EMPTY, disk_bays={
+            "total_bays": 10, "occupied_bays": 9,
+            "occupancy_pct": 90.0}))
+        # ...which equals current, so no pending candidate remains.
+        self.assertFalse(cfg.refresh_profile(facts=self.FACTS_CPU))
+        self.assertFalse(cfg.refresh_profile(facts=self.FACTS_CPU))
+        self.assertTrue(cfg.refresh_profile(facts=self.FACTS_CPU))
+        self.assertEqual(cfg.profile, "cpu")
+
+    def test_low_confidence_never_demotes_midrun(self):
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"},
+                       state={"effective": "gpu"})
+        # gpu probe failed -> cpu at low confidence; stays gpu forever.
+        facts = dict(self._EMPTY,
+                    gpu={"count": 0, "probe_failed": True},
+                    slurm={"slurmd_present": True})
+        for _ in range(5):
+            self.assertFalse(cfg.refresh_profile(facts=facts))
+        self.assertEqual(cfg.profile, "gpu")
+        self.assertEqual(cfg.detected_profile, "cpu")
+
+    def test_locked_profile_never_flips(self):
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "storage",
+                        "COPS_AGENT_PROFILE_MODE": "locked"})
+        self.assertFalse(cfg.refresh_profile(facts=self.FACTS_GPU))
+        self.assertEqual(cfg.profile, "storage")
+        # Detection still ran and reported.
+        self.assertEqual(cfg.detected_profile, "gpu")
+
+    def test_hardware_added_midrun_detected(self):
+        # The headline case: node started unclassified; a GPU lands —
+        # next beat reclassifies and the caller reconfigures collectors.
+        cfg = make_cfg({"COPS_AGENT_PROFILE": "auto"})
+        self.assertEqual(cfg.profile, "auto")
+        self.assertTrue(cfg.refresh_profile(facts=self.FACTS_GPU))
+        self.assertEqual(cfg.profile, "gpu")
 
 
 if __name__ == "__main__":
