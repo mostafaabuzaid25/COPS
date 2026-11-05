@@ -48,15 +48,35 @@
 .cops-workload-ai-table .cops-ds-form-row { margin: 4px 0; }
 .cops-workload-ai-comm { font-family: monospace; min-width: 180px; }
 
-/* --- Canonical user profile card (modal overlay, node-hero style) --------- */
+/* --- Canonical user profile card (modal overlay, Mission Control Pro) ----- */
 .cops-usercard { padding: 6px 4px 2px; }
 /* Drawer tab panes overflow at narrow widths (incident/credit tables) —
    the pane itself is the keyboard-scrollable region (Tab → ArrowRight). */
 [data-cops-user-drawer] .tab-content > .tab-pane { overflow-x: auto; }
+
+/* Section panels — plain rhythm; visual weight lives in hero/tiles/bands. */
+.cops-usercard-panel { padding: 10px 0 14px; }
+.cops-usercard-sec {
+  font: 700 10px/1.4 var(--cops-ds-mono, monospace);
+  letter-spacing: .12em; text-transform: uppercase;
+  color: var(--cops-ds-text-mute); margin-bottom: 10px;
+}
+.cops-usercard-who, .cops-usercard-credit-left { min-width: 0; }
+
+/* Hero — gradient surface + brand accent bar (node-hero pattern). */
 .cops-usercard-hero {
+  position: relative; overflow: hidden;
   display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 18px; padding-bottom: 16px; margin-bottom: 14px;
-  border-bottom: 1px solid var(--cops-border, rgba(127,127,127,.3));
+  gap: 18px; padding: 18px 20px 16px; margin-bottom: 14px;
+  background:
+    radial-gradient(circle at 88% -40%, color-mix(in srgb, var(--cops-ds-accent) 16%, transparent), transparent 55%),
+    linear-gradient(135deg, var(--cops-ds-surface-2), var(--cops-ds-surface));
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+}
+.cops-usercard-hero-accent {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: linear-gradient(90deg, #e32735 0 8%, #2f70ef 8% 28%, var(--cops-ds-accent) 58%, transparent 100%);
 }
 .cops-usercard-hero-left {
   display: flex; align-items: center; gap: 16px; min-width: 0;
@@ -67,56 +87,96 @@
 }
 .cops-usercard-eyebrow {
   font: 700 10px/1.4 var(--cops-ds-mono, monospace);
-  letter-spacing: .12em; opacity: .55; margin-bottom: 4px;
+  letter-spacing: .15em; color: var(--cops-ds-accent); margin-bottom: 4px;
 }
 .cops-usercard-avatar {
-  width: 56px; height: 56px; border-radius: var(--cops-ds-radius-xl, 8px);
-  background: var(--cops-ds-raised, #2a3443); color: var(--cops-ds-text, #e8edf5);
+  width: 58px; height: 58px; border-radius: var(--cops-ds-radius-lg);
   display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 18px; letter-spacing: .4px; flex: 0 0 56px;
+  font-weight: 800; font-size: 19px; letter-spacing: .5px; flex: 0 0 58px;
+  color: var(--cops-ds-accent);
+  background: color-mix(in srgb, var(--cops-ds-accent) 14%, var(--cops-ds-surface));
+  border: 1px solid color-mix(in srgb, var(--cops-ds-accent) 45%, var(--cops-ds-border));
 }
-[data-cops-theme="dark"] .cops-usercard-avatar,
-.cops-dark .cops-usercard-avatar { background: var(--cops-ds-text, #e8edf5); color: var(--cops-ds-text-invert, #0b1016); }
-.cops-usercard-name { font-size: 19px; font-weight: 700; line-height: 1.15; }
-.cops-usercard-title { font-size: 13px; opacity: .85; }
+.cops-usercard-name { font-size: 21px; font-weight: 700; letter-spacing: -.01em; line-height: 1.15; }
+.cops-usercard-title { font-size: 12.5px; color: var(--cops-ds-text-dim); }
 .cops-usercard-net {
-  font-size: 12px; opacity: .7; display: flex; align-items: center;
-  gap: 4px; margin-top: 2px;
+  font: 500 11px/1.4 var(--cops-ds-mono, monospace);
+  color: var(--cops-ds-text-mute); display: flex; align-items: center;
+  gap: 5px; margin-top: 3px;
 }
 .cops-usercard-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px;
-  padding: 14px 0; border-top: 1px solid var(--cops-border, rgba(127,127,127,.3));
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.cops-usercard-cell {
+  min-width: 0; padding: 9px 11px;
+  background: var(--cops-ds-surface-2);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-md);
 }
 .cops-usercard-lab {
-  font-size: 11px; text-transform: none; opacity: .62; margin-bottom: 2px;
+  font: 700 9.5px/1.3 var(--cops-ds-mono, monospace);
+  letter-spacing: .08em; text-transform: uppercase;
+  color: var(--cops-ds-text-mute); margin-bottom: 3px;
 }
-.cops-usercard-val { font-size: 13px; }
-.cops-usercard-credit { padding: 12px 0 6px; }
+.cops-usercard-val { font-size: 12.5px; color: var(--cops-ds-text); overflow-wrap: anywhere; }
+
+/* Reputation credit — stat band, bar tinted by category kind. */
+.cops-usercard-credit {
+  padding: 14px 16px; margin-bottom: 4px;
+  background: var(--cops-ds-surface-2);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+}
 .cops-usercard-credit-top {
   display: flex; justify-content: space-between; align-items: flex-end;
+  gap: 12px;
 }
-.cops-usercard-credit-big { font-size: 26px; line-height: 1.1; }
-.cops-usercard-credit-big b { font-size: 30px; font-weight: 700; }
-.cops-usercard-credit-max { font-size: 14px; opacity: .65; }
+.cops-usercard-credit-big {
+  font-size: 30px; line-height: 1; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.cops-usercard-credit-big b { font-size: 34px; }
+.cops-usercard-credit-max { font-size: 13px; color: var(--cops-ds-text-mute); }
 .cops-usercard-cat { text-align: right; }
-.cops-usercard-cat-name { font-weight: 700; font-size: 15px; }
-.cops-usercard-cat-sub { font-size: 11px; opacity: .6; }
+.cops-usercard-cat-name { font-weight: 700; font-size: 14px; }
+.cops-usercard-cat-sub { font-size: 10.5px; color: var(--cops-ds-text-mute); font-family: var(--cops-ds-mono, monospace); letter-spacing: .05em; text-transform: uppercase; }
 .cops-usercard-bar {
-  height: 9px; border-radius: 6px; margin: 8px 0 12px;
-  background: var(--cops-surface-alt, rgba(127,127,127,.18)); overflow: hidden;
+  height: 8px; border-radius: 999px; margin: 10px 0 12px;
+  background: var(--cops-ds-surface-3); overflow: hidden;
 }
 .cops-usercard-bar-fill {
-  height: 100%; border-radius: 6px; background: var(--cops-ds-good, #2fb46d);
+  height: 100%; border-radius: 999px; transition: width .3s ease;
+  background: var(--cops-ds-unknown);
 }
+.cops-usercard-bar-fill--good { background: var(--cops-ds-good); }
+.cops-usercard-bar-fill--info { background: var(--cops-ds-info); }
+.cops-usercard-bar-fill--warn { background: var(--cops-ds-warn); }
+.cops-usercard-bar-fill--bad  { background: var(--cops-ds-bad); }
 .cops-usercard-stats {
-  display: flex; gap: 32px; padding: 4px 0 2px;
+  display: flex; gap: 28px; padding-top: 10px;
+  border-top: 1px dashed var(--cops-ds-border);
 }
-.cops-usercard-stat-v { font-size: 20px; font-weight: 700; }
-.cops-usercard-stat-l { font-size: 11px; opacity: .62; }
+.cops-usercard-stat-v {
+  font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.cops-usercard-stat-l {
+  font-size: 10.5px; color: var(--cops-ds-text-mute);
+  font-family: var(--cops-ds-mono, monospace);
+  letter-spacing: .05em; text-transform: uppercase;
+}
+
+/* Latest violation — severity left-strip card (also a .cops-usercard-panel). */
 .cops-usercard-latest {
-  border-top: 1px solid var(--cops-border, rgba(127,127,127,.3));
-  padding: 12px 0; margin-top: 8px;
+  padding: 12px 14px;
+  background: var(--cops-ds-surface-2);
+  border: 1px solid var(--cops-ds-border);
+  border-left: 3px solid var(--cops-ds-info);
+  border-radius: var(--cops-ds-radius-md);
 }
+.cops-usercard-latest--info { border-left-color: var(--cops-ds-info); }
+.cops-usercard-latest--warn { border-left-color: var(--cops-ds-warn); }
+.cops-usercard-latest--bad  { border-left-color: var(--cops-ds-bad); }
 .cops-usercard-latest-head {
   display: flex; justify-content: space-between; align-items: center;
   font-size: 15px; font-weight: 700;
@@ -126,22 +186,26 @@
   font-size: 13px; font-weight: 600; margin-top: 4px;
 }
 .cops-usercard-deduct { color: var(--cops-ds-bad, #e54d4d); font-weight: 700; }
-.cops-usercard-latest-sub { font-size: 12px; opacity: .65; }
+.cops-usercard-latest-sub { font-size: 12px; color: var(--cops-ds-text-dim); }
 .cops-usercard-note { font-size: 12px; margin: 8px 0; }
 .cops-usercard-srch {
   font: 700 10px/1.4 var(--cops-ds-mono, monospace);
   letter-spacing: .1em; opacity: .6; margin: 14px 0 4px;
 }
-.cops-usercard .nav-pills { margin-top: 8px; }
-.cops-usercard .tab-content { padding-top: 12px; }
+.cops-usercard-tabs .nav-pills { margin: 0 0 12px; }
+.cops-usercard-tabs .tab-content { padding-top: 0; }
+.cops-usercard .tab-content { padding-top: 0; }
 .cops-usercard-actions {
-  display: flex; gap: 10px; padding-top: 14px;
-  border-top: 1px solid var(--cops-border, rgba(127,127,127,.3));
+  display: flex; gap: 10px; flex-wrap: wrap;
+  padding-top: 16px; margin-top: 14px;
+  border-top: 1px solid var(--cops-ds-border);
 }
 .cops-usercard-btn-primary, .cops-usercard-btn {
-  flex: 1; border-radius: var(--cops-ds-radius-xl, 8px); padding: 8px 12px; font-weight: 600;
-  border: 1px solid var(--cops-border, rgba(127,127,127,.35));
-  background: transparent; color: inherit;
+  flex: 1 1 auto; min-width: 130px;
+  border-radius: var(--cops-ds-radius-md); padding: 8px 14px;
+  font-weight: 600; font-size: 12.5px;
+  border: 1px solid var(--cops-ds-border-2);
+  background: var(--cops-ds-surface-2); color: var(--cops-ds-text);
 }
 .cops-usercard-btn-primary {
   background: var(--cops-ds-text, #e8edf5); color: var(--cops-ds-text-invert, #0b1016); border-color: transparent;
@@ -151,13 +215,18 @@
 .cops-dark .cops-usercard-btn-primary {
   background: var(--cops-ds-text, #e8edf5); color: var(--cops-ds-text-invert, #0b1016); border-color: transparent;
 }
-.cops-finding-user { padding: 0; font-size: inherit; }
-@media (max-width: 640px) {
+@media (max-width: 900px) {
+  .cops-usercard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .cops-usercard-grid { grid-template-columns: 1fr; }
   .cops-usercard-hero { flex-direction: column; }
   .cops-usercard-hero-right { align-items: flex-start; }
-  .cops-usercard-grid { grid-template-columns: 1fr; }
   .cops-usercard-stats { gap: 20px; flex-wrap: wrap; }
+  .cops-usercard-credit-top { flex-direction: column; align-items: flex-start; }
+  .cops-usercard-cat { text-align: left; }
 }
+.cops-finding-user { padding: 0; font-size: inherit; }
 .cops-usercard-wrap { position: relative; margin-bottom: 14px; }
 
 /* --- Detection-rule table + one-at-a-time editor --------------------------- */

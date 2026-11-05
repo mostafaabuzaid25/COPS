@@ -159,6 +159,8 @@ cops_user_dir_server <- function(id, authenticated, session_user,
         hit <- credits[credits$txn_id == latest$credit_txn_id, ]
         if (nrow(hit)) latest_ded <- -as.integer(hit$points[1])
       }
+      band <- if (credit >= 90L) "good" else if (credit >= 75L) "info"
+              else if (credit >= 50L) "warn" else "bad"
       tagList(
         tags$script(HTML(paste0(
           "(function(){",
@@ -170,7 +172,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
           "Shiny.setInputValue('", ns("userdir_dismissed"),
           "',Math.random(),{priority:'event'});});})();"))),
         div(class = "cops-usercard",
-          div(class = "cops-usercard-hero",
+          div(class = "cops-usercard-panel cops-usercard-hero",
             div(class = "cops-usercard-hero-left",
               div(class = "cops-usercard-avatar", initials),
               div(class = "cops-usercard-who",
@@ -184,15 +186,16 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     cops_or_dash(u$network_id, "—")))),
             div(class = "cops-usercard-hero-right",
               div(class = "cops-ds-flex-row cops-ds-drawer-badges",
-                cops_ds_pill(toupper(cat),
-                  if (credit >= 90L) "good" else if (credit >= 75L) "info"
-                  else if (credit >= 50L) "warn" else "bad"),
+                cops_ds_pill(toupper(cat), band),
                 cops_ds_pill(if (verified) "EMAIL VERIFIED"
                              else "EMAIL UNVERIFIED",
                              if (verified) "good" else "warn"),
                 cops_ds_pill(toupper(cops_or_dash(u$sync_status, "ok")),
-                  if (identical(u$sync_status, "ok")) "good" else "warn")))),
-          div(class = "cops-usercard-grid",
+                  if (identical(u$sync_status, "ok")) "good" else "warn"))),
+              div(class = "cops-usercard-hero-accent")),
+          div(class = "cops-usercard-panel",
+            div(class = "cops-usercard-sec", "IDENTITY & DIRECTORY"),
+            div(class = "cops-usercard-grid",
             cell("University email",
                  if (nzchar(cops_or_dash(u$email, ""))) tagList(
                    u$email, " ",
@@ -210,8 +213,10 @@ cops_user_dir_server <- function(id, authenticated, session_user,
             cell("Unix groups",
                  if (length(groups)) paste(groups, collapse = ", ")
                  else "Pending sync"),
-            cell("Last sync", cops_or_dash(u$synced_at, "—"))),
-          div(class = "cops-usercard-credit",
+            cell("Last sync", cops_or_dash(u$synced_at, "—")))),
+          div(class = "cops-usercard-panel",
+            div(class = "cops-usercard-sec", "REPUTATION"),
+            div(class = "cops-usercard-credit",
             div(class = "cops-usercard-credit-top",
               div(class = "cops-usercard-credit-left",
                 div(class = "cops-usercard-lab", "Reputation Credit"),
@@ -223,17 +228,20 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                 div(class = "cops-usercard-cat-sub",
                     "reputation category"))),
             div(class = "cops-usercard-bar",
-              div(class = "cops-usercard-bar-fill",
+              div(class = paste("cops-usercard-bar-fill",
+                                paste0("cops-usercard-bar-fill--", band)),
                   style = sprintf("width:%d%%", cops_credit_clamp(credit)))),
             div(class = "cops-usercard-stats",
               stat(confirmed_n, "Confirmed"),
               stat(pending_n, "Pending review"),
-              stat(deducted, "Credits deducted"))),
+              stat(deducted, "Credits deducted")))),
           if (!is.null(latest)) {
             sev <- toupper(cops_or_dash(latest$severity, "INFO"))
             sev_kind <- c(INFO = "info", WARNING = "warn", HIGH = "bad",
                           CRITICAL = "bad")[sev]
-            div(class = "cops-usercard-latest",
+            div(class = paste("cops-usercard-panel cops-usercard-latest",
+                              paste0("cops-usercard-latest--",
+                                     cops_or_dash(unname(sev_kind), "warn"))),
               div(class = "cops-usercard-latest-head",
                 span("Latest violation"),
                 cops_ds_pill(sev, cops_or_dash(unname(sev_kind), "warn"))),
@@ -248,6 +256,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                     paste0(cops_or_dash(latest$incident_id, "?"), " · ",
                            cops_or_dash(latest$status, "?")))))
           },
+          div(class = "cops-usercard-panel cops-usercard-tabs",
           shiny::tabsetPanel(id = ns("userdir_ptab"), type = "pills",
             shiny::tabPanel("Profile", value = "profile", {
               grp_all <- unique(c(
@@ -365,7 +374,7 @@ cops_user_dir_server <- function(id, authenticated, session_user,
                                       "Apply Adjustment",
                                       class = "btn-warning"))
               else cops_ds_pill(
-                "Reset disabled — reputation:credit:reset required", "muted"))),
+                "Reset disabled — reputation:credit:reset required", "muted")))),
           div(class = "cops-usercard-actions",
             if (can_send())
               cops_action_button(ns("userdir_go_warn"),
