@@ -4,6 +4,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
 import shutil
@@ -12,7 +13,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ("xorriso", "qemu-system-x86_64", "proxmox-auto-install-assistant",
-         "mmdebstrap", "dpkg-deb", "Rscript", "make")
+         "mmdebstrap", "dpkg-deb", "Rscript", "make", "chroot", "unshare", "mount", "tar", "zstd")
+
+
+def find_tools():
+    tools = {name: shutil.which(name) for name in TOOLS}
+    packaged_qemu = Path("/usr/libexec/qemu-kvm")
+    if tools["qemu-system-x86_64"] is None and packaged_qemu.is_file() and os.access(packaged_qemu, os.X_OK):
+        tools["qemu-system-x86_64"] = str(packaged_qemu)
+    return tools
 
 
 def git(*args):
@@ -36,11 +45,11 @@ def report(workspace, base_iso=None, expected_hash=None):
     space = shutil.disk_usage(workspace)
     # Use total free space, including reserved space, for a conservative quota.
     used_percent = 100 * (space.total - space.free) / space.total
-    tools = {name: shutil.which(name) for name in TOOLS}
+    tools = find_tools()
     blockers = []
     if used_percent >= 60:
         blockers.append("workspace filesystem is at or above the 60% quota")
-    for tool in ("qemu-system-x86_64", "proxmox-auto-install-assistant", "mmdebstrap"):
+    for tool in ("xorriso", "qemu-system-x86_64", "proxmox-auto-install-assistant", "chroot", "unshare", "mount", "tar", "zstd"):
         if tools[tool] is None:
             blockers.append("missing build tool: " + tool)
     iso = None

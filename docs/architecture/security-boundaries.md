@@ -38,3 +38,17 @@ Use unprivileged LXC where compatible; validate UID/GID mappings and volume perm
 Isolated tests must demonstrate both allowed and denied connectivity, unauthorized API rejection, response masking, expired/revoked credential denial, privilege boundaries, confirmation replay rejection, no duplicate job/email delivery after restart, independent recovery access and persistent-volume retention. A network diagram or generated firewall file alone is insufficient evidence.
 
 The planned hosts are `cops-mgm1` (management plus optional AI) and `cops-mgm2` (physical installation planning target). Historical records about other management/AI names do not authorize extra target hosts. No current OS, cluster membership, GPU compatibility or reinstallation safety was discovered in this audit. Physical installation and cluster enrollment require separate explicit approval. No HA readiness is claimed.
+
+## Inventory-domain implementation evidence
+
+The typed owner service now enforces a separate service credential and canonical
+user session/access/capability checks. It assigns actor/path itself and rejects
+SQL/path/actor injection. Startup validates explicit paths and reads schema
+compatibility without migration. Loopback process and packaged chroot fixtures
+prove denial, transaction consistency and next-request session revocation.
+
+These controls do not establish CT network segmentation: the current listener is
+loopback-only, private TLS/proxy policy is unimplemented, and existing Shiny/edge
+consumers retain direct store access. Rootfs image builds install dependencies in
+private mount/PID namespaces, never the build host. Do not promote their
+`inventory-domain-poc` manifests into a full appliance isolation claim.

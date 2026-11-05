@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("preflight", Path(__file__).resolve().parents[1] / "scripts/preflight.py")
 preflight = importlib.util.module_from_spec(SPEC)
@@ -26,6 +27,13 @@ class PreflightTests(unittest.TestCase):
             value = preflight.report(temp, iso, preflight.digest(iso))
             self.assertNotIn("base ISO digest absent or mismatched", value["blockers"])
             self.assertFalse(value["evidence"]["boot_verified"])
+
+    def test_distribution_qemu_location_is_recognized(self):
+        with patch.object(preflight.shutil, "which", return_value=None), \
+             patch.object(preflight.Path, "is_file", return_value=True), \
+             patch.object(preflight.os, "access", return_value=True):
+            tools = preflight.find_tools()
+            self.assertEqual(tools["qemu-system-x86_64"], "/usr/libexec/qemu-kvm")
 
     def test_workspace_must_exist(self):
         with self.assertRaises(OSError):

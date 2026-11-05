@@ -22,6 +22,8 @@ SERVICES = (
 )
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 MAX_CTID = 999999999
+# Database image service user and systemd unit use this independent data mount.
+SERVICE_DATA_PATHS = {"database": "/var/lib/cops-data"}
 
 
 def identifier(value, label):
@@ -98,7 +100,7 @@ def build_plan(config, existing_ids=()):
             "resources": {"cores": cores, "memory_mib": memory, "swap_mib": 0},
             "rootfs": {"storage": storage, "size_gib": rootfs, "replaceable": True},
             "mounts": [{"slot": "mp" + str(index), "storage": storage,
-                        "purpose": volume, "path": "/var/lib/cops/" + volume,
+                        "purpose": volume, "path": SERVICE_DATA_PATHS.get(name, "/var/lib/cops/" + volume),
                         "size_gib": size, "backup": True, "preserve_on_replace": True,
                         "ownership": "service-only"} for index, volume in enumerate(volumes)],
             "network": {"bridges": bridges, "firewall": True, "default_policy": "deny"},

@@ -258,8 +258,8 @@
     document.querySelectorAll('.cops-admin-nav-filter').forEach(function (f) {
       if (f.value) { f.value = ''; applyAdminNavFilter(f); }
     });
-    // Exactly one aria-current — fixes the "inactive items marked selected"
-    // defect: every non-active link drops the attribute AND the class.
+    // One aria-current per rendered navigation (desktop and mobile):
+    // every non-active link drops the attribute AND the class.
     document.querySelectorAll('.cops-admin-root a[data-admin-section]')
       .forEach(function (a) {
         var on = a.getAttribute('data-admin-section') === key;
@@ -270,7 +270,10 @@
           // section, close the rest — one-open accordion keeps the rail
           // at ~7 visible rows instead of the full 27-link wall.
           var grp = a.closest('details.cops-admin-nav-group-details');
-          document.querySelectorAll(
+          // Both responsive nav trees contain the active link. Updating one
+          // tree must not close the other tree's current group.
+          var scope = a.closest('.cops-admin-nav, .cops-admin-nav-drawer-list');
+          if (scope) scope.querySelectorAll(
             '.cops-admin-nav-group-details').forEach(function (d) {
             d.open = (d === grp);
           });

@@ -46,10 +46,30 @@ def executable(requested=None):
     raise ValueError("KVM-capable QEMU executable is unavailable")
 
 
-def prepare(iso, sha256, workspace, vnc_port, qemu=None):
+def firmware_reference(value):
+    path = safe_path(value)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ValueError("firmware source must be a nonempty regular file")
+    checksum = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            checksum.update(block)
+    return {"path": str(path), "sha256": checksum.hexdigest(), "bytes": path.stat().st_size}
+
+
+def prepare(iso, sha256, workspace, vnc_port, qemu=None,
+            firmware_code=None, firmware_vars_template=None):
     """Validate all launch inputs without creating files or starting a VM."""
     image = safe_path(iso)
     work = safe_path(workspace)
+    if bool(firmware_code) != bool(firmware_vars_template):
+        raise ValueError("firmware code and variable template must be supplied together")
+    firmware = None
+    if firmware_code:
+        firmware = {"code": firmware_reference(firmware_code),
+                    "vars_template": firmware_reference(firmware_vars_template)}
+        if firmware["code"]["path"] == firmware["vars_template"]["path"]:
+            raise ValueError("firmware code and variable template must be different files")
     if not image.is_file() or image.suffix.lower() != ".iso":
         raise ValueError("ISO must be a regular .iso file")
     if not isinstance(sha256, str) or re.fullmatch(r"[0-9a-fA-F]{64}", sha256) is None:
@@ -72,7 +92,8 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None):
     if len(str(work / "qmp.sock").encode()) >= 100:
         raise ValueError("workspace path is too long for a QMP socket")
     usage = shutil.disk_usage(work)
-    if usage.total - usage.free + DISK_BYTES >= usage.total * .60:
+    firmware_bytes = firmware["vars_template"]["bytes"] if firmware else 0
+    if usage.total - usage.free + DISK_BYTES + firmware_bytes >= usage.total * .60:
         raise ValueError("projected 64 GiB disk allocation reaches the 60% quota")
     if type(vnc_port) is not int or not 5900 <= vnc_port <= 65535:
         raise ValueError("VNC port must be between 5900 and 65535")
@@ -81,7 +102,7 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None):
     if not os.access("/dev/kvm", os.R_OK | os.W_OK):
         raise ValueError("/dev/kvm must be readable and writable")
     program = executable(qemu)
-    argv = [program, "-name", "cops-upstream-iso-fixture", "-enable-kvm", "-cpu", "host",
+    argv = [program, "-name", "cops-upstream-iso-fixture", "-machine", "q35", "-enable-kvm", "-cpu", "host",
             "-smp", "4", "-m", "4096", "-S", "-no-reboot", "-no-shutdown",
             "-display", "none", "-vnc", f"127.0.0.1:{vnc_port - 5900},password=on",
             "-qmp", f"unix:{work / 'qmp.sock'},server=on,wait=off",
@@ -89,9 +110,13 @@ def prepare(iso, sha256, workspace, vnc_port, qemu=None):
             "-drive", f"file={image},media=cdrom,readonly=on", "-boot", "d",
             "-netdev", "user,id=isolated,restrict=on", "-device", "virtio-net-pci,netdev=isolated",
             "-monitor", "none", "-serial", f"file:{work / 'serial.log'}"]
+    if firmware:
+        argv.extend(["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware['code']['path']}",
+                     "-drive", f"if=pflash,format=raw,unit=1,file={work / 'firmware-vars.fd'}"])
     return {"schema": 1, "purpose": "upstream ISO console; not COPS OS acceptance",
             "iso": str(image), "iso_sha256": digest, "workspace": str(work),
-            "vnc_port": vnc_port, "argv": argv, "disk_bytes": DISK_BYTES}
+            "vnc_port": vnc_port, "argv": argv, "disk_bytes": DISK_BYTES,
+            "firmware": firmware}
 
 
 class QMP:
@@ -144,6 +169,19 @@ def start(plan):
     work = safe_path(plan["workspace"])
     if any(work.iterdir()):
         raise ValueError("workspace became occupied; refusing launch")
+    firmware = plan.get("firmware")
+    if firmware:
+        for reference in firmware.values():
+            if firmware_reference(reference["path"]) != reference:
+                raise ValueError("firmware source changed since preflight")
+        destination = work / "firmware-vars.fd"
+        fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as target, Path(firmware["vars_template"]["path"]).open("rb") as source:
+            shutil.copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+        if firmware_reference(destination)["sha256"] != firmware["vars_template"]["sha256"]:
+            raise ValueError("private firmware variables copy failed verification")
     password = secrets.token_urlsafe(6)  # VNC's protocol uses eight characters.
     private_file(work / "vnc-password", password + "\n")
     fd = os.open(work / "disk.raw", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -206,6 +244,8 @@ def main():
     parser.add_argument("--iso")
     parser.add_argument("--sha256")
     parser.add_argument("--qemu")
+    parser.add_argument("--firmware-code")
+    parser.add_argument("--firmware-vars-template")
     parser.add_argument("--vnc-port", type=int)
     parser.add_argument("--inspect", action="store_true")
     parser.add_argument("--screenshot", action="store_true")
@@ -216,7 +256,8 @@ def main():
         else:
             if not args.iso or not args.sha256 or args.vnc_port is None or args.screenshot:
                 parser.error("start requires --iso --sha256 --vnc-port; --screenshot requires --inspect")
-            result = start(prepare(args.iso, args.sha256, args.workspace, args.vnc_port, args.qemu))
+            result = start(prepare(args.iso, args.sha256, args.workspace, args.vnc_port, args.qemu,
+                                   args.firmware_code, args.firmware_vars_template))
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

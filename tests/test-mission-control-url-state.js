@@ -14,6 +14,50 @@ function chromium(){
 }
 const results=[],errors=[],evidence={};
 function check(name,ok,detail=''){results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));}
+async function accordionRegression(browser,theme){
+  const page=await browser.newPage({viewport:{width:1200,height:800}});
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
+  const groups=scope=>['assets','appearance-status'].map(key=>`<li class="cops-admin-nav-group"><details open class="cops-admin-nav-group-details" data-group="${key}"><summary>${key==='assets'?'Infrastructure':'Appearance'}</summary><a href="?tab=Config&admin=${key}" data-admin-section="${key}">${scope} ${key}</a></details></li>`).join('');
+  await page.route('https://cops-accordion-fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="${theme}"><head><style>
+    .cops-admin-nav-drawer{display:none}@media(max-width:700px){.cops-admin-nav{display:none}.cops-admin-nav-drawer{display:block}}
+    </style></head><body><div id="main_nav"><ul><li class="active"><a data-value="Config" href="#Config">Config</a></li></ul></div>
+    <div class="cops-admin-root"><nav class="cops-admin-nav"><ul>${groups('Desktop')}</ul></nav>
+    <details class="cops-admin-nav-drawer"><summary>Administration menu</summary><div class="cops-admin-nav-drawer-list"><ul>${groups('Mobile')}</ul></div></details>
+    <div id="body"><section class="cops-admin-section" data-admin-section="assets"></section></div></div></body></html>`}));
+  await page.goto('https://cops-accordion-fixture.invalid/?tab=Config&admin=assets&keep=fixture');
+  await page.evaluate(()=>{
+    window.messages=[];
+    window.Shiny={shinyapp:{isConnected:()=>true},setInputValue:(id,value)=>{
+      messages.push({id,value});
+      if(id==='admin_section')document.getElementById('body').innerHTML='<section class="cops-admin-section" data-admin-section="'+value+'"></section>';
+    }};
+  });
+  await page.addScriptTag({path:path.join(SOURCE,'www/cops-url-state.js')});
+  await page.waitForTimeout(550);
+  const state=key=>page.evaluate(active=>{
+    const scopes=[document.querySelector('.cops-admin-nav'),document.querySelector('.cops-admin-nav-drawer-list')];
+    return scopes.every(scope=>{
+      const links=[...scope.querySelectorAll('a[data-admin-section]')];
+      return links.filter(link=>link.getAttribute('aria-current')==='page').length===1&&
+        links.every(link=>(link.getAttribute('aria-current')==='page')===(link.dataset.adminSection===active))&&
+        [...scope.querySelectorAll('details.cops-admin-nav-group-details')].every(group=>group.open===(group.dataset.group===active));
+    });
+  },key);
+  check(theme+' URL restore keeps both responsive current groups open and other groups closed',await state('assets'));
+  await page.locator('.cops-admin-nav [data-group="appearance-status"] > summary').click();
+  await page.locator('.cops-admin-nav a[data-admin-section="appearance-status"]').click();
+  check(theme+' desktop section switch updates each navigation accordion independently',await state('appearance-status'));
+  await page.setViewportSize({width:390,height:800});
+  await page.locator('.cops-admin-nav-drawer > summary').click();
+  await page.locator('.cops-admin-nav-drawer-list [data-group="assets"] > summary').click();
+  await page.locator('.cops-admin-nav-drawer-list a[data-admin-section="assets"]').click();
+  check(theme+' visible mobile section switch preserves both current groups and aria markers',await state('assets'));
+  await page.goBack();
+  await page.waitForFunction(()=>document.querySelector('.cops-admin-section')?.dataset.adminSection==='appearance-status');
+  check(theme+' browser Back restores both current groups without closing the desktop group',await state('appearance-status'));
+  await page.close();
+}
 (async()=>{
   let browser;
   try{
@@ -75,6 +119,7 @@ function check(name,ok,detail=''){results.push({name,ok:!!ok,detail});console.lo
       check(theme+' browser Back restores section once and preserves URL extras',await page.evaluate(()=>remounts===1&&messages.filter(value=>value.id==='admin_section').length===1&&document.querySelector('.cops-admin-section').dataset.adminSection==='assets'&&new URL(location.href).searchParams.get('admin')==='assets'&&new URL(location.href).searchParams.get('keep')==='fixture'));
       evidence[theme]=await page.evaluate(()=>({messages,remounts,url:location.href,section:document.querySelector('.cops-admin-section').dataset.adminSection}));
       await page.close();
+      await accordionRegression(browser,theme);
     }
     check('Administration URL-state browser console/page errors',errors.length===0,errors.join('; '));
   }catch(error){check('URL-state browser execution',false,error.stack);}

@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "product": "COPS OS",
+  "target_version": "1.0.0",
+  "base": {
+    "product": "Proxmox VE",
+    "version": "9.2-1",
+    "architecture": "amd64",
+    "url": "https://enterprise.proxmox.com/iso/proxmox-ve_9.2-1.iso",
+    "bytes": 1706178560,
+    "sha256": "4e88fe416df9b527624a175f24c9aa07c714d3332afb1ee3dbf3879573ef2c6c",
+    "signature_url": "https://enterprise.proxmox.com/iso/proxmox-ve_9.2-1.iso.asc",
+    "signing_fingerprints": [
+      "24B30F06ECC1836A4E5EFECBA7BCD1420BFE778E",
+      "F4E136C67CDCE41AE6DE6FC81140AF8F639E0C39"
+    ]
+  },
+  "upstream_source_snapshot": "upstream/source-manifest.json",
+  "compatibility": "BINARY_PACKAGE_BOM_NOT_VALIDATED",
+  "cops_os_alpha": "NOT_BUILT",
+  "lxc_base_template": {
+    "distribution": "Debian 13",
+    "version": "13.6-1",
+    "architecture": "amd64",
+    "url": "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst",
+    "sha512": "4c0c27ca6ceab5ef0b84db57825a00f26157ef1854bafe97297813e1cbe8ecb8cc9c453cab6b3b0efe1ba193a50c47ece1e41d950e411b8730b835b71e9e754b",
+    "catalog_url": "http://download.proxmox.com/images/aplinfo-pve-9.dat",
+    "catalog_signature_url": "http://download.proxmox.com/images/aplinfo-pve-9.dat.asc",
+    "catalog_signer": "24B30F06ECC1836A4E5EFECBA7BCD1420BFE778E",
+    "verification": "Signed catalog authenticated before template SHA512 verification; HTTPS hostname mismatch was not bypassed"
+  }
+}

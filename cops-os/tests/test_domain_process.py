@@ -5,7 +5,6 @@ This verifies independent processes, not LXC/filesystem/network isolation.
 import json
 import os
 from pathlib import Path
-import select
 import shutil
 import sqlite3
 import subprocess
@@ -128,6 +127,27 @@ class DomainProcessTests(unittest.TestCase):
         revoked = self.call('inventory.row.read', {'hostname': 'isolated-node'})
         self.assertFalse(revoked['ok'])
         self.assertIsNone(self.process.poll())
+
+
+@unittest.skipUnless(shutil.which('Rscript'), 'Rscript required for runner validation')
+class DomainConfigurationTests(unittest.TestCase):
+    def test_implicit_or_empty_store_paths_are_rejected_before_loading_database_modules(self):
+        required = ('auth_db', 'auth_runtime_db', 'agent_registry', 'auth_mode_file',
+                    'racks_file', 'data_service_token_file')
+        with tempfile.TemporaryDirectory(prefix='cops-domain-config-') as temporary:
+            path = Path(temporary) / 'site.json'
+            env = {k: v for k, v in os.environ.items() if not k.startswith('COPS_')}
+            for field, invalid in [('agent_registry', ''), ('racks_file', ''),
+                                   ('auth_db', None), ('auth_runtime_db', 'relative.sqlite')]:
+                config = {key: '/explicit-unopened-fixture/' + key for key in required}
+                config[field] = invalid
+                path.write_text(json.dumps(config) + '\n')
+                result = subprocess.run(['Rscript', '--vanilla', str(SERVICE),
+                                         '--site-config', str(path)], cwd=ROOT, env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('explicit nonempty absolute path required: ' + field, result.stderr)
+                self.assertNotIn('Linking to:', result.stderr)
 
 
 if __name__ == '__main__':

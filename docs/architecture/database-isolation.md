@@ -1,6 +1,6 @@
 # COPS OS database isolation assessment
 
-Status: source audit, 2026-11-05. Dedicated Database LXC and Core-to-database integration are **NOT IMPLEMENTED OR VERIFIED** by this assessment. No production database was opened, copied, migrated, or changed.
+Status: source audit, 2026-11-05. Dedicated Database LXC and complete Core-to-database integration are **NOT IMPLEMENTED OR VERIFIED** by this assessment. No production database was opened, copied, migrated, or changed.
 
 ## Current engine and consumers
 
@@ -60,3 +60,23 @@ A restore must target a fresh isolated replacement volume/container, verify hash
 Before an Alpha ISO can claim functional database isolation, demonstrate: authenticated Core access; unauthorized client denial; no Core-local database fallback; canonical inventory/placement and authorization round trips; worker claim/outbox idempotency after restart; persistent data after rootfs replacement; engine-consistent backup and restore into a fresh LXC; and representative UI/API regressions. Measure request latency and bounded concurrency. Container/network connectivity and recovery evidence must come from isolated virtual infrastructure, not production nodes.
 
 Release blocker: the repository currently exposes local DBI/sqlite3 connections to its consumers. An isolated data-service implementation and full consumer conversion remain necessary. This audit does not satisfy the Phase 1 LXC proof or the requested Alpha acceptance gate.
+
+## Implemented inventory slice (development continuation)
+
+The owner-side `cops-os/database/domain_service.R` now executes canonical row
+reads and single-row transactions. `run.R` provides a loopback process with
+canonical session/access/capability enforcement, separate service credentials,
+explicit paths and a read-only schema compatibility gate. `core-cli.R` runs the
+actual R client separately without database modules or fallback. Process fixtures
+prove placement, projection and export agreement, stale-edit rejection, viewer
+denial and immediate session revocation. `R/data_service_client.R` is registered
+in the application source list, but existing application writes are not switched
+by configuration alone. Browser verification of existing local workflows does
+not establish remote UI wiring.
+
+Two Debian 13 inventory-domain proof rootfs images can now be built through
+`cops-os/containers/build_inventory_poc.py`. Their database mount intent is
+`/var/lib/cops-data`, matching the packaged service account and unit write path.
+These images are not the complete release Core/Database containers. Runtime
+verification in private chroots is separate from LXC, managed-volume replacement,
+private TLS/network policy and full application migration acceptance.

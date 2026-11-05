@@ -1,6 +1,6 @@
 # COPS OS target architecture and implementation boundary
 
-Target release: 1.0.0. Current status: pre-Alpha; no ISO or LXC installation evidence.
+Target release: 1.0.0. Current status: pre-Alpha; no COPS OS ISO or LXC installation evidence. Upstream Proxmox KVM/UEFI installer boot is observed.
 
 ## Preserve the application and engine
 
@@ -93,3 +93,14 @@ real managed LXC volumes, offline images and package closure, compatible pinned
 Proxmox installation media, complete branding, installer deployment, and actual
 virtual installation/backup/recovery evidence. No release ISO, checksum, SBOM or
 successful release report is manufactured from these library tests.
+
+## Implemented domain boundary and image artifacts
+
+The inventory-row owner service, separate R client and read-only schema gate
+are runnable and tested. See [database-isolation.md](database-isolation.md) for
+scope. Packaged rootfs images intentionally identify as `inventory-domain-poc`.
+Current Shiny and edge paths continue to open their SQLite stores directly, so
+this is not a production appliance topology. Database schema migration is not a
+side effect of starting the new service; incompatible schemas are rejected.
+The full-release package compatibility, private TLS, managed LXC volume,
+container replacement, offline installation and complete UI gates remain open.

@@ -1,80 +1,146 @@
-# Development verification — 2026-11-05
+# COPS OS development evidence — 2026-11-05
 
-**PARTIALLY VERIFIED. Alpha blocked. NOT DEPLOYED. URL DELIVERY BLOCKED.**
-This is a development report, not the requested 1.0.0 release test report.
+**PARTIALLY VERIFIED. COPS OS Alpha NOT BUILT. NOT DEPLOYED.
+URL DELIVERY BLOCKED.** Upstream Proxmox installer boot and inventory-domain
+proof images are separate evidence; neither establishes the release milestone.
 
-## Source and software-wide impact
+## Source and ownership
 
-Primary checkout: `/opt/COPS`, branch `main`, HEAD
-`7d899c701d75d3f3e6d58a9bf8bfc8fd3ac2371b`, plus untracked appliance and
-architecture work. The appliance subtree already existed at session start.
-Existing application/UI edits were preserved; none were authored by this pass.
-No commit, push, service restart, physical discovery or deployment was performed.
+Primary checkout `/opt/COPS`, branch `main`, HEAD
+`2216a83c13dbd7b720aa5cab30ce5cc92dd69a17`, plus the current reviewed diff.
+Another session committed the earlier inventory boundary while this work was in
+progress; this execution performed no git commit, staging, push or deployment.
+The image manifest records hashes of the actual packaged R source, and artifact
+verification rejects drift against the primary checkout.
 
-This pass added `containers/plan.py`, `firstboot/orchestrator.py` and their tests;
-added database TLS, stalled-handshake and redirect/size security tests; and
-hardened `database/client.py` and `database/service.py`. Architecture and database
-documentation describe the implemented boundary. Existing upstream pins, adapter,
-lifecycle implementation and preflight are earlier work, reverified here.
+Changes cover raw configuration validation, read-only schema compatibility,
+actual rootfs build/verification, Q35/UEFI console tooling, accurate build
+preflight, a persistent base lock, and a desktop/mobile accordion defect found
+by real browser verification. Existing unrelated application work was retained.
 
-## Wiring and consumer audit
+## Actual results
 
-`make -C cops-os test` discovers the new tests. Tests import the actual controller,
-planner, client and restore modules. Process fixtures start the actual database
-service. Its CLI now instantiates `DatabaseHTTPServer`, which bounds handshakes
-on each accepted socket. The planner CLI invokes its validated `build_plan`.
-
-Search used: `from client|Client\(|Controller\(|build_plan\(` across `cops-os`,
-`R`, `bin`, and `tests`, with Python/R source filters. Active consumers of the
-new libraries are the planner CLI and appliance tests. There is no new R/Shiny,
-edge, worker or application-route consumer. No functions or routes were removed;
-existing client method signatures are preserved. This establishes the missing
-application wiring rather than implying it exists.
-
-## Actual test results
-
-| Command | Result | Scope |
+| Verification | Result | Evidence / scope |
 |---|---|---|
-| `PYTHONDONTWRITEBYTECODE=1 make -C cops-os test` | PASS, 34 tests, 11.075 s | Planner 5, database/security/TLS 12, firstboot 9, preflight 3, adapter 5 |
-| `python3 cops-os/upstream/test_audit.py` | PASS, 6 tests | Source manifest rejection/validation |
-| `python3 cops-os/upstream/audit.py --verify cops-os/upstream/source-manifest.json` | PASS, all ten pinned commits exist | Official upstream source references; not binary compatibility |
-| `python3 cops-os/upstream/verify-patches.py` | PASS, 2 files, zero fuzz | Existing title patch against pinned source; not full branding |
-| `Rscript --vanilla tests/test-http-api.R` | PASS, `http api tests: OK` | Existing isolated API regression outside appliance module |
-| `Rscript --vanilla tests/test-site-config.R` | PASS, `site configuration tests: OK` | Existing configuration boundary |
-| `Rscript --vanilla -e 'invisible(parse("app.R"))'` | PASS | Application syntax |
-| `python3 cops-os/scripts/preflight.py --workspace /tmp` | Exit 2, BLOCKED | Actual missing capability report |
+| `make -C cops-os test` | PASS: 63 Python tests in 24.292 s; all 3 R suites pass | Processes, typed transactions, schema safety, transport, images, KVM helper, preflight and adapter |
+| `tests/test-site-config.R` | PASS | Canonical site/env data-service settings and unchanged configuration behavior |
+| `tests/test-inventory-fastpath.R` | PASS | Existing placement, identity, projection and export transactions |
+| `tests/test-http-api.R` | PASS | Existing COPS authenticated API regression |
+| Changed R parse checks, `node --check`, `bash -n`, `git diff --check` | PASS | Current R, JS and build shell |
+| Official upstream source audit | PASS: all 10 recorded SHAs exist | Immutable source availability, not binary package compatibility |
+| Existing pve-manager title patch | PASS: 2 files, zero fuzz | Pinned source patch only, not complete branding |
+| Official Proxmox 9.2-1 ISO | PASS checksum and both detached signatures | `versions.lock`; downloaded base, not COPS OS |
+| KVM Q35/UEFI boot | PASS: graphical installer observed | `/tmp/cops-os-base/kvm-uefi-test/console.png`; no installation submitted by this execution |
+| Legacy i440fx/BIOS boot | FAIL: guest stopped before installer kernel | `/tmp/cops-os-base/kvm-boot-test/`; retained unchanged, no reset/restart issued |
+| Two real image archives built | PASS | `/tmp/cops-os-images.UgdpbZ/images/` |
+| `make verify-lxc-images` on final verifier source | PASS: private chroot runtime | `/tmp/cops-os-image-verify-final.uwg105/verification.json`; explicitly NOT LXC execution |
+| URL-state Playwright | PASS: 35/35, both themes, 0 console/page errors | `tests/ui/results/mission-control-pro-theme/url-state-after/results.json` |
+| Actual inventory UI workflow | PASS: 20/20, 0 console/page errors | `/tmp/cops-os-inventory-driver-fix-20261105/mission-control-inventory-edit-light/` |
 
-Database evidence includes real loopback HTTP/TLS, correct authentication and
-unauthorized denial, verified backups, fresh-path restore, runtime replacement,
-redirect denial before another origin receives credentials, oversized response
-rejection, certificate trust/hostname checks, and bounded stalled handshakes.
-All data and certificates were temporary synthetic fixtures.
+## Built artifacts and runtime
 
-Controller evidence includes save/reopen, process exit during provisioning,
-reconciliation before resuming, locking, retry limits, corrupt journal refusal
-and repeated setup waiting without exhausting retries. These callbacks are
-fixtures, not container operations.
+Build log: `/tmp/cops-os-build.4qYvRY.log`.
+Runtime log: `/tmp/cops-os-image-verify-final.5rT7nO.log`.
 
-## Unverified and release-blocking
+| Artifact | SHA-256 |
+|---|---|
+| `cops-database-domain-0.1.0-amd64.tar.zst` | `18ecbb27c03d102870e4e191639eef9b09083745e5aeca6db22635fcd0eb7ef2` |
+| `cops-core-domain-client-0.1.0-amd64.tar.zst` | `7be4725e0df3723db664f5be86eade66454ed3a6569ba458e62b39bac1f0c924` |
 
-- No Core-to-database domain integration. SQLite remains opened directly by the
-  current application and independent consumers.
-- No LXC image build, LXC installation, managed-volume replacement, enforcement
-  of network policy or replacement-container restore.
-- No pinned base ISO input. QEMU, `mmdebstrap`, `dpkg-deb` and
-  `proxmox-auto-install-assistant` are absent in this RHEL build environment.
-  Installing host packages is an external-system change requiring authorization.
-- No offline dependency closure, compatible Proxmox binary BOM, branded installer
-  boot, virtual installation, recovery boot or verified production ISO.
-- No browser workflows or screenshot comparisons run in this pass; no new UI
-  controls were added. Existing title patch does not establish full rebranding.
-- No full COPS regression or `cops-sanity-check` run. That runner includes
-  deployment-state checks and a production endpoint probe; targeted fixture
-  regressions above are not a replacement for the full release gate.
-- No physical host report, cluster join, GPU validation, HA claim, production
-  publication or authenticated URL/WebSocket verification.
-- No coordinated multi-store backup barrier. The SQLite backup/restore fixtures
-  establish individual-store consistency only.
+The immutable images contain a Debian/R runtime and source payload, not production
+configuration, credentials or databases. Rootfs package installation occurred
+only in private mount/PID namespaces and chroot; no host packages were installed.
+Package versions and source hashes are retained in `packages.tsv` and
+`inventory-domain-poc-manifest.json`. Dependency resolution is recorded, not
+fully reproducibly pinned.
 
-Source library tests do not satisfy the user's first release milestone. No ISO,
-release checksum, release SBOM or successful installation report was fabricated.
+Final artifact verification extracted both images, checked primary-source hashes,
+started the owner service as its nonroot image user and ran the client image in
+a separate chroot with synthetic state. Real canonical sessions authorized the
+read/save. Viewer saves were denied; stale edits conflicted; fresh client reads,
+`rack_placements`, projection/export and session revocation agreed. The client
+fixture held no SQLite state. These are packaged runtime checks, not proof of
+LXC kernel/network isolation or managed persistent volumes.
+
+The official Debian template was checked against a SHA512 value in a
+cryptographically authenticated Proxmox catalog. The catalog signature verified
+with the Trixie release key. The HTTPS template endpoint had a hostname
+mismatch; certificate verification was not disabled. The official HTTP catalog
+and template were used with signature/hash verification instead.
+
+## Wiring, contracts and persistence
+
+`R/app_sources.R` loads the typed R client. `core-cli.R` consumes that client;
+`run.R` loads the real domain implementation and schema gate. The service fixes
+paths, actor and operation server-side, recomputes live claims and invokes
+canonical inventory row helpers. It independently checks service identity plus
+canonical session/access/capability state on every domain request. SQL, actor,
+path and arbitrary argument injection are rejected. The service listens only on
+loopback; a private TLS entry point is still required for separate containers.
+
+Raw required YAML paths must be explicit nonempty absolute strings before site
+resolution. The schema gate opens stores read-only, rejects incompatible or
+incomplete schemas and pending retired-profile repairs, and leaves stores
+unchanged. The verified runtime schema is marked ready to prevent implicit
+first-open session migration.
+
+The generic library preserves its existing signatures and canonical persistence
+helpers. Request IDs correlate responses, but the API has no durable deduplication
+ledger. No network write is automatically retried. First-boot state is independently
+journaled and tested for abrupt interruption/reconciliation; it still has no
+production provisioning callbacks.
+
+## Browser workflow and defect resolution
+
+The inventory fixture found a real defect in `markAdminCurrent`: opening the
+mobile active group globally closed the desktop active group. One-open behavior
+now scopes to each navigation tree. The focused browser suite proves both copies
+stay correct during restore, section changes, mobile interaction and browser Back.
+
+The full fixture performs genuine navigation and row-menu clicks, edits placement,
+reviews the shared confirmation, saves, reads the API, reloads, switches theme,
+finds the asset in its rack and downloads a byte-identical canonical CSV. Its
+driver now waits for actual bindings/remount and export readiness, with handled
+download/click errors. No assertions were removed and no hidden/forced clicks
+substitute for operator interaction.
+
+This workflow still uses the existing application's LOCAL database path. It does
+not prove remote Shiny wiring. Source search for
+`from client|Client\(|Controller\(|build_plan\(`, data-service function names,
+`markAdminCurrent` and navigation selectors identified current consumers; no
+functions/routes were removed and no stale removed identifiers are claimed.
+
+## VNC delivery
+
+The working UEFI guest is on the build host `lab4t.priv.cwru.edu`, VNC loopback
+port 5913; it is an isolated fixture, not a new physical deployment target.
+The original 5912 console belongs to the failed legacy guest. A local RFB
+handshake on 5913 and an actual screenshot verify the active endpoint. Passwords
+remain in private runtime files and the user conversation, not source.
+
+Direct private-interface forwarding was rejected by automatic approval review
+because the user had not specifically authorized expanding access beyond the SSH
+tunnel. That rejected command did not execute; no direct listener or firewall
+change was made. A specific approval question remains pending. Tunnel access
+continues to work locally; reachability from the user's workstation is not proven.
+
+## Still unverified / release-blocking
+
+- Full Core, edge, workers, CLI and authentication database conversion. Registering
+  the client or configuring an endpoint does not automatically migrate consumers.
+- Actual Proxmox-managed LXC deployment, persistent-volume replacement, private
+  TLS, enforced traffic policy and container restore.
+- Full mandatory service topology, offline closure, setup wizard integration,
+  maintained complete branding and compatible binary package BOM.
+- Complete branded COPS OS ISO, unattended virtual installation and recovery boot.
+- Cross-store application-consistent backup/restore and worker/email restart
+  idempotency. Existing lifecycle tests prove individual-store backup only.
+- Full COPS surface regression and fixture-scoped `cops-sanity-check`. Targeted
+  API/browser evidence above is not the full release verification gate.
+- Physical host discovery/installation, cluster enrollment, HA failure testing,
+  local GPU runtime compatibility and authorized production URL delivery.
+
+No required `COPS-OS-1.0.0-amd64.iso`, release SBOM or successful installation
+report was fabricated. Neither cops-mgm1, cops-mgm2 nor production cops.case.edu
+was changed by this execution. Filesystem usage remained below the quota on all
+filesystems used for staging (root 42%, scratch 17% at final check).

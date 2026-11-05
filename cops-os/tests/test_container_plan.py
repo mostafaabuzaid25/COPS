@@ -21,6 +21,7 @@ class ContainerPlanTests(unittest.TestCase):
         services = {item["service"]: item for item in value["services"]}
         self.assertEqual(set(services), {"core", "database", "telemetry", "workers", "gateway"})
         self.assertEqual(services["database"]["network"]["bridges"], ["vmbr1"])
+        self.assertEqual(services["database"]["mounts"][0]["path"], "/var/lib/cops-data")
         self.assertEqual(services["gateway"]["network"]["bridges"], ["vmbr1", "vmbr0"])
         for service in services.values():
             self.assertTrue(service["unprivileged"])

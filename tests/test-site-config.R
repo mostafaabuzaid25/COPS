@@ -82,4 +82,19 @@ expect_equal(cops_config_file("racks.csv"),
              file.path(s2$config_dir, "racks.csv"),
              "cops_config_file resolves under config_dir")
 
+# Typed data-service settings follow the same deployment boundary.
+expect_equal(s2$data_service_url, "", "remote data service is opt-in")
+expect_equal(s2$data_service_timeout_s, 15L, "bounded default data-service timeout")
+Sys.setenv(COPS_DATA_SERVICE_URL = "https://data.fixture.invalid/private",
+           COPS_DATA_SERVICE_TOKEN_FILE = file.path(tmp, "service-token"),
+           COPS_DATA_SERVICE_CA_FILE = file.path(tmp, "data-ca.pem"),
+           COPS_DATA_SERVICE_TIMEOUT_S = "7")
+s3 <- reset_site()
+expect_equal(s3$data_service_url, "https://data.fixture.invalid/private", "data endpoint uses canonical env boundary")
+expect_equal(s3$data_service_token_file, file.path(tmp, "service-token"), "credential reference is configurable")
+expect_equal(s3$data_service_ca_file, file.path(tmp, "data-ca.pem"), "data TLS trust is configurable")
+expect_equal(s3$data_service_timeout_s, 7, "data timeout env override parsed")
+Sys.unsetenv(c("COPS_DATA_SERVICE_URL", "COPS_DATA_SERVICE_TOKEN_FILE",
+               "COPS_DATA_SERVICE_CA_FILE", "COPS_DATA_SERVICE_TIMEOUT_S"))
+reset_site()
 cat("site configuration tests: OK\n")

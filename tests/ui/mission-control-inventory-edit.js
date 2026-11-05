@@ -19,8 +19,23 @@ async function inventory(context,query=''){const body=await api(context,'invento
 async function nav(page,tab){await page.locator('#main_nav a[data-value='+JSON.stringify(tab)+']').click();await page.waitForFunction(value=>document.querySelector('#main_nav li.active a')?.dataset.value===value,tab);}
 async function assets(page){
   await nav(page,'Config');await page.waitForSelector('.cops-admin-root',{timeout:30000});
-  await page.locator('.cops-admin-nav [data-admin-section="assets"]').click();
-  await page.waitForSelector('.cops-admin-section[data-admin-section="assets"] #cfg_inv_search',{timeout:30000});
+  // The administration groups use native accordions. Follow the visible
+  // desktop nav or mobile drawer, then expand outer disclosures first.
+  const desktopNav=page.locator('.cops-admin-nav');
+  const navigation=await desktopNav.isVisible()?desktopNav:page.locator('.cops-admin-nav-drawer');
+  const link=navigation.locator('[data-admin-section="assets"]');
+  for(const disclosure of await link.locator('xpath=ancestor::details').all()){
+    if(!await disclosure.evaluate(element=>element.open))await disclosure.locator(':scope > summary').click();
+  }
+  const alreadyCurrent=await link.getAttribute('aria-current')==='page'&&
+    await page.locator('.cops-admin-section[data-admin-section="assets"]').isVisible();
+  if(!alreadyCurrent){
+    const previous=await page.locator('.cops-admin-section').elementHandle();
+    await link.click();
+    if(previous)await page.waitForFunction(element=>!element.isConnected,previous,{timeout:30000});
+  }
+  await page.waitForSelector('.cops-admin-section[data-admin-section="assets"] #cfg_inv_search.shiny-bound-input',{timeout:30000});
+  await inventoryReady(page);
 }
 const section='.cops-admin-section[data-admin-section="assets"]';
 async function inventoryReady(page){
@@ -107,7 +122,17 @@ async function screenshot(page,name){await page.screenshot({path:path.join(OUT,n
     await screenshot(page,'placed-rack-'+OTHER);await page.locator('#cops-account-menu > summary').click().catch(()=>{});await page.locator('#cops-theme-toggle').click();await screenshot(page,'placed-rack-'+APPEARANCE);
     await assets(page);
     await page.locator(section+' details.cops-admin-bulk > summary').click();
-    const downloadPromise=page.waitForEvent('download',{timeout:20000});await page.locator(section+' #cfg_inv_export_csv').click();const download=await downloadPromise;
+    const exportLink=page.locator(section+' #cfg_inv_export_csv');
+    await exportLink.waitFor({state:'visible',timeout:15000});
+    await page.waitForFunction(selector=>{
+      const link=document.querySelector(selector);
+      return link?.classList.contains('shiny-bound-output')&&!!link.getAttribute('href')&&link.getAttribute('href')!=='#';
+    },section+' #cfg_inv_export_csv',{timeout:15000});
+    // Register both rejection handlers immediately so a click failure still
+    // reaches the screenshot/results catch instead of an unhandled promise.
+    const [download]=await Promise.all([
+      page.waitForEvent('download',{timeout:20000}),exportLink.click({timeout:15000})
+    ]);
     const csvPath=path.join(OUT,'placed-inventory.csv');await download.saveAs(csvPath);const csv=fs.readFileSync(csvPath,'utf8'),canonicalCSV=fs.readFileSync(process.env.COPS_RACKS,'utf8');
     requireCheck('CSV download is byte-identical to the current canonical export',csv===canonicalCSV);
     const lines=csv.trim().split(/\r?\n/),columns=lines[0].split(','),record=lines.slice(1).map(line=>Object.fromEntries(line.split(',').map((value,i)=>[columns[i],value]))).find(value=>value.hostname==='unr001');

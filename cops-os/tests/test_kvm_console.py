@@ -52,6 +52,66 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("-S", argv)
         self.assertEqual(argv[argv.index("-m") + 1], "4096")
         self.assertEqual(argv[argv.index("-smp") + 1], "4")
+        self.assertEqual(argv[argv.index("-machine") + 1], "q35")
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_firmware_pair_required_and_paths_validated(self):
+        code = self.root / "OVMF_CODE.fd"
+        code.write_bytes(b"synthetic immutable firmware code")
+        with self.assertRaisesRegex(ValueError, "together"):
+            self.plan(firmware_code=code)
+        with self.assertRaisesRegex(ValueError, "together"):
+            self.plan(firmware_vars_template=code)
+        alias = self.root / "vars-alias.fd"
+        alias.symlink_to(code)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.plan(firmware_code=code, firmware_vars_template=alias)
+        invalid = self.root / "vars,injection.fd"
+        invalid.write_bytes(b"variables")
+        with self.assertRaisesRegex(ValueError, "option characters"):
+            self.plan(firmware_code=code, firmware_vars_template=invalid)
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            self.plan(firmware_code=code, firmware_vars_template=self.root)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_uefi_uses_private_variable_clone_and_readonly_code(self):
+        code = self.root / "OVMF_CODE.fd"
+        template = self.root / "OVMF_VARS.fd"
+        code.write_bytes(b"synthetic code")
+        template.write_bytes(b"synthetic initial variables")
+        code.chmod(0o400)
+        template.chmod(0o400)
+        originals = (code.read_bytes(), template.read_bytes())
+        plan = self.plan(firmware_code=code, firmware_vars_template=template)
+        self.assertEqual(list(self.work.iterdir()), [])
+        process = MagicMock(pid=123)
+        process.poll.return_value = None
+        with patch.object(console.subprocess, "Popen", return_value=process) as launch:
+            with patch.object(console, "QMP"):
+                result = console.start(plan)
+        private_vars = self.work / "firmware-vars.fd"
+        self.assertEqual(private_vars.read_bytes(), originals[1])
+        self.assertEqual(private_vars.stat().st_mode & 0o777, 0o600)
+        argv = launch.call_args.args[0]
+        self.assertIn(f"if=pflash,format=raw,unit=0,readonly=on,file={code}", argv)
+        self.assertIn(f"if=pflash,format=raw,unit=1,file={private_vars}", argv)
+        self.assertFalse(any(str(template) in value for value in argv))
+        self.assertEqual((code.read_bytes(), template.read_bytes()), originals)
+        metadata = json.loads((self.work / "metadata.json").read_text())
+        self.assertEqual(metadata["firmware"]["vars_template"]["sha256"], hashlib.sha256(originals[1]).hexdigest())
+        self.assertEqual(metadata["firmware"], result["firmware"])
+
+    def test_changed_firmware_refuses_launch(self):
+        code = self.root / "code.fd"
+        template = self.root / "vars.fd"
+        code.write_bytes(b"code")
+        template.write_bytes(b"variables")
+        plan = self.plan(firmware_code=code, firmware_vars_template=template)
+        template.write_bytes(b"changed after validation")
+        with patch.object(console.subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(ValueError, "changed since preflight"):
+                console.start(plan)
+            launch.assert_not_called()
         self.assertEqual(list(self.work.iterdir()), [])
 
     def test_bad_hash_never_launches_or_writes(self):
