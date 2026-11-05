@@ -58,11 +58,6 @@ import time
 from . import JOBS_DIR
 from . import pkg_integrity
 
-# Retryable failure classes (G8) — bounded exponential backoff + jitter.
-_RETRYABLE = ("timeout", "temporarily", "connection refused",
-              "network is unreachable", "no route to host",
-              "http error 429", "http error 503", "429", "503")
-
 STAGES = ("STAGING", "PACKAGE_VALIDATING", "EXISTING_INSTALL_CHECK",
           "CLEAN_REMOVING", "ALREADY_CURRENT", "INSTALLING", "REPAIRING",
           "IMPORT_VERIFYING", "DISTINFO_RECONCILING", "PROFILE_APPLYING",
@@ -169,11 +164,6 @@ class _Job(object):
         self.step(stage.lower())
         fields["stage"] = stage
         return self.save(**fields)
-
-
-def _retryable(output):
-    low = (output or "").lower()
-    return any(t in low for t in _RETRYABLE)
 
 
 def _rekey_index(url, repo_key):

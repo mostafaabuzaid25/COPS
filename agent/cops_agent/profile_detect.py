@@ -1046,11 +1046,6 @@ def detect_hardware_profile(facts=None, environ=None,
     return rep
 
 
-def detect_profile():
-    """Compat shim: profile name only (AgentConfig keeps the record)."""
-    return detect_hardware_profile()["detected_profile"]
-
-
 def profile_report(cfg=None, facts=None):
     """JSON-serializable detection report for CLI/Jobs/identity payloads.
 

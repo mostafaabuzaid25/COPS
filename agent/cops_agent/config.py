@@ -547,7 +547,7 @@ class AgentConfig(object):
 
         Order: the configured profile (config file / env / machine mark —
         all explicit operator intent) always wins.  Without one, live
-        hardware detection (``profile_detect.detect_profile``) classifies
+        hardware detection (``profile_detect.detect_hardware_profile``) classifies
         the node; when detection is inconclusive the agent keeps its last
         persisted effective profile, so an upgraded node that once
         detected as ``cpu`` stays ``cpu`` until detection or the operator
@@ -778,17 +778,3 @@ def parse_policy_list(value):
     """'a,b,c' or ['a','b'] -> normalized list (policy inputs)."""
     from .netselect import parse_policy_list as _parse
     return _parse(value)
-
-
-def hostname():
-    try:
-        return socket.gethostname().split(".")[0]
-    except Exception:
-        return "unknown"
-
-
-def fqdn():
-    try:
-        return socket.getfqdn()
-    except Exception:
-        return ""

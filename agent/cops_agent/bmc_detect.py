@@ -10,7 +10,6 @@ result is still fresh (written by an older agent; it expires quickly).
 Reported fields: ``bmc_ip``, ``bmc_ip_source``, ``bmc_ip_detected_at``.
 """
 
-import ipaddress
 import json
 import os
 import time
@@ -20,20 +19,6 @@ import time
 # sooner (60s).  No IPMI probe exists anymore — detection is cache-only.
 CACHE_OK_TTL = 3600
 CACHE_FAIL_TTL = 60
-
-
-def _valid_bmc_ip(value):
-    """Canonical string for a usable BMC identity, or None."""
-    value = (value or "").strip()
-    if not value:
-        return None
-    try:
-        ip = ipaddress.ip_address(value)
-    except ValueError:
-        return None
-    if ip.is_unspecified or ip.is_loopback or ip.is_multicast:
-        return None
-    return str(ip)
 
 
 def detect_bmc_ip(state_dir=None):
