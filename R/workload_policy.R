@@ -337,6 +337,66 @@ cops_workload_latest_dedupe <- function(df) {
   out[order(tolower(out$node)), , drop = FALSE]
 }
 
+#' Resolved protected-scope hostnames, or NULL when the agent fleet or
+#' policy config cannot be consulted.  NULL means "pass rows through"
+#' (degrade honestly); a character vector — possibly empty — means
+#' "this is the scope truth" and callers must filter to it.
+cops_workload_scope_hosts <- function(cfg = NULL, fleet = NULL) {
+  if (is.null(fleet)) {
+    if (!exists("cops_agent_fleet", mode = "function")) return(NULL)
+    fleet <- tryCatch(cops_agent_fleet(), error = function(e) NULL)
+    if (!is.data.frame(fleet)) return(NULL)
+  }
+  if (is.null(cfg)) {
+    loaded <- tryCatch(cops_workload_policies(), error = function(e) NULL)
+    cfg <- if (isTRUE(loaded$ok)) loaded$cfg else NULL
+    if (is.null(cfg)) return(NULL)
+  }
+  scope <- tryCatch(cops_workload_scope(cfg, fleet), error = function(e) NULL)
+  if (!is.data.frame(scope)) return(NULL)
+  hosts <- unique(as.character(scope$hostname %||% character(0)))
+  hosts[nzchar(hosts)]
+}
+
+#' Latest per-node samples restricted to the CURRENT protected scope.
+#' workload_samples is history: a node that left the fleet or scope
+#' keeps rows until retention prunes them — serving them as monitored
+#' nodes is a lie (the "All protected nodes" contract).  When
+#' fill_missing is TRUE, scope hosts with NO sample are synthesized as
+#' ok=0/error_code=no_sample rows so surfaces show an honest
+#' UNREACHABLE chip/count instead of silently dropping the node.
+#' `scope` may be passed to skip re-resolving (evaluate already has it).
+cops_workload_scoped_latest <- function(con = NULL, fill_missing = TRUE,
+                                        cfg = NULL, fleet = NULL,
+                                        scope = NULL) {
+  latest <- cops_workload_latest_dedupe(
+    cops_workload_latest_nodes(con = con))
+  hosts <- if (!is.null(scope)) {
+    h <- unique(as.character(scope$hostname %||% character(0)))
+    h[nzchar(h)]
+  } else cops_workload_scope_hosts(cfg, fleet)
+  if (is.null(hosts)) return(latest)
+  latest <- latest[latest$node %in% hosts, , drop = FALSE]
+  missing <- setdiff(hosts, latest$node)
+  if (isTRUE(fill_missing) && length(missing)) {
+    add <- data.frame(node = missing, ok = 0L, error_code = "no_sample",
+                      stringsAsFactors = FALSE)
+    if (is.data.frame(latest) && ncol(latest)) {
+      for (nm in setdiff(names(latest), names(add))) add[[nm]] <- NA
+      latest <- rbind(latest, add[, names(latest), drop = FALSE])
+    } else {
+      # Query failed outright — still emit the canonical samples shape
+      # (chip/KPI readers dereference these columns unconditionally).
+      for (nm in c("sample_id", "collected_at", "load1", "ncpu",
+                   "memory_used_pct", "session_count", "user_count",
+                   "gpu_json")) add[[nm]] <- NA
+      latest <- add
+    }
+    latest <- latest[order(tolower(latest$node)), , drop = FALSE]
+  }
+  latest
+}
+
 #' Classify one data.frame of process rows against exemptions/signatures.
 #' Returns a data.frame the same length with classification + confidence.
 cops_workload_classify <- function(procs, cfg) {
@@ -565,8 +625,8 @@ cops_workload_evaluate <- function(cfg, now = NULL, con = NULL,
   }
   cops_workload_init_db(con_w)
   scope <- cops_workload_scope(cfg, fleet)
-  latest <- cops_workload_latest_dedupe(
-    cops_workload_latest_nodes(con = con_w, nodes = scope$hostname))
+  latest <- cops_workload_scoped_latest(con = con_w, fill_missing = FALSE,
+                                        scope = scope)
   pols <- Filter(function(p) isTRUE(p$enabled), cfg$policies %||% list())
   stale_s <- 3 * suppressWarnings(as.numeric(cfg$poll_interval_s %||% 120))
   transitions <- list(); evaluated <- 0L; skipped_stale <- 0L

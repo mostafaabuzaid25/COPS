@@ -186,6 +186,35 @@ expect_equal(dd$sample_id[dd$node == "hpc6"], 11L,
 expect_equal(nrow(cops_workload_latest_dedupe(tie[1:2, ])), 2L,
              "distinct nodes pass through untouched")
 
+# --- scoped latest ----------------------------------------------------------
+# Chips/KPIs must reflect the CURRENT scope, not sample history: ghost
+# nodes that left the fleet/scope are dropped, and protected nodes with
+# no sample surface as ok=0/no_sample rather than disappearing.
+expect_equal(cops_workload_scope_hosts(mk_cfg(), fleet),
+             c("login01", "login02"),
+             "scope hosts resolve through the fleet")
+expect_equal(cops_workload_scope_hosts(mk_cfg(), fleet[0, ]),
+             character(0),
+             "resolved-but-empty fleet means empty scope, not pass-through")
+expect_null <- function(x, msg) if (!is.null(x)) stop(msg, call. = FALSE)
+expect_null(cops_workload_scope_hosts(mk_cfg()),
+            "no fleet resolver must degrade to NULL pass-through")
+con_l <- cops_workload_db(); cops_workload_init_db(con_l)
+DBI::dbExecute(con_l, paste0(
+  "INSERT INTO workload_samples (node, collected_at, ok, error_code) ",
+  "VALUES ('ghost00', ?, 1, '')"), params = list(fmt(t0)))
+sl <- cops_workload_scoped_latest(con = con_l, cfg = mk_cfg(),
+                                  fleet = fleet)
+expect(!"ghost00" %in% sl$node,
+       "out-of-scope sample history must not surface as a monitored node")
+expect(identical(sort(sl$node), c("login01", "login02")),
+       "scope hosts must remain, synthesized when never sampled")
+ns_row <- sl[sl$error_code == "no_sample", , drop = FALSE]
+expect(nrow(ns_row) >= 1L && all(ns_row$ok == 0L) &&
+         all(is.na(ns_row$sample_id)) && "collected_at" %in% names(sl),
+       "no_sample rows must be ok=0 with the canonical samples shape")
+DBI::dbDisconnect(con_l)
+
 # --- classification --------------------------------------------------------
 cls_cfg <- mk_cfg()
 procs <- mk_procs(

@@ -11,6 +11,7 @@ tmp <- tempfile("cops-wlapi-"); dir.create(tmp)
 Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_CACHE_DIR = file.path(tmp, "cache"),
            COPS_AUTH_DB = file.path(tmp, "auth.sqlite"),
+           COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json"),
            COPS_SUPERUSERS = "ops",
            COPS_WORKLOAD_DB = file.path(tmp, "workload.sqlite"),
            COPS_WORKLOAD_POLICIES_CONFIG = file.path(tmp,
@@ -41,6 +42,8 @@ cops_jobs_kick <- function() invisible(FALSE)
 cops_start_background <- function(command, out, err, pidfile) FALSE
 invisible(cops_site())
 cops_auth_init_db()
+writeLines('{"version":1,"mode":"NORMAL"}',
+           Sys.getenv("COPS_AUTH_MODE_FILE"))
 
 expect <- function(ok, msg) if (!isTRUE(ok)) stop(msg, call. = FALSE)
 expect_equal <- function(a, b, msg)
@@ -62,6 +65,17 @@ mk_session <- function(user, caps = character(0)) {
     "VALUES (?,?,?,?,?,?,'ACTIVE')"),
     list(as.character(openssl::sha256(tok)), user, "cas", ts, ts, exp))
   acon2 <- cops_auth_db()
+  # Auth-policy parity: REST now re-reads user_access per request — a
+  # sessioned account with no row resolves the default state (PENDING)
+  # and is denied.  Fixture accounts need an explicit ALLOWED row.
+  acc <- tryCatch(DBI::dbGetQuery(acon2,
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='user_access'"),
+    error = function(e) data.frame())
+  if (nrow(acc))
+    DBI::dbExecute(acon2, paste0(
+      "INSERT OR REPLACE INTO user_access ",
+      "(username, state, created_by, updated_by, previous_state) ",
+      "VALUES (?,?,?,?,?)"), list(user, "ALLOWED", "test", "test", ""))
   if (length(caps)) {
     have <- tryCatch(DBI::dbGetQuery(acon2,
       "SELECT name FROM sqlite_master WHERE type='table' AND name='user_capabilities'"),

@@ -214,8 +214,7 @@ cops_svc_workload_overview <- function(actor) {
   con <- cops_workload_db()
   on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
   cops_workload_init_db(con)
-  latest <- cops_workload_latest_dedupe(
-    cops_workload_latest_nodes(con = con))
+  latest <- cops_workload_scoped_latest(con = con)
   findings <- cops_workload_findings_page(
     con = con, params = list(limit = 50), reveal_users = reveal)
   open <- tryCatch(DBI::dbGetQuery(con, paste0(
@@ -242,10 +241,12 @@ cops_svc_workload_nodes <- function(actor) {
   con <- cops_workload_db()
   on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
   cops_workload_init_db(con)
-  # Collapse tied rows (pre-scope-dedupe samples) at the service boundary —
-  # one row per node for every REST/UI consumer.
-  list(ok = TRUE, data = list(nodes = cops_workload_latest_dedupe(
-    cops_workload_latest_nodes(con = con))), error = NULL)
+  # Scope-filtered + deduped at the service boundary — one honest row per
+  # protected node for every REST/UI consumer (no ghost hosts, no ties,
+  # never-sampled nodes surface as no_sample).
+  list(ok = TRUE,
+       data = list(nodes = cops_workload_scoped_latest(con = con)),
+       error = NULL)
 }
 
 cops_svc_workload_users <- function(actor, params = list()) {

@@ -2113,23 +2113,30 @@ the concurrent agent-side profile-detection/group-assignment work
   (Shiny + REST `/api/v1/workloads/nodes`),
   `cops_svc_workload_overview` (monitored/unreachable counts), the
   evaluator, and `nodes_react()` as belt.  Existing tied samples
-  collapse on read until retention prunes them.  Regressions in
-  `tests/test-workload-policy.R` (scope collapse + dedupe helper).
+  collapse on read until retention prunes them.
+  Second anomaly in the same strip (`hpc4x`/`hpcmaster1` chips not in
+  the protected list): the node list served raw sample HISTORY — a
+  node removed from fleet/scope kept rendering as a monitored chip
+  until retention.  `cops_workload_scope_hosts()` +
+  `cops_workload_scoped_latest()` (workload_policy.R) now filter to
+  the CURRENT scope at the service boundary — overview counts,
+  nodes list (Shiny + REST), and the evaluator (via its scope) —
+  and synthesize `ok=0`/`no_sample` rows for protected nodes with
+  no sample yet, so chips show UNREACHABLE—no_sample instead of
+  silently dropping them.  NULL scope resolution degrades to
+  pass-through (fixture/minimal harness without cops_agent_fleet).
+  Regressions in `tests/test-workload-policy.R` (scope collapse,
+  dedupe helper, scope_hosts/scoped_latest).
   **Residual for `R/workload_store.R` owner:** a `MAX(sample_id)`
   secondary key inside `cops_workload_latest_nodes` itself remains
   the canonical fix for any future direct caller of the raw query.
-- **Outstanding (other agent's file):** `tests/test-workload-api.R`
-  needs TWO fixture additions — it has no auth-mode file AND no
-  `user_access` rows, so it now fails fast.  Required additions:
-  1. `COPS_AUTH_MODE_FILE = file.path(tmp, "auth-mode.json")` in its
-     `Sys.setenv(...)` call, then
-     `writeLines('{"version":1,"mode":"NORMAL"}', file.path(tmp, "auth-mode.json"))`.
-  2. An `ALLOWED` `user_access` row per `mk_session` user
-     (`viewonly`, `wviewer`, `revealr`, `wmanager`) — its `mk_session`
-     already opens `cops_auth_db()` as `acon2`, so inside the
-     `if (length(caps))` block's parent scope add:
-     `DBI::dbExecute(acon2, "INSERT OR REPLACE INTO user_access (username, state, created_by, updated_by, previous_state) VALUES (?,?,?,?,?)", list(user, "ALLOWED", "test", "test", ""))`
-     before `cops_auth_db_close(acon2)`.
+- `tests/test-workload-api.R` (other agent's file) — applied the two
+  documented fixture additions after they went unlanded post-commit:
+  `COPS_AUTH_MODE_FILE` + `NORMAL` mode file, and an `ALLOWED`
+  `user_access` row per `mk_session` user (guarded by a
+  `sqlite_master` table check matching the file's own caps-insert
+  style).  Fixture setup only — zero assertion changes.
+  `workload api tests: OK`.
 
 ## Current documentation order
 
