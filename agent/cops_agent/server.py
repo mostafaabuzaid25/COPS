@@ -512,10 +512,14 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             return self._send_json(system_mod.api_service_detail(m.group(1)))
         m = re.match(r"^/api/v1/slurm/jobs/([0-9_]+)/script$", path)
         if m:
-            if not self.state.token_ok(self.headers):
+            # Same guard as the action endpoints: management/self mTLS peer
+            # or the shared action token.  A token-only check permanently
+            # 403s management callers on agents with no token configured.
+            if not self.state.action_authenticated(self):
                 return self._send_json(api(
                     False, status="authorization",
-                    message="job script requires X-COPS-Token"), status=403)
+                    message="job script requires X-COPS-Token or mTLS"),
+                    status=403)
             return self._send_json(slurm_mod.api_slurm_job_script(m.group(1)))
         m = re.match(r"^/api/v1/slurm/jobs/([0-9_]+)$", path)
         if m:
