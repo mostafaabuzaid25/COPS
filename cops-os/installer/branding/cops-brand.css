@@ -1,0 +1,107 @@
+/* COPS OS host branding — Mission Control Pro tokens mapped onto the
+   PVE ExtJS shell. Added file; upstream pve-manager CSS is untouched.
+   Proxmox attribution and technical identifiers remain intact. */
+:root {
+  --cops-brand-bg: #0b1016;
+  --cops-brand-surface: #131821;
+  --cops-brand-surface-2: #1a202b;
+  --cops-brand-surface-3: #202836;
+  --cops-brand-border: #2c3544;
+  --cops-brand-text: #e8edf5;
+  --cops-brand-text-dim: #a9b3c4;
+  --cops-brand-accent: #5ab0e8;
+}
+
+body {
+  background: radial-gradient(1200px 600px at 20% -10%, #16202e 0%, var(--cops-brand-bg) 55%) !important;
+}
+
+/* Login window */
+.x-window {
+  background: var(--cops-brand-surface) !important;
+  border: 1px solid var(--cops-brand-border) !important;
+  border-top: 3px solid var(--cops-brand-accent) !important;
+  border-radius: 8px;
+  box-shadow: 0 18px 48px rgba(0,0,0,.55) !important;
+}
+.x-window-header {
+  background: transparent !important;
+  border-bottom: 1px solid var(--cops-brand-border) !important;
+}
+.x-window-header-text, .x-window-text {
+  color: var(--cops-brand-text) !important;
+}
+.x-panel, .x-panel-body, .x-window-body {
+  background: var(--cops-brand-surface) !important;
+  color: var(--cops-brand-text) !important;
+}
+.x-fieldset, .x-fieldset-header {
+  background: transparent !important;
+  border-color: var(--cops-brand-border) !important;
+  color: var(--cops-brand-text-dim) !important;
+}
+.x-form-text {
+  background: var(--cops-brand-surface-2) !important;
+  border: 1px solid var(--cops-brand-border) !important;
+  color: var(--cops-brand-text) !important;
+  border-radius: 4px;
+}
+.x-form-text:focus {
+  border-color: var(--cops-brand-accent) !important;
+}
+.x-btn {
+  background: var(--cops-brand-surface-3) !important;
+  border-color: var(--cops-brand-border) !important;
+}
+.x-btn .x-btn-inner { color: var(--cops-brand-text) !important; }
+.x-btn.x-btn-default-toolbar-small, .x-btn.x-btn-default-small {
+  background: var(--cops-brand-accent) !important;
+  border-color: var(--cops-brand-accent) !important;
+}
+.x-btn.x-btn-default-toolbar-small .x-btn-inner,
+.x-btn.x-btn-default-small .x-btn-inner { color: #fff !important; }
+.x-toolbar, .x-toolbar-default {
+  background: var(--cops-brand-surface-2) !important;
+  border-color: var(--cops-brand-border) !important;
+}
+.x-panel-header {
+  background: var(--cops-brand-surface-2) !important;
+  border-color: var(--cops-brand-border) !important;
+}
+.x-panel-header-text, .x-tab-inner {
+  color: var(--cops-brand-text) !important;
+}
+.x-tab-active .x-tab-inner { color: var(--cops-brand-accent) !important; }
+.x-tree-view, .x-grid-body {
+  background: var(--cops-brand-surface) !important;
+}
+.x-grid-item {
+  background: var(--cops-brand-surface) !important;
+  color: var(--cops-brand-text) !important;
+}
+.x-grid-item-alt .x-grid-cell { background: var(--cops-brand-surface-2) !important; }
+.x-grid-item-over .x-grid-cell { background: var(--cops-brand-surface-3) !important; }
+.x-grid-item-selected .x-grid-cell { background: #24344a !important; }
+.x-grid-cell { border-color: var(--cops-brand-border) !important; }
+.x-column-header {
+  background: var(--cops-brand-surface-2) !important;
+  border-color: var(--cops-brand-border) !important;
+}
+.x-column-header-inner { color: var(--cops-brand-text-dim) !important; }
+.x-menu {
+  background: var(--cops-brand-surface-2) !important;
+  border-color: var(--cops-brand-border) !important;
+}
+.x-menu-item-text { color: var(--cops-brand-text) !important; }
+.x-menu-item-active { background: var(--cops-brand-surface-3) !important; }
+.x-progress-bar { background: var(--cops-brand-accent) !important; }
+.x-boundlist, .x-boundlist-item {
+  background: var(--cops-brand-surface-2) !important;
+  color: var(--cops-brand-text) !important;
+}
+.x-boundlist-item-over { background: var(--cops-brand-surface-3) !important; }
+.x-tip, .x-tip-body {
+  background: var(--cops-brand-surface-3) !important;
+  color: var(--cops-brand-text) !important;
+  border-color: var(--cops-brand-border) !important;
+}
